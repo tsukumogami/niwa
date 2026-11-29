@@ -7,8 +7,8 @@ split_rationale: |
   Hard Constraint. Step 7's accuracy check reads the record a released
   watcher writes on real hosts over the days it takes to collect 200
   classified stops per host, so the code from steps 1 to 6 must be merged
-  and released before step 7 can run; the steps can't share one pull
-  request.
+  and released before step 7 can run. Step 7 can't share a pull request
+  with steps 1 to 6, so the plan can't land as one pull request.
 tracking_level: none
 upstream: docs/designs/DESIGN-session-watcher.md
 milestone: "Session watcher observes and records"
@@ -203,8 +203,8 @@ Each host's summary shows at least 200 classified stops, every planted case righ
 
 ## Implementation Sequence
 
-Each step lands in its own pull request, and the steps run in order. Once step 1 has landed, step 5 can run beside steps 2
-and 3, since it touches only the record. Step 4 needs step 2's marker removal.
-Step 6 needs steps 3 and 5. Step 7 runs last, on real hosts, after everything
-else has shipped. The plan's owner details each step from step 3 on once the
+Each step lands in its own pull request. Step 1 lands first. After it, step 5
+can run beside steps 2 and 3, since it touches only the record. Step 4 needs
+step 2's marker removal, and step 6 needs steps 3 and 5. Step 7 runs last, on
+real hosts, once steps 1 to 6 have merged and been released. The plan's owner details each step from step 3 on once the
 step before it reaches its terminal.
