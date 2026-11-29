@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   niwa dispatches background agent sessions and nothing deterministic watches
   them afterward. A session stopped on a prompt, a limit, an error or a dead
@@ -23,7 +23,7 @@ absorbed:
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-session-watcher](docs/briefs/BRIEF-session-watcher.md); carried in Absorbed Brief.
 
