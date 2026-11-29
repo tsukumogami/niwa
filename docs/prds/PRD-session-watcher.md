@@ -157,7 +157,9 @@ that a person can check against what the session did next.
   in which it gets any class other than working after a pass in which it was
   working, or its first pass if that is not working. Each stop is counted once,
   under the class that first pass gave it, can't tell included. The accuracy
-  figures in R19 and R26 count stops, never pass entries.
+  figures in R19 and R26 count stops, never pass entries. A pass in which R11
+  applies neither starts nor ends a stop; the next readable pass carries on
+  from the pass before it.
 - **R10. Can't tell.** When the sources a class rests on disagree, are missing,
   are unreadable, or carry a value the watcher doesn't recognise, the session
   is recorded as can't tell, with the reason. A class is never inferred from
@@ -190,7 +192,8 @@ that a person can check against what the session did next.
 - **R17. Bounded.** The record and everything stored beside it take no more
   than 64 MiB on disk per host. Pass entries for sessions that are working may
   be dropped first; every stop entry, planted-case entry and correction from
-  the last thirty days is kept.
+  the last thirty days is kept, and so is the last working entry before each
+  stop, so stop counts never change when entries are dropped.
 - **R18. Corrections.** A person can mark a recorded stop as wrongly classed,
   naming it by session id and the time of its stop entry, and naming the class
   they say is right. The correction is stored beside the record, never by
@@ -258,7 +261,8 @@ that a person can check against what the session did next.
       moment and from two workspaces on the host, and sees exactly one watcher
       process, with the same process id as before, and all six sessions in its
       record. They end five sessions and see the watcher still running for the
-      sixth.
+      sixth. A scripted run of ten dispatches started together, repeated
+      twenty times, never leaves more than one watcher process.
 - [ ] The reviewer kills the watcher's process while dispatched sessions exist,
       runs an unrelated niwa command, and sees it print that the watcher was
       missing and start it; the next pass is recorded within five minutes.
@@ -274,7 +278,8 @@ that a person can check against what the session did next.
       every pass until that run ends.
 - [ ] The reviewer makes the runner's session listing unreadable for one pass
       and sees every watched session recorded as can't tell for that pass, none
-      as stopped, finished or gone.
+      as stopped, finished or gone, no new stop counted for that pass, and the
+      watcher still running while those sessions stay can't tell.
 - [ ] With the watcher running, the reviewer has niwa remove a finished unit and
       sees it removed, with nothing of the watcher's named as a reason to keep
       it.
@@ -320,12 +325,14 @@ that a person can check against what the session did next.
       unchanged, the correction stored beside it, and the accuracy summary
       counting it. A reviewer with a record older than thirty days finds every
       classified stop and correction from the last thirty days still present
-      and the record's total size within the bound the design states.
+      and the record's total size under 64 MiB.
 - [ ] A reviewer replays a pass against a runner listing whose fields have
       been renamed and sees every affected session recorded as can't tell
       with the reason, and the runner version in the pass entry.
 - [ ] On a host with no koto installed, a reviewer runs the four throwaway
-      sessions above and sees the same classes recorded.
+      sessions above and sees the same classes recorded, and finds that
+      removing the watcher's record leaves the koto-derived states for those
+      sessions unchanged.
 - [ ] A reviewer replays the classifier over a captured set of source
       snapshots holding at least one example of every class in R9 (failed
       request, retired by the runner, turn ended waiting on someone, working,
@@ -349,6 +356,13 @@ that a person can check against what the session did next.
 - [ ] A reviewer checks the record's directory after a simulated thirty-one
       days of entries and finds it under 64 MiB with every stop, planted case
       and correction from the last thirty days present.
+- [ ] Over one hour with the watcher running, a reviewer finds no gap longer
+      than five minutes between consecutive pass entries, and finds a session
+      that sat at one permission prompt for the whole hour counted as one stop.
+- [ ] With the watcher killed, a reviewer triggers one of niwa's hidden hook
+      commands and sees the watcher started; tracing that command shows it
+      ran no other program for the check and read no file outside the host
+      and its workspaces.
 - [ ] Every criterion above that runs on a host passes on both a macOS host and
       a Linux host.
 
