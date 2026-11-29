@@ -1,0 +1,102 @@
+---
+schema: plan/v2
+status: Active
+execution_mode: single-pr
+split_mode_source: none
+tracking_level: none
+upstream: docs/designs/DESIGN-launch-free-space-floor.md
+milestone: "A launch under the free-space floor is refused"
+step_count: 9
+---
+
+# PLAN: A launch under the free-space floor is refused
+
+## Status
+
+Active
+
+## Scope Summary
+
+This plan adds an admission check to the launch path of `niwa dispatch` and `niwa create`. The check reads free disk on the volume that holds the workspace root and refuses the launch, with a reason and a way out, when free space is under a per-machine floor (15 GiB by default). It also fixes what the other provisioning paths do under the floor: `niwa watch` staging defers, the SessionStart provisioner warns and still provisions, and resume, reset and init are never refused.
+
+The check deletes nothing and leaves `niwa reap` unchanged. Every refusal, bypass under the floor, defer and warning leaves a line in one machine-local record. There's no ban on the bypass, and an automatic restore is never refused, held or deferred.
+
+## Decomposition Strategy
+
+Walking skeleton. Step 1 makes `niwa dispatch` refuse under a machine-set floor, end to end, on the real disk reading: the machine setting, the shared statfs reading, the admission check, the call after the opportunistic reap and the refusal on stderr, before anything is created. A functional scenario forces the refusal with a floor larger than any test disk (`disk_floor_gib = 1000000`), so no fake reading is needed.
+
+Each later step adds one visible answer on top of that path. The refusal grows a way out and a bypass, the settings widen to the workspace level, the off switch and a failed read, and then each remaining entry point gets its answer: create refuses, watch staging defers, the SessionStart provisioner warns. The machine-local record comes once every event it records exists, and the plan closes with the paths that are never refused and the guide.
+
+## Steps
+
+### Step 1: niwa dispatch under a machine floor is refused before anything is created
+
+**Goal**: Someone running `niwa dispatch` on a machine whose free disk is under the launch floor gets a refusal and no new instance, instead of a launch that may fail partway. The floor comes from the built-in 15 GiB default or from `[global.admission] disk_floor_gib` in the machine config. The reading is taken from the volume holding the workspace root, through a statfs helper that the mirror's free-space check also uses, and the check runs after the opportunistic reap.
+
+**Acceptance Criteria**:
+
+- [ ] With `[global.admission] disk_floor_gib = 1000000` in the machine config, `niwa dispatch "x"` exits non-zero and stderr opens with: `niwa: refused: free disk is under this machine's launch floor; nothing was created`
+- [ ] The refusal's next lines name the resource (`disk, volume holding <workspace root>`), the reading (`N.N GiB available`, one decimal) and the floor with its level, `machine` here and `built-in default` when no floor is set
+- [ ] The reading in the refusal is within 0.1 GiB of the `Available` column of `df -k <workspace root>` taken at the same time
+- [ ] After a refused dispatch, `niwa list` shows no new instance and no new instance directory exists under the workspace root
+- [ ] With no floor set and more than 15 GiB free, `niwa dispatch` behaves as before and prints no admission output on stderr or stdout
+- [ ] The mirror's free-space check before seeding still passes and fails as it did, now reading free space through the shared helper
+- [ ] A functional scenario sets `disk_floor_gib = 1000000` and asserts the non-zero exit, the opening refusal line and the absence of a new instance
+
+**Check**: In a scratch workspace, with a niwa built from this branch, add `[global.admission]` and `disk_floor_gib = 1000000` to the machine config. Run `niwa dispatch "x"` and look for a non-zero exit and a stderr that opens with the refusal line, with `floor:` naming the machine level. Run `niwa list` and confirm no new instance. Run `df -k` on the workspace root and confirm the reading is within 0.1 GiB of Available. Then remove the floor setting, confirm more than 15 GiB is free, and run `niwa dispatch "x"` again: it proceeds as today with no admission output. Run the new functional scenario and the mirror space tests.
+
+**Dependencies**: None
+
+**Files**: `internal/cli/dispatch.go`, `internal/mirror/space.go`, `internal/config/registry.go`, `internal/admission/`, `test/functional/features/dispatch.feature`
+
+### Step 2: The refusal names a way out and removes nothing
+
+**Goal**: When niwa refuses a launch because free disk is under the floor, the refusal now ends with a way-out block: the verdicts `niwa reap --verdict-only` would print, plus the workspace's own `[session.admission] way_out` hint when it sets one. Nothing is removed, and a launch over the floor does no extra work.
+
+**Acceptance Criteria**:
+
+- [ ] A refused launch prints, after the floor line, a block headed `way out (the opportunistic reap has already run; nothing here is removed):` followed by a `reap would remove:` list and a `reap keeps N instances:` list.
+- [ ] Each kept instance shows the check that kept it and its evidence, passed through the same scrub the reap verdicts use, and no line shows a size.
+- [ ] The verdicts end with the fixed line `run 'niwa reap --verdict-only' for every check and path.`
+- [ ] When the verdict pass cannot judge, the block says so and points at `niwa reap --verdict-only` instead of listing verdicts.
+- [ ] When the workspace sets `[session.admission] way_out` (for example `For caches and session transcripts, see docs/cleanup.md`), its text prints as one line after the fixed line, with control characters stripped, cut to 200 characters and scrubbed like the verdicts; when it is unset, no line follows the fixed line.
+- [ ] The refusal removes no instance, and `niwa list` is the same before and after.
+- [ ] A launch over the floor prints no way-out block and no other admission output, and goes ahead as it does today.
+
+**Check**: Set up one reapable instance and one kept instance (for example one with a live session), force the floor with `disk_floor_gib = 1000000` in the machine config, and set `way_out` in the workspace config to `For caches and session transcripts, see docs/cleanup.md` followed by a control character (such as an escape sequence) and enough text to pass 200 characters. Run `niwa list > before.txt`, then `niwa dispatch "x"`, then `niwa list > after.txt`. Look for: non-zero exit; a way-out block whose reap and keep entries match the output of `niwa reap --verdict-only`; the fixed `run 'niwa reap --verdict-only' ...` line, then a hint line with no control characters and at most 200 characters of the value; `before.txt` and `after.txt` identical. Remove `way_out` and dispatch again to see that the block ends at the fixed line. Lower the floor below free space and dispatch to see that no way-out block appears and the launch goes ahead. In a unit test, make the verdict pass report that it cannot judge and see the block say so and point at `niwa reap --verdict-only` with no verdict lists.
+
+**Dependencies**: Step 1
+
+**Files**: `internal/cli/reap.go`, `internal/cli/verdicts.go`, `internal/cli/pass.go`, `internal/cli/scrub_writer.go`, `internal/removal/`, `internal/config/`, `internal/cli/dispatch.go`
+
+### Step 3: --skip-admission launches past the floor and says so
+
+Under the floor `niwa dispatch --skip-admission` launches and prints the `admission bypassed` line; over the floor the flag prints nothing extra; the refusal names the flag.
+
+### Step 4: The floor resolves across levels, can be turned off, and fails open
+
+A workspace `[session.admission] disk_floor_gib` applies when the machine sets none, the machine value wins, `[global.admission] enabled = false` turns the check off, a negative floor is refused at load naming the key and file, and a failed reading prints the skip line and launches.
+
+### Step 5: niwa create refuses under the floor the same way
+
+`niwa create` under the floor refuses with the same block and honours `--skip-admission`, and `niwa create --json` prints no JSON document on a refusal.
+
+### Step 6: niwa watch --once defers a stageable PR under the floor
+
+Under the floor `niwa watch --once` prints the defer line for a stageable PR, records nothing for it and exits 0, a review it is already continuing goes on unaffected, and the next pass over the floor stages it.
+
+### Step 7: The SessionStart provisioner warns and still provisions under the floor
+
+Under the floor a background session started at the workspace root gets its instance and its session-start context carries the admission warning.
+
+### Step 8: Each refusal, bypass under the floor, defer and warning leaves a line in the machine-local record
+
+Each refusal, bypass under the floor, defer and warning appends one line holding time, command, event, resource, reading, floor and floor source, and never a path or session id, to a single append-only, owner-only, size-rotated file under ~/.niwa/; a bypass over the floor writes none, and a failed write changes no verdict.
+
+### Step 9: Resume, reset and init run under the floor untouched, and the guide states every entry point's answer
+
+Under the floor `niwa resume` restores a `destroy --keep-session` instance, `niwa reset` rebuilds and `niwa init` creates, all with no admission output, and `docs/guides/launch-admission.md` documents the settings, default, off switch, refusal, bypass and entry point table.
+
+## Implementation Sequence
+
+The steps run in order. After step 4, steps 5, 6 and 7 don't depend on each other and can be worked side by side; step 8 waits for all three, and step 9 comes last.
