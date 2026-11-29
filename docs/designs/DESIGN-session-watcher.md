@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   niwa needs a long-lived, host-level process that observes every session it
   dispatched, classifies stopped ones from what the runner exposes, says
@@ -9,14 +9,32 @@ problem: |
   such process today: every command is short-lived, the one reader of runner
   state reads a single file, and removal's finished-or-gone test isn't
   exposed for another caller.
+decision: |
+  A hidden `niwa observe run` process that niwa spawns detached for itself,
+  held to one per host by a lifetime flock under ~/.niwa/locks, started by
+  dispatch and restarted by any niwa command that finds watched-session
+  markers with no lock holder. Every 120 seconds it classifies each
+  dispatched session from the runner's listing, job state, transcript tail
+  and daemon log, calls anything that doesn't line up can't tell, reaches
+  finished and gone only through an exported removal verdict that reap also
+  calls, and appends change-only JSON Lines under ~/.niwa/observer/.
+rationale: |
+  The lock and markers make "one watcher, started by anything" cost one lock
+  probe and one directory read per command, with nothing installed. Sharing
+  one exported liveness verdict with reap keeps a single meaning of gone.
+  Change-only lines fit a two-minute cadence inside the size bound. Putting
+  the watcher in its own package with an import test, a two-vector exec
+  allowlist and data-only would-have actions lets a reviewer check that it
+  acts on nothing, where a runtime flag or a reap subprocess could not.
 upstream: docs/prds/PRD-session-watcher.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: session-watcher
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
