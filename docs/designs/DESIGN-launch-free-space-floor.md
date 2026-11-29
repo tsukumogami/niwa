@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Accepted
+status: Planned
 problem: |
   `niwa dispatch` starts a launch without reading the host first. On a
   machine that's short of disk it clones every repo in the new instance,
@@ -51,7 +51,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Accepted
+Planned
 
 The choices under Considered Options are decided. The three questions the
 proposal left open are answered under Settled Questions.
