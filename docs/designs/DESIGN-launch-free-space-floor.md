@@ -41,6 +41,7 @@ rationale: |
   reads as kept for a reason and not as space to reclaim. A failed read lets
   the launch through, the same way the mirror's space check does, because a
   broken statfs shouldn't stop every launch on the machine.
+upstream: docs/prds/PRD-launch-free-space-floor.md
 user_visible_surface: true
 decision_provenance: inline-resolved
 ---
