@@ -132,9 +132,13 @@ and reads that directory: markers present and lock free means the watcher is
 missing, so the command prints one line, spawns it and carries on. That's one
 lock probe and one directory read, with no subprocess. The watcher removes a
 session's marker when it records the session finished or gone. After a pass
-with no markers left it records a final pass, writes an `exiting` flag,
-rescans once, and exits. A checker that finds the lock held with the flag set
-treats the watcher as gone and spawns, and the new child waits for the lock.
+with no markers left it records a final pass, writes the flag file
+`~/.niwa/observer/exiting`, rescans once, and exits; a new watcher removes the
+flag once it holds the lock. A checker that finds the lock held with the flag
+set treats the watcher as gone and spawns, and the new child waits for the
+lock. A checker that spawns writes the time to `~/.niwa/observer/spawned` and
+doesn't spawn again within 60 seconds, so a watcher that crashes at start
+isn't respawned by every command.
 
 #### Alternatives Considered
 
@@ -324,6 +328,9 @@ three ways a reviewer can read:
 - Its only runner access is a two-method read-only interface, listing
   sessions and reading the version. The exec wrapper behind it refuses every
   argument vector besides `claude agents --json --all` and `claude --version`.
+  The one other program the watcher runs is removal's own process listing
+  (`lsof` on macOS; Linux reads `/proc`), reached only through the exported
+  verdict and the existing `removal.Env`, never from `internal/observe`.
 - Would-have actions are values in a closed list, with no code behind them.
 
 #### Alternatives Considered
@@ -374,7 +381,7 @@ never removes anything.
 
 ### Overview
 
-One host-level process reads three runner surfaces and niwa's own records.
+One host-level process reads four runner sources and niwa's own records.
 It writes only under `~/.niwa/observer/`. Commands keep it alive, and
 people read and annotate its record.
 
@@ -406,8 +413,9 @@ people read and annotate its record.
 - **`internal/observe/sources`** (new): the `state.json` reader (reusing
   `readJobStateChecked`'s no-follow, owner-checked, size-capped read), the
   transcript tail reader (last 64 KiB, error and turn-end line types only,
-  never message text), and the daemon log follower (saved byte offset,
-  rereads from zero when the file shrinks).
+  never message text), and the daemon log follower (byte offset saved in
+  `~/.niwa/observer/daemon-log.offset`, rereads from zero when the file
+  shrinks, keeps only lines naming a watched job id).
 - **`internal/removal`**: the exported liveness verdict described in
   Decision 4; reap switched to it.
 - **`internal/cli`**: the `niwa observe` command family (`status`, `log`,
@@ -418,9 +426,10 @@ people read and annotate its record.
 
 ### Key Interfaces
 
-- `removal.Liveness(ctx, env, unit, listing) Liveness`: one unit's verdict
-  from its session record, job entry and process tree, with no lock and no
-  file opened inside the instance.
+- `removal.Liveness(ctx, env, unit, procs) Liveness`: one unit's verdict
+  from its session record, job entry and process tree, where `procs` is a
+  process listing taken once per pass and shared by every unit, with no lock
+  and no file opened inside the instance.
 - `runner.Reader`, with `List(ctx) (Listing, error)` and
   `Version(ctx) (string, error)`; nothing else.
 - `observe.Classify(Snapshot) Reading`: a pure function from one session's
@@ -432,7 +441,7 @@ people read and annotate its record.
   process died), `forget` (finished, gone).
 - The marker: `{session_id, dispatch_id, workspace_root, instance,
   dispatched_at}`. Records: a pass line `{t, kind:"pass", pid, runner,
-  counts, unchanged}` and a session line `{t, kind:"session", session,
+  runner_path, counts, unchanged}` and a session line `{t, kind:"session", session,
   workspace, instance, sources, class, reason, would}`. A correction
   `{t, session, stop_t, class, note}`. A planted case `{t, session, class}`.
 
@@ -545,8 +554,9 @@ lifetime lock uses the existing flock helper, so a process that holds the lock
 without running the watcher can stop observation but can't make the watcher
 act.
 
-The only program the watcher executes is `claude`, and only as `agents --json
---all` and `--version`. It resolves that binary the way dispatch does, once at
+The only runner program the watcher executes is `claude`, and only as
+`agents --json --all` and `--version`; the only other program is removal's
+process listing, run through the existing removal code. It resolves that binary the way dispatch does, once at
 start and again when the runner upgrades, records the resolved path and
 version in each pass line, and refuses a binary that is group- or world-
 writable or owned by another user. It does not search a PATH inherited from
@@ -582,7 +592,8 @@ oldest data is compacted or deleted.
 
 - niwa has a resident process for the first time, which the keep-alive
   design deliberately avoided.
-- Five runner surfaces, two of them undocumented, change with runner
+- Four runner sources (the listing, job files, transcripts and the daemon
+  log), three of them undocumented, change with runner
   releases, and each change can raise the can't tell share until a fixture
   catches up.
 - Between a kill and the next niwa command, nothing watches. On a host where
