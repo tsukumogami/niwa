@@ -26,6 +26,32 @@ type Row struct {
 	State string
 	// WaitingFor names the dialog that stands, while one does.
 	WaitingFor string
+	// Unusable names the first field whose value was dropped at decode
+	// because it isn't a short word (see wordValue), or is "" when every
+	// field was kept. The field's value is then "", so nothing a worker can
+	// shape at length reaches the record.
+	Unusable string
+}
+
+// maxIDLen and maxWordLen bound what the watcher keeps of a row. Real ids are
+// a few dozen bytes and real status, state and waitingFor values a single
+// word, so anything longer isn't one the classifier knows anyway.
+const (
+	maxIDLen   = 128
+	maxWordLen = 64
+)
+
+// wordValue reports whether s is a value the watcher keeps from a word field:
+// at most maxWordLen bytes of ASCII letters, digits, spaces, '.', '_', ':'
+// and '-'. Spaces stay because waitingFor names a dialog in words.
+func wordValue(s string) bool {
+	if len(s) > maxWordLen {
+		return false
+	}
+	return !strings.ContainsFunc(s, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
+			r == ' ' || r == '.' || r == '_' || r == ':' || r == '-')
+	})
 }
 
 // Listing is one read of the runner's session listing.
@@ -111,6 +137,24 @@ func decodeRow(r json.RawMessage) (Row, error) {
 	for _, f := range []struct{ name, value string }{{"id", row.ID}, {"sessionId", row.SessionID}} {
 		if f.value != "" && !BareName(f.value) {
 			return Row{}, fmt.Errorf("%s is not a bare name", f.name)
+		}
+	}
+	// A value too long or odd to be one the classifier knows is dropped here
+	// rather than failing the listing: an error would make every session
+	// can't tell for the pass, so one worker could blind the watcher to all
+	// the others. The row itself reads can't tell, through Unusable.
+	if len(row.ID) > maxIDLen {
+		row.ID, row.Unusable = "", "id"
+	}
+	for _, f := range []struct {
+		name  string
+		value *string
+	}{{"status", &row.Status}, {"state", &row.State}, {"waitingFor", &row.WaitingFor}} {
+		if !wordValue(*f.value) {
+			*f.value = ""
+			if row.Unusable == "" {
+				row.Unusable = f.name
+			}
 		}
 	}
 	return row, nil

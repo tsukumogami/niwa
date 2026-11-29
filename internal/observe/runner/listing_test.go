@@ -38,6 +38,35 @@ func TestDecodeListingGoodShapes(t *testing.T) {
 	}
 }
 
+// TestDecodeListingDropsUnusableValues holds the decoder to dropping a value
+// a worker can grow without bound, marking the row instead of failing the
+// listing, so one row can't blind the watcher to every other session.
+func TestDecodeListingDropsUnusableValues(t *testing.T) {
+	long := strings.Repeat("x", maxWordLen+1)
+	for name, tc := range map[string]struct {
+		in   string
+		want Row
+	}{
+		"long status":      {`[{"id":"a","sessionId":"a-1","pid":4,"status":"` + long + `"}]`, Row{ID: "a", SessionID: "a-1", PID: 4, Unusable: "status"}},
+		"long state":       {`[{"id":"a","sessionId":"a-1","state":"` + strings.Repeat("y", 2<<20) + `"}]`, Row{ID: "a", SessionID: "a-1", Unusable: "state"}},
+		"odd waitingFor":   {`[{"id":"a","sessionId":"a-1","waitingFor":"a\nb"}]`, Row{ID: "a", SessionID: "a-1", Unusable: "waitingFor"}},
+		"quote in status":  {`[{"id":"a","sessionId":"a-1","status":"bu\"sy"}]`, Row{ID: "a", SessionID: "a-1", Unusable: "status"}},
+		"long id":          {`[{"id":"` + strings.Repeat("i", maxIDLen+1) + `","sessionId":"a-1","status":"busy"}]`, Row{SessionID: "a-1", Status: "busy", Unusable: "id"}},
+		"first one named":  {`[{"id":"a","sessionId":"a-1","status":"` + long + `","state":"` + long + `"}]`, Row{ID: "a", SessionID: "a-1", Unusable: "status"}},
+		"words at the cap": {`[{"id":"a","sessionId":"a-1","status":"` + long[1:] + `"}]`, Row{ID: "a", SessionID: "a-1", Status: long[1:]}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l, err := DecodeListing([]byte(tc.in))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(l.Rows) != 1 || !reflect.DeepEqual(l.Rows[0], tc.want) {
+				t.Fatalf("rows = %+v, want %+v", l.Rows, tc.want)
+			}
+		})
+	}
+}
+
 func TestDecodeListingBadShapes(t *testing.T) {
 	for name, in := range map[string]string{
 		"empty output":         ``,

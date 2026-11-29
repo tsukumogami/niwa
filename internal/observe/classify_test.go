@@ -30,6 +30,7 @@ func TestClassify(t *testing.T) {
 		"no row":             {Snapshot{Session: sessA}, ClassCantTell, ReasonNoRow},
 		"duplicate rows":     {Snapshot{Session: sessA, Rows: []runner.Row{row(1, "busy", "working"), row(2, "busy", "working")}}, ClassCantTell, ReasonDuplicateRows},
 		"unreadable listing": {Snapshot{Session: sessA, ListingUnreadable: true, Rows: []runner.Row{row(4242, "busy", "working")}}, ClassCantTell, ReasonListingUnreadable},
+		"unusable field":     {Snapshot{Session: sessA, Rows: []runner.Row{{SessionID: sessA, PID: 4242, Status: "busy", Unusable: "state"}}}, ClassCantTell, ReasonUnusableField},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := Classify(tc.snap)

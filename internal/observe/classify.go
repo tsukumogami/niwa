@@ -26,6 +26,9 @@ const (
 	// ReasonUnknownStatus: the row's status is a value the watcher doesn't
 	// know.
 	ReasonUnknownStatus = "unknown-status"
+	// ReasonUnusableField: the row carried a value too long or odd to be one
+	// the watcher knows, and the decoder dropped it.
+	ReasonUnusableField = "unusable-field"
 )
 
 // Snapshot is everything Classify reads for one session: the decoded source
@@ -42,7 +45,9 @@ type Snapshot struct {
 
 // Sources are the source values that decided a reading, kept in the record so
 // a person can check the class against them. They are the row's own scalar
-// fields, never free text.
+// fields, never free text: the decoder keeps a string field only when it is
+// a short word (runner.Row's Unusable names one it dropped), so a worker
+// can't grow a session line past what the record reader accepts.
 type Sources struct {
 	ID         string `json:"id,omitempty"`
 	PID        int    `json:"pid,omitempty"`
@@ -89,6 +94,8 @@ func Classify(s Snapshot) Reading {
 	row := s.Rows[0]
 	src := Sources{ID: row.ID, PID: row.PID, Status: row.Status, State: row.State, WaitingFor: row.WaitingFor}
 	switch {
+	case row.Unusable != "":
+		return cantTell(ReasonUnusableField, src)
 	case row.PID > 0 && row.Status == statusBusy:
 		return reading(ClassWorking, ReasonBusyLivePID, src)
 	case row.PID <= 0 || row.Status == "":

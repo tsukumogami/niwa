@@ -174,12 +174,16 @@ func (w *Watcher) Pass(ctx context.Context) error {
 
 // Run is the watcher process. It makes the observer tree private, takes the
 // host's lifetime lock (waiting up to cfg.LockWait) and holds it until ctx
-// ends. When another watcher holds the lock it returns nil at once after the
-// wait, so a racing start exits 0 and the watcher from before stays the
-// watcher. Holding the lock, it reads the runner version once, runs a pass
-// at once and then one every cfg.Interval until ctx ends, and returns nil
-// then. A pass that fails is reported to the log and the next one runs on
-// time.
+// ends. When the wait ends with another watcher still holding the lock, it
+// returns nil, so a racing start exits 0 and the watcher from before stays
+// the watcher. Holding the lock, it reads the runner version once, runs a
+// pass at once and then one every cfg.Interval until ctx ends, and returns
+// nil then. A pass that fails is reported to the log and the next one runs
+// on time.
+//
+// Nothing here removes a marker or ends the watcher when its last session is
+// gone: the design gives both to later steps, which first need the finished
+// and gone classes. Until then the watcher runs until it is signalled.
 func Run(ctx context.Context, cfg Config) error {
 	cfg = cfg.withDefaults()
 	if cfg.Reader == nil {
