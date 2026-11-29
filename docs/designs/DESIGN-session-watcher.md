@@ -154,9 +154,12 @@ with no markers left it records a final pass, writes the flag file
 `~/.niwa/observer/exiting`, rescans once, and exits; a new watcher removes the
 flag once it holds the lock. A checker that finds the lock held with the flag
 set treats the watcher as gone and spawns, and the new child waits for the
-lock. A checker that spawns writes the time to `~/.niwa/observer/spawned` and
-doesn't spawn again within 60 seconds, so a watcher that crashes at start
-isn't respawned by every command.
+lock. A checker that spawns writes the time to `~/.niwa/observer/spawned`,
+and a watcher deletes that file as soon as it holds the lock. A checker that
+finds the file present and under 60 seconds old doesn't spawn again, so a
+watcher that crashes before taking the lock isn't respawned by every command,
+while a watcher killed after it took the lock is restarted by the very next
+command, as PRD R4 requires.
 
 #### Alternatives Considered
 
@@ -223,7 +226,10 @@ Every class that says the session's process is gone needs removal's quiet
 tree verdict (Decision 4). A worker stopped with its test run still going is
 recorded as can't tell with reason `tree-busy`, never as finished. An
 unreadable or unparseable listing makes every session can't tell for that
-pass.
+pass: the pass line carries `unreadable: true`, its session lines carry
+reason `listing-unreadable`, and the summary skips that pass when it finds
+stops, so it neither starts nor ends one (PRD R9). The next readable pass is
+compared with the pass before the unreadable one.
 
 The watcher reads no koto record in this milestone. The koto liveness record
 isn't designed yet, so reading it would tie the watcher to a format that
@@ -282,6 +288,10 @@ or decisive source values changed. A session line holds the session id, the
 workspace and instance, the source values that decided the class, the class,
 the reason and the would-have action. A session's reading at any pass is its
 last session line at or before that pass, so every pass can be rebuilt.
+`niwa observe log` prints each pass entry rebuilt that way: the pass line
+followed by every watched session's current reading, with every field PRD
+R15 lists. On disk the unchanged readings are stored once, as the short ids
+on the pass line.
 
 At a 120-second interval with 100 sessions, pass lines of about 1 KB come to
 roughly 0.7 MiB a day, about 21 MiB over thirty days. Day files older than
@@ -412,7 +422,7 @@ people read and annotate its record.
         claude agents --json --all ────────────────────────────────┤
         ~/.claude/jobs/<id>/state.json, transcript tail ───────────┤ read only
         ~/.claude/daemon.log (from saved offset) ──────────────────┤
-        removal.Liveness(unit, listing) ───────────────────────────┤
+        removal.ReadLiveness(unit, procs) ─────────────────────────┤
                                                                    ▼
                                  ~/.niwa/observer/record/<day>.jsonl
  niwa observe correct / plant ─▶ corrections.jsonl, planted.jsonl
@@ -444,7 +454,7 @@ people read and annotate its record.
 
 ### Key Interfaces
 
-- `removal.Liveness(ctx, env, unit, procs) Liveness`: one unit's verdict
+- `removal.ReadLiveness(ctx, env, unit, procs) Liveness`: one unit's verdict
   from its session record, job entry and process tree, where `procs` is a
   process listing taken once per pass and shared by every unit, with no lock
   and no file opened inside the instance.

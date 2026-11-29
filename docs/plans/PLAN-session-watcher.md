@@ -122,7 +122,9 @@ fake is a local script, with no download and no network.
 
 **Goal**: The watcher stops guessing that a stopped session is finished.
 The liveness reading that reap uses moves behind one exported verdict in
-`internal/removal`, and both reap and the watcher call it. A session whose
+`internal/removal`, `removal.ReadLiveness`, and both reap and the watcher
+call it. This step also adds the transcript tail reader in
+`internal/observe/sources`, since finished needs a clean turn end. A session whose
 row is done, with no live pid, a clean turn end at its transcript's tail and
 a quiet tree, is recorded as finished; one
 with a process still running in its tree is recorded as can't tell with
@@ -171,14 +173,15 @@ process tree, with no network and no download.
 **Files**: `internal/removal/liveness.go`, `internal/removal/liveness_test.go`,
 `internal/removal/rule.go`, `internal/cli/reap.go`, `internal/cli/pass.go`,
 `internal/cli/job_state.go`, `internal/cli/session_records.go`,
-`internal/observe/`, `test/functional/features/session-watcher-finished.feature`
+`internal/observe/`, `internal/observe/sources/transcript.go`,
+`test/functional/features/session-watcher-finished.feature`
 
 **Type**: code
 
 **Complexity**: testable
 
 ### Step 3: every stop class is recorded, and anything unclear is recorded as can't tell
-Each stop class, gone included, is read from state.json, the transcript tail and the daemon log, with sources that disagree, unknown values or an unreadable source or listing recorded as can't tell, and the class list and its mapping to the four states kept in one table in `internal/observe` that matches the design's and is the one place the record, `niwa observe` help and the docs cite.
+Each stop class, gone included (gone through step 2's `removal.ReadLiveness`), is read from state.json, step 2's transcript tail reader and the daemon log, with sources that disagree, unknown values or an unreadable source or listing recorded as can't tell, and the class list, its mapping to the four states and each class's would-have action kept in one table in `internal/observe` that matches the design's and is the one place the record, `niwa observe` help and the docs cite.
 
 ### Step 4: any niwa command restarts a killed watcher, and the watcher ends on its own
 After a kill, the next niwa command of any kind starts a new watcher, and the watcher exits after its last watched session is finished or gone.

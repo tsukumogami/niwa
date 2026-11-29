@@ -219,10 +219,13 @@ that a person can check against what the session did next.
 - **R14. Host level, outside every instance.** The watcher's process runs
   from, and its record lives in, a host-level niwa location that is outside
   every workspace instance and every runner job directory.
-- **R15. Contents.** Each pass entry carries: when it ran; the watcher's
-  process id; the runner version; and for each session its id, its workspace
-  and instance, the values it read from each source that decided the class,
-  the class, the reason, and the would-have action.
+- **R15. Contents.** Each pass entry, as niwa prints it, carries: when it
+  ran; the watcher's process id; the runner version; and for each session its
+  id, its workspace and instance, the values it read from each source that
+  decided the class, the class, the reason, and the would-have action. On
+  disk, a session whose reading didn't change since the pass before may be
+  stored as a reference to its earlier entry, so long as niwa prints the
+  full entry.
 - **R16. Readable by a person.** The record is plain text, one entry per line,
   readable and searchable with standard tools, and niwa can print it filtered
   by session id, by a start time and an end time, or both.
@@ -381,7 +384,7 @@ that a person can check against what the session did next.
       with removal's own verdict in a dry run: no session is recorded finished
       or gone whose unit removal would keep for liveness or for a process in
       its tree.
-- [ ] A reviewer reads one pass entry and finds every field R15 lists, and
+- [ ] A reviewer prints one pass entry with niwa and finds every field R15 lists, and
       finds every session's would-have action drawn from the design's closed
       list, with leave alone on every can't tell and every stopped on purpose.
 - [ ] A reviewer kills the watcher with a signal it can't catch, leaving its
