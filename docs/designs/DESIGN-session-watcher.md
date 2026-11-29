@@ -91,19 +91,422 @@ What the code offers today:
 
 ## Considered Options
 
-Not written yet: a later /design phase replaces this line.
+### Decision 1: Process model and one per host
+
+Resolved inline.
+
+niwa has no resident process today, and the watcher has to start itself,
+stay one per host however many dispatches race, outlive the command that
+started it, stay out of every session's process tree, and come back after a
+kill when the next niwa command of any kind runs.
+
+Key assumptions:
+
+- `flock` behaves as `internal/filelock` already relies on, on the local file
+  systems `~/.niwa` lives on, on macOS and Linux.
+- A 120-second pass interval meets the PRD's five-minute bound and keeps the
+  record under its size limit (Decision 3).
+
+#### Chosen: A self-spawned `niwa observe run`, held single by a lifetime lock
+
+The command family is `niwa observe`, since `niwa watch` belongs to the
+pull-request review stager and "observe" names the one thing the process does.
+Its process entry is a hidden `niwa observe run`, which niwa spawns itself
+the way `startDetachedWorker` already spawns detached workers: `Setsid`,
+`Process.Release`, working directory `~/.niwa/observer/`, standard streams to
+`/dev/null` and its own log, no inherited descriptors, and an environment
+without the dispatch and session variables a dispatch sets.
+
+On start the child takes an exclusive `flock` on
+`~/.niwa/locks/o-observer.lock`, waiting up to five seconds, and holds it
+until it exits. A child that doesn't get it exits 0. Racing dispatches may
+each spawn a child, but only one gets the lock, and an already-running
+watcher keeps it, so the process from before stays the watcher. The kernel
+drops the lock when its holder dies, so nothing a killed watcher leaves
+behind blocks the next one, and no process id is ever trusted to mean a
+watcher is alive.
+
+Dispatch writes one marker per session into `~/.niwa/observer/watched/`.
+Every command, in `rootPersistentPreRun`, probes the lock without waiting
+and reads that directory: markers present and lock free means the watcher is
+missing, so the command prints one line, spawns it and carries on. That's one
+lock probe and one directory read, with no subprocess. The watcher removes a
+session's marker when it records the session finished or gone. After a pass
+with no markers left it records a final pass, writes an `exiting` flag,
+rescans once, and exits. A checker that finds the lock held with the flag set
+treats the watcher as gone and spawns, and the new child waits for the lock.
+
+#### Alternatives Considered
+
+**A launchd or systemd unit, or a timer.** Rejected: it installs something,
+which the PRD rules out, and it outlives the sessions it serves.
+
+**A goroutine inside each niwa command.** Rejected: it dies when the command
+returns.
+
+**A plain fork from the dispatching shell, without a new session.** Rejected:
+it dies with the session's process group, or lives inside the session's tree
+and keeps its unit from removal.
+
+**A pid file as the liveness test.** Rejected: a stale or reused pid reads as
+a live watcher, and the PRD forbids that.
+
+**Scanning every workspace's session mappings on every command.** Rejected:
+many file reads per command, which misses the 50 ms bound on a busy host.
+
+### Decision 2: The classifier, its sources, and the koto states
+
+Resolved inline.
+
+No single runner source tells a stuck session from a healthy one, and the
+record is only worth keeping if the classes are right or say they can't
+tell. The status-breadcrumbs work derives four states from koto and asked
+whether the watcher should read koto's liveness record first and fall back
+to runner events.
+
+Key assumptions:
+
+- The `waitingFor` values seen so far ("permission prompt", "sandbox
+  request", "input needed", "dialog open", "goal proposal") are the known
+  set; any other value is can't tell until a fixture adds it.
+- The runner's daemon log is append-only and readable by the same user.
+
+#### Chosen: Runner sources in a fixed order, removal's quiet tree for every gone-process class, one mapping to the koto states
+
+The watcher observes only sessions niwa dispatched: the watched markers,
+backfilled on start from each registered workspace's session mappings whose
+origin is dispatch. A person's own sessions are never read.
+
+Each pass reads the session listing once. For each watched session the
+listing row decides first; `state.json` corroborates; and only when the row
+shows no live turn does the watcher read the session's transcript tail and
+the daemon log to tell the kinds of stop apart. The evidence for each class:
+
+| Class | Evidence |
+|-------|----------|
+| working | live pid, `status` busy, `state` working |
+| waiting on a permission prompt | `status` waiting, `waitingFor` permission prompt or sandbox request |
+| waiting on a question dialog | `status` waiting, `waitingFor` input needed, dialog open or goal proposal |
+| turn ended waiting on someone | live pid, `status` idle, no `waitingFor`; split by `needsAsk` into asked and idle |
+| finished | `state` done, no live pid, clean turn end in the transcript, quiet tree |
+| stopped by a usage limit | no live pid, the transcript's last turn ends on the runner's rate-limit line, quiet tree |
+| stopped by a failed request | no live pid, the last turn ends on a server or request error line, quiet tree |
+| stopped on purpose | no live pid, the daemon log's settle for the job follows a kill, quiet tree |
+| retired by the runner | no live pid, the daemon log retires the job and then settles it done, quiet tree |
+| process died | the row's pid is no longer a live process, or the daemon log settles the job as crashed or adopts it dead, quiet tree |
+| gone | no row, no job entry, and removal's verdict is gone |
+| can't tell | anything else, including sources that disagree, an unknown value, an unreadable source, or a busy tree |
+
+Every class that says the session's process is gone needs removal's quiet
+tree verdict (Decision 4). A worker stopped with its test run still going is
+recorded as can't tell with reason `tree-busy`, never as finished. An
+unreadable or unparseable listing makes every session can't tell for that
+pass.
+
+The watcher reads no koto record in this milestone. The koto liveness record
+isn't designed yet, so reading it would tie the watcher to a format that
+doesn't exist, and classifying from runner events is the fallback the
+breadcrumbs work already asked for. The classifier keeps an optional second
+input for that record: once its format lands, a koto state that disagrees
+with the watcher's class turns the class into can't tell, and it can never
+supply a class on its own. The breadcrumbs side never reads the watcher's
+record. Their four names line up through one table:
+
+| Class | koto-derived state |
+|-------|--------------------|
+| working | working |
+| waiting on a permission prompt, waiting on a question dialog | stopped at a prompt for a person |
+| turn ended waiting on someone (both splits) | idle |
+| finished, both stopped-by kinds, stopped on purpose, retired, process died, gone | stopped |
+| can't tell | none; the record says unknown |
+
+#### Alternatives Considered
+
+**`state.json` alone, as today's reader does.** Rejected: it lags turn
+boundaries and calls every blocked session attached.
+
+**koto's liveness record first, runner events as the fallback.** Deferred,
+not refused: the record doesn't exist yet. The optional input is where it
+plugs in, and it can only weaken a class.
+
+**Observing every runner session on the host.** Rejected: a person's own
+sessions would add noise to the accuracy figures and put their activity in a
+record niwa has no business keeping. They never keep the watcher alive
+either.
+
+**Runner hooks.** Rejected: they need a settings change in every session's
+configuration, which is an install step, and they say nothing about a
+process that died.
+
+### Decision 3: The record
+
+Resolved inline.
+
+The record has to be plain text, one entry per line, filterable by session
+and time, bounded at 64 MiB with thirty days of stops kept, and it has to
+carry corrections and planted cases without anyone editing it.
+
+Key assumptions:
+
+- Only the lock holder appends to the record, so lines never interleave.
+
+#### Chosen: Daily JSON Lines files, full lines only on change
+
+The record lives in `~/.niwa/observer/record/`, one JSON Lines file per UTC
+day. Each pass writes one pass line: the time, the watcher's pid, the runner
+version, counts by class, and the short ids of sessions whose reading didn't
+change. Then it writes one session line for each session whose class, reason
+or decisive source values changed. A session line holds the session id, the
+workspace and instance, the source values that decided the class, the class,
+the reason and the would-have action. A session's reading at any pass is its
+last session line at or before that pass, so every pass can be rebuilt.
+
+At a 120-second interval with 100 sessions, pass lines of about 1 KB come to
+roughly 0.7 MiB a day, about 21 MiB over thirty days. Day files older than
+thirty days are deleted. If the total still exceeds 64 MiB, the oldest day
+files are compacted by dropping pass lines and keeping every session line,
+which keeps every stop and the working line before it. A torn last line from
+a killed watcher is skipped by readers and never rewritten.
+
+Corrections and planted cases are their own append-only files,
+`corrections.jsonl` and `planted.jsonl`, written only by a person's `niwa
+observe correct` and `niwa observe plant`. `niwa observe log` filters by
+session id and by time. `niwa observe summary` counts stops by the PRD's
+definition, from the session lines, and reports the four accuracy conditions.
+
+#### Alternatives Considered
+
+**A full line per session per pass.** Rejected: about 57 MiB a day at 100
+sessions and a 60-second interval, far past the size bound.
+
+**SQLite.** Rejected: not plain text, and a new dependency.
+
+**logfmt or free text.** Rejected: nested source values escape badly, and the
+summary and corrections need a reliable parse.
+
+**One file per session.** Rejected: thousands of small files, and a
+time-ordered read across them is slow.
+
+### Decision 4: Reaching removal's test, and not acting
+
+Resolved inline.
+
+The watcher's finished and gone come from removal's own test, which today is
+spread across unexported code in package `cli`. The watcher must also be
+unable to act and unable to keep a unit, in a way a reviewer can check.
+
+Key assumptions:
+
+- The reap pass's comparison of two process listings stays inside the pass;
+  the exported verdict is the single-read part it builds on.
+
+#### Chosen: One exported liveness verdict in `internal/removal`, a watcher package that can only read
+
+The session-record, job-entry and process-tree reading that `sessionState`,
+`rereadLiveness`, `instanceHasLiveJob`, `instanceHasRecordedSession` and
+`checkLiveness` do today moves behind one exported function in
+`internal/removal`. It returns the same Unknown, Gone, Live or Unreadable
+verdict for one unit and accepts a process listing taken once per pass, and
+the reap pass is switched to call it in the same change. That changes
+removal's call path, not its meaning, and the watcher never calls the koto
+gate beneath it.
+
+The function takes no instance lock and opens nothing inside an instance.
+The watcher's working directory, open files and children stay outside every
+instance and job directory, and its file-reading helper refuses any path
+inside a registered instance.
+
+The watcher itself is a new package, `internal/observe`, kept from acting
+three ways a reviewer can read:
+
+- A test fails the build if `internal/observe` imports any package that
+  stops, resumes, retasks, destroys, dispatches or attaches to a session.
+- Its only runner access is a two-method read-only interface, listing
+  sessions and reading the version. The exec wrapper behind it refuses every
+  argument vector besides `claude agents --json --all` and `claude --version`.
+- Would-have actions are values in a closed list, with no code behind them.
+
+#### Alternatives Considered
+
+**Copying the liveness logic into the watcher.** Rejected: two meanings that
+drift apart.
+
+**Running `niwa reap --dry-run` as a subprocess each pass.** Rejected: it
+takes instance locks, costs a process per pass, and a dry run's output isn't
+an interface.
+
+**Calling koto's session gate directly.** Rejected: the shared test is
+niwa's, and koto's call path is already changing.
+
+**A runtime flag that switches acting off.** Rejected: the code to act would
+still be linked in and reachable.
 
 ## Decision Outcome
 
-Not written yet: a later /design phase replaces this line.
+The watcher is `niwa observe run`, a detached process niwa starts for itself.
+It holds a lifetime lock that makes it one per host, works from
+`~/.niwa/observer/`, and exits after the last dispatched session it watches
+is finished or gone. Dispatch writes a marker and starts it. Every other
+command finds a missing watcher with one lock probe and one directory read,
+and starts it.
+
+Every 120 seconds it reads the runner's session listing once and classifies
+each dispatched session from the listing, `state.json`, the transcript tail
+and the daemon log, in that order. Anything that doesn't line up is can't
+tell. It reaches finished and gone only through removal's exported liveness
+verdict, the same code reap now calls. It writes daily JSON Lines files with
+full lines only when a reading changes, and people add corrections and
+planted cases through their own commands into files beside the record.
+
+The pieces depend on each other in one direction. The lock and the markers
+make "one watcher, started by anything" cheap. The exported verdict lets the
+classifier call a session gone without a second meaning of gone. The
+change-only record makes a two-minute cadence fit the size bound. And
+keeping the watcher in its own read-only package, with no acting code linked
+in, is what lets the PRD's "acts on nothing" be checked by reading the code
+instead of trusted.
+
+This supersedes the keep-alive design's daemon-free rule for this one
+process. The removal pass still runs inside niwa commands, and the watcher
+never removes anything.
 
 ## Solution Architecture
 
-Not written yet: a later /design phase replaces this line.
+### Overview
+
+One host-level process reads three runner surfaces and niwa's own records.
+It writes only under `~/.niwa/observer/`. Commands keep it alive, and
+people read and annotate its record.
+
+```
+ niwa dispatch ──writes marker──▶ ~/.niwa/observer/watched/<session>.json
+       │                                   ▲ removes on finished/gone
+       └─spawn if lock free─┐              │
+ any niwa command ──probe──▶ ~/.niwa/locks/o-observer.lock ◀─held─ niwa observe run
+                                                                   │  every 120 s
+        claude agents --json --all ────────────────────────────────┤
+        ~/.claude/jobs/<id>/state.json, transcript tail ───────────┤ read only
+        ~/.claude/daemon.log (from saved offset) ──────────────────┤
+        removal.Liveness(unit, listing) ───────────────────────────┤
+                                                                   ▼
+                                 ~/.niwa/observer/record/<day>.jsonl
+ niwa observe correct / plant ─▶ corrections.jsonl, planted.jsonl
+ niwa observe status / log / summary ◀── reads all of the above
+```
+
+### Components
+
+- **`internal/observe`** (new): the pass loop, the classifier, the record
+  writer and reader, and the summary. It imports only reading packages,
+  checked by a dependency test.
+- **`internal/observe/runner`** (new): the read-only runner interface and
+  its exec wrapper, with the two allowed argument vectors and listing decode
+  for every field the classifier uses. Unknown fields are kept as raw values
+  for the record.
+- **`internal/observe/sources`** (new): the `state.json` reader (reusing
+  `readJobStateChecked`'s no-follow, owner-checked, size-capped read), the
+  transcript tail reader (last 64 KiB, error and turn-end line types only,
+  never message text), and the daemon log follower (saved byte offset,
+  rereads from zero when the file shrinks).
+- **`internal/removal`**: the exported liveness verdict described in
+  Decision 4; reap switched to it.
+- **`internal/cli`**: the `niwa observe` command family (`status`, `log`,
+  `summary`, `correct`, `plant`, and hidden `run`); the spawn helper sharing
+  `startDetachedWorker`'s detach code; the missing check in
+  `rootPersistentPreRun`; and dispatch writing the marker and spawning.
+- **`internal/hostdir`**: the `observer/` directory and the lock name.
+
+### Key Interfaces
+
+- `removal.Liveness(ctx, env, unit, listing) Liveness`: one unit's verdict
+  from its session record, job entry and process tree, with no lock and no
+  file opened inside the instance.
+- `runner.Reader`, with `List(ctx) (Listing, error)` and
+  `Version(ctx) (string, error)`; nothing else.
+- `observe.Classify(Snapshot) Reading`: a pure function from one session's
+  source values to a class, a reason and a would-have action. A `Snapshot`
+  is the decoded values only, so captured snapshots replay without a runner.
+- Would-have actions, a closed list: `leave-alone` (working, turn ended,
+  stopped on purpose, retired, can't tell), `unstick-dialog` (both dialog
+  classes), `bring-back` (usage limit, after its reset time; failed request;
+  process died), `forget` (finished, gone).
+- The marker: `{session_id, dispatch_id, workspace_root, instance,
+  dispatched_at}`. Records: a pass line `{t, kind:"pass", pid, runner,
+  counts, unchanged}` and a session line `{t, kind:"session", session,
+  workspace, instance, sources, class, reason, would}`. A correction
+  `{t, session, stop_t, class, note}`. A planted case `{t, session, class}`.
+
+### Data Flow
+
+1. `niwa dispatch` writes the marker after the session mapping, then probes
+   the lock. If it's free it spawns `niwa observe run` and prints nothing
+   more; if the spawn fails it prints one line and the dispatch still
+   succeeds.
+2. The watcher takes the lock, backfills markers from registered workspaces'
+   dispatch mappings, reads the runner version, and runs a pass at once.
+3. Each pass: one listing read; one process listing when any session needs a
+   tree verdict; per session, the readings from Decision 2; full session
+   lines for changes and one pass line; markers removed for finished or gone.
+   The runner version is reread hourly and whenever the daemon log shows an
+   upgrade.
+4. With no markers left: final pass, `exiting` flag, one rescan, exit.
+5. Any later niwa command: probe and directory read, and if markers exist
+   with no watcher, one line, a spawn, then its own work.
 
 ## Implementation Approach
 
-Not written yet: a later /design phase replaces this line.
+### Phase 1: Removal's exported verdict
+
+Move the liveness reading into `internal/removal` behind one exported
+function and switch reap to it, with no change in what reap removes. It goes
+first because the classifier's finished and gone depend on it, and it stands
+alone as a refactor.
+
+Deliverables:
+
+- `internal/removal/liveness.go` and tests showing reap's decisions are
+  unchanged
+
+### Phase 2: Classifier and sources, offline
+
+The runner reader, the source readers and the pure classifier, tested by
+replaying captured snapshots for every class and every can't tell reason.
+Nothing runs on a host yet.
+
+Deliverables:
+
+- `internal/observe/runner`, `internal/observe/sources`, `observe.Classify`
+- the snapshot fixtures, including disagreeing, missing and unknown values
+
+### Phase 3: Record and the reading commands
+
+The record writer with daily files, retention and compaction, and `niwa
+observe log`, `status` and `summary`.
+
+Deliverables:
+
+- record writer and reader, `niwa observe log|status|summary`
+
+### Phase 4: The process, the lock and the start paths
+
+`niwa observe run`, the lifetime lock, markers, dispatch's spawn, the
+every-command check, the exiting handshake, and the no-act dependency test.
+This is the first phase that runs anything resident, and it only observes
+and records.
+
+Deliverables:
+
+- `niwa observe run`, the spawn helper, the root check, the dispatch marker
+- dependency and exec-allowlist tests
+
+### Phase 5: Corrections, planted cases and the accuracy check
+
+`niwa observe correct` and `plant`, the summary's four conditions, and a
+functional test that plants the known cases on a test host.
+
+Deliverables:
+
+- `niwa observe correct|plant`, summary conditions, functional scenarios
 
 ## Security Considerations
 
@@ -111,4 +514,35 @@ Not written yet: a later /design phase replaces this line.
 
 ## Consequences
 
-Not written yet: a later /design phase replaces this line.
+### Positive
+
+- Every host with a dispatched session gets one observer with nothing
+  installed, and a dead one comes back on the next niwa command.
+- The acting work gets a record it can judge host by host before it acts,
+  with corrections and planted cases built in.
+- Removal's liveness meaning is now one exported function that reap and the
+  watcher share.
+- "Acts on nothing" can be checked by reading three things, not trusted.
+
+### Negative
+
+- niwa has a resident process for the first time, which the keep-alive
+  design deliberately avoided.
+- Five runner surfaces, two of them undocumented, change with runner
+  releases, and each change can raise the can't tell share until a fixture
+  catches up.
+- Between a kill and the next niwa command, nothing watches. On a host where
+  no command runs after a reboot, nothing watches until one does.
+- The process scan for a tree verdict costs an `lsof` on macOS each pass in
+  which any stopped session is watched.
+
+### Mitigations
+
+- The watcher is read-only, single and self-ending, and its resident cost is
+  one listing read every two minutes.
+- Unknown values and shapes give can't tell, not a wrong class, and the
+  runner version on every pass ties a rise in can't tell to the release that
+  caused it.
+- Start at login is planned as an opt-in setting with the acting work. The
+  record shows the gaps, because pass times stop.
+- One process listing per pass is shared by every unit needing a verdict.

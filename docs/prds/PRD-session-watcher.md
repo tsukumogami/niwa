@@ -262,10 +262,11 @@ that a person can check against what the session did next.
 
 **Staying in step with koto**
 
-- **R23. One mapping.** Each class in R9 maps to exactly one of the four
+- **R23. One mapping.** Each class in R9 other than can't tell maps to exactly one of the four
   working states the koto status work derives: working, idle, stopped at a
   prompt for a person, stopped. The mapping is written down once, and both
-  niwa's record and its docs name the same one.
+  niwa's record and its docs name the same one. Can't tell maps to none of
+  them, and the record says the state is unknown.
 - **R24. No dependency either way.** The watcher runs, and gives the same
   classes, with no koto installed. Any koto record it reads is optional input:
   when it's missing or unreadable the watcher classifies from the runner
@@ -329,8 +330,8 @@ that a person can check against what the session did next.
       the four conditions in R26 fails that host. Each planted case is
       registered with niwa as planted, and the summary lists each one with
       the class it should get and the class it got.
-- [ ] A reviewer reads the class-to-state mapping and finds every class in R9
-      mapped to exactly one of working, idle, stopped at a prompt for a person,
+- [ ] A reviewer reads the class-to-state mapping and finds every class in R9 other than
+      can't tell mapped to exactly one of working, idle, stopped at a prompt for a person,
       or stopped, and finds niwa's record and docs naming the same mapping.
 - [ ] A reviewer checks the host for installed units and finds no launchd or
       systemd entry, timer or profile change made by niwa.
