@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   Once niwa dispatches a background session, nothing deterministic watches it.
   A session stopped on a prompt, a limit or a dead process is noticed only where
@@ -22,7 +22,7 @@ motivating_context: |
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
