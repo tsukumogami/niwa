@@ -96,18 +96,18 @@ type CheckSession struct {
 // declared in the order the document writes them; the omitempty ones are
 // present only for the states that carry them.
 type CheckDoc struct {
-	Schema             string       `json:"schema"`
-	State              CheckState   `json:"state"`
-	Reason             string       `json:"reason,omitempty"`
-	Binding            Binding      `json:"binding,omitempty"`
+	Schema             string        `json:"schema"`
+	State              CheckState    `json:"state"`
+	Reason             string        `json:"reason,omitempty"`
+	Binding            Binding       `json:"binding,omitempty"`
 	DispatchID         string        `json:"dispatch_id,omitempty"`
 	Session            *CheckSession `json:"session,omitempty"`
 	Parent             *CheckParent  `json:"parent,omitempty"`
-	Grant              []grantDoc   `json:"grant"`
-	Level              string       `json:"level,omitempty"`
-	LevelSource        string       `json:"level_source,omitempty"`
-	GrantCeilingSource string       `json:"grant_ceiling_source,omitempty"`
-	Points             []CheckPoint `json:"points,omitempty"`
+	Grant              []grantDoc    `json:"grant"`
+	Level              string        `json:"level,omitempty"`
+	LevelSource        string        `json:"level_source,omitempty"`
+	GrantCeilingSource string        `json:"grant_ceiling_source,omitempty"`
+	Points             []CheckPoint  `json:"points,omitempty"`
 
 	// grant is the bound grant as typed entries, which Text renders through
 	// GrantListText so the plain line reads like show's. Only CheckBound sets
