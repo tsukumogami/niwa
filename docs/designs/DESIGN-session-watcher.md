@@ -401,8 +401,8 @@ people read and annotate its record.
   checked by a dependency test.
 - **`internal/observe/runner`** (new): the read-only runner interface and
   its exec wrapper, with the two allowed argument vectors and listing decode
-  for every field the classifier uses. Unknown fields are kept as raw values
-  for the record.
+  for every field the classifier uses. Fields it doesn't use are dropped,
+  and an unknown value in a used field gives can't tell.
 - **`internal/observe/sources`** (new): the `state.json` reader (reusing
   `readJobStateChecked`'s no-follow, owner-checked, size-capped read), the
   transcript tail reader (last 64 KiB, error and turn-end line types only,
@@ -510,7 +510,61 @@ Deliverables:
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+The watcher is a resident process that runs as the user, reads state written
+by other programs, and keeps a thirty-day record. It acts on nothing, which
+limits what a wrong reading can cost, but it still handles untrusted input and
+stores data that people will read.
+
+Everything the watcher reads from the runner is treated as untrusted, because
+a worker can shape its own job directory, state file, transcript and the log
+lines about it. The state file is read with the existing checked rules: the
+job directory must be a real directory, the file is opened without following a
+symlink and without blocking, must be a regular file owned by the current
+user, and is size capped. The transcript tail and the daemon log get the same
+rules, with a per-pass cap on bytes read and on line length. The runner's
+listing is decoded against a fixed list of fields with a size limit. Session
+and job ids are accepted only as bare names, never as paths. Classes are
+decided from structured line types and the job id, not from message text, so a
+worker can't write words that move its own class. When any source is
+unreadable, oversized, malformed or in disagreement, the session is recorded
+as can't tell. Marker files are validated like any other input, and a marker's
+workspace is checked against the registry before anything is read for it.
+
+The watcher runs with the user's own privileges and signals no process. It
+creates `~/.niwa/observer/` and everything under it with mode 0700 directories
+and 0600 files, opens them without following symlinks, and refuses a tree that
+another user owns or that is more permissive. Its only writes are appends to
+the record, the corrections and planted files, marker removal, and retention
+pruning, all inside that directory. Its working directory, open files and
+children stay outside every instance and job directory, and its file helper
+refuses any path inside a registered instance. It starts with an allowlisted
+environment rather than a copy of the caller's, uses the resolved path of the
+running niwa binary when it spawns itself, and puts a timeout on each runner
+call and a time budget on each pass so a hung runner can't stall it. The
+lifetime lock uses the existing flock helper, so a process that holds the lock
+without running the watcher can stop observation but can't make the watcher
+act.
+
+The only program the watcher executes is `claude`, and only as `agents --json
+--all` and `--version`. It resolves that binary the way dispatch does, once at
+start and again when the runner upgrades, records the resolved path and
+version in each pass line, and refuses a binary that is group- or world-
+writable or owned by another user. It does not search a PATH inherited from
+whichever command happened to start it. The watcher adds no third-party
+dependency.
+
+The record holds session ids, workspace and instance paths, and the source
+values that decided each class. It never holds transcript text, prompts, tool
+input or output, saved launch options, or environment values. Listing rows and
+state files are reduced to an allowlist of scalar fields and bounded enum
+values before anything is stored, and values the classifier doesn't use are
+dropped rather than kept raw. Error text never quotes source content. Paths
+and ids still reveal project names and layout, so the record is for the user
+alone: the reading commands refuse a record tree that is not private, and
+anyone copying or backing up the home directory copies the record too.
+Corrections and planted cases are free text a person types and carry the same
+sensitivity. Retention is thirty days of stops and 64 MiB, after which the
+oldest data is compacted or deleted.
 
 ## Consequences
 
