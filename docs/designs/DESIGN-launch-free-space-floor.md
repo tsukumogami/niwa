@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Proposed
+status: Accepted
 problem: |
   `niwa dispatch` starts a launch without reading the host first. On a
   machine that's short of disk it clones every repo in the new instance,
@@ -24,9 +24,10 @@ decision: |
   15 GiB. `[global.admission] enabled = false` turns the check off for the
   machine. `niwa resume` and `niwa reset` never call the check, so a restore
   is never refused. `niwa watch` defers a PR it can't stage, and the
-  SessionStart provisioner warns instead of refusing. The check returns one
-  verdict per input, so memory joins later as a second input with its own
-  key.
+  SessionStart provisioner warns instead of refusing. Each refusal, bypass
+  under the floor, defer and warning appends one line to a machine-local
+  record under `~/.niwa/`. The check returns one verdict per input, so memory
+  joins later as a second input with its own key.
 rationale: |
   Every path that creates an instance reaches `Applier.Create`, but several
   of them can't refuse the way a terminal command can: the SessionStart hook
@@ -50,10 +51,10 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Proposed
+Accepted
 
-The choices under Considered Options are this design's proposal. Open
-Questions lists what it leaves undecided.
+The choices under Considered Options are decided. The three questions the
+proposal left open are answered under Settled Questions.
 
 ## Context and Problem Statement
 
@@ -551,36 +552,47 @@ above the current free space, which needs no full disk.
 The failed-read path (the skip line) can't be forced on a real machine without
 breaking statfs, so it's covered by unit tests through the helper's test seam.
 
-## Open Questions
+## Settled Questions
 
-These are proposals. The design works either way, and none of them is
-decided here.
+The proposal left three questions open. Each is answered here, and the
+answers bind the implementation.
 
-**Does a refusal or a bypass leave a record?** No niwa bypass leaves one
-today. Recommendation: yes, one line per refusal, bypass, defer and warning,
-appended to a machine-local file under `~/.niwa/`. Without a record nobody can
-tell how often the floor binds or how often people go around it, and
-per-machine floors can't be tuned from evidence. The alternative is no record
-in this version, with counts taken from the output that whoever launches
-already keeps.
+**Does a refusal or a bypass leave a record?** Yes. Each refusal, each
+bypass of a launch the floor would have refused, each defer and each warning
+appends one line to a single machine-local file under `~/.niwa/`. It's one
+file per machine, not one per workspace, because the floor belongs to the
+machine and some callers have no workspace yet. The file is written the way
+the mirror log is: append-only, readable only by its owner, rotated by size.
+A line carries the time, the command, the event, the resource, the reading,
+the floor and where the floor came from, and no paths or session ids. A
+`--skip-admission` passed while the reading is above the floor changes
+nothing and isn't recorded. A failed write to the record never changes the
+verdict or the launch. Without the record nobody can tell how often the
+floor binds or how often people go around it, and per-machine floors can't be
+tuned from evidence. Counting from the output whoever launches keeps was
+rejected: an agent that passes the flag keeps no such count.
 
-**Can a machine or a workspace forbid the bypass?** Recommendation: not in
-this version. The machine can already turn the check off, and a forbidden
-bypass would have to give a reason the person can act on, which the record
-above would help settle. The settings table leaves room for a key later.
+**Can a machine or a workspace forbid the bypass?** Not in this version. The
+machine can already turn the check off, and anyone who can write the machine
+config can lift a ban the same way, so a ban would hold only against a caller
+who can't edit that file. A forbidden bypass would also have to give a reason
+the person can act on, and the record above is the evidence that would
+settle what that reason is. A workspace can't forbid it either, for the same
+reason it can't turn the check off: the floor belongs to the machine. Whoever
+launches can still choose never to pass the flag. The settings table leaves
+room for a key later.
 
-**Does an automatic restore ever wait?** A future watcher that restores
-instances could hold a restore that's short of disk and try again later,
-instead of restoring at once. That conflicts with a restore never being
-refused. Recommendation: an automatic restore is a restore. It isn't refused
-or held, and any allowance for recent launches counts it.
+**Does an automatic restore ever wait?** No. An automatic restore is a
+restore: it's never refused, held or deferred, because a hold is a refusal
+with a retry and a restore is never refused. Any later allowance for recent
+launches counts a restore as load, and never gates it.
 
 ## Security Considerations
 
 - **The bypass is visible.** `--skip-admission` is a flag in the command line
   that asked for it and is printed in the output. An agent that runs
-  `niwa dispatch` can pass it, which is the main argument for the record in
-  Open Questions.
+  `niwa dispatch` can pass it, which is the main reason a bypass under the
+  floor is recorded (Settled Questions).
 - **Turning the check off is a machine write.** `enabled = false` lives in
   `~/.config/niwa/config.toml`. A session that can write that file can turn
   the check off. `docs/guides/ephemeral-session-instances.md` already lists
