@@ -15,7 +15,8 @@ goals: |
   on every pass, says "can't tell" whenever it can't, acts on nothing, never
   keeps a unit from removal, and leaves a record a person can read and score
   against the accuracy bar the acting work has to clear.
-upstream: docs/briefs/BRIEF-session-watcher.md
+absorbed:
+  - docs/briefs/BRIEF-session-watcher.md
 ---
 
 # PRD: session-watcher
@@ -23,6 +24,42 @@ upstream: docs/briefs/BRIEF-session-watcher.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-session-watcher](docs/briefs/BRIEF-session-watcher.md); carried in Absorbed Brief.
+
+The brief was folded into this PRD and has no separate file; the link above is the absorption record the document format requires, and the brief's content is the Absorbed Brief section below.
+
+## Absorbed Brief
+
+The brief framed the gap from the operator's side. niwa launches background
+sessions and then stops paying attention to them, so a session stopped on a
+prompt, a limit, an error or a dead process is caught only where a
+coordinator was told to run a watch script and the script exists. One worker
+sat on a permission prompt for about twelve hours with three messages queued
+behind it. Getting stuck sessions moving is the larger aim, but acting on a
+wrong reading does real harm, and no single runner source tells a stuck
+session from a healthy one, so the classification has to be observed and
+judged before anything acts on it.
+
+The outcome it set: on any host with only niwa installed, one watcher runs
+for as long as dispatched sessions exist, shared by every one of them,
+restarted by the next niwa command if it dies, with nobody setting up a timer
+or a service. It keeps one host-level record a person can read, pass by
+pass, of what each session looked like, its class, and what the watcher would
+have done. A session it can't read clearly is "can't tell", and a session is
+finished or gone only by removal's own test. It changes nothing, and never
+stands between removal and a finished unit, so whoever designs the acting
+work can judge the classes host by host from the record.
+
+Its six journeys (a fresh host getting a watcher without setup, many
+dispatches sharing one, a dead watcher coming back on the next command, a
+reviewer planting known stops, the accuracy check gating the acting work, and
+removal not held up by the watcher) are the user stories and acceptance
+criteria below. Its boundary is carried by the requirements and Out of
+Scope: acting on sessions, per-session facts, start at login, changes to
+removal's keep rule or the koto call beneath it, retiring the stopgap
+scripts and keep-alive, alerts and approvals, presence, and other hosts all
+stay out.
 
 ## Problem Statement
 
@@ -377,7 +414,7 @@ that a person can check against what the session did next.
 - **Start at login or after a reboot.** A later milestone offers it as an
   opt-in setting for sessions stopped by a restart when no niwa command
   follows.
-- **Removal's keep rule.** It is unchanged. The watcher reuses its
+- **Removal's keep rule and the koto call beneath it.** Both are unchanged. The watcher reuses its
   finished-or-gone test and feeds nothing into it.
 - **Retiring the coordinator watch scripts and the session-armed keep-alive.**
   Both stay until the acting work replaces them.
