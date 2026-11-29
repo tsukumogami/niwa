@@ -1,0 +1,33 @@
+Feature: niwa dispatch: free-disk launch floor
+  `niwa dispatch` reads free disk on the volume holding the workspace root and
+  refuses the launch, before creating anything, when it is under the machine's
+  floor. The scenarios force a refusal with a floor larger than any test disk,
+  so no fake reading is needed.
+
+  Design: docs/designs/DESIGN-launch-free-space-floor.md
+
+  @critical
+  Scenario: dispatch under a machine floor is refused and creates nothing
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given the niwa machine config global table contains:
+      """
+      admission.disk_floor_gib = 1000000
+      """
+    And a fake claude for dispatch with session "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    And I record the workspace root entries
+    When I run "niwa dispatch x --detach" from the workspace root
+    Then the exit code is not 0
+    And the stderr starts with "niwa: refused: free disk is under this machine's launch floor; nothing was created"
+    And the stderr contains "resource: disk, volume holding"
+    And the stderr contains "GiB available"
+    And the stderr contains "floor:    1000000 GiB (machine)"
+    And no dispatch instance remains
+    And the workspace root entries are unchanged

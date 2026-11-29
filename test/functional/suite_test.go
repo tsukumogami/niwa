@@ -80,29 +80,30 @@ func checkSandboxIsOutsideAnyRepo(root string) error {
 // testState holds per-scenario state. The Before hook resets it so each
 // scenario starts from a clean sandbox (fresh $HOME, fresh workspace root).
 type testState struct {
-	binPath         string               // absolute path to the niwa test binary
-	sandbox         string               // this scenario's sandbox dir (parent of homeDir/tmpDir/workspaceRoot)
-	homeDir         string               // sandboxed $HOME for this scenario (holds .niwa/, .bashrc, etc.)
-	tmpDir          string               // scenario-scoped $TMPDIR (writes landed here stay isolated)
-	workspaceRoot   string               // sandboxed directory where workspaces live
-	stdout          string               // last command's stdout
-	stderr          string               // last command's stderr
-	exitCode        int                  // last command's exit code
-	lastRunDuration time.Duration        // last command's wall time (runNiwa, runNiwaWithStdin)
-	inheritedPath   string               // when set, buildEnv puts this after the prepended dirs instead of the suite's own PATH
-	lineageTree     *lineageTreeState    // the named dispatches a lineage tree scenario keeps
-	remembered      *rememberedMapping   // a session mapping and the instances, kept to compare after a step
-	sandboxFiles    sandboxSnapshot      // files under the sandbox as last recorded (vault fallback leak checks)
-	shellPwd        string               // pwd reported by the last wrapped-shell run
-	generatedPrompt string               // the oversized prompt a spill scenario dispatched
-	shellStartPwd   string               // cwd the wrapped shell started in (for "did not change" assertions)
-	envOverrides    map[string]string    // per-scenario env var overrides (win over defaults)
-	gitServer       *localGitServer      // local bare-repo server for offline clone tests
-	repoURLs        map[string]string    // name → file:// URL for repos created by localGitServer
-	githubFake      *tarballFakeServer   // GitHub API fake (per-scenario; spawned lazily)
-	infisicalFake   *infisicalFakeServer // Infisical management REST double (per-scenario; spawned lazily)
-	pathPrefix      string               // dir prepended to $PATH for niwa subprocesses (e.g. a fake claude)
-	sharedBinDir    string               // dir always prepended to $PATH holding hermetic stubs (e.g. a fake infisical)
+	binPath             string               // absolute path to the niwa test binary
+	sandbox             string               // this scenario's sandbox dir (parent of homeDir/tmpDir/workspaceRoot)
+	homeDir             string               // sandboxed $HOME for this scenario (holds .niwa/, .bashrc, etc.)
+	tmpDir              string               // scenario-scoped $TMPDIR (writes landed here stay isolated)
+	workspaceRoot       string               // sandboxed directory where workspaces live
+	stdout              string               // last command's stdout
+	stderr              string               // last command's stderr
+	recordedRootEntries []string             // workspace root entry names as last recorded (admission scenarios)
+	exitCode            int                  // last command's exit code
+	lastRunDuration     time.Duration        // last command's wall time (runNiwa, runNiwaWithStdin)
+	inheritedPath       string               // when set, buildEnv puts this after the prepended dirs instead of the suite's own PATH
+	lineageTree         *lineageTreeState    // the named dispatches a lineage tree scenario keeps
+	remembered          *rememberedMapping   // a session mapping and the instances, kept to compare after a step
+	sandboxFiles        sandboxSnapshot      // files under the sandbox as last recorded (vault fallback leak checks)
+	shellPwd            string               // pwd reported by the last wrapped-shell run
+	generatedPrompt     string               // the oversized prompt a spill scenario dispatched
+	shellStartPwd       string               // cwd the wrapped shell started in (for "did not change" assertions)
+	envOverrides        map[string]string    // per-scenario env var overrides (win over defaults)
+	gitServer           *localGitServer      // local bare-repo server for offline clone tests
+	repoURLs            map[string]string    // name → file:// URL for repos created by localGitServer
+	githubFake          *tarballFakeServer   // GitHub API fake (per-scenario; spawned lazily)
+	infisicalFake       *infisicalFakeServer // Infisical management REST double (per-scenario; spawned lazily)
+	pathPrefix          string               // dir prepended to $PATH for niwa subprocesses (e.g. a fake claude)
+	sharedBinDir        string               // dir always prepended to $PATH holding hermetic stubs (e.g. a fake infisical)
 
 	// printedWorktreePath records the stdout of the last `niwa worktree
 	// from-hook` create dispatch (the bare absolute worktree path the hook

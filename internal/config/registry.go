@@ -174,6 +174,25 @@ type GlobalSettings struct {
 	// Principal accessor, so dispatch can refuse a bad value with the key
 	// and the file named.
 	Principal string `toml:"principal,omitempty"`
+	// Admission holds the machine's launch admission settings, read by
+	// `niwa dispatch` before it creates anything. Nil means none are set.
+	Admission *AdmissionSettings `toml:"admission,omitempty"`
+}
+
+// AdmissionSettings is [global.admission] in the machine config.
+type AdmissionSettings struct {
+	// DiskFloorGiB is this machine's free-disk floor in GiB. 0 (absent) means
+	// unset, so the built-in default applies.
+	DiskFloorGiB int `toml:"disk_floor_gib,omitempty"`
+}
+
+// AdmissionDiskFloorGiB returns the machine's disk floor in GiB, 0 when none
+// is set. A nil receiver is unset.
+func (g *GlobalConfig) AdmissionDiskFloorGiB() int {
+	if g == nil || g.Global.Admission == nil || g.Global.Admission.DiskFloorGiB < 0 {
+		return 0
+	}
+	return g.Global.Admission.DiskFloorGiB
 }
 
 // Principal returns the declared principal, "" when none is declared. A
