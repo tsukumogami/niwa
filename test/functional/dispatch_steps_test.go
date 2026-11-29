@@ -72,9 +72,12 @@ var dispatchInstanceNameRe = regexp.MustCompile(`\+[a-z0-9_]*-[0-9a-f]{8}$`)
 // state keeps the instance -- only deleting the session (its job entry gone)
 // makes a later reap reclaim it. A launch also leaves a `running` marker in the
 // job dir, standing for a live process: `agents` (the `--json --all` listing
-// destroy reads) reports a pid for a job while the marker is there, and stop
-// removes it. `rm <id>` deletes the job dir and appends its argv to
-// $HOME/claude-rm-argv. Any other invocation exits non-zero so a stray
+// destroy and the session watcher read) reports a pid for a job while the
+// marker is there, and stop removes it; each `agents` call appends a line to
+// $HOME/claude-agents-calls. `--version` prints a fixed version, which the
+// watcher records on every pass line. `rm <id>` deletes the job dir and
+// appends its argv to $HOME/claude-rm-argv. Any other invocation exits
+// non-zero so a stray
 // real code path fails loudly rather than silently hitting the network.
 func dispatchFakeClaudeScript(behaviour string) string {
 	pickSession := `  sid="${FAKE_CLAUDE_SESSION_ID:-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa}"`
@@ -138,9 +141,16 @@ case "$1" in
     fi
     exit 0
     ;;
+  --version)
+    printf '2.1.332 (Claude Code)\n'
+    exit 0
+    ;;
   agents)
     # claude agents --json --all: one row per job entry, with pid and status
     # only while the session's process is alive, as Claude Code reports them.
+    # Each call is logged with its cwd, so the session watcher scenarios can
+    # count passes and see where the listing was read from.
+    printf '%%s (cwd %%s)\n' "$*" "$(pwd)" >> "$HOME/claude-agents-calls"
     printf '['
     sep=''
     for st in "$HOME"/.claude/jobs/*/state.json; do

@@ -73,32 +73,32 @@ for everything else, with no stop classes yet.
 
 **Acceptance Criteria**:
 
-- [ ] After one `niwa dispatch`, exactly one `niwa observe run` process
+- [x] After one `niwa dispatch`, exactly one `niwa observe run` process
   exists (`pgrep -f "niwa observe run" | wc -l` prints 1), and
   `~/.niwa/observer/watched/<session>.json` exists for the dispatched
   session.
-- [ ] When six dispatches start at once, exactly one watcher process is
+- [x] When six dispatches start at once, exactly one watcher process is
   still running afterwards, and every process that lost the lock exited 0.
-- [ ] `niwa observe log --session <id>` prints a session line for that
+- [x] `niwa observe log --session <id>` prints a session line for that
   session with class `working` when the fake runner lists it as busy with a
   live pid, and a pass line carrying the runner version the fake reported.
-- [ ] When the fake runner lists the session with any other shape (a stopped
+- [x] When the fake runner lists the session with any other shape (a stopped
   row, an unknown `status` value, no row, or output that isn't valid JSON),
   the session line says `can't tell` and gives a reason, never a stop class
   or `working`.
-- [ ] The watcher's working directory is `~/.niwa/observer`, and none of its
+- [x] The watcher's working directory is `~/.niwa/observer`, and none of its
   open files or children lie inside any instance or job directory.
-- [ ] `go test ./internal/observe/...` fails with a message naming the
+- [x] `go test ./internal/observe/...` fails with a message naming the
   import when `internal/observe` imports a package that stops, resumes,
   retasks, destroys, dispatches or attaches a session, and passes without
   such an import.
-- [ ] The runner wrapper returns an error for every argument vector besides
+- [x] The runner wrapper returns an error for every argument vector besides
   `claude agents --json --all` and `claude --version`, and never starts the
   program for them (a test asserts the fake runner was not run).
-- [ ] When the watcher can't be spawned (for example the lock directory is
+- [x] When the watcher can't be spawned (for example the lock directory is
   unwritable), `niwa dispatch` still exits 0 with the session created and
   prints one extra line saying the watcher didn't start.
-- [ ] The watcher reads the listing once per pass however many sessions are
+- [x] The watcher reads the listing once per pass however many sessions are
   watched (the fake runner's call log shows one `agents` call for a pass
   with two watched sessions).
 

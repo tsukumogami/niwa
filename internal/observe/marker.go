@@ -1,0 +1,181 @@
+package observe
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/observe/runner"
+)
+
+// Marker is the file dispatch writes for each session the watcher is to
+// observe, watched/<session_id>.json. The watcher observes only the sessions
+// these name, so a person's own sessions are never read.
+type Marker struct {
+	SessionID     string    `json:"session_id"`
+	DispatchID    string    `json:"dispatch_id"`
+	WorkspaceRoot string    `json:"workspace_root"`
+	Instance      string    `json:"instance"`
+	DispatchedAt  time.Time `json:"dispatched_at"`
+}
+
+// markerMax bounds a marker read. A real one is a few hundred bytes.
+const markerMax = 64 << 10
+
+const markerSuffix = ".json"
+
+// validate refuses a marker whose ids aren't bare names or whose paths
+// aren't absolute and clean, so nothing read from one can name a path
+// elsewhere.
+func (m Marker) validate() error {
+	if !runner.BareName(m.SessionID) {
+		return errors.New("its session id is not a bare name")
+	}
+	if !runner.BareName(m.DispatchID) {
+		return errors.New("its dispatch id is not a bare name")
+	}
+	for _, p := range []struct{ name, value string }{{"workspace root", m.WorkspaceRoot}, {"instance", m.Instance}} {
+		if !filepath.IsAbs(p.value) || filepath.Clean(p.value) != p.value {
+			return fmt.Errorf("its %s is not an absolute, clean path", p.name)
+		}
+	}
+	if m.DispatchedAt.IsZero() {
+		return errors.New("it records no dispatch time")
+	}
+	return nil
+}
+
+// WriteMarker writes m into watchedDir as <session_id>.json, replacing an
+// earlier marker for the same session. The file is written beside its final
+// name and renamed into place, so a reader never sees half a marker, and is
+// created 0600. watchedDir must already exist; hostdir.EnsureObserverTree
+// makes it.
+func WriteMarker(watchedDir string, m Marker) error {
+	if err := m.validate(); err != nil {
+		return fmt.Errorf("not writing the marker for session %q: %w", m.SessionID, err)
+	}
+	m.DispatchedAt = m.DispatchedAt.UTC()
+	data, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(watchedDir, "."+m.SessionID+".tmp-*")
+	if err != nil {
+		return fmt.Errorf("writing the marker for session %s: %w", m.SessionID, err)
+	}
+	tmpPath := tmp.Name()
+	_, werr := tmp.Write(append(data, '\n'))
+	cerr := tmp.Close()
+	if werr == nil {
+		werr = cerr
+	}
+	if werr == nil {
+		werr = os.Rename(tmpPath, filepath.Join(watchedDir, m.SessionID+markerSuffix))
+	}
+	if werr != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("writing the marker for session %s: %w", m.SessionID, werr)
+	}
+	return nil
+}
+
+// ReadMarkers reads every marker in watchedDir, sorted by session id. A
+// missing directory holds none. Each marker that can't be used (not a regular
+// file of the user's, too large, not a marker, or naming another session than
+// its file name) is skipped and returned as an error, so one bad file never
+// stops the watcher from observing the rest. Names starting with a dot, which
+// WriteMarker uses while it writes, and names not ending in .json are not
+// markers and are passed over.
+func ReadMarkers(watchedDir string) ([]Marker, []error) {
+	entries, err := os.ReadDir(watchedDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, []error{fmt.Errorf("listing the watched sessions in %s: %w", watchedDir, err)}
+	}
+	var markers []Marker
+	var bad []error
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasPrefix(name, ".") || !strings.HasSuffix(name, markerSuffix) {
+			continue
+		}
+		m, err := readMarker(filepath.Join(watchedDir, name), strings.TrimSuffix(name, markerSuffix))
+		if err != nil {
+			bad = append(bad, fmt.Errorf("skipping the marker %q: %w", name, err))
+			continue
+		}
+		markers = append(markers, m)
+	}
+	sort.Slice(markers, func(i, j int) bool { return markers[i].SessionID < markers[j].SessionID })
+	return markers, bad
+}
+
+// readMarker reads one marker file without following a symlink or blocking on
+// a FIFO, and checks it names the session its file is named for.
+func readMarker(path, stem string) (Marker, error) {
+	data, err := readPrivateFile(path, markerMax)
+	if err != nil {
+		return Marker{}, err
+	}
+	var m Marker
+	if err := json.Unmarshal(data, &m); err != nil {
+		return Marker{}, errors.New("it is not a marker")
+	}
+	if err := m.validate(); err != nil {
+		return Marker{}, err
+	}
+	if m.SessionID != stem {
+		return Marker{}, errors.New("it names another session than its file name")
+	}
+	return m, nil
+}
+
+// readPrivateFile reads path, which must be a regular file the user owns, no
+// larger than max, opened without following a symlink and without blocking.
+func readPrivateFile(path string, max int64) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, fmt.Errorf("opening it (only a regular file is read, never through a symlink): %w", err)
+	}
+	defer f.Close()
+	if _, err := checkPrivateFile(f); err != nil {
+		return nil, err
+	}
+	data, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil {
+		return nil, fmt.Errorf("reading it: %w", err)
+	}
+	if int64(len(data)) > max {
+		return nil, fmt.Errorf("it is larger than %d bytes", max)
+	}
+	return data, nil
+}
+
+// checkPrivateFile refuses an open file unless it is a regular file the user
+// owns that no one else can read or write.
+func checkPrivateFile(f *os.File) (os.FileInfo, error) {
+	info, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("inspecting it: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("it is not a regular file (mode %s)", info.Mode().Type())
+	}
+	if !hostdir.OwnedByUser(info) {
+		return nil, errors.New("it is not owned by the current user")
+	}
+	if perm := info.Mode().Perm(); perm&0o077 != 0 {
+		return nil, fmt.Errorf("it has mode %04o, which others can reach; want 0600", perm)
+	}
+	return info, nil
+}

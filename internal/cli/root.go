@@ -64,6 +64,17 @@ func rootPersistentPreRun(cmd *cobra.Command, args []string) error {
 	if err := captureNiwaResponseFile(); err != nil {
 		return err
 	}
+	// The session watcher stops here: it needs the response file out of its
+	// environment, so the runner it starts can't write to it, and nothing
+	// else. Setup added below for the commands that act on workspaces must
+	// not run in it -- a check for a missing watcher, run by a watcher still
+	// waiting for the lock, would find the lock free and start another copy
+	// of itself. This is a branch rather than a hook of its own on observe
+	// run so that the root's hook stays the only one in the tree that needn't
+	// chain.
+	if cmd == observeRunCmd {
+		return nil
+	}
 	noColor = os.Getenv("NO_COLOR") != ""
 	return nil
 }

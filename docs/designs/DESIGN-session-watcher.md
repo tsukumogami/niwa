@@ -144,11 +144,16 @@ drops the lock when its holder dies, so nothing a killed watcher leaves
 behind blocks the next one, and no process id is ever trusted to mean a
 watcher is alive.
 
-Dispatch writes one marker per session into `~/.niwa/observer/watched/`.
-Every command, in `rootPersistentPreRun`, probes the lock without waiting
-and reads that directory: markers present and lock free means the watcher is
-missing, so the command prints one line, spawns it and carries on. That's one
-lock probe and one directory read, with no subprocess. The watcher removes a
+Dispatch writes one marker per Claude session into
+`~/.niwa/observer/watched/`. A Codex session gets none: the runner listing
+never shows it, so its marker would read can't tell on every pass and keep the
+watcher alive for nothing. Every command, in `rootPersistentPreRun`, probes
+the lock without waiting and reads that directory: markers present and lock
+free means the watcher is missing, so the command prints one line, spawns it
+and carries on. That's one lock probe and one directory read, with no
+subprocess. `niwa observe run` skips this check: it's the watcher, and while
+it waits for the lock it would otherwise find the lock free and spawn another
+copy of itself. The watcher removes a
 session's marker when it records the session finished or gone. After a pass
 with no markers left it records a final pass, writes the flag file
 `~/.niwa/observer/exiting`, rescans once, and exits; a new watcher removes the
@@ -308,8 +313,8 @@ definition, from the session lines, and reports the four accuracy conditions.
 
 #### Alternatives Considered
 
-**A full line per session per pass.** Rejected: about 57 MiB a day at 100
-sessions and a 60-second interval, far past the size bound.
+**A full line per session per pass.** Rejected: about 28 MiB a day at 100
+sessions and a 120-second interval, far past the size bound.
 
 **SQLite.** Rejected: not plain text, and a new dependency.
 
@@ -438,8 +443,12 @@ people read and annotate its record.
   its exec wrapper, with the two allowed argument vectors and listing decode
   for every field the classifier uses. Fields it doesn't use are dropped,
   and an unknown value in a used field gives can't tell.
-- **`internal/observe/sources`** (new): the `state.json` reader (reusing
-  `readJobStateChecked`'s no-follow, owner-checked, size-capped read), the
+- **`internal/jobstate`** (new): the no-follow, owner-checked, size-capped
+  `state.json` read that `readJobStateChecked` used to do inside package
+  cli. It moves below cli so the watcher can use it without importing a
+  package that acts; cli keeps its own decode on top of it.
+- **`internal/observe/sources`** (new): the `state.json` reader (through
+  `internal/jobstate`), the
   transcript tail reader (last 64 KiB, error and turn-end line types only,
   never message text), and the daemon log follower (byte offset saved in
   `~/.niwa/observer/daemon-log.offset`, rereads from zero when the file
@@ -447,8 +456,10 @@ people read and annotate its record.
 - **`internal/removal`**: the exported liveness verdict described in
   Decision 4; reap switched to it.
 - **`internal/cli`**: the `niwa observe` command family (`status`, `log`,
-  `summary`, `correct`, `plant`, and hidden `run`); the spawn helper sharing
-  `startDetachedWorker`'s detach code; the missing check in
+  `summary`, `correct`, `plant`, and hidden `run`); the spawn helper, which
+  detaches the way `startDetachedWorker` does (a new session, the process
+  released) but runs in `~/.niwa/observer` and logs there, never in an
+  instance; the missing check in
   `rootPersistentPreRun`; and dispatch writing the marker and spawning.
 - **`internal/hostdir`**: the `observer/` directory and the lock name.
 
@@ -469,13 +480,15 @@ people read and annotate its record.
   process died), `forget` (finished, gone).
 - The marker: `{session_id, dispatch_id, workspace_root, instance,
   dispatched_at}`. Records: a pass line `{t, kind:"pass", pid, runner,
-  runner_path, counts, unchanged}` and a session line `{t, kind:"session", session,
+  runner_path, counts, unchanged, unreadable}`, where `unreadable` is true
+  only when that pass couldn't read the listing and every session read can't
+  tell, and a session line `{t, kind:"session", session,
   workspace, instance, sources, class, reason, would}`. A correction
   `{t, session, stop_t, class, note}`. A planted case `{t, session, class}`.
 
 ### Data Flow
 
-1. `niwa dispatch` writes the marker after the session mapping, then probes
+1. `niwa dispatch` writes a Claude session's marker after the session mapping, then probes
    the lock. If it's free it spawns `niwa observe run` and prints nothing
    more; if the spawn fails it prints one line and the dispatch still
    succeeds.

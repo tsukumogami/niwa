@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/agent"
@@ -46,6 +47,33 @@ func TestMain(m *testing.M) {
 	// anchor set it themselves.
 	os.Unsetenv("CLAUDE_PROJECT_DIR")
 	os.Exit(runWithAgentStubs(m))
+}
+
+// observerSpawns records each home the stubbed spawnObserver was asked to
+// start a watcher for.
+var observerSpawns struct {
+	sync.Mutex
+	homes []string
+}
+
+func recordObserverSpawn(home string) error {
+	observerSpawns.Lock()
+	defer observerSpawns.Unlock()
+	observerSpawns.homes = append(observerSpawns.homes, home)
+	return nil
+}
+
+// observerSpawnsFor counts the recorded watcher starts for home.
+func observerSpawnsFor(home string) int {
+	observerSpawns.Lock()
+	defer observerSpawns.Unlock()
+	n := 0
+	for _, h := range observerSpawns.homes {
+		if h == home {
+			n++
+		}
+	}
+	return n
 }
 
 // preStubHome and preStubPath are HOME and PATH as the test binary started with,
@@ -106,6 +134,11 @@ func runWithAgentStubs(m *testing.M) int {
 			return 1
 		}
 	}
+
+	// A dispatch that succeeds starts the host's session watcher, which here
+	// would be this test binary run as `observe run`, outliving the test.
+	// Record the start instead; a test that wants to see it reads the record.
+	spawnObserver = recordObserverSpawn
 
 	code := m.Run()
 
