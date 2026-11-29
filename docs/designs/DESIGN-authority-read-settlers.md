@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Proposed
+status: Accepted
 problem: |
   `niwa authority check` tells a bound session, per decision point, who
   settles a step, but gives a root or record-unusable session no per-point
@@ -33,7 +33,7 @@ upstream: docs/prds/PRD-authority-grants.md
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context and Problem Statement
 
