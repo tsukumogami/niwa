@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   niwa dispatches background agent sessions and nothing deterministic watches
   them afterward. A session stopped on a prompt, a limit, an error or a dead
@@ -22,7 +22,7 @@ upstream: docs/briefs/BRIEF-session-watcher.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
