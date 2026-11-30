@@ -1,0 +1,265 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/spf13/cobra"
+
+	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/clidoc"
+)
+
+// The --json tests run the golden cases again with the flag: the document on
+// standard output is new, and standard error and the exit code must be the
+// flagless run's.
+
+// retaskJSONDoc decodes a niwa.retask/v1 document.
+type retaskJSONDoc struct {
+	Schema       string         `json:"schema"`
+	Session      clidoc.Session `json:"session"`
+	StoppedFirst bool           `json:"stopped_first"`
+}
+
+// wantRetaskReason is the reason a case's refusal document carries: its
+// state word, failed for the resolver's refusal and usage for the prompt and
+// argument-count errors.
+func wantRetaskReason(c retaskGoldenCase) string {
+	switch {
+	case c.word != "":
+		return c.word
+	case c.outside:
+		return clidoc.ReasonFailed
+	}
+	return clidoc.ReasonUsage
+}
+
+func TestRetaskJSONDelivered(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		mod     func(*retaskFixture, *retaskSetup)
+		stopped bool
+	}{
+		{"live idle worker", nil, true},
+		{"stopped worker", func(_ *retaskFixture, s *retaskSetup) { s.Session.Alive = false }, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rf := newRetaskFixture(t, c.mod)
+			stdout, stderr, code, err := runRetaskCommandLine(t, []string{"--" + retaskJSONFlag, resumeTestInstance, retaskTestPrompt})
+			if err != nil || code != 0 {
+				t.Fatalf("retask --json: exit %d, %v\nstderr:\n%s", code, err, stderr)
+			}
+			if stderr != "" {
+				t.Errorf("standard error = %q, want nothing", stderr)
+			}
+			if !strings.HasPrefix(stdout, `{"schema":"`+clidoc.KindRetask+`",`) {
+				t.Errorf("document doesn't start with its schema: %q", stdout)
+			}
+			if !strings.HasSuffix(stdout, "}\n") || strings.Count(stdout, "\n") != 1 {
+				t.Errorf("want one document on one line ending in a newline, got %q", stdout)
+			}
+			for _, human := range []string{"Retasked session", "instance:", "claude attach"} {
+				if strings.Contains(stdout, human) {
+					t.Errorf("--json printed the human line %q: %q", human, stdout)
+				}
+			}
+
+			var raw map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(stdout), &raw); err != nil {
+				t.Fatalf("decode: %v\n%s", err, stdout)
+			}
+			if keys := slices.Sorted(maps.Keys(raw)); !slices.Equal(keys, []string{"schema", "session", "stopped_first"}) {
+				t.Errorf("document members %q, want schema, session and stopped_first", keys)
+			}
+			var doc retaskJSONDoc
+			if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+				t.Fatalf("decode: %v\n%s", err, stdout)
+			}
+			want := clidoc.Session{
+				DispatchID:    resumeTestDispatchID,
+				SessionID:     resumeTestSessionID,
+				ShortID:       retaskTestShort,
+				SessionName:   resumeTestName,
+				InstanceName:  resumeTestInstance,
+				InstancePath:  rf.instancePath(),
+				WorkspaceRoot: rf.root,
+				Agent:         string(agent.AgentClaude),
+			}
+			if doc.Session != want {
+				t.Errorf("session = %+v, want %+v", doc.Session, want)
+			}
+			if doc.StoppedFirst != c.stopped {
+				t.Errorf("stopped_first = %v, want %v", doc.StoppedFirst, c.stopped)
+			}
+		})
+	}
+}
+
+func TestRetaskJSONRefusals(t *testing.T) {
+	for _, c := range retaskGoldenCases() {
+		if c.name == "delivered" {
+			continue
+		}
+		t.Run(c.name, func(t *testing.T) {
+			// Each run gets its own fixture; the flagless one is torn down
+			// before the --json one starts.
+			var flagless string
+			t.Run("flagless", func(t *testing.T) {
+				_, flagless = runRetaskGoldenCase(t, c)
+			})
+			t.Run("json", func(t *testing.T) {
+				rf := newRetaskFixture(t, func(rf *retaskFixture, s *retaskSetup) {
+					if c.mod != nil {
+						c.mod(t, rf, s)
+					}
+				})
+				if c.before != nil {
+					c.before(t, rf)
+				}
+				if c.outside {
+					chdir(t, canonicalTempDir(t))
+				}
+				args := c.commandLine()
+				stdout, stderr, code, err := runRetaskCommandLine(t, append([]string{"--" + retaskJSONFlag}, args...))
+				if err == nil || code != 1 {
+					t.Fatalf("retask --json: exit %d, %v; want a refusal exiting 1", code, err)
+				}
+				// Standard error and the exit code are the flagless run's.
+				if got := rf.normalizeGolden(retaskGoldenText(code, "", stderr)); got != flagless {
+					t.Errorf("--json printed and exited:\n%s\nwithout the flag:\n%s", got, flagless)
+				}
+
+				doc := decodeRefusal(t, []byte(stdout))
+				if doc.Command != verbRetask {
+					t.Errorf("command = %q, want %q", doc.Command, verbRetask)
+				}
+				if want := map[string]string{"target": args[0]}; !maps.Equal(doc.Request, want) {
+					t.Errorf("request = %q, want %q", doc.Request, want)
+				}
+				if want := wantRetaskReason(c); doc.Reason != want {
+					t.Errorf("reason = %q, want %q", doc.Reason, want)
+				}
+				if doc.Detail == "" {
+					t.Error("the refusal document carries no detail")
+				}
+			})
+		})
+	}
+}
+
+// TestRetaskJSONRefusalsCoverEveryWord checks the refusal table reaches each
+// state word as its reason, so a word reported as failed can't pass unseen.
+func TestRetaskJSONRefusalsCoverEveryWord(t *testing.T) {
+	reasons := map[string]bool{}
+	for _, c := range retaskGoldenCases() {
+		if c.name != "delivered" {
+			reasons[wantRetaskReason(c)] = true
+		}
+	}
+	for _, w := range retaskStateWords {
+		if !reasons[w] {
+			t.Errorf("no --json refusal case expects reason %s", w)
+		}
+		if clidoc.ReasonWord(w) != w {
+			t.Errorf("state word %s isn't in the closed set of reasons", w)
+		}
+	}
+	for _, w := range []string{clidoc.ReasonUsage, clidoc.ReasonFailed} {
+		if !reasons[w] {
+			t.Errorf("no --json refusal case expects reason %s", w)
+		}
+	}
+}
+
+// TestRetaskJSONReturnsTheSameError checks --json changes nothing about the
+// error retask returns, which is what cli.Execute prints and exits on.
+func TestRetaskJSONReturnsTheSameError(t *testing.T) {
+	t.Run("emitter", func(t *testing.T) {
+		in := workerRefuse(verbRetask, "t", retaskBusy, "the worker is mid-turn")
+		var inRefusal *workerRefusal
+		if !errors.As(in, &inRefusal) {
+			t.Fatalf("workerRefuse returned %T, want a *workerRefusal", in)
+		}
+		var out bytes.Buffer
+		got := emitRefusalIfJSON(true, &out, verbRetask, map[string]string{"target": "t"}, in)
+		var gotRefusal *workerRefusal
+		if got != in || !errors.As(got, &gotRefusal) || gotRefusal != inRefusal {
+			t.Fatalf("returned %v, want the same *workerRefusal", got)
+		}
+		if doc := decodeRefusal(t, out.Bytes()); doc.Reason != retaskBusy {
+			t.Errorf("reason = %q, want %q", doc.Reason, retaskBusy)
+		}
+	})
+
+	run := func(t *testing.T, jsonOut bool, prompt string) error {
+		t.Helper()
+		cmd := &cobra.Command{}
+		cmd.Flags().Bool(retaskJSONFlag, jsonOut, "")
+		cmd.SetOut(&bytes.Buffer{})
+		cmd.SetErr(&bytes.Buffer{})
+		cmd.SetContext(context.Background())
+		return runRetask(cmd, []string{resumeTestInstance, prompt})
+	}
+	t.Run("state word", func(t *testing.T) {
+		newRetaskFixture(t, func(_ *retaskFixture, s *retaskSetup) {
+			s.Session.Status, s.Session.State, s.Session.Tempo = "busy", "working", "active"
+		})
+		err := run(t, true, retaskTestPrompt)
+		var wr *workerRefusal
+		if !errors.As(err, &wr) || wr.State != retaskBusy {
+			t.Fatalf("retask --json returned %v, want the busy *workerRefusal", err)
+		}
+	})
+	t.Run("prompt", func(t *testing.T) {
+		newRetaskFixture(t, nil)
+		plain, withJSON := run(t, false, "   "), run(t, true, "   ")
+		if plain == nil || withJSON == nil || plain.Error() != withJSON.Error() {
+			t.Fatalf("prompt refusal %v with --json, %v without", withJSON, plain)
+		}
+		var ue *retaskUsageError
+		if errors.As(withJSON, &ue) {
+			t.Error("--json returned the usage wrapper; it must return the prompt refusal itself")
+		}
+		if _, code := executeOutcome(withJSON); code != 1 {
+			t.Errorf("prompt refusal exits %d under --json, want 1", code)
+		}
+	})
+}
+
+func TestRetaskUsageErrorReason(t *testing.T) {
+	inner := resumeRefusal(verbRetask, "t", "the prompt must not be empty")
+	err := &retaskUsageError{err: inner}
+	if err.Error() != inner.Error() {
+		t.Errorf("text %q, want the held error's %q", err.Error(), inner.Error())
+	}
+	if errors.Unwrap(err) != nil {
+		t.Error("retaskUsageError unwraps; the document would read the held refusal's empty state")
+	}
+	var out bytes.Buffer
+	_ = emitRefusalIfJSON(true, &out, verbRetask, map[string]string{"target": "t"}, err)
+	if doc := decodeRefusal(t, out.Bytes()); doc.Reason != clidoc.ReasonUsage {
+		t.Errorf("reason = %q, want %q", doc.Reason, clidoc.ReasonUsage)
+	}
+}
+
+func TestRetaskJSONFlagRegistered(t *testing.T) {
+	f := retaskCmd.Flags().Lookup(retaskJSONFlag)
+	if f == nil {
+		t.Fatalf("retask has no --%s flag", retaskJSONFlag)
+	}
+	if f.Value.Type() != "bool" || f.DefValue != "false" {
+		t.Errorf("--%s is a %s defaulting to %q, want a boolean that defaults to off", retaskJSONFlag, f.Value.Type(), f.DefValue)
+	}
+	if f.Hidden {
+		t.Errorf("--%s is hidden; retask --help must list it", retaskJSONFlag)
+	}
+	if !strings.Contains(retaskCmd.Flags().FlagUsages(), "--"+retaskJSONFlag) {
+		t.Errorf("retask's flag usage doesn't list --%s", retaskJSONFlag)
+	}
+}

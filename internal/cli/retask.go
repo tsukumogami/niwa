@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -27,13 +28,18 @@ import (
 // retaskInterruptFlag is the flag that lets retask stop a worker mid-turn.
 const retaskInterruptFlag = "interrupt"
 
+// retaskJSONFlag is the flag that makes retask print a document on standard
+// output instead of its human lines.
+const retaskJSONFlag = "json"
+
 func init() {
 	retaskCmd.Flags().Bool(retaskInterruptFlag, false, "stop a worker that is in the middle of a turn and wake it in place, instead of refusing it as busy")
+	retaskCmd.Flags().Bool(retaskJSONFlag, false, "print a niwa.retask/v1 document, or a niwa.refusal/v1 document on a refusal")
 	rootCmd.AddCommand(retaskCmd)
 }
 
 var retaskCmd = &cobra.Command{
-	Use:   "retask [--interrupt] <target> <prompt>",
+	Use:   "retask [--interrupt] [--json] <target> <prompt>",
 	Short: "Hand a dispatched worker its next task in the same session",
 	Long: `Hand a worker niwa dispatch launched its next task, in the same session:
 same session id, same job entry, same short id, and the context of its
@@ -69,10 +75,79 @@ busy, then settles, wakes and checks it exactly as it does an idle worker.
 Whatever the stopped turn was doing is cut off. A worker waiting for an
 answer is still refused.
 
+--json prints one niwa.retask/v1 document on a delivered retask and one
+niwa.refusal/v1 document on a refusal, whose reason is the state word.
+Standard error and the exit code are the same with or without it.
+
 The prompt appears in the process table and in Claude Code's transcripts, so
 it must not carry secrets.`,
-	Args: cobra.ExactArgs(2),
+	Args: retaskArgs,
 	RunE: runRetask,
+}
+
+// retaskArgs is cobra.ExactArgs(2). Under --json a wrong count also prints a
+// usage refusal document; the error it returns is cobra's own either way, so
+// standard error and the exit code are what they are without the flag.
+func retaskArgs(cmd *cobra.Command, args []string) error {
+	err := cobra.ExactArgs(2)(cmd, args)
+	if err == nil {
+		return nil
+	}
+	jsonOut, _ := cmd.Flags().GetBool(retaskJSONFlag)
+	request := map[string]string{}
+	if len(args) > 0 {
+		request["target"] = args[0]
+	}
+	_ = emitRefusalIfJSON(jsonOut, cmd.OutOrStdout(), verbRetask, request, &retaskUsageError{err: err})
+	return err
+}
+
+// retaskUsageError gives a retask command-line error, a wrong argument count
+// or a prompt that can't travel as one argument, the usage reason in a
+// niwa.refusal/v1 document. It is only handed to emitRefusalIfJSON: retask
+// returns the error it holds, so the text and exit code stay that error's. It
+// has no Unwrap, so the document doesn't read a held refusal's empty state
+// word as failed.
+type retaskUsageError struct{ err error }
+
+func (e *retaskUsageError) Error() string { return e.err.Error() }
+
+// RefusalReason is the usage word.
+func (e *retaskUsageError) RefusalReason() string { return clidoc.ReasonUsage }
+
+// retaskDoc is the niwa.retask/v1 document. StoppedFirst is true when retask
+// stopped a live worker before it woke the session.
+type retaskDoc struct {
+	Schema       string         `json:"schema"`
+	Session      clidoc.Session `json:"session"`
+	StoppedFirst bool           `json:"stopped_first"`
+}
+
+// retaskSessionIdentity is the session object of a niwa.retask/v1 document:
+// the worker's identity from its launch record (its mapping when there is
+// none), each field cleaned and format-checked as stop's are, and left out
+// when unknown.
+func retaskSessionIdentity(v workerView) clidoc.Session {
+	c := sessionCandidate{
+		SessionID:     v.SessionID,
+		ShortID:       v.ShortID,
+		InstanceName:  filepath.Base(v.InstancePath),
+		InstancePath:  v.InstancePath,
+		WorkspaceRoot: v.Root,
+	}
+	switch {
+	case v.Record != nil:
+		c.DispatchID = v.Record.DispatchID
+		c.SessionName = v.Record.SessionName
+		c.InstanceName = v.Record.InstanceName
+		c.Agent = v.Record.Agent
+	case v.Mapping != nil:
+		c.DispatchID = v.Mapping.DispatchID
+		c.SessionName = v.Mapping.SessionName
+		c.InstanceName = v.Mapping.InstanceName
+		c.Agent = v.Mapping.Agent
+	}
+	return stopSessionIdentity(c)
 }
 
 // The state words. Every retask refusal carries exactly one, right after the
@@ -313,16 +388,21 @@ func safeRetaskHandle(h string) bool {
 
 func runRetask(cmd *cobra.Command, args []string) error {
 	target, prompt := args[0], args[1]
+	// A command without the flags (a test's bare cobra.Command) reads false
+	// for each.
+	jsonOut, _ := cmd.Flags().GetBool(retaskJSONFlag)
+	request := map[string]string{"target": target}
 	if err := checkRetaskPrompt(target, prompt); err != nil {
+		_ = emitRefusalIfJSON(jsonOut, cmd.OutOrStdout(), verbRetask, request, &retaskUsageError{err: err})
 		return err
 	}
 	t, err := resolveWorkerTarget(cmd, verbRetask, target)
 	if err != nil {
-		return err
+		return emitRefusalIfJSON(jsonOut, cmd.OutOrStdout(), verbRetask, request, err)
 	}
 	v, err := retaskViewFor(t, target)
 	if err != nil {
-		return err
+		return emitRefusalIfJSON(jsonOut, cmd.OutOrStdout(), verbRetask, request, err)
 	}
 	ctx := cmd.Context()
 	if ctx == nil {
@@ -330,10 +410,18 @@ func runRetask(cmd *cobra.Command, args []string) error {
 	}
 	// A command without the flag (a test's bare cobra.Command) reads false.
 	interrupt, _ := cmd.Flags().GetBool(retaskInterruptFlag)
-	if _, err := retaskCore(ctx, v, retaskCaller{Kind: retaskCallerCLI, Prompt: prompt, Target: target, Interrupt: interrupt}); err != nil {
-		return err
+	res, err := retaskCore(ctx, v, retaskCaller{Kind: retaskCallerCLI, Prompt: prompt, Target: target, Interrupt: interrupt})
+	if err != nil {
+		return emitRefusalIfJSON(jsonOut, cmd.OutOrStdout(), verbRetask, request, err)
 	}
 	out := cmd.OutOrStdout()
+	if jsonOut {
+		return clidoc.Encode(out, retaskDoc{
+			Schema:       clidoc.KindRetask,
+			Session:      retaskSessionIdentity(v),
+			StoppedFirst: res.Stopped,
+		})
+	}
 	fmt.Fprintf(out, "Retasked session %s\n", v.SessionID)
 	fmt.Fprintf(out, "  instance: %s\n", v.InstancePath)
 	for _, line := range reentryHints(v.Spec, v.ShortID, v.InstancePath) {

@@ -135,6 +135,15 @@ that refusal's `session` carries `dispatch_id`, `instance_name` and
 | `session` | The worker that took the follow-up |
 | `stopped_first` | `true` when niwa stopped the worker before handing it the follow-up |
 
+Only a delivered retask prints it, in place of the `Retasked session` line,
+the `instance:` line and the re-entry hints. A refusal prints
+`niwa.refusal/v1` whose `reason` is the state word from the refusal line (see
+[Reason words](#reason-words)), and `request` holds the target as you gave it.
+An empty prompt, a prompt too long for one argument, a prompt holding a NUL
+byte and a wrong argument count give `usage`; any other error without a state
+word gives `failed`. Standard error and the exit code are the same with or
+without `--json`.
+
 ### niwa.resume/v1
 
 | Field | Value |

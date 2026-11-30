@@ -363,8 +363,8 @@ func TestRetaskCommandSurface(t *testing.T) {
 	}
 	var flags []string
 	retaskCmd.Flags().VisitAll(func(f *pflag.Flag) { flags = append(flags, f.Name) })
-	if !slices.Equal(flags, []string{retaskInterruptFlag}) {
-		t.Errorf("retask defines flags %q; it takes only --%s", flags, retaskInterruptFlag)
+	if !slices.Equal(flags, []string{retaskInterruptFlag, retaskJSONFlag}) {
+		t.Errorf("retask defines flags %q; it takes only --%s and --%s", flags, retaskInterruptFlag, retaskJSONFlag)
 	}
 	if f := retaskCmd.Flags().Lookup(retaskInterruptFlag); f == nil || f.DefValue != "false" {
 		t.Errorf("--%s must be a boolean that defaults to off", retaskInterruptFlag)
