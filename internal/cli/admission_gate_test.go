@@ -188,6 +188,129 @@ func TestAdmitLaunchWorkspaceEnabledKeyTurnsNothingOff(t *testing.T) {
 	}
 }
 
+// machineConfigWith points the machine config at a temp dir holding body.
+func machineConfigWith(t *testing.T, body string) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	dir := filepath.Join(home, "niwa")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func wsConfigPath(root string) string {
+	return filepath.Join(root, workspace.StateDir, workspace.WorkspaceConfigFile)
+}
+
+func TestAdmitCreateRefusesUnderMachineFloor(t *testing.T) {
+	stubFree(t, 10<<30, nil)
+	machineConfigWith(t, "[global.admission]\ndisk_floor_gib = 1000000\n")
+	root := workspaceWithFloor(t, 0)
+	var out bytes.Buffer
+	err := admitCreate(&out, wsConfigPath(root), root, false)
+	if err == nil {
+		t.Fatal("a reading under the machine floor must refuse a create")
+	}
+	if !strings.HasPrefix(err.Error(), "niwa: refused: free disk is under this machine's launch floor; nothing was created") {
+		t.Fatalf("refusal must open with the shared line:\n%s", err.Error())
+	}
+	wantTail := "\nlaunch anyway: add --skip-admission\n" +
+		"turn the check off on this machine: [global.admission] enabled = false"
+	if !strings.HasSuffix(err.Error(), wantTail) {
+		t.Fatalf("refusal must end with the two closing lines:\n%s", err.Error())
+	}
+	if out.Len() != 0 {
+		t.Fatalf("a refusal prints nothing else to w, got %q", out.String())
+	}
+}
+
+func TestAdmitCreateBypassPrintsOneLineOnWriter(t *testing.T) {
+	stubFree(t, 10<<30, nil)
+	machineConfigWith(t, "[global.admission]\ndisk_floor_gib = 1000000\n")
+	root := workspaceWithFloor(t, 0)
+	var out bytes.Buffer
+	if err := admitCreate(&out, wsConfigPath(root), root, true); err != nil {
+		t.Fatalf("a bypassed create must go ahead: %v", err)
+	}
+	want := "niwa: admission bypassed (--skip-admission): disk 10.0 GiB available, floor 1000000 GiB\n"
+	if out.String() != want {
+		t.Fatalf("output = %q, want %q", out.String(), want)
+	}
+}
+
+func TestAdmitCreateOffSwitchPrintsNothing(t *testing.T) {
+	stubFree(t, 10<<30, nil)
+	machineConfigWith(t, "[global.admission]\ndisk_floor_gib = 1000000\nenabled = false\n")
+	root := workspaceWithFloor(t, 0)
+	for _, skip := range []bool{false, true} {
+		var out bytes.Buffer
+		if err := admitCreate(&out, wsConfigPath(root), root, skip); err != nil {
+			t.Fatalf("skip=%v: with the check off the create goes ahead: %v", skip, err)
+		}
+		if out.Len() != 0 {
+			t.Fatalf("skip=%v: the off switch prints nothing, got %q", skip, out.String())
+		}
+	}
+}
+
+func TestAdmitCreateWorkspaceFloorApplies(t *testing.T) {
+	stubFree(t, 10<<30, nil)
+	machineConfigWith(t, "")
+	root := workspaceWithFloor(t, 1000000)
+	err := admitCreate(&bytes.Buffer{}, wsConfigPath(root), root, false)
+	if err == nil || !strings.Contains(err.Error(), "floor:    1000000 GiB (workspace)") {
+		t.Fatalf("floor line must name the workspace level: %v", err)
+	}
+}
+
+func TestAdmitCreateRefusesUnloadableWorkspaceConfigBeforeTheCheck(t *testing.T) {
+	// The reading would be short, so a check that ran without the workspace
+	// config would print a refusal or a bypass line. It must not run at all.
+	stubFree(t, 10<<30, nil)
+	machineConfigWith(t, "[global.admission]\ndisk_floor_gib = 1000000\n")
+	root := workspaceWithFloor(t, -1)
+	for _, skip := range []bool{false, true} {
+		var out bytes.Buffer
+		err := admitCreate(&out, wsConfigPath(root), root, skip)
+		if err == nil {
+			t.Fatalf("skip=%v: a negative workspace floor must stop the create", skip)
+		}
+		if !strings.Contains(err.Error(), "disk_floor_gib") || !strings.Contains(err.Error(), wsConfigPath(root)) {
+			t.Fatalf("skip=%v: the error must name the key and the file: %v", skip, err)
+		}
+		if strings.Contains(err.Error(), "refused: free disk") || out.Len() != 0 {
+			t.Fatalf("skip=%v: no refusal block or bypass line, got err %q out %q", skip, err, out.String())
+		}
+	}
+}
+
+func TestAdmitCreateRefusesUnloadableMachineConfigBeforeTheCheck(t *testing.T) {
+	stubFree(t, 10<<30, nil)
+	machineConfigWith(t, "[global.admission]\ndisk_floor_gib = -1\n")
+	root := workspaceWithFloor(t, 0)
+	var out bytes.Buffer
+	err := admitCreate(&out, wsConfigPath(root), root, true)
+	if err == nil {
+		t.Fatal("a negative machine floor must stop the create")
+	}
+	if !strings.Contains(err.Error(), "disk_floor_gib") || !strings.Contains(err.Error(), "config.toml") {
+		t.Fatalf("the error must name the key and the file: %v", err)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("no admission output on a load failure, got %q", out.String())
+	}
+}
+
+func TestCreateCmd_HasSkipAdmissionFlag(t *testing.T) {
+	if createCmd.Flags().Lookup("skip-admission") == nil {
+		t.Fatal("niwa create must list --skip-admission")
+	}
+}
+
 func TestAdmitLaunchFailedReadFailsOpenAtEveryLevel(t *testing.T) {
 	stubFree(t, 0, errors.New("boom"))
 	cases := map[string]struct {

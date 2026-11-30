@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -16,6 +17,7 @@ func registerAdmissionSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^I record the workspace root entries$`, iRecordTheWorkspaceRootEntries)
 	ctx.Step(`^the workspace root entries are unchanged$`, theWorkspaceRootEntriesAreUnchanged)
 	ctx.Step(`^the stderr starts with "([^"]*)"$`, theStderrStartsWith)
+	ctx.Step(`^the workspace config gains:$`, theWorkspaceConfigGains)
 	ctx.Step(`^the stderr contains these lines in order, each at column 0:$`, theStderrContainsLinesAtColumnZero)
 }
 
@@ -31,6 +33,26 @@ func theStderrContainsLinesAtColumnZero(ctx context.Context, body *godog.DocStri
 	want := "\n" + strings.TrimRight(body.Content, "\n")
 	if !strings.Contains(s.stderr, want) {
 		return fmt.Errorf("stderr does not hold these lines in order at column 0:%s\nstderr was:\n%s", want, s.stderr)
+	}
+	return nil
+}
+
+// theWorkspaceConfigGains appends the given TOML to the workspace root's
+// .niwa/workspace.toml, the file the launch commands read. It lets a scenario
+// write a value `niwa init` would refuse, such as a negative floor, after init.
+func theWorkspaceConfigGains(ctx context.Context, body *godog.DocString) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	path := filepath.Join(s.workspaceRoot, ".niwa", "workspace.toml")
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return fmt.Errorf("opening %s: %w", path, err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString("\n" + body.Content + "\n"); err != nil {
+		return fmt.Errorf("appending to %s: %w", path, err)
 	}
 	return nil
 }

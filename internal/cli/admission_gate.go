@@ -21,7 +21,7 @@ import (
 // with or without skip. A workspace config that can't be read counts as
 // setting no floor here. Every caller must refuse a workspace config that
 // doesn't load before calling this; dispatch does so in
-// resolveDispatchAuthority.
+// resolveDispatchAuthority and create in admitCreate.
 //
 // skip is the --skip-admission flag. The check still reads: a short reading
 // under skip prints one bypass line and lets the launch go ahead, with no
@@ -51,6 +51,24 @@ func admitLaunch(w io.Writer, gc *config.GlobalConfig, workspaceRoot string, ski
 		return errors.New(refusalMessage(v, wayOutBlock(workspaceRoot)))
 	}
 	return nil
+}
+
+// admitCreate is the gate for `niwa create`. admitLaunch reads the workspace
+// config itself and treats one that fails to load as setting no floor, and a
+// machine config that fails to load would leave it without the machine's floor
+// or off switch, so this refuses both before it calls admitLaunch. A negative
+// disk_floor_gib at either level is such a load failure, and the error names
+// the key and the file.
+func admitCreate(w io.Writer, workspaceConfigPath, workspaceRoot string, skip bool) error {
+	if _, err := config.Load(workspaceConfigPath); err != nil {
+		return err
+	}
+	cfgPath := globalConfigPathForError()
+	gc, err := config.LoadGlobalConfig()
+	if err != nil {
+		return fmt.Errorf("niwa: error: loading %s: %w", cfgPath, err)
+	}
+	return admitLaunch(w, gc, workspaceRoot, skip)
 }
 
 // refusalMessage joins the refusal text, the way-out block and the two closing

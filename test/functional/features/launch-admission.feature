@@ -139,3 +139,111 @@ Feature: niwa dispatch: free-disk launch floor
     And the stderr does not contain "refused"
     And the stderr does not contain "floor"
     And a dispatch instance was created with a well-formed instance file
+
+  @critical
+  Scenario: create under a machine floor is refused with the dispatch block and creates nothing
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given the niwa machine config global table contains:
+      """
+      admission.disk_floor_gib = 1000000
+      """
+    And I record the workspace root entries
+    When I run "niwa create --json" from workspace root
+    Then the exit code is not 0
+    And the output is empty
+    And the stderr starts with "niwa: refused: free disk is under this machine's launch floor; nothing was created"
+    And the stderr contains "floor:    1000000 GiB (machine)"
+    And the stderr contains "way out (the opportunistic reap has already run; nothing here is removed):"
+    And the stderr contains these lines in order, each at column 0:
+      """
+      launch anyway: add --skip-admission
+      turn the check off on this machine: [global.admission] enabled = false
+      """
+    And the workspace root entries are unchanged
+
+  @critical
+  Scenario: create --skip-admission under the floor creates the instance and says so
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given the niwa machine config global table contains:
+      """
+      admission.disk_floor_gib = 1000000
+      """
+    When I run "niwa create --skip-admission --json" from workspace root
+    Then the exit code is 0
+    And the stderr contains "niwa: admission bypassed (--skip-admission): disk "
+    And the stderr contains "GiB available, floor 1000000 GiB"
+    And the stderr does not contain "refused"
+    And the stderr does not contain "way out"
+    And the output contains "myws"
+    And the instance "myws" exists
+
+  @critical
+  Scenario: the machine off switch lets a create under the floor go ahead with no admission output
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given the niwa machine config global table contains:
+      """
+      admission.disk_floor_gib = 1000000
+      admission.enabled = false
+      """
+    When I run "niwa create" from workspace root
+    Then the exit code is 0
+    And the stderr does not contain "admission"
+    And the stderr does not contain "refused"
+    And the instance "myws" exists
+
+  @critical
+  Scenario: a negative workspace floor stops both dispatch and create with the load error
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given the workspace config gains:
+      """
+      [session.admission]
+      disk_floor_gib = -1
+      """
+    And a fake claude for dispatch with session "99999999-9999-4999-8999-999999999999"
+    And I record the workspace root entries
+    When I run "niwa dispatch x --detach" from the workspace root
+    Then the exit code is not 0
+    And the stderr contains "disk_floor_gib"
+    And the stderr contains "workspace.toml"
+    And the stderr does not contain "admission bypassed"
+    And the stderr does not contain "refused: free disk"
+    And the workspace root entries are unchanged
+    When I run "niwa create" from workspace root
+    Then the exit code is not 0
+    And the stderr contains "disk_floor_gib"
+    And the stderr contains "workspace.toml"
+    And the stderr does not contain "admission bypassed"
+    And the stderr does not contain "refused: free disk"
+    And the workspace root entries are unchanged
