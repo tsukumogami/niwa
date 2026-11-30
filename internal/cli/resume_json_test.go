@@ -162,42 +162,64 @@ func TestResumeJSONReportsANewSessionID(t *testing.T) {
 	}
 }
 
+// jsonRefusalGoldenText is the golden text a refusal under --json must match:
+// the flagless golden's exit code, nothing on standard output, and on
+// standard error the flagless standard output (the restore lines of a refusal
+// that comes after a restore, otherwise nothing) followed by the flagless
+// standard error.
+func jsonRefusalGoldenText(t *testing.T, golden string) string {
+	t.Helper()
+	exitLine, rest, ok := strings.Cut(golden, "\n-- stdout --\n")
+	if !ok {
+		t.Fatalf("golden text has no stdout section:\n%s", golden)
+	}
+	flaglessOut, flaglessErr, ok := strings.Cut(rest, "-- stderr --\n")
+	if !ok {
+		t.Fatalf("golden text has no stderr section:\n%s", golden)
+	}
+	return exitLine + "\n-- stdout --\n-- stderr --\n" + flaglessOut + flaglessErr
+}
+
 // TestResumeJSONRefusalsMatchFlagless runs every refusal case under --json:
-// standard error and the exit code are the flagless golden file's, and
-// standard output is one niwa.refusal/v1 document.
+// standard output is one niwa.refusal/v1 document, the exit code and error
+// are the flagless run's, and standard error is the flagless run's standard
+// output (restore lines, when the refusal comes after a restore) followed by
+// its standard error.
 func TestResumeJSONRefusalsMatchFlagless(t *testing.T) {
 	ran := 0
 	for _, c := range resumeGoldenCases() {
-		want := resumeGoldenFile(t, c.name)
-		if strings.HasPrefix(want, "exit: 0\n") {
+		golden := resumeGoldenFile(t, c.name)
+		if strings.HasPrefix(golden, "exit: 0\n") {
 			continue
 		}
 		ran++
 		t.Run(c.name, func(t *testing.T) {
+			want := jsonRefusalGoldenText(t, golden)
 			f, stdout, stderr, code, err := runResumeCase(t, c, "--json")
 			if err == nil {
 				t.Fatal("resume --json returned no error for a refusal")
 			}
 			if got := f.normalizeResumeGolden(retaskGoldenText(code, "", stderr)); got != want {
-				t.Errorf("standard error and exit code under --json:\n%s\nwant the flagless golden file's:\n%s", got, want)
+				t.Errorf("exit code and standard error under --json:\n%s\nwant, from the flagless golden file:\n%s", got, want)
 			}
 			// The same case without the flag, in a fixture and seams of its
-			// own: the error, standard error and exit code are equal, and the
-			// flagless run prints nothing on standard output.
+			// own: the error and exit code are equal, and what the flagless
+			// run prints on its two streams, in order, is standard error
+			// under --json.
 			t.Run("flagless", func(t *testing.T) {
 				plain, plainOut, plainErr, plainCode, plainRunErr := runResumeCase(t, c)
 				if plainRunErr == nil || plain.normalizeResumeGolden(plainRunErr.Error()) != f.normalizeResumeGolden(err.Error()) {
 					t.Errorf("error under --json %q, without it %v", err, plainRunErr)
 				}
-				if plainCode != code || plain.normalizeResumeGolden(plainErr) != f.normalizeResumeGolden(stderr) {
-					t.Errorf("without --json: exit %d, stderr %q; with it: exit %d, stderr %q", plainCode, plainErr, code, stderr)
-				}
-				if plainOut != "" {
-					t.Errorf("the flagless refusal printed on standard output: %q", plainOut)
+				if plainCode != code || plain.normalizeResumeGolden(plainOut+plainErr) != f.normalizeResumeGolden(stderr) {
+					t.Errorf("without --json: exit %d, stdout %q, stderr %q; with it: exit %d, stderr %q", plainCode, plainOut, plainErr, code, stderr)
 				}
 			})
 
 			doc := decodeRefusal(t, []byte(stdout))
+			if strings.Contains(stdout, "Restored instance") {
+				t.Errorf("standard output carries restore text: %q", stdout)
+			}
 			if doc.Command != verbResume {
 				t.Errorf("command = %q, want %q", doc.Command, verbResume)
 			}

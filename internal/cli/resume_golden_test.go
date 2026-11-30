@@ -84,9 +84,12 @@ func (c resumeGoldenCase) commandLine() []string {
 	return []string{resumeTestInstance}
 }
 
-// resumeGoldenCases is every recorded run. Each refusal is reached before
-// resume restores anything, so no refusal prints restore lines; the refusal
-// for a failed restore is the provisioner's own.
+// resumeGoldenCases is every recorded run. Every refusal but one is reached
+// with nothing restored, so it prints no restore lines: the checks come first,
+// a failed restore leaves nothing behind, and the mapping-write and launch
+// failures run against a present instance. restored-launch-failed restores
+// the instance before its launch fails, so it prints the restore lines and
+// resume rolls the restored instance back.
 func resumeGoldenCases() []resumeGoldenCase {
 	return []resumeGoldenCase{
 		{name: "present-instance", present: true},
@@ -242,6 +245,27 @@ func resumeGoldenCases() []resumeGoldenCase {
 			after: func(t *testing.T, f *resumeFixture) {
 				if _, err := workspace.ReadSessionMapping(f.root, resumeTestSessionID); err == nil {
 					t.Error("a failed launch left its session mapping")
+				}
+			},
+		},
+		{
+			// The instance is destroyed, resume restores it, and the launch
+			// fails: the restored instance is rolled back and no mapping is
+			// left, since none was there before.
+			name: "restored-launch-failed",
+			before: func(t *testing.T, _ *resumeFixture) {
+				prev := resumeLaunchFunc
+				resumeLaunchFunc = func(context.Context, string, []string, string, []string) error {
+					return errors.New("exit status 7")
+				}
+				t.Cleanup(func() { resumeLaunchFunc = prev })
+			},
+			after: func(t *testing.T, f *resumeFixture) {
+				if _, err := os.Lstat(f.instancePath()); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("the restored instance wasn't rolled back: %s is still there (%v)", f.instancePath(), err)
+				}
+				if _, err := workspace.ReadSessionMapping(f.root, resumeTestSessionID); err == nil {
+					t.Error("a failed launch after a restore left its session mapping")
 				}
 			},
 		},

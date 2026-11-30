@@ -165,8 +165,11 @@ it. An unknown or ambiguous target gives `unknown-target` or
 too long for one argument, a prompt holding a NUL byte and a wrong argument
 count give `usage`. Every other refusal, a held instance lock, a running
 session and a failed restore or launch among them, gives `failed` with the
-message in `detail`. Standard error and the exit code are the same with or
-without `--json`.
+message in `detail`. A refusal that comes after a restore, such as a failed
+launch, removes the restored instance again, and under `--json` its restore
+lines come on standard error ahead of the error line. Apart from where those
+lines go, standard error and the exit code are the same with or without
+`--json`.
 
 ### niwa.stop/v1
 
