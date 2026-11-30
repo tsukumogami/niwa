@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/cucumber/godog"
@@ -75,8 +76,13 @@ func iRunTheCheck(ctx context.Context, command string) (context.Context, error) 
 	return ctx, runNiwa(s, filepath.Dir(s.workspaceRoot), command)
 }
 
+// checkSessionInstance matches the session block's instance value, the
+// instance directory's base name, which a scenario doesn't know.
+var checkSessionInstance = regexp.MustCompile(`("session": \{\s*"session_id": "[^"]*",\s*"instance": )"[^"]*"`)
+
 // theCheckDocumentIs compares the last check's stdout with want, every
-// dispatch id written as <dispatch-id>, after checking it exited 0.
+// dispatch id written as <dispatch-id> and the session's instance as
+// <instance>, after checking it exited 0.
 func theCheckDocumentIs(ctx context.Context, want *godog.DocString) error {
 	s := getState(ctx)
 	if s == nil {
@@ -86,6 +92,7 @@ func theCheckDocumentIs(ctx context.Context, want *godog.DocString) error {
 		return fmt.Errorf("the check exited %d\n%s%s", s.exitCode, s.stdout, s.stderr)
 	}
 	got := recordDispatchIDs.ReplaceAllString(s.stdout, `"${1}dispatch_id": "<dispatch-id>"`)
+	got = checkSessionInstance.ReplaceAllString(got, `${1}"<instance>"`)
 	if strings.TrimSpace(got) != strings.TrimSpace(want.Content) {
 		return fmt.Errorf("check printed\n%s\nwant\n%s", got, want.Content)
 	}

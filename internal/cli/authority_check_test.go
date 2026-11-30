@@ -1,10 +1,14 @@
 package cli
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -50,6 +54,10 @@ const goldenCheckBound = `{
   "state": "bound",
   "binding": "mapping",
   "dispatch_id": "11111111-1111-4111-8111-111111111111",
+  "session": {
+    "session_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    "instance": "ws-1"
+  },
   "grant": [
     {
       "authority": "merge-pr",
@@ -65,7 +73,8 @@ const goldenCheckBound = `{
     {
       "point": "merge-pr",
       "decider": "session",
-      "author_exclusion": "off"
+      "author_exclusion": "off",
+      "source": "workspace"
     }
   ]
 }
@@ -114,12 +123,39 @@ func TestCheckPointsFollowTheLevel(t *testing.T) {
 	}
 }
 
+// checkSessionB is the session member of an answer about showSessionB in
+// ws-1, as the not-dispatched goldens carry it.
+const checkSessionB = `  "session": {
+    "session_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    "instance": "ws-1"
+  },
+`
+
 func TestCheckNotDispatched(t *testing.T) {
-	const notDispatched = `{
+	// The answer before points were answered outside bound, with only the
+	// session member added: asked no --point, that is all it prints.
+	const noPoints = `{
   "schema": "niwa.authority.check/v1",
   "state": "not-dispatched",
   "reason": "%s",
-  "grant": []
+` + checkSessionB + `  "grant": []
+}
+`
+	// checkPolicy sets no level and ws-1's record is autonomous, so the
+	// point comes from the built-in level, unnarrowed.
+	const withPoint = `{
+  "schema": "niwa.authority.check/v1",
+  "state": "not-dispatched",
+  "reason": "%s",
+` + checkSessionB + `  "grant": [],
+  "points": [
+    {
+      "point": "merge-pr",
+      "decider": "session",
+      "author_exclusion": "off",
+      "source": "built-in (no dispatch record)"
+    }
+  ]
 }
 `
 	for _, tc := range []struct {
@@ -150,20 +186,48 @@ func TestCheckNotDispatched(t *testing.T) {
 			w, inst := boundWorkspace(t)
 			tc.setup(t, w, inst)
 			r := runAuthorityCmd(t, inst, "check", "--json", "--session", showSessionB, "-C", inst, "--point", "merge-pr").mustSucceed(t)
-			if want := strings.Replace(notDispatched, "%s", tc.reason, 1); r.stdout != want {
-				t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
+			if want := strings.Replace(withPoint, "%s", tc.reason, 1); r.stdout != want {
+				t.Errorf("with --point, stdout =\n%s\nwant\n%s", r.stdout, want)
+			}
+			r = runAuthorityCmd(t, inst, "check", "--json", "--session", showSessionB, "-C", inst).mustSucceed(t)
+			if want := strings.Replace(noPoints, "%s", tc.reason, 1); r.stdout != want {
+				t.Errorf("with no --point, stdout =\n%s\nwant\n%s", r.stdout, want)
 			}
 		})
 	}
 }
 
 func TestCheckRecordUnusable(t *testing.T) {
-	const unusable = `{
+	const head = `{
   "schema": "niwa.authority.check/v1",
   "state": "record-unusable",
   "reason": "%s",
   "dispatch_id": "11111111-1111-4111-8111-111111111111",
-  "grant": []
+  "session": {
+    "session_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    "instance": "ws-1"
+  },
+`
+	// Asked no --point, the answer is today's with only the session added.
+	const noPoints = head + `  "grant": []
+}
+`
+	// Every point is person with author exclusion on, read from no policy.
+	const withPoints = head + `  "grant": [],
+  "points": [
+    {
+      "point": "merge-pr",
+      "decider": "person",
+      "author_exclusion": "on",
+      "source": "record-unusable"
+    },
+    {
+      "point": "teardown",
+      "decider": "person",
+      "author_exclusion": "on",
+      "source": "record-unusable"
+    }
+  ]
 }
 `
 	for _, tc := range []struct {
@@ -195,9 +259,13 @@ func TestCheckRecordUnusable(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, inst := boundWorkspace(t)
 			tc.setup(t, inst)
-			r := runAuthorityCmd(t, inst, "check", "--json", "--session", showSessionA, "-C", inst, "--point", "merge-pr").mustSucceed(t)
-			if want := strings.Replace(unusable, "%s", tc.reason, 1); r.stdout != want {
-				t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
+			r := runAuthorityCmd(t, inst, "check", "--json", "--session", showSessionA, "-C", inst, "--point", "merge-pr", "--point", "teardown").mustSucceed(t)
+			if want := strings.Replace(withPoints, "%s", tc.reason, 1); r.stdout != want {
+				t.Errorf("with --point, stdout =\n%s\nwant\n%s", r.stdout, want)
+			}
+			r = runAuthorityCmd(t, inst, "check", "--json", "--session", showSessionA, "-C", inst).mustSucceed(t)
+			if want := strings.Replace(noPoints, "%s", tc.reason, 1); r.stdout != want {
+				t.Errorf("with no --point, stdout =\n%s\nwant\n%s", r.stdout, want)
 			}
 		})
 	}
@@ -266,16 +334,27 @@ func TestCheckRefusesAnUnreadableMapping(t *testing.T) {
 func TestCheckPlainText(t *testing.T) {
 	_, inst := boundWorkspace(t)
 	r := runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst, "--point", "merge-pr").mustSucceed(t)
-	want := "session: bound to dispatch " + showDispatchA + " (mapping)\n" +
+	boundHead := "session: bound to dispatch " + showDispatchA + " (mapping)\n" +
 		"grant: merge-pr (dispatch)\n" +
-		"level: autonomous from workspace\n" +
-		"point merge-pr: decider session, author exclusion off\n"
+		"level: autonomous from workspace\n"
+	want := boundHead + "point merge-pr: decider session, author exclusion off (workspace)\n"
 	if r.stdout != want {
 		t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
+	}
+	// Asked no --point, the plain answer is today's bytes in every state:
+	// the session member is JSON only.
+	r = runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst).mustSucceed(t)
+	if r.stdout != boundHead {
+		t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, boundHead)
 	}
 
 	r = runAuthorityCmd(t, inst, "check", "--session", showSessionB, "-C", inst).mustSucceed(t)
 	if want := "session: not dispatched (no-mapping)\ngrant: none\n"; r.stdout != want {
+		t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
+	}
+	r = runAuthorityCmd(t, inst, "check", "--session", showSessionB, "-C", inst, "--point", "merge-pr").mustSucceed(t)
+	if want := "session: not dispatched (no-mapping)\ngrant: none\n" +
+		"point merge-pr: decider session, author exclusion off (built-in (no dispatch record))\n"; r.stdout != want {
 		t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
 	}
 
@@ -291,6 +370,196 @@ func TestCheckPlainText(t *testing.T) {
 	r = runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst).mustSucceed(t)
 	if want := "session: dispatched, record unusable (record-missing)\ngrant: none\n"; r.stdout != want {
 		t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
+	}
+	r = runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst, "--point", "teardown").mustSucceed(t)
+	if want := "session: dispatched, record unusable (record-missing)\ngrant: none\n" +
+		"point teardown: decider person, author exclusion on (record-unusable)\n"; r.stdout != want {
+		t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
+	}
+}
+
+// checkPoints runs check --json with points and returns the document's
+// points, failing the test on any other outcome.
+func checkPoints(t *testing.T, inst, sessionID string, points ...string) (authority.CheckState, []authority.CheckPoint) {
+	t.Helper()
+	args := []string{"check", "--json", "--session", sessionID, "-C", inst}
+	for _, p := range points {
+		args = append(args, "--point", p)
+	}
+	r := runAuthorityCmd(t, inst, args...).mustSucceed(t)
+	var doc struct {
+		State   authority.CheckState    `json:"state"`
+		Session *authority.CheckSession `json:"session"`
+		Points  []authority.CheckPoint  `json:"points"`
+	}
+	if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil {
+		t.Fatalf("check printed no document: %v\n%s", err, r.stdout)
+	}
+	if want := (authority.CheckSession{SessionID: sessionID, Instance: filepath.Base(inst)}); doc.Session == nil || *doc.Session != want {
+		t.Errorf("session = %+v, want %+v", doc.Session, want)
+	}
+	if len(doc.Points) != len(points) {
+		t.Fatalf("%d points for %d asked:\n%s", len(doc.Points), len(points), r.stdout)
+	}
+	return doc.State, doc.Points
+}
+
+// levelPolicy is checkPolicy with the workspace's level set to level.
+func levelPolicy(level authority.Level) string {
+	return strings.Replace(checkPolicy, "[authority]\n", "[authority]\nlevel = \""+level.String()+"\"\n", 1)
+}
+
+// TestCheckNotDispatchedFollowsTheWorkspaceLevel is the not-dispatched table:
+// with no instance record, each point resolves from the workspace's level as
+// decide does with no record, and a dispatcher decider reads as person.
+func TestCheckNotDispatchedFollowsTheWorkspaceLevel(t *testing.T) {
+	for _, tc := range []struct {
+		level                      authority.Level
+		decider, exclusion, source string
+	}{
+		{authority.Autonomous, "session", "off", "workspace (no dispatch record)"},
+		{authority.Supervised, "person", "on", "workspace (no dispatch record) (no dispatcher)"},
+		{authority.Strict, "person", "on", "workspace (no dispatch record)"},
+	} {
+		t.Run(tc.level.String(), func(t *testing.T) {
+			w := newShowWorkspace(t, levelPolicy(tc.level))
+			inst := w.instance(t, "ws-1")
+			state, points := checkPoints(t, inst, showSessionB, "merge-pr", "close-issue", "teardown")
+			if state != authority.StateNotDispatched {
+				t.Fatalf("state = %s", state)
+			}
+			for _, p := range points {
+				if p.Decider != tc.decider || p.AuthorExclusion != tc.exclusion || p.Source != tc.source {
+					t.Errorf("%s = %s/%s from %q, want %s/%s from %q", p.Point, p.Decider, p.AuthorExclusion, p.Source, tc.decider, tc.exclusion, tc.source)
+				}
+			}
+		})
+	}
+}
+
+// TestCheckNotDispatchedNarrowsToTheInstanceRecord: a session started by hand
+// in a dispatched instance gets the narrower of the no-flag level and that
+// instance's record, and strict when the record exists but can't be read.
+func TestCheckNotDispatchedNarrowsToTheInstanceRecord(t *testing.T) {
+	for _, tc := range []struct {
+		name                       string
+		workspace                  authority.Level
+		record                     func(t *testing.T, inst string)
+		decider, exclusion, source string
+	}{
+		{"a stricter record narrows", authority.Autonomous, func(t *testing.T, inst string) {
+			writeShowRecord(t, inst, showRecord(showDispatchA, authority.Supervised, authority.LayerFlag))
+		}, "person", "on", "flag (instance record) (no dispatcher)"},
+		{"a strict record narrows", authority.Supervised, func(t *testing.T, inst string) {
+			writeShowRecord(t, inst, showRecord(showDispatchA, authority.Strict, authority.LayerFlag))
+		}, "person", "on", "flag (instance record)"},
+		{"a wider record does not widen", authority.Strict, func(t *testing.T, inst string) {
+			writeShowRecord(t, inst, showRecord(showDispatchA, authority.Autonomous, authority.LayerFlag, authority.MergePR))
+		}, "person", "on", "workspace (no dispatch record)"},
+		{"an equal record leaves the no-record source", authority.Autonomous, func(t *testing.T, inst string) {
+			writeShowRecord(t, inst, showRecord(showDispatchA, authority.Autonomous, authority.LayerFlag))
+		}, "session", "off", "workspace (no dispatch record)"},
+		{"an unreadable record narrows to strict", authority.Autonomous, func(t *testing.T, inst string) {
+			writeRawRecord(t, inst, "{not json")
+		}, "person", "on", "record-unusable (instance record)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newShowWorkspace(t, levelPolicy(tc.workspace))
+			inst := w.instance(t, "ws-1")
+			tc.record(t, inst)
+			_, points := checkPoints(t, inst, showSessionB, "merge-pr", "teardown")
+			for _, p := range points {
+				if p.Decider != tc.decider || p.AuthorExclusion != tc.exclusion || p.Source != tc.source {
+					t.Errorf("%s = %s/%s from %q, want %s/%s from %q", p.Point, p.Decider, p.AuthorExclusion, p.Source, tc.decider, tc.exclusion, tc.source)
+				}
+			}
+		})
+	}
+}
+
+// deciderRank orders deciders from widest to narrowest.
+var deciderRank = map[string]int{"session": 0, "dispatcher": 1, "person": 2}
+
+// TestCheckNotDispatchedIsNeverWiderThanDecide holds a non-bound point to
+// `niwa authority decide -C <instance>` for the same directory, at every
+// workspace level, with no record and with each record level.
+func TestCheckNotDispatchedIsNeverWiderThanDecide(t *testing.T) {
+	levels := []authority.Level{authority.Autonomous, authority.Supervised, authority.Strict}
+	for _, wsLevel := range levels {
+		for _, recLevel := range append([]authority.Level{authority.Level(-1)}, levels...) {
+			name := wsLevel.String() + "/no-record"
+			if recLevel >= 0 {
+				name = wsLevel.String() + "/record-" + recLevel.String()
+			}
+			t.Run(name, func(t *testing.T) {
+				w := newShowWorkspace(t, levelPolicy(wsLevel))
+				inst := w.instance(t, "ws-1")
+				if recLevel >= 0 {
+					writeShowRecord(t, inst, showRecord(showDispatchA, recLevel, authority.LayerFlag))
+				}
+				_, points := checkPoints(t, inst, showSessionB, "merge-pr", "teardown")
+				for _, p := range points {
+					r := runAuthorityCmd(t, inst, "decide", p.Point, "--json", "-C", inst).mustSucceed(t)
+					var d decideDoc
+					if err := json.Unmarshal([]byte(r.stdout), &d); err != nil {
+						t.Fatalf("decide printed no document: %v\n%s", err, r.stdout)
+					}
+					if deciderRank[p.Decider] < deciderRank[d.Decider] {
+						t.Errorf("%s: check decider %s is wider than decide's %s", p.Point, p.Decider, d.Decider)
+					}
+					if p.AuthorExclusion == "off" && d.AuthorExclusion == "on" {
+						t.Errorf("%s: check drops the author exclusion decide keeps", p.Point)
+					}
+					if p.Decider == "dispatcher" {
+						t.Errorf("%s: a not-dispatched answer says dispatcher", p.Point)
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestCheckAnswersTeardownLikeAnyPoint: teardown is a conventional point
+// name, answered through the same path as merge-pr in every state.
+func TestCheckAnswersTeardownLikeAnyPoint(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		session string
+		setup   func(t *testing.T, inst string)
+		state   authority.CheckState
+	}{
+		{"bound", showSessionA, func(t *testing.T, inst string) {}, authority.StateBound},
+		{"not-dispatched", showSessionB, func(t *testing.T, inst string) {}, authority.StateNotDispatched},
+		{"record-unusable", showSessionA, func(t *testing.T, inst string) {
+			writeRawRecord(t, inst, "{not json")
+		}, authority.StateRecordUnusable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, inst := boundWorkspace(t)
+			tc.setup(t, inst)
+			state, points := checkPoints(t, inst, tc.session, "merge-pr", "teardown")
+			if state != tc.state {
+				t.Fatalf("state = %s, want %s", state, tc.state)
+			}
+			merge, teardown := points[0], points[1]
+			teardown.Point = merge.Point
+			if teardown != merge {
+				t.Errorf("teardown answered %+v, merge-pr %+v", points[1], merge)
+			}
+		})
+	}
+}
+
+// TestCheckNotDispatchedPointsNeedThePolicy: a not-dispatched session asked a
+// --point fails the lookup when the policy can't be loaded, as decide does;
+// asked none, it reads no policy and answers.
+func TestCheckNotDispatchedPointsNeedThePolicy(t *testing.T) {
+	w := newShowWorkspace(t, "\n[authority]\nlevel = \"lenient\"\n")
+	inst := w.instance(t, "ws-1")
+	runAuthorityCmd(t, inst, "check", "--json", "--session", showSessionB, "-C", inst).mustSucceed(t)
+	r := runAuthorityCmd(t, inst, "check", "--json", "--session", showSessionB, "-C", inst, "--point", "merge-pr").mustFail(t, 1)
+	if r.stdout != "" {
+		t.Errorf("a failed lookup printed %q", r.stdout)
 	}
 }
 
@@ -323,6 +592,300 @@ func TestCheckNamesTheParentDispatch(t *testing.T) {
 	r = runAuthorityCmd(t, inst, "check", "--json", "--session", showSessionA, "-C", inst).mustSucceed(t)
 	if want := "\"parent\": {\n    \"dispatch_id\": \"" + showDispatchB + "\",\n    \"instance\": \"ws-coordinator\"\n  },"; !strings.Contains(r.stdout, want) {
 		t.Errorf("no parent with its instance, want %s:\n%s", want, r.stdout)
+	}
+}
+
+const (
+	// parentSession is the dispatching session the parent tests' records name.
+	parentSession = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	// parentName is a name of the shape dispatch forwards.
+	parentName = "coordinator-1a2b3c4d"
+)
+
+// parentWorkspace is boundWorkspace with a record naming parentSession as the
+// dispatching session and parentDispatch (which may be empty, for a root
+// dispatcher) as its dispatch.
+func parentWorkspace(t *testing.T, level authority.Level, parentDispatch string) (*showWorkspace, string) {
+	t.Helper()
+	w := newShowWorkspace(t, checkPolicy)
+	inst := w.instance(t, "ws-1")
+	writeShowRecord(t, inst, recordWithParent(level, parentDispatch))
+	checkMapping(t, w.root, showSessionA, inst, "dispatch", showDispatchA)
+	return w, inst
+}
+
+func recordWithParent(level authority.Level, parentDispatch string) authority.Record {
+	rec := showRecord(showDispatchA, level, authority.LayerWorkspace, authority.MergePR)
+	rec.ParentSessionID = parentSession
+	if parentDispatch != "" {
+		rec.ParentDispatchID, rec.ParentDispatchSource = parentDispatch, authority.ParentSourceCwd
+	}
+	return rec
+}
+
+// dispatcherMapping writes the session mapping keyed by parentSession.
+func dispatcherMapping(t *testing.T, root, origin, dispatchID, name string, accepts bool) {
+	t.Helper()
+	m := workspace.SessionMapping{SessionID: parentSession, InstancePath: filepath.Join(root, "ws-coordinator"), Origin: origin,
+		DispatchID: dispatchID, SessionName: name, AcceptsSessionMessages: accepts, Ephemeral: true}
+	if err := workspace.WriteSessionMapping(root, m); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// checkParentJSON runs check --json for showSessionA and returns its parent
+// member as raw JSON, "" when there is none.
+func checkParentJSON(t *testing.T, inst string) string {
+	t.Helper()
+	r := runAuthorityCmd(t, inst, "check", "--json", "--session", showSessionA, "-C", inst, "--point", "merge-pr").mustSucceed(t)
+	var doc struct {
+		State  authority.CheckState `json:"state"`
+		Parent json.RawMessage      `json:"parent"`
+	}
+	if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil {
+		t.Fatalf("check printed no document: %v\n%s", err, r.stdout)
+	}
+	if doc.State != authority.StateBound {
+		t.Fatalf("state = %s, want bound:\n%s", doc.State, r.stdout)
+	}
+	if doc.Parent == nil {
+		return ""
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, doc.Parent); err != nil {
+		t.Fatal(err)
+	}
+	return compact.String()
+}
+
+// TestCheckNamesARootDispatcher: a record naming a dispatching session and no
+// dispatch (a root dispatcher) gets a parent with the session id alone, and
+// never a name, even beside a dispatch-written mapping for that session.
+func TestCheckNamesARootDispatcher(t *testing.T) {
+	w, inst := parentWorkspace(t, authority.Autonomous, "")
+	want := `{"session_id":"` + parentSession + `"}`
+	if got := checkParentJSON(t, inst); got != want {
+		t.Errorf("parent = %s, want %s", got, want)
+	}
+	dispatcherMapping(t, w.root, workspace.MappingOriginDispatch, showDispatchB, parentName, true)
+	if got := checkParentJSON(t, inst); got != want {
+		t.Errorf("a root dispatcher's parent = %s, want %s", got, want)
+	}
+	r := runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst).mustSucceed(t)
+	if !hasLine(r.stdout, "dispatcher: session "+parentSession) {
+		t.Errorf("no dispatcher line naming the session id:\n%s", r.stdout)
+	}
+}
+
+// TestCheckNamesTheDispatcherSession: the dispatcher's own dispatch-written
+// mapping, for the dispatch the record names, gives the parent its name and
+// its message flag, false included.
+func TestCheckNamesTheDispatcherSession(t *testing.T) {
+	for _, accepts := range []bool{true, false} {
+		t.Run(fmt.Sprint(accepts), func(t *testing.T) {
+			w, inst := parentWorkspace(t, authority.Autonomous, showDispatchB)
+			entry := lineage.Entry{
+				DispatchID:     showDispatchB,
+				Instance:       "ws-coordinator",
+				Agent:          "claude",
+				Origin:         lineage.OriginDispatch,
+				WrittenAt:      "2026-10-23T10:00:00Z",
+				ParentSession:  lineage.Link{Source: lineage.SourceNone},
+				ParentDispatch: lineage.Link{Source: lineage.SourceNone},
+				Principal:      lineage.Principal{Source: lineage.SourceNone, Trust: lineage.TrustObserved},
+			}
+			if err := workspace.CreateLineageEntry(w.root, entry); err != nil {
+				t.Fatal(err)
+			}
+			dispatcherMapping(t, w.root, workspace.MappingOriginDispatch, showDispatchB, parentName, accepts)
+			want := fmt.Sprintf(`{"dispatch_id":"%s","instance":"ws-coordinator","session_id":"%s","session_name":"%s","accepts_session_messages":%t}`,
+				showDispatchB, parentSession, parentName, accepts)
+			if got := checkParentJSON(t, inst); got != want {
+				t.Errorf("parent = %s\nwant     %s", got, want)
+			}
+			r := runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst).mustSucceed(t)
+			want = "session: bound to dispatch " + showDispatchA + " (mapping)\n" +
+				"grant: merge-pr (dispatch)\n" +
+				"level: autonomous from workspace\n" +
+				"dispatcher: session " + parentName + "\n"
+			if r.stdout != want {
+				t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
+			}
+		})
+	}
+}
+
+// TestCheckDispatcherNameGuards: each way the mapping keyed by the parent
+// session id can fail to be the dispatcher's own drops the name and the flag,
+// keeps the ids, and never fails the lookup.
+func TestCheckDispatcherNameGuards(t *testing.T) {
+	sessionPath := func(root string) string { return filepath.Join(root, ".niwa", "sessions", parentSession+".json") }
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, root string)
+	}{
+		{"no mapping", func(t *testing.T, root string) {}},
+		{"a hook's mapping", func(t *testing.T, root string) {
+			dispatcherMapping(t, root, "hook", showDispatchB, parentName, true)
+		}},
+		{"a mapping with no origin", func(t *testing.T, root string) {
+			dispatcherMapping(t, root, "", showDispatchB, parentName, true)
+		}},
+		{"another dispatch's mapping", func(t *testing.T, root string) {
+			dispatcherMapping(t, root, workspace.MappingOriginDispatch, showDispatchA, parentName, true)
+		}},
+		{"a mapping with no dispatch id", func(t *testing.T, root string) {
+			dispatcherMapping(t, root, workspace.MappingOriginDispatch, "", parentName, true)
+		}},
+		{"no name", func(t *testing.T, root string) {
+			dispatcherMapping(t, root, workspace.MappingOriginDispatch, showDispatchB, "", true)
+		}},
+		{"an upper-case name", func(t *testing.T, root string) {
+			dispatcherMapping(t, root, workspace.MappingOriginDispatch, showDispatchB, "Coordinator-1a2b3c4d", true)
+		}},
+		{"a name with no suffix", func(t *testing.T, root string) {
+			dispatcherMapping(t, root, workspace.MappingOriginDispatch, showDispatchB, "coordinator", true)
+		}},
+		{"a name with a control character", func(t *testing.T, root string) {
+			dispatcherMapping(t, root, workspace.MappingOriginDispatch, showDispatchB, "coord\x1b[2Jinator-1a2b3c4d", true)
+		}},
+		{"a file naming another session", func(t *testing.T, root string) {
+			writeShowFile(t, sessionPath(root), `{"session_id":"`+showSessionB+`","instance_path":"/x","origin":"dispatch","dispatch_id":"`+
+				showDispatchB+`","session_name":"`+parentName+`","accepts_session_messages":true}`, 0o600)
+		}},
+		{"an unreadable mapping", func(t *testing.T, root string) {
+			writeShowFile(t, sessionPath(root), "{broken", 0o600)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, inst := parentWorkspace(t, authority.Autonomous, showDispatchB)
+			tc.setup(t, w.root)
+			want := `{"dispatch_id":"` + showDispatchB + `","session_id":"` + parentSession + `"}`
+			if got := checkParentJSON(t, inst); got != want {
+				t.Errorf("parent = %s\nwant     %s", got, want)
+			}
+			r := runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst).mustSucceed(t)
+			if !hasLine(r.stdout, "dispatcher: session "+parentSession) {
+				t.Errorf("the dispatcher line doesn't fall back to the session id:\n%s", r.stdout)
+			}
+		})
+	}
+}
+
+// gateReading is what a gate on the binding takes from an answer, as the
+// reference gate's reader takes it: the state, and for a bound answer the
+// level, the held authorities and each point's decider and author exclusion,
+// each from niwa's vocabularies. It ignores every other member.
+func gateReading(t *testing.T, out string) string {
+	t.Helper()
+	var doc struct {
+		Schema string `json:"schema"`
+		State  string `json:"state"`
+		Level  string `json:"level"`
+		Grant  []struct {
+			Authority string `json:"authority"`
+		} `json:"grant"`
+		Points []authority.CheckPoint `json:"points"`
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || doc.Schema != authority.CheckSchemaV1 {
+		t.Fatalf("not a check document (%v):\n%s", err, out)
+	}
+	oneof := func(v string, set ...string) bool { return slices.Contains(set, v) }
+	if !oneof(doc.State, "bound", "record-unusable", "not-dispatched") || doc.State != "bound" {
+		t.Fatalf("state %q", doc.State)
+	}
+	if !oneof(doc.Level, "autonomous", "supervised", "strict") {
+		t.Fatalf("level %q", doc.Level)
+	}
+	parts := []string{doc.State, doc.Level}
+	for _, g := range doc.Grant {
+		if !oneof(g.Authority, "merge-pr", "close-issue", "cut-release") {
+			t.Fatalf("authority %q", g.Authority)
+		}
+		parts = append(parts, g.Authority)
+	}
+	for _, p := range doc.Points {
+		if !oneof(p.Decider, "session", "dispatcher", "person") || !oneof(p.AuthorExclusion, "on", "off") {
+			t.Fatalf("point %+v", p)
+		}
+		parts = append(parts, p.Point+":"+p.Decider+":"+p.AuthorExclusion)
+	}
+	return strings.Join(parts, " ")
+}
+
+// TestCheckDeliveryFactsNeverWiden holds the delivery facts to what they are:
+// routing facts, never permits. At every level, and for every parent shape
+// (none, a root dispatcher, a dispatcher with no usable mapping, a named one
+// accepting messages and one not), the answer differs from the same record's
+// with no parent only by the parent member and the dispatcher line, and a
+// gate-shaped reader reads the same verdict from each.
+func TestCheckDeliveryFactsNeverWiden(t *testing.T) {
+	shapes := []struct {
+		name           string
+		parentDispatch string
+		mapping        func(t *testing.T, root string)
+	}{
+		{"root dispatcher", "", func(t *testing.T, root string) {}},
+		{"no usable mapping", showDispatchB, func(t *testing.T, root string) {
+			dispatcherMapping(t, root, "hook", showDispatchB, parentName, true)
+		}},
+		{"named, accepting", showDispatchB, func(t *testing.T, root string) {
+			dispatcherMapping(t, root, workspace.MappingOriginDispatch, showDispatchB, parentName, true)
+		}},
+		{"named, not accepting", showDispatchB, func(t *testing.T, root string) {
+			dispatcherMapping(t, root, workspace.MappingOriginDispatch, showDispatchB, parentName, false)
+		}},
+	}
+	args := func(inst string, asJSON bool) []string {
+		a := []string{"check", "--session", showSessionA, "-C", inst, "--point", "merge-pr", "--point", "close-issue", "--point", "teardown"}
+		if asJSON {
+			a = append(a, "--json")
+		}
+		return a
+	}
+	for _, level := range []authority.Level{authority.Autonomous, authority.Supervised, authority.Strict} {
+		for _, shape := range shapes {
+			t.Run(level.String()+"/"+shape.name, func(t *testing.T) {
+				w, inst := parentWorkspace(t, level, shape.parentDispatch)
+				shape.mapping(t, w.root)
+				withJSON := runAuthorityCmd(t, inst, args(inst, true)...).mustSucceed(t).stdout
+				withText := runAuthorityCmd(t, inst, args(inst, false)...).mustSucceed(t).stdout
+
+				writeShowRecord(t, inst, showRecord(showDispatchA, level, authority.LayerWorkspace, authority.MergePR))
+				noneJSON := runAuthorityCmd(t, inst, args(inst, true)...).mustSucceed(t).stdout
+				noneText := runAuthorityCmd(t, inst, args(inst, false)...).mustSucceed(t).stdout
+
+				var with, none map[string]any
+				if err := json.Unmarshal([]byte(withJSON), &with); err != nil {
+					t.Fatal(err)
+				}
+				if err := json.Unmarshal([]byte(noneJSON), &none); err != nil {
+					t.Fatal(err)
+				}
+				if _, ok := with["parent"]; !ok {
+					t.Fatalf("no parent:\n%s", withJSON)
+				}
+				if _, ok := none["parent"]; ok {
+					t.Fatalf("a parent with none recorded:\n%s", noneJSON)
+				}
+				delete(with, "parent")
+				if !reflect.DeepEqual(with, none) {
+					t.Errorf("the parent changed more than itself:\n%s\nwithout it:\n%s", withJSON, noneJSON)
+				}
+				if a, b := gateReading(t, withJSON), gateReading(t, noneJSON); a != b {
+					t.Errorf("a gate reads %q with the parent, %q without", a, b)
+				}
+				var kept []string
+				for _, line := range strings.SplitAfter(withText, "\n") {
+					if !strings.HasPrefix(line, "dispatcher: ") {
+						kept = append(kept, line)
+					}
+				}
+				if strings.Join(kept, "") != noneText || withText == noneText {
+					t.Errorf("text with the parent:\n%s\nwithout:\n%s", withText, noneText)
+				}
+			})
+		}
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -34,10 +35,16 @@ func TestCheckDocKeys(t *testing.T) {
 			[]string{"schema", "state", "binding", "dispatch_id", "parent", "grant", "level", "level_source", "grant_ceiling_source", "points"}},
 		{"bound, no parent, no points", CheckBound(BindingMapping, checkTestRecord(), nil, nil),
 			[]string{"schema", "state", "binding", "dispatch_id", "grant", "level", "level_source", "grant_ceiling_source", "points"}},
-		{"record-unusable", CheckRecordUnusable("3c803591-4c01-486f-a927-f96ec399d6a7", ReasonRecordMissing),
+		{"bound, with session", withSession(CheckBound(BindingMapping, checkTestRecord(), parent, []string{"merge-pr"})),
+			[]string{"schema", "state", "binding", "dispatch_id", "session", "parent", "grant", "level", "level_source", "grant_ceiling_source", "points"}},
+		{"record-unusable", CheckRecordUnusable("3c803591-4c01-486f-a927-f96ec399d6a7", ReasonRecordMissing, nil),
 			[]string{"schema", "state", "reason", "dispatch_id", "grant"}},
-		{"not-dispatched", CheckNotDispatched(ReasonNoMapping),
+		{"record-unusable, with session and points", withSession(CheckRecordUnusable("3c803591-4c01-486f-a927-f96ec399d6a7", ReasonRecordMissing, []string{"merge-pr"})),
+			[]string{"schema", "state", "reason", "dispatch_id", "session", "grant", "points"}},
+		{"not-dispatched", CheckNotDispatched(ReasonNoMapping, nil),
 			[]string{"schema", "state", "reason", "grant"}},
+		{"not-dispatched, with session and points", withSession(CheckNotDispatched(ReasonNoMapping, []CheckPoint{{Point: "merge-pr", Decider: "session", AuthorExclusion: "off", Source: "built-in (no dispatch record)"}})),
+			[]string{"schema", "state", "reason", "session", "grant", "points"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b, err := tc.doc.MarshalJSON()
@@ -79,14 +86,143 @@ func TestCheckBoundGrantAndText(t *testing.T) {
 	text := "session: bound to dispatch 3c803591-4c01-486f-a927-f96ec399d6a7 (mapping)\n" +
 		"grant: merge-pr (role coordinator), close-issue (dispatch, role coordinator)\n" +
 		"level: autonomous from workspace\n" +
-		"point merge-pr: decider session, author exclusion off\n"
+		"point merge-pr: decider session, author exclusion off (workspace)\n"
 	if got := d.Text(); got != text {
 		t.Errorf("text =\n%s\nwant\n%s", got, text)
+	}
+	if got := d.Points[0].Source; got != "workspace" {
+		t.Errorf("bound point source = %q, want the level's source", got)
+	}
+}
+
+// withSession sets the session member a CLI answer carries in every state.
+func withSession(d CheckDoc) CheckDoc {
+	d.Session = &CheckSession{SessionID: "5b1e0c9a-2d7f-4e3a-9c41-7a0e8f6d2b13", Instance: "ws+worker-7c1d9e2a"}
+	return d
+}
+
+func TestCheckRecordUnusablePointsArePersonOn(t *testing.T) {
+	d := CheckRecordUnusable("3c803591-4c01-486f-a927-f96ec399d6a7", ReasonRecordMissing, []string{"merge-pr", "teardown"})
+	want := []CheckPoint{
+		{Point: "merge-pr", Decider: "person", AuthorExclusion: "on", Source: SourceRecordUnusable},
+		{Point: "teardown", Decider: "person", AuthorExclusion: "on", Source: SourceRecordUnusable},
+	}
+	if !reflect.DeepEqual(d.Points, want) {
+		t.Errorf("points = %+v\nwant %+v", d.Points, want)
+	}
+}
+
+// TestCheckTextPointLines pins the plain output in each non-bound state: a
+// point line per point after the grant line, and nothing new without points.
+func TestCheckTextPointLines(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		doc  CheckDoc
+		want string
+	}{
+		{"not-dispatched, no points", withSession(CheckNotDispatched(ReasonNoMapping, nil)),
+			"session: not dispatched (no-mapping)\ngrant: none\n"},
+		{"record-unusable, no points", withSession(CheckRecordUnusable("3c803591-4c01-486f-a927-f96ec399d6a7", ReasonRecordMissing, nil)),
+			"session: dispatched, record unusable (record-missing)\ngrant: none\n"},
+		{"not-dispatched", CheckNotDispatched(ReasonNoMapping, []CheckPoint{{Point: "merge-pr", Decider: "person", AuthorExclusion: "on", Source: "workspace (no dispatch record) (no dispatcher)"}}),
+			"session: not dispatched (no-mapping)\ngrant: none\n" +
+				"point merge-pr: decider person, author exclusion on (workspace (no dispatch record) (no dispatcher))\n"},
+		{"record-unusable", CheckRecordUnusable("3c803591-4c01-486f-a927-f96ec399d6a7", ReasonRecordMissing, []string{"teardown"}),
+			"session: dispatched, record unusable (record-missing)\ngrant: none\n" +
+				"point teardown: decider person, author exclusion on (record-unusable)\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.doc.Text(); got != tc.want {
+				t.Errorf("text =\n%s\nwant\n%s", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestCheckParentKeys pins which members a parent carries for each shape the
+// CLI builds, in order: a member is left out when its fact is unknown, and the
+// name and the message flag come together or not at all.
+func TestCheckParentKeys(t *testing.T) {
+	no, yes := false, true
+	for _, tc := range []struct {
+		name   string
+		parent CheckParent
+		want   string
+	}{
+		{"dispatched, no lineage entry", CheckParent{DispatchID: "9f0c2a11-77b2-4d0e-8a51-0c1d2e3f4a5b"},
+			`{"dispatch_id":"9f0c2a11-77b2-4d0e-8a51-0c1d2e3f4a5b"}`},
+		{"dispatched, with instance", CheckParent{DispatchID: "9f0c2a11-77b2-4d0e-8a51-0c1d2e3f4a5b", Instance: "ws+coordinator-1a2b3c4d"},
+			`{"dispatch_id":"9f0c2a11-77b2-4d0e-8a51-0c1d2e3f4a5b","instance":"ws+coordinator-1a2b3c4d"}`},
+		{"root dispatcher", CheckParent{SessionID: "e0a4d8b2-61c3-4f0e-b7a9-3d2c1f5e8a40"},
+			`{"session_id":"e0a4d8b2-61c3-4f0e-b7a9-3d2c1f5e8a40"}`},
+		{"dispatched, named, not accepting", CheckParent{DispatchID: "9f0c2a11-77b2-4d0e-8a51-0c1d2e3f4a5b", Instance: "ws+coordinator-1a2b3c4d",
+			SessionID: "e0a4d8b2-61c3-4f0e-b7a9-3d2c1f5e8a40", SessionName: "plugin_coordinator-1a2b3c4d", AcceptsSessionMessages: &no},
+			`{"dispatch_id":"9f0c2a11-77b2-4d0e-8a51-0c1d2e3f4a5b","instance":"ws+coordinator-1a2b3c4d","session_id":"e0a4d8b2-61c3-4f0e-b7a9-3d2c1f5e8a40","session_name":"plugin_coordinator-1a2b3c4d","accepts_session_messages":false}`},
+		{"dispatched, named, accepting", CheckParent{DispatchID: "9f0c2a11-77b2-4d0e-8a51-0c1d2e3f4a5b",
+			SessionID: "e0a4d8b2-61c3-4f0e-b7a9-3d2c1f5e8a40", SessionName: "plugin_coordinator-1a2b3c4d", AcceptsSessionMessages: &yes},
+			`{"dispatch_id":"9f0c2a11-77b2-4d0e-8a51-0c1d2e3f4a5b","session_id":"e0a4d8b2-61c3-4f0e-b7a9-3d2c1f5e8a40","session_name":"plugin_coordinator-1a2b3c4d","accepts_session_messages":true}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, err := json.Marshal(tc.parent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(b) != tc.want {
+				t.Errorf("parent =\n%s\nwant\n%s", b, tc.want)
+			}
+		})
+	}
+}
+
+// TestCheckTextDispatcherLine pins the bound answer's dispatcher line: after
+// the level line, naming the seat's session name, else its session id, else
+// its dispatch id, and absent with no parent.
+func TestCheckTextDispatcherLine(t *testing.T) {
+	head := "session: bound to dispatch 3c803591-4c01-486f-a927-f96ec399d6a7 (mapping)\n" +
+		"grant: merge-pr (role coordinator), close-issue (dispatch, role coordinator)\n" +
+		"level: autonomous from workspace\n"
+	point := "point merge-pr: decider session, author exclusion off (workspace)\n"
+	yes := true
+	for _, tc := range []struct {
+		name   string
+		parent *CheckParent
+		line   string
+	}{
+		{"no parent", nil, ""},
+		{"dispatch id only", &CheckParent{DispatchID: "9f0c2a11-77b2-4d0e-8a51-0c1d2e3f4a5b", Instance: "ws+coordinator-1a2b3c4d"},
+			"dispatcher: dispatch 9f0c2a11-77b2-4d0e-8a51-0c1d2e3f4a5b\n"},
+		{"session id over dispatch id", &CheckParent{DispatchID: "9f0c2a11-77b2-4d0e-8a51-0c1d2e3f4a5b", SessionID: "e0a4d8b2-61c3-4f0e-b7a9-3d2c1f5e8a40"},
+			"dispatcher: session e0a4d8b2-61c3-4f0e-b7a9-3d2c1f5e8a40\n"},
+		{"root dispatcher", &CheckParent{SessionID: "e0a4d8b2-61c3-4f0e-b7a9-3d2c1f5e8a40"},
+			"dispatcher: session e0a4d8b2-61c3-4f0e-b7a9-3d2c1f5e8a40\n"},
+		{"session name over both", &CheckParent{DispatchID: "9f0c2a11-77b2-4d0e-8a51-0c1d2e3f4a5b", SessionID: "e0a4d8b2-61c3-4f0e-b7a9-3d2c1f5e8a40",
+			SessionName: "plugin_coordinator-1a2b3c4d", AcceptsSessionMessages: &yes},
+			"dispatcher: session plugin_coordinator-1a2b3c4d\n"},
+		{"an empty parent prints nothing", &CheckParent{}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := CheckBound(BindingMapping, checkTestRecord(), tc.parent, []string{"merge-pr"})
+			if got, want := d.Text(), head+tc.line+point; got != want {
+				t.Errorf("text =\n%s\nwant\n%s", got, want)
+			}
+		})
+	}
+	// A non-bound answer never carries a parent, so it never prints the line.
+	for _, d := range []CheckDoc{CheckNotDispatched(ReasonNoMapping, nil), CheckRecordUnusable("3c803591-4c01-486f-a927-f96ec399d6a7", ReasonRecordMissing, nil)} {
+		if strings.Contains(d.Text(), "dispatcher:") {
+			t.Errorf("%s printed a dispatcher line:\n%s", d.State, d.Text())
+		}
 	}
 }
 
 func TestCheckNotBoundHoldsNothing(t *testing.T) {
-	for _, d := range []CheckDoc{CheckNotDispatched(ReasonHookMapping), CheckRecordUnusable("3c803591-4c01-486f-a927-f96ec399d6a7", ReasonRecordMalformed)} {
+	asked := []CheckPoint{{Point: "merge-pr", Decider: "session", AuthorExclusion: "off", Source: "built-in (no dispatch record)"}}
+	for _, d := range []CheckDoc{
+		CheckNotDispatched(ReasonHookMapping, nil),
+		CheckNotDispatched(ReasonHookMapping, asked),
+		CheckRecordUnusable("3c803591-4c01-486f-a927-f96ec399d6a7", ReasonRecordMalformed, nil),
+		CheckRecordUnusable("3c803591-4c01-486f-a927-f96ec399d6a7", ReasonRecordMalformed, []string{"merge-pr"}),
+	} {
 		b, err := d.MarshalJSON()
 		if err != nil {
 			t.Fatal(err)

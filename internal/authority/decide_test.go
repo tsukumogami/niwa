@@ -5,6 +5,39 @@ import (
 	"testing"
 )
 
+func TestNarrower(t *testing.T) {
+	levels := []Level{Autonomous, Supervised, Strict}
+	for i, a := range levels {
+		for j, b := range levels {
+			want := levels[max(i, j)]
+			if got := Narrower(a, b); got != want {
+				t.Errorf("Narrower(%s, %s) = %s, want %s", a, b, got, want)
+			}
+		}
+	}
+}
+
+func TestWithoutDispatcher(t *testing.T) {
+	for _, tc := range []struct {
+		level     Level
+		decider   Decider
+		exclusion bool
+		source    string
+	}{
+		{Autonomous, Session, false, "workspace (no dispatch record)"},
+		{Supervised, Person, true, "workspace (no dispatch record) (no dispatcher)"},
+		{Strict, Person, true, "workspace (no dispatch record)"},
+	} {
+		a := WithoutDispatcher(Decide("teardown", tc.level, LayerWorkspace, true, NoDeclarations))
+		if a.Decider != tc.decider || a.AuthorExclusion != tc.exclusion || a.Source != tc.source || a.Point != "teardown" {
+			t.Errorf("%s: got %s/%v/%q, want %s/%v/%q", tc.level, a.Decider, a.AuthorExclusion, a.Source, tc.decider, tc.exclusion, tc.source)
+		}
+		if a.Decider < Decide("teardown", tc.level, LayerWorkspace, true, NoDeclarations).Decider {
+			t.Errorf("%s: WithoutDispatcher widened the decider", tc.level)
+		}
+	}
+}
+
 type fakeDeclarations map[string]Declared
 
 func (f fakeDeclarations) Lookup(point string) (Declared, bool) {

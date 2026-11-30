@@ -564,8 +564,10 @@ niwa authority check --json --session <session id> -C <absolute dir> --point mer
 ```
 
 `-C` is a directory in the instance: its root, a repo inside it, or a niwa
-worktree of it. Each `--point` asks who settles that decision point, decided
-as `decide` decides it. The answer is one `niwa.authority.check/v1` document:
+worktree of it. Each `--point` asks who settles that decision point, in every
+state (see [Points outside `bound`](#points-outside-bound)). For a bound
+session it's decided as `decide` decides it. The answer is one
+`niwa.authority.check/v1` document:
 
 ```json
 {
@@ -573,6 +575,10 @@ as `decide` decides it. The answer is one `niwa.authority.check/v1` document:
   "state": "bound",
   "binding": "mapping",
   "dispatch_id": "3c803591-4c01-486f-a927-f96ec399d6a7",
+  "session": {
+    "session_id": "5b1e0c9a-2d7f-4e3a-9c41-7a0e8f6d2b13",
+    "instance": "ws+worker-7c1d9e2a"
+  },
   "grant": [
     {
       "authority": "merge-pr",
@@ -588,7 +594,8 @@ as `decide` decides it. The answer is one `niwa.authority.check/v1` document:
     {
       "point": "merge-pr",
       "decider": "session",
-      "author_exclusion": "off"
+      "author_exclusion": "off",
+      "source": "workspace"
     }
   ]
 }
@@ -598,9 +605,15 @@ as `decide` decides it. The answer is one `niwa.authority.check/v1` document:
 
 | State | Meaning | Carries |
 |-------|---------|---------|
-| `bound` | the dispatch's own session, with a usable record | `binding`, `dispatch_id`, `parent` when the record names one, `grant`, `level`, `level_source`, `grant_ceiling_source`, `points` |
-| `record-unusable` | the dispatch's own session, but its record is missing (`record-missing`), can't be read or used (`record-malformed`) or names another dispatch (`record-other-dispatch`) | `reason`, `dispatch_id`, an empty `grant` |
-| `not-dispatched` | any other session: no mapping (`no-mapping`), a mapping dispatch didn't write (`hook-mapping`), or one for another instance (`other-instance`) | `reason`, an empty `grant` |
+| `bound` | the dispatch's own session, with a usable record | `binding`, `dispatch_id`, `session`, `parent` when the record names a dispatching session (see [The dispatcher seat](#the-dispatcher-seat)), `grant`, `level`, `level_source`, `grant_ceiling_source`, `points` |
+| `record-unusable` | the dispatch's own session, but its record is missing (`record-missing`), can't be read or used (`record-malformed`) or names another dispatch (`record-other-dispatch`) | `reason`, `dispatch_id`, `session`, an empty `grant`, `points` when `--point` was given |
+| `not-dispatched` | any other session: no mapping (`no-mapping`), a mapping dispatch didn't write (`hook-mapping`), or one for another instance (`other-instance`) | `reason`, `session`, an empty `grant`, `points` when `--point` was given |
+
+`session` is in every answer: the `--session` asked about and the name of the
+instance niwa resolved it to (the base name of its path). It echoes the
+request. It doesn't prove who is asking, and it isn't the author of anything.
+`level`, `level_source`, `grant_ceiling_source` and `parent` stay bound-only,
+so nothing reads a non-bound answer as if it came from a record.
 
 A session is bound when the instance's record names the dispatch that one of
 these ties the session to, checked in this order, and `binding` says which:
@@ -626,14 +639,28 @@ record goes missing reads `record-unusable`, never `not-dispatched`, so losing
 the record can't buy it a wider answer. A record in a later schema version
 binds as usual and holds nothing at level `strict`.
 
-Without `--json` it prints a few lines for a session reading about itself:
+Without `--json` it prints a few lines for a session reading about itself,
+with one line per point asked, in every state:
 
 ```text
 session: bound to dispatch 3c803591-4c01-486f-a927-f96ec399d6a7 (mapping)
 grant: merge-pr (role coordinator)
 level: autonomous from workspace
-point merge-pr: decider session, author exclusion off
+point merge-pr: decider session, author exclusion off (workspace)
 ```
+
+A bound answer with a `parent` adds a `dispatcher:` line after the level
+line, naming the seat's session name when the answer carries one, else its
+session id, else its dispatch id:
+
+```text
+level: supervised from dispatch
+dispatcher: session plugin_coordinator-1a2b3c4d
+```
+
+Asked no `--point`, a non-bound answer is the same as before points were
+answered outside `bound`: the plain text is unchanged in every state, and the
+JSON differs only by the `session` member.
 
 It exits 0 for every state. It exits 1 with nothing on stdout for a `-C`
 that is empty, relative, missing or in no instance, a session id that isn't
@@ -641,8 +668,137 @@ a lowercase UUID, a session mapping that can't be read, and the two-second
 watchdog; and 2 for a usage error, such as a point name outside
 `^[a-z][a-z0-9-]{0,63}$`. For a bound session it loads the authority policy
 to resolve the grant (see [When a role or the ceiling
-changes](#when-a-role-or-the-ceiling-changes)), and a policy that can't be
-loaded exits 1 with nothing on stdout too. It writes nothing.
+changes](#when-a-role-or-the-ceiling-changes)), and for a not-dispatched
+session asked a `--point` it loads it to resolve the points. Either way, a
+policy that can't be loaded exits 1 with nothing on stdout too, as `decide`
+does. It writes nothing.
+
+#### Points outside `bound`
+
+A root coordinator, a person's own session and a session whose record is
+lost ask the same question a bound session asks, and each gets an answer no
+wider than its state allows:
+
+| State | Each point resolves from | `dispatcher` reads as |
+|-------|--------------------------|-----------------------|
+| `bound` | the record's level, as `decide` with the record | `dispatcher` |
+| `not-dispatched` | the level a dispatch with no authority flags would get in this instance (what `decide -C <instance>` uses with no record), narrowed to the instance's own record when it has one; `strict` when that record exists but can't be read | `person` |
+| `record-unusable` | nothing: every point is `decider: person`, `author_exclusion: on`, read from no policy, since the lost record could have held any level | (never `dispatcher`) |
+
+A session nobody dispatched has no dispatcher seat: the person who started it
+is the only seat above it, and `person` is the stricter of the two, so a
+not-dispatched point never says `dispatcher`. Author exclusion keeps the
+level's value. Narrowing takes the stricter of the two levels in the order
+`autonomous`, `supervised`, `strict`, so a session started by hand inside a
+worker's instance is never answered wider than that instance's record, and a
+not-dispatched point is never wider than `decide -C <instance>` for the same
+directory.
+
+Points outside `bound` are routing facts. They never enter a gate's held
+rule, and they never turn a step into a permit: `grant` stays empty, and a
+reader that decides on `state` first, as the gate and the scripts below do,
+reads them only to choose where a refusal or a review goes.
+
+#### A point's `source`
+
+Every point carries a `source`, bound points too, saying where its answer came
+from:
+
+| `source` | When |
+|----------|------|
+| `<layer>` | a bound point: the record's `level_source`, as `decide` prints it with a record |
+| `declaration` | the point's own declaration decided it and the level didn't narrow it |
+| `<layer> (no dispatch record)` | a not-dispatched point from the no-flag level, `decide`'s own string with no record |
+| `<layer> (instance record)` | a not-dispatched point the instance's own record narrowed; `<layer>` is that record's `level_source` |
+| `record-unusable (instance record)` | a not-dispatched point narrowed to `strict` because the instance's record exists but can't be read |
+| `record-unusable` | every point of a `record-unusable` answer |
+
+A not-dispatched point whose `dispatcher` became `person` has ` (no
+dispatcher)` appended, as in `workspace (no dispatch record) (no
+dispatcher)`. The `decider` and `author_exclusion` value sets are the same in
+every state.
+
+#### The `teardown` point
+
+`teardown` is a conventional point name: removing an instance or a session,
+meaning `niwa destroy`, `claude rm` and equivalents. Point names are an open
+vocabulary, so it's an ordinary `points` entry, answered exactly as
+`merge-pr` is in each state. No named authority covers teardown, so its answer
+is only the level's half of the settle rule, and it only ever narrows: a
+caller combines it with its own permission reading and takes the stricter.
+`decider: session` never permits a teardown on its own, `dispatcher` or
+`person` sends the teardown to that seat, and the workspace's permission
+rules keep the final word, as they do for every step.
+
+#### The dispatcher seat
+
+A bound answer's `parent` describes the seat above the session as its
+record names the seat's original occupant: the session that ran the
+dispatch. It's there whenever the record names a dispatching session, a
+dispatched one or a root one, and absent only when none was recorded, as for
+a dispatch run from a plain shell or by an agent that exposes no session id.
+For a worker whose dispatcher was itself dispatched:
+
+```json
+"parent": {
+  "dispatch_id": "9f0c2a11-77b2-4d0e-8a51-0c1d2e3f4a5b",
+  "instance": "ws+coordinator-1a2b3c4d",
+  "session_id": "e0a4d8b2-61c3-4f0e-b7a9-3d2c1f5e8a40",
+  "session_name": "plugin_coordinator-1a2b3c4d",
+  "accepts_session_messages": true
+}
+```
+
+| Member | Present | Meaning |
+|--------|---------|---------|
+| `dispatch_id` | when the dispatcher was itself dispatched | its dispatch; left out for a root dispatcher |
+| `instance` | while the dispatcher's lineage entry exists | the base name of its instance |
+| `session_id` | when the record has a parent session id | the dispatching session's id |
+| `session_name`, `accepts_session_messages` | together, only when the dispatcher's own session mapping matches | the name that session answers to, and whether it was launched accepting session messages (`false` is printed) |
+
+niwa reads one file for the name, the session mapping keyed by the
+record's parent session id, and keeps the name only when that mapping was
+written by a dispatch, for that session id, for the dispatch the record
+names as its parent, with a name of the shape dispatch forwards (the check
+`niwa list` applies: `^[a-z0-9](?:[a-z0-9_]{0,38}[a-z0-9])?-[0-9a-f]{8}$`).
+Any other outcome (an id of another shape, a missing or unreadable mapping,
+a hook's mapping, one for another dispatch, a name of another shape) leaves
+out the name and the flag, keeps the ids, and never fails the lookup. A root
+dispatcher has no dispatch id, so it never carries a name.
+
+These are delivery facts: they say where a step or a review can go, never
+who may settle or review it. A router reads them with each point:
+
+| Point says | Where a step or a review can go |
+|------------|---------------------------------|
+| `decider: session` | niwa names no reviewer. The seat above is `parent`, which a caller's own review rule may use; with no `parent`, nobody dispatched the session and the only seat above it is a person. |
+| `decider: dispatcher` | `parent`: its `session_name` when present, else its `session_id` resolved through the router's own records. A `parent` with an id and no name means a session dispatched this one and niwa has no address for it, never a person. |
+| `decider: person` | no target from niwa; the caller's own channel to a person. |
+| `author_exclusion: on` | `session` is the asking session and `parent` the seat above; the router, which knows whose work the point is about, compares them. |
+
+Their limits:
+
+- `parent` is the seat as recorded at dispatch. A `session_name` is the
+  original occupant's name while its mapping exists, and proves nothing
+  about whether that session still holds the seat: a name outlives a
+  coordinator that was replaced while its instance was kept. A router with
+  its own successor chain, such as a coordinator's records, prefers that
+  chain and can seed its first hop from `parent`.
+- Nothing in `parent` or `session` says who qualifies to review or to
+  settle. A gate reads none of these members, and their presence never
+  changes the state, the grant, the level or any point.
+- The mapping is a file the same user can write. The guards keep a session
+  started by hand, or a later one, in the dispatcher's instance from being
+  named by accident; they don't stop someone who edits it. A forged name
+  can misdirect a request, never grant anything: the recipient still
+  decides with its own authority. A caller that sends its own work for
+  review to `parent` could have that review pointed at a seat the editor
+  controls, so treat the name as data.
+
+The output is host-local. Session ids, session names and instance names are
+already readable through `niwa list --json` and `niwa lineage show` by the
+same user, and `check` prints them only to its caller. Don't paste an
+answer into a commit, a pull request or an issue.
 
 ### `niwa list --json`
 
@@ -942,6 +1098,16 @@ being redispatched. It reads its sessions' postures through
 `niwa list --json`, or `niwa authority show --instance <name>`, and reads its
 own with `niwa authority check --session "$CLAUDE_CODE_SESSION_ID" -C
 <its instance root>`, the same call a gate on the binding makes.
+
+niwa defines no authority over another coordinator's active-worker cap, and
+that's deliberate. The cap is the coordinator's own setting, kept in its own
+records; niwa neither stores nor gates it. A cap change across lanes is a
+request sent to the coordinator that owns the cap, which decides it by its
+own rules, and a caller that refuses every cross-lane cap move stays correct.
+If niwa ever comes to store or enforce a worker limit itself, the authority
+over it would be a new named authority like the others, defined by the
+commands a gate can see and absent from every ceiling until a workspace adds
+it.
 
 ## What the record does and doesn't guarantee
 

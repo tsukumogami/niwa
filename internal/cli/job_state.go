@@ -4,13 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/jobstate"
 )
 
 // jobState is the subset of ~/.claude/jobs/<id>/state.json niwa reads. The dir
@@ -286,21 +285,17 @@ func (k *jobTaskKinds) UnmarshalJSON(data []byte) error {
 // read. A package variable so tests can check the ownership refusal.
 var jobStateOwnerUID = os.Getuid
 
-// maxJobStateBytes bounds the checked read. Real state files are a few
-// kilobytes.
-const maxJobStateBytes = 1 << 20
-
 // readJobStateChecked is the job-state read for commands about to act on a
 // session (retask, and watch's continuation). The lenient readers above stay
 // as they are, because the reaper's liveness rule depends on them; this one
 // treats state.json as data a compromised worker could have shaped.
 //
-// It locates the entry the way readJobState does (the directory named by the
-// full id, then a directory whose name is a prefix of the id). The job
-// directory must be a real directory, and state.json is opened without
-// following a symlink and without blocking on a FIFO, then must be a regular
-// file owned by the current user. The decoded sessionId must be non-empty and
-// equal sessionID.
+// The checks themselves live in internal/jobstate, a leaf the session watcher
+// can import without importing this package: the entry is located the way
+// readJobState locates it, the job directory must be a real directory, and
+// state.json is opened without following a symlink and without blocking on a
+// FIFO, then must be a regular file owned by the current user, size capped,
+// whose sessionId is non-empty and equals sessionID.
 //
 // A missing entry returns an error for which errors.Is(err, fs.ErrNotExist) is
 // true; every other failure does not, so a caller can tell "the job entry is
@@ -313,103 +308,17 @@ func readJobStateChecked(jobsDir, sessionID string) (jobState, error) {
 // readJobStateFileChecked is readJobStateChecked returning the raw file as
 // well, for readers of fields jobState doesn't carry.
 func readJobStateFileChecked(jobsDir, sessionID string) (jobState, []byte, error) {
-	if jobsDir == "" {
-		return jobState{}, nil, errors.New("no Claude Code jobs directory")
-	}
-	if sessionID == "" || strings.ContainsAny(sessionID, `/\`) || sessionID == "." || sessionID == ".." {
-		return jobState{}, nil, errors.New("not a usable session id")
-	}
-
-	candidates := []string{sessionID}
-	if entries, err := os.ReadDir(jobsDir); err == nil {
-		for _, e := range entries {
-			name := e.Name()
-			if name == "" || name == sessionID || len(name) > len(sessionID) || sessionID[:len(name)] != name {
-				continue
-			}
-			candidates = append(candidates, name)
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return jobState{}, nil, fmt.Errorf("reading the Claude Code jobs directory: %w", err)
-	}
-
-	// The first entry whose state names this session wins. An entry that
-	// exists but can't be trusted is reported only when no other candidate
-	// matches, so a stray prefix directory can't hide the real entry.
-	var firstErr error
-	for _, name := range candidates {
-		js, data, err := readJobStateEntryChecked(filepath.Join(jobsDir, name), sessionID)
-		if err == nil {
-			return js, data, nil
-		}
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if firstErr == nil {
-			firstErr = err
-		}
-	}
-	if firstErr != nil {
-		return jobState{}, nil, firstErr
-	}
-	return jobState{}, nil, fmt.Errorf("no Claude Code job entry for session %s: %w", sessionID, fs.ErrNotExist)
-}
-
-// readJobStateEntryChecked reads one job directory's state.json under the
-// checked rules.
-func readJobStateEntryChecked(dir, sessionID string) (jobState, []byte, error) {
-	dirInfo, err := os.Lstat(dir)
+	entry, err := jobstate.ReadChecked(jobsDir, sessionID, jobStateOwnerUID())
 	if err != nil {
 		return jobState{}, nil, err
 	}
-	if !dirInfo.IsDir() {
-		if dirInfo.Mode()&fs.ModeSymlink != 0 {
-			return jobState{}, nil, fmt.Errorf("job directory %s is a symlink", dir)
-		}
-		return jobState{}, nil, fmt.Errorf("job directory %s is not a directory", dir)
-	}
-
-	path := filepath.Join(dir, "state.json")
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return jobState{}, nil, err
-		}
-		return jobState{}, nil, fmt.Errorf("opening %s (only a regular file is read, never through a symlink): %w", path, err)
-	}
-	defer f.Close()
-
-	info, err := f.Stat()
-	if err != nil {
-		return jobState{}, nil, fmt.Errorf("inspecting %s: %w", path, err)
-	}
-	if !info.Mode().IsRegular() {
-		return jobState{}, nil, fmt.Errorf("%s is not a regular file (mode %s)", path, info.Mode().Type())
-	}
-	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != jobStateOwnerUID() {
-		return jobState{}, nil, fmt.Errorf("%s is not owned by the current user", path)
-	}
-
-	data, err := io.ReadAll(io.LimitReader(f, maxJobStateBytes+1))
-	if err != nil {
-		return jobState{}, nil, fmt.Errorf("reading %s: %w", path, err)
-	}
-	if len(data) > maxJobStateBytes {
-		return jobState{}, nil, fmt.Errorf("%s is larger than %d bytes", path, maxJobStateBytes)
-	}
 	var js jobState
-	if err := json.Unmarshal(data, &js); err != nil {
+	if err := json.Unmarshal(entry.Data, &js); err != nil {
 		// The decoder's message can quote the file's content, so it is not
 		// passed on.
-		return jobState{}, nil, fmt.Errorf("%s is not a valid job state", path)
+		return jobState{}, nil, fmt.Errorf("%s is not a valid job state", entry.Path)
 	}
-	if js.SessionID == "" {
-		return jobState{}, nil, fmt.Errorf("%s records no session id", path)
-	}
-	if js.SessionID != sessionID {
-		return jobState{}, nil, fmt.Errorf("%s belongs to another session", path)
-	}
-	return js, data, nil
+	return js, entry.Data, nil
 }
 
 // readSavedOptions returns the option argv Claude Code saved for the session

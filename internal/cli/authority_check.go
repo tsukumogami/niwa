@@ -63,6 +63,21 @@ declares for it now, each --grant authority stays, and all of them are kept
 only inside the current grant ceiling and what the session's dispatcher holds
 now, resolved the same way up the lineage.
 
+--point is answered in every state, never wider than the state allows: a
+bound session's points come from its record's level; a not-dispatched
+session's from the level "niwa authority decide" uses with no record,
+narrowed by the instance's own record (strict when it can't be read), with
+dispatcher read as person; a record-unusable session's are person with
+author exclusion on. Each point says its source. Points outside bound are
+routing facts: they grant nothing.
+
+A bound answer's parent describes the dispatcher seat above the session as
+its record names the original occupant: its dispatch id when it was itself
+dispatched, its session id when one was recorded, and the name it answers
+to only when its own dispatch-written session mapping matches the record.
+These are delivery facts: they say where a step can go, never who may settle
+or review it, and they are local to this host.
+
 --json prints one ` + authority.CheckSchemaV1 + ` document. Treat an authority as
 held only when this exits 0 and prints a document with that schema, "state":
 "bound" and the authority in its grant.
@@ -70,7 +85,8 @@ held only when this exits 0 and prints a document with that schema, "state":
 Exit codes: 0 printed an answer (any state), 1 a -C that is empty, relative,
 missing or in no instance, a session id that isn't a lowercase UUID, a
 session mapping that can't be read, an authority policy that can't be loaded
-for a bound session, or the watchdog, each with nothing on stdout, 2 usage or
+for a bound session or for a not-dispatched one asked a --point, or the
+watchdog, each with nothing on stdout, 2 usage or
 a point name not matching ` + authority.NamePatternText + `.`,
 		Args: usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -105,7 +121,7 @@ a point name not matching ` + authority.NamePatternText + `.`,
 	}
 	cmd.Flags().StringVar(&sessionID, "session", "", "the session id to check (a lowercase UUID)")
 	cmd.Flags().StringVarP(&dir, "dir", "C", "", "an absolute directory in the instance to check the session against")
-	cmd.Flags().StringArrayVar(&points, "point", nil, "a decision point to answer for a bound session (repeatable)")
+	cmd.Flags().StringArrayVar(&points, "point", nil, "a decision point to answer, in any state (repeatable)")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "print the answer as one "+authority.CheckSchemaV1+" JSON document")
 	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		return &exitCodeError{code: 2, err: err}
@@ -117,7 +133,8 @@ a point name not matching ` + authority.NamePatternText + `.`,
 // session's own mapping and the instance's record; with no mapping, the
 // lineage entries, the capture-pending file and the agent's session records
 // bindBeforeMapping names; and, for a bound session with a parent, the
-// parent's lineage entry; for a bound session, the authority policy and the
+// parent's lineage entry and the one session mapping keyed by the parent
+// session id; for a bound session, the authority policy and the
 // lineage and records its grant is resolved through. It writes nothing. The
 // session id is checked before any path is built from it.
 func checkSession(sessionID, dir string, points []string) (authority.CheckDoc, error) {
@@ -134,7 +151,17 @@ func checkSession(sessionID, dir string, points []string) (authority.CheckDoc, e
 	if !ok {
 		return authority.CheckDoc{}, readError("-C %s is in no instance of a niwa workspace", strconv.Quote(dir))
 	}
+	doc, err := bindSession(sessionID, found, points)
+	if err != nil {
+		return authority.CheckDoc{}, err
+	}
+	doc.Session = &authority.CheckSession{SessionID: sessionID, Instance: filepath.Base(found.Instance)}
+	return doc, nil
+}
 
+// bindSession answers for sessionID in the instance found: through its own
+// mapping when it has one, else through the evidence bindBeforeMapping reads.
+func bindSession(sessionID string, found workspace.FoundInstance, points []string) (authority.CheckDoc, error) {
 	m, err := authorityReadSessionMapping(found.WorkspaceRoot, sessionID)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -149,10 +176,10 @@ func checkSession(sessionID, dir string, points []string) (authority.CheckDoc, e
 	// points, so its reason is hook-mapping even when it names another
 	// instance too.
 	if m.Origin != workspace.MappingOriginDispatch {
-		return authority.CheckNotDispatched(authority.ReasonHookMapping), nil
+		return notDispatched(authority.ReasonHookMapping, found, points)
 	}
 	if !mappingNamesInstance(m, found.Instance) {
-		return authority.CheckNotDispatched(authority.ReasonOtherInstance), nil
+		return notDispatched(authority.ReasonOtherInstance, found, points)
 	}
 	return bindToRecord(authority.BindingMapping, m.DispatchID, found, points)
 }
@@ -210,7 +237,45 @@ func bindBeforeMapping(sessionID string, found workspace.FoundInstance, points [
 	if capturePending && boundByRecords(sessionID, found, pending) {
 		return bindToRecord(authority.BindingRecords, pending.DispatchID, found, points)
 	}
-	return authority.CheckNotDispatched(authority.ReasonNoMapping), nil
+	return notDispatched(authority.ReasonNoMapping, found, points)
+}
+
+// notDispatched answers for a session that isn't its instance's dispatched
+// session. With no points asked it reads nothing more. With points, each is
+// answered from the level a dispatch with no authority flags would resolve to
+// in this instance, the one `niwa authority decide -C <instance>` uses with no
+// record, narrowed by the instance's own record when one exists, so the
+// answer is never wider than decide's for the same directory: a record that
+// can't be read narrows to strict. A dispatcher decider is read as person,
+// since nobody dispatched this session. A policy that can't be loaded fails
+// the lookup, as it does for decide.
+func notDispatched(reason string, found workspace.FoundInstance, points []string) (authority.CheckDoc, error) {
+	if len(points) == 0 {
+		return authority.CheckNotDispatched(reason, nil), nil
+	}
+	policy, warnings, err := loadAuthorityPolicy(found.Instance)
+	if err != nil {
+		var ec *exitCodeError
+		if errors.As(err, &ec) {
+			err = ec.err
+		}
+		return authority.CheckDoc{}, readError("resolving the points for a session not dispatched: %v", err)
+	}
+	report := authority.BuildPolicyReport(policy, warnings)
+	level, source, noRecord := report.NoFlagLevel, string(report.NoFlagLevelSource), true
+	rec, present, recErr := authorityReadRecord(found.Instance)
+	switch {
+	case recErr != nil:
+		level, source, noRecord = authority.Strict, authority.SourceRecordUnusable+authority.InstanceRecordSuffix, false
+	case present && authority.Narrower(level, rec.Level) != level:
+		level, source, noRecord = rec.Level, string(rec.LevelSource)+authority.InstanceRecordSuffix, false
+	}
+	answers := make([]authority.CheckPoint, 0, len(points))
+	for _, p := range points {
+		a := authority.Decide(p, level, authority.Layer(source), noRecord, authority.NoDeclarations)
+		answers = append(answers, authority.PointAnswer(authority.WithoutDispatcher(a)))
+	}
+	return authority.CheckNotDispatched(reason, answers), nil
 }
 
 // boundByRecords reports whether the agent's session records bind sessionID
@@ -306,11 +371,11 @@ func bindToRecord(binding authority.Binding, dispatchID string, found workspace.
 		// or oversized file, bad contents) is one reason here: the document
 		// keeps a two-code vocabulary for a record that exists but can't be
 		// used, and each class fails the same way, holding nothing.
-		return authority.CheckRecordUnusable(dispatchID, authority.ReasonRecordMalformed), nil
+		return authority.CheckRecordUnusable(dispatchID, authority.ReasonRecordMalformed, points), nil
 	case !present:
-		return authority.CheckRecordUnusable(dispatchID, authority.ReasonRecordMissing), nil
+		return authority.CheckRecordUnusable(dispatchID, authority.ReasonRecordMissing, points), nil
 	case rec.DispatchID != dispatchID:
-		return authority.CheckRecordUnusable(dispatchID, authority.ReasonRecordOtherDispatch), nil
+		return authority.CheckRecordUnusable(dispatchID, authority.ReasonRecordOtherDispatch, points), nil
 	}
 	policy, _, err := loadAuthorityPolicy(found.WorkspaceRoot)
 	if err != nil {
@@ -324,19 +389,58 @@ func bindToRecord(binding authority.Binding, dispatchID string, found workspace.
 	return authority.CheckBound(binding, rec, checkParent(found.WorkspaceRoot, rec), points), nil
 }
 
-// checkParent names the record's parent dispatch, with the instance its
-// lineage entry records when that entry still exists and reads cleanly. A
-// failed read costs only the instance name.
+// checkParent describes the dispatcher seat above a bound session as its
+// record names the seat's original occupant, whenever the record names any
+// dispatching session: a dispatched one (a parent dispatch id) or a root one
+// (a parent session id alone). It is nil only when neither was recorded, as
+// for a dispatch run from a plain shell. The instance comes from the parent
+// dispatch's lineage entry while it exists and reads cleanly; the session name
+// from parentAddress. A failed read costs only the fact it would have given,
+// never the lookup.
 func checkParent(root string, rec authority.Record) *authority.CheckParent {
-	if rec.ParentDispatchID == "" {
+	if rec.ParentDispatchID == "" && rec.ParentSessionID == "" {
 		return nil
 	}
-	parent := &authority.CheckParent{DispatchID: rec.ParentDispatchID}
-	// A later-version entry is read for its dispatch id alone, so it has no
-	// instance to give.
-	entry, found, err := workspace.ReadLineageEntry(root, rec.ParentDispatchID)
-	if err == nil && found && !entry.Parsed.LaterVersion {
-		parent.Instance = entry.Parsed.Entry.Instance
+	parent := &authority.CheckParent{DispatchID: rec.ParentDispatchID, SessionID: rec.ParentSessionID}
+	if rec.ParentDispatchID != "" {
+		// A later-version entry is read for its dispatch id alone, so it has
+		// no instance to give.
+		entry, found, err := workspace.ReadLineageEntry(root, rec.ParentDispatchID)
+		if err == nil && found && !entry.Parsed.LaterVersion {
+			parent.Instance = entry.Parsed.Entry.Instance
+		}
 	}
+	parent.SessionName, parent.AcceptsSessionMessages = parentAddress(root, rec)
 	return parent
+}
+
+// parentAddress reads the one session mapping keyed by the record's parent
+// session id, and returns the name that session answers to and whether it was
+// launched accepting session messages. It keeps them only when the mapping is
+// the dispatcher's own: written by a dispatch, for that very session id, for
+// the dispatch the record names as its parent, with a name of the shape
+// dispatch forwards (dispatchSessionNameRe, the check `niwa list` applies).
+// Anything else (a root dispatcher, which has no parent dispatch id; an id of
+// another shape; a missing or unreadable mapping; a hook's; one for another
+// dispatch; a name of another shape) returns no name and no flag, and fails
+// nothing. The path is built only from an id that passes ValidSessionID.
+//
+// The mapping is a same-user writable file, so these guards keep a session
+// started by hand, or a later one, from being named as the dispatcher by
+// accident; they don't stop someone who edits it, and a forged name can only
+// misdirect a request, never grant anything.
+func parentAddress(root string, rec authority.Record) (string, *bool) {
+	if rec.ParentDispatchID == "" || !workspace.ValidSessionID(rec.ParentSessionID) {
+		return "", nil
+	}
+	m, err := authorityReadSessionMapping(root, rec.ParentSessionID)
+	if err != nil ||
+		m.Origin != workspace.MappingOriginDispatch ||
+		m.SessionID != rec.ParentSessionID ||
+		m.DispatchID != rec.ParentDispatchID ||
+		!dispatchSessionNameRe.MatchString(m.SessionName) {
+		return "", nil
+	}
+	accepts := m.AcceptsSessionMessages
+	return m.SessionName, &accepts
 }

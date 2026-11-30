@@ -1,0 +1,256 @@
+package observe
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"syscall"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/observe/runner"
+)
+
+// The record is one JSON Lines file per UTC day under record/. Each pass
+// appends the session lines for every session whose reading changed, then one
+// pass line. A session's reading at any pass is its last session line at or
+// before that pass, so readings that didn't change are stored once, as the
+// short ids on the pass line, and every pass can still be rebuilt.
+
+const (
+	kindPass    = "pass"
+	kindSession = "session"
+
+	// shortIDLen is how much of a session id the pass line keeps for a
+	// session whose reading didn't change.
+	shortIDLen = 8
+
+	// maxLine bounds one record line on read. A real pass line is about a
+	// kilobyte; a longer line is skipped, never half-read.
+	maxLine = 1 << 20
+
+	dayLayout = "2006-01-02"
+)
+
+// dayFileName matches a day file's name.
+var dayFileName = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}\.jsonl$`)
+
+// PassLine is the line each pass ends with.
+type PassLine struct {
+	T          time.Time      `json:"t"`
+	Kind       string         `json:"kind"`
+	PID        int            `json:"pid"`
+	Runner     string         `json:"runner"`
+	RunnerPath string         `json:"runner_path"`
+	Counts     map[string]int `json:"counts"`
+	Unchanged  []string       `json:"unchanged"`
+	Unreadable bool           `json:"unreadable,omitempty"`
+}
+
+// SessionLine is one session's reading, written when its class, reason or
+// sources changed since its last line.
+type SessionLine struct {
+	T         time.Time `json:"t"`
+	Kind      string    `json:"kind"`
+	Session   string    `json:"session"`
+	Workspace string    `json:"workspace"`
+	Instance  string    `json:"instance"`
+	Sources   Sources   `json:"sources"`
+	Class     Class     `json:"class"`
+	Reason    string    `json:"reason"`
+	Would     Would     `json:"would"`
+}
+
+// shortID is the part of a session id the pass line keeps.
+func shortID(id string) string {
+	if len(id) > shortIDLen {
+		return id[:shortIDLen]
+	}
+	return id
+}
+
+// dayFile is the record file a line written at t goes into.
+func dayFile(recordDir string, t time.Time) string {
+	return filepath.Join(recordDir, t.UTC().Format(dayLayout)+".jsonl")
+}
+
+// encodeLines renders each value as one JSON line.
+func encodeLines(values ...any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	for _, v := range values {
+		if err := enc.Encode(v); err != nil {
+			return nil, err
+		}
+	}
+	return buf.Bytes(), nil
+}
+
+// appendRecord appends data, whole lines, to the day file for t. The record
+// directory is made a private directory of the user's again first, so a
+// directory someone removed or widened between passes is put right or
+// refused. The file is opened for appending without following a symlink and
+// must be a regular file of the user's that no one else can reach. A file
+// whose last line a killed watcher left torn gets a newline first, so the torn
+// line stays one invalid line that readers skip, rather than swallowing the
+// first line written after it.
+func appendRecord(recordDir string, t time.Time, data []byte) error {
+	if err := hostdir.EnsurePrivateDir(recordDir); err != nil {
+		return err
+	}
+	path := dayFile(recordDir, t)
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0o600)
+	if err != nil {
+		return fmt.Errorf("opening the record %s: %w", path, err)
+	}
+	defer f.Close()
+	info, err := checkPrivateFile(f)
+	if err != nil {
+		return fmt.Errorf("the record %s: %w", path, err)
+	}
+	if size := info.Size(); size > 0 {
+		last := make([]byte, 1)
+		if _, err := f.ReadAt(last, size-1); err != nil {
+			return fmt.Errorf("reading the end of the record %s: %w", path, err)
+		}
+		if last[0] != '\n' {
+			data = append([]byte{'\n'}, data...)
+		}
+	}
+	if _, err := f.Write(data); err != nil {
+		return fmt.Errorf("appending to the record %s: %w", path, err)
+	}
+	return nil
+}
+
+// recordLine is one valid line of the record: a pass line or a session line.
+type recordLine struct {
+	pass    *PassLine
+	session *SessionLine
+}
+
+// readRecord reads every valid line of every day file under recordDir, day
+// files in name order (which is time order) and lines in file order (which is
+// the order the single lock holder wrote them). The directory and every day
+// file must be private to the user, or the read fails: the record names
+// projects and paths, and a reader that found it reachable by others refuses
+// to treat it as the user's own. A missing directory holds no lines. A torn,
+// overlong or invalid line is skipped.
+func readRecord(recordDir string) ([]recordLine, error) {
+	if _, err := os.Lstat(recordDir); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err := hostdir.CheckPrivateDir(recordDir); err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(recordDir)
+	if err != nil {
+		return nil, fmt.Errorf("listing the record %s: %w", recordDir, err)
+	}
+	var names []string
+	for _, e := range entries {
+		if dayFileName.MatchString(e.Name()) {
+			names = append(names, e.Name())
+		}
+	}
+	sort.Strings(names)
+	var lines []recordLine
+	for _, name := range names {
+		got, err := readDayFile(filepath.Join(recordDir, name))
+		if err != nil {
+			return nil, err
+		}
+		lines = append(lines, got...)
+	}
+	return lines, nil
+}
+
+func readDayFile(path string) ([]recordLine, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, fmt.Errorf("opening the record %s (only a regular file is read, never through a symlink): %w", path, err)
+	}
+	defer f.Close()
+	if _, err := checkPrivateFile(f); err != nil {
+		return nil, fmt.Errorf("the record %s: %w", path, err)
+	}
+	var lines []recordLine
+	r := bufio.NewReaderSize(f, 64<<10)
+	for {
+		raw, err := readBoundedLine(r)
+		if raw != nil {
+			if l, ok := parseRecordLine(raw); ok {
+				lines = append(lines, l)
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return lines, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("reading the record %s: %w", path, err)
+		}
+	}
+}
+
+// readBoundedLine reads one newline-terminated line. A line longer than
+// maxLine is consumed and returned as nil; a final line with no newline is
+// torn and also returned as nil.
+func readBoundedLine(r *bufio.Reader) ([]byte, error) {
+	var line []byte
+	overlong := false
+	for {
+		chunk, err := r.ReadSlice('\n')
+		if !overlong {
+			if len(line)+len(chunk) > maxLine+1 {
+				overlong, line = true, nil
+			} else {
+				line = append(line, chunk...)
+			}
+		}
+		switch {
+		case errors.Is(err, bufio.ErrBufferFull):
+			continue
+		case err != nil:
+			// EOF before a newline: whatever was read is a torn line.
+			return nil, err
+		}
+		if overlong {
+			return nil, nil
+		}
+		return line, nil
+	}
+}
+
+// parseRecordLine decodes one line and keeps it only when it is a pass line
+// or a session line with the fields a rebuild needs.
+func parseRecordLine(raw []byte) (recordLine, bool) {
+	var head struct {
+		Kind string `json:"kind"`
+	}
+	if err := json.Unmarshal(raw, &head); err != nil {
+		return recordLine{}, false
+	}
+	switch head.Kind {
+	case kindPass:
+		var p PassLine
+		if err := json.Unmarshal(raw, &p); err != nil || p.T.IsZero() {
+			return recordLine{}, false
+		}
+		return recordLine{pass: &p}, true
+	case kindSession:
+		var s SessionLine
+		if err := json.Unmarshal(raw, &s); err != nil || s.T.IsZero() || !runner.BareName(s.Session) || s.Class == "" {
+			return recordLine{}, false
+		}
+		return recordLine{session: &s}, true
+	}
+	return recordLine{}, false
+}
