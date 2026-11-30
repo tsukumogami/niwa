@@ -26,12 +26,22 @@ type refusalExtras interface {
 	RefusalRecords() []clidoc.RecordOutcome
 }
 
+// refusalRooter is an error that adds the root member to its niwa.refusal/v1
+// document: workspace check's not-workspace-root refusal names the root of
+// the workspace the folder is inside. An error that doesn't implement it, or
+// whose root is empty or fails clidoc.Clean, prints no root.
+type refusalRooter interface {
+	error
+	RefusalRoot() string
+}
+
 // emitRefusalIfJSON is the one way a command that takes --json prints a
 // refusal. With jsonOut false it does nothing. With it true it writes a
 // niwa.refusal/v1 document to w for err: the reason is a *workerRefusal's
 // State, or the word an error implementing refusalReasoner names, or failed
 // for any other error, and always a word from the closed set. An error that
-// implements refusalExtras also supplies the losses and records members.
+// implements refusalExtras also supplies the losses and records members, and
+// one that implements refusalRooter the root member.
 // command is the verb and request what the caller asked for (for example
 // {"target": arg}).
 //
@@ -54,6 +64,12 @@ func emitRefusalIfJSON(jsonOut bool, w io.Writer, command string, request map[st
 	if errors.As(err, &ex) {
 		doc.Losses = ex.RefusalLosses()
 		doc.Records = ex.RefusalRecords()
+	}
+	var rt refusalRooter
+	if errors.As(err, &rt) {
+		if root, ok := clidoc.Clean(rt.RefusalRoot()); ok {
+			doc.Root = root
+		}
 	}
 	// The document is best effort: a failed write must not replace the
 	// refusal the caller returns.

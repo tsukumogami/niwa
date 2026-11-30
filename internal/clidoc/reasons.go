@@ -12,6 +12,19 @@ const ReasonUsage = "usage"
 // registered workspace, or one whose root isn't usable.
 const ReasonWorkspaceUnknown = "workspace-unknown"
 
+// The reasons the host-wide listings and the folder check give.
+const (
+	ReasonGlobalConfigUnreadable = "global-config-unreadable"
+	ReasonGlobalConfigInvalid    = "global-config-invalid"
+	ReasonFolderMissing          = "folder-missing"
+	ReasonMidRefresh             = "mid-refresh"
+	ReasonNotWorkspaceRoot       = "not-workspace-root"
+	ReasonNotInWorkspace         = "not-in-workspace"
+	ReasonConfigUnreadable       = "config-unreadable"
+	ReasonConfigSyntax           = "config-syntax"
+	ReasonConfigInvalid          = "config-invalid"
+)
+
 // Reason is one word of the closed reason set and what it means.
 type Reason struct {
 	Word    string
@@ -73,17 +86,17 @@ var reasons = []Reason{
 	{"workspace-unknown", "The named workspace isn't in the registry, or its root isn't usable."},
 
 	// The host-wide listings.
-	{"global-config-unreadable", "niwa's global config can't be read."},
-	{"global-config-invalid", "niwa's global config doesn't parse."},
+	{ReasonGlobalConfigUnreadable, "niwa's global config can't be read."},
+	{ReasonGlobalConfigInvalid, "niwa's global config doesn't parse."},
 
 	// The folder check.
-	{"folder-missing", "The folder doesn't exist or isn't a directory."},
-	{"mid-refresh", "The workspace was left partway through a configuration refresh."},
-	{"not-workspace-root", "The folder is inside a workspace but isn't its root."},
-	{"not-in-workspace", "The folder isn't in any workspace."},
-	{"config-unreadable", "The workspace configuration can't be read."},
-	{"config-syntax", "The workspace configuration isn't valid TOML."},
-	{"config-invalid", "The workspace configuration fails niwa's checks."},
+	{ReasonFolderMissing, "The folder doesn't exist or isn't a directory."},
+	{ReasonMidRefresh, "The workspace was left partway through a configuration refresh."},
+	{ReasonNotWorkspaceRoot, "The folder is inside a workspace but isn't its root."},
+	{ReasonNotInWorkspace, "The folder isn't in any workspace."},
+	{ReasonConfigUnreadable, "The workspace configuration can't be read."},
+	{ReasonConfigSyntax, "The workspace configuration isn't valid TOML."},
+	{ReasonConfigInvalid, "The workspace configuration fails niwa's checks."},
 }
 
 // Reasons returns the closed reason set, in the order the reference page

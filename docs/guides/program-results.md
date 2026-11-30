@@ -224,8 +224,13 @@ Each row:
 
 The listing reads the registry and the disk only: no network, no token, no
 lock. A machine with no global config lists no workspaces and exits 0. A
-registry name holding a control character can't be printed safely and is
-left out.
+registry name or root holding a control character can't be printed safely,
+and its row is left out. A root that isn't an absolute path is
+`not-a-workspace`.
+
+A root registered under two names, or under a path through a symlink, is the
+same workspace: it's read once, and each name gets its own row with the same
+state and counts. Add the counts up per distinct real path, not per row.
 
 ### niwa.session.list/v1
 
@@ -258,9 +263,21 @@ Each `sessions` row:
 |---|---|
 | `schema` | `niwa.workspace.check/v1` |
 | `folder` | The folder as you gave it |
-| `root` | The workspace root, which is the folder itself on success |
-| `names` | The registry names bound to the root; left out when the global config can't be read, with a warning saying why |
-| `warnings` | Configuration warnings, one string each |
+| `root` | The workspace root, which is the folder itself on success, resolved to its real path |
+| `names` | The registry names bound to the root, an empty list when none is; left out when the global config can't be read, with a warning saying why |
+| `warnings` | Configuration warnings, one string each; an empty list when there are none |
+
+The check refuses at the first of these that applies, so a folder with two
+problems always gets the same word:
+
+1. `folder-missing`: the folder doesn't exist or isn't a directory.
+2. `mid-refresh`: the folder, or the workspace that holds it, was left
+   partway through a configuration refresh.
+3. `not-workspace-root` when the folder is inside a workspace (the refusal's
+   `root` names that workspace's root), or `not-in-workspace` when it isn't.
+4. `config-unreadable`: the configuration file can't be read.
+5. `config-syntax`: the file isn't valid TOML.
+6. `config-invalid`: the file is valid TOML but fails niwa's checks.
 
 The check writes nothing, takes no lock and repairs nothing. It reads the
 configuration and validates it in memory, so it resolves no secret reference
