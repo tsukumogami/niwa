@@ -117,7 +117,30 @@ Each later step adds one visible answer on top of that path. The refusal grows a
 
 ### Step 5: niwa create refuses under the floor the same way
 
-`niwa create` under the floor refuses with the same block and honours `--skip-admission`, and `niwa create --json` prints no JSON document on a refusal.
+**Goal**: `niwa create` runs the same admission check as `niwa dispatch`, after its opportunistic reap and before anything is created, refuses with the same block, and takes `--skip-admission`. Every admission line goes to stderr, so `niwa create --json` prints no JSON document on a refusal and its JSON is unchanged on a bypass or a skipped check. Steps 1 to 4 left one gate, `admitLaunch(w, gc, workspaceRoot, skip)` in `internal/cli/admission_gate.go`. It resolves the floor (machine `[global.admission] disk_floor_gib`, else workspace `[session.admission] disk_floor_gib`, else 15 GiB), reads nothing and prints nothing when `[global.admission] enabled = false`, prints the one skip line and returns nil when the reading fails, prints the bypass line under `skip`, and otherwise returns an error built by `refusalMessage`, ending with the `launch anyway` and `turn the check off` lines at column 0. It reads the workspace config itself and treats one that fails to load as setting no floor, so a caller must refuse an unloadable workspace config before calling it, as `dispatch` does. `internal/cli/create.go` loads the workspace config (`config.Load`) and returns its error, then runs `reapOpportunistically(workspaceRoot)` and only later calls `applier.Create`. It loads the machine config with `config.LoadGlobalConfig()` and ignores a load error, which would let the check run without the machine's floor or off switch.
+
+**Acceptance Criteria**:
+
+- [ ] `niwa create --help` lists `--skip-admission`
+- [ ] With `[global.admission] disk_floor_gib = 1000000`, `niwa create` exits non-zero and stderr carries the same refusal block as `niwa dispatch`: the opening line, the resource, reading and floor lines with the floor's level, the way-out block, then `launch anyway: add --skip-admission` and `turn the check off on this machine: [global.admission] enabled = false` at column 0
+- [ ] After a refused create, no instance directory exists under the workspace root, and the workspace root entries are the same as before
+- [ ] The check runs after the opportunistic reap and before the instance name is taken or anything is written
+- [ ] `niwa create --skip-admission` under the floor creates the instance and prints exactly one line on stderr: `niwa: admission bypassed (--skip-admission): disk N.N GiB available, floor 1000000 GiB`
+- [ ] With `[global.admission] enabled = false` and a machine floor of 1000000, `niwa create` creates the instance with no admission output, with or without `--skip-admission`
+- [ ] With no floor set and more than 15 GiB free, `niwa create` behaves as before and prints no admission output
+- [ ] A failed reading prints the one skip line and `niwa create` goes ahead
+- [ ] A workspace `[session.admission] disk_floor_gib` applies to `create` when the machine sets none, and the `floor:` line names `workspace`
+- [ ] A negative `disk_floor_gib` in the machine config stops `niwa create` with the load error naming the key and the file, as it stops `niwa dispatch`, instead of the check running without the machine's settings
+- [ ] `niwa create` refuses a workspace config that doesn't load before it calls `admitLaunch`, as the comment on `admitLaunch` requires of every caller: a negative `[session.admission] disk_floor_gib` stops `niwa create` with the load error naming the key and the file, creates nothing, and never prints a refusal block or a bypass line
+- [ ] `niwa create --json` under the floor prints nothing on stdout, and the refusal goes to stderr only; with `--skip-admission` under the floor, stdout carries the same JSON document as a create over the floor
+- [ ] Unit tests cover the refusal, the bypass, the off switch and the `--json` cases, and a functional scenario covers a refused `niwa create` (the opening line, the two closing lines, unchanged root entries) and `niwa create --skip-admission` creating its instance
+- [ ] A functional scenario with a negative `[session.admission] disk_floor_gib` covers both `niwa dispatch` and `niwa create`: each exits non-zero with the load error naming `disk_floor_gib` and the workspace config file, the workspace root entries are unchanged, and stderr carries no `admission` line
+
+**Check**: In a scratch workspace, with a niwa built from this branch, set `[global.admission] disk_floor_gib = 1000000` in the machine config. Run `niwa create`: it exits non-zero with the same block `niwa dispatch "x"` prints, and `ls` of the workspace root is unchanged. Run `niwa create --json`: stdout is empty and the refusal is on stderr. Run `niwa create --skip-admission --json`: the instance is created, stderr has the one bypass line, and stdout holds the usual JSON document. Set `enabled = false` and run `niwa create`: it creates with no admission output. Set `disk_floor_gib = -1` in the machine config and run `niwa create`: the load error names the key and the file. Put the machine config back, set `[session.admission] disk_floor_gib = -1` in the workspace config, and run `niwa create` and `niwa dispatch "x"`: each stops with the load error naming the key and the workspace config file, and nothing is created. Run the new functional scenario and the create and admission unit tests.
+
+**Dependencies**: Step 4
+
+**Files**: `internal/cli/create.go`, `internal/cli/admission_gate.go`, `internal/cli/create_test.go`, `internal/cli/admission_gate_test.go`, `test/functional/features/launch-admission.feature`
 
 ### Step 6: niwa watch --once defers a stageable PR under the floor
 
