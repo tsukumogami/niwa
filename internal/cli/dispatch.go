@@ -58,11 +58,15 @@ func init() {
 	dispatchCmd.Flags().StringArrayVar(&dispatchGrants, "grant", nil, dispatchGrantFlagUsage)
 	dispatchCmd.Flags().StringArrayVar(&dispatchRoles, "role", nil, dispatchRoleFlagUsage)
 	dispatchCmd.Flags().Var(optionalStringValue{&dispatchParentFrom, &dispatchParentFromSet}, "parent-from", dispatchParentFromHelp)
+	dispatchCmd.Flags().BoolVar(&dispatchSkipAdmission, "skip-admission", false, "launch even when free disk is under this machine's launch floor; the check still reads and one line says the floor was bypassed")
 	rootCmd.AddCommand(dispatchCmd)
 }
 
 var (
-	dispatchLabel          string
+	// dispatchSkipAdmission is --skip-admission: a short disk reading prints a
+	// bypass line instead of refusing the launch.
+	dispatchSkipAdmission  bool
+	dispatchLabel         string
 	dispatchName           string
 	dispatchModel          string
 	dispatchPermissionMode string
@@ -636,7 +640,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// (5a) Admission: the reading is what's free once the reap has run. A
 	// launch under the machine's free-disk floor stops here, before the
 	// provisioner's first write, so a refusal leaves nothing behind.
-	if err := admitLaunch(cmd.ErrOrStderr(), gc, workspaceRoot); err != nil {
+	if err := admitLaunch(cmd.ErrOrStderr(), gc, workspaceRoot, dispatchSkipAdmission); err != nil {
 		return err
 	}
 

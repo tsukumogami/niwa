@@ -101,6 +101,21 @@ func RefusalText(v Verdict) string {
 		v.At, v.AvailableGiB(), v.FloorGiB, floorNote)
 }
 
+// SkipFlag is the command-line flag that bypasses a refusal. It is the only way
+// to bypass: no environment variable or config key turns it on.
+const SkipFlag = "--skip-admission"
+
+// LaunchAnywayLine is the line a refusal ends with, naming the way to launch
+// anyway.
+const LaunchAnywayLine = "launch anyway: add " + SkipFlag
+
+// BypassLine is the one line printed when a launch under the floor goes ahead
+// because the bypass flag was given.
+func BypassLine(v Verdict) string {
+	return fmt.Sprintf("niwa: admission bypassed (%s): %s %.1f GiB available, floor %d GiB",
+		SkipFlag, v.Input, v.AvailableGiB(), v.FloorGiB)
+}
+
 // SkipLine is the one line printed when a reading failed and the check was
 // skipped.
 func SkipLine(v Verdict) string {

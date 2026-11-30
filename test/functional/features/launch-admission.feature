@@ -59,5 +59,30 @@ Feature: niwa dispatch: free-disk launch floor
     And the stderr contains "reap keeps 0 instances:"
     And the stderr contains "run 'niwa reap --verdict-only' for every check and path."
     And the stderr contains "For caches and session transcripts, see docs/cleanup.md"
+    And the stderr contains "launch anyway: add --skip-admission"
     And no dispatch instance remains
     And the workspace root entries are unchanged
+
+  @critical
+  Scenario: --skip-admission launches under the floor and says so
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given the niwa machine config global table contains:
+      """
+      admission.disk_floor_gib = 1000000
+      """
+    And a fake claude for dispatch with session "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+    When I run "niwa dispatch --skip-admission x --detach" from the workspace root
+    Then the exit code is 0
+    And the stderr contains "niwa: admission bypassed (--skip-admission): disk "
+    And the stderr contains "GiB available, floor 1000000 GiB"
+    And the stderr does not contain "refused"
+    And the stderr does not contain "way out"
+    And a dispatch instance was created with a well-formed instance file
