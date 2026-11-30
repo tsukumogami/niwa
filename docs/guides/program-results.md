@@ -152,10 +152,21 @@ without `--json`.
 | `session` | The session as it stands after the resume, with the new `session_id` and `short_id` when they changed |
 | `resumed_from` | The session id the resume continued, present when it differs from `session.session_id` |
 | `restored` | `true` when niwa restored the instance before resuming |
-| `permission_mode` | The permission mode the resumed session runs under |
+| `permission_mode` | The permission mode the resumed session runs under, left out when resume passes none and the agent's default applies |
 
-Under `--json` the lines resume prints about a restored instance go to
-standard error instead of standard output.
+`restored` is `false` when the instance was already there. Under `--json` the
+lines resume prints about a restored instance go to standard error instead of
+standard output, so standard output holds the document alone.
+
+A refusal prints `niwa.refusal/v1`, and `request` holds the target as you gave
+it. An unknown or ambiguous target gives `unknown-target` or
+`ambiguous-target`, and a refusal that carries one of the other state words
+(see [Reason words](#reason-words)) gives that word. An empty prompt, a prompt
+too long for one argument, a prompt holding a NUL byte and a wrong argument
+count give `usage`. Every other refusal, a held instance lock, a running
+session and a failed restore or launch among them, gives `failed` with the
+message in `detail`. Standard error and the exit code are the same with or
+without `--json`.
 
 ### niwa.stop/v1
 
@@ -330,19 +341,19 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 |---|---|---|
 | `unknown-target` | retask, resume, stop, cleanup | No session in the workspace in scope matches the target exactly |
 | `ambiguous-target` | retask, resume, stop, cleanup | More than one session matches the target |
-| `invalid-record` | retask, stop, cleanup | The launch record or the session record fails a check, or holds an id niwa won't pass to a command |
+| `invalid-record` | retask, resume, stop, cleanup | The launch record or the session record fails a check, or holds an id niwa won't pass to a command |
 | `instance-gone` | retask | The instance directory is gone |
-| `instance-occupied` | retask | Something other than the instance occupies its path |
-| `transcript-gone` | retask | The session's transcript is gone |
+| `instance-occupied` | retask, resume | Something other than the instance occupies its path |
+| `transcript-gone` | retask, resume | The session's transcript is gone |
 | `job-entry-gone` | retask | Claude Code no longer lists the session |
-| `state-unknown` | retask, stop, cleanup | niwa can't tell what state the session is in |
+| `state-unknown` | retask, resume, stop, cleanup | niwa can't tell what state the session is in |
 | `awaiting-input` | retask | The worker is waiting for an answer |
 | `busy` | retask | The worker is in the middle of a turn |
-| `policy-tightened` | retask | The recorded permission mode is looser than the one current policy gives a new dispatch |
+| `policy-tightened` | retask, resume | The recorded permission mode is looser than the one current policy gives a new dispatch, or (resume) the current policy's mode can't be ordered against it |
 | `options-drift` | retask | The options Claude Code saved for the job differ from the launch record |
 | `stray-session` | retask | Another session is rooted in the instance |
 | `concurrency` | retask, stop, cleanup | Another niwa command holds the instance's lock, or the platform has no file locking |
-| `agent-unsupported` | retask, stop | The session's agent declares no way to do what was asked |
+| `agent-unsupported` | retask, resume, stop | The session's agent declares no way to do what was asked |
 | `build-forks` | retask | The Claude Code build is too old to continue a session in place, or can't be read |
 | `stop-failed` | retask, stop | `claude stop` failed |
 | `settle-timeout` | retask, stop | The stop didn't take effect within the settle bound |

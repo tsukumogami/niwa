@@ -81,39 +81,46 @@ Standard error and the exit code are the same with or without it.
 
 The prompt appears in the process table and in Claude Code's transcripts, so
 it must not carry secrets.`,
-	Args: retaskArgs,
+	Args: usageRefusingArgs(verbRetask, retaskJSONFlag, cobra.ExactArgs(2)),
 	RunE: runRetask,
 }
 
-// retaskArgs is cobra.ExactArgs(2). Under --json a wrong count also prints a
-// usage refusal document; the error it returns is cobra's own either way, so
-// standard error and the exit code are what they are without the flag.
-func retaskArgs(cmd *cobra.Command, args []string) error {
-	err := cobra.ExactArgs(2)(cmd, args)
-	if err == nil {
-		return nil
+// usageRefusingArgs is check, cobra's argument check for verb. Under the
+// command's --json flag (jsonFlag) a wrong count also prints a usage refusal
+// document naming the target, the first argument, when there is one; the
+// error it returns is cobra's own either way, so standard error and the exit
+// code are what they are without the flag.
+func usageRefusingArgs(verb, jsonFlag string, check cobra.PositionalArgs) cobra.PositionalArgs {
+	return func(cmd *cobra.Command, args []string) error {
+		err := check(cmd, args)
+		if err == nil {
+			return nil
+		}
+		jsonOut, _ := cmd.Flags().GetBool(jsonFlag)
+		request := map[string]string{}
+		if len(args) > 0 {
+			request["target"] = args[0]
+		}
+		_ = emitRefusalIfJSON(jsonOut, cmd.OutOrStdout(), verb, request, &commandLineError{err: err})
+		return err
 	}
-	jsonOut, _ := cmd.Flags().GetBool(retaskJSONFlag)
-	request := map[string]string{}
-	if len(args) > 0 {
-		request["target"] = args[0]
-	}
-	_ = emitRefusalIfJSON(jsonOut, cmd.OutOrStdout(), verbRetask, request, &retaskUsageError{err: err})
-	return err
 }
 
-// retaskUsageError gives a retask command-line error, a wrong argument count
-// or a prompt that can't travel as one argument, the usage reason in a
-// niwa.refusal/v1 document. It is only handed to emitRefusalIfJSON: retask
-// returns the error it holds, so the text and exit code stay that error's. It
-// has no Unwrap, so the document doesn't read a held refusal's empty state
-// word as failed.
-type retaskUsageError struct{ err error }
+// commandLineError gives a command-line error, a wrong argument count or a
+// prompt the command refuses, the usage reason in a niwa.refusal/v1 document.
+// It is only handed to emitRefusalIfJSON: the command returns the error it
+// holds, so the text and exit code stay that error's. It has no Unwrap, so
+// the document doesn't read a held refusal's empty state word as failed.
+type commandLineError struct{ err error }
 
-func (e *retaskUsageError) Error() string { return e.err.Error() }
+func (e *commandLineError) Error() string { return e.err.Error() }
 
 // RefusalReason is the usage word.
-func (e *retaskUsageError) RefusalReason() string { return clidoc.ReasonUsage }
+func (e *commandLineError) RefusalReason() string { return clidoc.ReasonUsage }
+
+// retaskUsageError keeps the retask tests reading the name the type had
+// before resume shared it.
+type retaskUsageError = commandLineError
 
 // retaskDoc is the niwa.retask/v1 document. StoppedFirst is true when retask
 // stopped a live worker before it woke the session.
@@ -393,7 +400,7 @@ func runRetask(cmd *cobra.Command, args []string) error {
 	jsonOut, _ := cmd.Flags().GetBool(retaskJSONFlag)
 	request := map[string]string{"target": target}
 	if err := checkRetaskPrompt(target, prompt); err != nil {
-		_ = emitRefusalIfJSON(jsonOut, cmd.OutOrStdout(), verbRetask, request, &retaskUsageError{err: err})
+		_ = emitRefusalIfJSON(jsonOut, cmd.OutOrStdout(), verbRetask, request, &commandLineError{err: err})
 		return err
 	}
 	t, err := resolveWorkerTarget(cmd, verbRetask, target)
