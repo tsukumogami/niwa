@@ -1,0 +1,80 @@
+package cli
+
+import (
+	"errors"
+	"io"
+
+	"github.com/tsukumogami/niwa/internal/clidoc"
+)
+
+// refusalReasoner is an error that names its own reason word for a
+// niwa.refusal/v1 document. A command gives an error this method when the
+// error has a word of its own and isn't a *workerRefusal (a usage error, or
+// one of dispatch's typed errors).
+type refusalReasoner interface {
+	error
+	RefusalReason() string
+}
+
+// emitRefusalIfJSON is the one way a command that takes --json prints a
+// refusal. With jsonOut false it does nothing. With it true it writes a
+// niwa.refusal/v1 document to w for err: the reason is a *workerRefusal's
+// State, or the word an error implementing refusalReasoner names, or failed
+// for any other error, and always a word from the closed set. command is the
+// verb and request what the caller asked for (for example {"target": arg}).
+//
+// It returns err itself, the same value, so cli.Execute prints the same human
+// line on standard error and exits with the same code as without the flag. A
+// nil err is returned as nil with nothing written.
+func emitRefusalIfJSON(jsonOut bool, w io.Writer, command string, request map[string]string, err error) error {
+	if !jsonOut || err == nil {
+		return err
+	}
+	reason, detail := refusalReasonAndDetail(err)
+	doc := clidoc.Refusal{
+		Schema:  clidoc.KindRefusal,
+		Command: command,
+		Request: cleanRequest(request),
+		Reason:  reason,
+		Detail:  detail,
+	}
+	// The document is best effort: a failed write must not replace the
+	// refusal the caller returns.
+	_ = clidoc.Encode(w, doc)
+	return err
+}
+
+// refusalReasonAndDetail returns the reason word and the cleaned detail for
+// err. A detail that fails clidoc.Clean is replaced by the reason's meaning,
+// so the document never carries a character it shouldn't.
+func refusalReasonAndDetail(err error) (reason, detail string) {
+	var wr *workerRefusal
+	var rr refusalReasoner
+	switch {
+	case errors.As(err, &wr):
+		reason, detail = wr.State, wr.Detail
+	case errors.As(err, &rr):
+		reason, detail = rr.RefusalReason(), err.Error()
+	default:
+		detail = err.Error()
+	}
+	reason = clidoc.ReasonWord(reason)
+	if cleaned, ok := clidoc.Clean(detail); ok && cleaned != "" {
+		return reason, cleaned
+	}
+	return reason, clidoc.ReasonMeaning(reason)
+}
+
+// cleanRequest copies request, leaving out any value clidoc.Clean refuses. It
+// never returns nil, so the document's request is always an object.
+func cleanRequest(request map[string]string) map[string]string {
+	out := make(map[string]string, len(request))
+	for k, v := range request {
+		key, okKey := clidoc.Clean(k)
+		val, okVal := clidoc.Clean(v)
+		if okKey && okVal {
+			out[key] = val
+		}
+	}
+	return out
+}
