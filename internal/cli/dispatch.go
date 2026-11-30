@@ -66,7 +66,7 @@ var (
 	// dispatchSkipAdmission is --skip-admission: a short disk reading prints a
 	// bypass line instead of refusing the launch.
 	dispatchSkipAdmission  bool
-	dispatchLabel         string
+	dispatchLabel          string
 	dispatchName           string
 	dispatchModel          string
 	dispatchPermissionMode string
