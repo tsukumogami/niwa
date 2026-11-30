@@ -40,11 +40,10 @@ interfaces, and every command needs the shared form first, so each issue
 builds one component fully on top of it. Issue 1 builds the shared form
 (`internal/clidoc`, the refusal emitter and the reference page). Issue 2
 extracts retask's worker observation and stop-wait without changing retask.
-Issue 6 adds the workspace commands and the one root probe, and Issue 3 adds
-the session resolver on top of that probe: the design's resolver needs the
-probe its workspace-commands phase adds, so the plan adds that edge rather than
-splitting the probe across two issues. Issues 4, 5 and 7 to 9 each add one
-command or flag on that base.
+Issue 3 adds the session resolver and the one root probe, and Issue 6 adds the
+workspace commands on top of that probe. A group's issues run in number order,
+so the probe lives in the earlier issue rather than being split across two.
+Issues 4, 5 and 7 to 9 each add one command or flag on that base.
 
 The work lands as two pull requests in tsukumogami/niwa. Group `core`
 (Issues 1 to 9) touches none of the files the open pull request niwa#591
@@ -136,16 +135,19 @@ missing. Issue 5 also updates `docs/guides/ephemeral-session-instances.md`.
 - [ ] An argument that matches nothing refuses with a `workerRefusal` whose state is `unknown-target`; one that matches two sessions within a class refuses with `ambiguous-target`. The state words and the refusal's `Verb` and `Target` fields match what `resolveLaunchRecord` produces for the same inputs.
 - [ ] A cross-class collision refuses: with one session named the same as a different session's short id, resolving that word returns `ambiguous-target`. The same word through `resolveLaunchRecord` still picks by class order, so the test shows the two differ only here and resume and retask are unchanged.
 - [ ] A shared table test runs the identifier cases through `resolveLaunchRecord` and `resolveSessionTarget` and fails if they pick different sessions for any session that has a launch record.
-- [ ] An argument starting with `-` is a usage error, not an `unknown-target`, and no session record or launch record is read before it is refused. (If the shared usage-error helper from the exit-code work isn't present, this issue adds the minimal error value it needs.)
+- [ ] An argument starting with `-` is a usage error, not an `unknown-target`, and no session record or launch record is read before it is refused. No shared usage-error value exists yet, so this issue adds the minimal one: it implements `RefusalReason() string` returning `usage` (the interface `emitRefusalIfJSON` in `internal/cli/json_refusal.go` already reads), and a test passes it through `emitRefusalIfJSON` and gets reason `usage`.
 - [ ] The candidate's instance path is derived as the canonical root joined with the instance name, and a test shows a record whose stored path disagrees with the derived one does not change the path the candidate reports. An instance name that isn't a single path element is not accepted as a match.
 - [ ] `resolveWorkspaceFlag` canonicalises an absolute path with `workspace.CanonicalPath` and returns it only when it equals the canonical `Root` of some registry entry. A test passes a directory that holds a valid workspace file but isn't registered and gets `workspace-unknown`.
 - [ ] `resolveWorkspaceFlag` resolves a non-path value with `LookupWorkspace` and returns the canonicalised `Root`; a path through a symlink to a registered root returns the same root as the direct path.
 - [ ] A registered root whose probe isn't `ok` (`root-missing`, `root-unreadable`, `mid-refresh`, `not-a-workspace`) refuses with `workspace-unknown` and the probe word appears in the detail. An unreadable or invalid global config also refuses with `workspace-unknown`.
-- [ ] `resolveWorkspaceFlag` calls `probeWorkspaceRoot` from Issue 6 and this issue adds no second probe (a grep for `func probeWorkspaceRoot` finds one definition). A test registers a root holding `.niwa.prev/workspace.toml` and no `.niwa/workspace.toml`, passes it to `--workspace`, gets `workspace-unknown` with `mid-refresh` in the detail, and finds both directories as they were afterwards.
+- [ ] This issue defines `probeWorkspaceRoot(root) string` in `internal/cli/workspace_probe.go`, the only definition (a grep for `func probeWorkspaceRoot` finds one). It returns exactly one of `ok`, `root-missing`, `root-unreadable`, `mid-refresh` (no `.niwa/workspace.toml` but `.niwa.prev/workspace.toml` present) or `not-a-workspace`, using only `os.Lstat`, `os.Stat` and `os.ReadDir`, and a table test covers each word. Issue 6 and Issue 7 call it.
+- [ ] `resolveWorkspaceFlag` calls `probeWorkspaceRoot`. A test registers a root holding `.niwa.prev/workspace.toml` and no `.niwa/workspace.toml`, passes it to `--workspace`, gets `workspace-unknown` with `mid-refresh` in the detail, and finds the directory tree identical afterwards: `.niwa.prev` left in place, no file created, no lock taken.
+- [ ] `workspace-unknown` and the five probe words are on `docs/guides/program-results.md` (the probe words as row states), and the reference-page test in `internal/clidoc` passes. Any reason word this issue adds goes into `internal/clidoc/reasons.go` and the page together.
 - [ ] Registry reads go through `config.LoadGlobalConfig`, `RegisteredNames` and `LookupWorkspace` only; `internal/config/registry.go` and the other files the open pull request changes are not edited.
 - [ ] Must deliver: `resolveSessionTarget(root, verb, arg) (sessionCandidate, error)` and `resolveWorkspaceFlag(value) (root string, err error)` (required by Issue 4, Issue 5)
+- [ ] Must deliver: `probeWorkspaceRoot(root) string` with its five words fixed (required by Issue 6, Issue 7)
 
-**Dependencies**: Issue 1, Issue 6
+**Dependencies**: Issue 1
 
 ### Issue 4: feat(cli): add niwa stop
 
@@ -210,12 +212,12 @@ missing. Issue 5 also updates `docs/guides/ephemeral-session-instances.md`.
 
 **Group**: core
 
-**Goal**: Add `niwa workspace list` and `niwa workspace check <folder>`, both read-only, with a stat-only `probeWorkspaceRoot` that later commands can reuse.
+**Goal**: Add `niwa workspace list` and `niwa workspace check <folder>`, both read-only, using the stat-only `probeWorkspaceRoot` that Issue 3 added.
 
 **Acceptance Criteria**:
 
-- [ ] `probeWorkspaceRoot(root)` returns exactly one of `ok`, `root-missing`, `root-unreadable`, `mid-refresh` (no `.niwa/workspace.toml` but `.niwa.prev/workspace.toml` present) or `not-a-workspace`, using only `os.Lstat`, `os.Stat` and `os.ReadDir`; a table test covers each word. This issue is the probe's only definition; the session resolver (Issue 3) and `niwa sessions` (Issue 7) call it.
-- [ ] A test builds a mid-refresh folder and asserts that the probe, `niwa workspace list` and `niwa workspace check` all leave `.niwa.prev` in place, create no file, and take no lock (the directory tree is identical before and after).
+- [ ] Both commands classify a registered root with `probeWorkspaceRoot` from Issue 3 and add no second probe (a grep for `func probeWorkspaceRoot` finds one definition).
+- [ ] A test builds a mid-refresh folder and asserts that `niwa workspace list` and `niwa workspace check` both leave `.niwa.prev` in place, create no file, and take no lock (the directory tree is identical before and after).
 - [ ] `niwa workspace list --json` prints one `niwa.workspace.list/v1` document with `schema` as its first key and a `workspaces` array of `name`, `root`, `state`, `instances`, `repos` and `unreadable_instances`. Registry names come from `RegisteredNames`, entries from `LookupWorkspace`, and the root is the entry's `Root`; `internal/config/registry.go` and `internal/config/config.go` are not edited.
 - [ ] With no global config file, `workspace list` prints an empty listing and exits 0. A global config that can't be read or parsed refuses with `global-config-unreadable` or `global-config-invalid` (one test each) as a `niwa.refusal/v1` document under `--json`, exit 1.
 - [ ] A stale registry entry (root deleted) appears as a row with state `root-missing` and no counts, and the command still exits 0. The same holds for `root-unreadable`, `mid-refresh` and `not-a-workspace` rows.
@@ -227,11 +229,10 @@ missing. Issue 5 also updates `docs/guides/ephemeral-session-instances.md`.
 - [ ] A test gives the check a configuration whose `vault://` references and overlay names point at nothing reachable and asserts it still succeeds offline, with no provider run, no network call and no other file opened. The test fails if `config.Parse` is replaced by a call that resolves references, or if the check calls `config.Discover` or `config.Load`.
 - [ ] A usage error (missing folder argument, or a folder argument starting with `-`) exits 2 on both subcommands, with a `usage` refusal under `--json`; each command also prints readable human text without the flag.
 - [ ] Every new kind and reason word this issue adds (`niwa.workspace.list/v1`, `niwa.workspace.check/v1`, `global-config-unreadable`, `global-config-invalid`, `folder-missing`, `mid-refresh`, `not-workspace-root`, `not-in-workspace`, `config-unreadable`, `config-syntax`, `config-invalid`, `workspace-unknown` if not already present, and the row-state words) is listed on `docs/guides/program-results.md`, and the reference-page test passes.
-- [ ] Must deliver: `probeWorkspaceRoot(root) string` with its five words fixed, for `resolveWorkspaceFlag` to refuse `workspace-unknown` with the probe's word in the detail (required by Issue 3).
-- [ ] Must deliver: a package-level `probeWorkspaceRoot` and a registry walk that groups roots by `CanonicalPath` and binds every registered name to each canonical root (required by Issue 7).
+- [ ] Must deliver: a registry walk that groups roots by `CanonicalPath` and binds every registered name to each canonical root (required by Issue 7).
 - [ ] Must deliver: stable `niwa.workspace.list/v1` and `niwa.workspace.check/v1` documents and stable reason and row-state words (required by Issue 11).
 
-**Dependencies**: Issue 1
+**Dependencies**: Issue 1, Issue 3
 
 ### Issue 7: feat(cli): add niwa sessions
 
@@ -402,7 +403,7 @@ graph TD
     I2 --> I4
     I2 --> I5
     I2 --> I8
-    I6 --> I3
+    I3 --> I6
     I6 --> I7
     I3 --> I4
     I3 --> I5
@@ -429,7 +430,7 @@ until pull request tsukumogami/niwa#591 has merged to main.
 
 ## Implementation Sequence
 
-**Critical path:** Issue 1, Issue 6, Issue 3, Issue 4 (or Issue 5), Issue 11.
+**Critical path:** Issue 1, Issue 3, Issue 6, Issue 7, Issue 11.
 That's five issues, plus the external wait on niwa#591 before Issues 10 and 11.
 
 **Merge order:** the `core` pull request (Issues 1 to 9) merges first. The
