@@ -19,8 +19,9 @@ import (
 // [session.admission] disk_floor_gib, else the built-in default. A machine
 // with [global.admission] enabled = false reads nothing and prints nothing,
 // with or without skip. A workspace config that can't be read counts as
-// setting no floor: the dispatch that calls this has already refused one that
-// doesn't load.
+// setting no floor here. Every caller must refuse a workspace config that
+// doesn't load before calling this; dispatch does so in
+// resolveDispatchAuthority.
 //
 // skip is the --skip-admission flag. The check still reads: a short reading
 // under skip prints one bypass line and lets the launch go ahead, with no
