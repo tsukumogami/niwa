@@ -33,10 +33,11 @@ Such a program has to pull the session's identity out of sentences meant for
 people. It has to guess whether a failure was "that session doesn't exist" or
 "that session is busy" from the wording of an error, and the wording isn't a
 promise: it's improved whenever someone makes it clearer for people, which is
-exactly when a program that matched on it breaks. Some commands already offer a
-machine-readable listing, but they don't agree on a shape: a few carry a
-version marker and others are a bare list, so a program can't tell which shape
-it is reading or when it changed.
+exactly when a program that matched on it breaks. Some commands already offer
+machine-readable output, but they don't agree on a shape: the reap verdicts and
+the lineage and authority reads carry a version marker, while the instance
+listing and the worktree listing are bare lists, so a program can't tell which
+shape it is reading or when it changed.
 
 Other things a program needs have no way in at all. There is no way to stop one
 running session and leave the others alone; niwa stops a worker internally when
