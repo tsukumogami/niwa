@@ -144,7 +144,27 @@ Each later step adds one visible answer on top of that path. The refusal grows a
 
 ### Step 6: niwa watch --once defers a stageable PR under the floor
 
-Under the floor `niwa watch --once` prints the defer line for a stageable PR, records nothing for it and exits 0, a review it is already continuing goes on unaffected, and the next pass over the floor stages it.
+**Goal**: Under the floor `niwa watch --once` defers each fresh review it would stage: one defer line per PR, the PR left unrecorded so the next pass tries again, and the pass carries on and exits 0, the same shape as the `watch_max_staged` cap. A review watch is already continuing goes on unaffected. Steps 1 to 5 left the check in `internal/cli/admission_gate.go`: `admitLaunch(w, gc, workspaceRoot, skip)` resolves the floor (machine `[global.admission] disk_floor_gib`, else workspace `[session.admission] disk_floor_gib`, else 15 GiB), reads and prints nothing when `[global.admission] enabled = false`, prints the one skip line and lets the launch go ahead on a failed reading, and under the floor returns the full refusal (the refusal text, the way-out block from a verdict-only reap pass, and the two closing lines). Watch needs the short verdict, not that text: under the floor it prints no refusal block and runs no verdict pass, and watch has no `--skip-admission`. In `internal/cli/watch.go`, `stageReview` runs `reapOpportunistically(root)` and then `provisionInstanceFunc`; the staging loop in `runWatchOnce` returns from the pass on any `stageReview` error, counts a stage in `staged` against the cap's `budget`, and prints `niwa watch: nothing to stage` when `staged` is 0 and the cap blocked nothing. `runWatchOnce` loads the machine config with `gc, _ := config.LoadGlobalConfig()`, ignoring a load error, and `workspaceScope` already refuses a workspace config that doesn't load.
+
+**Acceptance Criteria**:
+
+- [ ] `stageReview` runs the check after `reapOpportunistically(root)` and before `provisionInstanceFunc`, using the same floor, levels and off switch as `admitLaunch`, and returns a sentinel error, `errAdmissionDeferred`, when the reading is under the floor, carrying the verdict (reading, floor and its level) that the defer line prints and that step 8 will record; nothing is provisioned, cloned or written for that PR
+- [ ] The staging loop treats `errAdmissionDeferred` like the cap: the PR is not recorded in the handled-set or the staged-review records, is counted neither as staged nor as failed, uses none of the cap's budget, and gets one line on stdout, `niwa watch: deferred PR #N: disk N.N GiB available, floor N GiB`; the pass goes on with the next plan
+- [ ] With `[global.admission] disk_floor_gib = 1000000` and one stageable PR, `niwa watch --once` prints that defer line, prints no refusal block, way-out block or `launch anyway` line, stages nothing and exits 0
+- [ ] A pass whose only fresh reviews were deferred does not print `niwa watch: nothing to stage`
+- [ ] After the floor is lowered below free space, the next `niwa watch --once` stages the PR deferred before, at the same head
+- [ ] A review watch is continuing (the `Continue` plan, `continueReview`) is never checked or deferred, under the floor or not, and Noop and Defer plans behave as before
+- [ ] With `[global.admission] enabled = false` and a machine floor of 1000000, or with free space over the floor, `niwa watch --once` stages as before and prints no admission output
+- [ ] A failed reading prints the one skip line on stderr and the stage goes ahead
+- [ ] A workspace `[session.admission] disk_floor_gib` defers watch staging when the machine sets none
+- [ ] A negative `disk_floor_gib` in the machine config fails the pass before anything is staged, with the load error naming the key and the file, as it stops `niwa dispatch` and `niwa create`, instead of the check running without the machine's settings
+- [ ] Unit tests drive `runWatchOnce` against a fake GitHub server (`NIWA_GITHUB_API_URL`, as the kept-review restage test does) with `diskspace.Free` stubbed, and cover: a deferred PR left unrecorded with the defer line and exit 0; the same PR staged on the next pass once free space is over the floor; a continuing review not checked; the off switch; the failed reading; and a negative machine floor. The functional suite has no GitHub fake for review-requested search, so these unit tests are the end-to-end check for watch
+
+**Check**: Run the new `runWatchOnce` unit tests and the admission unit tests. Read the deferred-then-staged test: the first pass prints the defer line and leaves the handled-set and staged records without the PR, and the second pass, with `diskspace.Free` over the floor, stages it. Confirm in `stageReview` that the check sits between `reapOpportunistically` and `provisionInstanceFunc`, and that `continueReview` has no check.
+
+**Dependencies**: Step 5
+
+**Files**: `internal/cli/watch.go`, `internal/cli/admission_gate.go`, `internal/cli/watch_admission_test.go`, `internal/cli/admission_gate_test.go`
 
 ### Step 7: The SessionStart provisioner warns and still provisions under the floor
 
