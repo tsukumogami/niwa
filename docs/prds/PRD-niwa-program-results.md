@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   A program that drives sessions through niwa, such as a desktop front end, an
   editor extension or a script, has to read text written for people to learn
@@ -21,7 +21,7 @@ upstream: docs/briefs/BRIEF-niwa-program-results.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
