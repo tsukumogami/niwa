@@ -5,7 +5,7 @@ holds the workspace root. If that's under the machine's floor, the launch is
 refused and nothing is created. The check is on by default with a floor of
 15 GiB. It reads the disk and nothing else, and it deletes nothing.
 
-Design: `docs/designs/DESIGN-launch-free-space-floor.md`.
+Design: `docs/designs/current/DESIGN-launch-free-space-floor.md`.
 
 ## The floor and its three levels
 

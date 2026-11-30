@@ -4,7 +4,7 @@ Feature: niwa dispatch: free-disk launch floor
   floor. The scenarios force a refusal with a floor larger than any test disk,
   so no fake reading is needed.
 
-  Design: docs/designs/DESIGN-launch-free-space-floor.md
+  Design: docs/designs/current/DESIGN-launch-free-space-floor.md
 
   @critical
   Scenario: a scenario that sets no machine config launches on the sandbox floor
