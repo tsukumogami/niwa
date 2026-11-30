@@ -16,6 +16,23 @@ func registerAdmissionSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^I record the workspace root entries$`, iRecordTheWorkspaceRootEntries)
 	ctx.Step(`^the workspace root entries are unchanged$`, theWorkspaceRootEntriesAreUnchanged)
 	ctx.Step(`^the stderr starts with "([^"]*)"$`, theStderrStartsWith)
+	ctx.Step(`^the stderr contains these lines in order, each at column 0:$`, theStderrContainsLinesAtColumnZero)
+}
+
+// theStderrContainsLinesAtColumnZero asserts the last command's stderr holds
+// the given lines one after another, each starting a line. The newline before
+// the block is part of the match, so a line indented or glued onto another
+// fails.
+func theStderrContainsLinesAtColumnZero(ctx context.Context, body *godog.DocString) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	want := "\n" + strings.TrimRight(body.Content, "\n")
+	if !strings.Contains(s.stderr, want) {
+		return fmt.Errorf("stderr does not hold these lines in order at column 0:%s\nstderr was:\n%s", want, s.stderr)
+	}
+	return nil
 }
 
 // workspaceRootEntries lists the names directly under the workspace root,

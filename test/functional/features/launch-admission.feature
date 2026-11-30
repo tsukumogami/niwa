@@ -55,7 +55,8 @@ Feature: niwa dispatch: free-disk launch floor
     When I run "niwa dispatch x --detach" from the workspace root
     Then the exit code is not 0
     And the stderr contains "way out (the opportunistic reap has already run; nothing here is removed):"
-    And the stderr contains "reap would remove:"
+    And the stderr contains "  reap would remove: none"
+    And the stderr does not contain "(none)"
     And the stderr contains "reap keeps 0 instances:"
     And the stderr contains "run 'niwa reap --verdict-only' for every check and path."
     And the stderr contains "For caches and session transcripts, see docs/cleanup.md"
@@ -85,4 +86,56 @@ Feature: niwa dispatch: free-disk launch floor
     And the stderr contains "GiB available, floor 1000000 GiB"
     And the stderr does not contain "refused"
     And the stderr does not contain "way out"
+    And a dispatch instance was created with a well-formed instance file
+
+  @critical
+  Scenario: dispatch under a workspace floor is refused and ends with the two closing lines
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [session.admission]
+      disk_floor_gib = 1000000
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    And a fake claude for dispatch with session "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+    And I record the workspace root entries
+    When I run "niwa dispatch x --detach" from the workspace root
+    Then the exit code is not 0
+    And the stderr contains "floor:    1000000 GiB (workspace)"
+    And the stderr contains "  reap would remove: none"
+    And the stderr contains these lines in order, each at column 0:
+      """
+      launch anyway: add --skip-admission
+      turn the check off on this machine: [global.admission] enabled = false
+      """
+    And no dispatch instance remains
+    And the workspace root entries are unchanged
+
+  @critical
+  Scenario: the machine off switch lets a dispatch under the floor launch with no admission output
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given the niwa machine config global table contains:
+      """
+      admission.disk_floor_gib = 1000000
+      admission.enabled = false
+      """
+    And a fake claude for dispatch with session "ffffffff-ffff-4fff-8fff-ffffffffffff"
+    When I run "niwa dispatch x --detach" from the workspace root
+    Then the exit code is 0
+    And the stderr does not contain "admission"
+    And the stderr does not contain "refused"
+    And the stderr does not contain "floor"
     And a dispatch instance was created with a well-formed instance file

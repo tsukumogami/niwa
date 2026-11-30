@@ -67,7 +67,10 @@ func TestFormatWayOutCannotJudge(t *testing.T) {
 
 func TestFormatWayOutNoVerdicts(t *testing.T) {
 	got := formatWayOut(nil, true, "")
-	if !strings.Contains(got, "    (none)\n") || !strings.Contains(got, "reap keeps 0 instances:") {
+	if !strings.Contains(got, "\n  reap would remove: none\n") || !strings.Contains(got, "reap keeps 0 instances:") {
 		t.Errorf("empty pass block wrong:\n%s", got)
+	}
+	if strings.Contains(got, "(none)") || strings.Contains(got, "reap would remove:\n") {
+		t.Errorf("an empty remove list is one line with no separate (none):\n%s", got)
 	}
 }

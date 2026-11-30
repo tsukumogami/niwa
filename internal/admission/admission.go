@@ -23,18 +23,32 @@ const (
 	LevelBuiltin Level = "built-in default"
 	// LevelMachine is the floor set in [global.admission] of the machine config.
 	LevelMachine Level = "machine"
+	// LevelWorkspace is the floor set in [session.admission] of the workspace
+	// config. It applies only when the machine sets none.
+	LevelWorkspace Level = "workspace"
 )
 
 // Settings are the resolved inputs to a check.
 type Settings struct {
 	// MachineDiskFloorGiB is [global.admission] disk_floor_gib; 0 means unset.
 	MachineDiskFloorGiB int
+	// WorkspaceDiskFloorGiB is [session.admission] disk_floor_gib; 0 means
+	// unset.
+	WorkspaceDiskFloorGiB int
+	// Disabled is [global.admission] enabled = false: the check reads nothing
+	// and reports nothing. Only the machine sets it.
+	Disabled bool
 }
 
-// DiskFloor returns the disk floor in GiB and the level it came from.
+// DiskFloor returns the disk floor in GiB and the level it came from: the
+// machine's when set, else the workspace's, else the built-in default. A value
+// of 0 or less at a level means unset at that level.
 func (s Settings) DiskFloor() (int, Level) {
 	if s.MachineDiskFloorGiB > 0 {
 		return s.MachineDiskFloorGiB, LevelMachine
+	}
+	if s.WorkspaceDiskFloorGiB > 0 {
+		return s.WorkspaceDiskFloorGiB, LevelWorkspace
 	}
 	return DefaultDiskFloorGiB, LevelBuiltin
 }
@@ -62,8 +76,12 @@ func (v Verdict) AvailableGiB() float64 {
 	return float64(v.AvailableBytes) / gib
 }
 
-// Check reads every input at the path and returns one verdict per input.
+// Check reads every input at the path and returns one verdict per input. With
+// the check turned off it reads nothing and returns none.
 func Check(s Settings, at string) []Verdict {
+	if s.Disabled {
+		return nil
+	}
 	floor, from := s.DiskFloor()
 	v := Verdict{Input: "disk", At: at, FloorGiB: floor, FloorFrom: from}
 	free, err := diskspace.Free(at)
@@ -108,6 +126,10 @@ const SkipFlag = "--skip-admission"
 // LaunchAnywayLine is the line a refusal ends with, naming the way to launch
 // anyway.
 const LaunchAnywayLine = "launch anyway: add " + SkipFlag
+
+// TurnOffLine is the last line of a refusal, naming the machine setting that
+// turns the check off.
+const TurnOffLine = "turn the check off on this machine: [global.admission] enabled = false"
 
 // BypassLine is the one line printed when a launch under the floor goes ahead
 // because the bypass flag was given.

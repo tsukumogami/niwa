@@ -34,6 +34,42 @@ func TestCheckFloorLevels(t *testing.T) {
 	}
 }
 
+func TestDiskFloorResolutionOrder(t *testing.T) {
+	cases := []struct {
+		name     string
+		s        Settings
+		wantGiB  int
+		wantFrom Level
+	}{
+		{"neither", Settings{}, 15, LevelBuiltin},
+		{"workspace only", Settings{WorkspaceDiskFloorGiB: 7}, 7, LevelWorkspace},
+		{"machine only", Settings{MachineDiskFloorGiB: 9}, 9, LevelMachine},
+		{"machine wins over workspace", Settings{MachineDiskFloorGiB: 9, WorkspaceDiskFloorGiB: 7}, 9, LevelMachine},
+		{"machine 0 is unset", Settings{MachineDiskFloorGiB: 0, WorkspaceDiskFloorGiB: 7}, 7, LevelWorkspace},
+		{"workspace 0 is unset", Settings{WorkspaceDiskFloorGiB: 0}, 15, LevelBuiltin},
+		{"both 0 is the default", Settings{}, 15, LevelBuiltin},
+	}
+	for _, c := range cases {
+		gotGiB, gotFrom := c.s.DiskFloor()
+		if gotGiB != c.wantGiB || gotFrom != c.wantFrom {
+			t.Errorf("%s: got %d (%s), want %d (%s)", c.name, gotGiB, gotFrom, c.wantGiB, c.wantFrom)
+		}
+	}
+}
+
+func TestCheckDisabledReadsNothing(t *testing.T) {
+	read := false
+	orig := diskspace.Free
+	diskspace.Free = func(string) (uint64, error) { read = true; return 0, nil }
+	t.Cleanup(func() { diskspace.Free = orig })
+	if vs := Check(Settings{MachineDiskFloorGiB: 1000000, Disabled: true}, "/ws"); len(vs) != 0 {
+		t.Fatalf("a disabled check returns no verdicts: %+v", vs)
+	}
+	if read {
+		t.Fatal("a disabled check must not read the disk")
+	}
+}
+
 func TestCheckExactlyAtFloorIsNotShort(t *testing.T) {
 	withFree(t, 15*gib, nil)
 	if vs := Check(Settings{}, "/ws"); vs[0].Short {

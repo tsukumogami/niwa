@@ -53,12 +53,13 @@ func formatWayOut(vs []unitVerdict, judged bool, hint string) string {
 			kept = append(kept, u)
 		}
 	}
-	b.WriteString("  reap would remove:\n")
 	if len(reap) == 0 {
-		b.WriteString("    (none)\n")
-	}
-	for _, u := range reap {
-		fmt.Fprintf(&b, "    %s\n", removal.ScrubEvidence(u.Name, verdictNameMax))
+		b.WriteString("  reap would remove: none\n")
+	} else {
+		b.WriteString("  reap would remove:\n")
+		for _, u := range reap {
+			fmt.Fprintf(&b, "    %s\n", removal.ScrubEvidence(u.Name, verdictNameMax))
+		}
 	}
 	noun := "instances"
 	if len(kept) == 1 {
