@@ -288,7 +288,10 @@ Key assumptions:
 - `--workspace <root path or registry name>`, short `-w`, selects the workspace
   for stop and cleanup when the caller isn't inside it. `niwa go -w` already
   uses that spelling for a registry name; accepting a root path too lets a
-  program pass a session-listing row's `workspace_root` straight back.
+  program pass a session-listing row's `workspace_root` straight back. A path
+  must resolve to a root the registry holds, so the flag can't point cleanup,
+  and the gate and on-reap commands it runs, at an arbitrary directory that
+  happens to hold a workspace file.
 - `--discard-unpushed` is cleanup's one override.
 - Every one of them takes `--json`.
 
@@ -380,9 +383,14 @@ builds one candidate per session from the session records
 record but no launch record, and a launch record with no session record, are
 both candidates. It matches the six identifiers exactly, in
 `resolveLaunchRecord`'s order (instance name, full instance path whose parent
-is the root, session id, session name, short id, dispatch id); the first class
-that matches anything wins, and it refuses with `unknown-target` or
-`ambiguous-target`. `resolveLaunchRecord` and `resolveWorkerTarget` aren't
+is the root, session id, session name, short id, dispatch id). One rule is
+stricter than resume's and retask's first-class-wins: when the argument
+matches in two classes and the matches are different sessions (a session name
+equal to another session's short id, say), the resolver refuses with
+`ambiguous-target` rather than picking one, because stop and cleanup act
+without a person confirming the target. Otherwise it refuses with
+`unknown-target` or `ambiguous-target` exactly as retask does.
+`resolveLaunchRecord` and `resolveWorkerTarget` aren't
 touched, so resume and retask resolve exactly as today, and neither stop nor
 cleanup runs the profile, permission, saved-option or transcript checks.
 
@@ -406,8 +414,9 @@ with `stop_issued: false`. Otherwise it runs `claude stop` (`stop-failed` on an
 error) and waits for the stop to show (`settle-timeout` past the 15-second
 bound). Busy and awaiting-input sessions are stopped like idle ones, which is
 the difference from retask. The lock file lives under the home directory, keyed
-by the instance path, so a session whose instance was removed can still be
-locked and stopped.
+by the derived canonical instance path, so two spellings of one instance take
+the same lock and a session whose instance was removed can still be locked and
+stopped.
 
 **Cleanup** runs every check before the first removal, so a refusal removes
 nothing:
@@ -419,16 +428,22 @@ nothing:
    isn't a niwa instance, or a record whose path disagrees with the derived
    one refuses with `state-unknown`.
 2. Read the session's state. For Claude, one listing: listed with a process or
-   a running status is running, listed without is stopped, not listed means the
-   agent entry is already gone, and a failed listing is `state-unknown`. For
+   a running status is running, and listed without is stopped. Not listed
+   means the agent entry is already gone only when reap's own rule agrees (no
+   job record for the session in Claude Code's jobs directory); a listing that
+   omits a session whose job record is still present, a failed listing, or a
+   row niwa can't parse is `state-unknown`. That keeps a program running niwa
+   with a different `HOME` or `CLAUDE_CONFIG_DIR`, whose listing comes back
+   empty, from reading a live session as gone. For
    Codex, reap's `sessionState`: live counts as running, and unreadable is
    `state-unknown`. A running session refuses with `session-running`, whose
    detail points at `niwa stop`.
 3. Judge every other session record naming the same instance with
    `sessionState`. Live or unreadable refuses with `instance-shared`; a gone one
    is left for reap.
-4. When the instance is on disk, run the workspace's before-removal gate under
-   a new step name, `cleanup` (refusing `removal-gate` with the gate's reason);
+4. When the instance is on disk, run the workspace's before-removal gate with
+   step `destroy`, exactly as `niwa destroy` asks it (refusing `removal-gate`
+   with the gate's reason);
    then the process listing (`removal.Env.ListProcesses` and
    `Listing.Within(instancePath)`), refusing `instance-in-use` for a live
    process and `state-unknown` when the listing fails; then destroy's
@@ -448,10 +463,11 @@ nothing:
 6. Report the launch record, lineage entry, authority copy and transcript as
    kept, each with its reason.
 
-Neither command runs a reclaim pass. The new gate step follows the one step
-name per removal pass that `reap`, `destroy`, `watch-discard` and
-`worktree-sweep` already establish, so a gate script can tell a cleanup from a
-destroy. Cleanup takes from the removal rule only what R25 names, the gate and
+Neither command runs a reclaim pass. Cleanup asks the gate with the `destroy`
+step because it does what a destroy does to an instance, and a gate written
+today to protect against `destroy` has to protect against cleanup too. A new
+step name would let such a gate, written as "refuse `destroy`, allow
+anything else", silently wave cleanup through. Cleanup takes from the removal rule only what R25 names, the gate and
 the live-process rule; the full rule also judges repository and outside-file
 loss under its own definition, which would let a check the override doesn't
 cover refuse for unpushed work (D6).
@@ -477,8 +493,12 @@ record naming the instance and writes the landing path.
 repository and outside-file checks would refuse for loss the override can't
 cover.
 
-**Reusing the `destroy` gate step**: rejected because a gate couldn't tell a
-cleanup from a destroy.
+**A new gate step, `cleanup`**: it would follow the one-step-per-removal-pass
+pattern (`reap`, `destroy`, `watch-discard`, `worktree-sweep`) and let a gate
+tell a cleanup from a destroy. Rejected because a gate that refuses only
+`destroy` would stop protecting the instance the moment a program called
+cleanup, and nothing would tell the gate's author. Telling the two apart isn't
+worth a silent gap in a guard someone already relies on.
 
 **Stopping a running session inside cleanup**: rejected because R23 keeps stop
 and cleanup separate requests, so a program never removes a running session by
@@ -628,7 +648,13 @@ root when the global config reads; when it doesn't, the names are left out and
 a warning says why.
 
 Reading the file and calling `config.Parse` gives the same validation as
-`config.Load` with no lock and no write. Splitting syntax from validation
+`config.Load` with no lock and no write. `Parse` takes the file's bytes and
+decodes them in memory: it opens no other file and resolves no `vault://`
+reference (it checks their shape only), so the check runs no provider and
+makes no network call. A test in Phase 6 gives the check a config whose
+vault references and overlay names point at nothing reachable and asserts
+it still succeeds offline, so the check fails if `Parse` ever starts
+resolving them. Splitting syntax from validation
 yields R37's two distinct words without matching error text. Grouping by
 `CanonicalPath` is how R34 defines "the same workspace", and it's the function
 the launch-record matcher already uses for that job. Reusing `sessionState`
@@ -753,11 +779,13 @@ and `niwa list`. A separate cleanup verb is the clearest case: it can carry a
 stricter contract (one session, no prompt, an override for unpushed work only)
 precisely because it doesn't have to be backwards compatible with anything.
 
-The main cost is surface. niwa gets five more commands, a new package and a new
-removal-gate step that gate authors may need to handle. A second resolver lives
-beside `resolveLaunchRecord`, matching the same identifiers by the same rules,
-and the two have to stay in step; a shared table test over both keeps them
-honest. Requiring `--detach` for a parseable dispatch means a program can't
+The main cost is surface. niwa gets five more commands and a new package. A
+second resolver lives beside `resolveLaunchRecord`, matching the same
+identifiers in the same order but refusing a cross-class collision that
+retask's resolver would settle by order, and the two have to stay in step; a
+shared table test over both keeps them honest. A before-removal gate can't
+tell a cleanup from a destroy, which is accepted so that every gate that
+guards destroy guards cleanup too. Requiring `--detach` for a parseable dispatch means a program can't
 get a document from a foreground launch, which is accepted because a
 foreground launch hands the terminal to the worker anyway.
 
@@ -789,7 +817,7 @@ only the print site and the error path of each.
 - `Encode(w io.Writer, doc any) error`, which writes one object with HTML
   escaping off and a trailing newline;
 - `Clean(s string) (string, bool)`, which drops a value holding a control
-  character.
+  character, invalid UTF-8 or a bidirectional override character.
 
 It imports nothing from `internal/cli`, so the commands depend on it and not
 the other way round.
@@ -812,22 +840,30 @@ changed assertions.
 `resolveSessionTarget(root, verb, arg) (sessionCandidate, error)` joins the
 session records and the launch records into candidates and matches the six
 identifiers in `resolveLaunchRecord`'s order, refusing with the
-`workerRefusal` words `unknown-target` and `ambiguous-target`.
+`workerRefusal` words `unknown-target` and `ambiguous-target` (including the
+cross-class collision Decision 3 describes).
 `resolveWorkspaceFlag(value) (root string, err error)` turns `--workspace` into
-a root: an absolute path is taken as given (and must pass the root probe), and
-anything else is looked up with `LookupWorkspace`. With no flag, the root is
+a root: an absolute path is canonicalised and must equal the canonical `Root`
+of some registry entry, and anything else is looked up with `LookupWorkspace`
+and its `Root` canonicalised. The result must pass the root probe. A name or
+path the registry doesn't hold, an unreadable global config, or a root whose
+probe isn't `ok` refuses with `workspace-unknown`, and the detail
+names the probe's word when there is one. With no flag, the root is
 discovered from the working directory as resume and retask do today.
 
 **`niwa stop` (`internal/cli/stop.go`, new).** Resolution, the agent check,
 the instance lock through `tryInstanceLockFunc`, one listing through the same
 seam retask uses, `observeWorker`, `stopSessionFunc` and
 `waitSessionStopped`. It prints `niwa.stop/v1` with `session`, `prior_state`
-(`busy`, `idle`, `awaiting-input` or `stopped`) and `stop_issued`.
+(`busy`, `idle`, `awaiting-input`, `attached` or `stopped`) and
+`stop_issued`. An attached session, one with a terminal attached to it, is
+stopped like any other running session; `claude stop` ends it and the
+attached terminal sees the session end.
 
 **`niwa cleanup` (`internal/cli/cleanup.go`, new).** The checks and removal
 order of Decision 3. The removal gate is built with
-`newRemovalGate(root, removalStepCleanup, ...)`, a new constant beside the
-existing step names in `removal_gate.go`. The guarded `claude rm` runs under
+`newRemovalGate(root, removeStepDestroy, ...)`, the step `niwa destroy`
+already uses, so `removal_gate.go` doesn't change. The guarded `claude rm` runs under
 `withRemovalSession`, the instance goes through `newDestroyWorktrees` and
 `workspace.DestroyInstance`, and the session record is settled through a new
 single-record helper in `destroy_session.go`, so the on-reap runner keeps its
@@ -836,7 +872,8 @@ current list of call sites. The cleanup function is added to
 deliberate act that test asks of every new removal path. It prints
 `niwa.cleanup/v1` with `session`, `records` (one entry per record: `name`,
 `outcome` of `removed`, `already-gone`, `not-applicable` or `kept`, and a
-`reason` for kept ones) and `losses` (present when `--discard-unpushed` let
+`reason` for kept ones; a `cleanup-incomplete` refusal's `records` also use
+`failed` and `not-attempted`) and `losses` (present when `--discard-unpushed` let
 unpushed work go).
 
 **Root probe and the workspace group (`internal/cli/workspace_cmd.go`,
@@ -851,10 +888,13 @@ new).** `probeWorkspaceRoot(root) string`, and the `workspace` command with its
 `names`, `state`) and `sessions` (one per session record: `session`, `exists`,
 `has_instance`, `created`).
 
+**The shared refusal emitter (`internal/cli/json_refusal.go`, new).** Holds
+`emitRefusalIfJSON` and the mapping from a returned error to a reason word.
+Every command that takes `--json`, new or existing, sends its errors through
+it, so all of them print refusals the same way.
+
 **The flag on existing verbs.** `retask.go`, `resume.go` and `dispatch.go`
-each register `--json` and branch at their print sites. A small file,
-`internal/cli/json_refusal.go` (new), holds `emitRefusalIfJSON` and the
-mapping from a returned error to a reason word. Dispatch adds the
+each register `--json` and branch at their print sites. Dispatch adds the
 `detach-required` check at the top of `runDispatch` and a typed error for the
 session-id capture failure whose `Error()` text is unchanged.
 
@@ -885,8 +925,26 @@ type Refusal struct {
     Root    string            `json:"root,omitempty"`
 }
 
+// One piece of work cleanup's unpushed-work scan found, in the scan's terms.
+type Loss struct {
+    Repo   string `json:"repo"`             // repository directory in the instance
+    Kind   string `json:"kind"`             // the scan's own kind word, e.g. unpushed commits
+    Detail string `json:"detail,omitempty"` // niwa-written, cleaned
+}
+
+// What happened to one of the session's records.
+type RecordOutcome struct {
+    Name    string `json:"name"`    // agent-entry, instance, session-record, launch-record, lineage, authority, transcript
+    Outcome string `json:"outcome"` // removed, already-gone, not-applicable, kept, failed, not-attempted
+    Reason  string `json:"reason,omitempty"`
+}
+
 func Encode(w io.Writer, doc any) error
 ```
+
+Each success kind is a struct in the same package with `Schema` first and the
+fields the Components entries above list for it; the reference page is the
+full field list.
 
 The reason set, with the commands that print each word:
 
@@ -949,13 +1007,16 @@ byte-identity claim is checked rather than assumed. No phase edits
 
 ### Phase 1: The shared form
 
-Create `internal/clidoc` with the kinds, `Session`, `Refusal`, the reason set,
-`Encode` and `Clean`, and write `docs/guides/program-results.md` with the test
-that keeps the two in step. Add the page to the guide list in `CLAUDE.md`.
-Nothing prints these documents yet.
+Create `internal/clidoc` with the kinds, `Session`, `Refusal`, `Loss`,
+`RecordOutcome`, the reason set, `Encode` and `Clean`, and write
+`docs/guides/program-results.md` with the test that keeps the two in step.
+Add the shared refusal emitter, `emitRefusalIfJSON`, which every later phase
+uses. Add the page to the guide list in `CLAUDE.md`. Nothing prints these
+documents yet.
 
 Deliverables:
 - `internal/clidoc/clidoc.go`, `internal/clidoc/reasons.go` and tests
+- `internal/cli/json_refusal.go` and tests
 - `docs/guides/program-results.md`
 - `CLAUDE.md` guide-list entry
 
@@ -988,16 +1049,17 @@ Deliverables:
 
 ### Phase 5: `niwa cleanup`
 
-Depends on Phases 1 to 3. Adds the `cleanup` gate step, the single-record
-settle helper in `destroy_session.go`, the `removalCallers` entry, and the
-step's description in `docs/guides/ephemeral-session-instances.md`, beside the
-other step names a before-removal command may see. Tests cover each refusal
-before any removal, `--discard-unpushed`, a failure at each removal step, and
+Depends on Phases 1 to 3. Adds the single-record settle helper in
+`destroy_session.go`, the `removalCallers` entry, and a sentence in
+`docs/guides/ephemeral-session-instances.md` saying cleanup asks the
+before-removal gate with step `destroy`. Tests cover each refusal before any
+removal, `--discard-unpushed`, a failure at each removal step, a session
+missing from an empty listing while its job record remains, a link inside the
+instance pointing outside it, the sentinel check on launch-record values, and
 a check that reap, destroy and their tests are unchanged.
 
 Deliverables:
 - `internal/cli/cleanup.go` and tests
-- `internal/cli/removal_gate.go` (one new constant)
 - `internal/cli/destroy_session.go` (one new helper)
 - `internal/cli/removal_callers_test.go` (one new entry)
 - `docs/guides/ephemeral-session-instances.md`
@@ -1026,14 +1088,12 @@ output, standard error and exit codes, recorded against the unchanged command;
 the flag lands in a later commit with those tests passing as recorded.
 
 Deliverables:
-- `internal/cli/json_refusal.go`
 - `internal/cli/retask.go` (print site and flag)
 - `internal/cli/testdata/retask_flagless/` golden files and their test
 
 ### Phase 9: `--json` on resume
 
-Depends on Phases 1 and 8 (it reuses `json_refusal.go`). Same golden-first
-order; the restore lines move to standard error only under the flag.
+Depends on Phase 1. Same golden-first order; the restore lines move to standard error only under the flag.
 
 Deliverables:
 - `internal/cli/resume.go` (print site, flag and restore-line writer)
@@ -1041,7 +1101,7 @@ Deliverables:
 
 ### Phase 10: `--json` on dispatch
 
-Depends on Phases 1 and 8, and waits for the open pull request that changes
+Depends on Phase 1, and waits for the open pull request that changes
 `internal/cli/dispatch.go` to merge; it's written against that file's merged
 state. Same golden-first order, plus the `detach-required` check and the typed
 capture-failure error.
@@ -1079,9 +1139,12 @@ requires the name to be a single path element, refuses a symlinked instance
 directory, and requires the directory to be a niwa instance before it removes
 anything. If a record's stored path disagrees with the derived one, cleanup
 refuses with `state-unknown`. `--workspace` takes a root path or a registry
-name; either way the root is canonicalised with `CanonicalPath` and probed,
-and that one canonical root is used for the lock, the gate and every read, so
-two spellings of one instance take the same lock. Only the short id read from
+name; either way the root is canonicalised with `CanonicalPath`, must be a
+root the registry holds, and is probed, and that one canonical root is used
+for the lock, the gate and every read, so two spellings of one instance take
+the same lock. Requiring a registered root means a program can't point
+cleanup at a directory someone else prepared with a workspace file and have
+niwa run that file's gate and on-reap commands as the user. Only the short id read from
 a validated record is ever passed to `claude stop` or `claude rm`, never the
 raw argument, and a target starting with `-` is a usage error.
 
@@ -1089,13 +1152,24 @@ raw argument, and a target starting with `-` is a usage error.
 
 Every check runs before the first removal, and `--discard-unpushed` covers
 unpushed work only: it never skips the before-removal gate, the live-process
-rule or the running-session refusal. The losses it lets go are the ones the
-scan found, and the result lists them. A session can start, or a process can
-enter the instance, between the checks and the removal, and the instance lock
-only serialises niwa's own commands. The guarded `claude rm` re-lists the
-session before it acts, and cleanup runs the process listing again just
-before it removes the instance, refusing with `state-unknown` when a new
-process appears. What's left is the window `niwa destroy` already has.
+rule or the running-session refusal. The flag is a yes for whatever the scan
+finds at the time of the call, not for the losses a refusal showed earlier:
+work committed between a program's first call and its retry with the flag is
+discarded too, and the result is the only place it is named. The reference
+page says so and tells programs to show the result's `losses` to whoever
+asked for the cleanup. A loss digest the flag would have to echo was
+considered and left out, because the session is stopped before cleanup will
+run at all, so new work in that gap needs something other than the session to
+write it.
+
+A session can start, or a process can enter the instance, between the checks
+and the removal, and the instance lock only serialises niwa's own commands.
+The guarded `claude rm` re-lists the session before it acts, and cleanup runs
+the process listing again just before it removes the instance, refusing with
+`state-unknown` when a new process appears. The window that's left is the one
+`niwa destroy` already has, but it is wider in practice: no person reads a
+prompt between the checks and the removal, so the second process listing and
+the guarded re-list are the only controls inside it.
 `workspace.DestroyInstance` itself refuses a symlink and any directory not
 directly under the workspace root, so cleanup's own check and destroy's agree;
 the cleanup tests include a link inside the instance pointing outside it, and
@@ -1104,20 +1178,22 @@ check that its target survives.
 ### Gate and on-reap commands
 
 The before-removal gate and `[session.on_reap]` are commands the workspace
-configuration chooses, and they run as the user. Cleanup gives the gate a new
-step name, `cleanup`, so a gate can tell it from a destroy. A gate that
-allows every step except `destroy` will now allow cleanup; the
-ephemeral-instances guide says to match on the steps a gate means to allow.
-Cleanup builds the environment for both commands through the code destroy
+configuration chooses, and they run as the user. Cleanup asks the gate with
+the step `destroy`, the step `niwa destroy` uses, so a gate written to refuse
+destroys refuses cleanups too and no existing gate loses coverage. A new step
+name was rejected for exactly that reason (Decision 3). Cleanup builds the environment for both commands through the code destroy
 already uses, and hands them the resolved instance path and session id, not
 the caller's argument.
 
 ### The `claude` binary
 
 `stop` and `cleanup` find `claude` on `PATH` the way retask, resume, reap and
-destroy do. That's existing behaviour, not a new trust point, and the
-reference page says a program that runs niwa with an unusual `PATH` runs
-whatever binary that path names.
+destroy do. The lookup isn't new, but stop is a new path a program can run
+with no person watching, and `stopSessionFunc` doesn't use the filtered
+`PATH` the removal commands use. The reference page tells a program to run
+niwa with an explicit `PATH` it controls, and moving `stopSessionFunc` onto
+the filtered `PATH` is left as a follow-up issue rather than folded in here,
+because it would change what retask and `niwa watch` run today.
 
 ### What documents carry
 
@@ -1128,9 +1204,14 @@ result, and a test plants sentinel values in both and checks that no `--json`
 output or `detail` contains them. A value that fails niwa's format check for
 its field, or that holds a control character, invalid UTF-8 or a
 bidirectional override character, is left out; fields that have no format
-check today (the short id, the dispatch id, the session name) get one, a
-fixed character set for the ids and a length cap for the name. A Claude Code
-listing row niwa can't parse reads as `state-unknown`, never as gone.
+check today (the short id, the dispatch id, the session name) get one: a
+fixed character set for the ids, and for the name a length cap plus a
+character set of letters, digits, spaces and `-_.:/`. A Claude Code listing
+row niwa can't parse reads as `state-unknown`, never as gone.
+
+Even cleaned, every string a document carries (names, paths, `detail`,
+warnings) is untrusted display text. The reference page says a program must
+render it as plain text, never as markup or a link.
 
 `detail` holds text niwa wrote. It never includes the captured output of a
 gate, an on-reap command or the `claude` binary; a gate's stated reason is
@@ -1169,10 +1250,12 @@ directory, so reading can't change a workspace.
 
 - niwa gains five commands, a package and a reference page to keep current;
   every new reason word is a contract that can't be renamed later.
-- Two resolvers match the same identifiers by the same rules, and they can
+- Two resolvers match the same identifiers in the same order, and they can
   drift.
-- A before-removal command written against today's step names sees a new
-  step, `cleanup`, and may treat it as unknown.
+- A before-removal command can't tell a cleanup from a destroy, since both
+  reach it as the `destroy` step.
+- `--discard-unpushed` covers whatever unpushed work the scan finds at the
+  time of the call, including work that appeared after an earlier refusal.
 - Under `--json`, a refusal appears on both standard output (as a document)
   and standard error (as today's line), which a program that merges the two
   streams has to expect.
@@ -1187,9 +1270,12 @@ directory, so reading can't change a workspace.
   description can't diverge silently.
 - A shared table test runs every identifier case through both resolvers and
   fails when they disagree on a session both can see.
-- The ephemeral-instances guide documents the `cleanup` step beside the
-  others, and the step reaches the gate exactly as `destroy` does, so a gate
-  that allows unknown steps keeps working.
+- The ephemeral-instances guide says cleanup asks the gate as `destroy`, so
+  a gate author who needs to tell them apart knows to ask for a new step
+  rather than assume one exists; NIWA_SESSION_IDS still names the one session
+  being cleaned up.
+- A cleanup result lists every loss it discarded, and the reference page
+  tells programs to show that list to whoever asked.
 - The reference page says standard output carries the document and standard
   error the human line, and tells programs to read only standard output.
 - `detach-required` names the fix in its detail, and a foreground launch
