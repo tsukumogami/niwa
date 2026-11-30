@@ -92,7 +92,28 @@ Each later step adds one visible answer on top of that path. The refusal grows a
 
 ### Step 4: The floor resolves across levels, can be turned off, and fails open
 
-A workspace `[session.admission] disk_floor_gib` applies when the machine sets none, the machine value wins, `[global.admission] enabled = false` turns the check off, a negative floor is refused at load naming the key and file, and a failed reading prints the skip line and launches.
+**Goal**: The floor can be set per workspace as well as per machine, the machine can switch the check off, a bad value is caught when the config loads, and a failed reading never blocks a launch. A workspace `[session.admission] disk_floor_gib` applies when the machine sets none, and the machine's `[global.admission] disk_floor_gib` wins when both are set. `[global.admission] enabled = false` turns the check off: the disk isn't read and nothing is printed. A negative floor at either level is refused when the config loads, naming the key and the file. Steps 1 to 3 left `admission.Settings` holding only `MachineDiskFloorGiB`, with `Settings.DiskFloor()` returning the floor and its level (`machine` or `built-in default`); `GlobalConfig.AdmissionDiskFloorGiB()` in `internal/config/registry.go` treats a negative machine value as unset; `[session.admission]` in `internal/config/session.go` holds only `way_out`; and `admitLaunch(w, gc, workspaceRoot, skip)` in `internal/cli/admission_gate.go` builds the settings from the machine config alone. The refusal also gains its last line and matches the design's sample: the `launch anyway` line that step 3 left indented two spaces moves to column 0, and an empty `reap would remove` list prints on one line.
+
+**Acceptance Criteria**:
+
+- [ ] With `[session.admission] disk_floor_gib = 1000000` in the workspace config and no machine floor, `niwa dispatch "x"` is refused and the `floor:` line reads `1000000 GiB (workspace)`
+- [ ] With both a machine and a workspace floor set, the machine value is used and the `floor:` line names `machine`; with neither, the floor is 15 GiB and the line names the built-in default as it does today
+- [ ] `disk_floor_gib = 0` or absent at a level means unset at that level; a floor can't be turned off by setting it to 0
+- [ ] With `[global.admission] enabled = false` in the machine config and a machine floor of 1000000, `niwa dispatch "x"` launches and prints no admission output on stderr or stdout (no refusal, no bypass line, no skip line), with or without `--skip-admission`
+- [ ] `enabled` in a workspace's `[session.admission]` turns nothing off: a workspace can't disable the check
+- [ ] A negative `disk_floor_gib` in the machine config or the workspace config is refused when the config loads, with a message naming `disk_floor_gib` and the file it came from; no launch proceeds on it
+- [ ] When the reading fails, the one skip line prints and the launch goes ahead, whichever level set the floor
+- [ ] A refused dispatch ends with these two lines, each at column 0, after the way-out block and the workspace hint: `launch anyway: add --skip-admission`, then `turn the check off on this machine: [global.admission] enabled = false`
+- [ ] When the verdict pass would remove nothing, the way-out block prints `  reap would remove: none` on one line, as the design's sample does
+- [ ] Under a workspace floor, `--skip-admission` prints the bypass line with that floor's value, in the form step 3 set: `niwa: admission bypassed (--skip-admission): disk N.N GiB available, floor N GiB`
+- [ ] Unit tests cover the resolution order, 0 as unset, the off switch, the negative refusal at both levels and the failed reading, and one test pins the column and order of the last two refusal lines
+- [ ] A functional scenario covers a refusal under a workspace floor (its `floor:` line and the last two lines) and the off switch letting a dispatch under a machine floor of 1000000 launch with no admission output
+
+**Check**: In a scratch workspace, with a niwa built from this branch, set `[session.admission] disk_floor_gib = 1000000` in the workspace config and run `niwa dispatch "x"`: it is refused, `floor:` names the workspace level, the way-out block reads `reap would remove: none` on one line, and the refusal ends with the `launch anyway` and `turn the check off` lines at column 0. Add `[global.admission] disk_floor_gib = 1` to the machine config and dispatch again: it launches, because the machine value wins. Set the machine floor to 1000000 with `enabled = false` and dispatch: it launches with no admission output. Put `enabled = false` in the workspace's `[session.admission]` instead, with the machine floor at 1000000: it is still refused. Set `disk_floor_gib = -1` in each file in turn and run `niwa dispatch "x"`: the load error names the key and the file. Run the new functional scenario and the admission and config unit tests.
+
+**Dependencies**: Step 3
+
+**Files**: `internal/admission/admission.go`, `internal/cli/admission_gate.go`, `internal/cli/admission_wayout.go`, `internal/config/registry.go`, `internal/config/session.go`, `internal/config/`, `test/functional/features/launch-admission.feature`
 
 ### Step 5: niwa create refuses under the floor the same way
 
