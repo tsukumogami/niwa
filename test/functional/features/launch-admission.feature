@@ -361,8 +361,8 @@ Feature: niwa dispatch: free-disk launch floor
     And the output does not contain "launch floor"
     And the output does not contain "verdict-only"
 
-  # Three commands stay outside the check. Under a machine floor no config
-  # repo can be met, each one runs with no admission output, exits 0 and
+  # Three commands stay outside the check. Under a machine floor that no
+  # disk can meet, each one runs with no admission output, exits 0 and
   # leaves no line in the machine's record.
 
   @critical
