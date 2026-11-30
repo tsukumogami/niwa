@@ -614,11 +614,21 @@ func validateSessionDeclaration(s SessionConfig) error {
 		return &RemovalSettingsError{Err: err}
 	}
 	if s.Admission.DiskFloorGiB < 0 {
-		return fmt.Errorf("[session.admission] disk_floor_gib is %d; use a positive number of GiB, or remove the key to use the default",
-			s.Admission.DiskFloorGiB)
+		return &AdmissionSettingsError{Err: fmt.Errorf("[session.admission] disk_floor_gib is %d; use a positive number of GiB, or remove the key to use the default",
+			s.Admission.DiskFloorGiB)}
 	}
 	return nil
 }
+
+// AdmissionSettingsError is a refusal of the [session.admission] settings.
+// Load adds the file it read to the message.
+type AdmissionSettingsError struct {
+	Err error
+}
+
+func (e *AdmissionSettingsError) Error() string { return e.Err.Error() }
+
+func (e *AdmissionSettingsError) Unwrap() error { return e.Err }
 
 // RemovalSettingsError is a refusal of the settings the removal rule reads,
 // [session.removal] or a repository's build_trees. A pass that meets one

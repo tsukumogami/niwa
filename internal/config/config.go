@@ -760,7 +760,12 @@ func Load(path string) (*ParseResult, error) {
 		return nil, fmt.Errorf("reading config: %w", err)
 	}
 
-	return Parse(data)
+	res, err := Parse(data)
+	var admissionErr *AdmissionSettingsError
+	if errors.As(err, &admissionErr) {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return res, err
 }
 
 // readAfterSnapshotSwap waits for any refresh holding the snapshot lock of

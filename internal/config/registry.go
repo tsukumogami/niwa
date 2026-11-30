@@ -435,11 +435,32 @@ func LoadGlobalConfigFrom(path string) (*GlobalConfig, error) {
 		}
 		return nil, fmt.Errorf("reading global config: %w", err)
 	}
-	return ParseGlobalConfig(data)
+	cfg, err := decodeGlobalConfig(data)
+	if err != nil {
+		return nil, err
+	}
+	if err := cfg.validateAdmission(); err != nil {
+		return nil, fmt.Errorf("parsing global config %s: %w", path, err)
+	}
+	return cfg, nil
 }
 
-// ParseGlobalConfig decodes TOML bytes into a GlobalConfig.
+// ParseGlobalConfig decodes TOML bytes into a GlobalConfig and refuses a
+// negative [global.admission] disk_floor_gib. Loading from a file names the
+// file in that refusal too.
 func ParseGlobalConfig(data []byte) (*GlobalConfig, error) {
+	cfg, err := decodeGlobalConfig(data)
+	if err != nil {
+		return nil, err
+	}
+	if err := cfg.validateAdmission(); err != nil {
+		return nil, fmt.Errorf("parsing global config: %w", err)
+	}
+	return cfg, nil
+}
+
+// decodeGlobalConfig decodes TOML bytes without the admission check.
+func decodeGlobalConfig(data []byte) (*GlobalConfig, error) {
 	// toml.Decode rather than Unmarshal so the undecoded authority_ keys are
 	// visible to the authority policy.
 	var cfg GlobalConfig
@@ -448,9 +469,6 @@ func ParseGlobalConfig(data []byte) (*GlobalConfig, error) {
 		return nil, fmt.Errorf("parsing global config: %w", err)
 	}
 	cfg.authorityUnknownKeys = globalAuthorityKeys(md.Undecoded())
-	if err := cfg.validateAdmission(); err != nil {
-		return nil, fmt.Errorf("parsing global config: %w", err)
-	}
 	return &cfg, nil
 }
 

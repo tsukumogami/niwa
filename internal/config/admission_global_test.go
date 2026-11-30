@@ -53,7 +53,20 @@ func TestGlobalAdmissionNegativeFloorRefusedAtLoad(t *testing.T) {
 	if werr := os.WriteFile(path, []byte("[global.admission]\ndisk_floor_gib = -5\n"), 0o600); werr != nil {
 		t.Fatal(werr)
 	}
-	if _, err := LoadGlobalConfigFrom(path); err == nil || !strings.Contains(err.Error(), "disk_floor_gib") {
-		t.Fatalf("loading the file must refuse it too: %v", err)
+	if _, err := LoadGlobalConfigFrom(path); err == nil ||
+		!strings.Contains(err.Error(), "disk_floor_gib") || !strings.Contains(err.Error(), path) {
+		t.Fatalf("loading the file must refuse it naming the key and the file: %v", err)
+	}
+}
+
+func TestWorkspaceAdmissionNegativeFloorNamesFileOnLoad(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "workspace.toml")
+	body := "[workspace]\nname = \"w\"\n\n[session.admission]\ndisk_floor_gib = -3\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil ||
+		!strings.Contains(err.Error(), "disk_floor_gib") || !strings.Contains(err.Error(), path) {
+		t.Fatalf("loading the file must refuse it naming the key and the file: %v", err)
 	}
 }
