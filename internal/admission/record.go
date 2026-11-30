@@ -56,6 +56,10 @@ type recordLine struct {
 	FloorFrom      string `json:"floor_from"`
 }
 
+// ownedByUser is a test seam: tests replace it to stand in for a file or
+// directory another user owns.
+var ownedByUser = hostdir.OwnedByUser
+
 // RecordPath is ~/.niwa/admission.log, the home coming from os.UserHomeDir.
 func RecordPath() (string, error) {
 	home, err := os.UserHomeDir()
@@ -167,7 +171,7 @@ func ensureRecordDir(dir string) error {
 	if err != nil {
 		return fmt.Errorf("inspecting %s: %w", dir, err)
 	}
-	if !info.IsDir() || !hostdir.OwnedByUser(info) {
+	if !info.IsDir() || !ownedByUser(info) {
 		return fmt.Errorf("admission record: %s is not a directory the user owns", dir)
 	}
 	return nil
@@ -186,7 +190,7 @@ func openRecord(path string) (*os.File, error) {
 		f.Close()
 		return nil, fmt.Errorf("inspecting the admission record: %w", err)
 	}
-	if !info.Mode().IsRegular() || !hostdir.OwnedByUser(info) {
+	if !info.Mode().IsRegular() || !ownedByUser(info) {
 		f.Close()
 		return nil, fmt.Errorf("the admission record %s is not a regular file the user owns", path)
 	}

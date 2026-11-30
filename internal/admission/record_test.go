@@ -272,3 +272,56 @@ func TestRecordFailsWhenTheDirectoryCannotBeCreated(t *testing.T) {
 		t.Fatal("an unwritable home was written")
 	}
 }
+
+// stubOwnership makes ownedByUser answer false for what deny matches and the
+// real answer for everything else, and restores it when the test ends.
+func stubOwnership(t *testing.T, deny func(os.FileInfo) bool) {
+	t.Helper()
+	orig := ownedByUser
+	ownedByUser = func(info os.FileInfo) bool {
+		if deny(info) {
+			return false
+		}
+		return orig(info)
+	}
+	t.Cleanup(func() { ownedByUser = orig })
+}
+
+// A record file another user owns is never written, even though the directory
+// holding it passes.
+func TestRecordRefusesAFileTheUserDoesNotOwn(t *testing.T) {
+	path := recordFile(t)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("existing\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stubOwnership(t, func(info os.FileInfo) bool { return info.Mode().IsRegular() })
+
+	if err := appendRecord(path, recordMax, time.Now(), CommandDispatch, EventRefused, recordVerdict()); err == nil {
+		t.Fatal("a record file the user doesn't own was written")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != int64(len("existing\n")) {
+		t.Errorf("the file grew to %d bytes, want it unchanged", info.Size())
+	}
+}
+
+// A directory another user owns is never written into, even for a file the
+// user could create there.
+func TestRecordRefusesADirectoryTheUserDoesNotOwn(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, RecordFileName)
+	stubOwnership(t, func(info os.FileInfo) bool { return info.IsDir() })
+
+	if err := appendRecord(path, recordMax, time.Now(), CommandDispatch, EventRefused, recordVerdict()); err == nil {
+		t.Fatal("a directory the user doesn't own was written into")
+	}
+	if _, err := os.Lstat(path); err == nil {
+		t.Error("a record file was created in a directory the user doesn't own")
+	}
+}
