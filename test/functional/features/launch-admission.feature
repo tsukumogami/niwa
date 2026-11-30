@@ -7,6 +7,29 @@ Feature: niwa dispatch: free-disk launch floor
   Design: docs/designs/DESIGN-launch-free-space-floor.md
 
   @critical
+  Scenario: a scenario that sets no machine config launches on the sandbox floor
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    And a fake claude for dispatch with session "12121212-1212-4212-8212-121212121212"
+    When I run "niwa dispatch x --detach" from the workspace root
+    Then the exit code is 0
+    And the stderr does not contain "admission"
+    And the stderr does not contain "refused"
+    And a dispatch instance was created with a well-formed instance file
+    When I run "niwa create" from workspace root
+    Then the exit code is 0
+    And the stderr does not contain "admission"
+    And the stderr does not contain "refused"
+    And the instance "myws" exists
+
+  @critical
   Scenario: dispatch under a machine floor is refused and creates nothing
     Given a clean niwa environment
     And a local git server is set up
@@ -21,6 +44,8 @@ Feature: niwa dispatch: free-disk launch floor
       """
       admission.disk_floor_gib = 1000000
       """
+    # The scenario's floor replaces the sandbox's seeded one: one key, no second.
+    And the niwa machine config sets global admission disk_floor_gib to 1000000 once
     And a fake claude for dispatch with session "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
     And I record the workspace root entries
     When I run "niwa dispatch x --detach" from the workspace root

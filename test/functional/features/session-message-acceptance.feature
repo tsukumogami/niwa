@@ -336,10 +336,14 @@ Feature: niwa dispatch: accepting messages from other sessions
     Then the exit code is 0
     # Scaffold mode writes no registry entry, so there is no config.toml yet and
     # the record step below would have nothing to read. An empty [global] table
-    # is the smallest file that changes no behavior.
+    # is the smallest file that changes no behavior, plus the sandbox's launch
+    # floor, which a replaced file has to carry for the dispatches below.
     And the niwa machine config is replaced with:
       """
       [global]
+
+      [global.admission]
+      disk_floor_gib = 1
       """
     And the session-message notice marker does not exist
     And I record the niwa machine config

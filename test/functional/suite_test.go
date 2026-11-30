@@ -321,6 +321,16 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 			}
 		}
 
+		// Seed the machine config with a launch floor no runner's disk can
+		// miss. The admission check stays live in every scenario, but a runner
+		// with less free space than the 15 GiB default can't refuse the
+		// scenarios that dispatch or create. A scenario that sets its own floor
+		// replaces this value through the merge in session_message_steps_test.go,
+		// and one that replaces the whole file carries the floor itself.
+		if err := writeSandboxMachineConfigSeed(homeDir); err != nil {
+			return ctx, err
+		}
+
 		// sharedBinDir holds hermetic stubs that every scenario needs on PATH
 		// regardless of any per-scenario pathPrefix fake. It carries a fake
 		// `infisical` so a `niwa create` whose config declares an infisical

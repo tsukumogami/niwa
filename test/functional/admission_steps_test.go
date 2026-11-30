@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/BurntSushi/toml"
 	"github.com/cucumber/godog"
 )
 
@@ -18,6 +19,7 @@ func registerAdmissionSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the workspace root entries are unchanged$`, theWorkspaceRootEntriesAreUnchanged)
 	ctx.Step(`^the stderr starts with "([^"]*)"$`, theStderrStartsWith)
 	ctx.Step(`^the workspace config gains:$`, theWorkspaceConfigGains)
+	ctx.Step(`^the niwa machine config sets global admission disk_floor_gib to (\d+) once$`, theMachineConfigSetsTheFloorOnce)
 	ctx.Step(`^the stderr contains these lines in order, each at column 0:$`, theStderrContainsLinesAtColumnZero)
 }
 
@@ -33,6 +35,38 @@ func theStderrContainsLinesAtColumnZero(ctx context.Context, body *godog.DocStri
 	want := "\n" + strings.TrimRight(body.Content, "\n")
 	if !strings.Contains(s.stderr, want) {
 		return fmt.Errorf("stderr does not hold these lines in order at column 0:%s\nstderr was:\n%s", want, s.stderr)
+	}
+	return nil
+}
+
+// theMachineConfigSetsTheFloorOnce asserts the machine config decodes with
+// global.admission.disk_floor_gib equal to want and holds the key only once, so
+// a scenario's floor replaced the sandbox's seeded one rather than defining it
+// a second time.
+func theMachineConfigSetsTheFloorOnce(ctx context.Context, want int64) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	data, err := os.ReadFile(machineConfigPath(s))
+	if err != nil {
+		return fmt.Errorf("reading machine config: %w", err)
+	}
+	var cfg struct {
+		Global struct {
+			Admission struct {
+				DiskFloorGiB int64 `toml:"disk_floor_gib"`
+			} `toml:"admission"`
+		} `toml:"global"`
+	}
+	if _, err := toml.Decode(string(data), &cfg); err != nil {
+		return fmt.Errorf("machine config does not decode: %w\n%s", err, data)
+	}
+	if cfg.Global.Admission.DiskFloorGiB != want {
+		return fmt.Errorf("global.admission.disk_floor_gib = %d, want %d\n%s", cfg.Global.Admission.DiskFloorGiB, want, data)
+	}
+	if n := strings.Count(string(data), "disk_floor_gib"); n != 1 {
+		return fmt.Errorf("machine config holds disk_floor_gib %d times, want once\n%s", n, data)
 	}
 	return nil
 }

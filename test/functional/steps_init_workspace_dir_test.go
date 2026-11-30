@@ -103,6 +103,11 @@ func iRegisterWorkspaceAt(ctx context.Context, name, root string) (context.Conte
 		return ctx, fmt.Errorf("creating registered root %s: %w", root, err)
 	}
 	body := fmt.Sprintf("[registry.%s]\nroot = %q\nsource = %q\n", name, root, filepath.Join(root, ".niwa", "workspace.toml"))
+	// Merge, so the sandbox's seeded floor stays; overwrite only when the
+	// existing file doesn't decode.
+	if merged, err := mergeMachineConfig(s, body, ""); err != nil || merged {
+		return ctx, err
+	}
 	if err := os.WriteFile(cfgPath, []byte(body), 0o644); err != nil {
 		return ctx, fmt.Errorf("writing registry: %w", err)
 	}

@@ -149,6 +149,11 @@ func thePersonalOverlayPointerIsRegistered(ctx context.Context, repo string) (co
 		return ctx, fmt.Errorf("creating global config dir: %w", err)
 	}
 	body := fmt.Sprintf("[global_config]\nrepo = %q\n", repo)
+	// Merge, so the sandbox's seeded floor stays; overwrite only when the
+	// existing file doesn't decode.
+	if merged, err := mergeMachineConfig(s, body, ""); err != nil || merged {
+		return ctx, err
+	}
 	if err := os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte(body), 0o600); err != nil {
 		return ctx, fmt.Errorf("writing global config: %w", err)
 	}

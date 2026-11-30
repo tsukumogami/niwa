@@ -21,12 +21,18 @@ import (
 // theHostConfigDeclaresGlobalSettings puts the docstring's keys under [global]
 // in the sandboxed host config ($XDG_CONFIG_HOME/niwa/config.toml). It edits
 // the file in place rather than replacing it, because `niwa init` writes the
-// workspace registry into the same file: when a [global] header is already
+// workspace registry into the same file. The keys go through the merge the
+// machine-config step uses (mergeMachineConfig), so a key the sandbox seed
+// already holds is replaced, not defined twice. Only a body or file that
+// doesn't decode keeps the text splice below: when a [global] header is already
 // there the keys go directly under it, otherwise a [global] table is appended.
 func theHostConfigDeclaresGlobalSettings(ctx context.Context, body *godog.DocString) (context.Context, error) {
 	s := getState(ctx)
 	if s == nil {
 		return ctx, fmt.Errorf("no test state")
+	}
+	if merged, err := mergeMachineConfig(s, body.Content, "global"); err != nil || merged {
+		return ctx, err
 	}
 	dir := filepath.Join(s.homeDir, ".config", "niwa")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
