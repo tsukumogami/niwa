@@ -56,7 +56,8 @@ func TestCheckFailedReadFailsOpen(t *testing.T) {
 }
 
 func TestRefusalText(t *testing.T) {
-	withFree(t, uint64(9.44*float64(gib)), nil)
+	reading := 9.44
+	withFree(t, uint64(reading*float64(gib)), nil)
 	v := Check(Settings{}, "/ws")[0]
 	got := RefusalText(v)
 	wantLines := []string{
