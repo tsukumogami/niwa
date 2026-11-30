@@ -226,7 +226,42 @@ The step lands as two commits, in this order. The first is the functional sandbo
 
 ### Step 8: Each refusal, bypass under the floor, defer and warning leaves a line in the machine-local record
 
-Each refusal, bypass under the floor, defer and warning appends one line holding time, command, event, resource, reading, floor and floor source, and never a path or session id, to a single append-only, owner-only, size-rotated file under ~/.niwa/; a bypass over the floor writes none, and a failed write changes no verdict.
+**Goal**: Each refusal, bypass under the floor, defer and warning appends one line to a single append-only, owner-only, size-rotated file under `~/.niwa/`. The line holds the time, the command, the event, the resource, the reading, the floor and where the floor came from, and never a path or a session id. A bypass over the floor writes none, and a failed write to the record changes neither the verdict nor the launch.
+
+Steps 1 to 7 left every verdict the record needs at three functions in `internal/cli/admission_gate.go`:
+
+- `admitLaunch` (dispatch and create) reaches the refusal and the `--skip-admission` bypass under the floor through `readAdmission`'s first short verdict.
+- `admitWatchStage` (watch) returns the defer as `*admissionDeferred`, which carries the `Verdict`.
+- `admitHookStart` (the SessionStart provisioner) returns `(admission.Verdict, string, bool)`: the short verdict, the warning text and whether the reading was short. `runInstanceHookStart` in `internal/cli/instance_from_hook.go` discards the verdict today (`_, floorWarning, _ :=`). This step uses it.
+
+`admission.Verdict` carries `Input`, `At`, `AvailableBytes`, `FloorGiB` and `FloorFrom`, which is every field the line holds except the time and the command. `At` is a path and never reaches the line.
+
+The design says the file is written the way the mirror log is. That pattern lives in `internal/mirror/log.go` (`appendLog`, `openLog`, `rotateLog`, `rotateLocked`, `logTime`), and its helpers are unexported. This step copies the shape into a new `internal/admission/record.go` and leaves `internal/mirror` unchanged:
+
+- Each line is one JSON object, encoded whole and written with one write to a file opened `O_WRONLY|O_APPEND|O_CREATE|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC` at 0600.
+- The open is refused unless, once open, the file is a regular file the user owns.
+- `~/.niwa/` (from `os.UserHomeDir()`, which the functional sandbox points at its own home) is created owner-only when it's missing, and nothing is written unless it's a real directory the user owns.
+- Once the file reaches 1 MiB it's renamed over `admission.log.1` under an exclusive flock on the full file and a new file is opened, so one older file is kept.
+- The time is `UTC().Format(time.RFC3339)`. Every string is cut so a line stays one line.
+
+The file is `~/.niwa/admission.log`. The design names only "a single machine-local file under `~/.niwa/`", so this step settles the name, and step 9's guide takes it from here.
+
+**Acceptance Criteria**:
+
+- [ ] A refusal from dispatch and from create, a bypass under the floor, a watch defer and a hook warning each append exactly one line. A bypass over the floor, the off switch, a failed reading and a launch over the floor append none.
+- [ ] A line is one JSON object holding the time, the command (`dispatch`, `create`, `watch` or `hook`), the event (`refused`, `bypassed`, `deferred` or `warned`), the resource (`v.Input`), the reading in bytes, the floor in GiB and the floor's source. It holds no path and no session id, checked on the file's bytes.
+- [ ] The file is `~/.niwa/admission.log`: append-only, 0600, opened without following a link, written only when it's a regular file the user owns, and rotated at 1 MiB to `admission.log.1`, keeping one older file. `~/.niwa/` is created owner-only when missing, and nothing is written when it isn't a real directory the user owns.
+- [ ] A write that fails (an unwritable directory, a full disk, a path that is a directory or a link) changes neither the verdict nor the launch: the launch is refused, bypassed, deferred or warned exactly as without the record, with the same exit code and the same stdout and stderr, and the hook's stdout stays one JSON document.
+- [ ] The line is written after the verdict is known and before the caller returns. On the hook it's written after provisioning succeeds, so a hook whose provisioning fails writes no warning line.
+- [ ] Nothing the design settled is reopened: no key forbids the bypass, there's no per-workspace record, and resume, reset, init and restore are untouched.
+- [ ] Unit tests cover each event's line, the no-path and no-session-id check, the 0600 mode, rotation past 1 MiB (through a size seam or a small injected limit) leaving one `.1` file and a fresh file, the refused opens (a link, a file the user doesn't own, a directory), a failed write at each call site, and the none cases above.
+- [ ] A `@critical` functional scenario in `test/functional/features/launch-admission.feature` runs a dispatch refusal and a hook warning under a machine floor of 1000000, and finds the two lines in the sandbox's `~/.niwa/admission.log`, with no path in either.
+
+**Check**: Run the admission and cli unit tests, then the full functional suite. With `HOME` and `XDG_CONFIG_HOME` pointed at scratch directories and a machine floor of 1000000, in a scratch workspace, run `niwa dispatch "x"`, `niwa create`, a `niwa dispatch --skip-admission` and a piped SessionStart hook. The record holds a refused, a refused, a bypassed and a warned line in that order, none with a path, and `stat` shows the file at 0600. Set `[global.admission] enabled = false` and repeat: the record gains nothing. Make `~/.niwa/admission.log` a directory and dispatch again: the refusal text and exit code are unchanged.
+
+**Dependencies**: Step 7
+
+**Files**: `internal/admission/record.go`, `internal/admission/record_test.go`, `internal/cli/admission_gate.go`, `internal/cli/instance_from_hook.go`, `internal/cli/admission_gate_test.go`, `internal/cli/instance_from_hook_floor_test.go`, `test/functional/features/launch-admission.feature`, `test/functional/admission_steps_test.go`
 
 ### Step 9: Resume, reset and init run under the floor untouched, and the guide states every entry point's answer
 
