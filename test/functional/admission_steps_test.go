@@ -1,6 +1,7 @@
 package functional
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -20,7 +21,69 @@ func registerAdmissionSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the stderr starts with "([^"]*)"$`, theStderrStartsWith)
 	ctx.Step(`^the workspace config gains:$`, theWorkspaceConfigGains)
 	ctx.Step(`^the niwa machine config sets global admission disk_floor_gib to (\d+) once$`, theMachineConfigSetsTheFloorOnce)
+	ctx.Step(`^the niwa machine config sets no launch floor$`, theMachineConfigSetsNoLaunchFloor)
+	ctx.Step(`^the niwa machine config holds no global admission disk_floor_gib$`, theMachineConfigHoldsNoLaunchFloor)
 	ctx.Step(`^the stderr contains these lines in order, each at column 0:$`, theStderrContainsLinesAtColumnZero)
+}
+
+// theMachineConfigSetsNoLaunchFloor removes global.admission.disk_floor_gib
+// from the machine config, and the admission table when that leaves it empty.
+// A scenario that tests a workspace floor needs it: the sandbox seeds a machine
+// floor, and the machine floor outranks the workspace one. It decodes and
+// re-encodes the file as TOML, like mergeMachineConfig, so other keys stay.
+func theMachineConfigSetsNoLaunchFloor(ctx context.Context) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	data, err := os.ReadFile(machineConfigPath(s))
+	if err != nil {
+		return fmt.Errorf("reading machine config: %w", err)
+	}
+	cfg := map[string]any{}
+	if _, err := toml.Decode(string(data), &cfg); err != nil {
+		return fmt.Errorf("machine config does not decode: %w\n%s", err, data)
+	}
+	if global, ok := cfg["global"].(map[string]any); ok {
+		if adm, ok := global["admission"].(map[string]any); ok {
+			delete(adm, "disk_floor_gib")
+			if len(adm) == 0 {
+				delete(global, "admission")
+			}
+		}
+	}
+	var buf bytes.Buffer
+	if err := toml.NewEncoder(&buf).Encode(cfg); err != nil {
+		return fmt.Errorf("encoding machine config: %w", err)
+	}
+	return writeMachineConfig(s, buf.String())
+}
+
+// theMachineConfigHoldsNoLaunchFloor asserts the machine config sets no
+// global.admission.disk_floor_gib. It proves the clearing step worked, so a
+// later change to the seed can't make a workspace-floor scenario pass for the
+// wrong reason.
+func theMachineConfigHoldsNoLaunchFloor(ctx context.Context) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	data, err := os.ReadFile(machineConfigPath(s))
+	if err != nil {
+		return fmt.Errorf("reading machine config: %w", err)
+	}
+	cfg := map[string]any{}
+	if _, err := toml.Decode(string(data), &cfg); err != nil {
+		return fmt.Errorf("machine config does not decode: %w\n%s", err, data)
+	}
+	if global, ok := cfg["global"].(map[string]any); ok {
+		if adm, ok := global["admission"].(map[string]any); ok {
+			if _, has := adm["disk_floor_gib"]; has {
+				return fmt.Errorf("machine config still sets global.admission.disk_floor_gib\n%s", data)
+			}
+		}
+	}
+	return nil
 }
 
 // theStderrContainsLinesAtColumnZero asserts the last command's stderr holds

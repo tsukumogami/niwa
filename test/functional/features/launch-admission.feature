@@ -127,6 +127,8 @@ Feature: niwa dispatch: free-disk launch floor
       """
     When I run niwa init from config repo "myws"
     Then the exit code is 0
+    And the niwa machine config sets no launch floor
+    And the niwa machine config holds no global admission disk_floor_gib
     And a fake claude for dispatch with session "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
     And I record the workspace root entries
     When I run "niwa dispatch x --detach" from the workspace root

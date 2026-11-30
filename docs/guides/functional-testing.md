@@ -73,7 +73,9 @@ workspace or a personal overlay) merge into the file as TOML, so a scenario's
 own `admission.disk_floor_gib` replaces the seed rather than defining it twice.
 `the niwa machine config is replaced with` writes the body verbatim, so a
 scenario that replaces the file and then launches must carry
-`[global.admission]` with `disk_floor_gib = 1` in its body.
+`[global.admission]` with `disk_floor_gib = 1` in its body. A scenario that
+tests a workspace floor clears the seed with `the niwa machine config sets no
+launch floor`, because the machine floor outranks the workspace floor.
 
 The sandbox root is removed when the process exits. Set
 `NIWA_TEST_KEEP_SANDBOX=1` to keep it instead — the path is printed to stderr
