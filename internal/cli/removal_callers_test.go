@@ -35,6 +35,8 @@ var removalCallers = map[string]removalCaller{
 		"niwa destroy asks through destroyPreflight with step destroy before any prompt; --force overrides a refusal and names it"},
 	"destroy.go:runDestroyWorkspace": {true,
 		"niwa destroy --workspace asks through destroyPreflight with step destroy-workspace for every instance before the confirmation"},
+	"cleanup.go:cleanupInstance": {true,
+		"niwa cleanup asks the gate with step destroy, as niwa destroy does, before it removes the session's instance; a refusal keeps everything"},
 
 	"reap_worktrees.go:sweepHookWorktreesIn": {true,
 		"the worktree sweep asks with step worktree-sweep and the worktree's recorded Claude session id before it removes an unchanged hook-made worktree"},

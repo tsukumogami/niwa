@@ -290,7 +290,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 |---|---|---|
 | `unknown-target` | retask, resume, stop, cleanup | No session in the workspace in scope matches the target exactly |
 | `ambiguous-target` | retask, resume, stop, cleanup | More than one session matches the target |
-| `invalid-record` | retask, stop | The launch record or the session record fails a check, or holds an id niwa won't pass to a command |
+| `invalid-record` | retask, stop, cleanup | The launch record or the session record fails a check, or holds an id niwa won't pass to a command |
 | `instance-gone` | retask | The instance directory is gone |
 | `instance-occupied` | retask | Something other than the instance occupies its path |
 | `transcript-gone` | retask | The session's transcript is gone |

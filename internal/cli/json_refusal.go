@@ -16,12 +16,24 @@ type refusalReasoner interface {
 	RefusalReason() string
 }
 
+// refusalExtras is an error that adds the losses and records members to its
+// niwa.refusal/v1 document: cleanup's unpushed-work refusal lists what the
+// removal would lose, and its cleanup-incomplete refusal what happened to each
+// record. An error that doesn't implement it prints neither member.
+type refusalExtras interface {
+	error
+	RefusalLosses() []clidoc.Loss
+	RefusalRecords() []clidoc.RecordOutcome
+}
+
 // emitRefusalIfJSON is the one way a command that takes --json prints a
 // refusal. With jsonOut false it does nothing. With it true it writes a
 // niwa.refusal/v1 document to w for err: the reason is a *workerRefusal's
 // State, or the word an error implementing refusalReasoner names, or failed
-// for any other error, and always a word from the closed set. command is the
-// verb and request what the caller asked for (for example {"target": arg}).
+// for any other error, and always a word from the closed set. An error that
+// implements refusalExtras also supplies the losses and records members.
+// command is the verb and request what the caller asked for (for example
+// {"target": arg}).
 //
 // It returns err itself, the same value, so cli.Execute prints the same human
 // line on standard error and exits with the same code as without the flag. A
@@ -37,6 +49,11 @@ func emitRefusalIfJSON(jsonOut bool, w io.Writer, command string, request map[st
 		Request: cleanRequest(request),
 		Reason:  reason,
 		Detail:  detail,
+	}
+	var ex refusalExtras
+	if errors.As(err, &ex) {
+		doc.Losses = ex.RefusalLosses()
+		doc.Records = ex.RefusalRecords()
 	}
 	// The document is best effort: a failed write must not replace the
 	// refusal the caller returns.
