@@ -412,7 +412,12 @@ locked and stopped.
 **Cleanup** runs every check before the first removal, so a refusal removes
 nothing:
 
-1. Resolve the target and take the instance lock (`concurrency`).
+1. Resolve the target and take the instance lock (`concurrency`). The
+   instance directory is derived as the canonical root joined with the
+   instance name, which must be a single path element; a record's stored path
+   is never used for removal. A symlinked instance directory, a directory that
+   isn't a niwa instance, or a record whose path disagrees with the derived
+   one refuses with `state-unknown`.
 2. Read the session's state. For Claude, one listing: listed with a process or
    a running status is running, listed without is stopped, not listed means the
    agent entry is already gone, and a failed listing is `state-unknown`. For
@@ -433,8 +438,10 @@ nothing:
    result lists the losses.
 5. Remove in destroy's order, stopping at the first failure: the agent entry
    (`claude rm` through the guarded removal, which re-lists the session and
-   refuses a running or mismatched row), then the instance (linked worktrees,
-   then `workspace.DestroyInstance`), then the session record (the on-reap
+   refuses a running or mismatched row), then the instance (the process
+   listing runs again first and a new process refuses `state-unknown`; then
+   linked worktrees and `workspace.DestroyInstance` on the derived path), then
+   the session record (the on-reap
    settle, which runs `[session.on_reap]` and deletes the record). A failure
    marks that record failed, the earlier ones with their outcome and the rest
    not attempted, and refuses `cleanup-incomplete`.
@@ -1056,7 +1063,89 @@ Deliverables:
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+niwa runs as the invoking user, and the new commands add no privilege. The
+concerns are the reach of a command that removes a directory without
+prompting, what niwa trusts on disk, and what a document might carry out of a
+record.
+
+### Deriving what gets removed
+
+Session records and launch records are files in the person's own workspace
+tree, written with mode 0600, but they can be damaged or edited, and a program
+driving niwa makes cleanup easier to reach than a person at a terminal would.
+So cleanup never takes a removal path from a record. It derives the instance
+directory as the canonical workspace root joined with the instance name,
+requires the name to be a single path element, refuses a symlinked instance
+directory, and requires the directory to be a niwa instance before it removes
+anything. If a record's stored path disagrees with the derived one, cleanup
+refuses with `state-unknown`. `--workspace` takes a root path or a registry
+name; either way the root is canonicalised with `CanonicalPath` and probed,
+and that one canonical root is used for the lock, the gate and every read, so
+two spellings of one instance take the same lock. Only the short id read from
+a validated record is ever passed to `claude stop` or `claude rm`, never the
+raw argument, and a target starting with `-` is a usage error.
+
+### Checks before removal
+
+Every check runs before the first removal, and `--discard-unpushed` covers
+unpushed work only: it never skips the before-removal gate, the live-process
+rule or the running-session refusal. The losses it lets go are the ones the
+scan found, and the result lists them. A session can start, or a process can
+enter the instance, between the checks and the removal, and the instance lock
+only serialises niwa's own commands. The guarded `claude rm` re-lists the
+session before it acts, and cleanup runs the process listing again just
+before it removes the instance, refusing with `state-unknown` when a new
+process appears. What's left is the window `niwa destroy` already has.
+`workspace.DestroyInstance` itself refuses a symlink and any directory not
+directly under the workspace root, so cleanup's own check and destroy's agree;
+the cleanup tests include a link inside the instance pointing outside it, and
+check that its target survives.
+
+### Gate and on-reap commands
+
+The before-removal gate and `[session.on_reap]` are commands the workspace
+configuration chooses, and they run as the user. Cleanup gives the gate a new
+step name, `cleanup`, so a gate can tell it from a destroy. A gate that
+allows every step except `destroy` will now allow cleanup; the
+ephemeral-instances guide says to match on the steps a gate means to allow.
+Cleanup builds the environment for both commands through the code destroy
+already uses, and hands them the resolved instance path and session id, not
+the caller's argument.
+
+### The `claude` binary
+
+`stop` and `cleanup` find `claude` on `PATH` the way retask, resume, reap and
+destroy do. That's existing behaviour, not a new trust point, and the
+reference page says a program that runs niwa with an unusual `PATH` runs
+whatever binary that path names.
+
+### What documents carry
+
+Session objects and rows are built from an allow-list struct of the eight
+identity fields, never by copying a record and deleting members. Environment
+values and the settings document in a launch record are never read into a
+result, and a test plants sentinel values in both and checks that no `--json`
+output or `detail` contains them. A value that fails niwa's format check for
+its field, or that holds a control character, invalid UTF-8 or a
+bidirectional override character, is left out; fields that have no format
+check today (the short id, the dispatch id, the session name) get one, a
+fixed character set for the ids and a length cap for the name. A Claude Code
+listing row niwa can't parse reads as `state-unknown`, never as gone.
+
+`detail` holds text niwa wrote. It never includes the captured output of a
+gate, an on-reap command or the `claude` binary; a gate's stated reason is
+cut to a fixed length and cleaned first. Every string echoed back from the
+caller, `request` included, goes through the same cleaning and JSON escaping.
+
+### Host-wide listings
+
+`niwa sessions` and `niwa workspace list` read every registered workspace
+with the user's own permissions and print absolute paths, which show the home
+directory and the layout of projects the person may keep apart. The
+reference page tells programs to treat this output as local. A launch record
+that fails the store's owner and mode check contributes no fields to a row.
+The listings write nothing, take no lock and never rename a `.niwa.prev`
+directory, so reading can't change a workspace.
 
 ## Consequences
 
