@@ -1,0 +1,293 @@
+package cli
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"sort"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+const (
+	// verbSessions names niwa sessions in its refusals.
+	verbSessions = "sessions"
+
+	sessionsJSONFlag = "json"
+)
+
+// The words a niwa.session.list/v1 row's exists member takes.
+const (
+	sessionExistsYes     = "yes"
+	sessionExistsNo      = "no"
+	sessionExistsUnknown = "unknown"
+)
+
+func init() {
+	rootCmd.AddCommand(newSessionsCmd())
+}
+
+// newSessionsCmd builds the niwa sessions command. A function rather than a
+// package variable so each test gets its own flags.
+func newSessionsCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "sessions [--json]",
+		Short: "List the sessions of every registered workspace",
+		Long: `List every session record across the workspaces in niwa's registry.
+
+Each registered root is listed once with every name bound to it and the state
+of the root. For a root that holds a workspace, each of its session records is
+a row: the session's identity, whether the session still exists, whether its
+instance is still on disk and when the record was written. A launch record
+only fills in identity the session record lacks.
+
+The listing reads the registry and the disk only. It writes nothing, takes no
+lock and repairs nothing. A workspace whose session records can't be read is
+listed with the state sessions-unreadable and a warning on standard error, and
+the other workspaces are still listed.
+
+--json prints one niwa.session.list/v1 document, or a niwa.refusal/v1
+document on a refusal.`,
+		Args: cobra.ArbitraryArgs,
+		RunE: runSessions,
+	}
+	cmd.Flags().Bool(sessionsJSONFlag, false, "print a niwa.session.list/v1 document, or a niwa.refusal/v1 document on a refusal")
+	cmd.SetFlagErrorFunc(workspaceFlagError(verbSessions))
+	return cmd
+}
+
+// sessionListDoc is the niwa.session.list/v1 document.
+type sessionListDoc struct {
+	Schema     string                 `json:"schema"`
+	Workspaces []sessionListWorkspace `json:"workspaces"`
+	Sessions   []sessionListRow       `json:"sessions"`
+}
+
+// sessionListWorkspace is one canonical root with every name bound to it.
+type sessionListWorkspace struct {
+	Root  string   `json:"root"`
+	Names []string `json:"names"`
+	State string   `json:"state"`
+}
+
+// sessionListRow is one session record.
+type sessionListRow struct {
+	Session     clidoc.Session `json:"session"`
+	Exists      string         `json:"exists"`
+	HasInstance bool           `json:"has_instance"`
+	Created     string         `json:"created,omitempty"`
+}
+
+func runSessions(cmd *cobra.Command, args []string) error {
+	jsonOut, _ := cmd.Flags().GetBool(sessionsJSONFlag)
+	out := cmd.OutOrStdout()
+	err := sessionsCommand(out, cmd.ErrOrStderr(), jsonOut, args)
+	return emitRefusalIfJSON(jsonOut, out, verbSessions, map[string]string{}, err)
+}
+
+// sessionsCommand checks the command line, reads the registry and prints the
+// listing, warnings going to errOut. Every error it returns is the refusal
+// runSessions reports.
+func sessionsCommand(out, errOut io.Writer, jsonOut bool, args []string) error {
+	if len(args) > 0 {
+		return &usageRefusal{err: usageError("niwa: error: %s takes no arguments, got %d", verbSessions, len(args))}
+	}
+	gc, err := loadRegistry()
+	if err != nil {
+		return err
+	}
+	doc := listSessions(groupRegistryRoots(gc), errOut, time.Now())
+	if jsonOut {
+		return clidoc.Encode(out, doc)
+	}
+	printSessions(out, doc)
+	return nil
+}
+
+// listSessions builds the document from the registry's canonical roots. Each
+// root is probed once; a root that holds a workspace has its session records
+// read, and a store that can't be read marks the root sessions-unreadable
+// with a warning on errOut. A root that can't be printed safely is left out
+// with its sessions.
+func listSessions(roots []registryRoot, errOut io.Writer, now time.Time) sessionListDoc {
+	doc := sessionListDoc{
+		Schema:     clidoc.KindSessionList,
+		Workspaces: []sessionListWorkspace{},
+		Sessions:   []sessionListRow{},
+	}
+	for _, g := range roots {
+		root, ok := clidoc.Clean(g.Root)
+		if !ok {
+			continue
+		}
+		entry := sessionListWorkspace{Root: root, Names: []string{}, State: probeWorkspaceRoot(g.Root)}
+		for _, name := range g.Names {
+			if cleaned, ok := clidoc.Clean(name); ok {
+				entry.Names = append(entry.Names, cleaned)
+			}
+		}
+		if entry.State == clidoc.RowOK {
+			rows, err := listWorkspaceSessions(g.Root, now)
+			if err != nil {
+				entry.State = clidoc.RowSessionsUnreadable
+				fmt.Fprintf(errOut, "niwa: warning: the session records of the workspace at %s can't be read; its sessions are left out\n", root)
+			}
+			doc.Sessions = append(doc.Sessions, rows...)
+		}
+		doc.Workspaces = append(doc.Workspaces, entry)
+	}
+	return doc
+}
+
+// listWorkspaceSessions builds one row per session record under the
+// canonical root, ordered by session id. A session record is joined to a
+// launch record by session id, then by dispatch id, and the launch record
+// only fills identity fields the session record lacks. A launch store that
+// fails its owner and mode check, and a record that fails the strict read,
+// contribute nothing. The error is the session store's, when it can't be
+// read.
+func listWorkspaceSessions(root string, now time.Time) ([]sessionListRow, error) {
+	mappings, err := workspace.ListSessionMappings(root)
+	if err != nil {
+		return nil, err
+	}
+	if len(mappings) == 0 {
+		return nil, nil
+	}
+	candidates := joinSessionCandidates(root, mappings, checkedLaunchRecords(root))
+	sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].SessionID < candidates[j].SessionID })
+
+	var rows []sessionListRow
+	for _, c := range candidates {
+		if c.Mapping == nil {
+			// A launch record no session record took names no session record,
+			// so it is no row.
+			continue
+		}
+		row := sessionListRow{
+			Session: stopSessionIdentity(c),
+			Exists:  sessionExists(*c.Mapping, now),
+		}
+		if c.InstancePath != "" {
+			if _, err := os.Lstat(c.InstancePath); err == nil {
+				row.HasInstance = true
+			}
+		}
+		if !c.Mapping.Created.IsZero() {
+			row.Created = c.Mapping.Created.UTC().Format(time.RFC3339)
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil
+}
+
+// checkedLaunchRecords returns the launch records under root that pass the
+// store's owner and mode check and the strict per-record read. A store that
+// is missing, fails its check or can't be listed gives none; a record that
+// fails is left out. Nothing here is reported: a launch record only ever
+// fills in identity a session record lacks.
+func checkedLaunchRecords(root string) []workspace.LaunchRecord {
+	if err := workspace.CheckLaunchStore(root); err != nil {
+		return nil
+	}
+	entries, err := workspace.ListLaunchRecords(root)
+	if err != nil {
+		return nil
+	}
+	var records []workspace.LaunchRecord
+	for _, e := range entries {
+		if e.Err != nil {
+			continue
+		}
+		rec, err := workspace.ReadLaunchRecordChecked(root, e.Record.DispatchID)
+		if err != nil {
+			continue
+		}
+		records = append(records, rec)
+	}
+	return records
+}
+
+// sessionExists reads whether the session m records still exists through
+// sessionState, as reap reads it, with the agent's record store resolved the
+// way cleanup resolves it. For an agent whose entry is removed with the
+// session, a missing entry is only no when the store positively lists no
+// entry for it: a store that is unset, missing or can't be read, or an entry
+// whose state can't be read, is unknown, never no.
+func sessionExists(m workspace.SessionMapping, now time.Time) string {
+	if !workspace.ValidSessionID(m.SessionID) {
+		return sessionExistsUnknown
+	}
+	jobsDir := ""
+	presence := false
+	if ag, err := agent.ParseAgent(m.Agent); err == nil {
+		if spec, ok := dispatchLaunchSpec(ag); ok {
+			jobsDir = recordStoreRoot(spec.Records, userHomeDir(), os.Getenv)
+			presence = spec.Records.Liveness == agentplan.LivenessRecordPresence
+		}
+	}
+	verdict, _ := sessionState(m.Agent, m.SessionID, jobsDir, m.InstancePath, now)
+	switch verdict {
+	case sessionIsLive:
+		return sessionExistsYes
+	case sessionIsGone:
+		if presence && !jobEntryGone(jobsDir, m.SessionID) {
+			return sessionExistsUnknown
+		}
+		return sessionExistsNo
+	}
+	return sessionExistsUnknown
+}
+
+// printSessions prints the listing for a person: the workspaces, then the
+// sessions, a dash for a field niwa doesn't know.
+func printSessions(out io.Writer, doc sessionListDoc) {
+	if len(doc.Workspaces) == 0 {
+		fmt.Fprintln(out, "No workspaces are registered.")
+		return
+	}
+	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "WORKSPACE\tSTATE\tNAMES")
+	for _, w := range doc.Workspaces {
+		names := strings.Join(w.Names, ",")
+		if names == "" {
+			names = "-"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", w.Root, w.State, names)
+	}
+	_ = tw.Flush()
+
+	fmt.Fprintln(out)
+	if len(doc.Sessions) == 0 {
+		fmt.Fprintln(out, "No sessions.")
+		return
+	}
+	tw = tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "SESSION\tINSTANCE\tEXISTS\tON DISK\tCREATED\tNAME")
+	for _, r := range doc.Sessions {
+		id := firstNonEmpty(r.Session.ShortID, r.Session.SessionID)
+		onDisk := "no"
+		if r.HasInstance {
+			onDisk = "yes"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n",
+			sessionsDash(id), sessionsDash(r.Session.InstanceName), r.Exists, onDisk, sessionsDash(r.Created), sessionsDash(r.Session.SessionName))
+	}
+	_ = tw.Flush()
+}
+
+// sessionsDash is s, or a dash when s is empty.
+func sessionsDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}

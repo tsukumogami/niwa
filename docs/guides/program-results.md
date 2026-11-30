@@ -257,6 +257,20 @@ Each `sessions` row:
 | `has_instance` | Whether the instance is still on disk. A session whose instance is gone is still listed, since resume can bring it back |
 | `created` | When the session record was written, RFC 3339 |
 
+Rows come from session records. A launch record joined to one, by session id
+and then by dispatch id, only fills in identity the session record lacks, and
+only when the launch store passes its owner and mode check; a launch record
+with no session record is no row. A field holding a control character, a
+bidirectional override or invalid UTF-8, or failing its format check, is left
+out and the rest of the row is kept.
+
+`exists` is read the way `niwa reap` reads it. `unknown` means niwa couldn't
+tell: for Claude Code, a jobs directory that's missing or can't be read, or a
+job entry that can't be read, is `unknown`, never `no`. A workspace whose
+session records can't be read is listed with the state `sessions-unreadable`,
+a warning goes to standard error, and the other workspaces are still listed
+with exit code 0.
+
 ### niwa.workspace.check/v1
 
 | Field | Value |
