@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   niwa's session verbs print sentences for people and refuse with free text on
   standard error and exit 1, so a program driving niwa (a desktop front end, an
@@ -11,14 +11,41 @@ problem: |
   machine registry for workspaces or sessions, and the existing parseable
   outputs don't share a versioned shape. The design has to add these without
   changing a byte of what today's callers see.
+decision: |
+  Each result is a JSON document with its own versioned kind
+  (`niwa.dispatch/v1`, `niwa.stop/v1`, `niwa.cleanup/v1` and so on), and every
+  refusal is one shared `niwa.refusal/v1` document with a stable reason word,
+  all built from a new `internal/clidoc` package and described on one
+  reference page. dispatch, retask and resume gain a `--json` flag that
+  branches at their print sites and leaves the flagless output byte-identical,
+  pinned by golden tests written first. Four new verbs cover the rest: `niwa
+  stop`, built on helpers extracted from retask; `niwa cleanup`, which removes
+  one named session's instance and record after every check passes and asks
+  the before-removal gate as a destroy; `niwa sessions`; and `niwa workspace
+  list|check`, which read the registry through its exported functions. Two
+  kinds are reserved for a per-session facts read and workspace-creation
+  progress.
+rationale: |
+  New behaviour sits behind a new flag or a new verb, and shared code moves
+  only through refactors that existing tests pin, so the form can be uniform
+  without touching what current callers of dispatch, retask, resume, reap,
+  destroy or list see. Cleanup is a new verb rather than a targeted reap
+  because reap means "reclaim what is already gone" and a one-session removal
+  needs a stricter contract: one target, no prompt, refusal of a running
+  session, and an override for unpushed work only. Per-command kinds let each
+  result change on its own schedule, and one refusal kind lets a program
+  branch on a reason word without reading prose. The cost is five new
+  commands, a second resolver that must stay in step with retask's, and a
+  gate that can't tell a cleanup from a destroy.
 upstream: docs/prds/PRD-niwa-program-results.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: Program-readable session results
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
