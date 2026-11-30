@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: cannot retask "rs+work-0123abcd": copy-started: Claude Code started a copy of session 11111111-2222-4333-8444-555555555555, short id c0de0001, instead of continuing it, and retask removed the copy. The worker may have been left stopped; it stays resumable with another niwa retask. The prompt may already have been acted on: check niwa list and claude logs 11111111 before sending it again.

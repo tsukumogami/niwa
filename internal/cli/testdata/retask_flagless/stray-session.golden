@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: cannot retask "rs+work-0123abcd": stray-session: another Claude Code session is rooted in the instance (22222222); retask doesn't act on an instance holding a session it didn't dispatch, and leaves that session alone

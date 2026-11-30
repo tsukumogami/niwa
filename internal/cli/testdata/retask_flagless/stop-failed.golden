@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: cannot retask "rs+work-0123abcd": stop-failed: claude stop 11111111 failed (exit status 1). The worker may have been left stopped; it stays resumable with another niwa retask.

@@ -1,0 +1,7 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: cannot retask "rs+work-0123abcd": copy-left: Claude Code started a copy of session 11111111-2222-4333-8444-555555555555 instead of continuing it, and retask could not remove it (claude rm failed on it: stub claude: rm failed). Remove it yourself:
+claude stop c0de0001
+claude rm c0de0001
+The worker may have been left stopped; it stays resumable with another niwa retask. The prompt may already have been acted on: check niwa list and claude logs 11111111 before sending it again.

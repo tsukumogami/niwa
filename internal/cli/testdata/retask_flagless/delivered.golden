@@ -1,0 +1,8 @@
+exit: 0
+-- stdout --
+Retasked session 11111111-2222-4333-8444-555555555555
+  instance: $ROOT/rs+work-0123abcd
+  claude attach 11111111
+  claude logs 11111111
+  claude stop 11111111
+-- stderr --

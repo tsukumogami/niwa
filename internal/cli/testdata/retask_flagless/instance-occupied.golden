@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: cannot retask "rs+work-0123abcd": instance-occupied: something other than instance rs+work-0123abcd occupies $ROOT/rs+work-0123abcd
