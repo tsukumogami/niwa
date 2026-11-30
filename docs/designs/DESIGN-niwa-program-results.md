@@ -647,6 +647,46 @@ whether each one still exists.
 **Comparing roots as raw strings**: rejected because old registries hold one
 root under two names or through a link, which would list its sessions twice.
 
+### Decision 6: When end-to-end coverage lands, and how cleanup reaches existing guards
+
+Resolved inline.
+
+Two choices surfaced while writing the architecture. niwa's practice is to
+ship a `@critical` functional scenario with each user-facing command, but new
+functional steps register in `test/functional/suite_test.go`, which the open
+pull request also changes. And two existing tests pin who may reach the on-reap
+runner (`TestOnReap_CallSites`) and which functions may remove an instance
+(`TestRemovalCallers_EveryCallerIsAccountedFor`); cleanup needs both.
+
+Key assumptions:
+
+- The open pull request merges before the command phases are all done, so the
+  functional phase isn't held for long.
+- A single-record settle helper in `destroy_session.go` is the same code path
+  destroy's session step already runs for each record.
+
+#### Chosen: One functional phase after the pull request merges; cleanup goes through destroy's file for on-reap and registers as a gated remover
+
+Each command phase ships with unit tests for every refusal and outcome it adds.
+The `@critical` scenarios for all of them land together in one final phase that
+waits for the pull request, so no earlier phase touches `suite_test.go`.
+Cleanup settles its session record through a new helper in
+`destroy_session.go`, which is already on the on-reap call-site list, so that
+list doesn't change. It is added to `removalCallers` as a gated caller, which
+is what that test asks of every new removal path, and the test checks that
+cleanup asks the gate before it removes anything.
+
+#### Alternatives Considered
+
+**A functional scenario in each command's phase**: rejected because each would
+register steps in `suite_test.go` and so wait for the pull request, holding up
+work that otherwise doesn't depend on it.
+
+**Adding `cleanup.go` to the on-reap call-site list**: viable, but it widens a
+list whose purpose is to keep the runner's callers few; reaching it through
+destroy's existing file keeps one place that settles a session record outside
+a pass.
+
 ## Decision Outcome
 
 ### Summary
@@ -716,11 +756,303 @@ foreground launch hands the terminal to the worker anyway.
 
 ## Solution Architecture
 
-Not written yet: a later /design phase replaces this line.
+### Overview
+
+The work splits into one shared package, three behaviour-preserving
+refactors, five new commands and a flag on three existing ones. The shared
+package defines what a document looks like. The refactors move code out of
+retask and add a resolver beside the existing one, so stop and cleanup can
+reuse retask's and destroy's checks without either command changing. The new
+commands compose those pieces. The flag on dispatch, retask and resume touches
+only the print site and the error path of each.
+
+### Components
+
+**`internal/clidoc` (new package).** Holds:
+
+- the kind constants (`KindDispatch = "niwa.dispatch/v1"` and so on, including
+  the reserved `niwa.session.facts/v1` and `niwa.create.progress/v1`, which no
+  command prints yet);
+- `Session`, the identity object, with the eight R8 fields as `omitempty`
+  strings;
+- `Refusal`, with `Schema`, `Command`, `Request`, `Reason`, `Detail` and the
+  optional `Session`, `Losses`, `Records` and `Root` members;
+- the closed reason set, a table of word and one-line meaning, with a lookup
+  that maps any word not in the table to `failed`;
+- `Encode(w io.Writer, doc any) error`, which writes one object with HTML
+  escaping off and a trailing newline;
+- `Clean(s string) (string, bool)`, which drops a value holding a control
+  character.
+
+It imports nothing from `internal/cli`, so the commands depend on it and not
+the other way round.
+
+**`docs/guides/program-results.md` (new page).** Lists every kind with its
+fields, the reason set, the exit codes, the versioning rule, the two reserved
+kinds and the creation-progress stream. A unit test in `internal/clidoc` reads
+the page and fails when a word or kind in the package is missing from it, or
+the page names one the package lacks. The guide list in niwa's `CLAUDE.md`
+gains an entry for it.
+
+**Retask extraction (`internal/cli/retask.go`).** `observeWorker(rows,
+jobState, mapping) workerObservation` returns facts only; retask's `classify`
+becomes its policy over those facts, same order, same words, same text.
+`waitSessionStopped(ctx, list, sessionID, shortID, bound, poll)` is the free
+form of `waitStopped`, which now calls it. retask's existing tests pass with no
+changed assertions.
+
+**Session target resolution (`internal/cli/session_target.go`, new).**
+`resolveSessionTarget(root, verb, arg) (sessionCandidate, error)` joins the
+session records and the launch records into candidates and matches the six
+identifiers in `resolveLaunchRecord`'s order, refusing with the
+`workerRefusal` words `unknown-target` and `ambiguous-target`.
+`resolveWorkspaceFlag(value) (root string, err error)` turns `--workspace` into
+a root: an absolute path is taken as given (and must pass the root probe), and
+anything else is looked up with `LookupWorkspace`. With no flag, the root is
+discovered from the working directory as resume and retask do today.
+
+**`niwa stop` (`internal/cli/stop.go`, new).** Resolution, the agent check,
+the instance lock through `tryInstanceLockFunc`, one listing through the same
+seam retask uses, `observeWorker`, `stopSessionFunc` and
+`waitSessionStopped`. It prints `niwa.stop/v1` with `session`, `prior_state`
+(`busy`, `idle`, `awaiting-input` or `stopped`) and `stop_issued`.
+
+**`niwa cleanup` (`internal/cli/cleanup.go`, new).** The checks and removal
+order of Decision 3. The removal gate is built with
+`newRemovalGate(root, removalStepCleanup, ...)`, a new constant beside the
+existing step names in `removal_gate.go`. The guarded `claude rm` runs under
+`withRemovalSession`, the instance goes through `newDestroyWorktrees` and
+`workspace.DestroyInstance`, and the session record is settled through a new
+single-record helper in `destroy_session.go`, so the on-reap runner keeps its
+current list of call sites. The cleanup function is added to
+`removalCallers` in `removal_callers_test.go` as a gated caller, which is the
+deliberate act that test asks of every new removal path. It prints
+`niwa.cleanup/v1` with `session`, `records` (one entry per record: `name`,
+`outcome` of `removed`, `already-gone`, `not-applicable` or `kept`, and a
+`reason` for kept ones) and `losses` (present when `--discard-unpushed` let
+unpushed work go).
+
+**Root probe and the workspace group (`internal/cli/workspace_cmd.go`,
+new).** `probeWorkspaceRoot(root) string`, and the `workspace` command with its
+`list` and `check` subcommands, as Decision 5 describes. It prints
+`niwa.workspace.list/v1` (`workspaces`: `name`, `root`, `state`,
+`instances`, `repos`, `unreadable_instances`) and `niwa.workspace.check/v1`
+(`folder`, `root`, `names`, `warnings`).
+
+**`niwa sessions` (`internal/cli/sessions_cmd.go`, new).** Prints
+`niwa.session.list/v1` with `workspaces` (one per canonical root: `root`,
+`names`, `state`) and `sessions` (one per session record: `session`, `exists`,
+`has_instance`, `created`).
+
+**The flag on existing verbs.** `retask.go`, `resume.go` and `dispatch.go`
+each register `--json` and branch at their print sites. A small file,
+`internal/cli/json_refusal.go` (new), holds `emitRefusalIfJSON` and the
+mapping from a returned error to a reason word. Dispatch adds the
+`detach-required` check at the top of `runDispatch` and a typed error for the
+session-id capture failure whose `Error()` text is unchanged.
+
+### Key Interfaces
+
+```go
+// internal/clidoc
+type Session struct {
+    DispatchID    string `json:"dispatch_id,omitempty"`
+    SessionID     string `json:"session_id,omitempty"`
+    ShortID       string `json:"short_id,omitempty"`
+    SessionName   string `json:"session_name,omitempty"`
+    InstanceName  string `json:"instance_name,omitempty"`
+    InstancePath  string `json:"instance_path,omitempty"`
+    WorkspaceRoot string `json:"workspace_root,omitempty"`
+    Agent         string `json:"agent,omitempty"`
+}
+
+type Refusal struct {
+    Schema  string            `json:"schema"`  // always "niwa.refusal/v1"
+    Command string            `json:"command"` // "stop", "cleanup", ...
+    Request map[string]string `json:"request"` // {"target": ...} or {"folder": ...}
+    Reason  string            `json:"reason"`
+    Detail  string            `json:"detail"`
+    Session *Session          `json:"session,omitempty"`
+    Losses  []Loss            `json:"losses,omitempty"`
+    Records []RecordOutcome   `json:"records,omitempty"`
+    Root    string            `json:"root,omitempty"`
+}
+
+func Encode(w io.Writer, doc any) error
+```
+
+The reason set, with the commands that print each word:
+
+| Words | Printed by |
+|-------|------------|
+| `unknown-target`, `ambiguous-target` | retask, resume, stop, cleanup |
+| retask's other published state words, unchanged | retask |
+| `usage`, `failed` | every command |
+| `detach-required`, `session-unknown` | dispatch |
+| `agent-unsupported`, `short-id-shared`, `stop-failed`, `settle-timeout` | stop (`settle-timeout` is retask's word too) |
+| `state-unknown`, `concurrency` | stop, cleanup |
+| `session-running`, `instance-shared`, `instance-in-use`, `removal-gate`, `unpushed-work`, `cleanup-incomplete` | cleanup |
+| `workspace-unknown` | stop and cleanup with `--workspace` |
+| `global-config-unreadable`, `global-config-invalid` | workspace list, sessions |
+| `folder-missing`, `mid-refresh`, `not-workspace-root`, `not-in-workspace`, `config-unreadable`, `config-syntax`, `config-invalid` | workspace check |
+
+Row states in the listings reuse the probe's words (`ok`, `root-missing`,
+`root-unreadable`, `mid-refresh`, `not-a-workspace`) plus
+`sessions-unreadable`; they describe a row, not a refusal, so they're listed
+separately on the reference page.
+
+Exit codes: 0 for success, including a stop of an already-stopped session and
+a cleanup that found nothing left to remove; 1 for a refusal; 2 for a usage
+error on the five new commands. Dispatch, retask and resume keep exit 1 for
+every failure, with or without `--json`.
+
+### Data Flow
+
+A stop or cleanup call: parse flags (a usage error exits 2 with a `usage`
+refusal under `--json`), pick the root (`--workspace` or discovery), resolve
+the target, take the instance lock, read state, act, print one document. A
+refusal at any step returns a `workerRefusal`-shaped error; under `--json` the
+command prints the matching `niwa.refusal/v1` before returning it, and
+`cli.Execute` prints the human line on standard error and exits 1.
+
+A listing call: `LoadGlobalConfig`, then for each registered name
+`LookupWorkspace`, `CanonicalPath`, `probeWorkspaceRoot`, and the per-root
+reads (`EnumerateInstances` and `LoadState` for the workspace listing;
+`ListSessionMappings`, `ListLaunchRecords` and `sessionState` for the session
+listing). Each value passes through `clidoc.Clean` and the matching format
+check before it lands in a row. Nothing is written.
+
+A flagged dispatch, retask or resume: the command runs as today; at its print
+site it fills a `clidoc.Session` from the values it already holds and encodes
+its kind; on an error, `emitRefusalIfJSON` encodes the refusal and the error
+continues to `cli.Execute` unchanged.
 
 ## Implementation Approach
 
-Not written yet: a later /design phase replaces this line.
+The order follows two constraints. An open pull request changes
+`internal/cli/dispatch.go`, `internal/cli/create.go`,
+`internal/config/{config,registry,session}.go` and the functional suite's
+`suite_test.go` and `dispatch_steps_test.go`, so the work that touches none of
+those comes first and the dispatch flag and any functional-suite step
+registration wait for that pull request to merge. And the three existing verbs
+each get golden tests of their flagless output before their flag lands, so the
+byte-identity claim is checked rather than assumed. No phase edits
+`registry.go`; every registry read goes through `LoadGlobalConfig`,
+`RegisteredNames` and `LookupWorkspace`.
+
+### Phase 1: The shared form
+
+Create `internal/clidoc` with the kinds, `Session`, `Refusal`, the reason set,
+`Encode` and `Clean`, and write `docs/guides/program-results.md` with the test
+that keeps the two in step. Add the page to the guide list in `CLAUDE.md`.
+Nothing prints these documents yet.
+
+Deliverables:
+- `internal/clidoc/clidoc.go`, `internal/clidoc/reasons.go` and tests
+- `docs/guides/program-results.md`
+- `CLAUDE.md` guide-list entry
+
+### Phase 2: Retask extraction
+
+Split `classify` into `observeWorker` and retask's policy, and free
+`waitStopped` as `waitSessionStopped`. A pure refactor: retask's tests pass
+unchanged, and new unit tests cover `observeWorker` directly.
+
+Deliverables:
+- `internal/cli/retask.go` (refactor only)
+- `internal/cli/retask_observe_test.go`
+
+### Phase 3: Session target resolution
+
+Add `resolveSessionTarget` and `resolveWorkspaceFlag`, with a table test that
+runs the same identifier cases through both resolvers and shows they agree on
+every session that has a launch record.
+
+Deliverables:
+- `internal/cli/session_target.go` and tests
+
+### Phase 4: `niwa stop`
+
+Depends on Phases 1 to 3.
+
+Deliverables:
+- `internal/cli/stop.go` and tests, including a session with no launch record,
+  a busy session, an already-stopped session, a shared short id and a held lock
+
+### Phase 5: `niwa cleanup`
+
+Depends on Phases 1 to 3. Adds the `cleanup` gate step, the single-record
+settle helper in `destroy_session.go`, the `removalCallers` entry, and the
+step's description in `docs/guides/ephemeral-session-instances.md`, beside the
+other step names a before-removal command may see. Tests cover each refusal
+before any removal, `--discard-unpushed`, a failure at each removal step, and
+a check that reap, destroy and their tests are unchanged.
+
+Deliverables:
+- `internal/cli/cleanup.go` and tests
+- `internal/cli/removal_gate.go` (one new constant)
+- `internal/cli/destroy_session.go` (one new helper)
+- `internal/cli/removal_callers_test.go` (one new entry)
+- `docs/guides/ephemeral-session-instances.md`
+
+### Phase 6: `niwa workspace list` and `niwa workspace check`
+
+Depends on Phase 1. Adds the root probe.
+
+Deliverables:
+- `internal/cli/workspace_cmd.go` and tests, including a stale registry entry,
+  a mid-refresh folder and each folder-check refusal
+
+### Phase 7: `niwa sessions`
+
+Depends on Phases 1 and 6.
+
+Deliverables:
+- `internal/cli/sessions_cmd.go` and tests, including a root registered twice,
+  a root reached through a link, a record holding a control character and a
+  workspace whose session store can't be read
+
+### Phase 8: `--json` on retask
+
+Depends on Phases 1 and 2. Its first commit adds golden tests of flagless
+output, standard error and exit codes, recorded against the unchanged command;
+the flag lands in a later commit with those tests passing as recorded.
+
+Deliverables:
+- `internal/cli/json_refusal.go`
+- `internal/cli/retask.go` (print site and flag)
+- `internal/cli/testdata/retask_flagless/` golden files and their test
+
+### Phase 9: `--json` on resume
+
+Depends on Phases 1 and 8 (it reuses `json_refusal.go`). Same golden-first
+order; the restore lines move to standard error only under the flag.
+
+Deliverables:
+- `internal/cli/resume.go` (print site, flag and restore-line writer)
+- `internal/cli/testdata/resume_flagless/` golden files and their test
+
+### Phase 10: `--json` on dispatch
+
+Depends on Phases 1 and 8, and waits for the open pull request that changes
+`internal/cli/dispatch.go` to merge; it's written against that file's merged
+state. Same golden-first order, plus the `detach-required` check and the typed
+capture-failure error.
+
+Deliverables:
+- `internal/cli/dispatch.go` (flag, print site, early check, typed error)
+- `internal/cli/testdata/dispatch_flagless/` golden files and their test
+
+### Phase 11: Functional scenarios
+
+Depends on Phases 4 to 10, and waits for the same pull request, because new
+steps register in `test/functional/suite_test.go`. Adds `@critical` Gherkin
+scenarios for stop, cleanup, the two listings, the folder check, and `--json`
+on each of the three existing verbs.
+
+Deliverables:
+- `test/functional/features/program_results.feature`
+- step definitions and their registration in `test/functional/suite_test.go`
 
 ## Security Considerations
 
@@ -728,4 +1060,50 @@ Not written yet: a later /design phase replaces this line.
 
 ## Consequences
 
-Not written yet: a later /design phase replaces this line.
+### Positive
+
+- A program reads every niwa session result the same way: check `schema`,
+  branch on `reason`, read one `session` object. No command's prose is a
+  contract any more for a program that passes `--json`.
+- Stop and cleanup reach sessions retask and resume can't, including those
+  with no launch record and those whose configuration has drifted since
+  launch.
+- `niwa reap`, `niwa destroy` and `niwa list` keep their meanings and shapes,
+  and the flagless output of dispatch, retask and resume is pinned by golden
+  tests that didn't exist before.
+- The host-wide listings make stale registry entries visible without editing
+  the registry, which also helps a person debugging a machine by hand.
+- The reserved kinds give the per-session facts read and creation progress a
+  place to land without a version change.
+
+### Negative
+
+- niwa gains five commands, a package and a reference page to keep current;
+  every new reason word is a contract that can't be renamed later.
+- Two resolvers match the same identifiers by the same rules, and they can
+  drift.
+- A before-removal command written against today's step names sees a new
+  step, `cleanup`, and may treat it as unknown.
+- Under `--json`, a refusal appears on both standard output (as a document)
+  and standard error (as today's line), which a program that merges the two
+  streams has to expect.
+- A program can't get a document from a foreground dispatch.
+- The functional scenarios land last, after the open pull request merges, so
+  the commands ship covered by unit tests only for a while.
+
+### Mitigations
+
+- The reference-page test fails when a word or kind is added to the package
+  without the page, or the other way round, so the contract and its
+  description can't diverge silently.
+- A shared table test runs every identifier case through both resolvers and
+  fails when they disagree on a session both can see.
+- The ephemeral-instances guide documents the `cleanup` step beside the
+  others, and the step reaches the gate exactly as `destroy` does, so a gate
+  that allows unknown steps keeps working.
+- The reference page says standard output carries the document and standard
+  error the human line, and tells programs to read only standard output.
+- `detach-required` names the fix in its detail, and a foreground launch
+  hands the terminal to the worker anyway, so a program has no use for one.
+- Each command's issue carries unit tests for every refusal it adds; the
+  functional phase adds end-to-end coverage once the suite can take new steps.
