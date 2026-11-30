@@ -51,6 +51,27 @@ they printed before the flag existed.
 always have. Under `--json` a usage error on them still prints a refusal with
 reason `usage`.
 
+## Naming a session and a workspace
+
+`niwa stop` and `niwa cleanup` take one target. It names a session in the
+workspace by any of six identifiers, matched exactly and never by prefix: the
+instance name, the instance's full path, the session id, the session name, the
+short id or the dispatch id. A target that names nothing refuses with
+`unknown-target`. One that names more than one session refuses with
+`ambiguous-target`, and so does one that names different sessions through two
+identifiers (one session's name equal to another's short id, say), where
+`niwa retask` and `niwa resume` would take the first identifier that matches.
+An empty target, or one that starts with `-`, is a usage error.
+
+`--workspace` takes a workspace root's absolute path or a registry name. A
+path has to be the root of a registered workspace once symlinks are resolved;
+a folder that holds a workspace but isn't registered isn't enough. A name is
+looked up in the registry. Either way the root has to be in the `ok` row state
+(see below). A value the registry doesn't hold, a global config niwa can't read
+or parse, and a root in any other row state refuse with `workspace-unknown`,
+and the refusal's `detail` names the row state. niwa reports a root left
+mid-refresh and doesn't restore it.
+
 ## Versioning
 
 Each kind carries its own version, so a change to one never moves another.

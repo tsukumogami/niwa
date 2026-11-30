@@ -4,6 +4,14 @@ package clidoc
 // Its refusal's detail carries the message.
 const ReasonFailed = "failed"
 
+// ReasonUsage is the reason for a wrong command line: a missing or empty
+// argument, one that starts with '-', or an unknown flag.
+const ReasonUsage = "usage"
+
+// ReasonWorkspaceUnknown is the reason for a --workspace value that names no
+// registered workspace, or one whose root isn't usable.
+const ReasonWorkspaceUnknown = "workspace-unknown"
+
 // Reason is one word of the closed reason set and what it means.
 type Reason struct {
 	Word    string
