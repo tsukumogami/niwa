@@ -160,6 +160,17 @@ standard error instead of standard output.
 A stop that doesn't take effect within the settle bound refuses with
 `settle-timeout`; a success always means the session is stopped.
 
+`niwa stop` stops a session whatever it's doing, including one in the middle
+of a turn, one waiting for an answer and one with a terminal attached, which
+is where it differs from `niwa retask`. It needs only the session record, so a
+session with no launch record can still be stopped. The instance lock it holds
+while it works lives under the home directory rather than in the instance, so
+a session whose instance directory is gone can still be stopped too. Without `--workspace` it acts on the workspace the
+working directory is in. Before any stop runs it refuses a session whose agent
+has no way to be stopped in place (`agent-unsupported`), one niwa has no short
+id for or whose job state it can't read (`state-unknown`), and one whose short
+id Claude Code also lists for another session (`short-id-shared`).
+
 ### niwa.cleanup/v1
 
 | Field | Value |
@@ -279,7 +290,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 |---|---|---|
 | `unknown-target` | retask, resume, stop, cleanup | No session in the workspace in scope matches the target exactly |
 | `ambiguous-target` | retask, resume, stop, cleanup | More than one session matches the target |
-| `invalid-record` | retask | The launch record or the session record fails a check, or holds an id niwa won't pass to a command |
+| `invalid-record` | retask, stop | The launch record or the session record fails a check, or holds an id niwa won't pass to a command |
 | `instance-gone` | retask | The instance directory is gone |
 | `instance-occupied` | retask | Something other than the instance occupies its path |
 | `transcript-gone` | retask | The session's transcript is gone |
