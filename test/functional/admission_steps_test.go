@@ -28,6 +28,28 @@ func registerAdmissionSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the admission record holds (\d+) lines?$`, theAdmissionRecordHoldsLines)
 	ctx.Step(`^line (\d+) of the admission record is a "([^"]*)" "([^"]*)" line for disk under a floor of (\d+) GiB from "([^"]*)"$`, lineOfTheAdmissionRecordIs)
 	ctx.Step(`^the admission record holds no path$`, theAdmissionRecordHoldsNoPath)
+	ctx.Step(`^the admission record holds no lines$`, theAdmissionRecordHoldsNoLines)
+}
+
+// theAdmissionRecordHoldsNoLines passes when the sandbox's record is absent or
+// empty. The step that counts lines can't say zero, because it fails on a
+// missing file.
+func theAdmissionRecordHoldsNoLines(ctx context.Context) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	data, err := os.ReadFile(admissionRecordPath(s))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("reading the admission record: %w", err)
+	}
+	if len(data) != 0 {
+		return fmt.Errorf("the admission record holds lines, want none:\n%s", data)
+	}
+	return nil
 }
 
 // admissionRecordPath is the sandbox's ~/.niwa/admission.log.

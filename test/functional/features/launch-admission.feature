@@ -360,3 +360,98 @@ Feature: niwa dispatch: free-disk launch floor
     And the session mapping exists for session "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
     And the output does not contain "launch floor"
     And the output does not contain "verdict-only"
+
+  # Three commands stay outside the check. Under a machine floor no config
+  # repo can be met, each one runs with no admission output, exits 0 and
+  # leaves no line in the machine's record.
+
+  @critical
+  Scenario: niwa init under a machine floor runs with no admission output and no record line
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    And the niwa machine config global table contains:
+      """
+      admission.disk_floor_gib = 1000000
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    And the output does not contain "admission"
+    And the output does not contain "refused"
+    And the output does not contain "floor"
+    And the stderr does not contain "admission"
+    And the stderr does not contain "refused"
+    And the stderr does not contain "floor"
+    And the admission record holds no lines
+
+  @critical
+  Scenario: niwa reset under a machine floor rebuilds the instance with no admission output and no record line
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    When I run "niwa create" from workspace root
+    Then the exit code is 0
+    And the instance "myws" exists
+    Given the niwa machine config global table contains:
+      """
+      admission.disk_floor_gib = 1000000
+      """
+    When I run "niwa reset myws" from workspace root
+    Then the exit code is 0
+    And the instance "myws" exists
+    And the output does not contain "admission"
+    And the output does not contain "refused"
+    And the output does not contain "floor"
+    And the stderr does not contain "admission"
+    And the stderr does not contain "refused"
+    And the stderr does not contain "floor"
+    And the admission record holds no lines
+
+  @critical
+  Scenario: niwa resume under a machine floor restores a kept instance with no admission output and no new record line
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given the niwa machine config global table contains:
+      """
+      admission.disk_floor_gib = 1000000
+      """
+    And a fake claude for dispatch with session "c9c9c9c9-c9c9-49c9-89c9-c9c9c9c9c9c9"
+    When I run "niwa dispatch --skip-admission resume-me --detach" from the workspace root
+    Then the exit code is 0
+    And the stderr contains "niwa: admission bypassed (--skip-admission): disk "
+    And a dispatch instance was created with a well-formed instance file
+    When the dispatch session "c9c9c9c9-c9c9-49c9-89c9-c9c9c9c9c9c9" has exited
+    And I destroy the dispatch instance from the workspace root with "--keep-session"
+    Then the exit code is 0
+    And no dispatch instance remains
+    Given the Claude transcript of the dispatch session "c9c9c9c9-c9c9-49c9-89c9-c9c9c9c9c9c9" is kept
+    When I run "niwa resume c9c9c9c9-c9c9-49c9-89c9-c9c9c9c9c9c9" from the workspace root
+    Then the exit code is 0
+    And the dispatch instance still exists
+    And the output contains "Resumed session c9c9c9c9-c9c9-49c9-89c9-c9c9c9c9c9c9"
+    And the output does not contain "admission"
+    And the output does not contain "refused"
+    And the output does not contain "floor"
+    And the stderr does not contain "admission"
+    And the stderr does not contain "refused"
+    And the stderr does not contain "floor"
+    And the fake claude's last launch resumed session "c9c9c9c9-c9c9-49c9-89c9-c9c9c9c9c9c9"
+    And the admission record holds 1 line
+    And line 1 of the admission record is a "dispatch" "bypassed" line for disk under a floor of 1000000 GiB from "machine"
