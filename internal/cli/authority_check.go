@@ -63,6 +63,14 @@ declares for it now, each --grant authority stays, and all of them are kept
 only inside the current grant ceiling and what the session's dispatcher holds
 now, resolved the same way up the lineage.
 
+--point is answered in every state, never wider than the state allows: a
+bound session's points come from its record's level; a not-dispatched
+session's from the level "niwa authority decide" uses with no record,
+narrowed by the instance's own record (strict when it can't be read), with
+dispatcher read as person; a record-unusable session's are person with
+author exclusion on. Each point says its source. Points outside bound are
+routing facts: they grant nothing.
+
 --json prints one ` + authority.CheckSchemaV1 + ` document. Treat an authority as
 held only when this exits 0 and prints a document with that schema, "state":
 "bound" and the authority in its grant.
@@ -70,7 +78,8 @@ held only when this exits 0 and prints a document with that schema, "state":
 Exit codes: 0 printed an answer (any state), 1 a -C that is empty, relative,
 missing or in no instance, a session id that isn't a lowercase UUID, a
 session mapping that can't be read, an authority policy that can't be loaded
-for a bound session, or the watchdog, each with nothing on stdout, 2 usage or
+for a bound session or for a not-dispatched one asked a --point, or the
+watchdog, each with nothing on stdout, 2 usage or
 a point name not matching ` + authority.NamePatternText + `.`,
 		Args: usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -105,7 +114,7 @@ a point name not matching ` + authority.NamePatternText + `.`,
 	}
 	cmd.Flags().StringVar(&sessionID, "session", "", "the session id to check (a lowercase UUID)")
 	cmd.Flags().StringVarP(&dir, "dir", "C", "", "an absolute directory in the instance to check the session against")
-	cmd.Flags().StringArrayVar(&points, "point", nil, "a decision point to answer for a bound session (repeatable)")
+	cmd.Flags().StringArrayVar(&points, "point", nil, "a decision point to answer, in any state (repeatable)")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "print the answer as one "+authority.CheckSchemaV1+" JSON document")
 	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		return &exitCodeError{code: 2, err: err}
@@ -134,7 +143,17 @@ func checkSession(sessionID, dir string, points []string) (authority.CheckDoc, e
 	if !ok {
 		return authority.CheckDoc{}, readError("-C %s is in no instance of a niwa workspace", strconv.Quote(dir))
 	}
+	doc, err := bindSession(sessionID, found, points)
+	if err != nil {
+		return authority.CheckDoc{}, err
+	}
+	doc.Session = &authority.CheckSession{SessionID: sessionID, Instance: filepath.Base(found.Instance)}
+	return doc, nil
+}
 
+// bindSession answers for sessionID in the instance found: through its own
+// mapping when it has one, else through the evidence bindBeforeMapping reads.
+func bindSession(sessionID string, found workspace.FoundInstance, points []string) (authority.CheckDoc, error) {
 	m, err := authorityReadSessionMapping(found.WorkspaceRoot, sessionID)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -149,10 +168,10 @@ func checkSession(sessionID, dir string, points []string) (authority.CheckDoc, e
 	// points, so its reason is hook-mapping even when it names another
 	// instance too.
 	if m.Origin != workspace.MappingOriginDispatch {
-		return authority.CheckNotDispatched(authority.ReasonHookMapping), nil
+		return notDispatched(authority.ReasonHookMapping, found, points)
 	}
 	if !mappingNamesInstance(m, found.Instance) {
-		return authority.CheckNotDispatched(authority.ReasonOtherInstance), nil
+		return notDispatched(authority.ReasonOtherInstance, found, points)
 	}
 	return bindToRecord(authority.BindingMapping, m.DispatchID, found, points)
 }
@@ -210,7 +229,45 @@ func bindBeforeMapping(sessionID string, found workspace.FoundInstance, points [
 	if capturePending && boundByRecords(sessionID, found, pending) {
 		return bindToRecord(authority.BindingRecords, pending.DispatchID, found, points)
 	}
-	return authority.CheckNotDispatched(authority.ReasonNoMapping), nil
+	return notDispatched(authority.ReasonNoMapping, found, points)
+}
+
+// notDispatched answers for a session that isn't its instance's dispatched
+// session. With no points asked it reads nothing more. With points, each is
+// answered from the level a dispatch with no authority flags would resolve to
+// in this instance, the one `niwa authority decide -C <instance>` uses with no
+// record, narrowed by the instance's own record when one exists, so the
+// answer is never wider than decide's for the same directory: a record that
+// can't be read narrows to strict. A dispatcher decider is read as person,
+// since nobody dispatched this session. A policy that can't be loaded fails
+// the lookup, as it does for decide.
+func notDispatched(reason string, found workspace.FoundInstance, points []string) (authority.CheckDoc, error) {
+	if len(points) == 0 {
+		return authority.CheckNotDispatched(reason, nil), nil
+	}
+	policy, warnings, err := loadAuthorityPolicy(found.Instance)
+	if err != nil {
+		var ec *exitCodeError
+		if errors.As(err, &ec) {
+			err = ec.err
+		}
+		return authority.CheckDoc{}, readError("resolving the points for a session not dispatched: %v", err)
+	}
+	report := authority.BuildPolicyReport(policy, warnings)
+	level, source, noRecord := report.NoFlagLevel, string(report.NoFlagLevelSource), true
+	rec, present, recErr := authorityReadRecord(found.Instance)
+	switch {
+	case recErr != nil:
+		level, source, noRecord = authority.Strict, authority.SourceRecordUnusable+authority.InstanceRecordSuffix, false
+	case present && authority.Narrower(level, rec.Level) != level:
+		level, source, noRecord = rec.Level, string(rec.LevelSource)+authority.InstanceRecordSuffix, false
+	}
+	answers := make([]authority.CheckPoint, 0, len(points))
+	for _, p := range points {
+		a := authority.Decide(p, level, authority.Layer(source), noRecord, authority.NoDeclarations)
+		answers = append(answers, authority.PointAnswer(authority.WithoutDispatcher(a)))
+	}
+	return authority.CheckNotDispatched(reason, answers), nil
 }
 
 // boundByRecords reports whether the agent's session records bind sessionID
@@ -306,11 +363,11 @@ func bindToRecord(binding authority.Binding, dispatchID string, found workspace.
 		// or oversized file, bad contents) is one reason here: the document
 		// keeps a two-code vocabulary for a record that exists but can't be
 		// used, and each class fails the same way, holding nothing.
-		return authority.CheckRecordUnusable(dispatchID, authority.ReasonRecordMalformed), nil
+		return authority.CheckRecordUnusable(dispatchID, authority.ReasonRecordMalformed, points), nil
 	case !present:
-		return authority.CheckRecordUnusable(dispatchID, authority.ReasonRecordMissing), nil
+		return authority.CheckRecordUnusable(dispatchID, authority.ReasonRecordMissing, points), nil
 	case rec.DispatchID != dispatchID:
-		return authority.CheckRecordUnusable(dispatchID, authority.ReasonRecordOtherDispatch), nil
+		return authority.CheckRecordUnusable(dispatchID, authority.ReasonRecordOtherDispatch, points), nil
 	}
 	policy, _, err := loadAuthorityPolicy(found.WorkspaceRoot)
 	if err != nil {

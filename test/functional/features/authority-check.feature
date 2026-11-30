@@ -4,7 +4,8 @@ Feature: niwa authority check tells a dispatched session from any other session 
   takes those two and says whether that session is the one the instance's
   dispatch launched (bound), is that session but its record can't be used
   (record-unusable), or is any other session (not-dispatched), with the grant
-  and each decision point's answer for a bound session.
+  and, in every state, each decision point's answer with its source, and the
+  session the answer is about.
 
   The fake claude stands in for every worker, and no workflow engine is on
   PATH. Each check runs from a directory in no instance, so the answer comes
@@ -31,6 +32,10 @@ Feature: niwa authority check tells a dispatched session from any other session 
         "state": "bound",
         "binding": "mapping",
         "dispatch_id": "<dispatch-id>",
+        "session": {
+          "session_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "instance": "<instance>"
+        },
         "grant": [
           {
             "authority": "merge-pr",
@@ -46,7 +51,8 @@ Feature: niwa authority check tells a dispatched session from any other session 
           {
             "point": "merge-pr",
             "decider": "session",
-            "author_exclusion": "off"
+            "author_exclusion": "off",
+            "source": "workspace"
           }
         ]
       }
@@ -58,7 +64,19 @@ Feature: niwa authority check tells a dispatched session from any other session 
         "schema": "niwa.authority.check/v1",
         "state": "not-dispatched",
         "reason": "no-mapping",
-        "grant": []
+        "session": {
+          "session_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          "instance": "<instance>"
+        },
+        "grant": [],
+        "points": [
+          {
+            "point": "merge-pr",
+            "decider": "session",
+            "author_exclusion": "off",
+            "source": "workspace (no dispatch record)"
+          }
+        ]
       }
       """
 
@@ -77,7 +95,19 @@ Feature: niwa authority check tells a dispatched session from any other session 
         "schema": "niwa.authority.check/v1",
         "state": "not-dispatched",
         "reason": "hook-mapping",
-        "grant": []
+        "session": {
+          "session_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "instance": "<instance>"
+        },
+        "grant": [],
+        "points": [
+          {
+            "point": "merge-pr",
+            "decider": "session",
+            "author_exclusion": "off",
+            "source": "workspace (no dispatch record)"
+          }
+        ]
       }
       """
 
@@ -100,7 +130,19 @@ Feature: niwa authority check tells a dispatched session from any other session 
         "schema": "niwa.authority.check/v1",
         "state": "not-dispatched",
         "reason": "other-instance",
-        "grant": []
+        "session": {
+          "session_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          "instance": "<instance>"
+        },
+        "grant": [],
+        "points": [
+          {
+            "point": "merge-pr",
+            "decider": "session",
+            "author_exclusion": "off",
+            "source": "workspace (no dispatch record)"
+          }
+        ]
       }
       """
 
@@ -120,7 +162,19 @@ Feature: niwa authority check tells a dispatched session from any other session 
         "state": "record-unusable",
         "reason": "record-other-dispatch",
         "dispatch_id": "<dispatch-id>",
-        "grant": []
+        "session": {
+          "session_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "instance": "<instance>"
+        },
+        "grant": [],
+        "points": [
+          {
+            "point": "merge-pr",
+            "decider": "person",
+            "author_exclusion": "on",
+            "source": "record-unusable"
+          }
+        ]
       }
       """
 
@@ -140,7 +194,19 @@ Feature: niwa authority check tells a dispatched session from any other session 
         "state": "record-unusable",
         "reason": "record-missing",
         "dispatch_id": "<dispatch-id>",
-        "grant": []
+        "session": {
+          "session_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "instance": "<instance>"
+        },
+        "grant": [],
+        "points": [
+          {
+            "point": "merge-pr",
+            "decider": "person",
+            "author_exclusion": "on",
+            "source": "record-unusable"
+          }
+        ]
       }
       """
 
@@ -160,7 +226,19 @@ Feature: niwa authority check tells a dispatched session from any other session 
         "state": "record-unusable",
         "reason": "record-malformed",
         "dispatch_id": "<dispatch-id>",
-        "grant": []
+        "session": {
+          "session_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "instance": "<instance>"
+        },
+        "grant": [],
+        "points": [
+          {
+            "point": "merge-pr",
+            "decider": "person",
+            "author_exclusion": "on",
+            "source": "record-unusable"
+          }
+        ]
       }
       """
 

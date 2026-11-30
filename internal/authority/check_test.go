@@ -34,10 +34,16 @@ func TestCheckDocKeys(t *testing.T) {
 			[]string{"schema", "state", "binding", "dispatch_id", "parent", "grant", "level", "level_source", "grant_ceiling_source", "points"}},
 		{"bound, no parent, no points", CheckBound(BindingMapping, checkTestRecord(), nil, nil),
 			[]string{"schema", "state", "binding", "dispatch_id", "grant", "level", "level_source", "grant_ceiling_source", "points"}},
-		{"record-unusable", CheckRecordUnusable("3c803591-4c01-486f-a927-f96ec399d6a7", ReasonRecordMissing),
+		{"bound, with session", withSession(CheckBound(BindingMapping, checkTestRecord(), parent, []string{"merge-pr"})),
+			[]string{"schema", "state", "binding", "dispatch_id", "session", "parent", "grant", "level", "level_source", "grant_ceiling_source", "points"}},
+		{"record-unusable", CheckRecordUnusable("3c803591-4c01-486f-a927-f96ec399d6a7", ReasonRecordMissing, nil),
 			[]string{"schema", "state", "reason", "dispatch_id", "grant"}},
-		{"not-dispatched", CheckNotDispatched(ReasonNoMapping),
+		{"record-unusable, with session and points", withSession(CheckRecordUnusable("3c803591-4c01-486f-a927-f96ec399d6a7", ReasonRecordMissing, []string{"merge-pr"})),
+			[]string{"schema", "state", "reason", "dispatch_id", "session", "grant", "points"}},
+		{"not-dispatched", CheckNotDispatched(ReasonNoMapping, nil),
 			[]string{"schema", "state", "reason", "grant"}},
+		{"not-dispatched, with session and points", withSession(CheckNotDispatched(ReasonNoMapping, []CheckPoint{{Point: "merge-pr", Decider: "session", AuthorExclusion: "off", Source: "built-in (no dispatch record)"}})),
+			[]string{"schema", "state", "reason", "session", "grant", "points"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b, err := tc.doc.MarshalJSON()
@@ -79,14 +85,67 @@ func TestCheckBoundGrantAndText(t *testing.T) {
 	text := "session: bound to dispatch 3c803591-4c01-486f-a927-f96ec399d6a7 (mapping)\n" +
 		"grant: merge-pr (role coordinator), close-issue (dispatch, role coordinator)\n" +
 		"level: autonomous from workspace\n" +
-		"point merge-pr: decider session, author exclusion off\n"
+		"point merge-pr: decider session, author exclusion off (workspace)\n"
 	if got := d.Text(); got != text {
 		t.Errorf("text =\n%s\nwant\n%s", got, text)
+	}
+	if got := d.Points[0].Source; got != "workspace" {
+		t.Errorf("bound point source = %q, want the level's source", got)
+	}
+}
+
+// withSession sets the session member a CLI answer carries in every state.
+func withSession(d CheckDoc) CheckDoc {
+	d.Session = &CheckSession{SessionID: "5b1e0c9a-2d7f-4e3a-9c41-7a0e8f6d2b13", Instance: "ws+worker-7c1d9e2a"}
+	return d
+}
+
+func TestCheckRecordUnusablePointsArePersonOn(t *testing.T) {
+	d := CheckRecordUnusable("3c803591-4c01-486f-a927-f96ec399d6a7", ReasonRecordMissing, []string{"merge-pr", "teardown"})
+	want := []CheckPoint{
+		{Point: "merge-pr", Decider: "person", AuthorExclusion: "on", Source: SourceRecordUnusable},
+		{Point: "teardown", Decider: "person", AuthorExclusion: "on", Source: SourceRecordUnusable},
+	}
+	if !reflect.DeepEqual(d.Points, want) {
+		t.Errorf("points = %+v\nwant %+v", d.Points, want)
+	}
+}
+
+// TestCheckTextPointLines pins the plain output in each non-bound state: a
+// point line per point after the grant line, and nothing new without points.
+func TestCheckTextPointLines(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		doc  CheckDoc
+		want string
+	}{
+		{"not-dispatched, no points", withSession(CheckNotDispatched(ReasonNoMapping, nil)),
+			"session: not dispatched (no-mapping)\ngrant: none\n"},
+		{"record-unusable, no points", withSession(CheckRecordUnusable("3c803591-4c01-486f-a927-f96ec399d6a7", ReasonRecordMissing, nil)),
+			"session: dispatched, record unusable (record-missing)\ngrant: none\n"},
+		{"not-dispatched", CheckNotDispatched(ReasonNoMapping, []CheckPoint{{Point: "merge-pr", Decider: "person", AuthorExclusion: "on", Source: "workspace (no dispatch record) (no dispatcher)"}}),
+			"session: not dispatched (no-mapping)\ngrant: none\n" +
+				"point merge-pr: decider person, author exclusion on (workspace (no dispatch record) (no dispatcher))\n"},
+		{"record-unusable", CheckRecordUnusable("3c803591-4c01-486f-a927-f96ec399d6a7", ReasonRecordMissing, []string{"teardown"}),
+			"session: dispatched, record unusable (record-missing)\ngrant: none\n" +
+				"point teardown: decider person, author exclusion on (record-unusable)\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.doc.Text(); got != tc.want {
+				t.Errorf("text =\n%s\nwant\n%s", got, tc.want)
+			}
+		})
 	}
 }
 
 func TestCheckNotBoundHoldsNothing(t *testing.T) {
-	for _, d := range []CheckDoc{CheckNotDispatched(ReasonHookMapping), CheckRecordUnusable("3c803591-4c01-486f-a927-f96ec399d6a7", ReasonRecordMalformed)} {
+	asked := []CheckPoint{{Point: "merge-pr", Decider: "session", AuthorExclusion: "off", Source: "built-in (no dispatch record)"}}
+	for _, d := range []CheckDoc{
+		CheckNotDispatched(ReasonHookMapping, nil),
+		CheckNotDispatched(ReasonHookMapping, asked),
+		CheckRecordUnusable("3c803591-4c01-486f-a927-f96ec399d6a7", ReasonRecordMalformed, nil),
+		CheckRecordUnusable("3c803591-4c01-486f-a927-f96ec399d6a7", ReasonRecordMalformed, []string{"merge-pr"}),
+	} {
 		b, err := d.MarshalJSON()
 		if err != nil {
 			t.Fatal(err)

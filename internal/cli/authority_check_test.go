@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -50,6 +51,10 @@ const goldenCheckBound = `{
   "state": "bound",
   "binding": "mapping",
   "dispatch_id": "11111111-1111-4111-8111-111111111111",
+  "session": {
+    "session_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    "instance": "ws-1"
+  },
   "grant": [
     {
       "authority": "merge-pr",
@@ -65,7 +70,8 @@ const goldenCheckBound = `{
     {
       "point": "merge-pr",
       "decider": "session",
-      "author_exclusion": "off"
+      "author_exclusion": "off",
+      "source": "workspace"
     }
   ]
 }
@@ -114,12 +120,39 @@ func TestCheckPointsFollowTheLevel(t *testing.T) {
 	}
 }
 
+// checkSessionB is the session member of an answer about showSessionB in
+// ws-1, as the not-dispatched goldens carry it.
+const checkSessionB = `  "session": {
+    "session_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    "instance": "ws-1"
+  },
+`
+
 func TestCheckNotDispatched(t *testing.T) {
-	const notDispatched = `{
+	// The answer before points were answered outside bound, with only the
+	// session member added: asked no --point, that is all it prints.
+	const noPoints = `{
   "schema": "niwa.authority.check/v1",
   "state": "not-dispatched",
   "reason": "%s",
-  "grant": []
+` + checkSessionB + `  "grant": []
+}
+`
+	// checkPolicy sets no level and ws-1's record is autonomous, so the
+	// point comes from the built-in level, unnarrowed.
+	const withPoint = `{
+  "schema": "niwa.authority.check/v1",
+  "state": "not-dispatched",
+  "reason": "%s",
+` + checkSessionB + `  "grant": [],
+  "points": [
+    {
+      "point": "merge-pr",
+      "decider": "session",
+      "author_exclusion": "off",
+      "source": "built-in (no dispatch record)"
+    }
+  ]
 }
 `
 	for _, tc := range []struct {
@@ -150,20 +183,48 @@ func TestCheckNotDispatched(t *testing.T) {
 			w, inst := boundWorkspace(t)
 			tc.setup(t, w, inst)
 			r := runAuthorityCmd(t, inst, "check", "--json", "--session", showSessionB, "-C", inst, "--point", "merge-pr").mustSucceed(t)
-			if want := strings.Replace(notDispatched, "%s", tc.reason, 1); r.stdout != want {
-				t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
+			if want := strings.Replace(withPoint, "%s", tc.reason, 1); r.stdout != want {
+				t.Errorf("with --point, stdout =\n%s\nwant\n%s", r.stdout, want)
+			}
+			r = runAuthorityCmd(t, inst, "check", "--json", "--session", showSessionB, "-C", inst).mustSucceed(t)
+			if want := strings.Replace(noPoints, "%s", tc.reason, 1); r.stdout != want {
+				t.Errorf("with no --point, stdout =\n%s\nwant\n%s", r.stdout, want)
 			}
 		})
 	}
 }
 
 func TestCheckRecordUnusable(t *testing.T) {
-	const unusable = `{
+	const head = `{
   "schema": "niwa.authority.check/v1",
   "state": "record-unusable",
   "reason": "%s",
   "dispatch_id": "11111111-1111-4111-8111-111111111111",
-  "grant": []
+  "session": {
+    "session_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    "instance": "ws-1"
+  },
+`
+	// Asked no --point, the answer is today's with only the session added.
+	const noPoints = head + `  "grant": []
+}
+`
+	// Every point is person with author exclusion on, read from no policy.
+	const withPoints = head + `  "grant": [],
+  "points": [
+    {
+      "point": "merge-pr",
+      "decider": "person",
+      "author_exclusion": "on",
+      "source": "record-unusable"
+    },
+    {
+      "point": "teardown",
+      "decider": "person",
+      "author_exclusion": "on",
+      "source": "record-unusable"
+    }
+  ]
 }
 `
 	for _, tc := range []struct {
@@ -195,9 +256,13 @@ func TestCheckRecordUnusable(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, inst := boundWorkspace(t)
 			tc.setup(t, inst)
-			r := runAuthorityCmd(t, inst, "check", "--json", "--session", showSessionA, "-C", inst, "--point", "merge-pr").mustSucceed(t)
-			if want := strings.Replace(unusable, "%s", tc.reason, 1); r.stdout != want {
-				t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
+			r := runAuthorityCmd(t, inst, "check", "--json", "--session", showSessionA, "-C", inst, "--point", "merge-pr", "--point", "teardown").mustSucceed(t)
+			if want := strings.Replace(withPoints, "%s", tc.reason, 1); r.stdout != want {
+				t.Errorf("with --point, stdout =\n%s\nwant\n%s", r.stdout, want)
+			}
+			r = runAuthorityCmd(t, inst, "check", "--json", "--session", showSessionA, "-C", inst).mustSucceed(t)
+			if want := strings.Replace(noPoints, "%s", tc.reason, 1); r.stdout != want {
+				t.Errorf("with no --point, stdout =\n%s\nwant\n%s", r.stdout, want)
 			}
 		})
 	}
@@ -266,16 +331,27 @@ func TestCheckRefusesAnUnreadableMapping(t *testing.T) {
 func TestCheckPlainText(t *testing.T) {
 	_, inst := boundWorkspace(t)
 	r := runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst, "--point", "merge-pr").mustSucceed(t)
-	want := "session: bound to dispatch " + showDispatchA + " (mapping)\n" +
+	boundHead := "session: bound to dispatch " + showDispatchA + " (mapping)\n" +
 		"grant: merge-pr (dispatch)\n" +
-		"level: autonomous from workspace\n" +
-		"point merge-pr: decider session, author exclusion off\n"
+		"level: autonomous from workspace\n"
+	want := boundHead + "point merge-pr: decider session, author exclusion off (workspace)\n"
 	if r.stdout != want {
 		t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
+	}
+	// Asked no --point, the plain answer is today's bytes in every state:
+	// the session member is JSON only.
+	r = runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst).mustSucceed(t)
+	if r.stdout != boundHead {
+		t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, boundHead)
 	}
 
 	r = runAuthorityCmd(t, inst, "check", "--session", showSessionB, "-C", inst).mustSucceed(t)
 	if want := "session: not dispatched (no-mapping)\ngrant: none\n"; r.stdout != want {
+		t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
+	}
+	r = runAuthorityCmd(t, inst, "check", "--session", showSessionB, "-C", inst, "--point", "merge-pr").mustSucceed(t)
+	if want := "session: not dispatched (no-mapping)\ngrant: none\n" +
+		"point merge-pr: decider session, author exclusion off (built-in (no dispatch record))\n"; r.stdout != want {
 		t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
 	}
 
@@ -291,6 +367,196 @@ func TestCheckPlainText(t *testing.T) {
 	r = runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst).mustSucceed(t)
 	if want := "session: dispatched, record unusable (record-missing)\ngrant: none\n"; r.stdout != want {
 		t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
+	}
+	r = runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst, "--point", "teardown").mustSucceed(t)
+	if want := "session: dispatched, record unusable (record-missing)\ngrant: none\n" +
+		"point teardown: decider person, author exclusion on (record-unusable)\n"; r.stdout != want {
+		t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
+	}
+}
+
+// checkPoints runs check --json with points and returns the document's
+// points, failing the test on any other outcome.
+func checkPoints(t *testing.T, inst, sessionID string, points ...string) (authority.CheckState, []authority.CheckPoint) {
+	t.Helper()
+	args := []string{"check", "--json", "--session", sessionID, "-C", inst}
+	for _, p := range points {
+		args = append(args, "--point", p)
+	}
+	r := runAuthorityCmd(t, inst, args...).mustSucceed(t)
+	var doc struct {
+		State   authority.CheckState    `json:"state"`
+		Session *authority.CheckSession `json:"session"`
+		Points  []authority.CheckPoint  `json:"points"`
+	}
+	if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil {
+		t.Fatalf("check printed no document: %v\n%s", err, r.stdout)
+	}
+	if want := (authority.CheckSession{SessionID: sessionID, Instance: filepath.Base(inst)}); doc.Session == nil || *doc.Session != want {
+		t.Errorf("session = %+v, want %+v", doc.Session, want)
+	}
+	if len(doc.Points) != len(points) {
+		t.Fatalf("%d points for %d asked:\n%s", len(doc.Points), len(points), r.stdout)
+	}
+	return doc.State, doc.Points
+}
+
+// levelPolicy is checkPolicy with the workspace's level set to level.
+func levelPolicy(level authority.Level) string {
+	return strings.Replace(checkPolicy, "[authority]\n", "[authority]\nlevel = \""+level.String()+"\"\n", 1)
+}
+
+// TestCheckNotDispatchedFollowsTheWorkspaceLevel is the not-dispatched table:
+// with no instance record, each point resolves from the workspace's level as
+// decide does with no record, and a dispatcher decider reads as person.
+func TestCheckNotDispatchedFollowsTheWorkspaceLevel(t *testing.T) {
+	for _, tc := range []struct {
+		level                      authority.Level
+		decider, exclusion, source string
+	}{
+		{authority.Autonomous, "session", "off", "workspace (no dispatch record)"},
+		{authority.Supervised, "person", "on", "workspace (no dispatch record) (no dispatcher)"},
+		{authority.Strict, "person", "on", "workspace (no dispatch record)"},
+	} {
+		t.Run(tc.level.String(), func(t *testing.T) {
+			w := newShowWorkspace(t, levelPolicy(tc.level))
+			inst := w.instance(t, "ws-1")
+			state, points := checkPoints(t, inst, showSessionB, "merge-pr", "close-issue", "teardown")
+			if state != authority.StateNotDispatched {
+				t.Fatalf("state = %s", state)
+			}
+			for _, p := range points {
+				if p.Decider != tc.decider || p.AuthorExclusion != tc.exclusion || p.Source != tc.source {
+					t.Errorf("%s = %s/%s from %q, want %s/%s from %q", p.Point, p.Decider, p.AuthorExclusion, p.Source, tc.decider, tc.exclusion, tc.source)
+				}
+			}
+		})
+	}
+}
+
+// TestCheckNotDispatchedNarrowsToTheInstanceRecord: a session started by hand
+// in a dispatched instance gets the narrower of the no-flag level and that
+// instance's record, and strict when the record exists but can't be read.
+func TestCheckNotDispatchedNarrowsToTheInstanceRecord(t *testing.T) {
+	for _, tc := range []struct {
+		name                       string
+		workspace                  authority.Level
+		record                     func(t *testing.T, inst string)
+		decider, exclusion, source string
+	}{
+		{"a stricter record narrows", authority.Autonomous, func(t *testing.T, inst string) {
+			writeShowRecord(t, inst, showRecord(showDispatchA, authority.Supervised, authority.LayerFlag))
+		}, "person", "on", "flag (instance record) (no dispatcher)"},
+		{"a strict record narrows", authority.Supervised, func(t *testing.T, inst string) {
+			writeShowRecord(t, inst, showRecord(showDispatchA, authority.Strict, authority.LayerFlag))
+		}, "person", "on", "flag (instance record)"},
+		{"a wider record does not widen", authority.Strict, func(t *testing.T, inst string) {
+			writeShowRecord(t, inst, showRecord(showDispatchA, authority.Autonomous, authority.LayerFlag, authority.MergePR))
+		}, "person", "on", "workspace (no dispatch record)"},
+		{"an equal record leaves the no-record source", authority.Autonomous, func(t *testing.T, inst string) {
+			writeShowRecord(t, inst, showRecord(showDispatchA, authority.Autonomous, authority.LayerFlag))
+		}, "session", "off", "workspace (no dispatch record)"},
+		{"an unreadable record narrows to strict", authority.Autonomous, func(t *testing.T, inst string) {
+			writeRawRecord(t, inst, "{not json")
+		}, "person", "on", "record-unusable (instance record)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newShowWorkspace(t, levelPolicy(tc.workspace))
+			inst := w.instance(t, "ws-1")
+			tc.record(t, inst)
+			_, points := checkPoints(t, inst, showSessionB, "merge-pr", "teardown")
+			for _, p := range points {
+				if p.Decider != tc.decider || p.AuthorExclusion != tc.exclusion || p.Source != tc.source {
+					t.Errorf("%s = %s/%s from %q, want %s/%s from %q", p.Point, p.Decider, p.AuthorExclusion, p.Source, tc.decider, tc.exclusion, tc.source)
+				}
+			}
+		})
+	}
+}
+
+// deciderRank orders deciders from widest to narrowest.
+var deciderRank = map[string]int{"session": 0, "dispatcher": 1, "person": 2}
+
+// TestCheckNotDispatchedIsNeverWiderThanDecide holds a non-bound point to
+// `niwa authority decide -C <instance>` for the same directory, at every
+// workspace level, with no record and with each record level.
+func TestCheckNotDispatchedIsNeverWiderThanDecide(t *testing.T) {
+	levels := []authority.Level{authority.Autonomous, authority.Supervised, authority.Strict}
+	for _, wsLevel := range levels {
+		for _, recLevel := range append([]authority.Level{authority.Level(-1)}, levels...) {
+			name := wsLevel.String() + "/no-record"
+			if recLevel >= 0 {
+				name = wsLevel.String() + "/record-" + recLevel.String()
+			}
+			t.Run(name, func(t *testing.T) {
+				w := newShowWorkspace(t, levelPolicy(wsLevel))
+				inst := w.instance(t, "ws-1")
+				if recLevel >= 0 {
+					writeShowRecord(t, inst, showRecord(showDispatchA, recLevel, authority.LayerFlag))
+				}
+				_, points := checkPoints(t, inst, showSessionB, "merge-pr", "teardown")
+				for _, p := range points {
+					r := runAuthorityCmd(t, inst, "decide", p.Point, "--json", "-C", inst).mustSucceed(t)
+					var d decideDoc
+					if err := json.Unmarshal([]byte(r.stdout), &d); err != nil {
+						t.Fatalf("decide printed no document: %v\n%s", err, r.stdout)
+					}
+					if deciderRank[p.Decider] < deciderRank[d.Decider] {
+						t.Errorf("%s: check decider %s is wider than decide's %s", p.Point, p.Decider, d.Decider)
+					}
+					if p.AuthorExclusion == "off" && d.AuthorExclusion == "on" {
+						t.Errorf("%s: check drops the author exclusion decide keeps", p.Point)
+					}
+					if p.Decider == "dispatcher" {
+						t.Errorf("%s: a not-dispatched answer says dispatcher", p.Point)
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestCheckAnswersTeardownLikeAnyPoint: teardown is a conventional point
+// name, answered through the same path as merge-pr in every state.
+func TestCheckAnswersTeardownLikeAnyPoint(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		session string
+		setup   func(t *testing.T, inst string)
+		state   authority.CheckState
+	}{
+		{"bound", showSessionA, func(t *testing.T, inst string) {}, authority.StateBound},
+		{"not-dispatched", showSessionB, func(t *testing.T, inst string) {}, authority.StateNotDispatched},
+		{"record-unusable", showSessionA, func(t *testing.T, inst string) {
+			writeRawRecord(t, inst, "{not json")
+		}, authority.StateRecordUnusable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, inst := boundWorkspace(t)
+			tc.setup(t, inst)
+			state, points := checkPoints(t, inst, tc.session, "merge-pr", "teardown")
+			if state != tc.state {
+				t.Fatalf("state = %s, want %s", state, tc.state)
+			}
+			merge, teardown := points[0], points[1]
+			teardown.Point = merge.Point
+			if teardown != merge {
+				t.Errorf("teardown answered %+v, merge-pr %+v", points[1], merge)
+			}
+		})
+	}
+}
+
+// TestCheckNotDispatchedPointsNeedThePolicy: a not-dispatched session asked a
+// --point fails the lookup when the policy can't be loaded, as decide does;
+// asked none, it reads no policy and answers.
+func TestCheckNotDispatchedPointsNeedThePolicy(t *testing.T) {
+	w := newShowWorkspace(t, "\n[authority]\nlevel = \"lenient\"\n")
+	inst := w.instance(t, "ws-1")
+	runAuthorityCmd(t, inst, "check", "--json", "--session", showSessionB, "-C", inst).mustSucceed(t)
+	r := runAuthorityCmd(t, inst, "check", "--json", "--session", showSessionB, "-C", inst, "--point", "merge-pr").mustFail(t, 1)
+	if r.stdout != "" {
+		t.Errorf("a failed lookup printed %q", r.stdout)
 	}
 }
 
