@@ -605,7 +605,7 @@ session it's decided as `decide` decides it. The answer is one
 
 | State | Meaning | Carries |
 |-------|---------|---------|
-| `bound` | the dispatch's own session, with a usable record | `binding`, `dispatch_id`, `session`, `parent` when the record names one, `grant`, `level`, `level_source`, `grant_ceiling_source`, `points` |
+| `bound` | the dispatch's own session, with a usable record | `binding`, `dispatch_id`, `session`, `parent` when the record names a dispatching session (see [The dispatcher seat](#the-dispatcher-seat)), `grant`, `level`, `level_source`, `grant_ceiling_source`, `points` |
 | `record-unusable` | the dispatch's own session, but its record is missing (`record-missing`), can't be read or used (`record-malformed`) or names another dispatch (`record-other-dispatch`) | `reason`, `dispatch_id`, `session`, an empty `grant`, `points` when `--point` was given |
 | `not-dispatched` | any other session: no mapping (`no-mapping`), a mapping dispatch didn't write (`hook-mapping`), or one for another instance (`other-instance`) | `reason`, `session`, an empty `grant`, `points` when `--point` was given |
 
@@ -647,6 +647,15 @@ session: bound to dispatch 3c803591-4c01-486f-a927-f96ec399d6a7 (mapping)
 grant: merge-pr (role coordinator)
 level: autonomous from workspace
 point merge-pr: decider session, author exclusion off (workspace)
+```
+
+A bound answer with a `parent` adds a `dispatcher:` line after the level
+line, naming the seat's session name when the answer carries one, else its
+session id, else its dispatch id:
+
+```text
+level: supervised from dispatch
+dispatcher: session plugin_coordinator-1a2b3c4d
 ```
 
 Asked no `--point`, a non-bound answer is the same as before points were
@@ -720,6 +729,76 @@ caller combines it with its own permission reading and takes the stricter.
 `decider: session` never permits a teardown on its own, `dispatcher` or
 `person` sends the teardown to that seat, and the workspace's permission
 rules keep the final word, as they do for every step.
+
+#### The dispatcher seat
+
+A bound answer's `parent` describes the seat above the session as its
+record names the seat's original occupant: the session that ran the
+dispatch. It's there whenever the record names a dispatching session, a
+dispatched one or a root one, and absent only when none was recorded, as for
+a dispatch run from a plain shell or by an agent that exposes no session id.
+For a worker whose dispatcher was itself dispatched:
+
+```json
+"parent": {
+  "dispatch_id": "9f0c2a11-77b2-4d0e-8a51-0c1d2e3f4a5b",
+  "instance": "ws+coordinator-1a2b3c4d",
+  "session_id": "e0a4d8b2-61c3-4f0e-b7a9-3d2c1f5e8a40",
+  "session_name": "plugin_coordinator-1a2b3c4d",
+  "accepts_session_messages": true
+}
+```
+
+| Member | Present | Meaning |
+|--------|---------|---------|
+| `dispatch_id` | when the dispatcher was itself dispatched | its dispatch; left out for a root dispatcher |
+| `instance` | while the dispatcher's lineage entry exists | the base name of its instance |
+| `session_id` | when the record has a parent session id | the dispatching session's id |
+| `session_name`, `accepts_session_messages` | together, only when the dispatcher's own session mapping matches | the name that session answers to, and whether it was launched accepting session messages (`false` is printed) |
+
+niwa reads one file for the name, the session mapping keyed by the
+record's parent session id, and keeps the name only when that mapping was
+written by a dispatch, for that session id, for the dispatch the record
+names as its parent, with a name of the shape dispatch forwards (the check
+`niwa list` applies: `^[a-z0-9](?:[a-z0-9_]{0,38}[a-z0-9])?-[0-9a-f]{8}$`).
+Any other outcome (an id of another shape, a missing or unreadable mapping,
+a hook's mapping, one for another dispatch, a name of another shape) leaves
+out the name and the flag, keeps the ids, and never fails the lookup. A root
+dispatcher has no dispatch id, so it never carries a name.
+
+These are delivery facts: they say where a step or a review can go, never
+who may settle or review it. A router reads them with each point:
+
+| Point says | Where a step or a review can go |
+|------------|---------------------------------|
+| `decider: session` | niwa names no reviewer. The seat above is `parent`, which a caller's own review rule may use; with no `parent`, nobody dispatched the session and the only seat above it is a person. |
+| `decider: dispatcher` | `parent`: its `session_name` when present, else its `session_id` resolved through the router's own records. A `parent` with an id and no name means a session dispatched this one and niwa has no address for it, never a person. |
+| `decider: person` | no target from niwa; the caller's own channel to a person. |
+| `author_exclusion: on` | `session` is the asking session and `parent` the seat above; the router, which knows whose work the point is about, compares them. |
+
+Their limits:
+
+- `parent` is the seat as recorded at dispatch. A `session_name` is the
+  original occupant's name while its mapping exists, and proves nothing
+  about whether that session still holds the seat: a name outlives a
+  coordinator that was replaced while its instance was kept. A router with
+  its own successor chain, such as a coordinator's records, prefers that
+  chain and can seed its first hop from `parent`.
+- Nothing in `parent` or `session` says who qualifies to review or to
+  settle. A gate reads none of these members, and their presence never
+  changes the state, the grant, the level or any point.
+- The mapping is a file the same user can write. The guards keep a session
+  started by hand, or a later one, in the dispatcher's instance from being
+  named by accident; they don't stop someone who edits it. A forged name
+  can misdirect a request, never grant anything: the recipient still
+  decides with its own authority. A caller that sends its own work for
+  review to `parent` could have that review pointed at a seat the editor
+  controls, so treat the name as data.
+
+The output is host-local. Session ids, session names and instance names are
+already readable through `niwa list --json` and `niwa lineage show` by the
+same user, and `check` prints them only to its caller. Don't paste an
+answer into a commit, a pull request or an issue.
 
 ### `niwa list --json`
 

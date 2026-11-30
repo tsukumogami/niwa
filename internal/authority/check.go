@@ -52,11 +52,41 @@ const (
 	ReasonRecordOtherDispatch = "record-other-dispatch"
 )
 
-// CheckParent is the dispatcher of a bound session's dispatch. Instance is
-// empty when the dispatcher's lineage entry no longer exists.
+// CheckParent is the dispatcher seat above a bound session, as its record
+// names the seat's original occupant: the session that ran the dispatch. It
+// describes where a step or a review can be delivered, never who may settle
+// or review it.
+//
+// DispatchID is empty when the dispatcher was itself undispatched (a root
+// session). Instance is empty when there is no dispatch id or the
+// dispatcher's lineage entry no longer exists. SessionID is the record's
+// parent session id, empty when none was recorded. SessionName and
+// AcceptsSessionMessages are set together, and only when the CLI found the
+// dispatcher's own dispatch-written session mapping and it matched the
+// record; a root dispatcher never carries them.
 type CheckParent struct {
-	DispatchID string `json:"dispatch_id"`
-	Instance   string `json:"instance,omitempty"`
+	DispatchID             string `json:"dispatch_id,omitempty"`
+	Instance               string `json:"instance,omitempty"`
+	SessionID              string `json:"session_id,omitempty"`
+	SessionName            string `json:"session_name,omitempty"`
+	AcceptsSessionMessages *bool  `json:"accepts_session_messages,omitempty"`
+}
+
+// dispatcherText is what the plain answer's dispatcher line names: the seat's
+// session name when there is one, else its session id, else its dispatch id.
+// It is "" for a parent that carries none of them.
+func (p *CheckParent) dispatcherText() string {
+	switch {
+	case p == nil:
+		return ""
+	case p.SessionName != "":
+		return "session " + p.SessionName
+	case p.SessionID != "":
+		return "session " + p.SessionID
+	case p.DispatchID != "":
+		return "dispatch " + p.DispatchID
+	}
+	return ""
 }
 
 // SourceRecordUnusable is a point's source in a record-unusable answer: the
@@ -186,10 +216,12 @@ func (d CheckDoc) MarshalJSON() ([]byte, error) {
 }
 
 // Text is what plain `niwa authority check` prints: the session's state, its
-// grant, for a bound session its level, and in every state one line per point
-// asked, with the point's source. Every value in it is from a closed
-// vocabulary, a validated point name or a value that passed ParseRecord, so
-// nothing here can paint the terminal.
+// grant, for a bound session its level and, when it has a parent, the
+// dispatcher seat above it, and in every state one line per point asked, with
+// the point's source. Every value in it is from a closed vocabulary, a
+// validated point name, a value that passed ParseRecord or a session name the
+// CLI checked against the dispatched-name pattern, so nothing here can paint
+// the terminal.
 func (d CheckDoc) Text() string {
 	var b strings.Builder
 	switch d.State {
@@ -197,6 +229,9 @@ func (d CheckDoc) Text() string {
 		fmt.Fprintf(&b, "session: bound to dispatch %s (%s)\n", d.DispatchID, d.Binding)
 		fmt.Fprintf(&b, "grant: %s\n", GrantListText(d.grant))
 		fmt.Fprintf(&b, "level: %s from %s\n", d.Level, d.LevelSource)
+		if s := d.Parent.dispatcherText(); s != "" {
+			fmt.Fprintf(&b, "dispatcher: %s\n", s)
+		}
 	case StateRecordUnusable:
 		fmt.Fprintf(&b, "session: dispatched, record unusable (%s)\n", d.Reason)
 		b.WriteString("grant: none\n")
