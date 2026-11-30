@@ -22,7 +22,7 @@ func admitLaunch(w io.Writer, gc *config.GlobalConfig, workspaceRoot string) err
 		}
 	}
 	if v, short := admission.FirstShort(verdicts); short {
-		return errors.New(admission.RefusalText(v))
+		return errors.New(admission.RefusalText(v) + "\n" + wayOutBlock(workspaceRoot))
 	}
 	return nil
 }

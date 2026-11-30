@@ -31,3 +31,33 @@ Feature: niwa dispatch: free-disk launch floor
     And the stderr contains "floor:    1000000 GiB (machine)"
     And no dispatch instance remains
     And the workspace root entries are unchanged
+
+  @critical
+  Scenario: a refusal ends with a way-out block and the workspace hint, and removes nothing
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [session.admission]
+      way_out = "For caches and session transcripts, see docs/cleanup.md"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given the niwa machine config global table contains:
+      """
+      admission.disk_floor_gib = 1000000
+      """
+    And a fake claude for dispatch with session "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+    And I record the workspace root entries
+    When I run "niwa dispatch x --detach" from the workspace root
+    Then the exit code is not 0
+    And the stderr contains "way out (the opportunistic reap has already run; nothing here is removed):"
+    And the stderr contains "reap would remove:"
+    And the stderr contains "reap keeps 0 instances:"
+    And the stderr contains "run 'niwa reap --verdict-only' for every check and path."
+    And the stderr contains "For caches and session transcripts, see docs/cleanup.md"
+    And no dispatch instance remains
+    And the workspace root entries are unchanged
