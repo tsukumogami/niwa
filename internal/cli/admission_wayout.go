@@ -23,10 +23,7 @@ const (
 // verdict-only pass, which removes nothing, and only the refusing path calls
 // it. When the pass can't judge, the block says so and points at the command.
 func wayOutBlock(workspaceRoot string) string {
-	hint := ""
-	if cfg, err := loadWorkspaceConfig(workspaceRoot); err == nil && cfg != nil {
-		hint = cfg.Session.Admission.WayOut
-	}
+	hint := workspaceWayOutHint(workspaceRoot)
 	jobsDir, jobsErr := passJobsRoot()
 	res, err := runPass(context.Background(), workspaceRoot, passVerdictOnly,
 		passScope{JobsDir: jobsDir, JobsErr: jobsErr, Now: time.Now()})
@@ -80,8 +77,23 @@ func formatWayOut(vs []unitVerdict, judged bool, hint string) string {
 		fmt.Fprintf(&b, "    %s: %s check: %s\n", name, c.Name, removal.ScrubEvidence(c.Evidence, verdictEvidenceMax))
 	}
 	b.WriteString("  " + wayOutClosing + "\n")
-	if hint = strings.TrimSpace(removal.ScrubEvidence(hint, wayOutHintMax)); hint != "" {
+	if hint = scrubWayOutHint(hint); hint != "" {
 		b.WriteString("  " + hint + "\n")
 	}
 	return strings.TrimSuffix(b.String(), "\n")
+}
+
+// scrubWayOutHint is the workspace's [session.admission] way_out text as every
+// admission message prints it: scrubbed, cut to wayOutHintMax and trimmed.
+func scrubWayOutHint(hint string) string {
+	return strings.TrimSpace(removal.ScrubEvidence(hint, wayOutHintMax))
+}
+
+// workspaceWayOutHint reads the hint from the workspace config. A config that
+// doesn't load sets none.
+func workspaceWayOutHint(workspaceRoot string) string {
+	if cfg, err := loadWorkspaceConfig(workspaceRoot); err == nil && cfg != nil {
+		return cfg.Session.Admission.WayOut
+	}
+	return ""
 }

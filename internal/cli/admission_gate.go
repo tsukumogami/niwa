@@ -72,8 +72,8 @@ type admissionDeferred struct {
 }
 
 func (e *admissionDeferred) Error() string {
-	return fmt.Sprintf("%s: disk %.1f GiB available, floor %d GiB",
-		errAdmissionDeferred, e.Verdict.AvailableGiB(), e.Verdict.FloorGiB)
+	return fmt.Sprintf("%s: %s %.1f GiB available, floor %d GiB",
+		errAdmissionDeferred, e.Verdict.Input, e.Verdict.AvailableGiB(), e.Verdict.FloorGiB)
 }
 
 // Is makes errors.Is(err, errAdmissionDeferred) true for the carrier.
@@ -87,6 +87,26 @@ func admitWatchStage(w io.Writer, gc *config.GlobalConfig, workspaceRoot string)
 		return &admissionDeferred{Verdict: v}
 	}
 	return nil
+}
+
+// admitHookStart is the gate for the SessionStart provisioner. It never
+// refuses: under the floor it returns the short verdict and the warning text
+// for the session's context, and the caller provisions anyway. A failed reading
+// prints the skip line to w, which the hook passes as stderr so stdout stays one
+// JSON document. A machine config that doesn't load means no check, no output
+// and no verdict; provisioning ignores that error itself. A workspace config
+// that doesn't load counts as setting no floor, as in admitLaunch. With the
+// check turned off nothing is read.
+func admitHookStart(w io.Writer, workspaceRoot string) (admission.Verdict, string, bool) {
+	gc, err := config.LoadGlobalConfig()
+	if err != nil || gc == nil {
+		return admission.Verdict{}, "", false
+	}
+	v, short := readAdmission(w, gc, workspaceRoot)
+	if !short {
+		return admission.Verdict{}, "", false
+	}
+	return v, admission.WarningText(v, scrubWayOutHint(workspaceWayOutHint(workspaceRoot))), true
 }
 
 // deferLine is the stdout line for a PR the watch pass deferred.

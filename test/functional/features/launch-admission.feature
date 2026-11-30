@@ -272,3 +272,56 @@ Feature: niwa dispatch: free-disk launch floor
     And the stderr does not contain "admission bypassed"
     And the stderr does not contain "refused: free disk"
     And the workspace root entries are unchanged
+
+  # The SessionStart provisioner never refuses. Under the floor it still
+  # provisions the instance and writes the mapping, and the session's context
+  # carries a warning.
+
+  @critical
+  Scenario: a SessionStart hook under the floor provisions anyway and warns in the session context
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given the niwa machine config global table contains:
+      """
+      admission.disk_floor_gib = 1000000
+      """
+    And a background job state exists for session "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    When I pipe a SessionStart hook for session "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    Then the exit code is 0
+    And the instance "myws-aaaaaaaa-aaa" exists
+    And the session mapping exists for session "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    And the output contains "free disk is under this machine's launch floor; the instance was provisioned anyway"
+    And the output contains "floor:    1000000 GiB (machine)"
+    And the output contains "niwa reap --verdict-only"
+    And the error output does not contain "refused"
+
+  @critical
+  Scenario: a SessionStart hook with the check turned off adds no warning
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given the niwa machine config global table contains:
+      """
+      admission.disk_floor_gib = 1000000
+      admission.enabled = false
+      """
+    And a background job state exists for session "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    When I pipe a SessionStart hook for session "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    Then the exit code is 0
+    And the instance "myws-bbbbbbbb-bbb" exists
+    And the session mapping exists for session "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    And the output does not contain "launch floor"
+    And the output does not contain "verdict-only"

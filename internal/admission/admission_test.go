@@ -111,3 +111,35 @@ func TestRefusalText(t *testing.T) {
 		t.Fatalf("machine level not named:\n%s", RefusalText(v))
 	}
 }
+
+func TestWarningTextLayout(t *testing.T) {
+	withFree(t, 10*gib, nil)
+	v := Check(Settings{MachineDiskFloorGiB: 1000000}, "/ws")[0]
+
+	want := "niwa: warning: free disk is under this machine's launch floor; the instance was provisioned anyway\n" +
+		"  resource: disk, volume holding /ws\n" +
+		"  reading:  10.0 GiB available\n" +
+		"  floor:    1000000 GiB (machine)\n" +
+		"  run 'niwa reap --verdict-only' to see what a reap would remove."
+	if got := WarningText(v, ""); got != want {
+		t.Fatalf("without a hint:\n got: %q\nwant: %q", got, want)
+	}
+
+	withHint := WarningText(v, "see docs/cleanup.md")
+	wantHint := strings.Replace(want, "  run 'niwa", "  see docs/cleanup.md\n  run 'niwa", 1)
+	if withHint != wantHint {
+		t.Fatalf("with a hint:\n got: %q\nwant: %q", withHint, wantHint)
+	}
+
+	if strings.HasSuffix(withHint, "\n") {
+		t.Fatal("the warning has no trailing newline")
+	}
+}
+
+func TestWarningTextNamesTheBuiltinLevel(t *testing.T) {
+	withFree(t, 1*gib, nil)
+	v := Check(Settings{}, "/ws")[0]
+	if !strings.Contains(WarningText(v, ""), "floor:    15 GiB (built-in default; set [global.admission] disk_floor_gib to change it)") {
+		t.Fatalf("built-in level not explained:\n%s", WarningText(v, ""))
+	}
+}

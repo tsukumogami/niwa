@@ -267,6 +267,13 @@ func runInstanceHookStart(cmd *cobra.Command, payload instanceHookPayload, jobsD
 		return writeHookMirrorNotices(cmd, workspaceRoot)
 	}
 
+	// The launch floor. The hook never refuses: under it the instance is still
+	// provisioned and the session's context carries a warning. The check runs
+	// only here, on the provisioning path, so a hook that declined or found a
+	// dispatch mapping reads no disk. A failed reading's skip line goes to
+	// stderr, since stdout is the one JSON document.
+	_, floorWarning, _ := admitHookStart(cmd.ErrOrStderr(), workspaceRoot)
+
 	namePrefix := payload.SessionID[:sessionNamePrefixLen]
 	// The hook joins the session-hex suffix with "-" so the provisioned name
 	// stays "<config>-<sessionhex>", byte-identical to the pre-"+"-separator
@@ -338,7 +345,7 @@ func runInstanceHookStart(cmd *cobra.Command, payload instanceHookPayload, jobsD
 		mcpServers = st.ApprovedMCPServers
 	}
 
-	out, err := buildSessionStartInjection(res.Path, res.Keys, res.Notices, mcpServers, mirrorNotices...)
+	out, err := buildSessionStartInjectionWithWarning(res.Path, floorWarning, res.Keys, res.Notices, mcpServers, mirrorNotices...)
 	if err != nil {
 		renderNotices(cmd.ErrOrStderr(), res.Notices)
 		return fmt.Errorf("niwa: error: assembling session context: %w", err)
@@ -472,6 +479,14 @@ type sessionStartInjection struct {
 // hook's stderr, where the run also warned about them, reaches nobody. None
 // adds nothing.
 func buildSessionStartInjection(instancePath string, keys []keyreport.Entry, notices *fallbacknotice.Collector, mcpServers []string, mirrorNotices ...string) ([]byte, error) {
+	return buildSessionStartInjectionWithWarning(instancePath, "", keys, notices, mcpServers, mirrorNotices...)
+}
+
+// buildSessionStartInjectionWithWarning is buildSessionStartInjection with the
+// launch-floor warning, which follows the cd instruction and precedes the key
+// report. An empty warning adds nothing, so the payload is byte-identical to
+// the one without it.
+func buildSessionStartInjectionWithWarning(instancePath, warning string, keys []keyreport.Entry, notices *fallbacknotice.Collector, mcpServers []string, mirrorNotices ...string) ([]byte, error) {
 	claudeMD := ""
 	if data, err := os.ReadFile(filepath.Join(instancePath, "CLAUDE.md")); err == nil {
 		claudeMD = string(data)
@@ -483,6 +498,10 @@ func buildSessionStartInjection(instancePath string, keys []keyreport.Entry, not
 	b = append(b, "\n\nBefore doing any work, run this first so all tools operate inside the instance:\n\n  cd "...)
 	b = append(b, instancePath...)
 	b = append(b, "\n\n"...)
+	if warning != "" {
+		b = append(b, warning...)
+		b = append(b, "\n\n"...)
+	}
 	if report := keyreport.RenderContext(keys); report != "" {
 		b = append(b, report...)
 		b = append(b, '\n')

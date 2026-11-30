@@ -108,15 +108,44 @@ func FirstShort(vs []Verdict) (Verdict, bool) {
 // refusal line and then names the resource, the reading and the floor with
 // its level. It has no trailing newline.
 func RefusalText(v Verdict) string {
-	floorNote := string(v.FloorFrom)
-	if v.FloorFrom == LevelBuiltin {
-		floorNote += "; set [global.admission] disk_floor_gib to change it"
-	}
+	floorNote := floorLevelNote(v)
 	return fmt.Sprintf("niwa: refused: free disk is under this machine's launch floor; nothing was created\n"+
 		"  resource: disk, volume holding %s\n"+
 		"  reading:  %.1f GiB available\n"+
 		"  floor:    %d GiB (%s)",
 		v.At, v.AvailableGiB(), v.FloorGiB, floorNote)
+}
+
+// floorLevelNote names the level a floor came from, with the setting that
+// changes it when it is the built-in default.
+func floorLevelNote(v Verdict) string {
+	note := string(v.FloorFrom)
+	if v.FloorFrom == LevelBuiltin {
+		note += "; set [global.admission] disk_floor_gib to change it"
+	}
+	return note
+}
+
+// WarningVerdictLine is the last line of the warning a SessionStart hook adds
+// under the floor, pointing at the read-only pass that says what a reap would
+// remove.
+const WarningVerdictLine = "run 'niwa reap --verdict-only' to see what a reap would remove."
+
+// WarningText is the warning a SessionStart hook adds to the session's context
+// when the instance was provisioned under the floor. It opens with the heading,
+// then names the resource, the reading and the floor with its level, then the
+// workspace's way-out hint when there is one, then the closing line. The caller
+// scrubs and caps hint; an empty one adds no line. It has no trailing newline.
+func WarningText(v Verdict, hint string) string {
+	text := fmt.Sprintf("niwa: warning: free disk is under this machine's launch floor; the instance was provisioned anyway\n"+
+		"  resource: %s, volume holding %s\n"+
+		"  reading:  %.1f GiB available\n"+
+		"  floor:    %d GiB (%s)\n",
+		v.Input, v.At, v.AvailableGiB(), v.FloorGiB, floorLevelNote(v))
+	if hint != "" {
+		text += "  " + hint + "\n"
+	}
+	return text + "  " + WarningVerdictLine
 }
 
 // SkipFlag is the command-line flag that bypasses a refusal. It is the only way
