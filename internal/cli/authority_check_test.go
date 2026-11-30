@@ -1,11 +1,14 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -589,6 +592,300 @@ func TestCheckNamesTheParentDispatch(t *testing.T) {
 	r = runAuthorityCmd(t, inst, "check", "--json", "--session", showSessionA, "-C", inst).mustSucceed(t)
 	if want := "\"parent\": {\n    \"dispatch_id\": \"" + showDispatchB + "\",\n    \"instance\": \"ws-coordinator\"\n  },"; !strings.Contains(r.stdout, want) {
 		t.Errorf("no parent with its instance, want %s:\n%s", want, r.stdout)
+	}
+}
+
+const (
+	// parentSession is the dispatching session the parent tests' records name.
+	parentSession = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	// parentName is a name of the shape dispatch forwards.
+	parentName = "coordinator-1a2b3c4d"
+)
+
+// parentWorkspace is boundWorkspace with a record naming parentSession as the
+// dispatching session and parentDispatch (which may be empty, for a root
+// dispatcher) as its dispatch.
+func parentWorkspace(t *testing.T, level authority.Level, parentDispatch string) (*showWorkspace, string) {
+	t.Helper()
+	w := newShowWorkspace(t, checkPolicy)
+	inst := w.instance(t, "ws-1")
+	writeShowRecord(t, inst, recordWithParent(level, parentDispatch))
+	checkMapping(t, w.root, showSessionA, inst, "dispatch", showDispatchA)
+	return w, inst
+}
+
+func recordWithParent(level authority.Level, parentDispatch string) authority.Record {
+	rec := showRecord(showDispatchA, level, authority.LayerWorkspace, authority.MergePR)
+	rec.ParentSessionID = parentSession
+	if parentDispatch != "" {
+		rec.ParentDispatchID, rec.ParentDispatchSource = parentDispatch, authority.ParentSourceCwd
+	}
+	return rec
+}
+
+// dispatcherMapping writes the session mapping keyed by parentSession.
+func dispatcherMapping(t *testing.T, root, origin, dispatchID, name string, accepts bool) {
+	t.Helper()
+	m := workspace.SessionMapping{SessionID: parentSession, InstancePath: filepath.Join(root, "ws-coordinator"), Origin: origin,
+		DispatchID: dispatchID, SessionName: name, AcceptsSessionMessages: accepts, Ephemeral: true}
+	if err := workspace.WriteSessionMapping(root, m); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// checkParentJSON runs check --json for showSessionA and returns its parent
+// member as raw JSON, "" when there is none.
+func checkParentJSON(t *testing.T, inst string) string {
+	t.Helper()
+	r := runAuthorityCmd(t, inst, "check", "--json", "--session", showSessionA, "-C", inst, "--point", "merge-pr").mustSucceed(t)
+	var doc struct {
+		State  authority.CheckState `json:"state"`
+		Parent json.RawMessage      `json:"parent"`
+	}
+	if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil {
+		t.Fatalf("check printed no document: %v\n%s", err, r.stdout)
+	}
+	if doc.State != authority.StateBound {
+		t.Fatalf("state = %s, want bound:\n%s", doc.State, r.stdout)
+	}
+	if doc.Parent == nil {
+		return ""
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, doc.Parent); err != nil {
+		t.Fatal(err)
+	}
+	return compact.String()
+}
+
+// TestCheckNamesARootDispatcher: a record naming a dispatching session and no
+// dispatch (a root dispatcher) gets a parent with the session id alone, and
+// never a name, even beside a dispatch-written mapping for that session.
+func TestCheckNamesARootDispatcher(t *testing.T) {
+	w, inst := parentWorkspace(t, authority.Autonomous, "")
+	want := `{"session_id":"` + parentSession + `"}`
+	if got := checkParentJSON(t, inst); got != want {
+		t.Errorf("parent = %s, want %s", got, want)
+	}
+	dispatcherMapping(t, w.root, workspace.MappingOriginDispatch, showDispatchB, parentName, true)
+	if got := checkParentJSON(t, inst); got != want {
+		t.Errorf("a root dispatcher's parent = %s, want %s", got, want)
+	}
+	r := runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst).mustSucceed(t)
+	if !hasLine(r.stdout, "dispatcher: session "+parentSession) {
+		t.Errorf("no dispatcher line naming the session id:\n%s", r.stdout)
+	}
+}
+
+// TestCheckNamesTheDispatcherSession: the dispatcher's own dispatch-written
+// mapping, for the dispatch the record names, gives the parent its name and
+// its message flag, false included.
+func TestCheckNamesTheDispatcherSession(t *testing.T) {
+	for _, accepts := range []bool{true, false} {
+		t.Run(fmt.Sprint(accepts), func(t *testing.T) {
+			w, inst := parentWorkspace(t, authority.Autonomous, showDispatchB)
+			entry := lineage.Entry{
+				DispatchID:     showDispatchB,
+				Instance:       "ws-coordinator",
+				Agent:          "claude",
+				Origin:         lineage.OriginDispatch,
+				WrittenAt:      "2026-10-23T10:00:00Z",
+				ParentSession:  lineage.Link{Source: lineage.SourceNone},
+				ParentDispatch: lineage.Link{Source: lineage.SourceNone},
+				Principal:      lineage.Principal{Source: lineage.SourceNone, Trust: lineage.TrustObserved},
+			}
+			if err := workspace.CreateLineageEntry(w.root, entry); err != nil {
+				t.Fatal(err)
+			}
+			dispatcherMapping(t, w.root, workspace.MappingOriginDispatch, showDispatchB, parentName, accepts)
+			want := fmt.Sprintf(`{"dispatch_id":"%s","instance":"ws-coordinator","session_id":"%s","session_name":"%s","accepts_session_messages":%t}`,
+				showDispatchB, parentSession, parentName, accepts)
+			if got := checkParentJSON(t, inst); got != want {
+				t.Errorf("parent = %s\nwant     %s", got, want)
+			}
+			r := runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst).mustSucceed(t)
+			want = "session: bound to dispatch " + showDispatchA + " (mapping)\n" +
+				"grant: merge-pr (dispatch)\n" +
+				"level: autonomous from workspace\n" +
+				"dispatcher: session " + parentName + "\n"
+			if r.stdout != want {
+				t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
+			}
+		})
+	}
+}
+
+// TestCheckDispatcherNameGuards: each way the mapping keyed by the parent
+// session id can fail to be the dispatcher's own drops the name and the flag,
+// keeps the ids, and never fails the lookup.
+func TestCheckDispatcherNameGuards(t *testing.T) {
+	sessionPath := func(root string) string { return filepath.Join(root, ".niwa", "sessions", parentSession+".json") }
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, root string)
+	}{
+		{"no mapping", func(t *testing.T, root string) {}},
+		{"a hook's mapping", func(t *testing.T, root string) {
+			dispatcherMapping(t, root, "hook", showDispatchB, parentName, true)
+		}},
+		{"a mapping with no origin", func(t *testing.T, root string) {
+			dispatcherMapping(t, root, "", showDispatchB, parentName, true)
+		}},
+		{"another dispatch's mapping", func(t *testing.T, root string) {
+			dispatcherMapping(t, root, workspace.MappingOriginDispatch, showDispatchA, parentName, true)
+		}},
+		{"a mapping with no dispatch id", func(t *testing.T, root string) {
+			dispatcherMapping(t, root, workspace.MappingOriginDispatch, "", parentName, true)
+		}},
+		{"no name", func(t *testing.T, root string) {
+			dispatcherMapping(t, root, workspace.MappingOriginDispatch, showDispatchB, "", true)
+		}},
+		{"an upper-case name", func(t *testing.T, root string) {
+			dispatcherMapping(t, root, workspace.MappingOriginDispatch, showDispatchB, "Coordinator-1a2b3c4d", true)
+		}},
+		{"a name with no suffix", func(t *testing.T, root string) {
+			dispatcherMapping(t, root, workspace.MappingOriginDispatch, showDispatchB, "coordinator", true)
+		}},
+		{"a name with a control character", func(t *testing.T, root string) {
+			dispatcherMapping(t, root, workspace.MappingOriginDispatch, showDispatchB, "coord\x1b[2Jinator-1a2b3c4d", true)
+		}},
+		{"a file naming another session", func(t *testing.T, root string) {
+			writeShowFile(t, sessionPath(root), `{"session_id":"`+showSessionB+`","instance_path":"/x","origin":"dispatch","dispatch_id":"`+
+				showDispatchB+`","session_name":"`+parentName+`","accepts_session_messages":true}`, 0o600)
+		}},
+		{"an unreadable mapping", func(t *testing.T, root string) {
+			writeShowFile(t, sessionPath(root), "{broken", 0o600)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, inst := parentWorkspace(t, authority.Autonomous, showDispatchB)
+			tc.setup(t, w.root)
+			want := `{"dispatch_id":"` + showDispatchB + `","session_id":"` + parentSession + `"}`
+			if got := checkParentJSON(t, inst); got != want {
+				t.Errorf("parent = %s\nwant     %s", got, want)
+			}
+			r := runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst).mustSucceed(t)
+			if !hasLine(r.stdout, "dispatcher: session "+parentSession) {
+				t.Errorf("the dispatcher line doesn't fall back to the session id:\n%s", r.stdout)
+			}
+		})
+	}
+}
+
+// gateReading is what a gate on the binding takes from an answer, as the
+// reference gate's reader takes it: the state, and for a bound answer the
+// level, the held authorities and each point's decider and author exclusion,
+// each from niwa's vocabularies. It ignores every other member.
+func gateReading(t *testing.T, out string) string {
+	t.Helper()
+	var doc struct {
+		Schema string `json:"schema"`
+		State  string `json:"state"`
+		Level  string `json:"level"`
+		Grant  []struct {
+			Authority string `json:"authority"`
+		} `json:"grant"`
+		Points []authority.CheckPoint `json:"points"`
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || doc.Schema != authority.CheckSchemaV1 {
+		t.Fatalf("not a check document (%v):\n%s", err, out)
+	}
+	oneof := func(v string, set ...string) bool { return slices.Contains(set, v) }
+	if !oneof(doc.State, "bound", "record-unusable", "not-dispatched") || doc.State != "bound" {
+		t.Fatalf("state %q", doc.State)
+	}
+	if !oneof(doc.Level, "autonomous", "supervised", "strict") {
+		t.Fatalf("level %q", doc.Level)
+	}
+	parts := []string{doc.State, doc.Level}
+	for _, g := range doc.Grant {
+		if !oneof(g.Authority, "merge-pr", "close-issue", "cut-release") {
+			t.Fatalf("authority %q", g.Authority)
+		}
+		parts = append(parts, g.Authority)
+	}
+	for _, p := range doc.Points {
+		if !oneof(p.Decider, "session", "dispatcher", "person") || !oneof(p.AuthorExclusion, "on", "off") {
+			t.Fatalf("point %+v", p)
+		}
+		parts = append(parts, p.Point+":"+p.Decider+":"+p.AuthorExclusion)
+	}
+	return strings.Join(parts, " ")
+}
+
+// TestCheckDeliveryFactsNeverWiden holds the delivery facts to what they are:
+// routing facts, never permits. At every level, and for every parent shape
+// (none, a root dispatcher, a dispatcher with no usable mapping, a named one
+// accepting messages and one not), the answer differs from the same record's
+// with no parent only by the parent member and the dispatcher line, and a
+// gate-shaped reader reads the same verdict from each.
+func TestCheckDeliveryFactsNeverWiden(t *testing.T) {
+	shapes := []struct {
+		name           string
+		parentDispatch string
+		mapping        func(t *testing.T, root string)
+	}{
+		{"root dispatcher", "", func(t *testing.T, root string) {}},
+		{"no usable mapping", showDispatchB, func(t *testing.T, root string) {
+			dispatcherMapping(t, root, "hook", showDispatchB, parentName, true)
+		}},
+		{"named, accepting", showDispatchB, func(t *testing.T, root string) {
+			dispatcherMapping(t, root, workspace.MappingOriginDispatch, showDispatchB, parentName, true)
+		}},
+		{"named, not accepting", showDispatchB, func(t *testing.T, root string) {
+			dispatcherMapping(t, root, workspace.MappingOriginDispatch, showDispatchB, parentName, false)
+		}},
+	}
+	args := func(inst string, asJSON bool) []string {
+		a := []string{"check", "--session", showSessionA, "-C", inst, "--point", "merge-pr", "--point", "close-issue", "--point", "teardown"}
+		if asJSON {
+			a = append(a, "--json")
+		}
+		return a
+	}
+	for _, level := range []authority.Level{authority.Autonomous, authority.Supervised, authority.Strict} {
+		for _, shape := range shapes {
+			t.Run(level.String()+"/"+shape.name, func(t *testing.T) {
+				w, inst := parentWorkspace(t, level, shape.parentDispatch)
+				shape.mapping(t, w.root)
+				withJSON := runAuthorityCmd(t, inst, args(inst, true)...).mustSucceed(t).stdout
+				withText := runAuthorityCmd(t, inst, args(inst, false)...).mustSucceed(t).stdout
+
+				writeShowRecord(t, inst, showRecord(showDispatchA, level, authority.LayerWorkspace, authority.MergePR))
+				noneJSON := runAuthorityCmd(t, inst, args(inst, true)...).mustSucceed(t).stdout
+				noneText := runAuthorityCmd(t, inst, args(inst, false)...).mustSucceed(t).stdout
+
+				var with, none map[string]any
+				if err := json.Unmarshal([]byte(withJSON), &with); err != nil {
+					t.Fatal(err)
+				}
+				if err := json.Unmarshal([]byte(noneJSON), &none); err != nil {
+					t.Fatal(err)
+				}
+				if _, ok := with["parent"]; !ok {
+					t.Fatalf("no parent:\n%s", withJSON)
+				}
+				if _, ok := none["parent"]; ok {
+					t.Fatalf("a parent with none recorded:\n%s", noneJSON)
+				}
+				delete(with, "parent")
+				if !reflect.DeepEqual(with, none) {
+					t.Errorf("the parent changed more than itself:\n%s\nwithout it:\n%s", withJSON, noneJSON)
+				}
+				if a, b := gateReading(t, withJSON), gateReading(t, noneJSON); a != b {
+					t.Errorf("a gate reads %q with the parent, %q without", a, b)
+				}
+				var kept []string
+				for _, line := range strings.SplitAfter(withText, "\n") {
+					if !strings.HasPrefix(line, "dispatcher: ") {
+						kept = append(kept, line)
+					}
+				}
+				if strings.Join(kept, "") != noneText || withText == noneText {
+					t.Errorf("text with the parent:\n%s\nwithout:\n%s", withText, noneText)
+				}
+			})
+		}
 	}
 }
 

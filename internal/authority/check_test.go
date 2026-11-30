@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -135,6 +136,82 @@ func TestCheckTextPointLines(t *testing.T) {
 				t.Errorf("text =\n%s\nwant\n%s", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestCheckParentKeys pins which members a parent carries for each shape the
+// CLI builds, in order: a member is left out when its fact is unknown, and the
+// name and the message flag come together or not at all.
+func TestCheckParentKeys(t *testing.T) {
+	no, yes := false, true
+	for _, tc := range []struct {
+		name   string
+		parent CheckParent
+		want   string
+	}{
+		{"dispatched, no lineage entry", CheckParent{DispatchID: "9f0c2a11-77b2-4d0e-8a51-0c1d2e3f4a5b"},
+			`{"dispatch_id":"9f0c2a11-77b2-4d0e-8a51-0c1d2e3f4a5b"}`},
+		{"dispatched, with instance", CheckParent{DispatchID: "9f0c2a11-77b2-4d0e-8a51-0c1d2e3f4a5b", Instance: "ws+coordinator-1a2b3c4d"},
+			`{"dispatch_id":"9f0c2a11-77b2-4d0e-8a51-0c1d2e3f4a5b","instance":"ws+coordinator-1a2b3c4d"}`},
+		{"root dispatcher", CheckParent{SessionID: "e0a4d8b2-61c3-4f0e-b7a9-3d2c1f5e8a40"},
+			`{"session_id":"e0a4d8b2-61c3-4f0e-b7a9-3d2c1f5e8a40"}`},
+		{"dispatched, named, not accepting", CheckParent{DispatchID: "9f0c2a11-77b2-4d0e-8a51-0c1d2e3f4a5b", Instance: "ws+coordinator-1a2b3c4d",
+			SessionID: "e0a4d8b2-61c3-4f0e-b7a9-3d2c1f5e8a40", SessionName: "plugin_coordinator-1a2b3c4d", AcceptsSessionMessages: &no},
+			`{"dispatch_id":"9f0c2a11-77b2-4d0e-8a51-0c1d2e3f4a5b","instance":"ws+coordinator-1a2b3c4d","session_id":"e0a4d8b2-61c3-4f0e-b7a9-3d2c1f5e8a40","session_name":"plugin_coordinator-1a2b3c4d","accepts_session_messages":false}`},
+		{"dispatched, named, accepting", CheckParent{DispatchID: "9f0c2a11-77b2-4d0e-8a51-0c1d2e3f4a5b",
+			SessionID: "e0a4d8b2-61c3-4f0e-b7a9-3d2c1f5e8a40", SessionName: "plugin_coordinator-1a2b3c4d", AcceptsSessionMessages: &yes},
+			`{"dispatch_id":"9f0c2a11-77b2-4d0e-8a51-0c1d2e3f4a5b","session_id":"e0a4d8b2-61c3-4f0e-b7a9-3d2c1f5e8a40","session_name":"plugin_coordinator-1a2b3c4d","accepts_session_messages":true}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, err := json.Marshal(tc.parent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(b) != tc.want {
+				t.Errorf("parent =\n%s\nwant\n%s", b, tc.want)
+			}
+		})
+	}
+}
+
+// TestCheckTextDispatcherLine pins the bound answer's dispatcher line: after
+// the level line, naming the seat's session name, else its session id, else
+// its dispatch id, and absent with no parent.
+func TestCheckTextDispatcherLine(t *testing.T) {
+	head := "session: bound to dispatch 3c803591-4c01-486f-a927-f96ec399d6a7 (mapping)\n" +
+		"grant: merge-pr (role coordinator), close-issue (dispatch, role coordinator)\n" +
+		"level: autonomous from workspace\n"
+	point := "point merge-pr: decider session, author exclusion off (workspace)\n"
+	yes := true
+	for _, tc := range []struct {
+		name   string
+		parent *CheckParent
+		line   string
+	}{
+		{"no parent", nil, ""},
+		{"dispatch id only", &CheckParent{DispatchID: "9f0c2a11-77b2-4d0e-8a51-0c1d2e3f4a5b", Instance: "ws+coordinator-1a2b3c4d"},
+			"dispatcher: dispatch 9f0c2a11-77b2-4d0e-8a51-0c1d2e3f4a5b\n"},
+		{"session id over dispatch id", &CheckParent{DispatchID: "9f0c2a11-77b2-4d0e-8a51-0c1d2e3f4a5b", SessionID: "e0a4d8b2-61c3-4f0e-b7a9-3d2c1f5e8a40"},
+			"dispatcher: session e0a4d8b2-61c3-4f0e-b7a9-3d2c1f5e8a40\n"},
+		{"root dispatcher", &CheckParent{SessionID: "e0a4d8b2-61c3-4f0e-b7a9-3d2c1f5e8a40"},
+			"dispatcher: session e0a4d8b2-61c3-4f0e-b7a9-3d2c1f5e8a40\n"},
+		{"session name over both", &CheckParent{DispatchID: "9f0c2a11-77b2-4d0e-8a51-0c1d2e3f4a5b", SessionID: "e0a4d8b2-61c3-4f0e-b7a9-3d2c1f5e8a40",
+			SessionName: "plugin_coordinator-1a2b3c4d", AcceptsSessionMessages: &yes},
+			"dispatcher: session plugin_coordinator-1a2b3c4d\n"},
+		{"an empty parent prints nothing", &CheckParent{}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := CheckBound(BindingMapping, checkTestRecord(), tc.parent, []string{"merge-pr"})
+			if got, want := d.Text(), head+tc.line+point; got != want {
+				t.Errorf("text =\n%s\nwant\n%s", got, want)
+			}
+		})
+	}
+	// A non-bound answer never carries a parent, so it never prints the line.
+	for _, d := range []CheckDoc{CheckNotDispatched(ReasonNoMapping, nil), CheckRecordUnusable("3c803591-4c01-486f-a927-f96ec399d6a7", ReasonRecordMissing, nil)} {
+		if strings.Contains(d.Text(), "dispatcher:") {
+			t.Errorf("%s printed a dispatcher line:\n%s", d.State, d.Text())
+		}
 	}
 }
 
