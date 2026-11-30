@@ -51,7 +51,7 @@ Each later step adds one visible answer on top of that path. The refusal grows a
 
 ### Step 2: The refusal names a way out and removes nothing
 
-**Goal**: When niwa refuses a launch because free disk is under the floor, the refusal now ends with a way-out block: the verdicts `niwa reap --verdict-only` would print, plus the workspace's own `[session.admission] way_out` hint when it sets one. Nothing is removed, and a launch over the floor does no extra work.
+**Goal**: When niwa refuses a launch because free disk is under the floor, the refusal now ends with a way-out block: the verdicts `niwa reap --verdict-only` would print, plus the workspace's own `[session.admission] way_out` hint when it sets one. Nothing is removed, and a launch over the floor does no extra work. Step 1 left the refusal in `admitLaunch` (`internal/cli/admission_gate.go`), which returns `admission.RefusalText` as the dispatch error. The way-out block follows that text, and the verdict-only pass runs only on that refusing path.
 
 **Acceptance Criteria**:
 
@@ -67,7 +67,7 @@ Each later step adds one visible answer on top of that path. The refusal grows a
 
 **Dependencies**: Step 1
 
-**Files**: `internal/cli/reap.go`, `internal/cli/verdicts.go`, `internal/cli/pass.go`, `internal/cli/scrub_writer.go`, `internal/removal/`, `internal/config/`, `internal/cli/dispatch.go`
+**Files**: `internal/cli/admission_gate.go`, `internal/admission/`, `internal/cli/reap.go`, `internal/cli/verdicts.go`, `internal/cli/pass.go`, `internal/cli/scrub_writer.go`, `internal/removal/`, `internal/config/`, `internal/cli/dispatch.go`, `test/functional/features/launch-admission.feature`
 
 ### Step 3: --skip-admission launches past the floor and says so
 
