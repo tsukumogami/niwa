@@ -28,14 +28,33 @@ import (
 // refusal and no way-out block (so the verdict-only pass doesn't run). Over the
 // floor, or on a failed reading, skip changes nothing.
 func admitLaunch(w io.Writer, gc *config.GlobalConfig, workspaceRoot string, skip bool) error {
+	return admitLaunchFor(admission.CommandDispatch, w, gc, workspaceRoot, skip)
+}
+
+// admitLaunchFor is admitLaunch for the named command (dispatch or create),
+// which the machine's admission record names on the line it appends. A refusal
+// and a bypass under the floor each leave one line; a bypass over the floor,
+// the off switch, a failed reading and a launch over the floor leave none.
+func admitLaunchFor(command string, w io.Writer, gc *config.GlobalConfig, workspaceRoot string, skip bool) error {
 	if v, short := readAdmission(w, gc, workspaceRoot); short {
 		if skip {
 			fmt.Fprintln(w, admission.BypassLine(v))
+			recordAdmission(command, admission.EventBypassed, v)
 			return nil
 		}
-		return errors.New(refusalMessage(v, wayOutBlock(workspaceRoot)))
+		err := errors.New(refusalMessage(v, wayOutBlock(workspaceRoot)))
+		recordAdmission(command, admission.EventRefused, v)
+		return err
 	}
 	return nil
+}
+
+// recordAdmission appends one line to the machine's admission record. A failed
+// write is dropped on purpose: it never changes a verdict or a launch, and it
+// prints nothing, so stdout, stderr and the exit code are what they are without
+// the record.
+func recordAdmission(command, event string, v admission.Verdict) {
+	_ = admission.Record(command, event, v)
 }
 
 // readAdmission resolves the floor, level and off switch and takes the reading,
@@ -84,6 +103,7 @@ func (e *admissionDeferred) Is(target error) bool { return target == errAdmissio
 // to w: no refusal block, no way-out pass, and no bypass.
 func admitWatchStage(w io.Writer, gc *config.GlobalConfig, workspaceRoot string) error {
 	if v, short := readAdmission(w, gc, workspaceRoot); short {
+		recordAdmission(admission.CommandWatch, admission.EventDeferred, v)
 		return &admissionDeferred{Verdict: v}
 	}
 	return nil
@@ -130,7 +150,7 @@ func admitCreate(w io.Writer, workspaceConfigPath, workspaceRoot string, skip bo
 	if err != nil {
 		return fmt.Errorf("niwa: error: loading %s: %w", cfgPath, err)
 	}
-	return admitLaunch(w, gc, workspaceRoot, skip)
+	return admitLaunchFor(admission.CommandCreate, w, gc, workspaceRoot, skip)
 }
 
 // refusalMessage joins the refusal text, the way-out block and the two closing

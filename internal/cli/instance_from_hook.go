@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/tsukumogami/niwa/internal/admission"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/fallbacknotice"
 	"github.com/tsukumogami/niwa/internal/github"
@@ -272,7 +273,7 @@ func runInstanceHookStart(cmd *cobra.Command, payload instanceHookPayload, jobsD
 	// only here, on the provisioning path, so a hook that declined or found a
 	// dispatch mapping reads no disk. A failed reading's skip line goes to
 	// stderr, since stdout is the one JSON document.
-	_, floorWarning, _ := admitHookStart(cmd.ErrOrStderr(), workspaceRoot)
+	floorVerdict, floorWarning, floorShort := admitHookStart(cmd.ErrOrStderr(), workspaceRoot)
 
 	namePrefix := payload.SessionID[:sessionNamePrefixLen]
 	// The hook joins the session-hex suffix with "-" so the provisioned name
@@ -343,6 +344,13 @@ func runInstanceHookStart(cmd *cobra.Command, payload instanceHookPayload, jobsD
 	var mcpServers []string
 	if st, stErr := workspace.LoadState(res.Path); stErr == nil {
 		mcpServers = st.ApprovedMCPServers
+	}
+
+	// Provisioning succeeded, so the warning is about to reach the session: the
+	// record gets its line now, and a hook whose provisioning failed wrote none.
+	// The write prints nothing, so stdout stays the one JSON document.
+	if floorShort {
+		recordAdmission(admission.CommandHook, admission.EventWarned, floorVerdict)
 	}
 
 	out, err := buildSessionStartInjectionWithWarning(res.Path, floorWarning, res.Keys, res.Notices, mcpServers, mirrorNotices...)

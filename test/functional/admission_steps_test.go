@@ -3,6 +3,7 @@ package functional
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -24,6 +25,102 @@ func registerAdmissionSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the niwa machine config sets no launch floor$`, theMachineConfigSetsNoLaunchFloor)
 	ctx.Step(`^the niwa machine config holds no global admission disk_floor_gib$`, theMachineConfigHoldsNoLaunchFloor)
 	ctx.Step(`^the stderr contains these lines in order, each at column 0:$`, theStderrContainsLinesAtColumnZero)
+	ctx.Step(`^the admission record holds (\d+) lines?$`, theAdmissionRecordHoldsLines)
+	ctx.Step(`^line (\d+) of the admission record is a "([^"]*)" "([^"]*)" line for disk under a floor of (\d+) GiB from "([^"]*)"$`, lineOfTheAdmissionRecordIs)
+	ctx.Step(`^the admission record holds no path$`, theAdmissionRecordHoldsNoPath)
+}
+
+// admissionRecordPath is the sandbox's ~/.niwa/admission.log.
+func admissionRecordPath(s *testState) string {
+	return filepath.Join(s.homeDir, ".niwa", "admission.log")
+}
+
+// admissionRecordLines decodes the sandbox's admission record, one JSON object
+// per line. A line that isn't one object is an error.
+func admissionRecordLines(s *testState) ([]map[string]any, error) {
+	data, err := os.ReadFile(admissionRecordPath(s))
+	if err != nil {
+		return nil, fmt.Errorf("reading the admission record: %w", err)
+	}
+	var lines []map[string]any
+	for _, raw := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+		var line map[string]any
+		if err := json.Unmarshal([]byte(raw), &line); err != nil {
+			return nil, fmt.Errorf("a record line is not one JSON object: %w\n%q", err, raw)
+		}
+		lines = append(lines, line)
+	}
+	return lines, nil
+}
+
+func theAdmissionRecordHoldsLines(ctx context.Context, want int) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	lines, err := admissionRecordLines(s)
+	if err != nil {
+		return err
+	}
+	if len(lines) != want {
+		return fmt.Errorf("the admission record holds %d lines, want %d: %v", len(lines), want, lines)
+	}
+	return nil
+}
+
+func lineOfTheAdmissionRecordIs(ctx context.Context, n int, command, event string, floor int, from string) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	lines, err := admissionRecordLines(s)
+	if err != nil {
+		return err
+	}
+	if n < 1 || n > len(lines) {
+		return fmt.Errorf("the admission record has %d lines, no line %d", len(lines), n)
+	}
+	l := lines[n-1]
+	for k, want := range map[string]any{
+		"command":    command,
+		"event":      event,
+		"resource":   "disk",
+		"floor_gib":  float64(floor),
+		"floor_from": from,
+	} {
+		if l[k] != want {
+			return fmt.Errorf("line %d: %s = %v, want %v\n%v", n, k, l[k], want, l)
+		}
+	}
+	if _, ok := l["time"].(string); !ok {
+		return fmt.Errorf("line %d has no time: %v", n, l)
+	}
+	if _, ok := l["available_bytes"].(float64); !ok {
+		return fmt.Errorf("line %d has no reading in bytes: %v", n, l)
+	}
+	if len(l) != 7 {
+		return fmt.Errorf("line %d holds %d keys, want 7: %v", n, len(l), l)
+	}
+	return nil
+}
+
+// theAdmissionRecordHoldsNoPath checks the record's bytes: no path separator,
+// not the workspace root and not the sandbox's home.
+func theAdmissionRecordHoldsNoPath(ctx context.Context) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	data, err := os.ReadFile(admissionRecordPath(s))
+	if err != nil {
+		return fmt.Errorf("reading the admission record: %w", err)
+	}
+	for _, banned := range []string{s.workspaceRoot, s.homeDir, s.sandbox, "/"} {
+		if banned != "" && strings.Contains(string(data), banned) {
+			return fmt.Errorf("the admission record holds %q:\n%s", banned, data)
+		}
+	}
+	return nil
 }
 
 // theMachineConfigSetsNoLaunchFloor removes global.admission.disk_floor_gib

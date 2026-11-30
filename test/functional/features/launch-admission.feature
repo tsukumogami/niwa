@@ -304,6 +304,39 @@ Feature: niwa dispatch: free-disk launch floor
     And the output contains "niwa reap --verdict-only"
     And the error output does not contain "refused"
 
+  # Each refusal and each warning leaves one line in the machine's record, which
+  # holds no path.
+
+  @critical
+  Scenario: a dispatch refusal and a hook warning each leave one line in the machine record with no path
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given the niwa machine config global table contains:
+      """
+      admission.disk_floor_gib = 1000000
+      """
+    # The scenario's floor replaces the sandbox's seeded one: one key, no second.
+    And the niwa machine config sets global admission disk_floor_gib to 1000000 once
+    And a fake claude for dispatch with session "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+    When I run "niwa dispatch x --detach" from the workspace root
+    Then the exit code is not 0
+    And the stderr starts with "niwa: refused: free disk is under this machine's launch floor; nothing was created"
+    And a background job state exists for session "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    When I pipe a SessionStart hook for session "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    Then the exit code is 0
+    And the instance "myws-aaaaaaaa-aaa" exists
+    And the admission record holds 2 lines
+    And line 1 of the admission record is a "dispatch" "refused" line for disk under a floor of 1000000 GiB from "machine"
+    And line 2 of the admission record is a "hook" "warned" line for disk under a floor of 1000000 GiB from "machine"
+    And the admission record holds no path
+
   @critical
   Scenario: a SessionStart hook with the check turned off adds no warning
     Given a clean niwa environment
