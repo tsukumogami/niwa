@@ -174,6 +174,48 @@ type GlobalSettings struct {
 	// Principal accessor, so dispatch can refuse a bad value with the key
 	// and the file named.
 	Principal string `toml:"principal,omitempty"`
+	// Admission holds the machine's launch admission settings, read by
+	// `niwa dispatch` before it creates anything. Nil means none are set.
+	Admission *AdmissionSettings `toml:"admission,omitempty"`
+}
+
+// AdmissionSettings is [global.admission] in the machine config.
+type AdmissionSettings struct {
+	// DiskFloorGiB is this machine's free-disk floor in GiB. 0 (absent) means
+	// unset, so the built-in default applies.
+	DiskFloorGiB int `toml:"disk_floor_gib,omitempty"`
+	// Enabled switches the admission check on this machine. Absent or true
+	// leaves it on; false turns it off. Only the machine config carries it: a
+	// workspace can't turn the check off.
+	Enabled *bool `toml:"enabled,omitempty"`
+}
+
+// AdmissionDiskFloorGiB returns the machine's disk floor in GiB, 0 when none
+// is set. A nil receiver is unset.
+func (g *GlobalConfig) AdmissionDiskFloorGiB() int {
+	if g == nil || g.Global.Admission == nil || g.Global.Admission.DiskFloorGiB < 0 {
+		return 0
+	}
+	return g.Global.Admission.DiskFloorGiB
+}
+
+// AdmissionEnabled reports whether the admission check is on for this machine.
+// It is on unless [global.admission] enabled is false. A nil receiver is on.
+func (g *GlobalConfig) AdmissionEnabled() bool {
+	if g == nil || g.Global.Admission == nil || g.Global.Admission.Enabled == nil {
+		return true
+	}
+	return *g.Global.Admission.Enabled
+}
+
+// validateAdmission refuses a negative [global.admission] disk_floor_gib,
+// naming the key. The caller adds the file.
+func (g *GlobalConfig) validateAdmission() error {
+	if g.Global.Admission != nil && g.Global.Admission.DiskFloorGiB < 0 {
+		return fmt.Errorf("[global.admission] disk_floor_gib is %d; use a positive number of GiB, or remove the key to use the default",
+			g.Global.Admission.DiskFloorGiB)
+	}
+	return nil
 }
 
 // Principal returns the declared principal, "" when none is declared. A
@@ -393,11 +435,32 @@ func LoadGlobalConfigFrom(path string) (*GlobalConfig, error) {
 		}
 		return nil, fmt.Errorf("reading global config: %w", err)
 	}
-	return ParseGlobalConfig(data)
+	cfg, err := decodeGlobalConfig(data)
+	if err != nil {
+		return nil, err
+	}
+	if err := cfg.validateAdmission(); err != nil {
+		return nil, fmt.Errorf("parsing global config %s: %w", path, err)
+	}
+	return cfg, nil
 }
 
-// ParseGlobalConfig decodes TOML bytes into a GlobalConfig.
+// ParseGlobalConfig decodes TOML bytes into a GlobalConfig and refuses a
+// negative [global.admission] disk_floor_gib. Loading from a file names the
+// file in that refusal too.
 func ParseGlobalConfig(data []byte) (*GlobalConfig, error) {
+	cfg, err := decodeGlobalConfig(data)
+	if err != nil {
+		return nil, err
+	}
+	if err := cfg.validateAdmission(); err != nil {
+		return nil, fmt.Errorf("parsing global config: %w", err)
+	}
+	return cfg, nil
+}
+
+// decodeGlobalConfig decodes TOML bytes without the admission check.
+func decodeGlobalConfig(data []byte) (*GlobalConfig, error) {
 	// toml.Decode rather than Unmarshal so the undecoded authority_ keys are
 	// visible to the authority policy.
 	var cfg GlobalConfig

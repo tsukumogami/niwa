@@ -1,6 +1,7 @@
 package functional
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BurntSushi/toml"
 	"github.com/cucumber/godog"
 )
 
@@ -49,21 +51,107 @@ func machineConfigPath(s *testState) string {
 	return filepath.Join(niwaConfigDir(s), "config.toml")
 }
 
-// theNiwaMachineConfigGlobalTableContains splices the given lines into the
-// [global] table of the machine config, creating the table when the file has
-// none.
+// sandboxMachineConfigSeed is the machine config every scenario starts with: a
+// launch floor of 1 GiB, which no runner's disk falls under. The check stays
+// live; only its level is out of the runner's reach.
+const sandboxMachineConfigSeed = "[global.admission]\ndisk_floor_gib = 1\n"
+
+// writeSandboxMachineConfigSeed writes the seed into the scenario home's
+// $XDG_CONFIG_HOME/niwa/config.toml (buildEnv points XDG_CONFIG_HOME at
+// <home>/.config).
+func writeSandboxMachineConfigSeed(homeDir string) error {
+	dir := filepath.Join(homeDir, ".config", "niwa")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("creating the niwa config directory: %w", err)
+	}
+	path := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(path, []byte(sandboxMachineConfigSeed), 0o600); err != nil {
+		return fmt.Errorf("seeding machine config %s: %w", path, err)
+	}
+	return nil
+}
+
+// mergeMachineConfig decodes the machine config and body with BurntSushi/toml
+// into maps, merges body's keys into the table named by table (the top level
+// when table is empty, creating the table when the file has none), and writes
+// the encoding back. Every key goes through this one path, so a scenario's
+// admission.disk_floor_gib replaces the sandbox seed instead of defining
+// admission a second time, whether the file spells it as a [global.admission]
+// table or as a dotted key.
 //
-// It edits the file as text rather than round-tripping it through the config
-// decoder for two reasons. A decode-and-re-encode would drop any key this build
-// does not know, which is the opposite of what a fixture wants; and the whole
-// point of several of these scenarios is that the key sits in the same [global]
-// table `niwa init` already wrote its registry alongside. A second [global]
+// The round trip keeps every key, unknown ones included, but drops comments and
+// sorts keys. No scenario checks either: the only content checks on the file
+// are registry-entry substring checks and "byte-for-byte unchanged", which
+// compares against a copy recorded after the setup steps ran.
+//
+// It reports false, having written nothing, when the body or the existing file
+// doesn't decode, or the named table isn't a table. The caller then falls back
+// to a text edit, because the fixtures for a file niwa can't parse need one.
+func mergeMachineConfig(s *testState, body, table string) (bool, error) {
+	path := machineConfigPath(s)
+	data, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return false, fmt.Errorf("reading machine config %s: %w", path, err)
+	}
+	existing := map[string]any{}
+	if _, err := toml.Decode(string(data), &existing); err != nil {
+		return false, nil
+	}
+	added := map[string]any{}
+	if _, err := toml.Decode(body, &added); err != nil {
+		return false, nil
+	}
+	dst := existing
+	if table != "" {
+		switch t := existing[table].(type) {
+		case nil:
+			dst = map[string]any{}
+			existing[table] = dst
+		case map[string]any:
+			dst = t
+		default:
+			return false, nil
+		}
+	}
+	mergeTomlTables(dst, added)
+	var buf bytes.Buffer
+	if err := toml.NewEncoder(&buf).Encode(existing); err != nil {
+		return false, fmt.Errorf("encoding machine config: %w", err)
+	}
+	return true, writeMachineConfig(s, buf.String())
+}
+
+// mergeTomlTables copies src into dst. A table in both is merged key by key; any
+// other key in src replaces dst's.
+func mergeTomlTables(dst, src map[string]any) {
+	for k, v := range src {
+		if sm, ok := v.(map[string]any); ok {
+			if dm, ok := dst[k].(map[string]any); ok {
+				mergeTomlTables(dm, sm)
+				continue
+			}
+		}
+		dst[k] = v
+	}
+}
+
+// theNiwaMachineConfigGlobalTableContains merges the given keys into the
+// [global] table of the machine config, creating the table when the file has
+// none. The merge is mergeMachineConfig's.
+//
+// A body that doesn't decode, or an existing file that doesn't, keeps a text
+// splice, because the `this is not valid toml` example in
+// session-message-acceptance.feature exists to produce a file niwa can't parse.
+// The splice puts the lines under the file's own [global] header: a second
 // header would make the file invalid TOML, which turns the behavior silently
 // off -- a fixture that passed for the wrong reason.
 func theNiwaMachineConfigGlobalTableContains(ctx context.Context, body *godog.DocString) error {
 	s := getState(ctx)
 	if s == nil {
 		return fmt.Errorf("no test state")
+	}
+	if merged, err := mergeMachineConfig(s, body.Content, "global"); err != nil || merged {
+		return err
 	}
 	path := machineConfigPath(s)
 	data, err := os.ReadFile(path)

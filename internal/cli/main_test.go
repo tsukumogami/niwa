@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/diskspace"
 )
 
 // agentStubScript stands in for every agent binary a dispatch can launch. It
@@ -134,6 +135,13 @@ func runWithAgentStubs(m *testing.M) int {
 			return 1
 		}
 	}
+
+	// The launch floor reads the free disk space under the workspace root. Give
+	// every test a large reading so none depends on the host's free space; a
+	// test that wants another reading overrides it with stubFree.
+	origFree := diskspace.Free
+	diskspace.Free = func(string) (uint64, error) { return 1 << 60, nil }
+	defer func() { diskspace.Free = origFree }()
 
 	// A dispatch that succeeds starts the host's session watcher, which here
 	// would be this test binary run as `observe run`, outliving the test.

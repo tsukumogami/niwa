@@ -46,6 +46,7 @@ type SessionConfig struct {
 	OnReap       SessionOnReapConfig       `toml:"on_reap,omitempty"`
 	BeforeRemove SessionBeforeRemoveConfig `toml:"before_remove,omitempty"`
 	Removal      SessionRemovalConfig      `toml:"removal,omitempty"`
+	Admission    SessionAdmissionConfig    `toml:"admission,omitempty"`
 
 	// DispatchProfiles is [session.dispatch_profiles.<name>], keyed by the
 	// profile name. Like DispatchEnv it is read only when `niwa dispatch`
@@ -58,6 +59,24 @@ type SessionConfig struct {
 	// to `niwa dispatch` only: `niwa watch`'s launches, `niwa resume` and
 	// `niwa retask` never read it. Empty means no default.
 	DefaultDispatchProfile string `toml:"default_dispatch_profile,omitempty"`
+}
+
+// SessionAdmissionConfig is [session.admission]: what a launch the free-disk
+// floor refuses tells the person beyond the reap verdicts. It is read only
+// when a launch is refused, never at apply.
+//
+// WayOut is one line of free text, for example where this workspace's caches
+// and session transcripts live. It is printed after the verdicts, with
+// control characters stripped, cut to 200 characters and scrubbed.
+//
+// DiskFloorGiB is this workspace's free-disk floor in GiB. It applies when the
+// machine config sets none; the machine's value wins when both are set. 0
+// (absent) means unset, and a negative value is refused when the config loads.
+// There is no enabled key here: only the machine turns the check off, and an
+// enabled key in this table is ignored like any other unknown key.
+type SessionAdmissionConfig struct {
+	WayOut       string `toml:"way_out,omitempty"`
+	DiskFloorGiB int    `toml:"disk_floor_gib,omitempty"`
 }
 
 // The two values [session.removal] accepts for ignored_files and job_scratch.
@@ -594,8 +613,22 @@ func validateSessionDeclaration(s SessionConfig) error {
 	if err := validateSessionRemoval(s.Removal); err != nil {
 		return &RemovalSettingsError{Err: err}
 	}
+	if s.Admission.DiskFloorGiB < 0 {
+		return &AdmissionSettingsError{Err: fmt.Errorf("[session.admission] disk_floor_gib is %d; use a positive number of GiB, or remove the key to use the default",
+			s.Admission.DiskFloorGiB)}
+	}
 	return nil
 }
+
+// AdmissionSettingsError is a refusal of the [session.admission] settings.
+// Load adds the file it read to the message.
+type AdmissionSettingsError struct {
+	Err error
+}
+
+func (e *AdmissionSettingsError) Error() string { return e.Err.Error() }
+
+func (e *AdmissionSettingsError) Unwrap() error { return e.Err }
 
 // RemovalSettingsError is a refusal of the settings the removal rule reads,
 // [session.removal] or a repository's build_trees. A pass that meets one

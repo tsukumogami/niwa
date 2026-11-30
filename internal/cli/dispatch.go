@@ -58,10 +58,14 @@ func init() {
 	dispatchCmd.Flags().StringArrayVar(&dispatchGrants, "grant", nil, dispatchGrantFlagUsage)
 	dispatchCmd.Flags().StringArrayVar(&dispatchRoles, "role", nil, dispatchRoleFlagUsage)
 	dispatchCmd.Flags().Var(optionalStringValue{&dispatchParentFrom, &dispatchParentFromSet}, "parent-from", dispatchParentFromHelp)
+	dispatchCmd.Flags().BoolVar(&dispatchSkipAdmission, "skip-admission", false, "launch even when free disk is under this machine's launch floor; the check still reads and one line says the floor was bypassed")
 	rootCmd.AddCommand(dispatchCmd)
 }
 
 var (
+	// dispatchSkipAdmission is --skip-admission: a short disk reading prints a
+	// bypass line instead of refusing the launch.
+	dispatchSkipAdmission  bool
 	dispatchLabel          string
 	dispatchName           string
 	dispatchModel          string
@@ -597,11 +601,6 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	if err != nil {
 		return fmt.Errorf("niwa: error: generating the dispatch id: %w", err)
 	}
-	// R19's line: once the dispatch id exists and before the sweep, so a
-	// dispatch that failed its preflight or prompt capture never prints it.
-	// A dispatch that prints it and then fails to provision or launch has
-	// rolled back by the time it exits.
-	fmt.Fprintln(cmd.ErrOrStderr(), authorityLine(auth.resolved))
 	parentSessionID := auth.parentSession.ID
 	namePrefix := dispatchInstancePrefix(slug, token)
 	// The session name shares the instance's token, so it is unique for the
@@ -637,6 +636,19 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// (5) Self-bound orphans: run the opportunistic reclamation sweep the same
 	// way runCreate does, before creating the new instance (R12).
 	reapOpportunistically(workspaceRoot)
+
+	// (5a) Admission: the reading is what's free once the reap has run. A
+	// launch under the machine's free-disk floor stops here, before the
+	// provisioner's first write, so a refusal leaves nothing behind.
+	if err := admitLaunch(cmd.ErrOrStderr(), gc, workspaceRoot, dispatchSkipAdmission); err != nil {
+		return err
+	}
+
+	// R19's line, printed once the launch is admitted and before it
+	// provisions: a dispatch that failed its preflight, prompt capture or
+	// admission never prints it. A dispatch that prints it and then fails to
+	// provision or launch has rolled back by the time it exits.
+	fmt.Fprintln(cmd.ErrOrStderr(), authorityLine(auth.resolved))
 
 	// (6) Create the instance through the existing provision path, passing
 	// --parallel straight through as this call's clone concurrency. Its mirror

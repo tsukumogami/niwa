@@ -63,6 +63,20 @@ refuses to run if one does.
 The binary runs with `HOME`, `XDG_CONFIG_HOME`, and `TMPDIR` all pointing
 into the sandbox so nothing leaks between scenarios or into real state.
 
+Every scenario starts with a machine config that holds a launch floor of 1 GiB
+(`[global.admission] disk_floor_gib = 1`), so the free-disk check stays live in
+every scenario but no runner's disk falls under it. Without it a runner with
+less than 15 GiB free would refuse every dispatch and create. The steps that
+add to the machine config (`the niwa machine config global table contains`,
+`the host config declares global settings`, and the two that register a
+workspace or a personal overlay) merge into the file as TOML, so a scenario's
+own `admission.disk_floor_gib` replaces the seed rather than defining it twice.
+`the niwa machine config is replaced with` writes the body verbatim, so a
+scenario that replaces the file and then launches must carry
+`[global.admission]` with `disk_floor_gib = 1` in its body. A scenario that
+tests a workspace floor clears the seed with `the niwa machine config sets no
+launch floor`, because the machine floor outranks the workspace floor.
+
 The sandbox root is removed when the process exits. Set
 `NIWA_TEST_KEEP_SANDBOX=1` to keep it instead — the path is printed to stderr
 at the end of the run, and the After hook prints the sandbox of each scenario
