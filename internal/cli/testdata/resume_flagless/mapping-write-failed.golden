@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: cannot resume "rs+work-0123abcd": writing the session mapping: creating sessions directory: mkdir $ROOT/.niwa/sessions: not a directory

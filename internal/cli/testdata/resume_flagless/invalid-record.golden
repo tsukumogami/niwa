@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: cannot resume "rs+work-0123abcd": launch record 0b1c2d3e-4f50-4a6b-8c7d-8e9fa0b1c2d3: session name "-x" must start with a letter or digit and hold only letters, digits, '.', '_' and '-' (at most 128)

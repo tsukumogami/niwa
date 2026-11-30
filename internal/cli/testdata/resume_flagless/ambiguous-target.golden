@@ -1,0 +1,6 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: cannot resume "work-0123abcd": 2 launch records match it:
+  dispatch 0b1c2d3e-4f50-4a6b-8c7d-8e9fa0b1c2d3: instance rs+work-0123abcd, session 11111111-2222-4333-8444-555555555555, session name work-0123abcd
+  dispatch 9b1c2d3e-4f50-4a6b-8c7d-8e9fa0b1c2d3: instance rs+work-89abcdef, session 22222222-2222-4222-8222-222222222222, session name work-0123abcd
