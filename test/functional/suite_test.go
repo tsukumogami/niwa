@@ -190,6 +190,10 @@ type testState struct {
 	// one of them runs (see referenceState).
 	reference *referenceScenario
 
+	// observe holds what the session watcher steps remember; nil until one
+	// of them runs (see observeState).
+	observe *observeScenario
+
 	// dissociate holds what the niwa dissociate steps remember; nil until
 	// one of them runs (see dissociateState).
 	dissociate *dissociateScenario
@@ -391,6 +395,11 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 			_ = f.Close()
 		}
 		s.heldLocks = nil
+		// A dispatch starts a session watcher that outlives the command, in
+		// every scenario that dispatches a Claude session. Kill this
+		// scenario's own, found by their working directory in its home, so
+		// none outlives the sandbox it watches.
+		killScenarioWatchers(s)
 		for i := len(s.cleanups) - 1; i >= 0; i-- {
 			s.cleanups[i]()
 		}
@@ -591,6 +600,7 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	// --- dispatch lifecycle: niwa dispatch provision/rollback and reaper
 	// reclamation, driven offline against the localGitServer with a fake claude ---
 	registerDispatchSteps(ctx)
+	registerObserveSteps(ctx)
 	registerDispatchInterruptSteps(ctx)
 	registerDispatchSpillSteps(ctx)
 	registerReapLossScanSteps(ctx)

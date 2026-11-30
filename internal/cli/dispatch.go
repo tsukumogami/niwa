@@ -1326,6 +1326,14 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	removeDispatchMarker(instancePath)
 	success = true
 
+	// Hand the session to the host's session watcher, which only observes
+	// and records; it takes only the agents whose listing it reads. Nothing
+	// here can fail the dispatch: the session is launched and mapped, and a
+	// watcher that didn't start costs only its record, said in one stderr
+	// line.
+	watchDispatchedSession(cmd.ErrOrStderr(), userHomeDir(), spec,
+		observerMarker(sessionID, dispatchID, workspaceRoot, instancePath, time.Now()))
+
 	// (12a) Say what this worker accepts from other sessions, and only now.
 	// Every failure above -- the launch, the capture, the mapping write --
 	// returns before this line, so it never describes a session that has no
