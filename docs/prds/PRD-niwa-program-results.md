@@ -14,7 +14,8 @@ goals: |
   sessions through niwa's own commands and read every answer, refusals
   included, in one versioned form. People at a terminal see exactly what they
   see today, and the existing machine-readable listings keep their shapes.
-upstream: docs/briefs/BRIEF-niwa-program-results.md
+absorbed:
+  - docs/briefs/BRIEF-niwa-program-results.md
 ---
 
 # PRD: Program-readable session results
@@ -22,6 +23,41 @@ upstream: docs/briefs/BRIEF-niwa-program-results.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-niwa-program-results](docs/briefs/BRIEF-niwa-program-results.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+**Why this exists.** niwa's session commands answer in sentences written for a
+person at a terminal. A program in front of niwa (a desktop front end, an
+editor extension, a script running workers overnight) has to pull a session's
+identity out of that prose and guess from an error's wording why a request
+failed, and the wording changes whenever it's made clearer for people. Some
+things such a program needs have no way in at all: stopping one session,
+seeing every session on the host, listing the workspaces niwa knows, checking
+a folder, and cleaning up one named session.
+
+**The outcome a user should get.** A developer building on niwa drives the
+whole life of a session through niwa's own commands and reads every answer,
+refusals included, as data in one form that names its own version. A refusal
+says what was asked for and why niwa said no, with a non-zero exit, the same
+way everywhere. A person at a terminal sees no difference, and the developer
+stops tracking niwa's wording.
+
+**Who it serves.** The developer of a desktop front end that starts, follows
+up and resumes sessions; the maintainer of an editor extension that shows
+every session on the host and stops one; the author of a script that checks a
+folder, runs workers unattended and cleans up after them; and, unchanged, the
+person at a terminal and the scripts already parsing niwa's existing listings.
+
+**Where it ends.** In: parseable results from dispatch, retask and resume;
+stopping one session; host-wide session and workspace listings; a folder
+check; single-session cleanup with an account of what was removed and kept;
+one refusal shape; and one versioned form with named room for two later
+additions. Out: the per-session facts read and workspace-creation progress
+(room left for both), changing where niwa learns which sessions exist, launch
+changes, changes to terminal text or existing parseable listings, and counting
+a follow-up niwa sends as a person's activity.
 
 ## Problem Statement
 
