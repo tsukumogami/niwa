@@ -100,13 +100,50 @@ want to clean up that one session and read back what was removed and what was
 kept, so that the script never touches another session or guesses at the
 outcome.
 
+**An overnight batch runs unattended.** As the author of a script that
+dispatches a dozen workers before leaving for the night, I want each detached
+dispatch to hand back the new session's identity, and a dispatch the script
+mistakenly asked to attach to be refused before it creates anything, so that in
+the morning the script can list, stop and clean up each worker by the identity
+it recorded.
+
 **A program asks about something that isn't there.** As any of these
 developers, holding a stale identifier after a person deleted a session by
 hand, I want stop, follow-up and cleanup requests for it to come back as the
 same parseable refusal naming the session, with a non-zero exit, so that my
 program marks the entry gone instead of showing an error nobody understands.
 
+**A person at a terminal and an existing integration see nothing new.** As a
+person who runs niwa by hand, or the author of a script that already parses
+`niwa list --json`, I want every command I use today to print what it prints
+today, so that this feature costs me nothing.
+
 ## Requirements
+
+### Terms
+
+These terms carry the requirements below.
+
+- **Session record**: niwa's per-session record in a workspace, one per
+  session, naming its instance. `niwa reap` and `niwa list` read these today.
+- **Launch record**: the record niwa writes when it dispatches a session, which
+  `niwa resume` uses to bring the session back.
+- **Exists**: whether the agent still holds the session, by the rule `niwa
+  reap` uses today, per agent. For Claude Code, the agent still lists the
+  session; for Codex, the session showed activity within the idle grace. An
+  agent niwa can't read gives "can't tell", never "exists".
+- **Running**: the session exists and its agent reports a live process for it,
+  whether it's mid-turn, idle or waiting on a person. A session that exists
+  with no live process is **stopped**.
+- **Unpushed work**: any loss `niwa destroy`'s check reports before removing an
+  instance today: uncommitted or untracked changes, commits no remote holds,
+  local-only or unlanded branches, stashes, detached commits, work in linked
+  worktrees, and any branch or repository the check couldn't verify.
+- **Settle bound**: the time retask waits for a stop to take effect today (15
+  seconds).
+- **Workspace in scope**: the workspace a command acts on. It's the workspace
+  the caller names explicitly, or, when none is named, the workspace that
+  contains the current directory.
 
 ### Functional: the shared form
 
@@ -117,183 +154,209 @@ program marks the entry gone instead of showing an error nobody understands.
   use. The design settles its exact spelling.
 - **R2. Versioning rules.** Adding a field to a document kind doesn't change
   its version. Removing a field, renaming it or changing what it means does.
-  Readers are expected to ignore fields they don't know, and the form says so
-  in its published description.
-- **R3. Opt-in only.** A command prints the parseable form only when the caller
+  Readers are expected to ignore fields they don't know.
+- **R3. A published reference.** niwa's documentation carries one reference
+  page for the form. It lists every document kind with its version and fields,
+  the closed set of reason words with what each means, and the versioning rules
+  in R2. The design writes its first version.
+- **R4. Opt-in only.** A command prints the parseable form only when the caller
   asks for it with a flag. The design names the flag; it follows the `--json`
-  spelling niwa's other commands already use.
-- **R4. Refusal shape.** When the parseable form was asked for and the command
+  spelling niwa's other commands already use. Every new command in this PRD
+  also has a human-readable output, which it prints when the flag isn't given.
+- **R5. Refusal shape.** When the parseable form was asked for and the command
   refuses, it prints a refusal document on standard output carrying what was
-  asked for (the session target or folder as given), a reason word from a
-  closed, published set that programs branch on, and human-readable detail that
-  isn't part of the contract. The human refusal line still goes to standard
-  error, and the exit code is non-zero.
-- **R5. Shared not-found answer.** A session target that matches nothing gets
-  the same reason word from every command in this PRD (retask, resume, stop
-  and cleanup), and a target that matches more than one session gets one shared
-  word for that too. Where retask already publishes a word for a case, the
-  shared set reuses it rather than adding a synonym.
-- **R6. Usage errors.** On the commands this PRD adds, a usage error (a missing
-  argument, an unknown flag) is told apart from a refusal by its exit code, and
-  with the parseable form asked for it also prints a refusal document whose
-  reason says it was a usage error.
-- **R7. One session identity.** Every document that describes a session (the
+  asked for (the session target or folder as given; for dispatch, which takes
+  no target, the workspace in scope), a reason word from the published set that
+  programs branch on, and human-readable detail that isn't part of the
+  contract. The human refusal line still goes to standard error.
+- **R6. Exit codes.** A success exits 0, and so does a request that finds its
+  work already done (a session already stopped, a record already gone). A
+  refusal exits 1. On the commands this PRD adds, a usage error (a missing or
+  empty argument, an unknown flag) exits with a code different from 1, and with
+  the parseable form asked for it also prints a refusal document whose reason
+  marks a usage error. dispatch, retask and resume keep the exit codes they use
+  today, with or without the flag.
+- **R7. Shared not-found answer.** A session target that matches nothing in the
+  workspace in scope gets the same reason word from retask, resume, stop and
+  cleanup, and a target that matches more than one session there gets one
+  shared word for that too. These are the words retask already publishes for
+  the two cases; the shared set adds no synonym for a case retask already names.
+- **R8. One session identity.** Every document that describes a session (the
   dispatch, retask, resume, stop and cleanup results and each row of the
   host-wide session listing) carries the same identity fields where they're
   known: dispatch id, session id, short id, session name, instance name,
-  instance path, workspace root and agent. A field that's unknown is reported
-  as absent, never guessed. The dispatch id is named as the identity that
-  survives a resume; the session id and short id can change.
-- **R8. Room for later documents.** The form names where two later features
-  fit without building them: a per-session facts read is another document kind
-  in the same form, and progress while niwa makes a workspace is a sequence of
-  documents in the same form, each one complete on its own, ending in the
-  command's ordinary result or refusal document.
+  instance path, workspace root and agent. A field whose value niwa doesn't
+  know is left out of the document, never filled with a guess or a null. The
+  dispatch id is the identity that survives a resume; the session id and short
+  id can change.
+- **R9. Room for later documents.** The reference page names where two later
+  features fit without building them: a per-session facts read is another
+  document kind in the same form, and progress while niwa makes a workspace is
+  a sequence of documents in the same form, each one complete on its own,
+  ending in the command's ordinary result or refusal document.
 
 ### Functional: dispatch, retask and resume
 
-- **R9. Dispatch result.** With the parseable form asked for, a successful
+- **R10. Dispatch result.** With the parseable form asked for, a successful
   `niwa dispatch` prints one result document carrying the session identity
-  (R7).
-- **R10. No terminal handover under the parseable form.** A dispatch that would
-  hand the caller's terminal to the session, or stream the worker's own output
-  on standard output, can't carry a parseable result. With the parseable form
-  asked for, such a request is refused before anything is created, with a
-  reason word saying a detached launch is needed. niwa never switches the
-  launch mode on the caller's behalf.
-- **R11. Dispatch that starts a worker but can't name it.** When a detached
+  (R8).
+- **R11. Only detached dispatches under the parseable form.** A dispatch that
+  isn't detached either hands the caller's terminal to the session (Claude Code)
+  or streams the worker's own output on standard output (a foreground Codex
+  launch), and neither can carry a parseable result. With the parseable form
+  asked for, any dispatch that isn't detached is refused before anything is
+  created, with a reason word saying a detached launch is needed. niwa never
+  switches the launch mode on the caller's behalf.
+- **R12. Dispatch that starts a worker but can't name it.** When a detached
   dispatch launches a worker but can't learn its session id, the parseable
-  refusal carries the identifiers niwa does know (at least the dispatch id and
-  the instance) and says the session id is unknown.
-- **R12. Retask result.** With the parseable form asked for, a successful
+  refusal carries the dispatch id, the instance name and the instance path,
+  leaves the session id out, and uses its own reason word.
+- **R13. Retask result.** With the parseable form asked for, a successful
   `niwa retask` prints one result document carrying the session identity and
   whether niwa stopped the worker before handing it the follow-up. A refusal
-  carries the state word retask already publishes.
-- **R13. Resume result.** With the parseable form asked for, a successful
+  carries the state word retask already publishes for that case.
+- **R14. Resume result.** With the parseable form asked for, a successful
   `niwa resume` prints one result document carrying the session identity as it
   stands after the resume (the new session id and short id when they changed),
   the session id it resumed from when that differs, whether niwa restored the
   instance, and the permission mode the session runs under. Under the parseable
-  form the instance-restore lines don't go to standard output.
-- **R14. Flagless output unchanged.** Without the flag, dispatch, retask and
+  form the instance-restore lines go to standard error instead of standard
+  output.
+- **R15. Flagless output unchanged.** Without the flag, dispatch, retask and
   resume behave and print byte-for-byte as they do today: the same standard
   output, the same standard error, the same refusal wording and the same exit
   codes.
 
 ### Functional: stop
 
-- **R15. Stop one session.** A new command stops one named session and leaves
+- **R16. Stop one session.** A new command stops one named session and leaves
   every other session running, including other sessions in the same instance.
   The design names the verb.
-- **R16. Stop targets.** Stop accepts the same six identifiers resume and retask
-  take (instance name, instance path, session id, session name, short id,
-  dispatch id), matched exactly and never by prefix. Any session the host-wide
-  session listing reports can be named by the identifiers that listing shows
-  for it, including a session that has a session record but no launch record.
-- **R17. Stop reports what it found.** The stop result says what state the
-  session was in before (running a turn, idle, waiting on a person, already
-  stopped), whether niwa issued a stop, and whether niwa saw the stop take
-  effect. A session that was already stopped is a success, not a refusal.
-- **R18. Stop refuses what it can't do safely.** Stop refuses, with a reason
-  word, when another session shares the short id it would stop by, when the
-  session's state can't be read, when the session's agent has no stop
-  operation, when another niwa command holds the session's instance, and when
-  the stop doesn't take effect in time.
-- **R19. Stop needs only what stopping needs.** Stop doesn't refuse a session
+- **R17. Stop targets.** Stop resolves its target in the workspace in scope. It
+  accepts the same six identifiers resume and retask take (instance name,
+  instance path, session id, session name, short id, dispatch id), matched
+  exactly and never by prefix. Every session the host-wide listing reports can
+  be named this way, including one that has a session record but no launch
+  record. Outside any workspace with none named, stop refuses with a reason
+  word saying so.
+- **R18. Stop reports what it found.** The stop result says what state the
+  session was in before (mid-turn, idle, waiting on a person, or stopped),
+  whether niwa issued a stop, and whether niwa saw the stop take effect. A
+  stopped session gives a success with no stop issued. A session that's
+  mid-turn or waiting on a person is stopped like an idle one.
+- **R19. Stop refuses what it can't do safely.** Stop refuses, with a distinct
+  reason word for each, when another session shares the short id it would stop
+  by, when the session's state can't be read, when the session's agent has no
+  stop operation, when another niwa command holds the lock on the session's
+  instance (the lock retask, resume, destroy and reap take today), and when the
+  stop hasn't taken effect within the settle bound.
+- **R20. Stop needs only what stopping needs.** Stop doesn't refuse a session
   because its dispatch profile, permission settings or saved launch options have
-  drifted since launch, because its transcript is gone, or because its instance
+  changed since launch, because its transcript is gone, or because its instance
   is gone.
 
 ### Functional: single-session cleanup
 
-- **R20. Clean up one named session.** A command cleans up one named session:
+- **R21. Clean up one named session.** A command cleans up one named session:
   it removes the session's instance, the agent's own entry for the session and
-  niwa's session record, and touches no other session. The design names the
+  the session record, and touches no other session. The design names the
   command and argues it against `niwa reap`'s current meaning.
-- **R21. Cleanup targets.** Cleanup accepts the same identifiers and matching as
-  stop (R16).
-- **R22. Cleanup refuses a running session.** A session that's still running
-  is refused with a reason word that points the caller at stop. Cleanup never
-  stops a session itself.
-- **R23. Cleanup protects unpushed work.** When the instance holds work that
-  hasn't been pushed, cleanup refuses and the refusal lists what would be lost,
-  unless the caller explicitly overrides. It never asks a question at a
+- **R22. Cleanup targets.** Cleanup resolves its target the same way stop does
+  (R17).
+- **R23. Cleanup refuses a running session.** A running session is refused with
+  a reason word that points the caller at stop. Cleanup never stops a session
+  itself.
+- **R24. Cleanup protects unpushed work.** When the instance holds unpushed
+  work, cleanup refuses and the refusal lists what would be lost, unless the
+  caller explicitly overrides. With the override, cleanup removes the instance
+  anyway and lists the loss in its result. It never asks a question at a
   terminal when the parseable form was asked for.
-- **R24. Cleanup honours the workspace's removal checks.** The workspace's
-  before-removal gate and niwa's existing removal safety checks apply to a
-  cleanup the way they apply to removing an instance today.
-- **R25. Shared instances.** When another session that's still live is mapped
-  to the same instance, cleanup refuses rather than removing an instance that
-  session is using.
-- **R26. Partial states.** Cleanup finishes the job when part of it is already
-  done: an instance that's already gone, an agent entry that's already removed,
-  or a session record that's already gone are each reported as already gone,
-  and the rest is removed.
-- **R27. An account of what was removed and kept.** The cleanup result lists
+- **R25. Cleanup honours the workspace's removal checks.** The workspace's
+  before-removal gate applies to a cleanup, and so does niwa's existing rule
+  that keeps an instance a live process is still using. A refusal names the
+  check that kept the instance.
+- **R26. Shared instances.** When another session's record names the same
+  instance and that session exists, cleanup refuses rather than remove an
+  instance the other session may come back to. A record whose session no longer
+  exists doesn't block cleanup, and cleanup leaves it in place for `niwa reap`.
+- **R27. Partial states.** Cleanup finishes the job when part of it is already
+  done: an instance, an agent entry or a session record that's already gone is
+  reported as already gone, and the rest is removed.
+- **R28. An account of what was removed and kept.** The cleanup result lists
   each record niwa holds for the session with what happened to it: the
   instance, the agent's session entry, the session record, the launch record,
-  the lineage entry and its authority copy, and the transcript, each marked
-  removed, already gone, or kept with a reason.
-- **R28. History stays.** Cleanup keeps the lineage entry, its authority copy
-  and the transcript, and reports them as kept.
+  the lineage entry and its authority copy, and the transcript. Each is marked
+  removed, already gone, kept with a reason, not applicable (an agent that keeps
+  no entry of its own), or failed with a reason.
+- **R29. History stays.** Cleanup keeps the launch record, the lineage entry,
+  its authority copy and the transcript, and reports each as kept.
+- **R30. A removal that fails partway.** When a removal step fails, cleanup
+  stops there, reports the failed record with its reason, reports what it
+  already removed, marks the rest not attempted, and exits 1 with a refusal
+  whose reason word says the cleanup is incomplete.
 
 ### Functional: listings and the folder check
 
-- **R29. Workspace listing.** A command lists the workspaces niwa's machine
-  registry knows, each with its registered name, its root path, its repository
-  count and its instance count.
-- **R30. The registry as it stands.** The workspace listing reports every
+- **R31. Workspace listing.** A command lists the workspaces niwa's machine
+  registry knows, ordered by name, each with its registered name, its root
+  path, its repository count and its instance count.
+- **R32. The registry as it stands.** The workspace listing reports every
   registry entry, stale ones included. An entry whose root is missing,
-  unreadable, or no longer holds a workspace appears with a reason word and no
-  counts, and doesn't fail the listing. The listing never edits or prunes the
-  registry. A machine with no global config lists no workspaces and exits 0.
-  Only a global config that can't be read or parsed fails the whole command.
-- **R31. Counts that need no network.** The instance count is the number of
-  instances in the workspace, counting the root itself when the workspace is a
-  single-instance layout. The repository count is the number of distinct
-  repositories recorded in the workspace's instances at their last apply. The
-  listing never contacts a forge and never needs a token.
-- **R32. Host-wide session listing.** A command lists every session niwa holds
-  a record for, across every workspace in the registry, one row per session,
-  each tagged with its workspace's name and root and carrying the session
-  identity (R7). A workspace registered under two names appears once.
-- **R33. Session rows tell the truth about what's gone.** Each row says whether
-  the session still exists by the same rule the reaper uses, per agent, and a
-  session whose instance is gone is still listed and marked so, since resume
-  can bring it back. A workspace whose records can't be read is reported with a
-  reason word rather than failing the listing.
-- **R34. Folder check.** A command checks whether one named folder holds a
+  unreadable, or no longer holds a workspace appears with a distinct reason word
+  for each case and no counts, and doesn't fail the listing. The listing never
+  edits or prunes the registry. A machine with no global config lists no
+  workspaces and exits 0. A global config that can't be read or parsed fails
+  the whole command with a refusal.
+- **R33. Counts that need no network.** The instance count is the number of
+  instances directly under the workspace root; a workspace whose root is itself
+  its only instance (a single-instance layout) counts 1. The repository count
+  is the number of distinct repository names recorded across the workspace's
+  instances at their last apply, and 0 when it has no instances. The listing
+  makes no network call and needs no token.
+- **R34. Host-wide session listing.** A command lists every session record in
+  every workspace in the registry, one row per record, ordered by workspace
+  root and then session id. Each row carries the session identity (R8) and the
+  registry names bound to its root. Workspaces are the same when their roots
+  resolve to the same real path, and such a workspace's sessions appear once.
+  A session whose record is gone, for instance after cleanup, isn't listed.
+- **R35. Two facts per row about what's gone.** Each row says whether the
+  session exists (yes, no, or can't tell) and, separately, whether its instance
+  is still on disk. A session whose instance is gone is still listed, since
+  resume can bring it back. A workspace whose session records can't be read is
+  reported with a reason word rather than failing the listing.
+- **R36. Folder check.** A command checks whether one named folder holds a
   valid workspace. Valid means the folder itself is a workspace root and its
-  workspace configuration reads and parses. The result names the folder, the
-  root and, when the root is registered, its registry name. Parse warnings
-  travel in the success result.
-- **R35. Folder check refusals.** An invalid folder gets a refusal naming the
-  folder, a reason word from a closed set, and a non-zero exit. The set tells
-  apart at least: a folder that doesn't exist, a folder that isn't a workspace,
-  a folder inside a workspace but not its root (naming that root), a
-  configuration that can't be read, and a configuration that doesn't parse or
-  validate.
+  workspace configuration reads, parses and passes niwa's configuration checks.
+  The result names the folder, the root and, when the root is registered, its
+  registry names. Configuration warnings travel in the success result.
+- **R37. Folder check refusals.** An invalid folder gets a refusal naming the
+  folder and a non-zero exit, with a distinct reason word for each of: a folder
+  that doesn't exist, a folder that isn't in any workspace, a folder inside a
+  workspace but not its root (the refusal names that root), a workspace left
+  mid-refresh, a configuration that can't be read, a configuration that isn't
+  valid syntax, and a configuration that fails niwa's checks.
 
 ### Non-functional
 
-- **R36. Existing shapes stay.** `niwa list --json`, `niwa create --json`,
+- **R38. Existing shapes stay.** `niwa list --json`, `niwa create --json`,
   `niwa worktree list --json` and `niwa onboard --json` keep their current
   shapes. The new listings arrive as new commands or flags, not as reshaped old
   ones.
-- **R37. Existing paths stay.** Stop and cleanup don't change what `niwa reap`,
+- **R39. Existing paths stay.** Stop and cleanup don't change what `niwa reap`,
   `niwa destroy`, `niwa retask` or `niwa dispatch` do for their current callers.
   They may share code with those commands only through changes that leave those
   commands' behaviour and output unchanged.
-- **R38. What a session runs stays.** No requirement here changes what a
+- **R40. What a session runs stays.** No requirement here changes what a
   dispatched, retasked or resumed session runs or how it's launched. A
   follow-up niwa sends still counts as niwa's activity, never a person's.
-- **R39. Read-only reads.** The workspace listing, the session listing and the
-  folder check write nothing, take no lock another command waits on, and
-  repair nothing: a workspace left mid-refresh is reported, not restored.
-- **R40. Nothing private leaks.** No result reports the environment values or
-  settings a launch record holds, and text taken from session records is
-  shape-checked before it's printed, as `niwa list` does today.
-- **R41. Cleanup and stop act on one session.** Neither runs the opportunistic
+- **R41. Read-only reads.** The workspace listing, the session listing and the
+  folder check write nothing, take no lock, and repair nothing: a workspace left
+  mid-refresh is reported, not restored.
+- **R42. Nothing private leaks.** No result reports the environment values or
+  settings a launch record holds. A value read from a session record that
+  doesn't have the shape its field expects (a session name with control
+  characters, say) is left out of the row rather than printed.
+- **R43. Cleanup and stop act on one session.** Neither runs the opportunistic
   reclaim pass other commands run, so neither touches another session's
   instance.
 
@@ -301,128 +364,167 @@ program marks the entry gone instead of showing an error nobody understands.
 
 ### Shared form
 
-- [ ] Every document R9 through R35 describe carries a document-kind name and a
-  version, and the published description of the form lists each kind with its
-  fields and states that readers should ignore unknown fields.
-- [ ] With the parseable form asked for, a refusal from each new command and
-  from retask and resume prints a refusal document on standard output with the
-  target as given, a reason word and detail, prints a human line on standard
-  error, and exits non-zero.
+- [ ] The reference page exists in niwa's docs, and every document kind and
+  reason word any command in this PRD emits appears on it; a test enumerates
+  the kinds and words the code can emit and fails when one is missing from the
+  page.
+- [ ] A test reads each document kind with one unknown field added and gets
+  the same values for every known field.
+- [ ] Every new command run without the flag prints human-readable text, not a
+  document; run with the flag it prints exactly one document on standard output.
+- [ ] With the parseable form asked for, a refusal from dispatch, retask,
+  resume and each new command prints a refusal document on standard output with
+  what was asked for, a reason word and detail, prints a human line on standard
+  error, and exits 1.
 - [ ] retask, resume, stop and cleanup given a target that matches nothing all
-  print the same reason word; given a target that matches two sessions, they
-  all print the same (different) reason word.
-- [ ] A new command run with an unknown flag exits with a code different from
-  its refusal exit code, and with the parseable form asked for prints a refusal
-  document whose reason marks a usage error.
-- [ ] The identity fields in a dispatch result, a stop result, a cleanup result
-  and a session-listing row for the same session have the same names and the
-  same values.
-- [ ] The published description of the form names the per-session facts read
-  as a future document kind and describes workspace-creation progress as a
-  sequence of complete documents ending in the ordinary result or refusal.
+  print the reason word retask publishes for an unknown target; given a target
+  that matches two sessions, they all print the word retask publishes for an
+  ambiguous target.
+- [ ] A new command run with an unknown flag, with a missing argument, or with
+  an empty target exits with a code other than 0 and 1, and with the parseable
+  form asked for prints a refusal document whose reason marks a usage error.
+- [ ] For one session, the identity fields in its dispatch, retask, resume,
+  stop and cleanup results and its session-listing row have the same names and
+  values, and a resume that changed the session id keeps the same dispatch id.
+- [ ] A session with no session name produces documents with no session-name
+  field at all.
+- [ ] The reference page names the per-session facts read as a future document
+  kind and describes workspace-creation progress as a sequence of complete
+  documents ending in the ordinary result or refusal.
 
 ### Dispatch, retask and resume
 
 - [ ] A detached dispatch with the parseable form asked for prints exactly one
   document on standard output, and it carries the dispatch id, session id,
   short id, instance name, instance path, workspace root and agent.
-- [ ] A dispatch with the parseable form asked for that would attach the
-  terminal or run the worker in the foreground is refused before any instance
-  is created, and no instance directory or launch record exists afterwards.
+- [ ] With the parseable form asked for, a Claude Code dispatch that isn't
+  detached and a Codex dispatch that runs in the foreground are each refused
+  with the detached-launch reason word, and no instance directory or launch
+  record exists afterwards.
 - [ ] A detached dispatch whose session id can't be learned prints a refusal
-  carrying the dispatch id and instance, with the session id absent.
-- [ ] A retask with the parseable form asked for prints one result carrying the
-  session identity and whether the worker was stopped first; a retask refused
-  as busy prints a refusal whose reason word is `busy`.
+  with its own reason word, carrying the dispatch id, instance name and instance
+  path and no session id field.
+- [ ] A retask with the parseable form asked for reports the worker as stopped
+  first when it was idle, and as not stopped when it was already stopped; a
+  retask refused as busy prints a refusal with retask's `busy` word.
 - [ ] A resume that comes back under a new session id prints a result whose
-  session id is the new one and which names the previous one; a resume that
-  restored the instance says so in the result and prints no restore lines on
-  standard output.
-- [ ] For dispatch, retask and resume, tests capture the flagless standard
-  output, standard error and exit code for a success and for at least one
-  refusal, and those captures match the output of the release before this
-  feature byte for byte.
+  session id is the new one, names the previous one, and states the permission
+  mode; a resume under the same id has no previous-session field. A resume that
+  restored the instance says so and prints the restore lines on standard error,
+  not standard output.
+- [ ] For dispatch, retask and resume, golden-file tests capture the flagless
+  standard output, standard error and exit code for a success and for the
+  unknown-target and busy refusals, with ids and paths fixed by the test, and
+  the captures recorded before the change match the output after it byte for
+  byte.
 
 ### Stop
 
 - [ ] Stopping one of two sessions in one workspace leaves the other one
-  running, and stopping one of two sessions mapped to the same instance leaves
-  the other one running.
-- [ ] Stop resolves a session by each of the six identifiers, and resolves a
-  session that has a session record but no launch record.
-- [ ] Stopping an idle session reports its prior state, that a stop was issued,
-  and that it took effect; stopping it again succeeds and reports it was
-  already stopped with no stop issued.
-- [ ] Stop refuses with a distinct reason word when another session shares the
-  target's short id, when the agent has no stop operation, and when another
-  niwa command holds the instance, and in each case the session's state is
-  unchanged.
-- [ ] Stop succeeds on a session whose dispatch profile has changed since
-  launch and on a session whose instance has been removed.
+  running, and stopping one of two sessions in the same instance leaves the
+  other one running.
+- [ ] Stop resolves a session by each of the six identifiers, resolves a session
+  that has a session record but no launch record, and refuses a prefix of a
+  session id as an unknown target.
+- [ ] Stopping an idle session, a mid-turn session and a session waiting on a
+  person each reports its prior state, that a stop was issued and that it took
+  effect; stopping it again exits 0 and reports it stopped with no stop issued.
+- [ ] Stop refuses with a distinct reason word, and leaves the session's state
+  unchanged, when another session shares the target's short id, when the
+  agent's state for the session can't be read, when the session is a Codex
+  session, and when a test holds the instance lock.
+- [ ] A stop that hasn't taken effect within the settle bound is refused with
+  its own reason word.
+- [ ] Stop succeeds on a session whose dispatch profile, permission settings or
+  saved launch options changed since launch, on a session whose transcript was
+  removed, and on a session whose instance was removed.
+- [ ] Run outside any workspace with none named, stop refuses with its own
+  reason word.
 
 ### Single-session cleanup
 
 - [ ] Cleaning up a stopped session with no unpushed work removes its instance,
-  its agent entry and its session record, keeps its lineage entry, authority
-  copy and transcript, and leaves every other session's instance and records in
-  place.
-- [ ] Cleanup of a running session is refused with a reason word that points at
-  stop, and nothing is removed.
-- [ ] Cleanup of an instance with unpushed commits is refused with the commits
-  listed and nothing removed, and succeeds when the explicit override is given.
-- [ ] Cleanup with the parseable form asked for never prompts, even when
-  standard input is a terminal.
+  its agent entry and its session record, reports the launch record, lineage
+  entry, authority copy and transcript as kept, and leaves every other session's
+  instance and records byte-identical.
+- [ ] Cleanup of a running session (idle with a live process, or mid-turn) is
+  refused with a reason word that points at stop, and nothing is removed.
+- [ ] Cleanup of an instance with unpushed commits, and of one with uncommitted
+  changes, is refused with the loss listed and nothing removed; with the
+  override it removes the instance and lists the loss in the result.
+- [ ] With the parseable form asked for and standard input a terminal, cleanup
+  of an instance with unpushed work exits without reading standard input.
 - [ ] A workspace before-removal gate that refuses keeps the instance, and the
-  refusal names the gate.
-- [ ] Cleanup is refused when another live session is mapped to the same
-  instance.
-- [ ] Cleanup of a session whose instance is already gone removes its session
-  record and agent entry and reports the instance as already gone.
-- [ ] The cleanup result lists the instance, agent entry, session record, launch
-  record, lineage entry, authority copy and transcript, each with an outcome.
-- [ ] Running cleanup leaves another session's instance whose session was
-  deleted in place; only `niwa reap` reclaims it.
+  refusal names the gate; a live process running inside the instance keeps it,
+  and the refusal says so.
+- [ ] Cleanup is refused when another existing session's record names the same
+  instance, and succeeds when that other session no longer exists, leaving its
+  record in place.
+- [ ] Cleanup of a session whose instance is already gone, of one whose agent
+  entry is already gone, and of one whose session record is already gone each
+  removes what remains and reports the missing item as already gone.
+- [ ] Cleanup of a Codex session reports its agent entry as not applicable.
+- [ ] When a test makes the instance removal fail, cleanup exits 1 with the
+  incomplete-cleanup reason word, the instance marked failed, the steps before
+  it marked done and the steps after it marked not attempted.
+- [ ] Neither stop nor cleanup removes another session's instance whose session
+  was deleted; it stays until `niwa reap` runs.
 
 ### Listings and the folder check
 
-- [ ] The workspace listing reports each registry entry with its name, root,
-  repository count and instance count, and a single-instance workspace reports
-  an instance count of 1.
-- [ ] A registry entry whose root was deleted appears with a reason word and no
-  counts, the other entries are still listed, the command exits 0, and the
-  global config is byte-identical afterwards.
-- [ ] With no global config file, the workspace listing prints an empty listing
-  and exits 0.
-- [ ] The workspace listing succeeds with the network unavailable.
+- [ ] The workspace listing reports each registry entry in name order with its
+  name, root, repository count and instance count; a single-instance workspace
+  reports 1 instance, a workspace with no instances reports 0 repositories, and
+  two instances recording the same repository count it once.
+- [ ] Registry entries whose root was deleted, whose root can't be read, and
+  whose root no longer holds a workspace each appear with their own reason word
+  and no counts, the other entries are still listed, the command exits 0, and
+  the global config is byte-identical afterwards.
+- [ ] With no global config file the workspace listing prints an empty listing
+  and exits 0; with a global config that isn't valid syntax it prints a refusal
+  and exits 1.
+- [ ] With all outbound network access blocked, the workspace listing prints
+  the same result as with it allowed.
 - [ ] The session listing on a host with two registered workspaces lists the
-  sessions of both, each row naming its workspace, and a workspace registered
-  under two names lists its sessions once.
-- [ ] A session whose instance was removed still appears in the session listing,
-  marked as having no instance.
-- [ ] The folder check on a workspace root prints a result naming the root and
-  exits 0; on an instance folder inside that workspace it refuses, names the
-  root, and exits non-zero.
-- [ ] The folder check gives distinct reason words for a missing folder, a
-  folder with no workspace, a configuration that can't be read and a
-  configuration that doesn't parse.
-- [ ] The folder check on a workspace left mid-refresh refuses with its own
-  reason word, and the workspace's files are unchanged afterwards.
+  sessions of both in root-then-session-id order, each row naming its
+  workspace, and a workspace registered under two names lists its sessions once
+  with both names on each row.
+- [ ] A Claude Code session the agent no longer lists shows as not existing, and
+  a Codex session past the idle grace shows as not existing; a session whose
+  instance was removed shows as existing with no instance.
+- [ ] A workspace whose session-record directory can't be read appears with a
+  reason word, and the other workspaces' sessions are still listed.
+- [ ] A session record whose session name holds a control character is listed
+  without a session-name field.
+- [ ] The folder check on a registered workspace root prints a result naming the
+  root and its registry names and exits 0, and a configuration with a warning
+  carries the warning in that result; on an instance folder inside that
+  workspace it refuses, names the root, and exits 1.
+- [ ] The folder check gives a distinct reason word for each refusal case R37
+  lists.
+- [ ] The workspace listing, the session listing and the folder check, run
+  against a workspace left mid-refresh and while a test holds every niwa lock,
+  finish without waiting, and leave every file under the workspace root and the
+  global config byte-identical.
 
 ### Unchanged behaviour
 
 - [ ] `niwa list --json`, `niwa create --json`, `niwa worktree list --json` and
   `niwa onboard --json` produce the same shape as before for the same input.
-- [ ] `niwa reap`'s and `niwa destroy`'s existing tests pass unchanged.
-- [ ] No result printed by any command in this PRD contains a launch record's
-  environment values or settings.
+- [ ] The existing tests for `niwa reap`, `niwa destroy`, `niwa retask` and
+  `niwa dispatch` pass without changes to their assertions.
+- [ ] A launch record seeded with sentinel environment values and settings
+  never shows those values in the output of any command in this PRD.
+- [ ] A dispatch with the parseable form asked for writes the same launch record
+  and starts the worker with the same arguments as the same dispatch without it.
 
 ## Out of Scope
 
 - **A per-session facts read** (what state a session is in, what it's waiting
-  on, since when, why it stopped, and any mode set from outside). R8 leaves room
+  on, since when, why it stopped, and any mode set from outside). R9 leaves room
   for it; this feature doesn't build it.
 - **Step-by-step progress while niwa makes a workspace**, per repository with
-  retries. R8 leaves room for it; this feature doesn't build it.
+  retries. R9 leaves room for it; this feature doesn't build it.
 - **Changing where niwa learns which sessions exist.** The session listing
   reads niwa's own session records. Reading the agent's own session listing as
   a source is a separate change.
@@ -431,6 +533,8 @@ program marks the entry gone instead of showing an error nobody understands.
 - **Terminal text.** Nothing here changes what people read at a terminal, and
   nothing reshapes a machine-readable listing programs already parse.
 - **A follow-up niwa sends counting as a person's activity.** It stays niwa's.
+- **Host-wide target resolution.** Stop and cleanup act within one workspace; a
+  program takes the workspace root from the listing row and names it.
 - **Filtering the session listing.** The listing returns every session; a
   program filters what it shows.
 - **Workspaces niwa never registered.** A workspace made without registering it
@@ -456,27 +560,36 @@ program marks the entry gone instead of showing an error nobody understands.
 **Opt-in, additive flags instead of a new default.** The parseable form is
 asked for with a flag on each command, and without it every command behaves and
 prints byte-identically, refusal wording and exit codes included. A program
-gets a stable contract; a person sees nothing new. The alternative of making the
-parseable form the default would have broken every script and person relying
-on today's text.
+gets a stable contract; a person sees nothing new. Making the parseable form the
+default would have broken every script and person relying on today's text.
 
 **Refusals on standard output under the flag.** Most niwa commands print
 nothing on standard output when they fail. Under the parseable form, a refusal
 goes to standard output as a document and the human line stays on standard
 error, so a program reads one stream for both outcomes. `niwa onboard --json`
-already does this; the rest of the parseable commands will follow it rather than
-make a program parse standard error.
+already does this; the rest of the parseable commands follow it rather than make
+a program parse standard error.
+
+**Exit code 1 for every refusal.** A distinct exit code per reason would
+duplicate the reason word and, on dispatch, retask and resume, change what a
+flagless caller sees. The reason word is what a program branches on; the exit
+code only says success, refusal or usage error.
 
 **Reason words reuse retask's.** retask already publishes a closed set of state
-words that scripts rely on. Reusing them for not-found and ambiguous targets,
-rather than coining new words, means one vocabulary across retask, resume, stop
+words that scripts rely on. Reusing them for unknown and ambiguous targets,
+rather than coining new words, keeps one vocabulary across retask, resume, stop
 and cleanup.
 
 **A dispatch that would take over the terminal is refused, not converted.**
-Under the parseable form a dispatch that would attach the caller's terminal, or
-stream the worker's output, is refused with a reason asking for a detached
-launch. Silently switching to a detached launch would change how the session is
-launched, which this feature promises not to do.
+Under the parseable form a dispatch that isn't detached is refused with a reason
+asking for a detached launch. Switching to a detached launch on the caller's
+behalf would change how the session is launched, which this feature promises
+not to do.
+
+**Stop and cleanup act within one workspace.** Instance names and short ids are
+unique only inside a workspace, so a host-wide lookup would turn ordinary names
+into collisions. Each session-listing row carries its workspace root, so a
+program names the workspace and the session together.
 
 **Stop doesn't re-validate the launch.** resume and retask check the session's
 dispatch profile, permission settings and saved options against the current
@@ -486,14 +599,19 @@ a session nobody can stop through niwa.
 
 **Stop stops a busy session.** retask refuses a busy worker unless told to
 interrupt, because a follow-up would cut off the turn in progress. A caller who
-asks for a stop wants exactly that, so stop doesn't need the extra flag. It does
-keep retask's refusal when another session shares the short id, since a stop by
-that id could reach the wrong session.
+asks for a stop wants exactly that, so stop needs no extra flag. It keeps
+retask's refusal when another session shares the short id, since a stop by that
+id could reach the wrong session.
 
 **Cleanup refuses a running session instead of stopping it.** Stop and cleanup
 are separate requests, and a program that wants both asks for both. Folding a
 stop into cleanup would make cleanup's result depend on whether a stop took
-effect, and would make an accidental cleanup end live work.
+effect, and would let an accidental cleanup end live work.
+
+**Unpushed work means what destroy already checks.** Defining a narrower set
+for cleanup would let it delete work `niwa destroy` protects. Reusing destroy's
+loss check keeps one definition, and the explicit override is the program's
+equivalent of destroy's forced removal.
 
 **Cleanup keeps the launch record, the lineage entry and the transcript.** The
 lineage entry and its authority copy are niwa's permanent history of who
@@ -504,9 +622,8 @@ these were kept.
 
 **Cleanup is its own command, not a change to reap.** `niwa reap` reclaims
 instances whose session was already deleted, and current callers depend on that
-rule. A targeted cleanup removes a session that may not be deleted yet, so it
-must not change what reap does for its callers. The design picks the name and
-says why.
+rule. A targeted cleanup removes a session that may still exist, so it must not
+change what reap does for its callers. The design picks the name and says why.
 
 **The listings report the registry as it is.** niwa never removes registry
 entries, and this feature doesn't start. A stale entry is shown with a reason
