@@ -1,0 +1,186 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/watch"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+// jobStateRead is one read of a session's job state: what
+// readJobStateChecked returned for it.
+type jobStateRead struct {
+	State jobState
+	Err   error
+}
+
+// jobStateReadKind is how a job state read turned out.
+type jobStateReadKind int
+
+const (
+	// jobStateReadable: the job state was read and names the session.
+	jobStateReadable jobStateReadKind = iota
+	// jobStateMissing: the job entry is gone.
+	jobStateMissing
+	// jobStateUnreadable: a job entry is there but can't be trusted or
+	// decoded.
+	jobStateUnreadable
+)
+
+// workerActivity is what a worker is doing, as its listing row and job state
+// read together.
+type workerActivity int
+
+const (
+	// activityUnread: the job state couldn't be read, so no activity was.
+	activityUnread workerActivity = iota
+	// activityAwaitingInput: the job state holds a pending block or a need
+	// for an answer.
+	activityAwaitingInput
+	// activityUnknownStatus: Claude Code's listing reports a status that is
+	// neither busy nor idle.
+	activityUnknownStatus
+	// activityBusy: the worker is in the middle of a turn, by the listing's
+	// status or by its job state.
+	activityBusy
+	// activityAttached: the job state reads blocked, the classifier's
+	// awaiting-a-human class.
+	activityAttached
+	// activityIdle: the job state reads detached and idle.
+	activityIdle
+	// activityUnrecognized: the job state's fields read as none of the
+	// above.
+	activityUnrecognized
+)
+
+// workerObservation is what one listing and one job state read say about a
+// worker. It holds facts only: what each verb does about them is the verb's
+// own policy.
+type workerObservation struct {
+	// Listed is whether Claude Code lists the session, and Row its row when
+	// it does.
+	Listed bool
+	Row    claudeSessionRow
+	// SharedShortID is whether Claude Code lists the mapped short id for a
+	// session other than this one, so a verb taking that id could reach
+	// another session.
+	SharedShortID bool
+	// ShortIDMatches is whether the session is listed under the mapped short
+	// id.
+	ShortIDMatches bool
+	// LiveProcess is whether the listing reports a live process for the
+	// session: a pid or a status.
+	LiveProcess bool
+	// JobStateKind is how the job state read turned out, JobState the state
+	// read when it is readable, and JobStateErr the read's error otherwise.
+	JobStateKind jobStateReadKind
+	JobState     jobState
+	JobStateErr  error
+	// JobStopped is whether the job state reads stopped, so a caller can tell
+	// a stopped job from one whose state can't be read.
+	JobStopped bool
+	// JobActivity is the job state projected for the activity classifier,
+	// set when the job state is readable.
+	JobActivity watch.JobActivity
+	// Activity is what the worker is doing, from the listing's status and the
+	// job state; activityUnread when the job state isn't readable.
+	Activity workerActivity
+	// Strays are the other sessions rooted at the instance.
+	Strays []claudeSessionRow
+}
+
+// observeWorker reads what rows and js say about the session m names. m's
+// SessionID and Handle name the session and its short id, and its
+// InstancePath, which must be one niwa derived, is where stray sessions are
+// looked for. It refuses nothing and names no verb.
+func observeWorker(rows []claudeSessionRow, js jobStateRead, m workspace.SessionMapping) workerObservation {
+	var obs workerObservation
+	for _, x := range rows {
+		if x.ID == m.Handle && x.SessionID != m.SessionID {
+			obs.SharedShortID = true
+			break
+		}
+	}
+	obs.Row, obs.Listed = findSessionRow(rows, m.SessionID)
+	obs.ShortIDMatches = obs.Listed && obs.Row.ID == m.Handle
+	obs.LiveProcess = obs.Listed && obs.Row.running()
+
+	switch {
+	case js.Err == nil:
+		obs.JobStateKind = jobStateReadable
+		obs.JobState = js.State
+		obs.JobStopped = js.State.State == "stopped"
+		obs.JobActivity = jobActivityFromState(js.State)
+		obs.Activity = activityOf(obs.Row.Status, obs.JobActivity)
+	case errors.Is(js.Err, fs.ErrNotExist):
+		obs.JobStateKind = jobStateMissing
+		obs.JobStateErr = js.Err
+	default:
+		obs.JobStateKind = jobStateUnreadable
+		obs.JobStateErr = js.Err
+	}
+
+	obs.Strays = sessionsRootedAtInstance(rows, m.InstancePath, m.SessionID)
+	return obs
+}
+
+// activityOf reads a worker's activity from its listing status and its job
+// state. A pending question in the job state comes first. The listing's own
+// status counts on its own after that: a worker Claude Code reports busy is
+// busy even when its job state reads idle, and a status other than busy or
+// idle is reported as such. Only an empty or idle status leaves the answer to
+// the job state's classifier.
+func activityOf(status string, act watch.JobActivity) workerActivity {
+	if act.AwaitingInput {
+		return activityAwaitingInput
+	}
+	switch {
+	case status == "busy":
+		return activityBusy
+	case status != "" && status != "idle":
+		return activityUnknownStatus
+	}
+	switch watch.ClassifySessionActivity(act) {
+	case watch.ActivityDetachedIdle:
+		return activityIdle
+	case watch.ActivityAttached:
+		return activityAttached
+	case watch.ActivityBusy:
+		return activityBusy
+	}
+	return activityUnrecognized
+}
+
+// The outcomes of waiting for a stopped session's row to settle.
+type waitResult int
+
+const (
+	waitSettled waitResult = iota
+	waitGone
+	waitTimedOut
+)
+
+// waitSessionStopped polls list until the row for sessionID, under shortID,
+// shows no pid and no status (settled), is gone or listed under another short
+// id (gone), or bound passes or ctx ends (timed out). A listing that fails is
+// polled again. It sleeps poll between listings.
+func waitSessionStopped(ctx context.Context, list func(context.Context) ([]claudeSessionRow, error), sessionID, shortID string, bound, poll time.Duration) waitResult {
+	deadline := time.Now().Add(bound)
+	for {
+		if rows, err := list(ctx); err == nil {
+			row, ok := findSessionRow(rows, sessionID)
+			if !ok || row.ID != shortID {
+				return waitGone
+			}
+			if !row.running() {
+				return waitSettled
+			}
+		}
+		if !time.Now().Before(deadline) || retaskSleep(ctx, poll) != nil {
+			return waitTimedOut
+		}
+	}
+}

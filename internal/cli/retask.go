@@ -639,8 +639,9 @@ func (r *retaskRun) checkBuild() (retaskResult, error) {
 	return r.res, nil
 }
 
-// classify is step 3: the worker's row and job state, read into a state or
-// a refusal, then the stray check.
+// classify is step 3: the worker's row and job state, observed, then
+// retask's policy over the observation: a state or a refusal, then the stray
+// check.
 func (r *retaskRun) classify(rows []claudeSessionRow) (workerSnapshot, retaskResult, error) {
 	v := r.v
 	snap := workerSnapshot{View: v}
@@ -649,69 +650,61 @@ func (r *retaskRun) classify(rows []claudeSessionRow) (workerSnapshot, retaskRes
 		return snap, res, err
 	}
 
+	js, jsErr := readJobStateChecked(r.jobsDir, v.SessionID)
+	obs := observeWorker(rows, jobStateRead{State: js, Err: jsErr}, workspace.SessionMapping{
+		SessionID:    v.SessionID,
+		Handle:       v.ShortID,
+		InstancePath: v.InstancePath,
+	})
+
 	// Another session listed under the mapped short id would be the one a
 	// stop by that id reaches, so it refuses before anything else.
-	for _, x := range rows {
-		if x.ID == v.ShortID && x.SessionID != v.SessionID {
-			return fail(retaskStateUnknown, "Claude Code lists short id %s for a session other than %s, so a stop by that id could reach the wrong session", v.ShortID, v.SessionID)
-		}
+	if obs.SharedShortID {
+		return fail(retaskStateUnknown, "Claude Code lists short id %s for a session other than %s, so a stop by that id could reach the wrong session", v.ShortID, v.SessionID)
 	}
-	row, listed := findSessionRow(rows, v.SessionID)
-	js, jsErr := readJobStateChecked(r.jobsDir, v.SessionID)
 	switch {
-	case !listed && jsErr != nil && errors.Is(jsErr, fs.ErrNotExist):
+	case !obs.Listed && obs.JobStateKind == jobStateMissing:
 		return fail(retaskJobEntryGone, "Claude Code no longer lists session %s; a worker whose job entry is gone is niwa resume's: niwa resume %s <prompt>", v.SessionID, shellToken(r.target))
-	case !listed:
+	case !obs.Listed:
 		return fail(retaskStateUnknown, "Claude Code doesn't list session %s, but its job state is still there", v.SessionID)
-	case jsErr != nil && errors.Is(jsErr, fs.ErrNotExist):
+	case obs.JobStateKind == jobStateMissing:
 		return fail(retaskStateUnknown, "Claude Code lists session %s but holds no job state for it", v.SessionID)
-	case jsErr != nil:
-		return fail(retaskStateUnknown, "the job state of session %s can't be used: %v", v.SessionID, jsErr)
+	case obs.JobStateKind == jobStateUnreadable:
+		return fail(retaskStateUnknown, "the job state of session %s can't be used: %v", v.SessionID, obs.JobStateErr)
 	}
-	if row.ID != v.ShortID {
+	if !obs.ShortIDMatches {
 		return fail(retaskStateUnknown, "Claude Code lists session %s under a short id other than the mapped %s", v.SessionID, v.ShortID)
 	}
-	act := jobActivityFromState(js)
-	snap.Row, snap.Activity = row, act
+	snap.Row, snap.Activity = obs.Row, obs.JobActivity
 
-	if act.AwaitingInput {
-		return fail(retaskAwaitingInput, "session %s is waiting for an answer; attach to it with claude attach %s", v.SessionID, v.ShortID)
-	}
 	// The row's own status counts on its own: a worker Claude Code reports
-	// busy is busy even when its job state reads idle.
-	busy := false
-	switch {
-	case row.Status == "busy":
-		busy = true
-	case row.Status != "" && row.Status != "idle":
-		return fail(retaskStateUnknown, "Claude Code reports session %s as %s, which retask doesn't act on", v.SessionID, strconv.Quote(sanitizeRemovalGateText(row.Status, 40)))
+	// busy is busy even when its job state reads idle (see activityOf).
+	switch obs.Activity {
+	case activityAwaitingInput, activityAttached:
+		return fail(retaskAwaitingInput, "session %s is waiting for an answer; attach to it with claude attach %s", v.SessionID, v.ShortID)
+	case activityUnknownStatus:
+		return fail(retaskStateUnknown, "Claude Code reports session %s as %s, which retask doesn't act on", v.SessionID, strconv.Quote(sanitizeRemovalGateText(obs.Row.Status, 40)))
+	case activityBusy, activityIdle:
 	default:
-		switch watch.ClassifySessionActivity(act) {
-		case watch.ActivityDetachedIdle:
-		case watch.ActivityAttached:
-			return fail(retaskAwaitingInput, "session %s is waiting for an answer; attach to it with claude attach %s", v.SessionID, v.ShortID)
-		case watch.ActivityBusy:
-			busy = true
-		default:
-			return fail(retaskStateUnknown, "the job state of session %s doesn't read as idle", v.SessionID)
-		}
+		return fail(retaskStateUnknown, "the job state of session %s doesn't read as idle", v.SessionID)
 	}
+	busy := obs.Activity == activityBusy
 	switch {
 	case busy && !r.c.Interrupt:
 		return fail(retaskBusy, "session %s is in the middle of a turn; retask hands a worker its next task once it is idle and doesn't queue one. If the turn is stuck, niwa retask --interrupt %s <prompt> stops it and wakes the session in place", v.SessionID, shellToken(r.target))
-	case busy && !row.running():
+	case busy && !obs.LiveProcess:
 		// Only a live process has a turn to stop.
 		return fail(retaskStateUnknown, "session %s reads as busy but Claude Code shows no live process for it", v.SessionID)
 	case busy:
 		snap.State = liveBusy
-	case row.running():
+	case obs.LiveProcess:
 		snap.State = liveIdle
 	default:
 		snap.State = stoppedWithEntry
 	}
 
-	if strays := sessionsRootedAtInstance(rows, v.InstancePath, v.SessionID); len(strays) > 0 {
-		return fail(retaskStraySession, "%s; retask doesn't act on an instance holding a session it didn't dispatch, and leaves that session alone", strayNames(strays))
+	if len(obs.Strays) > 0 {
+		return fail(retaskStraySession, "%s; retask doesn't act on an instance holding a session it didn't dispatch, and leaves that session alone", strayNames(obs.Strays))
 	}
 	return snap, r.res, nil
 }
@@ -746,33 +739,13 @@ func (r *retaskRun) checkOptionsAndPolicy(snap *workerSnapshot) (retaskResult, e
 	return r.res, nil
 }
 
-// The outcomes of waiting for a stopped session's row to settle.
-type waitResult int
-
-const (
-	waitSettled waitResult = iota
-	waitGone
-	waitTimedOut
-)
-
 // waitStopped polls the listing until the row for sessionID, under short,
-// shows no pid and no status, or is gone, or the settle bound passes.
+// shows no pid and no status, or is gone, or the settle bound passes. The
+// listing goes through the seam on every poll, so a test that swaps the seam
+// is read at each one.
 func (r *retaskRun) waitStopped(sessionID, short string) waitResult {
-	deadline := time.Now().Add(retaskSettleBound)
-	for {
-		if rows, err := listClaudeSessionsFunc(r.ctx); err == nil {
-			row, ok := findSessionRow(rows, sessionID)
-			if !ok || row.ID != short {
-				return waitGone
-			}
-			if !row.running() {
-				return waitSettled
-			}
-		}
-		if !time.Now().Before(deadline) || retaskSleep(r.ctx, retaskSettlePoll) != nil {
-			return waitTimedOut
-		}
-	}
+	list := func(ctx context.Context) ([]claudeSessionRow, error) { return listClaudeSessionsFunc(ctx) }
+	return waitSessionStopped(r.ctx, list, sessionID, short, retaskSettleBound, retaskSettlePoll)
 }
 
 // finalReread is step 7: the worker is still listed and stopped, nothing else
