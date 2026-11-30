@@ -71,7 +71,24 @@ Each later step adds one visible answer on top of that path. The refusal grows a
 
 ### Step 3: --skip-admission launches past the floor and says so
 
-Under the floor `niwa dispatch --skip-admission` launches and prints the `admission bypassed` line; over the floor the flag prints nothing extra; the refusal names the flag.
+**Goal**: Someone whose launch the floor would refuse can still launch on purpose, and the output says the floor was bypassed. `niwa dispatch` gains a `--skip-admission` flag. The check still reads: under the floor the launch prints one bypass line on stderr and goes ahead, and over the floor the flag changes nothing. The refusal names the flag as its way to launch anyway. Steps 1 and 2 left the check in `admitLaunch` (`internal/cli/admission_gate.go`), called from `internal/cli/dispatch.go`, which returns `admission.RefusalText` followed by the way-out block as the dispatch error. The flag is read there. `niwa create` gets the same flag in step 5, and the record of a bypass comes in step 8.
+
+**Acceptance Criteria**:
+
+- [ ] `niwa dispatch --help` lists `--skip-admission`
+- [ ] With `[global.admission] disk_floor_gib = 1000000` in the machine config, `niwa dispatch --skip-admission "x"` exits 0, creates its instance as a dispatch over the floor does, and prints on stderr exactly one line `niwa: admission bypassed (--skip-admission): disk N.N GiB available, floor 1000000 GiB`, with the reading at one decimal as in the refusal
+- [ ] The bypass line is the only admission output: no refusal, no way-out block, and the verdict-only pass doesn't run
+- [ ] With no floor set and more than 15 GiB free, `niwa dispatch --skip-admission "x"` prints no admission output on stderr or stdout and behaves as `niwa dispatch "x"` does
+- [ ] A refused dispatch (no flag, under the floor) ends with the line `launch anyway: add --skip-admission`, after the way-out block and after the workspace's `way_out` hint when one is set
+- [ ] When the reading fails, `--skip-admission` changes nothing: the skip line prints once and the launch goes ahead
+- [ ] No environment variable or config key turns the bypass on: it comes only from the flag on the command line
+- [ ] A functional scenario forces the floor with `disk_floor_gib = 1000000`, runs `niwa dispatch --skip-admission x --detach` and asserts exit 0, the bypass line and the new instance; the refusal scenario asserts the `launch anyway: add --skip-admission` line
+
+**Check**: In a scratch workspace, with a niwa built from this branch, set `[global.admission] disk_floor_gib = 1000000` in the machine config. Run `niwa dispatch "x"` and see the refusal end with `launch anyway: add --skip-admission`. Run `niwa dispatch --skip-admission "x"`: it exits 0, stderr has the one `admission bypassed` line naming the reading and the 1000000 GiB floor, there's no way-out block, and `niwa list` shows the new instance. Remove the floor setting, confirm more than 15 GiB is free, and run `niwa dispatch --skip-admission "x"`: no admission output. Run the new functional scenario and the admission unit tests.
+
+**Dependencies**: Step 2
+
+**Files**: `internal/cli/admission_gate.go`, `internal/cli/dispatch.go`, `internal/admission/`, `internal/cli/admission_wayout.go`, `test/functional/features/launch-admission.feature`
 
 ### Step 4: The floor resolves across levels, can be turned off, and fails open
 
