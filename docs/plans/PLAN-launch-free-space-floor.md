@@ -168,7 +168,59 @@ Each later step adds one visible answer on top of that path. The refusal grows a
 
 ### Step 7: The SessionStart provisioner warns and still provisions under the floor
 
-Under the floor a background session started at the workspace root gets its instance and its session-start context carries the admission warning.
+**Goal**: Under the floor a background session started at the workspace root gets its instance, and its session-start context carries the admission warning. The hook never refuses. Steps 1 to 6 left the check's shared resolution in `internal/cli/admission_gate.go`. `readAdmission(w, gc, workspaceRoot)` resolves the floor (machine `[global.admission] disk_floor_gib`, else workspace `[session.admission] disk_floor_gib`, else 15 GiB) and the off switch. It takes the reading, prints the one skip line to `w` on a failed reading, and returns the first short verdict. `admitLaunch` (dispatch, create) and `admitWatchStage` (watch) both sit on it.
+
+In `internal/cli/instance_from_hook.go`, `runInstanceHookStart` returns early for a session with a dispatch-written mapping and for a declined guard. Otherwise it calls `provisionInstanceFunc` and writes `buildSessionStartInjection`'s JSON to stdout, which is the only channel that reaches the session. Under the floor the hook adds a warning to that context and provisions as before. It prints no refusal block, runs no verdict pass, takes no reap lock and has no `--skip-admission`.
+
+This step also gives the functional suite a sandbox machine floor that no runner reaches. Today every dispatch and create scenario reads the runner's real free space against the 15 GiB default, because the sandbox (`test/functional/steps_test.go:145-150`) writes no machine config. A runner with less than 15 GiB free would refuse them all.
+
+The step lands as two commits, in this order. The first is the functional sandbox's floor alone: the seed, the merge helper and the writers that use it, the four replaced bodies, the new functional lines and the guide note, with no hook code. Everything after it depends on that commit, and it can be read and reverted by itself. The second commit adds the hook's check, its warning, the `Error()` fix and their tests.
+
+**Acceptance Criteria**:
+
+- [ ] The step's first commit is the sandbox floor alone and touches no file under `internal/`. The hook change comes in a later commit.
+- [ ] The check runs only on the provisioning path: after the dispatch-mapping return and the guard, before `provisionInstanceFunc`. A hook that declines or finds a dispatch mapping reads no disk.
+- [ ] Under the floor `niwa instance from-hook` still provisions the instance, writes the mapping and exits 0. `additionalContext` carries one warning: a heading saying free disk is under this machine's launch floor and the instance was provisioned anyway, then the resource and the volume, the reading, the floor with its level, the workspace's `[session.admission] way_out` hint when it sets one, and a line pointing at `niwa reap --verdict-only`.
+- [ ] The hint goes through the same `removal.ScrubEvidence` and 200-character cap (`wayOutHintMax`) as the refusal's way-out block. The warning's fixed text lives in `internal/admission` beside the refusal, bypass, skip and defer text.
+- [ ] Over the floor, or with `[global.admission] enabled = false` (which reads nothing), the payload is byte-identical to before this step.
+- [ ] A failed reading writes the one skip line to stderr, never stdout, and the hook provisions as before. Its stdout stays exactly one JSON document in every case.
+- [ ] A machine config that doesn't load means no check runs, and the hook provisions as today (`provisionInstance` already ignores that error), with no refusal and a zero exit. A workspace config that doesn't load counts as setting no floor in the check. Provisioning then fails on it exactly as it does today.
+- [ ] The strict-secrets failure payload (`buildStrictFailureInjection`) is unchanged.
+- [ ] The hook's gate returns the short verdict to its caller, so step 8 can record the warning.
+- [ ] `admissionDeferred.Error()` names `v.Input` instead of a hardcoded `disk`, as `deferLine` does.
+- [ ] Unit tests, with `diskspace.Free` stubbed and `provisionInstanceFunc` faked as the existing hook tests do:
+  - the warning under a floor of 1000000, with and without a `way_out` hint, plus a hint that carries control characters and runs over 200 characters;
+  - the off switch and the over-floor case, each byte-identical to the payload without the check;
+  - a failed reading, with the skip line on stderr only;
+  - an unloadable machine config;
+  - a declined guard, which reads no disk.
+- [ ] A `@critical` scenario in `test/functional/features/launch-admission.feature` sets a machine floor of 1000000, pipes a SessionStart hook for a background session (`I pipe a SessionStart hook for session`) and finds:
+  - exit 0, the instance and the mapping present, and the warning in the hook's output.
+
+  A second scenario repeats it with `enabled = false` and finds no warning.
+- [ ] The functional sandbox's floor:
+  - The per-scenario `Before` hook (`test/functional/suite_test.go:301`) writes `$XDG_CONFIG_HOME/niwa/config.toml` holding `[global.admission]` with `disk_floor_gib = 1`. The check stays live in every scenario but out of any runner's reach. (`a clean niwa environment` is a no-op and isn't run by every scenario.)
+  - The two steps that splice keys under `[global]` stop editing text. These are `the niwa machine config global table contains` (`test/functional/session_message_steps_test.go:63`) and `the host config declares global settings` (`test/functional/posture_steps_test.go:24`). Both go through one helper: it decodes the file and the body with `github.com/BurntSushi/toml` into maps, merges the body's keys into the `global` table (a dotted `admission.disk_floor_gib` lands in `global.admission`), and encodes the result.
+    - Every key goes through that one path. A scenario's `admission.disk_floor_gib = 1000000` then replaces the seeded value instead of defining `admission` a second time, whether the file spells it as a `[global.admission]` table (what `niwa init`'s rewrite writes) or as a dotted key.
+    - A body that doesn't decode keeps today's text splice, because the `this is not valid toml` example in `session-message-acceptance.feature` exists to produce a file niwa can't parse. The same holds for an existing file that doesn't decode.
+    - `the niwa machine config global table holds '<line>'` (`test/functional/dispatch_authority_steps_test.go:156`) delegates to the first step, so it takes the merge with no change of its own.
+  - The two steps that overwrite the file to add their own table go through the same merge and keep the seed. These are `thePersonalOverlayPointerIsRegistered` (`test/functional/onboard_steps_test.go:152`) and `iRegisterWorkspaceAt` (`test/functional/steps_init_workspace_dir_test.go:105`). `aRegisteredWorkspaceExists` appends a registry table and stays as it is.
+  - `the niwa machine config is replaced with` stays verbatim, since its fixtures need exact bytes. Four scenarios replace the file and then launch, and each adds `[global.admission]` with `disk_floor_gib = 1` to its replaced body:
+    - `host-local-env.feature:39`, in "a host clears one overlay key and overrides another while the rest of the overlay arrives". The replace comes before `niwa init`, whose rewrite of the machine config has to keep `[global.admission]`. Then `niwa create hostenv` (:49) runs.
+    - `host-local-env.feature:96`, in "a host sets a session key to a different value", then `niwa create hostvar` (:103).
+    - `host-local-env.feature:125`, in "a host layer that sets and clears the same key fails apply", then `niwa create hostbad` (:135). This create must still fail with the `KOTO_SESSION_BACKEND` conflict, not an admission refusal.
+    - `session-message-acceptance.feature:340`, in "four parallel dispatches each get their own worker, line, and mapping", then four parallel `niwa dispatch` runs (:347).
+    These are every `replaced with` use in `test/functional/features` at this step's base. A new one that launches has to carry the floor too.
+  - The map round trip keeps every key, unknown ones included, but drops comments and sorts keys. No scenario checks either: the only content checks on the file are the registry-entry substring checks and `byte-for-byte unchanged`, which compares against a copy recorded after the setup steps ran. The helper's comment says so, replacing the text-splice rationale at `session_message_steps_test.go:52-62`.
+  - A functional line proves that a scenario's floor overrides the seed. After the machine-config step in the first refusal scenario, the machine config decodes with `global.admission.disk_floor_gib = 1000000` and holds no second `disk_floor_gib`.
+  - A new scenario with no machine-config step runs `niwa dispatch --detach` and `niwa create`. Both launch, exit 0 and print no admission output, which shows the seed covers a scenario that sets nothing.
+  - `docs/guides/functional-testing.md` says the sandbox seeds this floor and that a scenario replacing the machine config must carry it.
+
+**Check**: Run the hook and admission unit tests, then the full functional suite. Read the hook test under a floor of 1000000: it provisions, the context holds the warning with the hint scrubbed and capped, and stdout parses as one JSON document. Confirm the check sits after the guard and before `provisionInstanceFunc`, and that the off-switch payload equals the payload without the check. In the functional run, the launch-admission refusals still refuse on top of the seed, the no-machine-config scenario launches, and every scenario that splices or replaces the machine config passes.
+
+**Dependencies**: Step 6
+
+**Files**: `internal/cli/instance_from_hook.go`, `internal/cli/admission_gate.go`, `internal/admission/admission.go`, `internal/cli/instance_from_hook_test.go`, `internal/cli/admission_gate_test.go`, `internal/admission/admission_test.go`, `test/functional/features/launch-admission.feature`, `test/functional/admission_steps_test.go`, `test/functional/suite_test.go`, `test/functional/session_message_steps_test.go`, `test/functional/posture_steps_test.go`, `test/functional/onboard_steps_test.go`, `test/functional/steps_init_workspace_dir_test.go`, the feature files whose replaced machine config gains the floor, `docs/guides/functional-testing.md`
 
 ### Step 8: Each refusal, bypass under the floor, defer and warning leaves a line in the machine-local record
 
