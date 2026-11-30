@@ -164,7 +164,10 @@ func runWatchOnce(cmd *cobra.Command, _ []string) error {
 	// BEFORE creating any instance. This refuses in the required-but-unenforceable
 	// case; otherwise it yields a plan the per-PR stage applies. A capability probe
 	// runs here (not per PR) when the sandbox is required.
-	gc, _ := config.LoadGlobalConfig()
+	gc, err := config.LoadGlobalConfig()
+	if err != nil {
+		return fmt.Errorf("niwa watch: error: loading %s: %w", globalConfigPathForError(), err)
+	}
 	mode, err := resolveSandboxMode(gc)
 	if err != nil {
 		return fmt.Errorf("niwa watch: %w", err)
@@ -290,6 +293,7 @@ func runWatchOnce(cmd *cobra.Command, _ []string) error {
 	}
 
 	staged := 0
+	deferred := 0
 	for _, p := range plans {
 		id := watch.HandledIdentity(p.PR.Owner, p.PR.Repo, p.PR.Number)
 		switch p.Kind {
@@ -303,6 +307,14 @@ func runWatchOnce(cmd *cobra.Command, _ []string) error {
 				continue
 			}
 			if err := stageReview(cmd, root, cwd, token, client, p.PR, plan); err != nil {
+				// Under the launch floor the PR is deferred like a cap-blocked one:
+				// unrecorded, outside the budget, and the pass carries on.
+				var def *admissionDeferred
+				if errors.Is(err, errAdmissionDeferred) && errors.As(err, &def) {
+					fmt.Fprintln(out, deferLine(p.PR.Number, def.Verdict))
+					deferred++
+					continue
+				}
 				// Fail loud. A failed stage whose instance the removal rule
 				// passed was destroyed and left the PR unrecorded, so a later
 				// run re-attempts it; one whose instance the rule kept recorded
@@ -340,9 +352,10 @@ func runWatchOnce(cmd *cobra.Command, _ []string) error {
 			// stage this pass.
 		}
 	}
-	if staged == 0 && !capBlocked {
+	if staged == 0 && !capBlocked && deferred == 0 {
 		// Only claim "nothing to stage" when the pass genuinely had nothing to do; a
-		// cap-blocked pass already reported that eligible PRs stay pending.
+		// cap-blocked or floor-deferred pass already reported that eligible PRs
+		// stay pending.
 		fmt.Fprintln(out, "niwa watch: nothing to stage")
 	}
 	return nil
@@ -834,6 +847,16 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	}
 
 	reapOpportunistically(root)
+	// The launch floor: under it the PR is deferred, nothing is provisioned, and
+	// the caller leaves the PR unrecorded. The machine config was checked at the
+	// start of the pass; a load error here still stops the stage.
+	gc, err := config.LoadGlobalConfig()
+	if err != nil {
+		return fmt.Errorf("error: loading %s: %w", globalConfigPathForError(), err)
+	}
+	if err := admitWatchStage(cmd.ErrOrStderr(), gc, root); err != nil {
+		return err
+	}
 	// cloneWorkers is 0: watch takes the [global] clone_workers config or the
 	// built-in default.
 	provRes, err := provisionInstanceFunc(ctx, root, cwd, namePrefix, "+", 0)

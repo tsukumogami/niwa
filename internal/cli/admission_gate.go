@@ -28,6 +28,21 @@ import (
 // refusal and no way-out block (so the verdict-only pass doesn't run). Over the
 // floor, or on a failed reading, skip changes nothing.
 func admitLaunch(w io.Writer, gc *config.GlobalConfig, workspaceRoot string, skip bool) error {
+	if v, short := readAdmission(w, gc, workspaceRoot); short {
+		if skip {
+			fmt.Fprintln(w, admission.BypassLine(v))
+			return nil
+		}
+		return errors.New(refusalMessage(v, wayOutBlock(workspaceRoot)))
+	}
+	return nil
+}
+
+// readAdmission resolves the floor, level and off switch and takes the reading,
+// for every caller of the check. A failed reading prints the one skip line to w
+// and counts as not short. The returned verdict is the first short one, when
+// there is one. With the check turned off nothing is read or printed.
+func readAdmission(w io.Writer, gc *config.GlobalConfig, workspaceRoot string) (admission.Verdict, bool) {
 	settings := admission.Settings{
 		MachineDiskFloorGiB: gc.AdmissionDiskFloorGiB(),
 		Disabled:            !gc.AdmissionEnabled(),
@@ -43,14 +58,41 @@ func admitLaunch(w io.Writer, gc *config.GlobalConfig, workspaceRoot string, ski
 			fmt.Fprintln(w, admission.SkipLine(v))
 		}
 	}
-	if v, short := admission.FirstShort(verdicts); short {
-		if skip {
-			fmt.Fprintln(w, admission.BypassLine(v))
-			return nil
-		}
-		return errors.New(refusalMessage(v, wayOutBlock(workspaceRoot)))
+	return admission.FirstShort(verdicts)
+}
+
+// errAdmissionDeferred is the sentinel a watch stage returns when the reading
+// is under the floor. The error carries the verdict as an *admissionDeferred.
+var errAdmissionDeferred = errors.New("admission deferred")
+
+// admissionDeferred is the error behind errAdmissionDeferred. It carries the
+// verdict the defer line prints.
+type admissionDeferred struct {
+	Verdict admission.Verdict
+}
+
+func (e *admissionDeferred) Error() string {
+	return fmt.Sprintf("%s: disk %.1f GiB available, floor %d GiB",
+		errAdmissionDeferred, e.Verdict.AvailableGiB(), e.Verdict.FloorGiB)
+}
+
+// Is makes errors.Is(err, errAdmissionDeferred) true for the carrier.
+func (e *admissionDeferred) Is(target error) bool { return target == errAdmissionDeferred }
+
+// admitWatchStage is the gate for one watch stage. Under the floor it returns
+// an *admissionDeferred and prints nothing but a failed reading's skip line,
+// to w: no refusal block, no way-out pass, and no bypass.
+func admitWatchStage(w io.Writer, gc *config.GlobalConfig, workspaceRoot string) error {
+	if v, short := readAdmission(w, gc, workspaceRoot); short {
+		return &admissionDeferred{Verdict: v}
 	}
 	return nil
+}
+
+// deferLine is the stdout line for a PR the watch pass deferred.
+func deferLine(pr int, v admission.Verdict) string {
+	return fmt.Sprintf("niwa watch: deferred PR #%d: %s %.1f GiB available, floor %d GiB",
+		pr, v.Input, v.AvailableGiB(), v.FloorGiB)
 }
 
 // admitCreate is the gate for `niwa create`. admitLaunch reads the workspace

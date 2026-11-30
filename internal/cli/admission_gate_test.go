@@ -27,6 +27,47 @@ func stubFree(t *testing.T, free uint64, err error) {
 	t.Cleanup(func() { diskspace.Free = orig })
 }
 
+func TestAdmitWatchStageDefersUnderTheFloorWithTheVerdict(t *testing.T) {
+	stubFree(t, 10<<30, nil)
+	var out bytes.Buffer
+	err := admitWatchStage(&out, gateConfig(1000000), t.TempDir())
+	if !errors.Is(err, errAdmissionDeferred) {
+		t.Fatalf("got %v, want errAdmissionDeferred", err)
+	}
+	var def *admissionDeferred
+	if !errors.As(err, &def) || def.Verdict.FloorGiB != 1000000 || def.Verdict.AvailableGiB() != 10 || def.Verdict.FloorFrom != "machine" {
+		t.Fatalf("the sentinel does not carry the verdict: %+v", def)
+	}
+	if got := deferLine(7, def.Verdict); got != "niwa watch: deferred PR #7: disk 10.0 GiB available, floor 1000000 GiB" {
+		t.Errorf("defer line %q", got)
+	}
+	if out.Len() != 0 {
+		t.Errorf("a deferral printed %q to the writer, want nothing", out.String())
+	}
+}
+
+func TestAdmitWatchStageGoesAheadOverTheFloorOffAndOnAFailedReading(t *testing.T) {
+	root := t.TempDir()
+	stubFree(t, 10<<30, nil)
+	var out bytes.Buffer
+	if err := admitWatchStage(&out, gateConfig(5), root); err != nil || out.Len() != 0 {
+		t.Errorf("over the floor: err %v, output %q", err, out.String())
+	}
+	off := gateConfig(1000000)
+	disabled := false
+	off.Global.Admission.Enabled = &disabled
+	if err := admitWatchStage(&out, off, root); err != nil || out.Len() != 0 {
+		t.Errorf("off switch: err %v, output %q", err, out.String())
+	}
+	stubFree(t, 0, errors.New("statfs failed"))
+	if err := admitWatchStage(&out, gateConfig(1000000), root); err != nil {
+		t.Errorf("failed reading: %v", err)
+	}
+	if !strings.HasPrefix(out.String(), "niwa: admission check skipped: ") {
+		t.Errorf("failed reading printed %q, want the skip line", out.String())
+	}
+}
+
 func TestAdmitLaunchSkipBypassesShortReading(t *testing.T) {
 	stubFree(t, 10<<30, nil)
 	var out bytes.Buffer
