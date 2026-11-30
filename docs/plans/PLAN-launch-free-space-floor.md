@@ -265,7 +265,40 @@ The file is `~/.niwa/admission.log`. The design names only "a single machine-loc
 
 ### Step 9: Resume, reset and init run under the floor untouched, and the guide states every entry point's answer
 
-Under the floor `niwa resume` restores a `destroy --keep-session` instance, `niwa reset` rebuilds and `niwa init` creates, all with no admission output, and `docs/guides/launch-admission.md` documents the settings, default, off switch, refusal, bypass and entry point table.
+**Goal**: `niwa resume`, `niwa reset` and `niwa init` run under the floor with no admission output and no record line, an automatic restore is never refused, held or deferred, and `docs/guides/launch-admission.md` tells a reader every entry point's answer, the settings, the default, the off switch, the refusal, the bypass and the record.
+
+Steps 1 to 8 built the check, the bypass, the off switch, the watch defer, the hook warning and the record. This step adds no gate. It proves three commands stay outside the check, and it writes the guide.
+
+- `niwa resume` restores a `destroy --keep-session` instance, `niwa reset` destroys and rebuilds the same instance, and `niwa init` creates the first instance. None calls `admitLaunch`, `admitWatchStage` or `admitHookStart`, and none writes `~/.niwa/admission.log`. The design gives each its reason: a restore isn't a new launch, a reset refused after its destroy would leave no instance, and init has already written the workspace's config before it creates anything.
+- An automatic restore is never refused, held or deferred. The design settled this: a hold is a refusal with a retry, and a restore is never refused. Any later allowance for recent launches counts a restore as load and never gates it. This step restates that in the guide and doesn't reopen it.
+- `niwa watch` continuing a review wakes an existing session and provisions nothing, so it's untouched too. The session watcher has no restore path.
+
+**The guide**: `docs/guides/launch-admission.md`, linked from the Contributor Guides list in `CLAUDE.md`. It covers:
+
+- the default floor of 15 GiB and the three levels, machine first, then workspace, then the built-in default, with `[global.admission] disk_floor_gib` and `[session.admission] disk_floor_gib`;
+- the off switch, `[global.admission] enabled = false`, which reads nothing and writes nothing, and that a workspace can't turn the check off;
+- the refusal text, the way-out block, the `way_out` hint and `niwa reap --verdict-only`;
+- the bypass, `--skip-admission` on `niwa dispatch` and `niwa create`, which prints one line under the floor and nothing over it, and has no environment variable or key that forbids it;
+- the entry point table: dispatch and create refuse, watch defers, the SessionStart provisioner warns and provisions, and resume, reset, init, a continuing watch review and the session watcher are never refused;
+- the failed reading, which fails open with one skip line;
+- the record: the file is `~/.niwa/admission.log`, one per machine, append-only, owner-only (0600), opened without following a link, and rotated at 1 MiB to `admission.log.1`. Each line is one JSON object with `time` (UTC RFC3339), `command` (`dispatch`, `create`, `watch` or `hook`), `event` (`refused`, `bypassed`, `deferred` or `warned`), `resource`, `available_bytes`, `floor_gib` and `floor_from`. It holds no path and no session id. A bypass over the floor, the off switch, a failed reading and a launch over the floor leave no line, and a failed write to the record changes neither the verdict nor the launch.
+
+**Acceptance Criteria**:
+
+- [ ] Under a machine floor of 1000000, `niwa init` creates the first instance, `niwa resume <session id>` restores a dispatch instance destroyed with `--keep-session`, and `niwa reset` rebuilds an instance, each exiting 0 with no admission text on stdout or stderr. Functional scenarios check this, reusing the fake claude and kept transcript of the existing resume scenario in `test/functional/features/dispatch.feature`.
+- [ ] After those three commands, the sandbox's `~/.niwa/admission.log` holds no line for any of them.
+- [ ] The guide states that an automatic restore is never refused, held or deferred, in those words, and names no hold, queue or retry for one.
+- [ ] The guide's entry point table matches the design's: every row's answer, including the three commands above, the continuing watch review and the session watcher.
+- [ ] The guide names the record file `~/.niwa/admission.log` and lists the line fields `time`, `command`, `event`, `resource`, `available_bytes`, `floor_gib` and `floor_from`, with the four commands, the four events and the rotation at 1 MiB.
+- [ ] The guide documents the settings, the 15 GiB default, the off switch, the refusal, the way out and the bypass.
+- [ ] Nothing the design settled is reopened: no key forbids the bypass, there's no per-workspace record, and no restore is gated.
+- [ ] `CLAUDE.md` lists the guide under Contributor Guides.
+
+**Check**: Run the functional suite. With `HOME` and `XDG_CONFIG_HOME` at scratch directories, a machine floor of 1000000, a scratch workspace and a fake `claude` on `PATH`, run `niwa init`, a `niwa dispatch x --detach --skip-admission`, `niwa destroy --keep-session` on its instance with its transcript kept, `niwa resume <session id>`, and `niwa reset` on an instance. Init, resume and reset print no admission text and exit 0, and `~/.niwa/admission.log` holds only the dispatch's `bypassed` line. Then `grep -n "never refused, held or deferred" docs/guides/launch-admission.md` finds the sentence, and `grep -n "admission.log" docs/guides/launch-admission.md` finds the file name.
+
+**Dependencies**: Step 8
+
+**Files**: `docs/guides/launch-admission.md`, `CLAUDE.md`, `test/functional/features/launch-admission.feature`, `test/functional/admission_steps_test.go`
 
 ## Implementation Sequence
 
