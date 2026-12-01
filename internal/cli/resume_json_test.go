@@ -316,7 +316,7 @@ func TestResumeJSONRefusalsMatchFlagless(t *testing.T) {
 // TestResumeJSONReasonsAreDocumented checks the guide's reason table names
 // resume for every word a resume refusal can carry.
 func TestResumeJSONReasonsAreDocumented(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "..", "docs", "guides", "program-results.md"))
+	b, err := os.ReadFile(filepath.Join(packageDir, "..", "..", "docs", "guides", "program-results.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
