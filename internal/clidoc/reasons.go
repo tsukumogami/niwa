@@ -67,10 +67,6 @@ var reasons = []Reason{
 	{"usage", "The command line is wrong: a missing or empty argument, or an unknown flag."},
 	{ReasonFailed, "An error with no word of its own; the detail carries the message."},
 
-	// Dispatch.
-	{"detach-required", "A dispatch under --json has to be detached."},
-	{"session-unknown", "The worker started, but niwa couldn't learn its session id."},
-
 	// Stop.
 	{"short-id-shared", "Another listed session shares the short id the stop would use."},
 

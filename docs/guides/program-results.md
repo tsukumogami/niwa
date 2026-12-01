@@ -8,8 +8,8 @@ its fields, every reason word a refusal can carry, the exit codes and the
 rules for reading all of it.
 
 Without `--json` nothing here applies. Each command prints the text it always
-has, and `niwa dispatch`, `niwa retask` and `niwa resume` print exactly what
-they printed before the flag existed.
+has, and `niwa retask` and `niwa resume` print exactly what they printed
+before the flag existed.
 
 ## Reading a result
 
@@ -46,10 +46,10 @@ they printed before the flag existed.
 | 1 | A refusal; standard output holds a `niwa.refusal/v1` document |
 | 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa sessions`, `niwa workspace list` and `niwa workspace check`: a missing or empty argument, or an unknown flag. Under `--json` standard output holds a refusal whose reason is `usage` |
 
-`niwa dispatch`, `niwa retask` and `niwa resume` are the exception: they exit
-1 for every failure, usage errors included, with or without `--json`, as they
-always have. Under `--json` a usage error on them still prints a refusal with
-reason `usage`.
+`niwa retask` and `niwa resume` are the exception: they exit 1 for every
+failure, usage errors included, with or without `--json`, as they always
+have. Under `--json` a usage error on them still prints a refusal with reason
+`usage`.
 
 ## Naming a session and a workspace
 
@@ -84,7 +84,6 @@ Each kind carries its own version, so a change to one never moves another.
 
 | Kind | Printed by |
 |---|---|
-| `niwa.dispatch/v1` | `niwa dispatch --json` (detached only) |
 | `niwa.retask/v1` | `niwa retask --json` |
 | `niwa.resume/v1` | `niwa resume --json` |
 | `niwa.stop/v1` | `niwa stop --json` |
@@ -112,20 +111,6 @@ it.
 | `instance_path` | The instance's absolute path, derived from the workspace root and the instance name |
 | `workspace_root` | The workspace root's absolute path. Pass it back to `--workspace` to name the same workspace from anywhere |
 | `agent` | The coding agent, `claude` or `codex` |
-
-### niwa.dispatch/v1
-
-| Field | Value |
-|---|---|
-| `schema` | `niwa.dispatch/v1` |
-| `session` | The session the dispatch launched |
-
-Only a detached dispatch prints it. Under `--json` a dispatch without
-`--detach` is refused with `detach-required` before anything is created; niwa
-never switches the launch mode for you. A detached dispatch that starts its
-worker but can't learn the session id refuses with `session-unknown`, and
-that refusal's `session` carries `dispatch_id`, `instance_name` and
-`instance_path` so you can find the worker.
 
 ### niwa.retask/v1
 
@@ -325,11 +310,10 @@ and makes no network call.
 | Field | Value |
 |---|---|
 | `schema` | `niwa.refusal/v1` |
-| `command` | The command that refused: `dispatch`, `retask`, `resume`, `stop`, `cleanup`, `workspace list`, `sessions` or `workspace check` |
+| `command` | The command that refused: `retask`, `resume`, `stop`, `cleanup`, `workspace list`, `sessions` or `workspace check` |
 | `request` | What you asked for, as you gave it: `{"target": ...}`, `{"folder": ...}` or `{"workspace": ...}`. A value niwa can't print safely is left out |
 | `reason` | A word from the closed set below |
 | `detail` | Human text; not part of the contract |
-| `session` | The session object, when the reason has one to name |
 | `losses` | `unpushed-work`: what a cleanup would lose, in the `losses` shape above |
 | `records` | `cleanup-incomplete`: what happened to each record, in the `records` shape above |
 | `root` | `not-workspace-root`: the root of the workspace the folder is inside |
@@ -366,8 +350,6 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `woke-with-drift` | retask | The wake continued the session, but its saved options now differ from the launch record |
 | `usage` | every command | The command line is wrong: a missing or empty argument, or an unknown flag |
 | `failed` | every command | An error with no word of its own; `detail` carries the message |
-| `detach-required` | dispatch | A dispatch under `--json` has to be detached |
-| `session-unknown` | dispatch | The worker started, but niwa couldn't learn its session id |
 | `short-id-shared` | stop | Another listed session shares the short id the stop would use |
 | `session-running` | cleanup | The session is still running; stop it first with `niwa stop` |
 | `instance-shared` | cleanup | Another session that exists, or might, uses the same instance |

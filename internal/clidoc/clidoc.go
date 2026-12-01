@@ -23,7 +23,6 @@ import (
 // The document kinds. Each command's success is its own kind, and every
 // refusal from every command is KindRefusal.
 const (
-	KindDispatch       = "niwa.dispatch/v1"
 	KindRetask         = "niwa.retask/v1"
 	KindResume         = "niwa.resume/v1"
 	KindStop           = "niwa.stop/v1"
@@ -46,7 +45,6 @@ const (
 // the order the reference page lists them.
 func Kinds() []string {
 	return []string{
-		KindDispatch,
 		KindRetask,
 		KindResume,
 		KindStop,
@@ -86,7 +84,6 @@ type Refusal struct {
 	Request map[string]string `json:"request"`
 	Reason  string            `json:"reason"`
 	Detail  string            `json:"detail"`
-	Session *Session          `json:"session,omitempty"`
 	Losses  []Loss            `json:"losses,omitempty"`
 	Records []RecordOutcome   `json:"records,omitempty"`
 	Root    string            `json:"root,omitempty"`

@@ -8,7 +8,6 @@ import (
 
 func TestKindConstants(t *testing.T) {
 	cases := map[string]string{
-		KindDispatch:       "niwa.dispatch/v1",
 		KindRetask:         "niwa.retask/v1",
 		KindResume:         "niwa.resume/v1",
 		KindStop:           "niwa.stop/v1",
@@ -20,8 +19,14 @@ func TestKindConstants(t *testing.T) {
 		KindSessionFacts:   "niwa.session.facts/v1",
 		KindCreateProgress: "niwa.create.progress/v1",
 	}
-	if len(cases) != 11 {
-		t.Fatalf("want 11 distinct kinds, got %d", len(cases))
+	if len(cases) != 10 {
+		t.Fatalf("want 10 distinct kinds, got %d", len(cases))
+	}
+	// niwa dispatch has no --json, so no dispatch kind is defined.
+	for _, k := range Kinds() {
+		if k == "niwa.dispatch/v1" {
+			t.Errorf("Kinds() lists %q, which no command prints", k)
+		}
 	}
 	for got, want := range cases {
 		if got != want {
@@ -80,7 +85,6 @@ func TestRefusalPutsSchemaFirst(t *testing.T) {
 		Request: map[string]string{"target": "ws+a-0123abcd"},
 		Reason:  "cleanup-incomplete",
 		Detail:  "removing the instance failed",
-		Session: &Session{ShortID: "11111111"},
 		Losses:  []Loss{{Repo: "niwa", Kind: "unpushed commits", Detail: "2 commits"}},
 		Records: []RecordOutcome{
 			{Name: "agent-entry", Outcome: "removed"},
@@ -98,7 +102,6 @@ func TestRefusalPutsSchemaFirst(t *testing.T) {
 		`"request":{"target":"ws+a-0123abcd"}`,
 		`"reason":"cleanup-incomplete"`,
 		`"detail":"removing the instance failed"`,
-		`"session":{"short_id":"11111111"}`,
 		`"losses":[{"repo":"niwa","kind":"unpushed commits","detail":"2 commits"}]`,
 		`"records":[{"name":"agent-entry","outcome":"removed"},{"name":"instance","outcome":"failed","reason":"permission denied"},{"name":"session-record","outcome":"not-attempted"}]`,
 		`"root":"/home/u/ws"`,
@@ -138,7 +141,9 @@ func TestReasonWord(t *testing.T) {
 			t.Errorf("ReasonWord(%q) = %q, want it unchanged", w, got)
 		}
 	}
-	for _, w := range []string{"", "not-a-reason", "Unknown-Target", "ok", "root-missing"} {
+	// detach-required and session-unknown would belong to a dispatch --json,
+	// which niwa doesn't have.
+	for _, w := range []string{"", "not-a-reason", "Unknown-Target", "ok", "root-missing", "detach-required", "session-unknown"} {
 		if got := ReasonWord(w); got != ReasonFailed {
 			t.Errorf("ReasonWord(%q) = %q, want %q", w, got, ReasonFailed)
 		}
@@ -166,7 +171,6 @@ func TestReasonSetIsWellFormed(t *testing.T) {
 	// accident.
 	for _, w := range []string{
 		"unknown-target", "ambiguous-target", "usage", "failed",
-		"detach-required", "session-unknown",
 		"agent-unsupported", "short-id-shared", "stop-failed", "settle-timeout",
 		"state-unknown", "concurrency",
 		"session-running", "instance-shared", "instance-in-use", "removal-gate", "unpushed-work", "cleanup-incomplete",
