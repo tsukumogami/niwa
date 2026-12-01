@@ -137,6 +137,61 @@ func TestPageListsEveryReasonWord(t *testing.T) {
 	}
 }
 
+// pageRowMeanings maps each reason word in lines to its row's last cell, the
+// meaning.
+func pageRowMeanings(lines []string) map[string]string {
+	out := map[string]string{}
+	for _, l := range lines {
+		m := pageRowWord.FindStringSubmatch(l)
+		if m == nil {
+			continue
+		}
+		cells := strings.Split(strings.Trim(strings.TrimSpace(l), "|"), "|")
+		out[m[1]] = cells[len(cells)-1]
+	}
+	return out
+}
+
+// normalizeMeaning drops backticks, surrounding space and a closing period,
+// so a page row and the package's meaning compare as text.
+func normalizeMeaning(s string) string {
+	s = strings.ReplaceAll(s, "`", "")
+	return strings.TrimSuffix(strings.TrimSpace(s), ".")
+}
+
+// Every reason's meaning in the package is its page row's text, so the
+// fallback detail a document carries says what the page says.
+func TestPageRowMeaningsMatchThePackage(t *testing.T) {
+	onPage := pageRowMeanings(pageSection(t, readPage(t), reasonSection))
+	for _, r := range Reasons() {
+		row, ok := onPage[r.Word]
+		if !ok {
+			// TestPageListsEveryReasonWord reports a word the page lacks.
+			continue
+		}
+		if got, want := normalizeMeaning(r.Meaning), normalizeMeaning(row); got != want {
+			t.Errorf("reason %q means %q in internal/clidoc but %q on %s", r.Word, got, want, pagePath)
+		}
+	}
+}
+
+// The meaning check compares text, not just words: a row whose meaning
+// differs from the package's is reported.
+func TestTheMeaningCheckReportsADifference(t *testing.T) {
+	rows := pageRowMeanings([]string{
+		"| `busy` | retask | The worker is in the middle of a `turn` |",
+	})
+	if got := normalizeMeaning(rows["busy"]); got != normalizeMeaning(ReasonMeaning("busy")) {
+		t.Errorf("a matching row normalizes to %q, want %q", got, normalizeMeaning(ReasonMeaning("busy")))
+	}
+	rows = pageRowMeanings([]string{
+		"| `busy` | retask | The worker is idle |",
+	})
+	if normalizeMeaning(rows["busy"]) == normalizeMeaning(ReasonMeaning("busy")) {
+		t.Error("a differing row normalizes to the package's meaning")
+	}
+}
+
 // niwa dispatch has no --json, so the page never documents one: no dispatch
 // kind, no dispatch command in a refusal and no dispatch-only reason.
 func TestPageDocumentsNoDispatchJSON(t *testing.T) {

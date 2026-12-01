@@ -12,8 +12,9 @@ const ReasonUsage = "usage"
 // registered workspace, or one whose root isn't usable.
 const ReasonWorkspaceUnknown = "workspace-unknown"
 
-// The reasons the host-wide listings and the folder check give. Stop and
-// cleanup give ReasonNotInWorkspace too, for the working directory.
+// The reasons the host-wide listings and the folder check give. Retask,
+// resume, stop and cleanup give ReasonNotInWorkspace too, for the working
+// directory.
 const (
 	ReasonGlobalConfigUnreadable = "global-config-unreadable"
 	ReasonGlobalConfigInvalid    = "global-config-invalid"
@@ -36,7 +37,9 @@ type Reason struct {
 // takes, in the order the reference page lists them. Retask's state words
 // appear exactly as retask publishes them. Adding a word here without adding
 // it to docs/guides/program-results.md fails the page test, and so does the
-// reverse.
+// reverse. Each meaning is the page row's text, without its backticks and
+// with a closing period; the page test compares the two, so a change to one
+// is a change to both.
 var reasons = []Reason{
 	// Shared by the commands that take a session target.
 	{"unknown-target", "No session in the workspace in scope matches the target exactly."},
@@ -51,7 +54,7 @@ var reasons = []Reason{
 	{"state-unknown", "niwa can't tell what state the session is in."},
 	{"awaiting-input", "The worker is waiting for an answer."},
 	{"busy", "The worker is in the middle of a turn."},
-	{"policy-tightened", "The recorded permission mode is looser than the one current policy gives a new dispatch."},
+	{"policy-tightened", "The recorded permission mode is looser than the one current policy gives a new dispatch, or (resume) the current policy's mode can't be ordered against it."},
 	{"options-drift", "The options Claude Code saved for the job differ from the launch record."},
 	{"stray-session", "Another session is rooted in the instance."},
 	{"concurrency", "Another niwa command holds the instance's lock, or the platform has no file locking."},
@@ -66,32 +69,33 @@ var reasons = []Reason{
 
 	// Every command.
 	{"usage", "The command line is wrong: a missing or empty argument, or an unknown flag."},
-	{ReasonFailed, "An error with no word of its own; the detail carries the message."},
+	{ReasonFailed, "An error with no word of its own; detail carries the message."},
 
-	// Stop.
-	{"short-id-shared", "Another listed session shares the short id the stop would use."},
+	// Stop and cleanup.
+	{"short-id-shared", "Another listed session shares the short id the stop or the removal would use."},
 
 	// Cleanup.
-	{"session-running", "The session is still running; stop it first."},
+	{"session-running", "The session is still running; stop it first with niwa stop."},
 	{"instance-shared", "Another session that exists, or might, uses the same instance."},
 	{"instance-in-use", "A live process is still using the instance."},
 	{"removal-gate", "The workspace's before-removal gate refused."},
-	{"unpushed-work", "The instance holds unpushed work."},
-	{"cleanup-incomplete", "A removal step failed partway through."},
+	{"unpushed-work", "The instance holds unpushed work; the refusal's losses lists it."},
+	{"cleanup-incomplete", "A removal step failed partway through; the refusal's records says what happened to each record, and under --discard-unpushed its losses names the work the scan found."},
 
 	// Stop and cleanup with --workspace.
-	{"workspace-unknown", "The named workspace isn't in the registry, or its root isn't usable."},
+	{"workspace-unknown", "The workspace named with --workspace isn't in the registry, or its root isn't usable."},
 
 	// The host-wide listings.
 	{ReasonGlobalConfigUnreadable, "niwa's global config can't be read."},
 	{ReasonGlobalConfigInvalid, "niwa's global config doesn't parse."},
 
-	// The folder check, and for not-in-workspace also stop and cleanup run
-	// without --workspace from a working directory outside any workspace.
+	// The folder check, and for not-in-workspace also retask and resume, and
+	// stop and cleanup run without --workspace, from a working directory
+	// outside any workspace.
 	{ReasonFolderMissing, "The folder doesn't exist or isn't a directory."},
 	{ReasonMidRefresh, "The workspace was left partway through a configuration refresh."},
-	{ReasonNotWorkspaceRoot, "The folder is inside a workspace but isn't its root."},
-	{ReasonNotInWorkspace, "The folder, or for stop and cleanup the working directory, isn't in any workspace."},
+	{ReasonNotWorkspaceRoot, "The folder is inside a workspace but isn't its root; the refusal's root names the root."},
+	{ReasonNotInWorkspace, "The folder, or for the other commands the working directory, isn't in any workspace; stop and cleanup give it only when --workspace wasn't given."},
 	{ReasonConfigUnreadable, "The workspace configuration can't be read."},
 	{ReasonConfigSyntax, "The workspace configuration isn't valid TOML."},
 	{ReasonConfigInvalid, "The workspace configuration fails niwa's checks."},
