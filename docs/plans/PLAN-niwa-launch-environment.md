@@ -74,6 +74,8 @@ step whose behaviour they cover.
 
 **Goal**: A program that passes `niwa dispatch --environment` a document or directory niwa can't use, or asks a Codex worker to carry one, gets a non-zero exit and the reason word `environment-unusable`, and no instance is created. `niwa resume` and `niwa retask` accept a recorded environment only while its directories still pass the dispatch checks and the saved launch matches the record exactly. A record written before this feature behaves as it does today.
 
+Step 1 already landed the dispatch-side checks in `internal/cli/dispatch_environment.go` (`resolveLaunchEnvironment`, `readEnvironmentSource`, `decodeEnvironmentDocument`, `checkEnvironmentEntry`, `checkEnvironmentDirs`, `readPluginName`), the `environment-unusable` reason word and its program-results row, the Codex refusal through the `DispatchLaunchEnvironment` capability, resume's exact PATH match in `checkResumeEnv`, and retask's in-order `--plugin-dir` comparison in `savedOptionsDrift`. Resume today checks only the shape of recorded entries (`checkRecordedLaunchEnvironment`). This step adds what is missing: resume and retask run `checkEnvironmentDirs` on the recorded directories before anything is launched or woken and refuse with `environment-unusable`; the functional and unit coverage for every refusal below; and the guide page. It fixes what a test shows wrong in step 1's checks rather than rewriting them.
+
 **Acceptance Criteria**:
 
 - [ ] Each of these `--environment` inputs makes `niwa dispatch` exit non-zero before anything is created, and afterwards no dispatch instance remains and the workspace root entries are unchanged:
@@ -106,7 +108,7 @@ step whose behaviour they cover.
 
 **Dependencies**: Step 1
 
-**Files**: `internal/cli/dispatch_environment.go`, `internal/cli/dispatch.go`, `internal/agentplan/declaration.go`, `internal/cli/resume.go`, `internal/cli/dispatch_reentry.go`, `internal/cli/retask.go`, `internal/clidoc/reasons.go`, `docs/guides/program-results.md`, `docs/guides/launch-environment.md`, `CLAUDE.md`, `test/functional/features/launch-environment.feature`
+**Files**: `internal/cli/resume.go`, `internal/cli/retask.go`, `internal/cli/dispatch_reentry.go`, `internal/cli/dispatch_environment.go` (only where a test shows a check wrong), `internal/cli/dispatch_environment_test.go`, `internal/cli/resume_test.go`, `internal/cli/retask_test.go`, `docs/guides/launch-environment.md`, `CLAUDE.md`, `test/functional/features/launch-environment.feature`, `test/functional/launch_environment_steps_test.go`
 
 ### Step 3: with leave_user_config on, niwa leaves the person's Claude Code configuration byte-identical
 
