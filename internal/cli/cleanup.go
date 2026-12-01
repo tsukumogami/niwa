@@ -532,7 +532,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		defer worktrees.close()
 		scan, err := workspace.ScanInstance(dir,
 			workspace.WithForge(newDestroyForge(func() string { return env.GitHubToken(ctx) })),
-			workspace.WithRepositoryWalk(cleanupScanWalk(env, worktrees.found)),
+			workspace.WithRepositoryWalk(cleanupScanWalk(destroyScanWalk(env), worktrees.found)),
 			workspace.WithGitCommand(env.ScanCommand),
 			workspace.WithRemoteFetch(env.ScanFetch))
 		if err != nil {
@@ -680,17 +680,23 @@ func cleanupStoredPath(p string) string {
 	return filepath.Join(workspace.CanonicalPath(filepath.Dir(p)), filepath.Base(p))
 }
 
-// cleanupScanWalk is destroy's scan walk less each linked worktree in found
-// whose repository the walk also hands the scan with a work tree to read. The
-// scan reads such a worktree through its repository's worktree list, under
-// the worktree's path; handed the worktree as a repository of its own too, it
-// would read it a second time, and the repository's branches, stashes and
-// other worktrees with it, so cleanup would list the same work twice. A
-// worktree whose repository isn't handed over that way, or one the walk keeps
-// with a reason, stays. The repository is matched by file identity, so the
-// spelling of either path doesn't matter.
-func cleanupScanWalk(env *removal.Env, found []removal.Worktree) workspace.RepositoryWalkFunc {
-	walk := destroyScanWalk(env)
+// cleanupScanWalk is walk, destroy's scan walk, less each linked worktree in
+// found whose repository walk also hands the scan with a work tree to read.
+// The scan reads such a worktree through its repository's worktree list,
+// under the worktree's path; handed the worktree as a repository of its own
+// too, it would read it a second time, and the repository's branches,
+// stashes and other worktrees with it, so cleanup would list the same work
+// twice. Destroy's own walk is left as it is.
+//
+// Everything is matched by file identity, so the spelling of a path doesn't
+// matter. An entry is dropped only when it is the same tree as the worktree
+// found, the worktree's admin directory names that tree back (so the
+// repository's worktree list gives the scan the tree it will read), and the
+// admin directory's grandparent is the git directory of a repository walk
+// hands over with a work tree and no reason: the walk that found the
+// worktree accepts only an admin directory at <git dir>/worktrees/<id>. Any
+// other case keeps the entry, which can list work twice but never hides it.
+func cleanupScanWalk(walk workspace.RepositoryWalkFunc, found []removal.Worktree) workspace.RepositoryWalkFunc {
 	return func(ctx context.Context, instanceDir string) []workspace.WalkedRepository {
 		repos := walk(ctx, instanceDir)
 		var gitDirs []os.FileInfo
@@ -698,33 +704,94 @@ func cleanupScanWalk(env *removal.Env, found []removal.Worktree) workspace.Repos
 			if r.Reason != "" || r.WorkTree == "" {
 				continue
 			}
-			if info, err := os.Stat(filepath.Join(r.WorkTree, ".git")); err == nil && info.IsDir() {
+			if info, ok := cleanupGitDir(r.WorkTree); ok {
 				gitDirs = append(gitDirs, info)
 			}
 		}
-		readThrough := map[string]bool{}
+		readThrough := map[string]os.FileInfo{}
 		for _, w := range found {
-			// A linked worktree's admin directory is <git dir>/worktrees/<id>.
+			tree, err := os.Stat(w.WorkTree)
+			if err != nil || !cleanupAdminNamesTree(w) {
+				continue
+			}
 			common, err := os.Stat(filepath.Dir(filepath.Dir(w.AdminDir)))
 			if err != nil {
 				continue
 			}
 			for _, g := range gitDirs {
 				if os.SameFile(g, common) {
-					readThrough[w.Rel] = true
+					readThrough[w.Rel] = tree
 					break
 				}
 			}
 		}
 		out := make([]workspace.WalkedRepository, 0, len(repos))
 		for _, r := range repos {
-			if readThrough[r.Name] && r.Reason == "" {
-				continue
+			if tree, ok := readThrough[r.Name]; ok && r.Reason == "" {
+				if info, err := os.Stat(r.WorkTree); err == nil && os.SameFile(info, tree) {
+					continue
+				}
 			}
 			out = append(out, r)
 		}
 		return out
 	}
+}
+
+// cleanupGitDir is the git directory of the work tree at workTree: its .git
+// directory, or the directory its .git file names.
+func cleanupGitDir(workTree string) (os.FileInfo, bool) {
+	dotGit := filepath.Join(workTree, ".git")
+	info, err := os.Stat(dotGit)
+	if err != nil {
+		return nil, false
+	}
+	if info.IsDir() {
+		return info, true
+	}
+	target, ok := cleanupGitFileTarget(dotGit, "gitdir: ")
+	if !ok {
+		return nil, false
+	}
+	info, err = os.Stat(target)
+	if err != nil || !info.IsDir() {
+		return nil, false
+	}
+	return info, true
+}
+
+// cleanupAdminNamesTree reports whether w's admin directory names w's work
+// tree back: its gitdir file holds the path of the work tree's .git file.
+func cleanupAdminNamesTree(w removal.Worktree) bool {
+	target, ok := cleanupGitFileTarget(filepath.Join(w.AdminDir, "gitdir"), "")
+	if !ok {
+		return false
+	}
+	named, err := os.Stat(target)
+	if err != nil {
+		return false
+	}
+	dotGit, err := os.Stat(filepath.Join(w.WorkTree, ".git"))
+	return err == nil && os.SameFile(named, dotGit)
+}
+
+// cleanupGitFileTarget reads the one-line file at path, strips prefix, and
+// returns the path it names, resolved against the file's directory when it
+// is relative. A file over 4 KiB, without the prefix, or naming nothing is
+// false.
+func cleanupGitFileTarget(path, prefix string) (string, bool) {
+	data, err := os.ReadFile(path)
+	if err != nil || len(data) > 4096 {
+		return "", false
+	}
+	line, ok := strings.CutPrefix(strings.TrimSpace(string(data)), prefix)
+	if !ok || line == "" {
+		return "", false
+	}
+	if !filepath.IsAbs(line) {
+		line = filepath.Join(filepath.Dir(path), line)
+	}
+	return line, true
 }
 
 // cleanupLosses is the unpushed-work scan as the losses a cleanup document
@@ -753,10 +820,9 @@ func cleanupLosses(scan workspace.InstanceScan) []clidoc.Loss {
 			case l.Kind == workspace.LossExternalWorktree:
 				detail += ": " + l.Path
 			default:
-				// A path that fails clidoc.Clean leaves the repository's name.
-				if p := cleanupLossPath(l.Path); p != "" {
-					loss.Repo = p
-				}
+				// A path that fails clidoc.Clean leaves repo out rather than
+				// naming the repository, whose own tree may hold nothing.
+				loss.Repo = cleanupLossPath(l.Path)
 			}
 			if l.Branch != "" {
 				detail = strings.TrimSuffix("branch "+l.Branch+": "+detail, ": ")

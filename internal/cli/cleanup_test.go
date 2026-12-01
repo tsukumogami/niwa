@@ -1026,13 +1026,19 @@ func TestCleanupWorktreeLossesNameTheChanges(t *testing.T) {
 		{Name: "wt", Skipped: "the worktree has changes: changed README, untracked notes.txt"},
 		{Name: "wt2", Skipped: "the worktree has changes: changed README, untracked notes.txt"},
 		{Name: "locked", Skipped: "a worktree niwa won't remove on its own (locked); it goes with the instance directory"},
+		// The scan already reported this one unreadable, so no second
+		// scan-error is added for it.
+		{Name: "unread", Skipped: "the worktree's status can't be read (exit 128); it goes with the instance directory"},
 	}
 	listed := map[string][]string{
 		"wt":  {"changed README", "untracked notes.txt"},
 		"wt2": {"changed README", "untracked notes.txt"},
 	}
 	scan := workspace.InstanceScan{Repos: []workspace.RepoScan{
-		{Name: "app", Losses: []workspace.Loss{{Kind: workspace.LossUntracked, Detail: "1 untracked", Path: "wt2"}}},
+		{Name: "app", Losses: []workspace.Loss{
+			{Kind: workspace.LossUntracked, Detail: "1 untracked", Path: "wt2"},
+			{Kind: workspace.LossScanError, Detail: "git status failed", Path: "unread"},
+		}},
 	}}
 	losses := cleanupWorktreeLosses(scan, findings, listed)
 	want := []clidoc.Loss{
@@ -1097,11 +1103,15 @@ func TestCleanupLossesNameTheWorktree(t *testing.T) {
 		{Kind: workspace.LossUntracked, Detail: "1 untracked", Path: "wt"},
 		{Kind: workspace.LossStash, Detail: "1 stash entries"},
 		{Kind: workspace.LossExternalWorktree, Detail: "linked worktree outside instance", Path: "/elsewhere/wt"},
+		// A worktree path that can't be printed leaves repo out; it isn't
+		// filled with the repository's name, whose own tree may be clean.
+		{Kind: workspace.LossWorkingTreeDirty, Detail: "1 modified", Path: "w\x1bt"},
 	}}}}
 	want := []clidoc.Loss{
 		{Repo: "wt", Kind: string(workspace.LossUntracked), Detail: "1 untracked"},
 		{Repo: "app", Kind: string(workspace.LossStash), Detail: "1 stash entries"},
 		{Repo: "app", Kind: string(workspace.LossExternalWorktree), Detail: "linked worktree outside instance: /elsewhere/wt"},
+		{Kind: string(workspace.LossWorkingTreeDirty), Detail: "1 modified"},
 	}
 	losses := cleanupLosses(scan)
 	if len(losses) != len(want) {
@@ -1111,6 +1121,91 @@ func TestCleanupLossesNameTheWorktree(t *testing.T) {
 		if losses[i] != want[i] {
 			t.Errorf("loss %d = %+v, want %+v", i, losses[i], want[i])
 		}
+	}
+}
+
+// cleanupScanWalk drops a linked worktree's own entry only when the scan
+// reads it through its repository, and keeps it in every other case.
+func TestCleanupScanWalkReadsAWorktreeOnce(t *testing.T) {
+	instance := filepath.Join(canonicalTempDir(t), "inst")
+	app := filepath.Join(instance, "app")
+	wt := filepath.Join(instance, "wt")
+	other := filepath.Join(instance, "other")
+	passGit(t, filepath.Dir(instance), "init", "-q", "-b", "main", app)
+	writeTestFile(t, filepath.Join(app, "README"), "hi\n")
+	passGit(t, app, "add", "README")
+	passGit(t, app, "commit", "-q", "-m", "init")
+	passGit(t, app, "worktree", "add", "-q", wt, "-b", "wt-branch")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	found := removal.FindWorktrees(context.Background(), instance)
+	if len(found) != 1 || found[0].Rel != "wt" {
+		t.Fatalf("found = %+v, want the one worktree wt", found)
+	}
+
+	names := func(repos []workspace.WalkedRepository) []string {
+		var out []string
+		for _, r := range repos {
+			out = append(out, r.Name)
+		}
+		return out
+	}
+	run := func(repos ...workspace.WalkedRepository) []string {
+		walk := func(context.Context, string) []workspace.WalkedRepository { return repos }
+		return names(cleanupScanWalk(walk, found)(context.Background(), instance))
+	}
+	appRepo := workspace.WalkedRepository{Name: "app", WorkTree: app}
+	wtRepo := workspace.WalkedRepository{Name: "wt", WorkTree: wt}
+
+	for _, c := range []struct {
+		name  string
+		repos []workspace.WalkedRepository
+		want  []string
+	}{
+		{"read through its repository", []workspace.WalkedRepository{appRepo, wtRepo}, []string{"app"}},
+		{"repository kept with a reason", []workspace.WalkedRepository{{Name: "app", Reason: "kept"}, wtRepo}, []string{"app", "wt"}},
+		{"repository not walked", []workspace.WalkedRepository{wtRepo}, []string{"wt"}},
+		{"another tree under the worktree's name", []workspace.WalkedRepository{appRepo, {Name: "wt", WorkTree: other}}, []string{"app", "wt"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := run(c.repos...); strings.Join(got, ",") != strings.Join(c.want, ",") {
+				t.Errorf("walk = %q, want %q", got, c.want)
+			}
+		})
+	}
+
+	// An admin directory that no longer names the worktree back (a worktree
+	// moved by hand) keeps the entry: the repository's worktree list would
+	// give the scan the old path.
+	writeTestFile(t, filepath.Join(found[0].AdminDir, "gitdir"), filepath.Join(other, ".git")+"\n")
+	if got := run(appRepo, wtRepo); strings.Join(got, ",") != "app,wt" {
+		t.Errorf("walk with a stale admin directory = %q, want app and wt", got)
+	}
+}
+
+// cleanupGitDir follows a .git file to the git directory it names.
+func TestCleanupGitDirFollowsAGitFile(t *testing.T) {
+	dir := canonicalTempDir(t)
+	gitDir := filepath.Join(dir, "real.git")
+	tree := filepath.Join(dir, "tree")
+	for _, d := range []string{gitDir, tree} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeTestFile(t, filepath.Join(tree, ".git"), "gitdir: ../real.git\n")
+	got, ok := cleanupGitDir(tree)
+	want, err := os.Stat(gitDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok || !os.SameFile(got, want) {
+		t.Errorf("cleanupGitDir = %v, %v; want the directory the .git file names", got, ok)
+	}
+	writeTestFile(t, filepath.Join(tree, ".git"), "not a git file\n")
+	if _, ok := cleanupGitDir(tree); ok {
+		t.Error("cleanupGitDir followed a .git file without the gitdir prefix")
 	}
 }
 
