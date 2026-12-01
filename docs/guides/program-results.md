@@ -77,7 +77,8 @@ a folder that holds a workspace but isn't registered isn't enough. A name is
 looked up in the registry. Either way the root has to be in the `ok` row state
 (see below). A value the registry doesn't hold, a global config niwa can't read
 or parse, and a root in any other row state refuse with `workspace-unknown`,
-and the refusal's `detail` names the row state. A root `--workspace` names
+and for a root in another row state the refusal's `detail` names the root as
+the registry holds it and the row state. A root `--workspace` names
 that was left mid-refresh is reported, not restored.
 
 Without `--workspace`, both commands act on the workspace the working
@@ -364,7 +365,7 @@ with exit code 0.
 | `folder` | The folder as you gave it |
 | `root` | The workspace root, which is the folder itself on success, resolved to its real path |
 | `names` | The registry names bound to the root, an empty list when none is; left out when the global config can't be read, with a warning saying why |
-| `warnings` | Configuration warnings, one string each; an empty list when there are none |
+| `warnings` | Configuration warnings as the parser gives them, one string each, which can quote keys from the file; an empty list when there are none |
 
 The check refuses at the first of these that applies, so a folder with two
 problems always gets the same word:
@@ -450,7 +451,8 @@ These hold for every refusal. Some details do carry text niwa didn't write:
   anything shaped like a credential removed, cut at 400 characters. A
   `state-unknown` refusal from stop or retask whose read of the session's job
   state failed quotes that read's error, which can name paths inside the same
-  directory.
+  directory, and so do retask's `options-drift` and `woke-with-drift` when
+  the options Claude Code saved for the session there can't be read.
 - A `losses` entry's `detail`, in cleanup's document and in its
   `unpushed-work` and `cleanup-incomplete` refusals, quotes names from the
   repository and from the programs the scan asks (see
