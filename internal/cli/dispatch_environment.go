@@ -128,7 +128,8 @@ func declaredPluginsUnusable(format string, args ...any) error {
 // root's managed copy of one of the instance's repos, where a repo:
 // marketplace's plugins live (see underManagedMarketplace; instanceRepos is
 // nil when the instance state can't be read, and then no managed copy is
-// accepted). The test against the instance is on the path as written, so a
+// accepted). Either way the path must be written clean. The test against the
+// instance is on the path as written, so a
 // copy reached through a link into the host plugin store under ~/.niwa,
 // which is how a shared marketplace appears in an instance, is accepted. A
 // list that is missing, can't be trusted, or holds
@@ -203,10 +204,14 @@ func mergeDeclaredPlugins(callerEnv *launchEnvironment, instancePath string, ins
 
 // underInstance reports whether path sits under the instance, compared as
 // written or against the instance's own path with its links resolved. The
-// path itself is never resolved, so a copy that is a link into the host
-// plugin store still counts as under the instance it appears in.
+// path must be clean as written: apply writes clean roots, and a "." or ".."
+// element would let a link inside the instance stand for its target's
+// parent. The path itself is never resolved, so a copy that is a link into
+// the host plugin store still counts as under the instance it appears in.
 func underInstance(instancePath, path string) bool {
-	path = filepath.Clean(path)
+	if path != filepath.Clean(path) {
+		return false
+	}
 	if withinDir(filepath.Clean(instancePath), path) {
 		return true
 	}

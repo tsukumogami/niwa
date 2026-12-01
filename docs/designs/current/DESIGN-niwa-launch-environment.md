@@ -451,8 +451,9 @@ retask's options check, and the six writers of the person's configuration.
   Claude Code and stays empty for Codex. `DispatchLaunchEnvironment` is a new
   capability, `StateImplemented` for Claude Code and refused for Codex with a
   reason the refusal prints.
-- **`internal/cli/dispatch_launcher.go`.** `buildLaunchArgs` appends
-  `PluginDir, dir` per directory after `--settings` when the spelling exists.
+- **`internal/cli/dispatch_launcher.go`.** `pluginDirArgs` builds a
+  `PluginDir, dir` pair per directory, and dispatch and resume append them
+  after `--settings` when the spelling exists.
 - **`internal/workspace/launch_store.go`.** A new `LaunchRecord` field,
   `Environment`, a pointer to `LaunchEnvironment` serialized as
   `environment` with `omitempty`. `LaunchEnvironment` holds `PathDirs`
@@ -460,12 +461,13 @@ retask's options check, and the six writers of the person's configuration.
   each `omitempty`.
 - **`internal/cli/dispatch_reentry.go` and `internal/cli/resume.go`.**
   `reentryResumeArgs` appends the recorded plugin directories.
-  `validateLaunchRecord` calls `checkEnvironmentDirs` before the restore, and
-  passes the recorded PATH directories to `checkResumeEnv`, whose PATH case
-  admits the composed value.
+  `validateLaunchRecord` passes the recorded PATH directories to
+  `checkResumeEnv`, whose PATH case admits the composed value, and
+  `resolveWorkerAt`, which resume and retask share, calls
+  `checkRecordedEnvironmentDirs` before anything is restored or stopped.
 - **`internal/cli/retask.go`.** `savedOptionsDrift` collects `--plugin-dir`
-  values in order and compares them with the record. The retask path calls
-  `checkEnvironmentDirs` before the wake.
+  values in order and compares them with the record, before the stop and
+  again after the wake.
 - **`internal/clidoc/reasons.go`.** `ReasonEnvironmentUnusable =
   "environment-unusable"` and its table row.
 - **`internal/config`.** `ClaudeConfig.LeaveUserConfig *bool`, its overlay
@@ -543,17 +545,19 @@ under the setting, writes `.niwa/launch-plugins.json`. After provisioning,
 when the effective config says to leave the person's configuration alone,
 `mergeDeclaredPlugins` reads it for a Claude Code worker that isn't a review
 session, refusing through the rollback when an entry is unresolved or a
-directory is gone. Then `shapeLaunchEnv` composes PATH, `buildLaunchArgs`
-emits the flags, the launch record is written with `Environment`, and the
+directory is gone. Then `shapeLaunchEnv` composes PATH, `pluginDirArgs`
+builds the plugin flags, the launch record is written with `Environment`, and the
 worker starts.
 
-At resume: read the record, `validateLaunchRecord` (which now checks the
-recorded directories and admits the composed PATH), then
-`reentryResumeArgs` rebuilds the arguments with `--settings` and each
+At resume: read the record, `validateLaunchRecord` (which now admits the
+composed PATH), `checkRecordedEnvironmentDirs` on the recorded directories,
+then `reentryResumeArgs` rebuilds the arguments with `--settings` and each
 `--plugin-dir`, and the restore runs.
 
-At retask: read the record and the saved options, `savedOptionsDrift`
-compares `--plugin-dir` in order, `checkEnvironmentDirs` runs, then the wake.
+At retask: read the record, `checkRecordedEnvironmentDirs` runs, then
+`savedOptionsDrift` compares the saved `--plugin-dir` values in order, then
+the stop and the wake, and `savedOptionsDrift` runs once more on what the wake
+saved.
 
 ## Implementation Approach
 
@@ -657,10 +661,13 @@ the recorded directories, `:`, and the recorded base PATH, exactly, so
 neither `/opt/tools/bin-other` nor an added tail gets through, and a record
 with no environment admits exactly what it admits today. The record is a
 0600 file in a 0700 directory with owner and mode checks on read.
-`.niwa/launch-plugins.json` is treated the same way, its roots must sit under
-the instance root as written (links aren't resolved, so a link the same user
-plants there is followed), and each root's manifest must
-name the plugin the file lists. The input file, when it isn't `-`, and every
+`.niwa/launch-plugins.json` is treated the same way, and each root must be
+written clean and sit in one of two places. The first is under the instance
+root as written: links
+aren't resolved, so a link the same user plants there is followed. The second
+is the workspace root's managed copy of one of the instance's `repo:`
+marketplaces, `.niwa/marketplaces/<repo>/current`, accepted only when the
+path lands inside that repo's `checkouts` once its links are resolved. Each root's manifest must name the plugin the file lists. The input file, when it isn't `-`, and every
 `plugin.json` must be regular files, so a FIFO or a device can't stall the
 check.
 

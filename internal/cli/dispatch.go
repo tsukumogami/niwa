@@ -1162,8 +1162,9 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// flag and directory pair each, in the order the caller gave them, then
 	// the declared plugins and niwa's own under leave_user_config.
 	// resolveLaunchEnvironment refused an agent with no flag for the caller's,
-	// and only Claude Code gets the declared ones, so a missing spelling here
-	// is a niwa bug, and the rollback removes the instance.
+	// and the declared ones are merged in only when the agent has the flag
+	// (spec.Flags.PluginDir), so a missing spelling here is a niwa bug, and
+	// the rollback removes the instance.
 	if launchEnv != nil {
 		pluginArgs, ok := pluginDirArgs(spec, launchEnv.PluginDirs)
 		if !ok {

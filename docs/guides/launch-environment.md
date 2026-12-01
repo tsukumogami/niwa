@@ -123,7 +123,8 @@ After a dispatch with an environment, resume and retask refuse with:
 |---|---|---|
 | `environment-unusable` | resume, retask | A recorded PATH or plugin directory no longer passes the checks above. Nothing is restored, launched, stopped or woken. |
 | `invalid-record` | resume, retask | The recorded `PATH` isn't exactly the recorded directories, `:`, and the recorded base `PATH`, or a record with no `environment` object carries a `PATH` the workspace's `[session.dispatch_env]` doesn't pass. |
-| `options-drift` | retask | The saved `--plugin-dir` values carry one more directory than the record, one fewer, a different one, or the recorded ones in another order, or a record with no `environment` object has a saved `--plugin-dir`. |
+| `options-drift` | retask | Before the stop, the saved `--plugin-dir` values carry one more directory than the record, one fewer, a different one, or the recorded ones in another order, or a record with no `environment` object has a saved `--plugin-dir`. |
+| `woke-with-drift` | retask | The same mismatch, found in the options the wake saved. The worker is stopped again. |
 
 ## Leaving the Claude Code configuration alone
 
@@ -159,8 +160,10 @@ niwa doesn't:
 
 Declared plugins are therefore neither installed nor enabled in Claude Code.
 A Claude Code worker gets them as plugin directories instead, along with
-niwa's own plugin. Apply finds the copy of each declared plugin in the
-instance, the same copy skill delivery uses, puts niwa's own plugin under
+niwa's own plugin. Apply finds the copy of each declared plugin that skill
+delivery uses: in the instance, or for a `repo:` marketplace in a workspace
+with several instances, in the copy niwa keeps at the workspace root (see
+below). It puts niwa's own plugin under
 `.niwa/plugin/niwa`, and writes the list to `.niwa/launch-plugins.json`:
 
 ```json
@@ -187,11 +190,12 @@ each listed plugin after the caller's `plugin_dirs`. When the caller's
 `plugin_dirs` already hold a plugin with the same name, niwa's own included,
 the caller's copy wins and the listed one is left out. Each listed copy gets
 the checks a caller's plugin directory gets: a directory that isn't writable
-by everyone, with a manifest naming that plugin. It also has to sit under the
-instance, or in the one copy of a `repo:` marketplace that niwa keeps at the
+by everyone, with a manifest naming that plugin. Its path has to be written
+clean, with no `.` or `..` element and no doubled or trailing `/`. It also
+has to sit under the instance, or in the one copy of a `repo:` marketplace that niwa keeps at the
 workspace root for every instance to share. That second place is exact: the
 path has to be `.niwa/marketplaces/<repo>/current` under the workspace root
-or below it, written with no `.` or `..` element, `<repo>` has to be one of
+or below it, `<repo>` has to be one of
 the instance's repos, and with its links resolved the path has to land inside
 that repo's own `checkouts` directory there. Without a readable instance
 state, only the instance itself counts. A copy
@@ -201,8 +205,9 @@ marketplace does, still counts as under the instance.
 The list itself is read without following a symlink, and it has to be a
 regular file you own with mode 0600. Dispatch refuses with
 `environment-unusable` when the list is missing or fails those checks, when
-it holds an `unresolved` plugin, or when a listed copy is gone, fails a check
-or has a manifest naming another plugin. The message starts with
+it holds an `unresolved` plugin, a plugin with no name or a name listed
+twice, or when a listed copy is gone, sits outside both places above, fails
+a check or has a manifest naming another plugin. The message starts with
 `niwa: error: declared plugins:` and names the plugin. This check comes after
 the instance is created, so the dispatch removes the instance on the way out,
 as it does for any launch that fails.

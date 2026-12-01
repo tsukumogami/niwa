@@ -220,6 +220,14 @@ func TestMergeDeclaredPlugins_ManagedMarketplaceCopy(t *testing.T) {
 			wantRefusal: true,
 		},
 		{
+			name:  "a dot element before current",
+			repos: mkt,
+			copyPath: func(t *testing.T, _, market string) string {
+				return market + string(filepath.Separator) + "." + string(filepath.Separator) + filepath.Join("current", "plugins", "demo")
+			},
+			wantRefusal: true,
+		},
+		{
 			name:  "a checkout named directly, not through current",
 			repos: mkt,
 			copyPath: func(t *testing.T, _, market string) string {
@@ -368,6 +376,14 @@ func TestMergeDeclaredPlugins_Refusals(t *testing.T) {
 			setup: func(t *testing.T, inst, _, niwa string) {
 				outside := envTestPluginDir(t, t.TempDir(), "demo", "demo")
 				writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "demo", Root: outside}, {Name: "niwa", Root: niwa}}, nil)
+			},
+			want: "is outside the instance",
+		},
+		{
+			name: "copy in the instance written with a dot element",
+			setup: func(t *testing.T, inst, demo, niwa string) {
+				unclean := filepath.Dir(demo) + string(filepath.Separator) + "." + string(filepath.Separator) + filepath.Base(demo)
+				writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "demo", Root: unclean}, {Name: "niwa", Root: niwa}}, nil)
 			},
 			want: "is outside the instance",
 		},

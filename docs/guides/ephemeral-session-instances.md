@@ -1158,7 +1158,8 @@ or wakes anything, when a PATH or plugin directory the launch record's
 launch environment names no longer passes dispatch's checks, and the error
 names the directory. Put the directory back as it was, or dispatch again.
 Saved `--plugin-dir` options that aren't the recorded plugin directories in
-the recorded order give `options-drift`, like any other saved option. See
+the recorded order give `options-drift` before the stop and
+`woke-with-drift` after the wake, like any other saved option. See
 the [launch environment guide](launch-environment.md).
 
 After `stop-failed`, `settle-timeout`, `copy-started`, `copy-left` and
