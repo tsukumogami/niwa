@@ -218,7 +218,10 @@ type resumeLaunch struct {
 	SessionName    string
 	Model          string
 	Settings       string
-	Prompt         string
+	// PluginDirs are the recorded plugin directories, passed after the
+	// settings document in their recorded order.
+	PluginDirs []string
+	Prompt     string
 }
 
 // reentryResumeArgs returns the argv, excluding the binary, that starts a
@@ -231,7 +234,8 @@ type resumeLaunch struct {
 // session, so it carries the workdir grant like every other one. The session
 // name and the model are passed as single "--flag=value" elements, so no
 // value can be read as a flag of its own; the settings document starts with
-// "{" and rides the element after its flag. An agent that declares no
+// "{" and rides the element after its flag, and each plugin directory follows
+// it as a flag and directory pair. An agent that declares no
 // resume-launch arguments, or no spelling for an intent the launch carries,
 // gets nil: a resume that silently dropped a recorded flag would not be the
 // launch it was recorded as.
@@ -264,6 +268,13 @@ func reentryResumeArgs(spec agentplan.LaunchSpec, l resumeLaunch) []string {
 			args = append(args, f.flag, f.value)
 		}
 	}
+	// Each plugin directory is its own element after its flag; a recorded
+	// directory is an absolute path, so none can be read as a flag.
+	pluginArgs, ok := pluginDirArgs(spec, l.PluginDirs)
+	if !ok {
+		return nil
+	}
+	args = append(args, pluginArgs...)
 	if l.Prompt != "" {
 		args = append(args, "--", l.Prompt)
 	}

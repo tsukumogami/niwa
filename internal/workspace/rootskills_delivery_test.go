@@ -268,6 +268,41 @@ func TestNiwaPluginNoticeIsToldOnceNotOnEveryApply(t *testing.T) {
 	}
 }
 
+// TestNiwaPluginClaudeDeliveryLeavesUserConfigAlone checks that under
+// leave_user_config the Claude delivery of niwa's own plugin writes nothing in
+// the developer's home and says nothing, while carrying the record through.
+func TestNiwaPluginClaudeDeliveryLeavesUserConfigAlone(t *testing.T) {
+	home := t.TempDir()
+
+	var out bytes.Buffer
+	in := procedureInput{
+		DeveloperHome:   home,
+		Reporter:        NewReporter(&out),
+		Recorded:        []string{"kept"},
+		LeaveUserConfig: true,
+	}
+	res, err := (claudeNiwaPluginProcedure{}).Deliver(in)
+	if err != nil {
+		t.Fatalf("delivery: %v", err)
+	}
+	if out.Len() != 0 {
+		t.Errorf("the delivery reported %q under leave_user_config", out.String())
+	}
+	if len(res.Disclosed) != 0 || len(res.Warnings) != 0 {
+		t.Errorf("the delivery disclosed %v and warned %v under leave_user_config", res.Disclosed, res.Warnings)
+	}
+	if len(res.Recorded) != 1 || res.Recorded[0] != "kept" {
+		t.Errorf("the record came back as %v, want it carried through", res.Recorded)
+	}
+	entries, err := os.ReadDir(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("the delivery wrote %d entries in the developer's home under leave_user_config", len(entries))
+	}
+}
+
 // TestRootSkillsDeliveryFailsRatherThanSkippingAnUnreadableDirectory is half of
 // the loud-failure posture: where the contract declares the capability
 // implemented, a root delivery that cannot be made fails rather than leaving a

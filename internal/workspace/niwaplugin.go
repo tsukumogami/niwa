@@ -86,6 +86,12 @@ func (claudeNiwaPluginProcedure) Name() string { return string(agentplan.Deliver
 // replaces it wholesale, so there is no per-instance entry that could outlive
 // the instance that asked for it.
 func (claudeNiwaPluginProcedure) Deliver(in procedureInput) (procedureResult, error) {
+	// The install writes the developer's Claude Code configuration, which a
+	// workspace with leave_user_config leaves alone. Under it, niwa's plugin
+	// reaches a worker as a plugin directory from the instance's own copy.
+	if in.LeaveUserConfig {
+		return procedureResult{Recorded: in.Recorded}, nil
+	}
 	action, err := plugin.Install(in.DeveloperHome, plugin.InstallOpts{SkipInstall: in.SkipPluginInstall})
 	if err != nil {
 		return procedureResult{

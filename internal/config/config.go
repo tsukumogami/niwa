@@ -66,6 +66,17 @@ type ClaudeConfig struct {
 	// overlay's, so a config that wants to refuse the overlay's choice says
 	// false. Workspace-scoped: not merged from per-repo overrides.
 	TrustInstances *bool `toml:"trust_instances,omitempty"`
+	// LeaveUserConfig, when true, has niwa leave the developer's Claude Code
+	// configuration alone: no marketplace registration or registry update, no
+	// plugin install, record repair or prune, no install of niwa's own plugin
+	// for Claude Code, no trust entry added or withdrawn, and no plugin or
+	// marketplace keys in the settings niwa writes. It doesn't undo what
+	// earlier runs wrote. Off by default: nil (the key absent) and false
+	// leave every write as it is. The workspace overlay may set it too; a
+	// value here wins over the overlay's. It can't be on together with
+	// TrustInstances, which writes the same user config file.
+	// Workspace-scoped: not merged from per-repo overrides.
+	LeaveUserConfig *bool `toml:"leave_user_config,omitempty"`
 	// WorktreeDelegation is the off switch for the worktree integration niwa
 	// writes into the workspace root's settings, so a session launched there
 	// (an ephemeral session, before it moves into its instance) creates niwa
@@ -89,6 +100,39 @@ type ClaudeConfig struct {
 // worktree integration: true unless worktree_delegation is set to false.
 func (c ClaudeConfig) WorktreeDelegationEnabled() bool {
 	return c.WorktreeDelegation == nil || *c.WorktreeDelegation
+}
+
+// LeavesUserConfig reports whether [claude] leave_user_config is on, so niwa
+// writes nothing to the developer's Claude Code configuration. A nil config
+// answers false.
+func (c *WorkspaceConfig) LeavesUserConfig() bool {
+	return c != nil && c.Claude.LeaveUserConfig != nil && *c.Claude.LeaveUserConfig
+}
+
+// UserConfigConflictError is the refusal of a config that turns on both
+// [claude] leave_user_config and [claude] trust_instances: trust is a write
+// to the user config file the first setting promises to leave alone.
+type UserConfigConflictError struct{}
+
+func (e *UserConfigConflictError) Error() string {
+	return "[claude] leave_user_config and [claude] trust_instances are both on; " +
+		"trust_instances writes to the Claude Code user config that leave_user_config leaves alone, so turn one of them off"
+}
+
+// RefusalReason is the reason word a niwa.refusal/v1 document carries for
+// the conflict. It is the literal config-invalid because this package
+// doesn't import clidoc; a test in internal/cli checks the two agree.
+func (e *UserConfigConflictError) RefusalReason() string { return "config-invalid" }
+
+// CheckUserConfigConflict returns a *UserConfigConflictError when cfg turns
+// on both leave_user_config and trust_instances, and nil otherwise. Parse
+// runs it on the workspace config alone, and the overlay merge runs it again
+// on the merged config.
+func CheckUserConfigConflict(cfg *WorkspaceConfig) error {
+	if cfg.LeavesUserConfig() && cfg.Claude.TrustInstances != nil && *cfg.Claude.TrustInstances {
+		return &UserConfigConflictError{}
+	}
+	return nil
 }
 
 // CodexConfig is the workspace-level Codex configuration under [codex].
@@ -922,6 +966,10 @@ func validate(cfg *WorkspaceConfig) error {
 
 	if !NamePattern.MatchString(cfg.Workspace.Name) {
 		return fmt.Errorf("workspace.name %q: must match [a-zA-Z0-9._-]+", cfg.Workspace.Name)
+	}
+
+	if err := CheckUserConfigConflict(cfg); err != nil {
+		return err
 	}
 
 	for _, s := range cfg.Sources {

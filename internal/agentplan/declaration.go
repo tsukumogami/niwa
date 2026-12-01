@@ -67,9 +67,9 @@ type Declaration struct {
 // The Codex column states what niwa delivers today and nothing more. Directory
 // trust is the first row it delivers: the entry that makes every later
 // trust-gated row possible arrives with the writer that produces it, in the
-// same change. Fifteen Codex rows are implemented and thirteen are unavailable:
-// ten inherent to the agent, and three, rows 26, 27 and 28, carrying the
-// not-built kind -- the rows where niwa owes this column something a route
+// same change. Fifteen Codex rows are implemented and fourteen are unavailable:
+// ten inherent to the agent, and four, rows 26 to 29, carrying the not-built
+// kind -- the rows where niwa owes this column something a route
 // exists for.
 // Every implemented row flipped in the change that delivered it, never before:
 // writing a future state down early would make the table a plan rather than a
@@ -421,6 +421,19 @@ var declarations = []Declaration{
 		State:  StateUnavailable,
 		Kind:   ReasonNotBuilt,
 		Reason: "A profile is spelled in Claude Code's tool names and connectors switch; a Codex profile needs its own spelling and its own measurements, and until then niwa dispatch refuses --profile for Codex.",
+	},
+
+	// Row 29: a dispatched worker launched with a caller's PATH directories
+	// and plugin directories. The delivery is the PATH in the launch settings
+	// document's env object and the process environment, plus one plugin
+	// directory flag per directory, so it exists only where niwa launches the
+	// worker, which is the edge to row 22.
+	{Capability: DispatchLaunchEnvironment, Agent: agent.AgentClaude, State: StateImplemented, Requires: []Capability{DispatchLaunch}},
+	{
+		Capability: DispatchLaunchEnvironment, Agent: agent.AgentCodex,
+		State:  StateUnavailable,
+		Kind:   ReasonNotBuilt,
+		Reason: "A Codex launch has no settings document to keep the PATH across a resume, and no flag that loads a plugin directory, so niwa dispatch refuses --environment for Codex.",
 	},
 }
 

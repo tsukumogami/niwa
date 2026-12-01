@@ -333,6 +333,9 @@ func resolveWorkerAt(root string, wsConfig *config.WorkspaceConfig, verb, arg st
 		}
 		return workerTarget{}, launchRecordRefusal(verb, arg, rec.DispatchID, field, err)
 	}
+	if err := checkRecordedEnvironmentDirs(verb, arg, rec); err != nil {
+		return workerTarget{}, err
+	}
 	return workerTarget{
 		Root:        root,
 		WSConfig:    wsConfig,
@@ -344,6 +347,38 @@ func resolveWorkerAt(root string, wsConfig *config.WorkspaceConfig, verb, arg st
 		// The instance path is derived, never read from the record.
 		InstancePath: filepath.Join(root, rec.InstanceName),
 	}, nil
+}
+
+// checkRecordedEnvironmentDirs runs dispatch's directory and plugin checks
+// again on the launch environment rec carries, so a PATH or plugin directory
+// that was removed, replaced or opened to everyone since the dispatch refuses
+// before verb launches or wakes anything. A record with no environment passes
+// unchecked, as it did before the field existed. The refusal carries
+// dispatch's environment-unusable word and its text names the directory; the
+// flag dispatch's text starts with is left out, since nobody passed it here.
+// Its --json document names no recorded value, as the other record checks'
+// documents don't.
+func checkRecordedEnvironmentDirs(verb, arg string, rec workspace.LaunchRecord) error {
+	env := rec.Environment
+	if env == nil {
+		return nil
+	}
+	_, err := checkEnvironmentDirs(env.PathDirs, env.PluginDirs)
+	if err == nil {
+		return nil
+	}
+	problem := err.Error()
+	var unusable *errEnvironmentUnusable
+	if errors.As(err, &unusable) {
+		problem = unusable.Problem()
+	}
+	return &workerRefusal{
+		Verb:      verb,
+		Target:    arg,
+		State:     clidoc.ReasonEnvironmentUnusable,
+		Detail:    fmt.Sprintf("launch record %s: its launch environment can't be used: %s", rec.DispatchID, problem),
+		DocDetail: fmt.Sprintf("launch record %s: a PATH or plugin directory its launch environment holds fails the checks niwa dispatch makes", rec.DispatchID),
+	}
 }
 
 // checkWorkerInstance is the instance check both verbs make once they hold
@@ -514,6 +549,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 		SessionName:    rec.SessionName,
 		Model:          rec.Model,
 		Settings:       rec.Settings,
+		PluginDirs:     recordedPluginDirs(rec),
 		Prompt:         prompt,
 	})
 	if argv == nil {
@@ -811,20 +847,72 @@ func validateLaunchRecord(rec workspace.LaunchRecord, spec agentplan.LaunchSpec,
 			return recordFieldError(f.name, fmt.Errorf("%s %q must start with a letter or digit and hold only letters, digits, %s (at most %d)", f.name, f.value, f.chars, maxResumeTokenLen))
 		}
 	}
+	if err := checkRecordedLaunchEnvironment(rec.Environment); err != nil {
+		return recordFieldError("launch environment", err)
+	}
+	launchPath := recordedLaunchPath(rec)
 	allowed := func(name string) bool {
 		return slices.Contains(config.LaunchSettingsEnvNames, name) || slices.Contains(passthrough, name)
 	}
-	if err := checkResumeEnv(rec.Env, allowed, profile, false); err != nil {
+	if err := checkResumeEnv(rec.Env, allowed, profile, launchPath, false); err != nil {
 		return recordFieldError("environment", err)
 	}
 	if rec.Settings != "" {
-		if err := checkResumeSettings(rec.Settings, allowed, profile); err != nil {
+		if err := checkResumeSettings(rec.Settings, allowed, profile, launchPath); err != nil {
 			return recordFieldError("settings document", fmt.Errorf("settings: %w", err))
 		}
 	} else if profile.Name != "" {
 		return recordFieldError("settings document", fmt.Errorf("the record names dispatch profile %q but holds no settings document", profile.Name))
 	}
 	return nil
+}
+
+// checkRecordedLaunchEnvironment refuses a recorded launch environment whose
+// directories a dispatch would have refused by shape: every one must be a
+// non-empty absolute path with no ':' and no control character, and none may
+// repeat within its list. A record without one passes.
+func checkRecordedLaunchEnvironment(env *workspace.LaunchEnvironment) error {
+	if env == nil {
+		return nil
+	}
+	for _, list := range []struct {
+		field string
+		dirs  []string
+	}{
+		{"path_dirs", env.PathDirs},
+		{"plugin_dirs", env.PluginDirs},
+	} {
+		seen := make(map[string]bool, len(list.dirs))
+		for _, dir := range list.dirs {
+			if err := checkEnvironmentEntry(list.field, dir); err != nil {
+				return err
+			}
+			if seen[dir] {
+				return fmt.Errorf("%s entry %s is listed more than once", list.field, quoteEntry(dir))
+			}
+			seen[dir] = true
+		}
+	}
+	return nil
+}
+
+// recordedLaunchPath is the PATH a record's launch environment admits: its
+// directories joined by ":", then ":", then its base PATH. A record with no
+// PATH directories admits none, and its PATH is checked as it always was.
+func recordedLaunchPath(rec workspace.LaunchRecord) string {
+	if rec.Environment == nil || len(rec.Environment.PathDirs) == 0 {
+		return ""
+	}
+	return composeLaunchPath(rec.Environment.PathDirs, rec.Environment.BasePath)
+}
+
+// recordedPluginDirs is the plugin directories a record's launch environment
+// holds, nil for none.
+func recordedPluginDirs(rec workspace.LaunchRecord) []string {
+	if rec.Environment == nil {
+		return nil
+	}
+	return rec.Environment.PluginDirs
 }
 
 // checkResumeEnv refuses an environment holding a name allowed refuses, or a
@@ -844,7 +932,13 @@ func validateLaunchRecord(rec workspace.LaunchRecord, spec agentplan.LaunchSpec,
 // leaves it out of profile). It is admitted only in the settings document's
 // env object (inSettings), only on a record that names a profile, and only as
 // a decimal integer config.ValidateAutoCompactWindow accepts.
-func checkResumeEnv(env map[string]string, allowed func(string) bool, profile dispatchLaunchProfile, inSettings bool) error {
+//
+// PATH, when the record holds launch-environment PATH directories, is
+// admitted only as launchPath exactly: those directories, ":", and the
+// recorded base PATH. Nothing else stands in for it, neither an added tail
+// nor a passthrough declaration. With launchPath empty PATH is checked like
+// any other name.
+func checkResumeEnv(env map[string]string, allowed func(string) bool, profile dispatchLaunchProfile, launchPath string, inSettings bool) error {
 	names := make([]string, 0, len(env))
 	for n := range env {
 		names = append(names, n)
@@ -853,6 +947,10 @@ func checkResumeEnv(env map[string]string, allowed func(string) bool, profile di
 	for _, n := range names {
 		v := env[n]
 		switch {
+		case n == "PATH" && launchPath != "":
+			if v != launchPath {
+				return fmt.Errorf("environment variable PATH isn't the recorded launch environment's directories followed by its base PATH")
+			}
 		case n == config.AutoCompactWindowEnv:
 			if !inSettings {
 				return fmt.Errorf("environment variable %s is in the record's environment; niwa sets it only in the settings document's env object", n)
@@ -916,7 +1014,7 @@ func checkResumeEnv(env map[string]string, allowed func(string) bool, profile di
 // names in the tool-name grammar equal to the profile's drop_tools, and each
 // other key equal to the profile's value. With the zero profile none of them
 // is admitted.
-func checkResumeSettings(doc string, allowed func(string) bool, profile dispatchLaunchProfile) error {
+func checkResumeSettings(doc string, allowed func(string) bool, profile dispatchLaunchProfile, launchPath string) error {
 	dec := json.NewDecoder(strings.NewReader(doc))
 	var keys map[string]json.RawMessage
 	if err := dec.Decode(&keys); err != nil {
@@ -963,7 +1061,7 @@ func checkResumeSettings(doc string, allowed func(string) bool, profile dispatch
 			if err := json.Unmarshal(raw, &env); err != nil {
 				return errors.New("env must be an object of string values")
 			}
-			if err := checkResumeEnv(env, allowed, profile, true); err != nil {
+			if err := checkResumeEnv(env, allowed, profile, launchPath, true); err != nil {
 				return err
 			}
 		case profilePermissionsKey:

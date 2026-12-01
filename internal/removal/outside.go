@@ -22,6 +22,7 @@ import (
 // else found there is unique, like any other loose file.
 var niwaGenerated = map[string]bool{
 	"instance.json":        true,
+	"launch-plugins.json":  true,
 	"authority.json":       true,
 	"capture-pending.json": true,
 	"dispatch-pending":     true,

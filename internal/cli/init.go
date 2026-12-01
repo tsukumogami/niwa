@@ -724,10 +724,19 @@ func runInit(cmd *cobra.Command, args []string) error {
 			// unresolvable home comes back as an error, which this path
 			// treats the way it always has: the plugin is not installed
 			// and the init carries on regardless.
-			skipInstall := initNoInstallPlugins || globalCfg.SkipPluginInstall()
-			home, _ := os.UserHomeDir()
-			if action, installErr := plugin.Install(home, plugin.InstallOpts{SkipInstall: skipInstall}); installErr == nil {
-				workspace.EmitPluginInstallNotice(action, reporter)
+			//
+			// A workspace.toml that sets [claude] leave_user_config asks
+			// niwa to write nothing under the person's Claude Code plugins
+			// directory, so the install doesn't run at all and no notice
+			// offers it. Only workspace.toml is read here: the overlay isn't
+			// fetched until buildInitState, after this point. A config that
+			// can't be loaded reads as off; the post-flight check reports it.
+			if !workspace.WorkspaceConfigLeavesUserConfig(workspaceRoot) {
+				skipInstall := initNoInstallPlugins || globalCfg.SkipPluginInstall()
+				home, _ := os.UserHomeDir()
+				if action, installErr := plugin.Install(home, plugin.InstallOpts{SkipInstall: skipInstall}); installErr == nil {
+					workspace.EmitPluginInstallNotice(action, reporter)
+				}
 			}
 		}
 	}

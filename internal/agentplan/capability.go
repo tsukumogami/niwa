@@ -37,7 +37,7 @@ package agentplan
 import "fmt"
 
 // Capability names one thing a workspace preparation can deliver to an agent
-// session. The set is closed: the constants below are the 28 rows of the
+// session. The set is closed: the constants below are the 29 rows of the
 // capability matrix in docs/prds/PRD-agent-capability-contract.md, in matrix
 // order, and adding a member is a product decision rather than an
 // implementation detail.
@@ -155,6 +155,11 @@ const (
 	// skills off and the account's connectors left unloaded, so the worker
 	// starts with less in its context (row 28).
 	DispatchProfile
+
+	// DispatchLaunchEnvironment is a dispatched background worker launched
+	// with a caller's PATH directories first on its PATH and a caller's plugin
+	// directories loaded, both kept across a resume (row 29).
+	DispatchLaunchEnvironment
 )
 
 // Route names how a capability's delivery reaches a session. It is a property
@@ -219,6 +224,7 @@ var catalog = []capabilityRow{
 	{DispatchResourceAttributes, "dispatch-resource-attributes", RouteLaunch},
 	{DispatchFirstReadGuard, "dispatch-first-read-guard", RouteLaunch},
 	{DispatchProfile, "dispatch-profile", RouteLaunch},
+	{DispatchLaunchEnvironment, "dispatch-launch-environment", RouteLaunch},
 }
 
 // All returns every capability in matrix order. The result is a fresh slice, so
@@ -251,7 +257,7 @@ func (c Capability) Route() Route {
 	return 0
 }
 
-// row finds the catalog entry for c. The scan is linear over 28 entries, which
+// row finds the catalog entry for c. The scan is linear over 29 entries, which
 // costs less than the map plus init needed to avoid it.
 func (c Capability) row() (capabilityRow, bool) {
 	for _, row := range catalog {

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -1049,6 +1051,267 @@ func TestResumeArgvForAnAgentWithoutResumeLaunch(t *testing.T) {
 	noFlag.Flags.Model = ""
 	if got := reentryResumeArgs(noFlag, resumeLaunch{SessionID: resumeTestSessionID, Model: "opus"}); got != nil {
 		t.Errorf("a recorded model with no flag to carry it was dropped silently: %q", got)
+	}
+}
+
+// envResumeBasePath is the base PATH the launch-environment records hold.
+const envResumeBasePath = "/usr/bin:/bin"
+
+// envResumeDirs makes a usable PATH directory and two usable plugin
+// directories, naming the plugins demo and other, for a recorded launch
+// environment.
+func envResumeDirs(t *testing.T) (bin, plugin, other string) {
+	t.Helper()
+	dir := canonicalTempDir(t)
+	return envTestDir(t, dir, "bin"), envTestPluginDir(t, dir, "plugin", "demo"), envTestPluginDir(t, dir, "other", "other")
+}
+
+// withLaunchEnvironment gives a record the launch environment a dispatch
+// with bin and plugins writes: the directories, the base PATH, and the
+// composed PATH in both the record's environment and its settings document.
+func withLaunchEnvironment(t *testing.T, bin string, plugins ...string) func(*workspace.LaunchRecord) {
+	return func(r *workspace.LaunchRecord) {
+		path := bin + ":" + envResumeBasePath
+		r.Env["PATH"] = path
+		r.Settings = editSettingsEnv(t, r.Settings, func(env map[string]any) { env["PATH"] = path })
+		r.Environment = &workspace.LaunchEnvironment{
+			PathDirs:   []string{bin},
+			BasePath:   envResumeBasePath,
+			PluginDirs: plugins,
+		}
+	}
+}
+
+// countResumeLaunches replaces the launch seam with one that records each
+// launch's arguments and environment.
+func countResumeLaunches(launches, envs *[][]string) {
+	resumeLaunchFunc = func(_ context.Context, _ string, args []string, _ string, env []string) error {
+		*launches = append(*launches, args)
+		*envs = append(*envs, env)
+		return nil
+	}
+}
+
+// TestResumeLaunchEnvironment: a record whose launch environment still
+// passes dispatch's checks resumes with its plugin directories after the
+// settings document and its composed PATH in the worker's environment.
+func TestResumeLaunchEnvironment(t *testing.T) {
+	bin, plugin, _ := envResumeDirs(t)
+	var launches, envs [][]string
+	c := resumeGoldenCase{
+		name:    "launch-environment",
+		present: true,
+		mod:     withLaunchEnvironment(t, bin, plugin),
+		before:  func(*testing.T, *resumeFixture) { countResumeLaunches(&launches, &envs) },
+	}
+	_, _, stderr, code, err := runResumeCase(t, c)
+	if code != 0 {
+		t.Fatalf("resume exited %d: %v\nstderr:\n%s", code, err, stderr)
+	}
+	if len(launches) != 1 {
+		t.Fatalf("%d launches, want 1", len(launches))
+	}
+	spec := claudeLaunchSpec()
+	args := launches[0]
+	s := indexOf(args, spec.Flags.Settings)
+	if s < 0 || s+3 >= len(args) || args[s+2] != spec.Flags.PluginDir || args[s+3] != plugin {
+		t.Errorf("launch argv %q: want %s %s right after the settings document", args, spec.Flags.PluginDir, plugin)
+	}
+	if !slices.Contains(envs[0], "PATH="+bin+":"+envResumeBasePath) {
+		t.Errorf("the worker's environment lacks the composed PATH: %q", envs[0])
+	}
+}
+
+// TestResumeLaunchEnvironmentNoLongerUsable: once a recorded PATH or plugin
+// directory is removed or made writable by everyone, resume refuses with
+// environment-unusable, names the directory on standard error, and neither
+// restores nor launches anything. Under --json the document carries the same
+// word and leaves the directory out.
+func TestResumeLaunchEnvironmentNoLongerUsable(t *testing.T) {
+	remove := func(t *testing.T, dir string) {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open := func(t *testing.T, dir string) {
+		if err := os.Chmod(dir, 0o777); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name   string
+		plugin bool
+		spoil  func(*testing.T, string)
+		want   string
+	}{
+		{"path directory removed", false, remove, "doesn't exist"},
+		{"plugin directory removed", true, remove, "doesn't exist"},
+		{"path directory writable by everyone", false, open, "is writable by everyone"},
+		{"plugin directory writable by everyone", true, open, "is writable by everyone"},
+	} {
+		for _, jsonOut := range []bool{false, true} {
+			name := c.name
+			if jsonOut {
+				name += " --json"
+			}
+			t.Run(name, func(t *testing.T) {
+				bin, plugin, _ := envResumeDirs(t)
+				dir, field := bin, environmentPathField
+				if c.plugin {
+					dir, field = plugin, environmentPluginField
+				}
+				var launches, envs [][]string
+				rc := resumeGoldenCase{
+					name: "launch-environment-unusable",
+					mod:  withLaunchEnvironment(t, bin, plugin),
+					before: func(t *testing.T, _ *resumeFixture) {
+						c.spoil(t, dir)
+						countResumeLaunches(&launches, &envs)
+					},
+				}
+				var extra []string
+				if jsonOut {
+					extra = []string{"--json"}
+				}
+				f, stdout, stderr, code, _ := runResumeCase(t, rc, extra...)
+				if code == 0 {
+					t.Fatalf("resume succeeded; want a refusal\nstdout:\n%s", stdout)
+				}
+				want := field + " directory " + quoteEntry(dir) + " " + c.want
+				if !strings.Contains(stderr, `cannot resume "`+resumeTestInstance+`"`) || !strings.Contains(stderr, want) {
+					t.Errorf("standard error doesn't name the directory (%q):\n%s", want, stderr)
+				}
+				if strings.Contains(stderr, "--environment") {
+					t.Errorf("the refusal names a flag resume wasn't given:\n%s", stderr)
+				}
+				if len(launches) != 0 {
+					t.Errorf("%d launches, want none", len(launches))
+				}
+				if _, err := os.Lstat(f.instancePath()); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("the instance was restored (%v)", err)
+				}
+				if !jsonOut {
+					return
+				}
+				// The document carries the word but no recorded value, as the
+				// other record checks' documents don't: the directory is named
+				// on standard error only.
+				doc := decodeRefusal(t, []byte(stdout))
+				if doc.Reason != clidoc.ReasonEnvironmentUnusable || doc.Detail == "" || strings.Contains(doc.Detail, dir) {
+					t.Errorf("reason %q, detail %q; want %s with a detail that leaves out %s", doc.Reason, doc.Detail, clidoc.ReasonEnvironmentUnusable, dir)
+				}
+			})
+		}
+	}
+}
+
+// TestResumeLaunchEnvironmentPathMismatch: resume admits the recorded PATH
+// only as the recorded directories, ":", and the recorded base PATH, in the
+// record's environment and its settings document alike. Anything else
+// refuses with invalid-record before a launch. A record with no launch
+// environment refuses a PATH as it always has.
+func TestResumeLaunchEnvironmentPathMismatch(t *testing.T) {
+	type mismatch struct {
+		name string
+		mod  func(t *testing.T, bin, plugin string) func(*workspace.LaunchRecord)
+	}
+	var cases []mismatch
+	for _, v := range []struct {
+		name  string
+		value func(bin string) string
+	}{
+		{"an added tail", func(bin string) string { return bin + ":" + envResumeBasePath + ":/tmp" }},
+		{"a near-match", func(bin string) string { return bin + "-other:" + envResumeBasePath }},
+		{"the base PATH alone", func(string) string { return envResumeBasePath }},
+	} {
+		cases = append(cases,
+			mismatch{v.name + " in the environment", func(t *testing.T, bin, plugin string) func(*workspace.LaunchRecord) {
+				return func(r *workspace.LaunchRecord) {
+					withLaunchEnvironment(t, bin, plugin)(r)
+					r.Env["PATH"] = v.value(bin)
+				}
+			}},
+			mismatch{v.name + " in the settings document", func(t *testing.T, bin, plugin string) func(*workspace.LaunchRecord) {
+				return func(r *workspace.LaunchRecord) {
+					withLaunchEnvironment(t, bin, plugin)(r)
+					r.Settings = editSettingsEnv(t, r.Settings, func(env map[string]any) { env["PATH"] = v.value(bin) })
+				}
+			}},
+		)
+	}
+	cases = append(cases, mismatch{"a PATH with no launch environment", func(*testing.T, string, string) func(*workspace.LaunchRecord) {
+		return func(r *workspace.LaunchRecord) { r.Env["PATH"] = envResumeBasePath }
+	}})
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			bin, plugin, _ := envResumeDirs(t)
+			var launches, envs [][]string
+			rc := resumeGoldenCase{
+				name:   "launch-environment-mismatch",
+				mod:    c.mod(t, bin, plugin),
+				before: func(*testing.T, *resumeFixture) { countResumeLaunches(&launches, &envs) },
+			}
+			f, stdout, stderr, code, _ := runResumeCase(t, rc, "--json")
+			if code == 0 {
+				t.Fatalf("resume succeeded; want a refusal")
+			}
+			if doc := decodeRefusal(t, []byte(stdout)); doc.Reason != retaskInvalidRecord {
+				t.Errorf("reason %q, want %s; stderr:\n%s", doc.Reason, retaskInvalidRecord, stderr)
+			}
+			if !strings.Contains(stderr, "PATH") {
+				t.Errorf("the refusal doesn't name PATH:\n%s", stderr)
+			}
+			if len(launches) != 0 {
+				t.Errorf("%d launches, want none", len(launches))
+			}
+			if _, err := os.Lstat(f.instancePath()); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the instance was restored (%v)", err)
+			}
+		})
+	}
+}
+
+// TestResumeLaunchEnvironmentBadRecordedEntry: a recorded launch environment
+// holding an entry dispatch would have refused by shape (relative, holding
+// ':' or a control character, or repeated in its list) refuses with
+// invalid-record before any directory is checked or anything is restored.
+func TestResumeLaunchEnvironmentBadRecordedEntry(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		mod  func(env *workspace.LaunchEnvironment)
+	}{
+		{"a relative PATH directory", func(env *workspace.LaunchEnvironment) { env.PathDirs = []string{"tools/bin"} }},
+		{"a PATH directory holding a colon", func(env *workspace.LaunchEnvironment) { env.PathDirs = append(env.PathDirs, "/opt/a:b") }},
+		{"a plugin directory holding a control character", func(env *workspace.LaunchEnvironment) { env.PluginDirs = []string{"/opt/plug\x1bin"} }},
+		{"a plugin directory listed twice", func(env *workspace.LaunchEnvironment) {
+			env.PluginDirs = append(env.PluginDirs, env.PluginDirs[0])
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			bin, plugin, _ := envResumeDirs(t)
+			var launches, envs [][]string
+			rc := resumeGoldenCase{
+				name: "launch-environment-bad-entry",
+				mod: func(r *workspace.LaunchRecord) {
+					withLaunchEnvironment(t, bin, plugin)(r)
+					c.mod(r.Environment)
+				},
+				before: func(*testing.T, *resumeFixture) { countResumeLaunches(&launches, &envs) },
+			}
+			f, stdout, stderr, code, _ := runResumeCase(t, rc, "--json")
+			if code == 0 {
+				t.Fatalf("resume succeeded; want a refusal")
+			}
+			if doc := decodeRefusal(t, []byte(stdout)); doc.Reason != retaskInvalidRecord {
+				t.Errorf("reason %q, want %s; stderr:\n%s", doc.Reason, retaskInvalidRecord, stderr)
+			}
+			if len(launches) != 0 {
+				t.Errorf("%d launches, want none", len(launches))
+			}
+			if _, err := os.Lstat(f.instancePath()); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the instance was restored (%v)", err)
+			}
+		})
 	}
 }
 

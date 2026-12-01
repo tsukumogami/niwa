@@ -30,6 +30,7 @@ func init() {
 	dispatchCmd.Flags().StringVar(&dispatchLabel, "label", "", "optional human-friendly alias recorded on the session mapping")
 	dispatchCmd.Flags().StringVar(&dispatchBrief, "brief", "", "the file holding the worker's brief, inside the workspace. Its content digest, never its path, is recorded as the dispatch's brief identity on the worker's telemetry; without it, the prompt's digest is")
 	dispatchCmd.Flags().IntVar(&dispatchFirstRead, "first-read", 0, "with --brief: the worker reads lines 1-N of the brief, on their own, before it reads any more of it. A guard in the worker's session refuses any other read of the brief until that read has run, and names the command that satisfies it")
+	dispatchCmd.Flags().StringVar(&dispatchEnvironment, "environment", "", `a JSON file, or "-" for standard input, holding {"path": [...], "plugin_dirs": [...]}: absolute directories put first on the worker's PATH, and plugin directories the worker loads. Both are kept on resume and retask. Anything in the document niwa can't use refuses the dispatch before anything is created`)
 	dispatchCmd.Flags().StringVar(&dispatchProfile, "profile", "", dispatchProfileFlagUsage)
 	dispatchCmd.Flags().BoolVar(&dispatchNoProfile, "no-profile", false, dispatchNoProfileFlagUsage)
 	dispatchCmd.Flags().StringVar(&dispatchSkill, "skill", "", "the skill the brief asks the worker to run, as <plugin>:<name>, recorded as the dispatch's requested skill on the worker's telemetry; without it none is recorded")
@@ -86,6 +87,10 @@ var (
 	// brief the worker reads before anything else, 0 for no first read (see
 	// internal/firstread).
 	dispatchFirstRead int
+	// dispatchEnvironment is --environment: the file, or "-" for standard
+	// input, holding the worker's PATH and plugin directories (see
+	// dispatch_environment.go). "" when not given.
+	dispatchEnvironment string
 	// dispatchKeepAlive holds the tri-state --keep-alive value: nil when the
 	// flag was not given, otherwise a pointer to the explicit true/false (see
 	// triBoolValue in dispatch_keepalive.go).
@@ -610,6 +615,17 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		}
 		return err
 	}
+	// --environment is read and checked here too, so a document, a
+	// directory or an agent niwa can't use refuses the dispatch before
+	// anything is created. Each refusal carries environment-unusable. An
+	// empty value is a command-line error.
+	if cmd.Flags().Changed("environment") && dispatchEnvironment == "" {
+		return dispatchUsage(fmt.Errorf("niwa: error: --environment needs a file, or \"-\" for standard input"))
+	}
+	callerEnv, err := resolveLaunchEnvironment(dispatchEnvironment, cmd.InOrStdin(), dispatchedAgent, spec)
+	if err != nil {
+		return err
+	}
 
 	// (4) Mint one random 8-hex token for this dispatch and derive both names
 	// from it. The instance suffix is passed as the customName branch of the
@@ -880,6 +896,43 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		fmt.Fprintf(cmd.ErrOrStderr(), "niwa dispatch: derived --permission-mode %s from the workspace's declared permissions posture\n", permissionMode)
 	}
 
+	// (9a-plugins) Under [claude] leave_user_config niwa installs nothing into
+	// the person's Claude Code configuration, so a Claude Code worker gets the
+	// declared plugins and niwa's own as plugin directories, after the
+	// caller's. The setting is read from the effective config -- the value the
+	// provisioning above recorded from the overlay-merged config, or the
+	// workspace config's own -- never from whether the plugin list exists, so
+	// a list gone missing is a refusal rather than a quiet launch without the
+	// plugins. The one exception is a state file that can't be read, where the
+	// recorded value is unknown and the workspace config's own may not carry an
+	// overlay's: a list that is there then counts as the setting being on,
+	// since apply writes it only under the setting and removes it otherwise.
+	// The plugins are Claude Code plugins, and they ride the agent's plugin
+	// directory flag, so an agent whose declaration has none (Codex) gets none
+	// and isn't refused for them. A refusal here goes through the rollback,
+	// which removes the instance.
+	leaveUserConfig := (stateErr == nil && state.LeaveUserConfig) || wsConfig.LeavesUserConfig()
+	if !leaveUserConfig && stateErr != nil {
+		if _, err := os.Lstat(workspace.LaunchPluginsPath(instancePath)); err == nil {
+			leaveUserConfig = true
+		}
+	}
+	launchEnv := callerEnv
+	if spec.Flags.PluginDir != "" && leaveUserConfig {
+		var instanceRepos map[string]bool
+		if stateErr == nil {
+			instanceRepos = make(map[string]bool, len(state.Repos))
+			for name := range state.Repos {
+				instanceRepos[name] = true
+			}
+		}
+		merged, err := mergeDeclaredPlugins(callerEnv, instancePath, instanceRepos)
+		if err != nil {
+			return err
+		}
+		launchEnv = merged
+	}
+
 	// Read the instance's materialized settings once, for the remote-control
 	// default-fill in (9c) and the keep-alive resolution in (9d). A missing,
 	// unreadable, or malformed file degrades to "downstream unset" for both.
@@ -1034,6 +1087,12 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		Profile:    profile.Name,
 		ProfileEnv: profile.Env,
 	}
+	// A caller's --environment PATH directories go first on the worker's
+	// PATH, in both halves. They are the worker's alone: niwa's own lookups,
+	// the agent binary's included, keep the PATH niwa started with.
+	if launchEnv != nil {
+		envShape.PathPrefix = launchEnv.PathDirs
+	}
 	workerEnv := applyLaunchEnv(spec, launchSettings, baseEnv, envShape)
 	// The MCP approval is the fourth contributor, and the second non-constant
 	// value (see renderLaunchSettings). A dispatched worker ignores the
@@ -1098,6 +1157,20 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		}
 		passthrough = append(passthrough, spec.Flags.Settings, doc)
 		launchDoc = doc
+	}
+	// A caller's plugin directories ride after the settings document, one
+	// flag and directory pair each, in the order the caller gave them, then
+	// the declared plugins and niwa's own under leave_user_config.
+	// resolveLaunchEnvironment refused an agent with no flag for the caller's,
+	// and the declared ones are merged in only when the agent has the flag
+	// (spec.Flags.PluginDir), so a missing spelling here is a niwa bug, and
+	// the rollback removes the instance.
+	if launchEnv != nil {
+		pluginArgs, ok := pluginDirArgs(spec, launchEnv.PluginDirs)
+		if !ok {
+			return fmt.Errorf("niwa: error: internal: plugin directories were given for the %q agent, which has no plugin directory flag", dispatchedAgent)
+		}
+		passthrough = append(passthrough, pluginArgs...)
 	}
 
 	// (9d) Keep-alive arming. The opt-in resolves flag > downstream > host
@@ -1364,6 +1437,21 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		Settings:        launchDoc,
 		Env:             launchEnvValues(baseEnv, envShape),
 		DispatchProfile: profile.Name,
+	}
+	// The record keeps each directory as the caller wrote it, and the PATH
+	// the worker would have had without them, so a resume can rebuild and
+	// check the composed PATH exactly. Its plugin directories are the merged
+	// list the worker got, declared plugins included, so a resume or retask
+	// re-checks every copy the worker was launched with.
+	if launchEnv != nil {
+		recorded := &workspace.LaunchEnvironment{
+			PathDirs:   launchEnv.PathDirs,
+			PluginDirs: launchEnv.PluginDirs,
+		}
+		if len(launchEnv.PathDirs) > 0 {
+			recorded.BasePath = launchBasePath(baseEnv, envShape.Unset)
+		}
+		launchRecord.Environment = recorded
 	}
 	if err := writeLaunchRecordFunc(workspaceRoot, launchRecord); err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(),

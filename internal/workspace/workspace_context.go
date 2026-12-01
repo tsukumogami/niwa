@@ -447,6 +447,7 @@ func (m *RootSettingsMaterializer) Materialize(ctx *MaterializeContext) ([]strin
 		UseAbsolutePaths:       true,
 		Reports:                &reports,
 		ApprovedMCPServers:     approvedMCP,
+		LeaveUserConfig:        cfg.LeavesUserConfig(),
 		// A session launched at the instance root reads only this document,
 		// so it carries the same worktree integration each repo gets.
 		WorktreeDelegation: ctx.WorktreeDelegation,

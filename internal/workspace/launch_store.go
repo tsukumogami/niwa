@@ -61,8 +61,29 @@ type LaunchRecord struct {
 	// document and env against what this name resolves to in the workspace's
 	// current config. omitempty keeps records written without a profile, and
 	// before the field existed, byte-identical.
-	DispatchProfile string    `json:"dispatch_profile,omitempty"`
-	WrittenAt       time.Time `json:"written_at"`
+	DispatchProfile string `json:"dispatch_profile,omitempty"`
+	// Environment is the PATH and plugin directories the worker was launched
+	// with: the caller's --environment and, under [claude] leave_user_config,
+	// the declared plugins and niwa's own. It is nil when there were none.
+	// omitempty keeps records written without
+	// one, and before the field existed, byte-identical.
+	Environment *LaunchEnvironment `json:"environment,omitempty"`
+	WrittenAt   time.Time          `json:"written_at"`
+}
+
+// LaunchEnvironment is the PATH and plugin directories niwa dispatch launched
+// a worker with: those its --environment document named and, under [claude]
+// leave_user_config, the declared plugins' and niwa's own copies after them.
+// Each directory is the string as given, not a resolved path.
+type LaunchEnvironment struct {
+	// PathDirs are the directories put first on the worker's PATH, in order.
+	PathDirs []string `json:"path_dirs,omitempty"`
+	// BasePath is the PATH the worker would have had without PathDirs. The
+	// worker's PATH is PathDirs joined by ":", then ":", then BasePath.
+	BasePath string `json:"base_path,omitempty"`
+	// PluginDirs are the plugin directories the worker loads, in the order
+	// they were passed.
+	PluginDirs []string `json:"plugin_dirs,omitempty"`
 }
 
 // LaunchDir returns the launch store's directory for a workspace root.

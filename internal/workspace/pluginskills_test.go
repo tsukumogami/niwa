@@ -138,6 +138,36 @@ func TestResolvePluginTreesResolvesARepoSourcedMarketplace(t *testing.T) {
 	}
 }
 
+// A marketplace manifest may write a plugin's source with "./", a doubled
+// separator or a trailing one. The resolved root is still clean, which the
+// launch plugin list relies on: dispatch refuses a listed copy whose path
+// isn't written clean, so an ordinary manifest must never produce one.
+func TestResolvePluginTreesCleansAnUntidySource(t *testing.T) {
+	homelessMachine(t)
+
+	instance := t.TempDir()
+	repo := filepath.Join(instance, "private", "tools")
+	writeMarketplaceTree(t, repo)
+	untidy := `{"name":"tools","plugins":[{"name":"shirabe","source":"./plugins//./shirabe/"}]}`
+	if err := os.WriteFile(filepath.Join(repo, ".claude-plugin", "marketplace.json"), []byte(untidy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	trees, missing := ResolvePluginTrees(context.Background(), PluginSkillsInputs{
+		InstanceRoot: instance,
+		Plugins:      []string{"shirabe@tools"},
+		Marketplaces: config.MarketplaceConfigs{{Source: "repo:tools/.claude-plugin/marketplace.json"}},
+		RepoIndex:    map[string]string{"tools": repo},
+	})
+	if len(missing) != 0 {
+		t.Fatalf("missing = %v, want none", missing)
+	}
+	want := filepath.Join(repo, "plugins", "shirabe")
+	if len(trees) != 1 || trees[0].Root != want || trees[0].Root != filepath.Clean(trees[0].Root) {
+		t.Fatalf("trees = %v, want the one clean root %s", trees, want)
+	}
+}
+
 func TestResolvePluginTreesReportsWhatItCannotResolve(t *testing.T) {
 	homelessMachine(t)
 	noStableRelease(t)

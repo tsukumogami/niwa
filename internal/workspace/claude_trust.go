@@ -93,6 +93,19 @@ func (a *Applier) deliverClaudeTrust(instanceRoot string, on bool, repos []strin
 	return d
 }
 
+// carriedClaudeTrust is the trust step of a run with [claude]
+// leave_user_config on: it writes and withdraws nothing, and carries the
+// grants existing records forward, so an entry an earlier run wrote stays in
+// the user config and stays recorded. A later run with the setting off
+// settles those records as it would have. existing is nil for a new
+// instance, which then records no grant.
+func carriedClaudeTrust(existing *InstanceState) claudeTrustDelivery {
+	if existing == nil {
+		return claudeTrustDelivery{}
+	}
+	return claudeTrustDelivery{root: existing.ClaudeTrust, repos: existing.ClaudeTrustRepos}
+}
+
 // trustInstancesOn reports whether [claude] trust_instances is on in cfg, the
 // merged config: set, and true.
 func trustInstancesOn(cfg *config.WorkspaceConfig) bool {

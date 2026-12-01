@@ -1027,6 +1027,18 @@ naming the argument and before it restores, maps or launches anything, when:
 - the record names an environment variable that is neither one niwa sets nor
   one your current `[session.dispatch_env]` passes, or a value that is too
   long or holds a control character;
+- it holds a `PATH`, in its environment or its settings document, that isn't
+  exactly the PATH directories of its launch environment, `:`, and the base
+  PATH it recorded (a record with no launch environment carries `PATH` only
+  when the workspace's `[session.dispatch_env]` passes it, as before);
+- its launch environment names a PATH or plugin directory that is empty,
+  relative, holds `:` or a control character, or repeats in its list;
+- a PATH or plugin directory its launch environment names no longer passes
+  the checks `niwa dispatch --environment` makes: it was removed, replaced by
+  something that isn't a directory, made writable by everyone, or can't be
+  listed, or a plugin's manifest no longer gives a name (the
+  [launch environment guide](launch-environment.md) has the list; under
+  `--json` the reason is `environment-unusable`);
 - its settings document holds a key `niwa dispatch` never emits (anything but
   the remote-control, cross-session and MCP approval keys and `env`);
 - its model or session name doesn't start with a letter or digit, or holds
@@ -1141,6 +1153,16 @@ so a script can act on them.
 | `copy-left` | A copy started and retask couldn't remove it; the error prints the `claude stop` and `claude rm` lines that do. | Run them, then retry. |
 | `wake-unconfirmed` | The wake ran but the listing never showed the same session running. | Check `niwa list` and `claude logs <short id>`. |
 | `woke-with-drift` | The wake continued the same session, but the options Claude Code saved for it afterwards differ from the launch record (the model, most often); retask stopped it again. | Dispatch again. |
+
+One more word can follow the target: `environment-unusable`, the word
+`niwa dispatch --environment` refuses with. Retask gives it, before it stops
+or wakes anything, when a PATH or plugin directory the launch record's
+launch environment names no longer passes dispatch's checks, and the error
+names the directory. Put the directory back as it was, or dispatch again.
+Saved `--plugin-dir` options that aren't the recorded plugin directories in
+the recorded order give `options-drift` before the stop and
+`woke-with-drift` after the wake, like any other saved option. See
+the [launch environment guide](launch-environment.md).
 
 After `stop-failed`, `settle-timeout`, `copy-started`, `copy-left` and
 `woke-with-drift` the worker may have been left stopped; it stays resumable
