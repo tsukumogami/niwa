@@ -299,20 +299,31 @@ func cleanupSession(ctx context.Context, c sessionCandidate, target string, disc
 		return refuse(retaskInvalidRecord, "the session's session id or short id isn't one niwa passes to a command")
 	}
 	// The instance is the canonical workspace root joined with the instance
-	// name, never a path a record stores.
+	// name, never a path a record stores. The words for a record fault are
+	// stop's: invalid-record for an instance name niwa derives no path from,
+	// agent-unsupported for an agent it doesn't know or launches no worker
+	// for.
 	if c.InstancePath == "" || !filepath.IsAbs(c.InstancePath) {
-		return refuse(retaskStateUnknown, "the session's instance name isn't a single path element, so niwa derives no instance path from it")
+		return refuse(retaskInvalidRecord, "the session's instance name isn't a single path element, so niwa derives no instance path from it")
 	}
 	if c.Mapping != nil && c.Mapping.InstancePath != "" && cleanupStoredPath(c.Mapping.InstancePath) != c.InstancePath {
-		return refuse(retaskStateUnknown, "the session record stores instance path %s, not %s, the path niwa derives from the workspace root and the instance name", c.Mapping.InstancePath, c.InstancePath)
+		// The human text quotes the stored path; the document names the
+		// field instead, since the value is whatever the record holds.
+		return cleanupResult{}, &workerRefusal{
+			Verb:      verbCleanup,
+			Target:    target,
+			State:     retaskStateUnknown,
+			Detail:    fmt.Sprintf("the session record stores instance path %s, not %s, the path niwa derives from the workspace root and the instance name", c.Mapping.InstancePath, c.InstancePath),
+			DocDetail: fmt.Sprintf("the session record's instance path doesn't match %s, the path niwa derives from the workspace root and the instance name", c.InstancePath),
+		}
 	}
 	ag, err := agent.ParseAgent(c.Agent)
 	if err != nil {
-		return refuse(retaskStateUnknown, "the session's agent isn't one niwa knows, so its state can't be read")
+		return refuse(retaskAgentUnsupported, "the session's agent isn't one niwa knows, so its state can't be read")
 	}
 	spec, ok := dispatchLaunchSpec(ag)
 	if !ok {
-		return refuse(retaskStateUnknown, "niwa launches no background worker for the %s agent, so it has no state of that agent's to read", ag)
+		return refuse(retaskAgentUnsupported, "niwa launches no background worker for the %s agent, so it has no state of that agent's to read", ag)
 	}
 	onDisk, why := cleanupInstanceOnDisk(c.InstancePath)
 	if why != "" {

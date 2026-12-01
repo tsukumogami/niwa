@@ -418,7 +418,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `options-drift` | retask | The options Claude Code saved for the job differ from the launch record |
 | `stray-session` | retask | Another session is rooted in the instance |
 | `concurrency` | retask, stop, cleanup | Another niwa command holds the instance's lock, or the platform has no file locking |
-| `agent-unsupported` | retask, resume, stop | The session's agent declares no way to do what was asked |
+| `agent-unsupported` | retask, resume, stop, cleanup | The session's agent declares no way to do what was asked, or isn't one niwa knows |
 | `build-forks` | retask | The Claude Code build is too old to continue a session in place, or can't be read |
 | `stop-failed` | retask, stop | `claude stop` failed |
 | `settle-timeout` | retask, stop | The stop didn't take effect within the settle bound |

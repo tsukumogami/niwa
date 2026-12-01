@@ -531,9 +531,17 @@ func TestCleanupRefusesAnInstancePathItCantTrust(t *testing.T) {
 		gateLog := cleanupGate(t, f.root, "")
 
 		out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
-		wr, _ := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, retaskStateUnknown)
+		wr, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, retaskStateUnknown)
 		if !strings.Contains(wr.Detail, f.inst) {
 			t.Errorf("detail %q doesn't name the derived path %s", wr.Detail, f.inst)
+		}
+		// The human text quotes the stored path; the document names the
+		// field and never its value.
+		if !strings.Contains(err.Error(), elsewhere) {
+			t.Errorf("human text %q doesn't quote the stored path %s", err.Error(), elsewhere)
+		}
+		if strings.Contains(doc.Detail, elsewhere) || !strings.Contains(doc.Detail, "instance path") {
+			t.Errorf("document detail %q quotes the stored path or doesn't name the field", doc.Detail)
 		}
 		assertCleanupKeptAll(t, f, tgtAlpha)
 		if _, err := os.Stat(filepath.Join(elsewhere, ".niwa", "instance.json")); err != nil {
@@ -543,6 +551,44 @@ func TestCleanupRefusesAnInstancePathItCantTrust(t *testing.T) {
 			t.Errorf("the gate was asked: %q", got)
 		}
 	})
+}
+
+// A session record fault gets the word stop gives the same fault: an
+// instance name niwa derives no path from refuses invalid-record, and an
+// agent niwa doesn't know refuses agent-unsupported. Nothing is locked or
+// removed.
+func TestCleanupRecordFaultsUseStopsWords(t *testing.T) {
+	cases := []struct {
+		name         string
+		instanceName string
+		agent        string
+		word         string
+	}{
+		{"an instance name with no derived path", "bad/name", string(agent.AgentClaude), retaskInvalidRecord},
+		{"an agent niwa doesn't know", tgtAlpha.instanceName, "no-such-agent", retaskAgentUnsupported},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCleanupFixture(t)
+			if err := workspace.WriteSessionMapping(f.root, workspace.SessionMapping{
+				SessionID:    tgtAlpha.sessionID,
+				InstanceName: tc.instanceName,
+				Agent:        tc.agent,
+				Handle:       tgtAlpha.handle,
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+			assertCleanupRefused(t, out, err, tgtAlpha.sessionID, tc.word)
+			if len(f.locks) != 0 || f.procCalls != 0 || len(f.rms) != 0 {
+				t.Errorf("locked %v, listed processes %d times and ran claude rm for %v", f.locks, f.procCalls, f.rms)
+			}
+			if _, err := workspace.ReadSessionMapping(f.root, tgtAlpha.sessionID); err != nil {
+				t.Errorf("the session record is gone: %v", err)
+			}
+		})
+	}
 }
 
 // The session's own state is read before anything else is asked: a running
