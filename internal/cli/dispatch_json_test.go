@@ -418,6 +418,47 @@ func TestDispatchJSONHarnessFromTheEnvironmentIsFailed(t *testing.T) {
 	}
 }
 
+// --no-profile beside a non-empty --profile is a flag combination the command
+// line alone rules out, so under --json it refuses with usage, before
+// anything is provisioned. Standard error and the exit code are what the same
+// run prints without the flag.
+func TestDispatchJSONProfileCombinationIsUsage(t *testing.T) {
+	c := dispatchGoldenCase{name: "profile_combination", args: []string{"--detach", "--no-profile", "--profile", "worker", "do a thing"}}
+	_, _, flagless, err := runDispatchGoldenCase(t, c)
+	if err == nil {
+		t.Fatal("dispatch accepted --no-profile beside --profile")
+	}
+	var dr *dispatchRefusal
+	if !errors.As(err, &dr) || dr.reason != clidoc.ReasonUsage {
+		t.Fatalf("error %T %v isn't a usage refusal", err, err)
+	}
+	_, f, got, err := runDispatchGoldenCase(t, c, "--json")
+	if !errors.As(err, &dr) || dr.reason != clidoc.ReasonUsage {
+		t.Fatalf("error %T %v under --json isn't a usage refusal", err, err)
+	}
+	exit, stdout, stderr := splitDispatchGolden(t, got)
+	wantExit, wantStdout, wantStderr := splitDispatchGolden(t, flagless)
+	if wantStdout != "" {
+		t.Errorf("the flagless run printed a report: %q", wantStdout)
+	}
+	if exit != wantExit || exit != "exit: 1" {
+		t.Errorf("%s, want %s", exit, wantExit)
+	}
+	if stderr != wantStderr {
+		t.Errorf("stderr under --json:\n%s\nwant the flagless stderr:\n%s", stderr, wantStderr)
+	}
+	if !strings.Contains(stderr, "--no-profile and --profile") {
+		t.Errorf("stderr doesn't carry the combination refusal: %q", stderr)
+	}
+	doc := decodeRefusal(t, []byte(stdout))
+	if doc.Command != verbDispatch || doc.Reason != clidoc.ReasonUsage || len(doc.Request) != 0 {
+		t.Errorf("refusal = %+v, want command dispatch, reason usage and an empty request", doc)
+	}
+	if f.provisionCalled != 0 || f.launchCalled != 0 {
+		t.Errorf("provisioned %d and launched %d times; want nothing", f.provisionCalled, f.launchCalled)
+	}
+}
+
 // firstReadIsUsage names resolveFirstRead's command-line refusals and none of
 // the others.
 func TestFirstReadIsUsage(t *testing.T) {

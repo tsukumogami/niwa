@@ -471,7 +471,14 @@ func runDispatchFlow(cmd *cobra.Command, args []string, jsonOut bool) (retErr er
 	// skipped a default it says so in one line of its own, for any agent.
 	profile, skippedDefault, err := resolveDispatchLaunchProfile(dispatchProfile, dispatchNoProfile, wsConfig, dispatchedAgent)
 	if err != nil {
-		return fmt.Errorf("niwa: error: %w", err)
+		err = fmt.Errorf("niwa: error: %w", err)
+		// --no-profile beside a non-empty --profile is the one refusal here
+		// the command line alone decides, so it is a usage error. The others
+		// depend on the workspace's profiles or on the agent.
+		if dispatchNoProfile && dispatchProfile != "" {
+			return dispatchUsage(err)
+		}
+		return err
 	}
 	if skippedDefault != "" {
 		fmt.Fprintln(cmd.ErrOrStderr(), skippedDefaultProfileLine(skippedDefault, dispatchedAgent))

@@ -202,8 +202,9 @@ earlier, with `usage`.
 A refusal prints `niwa.refusal/v1` with an empty `request`. An extra argument,
 an empty prompt (given as the argument or typed at the terminal), no prompt
 with no terminal to read one from, a flag error, a `--skill` that isn't
-`<plugin>:<name>`, a `--harness` value niwa doesn't know, and a `--first-read`
-that is under 1, has no `--brief` or covers the whole brief give `usage`. An
+`<plugin>:<name>`, a `--harness` value niwa doesn't know, `--no-profile`
+beside a non-empty `--profile`, and a `--first-read` that is under 1, has no
+`--brief` or covers the whole brief give `usage`. An
 unknown agent named by `NIWA_DISPATCH_HARNESS` or a config file isn't on the
 command line, so it gives `failed`. Run outside a workspace, dispatch gives
 `not-in-workspace`; free
