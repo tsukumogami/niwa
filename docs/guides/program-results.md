@@ -205,6 +205,18 @@ Each `records` entry:
 Cleanup keeps the launch record, the lineage entry, its authority copy and the
 transcript, and reports each as `kept`.
 
+Every check runs before the first removal. After the session's state and the
+other sessions that share the instance, cleanup asks the workspace's
+before-removal gate, lists the processes, scans for unpushed work, reads the
+linked worktrees again (their configuration and a fresh status) and lists the
+processes a second time. A process in the instance at either listing refuses
+with `instance-in-use`, a listing that can't be read or a worktree that
+changed or can't be read again with `state-unknown`, and any of these
+refusals removes nothing. Only then does the removal run: the agent's entry,
+the linked worktrees and the instance directory, then the session record. A
+removal step that fails stops there and refuses with `cleanup-incomplete`,
+whose `records` says what happened to each record.
+
 Each `losses` entry:
 
 | Field | Value |

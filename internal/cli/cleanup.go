@@ -89,12 +89,17 @@ read, an instance another session uses or might, an instance a live process
 is using, and an instance the workspace's before-removal gate keeps. The gate
 is asked with step destroy, as niwa destroy asks it. An instance holding work
 that isn't pushed is refused with the work listed; --discard-unpushed removes
-it anyway, for whatever the scan finds at the time of the call.
+it anyway, for whatever the scan finds at the time of the call. After the
+scan the linked worktrees are read again (their configuration and a fresh
+status) and the processes listed a second time: a worktree that changed or
+can't be read, or a process that started in the instance, refuses with
+nothing removed.
 
-The removal runs in niwa destroy's order: the agent's entry, the linked
-worktrees and the instance directory, then the session record, which the
-workspace's on-reap command settles. The launch record, the lineage entry,
-the authority copy and the transcript are kept.
+Only once every check has passed does the removal run: the agent's entry,
+the linked worktrees and the instance directory, then the session record,
+which the workspace's on-reap command settles. A removal step that fails
+stops there, and the refusal says what happened to each record. The launch
+record, the lineage entry, the authority copy and the transcript are kept.
 
 --json prints one niwa.cleanup/v1 document on success and one niwa.refusal/v1
 document on a refusal.`,
@@ -424,18 +429,33 @@ func cleanupSharedCheck(c sessionCandidate, target string) ([]string, error) {
 	return ids, nil
 }
 
-// cleanupInstance asks the before-removal gate, lists the processes, scans
-// for unpushed work and then removes, in niwa destroy's order: the agent's
-// entry through the guarded claude rm, a second process listing, the linked
-// worktrees and the instance directory, then the session record. Nothing is
-// removed before the gate, the listing and the scan have all passed. A step
-// that fails stops there and refuses cleanup-incomplete, with every record's
-// outcome.
+// cleanupInstance runs the last checks and then removes. The checks, in
+// order: the before-removal gate, a process listing, the unpushed-work scan,
+// the linked worktrees' recheck (each one's configuration read again and a
+// fresh status taken) and a second process listing. A check that refuses
+// removes nothing. Only once every check has passed does the removal run:
+// the agent's entry through the guarded claude rm, the linked worktrees and
+// the instance directory, then the session record. A removal step that fails
+// stops there and refuses cleanup-incomplete, with every record's outcome.
 func cleanupInstance(ctx context.Context, c sessionCandidate, target string, p cleanupPlan, errOut io.Writer) (cleanupResult, error) {
 	refuse := func(state, format string, args ...any) (cleanupResult, error) {
 		return cleanupResult{}, workerRefuse(verbCleanup, target, state, format, args...)
 	}
 	root, dir := c.WorkspaceRoot, c.InstancePath
+
+	// listingRefusal is the refusal a process listing gives: state-unknown
+	// when it can't be read, instance-in-use when a live process is in the
+	// instance. The first and the second listing word it the same way.
+	listingRefusal := func(env *removal.Env) error {
+		listing := listProcessesFunc(ctx, env)
+		if listing == nil || listing.Err != nil {
+			return workerRefuse(verbCleanup, target, retaskStateUnknown, "the process listing couldn't be read, so niwa can't tell whether anything still uses instance %s; nothing was removed", c.InstanceName)
+		}
+		if procs := listing.Within(dir); len(procs) > 0 {
+			return workerRefuse(verbCleanup, target, cleanupInstanceInUse, "process %d is still using instance %s; nothing was removed", procs[0].PID, c.InstanceName)
+		}
+		return nil
+	}
 
 	// The gate is asked with destroy's step: to the workspace's command a
 	// cleanup is a destroy of one instance.
@@ -453,12 +473,8 @@ func cleanupInstance(ctx context.Context, c sessionCandidate, target string, p c
 		env = newRemovalEnv(root, userHomeDir(), os.Getenv("PATH"))
 		defer env.Close()
 
-		listing := listProcessesFunc(ctx, env)
-		if listing == nil || listing.Err != nil {
-			return refuse(retaskStateUnknown, "the process listing couldn't be read, so niwa can't tell whether anything still uses instance %s", c.InstanceName)
-		}
-		if procs := listing.Within(dir); len(procs) > 0 {
-			return refuse(cleanupInstanceInUse, "process %d is still using instance %s", procs[0].PID, c.InstanceName)
+		if err := listingRefusal(env); err != nil {
+			return cleanupResult{}, err
 		}
 
 		worktrees = newDestroyWorktrees(ctx, root, dir, false)
@@ -480,6 +496,16 @@ func cleanupInstance(ctx context.Context, c sessionCandidate, target string, p c
 		if len(losses) > 0 && !p.discard {
 			detail := fmt.Sprintf("instance %s holds work that isn't pushed; nothing was removed. Pass --%s to remove it anyway", c.InstanceName, cleanupDiscardUnpushedFlag)
 			return cleanupResult{}, cleanupRefuseWith(target, cleanupUnpushedWork, detail, losses, nil)
+		}
+
+		// The worktrees' recheck, split from their removal so it runs before
+		// the first removal of any kind, then a second listing, so a process
+		// that started in the instance during the scan keeps everything.
+		if err := worktrees.recheck(ctx); err != nil {
+			return refuse(retaskStateUnknown, "a worktree in instance %s changed, or couldn't be read again, after the unpushed-work scan; nothing was removed", c.InstanceName)
+		}
+		if err := listingRefusal(env); err != nil {
+			return cleanupResult{}, err
 		}
 	}
 
@@ -506,14 +532,9 @@ func cleanupInstance(ctx context.Context, c sessionCandidate, target string, p c
 		records[0].Outcome = p.entryOutcome
 	}
 
-	// The worktrees and the instance directory, once a second listing shows
-	// nothing started in the instance since the first.
+	// The worktrees, already rechecked, and the instance directory.
 	if p.onDisk {
-		listing := listProcessesFunc(ctx, env)
-		if listing == nil || listing.Err != nil || len(listing.Within(dir)) > 0 {
-			return refuse(retaskStateUnknown, "the process listing taken after the agent's entry step (%s) didn't show instance %s free; the instance and the session record were kept", records[0].Outcome, c.InstanceName)
-		}
-		if err := worktrees.remove(ctx, errOut); err != nil {
+		if err := worktrees.removeChecked(errOut); err != nil {
 			return incomplete(1, "a worktree in the instance couldn't be removed, so the instance was kept")
 		}
 		if err := workspace.DestroyInstance(root, dir, workspace.WithDestroyReporter(workspace.NewReporter(errOut))); err != nil {

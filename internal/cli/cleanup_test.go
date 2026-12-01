@@ -827,32 +827,83 @@ func TestCleanupStopsAtAFailedRemovalStep(t *testing.T) {
 	}
 }
 
-// A process that shows up in the instance at the second listing refuses
-// state-unknown before the instance is touched.
-func TestCleanupRefusesAProcessAtTheSecondListing(t *testing.T) {
+// The second process listing runs before the first removal and refuses with
+// the first listing's words: a process that shows up in the instance refuses
+// instance-in-use, a listing that can't be read state-unknown. Either way the
+// agent entry, the instance and the session record stay, and claude rm never
+// runs.
+func TestCleanupRefusesAtTheSecondListingBeforeRemovingAnything(t *testing.T) {
+	cases := []struct {
+		name   string
+		second func(f *cleanupFixture) *removal.Listing
+		word   string
+	}{
+		{"a process in the instance", func(f *cleanupFixture) *removal.Listing {
+			return &removal.Listing{Procs: []removal.Process{{PID: 4242, Cwd: f.inst}}}
+		}, cleanupInstanceInUse},
+		{"a listing that can't be read", func(*cleanupFixture) *removal.Listing {
+			return &removal.Listing{Err: errors.New("ps failed")}
+		}, retaskStateUnknown},
+		{"no listing at all", func(*cleanupFixture) *removal.Listing {
+			return nil
+		}, retaskStateUnknown},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCleanupFixture(t)
+			f.seed(t, tgtAlpha)
+			f.procs = func(n int) *removal.Listing {
+				if n == 1 {
+					return &removal.Listing{}
+				}
+				return tc.second(f)
+			}
+
+			out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+			_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, tc.word)
+			if doc.Records != nil {
+				t.Errorf("refusal records = %+v, want none: nothing was removed", doc.Records)
+			}
+			if f.procCalls != 2 {
+				t.Errorf("processes listed %d times, want 2", f.procCalls)
+			}
+			assertCleanupKeptAll(t, f, tgtAlpha)
+		})
+	}
+}
+
+// A worktree whose recheck fails (here a fresh status git can't take, after
+// the scan's) refuses state-unknown before the first removal: the agent
+// entry, the instance, the worktree and the session record stay, claude rm
+// never runs and the second process listing is never taken.
+func TestCleanupRefusesAWorktreeRecheckBeforeRemovingAnything(t *testing.T) {
 	f := newCleanupFixture(t)
 	f.seed(t, tgtAlpha)
-	f.procs = func(n int) *removal.Listing {
-		if n == 1 {
-			return &removal.Listing{}
-		}
-		return &removal.Listing{Procs: []removal.Process{{PID: 4242, Cwd: f.inst}}}
-	}
+	scanFileRemotes(t)
+	clone, wt := workspaceWorktreeInstance(t, f.root, tgtAlpha.instanceName, "wt")
+	// The worktree's second porcelain status, the recheck's fresh one after
+	// the scan's, first breaks the repository's configuration, so it fails.
+	breakConfigGitWrapper(t, "wt", filepath.Join(clone, ".git", "config"))
+	var removed []string
+	prev := worktreeRemover
+	worktreeRemover = recordingRemover{asked: &removed}
+	t.Cleanup(func() { worktreeRemover = prev })
 
 	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
-	assertCleanupRefused(t, out, err, tgtAlpha.sessionID, retaskStateUnknown)
-	if f.procCalls != 2 {
-		t.Errorf("processes listed %d times, want 2", f.procCalls)
+	_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, retaskStateUnknown)
+	if doc.Records != nil {
+		t.Errorf("refusal records = %+v, want none: nothing was removed", doc.Records)
 	}
-	if len(f.rms) != 1 {
-		t.Errorf("claude rm ran for %v, want once before the second listing", f.rms)
+	if f.procCalls != 1 {
+		t.Errorf("processes listed %d times, want only the first listing", f.procCalls)
 	}
-	if _, err := os.Stat(filepath.Join(f.inst, ".niwa", "instance.json")); err != nil {
-		t.Errorf("the instance directory was touched: %v", err)
+	if len(removed) != 0 {
+		t.Errorf("worktrees removed %q, want none", removed)
 	}
-	if _, err := workspace.ReadSessionMapping(f.root, tgtAlpha.sessionID); err != nil {
-		t.Errorf("the session record is gone: %v", err)
+	if _, err := os.Lstat(filepath.Join(wt, "README")); err != nil {
+		t.Errorf("the worktree lost its files: %v", err)
 	}
+	assertCleanupKeptAll(t, f, tgtAlpha)
 }
 
 // A stopped session's instance directory, session record and agent entry
