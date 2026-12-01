@@ -209,7 +209,9 @@ func stopSession(ctx context.Context, c sessionCandidate, target string) (stopOu
 		defer release()
 	}
 
-	// claude runs from an empty scratch directory, as it does for retask.
+	// The session listing goes through claudeCalls, so that claude runs from
+	// an empty scratch directory. claude stop itself (realStopSession) doesn't:
+	// it runs the claude found on PATH from niwa's own working directory.
 	cc := newClaudeCalls(c.WorkspaceRoot)
 	defer cc.close()
 	ctx = withClaudeCalls(ctx, cc)
