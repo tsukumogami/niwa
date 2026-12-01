@@ -532,6 +532,10 @@ type pipelineResult struct {
 	// the repositories whose Claude settings gate is open, the directories
 	// deliverClaudeTrust trusts when trustInstances is set.
 	claudeTrustRepos []string
+	// leaveUserConfig is the effective [claude] leave_user_config, after the
+	// overlay merge. Create and Apply skip the plugin prewarm and the trust
+	// step on it and record it in the instance state.
+	leaveUserConfig bool
 	// procedureErr is a procedure-routed delivery's failure carried out as
 	// data rather than as the pipeline's error return. The record above has to
 	// reach the state file before the failure reaches the user: a run that
@@ -711,7 +715,9 @@ func (a *Applier) Create(ctx context.Context, cfg *config.WorkspaceConfig, confi
 	// just-materialized settings.json is fresh, so the first Claude session in this
 	// instance enumerates them without losing the async-clone race. Runs for every
 	// instance create (dispatch and plain `niwa create` alike); best-effort.
-	if a.PrewarmDeclaredPlugins != nil {
+	// Resolving installs into the developer's Claude Code config, so
+	// leave_user_config skips it.
+	if a.PrewarmDeclaredPlugins != nil && !result.leaveUserConfig {
 		a.PrewarmDeclaredPlugins(instanceRoot, a.Reporter, a.SkipPluginInstall)
 	}
 
@@ -730,8 +736,11 @@ func (a *Applier) Create(ctx context.Context, cfg *config.WorkspaceConfig, confi
 	// saves no state, so trust written earlier would be left with no record
 	// to withdraw it. A new instance has no earlier grant, and initState is
 	// the workspace root's state, whose grant (if any) names the root's key,
-	// not this instance's.
-	trust := a.deliverClaudeTrust(instanceRoot, result.trustInstances, result.claudeTrustRepos, nil)
+	// not this instance's. With leave_user_config on nothing is written.
+	trust := carriedClaudeTrust(nil)
+	if !result.leaveUserConfig {
+		trust = a.deliverClaudeTrust(instanceRoot, result.trustInstances, result.claudeTrustRepos, nil)
+	}
 	result.warnings = append(result.warnings, trust.warnings...)
 	result.warnings = append(result.warnings, a.rootTrustWarnings(instanceRoot, result.rootWorktreeHooks)...)
 
@@ -752,6 +761,7 @@ func (a *Applier) Create(ctx context.Context, cfg *config.WorkspaceConfig, confi
 		TrustKeys:        result.trustKeys,
 		ClaudeTrust:      trust.root,
 		ClaudeTrustRepos: trust.repos,
+		LeaveUserConfig:  result.leaveUserConfig,
 		// Carried from the workspace root's init state so apply, and the
 		// worktree hooks that read it at runtime, keep honoring the opt-out.
 		NoWorktreeDelegation: initNoWorktreeDelegation,
@@ -892,8 +902,9 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 
 	// Pre-warm the workspace-declared marketplaces/plugins to disk on every apply
 	// too, so a re-applied instance picks up newly declared plugins before its next
-	// Claude session enumerates skills. Best-effort; see Create for the rationale.
-	if a.PrewarmDeclaredPlugins != nil {
+	// Claude session enumerates skills. Best-effort; see Create for the
+	// rationale, and for why leave_user_config skips it.
+	if a.PrewarmDeclaredPlugins != nil && !result.leaveUserConfig {
 		a.PrewarmDeclaredPlugins(instanceRoot, a.Reporter, a.SkipPluginInstall)
 	}
 
@@ -936,8 +947,12 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 
 	// Claude trust is the last thing written before the state, for the same
 	// reason as in Create: no failure may follow it except the save, which
-	// undoes it.
-	trust := a.deliverClaudeTrust(instanceRoot, result.trustInstances, result.claudeTrustRepos, existingState)
+	// undoes it. With leave_user_config on nothing is written or withdrawn,
+	// and the recorded grants are carried forward.
+	trust := carriedClaudeTrust(existingState)
+	if !result.leaveUserConfig {
+		trust = a.deliverClaudeTrust(instanceRoot, result.trustInstances, result.claudeTrustRepos, existingState)
+	}
 	result.warnings = append(result.warnings, trust.warnings...)
 	result.warnings = append(result.warnings, a.rootTrustWarnings(instanceRoot, result.rootWorktreeHooks)...)
 
@@ -972,6 +987,7 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 		// new ones, or none once a withdrawal cleared them.
 		ClaudeTrust:      trust.root,
 		ClaudeTrustRepos: trust.repos,
+		LeaveUserConfig:  result.leaveUserConfig,
 		// Taken from this run's result, never from existingState: a posture
 		// removed from the config must stop being recorded on the next apply.
 		// The same holds for the approved servers and the default worktree
@@ -2470,14 +2486,19 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// records), fail-safe (a malformed/absent registry is reported and
 	// skipped, never failing create or update), and it reports what it
 	// removed so the heal is never silent (R4).
-	a.healDanglingPluginRecords()
-
+	//
 	// Step 9: Reconcile the global marketplace registry to the configured
 	// per-marketplace policy and the managed marketplace copies. niwa writes
 	// both into project settings, but Claude Code does not refresh an
 	// already-registered marketplace's global entry from those, so this closes
 	// the gap on every create and update (R18). Fail-safe like the heal above.
-	a.reconcileMarketplaceRegistry(effectiveCfg, marketplaceIndex, workspaceRoot)
+	//
+	// Both rewrite files in the developer's Claude Code config, so
+	// leave_user_config skips both.
+	if !effectiveCfg.LeavesUserConfig() {
+		a.healDanglingPluginRecords()
+		a.reconcileMarketplaceRegistry(effectiveCfg, marketplaceIndex, workspaceRoot)
+	}
 
 	if a.afterPipeline != nil {
 		if err := a.afterPipeline(); err != nil {
@@ -2508,6 +2529,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		trustInstances:     trustInstancesOn(effectiveCfg),
 		trustFromOverlay:   effectiveCfg.TrustInstancesFromOverlay,
 		claudeTrustRepos:   claudeTrustRepos,
+		leaveUserConfig:    effectiveCfg.LeavesUserConfig(),
 		procedureErr:       procErr,
 		exemptPaths:        exemptPaths,
 		rootWorktreeHooks:  worktreeDelegation != nil,
@@ -2613,6 +2635,12 @@ func (a *Applier) deliverNiwaPlugin(instanceRoot string, cfg *config.WorkspaceCo
 	var newDisclosures []string
 	var firstErr error
 	for _, ag := range agent.All() {
+		// Claude's delivery installs into the developer's Claude Code config,
+		// which leave_user_config leaves alone. The other agents' halves stay
+		// inside the instance and still run.
+		if ag == agent.AgentClaude && cfg.LeavesUserConfig() {
+			continue
+		}
 		p, ok := procedureFor(agentplan.NiwaPlugin, ag)
 		if !ok {
 			continue

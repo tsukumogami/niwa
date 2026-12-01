@@ -1147,6 +1147,13 @@ func seedReviewTrust(w io.Writer, env claudetrust.Env, instancePath string) bool
 		fmt.Fprintf(w, "niwa watch: warning: Claude trust for %s not written: %v\n", instancePath, err)
 		return false
 	}
+	// An instance applied with [claude] leave_user_config gets no write to
+	// the Claude Code user config, trust included, so the review runs under
+	// the hard-deny posture.
+	if state.LeaveUserConfig {
+		fmt.Fprintf(w, "niwa watch: note: review instance not trusted because [claude] leave_user_config is on; out-of-instance writes are hard-denied\n")
+		return false
+	}
 	// stageReview has already withdrawn the repository grants; this repeats
 	// it for any other route into the review's trust, since a review instance
 	// must hold none, and saves the state below whenever it changed anything.
@@ -1205,7 +1212,14 @@ func markReviewInstance(w io.Writer, instancePath string) error {
 	if err != nil {
 		return fmt.Errorf("marking the review instance: %w", err)
 	}
-	withdrawn := withdrawReviewRepoTrust(w, instancePath, state)
+	// Under [claude] leave_user_config nothing in the user config is
+	// withdrawn. A repository record an earlier apply carried forward still
+	// fails the check below, so the review doesn't run in a directory that
+	// may be trusted.
+	withdrawn := false
+	if !state.LeaveUserConfig {
+		withdrawn = withdrawReviewRepoTrust(w, instancePath, state)
+	}
 	if !state.ReviewInstance || withdrawn {
 		state.ReviewInstance = true
 		if err := saveReviewState(instancePath, state); err != nil {

@@ -731,6 +731,9 @@ func teamOnlyKeys(vr *config.VaultRegistry) map[string]bool {
 //     left the key out; a base value wins, false included. When the overlay's
 //     value is taken and is true, TrustInstancesFromOverlay records that the
 //     overlay is what turned instance trust on.
+//   - Claude.LeaveUserConfig: the overlay's value applies only when the base
+//     left the key out, as for TrustInstances. A merged config with both on
+//     is refused with a *config.UserConfigConflictError.
 func MergeWorkspaceOverlay(ws *config.WorkspaceConfig, overlay *config.WorkspaceOverlay, overlayDir string) (*config.WorkspaceConfig, error) {
 	// Deep-copy the input config.
 	merged := *ws
@@ -890,6 +893,13 @@ func MergeWorkspaceOverlay(ws *config.WorkspaceConfig, overlay *config.Workspace
 		merged.TrustInstancesFromOverlay = v
 	}
 
+	// Claude.LeaveUserConfig: base wins whenever it set the key, as for
+	// TrustInstances.
+	if merged.Claude.LeaveUserConfig == nil && overlay.Claude.LeaveUserConfig != nil {
+		v := *overlay.Claude.LeaveUserConfig
+		merged.Claude.LeaveUserConfig = &v
+	}
+
 	// Claude.Env.Promote and Claude.Env.Vars: OverlayClaudeConfig does not carry
 	// a Claude env section (claude env is workspace-scoped and flows through the
 	// top-level Env pipeline). Nothing to merge here.
@@ -1031,6 +1041,13 @@ func MergeWorkspaceOverlay(ws *config.WorkspaceConfig, overlay *config.Workspace
 			merged.MCP.Servers = make(map[string]config.MCPServerConfig)
 		}
 		merged.MCP.Servers[name] = overlay.MCP.Servers[name].Clone()
+	}
+
+	// The workspace config alone passed this check at parse; the overlay can
+	// supply either half of the conflict, so the merged config is checked
+	// again.
+	if err := config.CheckUserConfigConflict(&merged); err != nil {
+		return nil, err
 	}
 
 	return &merged, nil

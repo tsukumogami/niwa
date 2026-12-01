@@ -102,7 +102,8 @@ type OverlaySourceConfig struct {
 // OverlayClaudeConfig is the Claude section of workspace-overlay.toml.
 // It carries hooks (appended to base), settings (base-wins per key),
 // content (additive repos), marketplaces (append-union), plugins
-// (append-union), and trust_instances (used when the base leaves it out). It
+// (append-union), and trust_instances and leave_user_config (each used when
+// the base leaves it out). It
 // does not carry Enabled.
 //
 // Marketplaces and Plugins use append-union semantics: entries already
@@ -120,6 +121,10 @@ type OverlayClaudeConfig struct {
 	// only when the base config leaves the key out; see
 	// ClaudeConfig.TrustInstances.
 	TrustInstances *bool `toml:"trust_instances,omitempty"`
+	// LeaveUserConfig is the overlay's [claude] leave_user_config. It applies
+	// only when the base config leaves the key out; see
+	// ClaudeConfig.LeaveUserConfig.
+	LeaveUserConfig *bool `toml:"leave_user_config,omitempty"`
 }
 
 // OverlayContentConfig holds the content groups and repos maps for the overlay.

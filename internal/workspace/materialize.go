@@ -599,6 +599,13 @@ type BuildSettingsConfig struct {
 	// no key at all, so a workspace that declares nothing -- or ships its
 	// .mcp.json verbatim -- gets the document it got before.
 	ApprovedMCPServers []string
+
+	// LeaveUserConfig, when true, leaves enabledPlugins and
+	// extraKnownMarketplaces out of the document whatever Plugins and
+	// Marketplaces hold: Claude Code installs and registers what those keys
+	// name in the developer's own config, which [claude] leave_user_config
+	// leaves alone.
+	LeaveUserConfig bool
 }
 
 // SessionHooks carries the inputs for the workspace-root
@@ -1144,8 +1151,10 @@ func buildSettingsDoc(cfg BuildSettingsConfig) (map[string]any, error) {
 		doc["includeGitInstructions"] = *cfg.IncludeGitInstructions
 	}
 
-	// enabledPlugins from plugins list.
-	if len(cfg.Plugins) > 0 {
+	// enabledPlugins from plugins list. Claude Code installs what these two
+	// keys name into the developer's own config, so leave_user_config writes
+	// neither.
+	if len(cfg.Plugins) > 0 && !cfg.LeaveUserConfig {
 		pluginsDoc := make(map[string]any, len(cfg.Plugins))
 		for _, plugin := range cfg.Plugins {
 			pluginsDoc[plugin] = true
@@ -1154,7 +1163,7 @@ func buildSettingsDoc(cfg BuildSettingsConfig) (map[string]any, error) {
 	}
 
 	// extraKnownMarketplaces from marketplaces list.
-	if len(cfg.Marketplaces) > 0 {
+	if len(cfg.Marketplaces) > 0 && !cfg.LeaveUserConfig {
 		mkts := make(map[string]any, len(cfg.Marketplaces))
 		for _, mc := range cfg.Marketplaces {
 			source := mc.Source
@@ -1514,6 +1523,7 @@ func (s *SettingsMaterializer) Materialize(ctx *MaterializeContext) ([]string, e
 	hooks := ctx.InstalledHooks
 	plugins := ctx.Effective.Plugins
 	marketplaces := ctx.Effective.Claude.Marketplaces
+	leave := ctx.Config.LeavesUserConfig()
 
 	// Resolve env vars.
 	resolvedEnv, envSources, err := resolveClaudeEnvVars(ctx)
@@ -1542,9 +1552,11 @@ func (s *SettingsMaterializer) Materialize(ctx *MaterializeContext) ([]string, e
 	// the permissions.deny fallback. The default work-summary hooks are likewise
 	// enough on their own (though in practice a shirabe adopter also carries a
 	// non-empty plugin list, so this rarely decides the outcome), and so is an
-	// approval list.
+	// approval list. Under leave_user_config the plugins and marketplaces
+	// write nothing, so they don't count.
+	declaresPlugins := !leave && (len(plugins) > 0 || len(marketplaces) > 0)
 	if len(settings) == 0 && len(hooks) == 0 && len(resolvedEnv) == 0 &&
-		len(plugins) == 0 && len(marketplaces) == 0 && ctx.WorktreeDelegation == nil &&
+		!declaresPlugins && ctx.WorktreeDelegation == nil &&
 		len(workSummaryHooks) == 0 && !prBodyHook && len(approvedMCP) == 0 {
 		return nil, nil
 	}
@@ -1565,6 +1577,7 @@ func (s *SettingsMaterializer) Materialize(ctx *MaterializeContext) ([]string, e
 		WorkSummaryHooks:   workSummaryHooks,
 		PrBodyHook:         prBodyHook,
 		ApprovedMCPServers: approvedMCP,
+		LeaveUserConfig:    leave,
 	})
 	if err != nil {
 		return nil, err

@@ -209,8 +209,11 @@ func (p *DestroyPlan) Remove(at string) error {
 	}
 
 	// Prune the records and withdraw the trust grant this instance owns
-	// before removing the directory.
-	prunePluginRecords(p.dir, p.o.reporter, p.o.pluginRecordBaseDir)
+	// before removing the directory. An instance whose state records
+	// leave_user_config gets neither.
+	if !p.trust.leave {
+		prunePluginRecords(p.dir, p.o.reporter, p.o.pluginRecordBaseDir)
+	}
 	p.trust.apply(p.o.reporter)
 
 	if err := os.RemoveAll(at); err != nil {
@@ -329,6 +332,11 @@ func WithdrawClaudeTrust(instanceDir string, opts ...DestroyOption) {
 type trustWithdrawal struct {
 	// name is the instance's directory name, for warnings.
 	name string
+	// leave reports that the instance state records [claude]
+	// leave_user_config: nothing is withdrawn, and the destroy prunes no
+	// plugin record either, so the developer's Claude Code config is left as
+	// it is.
+	leave bool
 	// stateErr is why the state couldn't be read, when it exists.
 	stateErr error
 	root     *claudetrust.Grant
@@ -347,7 +355,8 @@ type repoTrustWithdrawal struct {
 }
 
 // resolveClaudeTrust reads instanceDir's state and resolves the key of
-// every grant it records. It changes nothing.
+// every grant it records. A state that records leave_user_config resolves
+// to nothing to withdraw, with leave set. It changes nothing.
 func resolveClaudeTrust(instanceDir string) trustWithdrawal {
 	t := trustWithdrawal{name: filepath.Base(instanceDir)}
 	state, err := LoadState(instanceDir)
@@ -360,6 +369,10 @@ func resolveClaudeTrust(instanceDir string) trustWithdrawal {
 		return t
 	}
 	if state == nil {
+		return t
+	}
+	if state.LeaveUserConfig {
+		t.leave = true
 		return t
 	}
 	repos := sortedGrantPaths(state.ClaudeTrustRepos)

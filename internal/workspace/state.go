@@ -179,6 +179,13 @@ type InstanceState struct {
 	// too (see isReviewInstance). omitempty keeps the field invisible to old
 	// binaries reading new state files.
 	ReviewInstance bool `json:"review_instance,omitempty"`
+	// LeaveUserConfig records that the last create or apply ran with
+	// [claude] leave_user_config on. Every create and apply recomputes it
+	// from the config. Destroy and niwa watch read it instead of the config,
+	// which they don't load, to leave the developer's Claude Code
+	// configuration alone: no plugin-record prune and no trust withdrawal or
+	// review trust.
+	LeaveUserConfig bool `json:"leave_user_config,omitempty"`
 	// ClaudePermissions records the declared permission posture the
 	// instance-root settings document resolved from: "bypass", "ask", or
 	// empty when nothing is declared. It is niwa's own record of the

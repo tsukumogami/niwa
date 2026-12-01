@@ -256,6 +256,14 @@ func writeRootSettings(cfg *config.WorkspaceConfig, workspaceRoot, niwaPath stri
 	// exist at the workspace root, so they (and the plugins bound to them) are
 	// excluded and reported -- never silently dropped.
 	rootPlugins, rootMarketplaces, hoistReports := rootHoistableConfig(effective.Plugins, effective.Claude.Marketplaces)
+	// With [claude] leave_user_config on the document names no plugin or
+	// marketplace, so there is nothing to report as left out either. Like the
+	// permission posture, the root reads the workspace config without the
+	// overlay.
+	leave := cfg.LeavesUserConfig()
+	if leave {
+		hoistReports = nil
+	}
 
 	includeGit := false
 	reports := append([]string(nil), hoistReports...)
@@ -271,6 +279,7 @@ func writeRootSettings(cfg *config.WorkspaceConfig, workspaceRoot, niwaPath stri
 		// sourced entries.
 		Plugins:                rootPlugins,
 		Marketplaces:           rootMarketplaces,
+		LeaveUserConfig:        leave,
 		BaseDir:                workspaceRoot,
 		NiwaBin:                niwaPath,
 		IncludeGitInstructions: &includeGit,

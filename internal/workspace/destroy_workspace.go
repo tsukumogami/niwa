@@ -174,9 +174,13 @@ func DestroyWorkspace(workspaceRoot string, opts DestroyWorkspaceOpts) error {
 		// Prune the records this instance owns and withdraw its recorded
 		// Claude trust grant before removing it, so both match against a
 		// path that still exists. Fail-safe: registry or config-file trouble
-		// never blocks the wipe.
-		prunePluginRecords(instanceDir, opts.Reporter, opts.PluginRecordBaseDir)
-		withdrawClaudeTrust(instanceDir, opts.Reporter)
+		// never blocks the wipe. An instance whose state records
+		// leave_user_config gets neither.
+		trust := resolveClaudeTrust(instanceDir)
+		if !trust.leave {
+			prunePluginRecords(instanceDir, opts.Reporter, opts.PluginRecordBaseDir)
+		}
+		trust.apply(opts.Reporter)
 
 		if err := os.RemoveAll(instanceDir); err != nil {
 			return fmt.Errorf("removing instance %s: %w",
