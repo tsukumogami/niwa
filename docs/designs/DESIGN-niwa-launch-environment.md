@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   niwa launches Claude Code workers with the person's own PATH and plugin
   registry, and nothing in the dispatch, launch record, resume or retask path
@@ -9,14 +9,39 @@ problem: |
   Code's supervisor resume. Separately, create, apply, reset, destroy,
   dispatch and watch write the person's Claude Code configuration in six
   places, and no workspace setting can turn those writes off.
+decision: |
+  `niwa dispatch --environment <file|->` takes one JSON document with `path`
+  and `plugin_dirs`, checked in full before anything is created and refused
+  with the reason word `environment-unusable`. The PATH directories go ahead
+  of niwa's PATH in both the worker's process environment and its settings
+  document's `env`, and the plugin directories become `--plugin-dir` flags,
+  for Claude Code only. A new optional launch-record field keeps the lists
+  and the base PATH; resume replays them and admits exactly them, retask
+  compares saved `--plugin-dir` values with them, and both check the
+  directories again first. A `[claude] leave_user_config` setting stops the
+  six writers through one predicate, leaves plugin names out of the instance
+  settings, and supplies declared plugins and niwa's own as plugin
+  directories from copies apply resolves into the instance.
+rationale: |
+  The settings document and `--plugin-dir` are the only two things Claude
+  Code's supervisor keeps across a respawn, so they're the only carriers that
+  survive. One document and one resolver put every refusal before creation
+  and under one word. An optional record field, following the dispatch
+  profile precedent, keeps a launch with nothing supplied and every older
+  record byte-identical, and an exact match keeps resume as strict as it is.
+  One predicate read at each writer's existing seam is shorter than blanking
+  the developer home, which would also stop reads, and a functional test over
+  the person's files proves the set of writers complete. Resolving declared
+  plugins at apply keeps dispatch off the network.
 upstream: docs/prds/PRD-niwa-launch-environment.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: niwa launch environment
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
