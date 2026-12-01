@@ -231,6 +231,38 @@ func theLaunchRecordCarriesTheLaunchEnvironment(ctx context.Context) error {
 	return nil
 }
 
+// theLaunchRecordOfSessionHasNoLaunchEnvironment asserts the launch record
+// of the dispatch that started the session holds no environment field at all.
+func theLaunchRecordOfSessionHasNoLaunchEnvironment(ctx context.Context, sessionID string) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	records, err := filepath.Glob(filepath.Join(s.workspaceRoot, ".niwa-launch", "*.json"))
+	if err != nil {
+		return err
+	}
+	for _, path := range records {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		var rec map[string]json.RawMessage
+		if err := json.Unmarshal(data, &rec); err != nil {
+			return fmt.Errorf("reading the launch record %s: %w", path, err)
+		}
+		var id string
+		if err := json.Unmarshal(rec["session_id"], &id); err != nil || id != sessionID {
+			continue
+		}
+		if env, ok := rec["environment"]; ok {
+			return fmt.Errorf("the launch record of session %s holds environment %s", sessionID, env)
+		}
+		return nil
+	}
+	return fmt.Errorf("no launch record for session %s among %d", sessionID, len(records))
+}
+
 // registerLaunchEnvironmentSteps wires the launch-environment steps. Called
 // from initializeScenario.
 func registerLaunchEnvironmentSteps(ctx *godog.ScenarioContext) {
@@ -239,4 +271,5 @@ func registerLaunchEnvironmentSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the fake claude's last launch carried the launch environment$`, theFakeClaudesLastLaunchCarriedTheLaunchEnvironment)
 	ctx.Step(`^the fake claude's last launch carried no launch environment$`, theFakeClaudesLastLaunchCarriedNoLaunchEnvironment)
 	ctx.Step(`^the launch record carries the launch environment$`, theLaunchRecordCarriesTheLaunchEnvironment)
+	ctx.Step(`^the launch record of session "([^"]*)" has no launch environment$`, theLaunchRecordOfSessionHasNoLaunchEnvironment)
 }

@@ -43,3 +43,4 @@ Feature: niwa dispatch: a caller's launch environment
     When I run "niwa dispatch plain --detach" from the workspace root
     Then the exit code is 0
     And the fake claude's last launch carried no launch environment
+    And the launch record of session "e2e2e2e2-e2e2-4e2e-8e2e-e2e2e2e2e2e2" has no launch environment
