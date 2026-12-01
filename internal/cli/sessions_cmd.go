@@ -60,7 +60,7 @@ document on a refusal.`,
 		RunE: runSessions,
 	}
 	cmd.Flags().Bool(sessionsJSONFlag, false, "print a niwa.session.list/v1 document, or a niwa.refusal/v1 document on a refusal")
-	cmd.SetFlagErrorFunc(workspaceFlagError(verbSessions))
+	cmd.SetFlagErrorFunc(usageFlagError(verbSessions, sessionsJSONFlag))
 	return cmd
 }
 

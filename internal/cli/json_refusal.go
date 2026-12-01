@@ -4,6 +4,8 @@ import (
 	"errors"
 	"io"
 
+	"github.com/spf13/cobra"
+
 	"github.com/tsukumogami/niwa/internal/clidoc"
 )
 
@@ -75,6 +77,33 @@ func emitRefusalIfJSON(jsonOut bool, w io.Writer, command string, request map[st
 	// refusal the caller returns.
 	_ = clidoc.Encode(w, doc)
 	return err
+}
+
+// usageFlagError is the flag error func of a command whose usage errors exit
+// 2 (stop, cleanup, sessions, workspace list and workspace check). A flag
+// cobra can't parse, an unknown one or one missing its value, becomes a usage
+// refusal, which exits 2. When the command's --json flag (jsonFlag) was
+// parsed before the flag that failed, the refusal's document is printed too;
+// a --json that comes after it was never read.
+func usageFlagError(verb, jsonFlag string) func(*cobra.Command, error) error {
+	return func(cmd *cobra.Command, err error) error {
+		uerr := &usageRefusal{err: usageError("niwa: error: %s: %v", verb, err)}
+		jsonOut, _ := cmd.Flags().GetBool(jsonFlag)
+		return emitRefusalIfJSON(jsonOut, cmd.OutOrStdout(), verb, map[string]string{}, uerr)
+	}
+}
+
+// documentingFlagError is the flag error func of retask and resume, whose
+// usage errors exit 1 as they always have. When the command's --json flag
+// (jsonFlag) was parsed before the flag that failed, it prints a usage
+// refusal document. It returns cobra's error itself, the same value, so the
+// human line and the exit code are what they are without the flag.
+func documentingFlagError(verb, jsonFlag string) func(*cobra.Command, error) error {
+	return func(cmd *cobra.Command, err error) error {
+		jsonOut, _ := cmd.Flags().GetBool(jsonFlag)
+		_ = emitRefusalIfJSON(jsonOut, cmd.OutOrStdout(), verb, map[string]string{}, &commandLineError{err: err})
+		return err
+	}
 }
 
 // refusalReasonAndDetail returns the reason word and the cleaned detail for

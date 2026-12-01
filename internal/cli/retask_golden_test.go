@@ -227,7 +227,8 @@ func retaskGoldenCases() []retaskGoldenCase {
 var retaskGoldenSkips = map[string]string{}
 
 // newRetaskTestCommand is a command that runs retask as niwa does, cobra's
-// argument check included, with retaskCmd's own flags and nothing merged in
+// argument check and retask's flag error func included, with retaskCmd's own
+// flags and nothing merged in
 // from the root command. Running retaskCmd through the root command would
 // add the root's persistent flags and help to its flag set.
 func newRetaskTestCommand(t *testing.T) *cobra.Command {
@@ -248,6 +249,7 @@ func newRetaskTestCommand(t *testing.T) *cobra.Command {
 		}
 		cmd.Flags().Bool(f.Name, false, f.Usage)
 	})
+	cmd.SetFlagErrorFunc(retaskCmd.FlagErrorFunc())
 	return cmd
 }
 

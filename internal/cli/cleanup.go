@@ -104,6 +104,7 @@ document on a refusal.`,
 	cmd.Flags().StringP(cleanupWorkspaceFlag, "w", "", "the workspace, by its root path or its registry name")
 	cmd.Flags().Bool(cleanupDiscardUnpushedFlag, false, "remove the instance even when it holds work that isn't pushed, and list that work in the result")
 	cmd.Flags().Bool(cleanupJSONFlag, false, "print a niwa.cleanup/v1 document, or a niwa.refusal/v1 document on a refusal")
+	cmd.SetFlagErrorFunc(usageFlagError(verbCleanup, cleanupJSONFlag))
 	return cmd
 }
 

@@ -35,6 +35,7 @@ const retaskJSONFlag = "json"
 func init() {
 	retaskCmd.Flags().Bool(retaskInterruptFlag, false, "stop a worker that is in the middle of a turn and wake it in place, instead of refusing it as busy")
 	retaskCmd.Flags().Bool(retaskJSONFlag, false, "print a niwa.retask/v1 document, or a niwa.refusal/v1 document on a refusal")
+	retaskCmd.SetFlagErrorFunc(documentingFlagError(verbRetask, retaskJSONFlag))
 	rootCmd.AddCommand(retaskCmd)
 }
 

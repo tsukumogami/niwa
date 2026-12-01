@@ -315,6 +315,53 @@ func TestCleanupUsageErrors(t *testing.T) {
 	assertCleanupKeptAll(t, f, tgtAlpha)
 }
 
+// A flag cobra can't parse is a usage error too: exit code 2, with the usage
+// document only when --json was parsed before the flag that failed. Nothing
+// is read or removed.
+func TestCleanupFlagErrorsAreUsageErrors(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+
+	cases := []struct {
+		name    string
+		args    []string
+		wantDoc bool
+	}{
+		{"an unknown flag under --json", []string{"--workspace", f.root, "--json", "--bogus", tgtAlpha.instanceName}, true},
+		{"a flag missing its value under --json", []string{"--json", tgtAlpha.instanceName, "--workspace"}, true},
+		{"an unknown flag without --json", []string{"--workspace", f.root, "--bogus", tgtAlpha.instanceName}, false},
+		{"--json after the unknown flag", []string{"--workspace", f.root, "--bogus", "--json", tgtAlpha.instanceName}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, _, err := runCleanupCommand(t, tc.args...)
+			var ur *usageRefusal
+			if !errors.As(err, &ur) {
+				t.Fatalf("error = %v (%T), want a usage refusal", err, err)
+			}
+			if code := wsExitCode(err); code != 2 {
+				t.Errorf("exit code %d, want 2", code)
+			}
+			if !strings.HasPrefix(err.Error(), "niwa: error: "+verbCleanup+": ") {
+				t.Errorf("human line = %q", err.Error())
+			}
+			if !tc.wantDoc {
+				if out != "" {
+					t.Errorf("standard output = %q, want nothing", out)
+				}
+				return
+			}
+			if doc := decodeRefusal(t, []byte(out)); doc.Reason != clidoc.ReasonUsage || doc.Command != verbCleanup {
+				t.Errorf("refusal document = %+v, want command cleanup and reason usage", doc)
+			}
+		})
+	}
+	if len(f.locks) != 0 || f.procCalls != 0 {
+		t.Errorf("a flag error locked %v and listed processes %d times", f.locks, f.procCalls)
+	}
+	assertCleanupKeptAll(t, f, tgtAlpha)
+}
+
 // A --workspace value that isn't a registered root or name refuses
 // workspace-unknown and runs no gate, on-reap command or removal.
 func TestCleanupRefusesAnUnknownWorkspace(t *testing.T) {

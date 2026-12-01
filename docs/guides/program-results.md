@@ -44,12 +44,18 @@ before the flag existed.
 |---|---|
 | 0 | Success, including work already done: a stop of a session that was already stopped, a cleanup that found nothing left to remove |
 | 1 | A refusal; standard output holds a `niwa.refusal/v1` document |
-| 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa sessions`, `niwa workspace list` and `niwa workspace check`: a missing or empty argument, or an unknown flag. Under `--json` standard output holds a refusal whose reason is `usage` |
+| 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa sessions`, `niwa workspace list` and `niwa workspace check`: a missing or empty argument, an unknown flag or a flag missing its value. Under `--json` standard output holds a refusal whose reason is `usage`, except for a flag error where `--json` comes after the flag that failed (below) |
 
 `niwa retask` and `niwa resume` are the exception: they exit 1 for every
 failure, usage errors included, with or without `--json`, as they always
 have. Under `--json` a usage error on them still prints a refusal with reason
-`usage`.
+`usage`, with the same exception for a flag error.
+
+niwa reads the flags from left to right and stops at the first one it can't
+parse: an unknown flag, or one missing its value. A flag error prints the
+`usage` document only when `--json` came before the flag that failed. When
+`--json` comes after it, niwa never read it, so standard output stays empty.
+The exit code is the same either way.
 
 ## Naming a session and a workspace
 

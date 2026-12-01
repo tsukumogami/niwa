@@ -36,6 +36,7 @@ const resumeJSONFlag = "json"
 
 func init() {
 	resumeCmd.Flags().Bool(resumeJSONFlag, false, "print a niwa.resume/v1 document, or a niwa.refusal/v1 document on a refusal")
+	resumeCmd.SetFlagErrorFunc(documentingFlagError(verbResume, resumeJSONFlag))
 	rootCmd.AddCommand(resumeCmd)
 }
 

@@ -69,7 +69,7 @@ document on a refusal.`,
 		RunE: runWorkspaceList,
 	}
 	cmd.Flags().Bool(workspaceJSONFlag, false, "print a niwa.workspace.list/v1 document, or a niwa.refusal/v1 document on a refusal")
-	cmd.SetFlagErrorFunc(workspaceFlagError(verbWorkspaceList))
+	cmd.SetFlagErrorFunc(usageFlagError(verbWorkspaceList, workspaceJSONFlag))
 	return cmd
 }
 
@@ -95,18 +95,8 @@ document on a refusal.`,
 		RunE: runWorkspaceCheck,
 	}
 	cmd.Flags().Bool(workspaceJSONFlag, false, "print a niwa.workspace.check/v1 document, or a niwa.refusal/v1 document on a refusal")
-	cmd.SetFlagErrorFunc(workspaceFlagError(verbWorkspaceCheck))
+	cmd.SetFlagErrorFunc(usageFlagError(verbWorkspaceCheck, workspaceJSONFlag))
 	return cmd
-}
-
-// workspaceFlagError makes a flag cobra can't parse a usage refusal, which
-// exits 2 and, when --json was already parsed, prints its document.
-func workspaceFlagError(verb string) func(*cobra.Command, error) error {
-	return func(cmd *cobra.Command, err error) error {
-		uerr := &usageRefusal{err: usageError("niwa: error: %s: %v", verb, err)}
-		jsonOut, _ := cmd.Flags().GetBool(workspaceJSONFlag)
-		return emitRefusalIfJSON(jsonOut, cmd.OutOrStdout(), verb, map[string]string{}, uerr)
-	}
 }
 
 // workspaceRefusal is a refusal from workspace list or workspace check: its

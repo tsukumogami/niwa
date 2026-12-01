@@ -232,6 +232,83 @@ func TestRetaskJSONReturnsTheSameError(t *testing.T) {
 	})
 }
 
+// TestRetaskAndResumeFlagErrors checks a flag cobra can't parse leaves
+// retask's and resume's error, standard error and exit code 1 as they are
+// without --json. A --json parsed before the failing flag also prints a usage
+// refusal document; one after it was never read, so nothing reaches standard
+// output.
+func TestRetaskAndResumeFlagErrors(t *testing.T) {
+	for _, c := range []struct {
+		verb     string
+		jsonFlag string
+		fe       func(*cobra.Command, error) error
+		run      func(*testing.T, []string) (string, string, int, error)
+		operands []string
+	}{
+		{verbRetask, retaskJSONFlag, retaskCmd.FlagErrorFunc(), runRetaskCommandLine, []string{resumeTestInstance, retaskTestPrompt}},
+		{verbResume, resumeJSONFlag, resumeCmd.FlagErrorFunc(), runResumeCommandLine, []string{resumeTestInstance}},
+	} {
+		t.Run(c.verb, func(t *testing.T) {
+			t.Run("same error", func(t *testing.T) {
+				for _, jsonOut := range []bool{false, true} {
+					cmd := &cobra.Command{}
+					cmd.Flags().Bool(c.jsonFlag, jsonOut, "")
+					var out bytes.Buffer
+					cmd.SetOut(&out)
+					in := errors.New("unknown flag: --bogus")
+					if got := c.fe(cmd, in); got != in {
+						t.Errorf("--json %v: the flag error func returned %v (%T), want cobra's error itself", jsonOut, got, got)
+					}
+					if !jsonOut {
+						if out.Len() != 0 {
+							t.Errorf("without --json the flag error func printed %q", out.String())
+						}
+						continue
+					}
+					if doc := decodeRefusal(t, out.Bytes()); doc.Command != c.verb || doc.Reason != clidoc.ReasonUsage {
+						t.Errorf("refusal document = %+v, want command %s and reason usage", doc, c.verb)
+					}
+				}
+			})
+
+			t.Run("command line", func(t *testing.T) {
+				plain := append([]string{"--bogus"}, c.operands...)
+				plainOut, plainErr, plainCode, plainRunErr := c.run(t, plain)
+				if plainRunErr == nil || plainCode != 1 || plainOut != "" {
+					t.Fatalf("without --json: exit %d, %v, stdout %q; want exit 1 and nothing on standard output", plainCode, plainRunErr, plainOut)
+				}
+				for _, tc := range []struct {
+					name    string
+					args    []string
+					wantDoc bool
+				}{
+					{"--json before the unknown flag", append([]string{"--" + c.jsonFlag, "--bogus"}, c.operands...), true},
+					{"--json after the unknown flag", append([]string{"--bogus", "--" + c.jsonFlag}, c.operands...), false},
+				} {
+					t.Run(tc.name, func(t *testing.T) {
+						stdout, stderr, code, err := c.run(t, tc.args)
+						if err == nil || err.Error() != plainRunErr.Error() {
+							t.Errorf("error %v, want the flagless %v", err, plainRunErr)
+						}
+						if code != plainCode || stderr != plainErr {
+							t.Errorf("exit %d, stderr %q; without --json exit %d, stderr %q", code, stderr, plainCode, plainErr)
+						}
+						if !tc.wantDoc {
+							if stdout != "" {
+								t.Errorf("standard output = %q, want nothing", stdout)
+							}
+							return
+						}
+						if doc := decodeRefusal(t, []byte(stdout)); doc.Command != c.verb || doc.Reason != clidoc.ReasonUsage {
+							t.Errorf("refusal document = %+v, want command %s and reason usage", doc, c.verb)
+						}
+					})
+				}
+			})
+		})
+	}
+}
+
 func TestRetaskUsageErrorReason(t *testing.T) {
 	inner := resumeRefusal(verbRetask, "t", "the prompt must not be empty")
 	err := &retaskUsageError{err: inner}

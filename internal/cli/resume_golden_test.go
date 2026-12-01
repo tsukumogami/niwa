@@ -294,7 +294,8 @@ func installResumeGoldenSeams(t *testing.T) {
 }
 
 // newResumeTestCommand is a command that runs resume as niwa does, cobra's
-// argument check included, with resumeCmd's own flags and nothing merged in
+// argument check and resume's flag error func included, with resumeCmd's own
+// flags and nothing merged in
 // from the root command.
 func newResumeTestCommand(t *testing.T) *cobra.Command {
 	t.Helper()
@@ -314,6 +315,7 @@ func newResumeTestCommand(t *testing.T) *cobra.Command {
 		}
 		cmd.Flags().Bool(f.Name, false, f.Usage)
 	})
+	cmd.SetFlagErrorFunc(resumeCmd.FlagErrorFunc())
 	return cmd
 }
 

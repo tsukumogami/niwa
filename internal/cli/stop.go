@@ -70,6 +70,7 @@ document on a refusal.`,
 	}
 	cmd.Flags().StringP(stopWorkspaceFlag, "w", "", "the workspace, by its root path or its registry name")
 	cmd.Flags().Bool(stopJSONFlag, false, "print a niwa.stop/v1 document, or a niwa.refusal/v1 document on a refusal")
+	cmd.SetFlagErrorFunc(usageFlagError(verbStop, stopJSONFlag))
 	return cmd
 }
 
