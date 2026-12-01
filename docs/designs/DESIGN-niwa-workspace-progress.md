@@ -578,7 +578,9 @@ mark, `WithUnattendedGit`, layered on it adds:
 - `GIT_ALLOW_PROTOCOL=file:git:http:https:ssh`, so a setting in the caller's
   environment can't re-enable `ext` or another remote helper.
 - A deadline on each clone's context (ten minutes), so a hang ends as a failed
-  clone instead of a stuck run.
+  clone instead of a stuck run. The PRD left a stall limit out of scope; the
+  security review added one on the new path only, since an unattended run has
+  nobody to stop a hung clone, and `niwa create` keeps today's behaviour.
 - When the user has set neither `GIT_SSH_COMMAND` nor `core.sshCommand`,
   `GIT_SSH_COMMAND=ssh -o BatchMode=yes -o ForwardAgent=no`, so ssh never
   prompts and never forwards the user's agent to a host a program chose.
