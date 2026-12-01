@@ -28,6 +28,10 @@ The key takes a TOML boolean; any other value is a config error. It can go in
 - An explicit `false` in the workspace config refuses an overlay's `true`.
   Leaving the key out of the workspace config hands the choice to the overlay,
   so a workspace config that wants to say no has to say `false`.
+- It can't be on together with `[claude] leave_user_config`, which keeps
+  niwa out of the Claude Code user config. A config where both end up on,
+  from either file, is refused as invalid (see
+  [launch environment](launch-environment.md#leaving-the-claude-code-configuration-alone)).
 
 Every run of the create/apply pipeline then trusts the instance root and its
 repository directories before the command exits. That covers `niwa create`,

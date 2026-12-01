@@ -114,6 +114,57 @@ After a dispatch with an environment, resume and retask refuse with:
 | `invalid-record` | resume, retask | The recorded `PATH` isn't exactly the recorded directories, `:`, and the recorded base `PATH`, or a record with no `environment` object carries a `PATH`. |
 | `options-drift` | retask | The saved `--plugin-dir` values carry one more directory than the record, one fewer, a different one, or the recorded ones in another order, or a record with no `environment` object has a saved `--plugin-dir`. |
 
+## Leaving the Claude Code configuration alone
+
+A program that supplies its own plugins may not want niwa touching the
+person's Claude Code configuration at all. `[claude] leave_user_config` says
+so:
+
+```toml
+[claude]
+leave_user_config = true
+```
+
+It takes a TOML boolean and can go in `workspace.toml` or in the workspace
+overlay. When both set it, the workspace config wins. It's off by default,
+and a workspace that doesn't set it behaves as it always did.
+
+With it on, create, apply, reset, destroy, dispatch, session-start
+provisioning and `niwa watch` write nothing to the Claude Code user config
+file, its `settings.json` or its `plugins/` directory. In practice that means
+niwa doesn't:
+
+- register a marketplace or rewrite a registered one's entry;
+- install the plugins the workspace declares;
+- install its own plugin for Claude Code;
+- repair dangling plugin-install records on create and apply, or prune an
+  instance's records on destroy;
+- add or withdraw a trusted-folder entry, and that includes the review
+  instance `niwa watch` stages: it isn't trusted, so the review runs with
+  writes outside the instance denied outright, and watch prints a note
+  saying why;
+- put `enabledPlugins` or `extraKnownMarketplaces` in the settings documents
+  it writes into the instance.
+
+Declared plugins are therefore neither installed nor enabled, and a worker
+doesn't get them. A plugin a worker needs goes in `plugin_dirs` of the launch
+environment instead.
+
+Turning the setting on doesn't undo what niwa wrote before. Trusted-folder
+entries and plugin records from earlier runs stay where they are, and the
+instance state keeps the trust it recorded. Turn the setting off and apply to
+have niwa settle them again. The instance state records the setting at each
+create and apply, and destroy goes by that record.
+
+The setting can't be on together with `[claude] trust_instances`, since trust
+is a write to the user config. A config where both end up on, counting the
+overlay, is refused with the `config-invalid` reason, and the message names
+both settings.
+
+The workspace root's own settings document follows `workspace.toml` alone, as
+its other settings do. Set only in the overlay, the setting covers every
+instance but not the document at the workspace root.
+
 ## Trust the directories as code
 
 Everything on the worker's `PATH` runs when the worker runs a command by
