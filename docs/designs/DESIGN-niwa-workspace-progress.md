@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   niwa's create pipeline is one linear function shared by `niwa create`,
   `niwa apply`, the instance hook and dispatch. It cancels every clone on the
@@ -10,14 +10,36 @@ problem: |
   progress per step and per repository, keep what cloned when one repository
   fails, and later retry that repository alone has no seam to do it through,
   and every change has to leave the existing callers' behaviour untouched.
+decision: |
+  Two new subcommands, `niwa workspace make` and `niwa workspace retry`, carry
+  the feature. Make validates a `--repo` list, writes it into an ordinary
+  generated workspace.toml with setup scripts off, registers the workspace and
+  calls a new `Applier.CreateWith` with zero-value-safe options for keep-going,
+  a progress sink and withheld agent trust. Retry runs the same pipeline
+  narrowed to one repository, under the instance lock, restoring a snapshot of
+  instance-level files on failure. Both print `niwa.create.progress/v1` lines
+  under `--json`, then one final result or refusal, and exit 0, 1, 2 or 3 for
+  incomplete. Failed clones get a reason word from git's kept error text, git
+  runs with no prompts, and rollback removes only what the run recorded.
+rationale: |
+  Options whose zero value is today's behaviour keep `niwa create`, apply, the
+  instance hook and dispatch on the code they run now, which a flag on create or
+  an Applier field couldn't guarantee. Keeping the list in the normal
+  configuration leaves a workspace a person can read and apply, with no new
+  config surface. A filter on the existing pipeline gives a retried repository
+  the same setup as a first-time one, where a separate clone-and-install path
+  would drift. Classifying text the pipeline already keeps changes nothing on
+  the default path, and the input checks, withheld trust and off-by-default
+  setup scripts keep a program-chosen repository from running code as the user.
 upstream: docs/prds/PRD-niwa-workspace-progress.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: niwa workspace progress
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
@@ -703,7 +725,7 @@ context and settings files.
 
 ### Decision 6: How the make run claims its folder
 
-Resolved inline, while writing the architecture.
+Resolved inline. This one came up while writing the architecture.
 
 R4 accepts a folder that doesn't exist and one that's empty, and refuses one
 that holds anything. `niwa init` uses `os.Mkdir` so that a second init into the
