@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/firstread"
 	"github.com/tsukumogami/niwa/internal/keyreport"
@@ -59,6 +60,8 @@ func init() {
 	dispatchCmd.Flags().StringArrayVar(&dispatchRoles, "role", nil, dispatchRoleFlagUsage)
 	dispatchCmd.Flags().Var(optionalStringValue{&dispatchParentFrom, &dispatchParentFromSet}, "parent-from", dispatchParentFromHelp)
 	dispatchCmd.Flags().BoolVar(&dispatchSkipAdmission, "skip-admission", false, "launch even when free disk is under this machine's launch floor; the check still reads and one line says the floor was bypassed")
+	dispatchCmd.Flags().BoolVar(&dispatchJSON, dispatchJSONFlag, false, "with --detach: print a niwa.dispatch/v1 document, or a niwa.refusal/v1 document on a refusal")
+	dispatchCmd.SetFlagErrorFunc(documentingFlagError(verbDispatch, dispatchJSONFlag))
 	rootCmd.AddCommand(dispatchCmd)
 }
 
@@ -274,6 +277,12 @@ backgrounds its own session simply skips the attach. Either way dispatch
 returns after printing the launched agent's own management hints, which is the
 mode for fan-out and scripting.
 
+--json, which needs --detach, prints one niwa.dispatch/v1 document in place of
+those hints, or one niwa.refusal/v1 document when dispatch refuses; notices,
+warnings and the authority line stay on stderr. Without --detach it refuses
+with detach-required before it creates anything. The documents are described in
+docs/guides/program-results.md.
+
 The worker starts with this shell's environment, shaped by the workspace's
 [session.dispatch_env]: each name in its passthrough list that is set here is
 copied into the worker's settings document (for an agent that takes one) and
@@ -294,7 +303,7 @@ the launched agent's own stop verb, once you find it in that agent's own session
 list. It is mostly harmless, with one caveat: a prompt too large to pass as a
 command argument is written into the instance, so a worker in that window may
 find its task file already deleted and proceed on the excerpt it was given.`,
-	Args:          cobra.MaximumNArgs(1),
+	Args:          dispatchArgs,
 	SilenceErrors: true,
 	SilenceUsage:  true,
 	RunE:          runDispatch,
@@ -311,7 +320,10 @@ var dispatchPromptCapture = promptcapture.Read
 // second. Stdout is left out on purpose so it stays redirectable.
 var dispatchInteractive = func() bool { return IsStdinTTY() && IsStderrTTY() }
 
-func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
+// runDispatchFlow is the dispatch itself. With jsonOut it prints the
+// niwa.dispatch/v1 document in place of the report; runDispatch prints the
+// refusal document for an error it returns.
+func runDispatchFlow(cmd *cobra.Command, args []string, jsonOut bool) (retErr error) {
 	// Arity selects the path, so no invocation can request both a positional
 	// prompt and a capture. An explicit empty argument stays an error: it is
 	// usually an unset variable in a script, and turning it into a capture
@@ -321,9 +333,10 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	if !interactive {
 		prompt = args[0]
 
-		// (1) Validate the prompt before touching anything.
+		// (1) Validate the prompt before touching anything. An empty
+		// argument is a wrong command line, so its refusal says usage.
 		if err := validateDispatchPrompt(prompt); err != nil {
-			return err
+			return dispatchUsage(err)
 		}
 	}
 
@@ -340,7 +353,10 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		return fmt.Errorf("niwa: error: classifying working directory: %w", err)
 	}
 	if class.WorkspaceRoot == "" {
-		return fmt.Errorf("niwa: error: not inside a niwa workspace; run dispatch from within a workspace")
+		return &dispatchRefusal{
+			err:    fmt.Errorf("niwa: error: not inside a niwa workspace; run dispatch from within a workspace"),
+			reason: clidoc.ReasonNotInWorkspace,
+		}
 	}
 	workspaceRoot := class.WorkspaceRoot
 
@@ -528,7 +544,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// wrong workspace or a missing claude fails before the developer types.
 	if interactive {
 		if !dispatchInteractive() {
-			return fmt.Errorf("niwa: error: no prompt given and this is not an interactive terminal; pass the prompt as an argument: niwa dispatch \"<task>\"")
+			return dispatchUsage(fmt.Errorf("niwa: error: no prompt given and this is not an interactive terminal; pass the prompt as an argument: niwa dispatch \"<task>\""))
 		}
 		captured, err := dispatchPromptCapture()
 		if err != nil {
@@ -640,8 +656,10 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// (5a) Admission: the reading is what's free once the reap has run. A
 	// launch under the machine's free-disk floor stops here, before the
 	// provisioner's first write, so a refusal leaves nothing behind.
+	// Every error admission returns is the free-disk floor's refusal, so
+	// diskFloorRefusal gives it the disk-floor word; its text is unchanged.
 	if err := admitLaunch(cmd.ErrOrStderr(), gc, workspaceRoot, dispatchSkipAdmission); err != nil {
-		return err
+		return diskFloorRefusal(err)
 	}
 
 	// R19's line, printed once the launch is admitted and before it
@@ -1242,7 +1260,11 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		if tail := readWorkerLogTail(instancePath, spec.Binary); tail != "" {
 			fmt.Fprintf(cmd.ErrOrStderr(), "niwa: the %s worker's own output, which the rollback is about to delete:\n%s\n", spec.Binary, tail)
 		}
-		return fmt.Errorf("niwa: error: capturing dispatch session id: %w", err)
+		// The worker was launched and may still be running, so the error
+		// names the dispatch and the instance: the session-unknown refusal
+		// carries them. Its text is "niwa: error: capturing dispatch session
+		// id: " and the capture's error, as it always was.
+		return &sessionUnknownError{err: err, dispatchID: dispatchID, instanceName: res.Name, instancePath: instancePath}
 	}
 
 	// (10a) Record the session id in the lineage entry, before the mapping
@@ -1381,18 +1403,38 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// the agent's verbs accept. The verbs come from the agent's declaration
 	// rather than from a list here, so niwa never offers a command the binary
 	// does not have.
+	//
+	// Under --json the document takes the report's place on stdout, and
+	// everything this command says on stderr stays there. --json comes only
+	// with --detach, so no attach follows the document.
 	out := cmd.OutOrStdout()
-	fmt.Fprintf(out, "Dispatched session %s\n", sessionID)
-	fmt.Fprintf(out, "  instance: %s\n", instancePath)
-	// The session name goes right under the instance, which shares its token.
-	// It is printed only when one was forwarded, so an unnamed dispatch and an
-	// agent with no display-name flag report exactly what they did before.
-	if forwardedName != "" {
-		fmt.Fprintf(out, "  session name: %s\n", forwardedName)
-	}
+	if jsonOut {
+		if err := writeDispatchDoc(out, sessionCandidate{
+			DispatchID:    dispatchID,
+			SessionID:     sessionID,
+			ShortID:       handle,
+			SessionName:   forwardedName,
+			InstanceName:  res.Name,
+			InstancePath:  instancePath,
+			WorkspaceRoot: workspaceRoot,
+			Agent:         string(dispatchedAgent),
+		}); err != nil {
+			fmt.Fprintf(cmd.ErrOrStderr(), "%v\n", err)
+		}
+	} else {
+		fmt.Fprintf(out, "Dispatched session %s\n", sessionID)
+		fmt.Fprintf(out, "  instance: %s\n", instancePath)
+		// The session name goes right under the instance, which shares its
+		// token. It is printed only when one was forwarded, so an unnamed
+		// dispatch and an agent with no display-name flag report exactly
+		// what they did before.
+		if forwardedName != "" {
+			fmt.Fprintf(out, "  session name: %s\n", forwardedName)
+		}
 
-	for _, line := range reentryHints(spec, handle, instancePath) {
-		fmt.Fprintf(out, "  %s\n", line)
+		for _, line := range reentryHints(spec, handle, instancePath) {
+			fmt.Fprintf(out, "  %s\n", line)
+		}
 	}
 
 	// (14) The last step is about the session the developer ends up in, and

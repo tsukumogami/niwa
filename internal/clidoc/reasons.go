@@ -12,9 +12,16 @@ const ReasonUsage = "usage"
 // registered workspace, or one whose root isn't usable.
 const ReasonWorkspaceUnknown = "workspace-unknown"
 
+// The reasons only dispatch gives.
+const (
+	ReasonDetachRequired = "detach-required"
+	ReasonSessionUnknown = "session-unknown"
+	ReasonDiskFloor      = "disk-floor"
+)
+
 // The reasons the host-wide listings and the folder check give. Retask,
-// resume, stop and cleanup give ReasonNotInWorkspace too, for the working
-// directory.
+// resume, stop, cleanup and dispatch give ReasonNotInWorkspace too, for the
+// working directory.
 const (
 	ReasonGlobalConfigUnreadable = "global-config-unreadable"
 	ReasonGlobalConfigInvalid    = "global-config-invalid"
@@ -85,13 +92,18 @@ var reasons = []Reason{
 	// Stop and cleanup with --workspace.
 	{"workspace-unknown", "The workspace named with --workspace isn't in the registry, or its root isn't usable."},
 
+	// Dispatch.
+	{ReasonDetachRequired, "--json was given without --detach; dispatch created nothing."},
+	{ReasonSessionUnknown, "The worker was launched but niwa couldn't identify its session; the refusal's session names the dispatch id and the instance, which the rollback has already removed."},
+	{ReasonDiskFloor, "Free disk on the workspace's volume is under this machine's launch floor; dispatch created nothing."},
+
 	// The host-wide listings.
 	{ReasonGlobalConfigUnreadable, "niwa's global config can't be read."},
 	{ReasonGlobalConfigInvalid, "niwa's global config doesn't parse."},
 
-	// The folder check, and for not-in-workspace also retask and resume, and
-	// stop and cleanup run without --workspace, from a working directory
-	// outside any workspace.
+	// The folder check, and for not-in-workspace also retask, resume and
+	// dispatch, and stop and cleanup run without --workspace, from a working
+	// directory outside any workspace.
 	{ReasonFolderMissing, "The folder doesn't exist or isn't a directory."},
 	{ReasonMidRefresh, "The workspace was left partway through a configuration refresh."},
 	{ReasonNotWorkspaceRoot, "The folder is inside a workspace but isn't its root; the refusal's root names the root."},

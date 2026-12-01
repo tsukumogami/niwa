@@ -192,23 +192,6 @@ func TestTheMeaningCheckReportsADifference(t *testing.T) {
 	}
 }
 
-// niwa dispatch has no --json, so the page never documents one: no dispatch
-// kind, no dispatch command in a refusal and no dispatch-only reason.
-func TestPageDocumentsNoDispatchJSON(t *testing.T) {
-	page := readPage(t)
-	for _, s := range []string{
-		"niwa dispatch --json",
-		"niwa.dispatch/",
-		"`dispatch`",
-		"detach-required",
-		"session-unknown",
-	} {
-		if strings.Contains(page, s) {
-			t.Errorf("the reference page mentions %q, but niwa dispatch has no --json", s)
-		}
-	}
-}
-
 func TestPageListsEveryRowState(t *testing.T) {
 	page := readPage(t)
 	compareSets(t, "row state", RowStates(), tableWords(pageSection(t, page, rowStateSection)))
