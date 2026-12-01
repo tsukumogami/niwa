@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   A program that starts Claude Code sessions through niwa can't choose what
   those sessions run with: each one gets the person's own tools, plugins and
@@ -17,7 +17,7 @@ outcome: |
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
@@ -159,10 +159,3 @@ prints, what it passes to Claude Code, or what it records changes for them.
   changes. They keep today's environment.
 - Isolating the person's Claude Code login or its background supervisor.
   Sessions still run under the person's account and share that supervisor.
-
-## Open Questions
-
-- Whether a caller may also attach hooks or an MCP tool server directly,
-  outside a plugin directory. Deferred to the PRD and design.
-- The name of the workspace setting and which configuration files it covers.
-  Deferred to the PRD.
