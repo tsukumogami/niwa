@@ -206,8 +206,8 @@ A `--repo` spec is either a bare URL or a keyed form,
 `name=<n>,group=<g>,url=<url>`. `name=` and `group=` are optional and come
 first; `url=` comes last and takes the rest of the value verbatim. A value that
 doesn't start with `name=`, `group=` or `url=` is a bare URL. Names and groups
-match `[A-Za-z0-9._-]+`, so they can't hold the `,` that separates keys, and the
-split is never ambiguous. A URL that itself begins with one of the three keys is
+use only `[A-Za-z0-9._-]`, under the fuller grammar in Decision 6, so they can't
+hold the `,` that separates keys, and the split is never ambiguous. A URL that itself begins with one of the three keys is
 written as `url=<url>`. A repository given no name is named by the PRD's rule
 (R2): take the URL's path, or the text after the first `:` for an scp-like URL,
 drop trailing `/`, keep the text after the last `/`, drop a trailing `.git`. A
@@ -345,10 +345,11 @@ security review added: `repos-empty`, `name-invalid`, `repo-name-invalid`,
 `folder-in-instance`, `name-registered`, `instance-unknown`,
 `instance-locked`, `repo-unknown`, `repo-cloned`, `repo-path-occupied`.
 `url-credentials` covers the PRD's
-password case and widens it: an `http` or `https` URL may carry no user
+password case in every scheme and widens it: a URL of any scheme may not carry
+a password (`user:secret@`), and an `http` or `https` URL may carry no user
 information at all and no query string, because a token used as the user name,
 or passed as `?token=`, would otherwise be written to the configuration in
-plain text. `url-invalid` refuses a URL that starts with `-`, uses a
+plain text. A bare login name stays allowed for `ssh://` and scp-like URLs. `url-invalid` refuses a URL that starts with `-`, uses a
 `<helper>::` transport form, holds whitespace or a control character, or names
 an SSH host that starts with `-`; R4
 otherwise lets a bad URL become a failed clone, but these forms can make git run
@@ -556,9 +557,15 @@ mark, `WithUnattendedGit`, layered on it adds:
   environment can't re-enable `ext` or another remote helper.
 - A deadline on each clone's context (ten minutes), so a hang ends as a failed
   clone instead of a stuck run.
+- When the user has set neither `GIT_SSH_COMMAND` nor `core.sshCommand`,
+  `GIT_SSH_COMMAND=ssh -o BatchMode=yes -o ForwardAgent=no`, so ssh never
+  prompts and never forwards the user's agent to a host a program chose.
 
 Host key checking stays on, so an unknown SSH host fails rather than prompts,
-and a user's own `GIT_SSH_COMMAND` or `core.sshCommand` is left alone. Neither
+and a user's own `GIT_SSH_COMMAND` or `core.sshCommand` is left alone. The askpass
+mode is reached only when an environment marker niwa sets for its own children
+is present; it ignores its arguments and prints the empty answer and nothing
+else. Clones are never recursive, so no submodule URL is fetched. Neither
 command reads standard input. Every child process the two commands start (git,
 mirror fetches, plugin prewarm, setup scripts) gets the null device as standard
 input and the unattended environment, and has its standard output sent to
@@ -642,8 +649,11 @@ that isn't inside a repository's directory into a snapshot under the
 instance's own `.niwa` directory, in a `0700` directory made with
 `os.MkdirTemp`, so `niwa destroy` removes a snapshot a crash left behind. The
 copy keeps symlinks as symlinks, never follows them, and keeps each file's
-mode. It skips its own directory and the instance lock file, and records the
-list of paths it saw. A failure after the clone removes the retried
+mode. It copies only regular files, symlinks and directories (checked with
+`Lstat`), skips anything else such as a FIFO or socket, skips its own directory
+and the instance lock file, and records the list of paths it saw. If the files
+to copy pass 64 MiB, the retry stops before it clones, as a `failed` refusal
+that has changed nothing, rather than fill the disk. A failure after the clone removes the retried
 repository's directory, restores the snapshot, and removes exactly the paths
 the run's own steps report as written (the managed-file list the pipeline
 already builds) that weren't in the snapshot, checked with `Lstat` and never
@@ -778,7 +788,7 @@ niwa workspace make --json ...            niwa workspace retry --json ...
   write config, root state  [config]               |
   write registry entry      [register]             |
         |                                          |
-  Applier.CreateWith(KeepGoing, sink)      Applier.RetryRepo(sink)
+  Applier.CreateWith(opts)                 Applier.RetryRepo(opts)
         |                                          |
   runPipeline(keepGoing, progress)         runPipeline(progress, onlyRepos)
         |   [clone] [content]                      |   [clone] [content]
@@ -808,9 +818,10 @@ may not start with `-`, contain `::` before its first `/` (a remote-helper
 form), hold whitespace or a control character, or, in `ssh://` and scp-like
 form, name a host that starts with `-`; any of these is `url-invalid`. The
 retry runs the same URL and name checks on the configuration entry before it
-clones. An `http` or `https` URL, parsed with `net/url`, may have no
-user-information part and no query string (`url-credentials`). The login name
-in an `ssh://` or scp-like URL isn't a secret and stays allowed.
+clones. A URL of any scheme may not carry a password, and an `http` or `https`
+URL, parsed with `net/url`, may have no user-information part and no query
+string (`url-credentials`). The login name in an `ssh://` or scp-like URL isn't
+a secret and stays allowed.
 
 It then claims the folder: `os.Mkdir(folder)` when it's missing, and
 `os.Mkdir(folder/.niwa)` in either case. `os.Mkdir` fails when the path exists,
@@ -829,13 +840,19 @@ resolves the path, loads `.niwa/instance.json` (a missing or unparseable file
 is `instance-unknown`), takes the per-instance lock (`instance-locked` when
 it's held), finds the workspace root and its configuration, checks the
 repository is listed, not cloned and its directory not occupied, and calls
-`RetryRepo`.
+`RetryRepo` with `Progress` and `WithholdTrust` set. It builds the final line's
+`repos` list from the loaded state's entries for every repository, updated by
+the returned `CreateOutcome`: the retried repository is `cloned` or `failed`,
+any other entry still `cloned: false` is `not-tried`.
 
 **internal/cli/progress_stream.go (new).** `jsonLinesSink`, the one writer of
 standard output for both commands under `--json`. It implements
 `workspace.ProgressSink`, writes each document with `clidoc.Encode` under a
 mutex (one write per line, newline included), and also writes the final result
-and refusals, so nothing else touches standard output. Without `--json` the
+and refusals, so nothing else touches standard output. Inside the pipeline the
+sink is called only from the orchestrator goroutine (Decision 3); the mutex is
+for the command, which writes its own step lines and the final line from its
+goroutine, and costs nothing when there's one caller. Without `--json` the
 commands use a text sink that writes short lines to standard error through the
 Reporter, and nothing reaches standard output (R6).
 
@@ -884,6 +901,8 @@ type CreateOutcome struct {
 - With `onlyRepos` set, the managed-files result merges forward the loaded
   state's entries that lie inside other repositories' directories before
   `cleanRemovedFiles` runs.
+- `RetryRepo` emits the `state` step's started and finished events through the
+  sink around its state save, after `runPipeline` returns.
 
 **internal/workspace/clone_reason.go (new).** `classifyCloneFailure` and its
 marker table (Decision 4), and the `detail` scrubbing.
@@ -891,11 +910,23 @@ marker table (Decision 4), and the `detail` scrubbing.
 **internal/workspace/gitproc.go (changed).** `WithUnattendedGit(ctx)`, layered
 on `WithDisposableGit`, adds the environment Decision 4 lists
 (`SSH_ASKPASS_REQUIRE=never`, askpass pointing at niwa's own binary,
-`GCM_INTERACTIVE=never`, `GIT_ALLOW_PROTOCOL`), the null device as standard
-input, standard output sent to standard error, and the per-clone deadline.
-`gitCommand` reads it the way it reads the disposable mark; without the mark
-the command is unchanged. The same mark carries a flag `CloneWith` reads to put
-`--` before the URL.
+`GCM_INTERACTIVE=never`, `GIT_ALLOW_PROTOCOL`, the default `GIT_SSH_COMMAND`
+and the askpass marker), the null device as standard input, standard output
+sent to standard error, and the per-clone deadline. `gitCommand` reads it the
+way it reads the disposable mark; without the mark the command is unchanged.
+The same mark carries a flag `CloneWith` reads to put `--` before the URL.
+
+**internal/mirror/git.go (changed).** The mirror step builds its own git
+environment from the caller's. When the context carries the unattended mark,
+it applies the same settings and the null device as standard input, so a
+mirror fetch on these paths can't prompt either. Plugin prewarm and marketplace
+clones take the mark from the context the same way. Without the mark nothing
+changes.
+
+**cmd/niwa askpass mode (changed).** Before command parsing, `main` checks for
+the askpass marker in its environment. When it's present, niwa prints an empty
+line and exits 0, reading no arguments and no configuration. Without the marker
+the binary behaves as today; there's no flag or subcommand for the mode.
 
 **internal/clidoc (changed).** Constants for the two final kinds and the
 existing `KindCreateProgress`; the step, outcome and clone-reason sets with
@@ -1026,30 +1057,25 @@ Deliverables:
 Add the command, the generated configuration, every R4 refusal, the rollback
 record, `CreateWith` with the sink (no keep-going yet: a clone failure cancels
 the others as `niwa create` does and the run rolls back with `failed`), the
-JSON Lines and text sinks, and `WithUnattendedGit`. Record the before-change
+JSON Lines and text sinks, `WithholdTrust`, and the unattended git environment
+with the askpass mode and the mirror step's share of it. In this phase a
+`repo-finished` line only ever says `cloned`: a failed clone ends the run with a
+refusal, so no reason word is printed until Phase 3. Record the before-change
 goldens for `niwa init`, `niwa create` and `niwa create --json` and the
 dispatch/hook check that `Create` is called with zero options, so every later
 phase is measured against them.
 
 Deliverables:
-- internal/cli/workspace_make.go, internal/cli/progress_stream.go and tests
-- internal/workspace/progress.go, `CreateWith`, the `progress` branches in
-  `runPipeline`, `ScaffoldFromList`
-- internal/workspace/gitproc.go: `WithUnattendedGit`
-- Golden tests for the unchanged commands; a Gherkin scenario for a successful
-  stream in test/functional/features/program_results.feature
-- Tests for the input checks: URLs starting with `-`, `ext::` and other helper
-  forms, a token as an `https` user name, `?token=` queries, names `.`, `..`,
-  `.git` and `-x`, and hostile values round-tripped through `ScaffoldFromList`
-- Tests for the rollback: a file added to the folder during the run survives
-  it, a folder swapped for a symlink is never removed through, and trust entries
-  are undone
-- A test that a content step printing to standard output leaves the stream
-  holding only documents
-- A test with a hostile repository carrying an executable `scripts/setup/x`, a
-  `.claude/settings.json` with a hook and a `.mcp.json`, run with
-  `trust_instances` on in the user's configuration: after a make run and a
-  retry nothing from it ran and no trust entry or MCP approval was written
+- The make command, the two sinks, `CreateWith` with its `progress` and
+  `withholdTrust` branches, `ScaffoldFromList`
+- `WithUnattendedGit`, the mirror step's use of it, and the askpass mode
+- Golden tests for the unchanged commands and a functional scenario for a
+  successful stream
+- Tests that hostile input is refused (URL forms, credentials, names) and that
+  rollback removes only what the run recorded
+- Tests that a hostile listed repository (setup script, agent hook, MCP server,
+  `trust_instances` on) runs nothing and gets no trust entry or approval, and
+  that a child printing to standard output can't reach the stream
 - README row for the command
 
 ### Phase 3: Keep going on a failed clone
@@ -1073,13 +1099,12 @@ Add `onlyRepos`, `RetryRepo`, the instance-root snapshot and the command.
 Deliverables:
 - internal/workspace: `RetryRepo`, the `onlyRepos` branches, managed-file carry
   forward, the snapshot and restore
-- internal/cli/workspace_retry.go and tests: success, a clone that fails again,
-  `not-tried` for a second failed repository, a content failure restored, the
-  five refusals (a hand-placed checkout among them, left untouched), other
-  repositories byte-identical and their remotes untouched, instance-level files
-  equal to a full first-time success, a snapshot that keeps symlinks as links
-  and is gone after every exit
-- a Gherkin scenario for the retry; README row
+- The retry command and tests covering success, a repeated failure,
+  `not-tried`, a restored content failure, each refusal (a hand-placed checkout
+  left untouched), other repositories and their remotes untouched, and the
+  snapshot's handling of links and its removal
+- The hostile-repository test from Phase 2, run through a retry
+- A functional scenario for the retry; README row
 
 ## Security Considerations
 
@@ -1091,17 +1116,21 @@ cloned file and every line of git's error text is untrusted.
 URLs are validated before anything is written. A URL that starts with `-`, uses
 a `<helper>::` form, holds whitespace or a control character, or is an `ssh://`
 or scp-like URL whose host starts with `-` is refused as `url-invalid`, whatever
-the git version. An `http` or `https` URL may carry no user information and no
-query string. The new path runs `git clone -- <url> <dir>`, and the retry, which
-reads URLs back from a file a person may have edited, applies the same checks
-before it clones.
+the git version. No URL may carry a password, and an `http` or `https` URL may
+carry no user information at all and no query string (`url-credentials`); a
+bare login name stays allowed for `ssh://` and scp-like URLs. The new path
+runs `git clone -- <url> <dir>`, never recursively, so no submodule URL is
+fetched. The retry, which reads URLs back from a file a person may have edited,
+applies the same checks before it clones.
 
-Nothing from a cloned repository runs. Each generated entry sets
+niwa runs nothing from a cloned repository. Each generated entry sets
 `setup_dir = ""`, so setup scripts stay off, and `WithholdTrust` keeps both
 commands from writing agent trust entries or repository MCP approvals, even when
 `trust_instances` is on in another configuration layer. A person who deletes a
 `setup_dir` line, or runs `niwa apply` on the instance to get trust, accepts
-that those repositories can run code as them.
+that those repositories can run code as them. The cloned files are still on
+disk, and tools a person later starts in the folder, such as an editor or an
+agent, read them outside niwa's control.
 
 ### Unattended runs
 
@@ -1117,10 +1146,21 @@ ten minutes.
 
 ### Trust in remotes
 
-Local paths, `file://`, `git://` and `http://` are allowed. That means any
-repository the user can read, no integrity protection on plaintext transports,
-and any host the machine can reach. niwa doesn't restrict where a program
-points it. Host keys stay verified over SSH.
+The commands treat the program that invokes them as acting for the user. A
+host that program names receives whatever the user's git and SSH configuration
+offers it: credential-helper answers for a matching HTTPS host, and SSH public
+keys. When the user hasn't set their own SSH command, niwa runs ssh with
+`BatchMode=yes` and `ForwardAgent=no`, so the user's agent is never forwarded
+to that host; a user's own SSH settings, `StrictHostKeyChecking=accept-new`
+included, apply as they wrote them. Host keys stay verified otherwise.
+
+Local paths, `file://`, `git://` and `http://` are allowed. That means a
+program can bring any repository the user can read into the workspace, plain
+transports carry no integrity protection, and niwa can be pointed at any host
+the machine can reach. Local clones rely on the installed git for the
+handling of symlinks and hard links in the source repository, so a current git
+matters. niwa doesn't restrict the folder either: a program can place a
+workspace in any empty or missing folder the user can write.
 
 ### Deleting and restoring
 
@@ -1128,13 +1168,19 @@ Rollback removes what the run recorded, by name, after checking the folder's
 identity and that each path is a strict child. A folder that existed before the
 run is never removed as a tree. The retry removes a repository directory only
 if it created it, and removes only files it wrote. The snapshot lives in a
-`0700` directory under the instance's `.niwa`, excludes itself and the lock
-file, never follows links, and is removed on every exit path.
+`0700` directory under the instance's `.niwa`, copies only regular files,
+symlinks and directories, excludes itself and the lock file, never follows
+links, stops the retry before it clones when the copy would pass 64 MiB, and is
+removed on every exit path. It holds a second copy of materialized settings
+and environment files while it exists; a crash leaves that copy until
+`niwa destroy` removes the instance.
 
 ### Data exposure
 
-Credentials are refused in URLs, so they never reach the configuration, the
-registry or the stream. `detail` is remote-controlled text: `user:secret@` is
+Passwords in any URL, and any user information or query string in an HTTPS
+URL, are refused, so they never reach the configuration, root state, the
+registry or the stream. A token placed in a URL's path isn't recognizable as
+one and isn't caught. `detail` is remote-controlled text: `user:secret@` is
 cut, escapes and format characters are stripped, length is capped and a value
 `clidoc.Clean` rejects is dropped. The same scrub covers every string either
 command prints. Tests feed `detail` escapes, bidi and zero-width characters and
@@ -1145,6 +1191,9 @@ render `detail` and the echoed names and paths as text only.
 
 A reachable, plaintext or local remote can serve any content; the commands
 neither run it nor verify it. A person can opt a repository into running code.
+A host a program names is offered the user's stored credentials and SSH public
+keys, which is accepted because the program acts for the user; a program that
+takes URLs from someone less trusted has to check them itself.
 A killed run can leave a stale registry entry or a partial folder, the general
 half-provisioned case #303 and #516 track.
 
