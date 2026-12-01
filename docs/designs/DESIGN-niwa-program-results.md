@@ -451,9 +451,13 @@ nothing:
 1. Resolve the target and take the instance lock (`concurrency`). The
    instance directory is derived as the canonical root joined with the
    instance name, which must be a single path element; a record's stored path
-   is never used for removal. A symlinked instance directory, a directory that
-   isn't a niwa instance, or a record whose path disagrees with the derived
-   one refuses with `state-unknown`.
+   is never used for removal. A symlinked instance directory or a directory
+   that isn't a niwa instance refuses with `state-unknown`. An instance name
+   niwa derives no path from, or a session record whose stored path disagrees
+   with the derived one, refuses with `invalid-record`, the word stop and
+   retask give a record fault: the record is what's wrong, not the session's
+   state, and `state-unknown` would send a program to retry a refusal that
+   retrying can't clear.
 2. Read the session's state. For Claude, one listing: listed with a process or
    a running status is running, and listed without is stopped. Not listed
    means the agent entry is already gone only when reap's own rule agrees (no
@@ -477,16 +481,24 @@ nothing:
    unpushed-work scan (`workspace.ScanInstance` with destroy's options). Any
    loss refuses `unpushed-work` with the losses listed, unless
    `--discard-unpushed` was given, in which case the removal goes on and the
-   result lists the losses.
+   result lists the losses. Then the linked worktrees are read again (their
+   configuration and a fresh status) and the processes listed a second time,
+   a changed or unreadable worktree refusing `state-unknown` and a new process
+   `instance-in-use`. When `claude rm` is to run, the session's job directory
+   gets destroy's vet last, a failure refusing `state-unknown`. All of these
+   run before the first removal, so each refuses with nothing removed.
 5. Remove in destroy's order, stopping at the first failure: the agent entry
    (`claude rm` through the guarded removal, which re-lists the session and
-   refuses a running or mismatched row), then the instance (the process
-   listing runs again first and a new process refuses `state-unknown`; then
-   linked worktrees and `workspace.DestroyInstance` on the derived path), then
-   the session record (the on-reap
-   settle, which runs `[session.on_reap]` and deletes the record). A failure
-   marks that record failed, the earlier ones with their outcome and the rest
-   not attempted, and refuses `cleanup-incomplete`.
+   refuses a running or mismatched row), then the instance (linked worktrees
+   and `workspace.DestroyInstance` on the derived path), then the session
+   record (the on-reap settle, which runs `[session.on_reap]` and deletes the
+   record). A failure marks that record failed, the earlier ones with their
+   outcome and the rest not attempted, and refuses `cleanup-incomplete`. A
+   failed `claude rm` therefore leaves everything in place, and a failed
+   instance removal after it keeps the session record for a later reap, as
+   destroy does. Under `--discard-unpushed` the refusal lists the scanned
+   losses only once the instance's removal has started, since before that the
+   work is still there.
 6. Report the launch record, lineage entry, authority copy and transcript as
    kept, each with its reason.
 
@@ -849,6 +861,13 @@ only the print site and the error path of each.
 It imports nothing from `internal/cli`, so the commands depend on it and not
 the other way round.
 
+The package lands in two steps. The first carries every kind, member and word
+the other commands print. `KindDispatch`, the `Refusal` `Session` member and
+the `detach-required` and `session-unknown` words are only printed by
+`niwa dispatch --json`, so they arrive with it (plan item 10). That way no
+constant or member sits in the package, and no word on the reference page,
+before a command prints it.
+
 **`docs/guides/program-results.md` (new page).** Lists every kind with its
 fields, the reason set, the exit codes, the versioning rule, the two reserved
 kinds and the creation-progress stream. A unit test in `internal/clidoc` reads
@@ -946,15 +965,18 @@ type Refusal struct {
     Request map[string]string `json:"request"` // {"target": ...} or {"folder": ...}
     Reason  string            `json:"reason"`
     Detail  string            `json:"detail"`
-    Session *Session          `json:"session,omitempty"`
+    Session *Session          `json:"session,omitempty"` // added with dispatch --json
     Losses  []Loss            `json:"losses,omitempty"`
     Records []RecordOutcome   `json:"records,omitempty"`
     Root    string            `json:"root,omitempty"`
 }
 
 // One piece of work cleanup's unpushed-work scan found, in the scan's terms.
+// Repo is left out when the repository's name fails Clean: a name niwa can't
+// print safely is never guessed, and Kind and Detail still say what the work
+// is.
 type Loss struct {
-    Repo   string `json:"repo"`             // repository directory in the instance
+    Repo   string `json:"repo,omitempty"`   // repository directory in the instance
     Kind   string `json:"kind"`             // the scan's own kind word, e.g. unpushed commits
     Detail string `json:"detail,omitempty"` // niwa-written, cleaned
 }
@@ -980,9 +1002,9 @@ The reason set, with the commands that print each word:
 | `unknown-target`, `ambiguous-target` | retask, resume, stop, cleanup |
 | retask's other published state words, unchanged | retask |
 | `usage`, `failed` | every command |
-| `detach-required`, `session-unknown` | dispatch |
+| `detach-required`, `session-unknown` | dispatch (added with `dispatch --json`) |
 | `agent-unsupported`, `short-id-shared`, `stop-failed`, `settle-timeout` | stop (`settle-timeout` is retask's word too) |
-| `state-unknown`, `concurrency` | stop, cleanup |
+| `state-unknown`, `concurrency`, `invalid-record` | stop, cleanup (`invalid-record` is retask's word too) |
 | `session-running`, `instance-shared`, `instance-in-use`, `removal-gate`, `unpushed-work`, `cleanup-incomplete` | cleanup |
 | `workspace-unknown` | stop and cleanup with `--workspace` |
 | `global-config-unreadable`, `global-config-invalid` | workspace list, sessions |
