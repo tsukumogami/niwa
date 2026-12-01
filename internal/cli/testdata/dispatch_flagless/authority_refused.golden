@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: authority merge-pr (requested by --grant) is outside the grant ceiling: the grant ceiling is empty because no layer declares one; declare it in the workspace config's [authority] ceiling
