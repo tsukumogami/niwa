@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: In Progress
+status: Done
 problem: |
   A program that launches Claude Code sessions through `niwa dispatch` can't
   choose the tools, plugin copies and hooks those sessions run with: each one
@@ -24,7 +24,7 @@ absorbed:
 
 ## Status
 
-In Progress
+Done
 
 Absorbed [BRIEF-niwa-launch-environment](docs/briefs/BRIEF-niwa-launch-environment.md); carried in Absorbed Brief.
 

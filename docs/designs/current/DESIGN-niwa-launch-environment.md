@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Planned
+status: Current
 problem: |
   niwa launches Claude Code workers with the person's own PATH and plugin
   registry, and nothing in the dispatch, launch record, resume or retask path
@@ -41,7 +41,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Planned
+Current
 
 ## Context and Problem Statement
 
