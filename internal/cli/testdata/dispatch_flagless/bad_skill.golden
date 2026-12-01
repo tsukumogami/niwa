@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: --skill "nocolon" is not of the form <plugin>:<name> (lowercase letters, digits and dashes)

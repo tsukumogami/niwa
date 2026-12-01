@@ -1545,8 +1545,18 @@ func TestCleanupRefusesARunningRowAtClaudeRm(t *testing.T) {
 	writeTestFile(t, notes, "not committed\n")
 
 	// The real guarded claude rm, so its own listing decides. It refuses
-	// the running row before it vets anything or runs claude.
-	removeClaudeSessionFunc = realRemoveClaudeSession
+	// the running row before it vets anything or runs claude. Its error is
+	// kept, because the refusal document's record names only that claude rm
+	// didn't remove the entry, not why.
+	var guardErrs []error
+	removeClaudeSessionFunc = func(ctx context.Context, id string) (string, error) {
+		out, err := realRemoveClaudeSession(ctx, id)
+		guardErrs = append(guardErrs, err)
+		return out, err
+	}
+	// A claude that logs every call, so the refusal can't come from a
+	// missing claude, and a vet or an rm that ran would show here.
+	claudeLog := recordingClaudeEnv(t)
 	turned, listedAfter := false, 0
 	list := listClaudeSessionsFunc
 	listClaudeSessionsFunc = func(ctx context.Context) ([]claudeSessionRow, error) {
@@ -1567,6 +1577,20 @@ func TestCleanupRefusesARunningRowAtClaudeRm(t *testing.T) {
 	_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupIncomplete)
 	if listedAfter != 1 {
 		t.Fatalf("the sessions were listed %d times after the row turned running, want once, by the guard", listedAfter)
+	}
+	// The guard lists the sessions before it vets the job directory, and
+	// vets it before it runs claude rm: a refusal at the listing leaves the
+	// fake claude uncalled, with no vet and no rm behind it.
+	if calls := readClaudeCallLog(t, claudeLog); len(calls) != 0 {
+		t.Fatalf("claude was called %q; the guard should have refused the running row before any vet or rm", calls)
+	}
+	if doc.Reason != cleanupIncomplete {
+		t.Errorf("refusal reason = %q, want %q", doc.Reason, cleanupIncomplete)
+	}
+	// Why it refused: the guard's own listing found the row running. That
+	// refusal returns before the vet, so no vet ran either.
+	if len(guardErrs) != 1 || guardErrs[0] == nil || !strings.HasSuffix(guardErrs[0].Error(), " is still running right before claude rm") {
+		t.Fatalf("the guard returned %v, want one refusal of the running row at its listing", guardErrs)
 	}
 	got := cleanupOutcomes(doc.Records)
 	for name, outcome := range map[string]string{
@@ -1593,6 +1617,39 @@ func TestCleanupRefusesARunningRowAtClaudeRm(t *testing.T) {
 	if _, err := workspace.ReadSessionMapping(f.root, tgtAlpha.sessionID); err != nil {
 		t.Errorf("the session record is gone after the guard refused: %v", err)
 	}
+}
+
+// recordingClaudeEnv points newClaudeEnvFunc at an environment whose only
+// claude is a script that logs each call's arguments, one line per call, and
+// exits 0. It returns the log's path; the log doesn't exist until a call.
+func recordingClaudeEnv(t *testing.T) string {
+	t.Helper()
+	dir := canonicalTempDir(t)
+	log := filepath.Join(canonicalTempDir(t), "claude-calls.log")
+	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$*\" >> '%s'\nexit 0\n", log)
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	saved := newClaudeEnvFunc
+	t.Cleanup(func() { newClaudeEnvFunc = saved })
+	newClaudeEnvFunc = func(root, home, _ string) *removal.Env {
+		return removal.NewClaudeEnv(root, home, dir)
+	}
+	return log
+}
+
+// readClaudeCallLog returns the calls recordingClaudeEnv's claude logged,
+// none when it was never called.
+func readClaudeCallLog(t *testing.T, log string) []string {
+	t.Helper()
+	b, err := os.ReadFile(log)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		t.Fatalf("reading the claude call log: %v", err)
+	}
+	return strings.Split(strings.TrimSpace(string(b)), "\n")
 }
 
 // An agent entry already gone keeps its outcome when a later removal step

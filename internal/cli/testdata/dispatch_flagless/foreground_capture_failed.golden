@@ -1,0 +1,7 @@
+exit: 0
+-- stdout --
+-- stderr --
+niwa dispatch: the worker starts at the instance root. It reads the workspace orientation and skills written there, but not the workspace's MCP servers, session environment, or approval and sandbox posture -- for a codex session those live in a configuration document that reaches it only from inside a repository. Its prompt still has to carry the task.
+niwa dispatch: authority level autonomous from built-in; grant none
+niwa: warning: the turn ended but no session record was found, so there is nothing to resume: boom
+niwa: the work is kept at $ROOT/test-ws+-abababab -- remove it with `niwa destroy` when you are done with it

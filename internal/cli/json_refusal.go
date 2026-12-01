@@ -38,13 +38,24 @@ type refusalRooter interface {
 	RefusalRoot() string
 }
 
+// refusalSessioner is an error that adds the session member to its
+// niwa.refusal/v1 document: dispatch's session-unknown refusal names the
+// dispatch id and the instance of a worker whose session niwa couldn't
+// identify. The session it returns holds only fields that passed their
+// checks; nil prints no session.
+type refusalSessioner interface {
+	error
+	RefusalSession() *clidoc.Session
+}
+
 // emitRefusalIfJSON is the one way a command that takes --json prints a
 // refusal. With jsonOut false it does nothing. With it true it writes a
 // niwa.refusal/v1 document to w for err: the reason is a *workerRefusal's
 // State, or the word an error implementing refusalReasoner names, or failed
 // for any other error, and always a word from the closed set. An error that
-// implements refusalExtras also supplies the losses and records members, and
-// one that implements refusalRooter the root member.
+// implements refusalExtras also supplies the losses and records members, one
+// that implements refusalRooter the root member, and one that implements
+// refusalSessioner the session member.
 // command is the verb and request what the caller asked for (for example
 // {"target": arg}).
 //
@@ -73,6 +84,10 @@ func emitRefusalIfJSON(jsonOut bool, w io.Writer, command string, request map[st
 		if root, ok := clidoc.Clean(rt.RefusalRoot()); ok {
 			doc.Root = root
 		}
+	}
+	var ss refusalSessioner
+	if errors.As(err, &ss) {
+		doc.Session = ss.RefusalSession()
 	}
 	// The document is best effort: a failed write must not replace the
 	// refusal the caller returns.

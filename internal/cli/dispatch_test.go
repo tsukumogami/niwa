@@ -197,6 +197,9 @@ func resetDispatchFlags(t *testing.T) {
 	prevFirstRead := dispatchFirstRead
 	dispatchFirstRead = 0
 	t.Cleanup(func() { dispatchFirstRead = prevFirstRead })
+	prevJSON := dispatchJSON
+	dispatchJSON = false
+	t.Cleanup(func() { dispatchJSON = prevJSON })
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "")

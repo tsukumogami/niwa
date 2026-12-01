@@ -687,4 +687,9 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	// --- plugin release hold: each github marketplace release held once per
 	// workspace on the host, the instances linking to it ---
 	registerPluginStoreSteps(ctx)
+
+	// --- program results: the documents stop, cleanup, workspace list,
+	// workspace check, sessions and --json on dispatch, retask and resume
+	// print ---
+	registerProgramResultsSteps(ctx)
 }

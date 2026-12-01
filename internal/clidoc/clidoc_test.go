@@ -15,18 +15,13 @@ func TestKindConstants(t *testing.T) {
 		KindWorkspaceList:  "niwa.workspace.list/v1",
 		KindSessionList:    "niwa.session.list/v1",
 		KindWorkspaceCheck: "niwa.workspace.check/v1",
+		KindDispatch:       "niwa.dispatch/v1",
 		KindRefusal:        "niwa.refusal/v1",
 		KindSessionFacts:   "niwa.session.facts/v1",
 		KindCreateProgress: "niwa.create.progress/v1",
 	}
-	if len(cases) != 10 {
-		t.Fatalf("want 10 distinct kinds, got %d", len(cases))
-	}
-	// niwa dispatch has no --json, so no dispatch kind is defined.
-	for _, k := range Kinds() {
-		if k == "niwa.dispatch/v1" {
-			t.Errorf("Kinds() lists %q, which no command prints", k)
-		}
+	if len(cases) != 11 {
+		t.Fatalf("want 11 distinct kinds, got %d", len(cases))
 	}
 	for got, want := range cases {
 		if got != want {
@@ -112,6 +107,29 @@ func TestRefusalPutsSchemaFirst(t *testing.T) {
 	}
 }
 
+func TestRefusalCarriesASessionMember(t *testing.T) {
+	doc := Refusal{
+		Schema:  KindRefusal,
+		Command: "dispatch",
+		Request: map[string]string{},
+		Reason:  ReasonSessionUnknown,
+		Detail:  "niwa: error: capturing dispatch session id: no record",
+		Session: &Session{
+			DispatchID:   "abababab-abab-4bab-abab-abababababab",
+			InstanceName: "ws+-abababab",
+			InstancePath: "/home/u/ws/ws+-abababab",
+		},
+	}
+	got := encodeString(t, doc)
+	if !strings.HasPrefix(got, `{"schema":"niwa.refusal/v1",`) {
+		t.Fatalf("schema isn't the first key: %s", got)
+	}
+	want := `"session":{"dispatch_id":"abababab-abab-4bab-abab-abababababab","instance_name":"ws+-abababab","instance_path":"/home/u/ws/ws+-abababab"}}`
+	if !strings.HasSuffix(strings.TrimSuffix(got, "\n"), want) {
+		t.Errorf("document lacks %s as its last member: %s", want, got)
+	}
+}
+
 func TestRefusalLeavesOutUnsetOptionalMembers(t *testing.T) {
 	got := encodeString(t, Refusal{Schema: KindRefusal, Command: "stop", Request: map[string]string{}, Reason: "usage"})
 	want := `{"schema":"niwa.refusal/v1","command":"stop","request":{},"reason":"usage","detail":""}` + "\n"
@@ -136,14 +154,12 @@ func TestEncodeWritesOneObjectWithoutHTMLEscaping(t *testing.T) {
 }
 
 func TestReasonWord(t *testing.T) {
-	for _, w := range []string{"unknown-target", "ambiguous-target", "usage", "failed", "busy", "cleanup-incomplete"} {
+	for _, w := range []string{"unknown-target", "ambiguous-target", "usage", "failed", "busy", "cleanup-incomplete", "detach-required", "session-unknown", "disk-floor"} {
 		if got := ReasonWord(w); got != w {
 			t.Errorf("ReasonWord(%q) = %q, want it unchanged", w, got)
 		}
 	}
-	// detach-required and session-unknown would belong to a dispatch --json,
-	// which niwa doesn't have.
-	for _, w := range []string{"", "not-a-reason", "Unknown-Target", "ok", "root-missing", "detach-required", "session-unknown"} {
+	for _, w := range []string{"", "not-a-reason", "Unknown-Target", "ok", "root-missing"} {
 		if got := ReasonWord(w); got != ReasonFailed {
 			t.Errorf("ReasonWord(%q) = %q, want %q", w, got, ReasonFailed)
 		}
@@ -175,6 +191,7 @@ func TestReasonSetIsWellFormed(t *testing.T) {
 		"state-unknown", "concurrency",
 		"session-running", "instance-shared", "instance-in-use", "removal-gate", "unpushed-work", "cleanup-incomplete",
 		"workspace-unknown",
+		"detach-required", "session-unknown", "disk-floor",
 		"global-config-unreadable", "global-config-invalid",
 		"folder-missing", "mid-refresh", "not-workspace-root", "not-in-workspace", "config-unreadable", "config-syntax", "config-invalid",
 	} {

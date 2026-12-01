@@ -1,0 +1,5 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa dispatch: authority level autonomous from built-in; grant none
+niwa: error: writing the dispatch's lineage entry: boom

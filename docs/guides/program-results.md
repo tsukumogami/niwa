@@ -8,8 +8,8 @@ its fields, every reason word a refusal can carry, the exit codes and the
 rules for reading all of it.
 
 Without `--json` nothing here applies. Each command prints the text it always
-has, and `niwa retask` and `niwa resume` print exactly what they printed
-before the flag existed.
+has, and `niwa retask`, `niwa resume` and `niwa dispatch` print exactly what
+they printed before the flag existed.
 
 ## Reading a result
 
@@ -48,9 +48,9 @@ before the flag existed.
 | 1 | A refusal; standard output holds a `niwa.refusal/v1` document |
 | 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa sessions`, `niwa workspace list` and `niwa workspace check`: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or a flag whose value is missing or empty. Under `--json` standard output holds a refusal whose reason is `usage`, except for a flag error where `--json` comes after the flag that failed (below) |
 
-`niwa retask` and `niwa resume` are the exception: they exit 1 for every
-failure, usage errors included, with or without `--json`, as they always
-have. Under `--json` a usage error on them still prints a refusal with reason
+`niwa retask`, `niwa resume` and `niwa dispatch` are the exception: they exit
+1 for every failure, usage errors included, with or without `--json`, as they
+always have. Under `--json` a usage error on them still prints a refusal with reason
 `usage`, with the same exception for a flag error.
 
 niwa reads the flags from left to right and stops at the first one it can't
@@ -108,6 +108,7 @@ Each kind carries its own version, so a change to one never moves another.
 | `niwa.workspace.list/v1` | `niwa workspace list --json` |
 | `niwa.session.list/v1` | `niwa sessions --json` |
 | `niwa.workspace.check/v1` | `niwa workspace check --json` |
+| `niwa.dispatch/v1` | `niwa dispatch --detach --json` |
 | `niwa.refusal/v1` | Every command above, when it refuses |
 | `niwa.session.facts/v1` | Nothing yet; reserved (see below) |
 | `niwa.create.progress/v1` | Nothing yet; reserved (see below) |
@@ -177,6 +178,56 @@ launch, removes the restored instance again, and under `--json` its restore
 lines come on standard error ahead of the error line. Apart from where those
 lines go, standard error and the exit code are the same with or without
 `--json`.
+
+### niwa.dispatch/v1
+
+| Field | Value |
+|---|---|
+| `schema` | `niwa.dispatch/v1` |
+| `session` | The worker just launched: `dispatch_id`, `session_id`, `short_id`, `session_name`, `instance_name`, `instance_path`, `workspace_root` and `agent`. `session_name` is there only when the dispatch was named and the agent takes a display name |
+
+`--json` needs `--detach`. `niwa dispatch --detach --json "<task>"` prints the
+document in place of the `Dispatched session` line, the `instance:` line and
+the agent's management hints, and exits 0. The notices, warnings and authority
+audit line dispatch prints go to standard error, as they do without the flag.
+
+Without `--detach`, the worker's turn runs in this terminal or the terminal is
+handed to it, so there's no point at which one document could be printed.
+`--json` without `--detach` therefore refuses with `detach-required` before
+dispatch does anything else: no instance, session record, lineage entry or
+authority record is created, and niwa doesn't add `--detach` for you. Only a
+command line that doesn't parse, an extra argument or a bad flag, is refused
+earlier, with `usage`.
+
+A refusal prints `niwa.refusal/v1` with an empty `request`. An extra argument,
+an empty prompt (given as the argument or typed at the terminal), no prompt
+with no terminal to read one from, a flag error, a `--skill` that isn't
+`<plugin>:<name>`, a `--harness` value niwa doesn't know, `--no-profile`
+beside a non-empty `--profile`, and a `--first-read` that is under 1, has no
+`--brief` or covers the whole brief give `usage`. An
+unknown agent named by `NIWA_DISPATCH_HARNESS` or a config file isn't on the
+command line, so it gives `failed`. Run outside a workspace, dispatch gives
+`not-in-workspace`; free
+disk under this machine's launch floor gives `disk-floor`, and
+`--skip-admission` launches anyway. Every other refusal gives `failed` with
+the message in `detail`. Standard error and the exit code are the same with
+or without `--json`, and dispatch exits 1 for every refusal.
+
+The worker is already running by the time the document is written, so a
+failure to write it isn't a refusal: dispatch says so on standard error and
+still exits 0, with standard output empty or cut short. A program should
+treat an exit of 0 with no whole document as a launched worker it couldn't
+identify.
+
+`session-unknown` is the one refusal that comes after the worker was
+launched: niwa started it but never learned its session id. The refusal's
+`session` carries what niwa did know, `dispatch_id`, `instance_name` and
+`instance_path`. By the time the document is printed, the dispatch's rollback
+has already removed the directory `instance_path` names, while the worker it
+launched may still be running. niwa can't stop that worker; find it in the
+agent's own session list and stop it with the agent's own verb. When a live
+process still works in the instance, the rollback keeps the directory instead
+and says so on standard error.
 
 ### niwa.stop/v1
 
@@ -393,13 +444,14 @@ and makes no network call.
 | Field | Value |
 |---|---|
 | `schema` | `niwa.refusal/v1` |
-| `command` | The command that refused: `retask`, `resume`, `stop`, `cleanup`, `workspace list`, `sessions` or `workspace check` |
+| `command` | The command that refused: `retask`, `resume`, `stop`, `cleanup`, `workspace list`, `sessions`, `workspace check` or `dispatch` |
 | `request` | What you asked for, as you gave it, with the keys listed below. Always an object; a value niwa can't print safely is left out |
 | `reason` | A word from the closed set below |
 | `detail` | Human text; not part of the contract |
 | `losses` | `unpushed-work`: what a cleanup would lose, in the `losses` shape above. `cleanup-incomplete` under `--discard-unpushed`, once the removal of the worktrees and the instance directory has started: the unpushed work the scan found, which may already be gone |
 | `records` | `cleanup-incomplete`: what happened to each record, in the `records` shape above |
 | `root` | `not-workspace-root`: the root of the workspace the folder is inside |
+| `session` | `session-unknown`: what niwa knows of the worker it launched, in the session object's shape: `dispatch_id`, `instance_name` and `instance_path`, each left out when it fails its check (see [niwa.dispatch/v1](#niwadispatchv1)) |
 
 The keys each command puts in `request`, every value a string:
 
@@ -410,6 +462,7 @@ The keys each command puts in `request`, every value a string:
 | `cleanup` | `target`, the argument; `workspace`, the `--workspace` value, when the flag was given; `discard_unpushed`, always `"true"`, when `--discard-unpushed` was given |
 | `workspace check` | `folder`, the argument |
 | `workspace list`, `sessions` | none |
+| `dispatch` | none; the prompt is never echoed |
 
 A key is left out when its argument wasn't given, as in a usage refusal for a
 missing target. A flag error niwa reports before it reads the arguments (an
@@ -526,12 +579,15 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `unpushed-work` | cleanup | The instance holds unpushed work; the refusal's `losses` lists it |
 | `cleanup-incomplete` | cleanup | A removal step failed partway through; the refusal's `records` says what happened to each record, and under `--discard-unpushed`, once the instance's removal has started, its `losses` names the work the scan found |
 | `workspace-unknown` | stop, cleanup | The workspace named with `--workspace` isn't in the registry, or its root isn't usable |
+| `detach-required` | dispatch | `--json` was given without `--detach`; dispatch created nothing |
+| `session-unknown` | dispatch | The worker was launched but niwa couldn't identify its session; the refusal's `session` names the dispatch id and the instance, which the rollback has already removed unless it said on standard error that it kept it |
+| `disk-floor` | dispatch | Free disk on the workspace's volume is under this machine's launch floor; dispatch created nothing |
 | `global-config-unreadable` | workspace list, sessions | niwa's global config can't be read |
 | `global-config-invalid` | workspace list, sessions | niwa's global config doesn't parse |
 | `folder-missing` | workspace check | The folder doesn't exist or isn't a directory |
 | `mid-refresh` | workspace check | The workspace was left partway through a configuration refresh |
 | `not-workspace-root` | workspace check | The folder is inside a workspace but isn't its root; the refusal's `root` names the root |
-| `not-in-workspace` | workspace check, retask, resume, stop, cleanup | The folder, or for the other commands the working directory, isn't in any workspace; stop and cleanup give it only when `--workspace` wasn't given |
+| `not-in-workspace` | workspace check, retask, resume, stop, cleanup, dispatch | The folder, or for the other commands the working directory, isn't in any workspace; stop and cleanup give it only when `--workspace` wasn't given |
 | `config-unreadable` | workspace check | The workspace configuration can't be read |
 | `config-syntax` | workspace check | The workspace configuration isn't valid TOML |
 | `config-invalid` | workspace check | The workspace configuration fails niwa's checks |

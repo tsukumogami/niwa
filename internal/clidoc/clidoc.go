@@ -30,6 +30,7 @@ const (
 	KindWorkspaceList  = "niwa.workspace.list/v1"
 	KindSessionList    = "niwa.session.list/v1"
 	KindWorkspaceCheck = "niwa.workspace.check/v1"
+	KindDispatch       = "niwa.dispatch/v1"
 	KindRefusal        = "niwa.refusal/v1"
 
 	// KindSessionFacts is reserved for a per-session facts read. No command
@@ -52,6 +53,7 @@ func Kinds() []string {
 		KindWorkspaceList,
 		KindSessionList,
 		KindWorkspaceCheck,
+		KindDispatch,
 		KindRefusal,
 		KindSessionFacts,
 		KindCreateProgress,
@@ -78,7 +80,8 @@ type Session struct {
 // the folder, the workspace, and cleanup's discard_unpushed), Reason a word
 // from the closed set, and Detail
 // human text that isn't part of the contract. The members after Detail are
-// ones a particular reason adds.
+// ones a particular reason adds: Session is the part of a session's identity
+// that existed when dispatch refused with session-unknown.
 type Refusal struct {
 	Schema  string            `json:"schema"`
 	Command string            `json:"command"`
@@ -88,6 +91,7 @@ type Refusal struct {
 	Losses  []Loss            `json:"losses,omitempty"`
 	Records []RecordOutcome   `json:"records,omitempty"`
 	Root    string            `json:"root,omitempty"`
+	Session *Session          `json:"session,omitempty"`
 }
 
 // Loss is one piece of work cleanup's unpushed-work scan found, in the scan's
