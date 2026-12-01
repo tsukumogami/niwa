@@ -225,18 +225,21 @@ Key assumptions:
 #### Chosen: one optional record field, replayed and checked as strings
 
 `LaunchRecord` gets an `omitempty` pointer field, `Environment`, holding
-`path_dirs` and `plugin_dirs`. It lists every PATH directory and every
-plugin directory niwa passed: the caller's and, when the workspace's
-leave-alone setting is on, the declared plugins' and niwa's own. Resume
-appends one `--plugin-dir` per recorded plugin directory after `--settings`.
-PATH is recorded in both the record's `Env` (the process environment a
-resume restores) and its settings document, and one rule admits it in each:
-the record holds `path_dirs`, and the value is those directories joined by
-`:`, then `:`, then anything. Retask's `savedOptionsDrift` reads saved
-`--plugin-dir` values in order and refuses unless they equal the recorded
-list. Before either restores or wakes a worker, each recorded directory is
-checked again as at dispatch, and one that's gone is refused with
-`environment-unusable`.
+`path_dirs`, `base_path` and `plugin_dirs`. It lists every PATH directory and
+every plugin directory niwa passed: the caller's and, when the workspace's
+leave-alone setting is on, the declared plugins' and niwa's own.
+`base_path` is the PATH niwa would have passed without them. Resume appends
+one `--plugin-dir` per recorded plugin directory after `--settings`. PATH is
+recorded in both the record's `Env` (the process environment a resume
+restores) and its settings document, and one rule admits it in each: the
+value must equal `path_dirs` joined by `:`, then `:`, then `base_path`,
+exactly. A record without `path_dirs` admits PATH only as it does today.
+Retask's `savedOptionsDrift` reads saved `--plugin-dir` values in order and
+refuses unless they equal the recorded list. Before either restores or
+wakes a worker, each recorded directory is checked again as at dispatch,
+including the plugin-name uniqueness check, which reads the names from the
+manifests again since the record holds only paths. One that fails is
+refused with `environment-unusable`.
 
 #### Alternatives Considered
 
@@ -247,6 +250,9 @@ checked again as at dispatch, and one that's gone is refused with
   that has gone refuses.
 - **Admitting any PATH when the record has an environment.** It widens what
   resume admits beyond what the requirements allow.
+- **Admitting the recorded prefix followed by any tail.** It's shorter, but a
+  record could then carry any tail, which a record without an environment
+  can't.
 - **Settling issue #561 (first-read hooks refused by resume) in the same
   change.** It's a separate widening of the settings check and stays a known
   limitation.
@@ -337,10 +343,16 @@ file of its own were both open.
 `.niwa/launch-plugins.json` carries a schema line and is written atomically by
 apply only when the setting is on, and removed by apply when it's off. It
 gets the launch record's protections: written at 0600, checked for owner and
-mode on read, every root required to sit under the instance root or niwa's
-own plugin store, and each root's manifest required to name the plugin the
-file says it is. A file of its own keeps `InstanceState`'s shape stable for older binaries, and
-dispatch reads one small document.
+mode on read, every root required, after symlinks are resolved, to sit
+under the instance root, and each root's manifest required to name the
+plugin the file says it is. Every copy already lives there: niwa's own at
+`.niwa/plugin/niwa`, a github marketplace's under `.niwa/`, and a `repo:`
+marketplace in the instance's clone of that repo. Dispatch decides whether to
+read the file from the effective config's leave-alone answer, never from
+whether the file exists, so a file left by an earlier apply is never read
+with the setting off, and a missing file with the setting on fails the
+dispatch. A file of its own keeps `InstanceState`'s shape stable for older
+binaries, and dispatch reads one small document.
 
 #### Alternatives Considered
 
@@ -388,7 +400,10 @@ retask's options check, and the six writers of the person's configuration.
   `errEnvironmentUnusable` is the typed error whose `refusalReason()` returns
   `environment-unusable`.
 - **`internal/cli/dispatch.go`.** Registers `--environment`. Calls
-  `resolveLaunchEnvironment` beside `resolveFirstRead` (lines 599-612 today).
+  `resolveLaunchEnvironment` beside `resolveFirstRead`, in the checks that
+  run before reap. `niwa watch` launches review sessions without this flag
+  and has no way to take one, so a review session never carries a caller's
+  environment.
   After provisioning, under the setting, merges the instance's declared
   plugin list in with `mergeDeclaredPlugins`. Passes the result to the
   launch environment shaper and the argument builder, and puts it on the
@@ -403,10 +418,11 @@ retask's options check, and the six writers of the person's configuration.
   reason the refusal prints.
 - **`internal/cli/dispatch_launcher.go`.** `buildLaunchArgs` appends
   `PluginDir, dir` per directory after `--settings` when the spelling exists.
-- **`internal/workspace/launch_store.go`.** `LaunchRecord.Environment
-  *LaunchEnvironment \`json:"environment,omitempty"\``, with
-  `LaunchEnvironment{PathDirs []string \`json:"path_dirs,omitempty"\`;
-  PluginDirs []string \`json:"plugin_dirs,omitempty"\`}`.
+- **`internal/workspace/launch_store.go`.** A new `LaunchRecord` field,
+  `Environment`, a pointer to `LaunchEnvironment` serialized as
+  `environment` with `omitempty`. `LaunchEnvironment` holds `PathDirs`
+  (`path_dirs`), `BasePath` (`base_path`) and `PluginDirs` (`plugin_dirs`),
+  each `omitempty`.
 - **`internal/cli/dispatch_reentry.go` and `internal/cli/resume.go`.**
   `reentryResumeArgs` appends the recorded plugin directories.
   `validateLaunchRecord` calls `checkEnvironmentDirs` before the restore, and
@@ -473,6 +489,7 @@ The launch record field, present only when niwa passed an environment:
 ```json
 "environment": {
   "path_dirs": ["/opt/tools/bin"],
+  "base_path": "/usr/local/bin:/usr/bin:/bin",
   "plugin_dirs": ["/opt/tools/plugin", "/.../shirabe", "/.../niwa"]
 }
 ```
@@ -488,6 +505,7 @@ likely to hold control characters.
 At dispatch: flag parse, then `resolveLaunchEnvironment` (refuse, or a
 `launchEnvironment`), then reap, admission and provisioning as today. Apply,
 under the setting, writes `.niwa/launch-plugins.json`. After provisioning,
+when the effective config says to leave the person's configuration alone,
 `mergeDeclaredPlugins` reads it for a Claude Code worker that isn't a review
 session, refusing through the rollback when an entry is unresolved or a
 directory is gone. Then `shapeLaunchEnv` composes PATH, `buildLaunchArgs`
@@ -515,8 +533,11 @@ available yet.
 Deliverables:
 - `internal/config`: the key, the overlay merge, `LeavesUserConfig`, the
   validation.
-- `internal/workspace`: the apply-pipeline gates, `buildSettingsDoc`, the
-  destroy gate, the state field.
+- `internal/workspace`: the apply-pipeline gates (both
+  `PrewarmDeclaredPlugins` call sites, which every dispatch's provisioning
+  passes through, the install of niwa's own plugin, the heal, the reconcile,
+  and the trust grant and withdrawal), `buildSettingsDoc`, the destroy gate,
+  the state field.
 - `internal/cli/watch.go`: the review-trust gate.
 - Tests, including a fake-HOME test that compares the person's config files
   byte for byte across create, apply, reset, destroy and watch.
@@ -525,7 +546,8 @@ Deliverables:
 
 The input, its checks, the capability row, the reason word, the PATH
 composition, the flag spelling and the record field. Depends on nothing in
-Phase 1.
+Phase 1. It ships together with Phase 3, in one change: on its own it would
+write records that resume refuses.
 
 Deliverables:
 - `internal/cli/dispatch_environment.go` and its tests.
@@ -539,7 +561,8 @@ Deliverables:
 ### Phase 3: Resume and retask
 
 Replay and admission of the recorded environment, and the directory check
-again before either acts. Depends on Phase 2's record field.
+again before either acts. Depends on Phase 2's record field, and lands with
+it.
 
 Deliverables:
 - `internal/cli/dispatch_reentry.go`, `resume.go`, `retask.go` and their
@@ -548,7 +571,9 @@ Deliverables:
 ### Phase 4: Declared plugins as plugin directories
 
 Apply writes `.niwa/launch-plugins.json` under the setting, and dispatch merges
-it. Depends on Phases 1 and 2.
+it. Depends on Phase 1 for the setting and on Phases 2 and 3 for the record
+field and its replay, without which a worker launched with declared plugins
+couldn't be resumed.
 
 Deliverables:
 - `internal/workspace`: `writeLaunchPlugins`.
@@ -592,14 +617,33 @@ have refused. Any value a refusal quotes back, whether an entry, a plugin
 name, or a path from the record or the instance file, is escaped and cut to
 a fixed length.
 
-Resume admits the recorded environment and nothing more. The recorded PATH
-directories must be followed by `:`, so `/opt/tools/bin` doesn't admit
-`/opt/tools/bin-other`, and a record with no environment admits exactly what
-it admits today. The record is a 0600 file in a 0700 directory with owner and
-mode checks on read, so changing it takes the same user who could run the
-code directly. `.niwa/launch-plugins.json` is treated the same way, its roots
-must sit under the instance or niwa's own plugin store, and each root's
-manifest must name the plugin the file lists. A caller's plugin wins a name
+Resume admits the recorded environment and nothing more. A PATH must equal
+the recorded directories, `:`, and the recorded base PATH, exactly, so
+neither `/opt/tools/bin-other` nor an added tail gets through, and a record
+with no environment admits exactly what it admits today. The record is a
+0600 file in a 0700 directory with owner and mode checks on read.
+`.niwa/launch-plugins.json` is treated the same way, its roots must sit under
+the instance root once symlinks are resolved, and each root's manifest must
+name the plugin the file lists. The input file, when it isn't `-`, and every
+`plugin.json` must be regular files, so a FIFO or a device can't stall the
+check.
+
+These checks stop other users and accidents; they don't stop the same user.
+Two residual risks follow from that and are for whoever approves this
+design. First, the caller is trusted as the person: any program allowed to
+run `niwa dispatch` can now have hooks and MCP servers run in the worker,
+with the worker's environment and the workspace secrets it holds, and
+without a permission prompt for that code. That's a step beyond today,
+where such a program chooses the worker's prompt but not code that runs
+outside the agent's tool calls. A program that shouldn't run code as the
+person shouldn't be allowed to run `niwa dispatch`. Second, a worker runs as
+the same user and can write its own launch record and the instance's copies,
+so it could add a plugin directory that loads on its next resume. It can
+already do the same through the instance's `.claude/settings.json` hooks, so
+the feature adds a second route rather than the first. Content digests of
+plugin roots, checked at resume, were considered and left out: apply
+replaces copies in place as a matter of course, and a digest the worker can
+rewrite alongside the copy proves nothing. A caller's plugin wins a name
 clash with a declared plugin or with niwa's own, so a caller can replace
 niwa's plugin by giving theirs the same name. That's intended, and the guide
 says so.
@@ -640,8 +684,11 @@ sessions keep today's environment and still refuse `--plugin-dir`.
 - Under the setting, review sessions get no declared plugins, because the
   instance settings no longer name them and review sessions refuse
   `--plugin-dir`.
-- The PATH check on resume is a prefix match, so the tail (the dispatcher's
-  own PATH) isn't checked, as it isn't today.
+- A resumed worker gets the base PATH recorded at dispatch, not the one the
+  person has now, so a tool installed since then isn't on it.
+- With the setting off, a caller's plugin may share a name with one the
+  person installed. niwa doesn't read the registry to find out, and Claude
+  Code decides which one loads.
 - A declared plugin's copy replaced at the same path by a later apply is
   what a resumed worker loads, and a copy moved to a new path makes resume
   refuse until the worker is dispatched again.
@@ -655,8 +702,11 @@ sessions keep today's environment and still refuse `--plugin-dir`.
 - The guide page says review sessions keep today's environment, and that a
   workspace relying on declared plugins in review sessions should leave the
   setting off.
-- The record holds the exact prefix, and the tail comes from the same
-  process environment niwa already trusts at dispatch.
+- That's the same PATH the worker had before the resume, which is what a
+  resume promises. A new dispatch picks up the current one.
+- The guide page says that niwa leaves a name clash with an installed plugin
+  to Claude Code, and suggests the setting for a caller that needs to know
+  exactly which plugins load.
 - The guide page says that an apply which moves a declared plugin's copy
   refuses resume for workers dispatched before it, and what to do.
 - The guide page says what the setting doesn't undo, and names the files.
