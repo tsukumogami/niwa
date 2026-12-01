@@ -92,8 +92,9 @@ type Refusal struct {
 // Loss is one piece of work cleanup's unpushed-work scan found, in the scan's
 // terms.
 type Loss struct {
-	// Repo is the repository directory in the instance.
-	Repo string `json:"repo"`
+	// Repo is the repository directory in the instance, left out when its
+	// name can't be printed safely.
+	Repo string `json:"repo,omitempty"`
 
 	// Kind is the scan's own kind word, such as unpushed commits.
 	Kind string `json:"kind"`

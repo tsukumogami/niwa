@@ -228,13 +228,22 @@ func cleanupCommand(ctx context.Context, out, errOut io.Writer, jsonOut bool, ar
 	fmt.Fprintf(out, "niwa: cleaned up session %s: agent entry %s, instance %s, session record %s; the launch record, lineage, authority copy and transcript are kept\n",
 		session.SessionID, outcome[cleanupRecordAgentEntry], outcome[cleanupRecordInstance], outcome[cleanupRecordSession])
 	for _, l := range res.Losses {
-		if l.Detail != "" {
-			fmt.Fprintf(out, "niwa: discarded %s work in %s: %s\n", l.Kind, l.Repo, l.Detail)
-		} else {
-			fmt.Fprintf(out, "niwa: discarded %s work in %s\n", l.Kind, l.Repo)
-		}
+		fmt.Fprintln(out, cleanupLossLine(l))
 	}
 	return nil
+}
+
+// cleanupLossLine is the human line for one discarded loss. A loss whose
+// repository name was left out names no repository.
+func cleanupLossLine(l clidoc.Loss) string {
+	line := "niwa: discarded " + l.Kind + " work"
+	if l.Repo != "" {
+		line += " in " + l.Repo
+	}
+	if l.Detail != "" {
+		line += ": " + l.Detail
+	}
+	return line
 }
 
 // cleanupPlan is what cleanup's checks before the gate found: whether the
@@ -624,13 +633,14 @@ func cleanupStoredPath(p string) string {
 // cleanupLosses is the unpushed-work scan as the losses a cleanup document
 // lists: one entry per piece of work, in the scan's own kind words, and one
 // scan-error entry for each repository the scan couldn't read. Every detail
-// is niwa's own text; a value that fails clidoc.Clean is left out.
+// is niwa's own text; a value that fails clidoc.Clean is left out, the
+// repository's name included, rather than filled with a guess.
 func cleanupLosses(scan workspace.InstanceScan) []clidoc.Loss {
 	var out []clidoc.Loss
 	for _, r := range scan.Repos {
 		repo, ok := clidoc.Clean(r.Name)
-		if !ok || repo == "" {
-			repo = "."
+		if !ok {
+			repo = ""
 		}
 		for _, l := range r.Losses {
 			loss := clidoc.Loss{Repo: repo, Kind: string(l.Kind)}

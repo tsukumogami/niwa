@@ -240,7 +240,7 @@ Each `losses` entry:
 
 | Field | Value |
 |---|---|
-| `repo` | The repository directory in the instance |
+| `repo` | The repository directory in the instance; absent when its name can't be printed safely, rather than a guess |
 | `kind` | The unpushed-work scan's own word for what it found, such as unpushed commits |
 | `detail` | niwa-written text about it, when there is any |
 

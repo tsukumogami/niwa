@@ -764,6 +764,40 @@ func TestCleanupRefusesUnpushedWorkUnlessDiscarded(t *testing.T) {
 	}
 }
 
+// A repository whose name can't be printed safely gives losses with no repo,
+// never a guessed one, and the human line then names no repository.
+func TestCleanupLossesLeaveOutAnUnprintableRepoName(t *testing.T) {
+	scan := workspace.InstanceScan{Repos: []workspace.RepoScan{
+		{Name: "app", Losses: []workspace.Loss{{Kind: workspace.LossUntracked, Detail: "1 untracked"}}},
+		{Name: "bad\x1b[2Jname", Losses: []workspace.Loss{{Kind: workspace.LossUntracked, Detail: "2 untracked"}}, Skipped: "unreadable"},
+	}}
+	losses := cleanupLosses(scan)
+	if len(losses) != 3 {
+		t.Fatalf("losses = %+v, want three", losses)
+	}
+	if losses[0].Repo != "app" {
+		t.Errorf("loss in app has repo %q", losses[0].Repo)
+	}
+	for _, l := range losses[1:] {
+		if l.Repo != "" {
+			t.Errorf("loss %+v names a repo, want it left out", l)
+		}
+	}
+	b, err := json.Marshal(losses[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), `"repo"`) {
+		t.Errorf("loss document %s carries a repo member", b)
+	}
+	if got, want := cleanupLossLine(losses[1]), "niwa: discarded untracked work: 2 untracked"; got != want {
+		t.Errorf("human line %q, want %q", got, want)
+	}
+	if got, want := cleanupLossLine(losses[0]), "niwa: discarded untracked work in app: 1 untracked"; got != want {
+		t.Errorf("human line %q, want %q", got, want)
+	}
+}
+
 // cleanupHasLoss reports whether losses holds one of kind in repo.
 func cleanupHasLoss(losses []clidoc.Loss, repo, kind string) bool {
 	for _, l := range losses {
