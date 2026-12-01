@@ -1016,17 +1016,29 @@ func TestCleanupLossesLeaveOutAnUnprintableRepoName(t *testing.T) {
 	}
 }
 
-// A linked worktree with changes is dirty work whose detail lists the
-// changes, not a scan-error; one the scan couldn't read stays a scan-error.
+// A linked worktree with changes the instance scan didn't report is dirty
+// work for its changed files and untracked work for its untracked ones, each
+// detail listing them, not a scan-error; a kind the instance scan already
+// reported for that worktree isn't repeated; one the walk couldn't read stays
+// a scan-error.
 func TestCleanupWorktreeLossesNameTheChanges(t *testing.T) {
 	findings := []workspace.RepoScan{
-		{Name: "wt", Skipped: "the worktree has changes: ?? notes.txt"},
+		{Name: "wt", Skipped: "the worktree has changes: changed README, untracked notes.txt"},
+		{Name: "wt2", Skipped: "the worktree has changes: changed README, untracked notes.txt"},
 		{Name: "locked", Skipped: "a worktree niwa won't remove on its own (locked); it goes with the instance directory"},
 	}
-	listed := map[string][]string{"wt": {"?? notes.txt"}}
-	losses := cleanupWorktreeLosses(findings, listed)
+	listed := map[string][]string{
+		"wt":  {"changed README", "untracked notes.txt"},
+		"wt2": {"changed README", "untracked notes.txt"},
+	}
+	scan := workspace.InstanceScan{Repos: []workspace.RepoScan{
+		{Name: "app", Losses: []workspace.Loss{{Kind: workspace.LossUntracked, Detail: "1 untracked", Path: "wt2"}}},
+	}}
+	losses := cleanupWorktreeLosses(scan, findings, listed)
 	want := []clidoc.Loss{
-		{Repo: "wt", Kind: string(workspace.LossWorkingTreeDirty), Detail: "the worktree has changes: ?? notes.txt"},
+		{Repo: "wt", Kind: string(workspace.LossWorkingTreeDirty), Detail: "the worktree has changes: changed README"},
+		{Repo: "wt", Kind: string(workspace.LossUntracked), Detail: "the worktree has untracked files: notes.txt"},
+		{Repo: "wt2", Kind: string(workspace.LossWorkingTreeDirty), Detail: "the worktree has changes: changed README"},
 		{Repo: "locked", Kind: string(workspace.LossScanError), Detail: cleanupScanErrorDetail},
 	}
 	if len(losses) != len(want) {
@@ -1039,34 +1051,62 @@ func TestCleanupWorktreeLossesNameTheChanges(t *testing.T) {
 	}
 }
 
-// A file left in a linked worktree refuses unpushed-work with a dirty loss in
-// that worktree naming the file, and nothing is removed.
+// A changed file and a new one left in a linked worktree inside the instance
+// refuse unpushed-work with exactly one dirty loss and one untracked loss,
+// both naming the worktree, none naming the clean primary repository, and
+// nothing is removed.
 func TestCleanupRefusesADirtyLinkedWorktree(t *testing.T) {
 	f := newCleanupFixture(t)
 	f.seed(t, tgtAlpha)
 	scanFileRemotes(t)
 	_, wt := workspaceWorktreeInstance(t, f.root, tgtAlpha.instanceName, "wt")
 	writeTestFile(t, filepath.Join(wt, "notes.txt"), "not committed\n")
+	writeTestFile(t, filepath.Join(wt, "README"), "changed\n")
 
 	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
 	_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupUnpushedWork)
-	var found bool
-	for _, l := range doc.Losses {
-		if l.Repo != "wt" {
-			continue
-		}
-		if l.Kind != string(workspace.LossWorkingTreeDirty) || !strings.Contains(l.Detail, "notes.txt") {
-			t.Errorf("worktree loss %+v, want dirty naming notes.txt", l)
-		}
-		found = true
+	want := map[string]bool{
+		string(workspace.LossWorkingTreeDirty): true,
+		string(workspace.LossUntracked):        true,
 	}
-	if !found {
-		t.Fatalf("losses = %+v, want a dirty loss in wt", doc.Losses)
+	if len(doc.Losses) != len(want) {
+		t.Fatalf("losses = %+v, want one dirty and one untracked loss in wt", doc.Losses)
+	}
+	for _, l := range doc.Losses {
+		if l.Repo != "wt" || !want[l.Kind] {
+			t.Errorf("loss %+v, want a dirty or untracked loss in wt", l)
+		}
+		delete(want, l.Kind)
 	}
 	if _, err := os.Lstat(filepath.Join(wt, "notes.txt")); err != nil {
 		t.Errorf("the worktree lost its file: %v", err)
 	}
 	assertCleanupKeptAll(t, f, tgtAlpha)
+}
+
+// A loss the scan found in a linked worktree inside the instance names the
+// worktree, a branch or stash loss with no path names the repository, and an
+// external-wt loss keeps the repository and says where the worktree is.
+func TestCleanupLossesNameTheWorktree(t *testing.T) {
+	scan := workspace.InstanceScan{Repos: []workspace.RepoScan{{Name: "app", Losses: []workspace.Loss{
+		{Kind: workspace.LossUntracked, Detail: "1 untracked", Path: "wt"},
+		{Kind: workspace.LossStash, Detail: "1 stash entries"},
+		{Kind: workspace.LossExternalWorktree, Detail: "linked worktree outside instance", Path: "/elsewhere/wt"},
+	}}}}
+	want := []clidoc.Loss{
+		{Repo: "wt", Kind: string(workspace.LossUntracked), Detail: "1 untracked"},
+		{Repo: "app", Kind: string(workspace.LossStash), Detail: "1 stash entries"},
+		{Repo: "app", Kind: string(workspace.LossExternalWorktree), Detail: "linked worktree outside instance: /elsewhere/wt"},
+	}
+	losses := cleanupLosses(scan)
+	if len(losses) != len(want) {
+		t.Fatalf("losses = %+v, want %+v", losses, want)
+	}
+	for i := range want {
+		if losses[i] != want[i] {
+			t.Errorf("loss %d = %+v, want %+v", i, losses[i], want[i])
+		}
+	}
 }
 
 // cleanupHasLoss reports whether losses holds one of kind in repo.

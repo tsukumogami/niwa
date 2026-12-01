@@ -93,6 +93,8 @@ func (d *destroyWorktrees) scan(ctx context.Context) ([]workspace.RepoScan, erro
 			findings = append(findings, workspace.RepoScan{Name: w.Rel, Skipped: "the worktree's status can't be read (" + err.Error() + "); it goes with the instance directory"})
 			continue
 		}
+		// listed holds an entry only for a worktree whose status was read;
+		// cleanup's losses tell a dirty worktree from an unreadable one by it.
 		d.listed[w.Rel] = entries
 		if len(entries) > 0 {
 			findings = append(findings, workspace.RepoScan{Name: w.Rel, Skipped: "the worktree has changes: " + strings.Join(entries, ", ")})

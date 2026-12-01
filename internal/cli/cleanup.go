@@ -542,7 +542,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		if err != nil {
 			return refuse(retaskStateUnknown, "the unpushed-work scan of the worktrees in instance %s couldn't finish", c.InstanceName)
 		}
-		losses = append(cleanupLosses(scan), cleanupWorktreeLosses(findings, worktrees.listed)...)
+		losses = append(cleanupLosses(scan), cleanupWorktreeLosses(scan, findings, worktrees.listed)...)
 		if len(losses) > 0 && !p.discard {
 			detail := fmt.Sprintf("instance %s holds work that isn't pushed; nothing was removed. Pass --%s to remove it anyway", c.InstanceName, cleanupDiscardUnpushedFlag)
 			return cleanupResult{}, cleanupRefuseWith(target, cleanupUnpushedWork, detail, cleanupVerbFound, losses, nil)
@@ -687,7 +687,9 @@ func cleanupStoredPath(p string) string {
 // programs the scan asks (remote and branch names, a fork's parent, a GitHub
 // client or git error); the reference page says so. A value that fails
 // clidoc.Clean is left out, the repository's name included, rather than
-// filled with a guess.
+// filled with a guess. A loss the scan found in a linked worktree inside the
+// instance names that worktree's path there as its repository, and an
+// external-wt loss names the worktree's path outside it in its detail.
 func cleanupLosses(scan workspace.InstanceScan) []clidoc.Loss {
 	var out []clidoc.Loss
 	for _, r := range scan.Repos {
@@ -698,6 +700,13 @@ func cleanupLosses(scan workspace.InstanceScan) []clidoc.Loss {
 		for _, l := range r.Losses {
 			loss := clidoc.Loss{Repo: repo, Kind: string(l.Kind)}
 			detail := l.Detail
+			switch {
+			case l.Path == "":
+			case l.Kind == workspace.LossExternalWorktree:
+				detail += ": " + l.Path
+			default:
+				loss.Repo = cleanupLossPath(l.Path)
+			}
 			if l.Branch != "" {
 				detail = strings.TrimSuffix("branch "+l.Branch+": "+detail, ": ")
 			}
@@ -717,29 +726,68 @@ func cleanupLosses(scan workspace.InstanceScan) []clidoc.Loss {
 // a repository or worktree the scan couldn't read.
 const cleanupScanErrorDetail = "the scan couldn't confirm it holds nothing unpushed"
 
-// cleanupWorktreeLosses is the linked worktrees' part of the scan as losses.
-// A worktree whose status lists changes is dirty work, with the changed
-// entries (listed, keyed by the worktree's path in the instance) as its
-// detail; a worktree the scan couldn't read or that niwa won't remove on its
-// own is a scan-error. Names and entries that fail clidoc.Clean are left out,
-// as in cleanupLosses.
-func cleanupWorktreeLosses(findings []workspace.RepoScan, listed map[string][]string) []clidoc.Loss {
+// cleanupLossPath is a worktree path as a loss's repo, empty when it fails
+// clidoc.Clean.
+func cleanupLossPath(p string) string {
+	v, ok := clidoc.Clean(p)
+	if !ok {
+		return ""
+	}
+	return v
+}
+
+// cleanupWorktreeLosses is destroyWorktrees' part of the scan as losses.
+// listed is its status listing, keyed by the worktree's path in the instance,
+// which its scan fills only for a worktree whose status it read. The instance
+// scan already reports each linked worktree's modified and untracked files
+// under the worktree's path, so a finding adds a dirty or untracked loss only
+// when the instance scan reported none of that kind for that worktree:
+// untracked for its untracked entries, dirty for every other change, each
+// naming its entries. A finding with none listed (a worktree it couldn't read
+// or that niwa won't remove on its own) is a scan-error. Names and entries
+// that fail clidoc.Clean are left out, as in cleanupLosses.
+func cleanupWorktreeLosses(scan workspace.InstanceScan, findings []workspace.RepoScan, listed map[string][]string) []clidoc.Loss {
+	reported := map[string]bool{}
+	for _, r := range scan.Repos {
+		for _, l := range r.Losses {
+			if l.Path != "" {
+				reported[l.Path+"\x00"+string(l.Kind)] = true
+			}
+		}
+	}
 	var out []clidoc.Loss
 	for _, f := range findings {
-		repo, ok := clidoc.Clean(f.Name)
-		if !ok {
-			repo = ""
-		}
+		repo := cleanupLossPath(f.Name)
 		entries := listed[f.Name]
 		if len(entries) == 0 {
 			out = append(out, clidoc.Loss{Repo: repo, Kind: string(workspace.LossScanError), Detail: cleanupScanErrorDetail})
 			continue
 		}
-		loss := clidoc.Loss{Repo: repo, Kind: string(workspace.LossWorkingTreeDirty)}
-		if v, ok := clidoc.Clean("the worktree has changes: " + strings.Join(entries, ", ")); ok {
-			loss.Detail = v
+		// Each entry is "<kind> <path>", the kind removal's status parse gives.
+		var untracked, changed []string
+		for _, e := range entries {
+			if p, ok := strings.CutPrefix(e, "untracked "); ok {
+				untracked = append(untracked, p)
+			} else {
+				changed = append(changed, e)
+			}
 		}
-		out = append(out, loss)
+		if len(changed) > 0 && !reported[f.Name+"\x00"+string(workspace.LossWorkingTreeDirty)] {
+			out = append(out, cleanupWorktreeLoss(repo, workspace.LossWorkingTreeDirty, "the worktree has changes: ", changed))
+		}
+		if len(untracked) > 0 && !reported[f.Name+"\x00"+string(workspace.LossUntracked)] {
+			out = append(out, cleanupWorktreeLoss(repo, workspace.LossUntracked, "the worktree has untracked files: ", untracked))
+		}
 	}
 	return out
+}
+
+// cleanupWorktreeLoss is one linked-worktree loss of kind, its detail lead
+// followed by the entries, left out when it fails clidoc.Clean.
+func cleanupWorktreeLoss(repo string, kind workspace.LossKind, lead string, entries []string) clidoc.Loss {
+	loss := clidoc.Loss{Repo: repo, Kind: string(kind)}
+	if v, ok := clidoc.Clean(lead + strings.Join(entries, ", ")); ok {
+		loss.Detail = v
+	}
+	return loss
 }

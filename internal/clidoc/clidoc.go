@@ -93,8 +93,9 @@ type Refusal struct {
 // Loss is one piece of work cleanup's unpushed-work scan found, in the scan's
 // terms.
 type Loss struct {
-	// Repo is the repository directory in the instance, left out when its
-	// name can't be printed safely.
+	// Repo is the repository directory in the instance, or for work in a
+	// linked worktree inside the instance that worktree's path there, left
+	// out when it can't be printed safely.
 	Repo string `json:"repo,omitempty"`
 
 	// Kind is the scan's own kind word, one of workspace.LossKind's values,
