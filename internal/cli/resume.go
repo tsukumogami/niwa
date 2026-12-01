@@ -596,7 +596,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 			Schema: clidoc.KindResume,
 			// Built from the record's fields and the capture alone, never
 			// from the recorded environment or settings document.
-			Session: stopSessionIdentity(sessionCandidate{
+			Session: sessionIdentity(sessionCandidate{
 				DispatchID:    rec.DispatchID,
 				SessionID:     sessionID,
 				ShortID:       mapping.Handle,

@@ -667,7 +667,7 @@ func TestSessionsReusesTheWorkspaceListingsParts(t *testing.T) {
 		}
 		return true
 	})
-	for _, name := range []string{"loadRegistry", "groupRegistryRoots", "probeWorkspaceRoot", "sessionState", "stopSessionIdentity", "workspace.CheckLaunchStore"} {
+	for _, name := range []string{"loadRegistry", "groupRegistryRoots", "probeWorkspaceRoot", "sessionState", "sessionIdentity", "workspace.CheckLaunchStore"} {
 		if !called[name] {
 			t.Errorf("sessions_cmd.go doesn't call %s", name)
 		}

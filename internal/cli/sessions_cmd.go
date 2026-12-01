@@ -173,7 +173,7 @@ func listWorkspaceSessions(root string, now time.Time) ([]sessionListRow, error)
 			continue
 		}
 		row := sessionListRow{
-			Session: stopSessionIdentity(c),
+			Session: sessionIdentity(c),
 			Exists:  sessionExists(*c.Mapping, now),
 		}
 		if c.InstancePath != "" {

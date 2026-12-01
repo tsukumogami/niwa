@@ -119,10 +119,6 @@ func (e *commandLineError) Error() string { return e.err.Error() }
 // RefusalReason is the usage word.
 func (e *commandLineError) RefusalReason() string { return clidoc.ReasonUsage }
 
-// retaskUsageError keeps the retask tests reading the name the type had
-// before resume shared it.
-type retaskUsageError = commandLineError
-
 // retaskDoc is the niwa.retask/v1 document. StoppedFirst is true when retask
 // stopped a live worker before it woke the session.
 type retaskDoc struct {
@@ -155,7 +151,7 @@ func retaskSessionIdentity(v workerView) clidoc.Session {
 		c.InstanceName = v.Mapping.InstanceName
 		c.Agent = v.Mapping.Agent
 	}
-	return stopSessionIdentity(c)
+	return sessionIdentity(c)
 }
 
 // The state words. Every retask refusal carries exactly one, right after the

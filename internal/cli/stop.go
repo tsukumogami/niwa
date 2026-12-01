@@ -132,7 +132,7 @@ func stopCommand(ctx context.Context, out io.Writer, jsonOut bool, args []string
 		return &usageRefusal{err: usageError("niwa: error: --%s needs a workspace root or name", stopWorkspaceFlag)}
 	}
 
-	root, err := stopWorkspaceRoot(wsSet, wsValue)
+	root, err := sessionWorkspaceRoot(verbStop, stopWorkspaceFlag, wsSet, wsValue)
 	if err != nil {
 		return err
 	}
@@ -145,7 +145,7 @@ func stopCommand(ctx context.Context, out io.Writer, jsonOut bool, args []string
 		return err
 	}
 
-	session := stopSessionIdentity(c)
+	session := sessionIdentity(c)
 	if jsonOut {
 		return clidoc.Encode(out, stopDoc{
 			Schema:     clidoc.KindStop,
@@ -160,26 +160,6 @@ func stopCommand(ctx context.Context, out io.Writer, jsonOut bool, args []string
 		fmt.Fprintf(out, "niwa: session %s (short id %s) was already stopped; no stop was issued\n", session.SessionID, session.ShortID)
 	}
 	return nil
-}
-
-// stopWorkspaceRoot is the root --workspace names, or with no flag the root of
-// the workspace the working directory is in.
-func stopWorkspaceRoot(wsSet bool, wsValue string) (string, error) {
-	if wsSet {
-		return resolveWorkspaceFlag(wsValue)
-	}
-	cwd, err := os.Getwd()
-	if err != nil {
-		return "", fmt.Errorf("niwa: error: getting working directory: %w", err)
-	}
-	class, err := workspace.ClassifyCwd(cwd)
-	if err != nil {
-		return "", fmt.Errorf("niwa: error: classifying working directory: %w", err)
-	}
-	if class.WorkspaceRoot == "" {
-		return "", fmt.Errorf("niwa: error: not inside a niwa workspace; run %s from within a workspace or pass --%s", verbStop, stopWorkspaceFlag)
-	}
-	return class.WorkspaceRoot, nil
 }
 
 // stopSession stops the session c, which target named. It refuses, before any
@@ -312,11 +292,12 @@ func stopSession(ctx context.Context, c sessionCandidate, target string) (stopOu
 	return stopOutcome{PriorState: prior, StopIssued: true}, nil
 }
 
-// stopSessionIdentity is the session object of a niwa.stop/v1 document: each
+// sessionIdentity is the session object of the documents that name one
+// session (stop, cleanup, retask, resume and each entry of sessions): each
 // identity field c holds that passes clidoc.Clean and its format check, and
 // nothing else. The agent is the one the records name, an empty name read as
 // the default agent.
-func stopSessionIdentity(c sessionCandidate) clidoc.Session {
+func sessionIdentity(c sessionCandidate) clidoc.Session {
 	var s clidoc.Session
 	if v, ok := clidoc.Clean(c.DispatchID); ok && clidoc.ValidDispatchID(v) {
 		s.DispatchID = v

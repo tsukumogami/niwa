@@ -195,7 +195,7 @@ func cleanupCommand(ctx context.Context, out, errOut io.Writer, jsonOut bool, ar
 		return &usageRefusal{err: usageError("niwa: error: --%s needs a workspace root or name", cleanupWorkspaceFlag)}
 	}
 
-	root, err := cleanupWorkspaceRoot(wsSet, wsValue)
+	root, err := sessionWorkspaceRoot(verbCleanup, cleanupWorkspaceFlag, wsSet, wsValue)
 	if err != nil {
 		return err
 	}
@@ -208,7 +208,7 @@ func cleanupCommand(ctx context.Context, out, errOut io.Writer, jsonOut bool, ar
 		return err
 	}
 
-	session := stopSessionIdentity(c)
+	session := sessionIdentity(c)
 	if jsonOut {
 		return clidoc.Encode(out, cleanupDoc{
 			Schema:  clidoc.KindCleanup,
@@ -231,26 +231,6 @@ func cleanupCommand(ctx context.Context, out, errOut io.Writer, jsonOut bool, ar
 		}
 	}
 	return nil
-}
-
-// cleanupWorkspaceRoot is the root --workspace names, or with no flag the
-// root of the workspace the working directory is in.
-func cleanupWorkspaceRoot(wsSet bool, wsValue string) (string, error) {
-	if wsSet {
-		return resolveWorkspaceFlag(wsValue)
-	}
-	cwd, err := os.Getwd()
-	if err != nil {
-		return "", fmt.Errorf("niwa: error: getting working directory: %w", err)
-	}
-	class, err := workspace.ClassifyCwd(cwd)
-	if err != nil {
-		return "", fmt.Errorf("niwa: error: classifying working directory: %w", err)
-	}
-	if class.WorkspaceRoot == "" {
-		return "", fmt.Errorf("niwa: error: not inside a niwa workspace; run %s from within a workspace or pass --%s", verbCleanup, cleanupWorkspaceFlag)
-	}
-	return class.WorkspaceRoot, nil
 }
 
 // cleanupPlan is what cleanup's checks before the gate found: whether the

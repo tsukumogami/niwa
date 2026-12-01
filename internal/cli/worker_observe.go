@@ -74,10 +74,9 @@ type workerObservation struct {
 	// LiveProcess is whether the listing reports a live process for the
 	// session: a pid or a status.
 	LiveProcess bool
-	// JobStateKind is how the job state read turned out, JobState the state
-	// read when it is readable, and JobStateErr the read's error otherwise.
+	// JobStateKind is how the job state read turned out, and JobStateErr the
+	// read's error when it isn't readable.
 	JobStateKind jobStateReadKind
-	JobState     jobState
 	JobStateErr  error
 	// JobStopped is whether the job state reads stopped, so a caller can tell
 	// a stopped job from one whose state can't be read.
@@ -111,7 +110,6 @@ func observeWorker(rows []claudeSessionRow, js jobStateRead, m workspace.Session
 	switch {
 	case js.Err == nil:
 		obs.JobStateKind = jobStateReadable
-		obs.JobState = js.State
 		obs.JobStopped = js.State.State == "stopped"
 		obs.JobActivity = jobActivityFromState(js.State)
 		obs.Activity = activityOf(obs.Row.Status, obs.JobActivity)

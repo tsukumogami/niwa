@@ -222,7 +222,7 @@ func TestRetaskJSONReturnsTheSameError(t *testing.T) {
 		if plain == nil || withJSON == nil || plain.Error() != withJSON.Error() {
 			t.Fatalf("prompt refusal %v with --json, %v without", withJSON, plain)
 		}
-		var ue *retaskUsageError
+		var ue *commandLineError
 		if errors.As(withJSON, &ue) {
 			t.Error("--json returned the usage wrapper; it must return the prompt refusal itself")
 		}
@@ -309,14 +309,14 @@ func TestRetaskAndResumeFlagErrors(t *testing.T) {
 	}
 }
 
-func TestRetaskUsageErrorReason(t *testing.T) {
+func TestCommandLineErrorReason(t *testing.T) {
 	inner := resumeRefusal(verbRetask, "t", "the prompt must not be empty")
-	err := &retaskUsageError{err: inner}
+	err := &commandLineError{err: inner}
 	if err.Error() != inner.Error() {
 		t.Errorf("text %q, want the held error's %q", err.Error(), inner.Error())
 	}
 	if errors.Unwrap(err) != nil {
-		t.Error("retaskUsageError unwraps; the document would read the held refusal's empty state")
+		t.Error("commandLineError unwraps; the document would read the held refusal's empty state")
 	}
 	var out bytes.Buffer
 	_ = emitRefusalIfJSON(true, &out, verbRetask, map[string]string{"target": "t"}, err)
