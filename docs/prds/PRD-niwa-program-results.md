@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: In Progress
+status: Done
 problem: |
   A program that drives sessions through niwa, such as a desktop front end, an
   editor extension or a script, has to read text written for people to learn
@@ -22,7 +22,7 @@ absorbed:
 
 ## Status
 
-In Progress
+Done
 
 Absorbed [BRIEF-niwa-program-results](docs/briefs/BRIEF-niwa-program-results.md); carried in Absorbed Brief.
 

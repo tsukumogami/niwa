@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Planned
+status: Current
 problem: |
   niwa's session verbs print sentences for people and refuse with free text on
   standard error and exit 1, so a program driving niwa (a desktop front end, an
@@ -45,7 +45,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Planned
+Current
 
 ## Context and Problem Statement
 
