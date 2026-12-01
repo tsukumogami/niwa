@@ -591,6 +591,10 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	// withdraws the instance root's entry in $HOME/.claude.json ---
 	registerClaudeTrustSteps(ctx)
 
+	// --- [claude] leave_user_config: the sandboxed HOME's Claude Code files
+	// are snapshotted and compared across commands ---
+	registerLeaveUserConfigSteps(ctx)
+
 	// --- worktree-delegation integration: from-hook create/remove + the
 	// supported/deny/opt-out install branches (deterministic via a fake claude) ---
 	registerWorktreeDelegationSteps(ctx)
