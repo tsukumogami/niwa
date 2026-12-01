@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   A program making a niwa workspace runs `niwa init` and `niwa create`, sees
   progress only as stderr text, and gets one unversioned object at the end.
@@ -17,7 +17,7 @@ outcome: |
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
@@ -148,18 +148,6 @@ progress.
   workspace or launching a background session. They can adopt the same form
   later.
 - Any particular front end. The output is for any program.
-
-## Open Questions
-
-- What the progress shape is, its closed sets of step and outcome words, and how
-  it is versioned against the kind the program-results guide already reserves.
-- Whether making a workspace stays two calls for a program or becomes one, and
-  where the list of repositories lives: a generated workspace configuration or
-  flags on a command.
-- How a retry names its repository and workspace, and whether niwa checks access
-  to a repository before it starts cloning.
-
-None of these block the brief: the PRD and design settle them.
 
 ## References
 
