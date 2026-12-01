@@ -490,6 +490,25 @@ func TestRetaskResolveTarget(t *testing.T) {
 			assertRefusal(t, err, resumeTestInstance, retaskInvalidRecord)
 		})
 	}
+	// A session record that doesn't parse refuses invalid-record; the parse
+	// error quotes the record's value, so the --json detail leaves it out.
+	t.Run("mapping that doesn't parse", func(t *testing.T) {
+		rf := newRetaskFixture(t, nil)
+		p := filepath.Join(rf.root, workspace.StateDir, "sessions", resumeTestSessionID+".json")
+		raw := `{"session_id":"` + resumeTestSessionID + `","created":"recordvalue-not-a-time"}`
+		if err := os.WriteFile(p, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := resolveRetaskTarget(rf.root, resumeTestInstance)
+		assertRefusal(t, err, resumeTestInstance, retaskInvalidRecord)
+		var wr *workerRefusal
+		if !errors.As(err, &wr) {
+			t.Fatalf("refusal %T, want *workerRefusal", err)
+		}
+		if wr.DocDetail == "" || strings.Contains(wr.DocDetail, "recordvalue") {
+			t.Errorf("document detail %q, want one that names the record and not its value", wr.DocDetail)
+		}
+	})
 }
 
 // writeRawMapping writes m into the mapping file for sessionID, whatever m's

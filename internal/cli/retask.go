@@ -472,8 +472,19 @@ func retaskViewFor(t workerTarget, target string) (workerView, error) {
 	rec := t.Record
 	m, err := workspace.ReadSessionMapping(t.Root, rec.SessionID)
 	if err != nil {
-		return workerView{}, workerRefuse(verbRetask, target, retaskInvalidRecord,
-			"no readable session mapping records the short id of session %s (%v)", rec.SessionID, err)
+		// The read error can quote a value from the session record (a parse
+		// error names it), so the document names the record and not the error.
+		doc := "the session record of the session can't be read"
+		if workspace.ValidSessionID(rec.SessionID) {
+			doc = fmt.Sprintf("the session record of session %s can't be read", rec.SessionID)
+		}
+		return workerView{}, &workerRefusal{
+			Verb:      verbRetask,
+			Target:    target,
+			State:     retaskInvalidRecord,
+			Detail:    fmt.Sprintf("no readable session mapping records the short id of session %s (%v)", rec.SessionID, err),
+			DocDetail: doc,
+		}
 	}
 	if !workspace.ValidSessionID(m.SessionID) || m.SessionID != rec.SessionID {
 		return workerView{}, workerRefuse(verbRetask, target, retaskInvalidRecord,
