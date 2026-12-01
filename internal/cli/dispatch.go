@@ -620,7 +620,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// anything is created. Each refusal carries environment-unusable. An
 	// empty value is a command-line error.
 	if cmd.Flags().Changed("environment") && dispatchEnvironment == "" {
-		return dispatchUsage(fmt.Errorf(`niwa: error: --environment needs a file, or "-" for standard input`))
+		return dispatchUsage(fmt.Errorf("niwa: error: --environment needs a file, or \"-\" for standard input"))
 	}
 	callerEnv, err := resolveLaunchEnvironment(dispatchEnvironment, cmd.InOrStdin(), dispatchedAgent, spec)
 	if err != nil {

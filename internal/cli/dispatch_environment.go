@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"unicode"
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
@@ -370,10 +371,12 @@ func checkEnvironmentEntry(field, entry string) error {
 	return nil
 }
 
-// isEnvironmentControl reports the characters no entry may hold: NUL, U+0001
-// to U+001F, and U+007F.
+// isEnvironmentControl reports the characters no entry may hold: every
+// control character unicode.IsControl names (NUL, U+0001 to U+001F, U+007F
+// and U+0080 to U+009F). It is the check resume makes on a recorded value, so
+// dispatch never records an entry resume would then refuse.
 func isEnvironmentControl(r rune) bool {
-	return r < 0x20 || r == 0x7f
+	return unicode.IsControl(r)
 }
 
 // checkEnvironmentDirs checks every directory against the filesystem, then
