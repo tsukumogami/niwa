@@ -530,8 +530,9 @@ func TestCleanupRefusesAnInstancePathItCantTrust(t *testing.T) {
 		}
 		gateLog := cleanupGate(t, f.root, "")
 
+		// A session record that fails a check: invalid-record, as stop gives.
 		out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
-		wr, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, retaskStateUnknown)
+		wr, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, retaskInvalidRecord)
 		if !strings.Contains(wr.Detail, f.inst) {
 			t.Errorf("detail %q doesn't name the derived path %s", wr.Detail, f.inst)
 		}
@@ -643,6 +644,74 @@ func TestCleanupReadsTheSessionsStateFirst(t *testing.T) {
 	}
 }
 
+// A running session's refusal suggests a stop that names the workspace root
+// when cleanup was given --workspace, quoted for a shell, and one without it
+// otherwise.
+func TestCleanupSessionRunningHintNamesTheWorkspace(t *testing.T) {
+	t.Run("with --workspace", func(t *testing.T) {
+		f := newCleanupFixture(t)
+		f.seed(t, tgtAlpha)
+		f.rows = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+
+		out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+		wr, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupSessionRunning)
+		want := "niwa stop --workspace " + shellToken(f.root) + " " + tgtAlpha.sessionID
+		if !strings.Contains(wr.Detail, want) || !strings.Contains(doc.Detail, want) {
+			t.Errorf("detail %q (document %q), want it to suggest %q", wr.Detail, doc.Detail, want)
+		}
+		assertCleanupKeptAll(t, f, tgtAlpha)
+	})
+	t.Run("from inside the workspace", func(t *testing.T) {
+		f := newCleanupFixture(t)
+		f.seed(t, tgtAlpha)
+		f.rows = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+		chdir(t, f.root)
+
+		out, _, err := runCleanupCommand(t, "--json", tgtAlpha.sessionID)
+		wr, _ := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupSessionRunning)
+		if !strings.Contains(wr.Detail, "niwa stop "+tgtAlpha.sessionID) || strings.Contains(wr.Detail, "--workspace") {
+			t.Errorf("detail %q, want it to suggest niwa stop %s with no --workspace", wr.Detail, tgtAlpha.sessionID)
+		}
+	})
+}
+
+// A short id Claude Code lists for another session too refuses
+// short-id-shared, the word stop gives, and claude rm never runs.
+func TestCleanupRefusesASharedShortID(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	f.rows = append(f.rows, claudeSessionRow{ID: tgtAlpha.handle, SessionID: tgtBeta.sessionID})
+
+	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	assertCleanupRefused(t, out, err, tgtAlpha.sessionID, stopShortIDShared)
+	assertCleanupKeptAll(t, f, tgtAlpha)
+}
+
+// Another session record naming the instance whose session id fails the
+// check is never quoted: both texts say "another session". The record names
+// an agent niwa doesn't know, so its state can't be read and it refuses.
+func TestCleanupInstanceSharedLeavesAnUncheckedSessionIDOut(t *testing.T) {
+	const badSID = "BAD-SHARED-SID-SENTINEL"
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	writeRawMapping(t, f.root, "zz-malformed", workspace.SessionMapping{
+		SessionID:    badSID,
+		InstanceName: tgtAlpha.instanceName,
+		InstancePath: f.inst,
+		Agent:        "no-such-agent",
+	})
+
+	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	wr, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupInstanceShared)
+	if strings.Contains(out, badSID) || strings.Contains(wr.Error(), badSID) {
+		t.Errorf("the refusal quotes the unchecked session id %q: %s / %s", badSID, out, wr.Error())
+	}
+	if !strings.HasPrefix(wr.Detail, "another session also uses instance") || !strings.HasPrefix(doc.Detail, "another session also uses instance") {
+		t.Errorf("detail %q (document %q), want it to say another session", wr.Detail, doc.Detail)
+	}
+	assertCleanupKeptAll(t, f, tgtAlpha)
+}
+
 // A session of an agent that keeps its records is read through reap's
 // sessionState: one whose records can't be read refuses state-unknown.
 func TestCleanupReadsAnActivityAgentThroughReapsRule(t *testing.T) {
@@ -728,6 +797,28 @@ func TestCleanupAsksTheGateWithTheDestroyStep(t *testing.T) {
 	}
 	if f.procCalls != 0 {
 		t.Errorf("processes listed %d times after the gate refused", f.procCalls)
+	}
+	assertCleanupKeptAll(t, f, tgtAlpha)
+}
+
+// The gate's stated reason is scrubbed before either text quotes it: a
+// credential-shaped string in it is masked, and the rest of the reason stays.
+func TestCleanupScrubsTheGateReason(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	token := "ghp_" + strings.Repeat("A1b2", 9)
+	command := fmt.Sprintf(`if [ "$NIWA_REMOVE_STEP" = %s ]; then echo 'held for %s'; exit 3; fi`, removeStepDestroy, token)
+	appendBeforeRemoveConfig(t, f.root, fmt.Sprintf("command = %q", command))
+
+	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	wr, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupRemovalGate)
+	for _, text := range []string{wr.Detail, doc.Detail} {
+		if !strings.Contains(text, "held for") {
+			t.Errorf("detail %q doesn't carry the gate's reason", text)
+		}
+		if strings.Contains(text, token) {
+			t.Errorf("detail %q quotes the credential-shaped string", text)
+		}
 	}
 	assertCleanupKeptAll(t, f, tgtAlpha)
 }
