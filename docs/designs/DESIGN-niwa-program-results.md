@@ -472,10 +472,11 @@ nothing:
 3. Judge every other session record naming the same instance with
    `sessionState`. Live or unreadable refuses with `instance-shared`; a gone one
    is left for reap.
-4. When the instance is on disk, run the workspace's before-removal gate with
-   step `destroy`, exactly as `niwa destroy` asks it (refusing `removal-gate`
-   with the gate's reason);
-   then the process listing (`removal.Env.ListProcesses` and
+4. Run the workspace's before-removal gate with step `destroy`, exactly as
+   `niwa destroy` asks it (refusing `removal-gate` with the gate's reason).
+   It is asked even when the instance is already gone, since the gate is
+   also given the session ids and may keep a session's records. When the
+   instance is on disk, run the process listing (`removal.Env.ListProcesses` and
    `Listing.Within(instancePath)`), refusing `instance-in-use` for a live
    process and `state-unknown` when the listing fails; then destroy's
    unpushed-work scan (`workspace.ScanInstance` with destroy's options). Any
@@ -487,7 +488,7 @@ nothing:
    `instance-in-use`. When `claude rm` is to run, the session's job directory
    gets destroy's vet last, a failure refusing `state-unknown`. All of these
    run before the first removal, so each refuses with nothing removed.
-5. Remove in destroy's order, stopping at the first failure: the agent entry
+5. Remove in this order, stopping at the first failure: the agent entry
    (`claude rm` through the guarded removal, which re-lists the session and
    refuses a running or mismatched row), then the instance (linked worktrees
    and `workspace.DestroyInstance` on the derived path), then the session
@@ -495,8 +496,11 @@ nothing:
    record). A failure marks that record failed, the earlier ones with their
    outcome and the rest not attempted, and refuses `cleanup-incomplete`. A
    failed `claude rm` therefore leaves everything in place, and a failed
-   instance removal after it keeps the session record for a later reap, as
-   destroy does. Under `--discard-unpushed` the refusal lists the scanned
+   instance removal after it keeps the session record for a later reap. The
+   order differs from `niwa destroy`, which removes worktrees before sessions
+   and carries on past a failed `claude rm`: cleanup takes the entry first so
+   that the guard's last look at the session decides whether anything goes.
+   Under `--discard-unpushed` the refusal lists the scanned
    losses only once the instance's removal has started, since before that the
    work is still there.
 6. Report the launch record, lineage entry, authority copy and transcript as
@@ -790,7 +794,7 @@ session (pointing at `niwa stop`), an instance another session may still use,
 anything niwa can't read, a live process in the instance, the workspace's
 before-removal gate, and unpushed work as `niwa destroy` measures it unless
 `--discard-unpushed` is given. Only after every check passes does it remove the
-agent entry, the instance and the session record in destroy's order, reporting
+agent entry, then the instance, then the session record, reporting
 each record's outcome and stopping at the first failure with
 `cleanup-incomplete`.
 
