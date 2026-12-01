@@ -76,11 +76,18 @@ the program has to start over and clone every repository again.
   a result naming the workspace and its folder.
 - As the author of that front end, when my user can't reach one of the
   repositories, I want that repository reported as failed with a reason word
-  while the other two finish cloning, and a non-zero exit, so that I can tell
-  my user exactly which repository needs access and keep what was made.
+  while the other two finish cloning, and an exit status that means "made, but
+  incomplete", so that I can tell my user exactly which repository needs
+  access and keep what was made.
 - As the same author, after my user is granted access, I want to retry that
   one repository in the existing workspace, so that it clones without the
   other two being fetched or touched again.
+- As the same author, when my user types a bad repository URL, picks a folder
+  that isn't empty, or reuses a workspace name, I want one refusal line with a
+  reason word and nothing left behind, so that I can show the problem next to
+  the field that caused it.
+- As a developer at a terminal, I want to run the same invocation by hand,
+  see progress as text, and get the same workspace a program would have got.
 - As a developer at a terminal, or as the owner of a script that runs
   `niwa init`, `niwa create` or `niwa create --json`, I want the same output,
   the same exit codes and the same failure handling as before, so that
@@ -91,170 +98,283 @@ the program has to start over and clone every repository again.
 
 ## Requirements
 
+Below, "the make invocation" is the new program-facing way to make a
+workspace (R1) and "the retry invocation" is the new way to retry one
+repository (R21). Together they're "the new invocations". "Clone retry" means
+niwa's existing retry-with-backoff inside one clone, which is a different thing
+from the retry invocation.
+
 ### Functional
 
 **Making a workspace**
 
-- **R1.** niwa provides a program-facing way to make a workspace from a
-  workspace name, a list of one or more repositories and a folder, doing what
-  `niwa init` followed by `niwa create` does today, in one invocation with one
-  progress stream and one exit status.
-- **R2.** Each repository in the list is given by its clone URL (HTTPS or SSH
-  form). The caller may give a name for a repository; a repository without one
-  gets a name niwa derives from its URL by a documented rule. Names must be
-  unique within the workspace; a duplicate or invalid name is refused before
-  anything is written, with a closed reason word.
-- **R3.** The caller doesn't have to name groups. When it names none, niwa
-  places every repository in one default group whose name is documented.
-- **R4.** The folder may not exist yet, or may exist and be empty. A folder that
-  holds anything else, a folder inside an existing workspace or instance, and a
-  workspace name already registered at a different root are each refused before
-  anything is written, each with its own closed reason word.
+- **R1.** niwa provides the make invocation: from a workspace name, a list of
+  one or more repositories and a folder, it does what `niwa init` followed by
+  `niwa create` does today, in one invocation with one exit status.
+- **R2.** Each repository is given by a clone URL in any form git accepts
+  (HTTPS, SSH, scp-like `user@host:path`, or a local path). The caller may give
+  a name for a repository; a repository without one is named after the last
+  path segment of its URL with any trailing `.git` removed. The caller may give
+  a group for a repository.
+- **R3.** A repository given no group goes into one default group whose name
+  the guide documents.
+- **R4.** The make invocation refuses, before it writes anything, each of these
+  with its own closed reason word: an empty repository list; an invalid
+  workspace name; an invalid repository or group name (whether given or
+  derived); two repositories with the same name; an empty URL or one that
+  carries a password; a folder that holds anything; a folder inside an existing
+  workspace or instance; and a workspace name already registered at a different
+  root. A folder that doesn't exist yet, and an existing empty folder, are both
+  accepted.
 - **R5.** After a successful run the folder holds an ordinary niwa workspace: a
   workspace configuration a person can read and edit, listing each repository
-  by name, URL and group; a registry entry for the name; and one instance with
-  every repository cloned. `niwa create`, `niwa apply`, `niwa list` and
-  `niwa destroy` work on it as on any hand-made workspace.
-- **R6.** The same invocation is documented for a person and can be run by hand
-  with the same result.
+  by name, URL and group; a registry entry for the name pointing at the folder;
+  and one instance with every repository cloned and its content installed.
+  `niwa create`, `niwa apply`, `niwa list` and `niwa destroy` work on it as on
+  any hand-made workspace.
+- **R6.** The make invocation runs the same way for a person at a terminal.
+  Without the stream (R7) it writes progress as text to standard error,
+  nothing to standard output, and exits with the same statuses (R16). Run by
+  hand with the same inputs, it writes the same workspace configuration and
+  registry entry and clones the same repositories as a run that asked for the
+  stream.
+- **R7.** The new invocations never read standard input and never let git or
+  SSH prompt for a credential, passphrase or host key. A clone that would have
+  prompted fails and is reported like any other failed clone.
 
 **Progress stream**
 
-- **R7.** When the caller asks for it, the invocation writes a stream to
+- **R8.** When the caller asks for it, each new invocation writes a stream to
   standard output in JSON Lines: each line is one whole document whose first
   key is `schema`. Progress lines use the kind `niwa.create.progress/v1`
-  reserved in the program-results guide. Nothing else is written to standard
-  output; text for a person stays on standard error.
-- **R8.** The stream reports each step of making the workspace as it starts and
-  as it finishes, by a step word from a closed, documented set. The steps cover
-  setting up the workspace (configuration written, registered) and making the
-  instance (repositories known, each clone, content installed, done).
-- **R9.** Before any clone starts, the stream reports the full list of
-  repositories by name, so a reader can draw a row for each.
-- **R10.** For each repository the stream reports when its clone starts and
-  how it ends, by an outcome word from a closed, documented set. A failed clone
-  carries a reason word from a closed, documented set and may carry a one-line
-  `detail` that is display text only, scrubbed of credentials and control
-  characters, and never part of the contract.
-- **R11.** Each progress line names its step and, where it concerns one
-  repository, that repository's name, so a reader never relies on line order
-  across repositories. Lines for one repository appear in the order the events
-  happened; lines for different repositories may interleave.
-- **R12.** Each line is written whole and flushed as it is written, so a reader
-  sees it as soon as the event happens.
-- **R13.** The last line is never a progress line. It is either the run's final
-  result or a `niwa.refusal/v1`. A refusal found before any work starts is a
-  single refusal line. The final result is a new schema-first kind (it is not
-  `niwa create --json`'s `{name, number, path}`), naming the workspace, its
-  folder, the instance and its folder, and each repository's outcome.
+  reserved in the program-results guide. Nothing else goes to standard output;
+  text for a person stays on standard error.
+- **R9.** The stream reports each step as it starts and as it finishes, by a
+  step word from a closed, documented set. For the make invocation the steps
+  cover writing the configuration, registering the workspace, cloning the
+  repositories, and installing content. There's no closing step line: the final
+  line (R13) marks the end.
+- **R10.** Before any clone starts, the stream lists every repository the run
+  will clone, by name, so a reader can draw a row for each.
+- **R11.** For each repository the stream reports when its clone starts and how
+  it ends, by an outcome word. The outcome words are one closed, documented set
+  shared by progress lines and the final result, and hold at least `cloned` and
+  `failed`. A `failed` outcome carries a reason word (R18) and may carry a
+  one-line `detail` that is display text only and never part of the contract.
+- **R12.** Each progress line names its step and, when it concerns one
+  repository, that repository's name. A reader never relies on line order across
+  repositories: one repository's lines appear in the order its events happened,
+  and different repositories' lines may interleave.
+- **R13.** The last line is never a progress line. It's the final result or a
+  `niwa.refusal/v1`. The final result is a new schema-first kind, not
+  `niwa create --json`'s `{name, number, path}`. For the make invocation it
+  names the workspace, its folder, the instance, the instance's folder, and
+  every repository with its outcome and, for a failure, its reason word.
+- **R14.** Each line is written whole and flushed when written, so a reader
+  sees it while the run continues.
+- **R15.** A usage error (an unknown option, a missing argument) is found before
+  the stream starts: standard output stays empty, standard error carries the
+  message, and the exit status is the usage status. Any other refusal is one
+  `niwa.refusal/v1` line, either alone (found before any work) or after
+  progress lines (found during the run).
 
-**Clone failures**
+**Clone failures and exit status**
 
-- **R14.** On this path only, a failed clone doesn't stop the others: every
-  other repository still clones, and the later steps run for the repositories
-  that cloned.
-- **R15.** When at least one clone failed, the instance is kept, its state is
-  written with each failed repository recorded as not cloned, and the run exits
-  non-zero with an exit status distinct from success. The final line names each
-  failed repository and its reason word.
-- **R16.** A kept instance with a failed clone shows in `niwa list`, can be
-  removed by `niwa destroy`, and is treated by `niwa reap` exactly as a complete
-  instance of the same kind would be.
-- **R17.** The reason words separate, at least, a repository the caller can't
-  reach (not found or no access, which a forge often reports the same way), a
-  network failure, and any other failure. The guide says which distinctions
-  are best effort.
+- **R16.** The new invocations use four exit statuses, each distinct from the
+  others: success; incomplete workspace (made, with at least one repository not
+  cloned); refusal; and usage error. Success, refusal and usage error keep the
+  values niwa's other program-facing commands use; the incomplete status gets a
+  value of its own that the guide documents.
+- **R17.** In the make invocation, a failed clone doesn't stop the others. Every
+  other repository still clones, and content is installed for each repository
+  that cloned. When at least one clone failed, including when every clone
+  failed, the instance is kept, its state file is written with each failed
+  repository recorded as not cloned, the final line is the final result, and the
+  exit status is the incomplete status.
+- **R18.** Reason words form a closed, documented set that holds at least three
+  words: one for a repository the caller can't reach, meaning "not found or no
+  access" because forges often report both the same way; one for a network
+  failure; and one for anything else. The required mapping: a clone of a local
+  path or `file://` URL that doesn't exist, and an HTTPS clone the server answers
+  with not found, unauthorized or forbidden, get the can't-reach word; an HTTPS
+  clone whose host can't be resolved or refuses the connection gets the network
+  word; a clone that would have prompted (R7) gets the can't-reach word. Over
+  SSH the can't-reach and network words are best effort, and the anything-else
+  word is a correct answer for any SSH failure.
+- **R19.** A failure other than a clone failure (writing the configuration,
+  registering, installing content), and any refusal found after work started,
+  ends the run with a refusal line and the refusal status. niwa then removes
+  everything the run wrote: the folder is as it was before the run (removed if
+  the run created it), and the registry has no entry the run added.
+- **R20.** A kept incomplete instance shows in `niwa list`, is removed by
+  `niwa destroy`, and counts as a person-made instance: `niwa reap` leaves it in
+  place, as it does every person-made instance.
 
-**Retrying one repository**
+**Retrying a repository**
 
-- **R18.** A program can retry one named repository in an existing workspace
-  instance, naming the repository the same way the progress stream named it.
-- **R19.** A retry clones only that repository and installs only its own
-  content. It doesn't fetch, pull, reinstall or re-run setup for any other
-  repository; workspace files that list repositories may be refreshed.
-- **R20.** A retry reports progress in the same stream form and ends in a final
-  result or a refusal. On success the instance is the same as a first run that
-  had succeeded, and its state records the repository as cloned.
-- **R21.** Retrying a repository that already cloned, or a name the workspace
-  doesn't list, is answered with a closed word and changes nothing.
+- **R21.** niwa provides the retry invocation: it names a workspace instance the
+  way the make invocation's final result named it, and one repository by the
+  name the stream used.
+- **R22.** A retry clones that repository, installs its content, and records it
+  as cloned in the instance's state file. It doesn't fetch, pull, rewrite or
+  re-run setup for any other repository: their directories are left
+  byte-identical and their remotes aren't contacted. Instance-level files that
+  niwa generates and that list repositories may be rewritten, and must then match
+  what a run that cloned every repository would have written.
+- **R23.** A retry ends in a final result of its own kind or in a refusal. The
+  final result lists every repository in the instance as cloned or not, with a
+  reason word for the retried repository if it failed again. The exit status is
+  success when every repository in the instance is now cloned, and the
+  incomplete status otherwise (the retried repository failed again, or another
+  repository is still not cloned). A retry that fails again leaves the instance
+  in place with the repository still recorded as not cloned.
+- **R24.** A retry is refused, with its own closed reason word and nothing
+  changed, when the instance doesn't exist, when the workspace doesn't list the
+  repository, and when the repository is already cloned.
 
-**Documentation**
+**Display text and documentation**
 
-- **R22.** The program-results guide documents the stream, the final-result
-  kind, the closed step, outcome and reason word sets, the exit statuses, the
-  refusal reasons, and the reader rules: the last line decides; a progress line
-  as the last line means the stream was cut off and the outcome is unknown;
-  standard output may be empty on a usage error; unknown fields are ignored.
-- **R23.** `internal/clidoc` holds the same kinds and words as the guide, and a
-  test fails when the two disagree, for every new closed set as well as for
-  kinds and reason words.
+- **R25.** Display text in the stream (a repository name, a folder, a `detail`)
+  has control characters and terminal escape sequences removed, as niwa's other
+  program-facing output does, and a `detail` never carries a password or token
+  that appeared in git's output.
+- **R26.** The program-results guide documents the stream kind, the two
+  final-result kinds, the closed step, outcome and reason word sets, the four
+  exit statuses, the refusal reasons, the versioning rule (R30), and the reader
+  rules: the last line decides; a progress line as the last line means the
+  stream was cut off and the outcome is unknown; standard output is empty on a
+  usage error; unknown fields are ignored.
+- **R27.** `internal/clidoc` holds the same kinds, words and exit statuses as the
+  guide, and a test fails when the two disagree on any of them, including every
+  new closed set.
 
 ### Non-functional
 
-- **R24.** Every existing command's standard output, standard error, exit codes
-  and failure handling are unchanged for callers that don't ask for the new
-  path, including `niwa create --json`'s object and its empty standard output on
-  a refusal, and `niwa create`'s cancel-and-remove handling of a failed clone.
-- **R25.** All new behaviour is opt-in and off on niwa's background-session
-  provisioning (the instance hook and dispatch). That path runs the same steps
-  in the same order, keeps its retry timing, and still removes the instance on
-  any failure.
-- **R26.** The progress kind and the final-result kind are versioned the way
-  niwa's other parseable outputs are: adding a field or a word keeps the
-  version; removing or changing one bumps it.
-- **R27.** Display text carried in the stream (a repository name, a folder, a
-  `detail`) passes the same cleaning niwa applies to its other program-facing
-  output.
+- **R28.** Every existing command's standard output, standard error, exit codes
+  and failure handling are unchanged for callers that don't use the new
+  invocations. That includes `niwa create --json`'s object, its empty standard
+  output on a failure, and `niwa create`'s cancel-and-remove handling of a
+  failed clone.
+- **R29.** All new behaviour is opt-in and off on niwa's background-session
+  provisioning (the instance hook and dispatch). That path passes none of the
+  new options, runs the same steps in the same order, keeps its clone retry
+  timing, and still removes the instance on any failure.
+- **R30.** The progress kind and both final-result kinds are versioned the way
+  niwa's other parseable outputs are. The version is part of `schema`; adding a
+  field or a word keeps it; removing or changing the meaning of one bumps it.
 
 ## Acceptance Criteria
 
-- [ ] A test program makes a workspace from a name, three repository URLs and an
-      empty folder with one invocation, and reads, by parsed fields only, a step
-      line for each step, the list of three repositories before any clone, a
-      start and an end line for each repository, and a final line whose kind is
-      the new result kind and whose fields name the workspace, its folder, the
-      instance and its folder.
-- [ ] In that run every standard output line parses as JSON with `schema` as its
-      first key, and no line other than the last has a kind other than
-      `niwa.create.progress/v1`.
-- [ ] With one of the three repositories unreachable by the caller, the stream
-      reports that repository failed with a reason word from the documented set,
-      the other two report cloned, the final line lists all three outcomes, and
-      the exit status is non-zero and differs from the success status.
-- [ ] After that run, `niwa list` shows the instance and its state file records
-      the failed repository as not cloned.
-- [ ] After that run, `niwa destroy` removes the instance, and `niwa reap` treats
-      it as it would a complete instance of the same kind.
-- [ ] After access is granted, retrying the failed repository by the name the
-      stream used clones it, the stream ends in a final result, the exit status
-      is success, and the other two repositories' directories show no fetch, no
-      pull and no rewritten content during the retry.
-- [ ] Retrying a repository that already cloned, and retrying a name the
-      workspace doesn't list, each end in a documented word and change nothing on
-      disk.
-- [ ] Making a workspace in a folder that holds a file, in a folder inside an
-      existing instance, under a name registered at another root, and with two
-      repositories given the same name, each end in a single refusal line with its
-      documented reason word, and nothing is left on disk or in the registry.
-- [ ] A workspace made this way can be reproduced by a person running the same
-      documented invocation by hand, and `niwa create` makes a second instance of
-      it.
-- [ ] `niwa init`, `niwa create` and `niwa create --json`, run with the same
-      arguments before and after the change, give byte-identical standard output
-      and the same exit codes, including a run where one clone fails (the
-      instance is removed and stdout is empty under `--json`).
-- [ ] An instance made through the background-session provisioning path, with
-      and without a failing clone, runs the same steps in the same order and
-      leaves the same result as before the change.
-- [ ] The program-results guide and `internal/clidoc` list the progress kind,
-      the final-result kind, and every new step, outcome and reason word, and the
-      test that binds them fails when a word is added to one and not the other.
+Fixtures are local: repositories are bare git repositories under a temporary
+folder, given by local path or `file://` URL. A repository that "can't be
+reached" is a path where no repository exists. Words are compared against the
+documented sets, never against message text.
+
+**Making a workspace**
+
+- [ ] The make invocation with the stream, a name, three repository fixtures and a
+      folder that doesn't exist exits with the success status. Its last line has
+      the make final-result kind and names the workspace, the folder, the
+      instance and the instance's folder, with all three repositories `cloned`.
+- [ ] In that run every standard output line parses as JSON with `schema` first;
+      every line but the last has kind `niwa.create.progress/v1`; every step,
+      outcome and reason word is in its documented set; the repository list line
+      comes before the first clone-start line; each repository has a start line
+      and an end line naming it; and for each repository its start line comes
+      before its end line.
+- [ ] The same run with an existing empty folder also succeeds.
+- [ ] After a successful run, the workspace configuration lists each repository
+      with its name, URL and group; a repository given no group is in the
+      documented default group; a repository given no name has the last URL
+      segment without `.git` (checked for an HTTPS, an scp-like SSH and a local
+      URL); the registry has an entry for the name pointing at the folder; and
+      `niwa list`, `niwa apply`, `niwa create` (a second instance) and
+      `niwa destroy` each succeed on it.
+- [ ] A repository fixture whose clone is held until the test releases it shows
+      its start line on standard output before it is released.
+- [ ] The make invocation without the stream, run with the same inputs into a
+      second folder, writes nothing to standard output, exits with the success
+      status, and leaves a workspace configuration identical to the stream run's
+      except for paths that name the folder, with the same repositories cloned.
+- [ ] With standard input left open and never written, the make invocation
+      finishes without waiting on it when one repository is an HTTPS URL on a
+      local test server that answers every request with 401; that repository is
+      `failed` with the can't-reach reason word.
+
+**Refusals and usage errors**
+
+- [ ] Each of these ends in exactly one standard output line, a
+      `niwa.refusal/v1` with its documented reason word, the refusal status,
+      an unchanged folder and an unchanged registry: an empty repository list;
+      an invalid workspace name; an invalid repository name; two repositories
+      with the same name; a URL with a password; a folder holding one file; a
+      folder inside an existing instance; and a name registered at another root.
+- [ ] An unknown option leaves standard output empty and exits with the usage
+      status.
+- [ ] A run whose content step fails for a cloned repository ends in a
+      `niwa.refusal/v1` line after progress lines, exits with the refusal status,
+      and leaves the folder as it was before the run and the registry without
+      the name.
+
+**Clone failures**
+
+- [ ] With one of the three fixtures unreachable, the stream reports that
+      repository `failed` with the can't-reach reason word, reports the other two
+      `cloned`, and ends in the make final result listing all three outcomes. The
+      exit status is the incomplete status, which differs from the success,
+      refusal and usage statuses. The two that cloned have their content
+      installed.
+- [ ] An HTTPS URL on a local port with no listener gets the network reason word.
+- [ ] With all three fixtures unreachable, the run ends in a final result with
+      three `failed` outcomes and the incomplete status, and the instance is kept.
+- [ ] A `detail` from a failing fixture whose git output holds a terminal escape
+      sequence and a token-bearing URL contains neither.
+- [ ] After a run with one failed clone, `niwa list` shows the instance, its state
+      file records the failed repository as not cloned, `niwa reap` leaves it in
+      place, and `niwa destroy` removes it.
+
+**Retry**
+
+- [ ] After the one-failure run, the test creates the missing fixture and makes
+      the other two fixtures unreadable, then runs the retry invocation for the
+      failed repository. It exits with the success status, its last line has the
+      retry final-result kind with all three repositories cloned, the state file
+      records the repository as cloned, and the other two repositories' working
+      trees and `.git` directories are byte-identical to before the retry.
+- [ ] After that retry, the instance's generated files match those of a run where
+      all three cloned the first time, apart from paths and timestamps.
+- [ ] A retry whose fixture is still missing ends in a final result with the
+      can't-reach reason word and the incomplete status, and the state file still
+      records the repository as not cloned.
+- [ ] With two failed repositories, retrying one that now clones exits with the
+      incomplete status and its final result lists the other as not cloned.
+- [ ] A retry for an already cloned repository, for a name the workspace doesn't
+      list, and for an instance that doesn't exist each end in one
+      `niwa.refusal/v1` line with its documented reason word and the refusal
+      status, and change nothing on disk.
+
+**Unchanged behaviour and documentation**
+
+- [ ] `niwa init`, `niwa create` and `niwa create --json`, each run before and
+      after the change with the same arguments, fixtures and paths and with
+      standard error not a terminal, give byte-identical standard output,
+      byte-identical standard error and the same exit codes, both when every
+      clone succeeds and when one fails (the instance is removed and standard
+      output is empty under `--json`).
+- [ ] A test shows the background-session provisioning path calls the create
+      pipeline with every new option at its default, and the existing dispatch
+      and instance-hook tests pass unchanged, including a provisioning run with a
+      failing clone that removes the instance.
+- [ ] The program-results guide and `internal/clidoc` list the progress kind, both
+      final-result kinds, every step, outcome and reason word, the four exit
+      statuses and the refusal reasons, and the guide states the versioning rule
+      and the reader rules; the binding test fails when any of these is added to
+      one side and not the other.
 
 ## Out of Scope
 
 - Any change to `niwa init`, `niwa create` or `niwa create --json` output, exit
-  codes or failure handling for callers who don't ask for the new path. Their
-  behaviour is the contract people and scripts rely on.
+  codes or failure handling for callers who don't use the new invocations.
 - Any change to what niwa's background-session provisioning runs or in what
   order.
 - The general case of half-provisioned instances that `niwa list` and
@@ -263,10 +383,14 @@ the program has to start over and clone every repository again.
 - The race between concurrent unnamed creates over instance names (#548), and
   provisioning speed and mirrors (#567, #571). They touch the same code but are
   separate problems.
+- What `niwa apply` does with an instance whose repository isn't cloned. It
+  behaves as it does today.
+- Two retries of the same instance at once.
 - Progress for niwa's other long-running commands, such as `niwa apply` and
   `niwa dispatch`. They can adopt the same form later.
-- Keeping going after a failure other than a clone (a content or setup step
-  failing). Those still end the run as they do today.
+- Keeping going after a failure other than a clone.
+- Per-repository options beyond name, URL and group (branch, depth, settings),
+  and adding or removing repositories in an existing workspace.
 - Telling "not found" apart from "no access" where the forge itself reports
   them the same way.
 - Any particular front end.
@@ -275,49 +399,48 @@ the program has to start over and clone every repository again.
 
 - Over SSH, a missing repository and one the key can't read produce the same
   git error, and today that text is mostly filtered out before niwa sees it.
-  Reason words for SSH failures are best effort, and the stream may report the
-  generic word where a person would have recognised the cause.
+  The stream may give the anything-else word where a person would have
+  recognised the cause.
 - If the process is killed mid-run, the stream simply stops; the reader sees a
   progress line last and must treat the outcome as unknown. What's left on disk
   then is the general case #303 and #516 describe.
-- `niwa reap` never removes a person-made instance today, complete or not. A
-  kept instance with a failed clone is removed by `niwa destroy`, not by reap.
+- `niwa reap` never removes a person-made instance, complete or not, so a kept
+  incomplete instance stays until `niwa destroy` removes it.
 
 ## Decisions and Trade-offs
 
 - **One invocation, not two steps.** A program gets one stream, one final
   result and one exit status for the whole job. Keeping init and create as two
-  steps would give two streams and two exits and leave the program to stitch
-  them together. Alternative: a repository-list option on `niwa init` plus a
-  stream on `niwa create`. Rejected because the acceptance asks for progress
-  "for each step" of one job; the design may still build the one invocation
-  from the two commands' code.
-- **Keep-going is opt-in and confined to the new path.** Changing `niwa create`'s
-  default would break people and scripts that rely on a failed create leaving
-  nothing behind, and would change what background-session provisioning does.
+  steps would give two streams and two exits for the program to stitch
+  together. The design may still build the one invocation from the two
+  commands' code.
+- **Keep-going is opt-in and confined to the make invocation.** Changing
+  `niwa create`'s default would break people and scripts that rely on a failed
+  create leaving nothing behind, and would change what background-session
+  provisioning does.
+- **Only clone failures keep a workspace.** A clone failure is the one a person
+  fixes outside niwa (access, network) and then retries. Any other failure
+  rolls the run back, so a refusal always means nothing was made.
+- **An incomplete workspace has its own exit status, and its last line is a
+  result, not a refusal.** The workspace exists and the result names it; a
+  refusal would tell the program nothing was made. A status of its own lets a
+  program branch without reading the stream.
 - **A new final-result kind, not create's `--json` object.** The existing object
   has no `schema` key, so a reader can't tell it from progress by kind, and
   adding one would change what existing callers see.
-- **"Reachable by reap" means "the same as any instance of its kind."** Reap
-  only removes ephemeral and dispatch-made instances; it never removes a
-  person-made instance, complete or not. Requiring reap to remove a kept
-  partial instance would add a new reap rule that this feature has no reason
-  to own. Writing state is what makes the instance visible to list, destroy and
-  reap alike.
-- **The repository list is given at invocation, not as a hand-written config.**
-  Where the list lands (a generated workspace configuration or flags) is left to
-  the design; the requirement is that the result is an ordinary, editable
-  workspace configuration.
-- **No access pre-check is required.** Classifying the clone's own failure meets
-  the acceptance; the design may add a probe if it improves the reason words
-  without changing the default path.
+- **A kept incomplete instance counts as person-made.** Reap removes only
+  ephemeral and dispatch-made instances. Giving it a rule for incomplete
+  instances is a separate change; writing state is what makes the instance
+  visible to list, destroy and reap.
+- **No access check before cloning is required.** Classifying the clone's own
+  failure meets the acceptance; the design may add a check if it improves the
+  reason words without changing the default path.
 - **An empty existing folder is accepted.** `niwa init` refuses any existing
-  path; a program usually has the user pick a folder first, and the acceptance
-  names "an empty folder".
-- **Order of delivery.** The stream is what a caller needs first to show a page
-  of progress, so the plan lands the stream for a successful run before
-  keep-going and before retry.
-- **Left to the design.** The stream's exact fields, the step, outcome and
-  reason words, the final-result kind's name, the exit status for an incomplete
-  workspace, how the repository list and names are passed, and the retry's
-  invocation.
+  path; a program usually has its user pick a folder first.
+- **Order of delivery.** A caller needs the stream first to show progress, so
+  the plan lands the stream for a successful run before keep-going and before
+  retry.
+- **Left to the design.** The stream's exact fields; the step, outcome and
+  reason words; the default group's name; the final-result kinds' names; the
+  incomplete status's value; how the repository list, names and groups are
+  passed; and the two invocations' syntax.
