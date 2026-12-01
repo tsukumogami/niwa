@@ -321,13 +321,24 @@ Exit statuses: 0 success, 1 refusal, 2 usage error, 3 incomplete. Exit 3 is new,
 printed only by the two new commands, and its last line is the final result
 (R18).
 
-New refusal reasons, one per case the PRD lists (R4, R27): `repos-empty`,
-`name-invalid`, `repo-name-invalid`, `derived-name-invalid`,
-`group-name-invalid`, `repo-name-duplicate`, `derived-name-duplicate`,
-`url-empty`, `url-password`, `folder-invalid`, `folder-not-empty`,
-`folder-in-workspace`, `folder-in-instance`, `name-registered`,
-`instance-unknown`, `repo-unknown`, `repo-cloned`. A failure after work started
-(writing the configuration, registering, installing content) reuses `failed`,
+New refusal reasons, one per case the PRD lists (R4, R27) plus three the
+security review added: `repos-empty`, `name-invalid`, `repo-name-invalid`,
+`derived-name-invalid`, `group-name-invalid`, `repo-name-duplicate`,
+`derived-name-duplicate`, `url-empty`, `url-credentials`, `url-invalid`,
+`folder-invalid`, `folder-not-empty`, `folder-in-workspace`,
+`folder-in-instance`, `name-registered`, `instance-unknown`,
+`instance-locked`, `repo-unknown`, `repo-cloned`, `repo-path-occupied`.
+`url-credentials` covers the PRD's
+password case and widens it: an `http` or `https` URL may carry no user
+information at all and no query string, because a token used as the user name,
+or passed as `?token=`, would otherwise be written to the configuration in
+plain text. `url-invalid` refuses a URL that starts with `-`, uses a
+`<helper>::` transport form, or holds whitespace or a control character; R4
+otherwise lets a bad URL become a failed clone, but these forms can make git run
+a command, so they never reach it. `repo-path-occupied` refuses a retry whose
+repository directory already exists and isn't empty, and `instance-locked` one
+that finds another niwa command holding the instance (Decision 5). A failure
+after work started (writing the configuration, registering, installing content) reuses `failed`,
 the existing catch-all; the `step-finished` line before it, with `result:
 failed`, names the step (R21). The refusal's `command` list gains
 `workspace make` and `workspace retry`, with `request` keys `name` and `folder`,
@@ -415,9 +426,18 @@ the failed repositories. Any pipeline error still removes the instance and
 returns the error, as today (R19, R21).
 
 The make command keeps its own record of what it created: the folder if it made
-it, everything under the folder (which was empty before), and the registry entry
-if it added one. On a refusal after work started it removes them in reverse
-order (R21).
+it, with its device and inode; the `.niwa` directory under it; the instance
+directory; the registry entry if it added one; and any agent trust entries the
+pipeline wrote. On a refusal after work started it removes them in reverse
+order, by recorded name (R21). Before each removal it checks that the folder is
+still the one it claimed (`os.SameFile` against the recorded identity, and not
+a symlink) and that the path is a strict child of the folder, comparing cleaned
+absolute paths. It never removes the caller's folder path as a tree: a folder
+that already existed is left in place, and a folder the run made is removed
+only once it's empty again. The registry entry is removed only when its name
+and root both still match what the run wrote. Trust entries are undone through
+the existing `undoClaudeTrust` path, so a stale entry can't pre-trust whatever
+later takes the same folder.
 
 A second method whose zero value is today's behaviour makes R32 hold by
 construction: the hook and dispatch don't change and their Applier carries no
@@ -425,8 +445,9 @@ new field. Making the orchestrator goroutine the sink's only caller gives the
 stream whole, ordered lines (R13, R15) without new locking inside the pipeline.
 Narrowing only the per-repository loops means an incomplete instance's
 instance-level files already match a full success, which the retry then
-reproduces (R24). Because the folder was empty or absent, removing everything
-the run put there is an exact rollback.
+reproduces (R24). Because the folder was empty or absent, removing what the run
+recorded is an exact rollback, and removing by name rather than by tree means a
+file someone else adds during the run survives it.
 
 #### Alternatives Considered
 
@@ -463,6 +484,7 @@ Key assumptions:
   server.
 - With `GIT_ASKPASS` pointing at a helper that answers nothing, a credential
   prompt fails instead of waiting, and git's credential helpers still run first.
+  An empty answer makes the server refuse, which classifies as `unreachable`.
 
 #### Chosen: Classify the text the pipeline already keeps; run git under the disposable mark plus askpass suppression
 
@@ -482,15 +504,44 @@ sink is set. It matches, case-insensitively and in this order:
 - `other`: everything else, including `does not appear to be a git repository`.
 
 `detail` is git's last kept line with every `scheme://user[:password]@` cut to
-`scheme://`, passed through the escape stripping the line already got and
-`clidoc.Clean`, and cut to 300 bytes. A value Clean rejects is left out (R28).
+`scheme://`, passed through the escape stripping the line already got, cut to
+300 bytes on a rune boundary, and then checked by `clidoc.Clean`. The new
+commands also drop format characters (`unicode.Cf`, such as zero-width spaces)
+from `detail`, since Clean rejects only control and bidi runes. A value Clean
+rejects is left out (R28). The same credential scrub runs on every string the
+two commands print, on either stream: refusal messages, rollback errors and
+the text sink's lines, not only `detail`.
 
 The clone retry decision and its timing don't change on any path.
 
-Both new commands mark their context with `WithDisposableGit`, and a second mark
-layered on it adds `SSH_ASKPASS_REQUIRE=never` and points `GIT_ASKPASS` at a
-helper that answers nothing, so no graphical prompt can open either. Neither
-command reads standard input, and git's standard input is the null device (R7).
+Both new commands mark their context with `WithDisposableGit`, and a second
+mark, `WithUnattendedGit`, layered on it adds:
+
+- `SSH_ASKPASS_REQUIRE=never`, and `GIT_ASKPASS` and `SSH_ASKPASS` set to the
+  absolute path of the running niwa binary, which answers an empty string when
+  started in its askpass mode. Nothing is looked up through `PATH` and no
+  helper script is written to a shared temporary path.
+- `GCM_INTERACTIVE=never`, so a credential manager that would open a dialog or
+  a browser fails instead.
+- `GIT_ALLOW_PROTOCOL=file:git:http:https:ssh`, so a setting in the caller's
+  environment can't re-enable `ext` or another remote helper.
+- A deadline on each clone's context (ten minutes), so a hang ends as a failed
+  clone instead of a stuck run.
+
+Host key checking stays on, so an unknown SSH host fails rather than prompts,
+and a user's own `GIT_SSH_COMMAND` or `core.sshCommand` is left alone. Neither
+command reads standard input. Every child process the two commands start (git,
+mirror fetches, plugin prewarm, setup scripts) gets the null device as standard
+input and the unattended environment, and has its standard output sent to
+standard error, so nothing a child prints can land in the stream (R7, R15).
+
+The clone on the new path runs as `git clone [options] -- <url> <dir>`.
+`CloneWith` (internal/workspace/clone.go) appends the URL with no `--` today.
+The separator comes from a clone option the new path sets, so the command line
+the default path runs, including dispatch's, is the one it runs today (R32).
+The `url-invalid` refusal already keeps a leading `-` from reaching git; the
+separator is the second guard, for a URL the retry reads back from a
+configuration a person may have edited by hand.
 
 Every case the PRD asks a word for (a local path that's missing, HTTPS 401, 403
 and 404, an HTTPS prompt, a host that doesn't resolve, a refused connection, a
@@ -546,13 +597,30 @@ The other repositories' managed files and `RepoState` entries are carried
 forward from the loaded state before cleanup, so cleanup never removes another
 repository's files.
 
+The retry takes the per-instance lock (`takeInstanceLock` in
+internal/cli/instance_lock.go) for its whole run and refuses with
+`instance-locked` when another niwa command holds it, so destroy, reap or a
+resume can't act on the instance while the retry may be restoring its files. The retried
+repository's directory is taken from the configuration entry matched by name,
+never from the argument string, and must resolve inside the instance root.
+
 Before the content step the retry copies every file under the instance root
-that isn't inside a repository's directory into a temporary snapshot. A failure
-after the clone removes the retried repository's directory, restores the
-snapshot, removes files the run added outside repository directories, and
-leaves the state file as it was. A failed clone removes the partial directory
-and saves state with the repository still `cloned: false` (R26). A retry never
-removes an instance.
+that isn't inside a repository's directory into a snapshot under the
+instance's own `.niwa` directory, in a `0700` directory made with
+`os.MkdirTemp`, so `niwa destroy` removes a snapshot a crash left behind. The
+copy keeps symlinks as symlinks, never follows them, and keeps each file's
+mode. It also records the list of paths it saw. A failure after the clone
+removes the retried repository's directory, restores the snapshot, removes
+only paths that are on neither the snapshot list nor a repository's directory
+(found with `Lstat`, never descending through a link), and leaves the state
+file as it was. A failed clone removes the partial directory and saves state
+with the repository still `cloned: false` (R26). The snapshot is deleted on
+every exit path. A retry never removes an instance.
+
+The retry removes a repository directory only when it created that directory
+in this run. It records whether the directory existed before the clone, and
+the precondition below means it never starts with a non-empty one, so a
+checkout a person placed there by hand is never deleted.
 
 The retry's steps are `clone`, `content` and `state`. The PRD names the third
 "writing the instance-level files", but the pipeline writes those before and
@@ -562,8 +630,10 @@ repository), so separate step lines would nest. `content` covers both, and
 
 Each precondition is a refusal that changes nothing (R27): no parseable instance
 at the path (`instance-unknown`), a repository the configuration doesn't list
-(`repo-unknown`), and a repository already cloned, recorded `cloned: true` with
-a `.git` present (`repo-cloned`).
+(`repo-unknown`), a repository already cloned, recorded `cloned: true` with
+a `.git` present (`repo-cloned`), and a repository whose directory exists and
+isn't empty while state says it isn't cloned (`repo-path-occupied`), which is
+what a hand-placed checkout looks like.
 
 A filter keeps one code path for setting up a repository, so a retried
 repository ends up as a first-time success would have left it and the
@@ -600,9 +670,20 @@ A folder with any entry, a hidden one included, is `folder-not-empty`. A folder
 path that is itself a symlink is `folder-invalid`. The run claims the folder by
 `os.Mkdir(<folder>/.niwa)` (after `os.Mkdir(<folder>)` when it was missing), so
 of two runs racing into one folder the second fails there and refuses before it
-writes anything else. Registry and root-state write failures, which `niwa init`
-treats as warnings, end a make run in a rollback and a refusal, since R21 counts
-them as failures.
+writes anything else. The folder is resolved once with `filepath.EvalSymlinks`
+on its parent at the start, and only the resolved path is used afterwards; the
+claim records the folder's identity for the rollback checks in Decision 3.
+Registry and root-state write failures, which `niwa init` treats as warnings,
+end a make run in a rollback and a refusal, since R21 counts them as failures.
+
+Names and groups follow one grammar, applied the same way to the workspace
+name, a repository name, a name derived from a URL, and a group: one or more
+of `[A-Za-z0-9._-]`, starting with a letter or digit, and never `.git` or
+`.niwa` in any letter case. That rules out `.`, `..`, a leading `-` and a
+hidden name, so no name can turn the instance directory or a clone directory
+into a path outside the folder. A name that breaks it is `name-invalid`,
+`repo-name-invalid`, `derived-name-invalid` or `group-name-invalid`, by where
+it came from.
 
 #### Alternatives Considered
 
@@ -684,23 +765,33 @@ a non-empty directory, a folder inside a workspace or instance found by walking
 up the way `CheckInitConflicts` does); the registry. A folder counts as empty
 when it has no entries at all, hidden ones included. A folder that is a symlink
 is refused as `folder-invalid`, which keeps the run from writing through a link
-it didn't create. A URL carrying a password is one whose user-information part,
-parsed with `net/url` for URL forms, has a `:`. Scp-like and local-path forms
-can't carry one.
+it didn't create. Names and groups are checked against the one grammar in
+Decision 6. A URL must take one of these shapes: `https://`, `http://`,
+`ssh://`, `git://`, `file://`, scp-like `user@host:path`, or a local path. It
+may not start with `-`, contain `::` before its first `/` (a remote-helper
+form), or hold whitespace or a control character; any of these is
+`url-invalid`. An `http` or `https` URL, parsed with `net/url`, may have no
+user-information part and no query string (`url-credentials`). The login name
+in an `ssh://` or scp-like URL isn't a secret and stays allowed.
 
 It then claims the folder: `os.Mkdir(folder)` when it's missing, and
 `os.Mkdir(folder/.niwa)` in either case. `os.Mkdir` fails when the path exists,
 so a second make racing into the same folder loses here and refuses with
 `folder-not-empty`. It writes the generated workspace.toml through a new
-`workspace.ScaffoldFromList(root, name, repos)` beside `Scaffold`, writes root
+`workspace.ScaffoldFromList(root, name, repos)` beside `Scaffold`, which builds
+the file with the TOML encoder niwa already uses, never by joining strings, so
+no value can add a table or key; a test round-trips hostile URLs and names and
+checks the parsed configuration lists exactly the given repositories. It writes root
 state with the same `buildInitState` named init uses, materializes the root as
 init does, and writes the registry entry. Init's registry and state writes are
 warnings; on this path they're failures that roll the run back (R21).
 
 **internal/cli/workspace_retry.go (new).** `newWorkspaceRetryCmd()`. It
 resolves the path, loads `.niwa/instance.json` (a missing or unparseable file
-is `instance-unknown`), finds the workspace root and its configuration, checks
-the repository is listed and not cloned, and calls `RetryRepo`.
+is `instance-unknown`), takes the per-instance lock (`instance-locked` when
+it's held), finds the workspace root and its configuration, checks the
+repository is listed, not cloned and its directory not occupied, and calls
+`RetryRepo`.
 
 **internal/cli/progress_stream.go (new).** `jsonLinesSink`, the one writer of
 standard output for both commands under `--json`. It implements
@@ -758,13 +849,17 @@ type CreateOutcome struct {
 marker table (Decision 4), and the `detail` scrubbing.
 
 **internal/workspace/gitproc.go (changed).** `WithUnattendedGit(ctx)`, layered
-on `WithDisposableGit`, adds `SSH_ASKPASS_REQUIRE=never` and a no-answer
-`GIT_ASKPASS` to the git environment. `gitCommand` reads it the way it reads the
-disposable mark; without the mark the command is unchanged.
+on `WithDisposableGit`, adds the environment Decision 4 lists
+(`SSH_ASKPASS_REQUIRE=never`, askpass pointing at niwa's own binary,
+`GCM_INTERACTIVE=never`, `GIT_ALLOW_PROTOCOL`), the null device as standard
+input, standard output sent to standard error, and the per-clone deadline.
+`gitCommand` reads it the way it reads the disposable mark; without the mark
+the command is unchanged. The same mark carries a flag `CloneWith` reads to put
+`--` before the URL.
 
 **internal/clidoc (changed).** Constants for the two final kinds and the
 existing `KindCreateProgress`; the step, outcome and clone-reason sets with
-`Steps()`, `Outcomes()` and `CloneReasons()`; the seventeen new refusal reasons
+`Steps()`, `Outcomes()` and `CloneReasons()`; the twenty new refusal reasons
 in `reasons`; an exported exit-status constant for incomplete (3). `page_test.go`
 gains a check per new set, in the style of `TestPageListsEveryRowState`, so the
 guide and the package can't drift (R30).
@@ -900,6 +995,14 @@ Deliverables:
 - internal/workspace/gitproc.go: `WithUnattendedGit`
 - Golden tests for the unchanged commands; a Gherkin scenario for a successful
   stream in test/functional/features/program_results.feature
+- Tests for the input checks: URLs starting with `-`, `ext::` and other helper
+  forms, a token as an `https` user name, `?token=` queries, names `.`, `..`,
+  `.git` and `-x`, and hostile values round-tripped through `ScaffoldFromList`
+- Tests for the rollback: a file added to the folder during the run survives
+  it, a folder swapped for a symlink is never removed through, and trust entries
+  are undone
+- A test that a content step printing to standard output leaves the stream
+  holding only documents
 - README row for the command
 
 ### Phase 3: Keep going on a failed clone
@@ -925,8 +1028,10 @@ Deliverables:
   forward, the snapshot and restore
 - internal/cli/workspace_retry.go and tests: success, a clone that fails again,
   `not-tried` for a second failed repository, a content failure restored, the
-  three refusals, other repositories byte-identical and their remotes untouched,
-  instance-level files equal to a full first-time success
+  five refusals (a hand-placed checkout among them, left untouched), other
+  repositories byte-identical and their remotes untouched, instance-level files
+  equal to a full first-time success, a snapshot that keeps symlinks as links
+  and is gone after every exit
 - a Gherkin scenario for the retry; README row
 
 ## Security Considerations
@@ -965,7 +1070,7 @@ Not written yet: a later /design phase replaces this line.
 - If a run is killed, it leaves whatever was on disk at that moment, the
   general case #303 and #516 describe, and the registry entry may outlive its
   folder.
-- Seventeen new refusal reasons grow a closed set that every reader of
+- Twenty new refusal reasons grow a closed set that every reader of
   refusals already switches on.
 
 ### Mitigations
