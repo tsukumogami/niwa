@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: cannot retask "rs+other-89abcdef": unknown-target: no launch record names it

@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
@@ -49,6 +50,26 @@ func readCapped(path string, max int64) ([]byte, error) {
 		return nil, openError(filepath.Base(path), err)
 	}
 	return readFD(fd, filepath.Base(path), max)
+}
+
+// ReadGitFileTarget reads the git pointer file at path, a .git file or a
+// linked worktree's gitdir file, as the walk reads one: through the shared
+// reader (never through a link at its last component, never waiting on a
+// FIFO or a device, only a regular file the user owns, at most
+// maxGitFileBytes), as one line that starts with prefix. It returns the path
+// that line names, resolved as text against the file's directory when it is
+// relative. Nothing the path names is checked or followed.
+func ReadGitFileTarget(path, prefix string) (string, error) {
+	b, err := readCapped(path, maxGitFileBytes)
+	if err != nil {
+		return "", err
+	}
+	line, ok := oneLine(b)
+	target, ok2 := strings.CutPrefix(line, prefix)
+	if !ok || !ok2 || target == "" {
+		return "", fmt.Errorf("%s is not a git file", filepath.Base(path))
+	}
+	return resolveFrom(filepath.Dir(path), target), nil
 }
 
 // readCappedAt reads the file name, relative to the directory open at

@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: cannot retask "rs+work-0123abcd": concurrency: another niwa command is acting on it (instance lock is held by test-holder)

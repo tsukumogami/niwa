@@ -1,0 +1,359 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/watch"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+const (
+	// verbStop names niwa stop in its refusals and its lock holder line.
+	verbStop = "stop"
+
+	stopJSONFlag      = "json"
+	stopWorkspaceFlag = "workspace"
+
+	// stopShortIDShared refuses a stop whose short id Claude Code lists for
+	// another session too. The other refusal words are retask's.
+	stopShortIDShared = "short-id-shared"
+)
+
+// The prior states a niwa.stop/v1 document reports.
+const (
+	stopPriorBusy          = "busy"
+	stopPriorIdle          = "idle"
+	stopPriorAwaitingInput = "awaiting-input"
+	stopPriorAttached      = "attached"
+	stopPriorStopped       = "stopped"
+)
+
+func init() {
+	rootCmd.AddCommand(newStopCmd())
+}
+
+// newStopCmd builds the niwa stop command. A function rather than a package
+// variable so each test gets its own flags.
+func newStopCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "stop [--workspace <root-or-name>] [--json] <target>",
+		Short: "Stop one Claude Code session niwa knows about",
+		Long: `Stop one Claude Code session in a workspace, whatever it is doing: busy,
+waiting for an answer, attached or idle.
+
+The target names the session by its instance name, its full instance path,
+its session id, its session name, its short id or its dispatch id, matched
+exactly and never by prefix. A target that names more than one session is
+refused. The workspace is the one the working directory is in, or the one
+--workspace names by its root path or its registry name.
+
+Stop takes the instance's lock, reads Claude Code's listing and the session's
+job state, runs "claude stop <short id>" and waits until the listing shows the
+session stopped. A session that is already stopped is a success with no stop
+issued. A session whose agent isn't Claude, whose state can't be read, or
+whose short id Claude Code lists for another session is refused before any
+stop runs.
+
+--json prints one niwa.stop/v1 document on success and one niwa.refusal/v1
+document on a refusal.`,
+		Args: cobra.ArbitraryArgs,
+		RunE: runStop,
+	}
+	cmd.Flags().StringP(stopWorkspaceFlag, "w", "", "the workspace, by its root path or its registry name")
+	cmd.Flags().Bool(stopJSONFlag, false, "print a niwa.stop/v1 document, or a niwa.refusal/v1 document on a refusal")
+	cmd.SetFlagErrorFunc(usageFlagError(verbStop, stopJSONFlag))
+	return cmd
+}
+
+// stopDoc is the niwa.stop/v1 document.
+type stopDoc struct {
+	Schema     string         `json:"schema"`
+	Session    clidoc.Session `json:"session"`
+	PriorState string         `json:"prior_state"`
+	StopIssued bool           `json:"stop_issued"`
+}
+
+// stopOutcome is what a stop did.
+type stopOutcome struct {
+	PriorState string
+	StopIssued bool
+}
+
+func runStop(cmd *cobra.Command, args []string) error {
+	jsonOut, _ := cmd.Flags().GetBool(stopJSONFlag)
+	wsValue, _ := cmd.Flags().GetString(stopWorkspaceFlag)
+	wsSet := cmd.Flags().Changed(stopWorkspaceFlag)
+	out := cmd.OutOrStdout()
+
+	request := map[string]string{}
+	if len(args) > 0 {
+		request["target"] = args[0]
+	}
+	if wsSet {
+		request["workspace"] = wsValue
+	}
+
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	err := stopCommand(ctx, out, jsonOut, args, wsSet, wsValue)
+	return emitRefusalIfJSON(jsonOut, out, verbStop, request, err)
+}
+
+// stopCommand checks the command line, finds the workspace root, stops the
+// session the target names and prints the result. Every error it returns is
+// the refusal runStop reports.
+func stopCommand(ctx context.Context, out io.Writer, jsonOut bool, args []string, wsSet bool, wsValue string) error {
+	switch {
+	case len(args) == 0:
+		return &usageRefusal{err: usageError("niwa: error: %s needs a target", verbStop)}
+	case len(args) > 1:
+		return &usageRefusal{err: usageError("niwa: error: %s takes one target, got %d arguments", verbStop, len(args))}
+	}
+	target := args[0]
+	// The target's shape is checked before the workspace is looked up, so a
+	// usage error never reads the registry. resolveSessionTarget refuses such
+	// a target before it reads any store, so it words the refusal here too.
+	if target == "" || strings.HasPrefix(target, "-") {
+		_, err := resolveSessionTarget("", verbStop, target)
+		return err
+	}
+	if wsSet && wsValue == "" {
+		return &usageRefusal{err: usageError("niwa: error: --%s needs a workspace root or name", stopWorkspaceFlag)}
+	}
+
+	root, err := sessionWorkspaceRoot(verbStop, stopWorkspaceFlag, wsSet, wsValue)
+	if err != nil {
+		return err
+	}
+	c, err := resolveSessionTarget(root, verbStop, target)
+	if err != nil {
+		return err
+	}
+	res, err := stopSession(ctx, c, target)
+	if err != nil {
+		return err
+	}
+
+	session := sessionIdentity(c)
+	if jsonOut {
+		return clidoc.Encode(out, stopDoc{
+			Schema:     clidoc.KindStop,
+			Session:    session,
+			PriorState: res.PriorState,
+			StopIssued: res.StopIssued,
+		})
+	}
+	if res.StopIssued {
+		fmt.Fprintf(out, "niwa: stopped session %s (short id %s); it was %s\n", session.SessionID, session.ShortID, res.PriorState)
+	} else {
+		fmt.Fprintf(out, "niwa: session %s (short id %s) was already stopped; no stop was issued\n", session.SessionID, session.ShortID)
+	}
+	return nil
+}
+
+// stopSession stops the session c, which target named. It refuses, before any
+// stop runs, a session whose agent declares no in-place stop, one with no short id or
+// state it can read, and one whose short id Claude Code lists for another
+// session. A session that is already stopped is a success with no stop
+// issued; any other is stopped with claude stop under the instance's lock,
+// and the stop counts once Claude Code's listing shows it.
+//
+// Unlike retask it reads no profile, permission policy, saved options or
+// transcript, and it stops a session in any activity, a busy one or one
+// waiting for an answer included.
+func stopSession(ctx context.Context, c sessionCandidate, target string) (stopOutcome, error) {
+	refuse := func(state, format string, args ...any) (stopOutcome, error) {
+		return stopOutcome{}, workerRefuse(verbStop, target, state, format, args...)
+	}
+
+	// Which agents stop acts on is the declaration table's answer, not a
+	// branch on an agent: the agent has to declare a launch, and a listed
+	// worker that can be stopped in place and left to settle
+	// (RetaskFlaglessWake), which is the stop and settle this verb runs.
+	ag, err := agent.ParseAgent(c.Agent)
+	if err != nil {
+		return refuse(retaskAgentUnsupported, "the session's agent isn't one niwa knows")
+	}
+	spec, ok := dispatchLaunchSpec(ag)
+	if !ok || spec.RetaskDelivery != agentplan.RetaskFlaglessWake {
+		return refuse(retaskAgentUnsupported, "the %s agent declares no way to stop a listed session in place, so stop can't act on it", ag)
+	}
+	// The session id is checked before any refusal quotes it, as cleanup does.
+	if !workspace.ValidSessionID(c.SessionID) {
+		return refuse(retaskInvalidRecord, "the session's session id or short id isn't one niwa passes to a command")
+	}
+	if c.ShortID == "" {
+		return refuse(retaskStateUnknown, "no session record holds a short id for session %s, so niwa has nothing to stop it by", c.SessionID)
+	}
+	if !safeRetaskHandle(c.ShortID) {
+		return refuse(retaskInvalidRecord, "the session's session id or short id isn't one niwa passes to a command")
+	}
+	if c.InstancePath == "" || !filepath.IsAbs(c.InstancePath) {
+		return refuse(retaskInvalidRecord, "the session's instance name isn't one niwa derives an instance path from")
+	}
+
+	// The lock is keyed by the derived instance path, under the home
+	// directory, so it can be taken for an instance whose directory is gone.
+	release, err := tryInstanceLockFunc(c.InstancePath, instanceLockHolder(verbStop))
+	if err != nil {
+		return refuse(retaskConcurrency, "%s", instanceLockReason(err))
+	}
+	if release != nil {
+		defer release()
+	}
+
+	// The session listing goes through claudeCalls, so that claude runs from
+	// an empty scratch directory. claude stop itself (realStopSession) doesn't:
+	// it runs the claude found on PATH from niwa's own working directory.
+	cc := newClaudeCalls(c.WorkspaceRoot)
+	defer cc.close()
+	ctx = withClaudeCalls(ctx, cc)
+
+	rows, err := listClaudeSessionsFunc(ctx)
+	if err != nil {
+		return refuse(retaskStateUnknown, "could not list Claude Code's sessions (%v)", err)
+	}
+	jobsDir := recordStoreRoot(spec.Records, userHomeDir(), os.Getenv)
+	if jobsDir == "" {
+		return refuse(retaskStateUnknown, "the home directory can't be resolved, so Claude Code's job state can't be read")
+	}
+	js, jsErr := readJobStateChecked(jobsDir, c.SessionID)
+	obs := observeWorker(rows, jobStateRead{State: js, Err: jsErr}, workspace.SessionMapping{
+		SessionID:    c.SessionID,
+		Handle:       c.ShortID,
+		InstancePath: c.InstancePath,
+	})
+
+	if obs.SharedShortID {
+		return refuse(stopShortIDShared, "Claude Code lists short id %s for another session, so claude stop %s could stop that one", c.ShortID, c.ShortID)
+	}
+	if obs.JobStateKind == jobStateUnreadable {
+		return refuse(retaskStateUnknown, "session %s's job state can't be read (%v)", c.SessionID, obs.JobStateErr)
+	}
+	if obs.Listed && !obs.ShortIDMatches {
+		// The listed short id is another program's output. It is quoted only
+		// when it passes the check niwa destroy applies before printing one.
+		if !watch.IsSafeHandle(obs.Row.ID) {
+			return refuse(retaskStateUnknown, "Claude Code lists session %s under another short id, not %s", c.SessionID, c.ShortID)
+		}
+		return refuse(retaskStateUnknown, "Claude Code lists session %s under short id %s, not %s", c.SessionID, obs.Row.ID, c.ShortID)
+	}
+
+	// settle waits for the stop to show in the listing. A row that comes back
+	// under another short id is no settled stop: niwa can't tell whether the
+	// session it stopped is the one now listed, so stop refuses with
+	// state-unknown rather than report success. A row that is gone counts as
+	// stopped.
+	settle := func() error {
+		var last []claudeSessionRow
+		list := func(ctx context.Context) ([]claudeSessionRow, error) {
+			rows, err := listClaudeSessionsFunc(ctx)
+			if err == nil {
+				last = rows
+			}
+			return rows, err
+		}
+		switch waitSessionStopped(ctx, list, c.SessionID, c.ShortID, retaskSettleBound, retaskSettlePoll) {
+		case waitTimedOut:
+			_, err := refuse(retaskSettleTimeout, "Claude Code still lists session %s as running %s after the stop", c.SessionID, retaskSettleBound)
+			return err
+		case waitGone:
+			if row, ok := findSessionRow(last, c.SessionID); ok && row.ID != c.ShortID {
+				_, err := refuse(retaskStateUnknown, "after the stop, Claude Code lists session %s under another short id, not %s, so niwa can't tell the stop took effect", c.SessionID, c.ShortID)
+				return err
+			}
+		}
+		return nil
+	}
+
+	switch {
+	case obs.JobStopped:
+		// Claude Code recorded the job stopped. A row still running is a stop
+		// in progress, waited for like one niwa issued.
+		if obs.LiveProcess {
+			if err := settle(); err != nil {
+				return stopOutcome{}, err
+			}
+		}
+		return stopOutcome{PriorState: stopPriorStopped}, nil
+	case !obs.LiveProcess:
+		// Listed with no process, or not listed and no job entry: nothing of
+		// the session is running.
+		if obs.Listed || obs.JobStateKind == jobStateMissing {
+			return stopOutcome{PriorState: stopPriorStopped}, nil
+		}
+		return refuse(retaskStateUnknown, "Claude Code doesn't list session %s, yet its job state doesn't read stopped", c.SessionID)
+	}
+
+	var prior string
+	switch obs.Activity {
+	case activityBusy:
+		prior = stopPriorBusy
+	case activityIdle:
+		prior = stopPriorIdle
+	case activityAwaitingInput:
+		prior = stopPriorAwaitingInput
+	case activityAttached:
+		prior = stopPriorAttached
+	case activityUnread:
+		return refuse(retaskStateUnknown, "Claude Code lists session %s as running but it has no job state to read", c.SessionID)
+	default:
+		return refuse(retaskStateUnknown, "Claude Code's listing and job state for session %s don't say what it is doing", c.SessionID)
+	}
+
+	if err := stopSessionFunc(ctx, c.ShortID); err != nil {
+		return refuse(retaskStopFailed, "claude stop %s failed (%v)", c.ShortID, err)
+	}
+	if err := settle(); err != nil {
+		return stopOutcome{}, err
+	}
+	return stopOutcome{PriorState: prior, StopIssued: true}, nil
+}
+
+// sessionIdentity is the session object of the documents that name one
+// session (stop, cleanup, retask, resume and each entry of sessions): each
+// identity field c holds that passes clidoc.Clean and its format check, and
+// nothing else. The agent is the one the records name, an empty name read as
+// the default agent.
+func sessionIdentity(c sessionCandidate) clidoc.Session {
+	var s clidoc.Session
+	if v, ok := clidoc.Clean(c.DispatchID); ok && clidoc.ValidDispatchID(v) {
+		s.DispatchID = v
+	}
+	if v, ok := clidoc.Clean(c.SessionID); ok && workspace.ValidSessionID(v) {
+		s.SessionID = v
+	}
+	if v, ok := clidoc.Clean(c.ShortID); ok && clidoc.ValidShortID(v) {
+		s.ShortID = v
+	}
+	if v, ok := clidoc.Clean(c.SessionName); ok && clidoc.ValidSessionName(v) {
+		s.SessionName = v
+	}
+	if v, ok := clidoc.Clean(c.InstanceName); ok && validInstanceName(v) {
+		s.InstanceName = v
+	}
+	if v, ok := clidoc.Clean(c.InstancePath); ok && filepath.IsAbs(v) {
+		s.InstancePath = v
+	}
+	if v, ok := clidoc.Clean(c.WorkspaceRoot); ok && filepath.IsAbs(v) {
+		s.WorkspaceRoot = v
+	}
+	if ag, err := agent.ParseAgent(c.Agent); err == nil {
+		if v, ok := clidoc.Clean(string(ag)); ok {
+			s.Agent = v
+		}
+	}
+	return s
+}

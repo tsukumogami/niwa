@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: cannot retask "rs+work-0123abcd": agent-unsupported: niwa can't retask a codex worker: the agent declares no way to hand a worker its next task in the same session

@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: cannot resume "rs+work-0123abcd": Claude Code still lists the job entry of session 11111111-2222-4333-8444-555555555555, which is stopped, and a resume would start a copy of it; hand it its next task in the same session with niwa retask rs+work-0123abcd <prompt>

@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: cannot retask "rs+work-0123abcd": options-drift: the options Claude Code saved for session 11111111-2222-4333-8444-555555555555 differ from its launch record at --model (the saved value isn't the recorded one), and a wake re-applies the saved options

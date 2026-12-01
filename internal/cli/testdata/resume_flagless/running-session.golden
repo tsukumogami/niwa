@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: cannot resume "rs+work-0123abcd": Claude session 11111111 (work-0123abcd) is still running; attach to it with claude attach 11111111, or hand it its next task with niwa retask rs+work-0123abcd <prompt> once its turn ends

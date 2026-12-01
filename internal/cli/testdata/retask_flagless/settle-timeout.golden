@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: cannot retask "rs+work-0123abcd": settle-timeout: session 11111111-2222-4333-8444-555555555555 still showed a live process 60ms after claude stop, and a wake before the stop settles starts a copy, so retask didn't wake it. The worker may have been left stopped; it stays resumable with another niwa retask.

@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: cannot resume "rs+work-0123abcd": the current [global] dispatch_permission_mode "dontAsk" can't be ordered against the recorded mode; resume orders only plan, default, acceptEdits, bypassPermissions

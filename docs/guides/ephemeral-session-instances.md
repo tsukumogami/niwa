@@ -880,7 +880,7 @@ group, with stdin at `/dev/null` and this environment and nothing else:
 - `NIWA_REMOVE_STEP`, the step asking: `reap` for the mapped reap,
   `reap-backstop` for the reap's backstop removing an unmapped dispatch
   instance past its TTL (with `NIWA_SESSION_IDS` empty, since there is no
-  session to name), `destroy` for `niwa destroy`, `destroy-workspace` for
+  session to name), `destroy` for `niwa destroy` and `niwa cleanup`, `destroy-workspace` for
   `niwa destroy --workspace`, `watch-discard` for `niwa watch` discarding a
   staged review (with the review's session id in `NIWA_SESSION_IDS` when it has
   a valid one) and `worktree-sweep` for the reap removing a worktree niwa's
@@ -934,6 +934,12 @@ the worktree sweep it runs after the unchanged check, right before the
 worktree is removed. `niwa destroy` asks it
 once per instance before any prompt, and lists its reason with every other one
 it found instead of printing the `niwa: kept` line; `--force` overrides it.
+`niwa cleanup` asks it with step `destroy`, as `niwa destroy` does, with the
+session's id and those of any other finished sessions mapped to the instance,
+after its own checks of the session's state and before the process listing,
+the unpushed-work scan and any removal. A refusal there refuses the cleanup
+with `removal-gate` and the gate's reason, and nothing is removed;
+`--discard-unpushed` doesn't override it.
 
 ## The launch store
 
