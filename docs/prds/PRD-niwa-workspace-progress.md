@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   A program that makes a niwa workspace for someone has to write workspace
   configuration by hand, run `niwa init` and then `niwa create`, read progress
@@ -24,7 +24,7 @@ upstream: docs/briefs/BRIEF-niwa-workspace-progress.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
