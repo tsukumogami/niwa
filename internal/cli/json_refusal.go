@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"io"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -106,10 +107,37 @@ func documentingFlagError(verb, jsonFlag string) func(*cobra.Command, error) err
 	}
 }
 
+// refusalDetailer is an error that names the detail its niwa.refusal/v1
+// document carries in place of its own text: an error that isn't a
+// *workerRefusal (which has DocDetail for this) and whose text can quote what
+// an agent printed or a value read from a record.
+type refusalDetailer interface {
+	error
+	RefusalDetail() string
+}
+
+// documentedError is err with the detail its niwa.refusal/v1 document
+// carries. Its text and what it unwraps to are err's, so the human line and
+// the exit code don't change.
+type documentedError struct {
+	err    error
+	detail string
+}
+
+func (e *documentedError) Error() string { return e.err.Error() }
+
+func (e *documentedError) Unwrap() error { return e.err }
+
+// RefusalDetail is the detail emitRefusalIfJSON puts in the document.
+func (e *documentedError) RefusalDetail() string { return e.detail }
+
 // refusalReasonAndDetail returns the reason word and the cleaned detail for
 // err. A *workerRefusal's DocDetail, when set, is the detail in place of its
-// Detail. A detail that fails clidoc.Clean is replaced by the reason's
-// meaning, so the document never carries a character it shouldn't.
+// Detail, and so is the detail an error implementing refusalDetailer names.
+// A detail written over several lines is joined into one, its lines
+// separated by "; ", and a detail that then fails clidoc.Clean is replaced by
+// the reason's meaning, so the document never carries a character it
+// shouldn't.
 func refusalReasonAndDetail(err error) (reason, detail string) {
 	var wr *workerRefusal
 	var rr refusalReasoner
@@ -124,11 +152,33 @@ func refusalReasonAndDetail(err error) (reason, detail string) {
 	default:
 		detail = err.Error()
 	}
+	var dd refusalDetailer
+	if wr == nil && errors.As(err, &dd) && dd.RefusalDetail() != "" {
+		detail = dd.RefusalDetail()
+	}
 	reason = clidoc.ReasonWord(reason)
-	if cleaned, ok := clidoc.Clean(detail); ok && cleaned != "" {
+	if cleaned, ok := clidoc.Clean(joinDetailLines(detail)); ok && cleaned != "" {
 		return reason, cleaned
 	}
 	return reason, clidoc.ReasonMeaning(reason)
+}
+
+// joinDetailLines is detail on one line: each line trimmed of surrounding
+// space, empty lines dropped, and the rest joined with "; ". A refusal that
+// lists matches or commands one per line (ambiguous-target, copy-left) keeps
+// them in its document this way. A detail with no line break is returned
+// unchanged.
+func joinDetailLines(detail string) string {
+	if !strings.ContainsAny(detail, "\r\n") {
+		return detail
+	}
+	var lines []string
+	for _, line := range strings.FieldsFunc(detail, func(r rune) bool { return r == '\n' || r == '\r' }) {
+		if line = strings.TrimSpace(line); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(lines, "; ")
 }
 
 // cleanRequest copies request, leaving out any value clidoc.Clean refuses. It

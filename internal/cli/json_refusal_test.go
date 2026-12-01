@@ -166,6 +166,73 @@ func TestEmitRefusalIfJSONCleansWhatItEchoes(t *testing.T) {
 	}
 }
 
+// A copy-left detail lists the commands that remove the copy one per line.
+// The document joins the lines with "; " rather than dropping the detail for
+// the reason's meaning, so the claude stop and claude rm handles survive; the
+// refusal's own text keeps its lines.
+func TestEmitRefusalIfJSONKeepsCopyLeftHandles(t *testing.T) {
+	const detail = "Claude Code started a copy of session 11111111-2222-4333-8444-555555555555 instead of continuing it, and retask could not remove it (claude rm failed on it). Remove it yourself:\n" +
+		"claude stop 9f8e7d6c\nclaude rm 9f8e7d6c\n" +
+		"retask stopped the worker first. The wake ran."
+	in := workerRefuse(verbRetask, "t", retaskCopyLeft, "%s", detail)
+	var out bytes.Buffer
+	emitRefusalIfJSON(true, &out, verbRetask, map[string]string{"target": "t"}, in)
+	doc := decodeRefusal(t, out.Bytes())
+	want := "Claude Code started a copy of session 11111111-2222-4333-8444-555555555555 instead of continuing it, and retask could not remove it (claude rm failed on it). Remove it yourself:" +
+		"; claude stop 9f8e7d6c; claude rm 9f8e7d6c; retask stopped the worker first. The wake ran."
+	if doc.Detail != want {
+		t.Errorf("detail = %q, want %q", doc.Detail, want)
+	}
+	if doc.Reason != retaskCopyLeft {
+		t.Errorf("reason = %q, want %q", doc.Reason, retaskCopyLeft)
+	}
+	if !strings.Contains(in.Error(), "\nclaude stop 9f8e7d6c\nclaude rm 9f8e7d6c\n") {
+		t.Errorf("the refusal's own text lost its lines: %q", in.Error())
+	}
+}
+
+// An ambiguous-target detail lists the matches one per line, indented. The
+// document carries each match, trimmed, joined with "; ".
+func TestEmitRefusalIfJSONKeepsAmbiguousMatches(t *testing.T) {
+	const detail = "2 launch records match it:\n" +
+		"  dispatch 0f1e2d3c-4b5a-4968-8776-655443322110: instance rs+work-0123abcd, session 11111111-2222-4333-8444-555555555555\n" +
+		"  dispatch 9b1c2d3e-4f50-4a6b-8c7d-8e9fa0b1c2d3: instance rs+work-89abcdef, session 66666666-7777-4888-8999-aaaaaaaaaaaa"
+	in := workerRefuse(verbResume, "work", retaskAmbiguousTarget, "%s", detail)
+	var out bytes.Buffer
+	emitRefusalIfJSON(true, &out, verbResume, map[string]string{"target": "work"}, in)
+	doc := decodeRefusal(t, out.Bytes())
+	want := "2 launch records match it:" +
+		"; dispatch 0f1e2d3c-4b5a-4968-8776-655443322110: instance rs+work-0123abcd, session 11111111-2222-4333-8444-555555555555" +
+		"; dispatch 9b1c2d3e-4f50-4a6b-8c7d-8e9fa0b1c2d3: instance rs+work-89abcdef, session 66666666-7777-4888-8999-aaaaaaaaaaaa"
+	if doc.Detail != want {
+		t.Errorf("detail = %q, want %q", doc.Detail, want)
+	}
+	if doc.Reason != retaskAmbiguousTarget {
+		t.Errorf("reason = %q, want %q", doc.Reason, retaskAmbiguousTarget)
+	}
+}
+
+// A documentedError's document carries its named detail, never its text,
+// while the error keeps its text and what it wraps.
+func TestEmitRefusalIfJSONTakesADocumentedErrorsDetail(t *testing.T) {
+	inner := errors.New("launching claude: exit status 7: printed by the agent")
+	in := &documentedError{err: fmt.Errorf("niwa: error: launching the resumed worker: %w", inner), detail: "launching the resumed worker failed"}
+	var out bytes.Buffer
+	if got := emitRefusalIfJSON(true, &out, verbResume, map[string]string{"target": "t"}, in); got != in {
+		t.Fatalf("returned %v, want the same error value", got)
+	}
+	doc := decodeRefusal(t, out.Bytes())
+	if doc.Detail != "launching the resumed worker failed" || doc.Reason != clidoc.ReasonFailed {
+		t.Errorf("reason %q, detail %q", doc.Reason, doc.Detail)
+	}
+	if strings.Contains(out.String(), "printed by the agent") {
+		t.Errorf("the document carries the error's text: %s", out.String())
+	}
+	if !errors.Is(in, inner) || !strings.Contains(in.Error(), "printed by the agent") {
+		t.Errorf("the error lost its text or what it wraps: %v", in)
+	}
+}
+
 // Retask's published state words are reason words unchanged, so a retask
 // refusal's word reaches its document as the word itself.
 func TestEveryRetaskStateWordIsAReasonWord(t *testing.T) {

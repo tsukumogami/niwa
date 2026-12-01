@@ -685,7 +685,12 @@ func (r *retaskRun) rereadUnderLock() (retaskResult, error) {
 	if v.Record != nil {
 		rec, err := workspace.ReadLaunchRecordChecked(v.Root, v.Record.DispatchID)
 		if err != nil {
-			return r.refuse(retaskInvalidRecord, "launch record %s: %v", v.Record.DispatchID, err)
+			// The read's own text can quote the record's schema or dispatch
+			// id; the refusal's document detail names the record instead.
+			if r.res.Outcome == retaskDelivered {
+				r.res.Outcome = retaskRefused
+			}
+			return r.fail(strictReadRefusal(verbRetask, r.target, v.Record.DispatchID, err))
 		}
 		if rec.SessionID != v.SessionID || rec.InstanceName != v.Record.InstanceName || rec.Agent != v.Record.Agent {
 			return r.refuse(retaskInvalidRecord, "launch record %s changed while retask was reading it", v.Record.DispatchID)

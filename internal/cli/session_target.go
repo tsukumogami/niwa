@@ -13,10 +13,11 @@ import (
 )
 
 // usageRefusal is a wrong command line that a command taking --json reports
-// with the reason usage. It wraps the error that decides the human line and
-// the exit code: an *exitCodeError with code 2 for a command whose usage
-// errors exit 2, or a plain error for one that exits 1. Unwrap hands that
-// error to cli.Execute unchanged.
+// with the reason usage. It wraps the usageError that decides the human line
+// and the exit code, 2, of a command whose usage errors exit 2 (stop, cleanup,
+// sessions, workspace list and workspace check). Unwrap hands that error to
+// cli.Execute unchanged. Retask and resume, whose usage errors exit 1, use
+// commandLineError instead.
 type usageRefusal struct {
 	err error
 }
@@ -150,7 +151,7 @@ func resolveSessionTarget(root, verb, arg string) (sessionCandidate, error) {
 	if c.Launch != nil {
 		rec, err := workspace.ReadLaunchRecordChecked(root, c.Launch.DispatchID)
 		if err != nil {
-			return sessionCandidate{}, workerRefuse(verb, arg, retaskInvalidRecord, "launch record %s: %v", c.Launch.DispatchID, err)
+			return sessionCandidate{}, strictReadRefusal(verb, arg, c.Launch.DispatchID, err)
 		}
 		c.Launch = &rec
 	}

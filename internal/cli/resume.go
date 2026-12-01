@@ -289,7 +289,15 @@ func resolveWorkerAt(root string, wsConfig *config.WorkspaceConfig, verb, arg st
 	}
 	ag, err := agent.ParseAgent(rec.Agent)
 	if err != nil {
-		return workerTarget{}, workerRefuse(verb, arg, retaskAgentUnsupported, "the launch record names agent %q, which niwa doesn't know", rec.Agent)
+		// The agent name is unchecked record text, so the document names the
+		// record and not the value.
+		return workerTarget{}, &workerRefusal{
+			Verb:      verb,
+			Target:    arg,
+			State:     retaskAgentUnsupported,
+			Detail:    fmt.Sprintf("the launch record names agent %q, which niwa doesn't know", rec.Agent),
+			DocDetail: fmt.Sprintf("launch record %s: it names an agent niwa doesn't know", rec.DispatchID),
+		}
 	}
 	spec, ok := dispatchLaunchSpec(ag)
 	switch verb {
@@ -299,8 +307,10 @@ func resolveWorkerAt(root string, wsConfig *config.WorkspaceConfig, verb, arg st
 				"niwa can't retask a %s worker: the agent declares no way to hand a worker its next task in the same session", ag)
 		}
 	default:
+		// Resume leaves the state word out of its text, so the word reaches
+		// only the --json document.
 		if !ok || len(spec.ResumeLaunchArgs) == 0 || len(spec.PermissionModes) == 0 {
-			return workerTarget{}, resumeRefusal(verb, arg, "niwa can't resume a %s worker", ag)
+			return workerTarget{}, workerRefuse(verb, arg, retaskAgentUnsupported, "niwa can't resume a %s worker", ag)
 		}
 	}
 	passthrough, unset := dispatchEnvLists(wsConfig)
@@ -546,7 +556,12 @@ func runResume(cmd *cobra.Command, args []string) error {
 	if err := resumeLaunchFunc(cmd.Context(), bin, argv, instancePath, env); err != nil {
 		unmap()
 		rollback()
-		return refuse(fmt.Errorf("niwa: error: launching the resumed worker: %w", err))
+		// The error carries what the agent printed, which the document
+		// leaves to standard error.
+		return refuse(&documentedError{
+			err:    fmt.Errorf("niwa: error: launching the resumed worker: %w", err),
+			detail: "launching the resumed worker failed; the agent's own message is on standard error",
+		})
 	}
 
 	// Capture the job the way dispatch does. Claude Code may report the
@@ -688,9 +703,25 @@ func resolveLaunchRecord(root, verb, arg string) (workspace.LaunchRecord, error)
 	}
 	rec, err := workspace.ReadLaunchRecordChecked(root, matches[0].DispatchID)
 	if err != nil {
-		return workspace.LaunchRecord{}, workerRefuse(verb, arg, retaskInvalidRecord, "launch record %s: %v", matches[0].DispatchID, err)
+		return workspace.LaunchRecord{}, strictReadRefusal(verb, arg, matches[0].DispatchID, err)
 	}
 	return rec, nil
+}
+
+// strictReadRefusal is the invalid-record refusal by verb naming arg when the
+// strict second read (ReadLaunchRecordChecked) of the launch record
+// dispatchID fails with err. Its text is err's, as it always has been, and
+// may quote the record's schema or dispatch id; the detail its --json
+// document carries quotes neither. dispatchID is the store's file name, which
+// passed the dispatch id check before the read.
+func strictReadRefusal(verb, arg, dispatchID string, err error) error {
+	return &workerRefusal{
+		Verb:      verb,
+		Target:    arg,
+		State:     retaskInvalidRecord,
+		Detail:    fmt.Sprintf("launch record %s: %v", dispatchID, err),
+		DocDetail: fmt.Sprintf("launch record %s: it fails the checks niwa %s makes when it reads the record again before acting on it", dispatchID, verb),
+	}
 }
 
 // resolveRecordProfile resolves the dispatch profile rec names against the

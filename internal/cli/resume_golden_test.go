@@ -140,8 +140,8 @@ func resumeGoldenCases() []resumeGoldenCase {
 		},
 		{
 			// An agent niwa knows that declares no way to resume a session.
-			name: "agent-not-resumable",
-			mod:  func(r *workspace.LaunchRecord) { r.Agent = string(agent.AgentCodex) },
+			name: "agent-not-resumable", word: retaskAgentUnsupported,
+			mod: func(r *workspace.LaunchRecord) { r.Agent = string(agent.AgentCodex) },
 		},
 		{
 			name: "concurrency",

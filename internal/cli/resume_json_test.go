@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -287,10 +289,13 @@ func TestResumeJSONReasonsAreDocumented(t *testing.T) {
 // TestResumeJSONLeavesRecordedEnvironmentOut plants values in the record's
 // environment and in its settings document's env object and checks neither
 // reaches what resume --json prints, on a resume either way and on a refusal
-// after the launch.
+// after the launch. The failed launch also plants what the agent printed:
+// the human line on standard error quotes it, as it always has, and the
+// document on standard output doesn't.
 func TestResumeJSONLeavesRecordedEnvironmentOut(t *testing.T) {
 	const envSentinel = "env-sentinel-5e1f0c"
 	const settingsSentinel = "settings-sentinel-9c2a4d"
+	const outputSentinel = "agent-output-sentinel-3d8b"
 	for _, name := range []string{"present-instance", "restored", "launch-failed"} {
 		t.Run(name, func(t *testing.T) {
 			c := resumeGoldenCaseNamed(t, name)
@@ -305,6 +310,19 @@ func TestResumeJSONLeavesRecordedEnvironmentOut(t *testing.T) {
 					t.Fatalf("the fixture's settings document holds no value to replace: %s", r.Settings)
 				}
 				r.Settings = settings
+			}
+			launchFails := name == "launch-failed"
+			if launchFails {
+				// The case's own before has registered the restore of the
+				// launch seam; this replaces its error with one shaped like
+				// realResumeLaunch's, which ends in the agent's output.
+				prevBefore := c.before
+				c.before = func(t *testing.T, f *resumeFixture) {
+					prevBefore(t, f)
+					resumeLaunchFunc = func(context.Context, string, []string, string, []string) error {
+						return fmt.Errorf("launching claude: exit status 7: %s", outputSentinel)
+					}
+				}
 			}
 			wantCode := 1
 			if strings.HasPrefix(resumeGoldenFile(t, name), "exit: 0\n") {
@@ -322,7 +340,51 @@ func TestResumeJSONLeavesRecordedEnvironmentOut(t *testing.T) {
 					t.Errorf("standard error carries the recorded value %s: %q", s, stderr)
 				}
 			}
+			if !launchFails {
+				return
+			}
+			if strings.Contains(stdout, outputSentinel) {
+				t.Errorf("standard output carries the agent's output: %q", stdout)
+			}
+			if !strings.Contains(stderr, outputSentinel) {
+				t.Errorf("standard error doesn't carry the agent's output, so the launch error never reached the refusal: %q", stderr)
+			}
+			doc := decodeRefusal(t, []byte(stdout))
+			if doc.Reason != clidoc.ReasonFailed || doc.Detail == "" {
+				t.Errorf("reason %q, detail %q; want %q with a detail", doc.Reason, doc.Detail, clidoc.ReasonFailed)
+			}
 		})
+	}
+}
+
+// TestResumeJSONStrictReadRefusalNamesNoValue makes the launch record fail
+// the strict second read (its mode isn't 0600) and checks the invalid-record
+// document carries the detail that names the record and not the read's own
+// text, while standard error still carries that text.
+func TestResumeJSONStrictReadRefusalNamesNoValue(t *testing.T) {
+	c := resumeGoldenCase{
+		name: "strict-read",
+		before: func(t *testing.T, f *resumeFixture) {
+			path := filepath.Join(workspace.LaunchDir(f.root), resumeTestDispatchID+".json")
+			if err := os.Chmod(path, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	_, stdout, stderr, code, _ := runResumeCase(t, c, "--json")
+	if code != 1 {
+		t.Fatalf("resume --json exited %d, want 1; stderr %q", code, stderr)
+	}
+	if !strings.Contains(stderr, "mode is 0644") {
+		t.Errorf("standard error doesn't carry the strict read's text: %q", stderr)
+	}
+	doc := decodeRefusal(t, []byte(stdout))
+	if doc.Reason != retaskInvalidRecord {
+		t.Errorf("reason = %q, want %q", doc.Reason, retaskInvalidRecord)
+	}
+	want := "launch record " + resumeTestDispatchID + ": it fails the checks niwa resume makes when it reads the record again before acting on it"
+	if doc.Detail != want {
+		t.Errorf("detail = %q, want %q", doc.Detail, want)
 	}
 }
 
@@ -335,17 +397,23 @@ type recordRefusalRun struct {
 
 // TestRecordRefusalJSONLeavesRecordedValuesOut plants a distinctive value
 // that fails the launch record's checks, in the record's environment, in its
-// settings document or in a recorded field, and runs retask and resume on it
-// with and without --json. The flagless refusal quotes the value on standard
-// error, as it always has. Under --json the invalid-record document names
-// the field that failed and no value, so the sentinel is nowhere on standard
-// output, and standard error is the flagless run's.
+// settings document, in a recorded field or as the agent's name, and runs
+// retask and resume on it with and without --json. The flagless refusal
+// quotes the value on standard error, as it always has. Under --json the
+// document names the record and what failed and no value, so the sentinel is
+// nowhere on standard output, and standard error is the flagless run's. An
+// agent niwa doesn't know refuses agent-unsupported; every other value
+// invalid-record.
 func TestRecordRefusalJSONLeavesRecordedValuesOut(t *testing.T) {
+	const agentCase = "agent name"
 	cases := []struct {
 		name     string
 		sentinel string
 		plant    func(r *workspace.LaunchRecord, sentinel string)
 	}{
+		{agentCase, "sentinel agent 4z8k", func(r *workspace.LaunchRecord, s string) {
+			r.Agent = s
+		}},
 		{"environment name", "SENTINEL_RECORD_ENV_7Q4X", func(r *workspace.LaunchRecord, s string) {
 			r.Env[s] = "on"
 		}},
@@ -408,8 +476,12 @@ func TestRecordRefusalJSONLeavesRecordedValuesOut(t *testing.T) {
 						t.Errorf("under --json: exit %d, stderr %q; without it: exit %d, stderr %q", got.code, got.stderr, flagless.code, flagless.stderr)
 					}
 					doc := decodeRefusal(t, []byte(got.stdout))
-					if doc.Command != v.verb || doc.Reason != retaskInvalidRecord {
-						t.Errorf("command %q, reason %q; want %q, %q", doc.Command, doc.Reason, v.verb, retaskInvalidRecord)
+					wantReason := retaskInvalidRecord
+					if c.name == agentCase {
+						wantReason = retaskAgentUnsupported
+					}
+					if doc.Command != v.verb || doc.Reason != wantReason {
+						t.Errorf("command %q, reason %q; want %q, %q", doc.Command, doc.Reason, v.verb, wantReason)
 					}
 					if !strings.Contains(doc.Detail, "launch record "+resumeTestDispatchID) {
 						t.Errorf("detail = %q, want it to name launch record %s", doc.Detail, resumeTestDispatchID)
