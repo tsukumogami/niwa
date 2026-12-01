@@ -480,6 +480,19 @@ func TestStopRefusals(t *testing.T) {
 			},
 		},
 		{
+			// The session id is checked before the missing short id is
+			// refused, so the bad id gives invalid-record, never a
+			// state-unknown that would quote it.
+			name:   "a launch record whose session id fails its check, with no session record",
+			target: tgtGamma.sessionName,
+			word:   retaskInvalidRecord,
+			setup: func(t *testing.T, f *stopFixture) {
+				bad := tgtGamma
+				bad.sessionID = "not a session id;x"
+				tgtSeed(t, f.root, bad)
+			},
+		},
+		{
 			name:   "a launch record with no session record",
 			target: tgtGamma.sessionName,
 			word:   retaskStateUnknown,

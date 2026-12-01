@@ -4,8 +4,8 @@ package clidoc
 // Its refusal's detail carries the message.
 const ReasonFailed = "failed"
 
-// ReasonUsage is the reason for a wrong command line: a missing or empty
-// argument, one that starts with '-', or an unknown flag.
+// ReasonUsage is the reason for a wrong command line; its meaning in reasons
+// below lists the cases.
 const ReasonUsage = "usage"
 
 // ReasonWorkspaceUnknown is the reason for a --workspace value that names no

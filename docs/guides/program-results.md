@@ -46,7 +46,7 @@ before the flag existed.
 |---|---|
 | 0 | Success, including work already done: a stop of a session that was already stopped, a cleanup that found nothing left to remove |
 | 1 | A refusal; standard output holds a `niwa.refusal/v1` document |
-| 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa sessions`, `niwa workspace list` and `niwa workspace check`: a missing or empty argument, an unknown flag or a flag missing its value. Under `--json` standard output holds a refusal whose reason is `usage`, except for a flag error where `--json` comes after the flag that failed (below) |
+| 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa sessions`, `niwa workspace list` and `niwa workspace check`: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or a flag missing its value. Under `--json` standard output holds a refusal whose reason is `usage`, except for a flag error where `--json` comes after the flag that failed (below) |
 
 `niwa retask` and `niwa resume` are the exception: they exit 1 for every
 failure, usage errors included, with or without `--json`, as they always
@@ -166,7 +166,8 @@ it. An unknown or ambiguous target gives `unknown-target` or
 (see [Reason words](#reason-words)) gives that word; a session whose agent
 declares no way to resume, or one niwa doesn't know, gives `agent-unsupported`.
 An empty prompt, a prompt too long for one argument, a prompt holding a NUL
-byte and a wrong argument count give `usage`. Every other refusal, a held
+byte and a wrong argument count give `usage`; run outside a workspace, resume
+gives `not-in-workspace`. Every other refusal, a held
 instance lock, a running session and a failed restore or launch among them,
 gives `failed` with the message in `detail`, except that a failed launch's
 `detail` leaves out what the agent printed, which standard error still
@@ -260,9 +261,9 @@ Each `losses` entry:
 
 | Field | Value |
 |---|---|
-| `repo` | The repository directory in the instance; absent when its name can't be printed safely, rather than a guess |
+| `repo` | The repository directory in the instance, or for a linked worktree inside the instance its path there; absent when its name can't be printed safely, rather than a guess |
 | `kind` | The unpushed-work scan's own word for what it found, one of the words below |
-| `detail` | The scan's text about it, when there is any. It quotes names from the repository and from the programs the scan asks: the git branch the work is on, remote and default-branch names, a fork's parent repository, and for `scan-error` the git or GitHub error that stopped the scan |
+| `detail` | The scan's text about it, when there is any. It quotes names from the repository and from the programs the scan asks: the git branch the work is on, remote and default-branch names, a fork's parent repository, the changed entries in a linked worktree, and for a `scan-error` the scan raised itself the git or GitHub error that stopped it. A `scan-error` for a repository or linked worktree niwa couldn't read at all carries a fixed sentence instead |
 
 `kind` is one of these words:
 
@@ -274,7 +275,7 @@ Each `losses` entry:
 | `local-only` | A branch whose commits no remote branch holds and no remote default branch contains |
 | `unlanded` | A branch whose commits are on a remote branch whose pull request merged or closed, but aren't on the default branch |
 | `unverified` | A branch niwa couldn't check: a remote was unreachable, the forge couldn't be asked, or a remote branch has commits this clone lacks |
-| `scan-error` | The scan couldn't read a repository, or part of one. It doesn't mean work was found; it means niwa can't say none is there, so treat it as at risk |
+| `scan-error` | The scan couldn't read a repository, part of one, or a linked worktree, or found a linked worktree niwa won't remove on its own. It doesn't mean work was found; it means niwa can't say none is there, so treat it as at risk |
 | `stash` | Stash entries |
 | `detached` | A detached HEAD with commits no local branch holds, which fail the same check a branch gets |
 | `external-wt` | A linked worktree outside the instance. Its files survive, but the repository's record of it goes with the instance |

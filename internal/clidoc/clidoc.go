@@ -75,7 +75,8 @@ type Session struct {
 
 // Refusal is the niwa.refusal/v1 document every command prints under --json
 // when it refuses. Request is what the caller asked for as given (the target,
-// the folder or the workspace), Reason a word from the closed set, and Detail
+// the folder, the workspace, and cleanup's discard_unpushed), Reason a word
+// from the closed set, and Detail
 // human text that isn't part of the contract. The members after Detail are
 // ones a particular reason adds.
 type Refusal struct {
@@ -100,7 +101,9 @@ type Loss struct {
 	// which docs/guides/program-results.md lists.
 	Kind string `json:"kind"`
 
-	// Detail is niwa-written and cleaned.
+	// Detail is the scan's text, which can quote names from the repository
+	// and from the programs the scan asks; it passed Clean, and is left out
+	// when it didn't.
 	Detail string `json:"detail,omitempty"`
 }
 
