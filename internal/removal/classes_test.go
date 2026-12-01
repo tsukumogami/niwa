@@ -254,6 +254,19 @@ func TestEvaluateWithTheConfigurationUnreadableStillReapsAUnitWithNothingToKeep(
 	}
 }
 
+// TestEvaluateReapsAnInstanceHoldingItsLaunchPluginList checks the plugin
+// list apply writes under a leave_user_config instance's .niwa counts as
+// niwa's own, so it keeps neither a rollback nor a destroy.
+func TestEvaluateReapsAnInstanceHoldingItsLaunchPluginList(t *testing.T) {
+	instance := t.TempDir()
+	writeFile(t, filepath.Join(instance, ".niwa", "instance.json"), "{}")
+	writeFile(t, filepath.Join(instance, ".niwa", "launch-plugins.json"), `{"schema":"niwa.launch-plugins/v1","plugins":[],"unresolved":[]}`)
+	v := Evaluate(context.Background(), Unit{InstancePath: instance, Liveness: LivenessGone}, Policy{Processes: &Listing{}})
+	if v.Kind != Reap {
+		t.Fatalf("verdict %s %+v; want reap", v.Kind, v.Checks)
+	}
+}
+
 func TestJobScratchIsUniqueWhileAHandoffBriefMayBePresent(t *testing.T) {
 	for name, setup := range map[string]func(t *testing.T, instance string){
 		"keep record present": func(t *testing.T, instance string) {
