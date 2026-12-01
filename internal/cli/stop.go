@@ -191,6 +191,10 @@ func stopSession(ctx context.Context, c sessionCandidate, target string) (stopOu
 		return refuse(retaskAgentUnsupported, "the %s agent declares no way to stop a listed session in place, so stop can't act on it", ag)
 	}
 	if c.ShortID == "" {
+		// The session id is quoted only once it passes its check.
+		if !workspace.ValidSessionID(c.SessionID) {
+			return refuse(retaskStateUnknown, "no session record holds a short id for the session, so niwa has nothing to stop it by")
+		}
 		return refuse(retaskStateUnknown, "no session record holds a short id for session %s, so niwa has nothing to stop it by", c.SessionID)
 	}
 	if !workspace.ValidSessionID(c.SessionID) || !safeRetaskHandle(c.ShortID) {
