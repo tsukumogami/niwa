@@ -406,10 +406,13 @@ What `detail` leaves out, where standard error doesn't:
 - Anything from a launch record's environment or its settings document.
 - What the agent printed when a resumed worker fails to launch.
 
-These hold for every refusal. One `detail` does carry what an agent printed:
+These hold for every refusal. Two details do carry what an agent printed:
 a `copy-left` refusal from retask whose `claude rm` failed quotes the first
 line of Claude Code's message, with anything shaped like a credential masked
-and the line cut at 400 characters. Ids niwa checks before it uses them (a
+and the line cut at 400 characters; and a `state-unknown` refusal from retask
+for a session Claude Code reports in a status retask doesn't act on quotes
+that status, with control characters removed and cut at 40 characters. A
+short id Claude Code lists that fails niwa's own check isn't quoted. Ids niwa checks before it uses them (a
 dispatch id, a session id, a short id, an instance name) appear in `detail`
 as they do on standard error.
 
