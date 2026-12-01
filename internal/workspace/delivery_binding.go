@@ -82,6 +82,14 @@ type procedureInput struct {
 	// the write it applies to.
 	SkipPluginInstall bool
 
+	// LeaveUserConfig is the workspace's [claude] leave_user_config setting. A
+	// procedure whose delivery writes the developer's Claude Code configuration
+	// does nothing when it is set; one that stays inside the instance ignores
+	// it. It reaches the procedure as data so the decision stays with the
+	// procedure that knows where it writes, not with an agent check in the
+	// pipeline.
+	LeaveUserConfig bool
+
 	// Reporter is where a delivery says what it did. It is here rather than in
 	// the result because what these procedures report is a notice -- the
 	// installation status a developer expects to see once -- and a notice is

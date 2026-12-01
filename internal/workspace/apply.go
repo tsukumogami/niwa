@@ -2644,12 +2644,6 @@ func (a *Applier) deliverNiwaPlugin(instanceRoot string, cfg *config.WorkspaceCo
 	var newDisclosures []string
 	var firstErr error
 	for _, ag := range agent.All() {
-		// Claude's delivery installs into the developer's Claude Code config,
-		// which leave_user_config leaves alone. The other agents' halves stay
-		// inside the instance and still run.
-		if ag == agent.AgentClaude && cfg.LeavesUserConfig() {
-			continue
-		}
 		p, ok := procedureFor(agentplan.NiwaPlugin, ag)
 		if !ok {
 			continue
@@ -2662,7 +2656,12 @@ func (a *Applier) deliverNiwaPlugin(instanceRoot string, cfg *config.WorkspaceCo
 			// and the root payload ask with no repository name.
 			Producer:          agentplan.For(ag).Gated(AgentEnabled(cfg, "", string(ag))),
 			SkipPluginInstall: a.SkipPluginInstall,
-			Reporter:          a.Reporter,
+			// The Claude delivery installs into the developer's Claude Code
+			// config, which leave_user_config leaves alone; it reads this and
+			// does nothing. The other agents' deliveries stay inside the
+			// instance and still run.
+			LeaveUserConfig: cfg.LeavesUserConfig(),
+			Reporter:        a.Reporter,
 			// Notices this run has already emitted count as disclosed for the
 			// agents after it, so two agents delivering the same global tree
 			// report it once between them rather than once each.
