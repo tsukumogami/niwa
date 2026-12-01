@@ -16,7 +16,8 @@ goals: |
   created, in a form a program can branch on. A workspace can keep niwa out of
   the person's Claude Code configuration while its sessions still get the
   workspace's plugins. A caller that supplies nothing sees no change at all.
-upstream: docs/briefs/BRIEF-niwa-launch-environment.md
+absorbed:
+  - docs/briefs/BRIEF-niwa-launch-environment.md
 ---
 
 # PRD: A program chooses the environment of the sessions it launches
@@ -24,6 +25,31 @@ upstream: docs/briefs/BRIEF-niwa-launch-environment.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-niwa-launch-environment](docs/briefs/BRIEF-niwa-launch-environment.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+The feature exists because a program that asks niwa for a session, such as
+a desktop app, an editor extension or a CI job, gets a session running on the
+person's own tools, plugins and hooks, with no way to name its own. That
+breaks a program whose plugin must match the binary it calls, and one that
+follows its sessions through hooks. Setting PATH in the launching shell isn't
+a way out, because Claude Code's background supervisor drops it on resume,
+while the settings document's `env` and the plugin directory flags survive.
+The person pays as well: creating and launching in a workspace can change
+their Claude Code configuration, and they can't ask niwa not to. This
+document's Problem Statement states that in full.
+
+The outcome asked for has four sides. A program names, once and at launch,
+the directories a session finds tools in first and the plugin directories it
+loads, with its hooks and tool server inside those plugins, and the session
+keeps them through a resume or a new task. A plugin directory that isn't
+there is refused before anything starts, with a reason a program can match
+on. A workspace can keep niwa out of the person's Claude Code configuration.
+Anyone who supplies nothing sees no change. Review sessions niwa starts for
+itself keep today's environment. The Goals, User Stories and Out of Scope
+below carry each of those.
 
 ## Problem Statement
 
