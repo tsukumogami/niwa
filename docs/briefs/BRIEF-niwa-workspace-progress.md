@@ -116,37 +116,37 @@ progress.
 **In scope:**
 
 - A program-facing way to make a workspace from a name, a list of repositories
-  and a folder, covering what `niwa init` and `niwa create` do today, that a
-  person could also run by hand.
+  and a folder, covering what workspace setup and instance creation do today,
+  that a person could also run by hand.
 - A versioned, parseable progress stream for that run: per step and per
   repository, ending in a final result or a refusal, in the form niwa's other
   parseable results already use.
 - Clone failures reported per repository with a reason a program can act on,
   while the other repositories keep cloning, on that program path only.
-- Keeping a partly made workspace so `niwa list`, `niwa destroy` and
-  `niwa reap` can see and remove it.
+- Keeping a partly made workspace in a state that niwa's listing, removal and
+  cleanup can see and act on.
 - Retrying one named repository in an existing workspace without cloning the
   others again.
-- Documenting the new output in the program-results guide and its checked
-  reference.
+- Documenting the new output alongside niwa's other parseable results.
 
 **Out of scope:**
 
-- Changing what `niwa init` or `niwa create` print or how they exit for callers
-  who don't ask for the new progress, including create's cancel-and-remove
-  behaviour when a clone fails. That default protects people and scripts that
-  rely on it.
-- Changing what niwa's dispatch path runs or in what order. It provisions
-  through the same code, and keeps today's behaviour.
-- The general case of half-provisioned instances that `niwa list` and
-  `niwa reap` can't see after a failed or interrupted create (issues #303 and
+- Changing what workspace setup or instance creation print, or how they exit,
+  for callers who don't ask for the new progress, including today's
+  cancel-and-remove behaviour when a clone fails. That default protects people
+  and scripts that rely on it.
+- Changing what niwa's background-session provisioning runs or in what order.
+  It goes through the same code, and keeps today's behaviour.
+- The general case of half-provisioned instances that niwa's listing and
+  cleanup can't see after a failed or interrupted create (issues #303 and
   #516). This feature keeps its own partial workspaces visible; it doesn't fix
   the others.
 - The race between concurrent unnamed creates over instance numbers (#548),
   and provisioning speed and mirrors (#567, #571). They touch the same code but
   are separate problems.
-- Progress for other long-running commands such as `niwa apply` or
-  `niwa dispatch`. They can adopt the same form later.
+- Progress for niwa's other long-running operations, such as refreshing a
+  workspace or launching a background session. They can adopt the same form
+  later.
 - Any particular front end. The output is for any program.
 
 ## Open Questions
