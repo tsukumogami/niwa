@@ -146,9 +146,10 @@ niwa doesn't:
 - put `enabledPlugins` or `extraKnownMarketplaces` in the settings documents
   it writes into the instance.
 
-Declared plugins are therefore neither installed nor enabled, and a worker
-doesn't get them. A plugin a worker needs goes in `plugin_dirs` of the launch
-environment instead.
+Declared plugins are therefore neither installed nor enabled, and niwa doesn't
+yet hand them to the worker as plugin directories either, so a worker doesn't
+get them. Until it does, a plugin a worker needs goes in `plugin_dirs` of the
+launch environment.
 
 Turning the setting on doesn't undo what niwa wrote before. Trusted-folder
 entries and plugin records from earlier runs stay where they are, and the
