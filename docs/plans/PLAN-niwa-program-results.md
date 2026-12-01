@@ -49,8 +49,8 @@ The work lands as two pull requests in tsukumogami/niwa. Group `core`
 (Issues 1 to 9) touches none of the files the open pull request niwa#591
 changes and doesn't wait on it. Group `dispatch` (Issues 10 and 11) edits
 `internal/cli/dispatch.go` and registers functional steps in
-`test/functional/suite_test.go`, so it sits behind the gate
-`niwa-591-merged` and is written against that pull request's merged state.
+`test/functional/suite_test.go`, so it waited for niwa#591 to merge (it did,
+as b98b0db9) and is written against that pull request's merged state.
 
 Each `--json` issue records the flagless command's standard output, standard
 error and exit codes in golden tests in its first commit, against the
@@ -322,13 +322,8 @@ missing. Issue 5 also updates `docs/guides/ephemeral-session-instances.md`.
 
 **Dependencies**: Issue 1
 
-### Gate: niwa-591-merged
-
-**After**: Issue 1
-
-**Before**: Issue 10, Issue 11
-
-**Condition**: pull request tsukumogami/niwa#591 has merged to main.
+Group `dispatch` waited on pull request tsukumogami/niwa#591, which merged to
+main as b98b0db9, so that wait is met.
 
 ### Issue 10: feat(cli): add --json to niwa dispatch
 
@@ -397,7 +392,7 @@ graph TD
         I8["8: --json on retask"]
         I9["9: --json on resume"]
     end
-    subgraph dispatch["Group dispatch, after niwa-591-merged"]
+    subgraph dispatch["Group dispatch"]
         I10["10: --json on dispatch"]
         I11["11: functional scenarios"]
     end
@@ -435,13 +430,13 @@ graph TD
 
 **Legend**: Green = done, Blue = ready, Yellow = blocked
 
-The gate `niwa-591-merged` isn't a node: it holds both Group dispatch issues
-until pull request tsukumogami/niwa#591 has merged to main.
+Both Group dispatch issues waited on pull request tsukumogami/niwa#591, which
+merged to main as b98b0db9.
 
 ## Implementation Sequence
 
 **Critical path:** Issue 1, Issue 3, Issue 6, Issue 7, Issue 11.
-That's five issues, plus the external wait on niwa#591 before Issues 10 and 11.
+That's five issues. The wait on niwa#591 before Issues 10 and 11 is met.
 
 **Merge order:** the `core` pull request (Issues 1 to 9) merges first. The
 `dispatch` pull request (Issues 10 and 11) opens once niwa#591 has merged and
@@ -453,5 +448,5 @@ the `core` pull request is in, and merges last.
 - After Issue 1: Issues 6 and 9; Issue 8 once Issue 2 is also done.
 - After Issue 6: Issues 3 and 7.
 - After Issues 2 and 3: Issues 4 and 5.
-- After Issue 1 and the gate: Issue 10.
-- After Issues 4 to 10 and the gate: Issue 11.
+- After Issue 1: Issue 10.
+- After Issues 4 to 10: Issue 11.
