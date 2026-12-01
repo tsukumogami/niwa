@@ -14,8 +14,6 @@ goals: |
   sessions through niwa's own commands and read every answer, refusals
   included, in one versioned form. People at a terminal see exactly what they
   see today, and the existing machine-readable listings keep their shapes.
-absorbed:
-  - docs/briefs/BRIEF-niwa-program-results.md
 ---
 
 # PRD: Program-readable session results
@@ -23,8 +21,6 @@ absorbed:
 ## Status
 
 Done
-
-Absorbed [BRIEF-niwa-program-results](docs/briefs/BRIEF-niwa-program-results.md); carried in Absorbed Brief.
 
 ## Absorbed Brief
 
@@ -207,9 +203,9 @@ These terms carry the requirements below.
 - **R5. Refusal shape.** When the parseable form was asked for and the command
   refuses, it prints a refusal document on standard output carrying what was
   asked for (the session target or folder as given; for dispatch, which takes
-  no target, the workspace in scope), a reason word from the published set that
-  programs branch on, and human-readable detail that isn't part of the
-  contract. The human refusal line still goes to standard error.
+  no target, nothing, since the prompt is never echoed), a reason word from the
+  published set that programs branch on, and human-readable detail that isn't
+  part of the contract. The human refusal line still goes to standard error.
 - **R6. Exit codes.** A success exits 0, and so does a request that finds its
   work already done (a session already stopped, a record already gone). A
   refusal exits 1. On the commands this PRD adds, a usage error (a missing or
@@ -285,7 +281,11 @@ These terms carry the requirements below.
   session was in before (mid-turn, idle, waiting on a person, or stopped),
   whether niwa issued a stop, and whether niwa saw the stop take effect. A
   stopped session gives a success with no stop issued. A session that's
-  mid-turn or waiting on a person is stopped like an idle one.
+  mid-turn or waiting on a person is stopped like an idle one. The design
+  (Decision 3, "How stop and cleanup are built") gives the last fact no field
+  of its own: a stop that hasn't taken effect within the settle bound refuses,
+  as the next requirement asks, so a success with a stop issued always means
+  niwa saw it take effect.
 - **R19. Stop refuses what it can't do safely.** Stop refuses, with a distinct
   reason word for each, when another session shares the short id it would stop
   by, when the session's state can't be read, when the session's agent has no
@@ -431,7 +431,8 @@ These terms carry the requirements below.
 - [ ] With the parseable form asked for, a refusal from dispatch, retask and
   resume prints a refusal document on standard output and a human line on
   standard error, and exits with the same code as the same refusal without the
-  flag; a dispatch refusal names the workspace in scope as what was asked for.
+  flag; a dispatch refusal's record of what was asked for is empty, since the
+  prompt is never echoed.
 - [ ] retask, resume, stop and cleanup given a target that matches nothing all
   print the reason word retask publishes for an unknown target; given a target
   that matches two sessions, they all print the word retask publishes for an
