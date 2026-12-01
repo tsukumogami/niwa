@@ -1016,6 +1016,59 @@ func TestCleanupLossesLeaveOutAnUnprintableRepoName(t *testing.T) {
 	}
 }
 
+// A linked worktree with changes is dirty work whose detail lists the
+// changes, not a scan-error; one the scan couldn't read stays a scan-error.
+func TestCleanupWorktreeLossesNameTheChanges(t *testing.T) {
+	findings := []workspace.RepoScan{
+		{Name: "wt", Skipped: "the worktree has changes: ?? notes.txt"},
+		{Name: "locked", Skipped: "a worktree niwa won't remove on its own (locked); it goes with the instance directory"},
+	}
+	listed := map[string][]string{"wt": {"?? notes.txt"}}
+	losses := cleanupWorktreeLosses(findings, listed)
+	want := []clidoc.Loss{
+		{Repo: "wt", Kind: string(workspace.LossWorkingTreeDirty), Detail: "the worktree has changes: ?? notes.txt"},
+		{Repo: "locked", Kind: string(workspace.LossScanError), Detail: cleanupScanErrorDetail},
+	}
+	if len(losses) != len(want) {
+		t.Fatalf("losses = %+v, want %+v", losses, want)
+	}
+	for i := range want {
+		if losses[i] != want[i] {
+			t.Errorf("loss %d = %+v, want %+v", i, losses[i], want[i])
+		}
+	}
+}
+
+// A file left in a linked worktree refuses unpushed-work with a dirty loss in
+// that worktree naming the file, and nothing is removed.
+func TestCleanupRefusesADirtyLinkedWorktree(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	scanFileRemotes(t)
+	_, wt := workspaceWorktreeInstance(t, f.root, tgtAlpha.instanceName, "wt")
+	writeTestFile(t, filepath.Join(wt, "notes.txt"), "not committed\n")
+
+	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupUnpushedWork)
+	var found bool
+	for _, l := range doc.Losses {
+		if l.Repo != "wt" {
+			continue
+		}
+		if l.Kind != string(workspace.LossWorkingTreeDirty) || !strings.Contains(l.Detail, "notes.txt") {
+			t.Errorf("worktree loss %+v, want dirty naming notes.txt", l)
+		}
+		found = true
+	}
+	if !found {
+		t.Fatalf("losses = %+v, want a dirty loss in wt", doc.Losses)
+	}
+	if _, err := os.Lstat(filepath.Join(wt, "notes.txt")); err != nil {
+		t.Errorf("the worktree lost its file: %v", err)
+	}
+	assertCleanupKeptAll(t, f, tgtAlpha)
+}
+
 // cleanupHasLoss reports whether losses holds one of kind in repo.
 func cleanupHasLoss(losses []clidoc.Loss, repo, kind string) bool {
 	for _, l := range losses {

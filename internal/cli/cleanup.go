@@ -542,8 +542,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		if err != nil {
 			return refuse(retaskStateUnknown, "the unpushed-work scan of the worktrees in instance %s couldn't finish", c.InstanceName)
 		}
-		scan.Repos = append(scan.Repos, findings...)
-		losses = cleanupLosses(scan)
+		losses = append(cleanupLosses(scan), cleanupWorktreeLosses(findings, worktrees.listed)...)
 		if len(losses) > 0 && !p.discard {
 			detail := fmt.Sprintf("instance %s holds work that isn't pushed; nothing was removed. Pass --%s to remove it anyway", c.InstanceName, cleanupDiscardUnpushedFlag)
 			return cleanupResult{}, cleanupRefuseWith(target, cleanupUnpushedWork, detail, cleanupVerbFound, losses, nil)
@@ -708,8 +707,39 @@ func cleanupLosses(scan workspace.InstanceScan) []clidoc.Loss {
 			out = append(out, loss)
 		}
 		if r.Skipped != "" {
-			out = append(out, clidoc.Loss{Repo: repo, Kind: string(workspace.LossScanError), Detail: "the scan couldn't confirm it holds nothing unpushed"})
+			out = append(out, clidoc.Loss{Repo: repo, Kind: string(workspace.LossScanError), Detail: cleanupScanErrorDetail})
 		}
+	}
+	return out
+}
+
+// cleanupScanErrorDetail is the detail of a scan-error loss cleanup writes for
+// a repository or worktree the scan couldn't read.
+const cleanupScanErrorDetail = "the scan couldn't confirm it holds nothing unpushed"
+
+// cleanupWorktreeLosses is the linked worktrees' part of the scan as losses.
+// A worktree whose status lists changes is dirty work, with the changed
+// entries (listed, keyed by the worktree's path in the instance) as its
+// detail; a worktree the scan couldn't read or that niwa won't remove on its
+// own is a scan-error. Names and entries that fail clidoc.Clean are left out,
+// as in cleanupLosses.
+func cleanupWorktreeLosses(findings []workspace.RepoScan, listed map[string][]string) []clidoc.Loss {
+	var out []clidoc.Loss
+	for _, f := range findings {
+		repo, ok := clidoc.Clean(f.Name)
+		if !ok {
+			repo = ""
+		}
+		entries := listed[f.Name]
+		if len(entries) == 0 {
+			out = append(out, clidoc.Loss{Repo: repo, Kind: string(workspace.LossScanError), Detail: cleanupScanErrorDetail})
+			continue
+		}
+		loss := clidoc.Loss{Repo: repo, Kind: string(workspace.LossWorkingTreeDirty)}
+		if v, ok := clidoc.Clean("the worktree has changes: " + strings.Join(entries, ", ")); ok {
+			loss.Detail = v
+		}
+		out = append(out, loss)
 	}
 	return out
 }
