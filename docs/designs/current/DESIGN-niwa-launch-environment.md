@@ -368,8 +368,9 @@ file of its own were both open.
 `.niwa/launch-plugins.json` carries a schema line and is written atomically by
 apply only when the setting is on, and removed by apply when it's off. It
 gets the launch record's protections: written at 0600, checked for owner and
-mode on read, every root required, after symlinks are resolved, to sit
-under the instance root, and each root's manifest required to name the
+mode on read, every root required, as written, to sit under the instance
+root (a link there may point into niwa's own store under `~/.niwa`, so the
+check doesn't resolve links), and each root's manifest required to name the
 plugin the file says it is. Every copy already lives there: niwa's own at
 `.niwa/plugin/niwa`, a github marketplace's under `.niwa/`, and a `repo:`
 marketplace in the instance's clone of that repo. Dispatch decides whether to
@@ -648,7 +649,8 @@ neither `/opt/tools/bin-other` nor an added tail gets through, and a record
 with no environment admits exactly what it admits today. The record is a
 0600 file in a 0700 directory with owner and mode checks on read.
 `.niwa/launch-plugins.json` is treated the same way, its roots must sit under
-the instance root once symlinks are resolved, and each root's manifest must
+the instance root as written (links aren't resolved, so a link the same user
+plants there is followed), and each root's manifest must
 name the plugin the file lists. The input file, when it isn't `-`, and every
 `plugin.json` must be regular files, so a FIFO or a device can't stall the
 check.

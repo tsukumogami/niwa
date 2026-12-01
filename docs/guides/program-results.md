@@ -593,7 +593,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `detach-required` | dispatch | `--json` was given without `--detach`; dispatch created nothing |
 | `session-unknown` | dispatch | The worker was launched but niwa couldn't identify its session; the refusal's `session` names the dispatch id and the instance, which the rollback has already removed unless it said on standard error that it kept it |
 | `disk-floor` | dispatch | Free disk on the workspace's volume is under this machine's launch floor; dispatch created nothing |
-| `environment-unusable` | dispatch | The `--environment` document, or a PATH or plugin directory it names, can't be used, or the agent can't carry one; dispatch created nothing |
+| `environment-unusable` | dispatch, resume, retask | The `--environment` document, a PATH or plugin directory it names or the launch record holds, or a declared plugin's copy can't be used, or the agent can't carry one; dispatch's rollback removes any instance it made, and resume and retask restore, launch and wake nothing |
 | `global-config-unreadable` | workspace list, sessions | niwa's global config can't be read |
 | `global-config-invalid` | workspace list, sessions | niwa's global config doesn't parse |
 | `folder-missing` | workspace check | The folder doesn't exist or isn't a directory |
