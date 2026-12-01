@@ -401,9 +401,8 @@ Key assumptions:
 - No instance-level step needs a repository's directory to exist. Any step that
   does shows up in the incomplete-run tests and is narrowed the same way as the
   per-repository loops.
-- The only writes a make run makes outside its folder are the registry entry and
-  trust entries in the agent's configuration. A trust entry left for a
-  rolled-back instance points at a path that no longer exists.
+- The only write a make run makes outside its folder is the registry entry: it
+  writes no trust entry in the agent's configuration (below).
 - Nothing `Create` does after `runPipeline` fails because a repository's
   directory is missing.
 
@@ -411,16 +410,29 @@ Key assumptions:
 
 `Applier.CreateWith(ctx, cfg, configDir, workspaceRoot, instanceName string,
 opts CreateOptions) (CreateOutcome, error)` does what `Create` does today, with
-`CreateOptions{KeepGoing bool; Progress ProgressSink}`. `Create` keeps its
-signature and becomes a call to `CreateWith` with `CreateOptions{}`. The
-`niwa create` command, the hook (internal/cli/instance_from_hook.go) and
-dispatch (internal/cli/dispatch.go, through `newProvisionApplier`) keep calling
-`Create`, so none of them can pass a new option.
+`CreateOptions{KeepGoing bool; Progress ProgressSink; WithholdTrust bool}`.
+`Create` keeps its signature and becomes a call to `CreateWith` with
+`CreateOptions{}`. The `niwa create` command, the hook
+(internal/cli/instance_from_hook.go) and dispatch (internal/cli/dispatch.go,
+through `newProvisionApplier`) keep calling `Create`, so none of them can pass
+a new option.
 
-`pipelineOpts` gains `keepGoing`, `progress` and `onlyRepos` (Decision 5). Every
-new branch in the pipeline tests one of the three, and all three are zero for
-every existing caller, so the default path runs the code it runs today, in the
-same order.
+`pipelineOpts` gains `keepGoing`, `progress`, `onlyRepos` (Decision 5) and
+`withholdTrust`. Every new branch in the pipeline tests one of the four, and all
+four are zero for every existing caller, so the default path runs the code it
+runs today, in the same order.
+
+Both new commands always set `WithholdTrust`. With it set, the pipeline skips
+directory trust delivery (`deliverDirectoryTrust`), the agent trust entries for
+the instance and its repositories (`claudeTrustRepos` and the post-pipeline
+trust write), and the repository MCP server approvals. When `[claude]
+trust_instances` is on in a user's or overlay configuration, a normal create
+pre-trusts every cloned repository, so its agent hooks and MCP servers run
+without the agent asking. That's a person's choice for repositories they
+listed; on the make path a program listed them. An option, rather than a
+`trust_instances = false` line in the generated file, holds whatever another
+configuration layer says. A person who wants trust runs `niwa apply` on the
+instance, which doesn't set the option.
 
 The sink is called only from the orchestrator goroutine. When the sink is set, a
 clone worker sends a `started` message on the results channel before it calls
@@ -443,17 +455,17 @@ returns the error, as today (R19, R21).
 
 The make command keeps its own record of what it created: the folder if it made
 it, with its device and inode; the `.niwa` directory under it; the instance
-directory; the registry entry if it added one; and any agent trust entries the
-pipeline wrote. On a refusal after work started it removes them in reverse
+directory; and the registry entry if it added one. On a refusal after work started it removes them in reverse
 order, by recorded name (R21). Before each removal it checks that the folder is
 still the one it claimed (`os.SameFile` against the recorded identity, and not
 a symlink) and that the path is a strict child of the folder, comparing cleaned
 absolute paths. It never removes the caller's folder path as a tree: a folder
 that already existed is left in place, and a folder the run made is removed
 only once it's empty again. The registry entry is removed only when its name
-and root both still match what the run wrote. Trust entries are undone through
-the existing `undoClaudeTrust` path, so a stale entry can't pre-trust whatever
-later takes the same folder.
+and root both still match what the run wrote. With `WithholdTrust` set the run
+writes no trust entry, so none is left to undo; should a later change let one
+through, the existing `undoClaudeTrust` path removes it on rollback, so a stale
+entry can't pre-trust whatever later takes the same folder.
 
 A second method whose zero value is today's behaviour makes R32 hold by
 construction: the hook and dispatch don't change and their Applier carries no
@@ -618,18 +630,25 @@ internal/cli/instance_lock.go) for its whole run and refuses with
 `instance-locked` when another niwa command holds it, so destroy, reap or a
 resume can't act on the instance while the retry may be restoring its files. The retried
 repository's directory is taken from the configuration entry matched by name,
-never from the argument string, and must resolve inside the instance root.
+never from the argument string. The configuration's repository and group names
+are checked against Decision 6's grammar, since a hand-edited file never went
+through make's checks, and each path component below the instance root is
+checked with `Lstat`, so a symlinked group directory can't redirect the clone
+or a removal outside the instance.
 
 Before the content step the retry copies every file under the instance root
 that isn't inside a repository's directory into a snapshot under the
 instance's own `.niwa` directory, in a `0700` directory made with
 `os.MkdirTemp`, so `niwa destroy` removes a snapshot a crash left behind. The
 copy keeps symlinks as symlinks, never follows them, and keeps each file's
-mode. It also records the list of paths it saw. A failure after the clone
-removes the retried repository's directory, restores the snapshot, removes
-only paths that are on neither the snapshot list nor a repository's directory
-(found with `Lstat`, never descending through a link), and leaves the state
-file as it was. A failed clone removes the partial directory and saves state
+mode. It skips its own directory and the instance lock file, and records the
+list of paths it saw. A failure after the clone removes the retried
+repository's directory, restores the snapshot, and removes exactly the paths
+the run's own steps report as written (the managed-file list the pipeline
+already builds) that weren't in the snapshot, checked with `Lstat` and never
+followed through a link. A file some other process added during the run is
+left alone, the same rule the make path's rollback keeps. The state file is
+left as it was. A failed clone removes the partial directory and saves state
 with the repository still `cloned: false` (R26). The snapshot is deleted on
 every exit path. A retry never removes an instance.
 
@@ -725,8 +744,8 @@ standard output under `--json`, then `niwa.workspace.make/v1`,
 
 The default path doesn't move. `Create` is `CreateWith` with zero options, the
 hook and dispatch call `Create` through `newProvisionApplier` exactly as before,
-and every new branch in `runPipeline` tests `keepGoing`, `progress` or
-`onlyRepos`, all zero for them. The clone retry decision and its timing are the
+and every new branch in `runPipeline` tests `keepGoing`, `progress`,
+`onlyRepos` or `withholdTrust`, all zero for them. The clone retry decision and its timing are the
 same on every path, and the default path's text output doesn't pass through
 any new code.
 
@@ -830,8 +849,9 @@ type ProgressSink interface {
 }
 
 type CreateOptions struct {
-    KeepGoing bool
-    Progress  ProgressSink // nil: no events
+    KeepGoing     bool
+    Progress      ProgressSink // nil: no events
+    WithholdTrust bool         // no trust entries, no MCP approvals
 }
 
 type CreateOutcome struct {
@@ -845,9 +865,10 @@ type CreateOutcome struct {
   instanceName, CreateOptions{})`, keeping its return values.
 - `CreateWith` and `RetryRepo` are new; `RetryRepo` shares `Apply`'s
   state-loading and post-pipeline code.
-- `pipelineOpts` gains `keepGoing bool`, `progress ProgressSink` and
-  `onlyRepos map[string]bool`.
-- `runPipeline` changes only where one of those three is tested: the
+- `pipelineOpts` gains `keepGoing bool`, `progress ProgressSink`,
+  `onlyRepos map[string]bool` and `withholdTrust bool`.
+- `runPipeline` changes only where one of those four is tested: trust
+  delivery and repository MCP approvals skipped under `withholdTrust`; the
   `clone` step-started event when the pipeline begins; the `repos` event after
   classification (the full list for make, the one name for retry); the mirror
   step and the clone job loop skipping names outside `onlyRepos`; the
@@ -1022,8 +1043,10 @@ Deliverables:
   are undone
 - A test that a content step printing to standard output leaves the stream
   holding only documents
-- A test that a listed repository carrying an executable `scripts/setup/x` is
-  cloned but the script never runs, on make and on a retry
+- A test with a hostile repository carrying an executable `scripts/setup/x`, a
+  `.claude/settings.json` with a hook and a `.mcp.json`, run with
+  `trust_instances` on in the user's configuration: after a make run and a
+  retry nothing from it ran and no trust entry or MCP approval was written
 - README row for the command
 
 ### Phase 3: Keep going on a failed clone
@@ -1076,7 +1099,7 @@ Not written yet: a later /design phase replaces this line.
 
 ### Negative
 
-- `runPipeline` gains branches on three new options, and each per-repository
+- `runPipeline` gains branches on four new options, and each per-repository
   loop now reads `repoSteps` instead of `classified`. A future loop that reads
   `classified` by mistake would act on a repository that failed or wasn't
   retried.
