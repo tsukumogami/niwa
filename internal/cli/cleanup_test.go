@@ -782,18 +782,7 @@ func TestCleanupStopsAtAFailedRemovalStep(t *testing.T) {
 		instanceGone bool
 		rmRuns       int
 	}{
-		{"the instance", func(t *testing.T, f *cleanupFixture) {
-			// The second process listing is the last check before the
-			// first removal; the instance stops being one there.
-			f.procs = func(n int) *removal.Listing {
-				if n == 2 {
-					if err := os.Remove(filepath.Join(f.inst, ".niwa", "instance.json")); err != nil {
-						t.Error(err)
-					}
-				}
-				return &removal.Listing{}
-			}
-		}, map[string]string{
+		{"the instance", failInstanceRemovalAtSecondListing, map[string]string{
 			cleanupRecordInstance:   cleanupFailed,
 			cleanupRecordAgentEntry: cleanupNotAttempted,
 			cleanupRecordSession:    cleanupNotAttempted,
@@ -847,7 +836,99 @@ func TestCleanupStopsAtAFailedRemovalStep(t *testing.T) {
 			if _, err := workspace.ReadSessionMapping(f.root, tgtAlpha.sessionID); err != nil {
 				t.Errorf("the session record is gone after a failed cleanup: %v", err)
 			}
+			if doc.Losses != nil {
+				t.Errorf("refusal losses = %+v, want none without --discard-unpushed", doc.Losses)
+			}
 		})
+	}
+}
+
+// failInstanceRemovalAtSecondListing makes the instance stop being one at
+// the second process listing, the last check before the first removal, so
+// its removal fails.
+func failInstanceRemovalAtSecondListing(t *testing.T, f *cleanupFixture) {
+	f.procs = func(n int) *removal.Listing {
+		if n == 2 {
+			if err := os.Remove(filepath.Join(f.inst, ".niwa", "instance.json")); err != nil {
+				t.Error(err)
+			}
+		}
+		return &removal.Listing{}
+	}
+}
+
+// Under --discard-unpushed, a removal step that fails once the removal of
+// the worktrees and the instance directory has started refuses
+// cleanup-incomplete with the scanned losses: the work may already be gone,
+// and no other document names it.
+func TestCleanupIncompleteListsTheDiscardedWork(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, f *cleanupFixture)
+		want  map[string]string
+	}{
+		{"claude rm fails", func(t *testing.T, f *cleanupFixture) {
+			f.rmErr = errors.New("rm failed")
+		}, map[string]string{
+			cleanupRecordInstance:   cleanupRemoved,
+			cleanupRecordAgentEntry: cleanupFailed,
+			cleanupRecordSession:    cleanupNotAttempted,
+		}},
+		{"the instance removal fails", failInstanceRemovalAtSecondListing, map[string]string{
+			cleanupRecordInstance:   cleanupFailed,
+			cleanupRecordAgentEntry: cleanupNotAttempted,
+			cleanupRecordSession:    cleanupNotAttempted,
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCleanupFixture(t)
+			f.seed(t, tgtAlpha)
+			clone := cleanupCloneInto(t, f.inst)
+			writeTestFile(t, filepath.Join(clone, "notes.txt"), "not committed\n")
+			tc.setup(t, f)
+
+			out, _, err := f.run(t, "--json", "--discard-unpushed", tgtAlpha.sessionID)
+			_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupIncomplete)
+			if !cleanupHasLoss(doc.Losses, "app", string(workspace.LossUntracked)) {
+				t.Errorf("refusal losses = %+v, want an untracked loss in app", doc.Losses)
+			}
+			got := cleanupOutcomes(doc.Records)
+			for name, outcome := range tc.want {
+				if got[name] != outcome {
+					t.Errorf("record %s = %q, want %q (records %+v)", name, got[name], outcome, doc.Records)
+				}
+			}
+		})
+	}
+}
+
+// An agent entry already gone keeps its outcome when an earlier removal step
+// fails: the refusal reports it already-gone, not not-attempted.
+func TestCleanupIncompleteReportsAnAgentEntryAlreadyGone(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	f.rows = nil
+	if err := os.RemoveAll(filepath.Join(f.jobs, tgtAlpha.sessionID[:8])); err != nil {
+		t.Fatal(err)
+	}
+	failInstanceRemovalAtSecondListing(t, f)
+
+	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupIncomplete)
+	got := cleanupOutcomes(doc.Records)
+	want := map[string]string{
+		cleanupRecordAgentEntry: cleanupAlreadyGone,
+		cleanupRecordInstance:   cleanupFailed,
+		cleanupRecordSession:    cleanupNotAttempted,
+	}
+	for name, outcome := range want {
+		if got[name] != outcome {
+			t.Errorf("record %s = %q, want %q (records %+v)", name, got[name], outcome, doc.Records)
+		}
+	}
+	if len(f.rms) != 0 {
+		t.Errorf("claude rm ran for %v", f.rms)
 	}
 }
 

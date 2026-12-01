@@ -224,7 +224,9 @@ record. A removal step that fails stops there and refuses with
 `cleanup-incomplete`, whose `records` says what happened to each record. A
 failure removing the instance leaves the agent's entry and the session record
 in place (`not-attempted`), so the session is never left without its entry
-while its instance is still on disk.
+while its instance is still on disk. An agent entry cleanup had nothing to
+remove for reports its own outcome, `already-gone` or `not-applicable`,
+whichever step failed.
 
 Each `losses` entry:
 
@@ -236,8 +238,12 @@ Each `losses` entry:
 
 `--discard-unpushed` is a yes for whatever the scan finds at the time of the
 call, not only for the losses an earlier refusal listed: work committed
-between that refusal and the retry is discarded too, and this result is the
-only place it's named. Show `losses` to whoever asked for the cleanup.
+between that refusal and the retry is discarded too, and the document this
+call prints is the only place it's named. That's this result, or, when a
+removal step fails after the removal of the worktrees and the instance
+directory has started, the `cleanup-incomplete` refusal, which then carries
+the same `losses`: the work may already be gone even though the cleanup
+didn't finish. Show `losses` to whoever asked for the cleanup.
 
 ### niwa.workspace.list/v1
 
@@ -341,7 +347,7 @@ and makes no network call.
 | `request` | What you asked for, as you gave it, with the keys listed below. Always an object; a value niwa can't print safely is left out |
 | `reason` | A word from the closed set below |
 | `detail` | Human text; not part of the contract |
-| `losses` | `unpushed-work`: what a cleanup would lose, in the `losses` shape above |
+| `losses` | `unpushed-work`: what a cleanup would lose, in the `losses` shape above. `cleanup-incomplete` under `--discard-unpushed`, once the removal of the worktrees and the instance directory has started: the unpushed work the scan found, which may already be gone |
 | `records` | `cleanup-incomplete`: what happened to each record, in the `records` shape above |
 | `root` | `not-workspace-root`: the root of the workspace the folder is inside |
 
@@ -420,7 +426,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `instance-in-use` | cleanup | A live process is still using the instance |
 | `removal-gate` | cleanup | The workspace's before-removal gate refused |
 | `unpushed-work` | cleanup | The instance holds unpushed work; the refusal's `losses` lists it |
-| `cleanup-incomplete` | cleanup | A removal step failed partway through; the refusal's `records` says what happened to each record |
+| `cleanup-incomplete` | cleanup | A removal step failed partway through; the refusal's `records` says what happened to each record, and under `--discard-unpushed` its `losses` names the work the scan found |
 | `workspace-unknown` | stop, cleanup | The workspace named with `--workspace` isn't in the registry, or its root isn't usable |
 | `global-config-unreadable` | workspace list, sessions | niwa's global config can't be read |
 | `global-config-invalid` | workspace list, sessions | niwa's global config doesn't parse |

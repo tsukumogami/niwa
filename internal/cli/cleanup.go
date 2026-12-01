@@ -100,7 +100,9 @@ one that fails the check refuses with nothing removed too.
 Only once every check has passed does the removal run: the linked worktrees
 and the instance directory, then the agent's entry, then the session record,
 which the workspace's on-reap command settles. A removal step that fails
-stops there, and the refusal says what happened to each record. The launch
+stops there, and the refusal says what happened to each record and, under
+--discard-unpushed once the instance's removal has started, lists the work
+the scan found, which may already be gone. The launch
 record, the lineage entry, the authority copy and the transcript are kept.
 
 --json prints one niwa.cleanup/v1 document on success and one niwa.refusal/v1
@@ -425,7 +427,9 @@ func cleanupSharedCheck(c sessionCandidate, target string) ([]string, error) {
 // passed does the removal run: the linked worktrees and the instance
 // directory, then the agent's entry through the guarded claude rm, then the
 // session record. A removal step that fails stops there and refuses
-// cleanup-incomplete, with every record's outcome.
+// cleanup-incomplete, with every record's outcome and, when --discard-unpushed
+// was given and the removal of the worktrees and the instance directory had
+// started, the unpushed work the scan found.
 func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, target string, p cleanupPlan, errOut io.Writer) (cleanupResult, error) {
 	refuse := func(state, format string, args ...any) (cleanupResult, error) {
 		return cleanupResult{}, workerRefuse(verbCleanup, target, state, format, args...)
@@ -509,55 +513,72 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		}
 	}
 
-	records := []clidoc.RecordOutcome{
-		{Name: cleanupRecordAgentEntry, Outcome: cleanupNotAttempted},
-		{Name: cleanupRecordInstance, Outcome: cleanupNotAttempted},
-		{Name: cleanupRecordSession, Outcome: cleanupNotAttempted},
+	// The three records the removal acts on, each starting from what the
+	// checks already know: an agent entry claude rm won't remove has its
+	// outcome (already-gone or not-applicable) from the start, so a failure
+	// at an earlier step reports it as it is rather than as not attempted.
+	entry := clidoc.RecordOutcome{Name: cleanupRecordAgentEntry, Outcome: cleanupNotAttempted}
+	if !p.removeEntry {
+		entry.Outcome = p.entryOutcome
 	}
-	incomplete := func(i int, reason string) (cleanupResult, error) {
-		records[i].Outcome = cleanupFailed
-		records[i].Reason = reason
-		detail := fmt.Sprintf("cleanup stopped at the %s: %s", records[i].Name, reason)
-		return cleanupResult{}, cleanupRefuseWith(target, cleanupIncomplete, detail, nil, append(records, cleanupKeptRecords()...))
+	instance := clidoc.RecordOutcome{Name: cleanupRecordInstance, Outcome: cleanupNotAttempted}
+	session := clidoc.RecordOutcome{Name: cleanupRecordSession, Outcome: cleanupNotAttempted}
+	records := func() []clidoc.RecordOutcome {
+		return append([]clidoc.RecordOutcome{entry, instance, session}, cleanupKeptRecords()...)
+	}
+
+	// discarding is set once the removal of the worktrees and the instance
+	// directory has started under --discard-unpushed. From then on the
+	// scanned work may already be gone, so a cleanup-incomplete refusal
+	// lists it as the result would: no other document names it.
+	discarding := false
+	incomplete := func(failed *clidoc.RecordOutcome, reason string) (cleanupResult, error) {
+		failed.Outcome = cleanupFailed
+		failed.Reason = reason
+		detail := fmt.Sprintf("cleanup stopped at the %s: %s", failed.Name, reason)
+		var discarded []clidoc.Loss
+		if discarding {
+			discarded = losses
+		}
+		return cleanupResult{}, cleanupRefuseWith(target, cleanupIncomplete, detail, discarded, records())
 	}
 
 	// The worktrees, already rechecked, and the instance directory come
 	// first, so a removal there that fails leaves the agent's entry and the
 	// session record in place with the instance.
 	if p.onDisk {
+		discarding = p.discard
 		if err := worktrees.removeChecked(errOut); err != nil {
-			return incomplete(1, "a worktree in the instance couldn't be removed, so the instance was kept")
+			return incomplete(&instance, "a worktree in the instance couldn't be removed, so the instance was kept")
 		}
 		if err := workspace.DestroyInstance(root, dir, workspace.WithDestroyReporter(workspace.NewReporter(errOut))); err != nil {
-			return incomplete(1, "the instance directory couldn't be removed")
+			return incomplete(&instance, "the instance directory couldn't be removed")
 		}
-		records[1].Outcome = cleanupRemoved
+		instance.Outcome = cleanupRemoved
 	} else {
-		records[1].Outcome = cleanupAlreadyGone
+		instance.Outcome = cleanupAlreadyGone
 	}
 
 	// The agent's entry. claude rm takes the short id the session record
 	// holds, never the target as given; its output is never shown.
 	if p.removeEntry {
 		if _, err := removeClaudeSessionFunc(withRemovalSession(ctx, c.SessionID), c.ShortID); err != nil {
-			return incomplete(0, fmt.Sprintf("claude rm %s didn't remove the session's entry", c.ShortID))
+			return incomplete(&entry, fmt.Sprintf("claude rm %s didn't remove the session's entry", c.ShortID))
 		}
-		records[0].Outcome = cleanupRemoved
-	} else {
-		records[0].Outcome = p.entryOutcome
+		entry.Outcome = cleanupRemoved
 	}
 
 	// The session record, settled by the workspace's on-reap command.
 	switch {
 	case c.Mapping == nil:
-		records[2].Outcome = cleanupAlreadyGone
+		session.Outcome = cleanupAlreadyGone
 	case settleSessionRecord(root, errOut, *c.Mapping):
-		records[2].Outcome = cleanupRemoved
+		session.Outcome = cleanupRemoved
 	default:
-		return incomplete(2, "the workspace's on-reap command didn't succeed, so the session record was kept for a later reap")
+		return incomplete(&session, "the workspace's on-reap command didn't succeed, so the session record was kept for a later reap")
 	}
 
-	return cleanupResult{Records: append(records, cleanupKeptRecords()...), Losses: losses}, nil
+	return cleanupResult{Records: records(), Losses: losses}, nil
 }
 
 // cleanupKeptRecords is the records cleanup never removes, each with why.
