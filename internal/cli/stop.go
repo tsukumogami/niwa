@@ -247,11 +247,29 @@ func stopSession(ctx context.Context, c sessionCandidate, target string) (stopOu
 		return refuse(retaskStateUnknown, "Claude Code lists session %s under short id %s, not %s", c.SessionID, obs.Row.ID, c.ShortID)
 	}
 
+	// settle waits for the stop to show in the listing. A row that comes back
+	// under another short id is no settled stop: niwa can't tell whether the
+	// session it stopped is the one now listed, so stop refuses with
+	// state-unknown rather than report success. A row that is gone counts as
+	// stopped.
 	settle := func() error {
-		list := func(ctx context.Context) ([]claudeSessionRow, error) { return listClaudeSessionsFunc(ctx) }
-		if waitSessionStopped(ctx, list, c.SessionID, c.ShortID, retaskSettleBound, retaskSettlePoll) == waitTimedOut {
+		var last []claudeSessionRow
+		list := func(ctx context.Context) ([]claudeSessionRow, error) {
+			rows, err := listClaudeSessionsFunc(ctx)
+			if err == nil {
+				last = rows
+			}
+			return rows, err
+		}
+		switch waitSessionStopped(ctx, list, c.SessionID, c.ShortID, retaskSettleBound, retaskSettlePoll) {
+		case waitTimedOut:
 			_, err := refuse(retaskSettleTimeout, "Claude Code still lists session %s as running %s after the stop", c.SessionID, retaskSettleBound)
 			return err
+		case waitGone:
+			if row, ok := findSessionRow(last, c.SessionID); ok && row.ID != c.ShortID {
+				_, err := refuse(retaskStateUnknown, "after the stop, Claude Code lists session %s under another short id, not %s, so niwa can't tell the stop took effect", c.SessionID, c.ShortID)
+				return err
+			}
 		}
 		return nil
 	}

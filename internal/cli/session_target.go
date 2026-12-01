@@ -133,19 +133,12 @@ func resolveSessionTarget(root, verb, arg string) (sessionCandidate, error) {
 		return sessionCandidate{}, workerRefuse(verb, arg, retaskUnknownTarget, "no session record or launch record names it")
 	case 1:
 	default:
-		var b strings.Builder
-		fmt.Fprintf(&b, "%d sessions match it:", len(matched))
+		matches := make([]sessionCandidate, 0, len(matched))
 		for _, i := range matched {
-			c := candidates[i]
-			fmt.Fprintf(&b, "\n  session %s: instance %s", c.SessionID, c.InstanceName)
-			if c.DispatchID != "" {
-				fmt.Fprintf(&b, ", dispatch %s", c.DispatchID)
-			}
-			if c.SessionName != "" {
-				fmt.Fprintf(&b, ", session name %s", c.SessionName)
-			}
+			matches = append(matches, candidates[i])
 		}
-		return sessionCandidate{}, workerRefuse(verb, arg, retaskAmbiguousTarget, "%s", b.String())
+		lines := ambiguousMatchLines(fmt.Sprintf("%d sessions match it:", len(matched)), matches)
+		return sessionCandidate{}, workerRefuse(verb, arg, retaskAmbiguousTarget, "%s", lines)
 	}
 
 	c := candidates[matched[0]]
@@ -157,6 +150,43 @@ func resolveSessionTarget(root, verb, arg string) (sessionCandidate, error) {
 		c.Launch = &rec
 	}
 	return c, nil
+}
+
+// unreadableValue stands in, in an ambiguous-target list, for a record value
+// that fails its field's format check.
+const unreadableValue = "(unreadable)"
+
+// ambiguousMatchLines is the ambiguous-target detail: header, then one line
+// per match naming its session id and instance name, and its dispatch id and
+// session name when the records hold them. Each value is the one
+// sessionIdentity passes, so a record value that fails clidoc.Clean or its
+// field's format check shows as unreadableValue and is never quoted.
+func ambiguousMatchLines(header string, matches []sessionCandidate) string {
+	var b strings.Builder
+	b.WriteString(header)
+	for _, c := range matches {
+		s := sessionIdentity(c)
+		fmt.Fprintf(&b, "\n  session %s: instance %s", checkedValue(c.SessionID, s.SessionID), checkedValue(c.InstanceName, s.InstanceName))
+		if c.DispatchID != "" {
+			fmt.Fprintf(&b, ", dispatch %s", checkedValue(c.DispatchID, s.DispatchID))
+		}
+		if c.SessionName != "" {
+			fmt.Fprintf(&b, ", session name %s", checkedValue(c.SessionName, s.SessionName))
+		}
+	}
+	return b.String()
+}
+
+// checkedValue is checked when the raw value passed its check, "(none)" when
+// there was no value, and unreadableValue otherwise.
+func checkedValue(raw, checked string) string {
+	switch {
+	case checked != "":
+		return checked
+	case raw == "":
+		return "(none)"
+	}
+	return unreadableValue
 }
 
 // joinSessionCandidates builds one candidate per session record, each joined

@@ -295,6 +295,8 @@ func TestResumeJSONRefusalsMatchFlagless(t *testing.T) {
 			case wantReason != "":
 			case c.cmdline:
 				wantReason = clidoc.ReasonUsage
+			case c.outside:
+				wantReason = clidoc.ReasonNotInWorkspace
 			default:
 				wantReason = clidoc.ReasonFailed
 			}
@@ -331,7 +333,7 @@ func TestResumeJSONReasonsAreDocumented(t *testing.T) {
 		}
 		printedBy[strings.Trim(cells[0], "| `")] = cells[1]
 	}
-	words := append([]string{clidoc.ReasonUsage, clidoc.ReasonFailed}, resumeRefusalWords...)
+	words := append([]string{clidoc.ReasonUsage, clidoc.ReasonFailed, clidoc.ReasonNotInWorkspace}, resumeRefusalWords...)
 	for _, w := range words {
 		cell, ok := printedBy[w]
 		if !ok {
@@ -451,6 +453,86 @@ func TestResumeJSONStrictReadRefusalNamesNoValue(t *testing.T) {
 type recordRefusalRun struct {
 	stdout, stderr string
 	code           int
+}
+
+// TestAmbiguousRecordsJSONLeavesUncheckedValuesOut makes the target name a
+// second launch record whose session id and instance name fail their format
+// checks, and runs retask and resume on it with and without --json. The
+// flagless refusal lists the records as they read, as it always has; under
+// --json standard error is the flagless run's, and the document's detail
+// lists the checked values only, the others as unreadableValue.
+func TestAmbiguousRecordsJSONLeavesUncheckedValuesOut(t *testing.T) {
+	const (
+		badSID  = "BAD-SID-SENTINEL-4q7r"
+		badInst = "bad/inst-sentinel-8t2w"
+	)
+	other := func(rec workspace.LaunchRecord) workspace.LaunchRecord {
+		rec.DispatchID = "9b1c2d3e-4f50-4a6b-8c7d-8e9fa0b1c2d3"
+		rec.SessionID = badSID
+		rec.InstanceName = badInst
+		return rec
+	}
+	verbs := []struct {
+		verb     string
+		jsonFlag string
+		run      func(t *testing.T, extra ...string) recordRefusalRun
+	}{
+		{verbRetask, retaskJSONFlag, func(t *testing.T, extra ...string) recordRefusalRun {
+			rf := newRetaskFixture(t, nil)
+			rf.writeRecord(t, other(rf.rec))
+			args := append(append([]string{}, extra...), resumeTestName, retaskTestPrompt)
+			stdout, stderr, code, _ := runRetaskCommandLine(t, args)
+			return recordRefusalRun{stdout: stdout, stderr: rf.normalizeGolden(stderr), code: code}
+		}},
+		{verbResume, resumeJSONFlag, func(t *testing.T, extra ...string) recordRefusalRun {
+			c := resumeGoldenCase{
+				name: "ambiguous-sentinel",
+				args: []string{resumeTestName},
+				before: func(t *testing.T, f *resumeFixture) {
+					f.writeRecord(t, other(f.record()))
+				},
+			}
+			f, stdout, stderr, code, _ := runResumeCase(t, c, extra...)
+			return recordRefusalRun{stdout: stdout, stderr: f.normalizeResumeGolden(stderr), code: code}
+		}},
+	}
+	for _, v := range verbs {
+		t.Run(v.verb, func(t *testing.T) {
+			var flagless recordRefusalRun
+			ok := t.Run("flagless", func(t *testing.T) {
+				flagless = v.run(t)
+				if flagless.code != 1 {
+					t.Fatalf("%s exited %d, want a refusal exiting 1; stderr %q", v.verb, flagless.code, flagless.stderr)
+				}
+				for _, bad := range []string{badSID, badInst} {
+					if !strings.Contains(flagless.stderr, bad) {
+						t.Fatalf("the flagless refusal doesn't list %q as the record reads: %q", bad, flagless.stderr)
+					}
+				}
+			})
+			if !ok {
+				return
+			}
+			t.Run("json", func(t *testing.T) {
+				got := v.run(t, "--"+v.jsonFlag)
+				if got.code != flagless.code || got.stderr != flagless.stderr {
+					t.Errorf("under --json: exit %d, stderr %q; without it: exit %d, stderr %q", got.code, got.stderr, flagless.code, flagless.stderr)
+				}
+				for _, bad := range []string{badSID, badInst} {
+					if strings.Contains(got.stdout, bad) {
+						t.Errorf("standard output carries the unchecked value %q: %q", bad, got.stdout)
+					}
+				}
+				doc := decodeRefusal(t, []byte(got.stdout))
+				if doc.Command != v.verb || doc.Reason != retaskAmbiguousTarget {
+					t.Errorf("command %q, reason %q; want %q, %q", doc.Command, doc.Reason, v.verb, retaskAmbiguousTarget)
+				}
+				if !strings.Contains(doc.Detail, "session "+resumeTestSessionID+": instance "+resumeTestInstance) || !strings.Contains(doc.Detail, unreadableValue) {
+					t.Errorf("detail = %q, want the checked record listed and the other's values shown as %s", doc.Detail, unreadableValue)
+				}
+			})
+		})
+	}
 }
 
 // TestRecordRefusalJSONLeavesRecordedValuesOut plants a distinctive value

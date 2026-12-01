@@ -228,7 +228,9 @@ func resolveWorkerTarget(cmd *cobra.Command, verb, arg string) (workerTarget, er
 		return workerTarget{}, fmt.Errorf("niwa: error: classifying working directory: %w", err)
 	}
 	if class.WorkspaceRoot == "" {
-		return workerTarget{}, fmt.Errorf("niwa: error: not inside a niwa workspace; run %s from within a workspace", verb)
+		// The text is the one these commands always printed; under --json
+		// the reason is not-in-workspace, the word stop and cleanup give.
+		return workerTarget{}, workspaceRefuse(clidoc.ReasonNotInWorkspace, "not inside a niwa workspace; run %s from within a workspace", verb)
 	}
 	root := class.WorkspaceRoot
 
@@ -700,15 +702,31 @@ func resolveLaunchRecord(root, verb, arg string) (workspace.LaunchRecord, error)
 		return workspace.LaunchRecord{}, workerRefuse(verb, arg, retaskUnknownTarget, "no launch record names it")
 	case 1:
 	default:
+		// The human text quotes each record as it reads; the document's
+		// detail lists only the values that pass their format checks.
+		header := fmt.Sprintf("%d launch records match it:", len(matches))
 		var b strings.Builder
-		fmt.Fprintf(&b, "%d launch records match it:", len(matches))
+		b.WriteString(header)
+		checked := make([]sessionCandidate, 0, len(matches))
 		for _, m := range matches {
 			fmt.Fprintf(&b, "\n  dispatch %s: instance %s, session %s", m.DispatchID, m.InstanceName, m.SessionID)
 			if m.SessionName != "" {
 				fmt.Fprintf(&b, ", session name %s", m.SessionName)
 			}
+			checked = append(checked, sessionCandidate{
+				SessionID:    m.SessionID,
+				DispatchID:   m.DispatchID,
+				SessionName:  m.SessionName,
+				InstanceName: m.InstanceName,
+			})
 		}
-		return workspace.LaunchRecord{}, workerRefuse(verb, arg, retaskAmbiguousTarget, "%s", b.String())
+		return workspace.LaunchRecord{}, &workerRefusal{
+			Verb:      verb,
+			Target:    arg,
+			State:     retaskAmbiguousTarget,
+			Detail:    b.String(),
+			DocDetail: ambiguousMatchLines(header, checked),
+		}
 	}
 	rec, err := workspace.ReadLaunchRecordChecked(root, matches[0].DispatchID)
 	if err != nil {

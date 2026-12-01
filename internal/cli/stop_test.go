@@ -570,6 +570,69 @@ func TestStopDoesNotQuoteAnUnsafeListedShortID(t *testing.T) {
 	}
 }
 
+// An ambiguous target's list quotes only the record values that pass their
+// format checks, for stop and cleanup alike: a session record whose session
+// id, instance name, dispatch id and session name all fail shows each as
+// unreadableValue, in the document and the human text.
+func TestAmbiguousTargetListLeavesUncheckedValuesOut(t *testing.T) {
+	const (
+		badSID  = "BAD-SID-SENTINEL"
+		badInst = "bad/inst-sentinel"
+		badDID  = "BAD-DID-SENTINEL"
+		badName = "bad;name;sentinel"
+	)
+	seed := func(t *testing.T, root string) {
+		t.Helper()
+		tgtSeed(t, root, tgtAlpha)
+		writeRawMapping(t, root, "zz-malformed", workspace.SessionMapping{
+			SessionID:    badSID,
+			InstanceName: badInst,
+			InstancePath: filepath.Join(root, "elsewhere"),
+			Agent:        string(agent.AgentClaude),
+			Handle:       tgtAlpha.handle,
+			SessionName:  badName,
+			DispatchID:   badDID,
+		})
+	}
+	check := func(t *testing.T, out string, err error) {
+		t.Helper()
+		wr := tgtRefusal(t, err)
+		if wr.State != retaskAmbiguousTarget {
+			t.Fatalf("refusal = %v, want ambiguous-target", err)
+		}
+		doc := decodeRefusal(t, []byte(out))
+		for _, bad := range []string{badSID, badInst, badDID, badName} {
+			if strings.Contains(out, bad) {
+				t.Errorf("the refusal document quotes the unchecked value %q: %s", bad, out)
+			}
+			if strings.Contains(wr.Error(), bad) {
+				t.Errorf("the refusal text quotes the unchecked value %q: %s", bad, wr.Error())
+			}
+		}
+		if !strings.Contains(doc.Detail, unreadableValue) || !strings.Contains(doc.Detail, "session "+tgtAlpha.sessionID+": ") {
+			t.Errorf("detail %q, want the checked session listed and the other's values shown as %s", doc.Detail, unreadableValue)
+		}
+	}
+	t.Run("stop", func(t *testing.T) {
+		f := newStopFixture(t)
+		seed(t, f.root)
+		out, err := f.run(t, "--json", tgtAlpha.handle)
+		check(t, out, err)
+		if len(f.stops) != 0 {
+			t.Errorf("claude stop ran for %v", f.stops)
+		}
+	})
+	t.Run("cleanup", func(t *testing.T) {
+		f := newCleanupFixture(t)
+		seed(t, f.root)
+		out, _, err := f.run(t, "--json", tgtAlpha.handle)
+		check(t, out, err)
+		if len(f.rms) != 0 {
+			t.Errorf("claude rm ran for %v", f.rms)
+		}
+	})
+}
+
 // A held lock refuses with concurrency and names the holder; nothing is
 // listed or stopped.
 func TestStopRefusesAHeldLock(t *testing.T) {
@@ -615,6 +678,47 @@ func TestStopRefusesAStopThatDoesntSettle(t *testing.T) {
 	assertStopRefused(t, nil, out, err, tgtAlpha.instanceName, retaskSettleTimeout)
 	if !slices.Equal(f.stops, []string{tgtAlpha.handle}) {
 		t.Errorf("claude stop ran for %v, want one stop of %s", f.stops, tgtAlpha.handle)
+	}
+}
+
+// A row that comes back under another short id after the stop is no settled
+// stop: stop refuses with state-unknown instead of reporting success, and
+// doesn't quote the new short id.
+func TestStopRefusesARowThatMovesShortIDAfterTheStop(t *testing.T) {
+	const moved = "ffffffff"
+	f := newStopFixture(t)
+	tgtSeed(t, f.root, tgtAlpha)
+	f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobIdle))
+	f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+	f.after = []claudeSessionRow{{ID: moved, SessionID: tgtAlpha.sessionID, PID: 42}}
+
+	out, err := f.run(t, "--json", tgtAlpha.instanceName)
+	wr := assertStopRefused(t, nil, out, err, tgtAlpha.instanceName, retaskStateUnknown)
+	if !slices.Equal(f.stops, []string{tgtAlpha.handle}) {
+		t.Errorf("claude stop ran for %v, want one stop of %s", f.stops, tgtAlpha.handle)
+	}
+	if !strings.Contains(wr.Error(), "under another short id") {
+		t.Errorf("refusal = %q, want it to say the session is listed under another short id", wr.Error())
+	}
+	if strings.Contains(out, moved) {
+		t.Errorf("the refusal document quotes the listed short id %q: %s", moved, out)
+	}
+}
+
+// A row that is gone after the stop counts as stopped.
+func TestStopCountsAGoneRowAsStopped(t *testing.T) {
+	f := newStopFixture(t)
+	tgtSeed(t, f.root, tgtAlpha)
+	f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobIdle))
+	f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+	f.after = nil
+
+	out, err := f.run(t, "--json", tgtAlpha.instanceName)
+	if err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	if doc := decodeStopDoc(t, out); doc.PriorState != stopPriorIdle || !doc.StopIssued {
+		t.Errorf("prior_state %q stop_issued %v, want idle true", doc.PriorState, doc.StopIssued)
 	}
 }
 

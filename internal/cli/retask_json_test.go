@@ -28,14 +28,14 @@ type retaskJSONDoc struct {
 }
 
 // wantRetaskReason is the reason a case's refusal document carries: its
-// state word, failed for the resolver's refusal and usage for the prompt and
-// argument-count errors.
+// state word, not-in-workspace for a working directory outside any workspace
+// and usage for the prompt and argument-count errors.
 func wantRetaskReason(c retaskGoldenCase) string {
 	switch {
 	case c.word != "":
 		return c.word
 	case c.outside:
-		return clidoc.ReasonFailed
+		return clidoc.ReasonNotInWorkspace
 	}
 	return clidoc.ReasonUsage
 }
@@ -170,7 +170,7 @@ func TestRetaskJSONRefusalsCoverEveryWord(t *testing.T) {
 			t.Errorf("state word %s isn't in the closed set of reasons", w)
 		}
 	}
-	for _, w := range []string{clidoc.ReasonUsage, clidoc.ReasonFailed} {
+	for _, w := range []string{clidoc.ReasonUsage, clidoc.ReasonNotInWorkspace} {
 		if !reasons[w] {
 			t.Errorf("no --json refusal case expects reason %s", w)
 		}
