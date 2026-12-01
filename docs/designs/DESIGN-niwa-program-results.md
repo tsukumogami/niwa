@@ -1006,7 +1006,7 @@ The reason set, with the commands that print each word:
 | `unknown-target`, `ambiguous-target` | retask, resume, stop, cleanup |
 | retask's other published state words, unchanged | retask |
 | `usage`, `failed` | every command |
-| `detach-required`, `session-unknown` | dispatch (added with `dispatch --json`) |
+| `detach-required`, `session-unknown`, `disk-floor` | dispatch (added with `dispatch --json`; `disk-floor` is the free-disk admission refusal, wrapped at dispatch's call site with its text unchanged) |
 | `agent-unsupported`, `short-id-shared`, `stop-failed`, `settle-timeout` | stop (`settle-timeout` is retask's word too) |
 | `state-unknown`, `concurrency`, `invalid-record` | stop, cleanup (`invalid-record` is retask's word too) |
 | `session-running`, `instance-shared`, `instance-in-use`, `removal-gate`, `unpushed-work`, `cleanup-incomplete` | cleanup |
