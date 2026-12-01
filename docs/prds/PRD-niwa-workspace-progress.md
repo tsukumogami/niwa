@@ -17,7 +17,8 @@ goals: |
   the program can later retry that one repository alone. Every existing
   command, and niwa's background-session provisioning, behaves exactly as it
   does today.
-upstream: docs/briefs/BRIEF-niwa-workspace-progress.md
+absorbed:
+  - docs/briefs/BRIEF-niwa-workspace-progress.md
 ---
 
 # PRD: niwa workspace progress
@@ -25,6 +26,39 @@ upstream: docs/briefs/BRIEF-niwa-workspace-progress.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-niwa-workspace-progress](docs/briefs/BRIEF-niwa-workspace-progress.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+The feature exists because programs, not only people, now make niwa
+workspaces: a desktop front end, an editor extension, a team's setup script.
+The brief framed the gap as one of shape rather than capability. niwa can
+already make a workspace, but only through two commands that take no list of
+repositories, report progress as text for a person, end in one unversioned
+object, and throw away the whole instance when one clone fails. For a
+workspace with many large repositories, one missing permission costs the whole
+setup. This document's Problem Statement states that in full.
+
+The outcome it asked for is a tool that hands niwa a name, repositories and a
+folder, fills a progress page from versioned fields, shows its user which
+repository failed and why while the rest finish, keeps the workspace it made
+where niwa can list and remove it, and later retries that one repository
+alone. People, scripts and niwa's own background-session provisioning see
+nothing change. That is this document's Goals. Its four journeys (a tool
+making a workspace and showing progress, one repository that can't be reached,
+retrying the one that failed, and nothing changing for existing callers) are
+the User Stories.
+
+Its boundary held the feature to a program-facing make, its versioned stream,
+per-repository failures that don't stop the others on that path only, a kept
+partial workspace niwa's own commands can see, a single-repository retry, and
+documenting the new output beside niwa's other parseable results. It pushed
+out any change to the existing commands' output or failure handling, any
+change to background-session provisioning, the general half-provisioned case
+(#303, #516), the instance-name race (#548), provisioning speed and mirrors
+(#567, #571), progress for other commands, and any particular front end. Those
+are this document's Requirements and Out of Scope.
 
 ## Problem Statement
 
