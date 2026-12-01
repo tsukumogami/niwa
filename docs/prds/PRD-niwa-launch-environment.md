@@ -74,7 +74,8 @@ that, and the person has no way to ask niwa not to.
   want to dispatch a worker naming my binaries directory and my plugin
   directories, so that the worker uses my matched copies and my hooks fire
   from its first prompt, while the person's own copies stay installed and
-  unused by this worker.
+  unused by this worker. An editor extension or a CI job that launches
+  workers has the same need.
 - As the same app, after the developer's machine restarts or I stop the
   worker to free resources, I want `niwa resume` or `niwa retask` to bring it
   back with the same tools, plugin copies and hooks, so that I never have to
@@ -93,113 +94,156 @@ that, and the person has no way to ask niwa not to.
 
 ## Requirements
 
+Terms used below. The **environment** is the pair of ordered lists a caller
+supplies: PATH directories and plugin directories. The person's **Claude
+Code configuration** is the user config file Claude Code reads
+(`$CLAUDE_CONFIG_DIR/.claude.json` when that variable is set, otherwise
+`~/.claude.json`) and Claude Code's config home (`$CLAUDE_CONFIG_DIR`, or
+`~/.claude`): its `settings.json` and its `plugins/` tree. **Instance trust**
+is the existing `[claude] trust_instances` workspace setting. The
+**leave-alone operations** are `niwa create`, `niwa apply`, `niwa reset`,
+`niwa destroy`, `niwa dispatch`, `niwa resume`, `niwa retask`, `niwa watch`
+and the session-start provisioner (`niwa instance from-hook`).
+
 ### Functional
 
-- **R1. Supply an environment at dispatch.** `niwa dispatch` accepts, as one
-  optional input, an ordered list of directories to put first on the
-  session's PATH and an ordered list of plugin directories for the session to
-  load. Either list may be empty. Hooks and an MCP tool server reach the
-  session by being declared inside a supplied plugin directory.
+- **R1. Supply an environment at dispatch.** `niwa dispatch` accepts one
+  optional input: a JSON document, read from a file the caller names on the
+  command line or from standard input, with exactly two fields, an ordered
+  list of directories to put first on the session's PATH and an ordered list
+  of plugin directories for the session to load. Either list may be empty or
+  left out. An environment whose two lists are both empty is the same as no
+  environment. Hooks and an MCP tool server reach the session by being
+  declared inside a supplied plugin directory. The flag and field names are
+  the design's to choose.
 - **R2. The environment holds from the first turn.** A session dispatched
-  with an environment finds the supplied directories ahead of every other
-  PATH entry, in the order given, and loads every supplied plugin. A supplied
-  plugin replaces a same-named plugin from the person's registry for that
-  session only. Hooks and MCP servers declared in a supplied plugin are
-  active from the session's first prompt.
+  with an environment has the supplied PATH directories at the front of its
+  PATH, in the order given, ahead of every other entry, including any niwa
+  adds; an entry that also appears later in the PATH stays there. Each
+  supplied plugin directory is passed to Claude Code as a plugin directory,
+  in the order given. A supplied plugin replaces a same-named plugin from the
+  person's registry for that session only. Hooks and MCP servers declared in
+  a supplied plugin are active from the session's first prompt.
 - **R3. The environment survives Claude Code's own resume.** The
-  environment is carried in values Claude Code saves with the job, so a
-  session the background supervisor brings back (a respawn, or a supervisor
-  restart followed by an attach) still has it.
+  environment is carried in values Claude Code saves with the job (the
+  settings document's `env` and the plugin directory flags), so a session the
+  background supervisor brings back (a respawn, or a supervisor restart
+  followed by an attach) still has it. This is established for Claude Code
+  2.1.332, the version niwa's other launch behavior is checked against.
 - **R4. `niwa resume` restores it.** niwa records the environment with the
   launch. `niwa resume` relaunches the session with the recorded PATH
-  directories and plugin directories, in the recorded order, without the
-  caller restating them.
-- **R5. `niwa retask` keeps it.** `niwa retask` accepts a session launched
-  with an environment and hands it the next task with the environment
-  intact.
-- **R6. The checks stay as strict as they are.** The checks `niwa resume`
-  and `niwa retask` run on a recorded launch keep refusing anything they
-  refuse today. A launch record that carries an environment admits exactly
-  that environment and nothing more; a record without one admits none.
+  directories and plugin directories, in the recorded order. Neither
+  `niwa resume` nor `niwa retask` takes an environment input.
+- **R5. `niwa retask` keeps it.** Today `niwa retask` refuses a session whose
+  saved Claude Code options carry a plugin directory. It accepts a session
+  launched with an environment, delivers the next task, and the session
+  carries the same environment afterwards.
+- **R6. The checks stay as strict as they are.** The settings and
+  saved-options checks `niwa resume` and `niwa retask` run on a recorded
+  launch keep refusing every case they refuse today. A record that carries an
+  environment admits exactly the recorded paths, compared as strings in
+  order, and nothing more; a record without one admits none.
 - **R7. Refuse a missing directory at dispatch.** When a supplied plugin
-  directory or PATH directory doesn't exist or isn't a directory, `niwa
-  dispatch` refuses before creating any instance, worktree, launch record or
-  session. The message names the directory, and the exit is non-zero.
-- **R8. Refuse a missing directory at resume and retask.** When a directory
-  recorded in the environment no longer exists, `niwa resume` and `niwa
-  retask` refuse before launching anything, naming the directory.
+  directory or PATH directory doesn't exist, isn't a directory, or can't be
+  read and searched by niwa's user (a symlink counts as what it points to),
+  `niwa dispatch` refuses before creating any instance, worktree, launch
+  record or session. The message names the directory, and the exit is
+  non-zero.
+- **R8. Refuse a missing directory at resume and retask.** When a PATH
+  directory or plugin directory recorded in the environment fails R7's test,
+  `niwa resume` and `niwa retask` refuse before launching anything, naming
+  the directory.
 - **R9. Refuse malformed input.** An environment input that can't be read,
-  doesn't parse, names an unknown field, holds a relative path, or holds a
-  path containing the PATH list separator (`:`), a control character or a NUL
-  byte is refused before anything is created, naming what's wrong.
+  isn't valid JSON, has a field other than the two lists, holds an empty or
+  relative path, holds a path containing `:` (the PATH list separator on the
+  systems niwa supports), a control character or a NUL byte, repeats a path
+  within one list, or names two plugin directories holding plugins of the
+  same name, is refused before anything is created, naming what's wrong.
 - **R10. Refuse an agent that can't carry it.** A dispatch that supplies an
   environment for an agent that has no way to carry PATH and plugin
   directories across its own resume (today, every agent but Claude Code) is
   refused before anything is created.
-- **R11. A reason a program can match on.** Under `--json`, every refusal in
-  R7 through R10, and the missing declared plugin in R13, is a
-  `niwa.refusal/v1` document carrying a reason word that is new to this
-  feature and documented in the program-results guide's reason-word table
-  with the same meaning text as the code's reason list. Existing reason words
-  and their wording don't change.
-- **R12. A workspace can leave the person's configuration alone.** A
-  workspace setting, off by default, makes every niwa operation in that
-  workspace (create, apply, reset, destroy, dispatch, resume, retask, watch,
-  and the session-start provisioner) leave the person's Claude Code
-  configuration unchanged: no marketplace registration or registry update,
-  no plugin install or update, no plugin record repair or prune, no install
-  of niwa's own plugin, no trust entry added or withdrawn, and no write to
-  the person's Claude Code settings. Turning the setting on doesn't undo
-  writes niwa made before it was on, because undoing them is itself a write.
-- **R13. That workspace's sessions still get its plugins.** With the setting
-  on, the plugins the workspace declares, and niwa's own plugin, are supplied
-  to each session niwa launches there as plugin directories, the same way R1
-  supplies a program's, and are kept through resume and retask by R3 to R5.
-  niwa takes them from copies it keeps itself, never from the person's plugin
-  registry. The instance's own Claude Code settings don't ask Claude Code to
-  fetch or install those plugins, so loading them can't write the person's
-  registry either. A declared plugin niwa can't provide as a local directory
-  fails the launch, naming the plugin, instead of starting a session without
-  it.
+- **R11. One reason a program can match on.** Under `--json`, every refusal
+  in R7 through R10, and the missing declared plugin in R13, is a
+  `niwa.refusal/v1` document whose `reason` is `environment-unusable`, a word
+  new to this feature. It's added to niwa's reason list
+  (`internal/clidoc/reasons.go`) and to the reason-word table in
+  `docs/guides/program-results.md` with the same meaning text in both.
+  Existing reason words and their meaning text don't change.
+- **R12. A workspace can leave the person's configuration alone.** A boolean
+  workspace setting in the `[claude]` section, off by default and settable in
+  the workspace config or its overlay the way instance trust is, makes every
+  leave-alone operation in that workspace leave the person's Claude Code
+  configuration unchanged: no marketplace registration or registry update, no
+  plugin install or update, no plugin record repair or prune, no install of
+  niwa's own plugin, no trust entry added or withdrawn, and no write to the
+  person's Claude Code settings. Turning the setting on doesn't undo writes
+  niwa made before it was on, because undoing them is itself a write. With
+  the setting off, every leave-alone operation writes exactly what it writes
+  today.
+- **R13. That workspace's Claude Code sessions still get its plugins.** With
+  the setting on, every Claude Code worker session niwa launches there gets
+  the plugins the workspace declares, and niwa's own plugin, as plugin
+  directories after any the caller supplied. They're recorded with the
+  launch and kept through resume and retask by R3 to R5. niwa takes them from
+  copies it keeps itself, made by create and apply as today, never from the
+  person's plugin registry, and never fetches one at launch. When the caller
+  supplies a plugin with the same name as a declared one, the caller's is
+  used and the declared one isn't passed. The instance's own Claude Code
+  settings name no plugin or marketplace for Claude Code to install, so
+  loading them can't write the person's registry either. A declared plugin,
+  or niwa's own, with no copy on disk at launch fails the dispatch before a
+  session starts, naming the plugin. Codex workers and review sessions get
+  their plugins the way they do today; R13 doesn't apply to them.
 - **R14. Conflicting settings are refused.** A workspace config that turns on
-  both the leave-alone setting and instance trust is refused as invalid,
-  naming both settings, because instance trust works only by writing the
-  person's configuration.
+  both the leave-alone setting and instance trust fails validation, with a
+  message naming both settings, because instance trust works only by writing
+  the person's configuration.
 - **R15. Nothing supplied, nothing changes.** With no environment supplied
   and the setting off, `niwa dispatch`, `niwa resume` and `niwa retask`
-  produce byte-identical Claude Code arguments, `--settings` document text,
-  launch record, standard output, standard error and exit codes to the
-  release before this feature.
+  produce the same Claude Code arguments, `--settings` document text,
+  launch record, standard output, standard error and exit codes as before
+  this feature, measured against the golden files committed before it, which
+  this feature leaves unchanged.
 - **R16. Older records still work.** A launch record written before this
   feature resumes and retasks as it does today.
 - **R17. Review sessions keep today's environment.** Sessions niwa starts to
-  review a worker's changes take no supplied environment, and their existing
-  refusal of plugin directories stays.
+  review a worker's changes take no supplied environment and no declared
+  plugin directories, and their existing refusal of plugin directories
+  stays. With the setting on, `niwa watch` still makes no write to the
+  person's configuration.
 
 ### Non-functional
 
-- **R18. Held by tests.** Golden tests pin R15's byte-identical outputs.
-  Functional scenarios cover a dispatch with an environment, a resume and a
-  retask that keep it, a missing directory refused at dispatch and at resume
-  with its reason word, and a leave-alone workspace whose Claude Code
-  configuration files are byte-identical before and after create, dispatch,
-  resume, apply, reset and destroy.
-- **R19. Documented.** A guide page under `docs/guides/` explains the
+- **R18. Held by tests.** Golden tests pin R15's outputs. Functional
+  scenarios cover a dispatch with an environment, a resume and a retask that
+  keep it, a missing directory refused at dispatch and at resume with its
+  reason word, and a leave-alone workspace whose Claude Code configuration is
+  byte-identical before and after each leave-alone operation.
+- **R19. Documented.** A guide page under `docs/guides/` has sections on the
   environment input, what resume and retask keep, the refusals and their
   reason word, and the workspace setting with its conflict with instance
-  trust; niwa's contributor guide index points at it.
+  trust; niwa's contributor guide index links it.
 
 ## Acceptance Criteria
 
-- [ ] A dispatch that supplies two PATH directories and one plugin directory
-  starts a session whose argument list and settings document put those PATH
-  directories first, in order, and load that plugin. (R1, R2)
-- [ ] A supplied plugin named like a plugin in the person's registry is the
-  one the session loads, and the person's registry is unchanged. (R2)
-- [ ] The settings document and arguments niwa passes carry the PATH
-  directories and plugin directories in the values Claude Code saves for a
-  background job (the settings document's `env` and the plugin directory
-  flags), not only in niwa's process environment. (R3)
+- [ ] A dispatch that supplies PATH directories `/a` and `/b` and one plugin
+  directory starts a session whose settings document's `env.PATH` begins
+  `/a:/b:` and whose arguments carry that plugin directory as a plugin
+  directory flag. (R1, R2)
+- [ ] A dispatch with two plugin directories passes them in the order
+  supplied, and a supplied PATH directory already on the person's PATH
+  appears first and again at its later position. (R2)
+- [ ] A dispatch whose environment omits both lists, or gives both empty,
+  produces the same arguments, settings document and launch record as a
+  dispatch with no environment. (R1, R15)
+- [ ] A supplied plugin with the same name as one in the person's registry
+  is passed as a plugin directory, and the person's registry file is
+  byte-identical after the dispatch. (R2)
+- [ ] The PATH directories appear in the settings document's `env` and the
+  plugin directories in the arguments, not only in niwa's process
+  environment. Survival across a live supervisor respawn is checked by the
+  manual probe, not by these tests. (R3)
 - [ ] `niwa resume` of a session dispatched with an environment relaunches it
   with the same PATH directories and plugin directories in the same order,
   with no environment input on the resume command line. (R4)
@@ -211,47 +255,61 @@ that, and the person has no way to ask niwa not to.
   carry one plugin directory more than it recorded is refused too. (R6)
 - [ ] A dispatch naming a plugin directory that doesn't exist exits non-zero,
   names the directory, and leaves no new instance, worktree, launch record
-  or session behind. The same holds for a missing PATH directory and for a
-  path that is a file. (R7)
-- [ ] Removing a recorded plugin directory and then running `niwa resume` or
-  `niwa retask` on that session exits non-zero, names the directory, and
-  launches nothing. (R8)
-- [ ] An environment input that is unreadable, not valid, holds an unknown
-  field, holds a relative path, or holds a path with `:`, a control
-  character or a NUL byte is refused before anything is created, with a
-  message naming the problem. (R9)
+  or session behind. The same holds for a missing PATH directory, a path
+  that is a file, a dangling symlink, and a directory niwa's user can't read.
+  (R7)
+- [ ] Removing a recorded plugin directory, or a recorded PATH directory, and
+  then running `niwa resume` or `niwa retask` on that session exits non-zero,
+  names the directory, and launches nothing. (R8)
+- [ ] Each of these environment inputs is refused before anything is
+  created, with a message naming the problem: an unreadable file, invalid
+  JSON, an unknown field, an empty path, a relative path, a path with `:`, a
+  path with a control character, a path with a NUL byte, a path repeated in
+  one list, and two plugin directories with the same plugin name. (R9)
 - [ ] A dispatch that supplies an environment to a Codex worker is refused
-  before anything is created. (R10)
-- [ ] Under `--json`, each refusal above prints a `niwa.refusal/v1` document
-  whose reason word appears in the code's reason list and in the
-  program-results guide's table with identical meaning text, and the guide's
-  page test passes. (R11)
-- [ ] In a workspace with the leave-alone setting on, the person's Claude
-  Code user config file, `~/.claude/settings.json` and `~/.claude/plugins/`
-  (excluding plugin data directories Claude Code itself creates) are
-  byte-identical before and after `niwa create`, `niwa apply`,
-  `niwa dispatch`, `niwa resume`, `niwa retask`, `niwa reset` and
-  `niwa destroy`. (R12)
-- [ ] In that workspace, a dispatched session loads every plugin the
-  workspace declares and niwa's own plugin from niwa's own copies, the
-  instance's Claude Code settings name no plugin or marketplace for Claude
-  Code to install, and a resume keeps the plugins. (R13)
-- [ ] In that workspace, a declared plugin niwa has no local copy of makes
-  the dispatch exit non-zero naming the plugin, and no session starts. (R13)
-- [ ] A workspace config that sets both the leave-alone setting and instance
-  trust fails config validation with a message naming both. (R14)
-- [ ] With no environment supplied and the setting off, golden tests show
-  the Claude Code arguments, settings document text and launch record are
-  byte-identical to the previous release's for dispatch, resume and retask,
-  and the existing functional suite passes unchanged. (R15, R18)
-- [ ] A launch record written by the previous release resumes and retasks
-  with no new output or refusal. (R16)
-- [ ] A review session started by niwa carries no supplied environment, and
-  a review asked to carry a plugin directory is refused as it is today.
-  (R17)
-- [ ] The guide page exists, covers the input, resume and retask, the
-  refusals and reason word, and the setting with its instance-trust
-  conflict, and niwa's contributor guide index links it. (R19)
+  before anything is created; a Codex dispatch with no environment behaves
+  as today. (R10)
+- [ ] Under `--json`, each refusal in the criteria for R7 to R10 and R13
+  prints a `niwa.refusal/v1` document with `reason` `environment-unusable`;
+  the word and identical meaning text appear in `internal/clidoc/reasons.go`
+  and in `docs/guides/program-results.md`, the existing reason-list and
+  guide-page tests pass, and no existing word or meaning text changed. (R11)
+- [ ] A workspace config that doesn't set the leave-alone setting runs every
+  leave-alone operation as today: the existing tests of plugin install,
+  record repair, marketplace reconcile, destroy prune and instance trust pass
+  unchanged. (R12)
+- [ ] In a workspace with the setting on, the person's user config file,
+  `settings.json` and `plugins/` tree (excluding the plugin data directories
+  Claude Code itself creates) are byte-identical before and after each
+  leave-alone operation. (R12, R18)
+- [ ] A workspace applied with instance trust on, then switched to the
+  leave-alone setting with trust off and applied again, keeps the earlier
+  trust entry in the user config file. (R12)
+- [ ] In that workspace, a dispatched Claude Code worker gets every declared
+  plugin and niwa's own plugin as plugin directories from niwa's copies,
+  after any the caller supplied, the instance's Claude Code settings name no
+  plugin or marketplace to install, and a resume keeps them. (R13)
+- [ ] In that workspace, a caller-supplied plugin with a declared plugin's
+  name is passed and the declared copy of that name isn't. (R13)
+- [ ] In that workspace, a declared plugin with no copy on disk, and a
+  missing copy of niwa's own plugin, each make the dispatch exit non-zero
+  naming the plugin, and no session starts. (R13)
+- [ ] A workspace config that sets both the leave-alone setting and
+  `trust_instances` fails validation with a message naming both; either one
+  alone validates. (R14)
+- [ ] With no environment supplied and the setting off, the golden files for
+  dispatch, resume and retask arguments, settings document and launch record
+  are unchanged and pass, and the existing functional suite passes
+  unchanged. (R15, R18)
+- [ ] A launch record fixture in the previous release's format resumes and
+  retasks with no new output or refusal. (R16)
+- [ ] A review session started by niwa carries no supplied environment and
+  no declared plugin directories, with the setting on or off, and a review
+  asked to carry a plugin directory is refused as it is today. (R17)
+- [ ] The guide page exists with a section for each of the input, resume and
+  retask, the refusals and reason word, and the setting with its
+  instance-trust conflict, and niwa's contributor guide index links it.
+  (R19)
 
 ## Out of Scope
 
@@ -262,9 +320,8 @@ that, and the person has no way to ask niwa not to.
   releases, or choosing which versions go together.
 - **The consuming program.** Its process, its record of sessions, and how it
   reads the hooks it attaches.
-- **Hooks or an MCP server outside a plugin directory.** Accepting them
-  directly as dispatch input is left to the design to weigh; these
-  requirements need only the plugin route.
+- **Hooks or an MCP server outside a plugin directory.** These requirements
+  don't need a direct route; the design may add one without changing them.
 - **Sessions niwa doesn't launch.** A session the person starts with Claude
   Code directly gets nothing from this. In a workspace with the setting on,
   such a session doesn't get the workspace's declared plugins either.
@@ -283,6 +340,12 @@ that, and the person has no way to ask niwa not to.
 - With the setting on, destroying an instance no longer prunes plugin records
   an earlier apply wrote for it, so records from before the setting was on
   stay until the person removes them.
+- Directories are checked once, before niwa creates anything. One removed
+  after that check and before Claude Code starts isn't caught by niwa.
+- A resumed session uses the plugin copies recorded at launch. If an apply
+  has since replaced the workspace's copy of a declared plugin and removed
+  the old one, the resume is refused under R8 rather than silently switched
+  to the new copy.
 - A session started with a first-read guard is refused by `niwa resume` and
   `niwa retask` today, because its settings carry hooks the resume check
   doesn't admit (issue #561). Supplying an environment doesn't change that;
@@ -296,18 +359,26 @@ that, and the person has no way to ask niwa not to.
   alternative was a separate dispatch input for hooks and MCP servers.
   Claude Code already loads both from a plugin directory and keeps plugin
   directories across a resume, so one route covers all three needs with one
-  thing to record and check. A direct route stays open for the design.
+  thing to record and check.
+- **The input is one JSON document, from a file or standard input.** Two
+  repeatable flags would also work, but a document lets the refusal rules
+  (unknown field, duplicates) apply to one thing and lets a program write it
+  once and reuse it.
 - **A missing PATH directory is refused too, not only a missing plugin
   directory.** A PATH entry that isn't there makes the session fall back to
   the person's tools without saying so, which is the failure this feature
   exists to remove.
-- **Paths must be absolute.** A relative path would resolve against whatever
-  directory a later resume runs in, so the recorded environment could mean
-  something different on resume than at dispatch.
-- **The setting covers every operation in the workspace, not only
-  dispatch.** Most writes to the person's configuration happen at create,
-  apply, reset and destroy; a setting that stopped only the dispatch-time
-  ones would leave the person's files changing anyway.
+- **Paths must be absolute and are compared as written.** A relative path
+  would resolve against whatever directory a later resume runs in, and
+  resolving symlinks at dispatch would record something other than what the
+  caller named.
+- **The caller's plugins win over the workspace's.** The caller is the one
+  that knows which copy its binaries match; a workspace default shouldn't
+  override it.
+- **The setting covers every leave-alone operation, not only dispatch.** Most
+  writes to the person's configuration happen at create, apply, reset and
+  destroy; a setting that stopped only the dispatch-time ones would leave the
+  person's files changing anyway.
 - **Turning the setting on doesn't clean up.** Withdrawing earlier trust
   entries or pruning earlier plugin records would write the very files the
   setting promises to leave alone, so the setting means "from now on" and the
@@ -317,4 +388,5 @@ that, and the person has no way to ask niwa not to.
   contradiction where it's cheap to fix.
 - **One new reason word for all environment refusals.** The message names
   the directory or the problem; a program needs one word to know the
-  environment it supplied was refused, and existing words aren't reworded.
+  environment it was launching with couldn't be used, and existing words
+  aren't reworded.
