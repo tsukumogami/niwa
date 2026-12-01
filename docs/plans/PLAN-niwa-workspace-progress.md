@@ -20,7 +20,7 @@ Active
 Two program-facing subcommands, `niwa workspace make` and `niwa workspace retry`,
 make a workspace from a name, a repository list and a folder. They stream
 versioned progress per step and per repository, keep the workspace when a clone
-fails (exit 3), and retry one repository later. All of it runs through
+fails (exit 7), and retry one repository later. All of it runs through
 zero-value-safe options on the existing create pipeline, so `niwa create`,
 `niwa apply`, the instance hook and dispatch behave exactly as before.
 
@@ -34,7 +34,7 @@ with a JSON Lines sink, and prints step and per-repository progress and then one
 files before `Create` becomes `CreateWith` with zero options. Later steps add,
 in order, refusals with rollback, the unattended run (no prompts, nothing from a
 listed repository runs, no trust written), keep-going with reason words and
-exit 3, and the retry command with its refusals and restore. The stream settles
+exit 7, and the retry command with its refusals and restore. The stream settles
 first and retry comes last, as the design orders it.
 
 ## Steps
@@ -53,7 +53,7 @@ first and retry comes last, as the design orders it.
 - [ ] The generated `<folder>/.niwa/workspace.toml` opens with a comment saying niwa wrote it from a repository list and that setup scripts are off, names the workspace `acme`, declares the `repos` group, and lists exactly the two given repositories, in order, each with its `url`, `group = "repos"` and `setup_dir = ""`; a fixture repository holding a `scripts/setup/` script that would write a marker file leaves no marker after the run.
 - [ ] Running `niwa list` from the folder after the run shows the instance `acme`.
 - [ ] `niwa init`, `niwa create` and `niwa create --json` produce output byte-identical to golden files recorded before `Create` was turned into a call to `CreateWith` with zero options, and a test fails if the instance hook or dispatch provisions through anything other than `Create` with zero options.
-- [ ] `docs/guides/program-results.md` documents the `niwa.workspace.make/v1` and `niwa.workspace.retry/v1` kinds and the progress kind's fields, the step, outcome and clone-reason sets, exit status 3, the new refusal reasons, and the reader rules; removing a word from any of those sets in the guide, or adding one to the package without the guide, makes `go test ./internal/clidoc/` fail.
+- [ ] `docs/guides/program-results.md` documents the `niwa.workspace.make/v1` and `niwa.workspace.retry/v1` kinds and the progress kind's fields, the step, outcome and clone-reason sets, exit status 7 (with a note that it was chosen because 3 to 6 already mean other things on other niwa commands), the new refusal reasons, and the reader rules; removing a word from any of those sets in the guide, or adding one to the package without the guide, makes `go test ./internal/clidoc/` fail.
 - [ ] The README's command table has a row for `niwa workspace make` pointing at the program-results guide.
 
 **Check**: Build the test binary with `make build-test`, then run the new scenario with `NIWA_TEST_BINARY=<worktree>/niwa-test NIWA_TEST_PATHS=features/workspace-make.feature go test -v ./test/functional/...`. The scenario sets up two repositories on the suite's local git server, runs `niwa workspace make --json --repo <fixture-a> --repo <fixture-b> acme <tmp-folder>`, and passes when standard output is the ordered `niwa.create.progress/v1` lines for `config`, `register`, `clone` and `content`, a `repo-finished` with `outcome` `cloned` for each repository, and a last `niwa.workspace.make/v1` line naming both; the exit is 0; and `niwa list` run from the folder shows `acme`. By hand, the same command against two local `git init` repositories with a commit each shows the same lines, and `<folder>/.niwa/workspace.toml` lists the two repositories with `setup_dir = ""`.
@@ -106,7 +106,7 @@ git never prompts on the make path, nothing from a listed repository runs, and n
 
 ### Step 4: make keeps the workspace when a clone fails
 
-A failed clone is reported with a reason word while the others finish, the run exits 3, and the kept instance shows in `niwa list` and is removed by `niwa destroy`.
+A failed clone is reported with a reason word while the others finish, the run exits 7, and the kept instance shows in `niwa list` and is removed by `niwa destroy`.
 
 ### Step 5: `niwa workspace retry` clones one failed repository
 

@@ -18,7 +18,7 @@ decision: |
   a progress sink and withheld agent trust. Retry runs the same pipeline
   narrowed to one repository, under the instance lock, restoring a snapshot of
   instance-level files on failure. Both print `niwa.create.progress/v1` lines
-  under `--json`, then one final result or refusal, and exit 0, 1, 2 or 3 for
+  under `--json`, then one final result or refusal, and exit 0, 1, 2 or 7 for
   incomplete. Failed clones get a reason word from git's kept error text, git
   runs with no prompts, and rollback removes only what the run recorded.
 rationale: |
@@ -221,7 +221,7 @@ Key assumptions:
 
 ```
 niwa workspace make  [--json] --repo <spec> [--repo <spec> ...] <name> <folder>
-niwa workspace retry [--json] <instance-path> <repo>
+niwa workspace retry [--json] [--workspace <root|name>] <instance> <repo>
 ```
 
 A `--repo` spec is either a bare URL or a keyed form,
@@ -259,8 +259,19 @@ is `<folder>/<name>`, the name `niwa create` gives a first instance. A person
 who runs `niwa init <name>`, pastes the same tables into the scaffold and runs
 `niwa create` gets the same workspace (R5, R6).
 
-The retry takes the instance's absolute path, which the make result prints as
-`instance_path`, and a repository name as the stream printed it (R23).
+The retry names its instance by name, which the make result prints as
+`instance_name`, and its repository by the name the stream printed (R23). The
+workspace is found the way `niwa stop` and `niwa cleanup` find it: from
+`--workspace`, which takes a registered root's absolute path or a registry name
+under the guide's existing rules, or else from the working directory. The
+instance name is matched exactly against the `instance_name` each of that
+workspace's instances records, the lookup `niwa destroy <name>` uses at a
+workspace root. A path is not accepted in the instance's place: every other
+niwa command that takes one instance by argument names it by name, and
+`niwa destroy` refuses a path, so the retry does the same rather than become the
+one command where a path works. A value holding a path separator matches no
+instance name and refuses with `instance-unknown`, whose detail says to pass the
+instance name.
 
 `--json` turns the stream on. That's the opt-in every other program-facing
 command uses, and the reserved kind's text already describes `--json` output.
@@ -271,8 +282,9 @@ the ordinary configuration makes the result a workspace a person can read, edit,
 `apply` and `create` from, with no new configuration surface: explicit
 `[repos.<name>]` entries with `url` and `group` are what `InjectExplicitRepos`
 already consumes. One repository per flag means a program never aligns parallel
-lists. An instance path needs no registry lookup and can't name the wrong
-workspace.
+lists. Naming the instance by name, inside a workspace found the usual way,
+keeps the retry consistent with the commands a program already calls, and the
+make result hands the program both the name and the root it needs to pass.
 
 #### Alternatives Considered
 
@@ -289,8 +301,12 @@ workspace.
 - **A retry flag on `niwa apply`**: apply has no stream, no incomplete status
   and different failure handling. Rejected because it would change what apply
   means.
-- **Naming the retry target by instance name plus `--workspace`**: two lookups
-  where the make result already hands back an absolute path. Rejected.
+- **Naming the retry target by the instance's absolute path**: needs no
+  lookup, but every other niwa command that takes one instance by argument
+  names it by name, and `niwa destroy` refuses a path. Accepting a path here
+  alone would make a program learn two ways to name one instance, and the
+  path-handling questions destroy settles by refusing would have to be answered
+  for retry on its own. Rejected.
 - **Running repository setup scripts by default, as `niwa create` does, with a
   flag to turn them off**: a program that forgets the flag runs code from every
   URL it was handed. Rejected; the generated file turns them off and a person
@@ -310,11 +326,13 @@ Key assumptions:
 
 - The guide's rule that readers ignore unknown fields extends to an unknown
   `event` word; the reader rules say so.
-- No existing program-facing command needs exit 3.
+- Exit codes 3 to 6 already carry other meanings on some niwa commands
+  (`niwa init`, `niwa worktree destroy`, the session attach lock and
+  `niwa onboard`), and 7 is the lowest value no command uses.
 - `failed` plus the failed step's own finish line is enough for a program to
   tell failures after work started apart.
 
-#### Chosen: Event-typed progress lines, two final kinds, exit 3, closed sets bound by tests
+#### Chosen: Event-typed progress lines, two final kinds, exit 7, closed sets bound by tests
 
 Each progress line is a `niwa.create.progress/v1` document:
 
@@ -355,7 +373,7 @@ Two final kinds:
   `instance_path`, `repo` (the one retried), and `repos`, every repository in
   the instance with its outcome (R25).
 
-Exit statuses: 0 success, 1 refusal, 2 usage error, 3 incomplete. Exit 3 is new,
+Exit statuses: 0 success, 1 refusal, 2 usage error, 7 incomplete. Exit 7 is new,
 printed only by the two new commands, and its last line is the final result
 (R18).
 
@@ -366,6 +384,8 @@ security review added: `repos-empty`, `name-invalid`, `repo-name-invalid`,
 `folder-invalid`, `folder-not-empty`, `folder-in-workspace`,
 `folder-in-instance`, `name-registered`, `instance-unknown`,
 `instance-locked`, `repo-unknown`, `repo-cloned`, `repo-path-occupied`.
+The retry also gives the existing `workspace-unknown` and `not-in-workspace`
+when it can't find the workspace, as `niwa stop` and `niwa cleanup` do.
 `url-credentials` covers the PRD's
 password case in every scheme and widens it: a URL of any scheme may not carry
 a password (`user:secret@`), and an `http` or `https` URL may carry no user
@@ -390,8 +410,13 @@ doesn't know, which is what keeps later additions inside `/v1` (R33). Clone
 reasons stay out of the refusal set, where `failed` already means "refused for
 another reason". Naming the final kinds after the commands, as
 `niwa.workspace.list/v1` is, lets a reader tell a make from a retry by `schema`
-alone. Exit 3 is the next free value outside the codes the other commands use,
-so a program can branch on the status without reading the stream.
+alone. Exit 7 is the lowest value no niwa command uses: 3 already means
+"nothing matched" on `niwa worktree destroy`, a non-GitHub source on
+`niwa init --bootstrap`, a held attach lock, and a decline on `niwa onboard`,
+which also uses 4 to 6. A code shared with another meaning would let a program
+that wraps several niwa commands misread one for another, so the incomplete
+status takes a value of its own, as R18 asks, and a program can branch on it
+without reading the stream.
 
 #### Alternatives Considered
 
@@ -699,7 +724,7 @@ repository), so separate step lines would nest. `content` covers both, and
 `state` is the state record the retry writes last.
 
 Each precondition is a refusal that changes nothing (R27): no parseable instance
-at the path (`instance-unknown`), a repository the configuration doesn't list
+by that name in the workspace (`instance-unknown`), a repository the configuration doesn't list
 (`repo-unknown`), a repository already cloned, recorded `cloned: true` with
 a `.git` present (`repo-cloned`), and a repository whose directory exists and
 isn't empty while state says it isn't cloned (`repo-path-occupied`), which is
@@ -775,7 +800,7 @@ entry the way `niwa init` does, and calls `Applier.CreateWith` with
 calls `Applier.RetryRepo`, which runs the apply pipeline narrowed to one
 repository. Both speak the same contract: `niwa.create.progress/v1` lines on
 standard output under `--json`, then `niwa.workspace.make/v1`,
-`niwa.workspace.retry/v1` or `niwa.refusal/v1`, with exit 0, 1, 2 or 3.
+`niwa.workspace.retry/v1` or `niwa.refusal/v1`, with exit 0, 1, 2 or 7.
 
 The default path doesn't move. `Create` is `CreateWith` with zero options, the
 hook and dispatch call `Create` through `newProvisionApplier` exactly as before,
@@ -820,7 +845,7 @@ niwa workspace make --json ...            niwa workspace retry --json ...
         v                                          v
   CreateOutcome / error                    CreateOutcome / error
         |                                          |
-  final line + exit 0/3, or               final line + exit 0/3, or
+  final line + exit 0/7, or               final line + exit 0/7, or
   rollback + refusal + exit 1             restore + refusal + exit 1
 ```
 
@@ -860,9 +885,13 @@ init does, and writes the registry entry. Init's registry and state writes are
 warnings; on this path they're failures that roll the run back (R21).
 
 **internal/cli/workspace_retry.go (new).** `newWorkspaceRetryCmd()`. It
-resolves the path, loads `.niwa/instance.json` (a missing or unparseable file
-is `instance-unknown`), takes the per-instance lock (`instance-locked` when
-it's held), finds the workspace root and its configuration, checks the
+finds the workspace from `--workspace` or the working directory through the
+resolver `niwa stop` and `niwa cleanup` use (`workspace-unknown` and
+`not-in-workspace`, the words they already give), matches the instance name
+against each instance's recorded `instance_name` as `niwa destroy <name>` does
+at a root (no match, or a match whose `.niwa/instance.json` is missing or
+unparseable, is `instance-unknown`), takes the per-instance lock
+(`instance-locked` when it's held), loads the workspace configuration, checks the
 repository is listed, not cloned and its directory not occupied, and calls
 `RetryRepo` with `Progress` and `WithholdTrust` set. It builds the final line's
 `repos` list from the loaded state's entries for every repository, updated by
@@ -955,14 +984,14 @@ the binary behaves as today; there's no flag or subcommand for the mode.
 **internal/clidoc (changed).** Constants for the two final kinds and the
 existing `KindCreateProgress`; the step, outcome and clone-reason sets with
 `Steps()`, `Outcomes()` and `CloneReasons()`; the twenty new refusal reasons
-in `reasons`; an exported exit-status constant for incomplete (3). `page_test.go`
+in `reasons`; an exported exit-status constant for incomplete (7). `page_test.go`
 gains a check per new set, in the style of `TestPageListsEveryRowState`, so the
 guide and the package can't drift (R30).
 
 **docs/guides/program-results.md (changed).** Kinds rows for the two final
 kinds and the progress kind's printer; field tables for all three; `## Steps`,
 `## Outcomes` and `## Clone reasons` sections; the new reason rows; an exit-code
-row for 3 and the two commands added to the usage row; `command` and `request`
+row for 7, saying why it isn't 3, and the two commands added to the usage row; `command` and `request`
 entries; a reading-a-stream section with the reader rules (R29); the reserved
 kinds section shortened to the one kind still reserved.
 
@@ -972,7 +1001,7 @@ kinds section shortened to the one kind still reserved.
 
 ```
 niwa workspace make  [--json] --repo <spec> [--repo <spec> ...] <name> <folder>
-niwa workspace retry [--json] <instance-path> <repo>
+niwa workspace retry [--json] [--workspace <root|name>] <instance> <repo>
 
 <spec> = <url> | [name=<n>,][group=<g>,]url=<url>
 ```
@@ -1045,7 +1074,7 @@ pipeline from the configuration read through the clone fan-out. `content` runs
 the rest of the pipeline, the post-pipeline work and the state save. The sink
 reports each step's start and finish; the pipeline reports `repos` and each
 clone. Once `CreateWith` returns, the command writes the final line: with no
-failed repositories, exit 0; with some, exit 3. On an error, the open step
+failed repositories, exit 0; with some, exit 7. On an error, the open step
 finishes `failed`, the command removes what it created, writes a
 `niwa.refusal/v1` and exits 1.
 
@@ -1105,7 +1134,7 @@ Deliverables:
 ### Phase 3: Keep going on a failed clone
 
 Add `keepGoing`, `classifyCloneFailure`, the narrowed `repoSteps`, the kept
-instance with `cloned: false` entries, `CreateOutcome.Failed`, and exit 3.
+instance with `cloned: false` entries, `CreateOutcome.Failed`, and exit 7.
 
 Deliverables:
 - internal/workspace/clone_reason.go and its table tests against local fixtures
