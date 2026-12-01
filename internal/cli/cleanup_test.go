@@ -1291,8 +1291,8 @@ func TestCleanupDiscardUnpushedBypassesNoOtherCheck(t *testing.T) {
 
 // A failure at each removal step stops there and refuses cleanup-incomplete:
 // that record failed, the ones before it with their outcome and the ones
-// after it not attempted. The order is niwa destroy's: the agent entry, then
-// the instance, then the session record. A failed claude rm leaves the
+// after it not attempted. The order is the agent entry, then the instance,
+// then the session record. A failed claude rm leaves the
 // instance and the session record in place; a failed instance removal after
 // claude rm removed the entry marks the instance failed and keeps the session
 // record for a later reap. Neither claude's output nor its error reaches the

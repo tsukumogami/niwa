@@ -98,15 +98,14 @@ nothing removed. When the agent's entry is to go through claude rm, the
 session's job directory is then checked the way niwa destroy checks it, and
 one that fails the check refuses with nothing removed too.
 
-Only once every check has passed does the removal run, in niwa destroy's
-order: the agent's entry through claude rm, which lists the session again
-and refuses one that is running, then the linked worktrees and the instance
-directory, then the session record, which the workspace's on-reap command
-settles. A removal step that fails
-stops there, and the refusal says what happened to each record and, under
---discard-unpushed once the instance's removal has started, lists the work
-the scan found, which may already be gone. The launch
-record, the lineage entry, the authority copy and the transcript are kept.
+Only once every check has passed does the removal run: the agent's entry
+through claude rm, which lists the session again and refuses one that is
+running, then the linked worktrees and the instance directory, then the
+session record, which the workspace's on-reap command settles. A removal step
+that fails stops there, and the refusal says what happened to each record
+and, under --discard-unpushed once the instance's removal has started, lists
+the work the scan found, which may already be gone. The launch record, the
+lineage entry, the authority copy and the transcript are kept.
 
 --json prints one niwa.cleanup/v1 document on success and one niwa.refusal/v1
 document on a refusal.`,
@@ -611,12 +610,11 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		return cleanupResult{}, cleanupRefuseWith(target, cleanupIncomplete, detail, verb, listed, records())
 	}
 
-	// The agent's entry comes first, as niwa destroy and the reap pass remove
-	// it: the guarded claude rm lists the session again right before it runs
-	// and refuses a row that is running, so a session that came back after
-	// the checks keeps its instance and everything else. claude rm takes the
-	// short id the session record holds, never the target as given; its
-	// output is never shown.
+	// The agent's entry comes first: the guarded claude rm lists the session
+	// again right before it runs and refuses a row that is running, so a
+	// session that came back after the checks keeps its instance and
+	// everything else. claude rm takes the short id the session record holds,
+	// never the target as given; its output is never shown.
 	if p.removeEntry {
 		if _, err := removeClaudeSessionFunc(withRemovalSession(ctx, c.SessionID), c.ShortID); err != nil {
 			return incomplete(&entry, fmt.Sprintf("claude rm %s didn't remove the session's entry, so nothing else was removed", c.ShortID))
@@ -625,8 +623,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	}
 
 	// The worktrees, already rechecked, and the instance directory. A removal
-	// here that fails after claude rm removed the entry is reported as niwa
-	// destroy reports it: the instance failed, and the session record kept
+	// here that fails marks the instance failed and leaves the session record
 	// for a later reap.
 	if p.onDisk {
 		if err := worktrees.removeChecked(errOut); err != nil {

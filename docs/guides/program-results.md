@@ -248,9 +248,9 @@ directory the way `niwa destroy` does before its first removal. A process in
 the instance at either listing refuses with `instance-in-use`; a listing that
 can't be read, a worktree that changed or can't be read again, and a job
 directory that fails its check refuse with `state-unknown`. Any of these
-refusals removes nothing. Only then does the removal run, in `niwa destroy`'s
-order: the agent's entry through `claude rm`, then the linked worktrees and the
-instance directory, then the session record. A removal step that fails stops
+refusals removes nothing. Only then does the removal run: the agent's entry
+through `claude rm`, then the linked worktrees and the instance directory, then
+the session record. A removal step that fails stops
 there and refuses with `cleanup-incomplete`, whose `records` says what
 happened to each record. Right before `claude rm` runs, niwa lists the session
 again and treats a row that is running as a failed `claude rm`, so a session
@@ -258,8 +258,7 @@ that came back after the checks keeps its instance and every record. When
 `claude rm` fails, the agent entry is `failed` and the instance and the
 session record are `not-attempted`: nothing was removed. When the instance's
 removal fails after `claude rm` removed the entry, the instance is `failed`
-and the session record is kept (`not-attempted`) for a later reap, as `niwa
-destroy` leaves it. Under `--discard-unpushed`, the refusal lists the scanned
+and the session record is kept (`not-attempted`) for a later reap. Under `--discard-unpushed`, the refusal lists the scanned
 work only once the instance's removal has started. An agent entry cleanup had
 nothing to remove for reports its own outcome, `already-gone` or
 `not-applicable`, whichever step failed.
