@@ -358,7 +358,7 @@ main as b98b0db9, so that wait is met.
 
 **Group**: dispatch
 
-**Goal**: Add `@critical` Gherkin scenarios in `test/functional/features/program_results.feature` that drive the new stop, cleanup, workspace, folder-check and sessions commands and the `--json` flag on dispatch, retask and resume through the compiled binary.
+**Goal**: Add `@critical` Gherkin scenarios in `test/functional/features/program_results.feature` that drive the new stop, cleanup, workspace, folder-check and sessions commands and the `--json` flag on dispatch, retask and resume through the compiled binary. Everything they drive is on the branch: `niwa stop`, `niwa cleanup`, `niwa workspace list`, `niwa workspace check` and `niwa sessions` with `--json`, and `--json` on dispatch (detached only), retask and resume. The flagless golden files the earlier issues pinned are `internal/cli/testdata/dispatch_flagless/`, `retask_flagless/` and `resume_flagless/`; a flagless scenario reuses their wording rather than restating it. Dispatch's command-line refusals exit 1 with or without `--json`. Under `--json`, a command line cobra can't parse refuses with `usage` before the `detach-required` check, and a run outside a workspace gives `not-in-workspace`. The suite registers step files through `register<Name>Steps(ctx)` calls in `test/functional/suite_test.go`, and dispatch, retask and resume already have step files that seed the fake `claude`.
 
 **Acceptance Criteria**:
 
@@ -372,6 +372,7 @@ main as b98b0db9, so that wait is met.
 - [ ] Sessions scenario: with two named sessions seeded in a registered workspace, `niwa sessions --json` exits 0, prints `niwa.session.list/v1`, and lists each seeded session exactly once (an empty listing fails), and each row carries a `session` object with its `session_id` and `workspace_root`, and an `exists` value of `yes`, `no` or `unknown`.
 - [ ] `--json` scenarios: `niwa dispatch --detach --json`, `niwa retask --json` and `niwa resume --json` each exit 0 and print exactly one JSON object on standard output; the scenario parses it and checks the `schema` value (`niwa.dispatch/v1`, `niwa.retask/v1`, `niwa.resume/v1`) and the required members named in `docs/guides/program-results.md`.
 - [ ] Flagless-unchanged scenarios: for each of dispatch, retask and resume, one refusal run without `--json` asserts the existing refusal wording on standard error, empty standard output, and exit code 1, matching the golden files pinned by the earlier `--json` issues (the same refusal fails if `--json` leaks into the flagless path).
+- [ ] Dispatch refusal scenario: `niwa dispatch --json "<task>"` without `--detach` exits 1 with reason `detach-required`, and no new instance directory exists afterwards.
 - [ ] Every refusal scenario checks the reason word and a non-zero exit code.
 - [ ] New step definitions live in a new step file and register through `test/functional/suite_test.go` as merged from niwa#591; no other existing step file changes beyond that registration. If a step this issue needs is missing from the merged suite, this issue adds the minimal definition.
 - [ ] Scenarios run offline, using `localGitServer` and the existing fake `claude` helper, with no network access.
