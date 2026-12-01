@@ -775,13 +775,13 @@ func cleanupAdminNamesTree(w removal.Worktree) bool {
 	return err == nil && os.SameFile(named, dotGit)
 }
 
-// cleanupGitFileTarget reads the one-line file at path, strips prefix, and
-// returns the path it names, resolved against the file's directory when it
-// is relative. A file over 4 KiB, without the prefix, or naming nothing is
-// false.
+// cleanupGitFileTarget reads the one-line git file at path through removal's
+// reader, strips prefix, and returns the path it names, resolved against the
+// file's directory when it is relative. A file the reader refuses (a link, a
+// FIFO, over 4 KiB), one without the prefix, or one naming nothing is false.
 func cleanupGitFileTarget(path, prefix string) (string, bool) {
-	data, err := os.ReadFile(path)
-	if err != nil || len(data) > 4096 {
+	data, err := removal.ReadGitFile(path)
+	if err != nil {
 		return "", false
 	}
 	line, ok := strings.CutPrefix(strings.TrimSpace(string(data)), prefix)
@@ -836,7 +836,20 @@ func cleanupLosses(scan workspace.InstanceScan) []clidoc.Loss {
 			out = append(out, clidoc.Loss{Repo: repo, Kind: string(workspace.LossScanError), Detail: cleanupScanErrorDetail})
 		}
 	}
-	return out
+	// A worktree cleanup's walk kept as a repository of its own is read both
+	// ways, giving the same loss twice; an entry identical to an earlier one,
+	// detail included, is that same work. One with no detail can't be told
+	// apart from other work of its kind, so it is never merged.
+	seen := map[clidoc.Loss]bool{}
+	unique := out[:0]
+	for _, l := range out {
+		if l.Detail != "" && seen[l] {
+			continue
+		}
+		seen[l] = true
+		unique = append(unique, l)
+	}
+	return unique
 }
 
 // cleanupScanErrorDetail is the detail of a scan-error loss cleanup writes for
@@ -865,12 +878,17 @@ func cleanupLossPath(p string) string {
 // scan already reported one for that worktree. Names and entries
 // that fail clidoc.Clean are left out, as in cleanupLosses.
 func cleanupWorktreeLosses(scan workspace.InstanceScan, findings []workspace.RepoScan, listed map[string][]string) []clidoc.Loss {
+	// A loss with no path is the repository's own; when cleanup's walk kept a
+	// worktree as a repository of its own, that is the worktree's, under its
+	// name.
 	reported := map[string]bool{}
 	for _, r := range scan.Repos {
 		for _, l := range r.Losses {
-			if l.Path != "" {
-				reported[l.Path+"\x00"+string(l.Kind)] = true
+			at := l.Path
+			if at == "" {
+				at = r.Name
 			}
+			reported[at+"\x00"+string(l.Kind)] = true
 		}
 	}
 	var out []clidoc.Loss

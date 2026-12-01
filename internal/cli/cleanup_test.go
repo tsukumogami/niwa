@@ -1029,16 +1029,21 @@ func TestCleanupWorktreeLossesNameTheChanges(t *testing.T) {
 		// The scan already reported this one unreadable, so no second
 		// scan-error is added for it.
 		{Name: "unread", Skipped: "the worktree's status can't be read (exit 128); it goes with the instance directory"},
+		// kept was read as a repository of its own too, and its untracked
+		// file is already listed under its name.
+		{Name: "kept", Skipped: "the worktree has changes: untracked notes.txt"},
 	}
 	listed := map[string][]string{
-		"wt":  {"changed README", "untracked notes.txt"},
-		"wt2": {"changed README", "untracked notes.txt"},
+		"wt":   {"changed README", "untracked notes.txt"},
+		"wt2":  {"changed README", "untracked notes.txt"},
+		"kept": {"untracked notes.txt"},
 	}
 	scan := workspace.InstanceScan{Repos: []workspace.RepoScan{
 		{Name: "app", Losses: []workspace.Loss{
 			{Kind: workspace.LossUntracked, Detail: "1 untracked", Path: "wt2"},
 			{Kind: workspace.LossScanError, Detail: "git status failed", Path: "unread"},
 		}},
+		{Name: "kept", Losses: []workspace.Loss{{Kind: workspace.LossUntracked, Detail: "1 untracked"}}},
 	}}
 	losses := cleanupWorktreeLosses(scan, findings, listed)
 	want := []clidoc.Loss{
@@ -1106,6 +1111,10 @@ func TestCleanupLossesNameTheWorktree(t *testing.T) {
 		// A worktree path that can't be printed leaves repo out; it isn't
 		// filled with the repository's name, whose own tree may be clean.
 		{Kind: workspace.LossWorkingTreeDirty, Detail: "1 modified", Path: "w\x1bt"},
+	}}, {Name: "wt", Losses: []workspace.Loss{
+		// wt read as a repository of its own as well: the same work again is
+		// listed once.
+		{Kind: workspace.LossUntracked, Detail: "1 untracked"},
 	}}}}
 	want := []clidoc.Loss{
 		{Repo: "wt", Kind: string(workspace.LossUntracked), Detail: "1 untracked"},
@@ -1157,6 +1166,11 @@ func TestCleanupScanWalkReadsAWorktreeOnce(t *testing.T) {
 	}
 	appRepo := workspace.WalkedRepository{Name: "app", WorkTree: app}
 	wtRepo := workspace.WalkedRepository{Name: "wt", WorkTree: wt}
+	// An unrelated repository walked with a work tree doesn't stand in for
+	// the worktree's own.
+	unrelated := filepath.Join(instance, "unrelated")
+	passGit(t, filepath.Dir(instance), "init", "-q", "-b", "main", unrelated)
+	unrelatedRepo := workspace.WalkedRepository{Name: "unrelated", WorkTree: unrelated}
 
 	for _, c := range []struct {
 		name  string
@@ -1166,6 +1180,7 @@ func TestCleanupScanWalkReadsAWorktreeOnce(t *testing.T) {
 		{"read through its repository", []workspace.WalkedRepository{appRepo, wtRepo}, []string{"app"}},
 		{"repository kept with a reason", []workspace.WalkedRepository{{Name: "app", Reason: "kept"}, wtRepo}, []string{"app", "wt"}},
 		{"repository not walked", []workspace.WalkedRepository{wtRepo}, []string{"wt"}},
+		{"only an unrelated repository walked", []workspace.WalkedRepository{unrelatedRepo, wtRepo}, []string{"unrelated", "wt"}},
 		{"another tree under the worktree's name", []workspace.WalkedRepository{appRepo, {Name: "wt", WorkTree: other}}, []string{"app", "wt"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

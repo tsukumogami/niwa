@@ -262,7 +262,7 @@ Each `losses` entry:
 
 | Field | Value |
 |---|---|
-| `repo` | The repository directory in the instance, or for work in a linked worktree inside the instance that worktree's path there, a branch checked out in one included; absent when its name can't be printed safely, rather than a guess. Each piece of work is listed once |
+| `repo` | The repository directory in the instance, or for work in a linked worktree inside the instance that worktree's path there, a branch checked out in one included; absent when its name can't be printed safely, rather than a guess. Each piece of work is listed once, with one exception: a linked worktree niwa can't confirm the scan reads through its repository (its repository is kept or not found, or its admin directory doesn't name it back) is also read as a repository of its own, so the repository's stashes and other repository-wide entries can be listed under the worktree's path as well |
 | `kind` | The unpushed-work scan's own word for what it found, one of the words below |
 | `detail` | The scan's text about it, when there is any. It quotes names from the repository and from the programs the scan asks: the git branch the work is on, remote and default-branch names, a fork's parent repository, the changed entries in a linked worktree, and for a `scan-error` the scan raised itself the git or GitHub error that stopped it. A `scan-error` for a repository or linked worktree niwa couldn't read at all, or for a linked worktree niwa won't remove on its own, carries a fixed sentence instead, unless the scan already raised a `scan-error` for that worktree, which is then the one listed. An `external-wt` detail names the worktree's path outside the instance |
 

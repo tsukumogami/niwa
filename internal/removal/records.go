@@ -51,6 +51,18 @@ func readCapped(path string, max int64) ([]byte, error) {
 	return readFD(fd, filepath.Base(path), max)
 }
 
+// maxGitFileBytes bounds the read of a git pointer file: a .git file or a
+// linked worktree's gitdir file.
+const maxGitFileBytes = 4096
+
+// ReadGitFile reads a git pointer file at path, a .git file or a linked
+// worktree's gitdir file, through the shared reader: never through a link
+// at its last component, never waiting on a FIFO or a device, only a
+// regular file the user owns, and at most 4 KiB.
+func ReadGitFile(path string) ([]byte, error) {
+	return readCapped(path, maxGitFileBytes)
+}
+
 // readCappedAt reads the file name, relative to the directory open at
 // dirfd, through the shared reader.
 func readCappedAt(dirfd int, name string, max int64) ([]byte, error) {
