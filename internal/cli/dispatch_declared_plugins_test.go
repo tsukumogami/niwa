@@ -118,6 +118,29 @@ func TestMergeDeclaredPlugins_CallersNameWins(t *testing.T) {
 	}
 }
 
+// TestMergeDeclaredPlugins_CallerSuppliesAnUnresolvedPlugin checks a plugin
+// apply couldn't find a copy of doesn't refuse the dispatch when the caller
+// supplies it, while one the caller doesn't supply still does.
+func TestMergeDeclaredPlugins_CallerSuppliesAnUnresolvedPlugin(t *testing.T) {
+	inst, _, niwa := declaredTestInstance(t)
+	writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "niwa", Root: niwa}}, []string{"demo"})
+
+	callerDemo := envTestPluginDir(t, t.TempDir(), "demo", "demo")
+	caller := &launchEnvironment{PluginDirs: []string{callerDemo}, PluginNames: []string{"demo"}}
+	got, err := mergeDeclaredPlugins(caller, inst, nil)
+	if err != nil {
+		t.Fatalf("mergeDeclaredPlugins: %v", err)
+	}
+	if want := []string{callerDemo, niwa}; !slices.Equal(got.PluginDirs, want) {
+		t.Errorf("plugin dirs = %q, want %q", got.PluginDirs, want)
+	}
+
+	other := &launchEnvironment{PluginDirs: []string{envTestPluginDir(t, t.TempDir(), "mine", "mine")}, PluginNames: []string{"mine"}}
+	if _, err := mergeDeclaredPlugins(other, inst, nil); err == nil || !strings.Contains(err.Error(), `no copy of the plugin "demo"`) {
+		t.Errorf("mergeDeclaredPlugins with demo not supplied = %v, want the unresolved refusal", err)
+	}
+}
+
 // TestMergeDeclaredPlugins_StoreLinkedCopy checks a copy reached through a
 // link out of the instance (as a marketplace shared through the host plugin
 // store is) is accepted: containment is judged on the path as written.

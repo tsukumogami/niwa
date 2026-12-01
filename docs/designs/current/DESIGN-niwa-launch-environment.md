@@ -665,7 +665,8 @@ with no environment admits exactly what it admits today. The record is a
 0600 file in a 0700 directory with owner and mode checks on read.
 `.niwa/launch-plugins.json` is treated the same way, and each root must be
 written clean and sit in one of two places. The first is under the instance
-root as written: links
+root, compared as written or against the instance root with its own links
+resolved, never with the copy's: links
 aren't resolved, so a link the same user plants there is followed. The second
 is the workspace root's managed copy of one of the instance's `repo:`
 marketplaces, `.niwa/marketplaces/<repo>/current`, accepted only when the

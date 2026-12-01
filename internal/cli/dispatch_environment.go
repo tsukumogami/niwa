@@ -132,27 +132,31 @@ func declaredPluginsUnusable(format string, args ...any) error {
 // instance is on the path as written, so a
 // copy reached through a link into the host plugin store under ~/.niwa,
 // which is how a shared marketplace appears in an instance, is accepted. A
-// list that is missing, can't be trusted, or holds
-// an unresolved plugin refuses the launch, naming the plugin where there is
+// list that is missing, can't be trusted, or holds an unresolved plugin the
+// caller doesn't supply refuses the launch, naming the plugin where there is
 // one. Every refusal is an *errEnvironmentUnusable.
 func mergeDeclaredPlugins(callerEnv *launchEnvironment, instancePath string, instanceRepos map[string]bool) (*launchEnvironment, error) {
 	lp, err := workspace.ReadLaunchPlugins(instancePath)
 	if err != nil {
 		return nil, declaredPluginsUnusable("%v", err)
 	}
-	if len(lp.Unresolved) > 0 {
-		quoted := make([]string, len(lp.Unresolved))
-		for i, name := range lp.Unresolved {
-			quoted[i] = quoteEntry(name)
-		}
-		return nil, declaredPluginsUnusable("no copy of the plugin %s was found when the instance was prepared, so the worker can't be given it", strings.Join(quoted, ", "))
-	}
-
 	supplied := make(map[string]bool)
 	if callerEnv != nil {
 		for _, name := range callerEnv.PluginNames {
 			supplied[name] = true
 		}
+	}
+
+	// An unresolved plugin the caller supplies needs no copy of niwa's: the
+	// caller's wins, as it does over a resolved one.
+	var quoted []string
+	for _, name := range lp.Unresolved {
+		if !supplied[name] {
+			quoted = append(quoted, quoteEntry(name))
+		}
+	}
+	if len(quoted) > 0 {
+		return nil, declaredPluginsUnusable("no copy of the plugin %s was found when the instance was prepared, so the worker can't be given it", strings.Join(quoted, ", "))
 	}
 
 	var dirs, names []string

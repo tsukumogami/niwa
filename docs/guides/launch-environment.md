@@ -206,7 +206,7 @@ The list itself is read without following a symlink, and it has to be a
 regular file you own with mode 0600. Dispatch refuses with
 `environment-unusable` when the list is missing, fails those checks, isn't
 valid JSON, is over its size limit or names another schema, when
-it holds an `unresolved` plugin, a plugin with no name or a name listed
+it holds an `unresolved` plugin the caller's `plugin_dirs` don't supply, a plugin with no name or a name listed
 twice, or when a listed copy is gone, sits outside both places above, fails
 a check or has a manifest naming another plugin. The message starts with
 `niwa: error: declared plugins:` and names the plugin. This check comes after
