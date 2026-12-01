@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: cannot retask "rs+work-0123abcd": woke-with-drift: the wake continued session 11111111-2222-4333-8444-555555555555, but the options Claude Code saved for it afterwards differ from its launch record at --model (the saved value isn't the recorded one), so retask stopped it again. Dispatch the work again. The prompt may already have been acted on: check niwa list and claude logs 11111111 before sending it again.

@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: Done
 problem: |
   `niwa dispatch` starts a launch without reading the host first. A launch on
   a machine that's short of disk space goes ahead: it clones the instance's
@@ -20,7 +20,7 @@ goals: |
 
 ## Status
 
-Accepted
+Done
 
 ## Problem Statement
 

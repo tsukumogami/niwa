@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: cannot resume "rs+work-0123abcd": launch record 0b1c2d3e-4f50-4a6b-8c7d-8e9fa0b1c2d3: the recorded dispatch profile "lean" doesn't resolve in the current config: unknown dispatch profile "lean": [session.dispatch_profiles] has no such entry (none are declared)

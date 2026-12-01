@@ -1,0 +1,9 @@
+exit: 0
+-- stdout --
+Dispatched session abcdef12-3456-7890-abcd-ef1234567890
+  instance: $ROOT/test-ws+-abababab
+  claude attach shortid1
+  claude logs shortid1
+  claude stop shortid1
+-- stderr --
+niwa dispatch: authority level autonomous from built-in; grant none

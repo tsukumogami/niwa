@@ -1,0 +1,204 @@
+// Package clidoc is the one parseable output form niwa's session commands
+// print under --json: the document kinds, the session identity object, the
+// shared refusal document, the closed set of reason words and the encoder.
+//
+// Every document is one JSON object followed by a newline, with
+// "schema": "niwa.<kind>/v<n>" as its first key. docs/guides/program-results.md
+// is the reference page for all of it, and a test in this package fails when
+// the page and the package disagree on a kind or a word.
+//
+// The package imports nothing from internal/cli, so commands depend on it and
+// never the other way round.
+package clidoc
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"regexp"
+	"unicode"
+	"unicode/utf8"
+)
+
+// The document kinds. Each command's success is its own kind, and every
+// refusal from every command is KindRefusal.
+const (
+	KindRetask         = "niwa.retask/v1"
+	KindResume         = "niwa.resume/v1"
+	KindStop           = "niwa.stop/v1"
+	KindCleanup        = "niwa.cleanup/v1"
+	KindWorkspaceList  = "niwa.workspace.list/v1"
+	KindSessionList    = "niwa.session.list/v1"
+	KindWorkspaceCheck = "niwa.workspace.check/v1"
+	KindDispatch       = "niwa.dispatch/v1"
+	KindRefusal        = "niwa.refusal/v1"
+
+	// KindSessionFacts is reserved for a per-session facts read. No command
+	// prints it yet.
+	KindSessionFacts = "niwa.session.facts/v1"
+
+	// KindCreateProgress is reserved for the lines of a workspace-creation
+	// progress stream. No command prints it yet.
+	KindCreateProgress = "niwa.create.progress/v1"
+)
+
+// Kinds returns every kind the package defines, reserved ones included, in
+// the order the reference page lists them.
+func Kinds() []string {
+	return []string{
+		KindRetask,
+		KindResume,
+		KindStop,
+		KindCleanup,
+		KindWorkspaceList,
+		KindSessionList,
+		KindWorkspaceCheck,
+		KindDispatch,
+		KindRefusal,
+		KindSessionFacts,
+		KindCreateProgress,
+	}
+}
+
+// Session is the identity of one session, the same eight fields in every
+// document that describes a session. A field niwa doesn't know is left out,
+// never guessed or sent empty. Fill it field by field from values that passed
+// Clean and their format check; never by copying a record.
+type Session struct {
+	DispatchID    string `json:"dispatch_id,omitempty"`
+	SessionID     string `json:"session_id,omitempty"`
+	ShortID       string `json:"short_id,omitempty"`
+	SessionName   string `json:"session_name,omitempty"`
+	InstanceName  string `json:"instance_name,omitempty"`
+	InstancePath  string `json:"instance_path,omitempty"`
+	WorkspaceRoot string `json:"workspace_root,omitempty"`
+	Agent         string `json:"agent,omitempty"`
+}
+
+// Refusal is the niwa.refusal/v1 document every command prints under --json
+// when it refuses. Request is what the caller asked for as given (the target,
+// the folder, the workspace, and cleanup's discard_unpushed), Reason a word
+// from the closed set, and Detail
+// human text that isn't part of the contract. The members after Detail are
+// ones a particular reason adds: Session is the part of a session's identity
+// that existed when dispatch refused with session-unknown.
+type Refusal struct {
+	Schema  string            `json:"schema"`
+	Command string            `json:"command"`
+	Request map[string]string `json:"request"`
+	Reason  string            `json:"reason"`
+	Detail  string            `json:"detail"`
+	Losses  []Loss            `json:"losses,omitempty"`
+	Records []RecordOutcome   `json:"records,omitempty"`
+	Root    string            `json:"root,omitempty"`
+	Session *Session          `json:"session,omitempty"`
+}
+
+// Loss is one piece of work cleanup's unpushed-work scan found, in the scan's
+// terms.
+type Loss struct {
+	// Repo is the repository directory in the instance, or for work in a
+	// linked worktree inside the instance that worktree's path there, a
+	// branch checked out in one included, left out when it can't be printed
+	// safely rather than filled with the repository's name.
+	Repo string `json:"repo,omitempty"`
+
+	// Kind is the scan's own kind word, one of workspace.LossKind's values,
+	// which docs/guides/program-results.md lists.
+	Kind string `json:"kind"`
+
+	// Detail is the scan's text, which can quote names from the repository
+	// and from the programs the scan asks; it passed Clean, and is left out
+	// when it didn't.
+	Detail string `json:"detail,omitempty"`
+}
+
+// RecordOutcome is what happened to one of a session's records.
+type RecordOutcome struct {
+	// Name is one of agent-entry, instance, session-record, launch-record,
+	// lineage, authority and transcript.
+	Name string `json:"name"`
+
+	// Outcome is one of removed, already-gone, not-applicable, kept, failed
+	// and not-attempted.
+	Outcome string `json:"outcome"`
+
+	// Reason says why a record was kept or failed.
+	Reason string `json:"reason,omitempty"`
+}
+
+// Encode writes doc as one JSON object followed by one newline. HTML escaping
+// is off, so '<', '>' and '&' reach the reader as themselves.
+func Encode(w io.Writer, doc any) error {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(doc); err != nil {
+		return err
+	}
+	_, err := w.Write(buf.Bytes())
+	return err
+}
+
+// Clean returns s and true when s may be printed in a document, and "" and
+// false when it holds a control character, invalid UTF-8 or a bidirectional
+// formatting character (an override such as U+202E, an embedding, an isolate
+// or a directional mark). A value that fails is left out of the document, not
+// repaired.
+func Clean(s string) (string, bool) {
+	if !utf8.ValidString(s) {
+		return "", false
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) || isBidiControl(r) {
+			return "", false
+		}
+	}
+	return s, true
+}
+
+// isBidiControl reports whether r changes the direction text is shown in.
+func isBidiControl(r rune) bool {
+	switch {
+	case r == 0x061c: // arabic letter mark
+		return true
+	case r == 0x200e, r == 0x200f: // left-to-right and right-to-left marks
+		return true
+	case r >= 0x202a && r <= 0x202e: // embeddings, pop and overrides
+		return true
+	case r >= 0x2066 && r <= 0x2069: // isolates
+		return true
+	}
+	return false
+}
+
+// MaxSessionNameLen is the longest session name a document carries.
+const MaxSessionNameLen = 128
+
+var (
+	// shortIDPattern is a Claude Code job handle: the characters niwa already
+	// accepts before it passes a handle to `claude stop`.
+	shortIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
+	// dispatchIDPattern is a lowercase version-4 UUID, what dispatch mints.
+	dispatchIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+
+	// sessionNamePattern is ASCII letters, digits, spaces and -_.:/ only.
+	sessionNamePattern = regexp.MustCompile(`^[A-Za-z0-9 _.:/-]+$`)
+)
+
+// ValidShortID reports whether id may be carried as a session's short id.
+func ValidShortID(id string) bool {
+	return shortIDPattern.MatchString(id)
+}
+
+// ValidDispatchID reports whether id may be carried as a dispatch id.
+func ValidDispatchID(id string) bool {
+	return dispatchIDPattern.MatchString(id)
+}
+
+// ValidSessionName reports whether name may be carried as a session name: 1
+// to MaxSessionNameLen bytes of letters, digits, spaces and -_.:/.
+func ValidSessionName(name string) bool {
+	return len(name) <= MaxSessionNameLen && sessionNamePattern.MatchString(name)
+}

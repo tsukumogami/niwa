@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: not inside a niwa workspace; run dispatch from within a workspace

@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: cannot resume "rs+work-0123abcd": the home directory can't be resolved, so the session's transcript can't be checked

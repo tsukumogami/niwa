@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: generating the dispatch id: reading randomness for the dispatch id: randomness unavailable

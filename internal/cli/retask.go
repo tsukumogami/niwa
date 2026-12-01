@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -27,13 +28,19 @@ import (
 // retaskInterruptFlag is the flag that lets retask stop a worker mid-turn.
 const retaskInterruptFlag = "interrupt"
 
+// retaskJSONFlag is the flag that makes retask print a document on standard
+// output instead of its human lines.
+const retaskJSONFlag = "json"
+
 func init() {
 	retaskCmd.Flags().Bool(retaskInterruptFlag, false, "stop a worker that is in the middle of a turn and wake it in place, instead of refusing it as busy")
+	retaskCmd.Flags().Bool(retaskJSONFlag, false, "print a niwa.retask/v1 document, or a niwa.refusal/v1 document on a refusal")
+	retaskCmd.SetFlagErrorFunc(documentingFlagError(verbRetask, retaskJSONFlag))
 	rootCmd.AddCommand(retaskCmd)
 }
 
 var retaskCmd = &cobra.Command{
-	Use:   "retask [--interrupt] <target> <prompt>",
+	Use:   "retask [--interrupt] [--json] <target> <prompt>",
 	Short: "Hand a dispatched worker its next task in the same session",
 	Long: `Hand a worker niwa dispatch launched its next task, in the same session:
 same session id, same job entry, same short id, and the context of its
@@ -69,10 +76,82 @@ busy, then settles, wakes and checks it exactly as it does an idle worker.
 Whatever the stopped turn was doing is cut off. A worker waiting for an
 answer is still refused.
 
+--json prints one niwa.retask/v1 document on a delivered retask and one
+niwa.refusal/v1 document on a refusal, whose reason is the state word.
+Standard error and the exit code are the same with or without it.
+
 The prompt appears in the process table and in Claude Code's transcripts, so
 it must not carry secrets.`,
-	Args: cobra.ExactArgs(2),
+	Args: usageRefusingArgs(verbRetask, retaskJSONFlag, cobra.ExactArgs(2)),
 	RunE: runRetask,
+}
+
+// usageRefusingArgs is check, cobra's argument check for verb. Under the
+// command's --json flag (jsonFlag) a wrong count also prints a usage refusal
+// document naming the target, the first argument, when there is one; the
+// error it returns is cobra's own either way, so standard error and the exit
+// code are what they are without the flag.
+func usageRefusingArgs(verb, jsonFlag string, check cobra.PositionalArgs) cobra.PositionalArgs {
+	return func(cmd *cobra.Command, args []string) error {
+		err := check(cmd, args)
+		if err == nil {
+			return nil
+		}
+		jsonOut, _ := cmd.Flags().GetBool(jsonFlag)
+		request := map[string]string{}
+		if len(args) > 0 {
+			request["target"] = args[0]
+		}
+		_ = emitRefusalIfJSON(jsonOut, cmd.OutOrStdout(), verb, request, &commandLineError{err: err})
+		return err
+	}
+}
+
+// commandLineError gives a command-line error, a wrong argument count or a
+// prompt the command refuses, the usage reason in a niwa.refusal/v1 document.
+// It is only handed to emitRefusalIfJSON: the command returns the error it
+// holds, so the text and exit code stay that error's. It has no Unwrap, so
+// the document doesn't read a held refusal's empty state word as failed.
+type commandLineError struct{ err error }
+
+func (e *commandLineError) Error() string { return e.err.Error() }
+
+// RefusalReason is the usage word.
+func (e *commandLineError) RefusalReason() string { return clidoc.ReasonUsage }
+
+// retaskDoc is the niwa.retask/v1 document. StoppedFirst is true when retask
+// stopped a live worker before it woke the session.
+type retaskDoc struct {
+	Schema       string         `json:"schema"`
+	Session      clidoc.Session `json:"session"`
+	StoppedFirst bool           `json:"stopped_first"`
+}
+
+// retaskSessionIdentity is the session object of a niwa.retask/v1 document:
+// the worker's identity from its launch record (its mapping when there is
+// none), each field cleaned and format-checked as stop's are, and left out
+// when unknown.
+func retaskSessionIdentity(v workerView) clidoc.Session {
+	c := sessionCandidate{
+		SessionID:     v.SessionID,
+		ShortID:       v.ShortID,
+		InstanceName:  filepath.Base(v.InstancePath),
+		InstancePath:  v.InstancePath,
+		WorkspaceRoot: v.Root,
+	}
+	switch {
+	case v.Record != nil:
+		c.DispatchID = v.Record.DispatchID
+		c.SessionName = v.Record.SessionName
+		c.InstanceName = v.Record.InstanceName
+		c.Agent = v.Record.Agent
+	case v.Mapping != nil:
+		c.DispatchID = v.Mapping.DispatchID
+		c.SessionName = v.Mapping.SessionName
+		c.InstanceName = v.Mapping.InstanceName
+		c.Agent = v.Mapping.Agent
+	}
+	return sessionIdentity(c)
 }
 
 // The state words. Every retask refusal carries exactly one, right after the
@@ -313,16 +392,21 @@ func safeRetaskHandle(h string) bool {
 
 func runRetask(cmd *cobra.Command, args []string) error {
 	target, prompt := args[0], args[1]
+	// A command without the flags (a test's bare cobra.Command) reads false
+	// for each.
+	jsonOut, _ := cmd.Flags().GetBool(retaskJSONFlag)
+	request := map[string]string{"target": target}
 	if err := checkRetaskPrompt(target, prompt); err != nil {
+		_ = emitRefusalIfJSON(jsonOut, cmd.OutOrStdout(), verbRetask, request, &commandLineError{err: err})
 		return err
 	}
 	t, err := resolveWorkerTarget(cmd, verbRetask, target)
 	if err != nil {
-		return err
+		return emitRefusalIfJSON(jsonOut, cmd.OutOrStdout(), verbRetask, request, err)
 	}
 	v, err := retaskViewFor(t, target)
 	if err != nil {
-		return err
+		return emitRefusalIfJSON(jsonOut, cmd.OutOrStdout(), verbRetask, request, err)
 	}
 	ctx := cmd.Context()
 	if ctx == nil {
@@ -330,10 +414,18 @@ func runRetask(cmd *cobra.Command, args []string) error {
 	}
 	// A command without the flag (a test's bare cobra.Command) reads false.
 	interrupt, _ := cmd.Flags().GetBool(retaskInterruptFlag)
-	if _, err := retaskCore(ctx, v, retaskCaller{Kind: retaskCallerCLI, Prompt: prompt, Target: target, Interrupt: interrupt}); err != nil {
-		return err
+	res, err := retaskCore(ctx, v, retaskCaller{Kind: retaskCallerCLI, Prompt: prompt, Target: target, Interrupt: interrupt})
+	if err != nil {
+		return emitRefusalIfJSON(jsonOut, cmd.OutOrStdout(), verbRetask, request, err)
 	}
 	out := cmd.OutOrStdout()
+	if jsonOut {
+		return clidoc.Encode(out, retaskDoc{
+			Schema:       clidoc.KindRetask,
+			Session:      retaskSessionIdentity(v),
+			StoppedFirst: res.Stopped,
+		})
+	}
 	fmt.Fprintf(out, "Retasked session %s\n", v.SessionID)
 	fmt.Fprintf(out, "  instance: %s\n", v.InstancePath)
 	for _, line := range reentryHints(v.Spec, v.ShortID, v.InstancePath) {
@@ -380,8 +472,19 @@ func retaskViewFor(t workerTarget, target string) (workerView, error) {
 	rec := t.Record
 	m, err := workspace.ReadSessionMapping(t.Root, rec.SessionID)
 	if err != nil {
-		return workerView{}, workerRefuse(verbRetask, target, retaskInvalidRecord,
-			"no readable session mapping records the short id of session %s (%v)", rec.SessionID, err)
+		// The read error can quote a value from the session record (a parse
+		// error names it), so the document names the record and not the error.
+		doc := "the session record of the session can't be read"
+		if workspace.ValidSessionID(rec.SessionID) {
+			doc = fmt.Sprintf("the session record of session %s can't be read", rec.SessionID)
+		}
+		return workerView{}, &workerRefusal{
+			Verb:      verbRetask,
+			Target:    target,
+			State:     retaskInvalidRecord,
+			Detail:    fmt.Sprintf("no readable session mapping records the short id of session %s (%v)", rec.SessionID, err),
+			DocDetail: doc,
+		}
 	}
 	if !workspace.ValidSessionID(m.SessionID) || m.SessionID != rec.SessionID {
 		return workerView{}, workerRefuse(verbRetask, target, retaskInvalidRecord,
@@ -589,7 +692,12 @@ func (r *retaskRun) rereadUnderLock() (retaskResult, error) {
 	if v.Record != nil {
 		rec, err := workspace.ReadLaunchRecordChecked(v.Root, v.Record.DispatchID)
 		if err != nil {
-			return r.refuse(retaskInvalidRecord, "launch record %s: %v", v.Record.DispatchID, err)
+			// The read's own text can quote the record's schema or dispatch
+			// id; the refusal's document detail names the record instead.
+			if r.res.Outcome == retaskDelivered {
+				r.res.Outcome = retaskRefused
+			}
+			return r.fail(strictReadRefusal(verbRetask, r.target, v.Record.DispatchID, err))
 		}
 		if rec.SessionID != v.SessionID || rec.InstanceName != v.Record.InstanceName || rec.Agent != v.Record.Agent {
 			return r.refuse(retaskInvalidRecord, "launch record %s changed while retask was reading it", v.Record.DispatchID)
@@ -639,8 +747,9 @@ func (r *retaskRun) checkBuild() (retaskResult, error) {
 	return r.res, nil
 }
 
-// classify is step 3: the worker's row and job state, read into a state or
-// a refusal, then the stray check.
+// classify is step 3: the worker's row and job state, observed, then
+// retask's policy over the observation: a state or a refusal, then the stray
+// check.
 func (r *retaskRun) classify(rows []claudeSessionRow) (workerSnapshot, retaskResult, error) {
 	v := r.v
 	snap := workerSnapshot{View: v}
@@ -649,69 +758,61 @@ func (r *retaskRun) classify(rows []claudeSessionRow) (workerSnapshot, retaskRes
 		return snap, res, err
 	}
 
+	js, jsErr := readJobStateChecked(r.jobsDir, v.SessionID)
+	obs := observeWorker(rows, jobStateRead{State: js, Err: jsErr}, workspace.SessionMapping{
+		SessionID:    v.SessionID,
+		Handle:       v.ShortID,
+		InstancePath: v.InstancePath,
+	})
+
 	// Another session listed under the mapped short id would be the one a
 	// stop by that id reaches, so it refuses before anything else.
-	for _, x := range rows {
-		if x.ID == v.ShortID && x.SessionID != v.SessionID {
-			return fail(retaskStateUnknown, "Claude Code lists short id %s for a session other than %s, so a stop by that id could reach the wrong session", v.ShortID, v.SessionID)
-		}
+	if obs.SharedShortID {
+		return fail(retaskStateUnknown, "Claude Code lists short id %s for a session other than %s, so a stop by that id could reach the wrong session", v.ShortID, v.SessionID)
 	}
-	row, listed := findSessionRow(rows, v.SessionID)
-	js, jsErr := readJobStateChecked(r.jobsDir, v.SessionID)
 	switch {
-	case !listed && jsErr != nil && errors.Is(jsErr, fs.ErrNotExist):
+	case !obs.Listed && obs.JobStateKind == jobStateMissing:
 		return fail(retaskJobEntryGone, "Claude Code no longer lists session %s; a worker whose job entry is gone is niwa resume's: niwa resume %s <prompt>", v.SessionID, shellToken(r.target))
-	case !listed:
+	case !obs.Listed:
 		return fail(retaskStateUnknown, "Claude Code doesn't list session %s, but its job state is still there", v.SessionID)
-	case jsErr != nil && errors.Is(jsErr, fs.ErrNotExist):
+	case obs.JobStateKind == jobStateMissing:
 		return fail(retaskStateUnknown, "Claude Code lists session %s but holds no job state for it", v.SessionID)
-	case jsErr != nil:
-		return fail(retaskStateUnknown, "the job state of session %s can't be used: %v", v.SessionID, jsErr)
+	case obs.JobStateKind == jobStateUnreadable:
+		return fail(retaskStateUnknown, "the job state of session %s can't be used: %v", v.SessionID, obs.JobStateErr)
 	}
-	if row.ID != v.ShortID {
+	if !obs.ShortIDMatches {
 		return fail(retaskStateUnknown, "Claude Code lists session %s under a short id other than the mapped %s", v.SessionID, v.ShortID)
 	}
-	act := jobActivityFromState(js)
-	snap.Row, snap.Activity = row, act
+	snap.Row, snap.Activity = obs.Row, obs.JobActivity
 
-	if act.AwaitingInput {
-		return fail(retaskAwaitingInput, "session %s is waiting for an answer; attach to it with claude attach %s", v.SessionID, v.ShortID)
-	}
 	// The row's own status counts on its own: a worker Claude Code reports
-	// busy is busy even when its job state reads idle.
-	busy := false
-	switch {
-	case row.Status == "busy":
-		busy = true
-	case row.Status != "" && row.Status != "idle":
-		return fail(retaskStateUnknown, "Claude Code reports session %s as %s, which retask doesn't act on", v.SessionID, strconv.Quote(sanitizeRemovalGateText(row.Status, 40)))
+	// busy is busy even when its job state reads idle (see activityOf).
+	switch obs.Activity {
+	case activityAwaitingInput, activityAttached:
+		return fail(retaskAwaitingInput, "session %s is waiting for an answer; attach to it with claude attach %s", v.SessionID, v.ShortID)
+	case activityUnknownStatus:
+		return fail(retaskStateUnknown, "Claude Code reports session %s as %s, which retask doesn't act on", v.SessionID, strconv.Quote(sanitizeRemovalGateText(obs.Row.Status, 40)))
+	case activityBusy, activityIdle:
 	default:
-		switch watch.ClassifySessionActivity(act) {
-		case watch.ActivityDetachedIdle:
-		case watch.ActivityAttached:
-			return fail(retaskAwaitingInput, "session %s is waiting for an answer; attach to it with claude attach %s", v.SessionID, v.ShortID)
-		case watch.ActivityBusy:
-			busy = true
-		default:
-			return fail(retaskStateUnknown, "the job state of session %s doesn't read as idle", v.SessionID)
-		}
+		return fail(retaskStateUnknown, "the job state of session %s doesn't read as idle", v.SessionID)
 	}
+	busy := obs.Activity == activityBusy
 	switch {
 	case busy && !r.c.Interrupt:
 		return fail(retaskBusy, "session %s is in the middle of a turn; retask hands a worker its next task once it is idle and doesn't queue one. If the turn is stuck, niwa retask --interrupt %s <prompt> stops it and wakes the session in place", v.SessionID, shellToken(r.target))
-	case busy && !row.running():
+	case busy && !obs.LiveProcess:
 		// Only a live process has a turn to stop.
 		return fail(retaskStateUnknown, "session %s reads as busy but Claude Code shows no live process for it", v.SessionID)
 	case busy:
 		snap.State = liveBusy
-	case row.running():
+	case obs.LiveProcess:
 		snap.State = liveIdle
 	default:
 		snap.State = stoppedWithEntry
 	}
 
-	if strays := sessionsRootedAtInstance(rows, v.InstancePath, v.SessionID); len(strays) > 0 {
-		return fail(retaskStraySession, "%s; retask doesn't act on an instance holding a session it didn't dispatch, and leaves that session alone", strayNames(strays))
+	if len(obs.Strays) > 0 {
+		return fail(retaskStraySession, "%s; retask doesn't act on an instance holding a session it didn't dispatch, and leaves that session alone", strayNames(obs.Strays))
 	}
 	return snap, r.res, nil
 }
@@ -746,33 +847,13 @@ func (r *retaskRun) checkOptionsAndPolicy(snap *workerSnapshot) (retaskResult, e
 	return r.res, nil
 }
 
-// The outcomes of waiting for a stopped session's row to settle.
-type waitResult int
-
-const (
-	waitSettled waitResult = iota
-	waitGone
-	waitTimedOut
-)
-
 // waitStopped polls the listing until the row for sessionID, under short,
-// shows no pid and no status, or is gone, or the settle bound passes.
+// shows no pid and no status, or is gone, or the settle bound passes. The
+// listing goes through the seam on every poll, so a test that swaps the seam
+// is read at each one.
 func (r *retaskRun) waitStopped(sessionID, short string) waitResult {
-	deadline := time.Now().Add(retaskSettleBound)
-	for {
-		if rows, err := listClaudeSessionsFunc(r.ctx); err == nil {
-			row, ok := findSessionRow(rows, sessionID)
-			if !ok || row.ID != short {
-				return waitGone
-			}
-			if !row.running() {
-				return waitSettled
-			}
-		}
-		if !time.Now().Before(deadline) || retaskSleep(r.ctx, retaskSettlePoll) != nil {
-			return waitTimedOut
-		}
-	}
+	list := func(ctx context.Context) ([]claudeSessionRow, error) { return listClaudeSessionsFunc(ctx) }
+	return waitSessionStopped(r.ctx, list, sessionID, short, retaskSettleBound, retaskSettlePoll)
 }
 
 // finalReread is step 7: the worker is still listed and stopped, nothing else

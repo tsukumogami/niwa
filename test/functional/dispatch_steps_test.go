@@ -745,4 +745,5 @@ func registerDispatchSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the dispatch instance is aged past the backstop TTL$`, theDispatchInstanceIsAgedPastTheBackstopTTL)
 	ctx.Step(`^the codex session was last worked in "([^"]*)" ago$`, theCodexSessionWasLastWorkedInAgo)
 	ctx.Step(`^a writer holds the codex session "([^"]*)" lock$`, aWriterHoldsTheCodexSessionsLock)
+	registerAdmissionSteps(ctx)
 }

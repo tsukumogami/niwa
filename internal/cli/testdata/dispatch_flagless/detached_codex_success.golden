@@ -1,0 +1,9 @@
+exit: 0
+-- stdout --
+Dispatched session abcdef12-3456-7890-abcd-ef1234567890
+  instance: $ROOT/test-ws+-abababab
+  codex resume -c 'projects={"$ROOT/test-ws+-abababab"={trust_level="trusted"}}' shortid1
+-- stderr --
+niwa dispatch: the worker starts at the instance root. It reads the workspace orientation and skills written there, but not the workspace's MCP servers, session environment, or approval and sandbox posture -- for a codex session those live in a configuration document that reaches it only from inside a repository. Its prompt still has to carry the task.
+niwa dispatch: authority level autonomous from built-in; grant none
+niwa: codex will not open a session while its turn is still running. The worker is going; resume it with the command above once it finishes.

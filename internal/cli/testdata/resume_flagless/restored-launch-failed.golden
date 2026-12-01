@@ -1,0 +1,7 @@
+exit: 1
+-- stdout --
+Restored instance $ROOT/rs+work-0123abcd
+  tools/app at $COMMIT
+  unpushed work from the destroyed instance isn't restored: each repository is cloned at its current remote state
+-- stderr --
+niwa: error: launching the resumed worker: exit status 7

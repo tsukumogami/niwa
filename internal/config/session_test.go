@@ -382,6 +382,43 @@ func TestBeforeRemoveTimeoutRefusals(t *testing.T) {
 	}
 }
 
+// TestWorkspaceAdmissionFloor: [session.admission] disk_floor_gib parses, 0 and
+// absent are unset, and a negative value is refused at load naming the key.
+func TestWorkspaceAdmissionFloor(t *testing.T) {
+	res, err := Parse([]byte(sessionConfigWith("[session.admission]\ndisk_floor_gib = 40\n")))
+	if err != nil {
+		t.Fatalf("a positive floor must load: %v", err)
+	}
+	if got := res.Config.Session.Admission.DiskFloorGiB; got != 40 {
+		t.Errorf("floor = %d, want 40", got)
+	}
+	for _, body := range []string{"[session.admission]\ndisk_floor_gib = 0\n", "[session.admission]\nway_out = \"x\"\n", ""} {
+		res, err := Parse([]byte(sessionConfigWith(body)))
+		if err != nil {
+			t.Fatalf("%q must load: %v", body, err)
+		}
+		if got := res.Config.Session.Admission.DiskFloorGiB; got != 0 {
+			t.Errorf("%q: floor = %d, want 0 (unset)", body, got)
+		}
+	}
+	_, err = Parse([]byte(sessionConfigWith("[session.admission]\ndisk_floor_gib = -1\n")))
+	if err == nil || !strings.Contains(err.Error(), "disk_floor_gib") {
+		t.Fatalf("a negative floor must be refused naming the key: %v", err)
+	}
+}
+
+// TestWorkspaceAdmissionEnabledKeyIsIgnored: a workspace can't turn the check
+// off, so an enabled key in [session.admission] is not a setting.
+func TestWorkspaceAdmissionEnabledKeyIsIgnored(t *testing.T) {
+	res, err := Parse([]byte(sessionConfigWith("[session.admission]\nenabled = false\ndisk_floor_gib = 40\n")))
+	if err != nil {
+		t.Fatalf("an unknown key is a warning, not a refusal: %v", err)
+	}
+	if got := res.Config.Session.Admission.DiskFloorGiB; got != 40 {
+		t.Errorf("floor = %d, want 40", got)
+	}
+}
+
 // TestOnReapTimeoutRefusals: an unparsable or non-positive timeout is refused
 // at load.
 func TestOnReapTimeoutRefusals(t *testing.T) {

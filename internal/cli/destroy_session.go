@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -543,6 +544,18 @@ func removeOwningSessionsListed(ctx context.Context, reporter *workspace.Reporte
 		reporter.Log("removed Claude session %s; its transcript is kept: claude --resume %s", row.ID, m.SessionID)
 		onReap.settle(m)
 	}
+}
+
+// settleSessionRecord is niwa cleanup's settle of the one session record it
+// removes, after the session's agent entry and its instance are gone: the
+// workspace's on-reap command runs for it, and the record is deleted once
+// that succeeds, as destroy settles each session it removes. It reports
+// whether the record is gone afterwards; a record kept for a later reap
+// reads false. out takes the command's output and every warning line.
+func settleSessionRecord(workspaceRoot string, out io.Writer, m workspace.SessionMapping) bool {
+	newOnReapStep(workspaceRoot, out).settle(m)
+	_, err := workspace.ReadSessionMapping(workspaceRoot, m.SessionID)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 // owningClaudeMappings returns the Claude session mappings that name one of

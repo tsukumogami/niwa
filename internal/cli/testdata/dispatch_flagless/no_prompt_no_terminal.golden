@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: no prompt given and this is not an interactive terminal; pass the prompt as an argument: niwa dispatch "<task>"

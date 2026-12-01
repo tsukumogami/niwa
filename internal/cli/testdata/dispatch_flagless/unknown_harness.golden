@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: --harness: unknown agent "gemini"; accepted values are: claude, codex

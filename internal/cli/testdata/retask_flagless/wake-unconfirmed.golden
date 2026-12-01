@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: cannot retask "rs+work-0123abcd": wake-unconfirmed: retask woke session 11111111-2222-4333-8444-555555555555 but couldn't confirm the same session took the task (Claude Code didn't show it running). The prompt may already have been acted on: check niwa list and claude logs 11111111 before sending it again.

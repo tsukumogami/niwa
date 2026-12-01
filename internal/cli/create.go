@@ -24,6 +24,7 @@ func init() {
 		"emit a single JSON object {name, number, path} for the created instance and nothing else on stdout")
 	createCmd.Flags().IntVar(&createParallel, "parallel", 0,
 		"maximum repos to clone concurrently (>=1). Lower this on slow or flaky networks; 1 clones serially. Overrides the [global] clone_workers config. 0 (the default) uses clone_workers, else niwa's built-in default.")
+	createCmd.Flags().BoolVar(&createSkipAdmission, "skip-admission", false, "create even when free disk is under this machine's launch floor; the check still reads and one line says the floor was bypassed")
 	registerStrictSecretsFlag(createCmd, &strictSecretsCreate)
 	// Last: it declares a mutual-exclusion group against --strict-secrets.
 	registerAllowMissingSecretsFlag(createCmd)
@@ -37,6 +38,7 @@ var (
 	createAllowPlaintextSecrets bool
 	createJSON                  bool
 	createParallel              int
+	createSkipAdmission         bool
 )
 
 // createResult is the machine-readable shape emitted by `niwa create --json`.
@@ -183,6 +185,13 @@ func runCreate(cmd *cobra.Command, args []string) error {
 	// new one, so session fan-out self-bounds. Best-effort: a reap failure must
 	// never block create.
 	reapOpportunistically(workspaceRoot)
+
+	// Refuse a launch under the free-disk floor before the instance name is
+	// taken or anything is written. Every admission line goes to stderr, so
+	// --json prints nothing on stdout on a refusal.
+	if err := admitCreate(cmd.ErrOrStderr(), configPath, workspaceRoot, createSkipAdmission); err != nil {
+		return err
+	}
 
 	// Resolve the override-aware workspace name (falls back to
 	// cfg.Workspace.Name when no `niwa init <name>` override is set).

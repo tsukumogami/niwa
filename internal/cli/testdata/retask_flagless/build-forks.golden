@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: cannot retask "rs+work-0123abcd": build-forks: Claude Code 2.1.313 is older than 2.1.314, which retask needs: an older build starts a copy of the session instead of continuing it. Remove the worker with claude rm 11111111, then bring it back with niwa resume rs+work-0123abcd <prompt>

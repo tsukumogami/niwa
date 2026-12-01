@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: cannot retask "rs+work-0123abcd": instance-gone: instance $ROOT/rs+work-0123abcd is gone, and retask never restores one; niwa resume rs+work-0123abcd <prompt> restores it and brings the worker back

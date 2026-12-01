@@ -24,17 +24,24 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
+// resumeJSONFlag is the flag that makes resume print a document on standard
+// output instead of its human lines.
+const resumeJSONFlag = "json"
+
 func init() {
+	resumeCmd.Flags().Bool(resumeJSONFlag, false, "print a niwa.resume/v1 document, or a niwa.refusal/v1 document on a refusal")
+	resumeCmd.SetFlagErrorFunc(documentingFlagError(verbResume, resumeJSONFlag))
 	rootCmd.AddCommand(resumeCmd)
 }
 
 var resumeCmd = &cobra.Command{
-	Use:   "resume <target> [prompt]",
+	Use:   "resume [--json] <target> [prompt]",
 	Short: "Bring a dispatched worker back in the posture it was dispatched with",
 	Long: `Resume a worker niwa dispatch launched, from the launch record dispatch
 wrote for it.
@@ -66,9 +73,26 @@ still running, when something other than the instance occupies its path, and
 when the record fails a check: it is read as input, not trusted because niwa
 wrote it. It also refuses, without waiting, while another niwa command (a
 destroy, a reap or another resume) is acting on the instance, and names that
-command.`,
-	Args: cobra.RangeArgs(1, 2),
+command.
+
+--json prints one niwa.resume/v1 document on a resume and one
+niwa.refusal/v1 document on a refusal. The lines about a restored instance
+then go to standard error instead of standard output. Otherwise standard
+error and the exit code are the same with or without it.`,
+	Args: usageRefusingArgs(verbResume, resumeJSONFlag, cobra.RangeArgs(1, 2)),
 	RunE: runResume,
+}
+
+// resumeDoc is the niwa.resume/v1 document. Session is the worker as it
+// stands after the resume; ResumedFrom is the recorded session id when Claude
+// Code reported the resumed conversation under a new one. Restored is true
+// only when resume restored a destroyed instance.
+type resumeDoc struct {
+	Schema         string         `json:"schema"`
+	Session        clidoc.Session `json:"session"`
+	ResumedFrom    string         `json:"resumed_from,omitempty"`
+	Restored       bool           `json:"restored"`
+	PermissionMode string         `json:"permission_mode,omitempty"`
 }
 
 // resumeLaunchFunc starts the resumed worker: bin with args, from dir, with
@@ -110,11 +134,18 @@ const (
 // for. A retask refusal carries one of retask's stable state words right after
 // the target (see retaskStateWords), so a script can tell which state refused;
 // a resume refusal carries none, as it always has.
+//
+// DocDetail, when set, is the detail a niwa.refusal/v1 document carries in
+// place of Detail. A refusal whose Detail can quote a value read from a launch
+// record sets it to text that names what failed and quotes no value, since the
+// record's environment and settings document can hold values that must not
+// reach standard output. The refusal's own text, Error(), is unchanged by it.
 type workerRefusal struct {
-	Verb   string
-	Target string
-	State  string
-	Detail string
+	Verb      string
+	Target    string
+	State     string
+	Detail    string
+	DocDetail string
 }
 
 func (e *workerRefusal) Error() string {
@@ -128,6 +159,37 @@ func (e *workerRefusal) Error() string {
 // resume leaves it out of its text).
 func workerRefuse(verb, arg, state, format string, args ...any) error {
 	return &workerRefusal{Verb: verb, Target: arg, State: state, Detail: fmt.Sprintf(format, args...)}
+}
+
+// launchRecordRefusal is the invalid-record refusal by verb naming arg for the
+// launch record dispatchID, whose field failed a check with err. Its text is
+// the check's own, as it always has been, and may quote the recorded value;
+// the detail its --json document carries names the field and never a value.
+func launchRecordRefusal(verb, arg, dispatchID, field string, err error) error {
+	return &workerRefusal{
+		Verb:      verb,
+		Target:    arg,
+		State:     retaskInvalidRecord,
+		Detail:    fmt.Sprintf("launch record %s: %v", dispatchID, err),
+		DocDetail: fmt.Sprintf("launch record %s: its %s fails a check niwa %s makes before it acts on the record", dispatchID, field, verb),
+	}
+}
+
+// launchRecordFieldError is a launch record check that failed on field. Its
+// text is the check's own, which may quote the recorded value; field names
+// what failed without quoting it.
+type launchRecordFieldError struct {
+	field string
+	err   error
+}
+
+func (e *launchRecordFieldError) Error() string { return e.err.Error() }
+
+func (e *launchRecordFieldError) Unwrap() error { return e.err }
+
+// recordFieldError is err, from the check of a launch record's field.
+func recordFieldError(field string, err error) error {
+	return &launchRecordFieldError{field: field, err: err}
 }
 
 // resumeRefusal is a refusal by verb that names what was asked for and
@@ -166,7 +228,9 @@ func resolveWorkerTarget(cmd *cobra.Command, verb, arg string) (workerTarget, er
 		return workerTarget{}, fmt.Errorf("niwa: error: classifying working directory: %w", err)
 	}
 	if class.WorkspaceRoot == "" {
-		return workerTarget{}, fmt.Errorf("niwa: error: not inside a niwa workspace; run %s from within a workspace", verb)
+		// The text is the one these commands always printed; under --json
+		// the reason is not-in-workspace, the word stop and cleanup give.
+		return workerTarget{}, workspaceRefuse(clidoc.ReasonNotInWorkspace, "not inside a niwa workspace; run %s from within a workspace", verb)
 	}
 	root := class.WorkspaceRoot
 
@@ -227,7 +291,15 @@ func resolveWorkerAt(root string, wsConfig *config.WorkspaceConfig, verb, arg st
 	}
 	ag, err := agent.ParseAgent(rec.Agent)
 	if err != nil {
-		return workerTarget{}, workerRefuse(verb, arg, retaskAgentUnsupported, "the launch record names agent %q, which niwa doesn't know", rec.Agent)
+		// The agent name is unchecked record text, so the document names the
+		// record and not the value.
+		return workerTarget{}, &workerRefusal{
+			Verb:      verb,
+			Target:    arg,
+			State:     retaskAgentUnsupported,
+			Detail:    fmt.Sprintf("the launch record names agent %q, which niwa doesn't know", rec.Agent),
+			DocDetail: fmt.Sprintf("launch record %s: it names an agent niwa doesn't know", rec.DispatchID),
+		}
 	}
 	spec, ok := dispatchLaunchSpec(ag)
 	switch verb {
@@ -237,17 +309,29 @@ func resolveWorkerAt(root string, wsConfig *config.WorkspaceConfig, verb, arg st
 				"niwa can't retask a %s worker: the agent declares no way to hand a worker its next task in the same session", ag)
 		}
 	default:
+		// Resume leaves the state word out of its text, so the word reaches
+		// only the --json document.
 		if !ok || len(spec.ResumeLaunchArgs) == 0 || len(spec.PermissionModes) == 0 {
-			return workerTarget{}, resumeRefusal(verb, arg, "niwa can't resume a %s worker", ag)
+			return workerTarget{}, workerRefuse(verb, arg, retaskAgentUnsupported, "niwa can't resume a %s worker", ag)
 		}
 	}
 	passthrough, unset := dispatchEnvLists(wsConfig)
+	// A record that fails a check refuses with the check's text, which may
+	// quote a recorded value; its --json document names only the field.
 	profile, err := resolveRecordProfile(rec, wsConfig, ag)
 	if err != nil {
-		return workerTarget{}, workerRefuse(verb, arg, retaskInvalidRecord, "launch record %s: %v", rec.DispatchID, err)
+		return workerTarget{}, launchRecordRefusal(verb, arg, rec.DispatchID, "dispatch profile", err)
 	}
 	if err := validateLaunchRecord(rec, spec, passthrough, profile); err != nil {
-		return workerTarget{}, workerRefuse(verb, arg, retaskInvalidRecord, "launch record %s: %v", rec.DispatchID, err)
+		// Every failure validateLaunchRecord returns today names its field;
+		// contents covers one that doesn't, so the refusal still names no
+		// recorded value.
+		field := "contents"
+		var fe *launchRecordFieldError
+		if errors.As(err, &fe) {
+			field = fe.field
+		}
+		return workerTarget{}, launchRecordRefusal(verb, arg, rec.DispatchID, field, err)
 	}
 	return workerTarget{
 		Root:        root,
@@ -286,22 +370,39 @@ func checkWorkerInstance(verb, arg, instancePath, instanceName, sessionID string
 
 func runResume(cmd *cobra.Command, args []string) error {
 	arg := args[0]
+	stderr := cmd.ErrOrStderr()
+	out := cmd.OutOrStdout()
+	// A command without the flag (a test's bare cobra.Command) reads false.
+	jsonOut, _ := cmd.Flags().GetBool(resumeJSONFlag)
+	request := map[string]string{"target": arg}
+	// refuse prints the refusal document under --json and returns err
+	// itself, so standard error and the exit code don't change.
+	refuse := func(err error) error {
+		return emitRefusalIfJSON(jsonOut, out, verbResume, request, err)
+	}
+	// Under --json standard output holds the document alone, so the lines
+	// about a restored instance go to standard error.
+	restoreOut := out
+	if jsonOut {
+		restoreOut = stderr
+	}
+
 	prompt := ""
 	if len(args) == 2 {
 		prompt = args[1]
-		if err := validateDispatchPrompt(prompt); err != nil {
-			return err
+		promptErr := validateDispatchPrompt(prompt)
+		if promptErr == nil && (len(prompt) > maxArgStringBytes || strings.ContainsRune(prompt, 0)) {
+			promptErr = resumeRefusal(verbResume, arg, "the prompt must fit in one argument and hold no NUL byte")
 		}
-		if len(prompt) > maxArgStringBytes || strings.ContainsRune(prompt, 0) {
-			return resumeRefusal(verbResume, arg, "the prompt must fit in one argument and hold no NUL byte")
+		if promptErr != nil {
+			_ = emitRefusalIfJSON(jsonOut, out, verbResume, request, &commandLineError{err: promptErr})
+			return promptErr
 		}
 	}
-	stderr := cmd.ErrOrStderr()
-	out := cmd.OutOrStdout()
 
 	t, err := resolveWorkerTarget(cmd, verbResume, arg)
 	if err != nil {
-		return err
+		return refuse(err)
 	}
 	root, rec, spec, ag := t.Root, t.Record, t.Spec, t.Agent
 	wsConfig, hostMode, unset, instancePath := t.WSConfig, t.HostMode, t.Unset, t.InstancePath
@@ -314,19 +415,19 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// same hold, which is why the lock is never taken inside the destroy seam.
 	release, err := takeInstanceLock(instancePath, "resume")
 	if err != nil {
-		return resumeRefusal(verbResume, arg, "%s", instanceLockReason(err))
+		return refuse(resumeRefusal(verbResume, arg, "%s", instanceLockReason(err)))
 	}
 	defer release()
 
 	present, err := checkWorkerInstance(verbResume, arg, instancePath, rec.InstanceName, rec.SessionID)
 	if err != nil {
-		return err
+		return refuse(err)
 	}
 	home := userHomeDir()
 
 	rows, err := listClaudeSessionsFunc(cmd.Context())
 	if err != nil {
-		return resumeRefusal(verbResume, arg, "could not list Claude Code's sessions to check whether session %s is running (%v)", rec.SessionID, err)
+		return refuse(resumeRefusal(verbResume, arg, "could not list Claude Code's sessions to check whether session %s is running (%v)", rec.SessionID, err))
 	}
 	for _, r := range rows {
 		if r.SessionID != rec.SessionID {
@@ -337,8 +438,8 @@ func runResume(cmd *cobra.Command, args []string) error {
 			if safeRetaskHandle(r.ID) {
 				attach = "claude attach " + r.ID
 			}
-			return resumeRefusal(verbResume, arg, "%s; attach to it with %s, or hand it its next task with niwa retask %s <prompt> once its turn ends",
-				runningSessionReason(r, workspace.SessionMapping{SessionID: rec.SessionID, SessionName: rec.SessionName}), attach, shellToken(arg))
+			return refuse(resumeRefusal(verbResume, arg, "%s; attach to it with %s, or hand it its next task with niwa retask %s <prompt> once its turn ends",
+				runningSessionReason(r, workspace.SessionMapping{SessionID: rec.SessionID, SessionName: rec.SessionName}), attach, shellToken(arg)))
 		}
 		// Claude Code still lists the stopped session's job entry and keeps
 		// its launch options with it, so a resume that passes flags of its
@@ -346,15 +447,15 @@ func runResume(cmd *cobra.Command, args []string) error {
 		// place is retask's job. An instance that is gone is still resume's:
 		// it restores the instance and launches into it.
 		if present {
-			return resumeRefusal(verbResume, arg,
+			return refuse(resumeRefusal(verbResume, arg,
 				"Claude Code still lists the job entry of session %s, which is stopped, and a resume would start a copy of it; hand it its next task in the same session with niwa retask %s <prompt>",
-				rec.SessionID, shellToken(arg))
+				rec.SessionID, shellToken(arg)))
 		}
 	}
 
 	bin, err := lookAgentBinary(spec.Binary)
 	if err != nil {
-		return resumeRefusal(verbResume, arg, "%s binary not found in PATH", spec.Binary)
+		return refuse(resumeRefusal(verbResume, arg, "%s binary not found in PATH", spec.Binary))
 	}
 
 	// Every check has passed. From here on the work is restoring, mapping
@@ -374,7 +475,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 		fmt.Fprint(stderr, keyreport.RenderText(res.Keys))
 		renderNotices(stderr, res.Notices)
 		if err != nil {
-			return resumeRefusal(verbResume, arg, "restoring instance %s: %v", rec.InstanceName, err)
+			return refuse(resumeRefusal(verbResume, arg, "restoring instance %s: %v", rec.InstanceName, err))
 		}
 		restored = true
 		// Provisioned moments ago by this process, so its recorded posture
@@ -382,11 +483,11 @@ func runResume(cmd *cobra.Command, args []string) error {
 		if st, err := workspace.LoadState(instancePath); err == nil {
 			posture = st.ClaudePermissions
 		}
-		fmt.Fprintf(out, "Restored instance %s\n", instancePath)
+		fmt.Fprintf(restoreOut, "Restored instance %s\n", instancePath)
 		for _, line := range restoredCommits(instancePath) {
-			fmt.Fprintf(out, "  %s\n", line)
+			fmt.Fprintf(restoreOut, "  %s\n", line)
 		}
-		fmt.Fprintln(out, "  unpushed work from the destroyed instance isn't restored: each repository is cloned at its current remote state")
+		fmt.Fprintln(restoreOut, "  unpushed work from the destroyed instance isn't restored: each repository is cloned at its current remote state")
 	}
 	rollback := func() {
 		if restored {
@@ -417,7 +518,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 	})
 	if argv == nil {
 		rollback()
-		return resumeRefusal(verbResume, arg, "niwa can't build a resume command for a %s worker with this record", ag)
+		return refuse(resumeRefusal(verbResume, arg, "niwa can't build a resume command for a %s worker with this record", ag))
 	}
 
 	// The mapping goes in before the launch, so the reaper's backstop never
@@ -453,26 +554,38 @@ func runResume(cmd *cobra.Command, args []string) error {
 	}
 	if err := workspace.WriteSessionMapping(root, mapping); err != nil {
 		rollback()
-		return resumeRefusal(verbResume, arg, "writing the session mapping: %v", err)
+		return refuse(resumeRefusal(verbResume, arg, "writing the session mapping: %v", err))
 	}
 
 	env := resumeEnv(os.Environ(), unset, rec.Env)
 	if err := resumeLaunchFunc(cmd.Context(), bin, argv, instancePath, env); err != nil {
 		unmap()
 		rollback()
-		return fmt.Errorf("niwa: error: launching the resumed worker: %w", err)
+		// The error carries what the agent printed, which the document
+		// leaves to standard error.
+		return refuse(&documentedError{
+			err:    fmt.Errorf("niwa: error: launching the resumed worker: %w", err),
+			detail: "launching the resumed worker failed; the agent's own message is on standard error",
+		})
 	}
 
 	// Capture the job the way dispatch does. Claude Code may report the
 	// conversation under a new id; the mapping and the launch record follow
 	// it. A capture that fails leaves the session mapped under the recorded
 	// id, since the worker was started either way.
+	recordedID := rec.SessionID
 	sessionID := rec.SessionID
+	// shortID is the short id this resume's capture returned. A capture that
+	// fails leaves it empty, so the document leaves short_id out rather than
+	// report the previous session record's handle, which the relaunch made
+	// stale.
+	shortID := ""
 	recordsRoot := recordStoreRoot(spec.Records, home, os.Getenv)
 	if id, handle, err := dispatchCapture(spec.Records, recordsRoot, instancePath, resumeCaptureTimeout, nil, 0); err != nil {
 		fmt.Fprintf(stderr, "niwa: warning: could not confirm the resumed session's id, so it stays mapped as %s: %v\n", rec.SessionID, err)
 	} else {
 		mapping.Handle = handle
+		shortID = handle
 		if id != rec.SessionID {
 			mapping.SessionID = id
 			sessionID = id
@@ -489,6 +602,29 @@ func runResume(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	if jsonOut {
+		doc := resumeDoc{
+			Schema: clidoc.KindResume,
+			// Built from the record's fields and the capture alone, never
+			// from the recorded environment or settings document.
+			Session: sessionIdentity(sessionCandidate{
+				DispatchID:    rec.DispatchID,
+				SessionID:     sessionID,
+				ShortID:       shortID,
+				SessionName:   rec.SessionName,
+				InstanceName:  rec.InstanceName,
+				InstancePath:  instancePath,
+				WorkspaceRoot: root,
+				Agent:         string(ag),
+			}),
+			Restored:       restored,
+			PermissionMode: mode,
+		}
+		if sessionID != recordedID {
+			doc.ResumedFrom = recordedID
+		}
+		return clidoc.Encode(out, doc)
+	}
 	fmt.Fprintf(out, "Resumed session %s\n", sessionID)
 	fmt.Fprintf(out, "  instance: %s\n", instancePath)
 	if rec.SessionName != "" {
@@ -566,21 +702,53 @@ func resolveLaunchRecord(root, verb, arg string) (workspace.LaunchRecord, error)
 		return workspace.LaunchRecord{}, workerRefuse(verb, arg, retaskUnknownTarget, "no launch record names it")
 	case 1:
 	default:
+		// The human text quotes each record as it reads; the document's
+		// detail lists only the values that pass their format checks.
+		header := fmt.Sprintf("%d launch records match it:", len(matches))
 		var b strings.Builder
-		fmt.Fprintf(&b, "%d launch records match it:", len(matches))
+		b.WriteString(header)
+		checked := make([]sessionCandidate, 0, len(matches))
 		for _, m := range matches {
 			fmt.Fprintf(&b, "\n  dispatch %s: instance %s, session %s", m.DispatchID, m.InstanceName, m.SessionID)
 			if m.SessionName != "" {
 				fmt.Fprintf(&b, ", session name %s", m.SessionName)
 			}
+			checked = append(checked, sessionCandidate{
+				SessionID:    m.SessionID,
+				DispatchID:   m.DispatchID,
+				SessionName:  m.SessionName,
+				InstanceName: m.InstanceName,
+			})
 		}
-		return workspace.LaunchRecord{}, workerRefuse(verb, arg, retaskAmbiguousTarget, "%s", b.String())
+		return workspace.LaunchRecord{}, &workerRefusal{
+			Verb:      verb,
+			Target:    arg,
+			State:     retaskAmbiguousTarget,
+			Detail:    b.String(),
+			DocDetail: ambiguousMatchLines(header, checked),
+		}
 	}
 	rec, err := workspace.ReadLaunchRecordChecked(root, matches[0].DispatchID)
 	if err != nil {
-		return workspace.LaunchRecord{}, workerRefuse(verb, arg, retaskInvalidRecord, "launch record %s: %v", matches[0].DispatchID, err)
+		return workspace.LaunchRecord{}, strictReadRefusal(verb, arg, matches[0].DispatchID, err)
 	}
 	return rec, nil
+}
+
+// strictReadRefusal is the invalid-record refusal by verb naming arg when the
+// strict second read (ReadLaunchRecordChecked) of the launch record
+// dispatchID fails with err. Its text is err's, as it always has been, and
+// may quote the record's schema or dispatch id; the detail its --json
+// document carries quotes neither. dispatchID is the store's file name, which
+// passed the dispatch id check before the read.
+func strictReadRefusal(verb, arg, dispatchID string, err error) error {
+	return &workerRefusal{
+		Verb:      verb,
+		Target:    arg,
+		State:     retaskInvalidRecord,
+		Detail:    fmt.Sprintf("launch record %s: %v", dispatchID, err),
+		DocDetail: fmt.Sprintf("launch record %s: it fails the checks niwa %s makes when it reads the record again before acting on it", dispatchID, verb),
+	}
 }
 
 // resolveRecordProfile resolves the dispatch profile rec names against the
@@ -613,19 +781,20 @@ func resolveRecordProfile(rec workspace.LaunchRecord, wsConfig *config.Workspace
 // validateLaunchRecord checks every field of rec a resume acts on, against
 // the agent's declaration, the workspace's current passthrough list, and the
 // record's dispatch profile as it resolves now (the zero profile when the
-// record names none).
+// record names none). An error it returns is a *launchRecordFieldError naming
+// the field that failed.
 func validateLaunchRecord(rec workspace.LaunchRecord, spec agentplan.LaunchSpec, passthrough []string, profile dispatchLaunchProfile) error {
 	if profile.Name != rec.DispatchProfile {
-		return fmt.Errorf("internal: the resolved dispatch profile %q is not the recorded %q", profile.Name, rec.DispatchProfile)
+		return recordFieldError("dispatch profile", fmt.Errorf("internal: the resolved dispatch profile %q is not the recorded %q", profile.Name, rec.DispatchProfile))
 	}
 	if !workspace.ValidSessionID(rec.SessionID) {
-		return fmt.Errorf("session id %q is not a session id", rec.SessionID)
+		return recordFieldError("session id", fmt.Errorf("session id %q is not a session id", rec.SessionID))
 	}
 	if !validInstanceName(rec.InstanceName) || !isDispatchInstanceName(rec.InstanceName) {
-		return fmt.Errorf("instance name %q is not a dispatch instance's name", rec.InstanceName)
+		return recordFieldError("instance name", fmt.Errorf("instance name %q is not a dispatch instance's name", rec.InstanceName))
 	}
 	if rec.PermissionMode != "" && !slices.Contains(spec.PermissionModes, rec.PermissionMode) {
-		return fmt.Errorf("permission mode %q is not one resume can order (%s)", rec.PermissionMode, strings.Join(spec.PermissionModes, ", "))
+		return recordFieldError("permission mode", fmt.Errorf("permission mode %q is not one resume can order (%s)", rec.PermissionMode, strings.Join(spec.PermissionModes, ", ")))
 	}
 	for _, f := range []struct {
 		name, value string
@@ -639,21 +808,21 @@ func validateLaunchRecord(rec workspace.LaunchRecord, spec agentplan.LaunchSpec,
 			continue
 		}
 		if len(f.value) > maxResumeTokenLen || !f.re.MatchString(f.value) {
-			return fmt.Errorf("%s %q must start with a letter or digit and hold only letters, digits, %s (at most %d)", f.name, f.value, f.chars, maxResumeTokenLen)
+			return recordFieldError(f.name, fmt.Errorf("%s %q must start with a letter or digit and hold only letters, digits, %s (at most %d)", f.name, f.value, f.chars, maxResumeTokenLen))
 		}
 	}
 	allowed := func(name string) bool {
 		return slices.Contains(config.LaunchSettingsEnvNames, name) || slices.Contains(passthrough, name)
 	}
 	if err := checkResumeEnv(rec.Env, allowed, profile, false); err != nil {
-		return err
+		return recordFieldError("environment", err)
 	}
 	if rec.Settings != "" {
 		if err := checkResumeSettings(rec.Settings, allowed, profile); err != nil {
-			return fmt.Errorf("settings: %w", err)
+			return recordFieldError("settings document", fmt.Errorf("settings: %w", err))
 		}
 	} else if profile.Name != "" {
-		return fmt.Errorf("the record names dispatch profile %q but holds no settings document", profile.Name)
+		return recordFieldError("settings document", fmt.Errorf("the record names dispatch profile %q but holds no settings document", profile.Name))
 	}
 	return nil
 }

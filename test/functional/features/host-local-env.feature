@@ -43,6 +43,9 @@ Feature: Host-local env layer
 
       [env.vars]
       KOTO_SESSION_CLOUD_SECRET_KEY = "host-secret"
+
+      [global.admission]
+      disk_floor_gib = 1
       """
     When I run niwa init from config repo "hostenv"
     Then the exit code is 0
@@ -97,6 +100,9 @@ Feature: Host-local env layer
       """
       [claude.env.vars]
       KOTO_SESSION_BACKEND = "local"
+
+      [global.admission]
+      disk_floor_gib = 1
       """
     When I run niwa init from config repo "hostvar"
     Then the exit code is 0
@@ -129,6 +135,9 @@ Feature: Host-local env layer
 
       [claude.env.vars]
       KOTO_SESSION_BACKEND = "local"
+
+      [global.admission]
+      disk_floor_gib = 1
       """
     When I run niwa init from config repo "hostbad"
     Then the exit code is 0

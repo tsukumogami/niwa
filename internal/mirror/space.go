@@ -3,7 +3,7 @@ package mirror
 import (
 	"fmt"
 
-	"golang.org/x/sys/unix"
+	"github.com/tsukumogami/niwa/internal/diskspace"
 )
 
 // checkFreeSpace refuses a clone of repoID when the file system holding mdir
@@ -31,12 +31,7 @@ const minFreeUnknown = 1 << 30
 // file system holding dir. It's a variable so the tests can report any
 // figure without filling a disk.
 var freeSpace = func(dir string) (uint64, error) {
-	var st unix.Statfs_t
-	if err := unix.Statfs(dir, &st); err != nil {
-		return 0, err
-	}
-	// Bsize is uint32 on macOS and int64 on Linux; both convert.
-	return uint64(st.Bavail) * uint64(st.Bsize), nil
+	return diskspace.Free(dir)
 }
 
 // spaceNeeded is what a restore of repoID wants free before it clones: the
