@@ -29,6 +29,10 @@ import (
 // testdata/retask_flagless holds the three, with the scratch workspace root
 // written as $ROOT and the scratch home as $HOME. Run the tests with
 // -update-retask-golden to rewrite the files from the command's output.
+//
+// The files were recorded after retask's state classification moved onto
+// observeWorker, so they pin that code's output; the move was checked
+// against the earlier classifier by reading, not by these files.
 
 var updateRetaskGolden = flag.Bool("update-retask-golden", false, "rewrite the retask golden files from the command's output")
 

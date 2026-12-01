@@ -190,14 +190,14 @@ func stopSession(ctx context.Context, c sessionCandidate, target string) (stopOu
 	if !ok || spec.RetaskDelivery != agentplan.RetaskFlaglessWake {
 		return refuse(retaskAgentUnsupported, "the %s agent declares no way to stop a listed session in place, so stop can't act on it", ag)
 	}
+	// The session id is checked before any refusal quotes it, as cleanup does.
+	if !workspace.ValidSessionID(c.SessionID) {
+		return refuse(retaskInvalidRecord, "the session's session id or short id isn't one niwa passes to a command")
+	}
 	if c.ShortID == "" {
-		// The session id is quoted only once it passes its check.
-		if !workspace.ValidSessionID(c.SessionID) {
-			return refuse(retaskStateUnknown, "no session record holds a short id for the session, so niwa has nothing to stop it by")
-		}
 		return refuse(retaskStateUnknown, "no session record holds a short id for session %s, so niwa has nothing to stop it by", c.SessionID)
 	}
-	if !workspace.ValidSessionID(c.SessionID) || !safeRetaskHandle(c.ShortID) {
+	if !safeRetaskHandle(c.ShortID) {
 		return refuse(retaskInvalidRecord, "the session's session id or short id isn't one niwa passes to a command")
 	}
 	if c.InstancePath == "" || !filepath.IsAbs(c.InstancePath) {

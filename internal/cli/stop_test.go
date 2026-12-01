@@ -464,6 +464,22 @@ func TestStopRefusals(t *testing.T) {
 			},
 		},
 		{
+			name:   "a session record whose short id fails its check",
+			target: tgtAlpha.sessionID,
+			word:   retaskInvalidRecord,
+			setup: func(t *testing.T, f *stopFixture) {
+				if err := workspace.WriteSessionMapping(f.root, workspace.SessionMapping{
+					SessionID:    tgtAlpha.sessionID,
+					InstanceName: tgtAlpha.instanceName,
+					InstancePath: filepath.Join(f.root, tgtAlpha.instanceName),
+					Agent:        string(agent.AgentClaude),
+					Handle:       "bad handle;x",
+				}); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
 			name:   "a launch record with no session record",
 			target: tgtGamma.sessionName,
 			word:   retaskStateUnknown,
