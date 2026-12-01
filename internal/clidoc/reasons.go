@@ -54,7 +54,7 @@ var reasons = []Reason{
 	{"state-unknown", "niwa can't tell what state the session is in."},
 	{"awaiting-input", "The worker is waiting for an answer."},
 	{"busy", "The worker is in the middle of a turn."},
-	{"policy-tightened", "The recorded permission mode is looser than the one current policy gives a new dispatch, or (resume) the current policy's mode can't be ordered against it."},
+	{"policy-tightened", "The recorded permission mode is looser than the one current policy gives a new dispatch, or the current policy's mode can't be ordered against it."},
 	{"options-drift", "The options Claude Code saved for the job differ from the launch record."},
 	{"stray-session", "Another session is rooted in the instance."},
 	{"concurrency", "Another niwa command holds the instance's lock, or the platform has no file locking."},
@@ -68,7 +68,7 @@ var reasons = []Reason{
 	{"woke-with-drift", "The wake continued the session, but its saved options now differ from the launch record."},
 
 	// Every command.
-	{"usage", "The command line is wrong: a missing or empty argument, or an unknown flag."},
+	{"usage", "The command line is wrong: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or one missing its value, or a prompt retask or resume can't pass on."},
 	{ReasonFailed, "An error with no word of its own; detail carries the message."},
 
 	// Stop and cleanup.
@@ -78,7 +78,7 @@ var reasons = []Reason{
 	{"session-running", "The session is still running; stop it first with niwa stop."},
 	{"instance-shared", "Another session that exists, or might, uses the same instance."},
 	{"instance-in-use", "A live process is still using the instance."},
-	{"removal-gate", "The workspace's before-removal gate refused."},
+	{"removal-gate", "The workspace's before-removal gate refused, or its setting couldn't be read."},
 	{"unpushed-work", "The instance holds unpushed work; the refusal's losses lists it."},
 	{"cleanup-incomplete", "A removal step failed partway through; the refusal's records says what happened to each record, and under --discard-unpushed its losses names the work the scan found."},
 

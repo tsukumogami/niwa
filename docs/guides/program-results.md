@@ -262,7 +262,7 @@ Each `losses` entry:
 |---|---|
 | `repo` | The repository directory in the instance; absent when its name can't be printed safely, rather than a guess |
 | `kind` | The unpushed-work scan's own word for what it found, one of the words below |
-| `detail` | Text niwa writes about it, when there is any. It can name the git branch the work is on |
+| `detail` | The scan's text about it, when there is any. It quotes names from the repository and from the programs the scan asks: the git branch the work is on, remote and default-branch names, a fork's parent repository, and for `scan-error` the git or GitHub error that stopped the scan |
 
 `kind` is one of these words:
 
@@ -446,7 +446,14 @@ These hold for every refusal. Some details do carry text niwa didn't write:
 - A `state-unknown` refusal from cleanup whose check of the session's job
   directory failed quotes that check's message, which can name paths inside
   Claude Code's job directory, with escape sequences, control characters and
-  anything shaped like a credential removed, cut at 400 characters.
+  anything shaped like a credential removed, cut at 400 characters. A
+  `state-unknown` refusal from stop or retask whose read of the session's job
+  state failed quotes that read's error, which can name paths inside the same
+  directory.
+- A `losses` entry's `detail`, in cleanup's document and in its
+  `unpushed-work` and `cleanup-incomplete` refusals, quotes names from the
+  repository and from the programs the scan asks (see
+  [niwa.cleanup/v1](#niwacleanupv1)).
 - A refusal from resume whose restore of a destroyed instance failed carries
   the restore's error, which can include provisioning output, git's
   included, joined onto one line.
@@ -460,8 +467,11 @@ These hold for every refusal. Some details do carry text niwa didn't write:
   workspace list and sessions, `workspace-unknown` from stop and cleanup when
   the global config can't be read, and retask's and resume's `state-unknown`
   or `failed` when the workspace configuration or the global config won't
-  load or carries a bad dispatch mode or authority key. Workspace check's
-  warning that registry names were left out quotes the same message.
+  load or carries a bad dispatch mode or authority key, and cleanup's
+  `removal-gate` when it can't read the workspace's before-removal gate
+  setting (no gate ran then; the message is scrubbed and cut at 300 bytes as
+  a gate's reason is). Workspace check's warning that registry names were
+  left out quotes the same message.
 
 A short id Claude Code lists is quoted only when it passes niwa's own check;
 retask and stop leave out one that fails it. Ids niwa checks before it uses
@@ -486,7 +496,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `state-unknown` | retask, resume, stop, cleanup | niwa can't tell what state the session is in |
 | `awaiting-input` | retask | The worker is waiting for an answer |
 | `busy` | retask | The worker is in the middle of a turn |
-| `policy-tightened` | retask, resume | The recorded permission mode is looser than the one current policy gives a new dispatch, or (resume) the current policy's mode can't be ordered against it |
+| `policy-tightened` | retask, resume | The recorded permission mode is looser than the one current policy gives a new dispatch, or the current policy's mode can't be ordered against it |
 | `options-drift` | retask | The options Claude Code saved for the job differ from the launch record |
 | `stray-session` | retask | Another session is rooted in the instance |
 | `concurrency` | retask, stop, cleanup | Another niwa command holds the instance's lock, or the platform has no file locking |
@@ -498,13 +508,13 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `copy-left` | retask | Claude Code started a copy and retask couldn't remove it |
 | `wake-unconfirmed` | retask | The wake ran but the listing never showed the same session running |
 | `woke-with-drift` | retask | The wake continued the session, but its saved options now differ from the launch record |
-| `usage` | every command | The command line is wrong: a missing or empty argument, or an unknown flag |
+| `usage` | every command | The command line is wrong: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or one missing its value, or a prompt retask or resume can't pass on |
 | `failed` | every command | An error with no word of its own; `detail` carries the message |
 | `short-id-shared` | stop, cleanup | Another listed session shares the short id the stop or the removal would use |
 | `session-running` | cleanup | The session is still running; stop it first with `niwa stop` |
 | `instance-shared` | cleanup | Another session that exists, or might, uses the same instance |
 | `instance-in-use` | cleanup | A live process is still using the instance |
-| `removal-gate` | cleanup | The workspace's before-removal gate refused |
+| `removal-gate` | cleanup | The workspace's before-removal gate refused, or its setting couldn't be read |
 | `unpushed-work` | cleanup | The instance holds unpushed work; the refusal's `losses` lists it |
 | `cleanup-incomplete` | cleanup | A removal step failed partway through; the refusal's `records` says what happened to each record, and under `--discard-unpushed` its `losses` names the work the scan found |
 | `workspace-unknown` | stop, cleanup | The workspace named with `--workspace` isn't in the registry, or its root isn't usable |

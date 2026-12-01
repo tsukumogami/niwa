@@ -683,9 +683,12 @@ func cleanupStoredPath(p string) string {
 
 // cleanupLosses is the unpushed-work scan as the losses a cleanup document
 // lists: one entry per piece of work, in the scan's own kind words, and one
-// scan-error entry for each repository the scan couldn't read. Every detail
-// is niwa's own text; a value that fails clidoc.Clean is left out, the
-// repository's name included, rather than filled with a guess.
+// scan-error entry for each repository the scan couldn't read. A detail is
+// the scan's text, which quotes names from the repository and from the
+// programs the scan asks (remote and branch names, a fork's parent, a GitHub
+// client or git error); the reference page says so. A value that fails
+// clidoc.Clean is left out, the repository's name included, rather than
+// filled with a guess.
 func cleanupLosses(scan workspace.InstanceScan) []clidoc.Loss {
 	var out []clidoc.Loss
 	for _, r := range scan.Repos {
