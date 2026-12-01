@@ -2351,6 +2351,15 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		procErr = pluginErr
 	}
 
+	// Step 6.5c: Under leave_user_config, niwa installs nothing into the
+	// person's Claude Code configuration, so the declared plugins and niwa's
+	// own reach a dispatched worker as plugin directories instead. The list
+	// of their copies is written here for dispatch to read; with the setting
+	// off, a list an earlier apply left is removed.
+	if listErr := a.syncLaunchPlugins(instanceRoot, effectiveCfg, pluginInputs.Plugins, pluginTrees, &allWarnings); listErr != nil && procErr == nil {
+		procErr = listErr
+	}
+
 	// Step 6.75: Run repo-provided setup scripts. A script failure is
 	// carried out as data (setupIncomplete) and never returned as an error:
 	// every repo gets its turn, and the pipeline's error path must not be

@@ -896,6 +896,24 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		fmt.Fprintf(cmd.ErrOrStderr(), "niwa dispatch: derived --permission-mode %s from the workspace's declared permissions posture\n", permissionMode)
 	}
 
+	// (9a-plugins) Under [claude] leave_user_config niwa installs nothing into
+	// the person's Claude Code configuration, so a Claude Code worker gets the
+	// declared plugins and niwa's own as plugin directories, after the
+	// caller's. The setting is read from the effective config -- the value the
+	// provisioning above recorded from the overlay-merged config, or the
+	// workspace config's own -- never from whether the plugin list exists, so
+	// a list gone missing is a refusal rather than a quiet launch without the
+	// plugins. Another agent gets none. A refusal here goes through the
+	// rollback, which removes the instance.
+	launchEnv := callerEnv
+	if dispatchedAgent == agent.AgentClaude && ((stateErr == nil && state.LeaveUserConfig) || wsConfig.LeavesUserConfig()) {
+		merged, err := mergeDeclaredPlugins(callerEnv, instancePath)
+		if err != nil {
+			return err
+		}
+		launchEnv = merged
+	}
+
 	// Read the instance's materialized settings once, for the remote-control
 	// default-fill in (9c) and the keep-alive resolution in (9d). A missing,
 	// unreadable, or malformed file degrades to "downstream unset" for both.
@@ -1053,8 +1071,8 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// A caller's --environment PATH directories go first on the worker's
 	// PATH, in both halves. They are the worker's alone: niwa's own lookups,
 	// the agent binary's included, keep the PATH niwa started with.
-	if callerEnv != nil {
-		envShape.PathPrefix = callerEnv.PathDirs
+	if launchEnv != nil {
+		envShape.PathPrefix = launchEnv.PathDirs
 	}
 	workerEnv := applyLaunchEnv(spec, launchSettings, baseEnv, envShape)
 	// The MCP approval is the fourth contributor, and the second non-constant
@@ -1122,12 +1140,13 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		launchDoc = doc
 	}
 	// A caller's plugin directories ride after the settings document, one
-	// flag and directory pair each, in the order the caller gave them.
-	// resolveLaunchEnvironment refused an agent with no flag for them, so a
-	// missing spelling here is a niwa bug, and the rollback removes the
-	// instance.
-	if callerEnv != nil {
-		pluginArgs, ok := pluginDirArgs(spec, callerEnv.PluginDirs)
+	// flag and directory pair each, in the order the caller gave them, then
+	// the declared plugins and niwa's own under leave_user_config.
+	// resolveLaunchEnvironment refused an agent with no flag for the caller's,
+	// and only Claude Code gets the declared ones, so a missing spelling here
+	// is a niwa bug, and the rollback removes the instance.
+	if launchEnv != nil {
+		pluginArgs, ok := pluginDirArgs(spec, launchEnv.PluginDirs)
 		if !ok {
 			return fmt.Errorf("niwa: error: internal: plugin directories were given for the %q agent, which has no plugin directory flag", dispatchedAgent)
 		}
@@ -1401,13 +1420,15 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	}
 	// The record keeps each directory as the caller wrote it, and the PATH
 	// the worker would have had without them, so a resume can rebuild and
-	// check the composed PATH exactly.
-	if callerEnv != nil {
+	// check the composed PATH exactly. Its plugin directories are the merged
+	// list the worker got, declared plugins included, so a resume or retask
+	// re-checks every copy the worker was launched with.
+	if launchEnv != nil {
 		recorded := &workspace.LaunchEnvironment{
-			PathDirs:   callerEnv.PathDirs,
-			PluginDirs: callerEnv.PluginDirs,
+			PathDirs:   launchEnv.PathDirs,
+			PluginDirs: launchEnv.PluginDirs,
 		}
-		if len(callerEnv.PathDirs) > 0 {
+		if len(launchEnv.PathDirs) > 0 {
 			recorded.BasePath = launchBasePath(baseEnv, envShape.Unset)
 		}
 		launchRecord.Environment = recorded

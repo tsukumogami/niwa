@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // The caller's launch environment.
@@ -72,13 +73,25 @@ type environmentDocument struct {
 // the user never passed a flag for, quote Problem() instead.
 type errEnvironmentUnusable struct {
 	err error
+	// prefix replaces environmentErrorPrefix in Error() when set, for a
+	// refusal of something other than the caller's --environment.
+	prefix string
 }
 
 // environmentErrorPrefix starts every dispatch refusal of a launch
 // environment.
 const environmentErrorPrefix = "niwa: error: --environment: "
 
-func (e *errEnvironmentUnusable) Error() string { return environmentErrorPrefix + e.err.Error() }
+// declaredPluginsErrorPrefix starts a dispatch refusal of the declared
+// plugins a leave_user_config workspace hands its worker.
+const declaredPluginsErrorPrefix = "niwa: error: declared plugins: "
+
+func (e *errEnvironmentUnusable) Error() string {
+	if e.prefix != "" {
+		return e.prefix + e.err.Error()
+	}
+	return environmentErrorPrefix + e.err.Error()
+}
 
 func (e *errEnvironmentUnusable) Unwrap() error { return e.err }
 
@@ -93,6 +106,116 @@ func (e *errEnvironmentUnusable) RefusalReason() string {
 // environmentUnusable builds a refusal of a launch environment.
 func environmentUnusable(format string, args ...any) error {
 	return &errEnvironmentUnusable{err: fmt.Errorf(format, args...)}
+}
+
+// declaredPluginsUnusable builds a refusal of the declared plugins. It is an
+// *errEnvironmentUnusable, so it carries the same reason word.
+func declaredPluginsUnusable(format string, args ...any) error {
+	return &errEnvironmentUnusable{err: fmt.Errorf(format, args...), prefix: declaredPluginsErrorPrefix}
+}
+
+// mergeDeclaredPlugins adds the plugin list apply wrote for a
+// leave_user_config instance to the caller's launch environment: the
+// caller's plugin directories first, then each listed plugin whose name the
+// caller didn't already supply, niwa's own last as the list holds it. The
+// caller's PATH directories pass through as they are. It returns callerEnv
+// itself when the list adds nothing.
+//
+// Each listed copy gets the checks a caller's plugin directory gets (an
+// absolute path, a directory that isn't writable by everyone, a manifest
+// naming that plugin) and must sit under the instance. The containment test
+// is on the path as written, so a copy reached through a link into the host
+// plugin store under ~/.niwa, which is how a shared marketplace appears in an
+// instance, is accepted. A list that is missing, can't be trusted, or holds
+// an unresolved plugin refuses the launch, naming the plugin where there is
+// one. Every refusal is an *errEnvironmentUnusable.
+func mergeDeclaredPlugins(callerEnv *launchEnvironment, instancePath string) (*launchEnvironment, error) {
+	lp, err := workspace.ReadLaunchPlugins(instancePath)
+	if err != nil {
+		return nil, declaredPluginsUnusable("%v", err)
+	}
+	if len(lp.Unresolved) > 0 {
+		quoted := make([]string, len(lp.Unresolved))
+		for i, name := range lp.Unresolved {
+			quoted[i] = quoteEntry(name)
+		}
+		return nil, declaredPluginsUnusable("no copy of the plugin %s was found when the instance was prepared, so the worker can't be given it", strings.Join(quoted, ", "))
+	}
+
+	supplied := make(map[string]bool)
+	if callerEnv != nil {
+		for _, name := range callerEnv.PluginNames {
+			supplied[name] = true
+		}
+	}
+
+	var dirs, names []string
+	seen := make(map[string]bool, len(lp.Plugins))
+	for _, p := range lp.Plugins {
+		if strings.TrimSpace(p.Name) == "" {
+			return nil, declaredPluginsUnusable("the launch plugin list holds a plugin with no name")
+		}
+		if seen[p.Name] {
+			return nil, declaredPluginsUnusable("the launch plugin list names the plugin %s more than once", quoteEntry(p.Name))
+		}
+		seen[p.Name] = true
+		if supplied[p.Name] {
+			continue
+		}
+		if err := checkEnvironmentEntry("root", p.Root); err != nil {
+			return nil, declaredPluginsUnusable("plugin %s: %v", quoteEntry(p.Name), err)
+		}
+		if !underInstance(instancePath, p.Root) {
+			return nil, declaredPluginsUnusable("plugin %s: its copy %s is outside the instance", quoteEntry(p.Name), quoteEntry(p.Root))
+		}
+		if err := checkEnvironmentDir(p.Root); err != nil {
+			return nil, declaredPluginsUnusable("plugin %s: its copy %s %v", quoteEntry(p.Name), quoteEntry(p.Root), err)
+		}
+		name, err := readPluginName(p.Root)
+		if err != nil {
+			return nil, declaredPluginsUnusable("plugin %s: its copy %s: %v", quoteEntry(p.Name), quoteEntry(p.Root), err)
+		}
+		if name != p.Name {
+			return nil, declaredPluginsUnusable("plugin %s: the manifest in its copy %s names the plugin %s", quoteEntry(p.Name), quoteEntry(p.Root), quoteEntry(name))
+		}
+		dirs = append(dirs, p.Root)
+		names = append(names, p.Name)
+	}
+	if len(dirs) == 0 {
+		return callerEnv, nil
+	}
+
+	merged := &launchEnvironment{}
+	if callerEnv != nil {
+		merged.PathDirs = callerEnv.PathDirs
+		merged.PluginDirs = append(merged.PluginDirs, callerEnv.PluginDirs...)
+		merged.PluginNames = append(merged.PluginNames, callerEnv.PluginNames...)
+	}
+	merged.PluginDirs = append(merged.PluginDirs, dirs...)
+	merged.PluginNames = append(merged.PluginNames, names...)
+	return merged, nil
+}
+
+// underInstance reports whether path sits under the instance, compared as
+// written or against the instance's own path with its links resolved. The
+// path itself is never resolved, so a copy that is a link into the host
+// plugin store still counts as under the instance it appears in.
+func underInstance(instancePath, path string) bool {
+	path = filepath.Clean(path)
+	if withinDir(filepath.Clean(instancePath), path) {
+		return true
+	}
+	resolved, err := filepath.EvalSymlinks(instancePath)
+	return err == nil && withinDir(resolved, path)
+}
+
+// withinDir reports whether path is dir or lies below it, both clean.
+func withinDir(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	if err != nil || filepath.IsAbs(rel) {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // quoteEntry escapes s and cuts it to maxQuotedEntryRunes, so a message can

@@ -1,0 +1,261 @@
+package cli
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+// These tests cover the merge of a leave_user_config instance's plugin list
+// into a Claude Code worker's launch environment.
+
+// declaredTestInstance makes an instance directory holding a declared plugin
+// "demo" and niwa's own copy, and returns the instance path and the two
+// copies' paths.
+func declaredTestInstance(t *testing.T) (inst, demo, niwa string) {
+	t.Helper()
+	inst = t.TempDir()
+	if err := os.MkdirAll(filepath.Join(inst, workspace.StateDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	demo = envTestPluginDir(t, inst, filepath.Join("tools", "mkt", "plugins", "demo"), "demo")
+	niwa = envTestPluginDir(t, inst, filepath.Join(".niwa", "plugin", "niwa"), "niwa")
+	return inst, demo, niwa
+}
+
+// writeDeclaredTestList writes the plugin list into inst at mode 0600.
+func writeDeclaredTestList(t *testing.T, inst string, plugins []workspace.LaunchPlugin, unresolved []string) {
+	t.Helper()
+	if unresolved == nil {
+		unresolved = []string{}
+	}
+	data, err := json.Marshal(workspace.LaunchPlugins{
+		Schema:     workspace.LaunchPluginsSchema,
+		Plugins:    plugins,
+		Unresolved: unresolved,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := workspace.LaunchPluginsPath(inst)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMergeDeclaredPlugins_AfterTheCallers(t *testing.T) {
+	inst, demo, niwa := declaredTestInstance(t)
+	writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "demo", Root: demo}, {Name: "niwa", Root: niwa}}, nil)
+
+	callerPlugin := envTestPluginDir(t, t.TempDir(), "mine", "mine")
+	callerPath := envTestDir(t, t.TempDir(), "bin")
+	caller := &launchEnvironment{PathDirs: []string{callerPath}, PluginDirs: []string{callerPlugin}, PluginNames: []string{"mine"}}
+
+	got, err := mergeDeclaredPlugins(caller, inst)
+	if err != nil {
+		t.Fatalf("mergeDeclaredPlugins: %v", err)
+	}
+	if want := []string{callerPlugin, demo, niwa}; !slices.Equal(got.PluginDirs, want) {
+		t.Errorf("plugin dirs = %q, want %q", got.PluginDirs, want)
+	}
+	if want := []string{"mine", "demo", "niwa"}; !slices.Equal(got.PluginNames, want) {
+		t.Errorf("plugin names = %q, want %q", got.PluginNames, want)
+	}
+	if !slices.Equal(got.PathDirs, []string{callerPath}) {
+		t.Errorf("path dirs = %q, want the caller's", got.PathDirs)
+	}
+	if !slices.Equal(caller.PluginDirs, []string{callerPlugin}) {
+		t.Errorf("the caller's environment was changed: %q", caller.PluginDirs)
+	}
+}
+
+func TestMergeDeclaredPlugins_WithoutACallerEnvironment(t *testing.T) {
+	inst, demo, niwa := declaredTestInstance(t)
+	writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "demo", Root: demo}, {Name: "niwa", Root: niwa}}, nil)
+
+	got, err := mergeDeclaredPlugins(nil, inst)
+	if err != nil {
+		t.Fatalf("mergeDeclaredPlugins: %v", err)
+	}
+	if got == nil {
+		t.Fatal("got no environment, want the declared plugins")
+	}
+	if want := []string{demo, niwa}; !slices.Equal(got.PluginDirs, want) {
+		t.Errorf("plugin dirs = %q, want %q", got.PluginDirs, want)
+	}
+	if len(got.PathDirs) != 0 {
+		t.Errorf("path dirs = %q, want none", got.PathDirs)
+	}
+}
+
+// TestMergeDeclaredPlugins_CallersNameWins checks a listed plugin whose name
+// the caller already supplied is dropped, niwa's own included, and that the
+// caller's copy isn't checked against the list's.
+func TestMergeDeclaredPlugins_CallersNameWins(t *testing.T) {
+	inst, demo, niwa := declaredTestInstance(t)
+	writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "demo", Root: demo}, {Name: "niwa", Root: niwa}}, nil)
+
+	callerDemo := envTestPluginDir(t, t.TempDir(), "demo", "demo")
+	callerNiwa := envTestPluginDir(t, t.TempDir(), "niwa", "niwa")
+	caller := &launchEnvironment{PluginDirs: []string{callerDemo, callerNiwa}, PluginNames: []string{"demo", "niwa"}}
+
+	got, err := mergeDeclaredPlugins(caller, inst)
+	if err != nil {
+		t.Fatalf("mergeDeclaredPlugins: %v", err)
+	}
+	if want := []string{callerDemo, callerNiwa}; !slices.Equal(got.PluginDirs, want) {
+		t.Errorf("plugin dirs = %q, want only the caller's %q", got.PluginDirs, want)
+	}
+}
+
+// TestMergeDeclaredPlugins_StoreLinkedCopy checks a copy reached through a
+// link out of the instance (as a marketplace shared through the host plugin
+// store is) is accepted: containment is judged on the path as written.
+func TestMergeDeclaredPlugins_StoreLinkedCopy(t *testing.T) {
+	inst, _, niwa := declaredTestInstance(t)
+	store := t.TempDir()
+	envTestPluginDir(t, store, filepath.Join("release", "plugins", "demo"), "demo")
+	if err := os.MkdirAll(filepath.Join(inst, ".niwa", "marketplaces"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(inst, ".niwa", "marketplaces", "demo-market")
+	if err := os.Symlink(filepath.Join(store, "release"), link); err != nil {
+		t.Fatal(err)
+	}
+	demo := filepath.Join(link, "plugins", "demo")
+	writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "demo", Root: demo}, {Name: "niwa", Root: niwa}}, nil)
+
+	got, err := mergeDeclaredPlugins(nil, inst)
+	if err != nil {
+		t.Fatalf("mergeDeclaredPlugins: %v", err)
+	}
+	if want := []string{demo, niwa}; !slices.Equal(got.PluginDirs, want) {
+		t.Errorf("plugin dirs = %q, want %q", got.PluginDirs, want)
+	}
+}
+
+func TestMergeDeclaredPlugins_Refusals(t *testing.T) {
+	cases := []struct {
+		name string
+		// setup prepares inst after the default list is written and may
+		// replace the list.
+		setup func(t *testing.T, inst, demo, niwa string)
+		want  string
+	}{
+		{
+			name: "missing list",
+			setup: func(t *testing.T, inst, _, _ string) {
+				if err := os.Remove(workspace.LaunchPluginsPath(inst)); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "the launch plugin list is missing",
+		},
+		{
+			name: "unresolved plugin",
+			setup: func(t *testing.T, inst, _, niwa string) {
+				writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "niwa", Root: niwa}}, []string{"demo"})
+			},
+			want: `no copy of the plugin "demo"`,
+		},
+		{
+			name: "copy gone",
+			setup: func(t *testing.T, _, demo, _ string) {
+				if err := os.RemoveAll(demo); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: `plugin "demo": its copy`,
+		},
+		{
+			name: "manifest names another plugin",
+			setup: func(t *testing.T, _, demo, _ string) {
+				if err := os.WriteFile(filepath.Join(demo, ".claude-plugin", "plugin.json"), []byte(`{"name":"other"}`), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: `names the plugin "other"`,
+		},
+		{
+			name: "list others can write",
+			setup: func(t *testing.T, inst, _, _ string) {
+				if err := os.Chmod(workspace.LaunchPluginsPath(inst), 0o666); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "mode is 0666",
+		},
+		{
+			name: "list not a regular file",
+			setup: func(t *testing.T, inst, _, _ string) {
+				path := workspace.LaunchPluginsPath(inst)
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "not a regular file",
+		},
+		{
+			name: "copy outside the instance",
+			setup: func(t *testing.T, inst, _, niwa string) {
+				outside := envTestPluginDir(t, t.TempDir(), "demo", "demo")
+				writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "demo", Root: outside}, {Name: "niwa", Root: niwa}}, nil)
+			},
+			want: "is outside the instance",
+		},
+		{
+			name: "copy writable by everyone",
+			setup: func(t *testing.T, _, demo, _ string) {
+				if err := os.Chmod(demo, 0o777); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "is writable by everyone",
+		},
+		{
+			name: "relative root",
+			setup: func(t *testing.T, inst, _, niwa string) {
+				writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "demo", Root: "tools/demo"}, {Name: "niwa", Root: niwa}}, nil)
+			},
+			want: "must be an absolute path",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			inst, demo, niwa := declaredTestInstance(t)
+			writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "demo", Root: demo}, {Name: "niwa", Root: niwa}}, nil)
+			tc.setup(t, inst, demo, niwa)
+
+			got, err := mergeDeclaredPlugins(nil, inst)
+			if err == nil {
+				t.Fatalf("mergeDeclaredPlugins = %+v, want a refusal", got)
+			}
+			var unusable *errEnvironmentUnusable
+			if !errors.As(err, &unusable) {
+				t.Fatalf("error %T (%v), want *errEnvironmentUnusable", err, err)
+			}
+			if unusable.RefusalReason() != clidoc.ReasonEnvironmentUnusable {
+				t.Errorf("reason = %q, want %q", unusable.RefusalReason(), clidoc.ReasonEnvironmentUnusable)
+			}
+			if !strings.HasPrefix(err.Error(), declaredPluginsErrorPrefix) {
+				t.Errorf("error %q does not start with %q", err, declaredPluginsErrorPrefix)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error %q does not contain %q", err, tc.want)
+			}
+		})
+	}
+}

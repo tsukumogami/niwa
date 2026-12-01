@@ -50,7 +50,10 @@ nothing is copied.
 The launch record dispatch writes under `.niwa-launch/` gets an `environment`
 object: `path_dirs` and `plugin_dirs` as the caller wrote them, and
 `base_path`, the `PATH` the worker would have had without them. A record from
-a dispatch without `--environment` has no such object.
+a dispatch without `--environment` has no such object, unless the workspace
+sets `[claude] leave_user_config`: then `plugin_dirs` also hold the declared
+plugins (see [Leaving the Claude Code configuration
+alone](#leaving-the-claude-code-configuration-alone)).
 
 `niwa resume` starts the worker again with the same `--plugin-dir` pairs and
 the same `PATH`. It admits the recorded `PATH`, in the record's environment
@@ -146,10 +149,56 @@ niwa doesn't:
 - put `enabledPlugins` or `extraKnownMarketplaces` in the settings documents
   it writes into the instance.
 
-Declared plugins are therefore neither installed nor enabled, and niwa doesn't
-yet hand them to the worker as plugin directories either, so a worker doesn't
-get them. Until it does, a plugin a worker needs goes in `plugin_dirs` of the
-launch environment.
+Declared plugins are therefore neither installed nor enabled in Claude Code.
+A Claude Code worker gets them as plugin directories instead, along with
+niwa's own plugin. Apply finds the copy of each declared plugin in the
+instance, the same copy skill delivery uses, puts niwa's own plugin under
+`.niwa/plugin/niwa`, and writes the list to `.niwa/launch-plugins.json`:
+
+```json
+{
+  "schema": "niwa.launch-plugins/v1",
+  "plugins": [
+    {"name": "demo", "root": "/path/to/instance/tools/mkt/plugins/demo"},
+    {"name": "niwa", "root": "/path/to/instance/.niwa/plugin/niwa"}
+  ],
+  "unresolved": []
+}
+```
+
+The plugins come in the order the config declares them, with niwa's own last.
+A declared plugin apply couldn't find a copy of goes under `unresolved`, and
+apply warns about it. The file is written atomically with mode 0600, and an
+apply with the setting off removes it.
+
+Dispatch decides from the config whether to read the list, not from whether
+the file is there. For a Claude Code worker it adds a `--plugin-dir` pair for
+each listed plugin after the caller's `plugin_dirs`. When the caller's
+`plugin_dirs` already hold a plugin with the same name, niwa's own included,
+the caller's copy wins and the listed one is left out. Each listed copy gets
+the checks a caller's plugin directory gets: a directory that isn't writable
+by everyone, with a manifest naming that plugin. It also has to sit under the
+instance. A copy that reaches the host plugin store under `~/.niwa` through a
+link, as a shared marketplace does, still counts as under the instance.
+
+The list itself is read without following a symlink, and it has to be a
+regular file you own with mode 0600. Dispatch refuses with
+`environment-unusable` when the list is missing or fails those checks, when
+it holds an `unresolved` plugin, or when a listed copy is gone, fails a check
+or has a manifest naming another plugin. The message starts with
+`niwa: error: declared plugins:` and names the plugin. This check comes after
+the instance is created, so the dispatch removes the instance on the way out,
+as it does for any launch that fails.
+
+The launch record's `plugin_dirs` hold the merged list: the caller's first,
+then the declared plugins, then niwa's own. Such a dispatch writes the
+`environment` object even without `--environment`. Resume and retask check
+that list as they check a caller's directories, so a declared copy removed
+after the dispatch refuses them with `environment-unusable`. Every copy lives
+in the instance, so a resume of a destroyed instance is refused the same way.
+
+A Codex worker and a `niwa watch` review session get no declared plugins and
+aren't refused over them.
 
 Turning the setting on doesn't undo what niwa wrote before. Trusted-folder
 entries and plugin records from earlier runs stay where they are, and the
