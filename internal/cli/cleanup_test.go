@@ -1111,6 +1111,10 @@ func TestCleanupLossesNameTheWorktree(t *testing.T) {
 		// A worktree path that can't be printed leaves repo out; it isn't
 		// filled with the repository's name, whose own tree may be clean.
 		{Kind: workspace.LossWorkingTreeDirty, Detail: "1 modified", Path: "w\x1bt"},
+		// A second worktree whose path can't be printed, with the same change:
+		// both entries carry no repo and look alike, and both stay, since
+		// nothing shows they are the same work.
+		{Kind: workspace.LossWorkingTreeDirty, Detail: "1 modified", Path: "w\x1bt2"},
 	}}, {Name: "wt", Losses: []workspace.Loss{
 		// wt read as a repository of its own as well: the same work again is
 		// listed once.
@@ -1120,6 +1124,7 @@ func TestCleanupLossesNameTheWorktree(t *testing.T) {
 		{Repo: "wt", Kind: string(workspace.LossUntracked), Detail: "1 untracked"},
 		{Repo: "app", Kind: string(workspace.LossStash), Detail: "1 stash entries"},
 		{Repo: "app", Kind: string(workspace.LossExternalWorktree), Detail: "linked worktree outside instance: /elsewhere/wt"},
+		{Kind: string(workspace.LossWorkingTreeDirty), Detail: "1 modified"},
 		{Kind: string(workspace.LossWorkingTreeDirty), Detail: "1 modified"},
 	}
 	losses := cleanupLosses(scan)
@@ -1221,6 +1226,20 @@ func TestCleanupGitDirFollowsAGitFile(t *testing.T) {
 	writeTestFile(t, filepath.Join(tree, ".git"), "not a git file\n")
 	if _, ok := cleanupGitDir(tree); ok {
 		t.Error("cleanupGitDir followed a .git file without the gitdir prefix")
+	}
+
+	// The file is read through removal's reader, which never follows a link:
+	// a .git that links to a valid git file elsewhere is refused.
+	elsewhere := filepath.Join(dir, "elsewhere.git")
+	writeTestFile(t, elsewhere, "gitdir: "+gitDir+"\n")
+	if err := os.Remove(filepath.Join(tree, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, filepath.Join(tree, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cleanupGitDir(tree); ok {
+		t.Error("cleanupGitDir followed a .git file through a link")
 	}
 }
 

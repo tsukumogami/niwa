@@ -749,8 +749,8 @@ func cleanupGitDir(workTree string) (os.FileInfo, bool) {
 	if info.IsDir() {
 		return info, true
 	}
-	target, ok := cleanupGitFileTarget(dotGit, "gitdir: ")
-	if !ok {
+	target, err := removal.ReadGitFileTarget(dotGit, "gitdir: ")
+	if err != nil {
 		return nil, false
 	}
 	info, err = os.Stat(target)
@@ -763,8 +763,8 @@ func cleanupGitDir(workTree string) (os.FileInfo, bool) {
 // cleanupAdminNamesTree reports whether w's admin directory names w's work
 // tree back: its gitdir file holds the path of the work tree's .git file.
 func cleanupAdminNamesTree(w removal.Worktree) bool {
-	target, ok := cleanupGitFileTarget(filepath.Join(w.AdminDir, "gitdir"), "")
-	if !ok {
+	target, err := removal.ReadGitFileTarget(filepath.Join(w.AdminDir, "gitdir"), "")
+	if err != nil {
 		return false
 	}
 	named, err := os.Stat(target)
@@ -773,25 +773,6 @@ func cleanupAdminNamesTree(w removal.Worktree) bool {
 	}
 	dotGit, err := os.Stat(filepath.Join(w.WorkTree, ".git"))
 	return err == nil && os.SameFile(named, dotGit)
-}
-
-// cleanupGitFileTarget reads the one-line git file at path through removal's
-// reader, strips prefix, and returns the path it names, resolved against the
-// file's directory when it is relative. A file the reader refuses (a link, a
-// FIFO, over 4 KiB), one without the prefix, or one naming nothing is false.
-func cleanupGitFileTarget(path, prefix string) (string, bool) {
-	data, err := removal.ReadGitFile(path)
-	if err != nil {
-		return "", false
-	}
-	line, ok := strings.CutPrefix(strings.TrimSpace(string(data)), prefix)
-	if !ok || line == "" {
-		return "", false
-	}
-	if !filepath.IsAbs(line) {
-		line = filepath.Join(filepath.Dir(path), line)
-	}
-	return line, true
 }
 
 // cleanupLosses is the unpushed-work scan as the losses a cleanup document
@@ -838,12 +819,13 @@ func cleanupLosses(scan workspace.InstanceScan) []clidoc.Loss {
 	}
 	// A worktree cleanup's walk kept as a repository of its own is read both
 	// ways, giving the same loss twice; an entry identical to an earlier one,
-	// detail included, is that same work. One with no detail can't be told
-	// apart from other work of its kind, so it is never merged.
+	// repo and detail included, is that same work. One with no repo or no
+	// detail (a value that failed clidoc.Clean) can't be told apart from other
+	// work of its kind, so it is never merged.
 	seen := map[clidoc.Loss]bool{}
 	unique := out[:0]
 	for _, l := range out {
-		if l.Detail != "" && seen[l] {
+		if l.Repo != "" && l.Detail != "" && seen[l] {
 			continue
 		}
 		seen[l] = true
