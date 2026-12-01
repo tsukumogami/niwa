@@ -207,7 +207,8 @@ func ReadLaunchPlugins(instanceRoot string) (LaunchPlugins, error) {
 		return LaunchPlugins{}, errors.New("the launch plugin list is malformed")
 	}
 	if lp.Schema != LaunchPluginsSchema {
-		return LaunchPlugins{}, fmt.Errorf("the launch plugin list has schema %q, want %q", lp.Schema, LaunchPluginsSchema)
+		// The value found isn't echoed: a tampered list could make it long.
+		return LaunchPlugins{}, fmt.Errorf("the launch plugin list's schema isn't %q", LaunchPluginsSchema)
 	}
 	return lp, nil
 }

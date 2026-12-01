@@ -354,8 +354,10 @@ func resolveWorkerAt(root string, wsConfig *config.WorkspaceConfig, verb, arg st
 // that was removed, replaced or opened to everyone since the dispatch refuses
 // before verb launches or wakes anything. A record with no environment passes
 // unchecked, as it did before the field existed. The refusal carries
-// dispatch's environment-unusable word and names the directory; the flag
-// dispatch's text starts with is left out, since nobody passed it here.
+// dispatch's environment-unusable word and its text names the directory; the
+// flag dispatch's text starts with is left out, since nobody passed it here.
+// Its --json document names no recorded value, as the other record checks'
+// documents don't.
 func checkRecordedEnvironmentDirs(verb, arg string, rec workspace.LaunchRecord) error {
 	env := rec.Environment
 	if env == nil {
@@ -371,10 +373,11 @@ func checkRecordedEnvironmentDirs(verb, arg string, rec workspace.LaunchRecord) 
 		problem = unusable.Problem()
 	}
 	return &workerRefusal{
-		Verb:   verb,
-		Target: arg,
-		State:  clidoc.ReasonEnvironmentUnusable,
-		Detail: fmt.Sprintf("launch record %s: its launch environment can't be used: %s", rec.DispatchID, problem),
+		Verb:      verb,
+		Target:    arg,
+		State:     clidoc.ReasonEnvironmentUnusable,
+		Detail:    fmt.Sprintf("launch record %s: its launch environment can't be used: %s", rec.DispatchID, problem),
+		DocDetail: fmt.Sprintf("launch record %s: a PATH or plugin directory its launch environment holds fails the checks niwa dispatch makes", rec.DispatchID),
 	}
 }
 

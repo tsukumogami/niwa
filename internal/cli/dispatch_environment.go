@@ -451,21 +451,23 @@ func pathErrCause(err error) error {
 // readPluginName reads the name a plugin directory's manifest gives.
 func readPluginName(dir string) (string, error) {
 	path := filepath.Join(dir, pluginManifestPath)
-	info, err := os.Stat(path)
+	// Open first, without blocking, and check the open handle, so a FIFO
+	// swapped in after a check can't hang the launch.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return "", fmt.Errorf("has no %s", pluginManifestPath)
 		}
 		return "", fmt.Errorf("%s can't be read: %v", pluginManifestPath, pathErrCause(err))
 	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return "", fmt.Errorf("%s can't be read: %v", pluginManifestPath, err)
+	}
 	if !info.Mode().IsRegular() {
 		return "", fmt.Errorf("%s is not a regular file", pluginManifestPath)
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return "", fmt.Errorf("%s can't be read: %v", pluginManifestPath, pathErrCause(err))
-	}
-	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, maxPluginManifestBytes+1))
 	if err != nil {
 		return "", fmt.Errorf("%s can't be read: %v", pluginManifestPath, err)

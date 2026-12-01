@@ -903,10 +903,20 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// provisioning above recorded from the overlay-merged config, or the
 	// workspace config's own -- never from whether the plugin list exists, so
 	// a list gone missing is a refusal rather than a quiet launch without the
-	// plugins. Another agent gets none. A refusal here goes through the
-	// rollback, which removes the instance.
+	// plugins. The one exception is a state file that can't be read, where the
+	// recorded value is unknown and the workspace config's own may not carry an
+	// overlay's: a list that is there then counts as the setting being on,
+	// since apply writes it only under the setting and removes it otherwise.
+	// Another agent gets none. A refusal here goes through the rollback, which
+	// removes the instance.
+	leaveUserConfig := (stateErr == nil && state.LeaveUserConfig) || wsConfig.LeavesUserConfig()
+	if !leaveUserConfig && stateErr != nil {
+		if _, err := os.Lstat(workspace.LaunchPluginsPath(instancePath)); err == nil {
+			leaveUserConfig = true
+		}
+	}
 	launchEnv := callerEnv
-	if dispatchedAgent == agent.AgentClaude && ((stateErr == nil && state.LeaveUserConfig) || wsConfig.LeavesUserConfig()) {
+	if dispatchedAgent == agent.AgentClaude && leaveUserConfig {
 		merged, err := mergeDeclaredPlugins(callerEnv, instancePath)
 		if err != nil {
 			return err
