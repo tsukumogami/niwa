@@ -148,6 +148,11 @@ gives `not-in-workspace`; any other error without a state word gives
 `failed`. Standard error and the exit code are the same with or
 without `--json`.
 
+A worker launched with `niwa dispatch --environment` is checked again before
+anything is stopped or woken: when a PATH or plugin directory its launch
+record names no longer passes dispatch's checks, the refusal line carries
+`environment-unusable` and so does the document.
+
 ### niwa.resume/v1
 
 | Field | Value |
@@ -167,6 +172,9 @@ it. An unknown or ambiguous target gives `unknown-target` or
 `ambiguous-target`, and a refusal that carries one of the other state words
 (see [Reason words](#reason-words)) gives that word; a session whose agent
 declares no way to resume, or one niwa doesn't know, gives `agent-unsupported`.
+A launch record whose launch environment names a PATH or plugin directory
+that no longer passes the checks `niwa dispatch --environment` makes gives
+`environment-unusable`, before anything is restored or launched.
 An empty prompt, a prompt too long for one argument, a prompt holding a NUL
 byte and a wrong argument count give `usage`; run outside a workspace, resume
 gives `not-in-workspace`. Every other refusal, a held

@@ -1,0 +1,133 @@
+# A worker's launch environment
+
+A program that asks niwa for a session often has tools and plugins of its own
+that the worker should use: a directory of helper commands, a plugin that
+carries the skills the task needs. `niwa dispatch --environment` hands them
+over. The worker gets the program's directories first on its `PATH` and its
+plugin directories loaded, and `niwa resume` and `niwa retask` keep both for
+as long as the session lives.
+
+```bash
+niwa dispatch "Review the open change" --detach --json \
+  --environment /run/caller/environment.json
+```
+
+A dispatch without `--environment` launches exactly what it launched before
+the flag existed, and its launch record doesn't change either.
+
+## The document
+
+`--environment` takes a file, or `-` for standard input, holding one JSON
+object:
+
+```json
+{
+  "path": ["/opt/caller/bin"],
+  "plugin_dirs": ["/opt/caller/plugins/review"]
+}
+```
+
+`path` lists directories that go first on the worker's `PATH`, in the order
+given, ahead of the `PATH` niwa itself started with. The worker gets that
+`PATH` in its process environment and in the `env` object of its settings
+document, so Claude Code's own subprocesses see it too. niwa's lookups, the
+one that finds `claude` included, still use the `PATH` niwa started with.
+
+`plugin_dirs` lists plugin directories. Each is passed to Claude Code as its
+own `--plugin-dir <dir>` pair, after the settings document, in the order
+given. Each one has to hold `.claude-plugin/plugin.json` with a `name`, and no
+two may give the same name.
+
+Both fields are optional lists of strings, and the document may hold nothing
+else. A document whose two lists are both empty is the same as no flag. The
+document can be at most 64 KiB. Each entry has to be an absolute path with no
+`:` and no control character, and appear once in its list. niwa keeps every
+entry exactly as written: a symlink to a directory stays a symlink, and
+nothing is copied.
+
+## What the launch record keeps
+
+The launch record dispatch writes under `.niwa-launch/` gets an `environment`
+object: `path_dirs` and `plugin_dirs` as the caller wrote them, and
+`base_path`, the `PATH` the worker would have had without them. A record from
+a dispatch without `--environment` has no such object.
+
+`niwa resume` starts the worker again with the same `--plugin-dir` pairs and
+the same `PATH`. It admits the recorded `PATH`, in the record's environment
+and in its settings document alike, only as the recorded directories joined
+by `:`, then `:`, then the recorded base `PATH`. Anything else, a directory
+added at the end or one that only looks like a recorded one, is refused as a
+record that fails a check.
+
+`niwa retask` wakes the worker with no flags, and Claude Code puts back the
+options it saved for the session. Retask checks that the saved `--plugin-dir`
+values are the recorded plugin directories, in the recorded order, before it
+stops or wakes anything, and again after the wake.
+
+Both commands run dispatch's directory and plugin checks again on what the
+record names, before anything is restored, launched, stopped or woken. A
+directory that was removed, replaced, made writable by everyone or closed to
+you since the dispatch refuses the command and names the directory. Put it
+back as it was, or dispatch again.
+
+A record written before the `environment` object existed resumes and
+retasks as it always did.
+
+## Refusals and their reason words
+
+Every dispatch refusal comes before niwa creates anything: no instance, no
+session record, no launch record, and the workspace root is left as it was.
+The message starts with `niwa: error: --environment:` and names the field and
+the entry or directory at fault. An entry is quoted with its control
+characters escaped and cut to 80 characters, and the message never repeats
+the document. With `--detach --json`, dispatch prints one `niwa.refusal/v1`
+document whose `reason` is `environment-unusable` (see
+[program results](program-results.md)).
+
+Dispatch refuses, with `environment-unusable`:
+
+- a document file that can't be read, or that isn't a regular file (a FIFO,
+  for instance, is refused rather than waited on);
+- an empty document, from a file or from standard input given as `-`;
+- a document over 64 KiB;
+- anything but one JSON object: invalid JSON, an array or another value, or
+  more than one value;
+- a field other than `path` and `plugin_dirs`, or a field that isn't a list
+  of strings;
+- an entry that is empty, relative, holds `:`, a NUL byte or a character
+  from U+0001 to U+001F or U+007F, or repeats an earlier entry in its list;
+- a directory that doesn't exist (a dangling symlink included), isn't a
+  directory, is writable by everyone, or can't be opened and listed;
+- a plugin directory with no `.claude-plugin/plugin.json`, with a manifest
+  that isn't a regular file or isn't a JSON object, or with a manifest that
+  gives no `name`;
+- two plugin directories whose manifests give the same name;
+- a worker whose agent has no way to carry a launch environment. Codex is one:
+  `--environment` with `--harness codex` is refused whatever the document
+  holds, and a Codex dispatch without it runs as before.
+
+After a dispatch with an environment, resume and retask refuse with:
+
+| Reason | Given by | When |
+|---|---|---|
+| `environment-unusable` | resume, retask | A recorded PATH or plugin directory no longer passes the checks above. Nothing is restored, launched, stopped or woken. |
+| `invalid-record` | resume, retask | The recorded `PATH` isn't exactly the recorded directories, `:`, and the recorded base `PATH`, or a record with no `environment` object carries a `PATH`. |
+| `options-drift` | retask | The saved `--plugin-dir` values carry one more directory than the record, one fewer, a different one, or the recorded ones in another order, or a record with no `environment` object has a saved `--plugin-dir`. |
+
+## Trust the directories as code
+
+Everything on the worker's `PATH` runs when the worker runs a command by
+name, and a plugin can bring hooks, commands and MCP servers that run with
+the worker's permissions. Passing a directory in `--environment` is the same
+as running the code in it.
+
+niwa's checks only catch the plain mistakes: a directory that's missing,
+that anyone on the machine can write to, or whose plugin has no name. They
+don't look at who owns a directory or what's in it, and niwa records paths,
+not contents. Whatever the directories hold when the worker runs, or when
+it's resumed or retasked later, is what the worker gets.
+
+So the program that builds the document should name only directories it
+would trust the way it trusts code it runs itself: ones it owns, that nobody
+else can write to, holding what it put there. Don't name a directory that
+another user, a download or a repository checkout can change.
