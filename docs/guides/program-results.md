@@ -78,8 +78,8 @@ looked up in the registry. Either way the root has to be in the `ok` row state
 (see below). A value the registry doesn't hold, a global config niwa can't read
 or parse, and a root in any other row state refuse with `workspace-unknown`,
 and for a root in another row state the refusal's `detail` names the
-registered root, with symlinks resolved, and the row state. A root `--workspace` names
-that was left mid-refresh is reported, not restored.
+registered root, with symlinks resolved, and the row state. A root
+`--workspace` names that was left mid-refresh is reported, not restored.
 
 Without `--workspace`, both commands act on the workspace the working
 directory is in. Run from a folder that isn't in any workspace, they refuse
@@ -262,7 +262,7 @@ Each `losses` entry:
 
 | Field | Value |
 |---|---|
-| `repo` | The repository directory in the instance, or for work in a linked worktree inside the instance that worktree's path there; absent when its name can't be printed safely, rather than a guess. Each piece of work is listed once |
+| `repo` | The repository directory in the instance, or for work in a linked worktree inside the instance that worktree's path there, a branch checked out in one included; absent when its name can't be printed safely, rather than a guess. Each piece of work is listed once |
 | `kind` | The unpushed-work scan's own word for what it found, one of the words below |
 | `detail` | The scan's text about it, when there is any. It quotes names from the repository and from the programs the scan asks: the git branch the work is on, remote and default-branch names, a fork's parent repository, the changed entries in a linked worktree, and for a `scan-error` the scan raised itself the git or GitHub error that stopped it. A `scan-error` for a repository or linked worktree niwa couldn't read at all, or for a linked worktree niwa won't remove on its own, carries a fixed sentence instead. An `external-wt` detail names the worktree's path outside the instance |
 

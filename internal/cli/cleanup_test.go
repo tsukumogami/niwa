@@ -1059,22 +1059,27 @@ func TestCleanupRefusesADirtyLinkedWorktree(t *testing.T) {
 	f := newCleanupFixture(t)
 	f.seed(t, tgtAlpha)
 	scanFileRemotes(t)
-	_, wt := workspaceWorktreeInstance(t, f.root, tgtAlpha.instanceName, "wt")
+	app, wt := workspaceWorktreeInstance(t, f.root, tgtAlpha.instanceName, "wt")
 	writeTestFile(t, filepath.Join(wt, "notes.txt"), "not committed\n")
 	writeTestFile(t, filepath.Join(wt, "README"), "changed\n")
+	// A stash belongs to the repository both working trees share, so it is
+	// listed once, under the repository, however the walk reaches the trees.
+	writeTestFile(t, filepath.Join(app, "stashed.txt"), "stashed\n")
+	passGit(t, app, "stash", "push", "-q", "-u", "-m", "kept")
 
 	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
 	_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupUnpushedWork)
-	want := map[string]bool{
-		string(workspace.LossWorkingTreeDirty): true,
-		string(workspace.LossUntracked):        true,
+	want := map[string]string{
+		string(workspace.LossWorkingTreeDirty): "wt",
+		string(workspace.LossUntracked):        "wt",
+		string(workspace.LossStash):            "app",
 	}
 	if len(doc.Losses) != len(want) {
-		t.Fatalf("losses = %+v, want one dirty and one untracked loss in wt", doc.Losses)
+		t.Fatalf("losses = %+v, want one dirty and one untracked loss in wt and one stash in app", doc.Losses)
 	}
 	for _, l := range doc.Losses {
-		if l.Repo != "wt" || !want[l.Kind] {
-			t.Errorf("loss %+v, want a dirty or untracked loss in wt", l)
+		if repo, ok := want[l.Kind]; !ok || l.Repo != repo {
+			t.Errorf("loss %+v, want a dirty or untracked loss in wt or a stash in app", l)
 		}
 		delete(want, l.Kind)
 	}

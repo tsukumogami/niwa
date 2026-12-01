@@ -532,7 +532,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		defer worktrees.close()
 		scan, err := workspace.ScanInstance(dir,
 			workspace.WithForge(newDestroyForge(func() string { return env.GitHubToken(ctx) })),
-			workspace.WithRepositoryWalk(destroyScanWalk(env)),
+			workspace.WithRepositoryWalk(cleanupScanWalk(env, worktrees.found)),
 			workspace.WithGitCommand(env.ScanCommand),
 			workspace.WithRemoteFetch(env.ScanFetch))
 		if err != nil {
@@ -680,6 +680,53 @@ func cleanupStoredPath(p string) string {
 	return filepath.Join(workspace.CanonicalPath(filepath.Dir(p)), filepath.Base(p))
 }
 
+// cleanupScanWalk is destroy's scan walk less each linked worktree in found
+// whose repository the walk also hands the scan with a work tree to read. The
+// scan reads such a worktree through its repository's worktree list, under
+// the worktree's path; handed the worktree as a repository of its own too, it
+// would read it a second time, and the repository's branches, stashes and
+// other worktrees with it, so cleanup would list the same work twice. A
+// worktree whose repository isn't handed over that way, or one the walk keeps
+// with a reason, stays. The repository is matched by file identity, so the
+// spelling of either path doesn't matter.
+func cleanupScanWalk(env *removal.Env, found []removal.Worktree) workspace.RepositoryWalkFunc {
+	walk := destroyScanWalk(env)
+	return func(ctx context.Context, instanceDir string) []workspace.WalkedRepository {
+		repos := walk(ctx, instanceDir)
+		var gitDirs []os.FileInfo
+		for _, r := range repos {
+			if r.Reason != "" || r.WorkTree == "" {
+				continue
+			}
+			if info, err := os.Stat(filepath.Join(r.WorkTree, ".git")); err == nil && info.IsDir() {
+				gitDirs = append(gitDirs, info)
+			}
+		}
+		readThrough := map[string]bool{}
+		for _, w := range found {
+			// A linked worktree's admin directory is <git dir>/worktrees/<id>.
+			common, err := os.Stat(filepath.Dir(filepath.Dir(w.AdminDir)))
+			if err != nil {
+				continue
+			}
+			for _, g := range gitDirs {
+				if os.SameFile(g, common) {
+					readThrough[w.Rel] = true
+					break
+				}
+			}
+		}
+		out := make([]workspace.WalkedRepository, 0, len(repos))
+		for _, r := range repos {
+			if readThrough[r.Name] && r.Reason == "" {
+				continue
+			}
+			out = append(out, r)
+		}
+		return out
+	}
+}
+
 // cleanupLosses is the unpushed-work scan as the losses a cleanup document
 // lists: one entry per piece of work, in the scan's own kind words, and one
 // scan-error entry for each repository the scan couldn't read. A detail is
@@ -688,7 +735,8 @@ func cleanupStoredPath(p string) string {
 // client or git error); the reference page says so. A value that fails
 // clidoc.Clean is left out, the repository's name included, rather than
 // filled with a guess. A loss the scan found in a linked worktree inside the
-// instance names that worktree's path there as its repository, and an
+// instance names that worktree's path there as its repository, a branch loss
+// for a branch checked out in one included, and an
 // external-wt loss names the worktree's path outside it in its detail.
 func cleanupLosses(scan workspace.InstanceScan) []clidoc.Loss {
 	var out []clidoc.Loss
@@ -705,7 +753,10 @@ func cleanupLosses(scan workspace.InstanceScan) []clidoc.Loss {
 			case l.Kind == workspace.LossExternalWorktree:
 				detail += ": " + l.Path
 			default:
-				loss.Repo = cleanupLossPath(l.Path)
+				// A path that fails clidoc.Clean leaves the repository's name.
+				if p := cleanupLossPath(l.Path); p != "" {
+					loss.Repo = p
+				}
 			}
 			if l.Branch != "" {
 				detail = strings.TrimSuffix("branch "+l.Branch+": "+detail, ": ")
@@ -744,7 +795,8 @@ func cleanupLossPath(p string) string {
 // when the instance scan reported none of that kind for that worktree:
 // untracked for its untracked entries, dirty for every other change, each
 // naming its entries. A finding with none listed (a worktree it couldn't read
-// or that niwa won't remove on its own) is a scan-error. Names and entries
+// or that niwa won't remove on its own) is a scan-error, unless the instance
+// scan already reported one for that worktree. Names and entries
 // that fail clidoc.Clean are left out, as in cleanupLosses.
 func cleanupWorktreeLosses(scan workspace.InstanceScan, findings []workspace.RepoScan, listed map[string][]string) []clidoc.Loss {
 	reported := map[string]bool{}
@@ -760,7 +812,9 @@ func cleanupWorktreeLosses(scan workspace.InstanceScan, findings []workspace.Rep
 		repo := cleanupLossPath(f.Name)
 		entries := listed[f.Name]
 		if len(entries) == 0 {
-			out = append(out, clidoc.Loss{Repo: repo, Kind: string(workspace.LossScanError), Detail: cleanupScanErrorDetail})
+			if !reported[f.Name+"\x00"+string(workspace.LossScanError)] {
+				out = append(out, clidoc.Loss{Repo: repo, Kind: string(workspace.LossScanError), Detail: cleanupScanErrorDetail})
+			}
 			continue
 		}
 		// Each entry is "<kind> <path>", the kind removal's status parse gives.
