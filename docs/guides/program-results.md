@@ -346,7 +346,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 |---|---|---|
 | `unknown-target` | retask, resume, stop, cleanup | No session in the workspace in scope matches the target exactly |
 | `ambiguous-target` | retask, resume, stop, cleanup | More than one session matches the target |
-| `invalid-record` | retask, resume, stop, cleanup | The launch record or the session record fails a check, or holds an id niwa won't pass to a command |
+| `invalid-record` | retask, resume, stop, cleanup | The launch record or the session record fails a check, or holds an id niwa won't pass to a command. When a launch record's field fails, `detail` names the field and never quotes the recorded value, which can come from the worker's environment or settings; the line on standard error still quotes it |
 | `instance-gone` | retask | The instance directory is gone |
 | `instance-occupied` | retask, resume | Something other than the instance occupies its path |
 | `transcript-gone` | retask, resume | The session's transcript is gone |

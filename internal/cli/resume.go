@@ -134,11 +134,18 @@ const (
 // for. A retask refusal carries one of retask's stable state words right after
 // the target (see retaskStateWords), so a script can tell which state refused;
 // a resume refusal carries none, as it always has.
+//
+// DocDetail, when set, is the detail a niwa.refusal/v1 document carries in
+// place of Detail. A refusal whose Detail can quote a value read from a launch
+// record sets it to text that names what failed and quotes no value, since the
+// record's environment and settings document can hold values that must not
+// reach standard output. The refusal's own text, Error(), is unchanged by it.
 type workerRefusal struct {
-	Verb   string
-	Target string
-	State  string
-	Detail string
+	Verb      string
+	Target    string
+	State     string
+	Detail    string
+	DocDetail string
 }
 
 func (e *workerRefusal) Error() string {
@@ -152,6 +159,37 @@ func (e *workerRefusal) Error() string {
 // resume leaves it out of its text).
 func workerRefuse(verb, arg, state, format string, args ...any) error {
 	return &workerRefusal{Verb: verb, Target: arg, State: state, Detail: fmt.Sprintf(format, args...)}
+}
+
+// launchRecordRefusal is the invalid-record refusal by verb naming arg for the
+// launch record dispatchID, whose field failed a check with err. Its text is
+// the check's own, as it always has been, and may quote the recorded value;
+// the detail its --json document carries names the field and never a value.
+func launchRecordRefusal(verb, arg, dispatchID, field string, err error) error {
+	return &workerRefusal{
+		Verb:      verb,
+		Target:    arg,
+		State:     retaskInvalidRecord,
+		Detail:    fmt.Sprintf("launch record %s: %v", dispatchID, err),
+		DocDetail: fmt.Sprintf("launch record %s: its %s fails a check niwa %s makes before it acts on the record", dispatchID, field, verb),
+	}
+}
+
+// launchRecordFieldError is a launch record check that failed on field. Its
+// text is the check's own, which may quote the recorded value; field names
+// what failed without quoting it.
+type launchRecordFieldError struct {
+	field string
+	err   error
+}
+
+func (e *launchRecordFieldError) Error() string { return e.err.Error() }
+
+func (e *launchRecordFieldError) Unwrap() error { return e.err }
+
+// recordFieldError is err, from the check of a launch record's field.
+func recordFieldError(field string, err error) error {
+	return &launchRecordFieldError{field: field, err: err}
 }
 
 // resumeRefusal is a refusal by verb that names what was asked for and
@@ -266,12 +304,19 @@ func resolveWorkerAt(root string, wsConfig *config.WorkspaceConfig, verb, arg st
 		}
 	}
 	passthrough, unset := dispatchEnvLists(wsConfig)
+	// A record that fails a check refuses with the check's text, which may
+	// quote a recorded value; its --json document names only the field.
 	profile, err := resolveRecordProfile(rec, wsConfig, ag)
 	if err != nil {
-		return workerTarget{}, workerRefuse(verb, arg, retaskInvalidRecord, "launch record %s: %v", rec.DispatchID, err)
+		return workerTarget{}, launchRecordRefusal(verb, arg, rec.DispatchID, "dispatch profile", err)
 	}
 	if err := validateLaunchRecord(rec, spec, passthrough, profile); err != nil {
-		return workerTarget{}, workerRefuse(verb, arg, retaskInvalidRecord, "launch record %s: %v", rec.DispatchID, err)
+		field := "contents"
+		var fe *launchRecordFieldError
+		if errors.As(err, &fe) {
+			field = fe.field
+		}
+		return workerTarget{}, launchRecordRefusal(verb, arg, rec.DispatchID, field, err)
 	}
 	return workerTarget{
 		Root:        root,
@@ -678,19 +723,20 @@ func resolveRecordProfile(rec workspace.LaunchRecord, wsConfig *config.Workspace
 // validateLaunchRecord checks every field of rec a resume acts on, against
 // the agent's declaration, the workspace's current passthrough list, and the
 // record's dispatch profile as it resolves now (the zero profile when the
-// record names none).
+// record names none). An error it returns is a *launchRecordFieldError naming
+// the field that failed.
 func validateLaunchRecord(rec workspace.LaunchRecord, spec agentplan.LaunchSpec, passthrough []string, profile dispatchLaunchProfile) error {
 	if profile.Name != rec.DispatchProfile {
-		return fmt.Errorf("internal: the resolved dispatch profile %q is not the recorded %q", profile.Name, rec.DispatchProfile)
+		return recordFieldError("dispatch profile", fmt.Errorf("internal: the resolved dispatch profile %q is not the recorded %q", profile.Name, rec.DispatchProfile))
 	}
 	if !workspace.ValidSessionID(rec.SessionID) {
-		return fmt.Errorf("session id %q is not a session id", rec.SessionID)
+		return recordFieldError("session id", fmt.Errorf("session id %q is not a session id", rec.SessionID))
 	}
 	if !validInstanceName(rec.InstanceName) || !isDispatchInstanceName(rec.InstanceName) {
-		return fmt.Errorf("instance name %q is not a dispatch instance's name", rec.InstanceName)
+		return recordFieldError("instance name", fmt.Errorf("instance name %q is not a dispatch instance's name", rec.InstanceName))
 	}
 	if rec.PermissionMode != "" && !slices.Contains(spec.PermissionModes, rec.PermissionMode) {
-		return fmt.Errorf("permission mode %q is not one resume can order (%s)", rec.PermissionMode, strings.Join(spec.PermissionModes, ", "))
+		return recordFieldError("permission mode", fmt.Errorf("permission mode %q is not one resume can order (%s)", rec.PermissionMode, strings.Join(spec.PermissionModes, ", ")))
 	}
 	for _, f := range []struct {
 		name, value string
@@ -704,21 +750,21 @@ func validateLaunchRecord(rec workspace.LaunchRecord, spec agentplan.LaunchSpec,
 			continue
 		}
 		if len(f.value) > maxResumeTokenLen || !f.re.MatchString(f.value) {
-			return fmt.Errorf("%s %q must start with a letter or digit and hold only letters, digits, %s (at most %d)", f.name, f.value, f.chars, maxResumeTokenLen)
+			return recordFieldError(f.name, fmt.Errorf("%s %q must start with a letter or digit and hold only letters, digits, %s (at most %d)", f.name, f.value, f.chars, maxResumeTokenLen))
 		}
 	}
 	allowed := func(name string) bool {
 		return slices.Contains(config.LaunchSettingsEnvNames, name) || slices.Contains(passthrough, name)
 	}
 	if err := checkResumeEnv(rec.Env, allowed, profile, false); err != nil {
-		return err
+		return recordFieldError("environment", err)
 	}
 	if rec.Settings != "" {
 		if err := checkResumeSettings(rec.Settings, allowed, profile); err != nil {
-			return fmt.Errorf("settings: %w", err)
+			return recordFieldError("settings document", fmt.Errorf("settings: %w", err))
 		}
 	} else if profile.Name != "" {
-		return fmt.Errorf("the record names dispatch profile %q but holds no settings document", profile.Name)
+		return recordFieldError("settings document", fmt.Errorf("the record names dispatch profile %q but holds no settings document", profile.Name))
 	}
 	return nil
 }

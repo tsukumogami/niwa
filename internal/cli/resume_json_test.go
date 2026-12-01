@@ -325,3 +325,97 @@ func TestResumeJSONLeavesRecordedEnvironmentOut(t *testing.T) {
 		})
 	}
 }
+
+// recordRefusalRun is what one run of retask or resume printed and exited
+// with, standard error with the fixture's scratch paths normalized.
+type recordRefusalRun struct {
+	stdout, stderr string
+	code           int
+}
+
+// TestRecordRefusalJSONLeavesRecordedValuesOut plants a distinctive value
+// that fails the launch record's checks, in the record's environment, in its
+// settings document or in a recorded field, and runs retask and resume on it
+// with and without --json. The flagless refusal quotes the value on standard
+// error, as it always has. Under --json the invalid-record document names
+// the field that failed and no value, so the sentinel is nowhere on standard
+// output, and standard error is the flagless run's.
+func TestRecordRefusalJSONLeavesRecordedValuesOut(t *testing.T) {
+	cases := []struct {
+		name     string
+		sentinel string
+		plant    func(r *workspace.LaunchRecord, sentinel string)
+	}{
+		{"environment name", "SENTINEL_RECORD_ENV_7Q4X", func(r *workspace.LaunchRecord, s string) {
+			r.Env[s] = "on"
+		}},
+		{"settings key", "sentinelSettingsKey3m8v", func(r *workspace.LaunchRecord, s string) {
+			r.Settings = strings.Replace(r.Settings, `{"enabledMcpjsonServers"`, `{"`+s+`":true,"enabledMcpjsonServers"`, 1)
+		}},
+		{"settings env name", "SENTINEL_SETTINGS_ENV_5H3N", func(r *workspace.LaunchRecord, s string) {
+			r.Settings = strings.Replace(r.Settings, `"env":{`, `"env":{"`+s+`":"on",`, 1)
+		}},
+		{"settings server name", "sentinel server 6k2p", func(r *workspace.LaunchRecord, s string) {
+			r.Settings = strings.Replace(r.Settings, `["docs"]`, `["`+s+`"]`, 1)
+		}},
+		{"model", "sentinel model 9w1r", func(r *workspace.LaunchRecord, s string) {
+			r.Model = s
+		}},
+	}
+	verbs := []struct {
+		verb     string
+		jsonFlag string
+		run      func(t *testing.T, plant func(*workspace.LaunchRecord), extra ...string) recordRefusalRun
+	}{
+		{verbRetask, retaskJSONFlag, func(t *testing.T, plant func(*workspace.LaunchRecord), extra ...string) recordRefusalRun {
+			rf := newRetaskFixture(t, func(_ *retaskFixture, s *retaskSetup) { plant(&s.Record) })
+			args := append(append([]string{}, extra...), resumeTestInstance, retaskTestPrompt)
+			stdout, stderr, code, _ := runRetaskCommandLine(t, args)
+			return recordRefusalRun{stdout: stdout, stderr: rf.normalizeGolden(stderr), code: code}
+		}},
+		{verbResume, resumeJSONFlag, func(t *testing.T, plant func(*workspace.LaunchRecord), extra ...string) recordRefusalRun {
+			c := resumeGoldenCase{name: "record-sentinel", mod: plant}
+			f, stdout, stderr, code, _ := runResumeCase(t, c, extra...)
+			return recordRefusalRun{stdout: stdout, stderr: f.normalizeResumeGolden(stderr), code: code}
+		}},
+	}
+	for _, v := range verbs {
+		for _, c := range cases {
+			t.Run(v.verb+"/"+c.name, func(t *testing.T) {
+				plant := func(r *workspace.LaunchRecord) { c.plant(r, c.sentinel) }
+				// Each run gets its own fixture and seams; the flagless one is
+				// torn down before the --json one starts.
+				var flagless recordRefusalRun
+				ok := t.Run("flagless", func(t *testing.T) {
+					flagless = v.run(t, plant)
+					if flagless.code != 1 {
+						t.Fatalf("%s exited %d, want a refusal exiting 1; stderr %q", v.verb, flagless.code, flagless.stderr)
+					}
+					// The value reached the check, and its text quotes it.
+					if !strings.Contains(flagless.stderr, c.sentinel) {
+						t.Fatalf("the flagless refusal doesn't quote the planted %q: %q", c.sentinel, flagless.stderr)
+					}
+				})
+				if !ok {
+					return
+				}
+				t.Run("json", func(t *testing.T) {
+					got := v.run(t, plant, "--"+v.jsonFlag)
+					if strings.Contains(got.stdout, c.sentinel) {
+						t.Errorf("standard output carries the recorded value %q: %q", c.sentinel, got.stdout)
+					}
+					if got.code != flagless.code || got.stderr != flagless.stderr {
+						t.Errorf("under --json: exit %d, stderr %q; without it: exit %d, stderr %q", got.code, got.stderr, flagless.code, flagless.stderr)
+					}
+					doc := decodeRefusal(t, []byte(got.stdout))
+					if doc.Command != v.verb || doc.Reason != retaskInvalidRecord {
+						t.Errorf("command %q, reason %q; want %q, %q", doc.Command, doc.Reason, v.verb, retaskInvalidRecord)
+					}
+					if !strings.Contains(doc.Detail, "launch record "+resumeTestDispatchID) {
+						t.Errorf("detail = %q, want it to name launch record %s", doc.Detail, resumeTestDispatchID)
+					}
+				})
+			})
+		}
+	}
+}

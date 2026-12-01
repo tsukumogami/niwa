@@ -107,14 +107,18 @@ func documentingFlagError(verb, jsonFlag string) func(*cobra.Command, error) err
 }
 
 // refusalReasonAndDetail returns the reason word and the cleaned detail for
-// err. A detail that fails clidoc.Clean is replaced by the reason's meaning,
-// so the document never carries a character it shouldn't.
+// err. A *workerRefusal's DocDetail, when set, is the detail in place of its
+// Detail. A detail that fails clidoc.Clean is replaced by the reason's
+// meaning, so the document never carries a character it shouldn't.
 func refusalReasonAndDetail(err error) (reason, detail string) {
 	var wr *workerRefusal
 	var rr refusalReasoner
 	switch {
 	case errors.As(err, &wr):
 		reason, detail = wr.State, wr.Detail
+		if wr.DocDetail != "" {
+			detail = wr.DocDetail
+		}
 	case errors.As(err, &rr):
 		reason, detail = rr.RefusalReason(), err.Error()
 	default:
