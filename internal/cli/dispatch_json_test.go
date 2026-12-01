@@ -123,6 +123,8 @@ func TestDispatchJSONDetachedPrintsOneDocument(t *testing.T) {
 }
 
 // A named dispatch's document carries the session name the worker was given.
+// sanitizeInstanceSlug turns the dash in --name fix-it into an underscore,
+// since a dispatch slug is dash-free, so the name is fix_it-abababab.
 func TestDispatchJSONCarriesTheSessionName(t *testing.T) {
 	c := dispatchGoldenCase{name: "named", args: []string{"--detach", "--name", "fix-it", "do a thing"}}
 	_, _, got, err := runDispatchGoldenCase(t, c, "--json")
@@ -131,8 +133,8 @@ func TestDispatchJSONCarriesTheSessionName(t *testing.T) {
 	}
 	_, stdout, _ := splitDispatchGolden(t, got)
 	doc := decodeOneDispatchDoc(t, stdout)
-	if doc.Session.SessionName != "fix-it-abababab" || doc.Session.InstanceName != "test-ws+fix-it-abababab" {
-		t.Errorf("session = %+v, want session name fix-it-abababab in instance test-ws+fix-it-abababab", doc.Session)
+	if doc.Session.SessionName != "fix_it-abababab" || doc.Session.InstanceName != "test-ws+fix_it-abababab" {
+		t.Errorf("session = %+v, want session name fix_it-abababab in instance test-ws+fix_it-abababab", doc.Session)
 	}
 }
 
@@ -365,7 +367,7 @@ func TestDispatchJSONReachesTheDiskFloor(t *testing.T) {
 		setHostConfig(t, "[global.admission]\ndisk_floor_gib = 1000000\n")
 		stubFree(t, 10<<30, nil)
 	}}
-	_, f, got, err := runDispatchGoldenCase(t, c, "--json")
+	root, f, got, err := runDispatchGoldenCase(t, c, "--json")
 	var dr *dispatchRefusal
 	if !errors.As(err, &dr) || dr.reason != clidoc.ReasonDiskFloor {
 		t.Fatalf("error %T %v isn't the disk-floor refusal", err, err)
@@ -378,7 +380,9 @@ func TestDispatchJSONReachesTheDiskFloor(t *testing.T) {
 	if exit != "exit: 1" {
 		t.Errorf("%s, want exit: 1", exit)
 	}
-	if !strings.HasSuffix(stderr, err.Error()+"\n") || strings.Contains(stderr, authorityLinePrefix) {
+	// Admission's text names the volume by the workspace root, which the
+	// golden text shows as $ROOT.
+	if !strings.HasSuffix(stderr, strings.ReplaceAll(err.Error(), root, "$ROOT")+"\n") || strings.Contains(stderr, authorityLinePrefix) {
 		t.Errorf("stderr = %q, want admission's text and no authority line", stderr)
 	}
 	doc := decodeRefusal(t, []byte(stdout))
