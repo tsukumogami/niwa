@@ -188,7 +188,7 @@ func (e *launchRecordFieldError) Error() string { return e.err.Error() }
 func (e *launchRecordFieldError) Unwrap() error { return e.err }
 
 // recordFieldError is err, from the check of a launch record's field.
-func recordFieldError(field string, err error) *launchRecordFieldError {
+func recordFieldError(field string, err error) error {
 	return &launchRecordFieldError{field: field, err: err}
 }
 
@@ -320,8 +320,16 @@ func resolveWorkerAt(root string, wsConfig *config.WorkspaceConfig, verb, arg st
 	if err != nil {
 		return workerTarget{}, launchRecordRefusal(verb, arg, rec.DispatchID, "dispatch profile", err)
 	}
-	if fe := validateLaunchRecord(rec, spec, passthrough, profile); fe != nil {
-		return workerTarget{}, launchRecordRefusal(verb, arg, rec.DispatchID, fe.field, fe)
+	if err := validateLaunchRecord(rec, spec, passthrough, profile); err != nil {
+		// Every failure validateLaunchRecord returns today names its field;
+		// contents covers one that doesn't, so the refusal still names no
+		// recorded value.
+		field := "contents"
+		var fe *launchRecordFieldError
+		if errors.As(err, &fe) {
+			field = fe.field
+		}
+		return workerTarget{}, launchRecordRefusal(verb, arg, rec.DispatchID, field, err)
 	}
 	return workerTarget{
 		Root:        root,
@@ -749,10 +757,9 @@ func resolveRecordProfile(rec workspace.LaunchRecord, wsConfig *config.Workspace
 // validateLaunchRecord checks every field of rec a resume acts on, against
 // the agent's declaration, the workspace's current passthrough list, and the
 // record's dispatch profile as it resolves now (the zero profile when the
-// record names none). A failure names the field that failed; nil means every
-// check passed. It returns the concrete type, so a caller assigning it to an
-// error must check for nil first.
-func validateLaunchRecord(rec workspace.LaunchRecord, spec agentplan.LaunchSpec, passthrough []string, profile dispatchLaunchProfile) *launchRecordFieldError {
+// record names none). An error it returns is a *launchRecordFieldError naming
+// the field that failed.
+func validateLaunchRecord(rec workspace.LaunchRecord, spec agentplan.LaunchSpec, passthrough []string, profile dispatchLaunchProfile) error {
 	if profile.Name != rec.DispatchProfile {
 		return recordFieldError("dispatch profile", fmt.Errorf("internal: the resolved dispatch profile %q is not the recorded %q", profile.Name, rec.DispatchProfile))
 	}
