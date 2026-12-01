@@ -83,6 +83,19 @@ func instanceMarketplaceIndex(instanceRoot string, repoIndex map[string]string) 
 	return managedMarketplaceIndex(workspaceRoot, repoIndex)
 }
 
+// InstanceManagedMarketplacesRoot is the directory holding the managed
+// marketplace copies an instance at instanceRoot reads its repo: marketplaces
+// from, <workspace root>/.niwa/marketplaces. It is empty when the instance's
+// parent isn't a workspace root, where the instance keeps its own clones (see
+// instanceMarketplaceIndex).
+func InstanceManagedMarketplacesRoot(instanceRoot string) string {
+	workspaceRoot := filepath.Dir(instanceRoot)
+	if !workspaceRootHoldsState(workspaceRoot) {
+		return ""
+	}
+	return managedMarketplacesRoot(workspaceRoot)
+}
+
 // repoMarketplaceRef splits a "repo:<name>/<path>" marketplace source into the
 // repo name and the manifest path inside it. ok is false for any other source.
 func repoMarketplaceRef(source string) (repo, manifest string, ok bool) {

@@ -369,11 +369,15 @@ file of its own were both open.
 apply only when the setting is on, and removed by apply when it's off. It
 gets the launch record's protections: written at 0600, checked for owner and
 mode on read, every root required, as written, to sit under the instance
-root (a link there may point into niwa's own store under `~/.niwa`, so the
-check doesn't resolve links), and each root's manifest required to name the
-plugin the file says it is. Every copy already lives there: niwa's own at
-`.niwa/plugin/niwa`, a github marketplace's under `.niwa/`, and a `repo:`
-marketplace in the instance's clone of that repo. Dispatch decides whether to
+root or the workspace root's `.niwa/marketplaces/` (a link there may point
+into niwa's own store under `~/.niwa`, so the check doesn't resolve links),
+and each root's manifest required to name the plugin the file says it is.
+Every copy already lives in one of the two: niwa's own at
+`.niwa/plugin/niwa` and a github marketplace's under the instance's
+`.niwa/`, and a `repo:` marketplace in the workspace root's managed copy of
+that repo, which every instance shares, or in the instance's own clone when
+the managed copy isn't checked out or the instance's parent isn't a
+workspace root. Dispatch decides whether to
 read the file from the effective config's leave-alone answer, not from
 whether the file exists, so a file left by an earlier apply is never read
 with the setting off, and a missing file with the setting on fails the

@@ -144,6 +144,60 @@ func TestMergeDeclaredPlugins_StoreLinkedCopy(t *testing.T) {
 	}
 }
 
+// TestMergeDeclaredPlugins_ManagedMarketplaceCopy checks a copy under the
+// workspace root's managed marketplace copies, where apply lists a repo:
+// marketplace's plugins, is accepted for an instance of that workspace, and
+// refused when the instance's parent isn't a workspace root.
+func TestMergeDeclaredPlugins_ManagedMarketplaceCopy(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		holdsState  bool
+		wantRefusal bool
+	}{
+		{name: "workspace root", holdsState: true},
+		{name: "not a workspace root", holdsState: false, wantRefusal: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(root, workspace.StateDir), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if tc.holdsState {
+				if err := os.WriteFile(filepath.Join(root, workspace.StateDir, workspace.WorkspaceConfigFile), []byte("[workspace]\nname = \"w\"\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			market := filepath.Join(root, workspace.StateDir, "marketplaces", "mkt")
+			envTestPluginDir(t, market, filepath.Join("checkouts", "abc123", "plugins", "demo"), "demo")
+			if err := os.Symlink(filepath.Join(market, "checkouts", "abc123"), filepath.Join(market, "current")); err != nil {
+				t.Fatal(err)
+			}
+			demo := filepath.Join(market, "current", "plugins", "demo")
+
+			inst := filepath.Join(root, "inst")
+			if err := os.MkdirAll(filepath.Join(inst, workspace.StateDir), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			niwa := envTestPluginDir(t, inst, filepath.Join(".niwa", "plugin", "niwa"), "niwa")
+			writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "demo", Root: demo}, {Name: "niwa", Root: niwa}}, nil)
+
+			got, err := mergeDeclaredPlugins(nil, inst)
+			if tc.wantRefusal {
+				if err == nil || !strings.Contains(err.Error(), "is outside the instance") {
+					t.Fatalf("mergeDeclaredPlugins = %+v, %v; want the outside-the-instance refusal", got, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("mergeDeclaredPlugins: %v", err)
+			}
+			if want := []string{demo, niwa}; !slices.Equal(got.PluginDirs, want) {
+				t.Errorf("plugin dirs = %q, want %q", got.PluginDirs, want)
+			}
+		})
+	}
+}
+
 func TestMergeDeclaredPlugins_Refusals(t *testing.T) {
 	cases := []struct {
 		name string

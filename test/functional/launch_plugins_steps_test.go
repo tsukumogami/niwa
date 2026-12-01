@@ -18,8 +18,10 @@ import (
 //   - "caller" is the --environment plugin directory the launch-environment
 //     steps make under the sandboxed home;
 //   - "niwa" is niwa's own copy in the dispatch instance;
-//   - any other word is a declared plugin of that name, copied from the
-//     marketplace repo cloned as tools/mkt in the dispatch instance.
+//   - any other word is a declared plugin of that name from the "mkt"
+//     marketplace repo: the workspace root's managed copy of that repo when
+//     one is checked out, which is the copy apply lists, otherwise the clone
+//     at tools/mkt in the dispatch instance.
 //
 // Paths are compared with their links resolved on both sides, since the
 // sandbox's temporary directory may be reached through a link.
@@ -35,6 +37,10 @@ func launchPluginPath(s *testState, word string) (string, error) {
 		}
 		return filepath.Join(s.lastDispatchInstancePath, ".niwa", "plugin", "niwa"), nil
 	default:
+		managed := filepath.Join(s.workspaceRoot, ".niwa", "marketplaces", "mkt", "current", "plugins", word)
+		if _, err := os.Stat(managed); err == nil {
+			return managed, nil
+		}
 		if s.lastDispatchInstancePath == "" {
 			return "", fmt.Errorf("no dispatch instance was recorded")
 		}
@@ -192,7 +198,7 @@ func theDispatchInstancesLaunchPluginListIsPrivateAndLists(ctx context.Context, 
 }
 
 // theDispatchInstancesCopyOfThePluginIsRemoved removes the directory a
-// plugin word stands for in the dispatch instance.
+// plugin word stands for: the copy the dispatch instance's worker was given.
 func theDispatchInstancesCopyOfThePluginIsRemoved(ctx context.Context, word string) (context.Context, error) {
 	s := getState(ctx)
 	if s == nil {

@@ -188,8 +188,10 @@ each listed plugin after the caller's `plugin_dirs`. When the caller's
 the caller's copy wins and the listed one is left out. Each listed copy gets
 the checks a caller's plugin directory gets: a directory that isn't writable
 by everyone, with a manifest naming that plugin. It also has to sit under the
-instance. A copy that reaches the host plugin store under `~/.niwa` through a
-link, as a shared marketplace does, still counts as under the instance.
+instance, or under the workspace root's `.niwa/marketplaces/`, where niwa
+keeps the one copy of a `repo:` marketplace that every instance shares. A copy
+that reaches the host plugin store under `~/.niwa` through a link, as a shared
+marketplace does, still counts as under the instance.
 
 The list itself is read without following a symlink, and it has to be a
 regular file you own with mode 0600. Dispatch refuses with
@@ -204,8 +206,9 @@ The launch record's `plugin_dirs` hold the merged list: the caller's first,
 then the declared plugins, then niwa's own. Such a dispatch writes the
 `environment` object even without `--environment`. Resume and retask check
 that list as they check a caller's directories, so a declared copy removed
-after the dispatch refuses them with `environment-unusable`. Every copy lives
-in the instance, so a resume of a destroyed instance is refused the same way.
+after the dispatch refuses them with `environment-unusable`. niwa's own copy
+lives in the instance, so a resume of a destroyed instance is refused the
+same way.
 
 A Codex worker and a `niwa watch` review session get no declared plugins and
 aren't refused over them.

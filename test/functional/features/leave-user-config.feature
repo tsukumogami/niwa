@@ -65,7 +65,8 @@ Feature: [claude] leave_user_config leaves the Claude Code configuration alone
       """
     When I run niwa init from config repo "lucws"
     Then the exit code is 0
-    Given a fake claude for plugin pre-warming
+    Given I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
+    And a fake claude for plugin pre-warming
     And the Claude Code configuration in HOME holds a hand-made trust entry, settings and a stale marketplace entry
     And the plugin registry has records:
       | plugin           | projectPath                | installPath        |
@@ -382,7 +383,8 @@ Feature: [claude] leave_user_config leaves the Claude Code configuration alone
       """
     When I run niwa init from config repo "lucws"
     Then the exit code is 0
-    Given a fake claude for dispatch with session "a4a4a4a4-a4a4-4a4a-8a4a-a4a4a4a4a4a4"
+    Given I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
+    And a fake claude for dispatch with session "a4a4a4a4-a4a4-4a4a-8a4a-a4a4a4a4a4a4"
     When I run "niwa dispatch ghost-task --detach --json" from the workspace root
     Then the exit code is not 0
     And the refusal reason is "environment-unusable"
@@ -427,7 +429,8 @@ Feature: [claude] leave_user_config leaves the Claude Code configuration alone
       """
     When I run niwa init from config repo "lucws"
     Then the exit code is 0
-    Given a fake claude for dispatch with session "a5a5a5a5-a5a5-4a5a-8a5a-a5a5a5a5a5a5"
+    Given I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
+    And a fake claude for dispatch with session "a5a5a5a5-a5a5-4a5a-8a5a-a5a5a5a5a5a5"
     When I run "niwa dispatch odd-task --detach --json" from the workspace root
     Then the exit code is not 0
     And the refusal reason is "environment-unusable"
