@@ -1199,7 +1199,8 @@ func versionBefore(a, b [3]int) bool {
 // value: --bg (the launch's leading argument), --agent (the subagent type
 // dispatch forwards) and --resume (a worker niwa resume brought back). They
 // aren't compared, since the record doesn't hold them, but any flag on
-// neither list refuses: a wake would re-apply something niwa never launched.
+// neither list, and other than retaskPluginDirOption, refuses: a wake would
+// re-apply something niwa never launched.
 var (
 	retaskCheckedOptions      = []string{"--permission-mode", "--name", "--model", "--settings"}
 	retaskAllowedSavedOptions = map[string]bool{
@@ -1208,6 +1209,12 @@ var (
 		"--resume": true,
 	}
 )
+
+// retaskPluginDirOption is the one saved option a launch can carry more than
+// once: a dispatch with --environment passes one per plugin directory. Its
+// values are compared with the record's plugin directories as a list, in
+// order.
+const retaskPluginDirOption = "--plugin-dir"
 
 // retaskOptionNameRe is the shape a flag name must have to be printed in a
 // refusal.
@@ -1219,10 +1226,22 @@ var retaskOptionNameRe = regexp.MustCompile(`^--[a-z0-9-]+$`)
 // the settings document carries environment values.
 func savedOptionsDrift(opts []string, rec workspace.LaunchRecord) (string, string) {
 	saved := map[string]string{}
+	var pluginDirs []string
 	for i := 0; i < len(opts); i++ {
 		name, value, joined := strings.Cut(opts[i], "=")
 		if !retaskOptionNameRe.MatchString(name) {
 			return "an unrecognized option", "not a flag retask knows"
+		}
+		if name == retaskPluginDirOption {
+			if !joined {
+				if i+1 >= len(opts) {
+					return name, "it has no value"
+				}
+				i++
+				value = opts[i]
+			}
+			pluginDirs = append(pluginDirs, value)
+			continue
 		}
 		checked := slices.Contains(retaskCheckedOptions, name)
 		takesValue, allowed := retaskAllowedSavedOptions[name]
@@ -1269,6 +1288,16 @@ func savedOptionsDrift(opts []string, rec workspace.LaunchRecord) (string, strin
 		case value != f.recorded:
 			return f.name, "the saved value isn't the recorded one"
 		}
+	}
+	recordedDirs := recordedPluginDirs(rec)
+	switch {
+	case slices.Equal(pluginDirs, recordedDirs):
+	case len(recordedDirs) == 0:
+		return retaskPluginDirOption, "saved, but the record has none"
+	case len(pluginDirs) == 0:
+		return retaskPluginDirOption, "recorded, but not saved"
+	default:
+		return retaskPluginDirOption, "the saved directories aren't the recorded ones, in the recorded order"
 	}
 	return "", ""
 }

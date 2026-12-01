@@ -14,9 +14,10 @@ const ReasonWorkspaceUnknown = "workspace-unknown"
 
 // The reasons only dispatch gives.
 const (
-	ReasonDetachRequired = "detach-required"
-	ReasonSessionUnknown = "session-unknown"
-	ReasonDiskFloor      = "disk-floor"
+	ReasonDetachRequired      = "detach-required"
+	ReasonSessionUnknown      = "session-unknown"
+	ReasonDiskFloor           = "disk-floor"
+	ReasonEnvironmentUnusable = "environment-unusable"
 )
 
 // The reasons the host-wide listings and the folder check give. Retask,
@@ -96,6 +97,7 @@ var reasons = []Reason{
 	{ReasonDetachRequired, "--json was given without --detach; dispatch created nothing."},
 	{ReasonSessionUnknown, "The worker was launched but niwa couldn't identify its session; the refusal's session names the dispatch id and the instance, which the rollback has already removed unless it said on standard error that it kept it."},
 	{ReasonDiskFloor, "Free disk on the workspace's volume is under this machine's launch floor; dispatch created nothing."},
+	{ReasonEnvironmentUnusable, "The --environment document, or a PATH or plugin directory it names, can't be used, or the agent can't carry one; dispatch created nothing."},
 
 	// The host-wide listings.
 	{ReasonGlobalConfigUnreadable, "niwa's global config can't be read."},

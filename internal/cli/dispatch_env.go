@@ -64,6 +64,40 @@ type launchEnvShape struct {
 	// (the compaction window) goes into the settings env only.
 	Profile    string
 	ProfileEnv map[string]string
+	// PathPrefix is the caller's --environment PATH directories. When it
+	// isn't empty, PATH is set to them joined by ":", then ":", then the PATH
+	// the launch would have passed anyway (launchBasePath), in the process
+	// environment and the settings env alike, after every other entry. Empty,
+	// it changes nothing.
+	PathPrefix []string
+}
+
+// composeLaunchPath is the worker's PATH under an --environment: dirs joined
+// by ":", then ":", then base. An empty base adds no trailing ":", which a
+// shell would read as the working directory.
+func composeLaunchPath(dirs []string, base string) string {
+	p := strings.Join(dirs, ":")
+	if base != "" {
+		p += ":" + base
+	}
+	return p
+}
+
+// launchBasePath is the PATH a launch from base passes the worker before any
+// prefix: base's PATH, or "" when base has none or the Unset list removes it.
+// When base sets PATH more than once the last one counts, as it does for the
+// process niwa starts.
+func launchBasePath(base []string, unset []string) string {
+	if slices.Contains(unset, "PATH") {
+		return ""
+	}
+	path := ""
+	for _, kv := range base {
+		if name, value, _ := strings.Cut(kv, "="); name == "PATH" {
+			path = value
+		}
+	}
+	return path
 }
 
 // settingsOnlyEnvName reports whether name is set only in a launch's settings
@@ -180,6 +214,14 @@ func shapeLaunchEnv(base []string, shape launchEnvShape) ([]string, launchEnv) {
 	for n := range shape.ProfileEnv {
 		drop[n] = true
 	}
+	// A caller's PATH directories replace the inherited PATH with the
+	// composed one, which is appended last. The base is read before PATH is
+	// dropped from the copy.
+	basePath := ""
+	if len(shape.PathPrefix) > 0 {
+		basePath = launchBasePath(base, shape.Unset)
+		drop["PATH"] = true
+	}
 
 	values := make(map[string]string, len(base))
 	proc := make([]string, 0, len(base)+2)
@@ -231,6 +273,11 @@ func shapeLaunchEnv(base []string, shape launchEnvShape) ([]string, launchEnv) {
 		}
 		proc = append(proc, config.DispatchProfileEnv+"="+shape.Profile)
 		env.Set(config.DispatchProfileEnv, shape.Profile)
+	}
+	if len(shape.PathPrefix) > 0 {
+		path := composeLaunchPath(shape.PathPrefix, basePath)
+		proc = append(proc, "PATH="+path)
+		env.Set("PATH", path)
 	}
 	return proc, env
 }

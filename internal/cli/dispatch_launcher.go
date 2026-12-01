@@ -378,6 +378,25 @@ func buildLaunchArgs(spec agentplan.LaunchSpec, mode agentplan.LaunchMode, workd
 	return args
 }
 
+// pluginDirArgs returns the agent's plugin directory flag and one directory
+// as two discrete elements, once per directory, in order. A launch adds them
+// after the settings document. No directories give nil. ok is false when there
+// are directories and the agent declares no flag for them: dropping one would
+// launch a worker without a plugin it was asked to load.
+func pluginDirArgs(spec agentplan.LaunchSpec, dirs []string) (args []string, ok bool) {
+	if len(dirs) == 0 {
+		return nil, true
+	}
+	if spec.Flags.PluginDir == "" {
+		return nil, false
+	}
+	args = make([]string, 0, 2*len(dirs))
+	for _, dir := range dirs {
+		args = append(args, spec.Flags.PluginDir, dir)
+	}
+	return args, true
+}
+
 // formatWorkdirGrant renders the arguments that grant this invocation the
 // posture niwa intends for a directory it owns, substituting the working
 // directory into the single verb the declaration leaves for it. An agent that

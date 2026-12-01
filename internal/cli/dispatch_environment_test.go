@@ -1,0 +1,330 @@
+package cli
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+// envTestPluginDir makes a plugin directory under root whose manifest names
+// the plugin name.
+func envTestPluginDir(t *testing.T, root, dir, name string) string {
+	t.Helper()
+	p := filepath.Join(root, dir)
+	if err := os.MkdirAll(filepath.Join(p, ".claude-plugin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := json.Marshal(map[string]string{"name": name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(p, ".claude-plugin", "plugin.json"), manifest, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// envTestDir makes a plain directory under root.
+func envTestDir(t *testing.T, root, dir string) string {
+	t.Helper()
+	p := filepath.Join(root, dir)
+	if err := os.MkdirAll(p, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// envTestDocument writes doc as the --environment file and returns its path.
+func envTestDocument(t *testing.T, doc string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "env.json")
+	if err := os.WriteFile(p, []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func envTestJSON(t *testing.T, path, plugins []string) string {
+	t.Helper()
+	b, err := json.Marshal(map[string][]string{"path": path, "plugin_dirs": plugins})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// TestResolveLaunchEnvironment_AcceptsADocument: a document naming one PATH
+// directory and one plugin directory comes back with each entry as written
+// and the plugin's name read from its manifest.
+func TestResolveLaunchEnvironment_AcceptsADocument(t *testing.T) {
+	root := t.TempDir()
+	bin := envTestDir(t, root, "bin")
+	plugin := envTestPluginDir(t, root, "plugin", "demo")
+	src := envTestDocument(t, envTestJSON(t, []string{bin}, []string{plugin}))
+
+	got, err := resolveLaunchEnvironment(src, nil, agent.AgentClaude, claudeLaunchSpec())
+	if err != nil {
+		t.Fatalf("a usable document was refused: %v", err)
+	}
+	if got == nil {
+		t.Fatal("a usable document resolved to no environment")
+	}
+	if !slices.Equal(got.PathDirs, []string{bin}) || !slices.Equal(got.PluginDirs, []string{plugin}) {
+		t.Errorf("got path %q plugins %q, want %q and %q", got.PathDirs, got.PluginDirs, bin, plugin)
+	}
+	if !slices.Equal(got.PluginNames, []string{"demo"}) {
+		t.Errorf("plugin names %q, want [demo]", got.PluginNames)
+	}
+}
+
+// TestResolveLaunchEnvironment_ReadsStandardInput: "-" reads the document
+// from standard input.
+func TestResolveLaunchEnvironment_ReadsStandardInput(t *testing.T) {
+	bin := envTestDir(t, t.TempDir(), "bin")
+	got, err := resolveLaunchEnvironment("-", strings.NewReader(envTestJSON(t, []string{bin}, nil)), agent.AgentClaude, claudeLaunchSpec())
+	if err != nil {
+		t.Fatalf("a document on standard input was refused: %v", err)
+	}
+	if got == nil || !slices.Equal(got.PathDirs, []string{bin}) {
+		t.Errorf("got %+v, want path [%s]", got, bin)
+	}
+}
+
+// TestResolveLaunchEnvironment_NothingToCarry: no flag, and a document whose
+// lists are both empty, give no environment, so the launch is unchanged.
+func TestResolveLaunchEnvironment_NothingToCarry(t *testing.T) {
+	if got, err := resolveLaunchEnvironment("", nil, agent.AgentClaude, claudeLaunchSpec()); got != nil || err != nil {
+		t.Errorf("no flag: got %+v, %v; want nil, nil", got, err)
+	}
+	src := envTestDocument(t, `{"path": [], "plugin_dirs": []}`)
+	if got, err := resolveLaunchEnvironment(src, nil, agent.AgentClaude, claudeLaunchSpec()); got != nil || err != nil {
+		t.Errorf("empty lists: got %+v, %v; want nil, nil", got, err)
+	}
+}
+
+// TestResolveLaunchEnvironment_Refusals: every input niwa can't use is
+// refused with the environment-unusable word, and the message names what
+// was wrong.
+func TestResolveLaunchEnvironment_Refusals(t *testing.T) {
+	root := t.TempDir()
+	bin := envTestDir(t, root, "bin")
+	plugin := envTestPluginDir(t, root, "plugin", "demo")
+	twin := envTestPluginDir(t, root, "twin", "demo")
+	noManifest := envTestDir(t, root, "bare")
+	unnamed := envTestDir(t, root, "unnamed")
+	if err := os.MkdirAll(filepath.Join(unnamed, ".claude-plugin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(unnamed, ".claude-plugin", "plugin.json"), []byte(`{"version":"1"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	open := envTestDir(t, root, "open")
+	if err := os.Chmod(open, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(root, "file")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fifo := filepath.Join(root, "fifo")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	doc := func(path, plugins []string) string { return envTestDocument(t, envTestJSON(t, path, plugins)) }
+	tests := []struct {
+		name   string
+		source string
+		agent  agent.Agent
+		want   string
+	}{
+		{"missing file", filepath.Join(root, "nope.json"), agent.AgentClaude, "can't read"},
+		{"a FIFO", fifo, agent.AgentClaude, "not a regular file"},
+		{"empty document", envTestDocument(t, "  \n"), agent.AgentClaude, "empty"},
+		{"invalid JSON", envTestDocument(t, `{"path": [`), agent.AgentClaude, "JSON object"},
+		{"not an object", envTestDocument(t, `["/bin"]`), agent.AgentClaude, "JSON object"},
+		{"unknown field", envTestDocument(t, `{"path": [], "hooks": []}`), agent.AgentClaude, "hooks"},
+		{"wrong type", envTestDocument(t, `{"path": "/bin"}`), agent.AgentClaude, "list of strings"},
+		{"two values", envTestDocument(t, `{} {}`), agent.AgentClaude, "more than one"},
+		{"oversized", envTestDocument(t, `{"path": []}`+strings.Repeat(" ", maxEnvironmentBytes)), agent.AgentClaude, "larger than"},
+		{"codex", doc([]string{bin}, nil), agent.AgentCodex, "can't carry"},
+		{"empty entry", doc([]string{""}, nil), agent.AgentClaude, "empty entry"},
+		{"relative entry", doc([]string{"relative/bin"}, nil), agent.AgentClaude, `"relative/bin" must be an absolute path`},
+		{"colon", doc([]string{bin + ":/x"}, nil), agent.AgentClaude, "must not contain ':'"},
+		{"control character", doc(nil, []string{plugin + "\x1b[2J"}), agent.AgentClaude, `\x1b`},
+		{"duplicate", doc([]string{bin, bin}, nil), agent.AgentClaude, "more than once"},
+		{"missing directory", doc([]string{filepath.Join(root, "gone")}, nil), agent.AgentClaude, "doesn't exist"},
+		{"regular file", doc([]string{file}, nil), agent.AgentClaude, "not a directory"},
+		{"writable by everyone", doc([]string{open}, nil), agent.AgentClaude, "writable by everyone"},
+		{"no manifest", doc(nil, []string{noManifest}), agent.AgentClaude, "has no"},
+		{"manifest without a name", doc(nil, []string{unnamed}), agent.AgentClaude, "gives no name"},
+		{"two plugins, one name", doc(nil, []string{plugin, twin}), agent.AgentClaude, "both name the plugin"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			spec := claudeLaunchSpec()
+			if tt.agent == agent.AgentCodex {
+				spec = codexLaunchSpec(t)
+			}
+			got, err := resolveLaunchEnvironment(tt.source, nil, tt.agent, spec)
+			if err == nil {
+				t.Fatalf("accepted, got %+v", got)
+			}
+			var unusable *errEnvironmentUnusable
+			if !errors.As(err, &unusable) || unusable.RefusalReason() != clidoc.ReasonEnvironmentUnusable {
+				t.Errorf("error %v doesn't carry %s", err, clidoc.ReasonEnvironmentUnusable)
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("error %q doesn't say %q", err, tt.want)
+			}
+			if strings.ContainsRune(err.Error(), 0x1b) {
+				t.Errorf("error %q holds a raw control character", err)
+			}
+		})
+	}
+}
+
+// TestShapeLaunchEnv_PathPrefix: a prefix puts the composed PATH last in both
+// halves and keeps the base PATH behind it; no prefix leaves PATH alone and
+// out of the settings env.
+func TestShapeLaunchEnv_PathPrefix(t *testing.T) {
+	base := []string{"HOME=/home/x", "PATH=/usr/bin:/bin"}
+
+	proc, env := shapeLaunchEnv(base, launchEnvShape{PathPrefix: []string{"/opt/a", "/opt/b"}})
+	const want = "/opt/a:/opt/b:/usr/bin:/bin"
+	var paths []string
+	for _, kv := range proc {
+		if name, value, _ := strings.Cut(kv, "="); name == "PATH" {
+			paths = append(paths, value)
+		}
+	}
+	if !slices.Equal(paths, []string{want}) {
+		t.Errorf("process PATH entries %q, want exactly [%s]", paths, want)
+	}
+	if env.values["PATH"] != want || env.keys[len(env.keys)-1] != "PATH" {
+		t.Errorf("settings env %v, want PATH %q last", env.values, want)
+	}
+
+	proc, env = shapeLaunchEnv(base, launchEnvShape{})
+	if !slices.Contains(proc, "PATH=/usr/bin:/bin") {
+		t.Errorf("without a prefix the process PATH changed: %q", proc)
+	}
+	if _, ok := env.values["PATH"]; ok {
+		t.Errorf("without a prefix the settings env holds PATH")
+	}
+}
+
+// TestComposeLaunchPath: an empty base adds no trailing separator.
+func TestComposeLaunchPath(t *testing.T) {
+	if got := composeLaunchPath([]string{"/a"}, "/usr/bin"); got != "/a:/usr/bin" {
+		t.Errorf("got %q", got)
+	}
+	if got := composeLaunchPath([]string{"/a", "/b"}, ""); got != "/a:/b" {
+		t.Errorf("got %q", got)
+	}
+	if got := launchBasePath([]string{"PATH=/x"}, []string{"PATH"}); got != "" {
+		t.Errorf("an unset PATH gave base %q", got)
+	}
+}
+
+// TestReentryResumeArgs_PluginDirs: recorded plugin directories follow the
+// settings document as flag and directory pairs, in order.
+func TestReentryResumeArgs_PluginDirs(t *testing.T) {
+	spec := claudeLaunchSpec()
+	args := reentryResumeArgs(spec, resumeLaunch{
+		SessionID:  resumeTestSessionID,
+		Workdir:    "/w",
+		Settings:   `{"env":{}}`,
+		PluginDirs: []string{"/p/one", "/p/two"},
+		Prompt:     "go",
+	})
+	settings := slices.Index(args, spec.Flags.Settings)
+	first := slices.Index(args, "/p/one")
+	if settings < 0 || first < 0 || first < settings+2 {
+		t.Fatalf("plugin directories not after the settings pair: %q", args)
+	}
+	want := []string{spec.Flags.PluginDir, "/p/one", spec.Flags.PluginDir, "/p/two"}
+	if got := args[first-1 : first+3]; !slices.Equal(got, want) {
+		t.Errorf("plugin args %q, want %q", got, want)
+	}
+	if noFlag := reentryResumeArgs(codexLaunchSpec(t), resumeLaunch{SessionID: resumeTestSessionID, PluginDirs: []string{"/p"}}); noFlag != nil {
+		t.Errorf("an agent with no plugin directory flag got %q, want nil", noFlag)
+	}
+}
+
+// envTestRecord is a record of a dispatch with one PATH directory.
+func envTestRecord(path string) workspace.LaunchRecord {
+	return workspace.LaunchRecord{
+		DispatchID:   resumeTestDispatchID,
+		SessionID:    resumeTestSessionID,
+		Agent:        string(agent.AgentClaude),
+		InstanceName: resumeTestInstance,
+		Settings:     `{"env":{"NIWA_REAP_KEY":"` + resumeTestDispatchID + `","PATH":"` + path + `"}}`,
+		Env:          map[string]string{config.ReapKeyEnv: resumeTestDispatchID, "PATH": path},
+		Environment: &workspace.LaunchEnvironment{
+			PathDirs:   []string{"/opt/tools/bin"},
+			BasePath:   "/usr/bin:/bin",
+			PluginDirs: []string{"/opt/tools/plugin"},
+		},
+	}
+}
+
+// TestValidateLaunchRecord_AdmitsTheComposedPath: the recorded PATH passes
+// only as the recorded directories, ":", and the recorded base PATH.
+func TestValidateLaunchRecord_AdmitsTheComposedPath(t *testing.T) {
+	if err := validateLaunchRecord(envTestRecord("/opt/tools/bin:/usr/bin:/bin"), claudeLaunchSpec(), nil, dispatchLaunchProfile{}); err != nil {
+		t.Fatalf("the composed PATH was refused: %v", err)
+	}
+	for _, bad := range []string{
+		"/opt/tools/bin:/usr/bin:/bin:/tmp",
+		"/opt/tools/bin-other:/usr/bin:/bin",
+		"/usr/bin:/bin",
+	} {
+		if err := validateLaunchRecord(envTestRecord(bad), claudeLaunchSpec(), nil, dispatchLaunchProfile{}); err == nil {
+			t.Errorf("PATH %q was admitted", bad)
+		}
+	}
+	rec := envTestRecord("/opt/tools/bin:/usr/bin:/bin")
+	rec.Environment.PluginDirs = []string{"relative"}
+	if err := validateLaunchRecord(rec, claudeLaunchSpec(), nil, dispatchLaunchProfile{}); err == nil {
+		t.Error("a relative recorded plugin directory was admitted")
+	}
+	plain := envTestRecord("/usr/bin")
+	plain.Environment = nil
+	if err := validateLaunchRecord(plain, claudeLaunchSpec(), nil, dispatchLaunchProfile{}); err == nil {
+		t.Error("a record with no launch environment admitted a PATH")
+	}
+}
+
+// TestSavedOptionsDrift_PluginDirs: saved plugin directories must equal the
+// recorded ones, in order.
+func TestSavedOptionsDrift_PluginDirs(t *testing.T) {
+	rec := workspace.LaunchRecord{Environment: &workspace.LaunchEnvironment{PluginDirs: []string{"/p/a", "/p/b"}}}
+	if flag, why := savedOptionsDrift([]string{"--plugin-dir", "/p/a", "--plugin-dir=/p/b"}, rec); flag != "" {
+		t.Errorf("matching plugin directories drift at %s (%s)", flag, why)
+	}
+	for name, opts := range map[string][]string{
+		"one more":   {"--plugin-dir", "/p/a", "--plugin-dir", "/p/b", "--plugin-dir", "/p/c"},
+		"one fewer":  {"--plugin-dir", "/p/a"},
+		"other path": {"--plugin-dir", "/p/a", "--plugin-dir", "/p/x"},
+		"reordered":  {"--plugin-dir", "/p/b", "--plugin-dir", "/p/a"},
+		"none saved": nil,
+	} {
+		if flag, _ := savedOptionsDrift(opts, rec); flag != retaskPluginDirOption {
+			t.Errorf("%s: drift at %q, want %s", name, flag, retaskPluginDirOption)
+		}
+	}
+	if flag, _ := savedOptionsDrift([]string{"--plugin-dir", "/p/a"}, workspace.LaunchRecord{}); flag != retaskPluginDirOption {
+		t.Errorf("a saved plugin directory with none recorded drifts at %q, want %s", flag, retaskPluginDirOption)
+	}
+}

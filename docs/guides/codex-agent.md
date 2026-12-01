@@ -417,6 +417,10 @@ debt, and it's the one group that can shrink without the agent changing.
   connectors.** A profile is spelled in Claude Code's tool names and
   connectors switch; a Codex profile needs its own spelling and its own
   measurements, and until then niwa dispatch refuses --profile for Codex.
+- **A caller's PATH and plugin directories on a dispatched worker.** A Codex
+  launch has no settings document to keep the PATH across a resume, and no
+  flag that loads a plugin directory, so niwa dispatch refuses --environment
+  for Codex.
 
 ### What doesn't apply to Codex
 

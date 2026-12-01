@@ -284,6 +284,11 @@ type LaunchFlags struct {
 
 	// Settings hands the worker a settings document inline.
 	Settings string
+
+	// PluginDir loads a plugin from a directory for the session. It takes one
+	// directory, so a launch with several passes it once per directory, after
+	// the settings document.
+	PluginDir string
 }
 
 // LaunchSpec is everything the dispatch path needs to know about one agent.
@@ -437,6 +442,7 @@ var launchSpecs = map[agent.Agent]LaunchSpec{
 			SubagentType:   "--agent",
 			DisplayName:    "--name",
 			Settings:       "--settings",
+			PluginDir:      "--plugin-dir",
 		},
 		ModelCategories: map[string]string{
 			"fast":     "haiku",
