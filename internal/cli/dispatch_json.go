@@ -29,19 +29,20 @@ const verbDispatch = "dispatch"
 // itself: the caller says how the worker runs.
 var errDetachRequired = errors.New(`niwa: error: --json needs --detach; run niwa dispatch --detach --json "<task>". Nothing was created`)
 
-// runDispatch is dispatch's run function. Under --json it refuses a dispatch
-// without --detach before anything else, and prints the refusal document for
-// any error the dispatch returns. The error is returned unchanged, so standard
-// error and the exit code are what they are without the flag.
-func runDispatch(cmd *cobra.Command, args []string) error {
+// runDispatchCommand is dispatch's run function. Under --json it refuses a
+// dispatch without --detach before anything else, and prints the refusal
+// document for any error runDispatch returns. The error is returned
+// unchanged, so standard error and the exit code are what they are without
+// the flag.
+func runDispatchCommand(cmd *cobra.Command, args []string) error {
 	jsonOut := dispatchJSON
 	out := cmd.OutOrStdout()
 	if jsonOut && !dispatchDetach {
 		return emitRefusalIfJSON(jsonOut, out, verbDispatch, map[string]string{}, &dispatchRefusal{err: errDetachRequired, reason: clidoc.ReasonDetachRequired})
 	}
-	// The rollback runs inside runDispatchFlow, so the refusal printed here
-	// is the error after it: one whose instance the rollback kept says so.
-	return emitRefusalIfJSON(jsonOut, out, verbDispatch, map[string]string{}, runDispatchFlow(cmd, args, jsonOut))
+	// The rollback runs inside runDispatch, so the refusal printed here is
+	// the error after it: one whose instance the rollback kept says so.
+	return emitRefusalIfJSON(jsonOut, out, verbDispatch, map[string]string{}, runDispatch(cmd, args))
 }
 
 // dispatchArgs is dispatch's argument check: at most one prompt. Under --json

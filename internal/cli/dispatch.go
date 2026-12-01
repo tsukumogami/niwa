@@ -306,7 +306,7 @@ find its task file already deleted and proceed on the excerpt it was given.`,
 	Args:          dispatchArgs,
 	SilenceErrors: true,
 	SilenceUsage:  true,
-	RunE:          runDispatch,
+	RunE:          runDispatchCommand,
 }
 
 // dispatchPromptCapture reads a prompt interactively from the terminal. It is a
@@ -320,10 +320,10 @@ var dispatchPromptCapture = promptcapture.Read
 // second. Stdout is left out on purpose so it stays redirectable.
 var dispatchInteractive = func() bool { return IsStdinTTY() && IsStderrTTY() }
 
-// runDispatchFlow is the dispatch itself. With jsonOut it prints the
-// niwa.dispatch/v1 document in place of the report; runDispatch prints the
-// refusal document for an error it returns.
-func runDispatchFlow(cmd *cobra.Command, args []string, jsonOut bool) (retErr error) {
+// runDispatch is the dispatch itself. Under --json it prints the
+// niwa.dispatch/v1 document in place of the report; runDispatchCommand prints
+// the refusal document for an error it returns.
+func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// Arity selects the path, so no invocation can request both a positional
 	// prompt and a capture. An explicit empty argument stays an error: it is
 	// usually an unset variable in a script, and turning it into a capture
@@ -1426,7 +1426,7 @@ func runDispatchFlow(cmd *cobra.Command, args []string, jsonOut bool) (retErr er
 	// everything this command says on stderr stays there. --json comes only
 	// with --detach, so no attach follows the document.
 	out := cmd.OutOrStdout()
-	if jsonOut {
+	if dispatchJSON {
 		if err := writeDispatchDoc(out, sessionCandidate{
 			DispatchID:    dispatchID,
 			SessionID:     sessionID,
