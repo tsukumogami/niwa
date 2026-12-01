@@ -232,9 +232,10 @@ func quoteEntry(s string) string {
 
 // resolveLaunchEnvironment reads and checks the --environment document named
 // by source, a file path or "-" for stdin, for a worker of agent ag launched
-// by spec. It returns nil when source is empty or when the document names no
-// directory at all, so such a launch is the one it was before the flag
-// existed. Every refusal is an *errEnvironmentUnusable.
+// by spec. It returns nil when source is empty, or when the document names no
+// directory at all and the agent can carry an environment, so such a launch is
+// the one it was before the flag existed; an agent that can't is refused even
+// for an empty document. Every refusal is an *errEnvironmentUnusable.
 //
 // The checks run in a fixed order: the read, the decode, the agent's
 // capability, each entry's shape, duplicates within each list, then the
@@ -352,7 +353,41 @@ func decodeEnvironmentDocument(data []byte) (environmentDocument, error) {
 	if _, err := dec.Token(); err != io.EOF {
 		return environmentDocument{}, environmentUnusable("the document holds more than one JSON value")
 	}
+	if err := checkEnvironmentKeys(trimmed); err != nil {
+		return environmentDocument{}, err
+	}
 	return doc, nil
+}
+
+// checkEnvironmentKeys refuses a document whose keys encoding/json accepted
+// but a reader would take differently: a key that matches a field only when
+// case is ignored (encoding/json's matching), or a key given twice (it keeps
+// the last). data has already decoded as one object.
+func checkEnvironmentKeys(data []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if _, err := dec.Token(); err != nil {
+		return environmentUnusable("the document can't be read: %v", err)
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return environmentUnusable("the document can't be read: %v", err)
+		}
+		key, _ := tok.(string)
+		if key != environmentPathField && key != environmentPluginField {
+			return environmentUnusable("the document's key %s must be spelled exactly %s or %s", quoteEntry(key), environmentPathField, environmentPluginField)
+		}
+		if seen[key] {
+			return environmentUnusable("the document gives %s more than once", key)
+		}
+		seen[key] = true
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			return environmentUnusable("the document can't be read: %v", err)
+		}
+	}
+	return nil
 }
 
 // checkEnvironmentEntry refuses a directory entry that is empty, relative, or

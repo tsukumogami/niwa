@@ -1124,8 +1124,9 @@ func TestResumeLaunchEnvironment(t *testing.T) {
 
 // TestResumeLaunchEnvironmentNoLongerUsable: once a recorded PATH or plugin
 // directory is removed or made writable by everyone, resume refuses with
-// environment-unusable, names the directory, and neither restores nor
-// launches anything. Under --json the document carries the same word.
+// environment-unusable, names the directory on standard error, and neither
+// restores nor launches anything. Under --json the document carries the same
+// word and leaves the directory out.
 func TestResumeLaunchEnvironmentNoLongerUsable(t *testing.T) {
 	remove := func(t *testing.T, dir string) {
 		if err := os.RemoveAll(dir); err != nil {
@@ -1192,9 +1193,12 @@ func TestResumeLaunchEnvironmentNoLongerUsable(t *testing.T) {
 				if !jsonOut {
 					return
 				}
+				// The document carries the word but no recorded value, as the
+				// other record checks' documents don't: the directory is named
+				// on standard error only.
 				doc := decodeRefusal(t, []byte(stdout))
-				if doc.Reason != clidoc.ReasonEnvironmentUnusable || !strings.Contains(doc.Detail, quoteEntry(dir)) {
-					t.Errorf("reason %q, detail %q; want %s naming %s", doc.Reason, doc.Detail, clidoc.ReasonEnvironmentUnusable, dir)
+				if doc.Reason != clidoc.ReasonEnvironmentUnusable || doc.Detail == "" || strings.Contains(doc.Detail, dir) {
+					t.Errorf("reason %q, detail %q; want %s with a detail that leaves out %s", doc.Reason, doc.Detail, clidoc.ReasonEnvironmentUnusable, dir)
 				}
 			})
 		}

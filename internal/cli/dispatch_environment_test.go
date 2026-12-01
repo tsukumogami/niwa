@@ -165,6 +165,8 @@ func TestResolveLaunchEnvironment_Refusals(t *testing.T) {
 		{"unknown field", envTestDocument(t, `{"path": [], "hooks": []}`), agent.AgentClaude, "hooks"},
 		{"wrong type", envTestDocument(t, `{"path": "/bin"}`), agent.AgentClaude, "list of strings"},
 		{"two values", envTestDocument(t, `{} {}`), agent.AgentClaude, "more than one"},
+		{"key in another case", envTestDocument(t, `{"PATH": []}`), agent.AgentClaude, `key "PATH" must be spelled exactly path or plugin_dirs`},
+		{"repeated key", envTestDocument(t, `{"plugin_dirs": [], "plugin_dirs": []}`), agent.AgentClaude, "gives plugin_dirs more than once"},
 		{"oversized", envTestDocument(t, `{"path": []}`+strings.Repeat(" ", maxEnvironmentBytes)), agent.AgentClaude, "larger than"},
 		{"codex", doc([]string{bin}, nil), agent.AgentCodex, "can't carry"},
 		{"empty entry", doc([]string{""}, nil), agent.AgentClaude, "empty entry"},
