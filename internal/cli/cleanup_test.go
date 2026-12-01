@@ -20,12 +20,13 @@ import (
 )
 
 // cleanupFixture is a registered workspace whose Claude Code listing, claude
-// rm, instance lock and process listing are fakes, with the agents' record
-// stores and the home directory under temporary directories. rows is the
-// listing, listErr its failure; rmErr is claude rm's failure and rmHook runs
-// inside it; procs answers the process listing's nth call, counting from 1.
-// rms holds the short id of every claude rm, locks the path of every lock
-// taken and procCalls the number of process listings.
+// rm, job-directory vet, instance lock and process listing are fakes, with
+// the agents' record stores and the home directory under temporary
+// directories. rows is the listing, listErr its failure; rmErr is claude rm's
+// failure and rmHook runs inside it; vetErr is the vet's failure; procs
+// answers the process listing's nth call, counting from 1. rms holds the
+// short id of every claude rm, vets the short id of every row vetted, locks
+// the path of every lock taken and procCalls the number of process listings.
 type cleanupFixture struct {
 	root, jobs, inst string
 
@@ -33,9 +34,11 @@ type cleanupFixture struct {
 	listErr error
 	rmErr   error
 	rmHook  func()
+	vetErr  error
 	procs   func(n int) *removal.Listing
 
 	rms       []string
+	vets      []string
 	locks     []string
 	procCalls int
 }
@@ -63,10 +66,10 @@ func newCleanupFixture(t *testing.T) *cleanupFixture {
 	}
 
 	savedHome, savedList, savedRm := userHomeDir, listClaudeSessionsFunc, removeClaudeSessionFunc
-	savedLock, savedProcs := tryInstanceLockFunc, listProcessesFunc
+	savedLock, savedProcs, savedVet := tryInstanceLockFunc, listProcessesFunc, cleanupVetFunc
 	t.Cleanup(func() {
 		userHomeDir, listClaudeSessionsFunc, removeClaudeSessionFunc = savedHome, savedList, savedRm
-		tryInstanceLockFunc, listProcessesFunc = savedLock, savedProcs
+		tryInstanceLockFunc, listProcessesFunc, cleanupVetFunc = savedLock, savedProcs, savedVet
 	})
 	userHomeDir = func() string { return home }
 	listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) {
@@ -84,6 +87,12 @@ func newCleanupFixture(t *testing.T) *cleanupFixture {
 			return "claude rm printed this", f.rmErr
 		}
 		return "", nil
+	}
+	cleanupVetFunc = func(_ context.Context, _ *claudeCalls, rows []claudeSessionRow) error {
+		for _, r := range rows {
+			f.vets = append(f.vets, r.ID)
+		}
+		return f.vetErr
 	}
 	tryInstanceLockFunc = func(instancePath, holder string) (func(), error) {
 		f.locks = append(f.locks, instancePath)
@@ -919,6 +928,91 @@ func TestCleanupRefusesAWorktreeRecheckBeforeRemovingAnything(t *testing.T) {
 		t.Errorf("the worktree lost its files: %v", err)
 	}
 	assertCleanupKeptAll(t, f, tgtAlpha)
+}
+
+// The job-directory vet claude rm makes runs among the checks, through the
+// real vet, after both process listings and before the first removal: a job
+// directory holding a symbolic link refuses state-unknown with the link
+// named, and the instance, the agent entry, its job directory and the
+// session record all stay, with no worktree removal and no claude rm.
+func TestCleanupVetsTheJobDirectoryBeforeRemovingAnything(t *testing.T) {
+	f := newCleanupFixture(t)
+	cleanupVetFunc = vetBeforeRemoval
+	f.seed(t, tgtAlpha)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if jobs, err := removal.ResolveJobsRoot(os.LookupEnv, home); err != nil || jobs != f.jobs {
+		t.Fatalf("jobs root %q (%v), want the fixture's job store %s", jobs, err, f.jobs)
+	}
+	jobDir := filepath.Join(f.jobs, tgtAlpha.sessionID[:8])
+	link := filepath.Join(jobDir, "link")
+	if err := os.Symlink(canonicalTempDir(t), link); err != nil {
+		t.Fatal(err)
+	}
+	var removed []string
+	prev := worktreeRemover
+	worktreeRemover = recordingRemover{asked: &removed}
+	t.Cleanup(func() { worktreeRemover = prev })
+
+	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	wr, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, retaskStateUnknown)
+	if !names(wr.Detail, link) || !names(doc.Detail, link) {
+		t.Errorf("detail %q doesn't name %s", wr.Detail, link)
+	}
+	if doc.Records != nil {
+		t.Errorf("refusal records = %+v, want none: nothing was removed", doc.Records)
+	}
+	if f.procCalls != 2 {
+		t.Errorf("processes listed %d times, want both listings before the vet", f.procCalls)
+	}
+	if len(removed) != 0 {
+		t.Errorf("worktrees removed %q, want none", removed)
+	}
+	if _, err := os.Stat(filepath.Join(jobDir, "state.json")); err != nil {
+		t.Errorf("the job directory was touched: %v", err)
+	}
+	if _, err := os.Lstat(link); err != nil {
+		t.Errorf("the link was touched: %v", err)
+	}
+	assertCleanupKeptAll(t, f, tgtAlpha)
+}
+
+// The vet runs only when claude rm is to remove the agent's entry, on the
+// short id the session record holds; a failing vet refuses state-unknown
+// with nothing removed.
+func TestCleanupVetsOnlyTheEntryClaudeRmRemoves(t *testing.T) {
+	t.Run("a listed entry", func(t *testing.T) {
+		f := newCleanupFixture(t)
+		f.seed(t, tgtAlpha)
+		f.vetErr = errors.New("the job directory of Claude session aaaaaaaa failed its check")
+
+		out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+		assertCleanupRefused(t, out, err, tgtAlpha.sessionID, retaskStateUnknown)
+		if len(f.vets) != 1 || f.vets[0] != tgtAlpha.handle {
+			t.Errorf("vetted %v, want once for %s", f.vets, tgtAlpha.handle)
+		}
+		assertCleanupKeptAll(t, f, tgtAlpha)
+	})
+
+	// With the entry already gone there is nothing for claude rm to act on,
+	// so nothing is vetted and the cleanup goes ahead.
+	t.Run("an entry already gone", func(t *testing.T) {
+		f := newCleanupFixture(t)
+		f.seed(t, tgtAlpha)
+		f.rows = nil
+		f.vetErr = errors.New("the vet ran")
+		if err := os.RemoveAll(filepath.Join(f.jobs, tgtAlpha.sessionID[:8])); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := f.run(t, "--json", tgtAlpha.sessionID); err != nil {
+			t.Fatalf("cleanup: %v", err)
+		}
+		if len(f.vets) != 0 {
+			t.Errorf("vetted %v for an entry already gone", f.vets)
+		}
+	})
 }
 
 // A stopped session's instance directory, session record and agent entry

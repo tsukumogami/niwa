@@ -212,9 +212,12 @@ Every check runs before the first removal. After the session's state and the
 other sessions that share the instance, cleanup asks the workspace's
 before-removal gate, lists the processes, scans for unpushed work, reads the
 linked worktrees again (their configuration and a fresh status) and lists the
-processes a second time. A process in the instance at either listing refuses
-with `instance-in-use`, a listing that can't be read or a worktree that
-changed or can't be read again with `state-unknown`, and any of these
+processes a second time. When Claude Code still lists the session, so that
+`claude rm` is to remove its entry, cleanup last checks the session's job
+directory the way `niwa destroy` does before its first removal. A process in
+the instance at either listing refuses with `instance-in-use`; a listing that
+can't be read, a worktree that changed or can't be read again, and a job
+directory that fails its check refuse with `state-unknown`. Any of these
 refusals removes nothing. Only then does the removal run: the linked
 worktrees and the instance directory, then the agent's entry, then the session
 record. A removal step that fails stops there and refuses with

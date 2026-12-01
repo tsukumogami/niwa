@@ -93,7 +93,9 @@ it anyway, for whatever the scan finds at the time of the call. After the
 scan the linked worktrees are read again (their configuration and a fresh
 status) and the processes listed a second time: a worktree that changed or
 can't be read, or a process that started in the instance, refuses with
-nothing removed.
+nothing removed. When the agent's entry is to go through claude rm, the
+session's job directory is then checked the way niwa destroy checks it, and
+one that fails the check refuses with nothing removed too.
 
 Only once every check has passed does the removal run: the linked worktrees
 and the instance directory, then the agent's entry, then the session record,
@@ -246,6 +248,11 @@ type cleanupPlan struct {
 	sessionIDs   []string
 }
 
+// cleanupVetFunc is the job-directory vet cleanup runs, among its checks, on
+// the row claude rm will act on: vetBeforeRemoval, the vet destroy and the
+// pass run before their first removal. A variable so a test can stub it.
+var cleanupVetFunc = vetBeforeRemoval
+
 // cleanupSession cleans up the session c, which target named. Every check
 // that reads the session's own state runs here, under the instance's lock,
 // before cleanupInstance asks the gate and removes anything.
@@ -302,7 +309,7 @@ func cleanupSession(ctx context.Context, c sessionCandidate, target string, disc
 		return cleanupResult{}, err
 	}
 	plan.sessionIDs = ids
-	return cleanupInstance(ctx, c, target, plan, errOut)
+	return cleanupInstance(ctx, cc, c, target, plan, errOut)
 }
 
 // cleanupReadEntry reads the session's state the way its agent's declaration
@@ -412,13 +419,14 @@ func cleanupSharedCheck(c sessionCandidate, target string) ([]string, error) {
 // cleanupInstance runs the last checks and then removes. The checks, in
 // order: the before-removal gate, a process listing, the unpushed-work scan,
 // the linked worktrees' recheck (each one's configuration read again and a
-// fresh status taken) and a second process listing. A check that refuses
-// removes nothing. Only once every check has passed does the removal run:
-// the linked worktrees and the instance directory, then the agent's entry
-// through the guarded claude rm, then the session record. A removal step that
-// fails stops there and refuses cleanup-incomplete, with every record's
-// outcome.
-func cleanupInstance(ctx context.Context, c sessionCandidate, target string, p cleanupPlan, errOut io.Writer) (cleanupResult, error) {
+// fresh status taken), a second process listing and, when claude rm is to
+// remove the agent's entry, the job-directory vet on the row it will act on,
+// through cc. A check that refuses removes nothing. Only once every check has
+// passed does the removal run: the linked worktrees and the instance
+// directory, then the agent's entry through the guarded claude rm, then the
+// session record. A removal step that fails stops there and refuses
+// cleanup-incomplete, with every record's outcome.
+func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, target string, p cleanupPlan, errOut io.Writer) (cleanupResult, error) {
 	refuse := func(state, format string, args ...any) (cleanupResult, error) {
 		return cleanupResult{}, workerRefuse(verbCleanup, target, state, format, args...)
 	}
@@ -487,6 +495,17 @@ func cleanupInstance(ctx context.Context, c sessionCandidate, target string, p c
 		}
 		if err := listingRefusal(env); err != nil {
 			return cleanupResult{}, err
+		}
+	}
+
+	// The job-directory vet claude rm makes, run here as destroy and the pass
+	// run it before their first removal, so a job directory that fails it
+	// refuses with nothing removed rather than after the instance is gone.
+	// claude rm still vets the directory again right before its call.
+	if p.removeEntry {
+		row := claudeSessionRow{ID: c.ShortID, SessionID: c.SessionID}
+		if err := cleanupVetFunc(ctx, cc, []claudeSessionRow{row}); err != nil {
+			return refuse(retaskStateUnknown, "%s, so claude rm %s can't run; nothing was removed", removal.ScrubEvidence(err.Error(), 400), c.ShortID)
 		}
 	}
 
