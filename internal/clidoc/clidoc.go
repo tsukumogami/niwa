@@ -96,7 +96,8 @@ type Loss struct {
 	// name can't be printed safely.
 	Repo string `json:"repo,omitempty"`
 
-	// Kind is the scan's own kind word, such as unpushed commits.
+	// Kind is the scan's own kind word, one of workspace.LossKind's values,
+	// which docs/guides/program-results.md lists.
 	Kind string `json:"kind"`
 
 	// Detail is niwa-written and cleaned.

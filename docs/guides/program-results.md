@@ -75,14 +75,16 @@ a folder that holds a workspace but isn't registered isn't enough. A name is
 looked up in the registry. Either way the root has to be in the `ok` row state
 (see below). A value the registry doesn't hold, a global config niwa can't read
 or parse, and a root in any other row state refuse with `workspace-unknown`,
-and the refusal's `detail` names the row state. niwa reports a root left
-mid-refresh and doesn't restore it.
+and the refusal's `detail` names the row state. A root `--workspace` names
+that was left mid-refresh is reported, not restored.
 
 Without `--workspace`, both commands act on the workspace the working
 directory is in. Run from a folder that isn't in any workspace, they refuse
 with `not-in-workspace`, the word `niwa workspace check` gives for such a
 folder, and the human line says to run the command from within a workspace or
-pass `--workspace`.
+pass `--workspace`. Finding the workspace from the working directory works
+the way other niwa commands find it, so a workspace left mid-refresh has its
+configuration restored first, with a line on standard error saying so.
 
 ## Versioning
 
@@ -241,13 +243,28 @@ Each `losses` entry:
 | Field | Value |
 |---|---|
 | `repo` | The repository directory in the instance; absent when its name can't be printed safely, rather than a guess |
-| `kind` | The unpushed-work scan's own word for what it found, such as unpushed commits |
+| `kind` | The unpushed-work scan's own word for what it found, one of the words below |
 | `detail` | niwa-written text about it, when there is any |
+
+`kind` is one of these words:
+
+| Kind | Meaning |
+|---|---|
+| `dirty` | Files modified or staged in the working tree |
+| `untracked` | Files in the working tree that git doesn't track |
+| `unpushed` | A branch that was pushed once, but the remote no longer holds all its commits, and no remote default branch has them |
+| `local-only` | A branch whose commits no remote branch holds and no remote default branch contains |
+| `unlanded` | A branch whose commits are on a remote branch whose pull request merged or closed, but aren't on the default branch |
+| `unverified` | A branch niwa couldn't check: a remote was unreachable, the forge couldn't be asked, or a remote branch has commits this clone lacks |
+| `scan-error` | The scan couldn't read a repository, or part of one. It doesn't mean work was found; it means niwa can't say none is there, so treat it as at risk |
+| `stash` | Stash entries |
+| `detached` | A detached HEAD with commits no local branch holds, which fail the same check a branch gets |
+| `external-wt` | A linked worktree outside the instance. Its files survive, but the repository's record of it goes with the instance |
 
 `--discard-unpushed` is a yes for whatever the scan finds at the time of the
 call, not only for the losses an earlier refusal listed: work committed
 between that refusal and the retry is discarded too, and the document this
-call prints is the only place it's named. That's this result, or, when a
+call prints is the only document that names it. That's this result, or, when a
 removal step fails after the removal of the worktrees and the instance
 directory has started, the `cleanup-incomplete` refusal, which then carries
 the same `losses`: the work may already be gone even though the cleanup
@@ -441,7 +458,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `folder-missing` | workspace check | The folder doesn't exist or isn't a directory |
 | `mid-refresh` | workspace check | The workspace was left partway through a configuration refresh |
 | `not-workspace-root` | workspace check | The folder is inside a workspace but isn't its root; the refusal's `root` names the root |
-| `not-in-workspace` | workspace check, stop, cleanup | The folder isn't in any workspace; for stop and cleanup, the working directory when `--workspace` wasn't given |
+| `not-in-workspace` | workspace check, stop, cleanup | The folder, or for stop and cleanup the working directory, isn't in any workspace; stop and cleanup give it only when `--workspace` wasn't given |
 | `config-unreadable` | workspace check | The workspace configuration can't be read |
 | `config-syntax` | workspace check | The workspace configuration isn't valid TOML |
 | `config-invalid` | workspace check | The workspace configuration fails niwa's checks |

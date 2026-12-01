@@ -12,7 +12,8 @@ const ReasonUsage = "usage"
 // registered workspace, or one whose root isn't usable.
 const ReasonWorkspaceUnknown = "workspace-unknown"
 
-// The reasons the host-wide listings and the folder check give.
+// The reasons the host-wide listings and the folder check give. Stop and
+// cleanup give ReasonNotInWorkspace too, for the working directory.
 const (
 	ReasonGlobalConfigUnreadable = "global-config-unreadable"
 	ReasonGlobalConfigInvalid    = "global-config-invalid"
@@ -85,11 +86,12 @@ var reasons = []Reason{
 	{ReasonGlobalConfigUnreadable, "niwa's global config can't be read."},
 	{ReasonGlobalConfigInvalid, "niwa's global config doesn't parse."},
 
-	// The folder check.
+	// The folder check, and for not-in-workspace also stop and cleanup run
+	// without --workspace from a working directory outside any workspace.
 	{ReasonFolderMissing, "The folder doesn't exist or isn't a directory."},
 	{ReasonMidRefresh, "The workspace was left partway through a configuration refresh."},
 	{ReasonNotWorkspaceRoot, "The folder is inside a workspace but isn't its root."},
-	{ReasonNotInWorkspace, "The folder isn't in any workspace."},
+	{ReasonNotInWorkspace, "The folder, or for stop and cleanup the working directory, isn't in any workspace."},
 	{ReasonConfigUnreadable, "The workspace configuration can't be read."},
 	{ReasonConfigSyntax, "The workspace configuration isn't valid TOML."},
 	{ReasonConfigInvalid, "The workspace configuration fails niwa's checks."},
