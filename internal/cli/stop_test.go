@@ -551,6 +551,25 @@ func TestStopRefusals(t *testing.T) {
 	}
 }
 
+// A listed short id that fails the safe-handle check is never quoted: the
+// refusal says the session is listed under another short id, and neither the
+// document nor the human text carries the listed value.
+func TestStopDoesNotQuoteAnUnsafeListedShortID(t *testing.T) {
+	const listed = "ffff/../x $(y)"
+	f := newStopFixture(t)
+	tgtSeed(t, f.root, tgtAlpha)
+	f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobIdle))
+	f.before = []claudeSessionRow{{ID: listed, SessionID: tgtAlpha.sessionID, PID: 42}}
+	out, err := f.run(t, "--json", tgtAlpha.instanceName)
+	wr := assertStopRefused(t, f, out, err, tgtAlpha.instanceName, retaskStateUnknown)
+	if strings.Contains(out, listed) || strings.Contains(wr.Error(), listed) {
+		t.Errorf("the refusal quotes the unchecked listed short id %q: %s", listed, out)
+	}
+	if !strings.Contains(wr.Error(), "under another short id") {
+		t.Errorf("refusal = %q, want it to say the session is listed under another short id", wr.Error())
+	}
+}
+
 // A held lock refuses with concurrency and names the holder; nothing is
 // listed or stopped.
 func TestStopRefusesAHeldLock(t *testing.T) {

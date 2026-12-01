@@ -55,7 +55,7 @@ var reasons = []Reason{
 	{"options-drift", "The options Claude Code saved for the job differ from the launch record."},
 	{"stray-session", "Another session is rooted in the instance."},
 	{"concurrency", "Another niwa command holds the instance's lock, or the platform has no file locking."},
-	{"agent-unsupported", "The session's agent declares no way to do what was asked."},
+	{"agent-unsupported", "The session's agent declares no way to do what was asked, or isn't one niwa knows."},
 	{"build-forks", "The Claude Code build is too old to continue a session in place, or can't be read."},
 	{"stop-failed", "claude stop failed."},
 	{"settle-timeout", "The stop didn't take effect within the settle bound."},

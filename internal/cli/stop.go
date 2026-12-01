@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -238,6 +239,11 @@ func stopSession(ctx context.Context, c sessionCandidate, target string) (stopOu
 		return refuse(retaskStateUnknown, "session %s's job state can't be read (%v)", c.SessionID, obs.JobStateErr)
 	}
 	if obs.Listed && !obs.ShortIDMatches {
+		// The listed short id is another program's output. It is quoted only
+		// when it passes the check niwa destroy applies before printing one.
+		if !watch.IsSafeHandle(obs.Row.ID) {
+			return refuse(retaskStateUnknown, "Claude Code lists session %s under another short id, not %s", c.SessionID, c.ShortID)
+		}
 		return refuse(retaskStateUnknown, "Claude Code lists session %s under short id %s, not %s", c.SessionID, obs.Row.ID, c.ShortID)
 	}
 
