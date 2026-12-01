@@ -122,7 +122,7 @@ After a dispatch with an environment, resume and retask refuse with:
 | Reason | Given by | When |
 |---|---|---|
 | `environment-unusable` | resume, retask | A recorded PATH or plugin directory no longer passes the checks above. Nothing is restored, launched, stopped or woken. |
-| `invalid-record` | resume, retask | The recorded `PATH` isn't exactly the recorded directories, `:`, and the recorded base `PATH`, or a record with no `environment` object carries a `PATH` the workspace's `[session.dispatch_env]` doesn't pass. |
+| `invalid-record` | resume, retask | A recorded PATH or plugin directory is one dispatch would have refused by its shape (empty, relative, holding `:` or a control character, or repeated in its list), the recorded `PATH` isn't exactly the recorded directories, `:`, and the recorded base `PATH`, or a record with no `environment` object carries a `PATH` the workspace's `[session.dispatch_env]` doesn't pass. |
 | `options-drift` | retask | Before the stop, the saved `--plugin-dir` values carry one more directory than the record, one fewer, a different one, or the recorded ones in another order, or a record with no `environment` object has a saved `--plugin-dir`. |
 | `woke-with-drift` | retask | The same mismatch, found in the options the wake saved. The worker is stopped again. |
 
@@ -204,7 +204,8 @@ marketplace does, still counts as under the instance.
 
 The list itself is read without following a symlink, and it has to be a
 regular file you own with mode 0600. Dispatch refuses with
-`environment-unusable` when the list is missing or fails those checks, when
+`environment-unusable` when the list is missing, fails those checks, isn't
+valid JSON, is over its size limit or names another schema, when
 it holds an `unresolved` plugin, a plugin with no name or a name listed
 twice, or when a listed copy is gone, sits outside both places above, fails
 a check or has a manifest naming another plugin. The message starts with

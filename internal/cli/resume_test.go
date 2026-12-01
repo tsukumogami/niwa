@@ -1271,6 +1271,50 @@ func TestResumeLaunchEnvironmentPathMismatch(t *testing.T) {
 	}
 }
 
+// TestResumeLaunchEnvironmentBadRecordedEntry: a recorded launch environment
+// holding an entry dispatch would have refused by shape (relative, holding
+// ':' or a control character, or repeated in its list) refuses with
+// invalid-record before any directory is checked or anything is restored.
+func TestResumeLaunchEnvironmentBadRecordedEntry(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		mod  func(env *workspace.LaunchEnvironment)
+	}{
+		{"a relative PATH directory", func(env *workspace.LaunchEnvironment) { env.PathDirs = []string{"tools/bin"} }},
+		{"a PATH directory holding a colon", func(env *workspace.LaunchEnvironment) { env.PathDirs = append(env.PathDirs, "/opt/a:b") }},
+		{"a plugin directory holding a control character", func(env *workspace.LaunchEnvironment) { env.PluginDirs = []string{"/opt/plug\x1bin"} }},
+		{"a plugin directory listed twice", func(env *workspace.LaunchEnvironment) {
+			env.PluginDirs = append(env.PluginDirs, env.PluginDirs[0])
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			bin, plugin, _ := envResumeDirs(t)
+			var launches, envs [][]string
+			rc := resumeGoldenCase{
+				name: "launch-environment-bad-entry",
+				mod: func(r *workspace.LaunchRecord) {
+					withLaunchEnvironment(t, bin, plugin)(r)
+					c.mod(r.Environment)
+				},
+				before: func(*testing.T, *resumeFixture) { countResumeLaunches(&launches, &envs) },
+			}
+			f, stdout, stderr, code, _ := runResumeCase(t, rc, "--json")
+			if code == 0 {
+				t.Fatalf("resume succeeded; want a refusal")
+			}
+			if doc := decodeRefusal(t, []byte(stdout)); doc.Reason != retaskInvalidRecord {
+				t.Errorf("reason %q, want %s; stderr:\n%s", doc.Reason, retaskInvalidRecord, stderr)
+			}
+			if len(launches) != 0 {
+				t.Errorf("%d launches, want none", len(launches))
+			}
+			if _, err := os.Lstat(f.instancePath()); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the instance was restored (%v)", err)
+			}
+		})
+	}
+}
+
 func listHas(list []string, s string) bool {
 	return indexOf(list, s) >= 0
 }

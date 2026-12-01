@@ -224,8 +224,9 @@ read or use, a PATH or plugin directory in it that can't be used, and an
 `--environment` given for an agent that can't carry one give
 `environment-unusable`; so does, under `[claude] leave_user_config`, a
 launch plugin list that is missing or can't be trusted, a declared plugin it
-doesn't resolve, or a copy that can't be used. Those come after the
-instance exists, and the rollback removes it. Every other refusal gives
+doesn't resolve, or a copy that can't be used. The `--environment`
+refusals come before anything is created; the launch plugin list ones come
+after the instance exists, and the rollback removes it. Every other refusal gives
 `failed` with the message in `detail`. Standard error and the exit code are the same with
 or without `--json`, and dispatch exits 1 for every refusal.
 

@@ -461,7 +461,9 @@ retask's options check, and the six writers of the person's configuration.
   each `omitempty`.
 - **`internal/cli/dispatch_reentry.go` and `internal/cli/resume.go`.**
   `reentryResumeArgs` appends the recorded plugin directories.
-  `validateLaunchRecord` passes the recorded PATH directories to
+  `validateLaunchRecord` checks the shape of every recorded entry
+  (`checkRecordedLaunchEnvironment`, the dispatch entry rules plus no
+  repeats), and passes the recorded PATH directories to
   `checkResumeEnv`, whose PATH case admits the composed value, and
   `resolveWorkerAt`, which resume and retask share, calls
   `checkRecordedEnvironmentDirs` before anything is restored or stopped.
@@ -549,8 +551,8 @@ directory is gone. Then `shapeLaunchEnv` composes PATH, `pluginDirArgs`
 builds the plugin flags, the launch record is written with `Environment`, and the
 worker starts.
 
-At resume: read the record, `validateLaunchRecord` (which now admits the
-composed PATH), `checkRecordedEnvironmentDirs` on the recorded directories,
+At resume: read the record, `validateLaunchRecord` (which now checks the
+recorded entries' shape and admits the composed PATH), `checkRecordedEnvironmentDirs` on the recorded directories,
 then `reentryResumeArgs` rebuilds the arguments with `--settings` and each
 `--plugin-dir`, and the restore runs.
 
