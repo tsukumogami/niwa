@@ -69,8 +69,8 @@ the same plugin copies and the same hooks, without the program restating
 anything.
 
 If the program names a plugin directory that isn't there, niwa says which one
-and starts nothing, and a program reading niwa's `--json` results gets a
-refusal it can branch on rather than text it has to parse.
+and starts nothing, and a program reading niwa's machine-readable results gets
+a refusal it can act on without parsing text.
 
 A person who runs a workspace for such a program can tell niwa to leave their
 own Claude Code configuration alone. Launching sessions in that workspace then
@@ -95,9 +95,9 @@ older copies of the same tools stay installed and unused by this session.
 
 ### The session is resumed and keeps its environment
 
-The same worker is stopped (the person restarts their machine, or the app
-stops it to free resources) and later brought back with `niwa resume`, or
-handed its next task with `niwa retask`. The resumed session finds the app's
+The developer using the app restarts their machine, or the app stops the same
+worker to free resources. Later the app brings the worker back with
+`niwa resume`, or hands it its next task with `niwa retask`. The resumed session finds the app's
 binaries first, loads the app's plugin copies and fires the app's hooks, the
 same as before the stop. The app supplied nothing again.
 
