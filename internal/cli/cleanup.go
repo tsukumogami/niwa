@@ -95,8 +95,8 @@ status) and the processes listed a second time: a worktree that changed or
 can't be read, or a process that started in the instance, refuses with
 nothing removed.
 
-Only once every check has passed does the removal run: the agent's entry,
-the linked worktrees and the instance directory, then the session record,
+Only once every check has passed does the removal run: the linked worktrees
+and the instance directory, then the agent's entry, then the session record,
 which the workspace's on-reap command settles. A removal step that fails
 stops there, and the refusal says what happened to each record. The launch
 record, the lineage entry, the authority copy and the transcript are kept.
@@ -434,9 +434,10 @@ func cleanupSharedCheck(c sessionCandidate, target string) ([]string, error) {
 // the linked worktrees' recheck (each one's configuration read again and a
 // fresh status taken) and a second process listing. A check that refuses
 // removes nothing. Only once every check has passed does the removal run:
-// the agent's entry through the guarded claude rm, the linked worktrees and
-// the instance directory, then the session record. A removal step that fails
-// stops there and refuses cleanup-incomplete, with every record's outcome.
+// the linked worktrees and the instance directory, then the agent's entry
+// through the guarded claude rm, then the session record. A removal step that
+// fails stops there and refuses cleanup-incomplete, with every record's
+// outcome.
 func cleanupInstance(ctx context.Context, c sessionCandidate, target string, p cleanupPlan, errOut io.Writer) (cleanupResult, error) {
 	refuse := func(state, format string, args ...any) (cleanupResult, error) {
 		return cleanupResult{}, workerRefuse(verbCleanup, target, state, format, args...)
@@ -521,18 +522,9 @@ func cleanupInstance(ctx context.Context, c sessionCandidate, target string, p c
 		return cleanupResult{}, cleanupRefuseWith(target, cleanupIncomplete, detail, nil, append(records, cleanupKeptRecords()...))
 	}
 
-	// The agent's entry. claude rm takes the short id the session record
-	// holds, never the target as given; its output is never shown.
-	if p.removeEntry {
-		if _, err := removeClaudeSessionFunc(withRemovalSession(ctx, c.SessionID), c.ShortID); err != nil {
-			return incomplete(0, fmt.Sprintf("claude rm %s didn't remove the session's entry", c.ShortID))
-		}
-		records[0].Outcome = cleanupRemoved
-	} else {
-		records[0].Outcome = p.entryOutcome
-	}
-
-	// The worktrees, already rechecked, and the instance directory.
+	// The worktrees, already rechecked, and the instance directory come
+	// first, so a removal there that fails leaves the agent's entry and the
+	// session record in place with the instance.
 	if p.onDisk {
 		if err := worktrees.removeChecked(errOut); err != nil {
 			return incomplete(1, "a worktree in the instance couldn't be removed, so the instance was kept")
@@ -543,6 +535,17 @@ func cleanupInstance(ctx context.Context, c sessionCandidate, target string, p c
 		records[1].Outcome = cleanupRemoved
 	} else {
 		records[1].Outcome = cleanupAlreadyGone
+	}
+
+	// The agent's entry. claude rm takes the short id the session record
+	// holds, never the target as given; its output is never shown.
+	if p.removeEntry {
+		if _, err := removeClaudeSessionFunc(withRemovalSession(ctx, c.SessionID), c.ShortID); err != nil {
+			return incomplete(0, fmt.Sprintf("claude rm %s didn't remove the session's entry", c.ShortID))
+		}
+		records[0].Outcome = cleanupRemoved
+	} else {
+		records[0].Outcome = p.entryOutcome
 	}
 
 	// The session record, settled by the workspace's on-reap command.
