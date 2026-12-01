@@ -233,7 +233,8 @@ own kind: `niwa.dispatch/v1`, `niwa.retask/v1`, `niwa.resume/v1`,
 `niwa.stop/v1`, `niwa.cleanup/v1`, `niwa.workspace.list/v1`,
 `niwa.session.list/v1` and `niwa.workspace.check/v1`. Every refusal from every
 command is one shared kind, `niwa.refusal/v1`, with `command`, `request` (the
-target, folder or workspace as the caller gave it), `reason` (a word from one
+target, folder or workspace as the caller gave it, and cleanup's
+`discard_unpushed` when that flag was given), `reason` (a word from one
 closed set), `detail` (human text, not part of the contract) and optional
 members a particular reason adds: `session`, `losses`, `records`, `root`.
 
@@ -447,16 +448,21 @@ stopped.
 **Cleanup** runs every check before the first removal, so a refusal removes
 nothing:
 
-1. Resolve the target and take the instance lock (`concurrency`). The
-   instance directory is derived as the canonical root joined with the
-   instance name, which must be a single path element; a record's stored path
-   is never used for removal. A symlinked instance directory or a directory
-   that isn't a niwa instance refuses with `state-unknown`. An instance name
-   niwa derives no path from, or a session record whose stored path disagrees
-   with the derived one, refuses with `invalid-record`, the word stop and
-   retask give a record fault: the record is what's wrong, not the session's
-   state, and `state-unknown` would send a program to retry a refusal that
-   retrying can't clear.
+1. Resolve the target, check its records, look at the instance directory, and
+   only then take the instance lock (`concurrency`). The instance directory is
+   derived as the canonical root joined with the instance name, which must be
+   a single path element; a record's stored path is never used for removal.
+   The record checks come first. A session id or short id niwa wouldn't pass
+   to a command, an instance name niwa derives no path from, or a session
+   record whose stored path disagrees with the derived one, refuses with
+   `invalid-record`, the word stop and retask give a record fault: the record
+   is what's wrong, not the session's state, and `state-unknown` would send a
+   program to retry a refusal that retrying can't clear. An agent niwa doesn't
+   know, or launches no background worker for, refuses with
+   `agent-unsupported`. Then the look on disk: a symlinked instance directory
+   or a directory that isn't a niwa instance refuses with `state-unknown`.
+   The lock comes last; it's keyed by the derived path, so it can be taken
+   for an instance whose directory is gone.
 2. Read the session's state. For Claude, one listing: listed with a process or
    a running status is running, and listed without is stopped. Not listed
    means the agent entry is already gone only when reap's own rule agrees (no
@@ -591,8 +597,10 @@ Key assumptions:
   the flag they stay on standard output.
 - Each verb's change lands with golden tests recorded before the change:
   flagless standard output, standard error and exit code for a success and for
-  the unknown-target, ambiguous-target and busy refusals, with ids and paths
-  fixed by the test, matched byte for byte afterwards.
+  the verb's refusals, with ids and paths fixed by the test, matched byte for
+  byte afterwards. retask's include unknown-target, ambiguous-target and busy;
+  resume's include unknown-target, ambiguous-target and running-session in
+  place of busy; dispatch takes no target and has none of the three.
 
 With every new branch behind `jsonOut`, the flagless path runs the same
 statements in the same order, and the golden tests prove it rather than assume
@@ -1001,9 +1009,14 @@ type RecordOutcome struct {
 func Encode(w io.Writer, doc any) error
 ```
 
-Each success kind is a struct in the same package with `Schema` first and the
-fields the Components entries above list for it; the reference page is the
-full field list.
+Each success kind is a struct in `internal/cli`, next to the command that
+prints it, with `Schema` first and the fields the Components entries above
+list for it: the stop, session-list, workspace-list and workspace-check
+documents are `stopDoc` in `stop.go`, `sessionListDoc` in `sessions_cmd.go`,
+and `workspaceListDoc` and `workspaceCheckDoc` in `workspace_cmd.go`, and the
+dispatch, retask, resume and cleanup ones sit beside their commands the same
+way. `internal/clidoc` holds only the shared pieces above. The reference page
+is the full field list.
 
 The reason set, with the commands that print each word:
 
@@ -1033,7 +1046,9 @@ separately on the reference page.
 Exit codes: 0 for success, including a stop of an already-stopped session and
 a cleanup that found nothing left to remove; 1 for a refusal; 2 for a usage
 error on the five new commands. Dispatch, retask and resume keep exit 1 for
-every failure, with or without `--json`.
+every failure, with or without `--json`, except a dispatch stopped by a
+signal, which runs its failure path and then ends by that signal, as it did
+before.
 
 ### Data Flow
 
@@ -1065,7 +1080,10 @@ the folder check and `--json` on retask and resume. #607 carried Phases 10 and
 `internal/cli/dispatch.go` and `test/functional/suite_test.go` as the
 free-disk launch floor (#591) left them. The three existing verbs each have
 golden tests of their flagless output, recorded against the unchanged command,
-so the byte-identity claim is checked rather than assumed. Nothing here edits
+so the byte-identity claim is checked rather than assumed. Their refusal cases
+differ by verb: retask's cover unknown-target, ambiguous-target and busy,
+resume's cover unknown-target, ambiguous-target and running-session, and
+dispatch's cover none of those, since dispatch takes no target. Nothing here edits
 `registry.go`; every registry read goes through `LoadGlobalConfig`,
 `RegisteredNames` and `LookupWorkspace`.
 
@@ -1164,8 +1182,10 @@ Deliverables:
 
 ### Phase 10: `--json` on dispatch
 
-Written against `internal/cli/dispatch.go` as #591 left it. The same golden
-tests, plus the `detach-required` check and the typed capture-failure error.
+Written against `internal/cli/dispatch.go` as #591 left it. Golden tests of
+the flagless success and refusal output, without the unknown-target,
+ambiguous-target and busy cases, since dispatch takes no target; plus the
+`detach-required` check and the typed capture-failure error.
 
 Deliverables:
 - `internal/cli/dispatch.go` (flag and print site)
