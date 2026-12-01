@@ -195,15 +195,28 @@ Without `--detach`, the worker's turn runs in this terminal or the terminal is
 handed to it, so there's no point at which one document could be printed.
 `--json` without `--detach` therefore refuses with `detach-required` before
 dispatch does anything else: no instance, session record, lineage entry or
-authority record is created, and niwa doesn't add `--detach` for you.
+authority record is created, and niwa doesn't add `--detach` for you. Only a
+command line that doesn't parse, an extra argument or a bad flag, is refused
+earlier, with `usage`.
 
 A refusal prints `niwa.refusal/v1` with an empty `request`. An extra argument,
-an empty prompt, no prompt with no terminal to read one from, and a flag error
-give `usage`; run outside a workspace, dispatch gives `not-in-workspace`; free
+an empty prompt (given as the argument or typed at the terminal), no prompt
+with no terminal to read one from, a flag error, a `--skill` that isn't
+`<plugin>:<name>`, a `--harness` value niwa doesn't know, and a `--first-read`
+that is under 1, has no `--brief` or covers the whole brief give `usage`. An
+unknown agent named by `NIWA_DISPATCH_HARNESS` or a config file isn't on the
+command line, so it gives `failed`. Run outside a workspace, dispatch gives
+`not-in-workspace`; free
 disk under this machine's launch floor gives `disk-floor`, and
 `--skip-admission` launches anyway. Every other refusal gives `failed` with
 the message in `detail`. Standard error and the exit code are the same with
 or without `--json`, and dispatch exits 1 for every refusal.
+
+The worker is already running by the time the document is written, so a
+failure to write it isn't a refusal: dispatch says so on standard error and
+still exits 0, with standard output empty or cut short. A program should
+treat an exit of 0 with no whole document as a launched worker it couldn't
+identify.
 
 `session-unknown` is the one refusal that comes after the worker was
 launched: niwa started it but never learned its session id. The refusal's
@@ -566,7 +579,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `cleanup-incomplete` | cleanup | A removal step failed partway through; the refusal's `records` says what happened to each record, and under `--discard-unpushed`, once the instance's removal has started, its `losses` names the work the scan found |
 | `workspace-unknown` | stop, cleanup | The workspace named with `--workspace` isn't in the registry, or its root isn't usable |
 | `detach-required` | dispatch | `--json` was given without `--detach`; dispatch created nothing |
-| `session-unknown` | dispatch | The worker was launched but niwa couldn't identify its session; the refusal's `session` names the dispatch id and the instance, which the rollback has already removed |
+| `session-unknown` | dispatch | The worker was launched but niwa couldn't identify its session; the refusal's `session` names the dispatch id and the instance, which the rollback has already removed unless it said on standard error that it kept it |
 | `disk-floor` | dispatch | Free disk on the workspace's volume is under this machine's launch floor; dispatch created nothing |
 | `global-config-unreadable` | workspace list, sessions | niwa's global config can't be read |
 | `global-config-invalid` | workspace list, sessions | niwa's global config doesn't parse |

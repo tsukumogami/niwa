@@ -94,7 +94,7 @@ var reasons = []Reason{
 
 	// Dispatch.
 	{ReasonDetachRequired, "--json was given without --detach; dispatch created nothing."},
-	{ReasonSessionUnknown, "The worker was launched but niwa couldn't identify its session; the refusal's session names the dispatch id and the instance, which the rollback has already removed."},
+	{ReasonSessionUnknown, "The worker was launched but niwa couldn't identify its session; the refusal's session names the dispatch id and the instance, which the rollback has already removed unless it said on standard error that it kept it."},
 	{ReasonDiskFloor, "Free disk on the workspace's volume is under this machine's launch floor; dispatch created nothing."},
 
 	// The host-wide listings.

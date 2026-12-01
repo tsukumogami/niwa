@@ -246,8 +246,14 @@ func TestDispatchJSONRefusalsKeepTheFlaglessText(t *testing.T) {
 		{golden: "usage_extra_argument", reason: clidoc.ReasonUsage},
 		{golden: "empty_prompt", reason: clidoc.ReasonUsage},
 		{golden: "no_prompt_no_terminal", reason: clidoc.ReasonUsage},
+		{golden: "capture_end_of_input", reason: clidoc.ReasonUsage},
+		{golden: "capture_blank", reason: clidoc.ReasonUsage},
+		{golden: "unknown_harness", reason: clidoc.ReasonUsage},
+		{golden: "bad_skill", reason: clidoc.ReasonUsage},
+		{golden: "first_read_zero", reason: clidoc.ReasonUsage},
+		{golden: "first_read_without_brief", reason: clidoc.ReasonUsage},
 		{golden: "outside_workspace", reason: clidoc.ReasonNotInWorkspace},
-		{golden: "unknown_harness", reason: clidoc.ReasonFailed},
+		{golden: "capture_canceled", reason: clidoc.ReasonFailed},
 		{golden: "provision_failed", reason: clidoc.ReasonFailed},
 		{golden: "launch_failed", reason: clidoc.ReasonFailed},
 		{golden: "detached_capture_failed", reason: clidoc.ReasonSessionUnknown},
@@ -381,6 +387,62 @@ func TestDispatchJSONReachesTheDiskFloor(t *testing.T) {
 	}
 	if f.provisionCalled != 0 {
 		t.Errorf("provisioned %d times under the floor", f.provisionCalled)
+	}
+}
+
+// An unknown agent named outside the command line is not a usage error: the
+// value comes from NIWA_DISPATCH_HARNESS, so the refusal is failed, while the
+// same value from --harness is usage.
+func TestDispatchJSONHarnessFromTheEnvironmentIsFailed(t *testing.T) {
+	c := dispatchGoldenCase{name: "env_harness", args: []string{"do a thing"}, setup: func(t *testing.T, _ *dispatchFakes) {
+		t.Setenv("NIWA_DISPATCH_HARNESS", "gemini")
+	}}
+	_, f, got, err := runDispatchGoldenCase(t, c, "--json", "--detach")
+	if err == nil {
+		t.Fatal("dispatch accepted an unknown agent from the environment")
+	}
+	var dr *dispatchRefusal
+	if errors.As(err, &dr) {
+		t.Errorf("error %v carries the %s word; a value from the environment isn't on the command line", err, dr.reason)
+	}
+	exit, stdout, _ := splitDispatchGolden(t, got)
+	if exit != "exit: 1" {
+		t.Errorf("%s, want exit: 1", exit)
+	}
+	doc := decodeRefusal(t, []byte(stdout))
+	if doc.Command != verbDispatch || doc.Reason != clidoc.ReasonFailed {
+		t.Errorf("refusal = %+v, want a failed dispatch refusal", doc)
+	}
+	if f.provisionCalled != 0 {
+		t.Errorf("provisioned %d times with an unknown agent", f.provisionCalled)
+	}
+}
+
+// firstReadIsUsage names resolveFirstRead's command-line refusals and none of
+// the others.
+func TestFirstReadIsUsage(t *testing.T) {
+	brief := []byte("one\ntwo\nthree\n")
+	for _, tc := range []struct {
+		name  string
+		n     int
+		brief string
+		want  bool
+	}{
+		{name: "a negative count", n: -1, brief: "brief.md", want: true},
+		{name: "no brief", n: 3, brief: "", want: true},
+		{name: "a count that covers the brief", n: 3, brief: "brief.md", want: true},
+		{name: "a count past the brief", n: 9, brief: "brief.md", want: true},
+		{name: "a count inside the brief", n: 2, brief: "brief.md", want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			content := brief
+			if tc.brief == "" {
+				content = nil
+			}
+			if got := firstReadIsUsage(tc.n, tc.brief, content); got != tc.want {
+				t.Errorf("firstReadIsUsage(%d, %q) = %v, want %v", tc.n, tc.brief, got, tc.want)
+			}
+		})
 	}
 }
 

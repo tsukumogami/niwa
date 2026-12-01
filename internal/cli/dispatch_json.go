@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/firstread"
 )
 
 // dispatchJSONFlag is the flag that makes dispatch print a niwa.dispatch/v1
@@ -77,10 +78,21 @@ func (e *dispatchRefusal) RefusalReason() string { return e.reason }
 // RefusalDetail is the document's detail; empty means the error's text.
 func (e *dispatchRefusal) RefusalDetail() string { return e.detail }
 
-// dispatchUsage gives a command-line error found in the run, an empty prompt
-// or none where none can be read, the usage word.
+// dispatchUsage gives a command-line error found in the run the usage word:
+// an empty prompt or none where none can be read, a malformed --skill, a
+// --harness value niwa doesn't know, and a --first-read the command line
+// itself rules out.
 func dispatchUsage(err error) error {
 	return &dispatchRefusal{err: err, reason: clidoc.ReasonUsage}
+}
+
+// firstReadIsUsage reports whether resolveFirstRead refused --first-read n
+// for a reason on the command line: a count under 1, no --brief, or a count
+// that covers the whole brief. These are its first three checks, in its
+// order. Its other refusals, an agent that can't carry the guard and a brief
+// path that can't be resolved, aren't the command line's fault.
+func firstReadIsUsage(n int, brief string, content []byte) bool {
+	return n < 0 || brief == "" || n >= firstread.CountLines(content)
 }
 
 // diskFloorDetail is the disk-floor refusal's detail: what was refused and
@@ -98,8 +110,8 @@ func diskFloorRefusal(err error) error {
 
 // sessionUnknownError is the detached dispatch's failure to capture its
 // worker's session id. The worker was launched and may still run; the
-// rollback has already removed the instance. Its text is the one dispatch has
-// always printed for it.
+// rollback has already removed the instance, unless a live process kept it.
+// Its text is the one dispatch has always printed for it.
 type sessionUnknownError struct {
 	err          error
 	dispatchID   string

@@ -418,7 +418,14 @@ func runDispatchFlow(cmd *cobra.Command, args []string, jsonOut bool) (retErr er
 	}
 	dispatchedAgent, agErr := resolveSessionAgent(dispatchHarness, wsConfig, wsConfigPath, gc)
 	if agErr != nil {
-		return fmt.Errorf("niwa: error: %w", agErr)
+		err := fmt.Errorf("niwa: error: %w", agErr)
+		// A set --harness is the rung resolution reads first, so the
+		// value it rejected is the flag's: a usage error. A value from the
+		// environment or a config file is not on this command line.
+		if dispatchHarness != "" {
+			return dispatchUsage(err)
+		}
+		return err
 	}
 
 	// (2c) --agent names a subagent type, not an agent to launch, and the two
@@ -552,12 +559,12 @@ func runDispatchFlow(cmd *cobra.Command, args []string, jsonOut bool) (retErr er
 			case errors.Is(err, promptcapture.ErrCanceled):
 				return fmt.Errorf("niwa: canceled")
 			case errors.Is(err, promptcapture.ErrEndOfInput):
-				return fmt.Errorf("niwa: error: dispatch prompt must not be empty")
+				return dispatchUsage(fmt.Errorf("niwa: error: dispatch prompt must not be empty"))
 			}
 			return fmt.Errorf("niwa: error: reading prompt: %w", err)
 		}
 		if err := validateDispatchPrompt(captured); err != nil {
-			return err
+			return dispatchUsage(err)
 		}
 		prompt = captured
 	}
@@ -569,7 +576,7 @@ func runDispatchFlow(cmd *cobra.Command, args []string, jsonOut bool) (retErr er
 	// way it is taken here, from exactly what was received, before any prefix is
 	// added or the prompt spills to a file.
 	if err := validateRequestedSkill(dispatchSkill); err != nil {
-		return fmt.Errorf("niwa: error: %w", err)
+		return dispatchUsage(fmt.Errorf("niwa: error: %w", err))
 	}
 	briefID := briefDigest([]byte(prompt))
 	var briefContent []byte
@@ -586,11 +593,15 @@ func runDispatchFlow(cmd *cobra.Command, args []string, jsonOut bool) (retErr er
 	// flag's zero value means "not given", so an explicit 0 is refused here,
 	// where cobra can still tell the two apart.
 	if cmd.Flags().Changed("first-read") && dispatchFirstRead == 0 {
-		return fmt.Errorf("niwa: error: --first-read 0: the count of lines must be 1 or more")
+		return dispatchUsage(fmt.Errorf("niwa: error: --first-read 0: the count of lines must be 1 or more"))
 	}
 	firstRead, err := resolveFirstRead(dispatchFirstRead, dispatchBrief, briefContent, dispatchedAgent, spec.Flags.Settings != "")
 	if err != nil {
-		return fmt.Errorf("niwa: error: %w", err)
+		err = fmt.Errorf("niwa: error: %w", err)
+		if firstReadIsUsage(dispatchFirstRead, dispatchBrief, briefContent) {
+			return dispatchUsage(err)
+		}
+		return err
 	}
 
 	// (4) Mint one random 8-hex token for this dispatch and derive both names

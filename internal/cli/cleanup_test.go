@@ -1545,8 +1545,15 @@ func TestCleanupRefusesARunningRowAtClaudeRm(t *testing.T) {
 	writeTestFile(t, notes, "not committed\n")
 
 	// The real guarded claude rm, so its own listing decides. It refuses
-	// the running row before it vets anything or runs claude.
-	removeClaudeSessionFunc = realRemoveClaudeSession
+	// the running row before it vets anything or runs claude. Its error is
+	// kept, because the refusal document's record names only that claude rm
+	// didn't remove the entry, not why.
+	var guardErrs []error
+	removeClaudeSessionFunc = func(ctx context.Context, id string) (string, error) {
+		out, err := realRemoveClaudeSession(ctx, id)
+		guardErrs = append(guardErrs, err)
+		return out, err
+	}
 	// A claude that logs every call, so the refusal can't come from a
 	// missing claude, and a vet or an rm that ran would show here.
 	claudeLog := recordingClaudeEnv(t)
@@ -1579,6 +1586,11 @@ func TestCleanupRefusesARunningRowAtClaudeRm(t *testing.T) {
 	}
 	if doc.Reason != cleanupIncomplete {
 		t.Errorf("refusal reason = %q, want %q", doc.Reason, cleanupIncomplete)
+	}
+	// Why it refused: the guard's own listing found the row running. That
+	// refusal returns before the vet, so no vet ran either.
+	if len(guardErrs) != 1 || guardErrs[0] == nil || !strings.HasSuffix(guardErrs[0].Error(), " is still running right before claude rm") {
+		t.Fatalf("the guard returned %v, want one refusal of the running row at its listing", guardErrs)
 	}
 	got := cleanupOutcomes(doc.Records)
 	for name, outcome := range map[string]string{
