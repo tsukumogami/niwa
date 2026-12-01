@@ -264,9 +264,12 @@ type cleanupPlan struct {
 // pass run before their first removal. A variable so a test can stub it.
 var cleanupVetFunc = vetBeforeRemoval
 
-// cleanupSession cleans up the session c, which target named. Every check
-// that reads the session's own state runs here, under the instance's lock,
-// before cleanupInstance asks the gate and removes anything.
+// cleanupSession cleans up the session c, which target named. The checks of
+// the session's records (its ids, its derived and stored instance paths and
+// its agent) and the look at the instance directory on disk run first,
+// before the instance's lock is taken. Under the lock it then reads the
+// session's state and the other sessions that name the instance, before
+// cleanupInstance asks the gate and removes anything.
 func cleanupSession(ctx context.Context, c sessionCandidate, target string, discard bool, errOut io.Writer) (cleanupResult, error) {
 	refuse := func(state, format string, args ...any) (cleanupResult, error) {
 		return cleanupResult{}, workerRefuse(verbCleanup, target, state, format, args...)
