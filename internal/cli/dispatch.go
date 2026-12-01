@@ -907,8 +907,10 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// recorded value is unknown and the workspace config's own may not carry an
 	// overlay's: a list that is there then counts as the setting being on,
 	// since apply writes it only under the setting and removes it otherwise.
-	// Another agent gets none. A refusal here goes through the rollback, which
-	// removes the instance.
+	// The plugins are Claude Code plugins, and they ride the agent's plugin
+	// directory flag, so an agent whose declaration has none (Codex) gets none
+	// and isn't refused for them. A refusal here goes through the rollback,
+	// which removes the instance.
 	leaveUserConfig := (stateErr == nil && state.LeaveUserConfig) || wsConfig.LeavesUserConfig()
 	if !leaveUserConfig && stateErr != nil {
 		if _, err := os.Lstat(workspace.LaunchPluginsPath(instancePath)); err == nil {
@@ -916,7 +918,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		}
 	}
 	launchEnv := callerEnv
-	if dispatchedAgent == agent.AgentClaude && leaveUserConfig {
+	if spec.Flags.PluginDir != "" && leaveUserConfig {
 		merged, err := mergeDeclaredPlugins(callerEnv, instancePath)
 		if err != nil {
 			return err
