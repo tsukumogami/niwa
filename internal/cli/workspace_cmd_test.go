@@ -120,8 +120,8 @@ func TestWorkspaceCmd_WiredIntoRoot(t *testing.T) {
 		for _, s := range c.Commands() {
 			subs = append(subs, s.Name())
 		}
-		if !reflect.DeepEqual(subs, []string{"check", "list"}) {
-			t.Fatalf("workspace subcommands = %v, want check and list", subs)
+		if !reflect.DeepEqual(subs, []string{"check", "list", "make"}) {
+			t.Fatalf("workspace subcommands = %v, want check, list and make", subs)
 		}
 		return
 	}

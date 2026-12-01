@@ -160,6 +160,7 @@ When `<name>` is already registered to a different directory, `niwa init` refuse
 | `niwa sessions [--json]` | List the session records of every registered workspace, with the state of each workspace root; reads only, writes nothing -- see `docs/guides/program-results.md` |
 | `niwa workspace list [--json]` | List the registered workspaces, ordered by name, with the state of each one's root -- see `docs/guides/program-results.md` |
 | `niwa workspace check [--json] <folder>` | Check that a folder is a workspace root whose configuration niwa can use -- see `docs/guides/program-results.md` |
+| `niwa workspace make [--json] --repo <spec> [--repo <spec> ...] <name> <folder>` | Make a workspace in a folder from a list of repositories, register it and create its first instance with every repository cloned and setup scripts off; `--json` streams progress lines and ends with one result document -- see `docs/guides/program-results.md` |
 | `niwa mesh watch --instance-root <path>` | Run the mesh watch daemon (started automatically by `niwa apply` when `[channels.mesh]` is configured; not normally invoked directly) |
 | `niwa task list` | List tasks (filter by `--role`, `--state`, `--delegator`, `--since`) |
 | `niwa task show <task-id>` | Show envelope, state, and transitions for one task |

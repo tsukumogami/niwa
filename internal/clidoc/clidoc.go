@@ -37,9 +37,14 @@ const (
 	// prints it yet.
 	KindSessionFacts = "niwa.session.facts/v1"
 
-	// KindCreateProgress is reserved for the lines of a workspace-creation
-	// progress stream. No command prints it yet.
+	// KindCreateProgress is one line of the progress stream niwa workspace
+	// make and niwa workspace retry print under --json before their result.
 	KindCreateProgress = "niwa.create.progress/v1"
+
+	// KindWorkspaceMake and KindWorkspaceRetry are the results that end those
+	// two commands' streams.
+	KindWorkspaceMake  = "niwa.workspace.make/v1"
+	KindWorkspaceRetry = "niwa.workspace.retry/v1"
 )
 
 // Kinds returns every kind the package defines, reserved ones included, in
@@ -57,6 +62,8 @@ func Kinds() []string {
 		KindRefusal,
 		KindSessionFacts,
 		KindCreateProgress,
+		KindWorkspaceMake,
+		KindWorkspaceRetry,
 	}
 }
 

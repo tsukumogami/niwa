@@ -445,6 +445,10 @@ type cloneJob struct {
 	// borrow is ensureMirrors' choice for a new clone of the repo: borrow
 	// from a host mirror, or clone in full with a reason (see cloneNew).
 	borrow borrowChoice
+	// announce makes the worker send a started message before it clones,
+	// so the orchestrator can report the repository as started. Set only
+	// when a progress sink is.
+	announce bool
 }
 
 // cloneResult carries per-repo outputs back to the orchestrator.
@@ -457,6 +461,9 @@ type cloneResult struct {
 	retries   int    // number of transient-failure retries before this clone succeeded
 	fallback  string // why a clone that was to borrow was made in full; "" otherwise
 	err       error  // non-nil on clone failure; does not include sync errors
+	// started marks the message an announcing job sends before it clones;
+	// it carries only name, and the job's own result follows it.
+	started bool
 }
 
 // pipelineOpts configures shared pipeline behavior for Create vs Apply.
@@ -469,6 +476,10 @@ type pipelineOpts struct {
 	noWorktreeDelegation bool     // from InstanceState.NoWorktreeDelegation
 	configSourceURL      string   // original source URL for convention overlay discovery
 	disclosedNotices     []string // workspace-root-level notices already shown to the user
+	// progress receives the clone step's repository events; nil for every
+	// caller but niwa workspace make. It is called only from the goroutine
+	// running the pipeline.
+	progress ProgressSink
 }
 
 // pipelineResult holds the outputs of the shared pipeline.
@@ -614,12 +625,32 @@ func worktreeSetupLocation(repo, worktreePath string) string {
 // The reconcile is not done here because cfg is the caller's value: the caller
 // also derives instanceName and the resolved agent from it, and silently
 // swapping it underneath would leave those disagreeing with what is written.
+//
+// Create is CreateWith with zero-valued options; every caller but niwa
+// workspace make goes through it, so their behaviour is the pipeline's
+// default.
 func (a *Applier) Create(ctx context.Context, cfg *config.WorkspaceConfig, configDir, workspaceRoot, instanceName string) (string, error) {
+	outcome, err := a.CreateWith(ctx, cfg, configDir, workspaceRoot, instanceName, CreateOptions{})
+	return outcome.InstanceRoot, err
+}
+
+// CreateWith is Create with options. A zero CreateOptions runs exactly what
+// Create runs; each option changes only what its own field documents. The
+// outcome's InstanceRoot is set where Create returns the instance path: on
+// success, and on a procedure-routed delivery failure that leaves the
+// instance on disk.
+func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, configDir, workspaceRoot, instanceName string, opts CreateOptions) (CreateOutcome, error) {
 	now := time.Now()
+
+	// The clone step covers the snapshot refresh and the pipeline's reading
+	// and classifying, so it starts before any of them.
+	if opts.Progress != nil {
+		opts.Progress.StepStarted(StepClone)
+	}
 
 	instanceRoot := filepath.Join(workspaceRoot, instanceName)
 	if err := os.MkdirAll(instanceRoot, 0o755); err != nil {
-		return "", fmt.Errorf("creating instance directory: %w", err)
+		return CreateOutcome{}, fmt.Errorf("creating instance directory: %w", err)
 	}
 
 	// Ensure the instance root's .gitignore covers *.local* and the
@@ -628,7 +659,7 @@ func (a *Applier) Create(ctx context.Context, cfg *config.WorkspaceConfig, confi
 	// create twice on the same instance is a no-op after the first run.
 	if err := EnsureInstanceGitignore(instanceRoot, agentplan.InstanceExcludePatterns()...); err != nil {
 		_ = os.RemoveAll(instanceRoot)
-		return "", fmt.Errorf("preparing instance .gitignore: %w", err)
+		return CreateOutcome{}, fmt.Errorf("preparing instance .gitignore: %w", err)
 	}
 
 	// Load init-time state from the workspace root. `niwa init` writes
@@ -647,7 +678,7 @@ func (a *Applier) Create(ctx context.Context, cfg *config.WorkspaceConfig, confi
 	configConverted, teamConfigRank, err := EnsureConfigSnapshotWithStatus(ctx, configDir, config.TeamConfigMarkerSet(), fetcher, a.Reporter)
 	if err != nil {
 		_ = os.RemoveAll(instanceRoot)
-		return "", fmt.Errorf("refreshing team config: %w", err)
+		return CreateOutcome{}, fmt.Errorf("refreshing team config: %w", err)
 	}
 
 	// Resolve the effective workspace name early. Doing this before
@@ -658,7 +689,7 @@ func (a *Applier) Create(ctx context.Context, cfg *config.WorkspaceConfig, confi
 	configName, err := EffectiveConfigName(initState, cfg)
 	if err != nil {
 		_ = os.RemoveAll(instanceRoot)
-		return "", fmt.Errorf("resolving effective workspace name: %w", err)
+		return CreateOutcome{}, fmt.Errorf("resolving effective workspace name: %w", err)
 	}
 
 	var initOverlayURL string
@@ -683,10 +714,11 @@ func (a *Applier) Create(ctx context.Context, cfg *config.WorkspaceConfig, confi
 		noWorktreeDelegation: initNoWorktreeDelegation,
 		configSourceURL:      a.ConfigSourceURL,
 		disclosedNotices:     initDisclosedNotices,
+		progress:             opts.Progress,
 	})
 	if err != nil {
 		_ = os.RemoveAll(instanceRoot)
-		return "", err
+		return CreateOutcome{}, err
 	}
 
 	// PRD R28: emit the lazy-conversion `note:` once per workspace.
@@ -773,7 +805,7 @@ func (a *Applier) Create(ctx context.Context, cfg *config.WorkspaceConfig, confi
 
 	if err := a.saveInstanceState(instanceRoot, state); err != nil {
 		a.undoClaudeTrust(trust.undos)
-		return "", fmt.Errorf("saving instance state: %w", err)
+		return CreateOutcome{}, fmt.Errorf("saving instance state: %w", err)
 	}
 	a.discloseOverlayTrust(workspaceRoot, result.trustFromOverlay, trust.wrote, trust.root, trust.repos)
 
@@ -796,10 +828,10 @@ func (a *Applier) Create(ctx context.Context, cfg *config.WorkspaceConfig, confi
 	// Returning it from the pipeline instead would run this path's os.RemoveAll
 	// over an instance whose only problem is outside it.
 	if result.procedureErr != nil {
-		return instanceRoot, result.procedureErr
+		return CreateOutcome{InstanceRoot: instanceRoot}, result.procedureErr
 	}
 
-	return instanceRoot, nil
+	return CreateOutcome{InstanceRoot: instanceRoot}, nil
 }
 
 // Apply runs the full apply pipeline on an existing instance: discover repos,
@@ -1522,6 +1554,16 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	}
 	allWarnings = append(allWarnings, explicitWarnings...)
 
+	// The repository list is known once classification is done; a progress
+	// sink hears it before any clone starts.
+	if opts.progress != nil {
+		names := make([]string, len(classified))
+		for i, cr := range classified {
+			names[i] = cr.Repo.Name
+		}
+		opts.progress.Repos(names)
+	}
+
 	// Step 2.5: Warn about unknown repo names in [repos] overrides.
 	discoveredNames := make([]string, len(allRepos))
 	for i, r := range allRepos {
@@ -1800,7 +1842,13 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 
 		total := len(classified)
 		jobs := make(chan cloneJob, total)
-		results := make(chan cloneResult, total)
+		// An announcing job sends a started message before its result, so
+		// the buffer holds two messages per job and no worker ever blocks.
+		resultsCap := total
+		if opts.progress != nil {
+			resultsCap = 2 * total
+		}
+		results := make(chan cloneResult, resultsCap)
 
 		workers := a.CloneWorkers
 		if workers <= 0 {
@@ -1820,6 +1868,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 				defaultBranch: DefaultBranch(effectiveCfg, cr.Repo.Name),
 				noPull:        a.NoPull,
 				borrow:        borrowChoices[cr.Repo.Name],
+				announce:      opts.progress != nil,
 			}
 		}
 		close(jobs)
@@ -1828,6 +1877,13 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		var cloneErr error
 		for done := 0; done < total; done++ {
 			r := <-results
+			// A started message isn't a result: report it and read on.
+			for opts.progress != nil && r.started {
+				if cloneErr == nil {
+					opts.progress.RepoStarted(r.name)
+				}
+				r = <-results
+			}
 			if r.err != nil && cloneErr == nil {
 				cloneErr = fmt.Errorf("cloning repo %s: %w", r.name, r.err)
 				cancel()
@@ -1850,12 +1906,21 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 					URL:    r.cloneURL,
 					Cloned: r.cloned || repoAlreadyCloned(r.targetDir),
 				}
+				if opts.progress != nil {
+					opts.progress.RepoFinished(r.name, OutcomeCloned, "", "")
+				}
 			}
 			a.Reporter.Status(fmt.Sprintf("cloning repos... (%d/%d done)", done+1, total))
 		}
 		if cloneErr != nil {
 			return nil, cloneErr
 		}
+	}
+
+	// Every clone is done; what follows installs content.
+	if opts.progress != nil {
+		opts.progress.StepFinished(StepClone, true)
+		opts.progress.StepStarted(StepContent)
 	}
 
 	// Step 4: Install the instance-root context document, for every agent.
@@ -3630,6 +3695,9 @@ func lostRefWarning(repoID string, l mirror.LostRef) string {
 func (a *Applier) cloneWorker(ctx context.Context, jobs <-chan cloneJob, results chan<- cloneResult) {
 	noop := NewReporterWithTTY(io.Discard, false)
 	for job := range jobs {
+		if job.announce {
+			results <- cloneResult{name: job.cr.Repo.Name, started: true}
+		}
 		cloned, retries, _, fallback, err := a.cloneNew(ctx, job, noop)
 		if err != nil {
 			results <- cloneResult{

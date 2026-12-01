@@ -16,9 +16,16 @@ const pagePath = "../../docs/guides/program-results.md"
 // come from separate sections, so a row state such as ok is never read as a
 // reason word the package lacks.
 const (
-	reasonSection   = "## Reason words"
-	rowStateSection = "## Row states"
+	reasonSection      = "## Reason words"
+	rowStateSection    = "## Row states"
+	stepSection        = "## Steps"
+	outcomeSection     = "## Outcomes"
+	cloneReasonSection = "## Clone reasons"
+	exitCodeSection    = "## Exit codes"
 )
+
+// pageExitRow matches an exit code table row, whose first cell is the code.
+var pageExitRow = regexp.MustCompile("^\\| ([0-9]+) \\|")
 
 // pageKindPattern matches a document kind anywhere on the page.
 var pageKindPattern = regexp.MustCompile("niwa\\.[a-z][a-z.]*/v[0-9]+")
@@ -195,6 +202,58 @@ func TestTheMeaningCheckReportsADifference(t *testing.T) {
 func TestPageListsEveryRowState(t *testing.T) {
 	page := readPage(t)
 	compareSets(t, "row state", RowStates(), tableWords(pageSection(t, page, rowStateSection)))
+}
+
+// The progress stream's three closed sets each have their own section, read
+// apart from the reason words, so failed as an outcome is never read as the
+// reason word or the other way round.
+func TestPageListsEveryStep(t *testing.T) {
+	compareSets(t, "step", Steps(), tableWords(pageSection(t, readPage(t), stepSection)))
+}
+
+func TestPageListsEveryOutcome(t *testing.T) {
+	compareSets(t, "outcome", Outcomes(), tableWords(pageSection(t, readPage(t), outcomeSection)))
+}
+
+func TestPageListsEveryCloneReason(t *testing.T) {
+	compareSets(t, "clone reason", CloneReasons(), tableWords(pageSection(t, readPage(t), cloneReasonSection)))
+}
+
+func TestPageListsEveryExitStatus(t *testing.T) {
+	var pkg []string
+	for _, code := range ExitStatuses() {
+		pkg = append(pkg, fmt.Sprint(code))
+	}
+	var onPage []string
+	for _, l := range pageSection(t, readPage(t), exitCodeSection) {
+		if m := pageExitRow.FindStringSubmatch(l); m != nil {
+			onPage = append(onPage, m[1])
+		}
+	}
+	compareSets(t, "exit status", pkg, onPage)
+}
+
+// The new sets go through the same check as the reason words: a word added to
+// the package without the page, or dropped from it, is reported.
+func TestTheStreamSetChecksReportADifference(t *testing.T) {
+	page := readPage(t)
+	for _, c := range []struct {
+		what    string
+		section string
+		pkg     []string
+	}{
+		{"step", stepSection, Steps()},
+		{"outcome", outcomeSection, Outcomes()},
+		{"clone reason", cloneReasonSection, CloneReasons()},
+	} {
+		onPage := tableWords(pageSection(t, page, c.section))
+		if added := setDifferences(c.what, append(append([]string(nil), c.pkg...), "brand-new-word"), onPage); len(added) != 1 {
+			t.Errorf("%s: a package-only word reported as %q", c.what, added)
+		}
+		if dropped := setDifferences(c.what, c.pkg[1:], onPage); len(dropped) != 1 {
+			t.Errorf("%s: a page-only word reported as %q", c.what, dropped)
+		}
+	}
 }
 
 // The sync check itself: a reason word added to the package without the page

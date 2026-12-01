@@ -1,0 +1,4 @@
+exit: 0
+-- stdout --
+{"name":"acme-2","number":2,"path":"$ROOT/acme/acme-2"}
+-- stderr --

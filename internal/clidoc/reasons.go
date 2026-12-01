@@ -37,6 +37,30 @@ const (
 	ReasonConfigInvalid          = "config-invalid"
 )
 
+// The reasons niwa workspace make and niwa workspace retry give.
+const (
+	ReasonReposEmpty           = "repos-empty"
+	ReasonNameInvalid          = "name-invalid"
+	ReasonRepoNameInvalid      = "repo-name-invalid"
+	ReasonDerivedNameInvalid   = "derived-name-invalid"
+	ReasonGroupNameInvalid     = "group-name-invalid"
+	ReasonRepoNameDuplicate    = "repo-name-duplicate"
+	ReasonDerivedNameDuplicate = "derived-name-duplicate"
+	ReasonURLEmpty             = "url-empty"
+	ReasonURLCredentials       = "url-credentials"
+	ReasonURLInvalid           = "url-invalid"
+	ReasonFolderInvalid        = "folder-invalid"
+	ReasonFolderNotEmpty       = "folder-not-empty"
+	ReasonFolderInWorkspace    = "folder-in-workspace"
+	ReasonFolderInInstance     = "folder-in-instance"
+	ReasonNameRegistered       = "name-registered"
+	ReasonInstanceUnknown      = "instance-unknown"
+	ReasonInstanceLocked       = "instance-locked"
+	ReasonRepoUnknown          = "repo-unknown"
+	ReasonRepoCloned           = "repo-cloned"
+	ReasonRepoPathOccupied     = "repo-path-occupied"
+)
+
 // Reason is one word of the closed reason set and what it means.
 type Reason struct {
 	Word    string
@@ -115,6 +139,28 @@ var reasons = []Reason{
 	{ReasonConfigUnreadable, "The workspace configuration can't be read."},
 	{ReasonConfigSyntax, "The workspace configuration isn't valid TOML."},
 	{ReasonConfigInvalid, "The workspace configuration fails niwa's checks."},
+
+	// Workspace make and workspace retry.
+	{ReasonReposEmpty, "No --repo was given."},
+	{ReasonNameInvalid, "The workspace name breaks the name grammar."},
+	{ReasonRepoNameInvalid, "A name given with name= breaks the name grammar."},
+	{ReasonDerivedNameInvalid, "The name derived from a URL breaks the name grammar; give one with name=."},
+	{ReasonGroupNameInvalid, "A group given with group= breaks the name grammar."},
+	{ReasonRepoNameDuplicate, "Two repositories are given the same name."},
+	{ReasonDerivedNameDuplicate, "Two repositories end up with the same name, at least one of them derived from its URL."},
+	{ReasonURLEmpty, "A --repo value has an empty URL."},
+	{ReasonURLCredentials, "A URL carries a password, or an http or https URL carries user information or a query string."},
+	{ReasonURLInvalid, "A URL has a shape that could make git run a command: it starts with -, uses a <helper>:: transport, holds whitespace or a control character, or names an SSH host that starts with -."},
+	{ReasonFolderInvalid, "The folder path holds a control character, is a symlink, or isn't a directory."},
+	{ReasonFolderNotEmpty, "The folder holds an entry, a hidden one included, or another make claimed it first."},
+	{ReasonFolderInWorkspace, "The folder is inside an existing workspace."},
+	{ReasonFolderInInstance, "The folder is inside an existing instance."},
+	{ReasonNameRegistered, "The workspace name is registered at another root."},
+	{ReasonInstanceUnknown, "No instance of the workspace has that name, or its state can't be read; pass the instance name, not a path."},
+	{ReasonInstanceLocked, "Another niwa command holds the instance."},
+	{ReasonRepoUnknown, "The instance's configuration lists no repository of that name."},
+	{ReasonRepoCloned, "The repository is already cloned."},
+	{ReasonRepoPathOccupied, "The repository's directory exists and isn't empty."},
 }
 
 // Reasons returns the closed reason set, in the order the reference page
