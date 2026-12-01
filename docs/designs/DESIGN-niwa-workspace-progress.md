@@ -349,7 +349,8 @@ password case and widens it: an `http` or `https` URL may carry no user
 information at all and no query string, because a token used as the user name,
 or passed as `?token=`, would otherwise be written to the configuration in
 plain text. `url-invalid` refuses a URL that starts with `-`, uses a
-`<helper>::` transport form, or holds whitespace or a control character; R4
+`<helper>::` transport form, holds whitespace or a control character, or names
+an SSH host that starts with `-`; R4
 otherwise lets a bad URL become a failed clone, but these forms can make git run
 a command, so they never reach it. `repo-path-occupied` refuses a retry whose
 repository directory already exists and isn't empty, and `instance-locked` one
@@ -804,8 +805,10 @@ it didn't create. Names and groups are checked against the one grammar in
 Decision 6. A URL must take one of these shapes: `https://`, `http://`,
 `ssh://`, `git://`, `file://`, scp-like `user@host:path`, or a local path. It
 may not start with `-`, contain `::` before its first `/` (a remote-helper
-form), or hold whitespace or a control character; any of these is
-`url-invalid`. An `http` or `https` URL, parsed with `net/url`, may have no
+form), hold whitespace or a control character, or, in `ssh://` and scp-like
+form, name a host that starts with `-`; any of these is `url-invalid`. The
+retry runs the same URL and name checks on the configuration entry before it
+clones. An `http` or `https` URL, parsed with `net/url`, may have no
 user-information part and no query string (`url-credentials`). The login name
 in an `ssh://` or scp-like URL isn't a secret and stays allowed.
 
@@ -1080,7 +1083,70 @@ Deliverables:
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+Both new commands clone repositories a program chose, so every URL, every
+cloned file and every line of git's error text is untrusted.
+
+### External artifacts
+
+URLs are validated before anything is written. A URL that starts with `-`, uses
+a `<helper>::` form, holds whitespace or a control character, or is an `ssh://`
+or scp-like URL whose host starts with `-` is refused as `url-invalid`, whatever
+the git version. An `http` or `https` URL may carry no user information and no
+query string. The new path runs `git clone -- <url> <dir>`, and the retry, which
+reads URLs back from a file a person may have edited, applies the same checks
+before it clones.
+
+Nothing from a cloned repository runs. Each generated entry sets
+`setup_dir = ""`, so setup scripts stay off, and `WithholdTrust` keeps both
+commands from writing agent trust entries or repository MCP approvals, even when
+`trust_instances` is on in another configuration layer. A person who deletes a
+`setup_dir` line, or runs `niwa apply` on the instance to get trust, accepts
+that those repositories can run code as them.
+
+### Unattended runs
+
+Every child process on these paths gets the null device as standard input, no
+prompts and a fixed protocol allowlist. That covers clones, mirror fetches,
+plugin prewarm and marketplace clones; the mirror step builds its own
+environment (internal/mirror/git.go), so the settings are applied there
+explicitly. The askpass mode runs only when an environment marker niwa sets for
+its own children is present, answers an empty string, ignores its arguments and
+finds its path from `os.Executable`. Each clone has a ten-minute deadline, so
+the worst case for a run is the repository count over the worker count, times
+ten minutes.
+
+### Trust in remotes
+
+Local paths, `file://`, `git://` and `http://` are allowed. That means any
+repository the user can read, no integrity protection on plaintext transports,
+and any host the machine can reach. niwa doesn't restrict where a program
+points it. Host keys stay verified over SSH.
+
+### Deleting and restoring
+
+Rollback removes what the run recorded, by name, after checking the folder's
+identity and that each path is a strict child. A folder that existed before the
+run is never removed as a tree. The retry removes a repository directory only
+if it created it, and removes only files it wrote. The snapshot lives in a
+`0700` directory under the instance's `.niwa`, excludes itself and the lock
+file, never follows links, and is removed on every exit path.
+
+### Data exposure
+
+Credentials are refused in URLs, so they never reach the configuration, the
+registry or the stream. `detail` is remote-controlled text: `user:secret@` is
+cut, escapes and format characters are stripped, length is capped and a value
+`clidoc.Clean` rejects is dropped. The same scrub covers every string either
+command prints. Tests feed `detail` escapes, bidi and zero-width characters and
+long lines. Child output goes to standard error. The guide tells readers to
+render `detail` and the echoed names and paths as text only.
+
+### Residual risk
+
+A reachable, plaintext or local remote can serve any content; the commands
+neither run it nor verify it. A person can opt a repository into running code.
+A killed run can leave a stale registry entry or a partial folder, the general
+half-provisioned case #303 and #516 track.
 
 ## Consequences
 
