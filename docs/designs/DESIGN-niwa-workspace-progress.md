@@ -217,9 +217,21 @@ The folder is the workspace root: a missing folder is created and an empty one
 is used (R4). The list goes into `<folder>/.niwa/workspace.toml`, the file
 `niwa create` and `niwa apply` already read: a `[workspace]` table with the
 name, one `[groups.<g>]` table for each group in use, and one `[repos.<name>]`
-table per repository holding `url` and `group`, in the order given. A comment at
-the top says niwa wrote the file from a repository list and that it can be
-edited like any other workspace configuration. Root state and the registry entry
+table per repository holding `url`, `group` and `setup_dir = ""`, in the order
+given. A comment at the top says niwa wrote the file from a repository list,
+that it can be edited like any other workspace configuration, and that setup
+scripts are off for every listed repository.
+
+The empty `setup_dir` matters because the pipeline runs each cloned
+repository's `scripts/setup/` scripts with the user's environment
+(`RunSetupScripts`, reached through `ResolveSetupDir`, which treats a
+repository's empty `setup_dir` as disabled). For `niwa create` a person chose
+the repositories; for `niwa workspace make` a program did, possibly from a URL
+it was handed, so running them by default would let any listed repository run
+a command as the user. With the line in place nothing from a cloned repository
+is executed by a make run or a retry. A person who trusts a repository opts in
+by deleting its line and running `niwa apply`, and from then on a retry follows
+the configuration as written. Root state and the registry entry
 are written exactly as a named `niwa init` writes them, and the first instance
 is `<folder>/<name>`, the name `niwa create` gives a first instance. A person
 who runs `niwa init <name>`, pastes the same tables into the scaffold and runs
@@ -257,6 +269,10 @@ workspace.
   means.
 - **Naming the retry target by instance name plus `--workspace`**: two lookups
   where the make result already hands back an absolute path. Rejected.
+- **Running repository setup scripts by default, as `niwa create` does, with a
+  flag to turn them off**: a program that forgets the flag runs code from every
+  URL it was handed. Rejected; the generated file turns them off and a person
+  turns them on per repository.
 
 ### Decision 2: The stream and result contract
 
@@ -920,6 +936,8 @@ Exit status 3, because `docs` still isn't cloned.
 ```toml
 # Written by `niwa workspace make` from a repository list.
 # Edit it like any other workspace configuration.
+# setup_dir = "" keeps each repository's setup scripts from running;
+# delete the line for a repository you trust to run them.
 
 [workspace]
 name = "acme"
@@ -929,6 +947,7 @@ name = "acme"
 [repos.api]
 url = "git@host:org/api.git"
 group = "repos"
+setup_dir = ""
 ```
 
 **Reader rules the guide states.** Read standard output line by line; the last
@@ -1003,6 +1022,8 @@ Deliverables:
   are undone
 - A test that a content step printing to standard output leaves the stream
   holding only documents
+- A test that a listed repository carrying an executable `scripts/setup/x` is
+  cloned but the script never runs, on make and on a retry
 - README row for the command
 
 ### Phase 3: Keep going on a failed clone
