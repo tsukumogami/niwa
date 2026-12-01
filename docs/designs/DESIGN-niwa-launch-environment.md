@@ -144,7 +144,10 @@ Key assumptions:
 
 The composed PATH is the supplied directories joined by `:`, then `:`, then
 the PATH niwa would have passed anyway. It goes into the worker's process
-environment and into the settings document's `env` object. A new
+environment and into the settings document's `env` object. It's the
+worker's PATH only: niwa's own helper commands, such as git and the lookup of
+the agent binary, keep the PATH niwa started with, so a caller's directory
+can't stand in for a binary inside niwa itself. A new
 `LaunchFlags.PluginDir` spelling gives Claude Code's `--plugin-dir`, emitted
 once per directory after `--settings`. A new `agentplan` capability,
 `DispatchLaunchEnvironment`, is implemented for Claude Code and not for
@@ -189,8 +192,8 @@ reap, admission and provisioning. The checks, in order: the read itself
 (capped at 64 KiB); the decode; the agent's capability; each path's shape
 (absolute, not empty, no `:`, no NUL, no character in U+0001 to U+001F or
 U+007F); duplicates within each list; the filesystem (`os.Stat`, which
-follows symlinks, must report a directory, and the directory must open and
-list); each plugin directory's `.claude-plugin/plugin.json` must exist and
+follows symlinks, must report a directory that isn't writable by everyone,
+and the directory must open and list); each plugin directory's `.claude-plugin/plugin.json` must exist and
 name the plugin; and no two plugin directories may share a name. Each
 failure is a typed error whose `refusalReasoner` method returns
 `environment-unusable`, so the existing `--json` refusal path renders it
@@ -332,8 +335,11 @@ file of its own were both open.
 #### Chosen: a file of its own under the instance's `.niwa/`
 
 `.niwa/launch-plugins.json` carries a schema line and is written atomically by
-apply only when the setting is on, and removed by apply when it's off. A file
-of its own keeps `InstanceState`'s shape stable for older binaries, and
+apply only when the setting is on, and removed by apply when it's off. It
+gets the launch record's protections: written at 0600, checked for owner and
+mode on read, every root required to sit under the instance root or niwa's
+own plugin store, and each root's manifest required to name the plugin the
+file says it is. A file of its own keeps `InstanceState`'s shape stable for older binaries, and
 dispatch reads one small document.
 
 #### Alternatives Considered
@@ -473,7 +479,9 @@ The launch record field, present only when niwa passed an environment:
 
 The refusal, under `--json`: a `niwa.refusal/v1` document with reason
 `environment-unusable`, and a message naming the field, the entry and what was
-wrong with it, never the file's whole content.
+wrong with it, never the file's whole content. Any value the message quotes
+is escaped and cut to a fixed length, since a rejected value is the text most
+likely to hold control characters.
 
 ### Data Flow
 
@@ -561,7 +569,57 @@ Deliverables:
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+A caller's environment is code. The `--environment` document names
+directories that go first on the worker's PATH and that Claude Code loads as
+plugins, and a plugin directory can declare hooks and an MCP server.
+Everything in them runs as the invoking user, with the worker's permissions.
+niwa checks that each directory is absolute, well formed, a readable
+directory that isn't writable by everyone, and, for a plugin, holds a
+manifest naming it. It doesn't inspect, sign, pin or sandbox what's inside,
+and it doesn't vouch for it. The guide says a caller should treat the
+document and the directories it names as code it trusts. Symlinks are
+followed, not resolved, so a link pointed somewhere else after dispatch
+changes what a later resume loads. Resume checks the directory again before
+it acts, but it can't hold the content still between that check and Claude
+Code's start.
+
+Input handling runs before anything is created: a 64 KiB cap, a decoder
+that refuses unknown fields, absolute paths with no `:`, NUL or control
+characters, no duplicates, and unique plugin names read from a size-capped
+manifest. Resume and retask run the same shape and existence checks on the
+recorded lists, so a hand-edited record can't carry a value dispatch would
+have refused. Any value a refusal quotes back, whether an entry, a plugin
+name, or a path from the record or the instance file, is escaped and cut to
+a fixed length.
+
+Resume admits the recorded environment and nothing more. The recorded PATH
+directories must be followed by `:`, so `/opt/tools/bin` doesn't admit
+`/opt/tools/bin-other`, and a record with no environment admits exactly what
+it admits today. The record is a 0600 file in a 0700 directory with owner and
+mode checks on read, so changing it takes the same user who could run the
+code directly. `.niwa/launch-plugins.json` is treated the same way, its roots
+must sit under the instance or niwa's own plugin store, and each root's
+manifest must name the plugin the file lists. A caller's plugin wins a name
+clash with a declared plugin or with niwa's own, so a caller can replace
+niwa's plugin by giving theirs the same name. That's intended, and the guide
+says so.
+
+Declared plugins under the leave-alone setting come from the copies apply
+made from the sources the workspace names. Dispatch reads no network and no
+registry, so exposure to a changed upstream stays at apply, where it is
+today. niwa doesn't verify those copies, and an apply that replaces a copy
+at the same path changes what a resumed worker loads. The setting only
+reduces what niwa writes to the person's configuration. The overlay can
+supply it only when the workspace config leaves it unset, and the
+merged-config check refuses it alongside `trust_instances`. It doesn't undo
+earlier trust grants or registry entries.
+
+The composed PATH is the worker's. niwa's own helper commands keep the PATH
+niwa started with. Neither the settings document nor the record holds a
+credential, but the directory paths are recorded, written into `--settings`
+and `--plugin-dir` arguments that the process list shows, and quoted in
+refusals, so a caller shouldn't put secrets in directory names. Review
+sessions keep today's environment and still refuse `--plugin-dir`.
 
 ## Consequences
 
