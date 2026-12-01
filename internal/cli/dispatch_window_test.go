@@ -413,7 +413,11 @@ func checkWindowRecord(t *testing.T, decl string, rec workspace.LaunchRecord) er
 	if err != nil {
 		return err
 	}
-	return validateLaunchRecord(rec, claudeLaunchSpec(), nil, profile)
+	// A nil *launchRecordFieldError returned as an error isn't a nil error.
+	if fe := validateLaunchRecord(rec, claudeLaunchSpec(), nil, profile); fe != nil {
+		return fe
+	}
+	return nil
 }
 
 // TestRecordedWindowChecks: a recorded window passes when it is a decimal
