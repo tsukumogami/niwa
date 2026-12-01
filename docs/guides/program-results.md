@@ -46,7 +46,7 @@ before the flag existed.
 |---|---|
 | 0 | Success, including work already done: a stop of a session that was already stopped, a cleanup that found nothing left to remove |
 | 1 | A refusal; standard output holds a `niwa.refusal/v1` document |
-| 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa sessions`, `niwa workspace list` and `niwa workspace check`: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or a flag missing its value. Under `--json` standard output holds a refusal whose reason is `usage`, except for a flag error where `--json` comes after the flag that failed (below) |
+| 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa sessions`, `niwa workspace list` and `niwa workspace check`: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or a flag whose value is missing or empty. Under `--json` standard output holds a refusal whose reason is `usage`, except for a flag error where `--json` comes after the flag that failed (below) |
 
 `niwa retask` and `niwa resume` are the exception: they exit 1 for every
 failure, usage errors included, with or without `--json`, as they always
@@ -77,8 +77,8 @@ a folder that holds a workspace but isn't registered isn't enough. A name is
 looked up in the registry. Either way the root has to be in the `ok` row state
 (see below). A value the registry doesn't hold, a global config niwa can't read
 or parse, and a root in any other row state refuse with `workspace-unknown`,
-and for a root in another row state the refusal's `detail` names the root as
-the registry holds it and the row state. A root `--workspace` names
+and for a root in another row state the refusal's `detail` names the
+registered root, with symlinks resolved, and the row state. A root `--workspace` names
 that was left mid-refresh is reported, not restored.
 
 Without `--workspace`, both commands act on the workspace the working
@@ -262,9 +262,9 @@ Each `losses` entry:
 
 | Field | Value |
 |---|---|
-| `repo` | The repository directory in the instance, or for a linked worktree inside the instance its path there; absent when its name can't be printed safely, rather than a guess |
+| `repo` | The repository directory in the instance, or for work in a linked worktree inside the instance that worktree's path there; absent when its name can't be printed safely, rather than a guess. Each piece of work is listed once |
 | `kind` | The unpushed-work scan's own word for what it found, one of the words below |
-| `detail` | The scan's text about it, when there is any. It quotes names from the repository and from the programs the scan asks: the git branch the work is on, remote and default-branch names, a fork's parent repository, the changed entries in a linked worktree, and for a `scan-error` the scan raised itself the git or GitHub error that stopped it. A `scan-error` for a repository or linked worktree niwa couldn't read at all carries a fixed sentence instead |
+| `detail` | The scan's text about it, when there is any. It quotes names from the repository and from the programs the scan asks: the git branch the work is on, remote and default-branch names, a fork's parent repository, the changed entries in a linked worktree, and for a `scan-error` the scan raised itself the git or GitHub error that stopped it. A `scan-error` for a repository or linked worktree niwa couldn't read at all, or for a linked worktree niwa won't remove on its own, carries a fixed sentence instead. An `external-wt` detail names the worktree's path outside the instance |
 
 `kind` is one of these words:
 
@@ -511,7 +511,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `copy-left` | retask | Claude Code started a copy and retask couldn't remove it |
 | `wake-unconfirmed` | retask | The wake ran but the listing never showed the same session running |
 | `woke-with-drift` | retask | The wake continued the session, but its saved options now differ from the launch record |
-| `usage` | every command | The command line is wrong: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or one missing its value, or a prompt retask or resume can't pass on |
+| `usage` | every command | The command line is wrong: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or one whose value is missing or empty, or a prompt retask or resume can't pass on |
 | `failed` | every command | An error with no word of its own; `detail` carries the message |
 | `short-id-shared` | stop, cleanup | Another listed session shares the short id the stop or the removal would use |
 | `session-running` | cleanup | The session is still running; stop it first with `niwa stop` |

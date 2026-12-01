@@ -68,7 +68,7 @@ var reasons = []Reason{
 	{"woke-with-drift", "The wake continued the session, but its saved options now differ from the launch record."},
 
 	// Every command.
-	{"usage", "The command line is wrong: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or one missing its value, or a prompt retask or resume can't pass on."},
+	{"usage", "The command line is wrong: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or one whose value is missing or empty, or a prompt retask or resume can't pass on."},
 	{ReasonFailed, "An error with no word of its own; detail carries the message."},
 
 	// Stop and cleanup.
