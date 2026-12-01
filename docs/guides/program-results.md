@@ -152,11 +152,14 @@ standard output, so standard output holds the document alone.
 A refusal prints `niwa.refusal/v1`, and `request` holds the target as you gave
 it. An unknown or ambiguous target gives `unknown-target` or
 `ambiguous-target`, and a refusal that carries one of the other state words
-(see [Reason words](#reason-words)) gives that word. An empty prompt, a prompt
-too long for one argument, a prompt holding a NUL byte and a wrong argument
-count give `usage`. Every other refusal, a held instance lock, a running
-session and a failed restore or launch among them, gives `failed` with the
-message in `detail`. A refusal that comes after a restore, such as a failed
+(see [Reason words](#reason-words)) gives that word; a session whose agent
+declares no way to resume, or one niwa doesn't know, gives `agent-unsupported`.
+An empty prompt, a prompt too long for one argument, a prompt holding a NUL
+byte and a wrong argument count give `usage`. Every other refusal, a held
+instance lock, a running session and a failed restore or launch among them,
+gives `failed` with the message in `detail`, except that a failed launch's
+`detail` leaves out what the agent printed, which standard error still
+carries. A refusal that comes after a restore, such as a failed
 launch, removes the restored instance again, and under `--json` its restore
 lines come on standard error ahead of the error line. Apart from where those
 lines go, standard error and the exit code are the same with or without
@@ -212,10 +215,13 @@ linked worktrees again (their configuration and a fresh status) and lists the
 processes a second time. A process in the instance at either listing refuses
 with `instance-in-use`, a listing that can't be read or a worktree that
 changed or can't be read again with `state-unknown`, and any of these
-refusals removes nothing. Only then does the removal run: the agent's entry,
-the linked worktrees and the instance directory, then the session record. A
-removal step that fails stops there and refuses with `cleanup-incomplete`,
-whose `records` says what happened to each record.
+refusals removes nothing. Only then does the removal run: the linked
+worktrees and the instance directory, then the agent's entry, then the session
+record. A removal step that fails stops there and refuses with
+`cleanup-incomplete`, whose `records` says what happened to each record. A
+failure removing the instance leaves the agent's entry and the session record
+in place (`not-attempted`), so the session is never left without its entry
+while its instance is still on disk.
 
 Each `losses` entry:
 
@@ -329,12 +335,49 @@ and makes no network call.
 |---|---|
 | `schema` | `niwa.refusal/v1` |
 | `command` | The command that refused: `retask`, `resume`, `stop`, `cleanup`, `workspace list`, `sessions` or `workspace check` |
-| `request` | What you asked for, as you gave it: `{"target": ...}`, `{"folder": ...}` or `{"workspace": ...}`. A value niwa can't print safely is left out |
+| `request` | What you asked for, as you gave it, with the keys listed below. Always an object; a value niwa can't print safely is left out |
 | `reason` | A word from the closed set below |
 | `detail` | Human text; not part of the contract |
 | `losses` | `unpushed-work`: what a cleanup would lose, in the `losses` shape above |
 | `records` | `cleanup-incomplete`: what happened to each record, in the `records` shape above |
 | `root` | `not-workspace-root`: the root of the workspace the folder is inside |
+
+The keys each command puts in `request`, every value a string:
+
+| Command | Keys |
+|---|---|
+| `retask`, `resume` | `target`, the first argument |
+| `stop` | `target`, the argument; `workspace`, the `--workspace` value, when the flag was given |
+| `cleanup` | `target`, the argument; `workspace`, the `--workspace` value, when the flag was given; `discard_unpushed`, always `"true"`, when `--discard-unpushed` was given |
+| `workspace check` | `folder`, the argument |
+| `workspace list`, `sessions` | none |
+
+A key is left out when its argument wasn't given, as in a usage refusal for a
+missing target. A flag error niwa reports before it reads the arguments (an
+unknown flag, or one missing its value) sends an empty `request` from every
+command.
+
+`detail` is one line. A message niwa prints over several lines, such as the
+matches of an `ambiguous-target` refusal or the `claude stop` and `claude rm`
+commands of a `copy-left` one, has its lines joined with `; `.
+
+What `detail` leaves out, where standard error doesn't:
+
+- A value read from a launch record that failed a check, whichever check:
+  a field's own check, the agent name when niwa doesn't know the agent, and
+  the schema or dispatch id inside the record when the strict second read
+  that retask, resume, stop and cleanup make before acting fails. `detail`
+  names the record by the dispatch id in its file name, which has passed its
+  own format check.
+- Anything from a launch record's environment or its settings document.
+- What the agent printed when a resumed worker fails to launch.
+
+These hold for every refusal. One `detail` does carry what an agent printed:
+a `copy-left` refusal from retask whose `claude rm` failed quotes the first
+line of Claude Code's message, with anything shaped like a credential masked
+and the line cut at 400 characters. Ids niwa checks before it uses them (a
+dispatch id, a session id, a short id, an instance name) appear in `detail`
+as they do on standard error.
 
 ## Reason words
 
@@ -346,7 +389,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 |---|---|---|
 | `unknown-target` | retask, resume, stop, cleanup | No session in the workspace in scope matches the target exactly |
 | `ambiguous-target` | retask, resume, stop, cleanup | More than one session matches the target |
-| `invalid-record` | retask, resume, stop, cleanup | The launch record or the session record fails a check, or holds an id niwa won't pass to a command. When a launch record's field fails, `detail` names the field and never quotes the recorded value, which can come from the worker's environment or settings; the line on standard error still quotes it |
+| `invalid-record` | retask, resume, stop, cleanup | The launch record or the session record fails a check, or holds an id niwa won't pass to a command. When a launch record fails a check, `detail` names the record and the field or check that failed, never the recorded value (see what `detail` leaves out, under `niwa.refusal/v1`); the line on standard error still quotes it |
 | `instance-gone` | retask | The instance directory is gone |
 | `instance-occupied` | retask, resume | Something other than the instance occupies its path |
 | `transcript-gone` | retask, resume | The session's transcript is gone |
