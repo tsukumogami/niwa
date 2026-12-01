@@ -209,11 +209,9 @@ func (p *DestroyPlan) Remove(at string) error {
 	}
 
 	// Prune the records and withdraw the trust grant this instance owns
-	// before removing the directory. An instance whose state records
+	// before removing the directory. An instance prepared under
 	// leave_user_config gets neither.
-	if !p.trust.leave {
-		prunePluginRecords(p.dir, p.o.reporter, p.o.pluginRecordBaseDir)
-	}
+	p.trust.pruneRecords(p.dir, p.o.reporter, p.o.pluginRecordBaseDir)
 	p.trust.apply(p.o.reporter)
 
 	if err := os.RemoveAll(at); err != nil {
@@ -333,10 +331,15 @@ type trustWithdrawal struct {
 	// name is the instance's directory name, for warnings.
 	name string
 	// leave reports that the instance state records [claude]
-	// leave_user_config: nothing is withdrawn, and the destroy prunes no
-	// plugin record either, so the developer's Claude Code config is left as
-	// it is.
+	// leave_user_config, or, when the state can't be read, that the
+	// workspace config sets it: nothing is withdrawn, and the destroy prunes
+	// no plugin record either, so the developer's Claude Code config is left
+	// as it is.
 	leave bool
+	// leaveUnread reports that leave was read from the workspace config
+	// because the state couldn't be read. The destroy then says the records
+	// it left can be removed by hand.
+	leaveUnread bool
 	// stateErr is why the state couldn't be read, when it exists.
 	stateErr error
 	root     *claudetrust.Grant
@@ -356,7 +359,9 @@ type repoTrustWithdrawal struct {
 
 // resolveClaudeTrust reads instanceDir's state and resolves the key of
 // every grant it records. A state that records leave_user_config resolves
-// to nothing to withdraw, with leave set. It changes nothing.
+// to nothing to withdraw, with leave set. A state that can't be read can't
+// say whether the setting was on, so the workspace config at the instance's
+// parent, the workspace root, says it instead. It changes nothing.
 func resolveClaudeTrust(instanceDir string) trustWithdrawal {
 	t := trustWithdrawal{name: filepath.Base(instanceDir)}
 	state, err := LoadState(instanceDir)
@@ -365,6 +370,10 @@ func resolveClaudeTrust(instanceDir string) trustWithdrawal {
 		// records can't be withdrawn later either.
 		if !errors.Is(err, fs.ErrNotExist) {
 			t.stateErr = err
+		}
+		if WorkspaceConfigLeavesUserConfig(filepath.Dir(instanceDir)) {
+			t.leave = true
+			t.leaveUnread = true
 		}
 		return t
 	}
@@ -389,6 +398,32 @@ func resolveClaudeTrust(instanceDir string) trustWithdrawal {
 		t.repos = append(t.repos, r)
 	}
 	return t
+}
+
+// WorkspaceConfigLeavesUserConfig reports whether the workspace config at
+// <workspaceRoot>/.niwa/workspace.toml sets [claude] leave_user_config. The
+// overlay isn't read. A config that is missing or can't be loaded reads as
+// false.
+func WorkspaceConfigLeavesUserConfig(workspaceRoot string) bool {
+	result, err := config.Load(filepath.Join(workspaceRoot, config.ConfigDir, config.ConfigFile))
+	return err == nil && result.Config.LeavesUserConfig()
+}
+
+// pruneRecords prunes the Claude Code plugin records instanceRoot owns,
+// unless the instance was prepared under leave_user_config. When that was
+// read from the workspace config because the state couldn't be read, it
+// says the records were left and can be removed by hand.
+func (t trustWithdrawal) pruneRecords(instanceRoot string, reporter *Reporter, baseDir string) {
+	if t.leaveUnread {
+		if reporter != nil {
+			reporter.Warn("instance %s: its state can't be read and the workspace config sets [claude] leave_user_config, so its Claude Code plugin-install records were left in place; remove any that point into it from installed_plugins.json by hand", t.name)
+		}
+		return
+	}
+	if t.leave {
+		return
+	}
+	prunePluginRecords(instanceRoot, reporter, baseDir)
 }
 
 // apply withdraws the grants t resolved, warning through reporter for each

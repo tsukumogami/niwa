@@ -1,9 +1,11 @@
 package workspace
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/claudetrust"
@@ -280,6 +282,63 @@ func TestLeaveUserConfig_DestroyWorkspaceSkipsPrune(t *testing.T) {
 		t.Fatalf("DestroyWorkspace: %v", err)
 	}
 	assertFileUntouched(t, registryPath(base), before)
+}
+
+// TestLeaveUserConfig_DestroyUnreadableStateReadsWorkspaceConfig destroys an
+// instance whose state can't be read. The workspace config then says whether
+// the setting is on: with it on, the plugin registry is left as it was and
+// one warning says the records can be removed by hand; with it off, the
+// instance's records are pruned as before.
+func TestLeaveUserConfig_DestroyUnreadableStateReadsWorkspaceConfig(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		extra      string
+		wantPruned bool
+	}{
+		{name: "workspace config sets it", extra: leaveOn, wantPruned: false},
+		{name: "workspace config doesn't", extra: "", wantPruned: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := destroySetupWorkspace(t)
+			cfg := "[workspace]\nname = \"test-ws\"\n" + tc.extra
+			if err := os.WriteFile(filepath.Join(root, config.ConfigDir, config.ConfigFile), []byte(cfg), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if got := WorkspaceConfigLeavesUserConfig(root); got == tc.wantPruned {
+				t.Fatalf("WorkspaceConfigLeavesUserConfig = %v for the fixture config", got)
+			}
+			inst := destroySetupInstance(t, root, "unreadable")
+			if err := os.WriteFile(statePath(inst), []byte("{"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			base := registryBaseDir(t)
+			seedRegistry(t, base, inst)
+			before := snapFile(t, registryPath(base))
+
+			var out bytes.Buffer
+			err := DestroyInstance(root, inst, WithPluginRecordBaseDir(base), WithDestroyReporter(NewReporterWithTTY(&out, false)))
+			if err != nil {
+				t.Fatalf("DestroyInstance: %v", err)
+			}
+			if _, err := os.Stat(inst); !os.IsNotExist(err) {
+				t.Errorf("instance directory still there (err %v)", err)
+			}
+			const handNote = "remove any that point into it from installed_plugins.json by hand"
+			if tc.wantPruned {
+				if after := snapFile(t, registryPath(base)); bytes.Equal(before.data, after.data) {
+					t.Errorf("the instance's plugin records weren't pruned")
+				}
+				if strings.Contains(out.String(), handNote) {
+					t.Errorf("output says the records were left:\n%s", out.String())
+				}
+				return
+			}
+			assertFileUntouched(t, registryPath(base), before)
+			if n := strings.Count(out.String(), handNote); n != 1 {
+				t.Errorf("output names the hand removal %d times, want once:\n%s", n, out.String())
+			}
+		})
+	}
 }
 
 // TestResolveClaudeTrust_LeaveUserConfig checks a state recording the setting

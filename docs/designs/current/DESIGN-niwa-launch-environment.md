@@ -303,8 +303,11 @@ Key assumptions:
   the `claude rm` that removing a dispatched session's instance runs
   (`internal/cli/destroy_session.go`), which deletes session state under
   `~/.claude/jobs/`, not configuration; and destroy's record prune for an
-  instance whose state can't be read (`internal/workspace/destroy.go`),
-  since the setting is read from that state.
+  instance whose state can't be read when `workspace.toml` can't say the
+  setting is on either (`internal/workspace/destroy.go`). Destroy reads the
+  setting from the instance state, and from `workspace.toml` when the state
+  can't be read; with it on there, the prune is skipped and a warning says the
+  records can be removed by hand.
 - The instance settings' `enabledPlugins` and `extraKnownMarketplaces` are what
   make Claude Code install declared plugins into the person's registry.
 

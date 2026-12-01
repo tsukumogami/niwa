@@ -165,9 +165,12 @@ Three writes stay outside the setting. `niwa plugins install` exists to
 install niwa's plugin, so it still does when you run it. Removing a dispatched
 session's instance runs `claude rm` for that session, which deletes its job
 under `~/.claude/jobs/`: session state, not configuration. And destroy reads
-the setting from the instance's own state, so for an instance whose state
-can't be read it still prunes the plugin-install records that point into the
-directory it removes.
+the setting from the instance's own state. When that state can't be read, it
+reads `workspace.toml` instead: with the setting on there, it leaves the
+plugin-install records alone and prints a line saying you can remove the ones
+pointing into the instance by hand. Only when `workspace.toml` can't be read
+either, or sets the setting only through the overlay, does it still prune the
+records that point into the directory it removes.
 
 Declared plugins are therefore neither installed nor enabled in Claude Code.
 A Claude Code worker gets them as plugin directories instead, along with
