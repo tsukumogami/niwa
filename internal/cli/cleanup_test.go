@@ -764,6 +764,87 @@ func TestCleanupRefusesUnpushedWorkUnlessDiscarded(t *testing.T) {
 	}
 }
 
+// cleanupRefusalLosses is the losses err's refusal document would list,
+// failing the test when err isn't a cleanup refusal.
+func cleanupRefusalLosses(t *testing.T, err error) []clidoc.Loss {
+	t.Helper()
+	var cr *cleanupRefusal
+	if !errors.As(err, &cr) {
+		t.Fatalf("error = %v (%T), want a cleanup refusal", err, err)
+	}
+	return cr.losses
+}
+
+// assertHumanTextListsLosses checks the refusal's human text, what niwa
+// prints on standard error, starts with its one-line document detail and
+// then holds one line per loss in verb's words, in order, and nothing else.
+func assertHumanTextListsLosses(t *testing.T, err error, verb string, losses []clidoc.Loss) {
+	t.Helper()
+	if len(losses) == 0 {
+		t.Fatal("the refusal carries no losses to list")
+	}
+	wr := tgtRefusal(t, err)
+	lines := strings.Split(wr.Detail, "\n")
+	if lines[0] != wr.DocDetail {
+		t.Errorf("human text starts %q, want the document detail %q", lines[0], wr.DocDetail)
+	}
+	if len(lines) != len(losses)+1 {
+		t.Fatalf("human text %q has %d lines, want the sentence and %d loss lines", wr.Detail, len(lines), len(losses))
+	}
+	for i, l := range losses {
+		if want := cleanupWorkLine(verb, l); lines[i+1] != want {
+			t.Errorf("loss line %d = %q, want %q", i, lines[i+1], want)
+		}
+	}
+	if !strings.Contains(err.Error(), "\n"+cleanupWorkLine(verb, losses[0])) {
+		t.Errorf("error text %q doesn't list the first loss", err.Error())
+	}
+}
+
+// Without --json the unpushed-work refusal lists the work it found, one line
+// each, after its sentence, as the help says. Under --json the document's
+// detail is the sentence alone, and losses still lists the work.
+func TestCleanupUnpushedWorkRefusalListsTheWork(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	clone := cleanupCloneInto(t, f.inst)
+	writeTestFile(t, filepath.Join(clone, "notes.txt"), "not committed\n")
+	writeTestFile(t, filepath.Join(clone, "more.txt"), "not committed either\n")
+	writeTestFile(t, filepath.Join(clone, "README"), "changed\n")
+
+	out, _, err := f.run(t, tgtAlpha.sessionID)
+	if out != "" {
+		t.Errorf("standard output = %q, want nothing without --json", out)
+	}
+	wr := tgtRefusal(t, err)
+	if wr.State != cleanupUnpushedWork {
+		t.Fatalf("refusal %q, want %s", wr.State, cleanupUnpushedWork)
+	}
+	losses := cleanupRefusalLosses(t, err)
+	if !cleanupHasLoss(losses, "app", string(workspace.LossUntracked)) || !cleanupHasLoss(losses, "app", string(workspace.LossWorkingTreeDirty)) {
+		t.Fatalf("losses = %+v, want untracked and dirty work in app", losses)
+	}
+	assertHumanTextListsLosses(t, err, cleanupVerbFound, losses)
+	if strings.Contains(wr.Detail, cleanupVerbDiscarded) {
+		t.Errorf("human text %q says the work was discarded; nothing was removed", wr.Detail)
+	}
+	assertCleanupKeptAll(t, f, tgtAlpha)
+
+	out, _, err = f.run(t, "--json", tgtAlpha.sessionID)
+	_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupUnpushedWork)
+	if doc.Detail != wr.DocDetail || strings.Contains(doc.Detail, "niwa: ") {
+		t.Errorf("document detail = %q, want the sentence %q with no loss lines", doc.Detail, wr.DocDetail)
+	}
+	if len(doc.Losses) != len(losses) {
+		t.Fatalf("document losses = %+v, want %+v", doc.Losses, losses)
+	}
+	for i := range losses {
+		if doc.Losses[i] != losses[i] {
+			t.Errorf("document loss %d = %+v, want %+v", i, doc.Losses[i], losses[i])
+		}
+	}
+}
+
 // A repository whose name can't be printed safely gives losses with no repo,
 // never a guessed one, and the human line then names no repository.
 func TestCleanupLossesLeaveOutAnUnprintableRepoName(t *testing.T) {
@@ -965,9 +1046,14 @@ func TestCleanupIncompleteListsTheDiscardedWork(t *testing.T) {
 			tc.setup(t, f)
 
 			out, _, err := f.run(t, "--json", "--discard-unpushed", tgtAlpha.sessionID)
-			_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupIncomplete)
+			wr, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupIncomplete)
 			if !cleanupHasLoss(doc.Losses, "app", string(workspace.LossUntracked)) {
 				t.Errorf("refusal losses = %+v, want an untracked loss in app", doc.Losses)
+			}
+			// The document's detail is the one-line sentence; the losses
+			// are in their own member, not repeated in it.
+			if doc.Detail != wr.DocDetail || strings.Contains(doc.Detail, "niwa: ") {
+				t.Errorf("document detail = %q, want the sentence %q with no loss lines", doc.Detail, wr.DocDetail)
 			}
 			got := cleanupOutcomes(doc.Records)
 			for name, outcome := range tc.want {
@@ -976,6 +1062,64 @@ func TestCleanupIncompleteListsTheDiscardedWork(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Without --json, a cleanup-incomplete refusal under --discard-unpushed lists
+// the work the scan found, one line each after its sentence: discarded once
+// the instance is removed, possibly discarded when its removal failed.
+func TestCleanupIncompleteNamesTheDiscardedWorkWithoutJSON(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, f *cleanupFixture)
+		verb  string
+	}{
+		{"claude rm fails", func(t *testing.T, f *cleanupFixture) {
+			f.rmErr = errors.New("rm failed")
+		}, cleanupVerbDiscarded},
+		{"the instance removal fails", failInstanceRemovalAtSecondListing, cleanupVerbMaybeGone},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCleanupFixture(t)
+			f.seed(t, tgtAlpha)
+			clone := cleanupCloneInto(t, f.inst)
+			writeTestFile(t, filepath.Join(clone, "notes.txt"), "not committed\n")
+			tc.setup(t, f)
+
+			out, _, err := f.run(t, "--discard-unpushed", tgtAlpha.sessionID)
+			if out != "" {
+				t.Errorf("standard output = %q, want nothing without --json", out)
+			}
+			if wr := tgtRefusal(t, err); wr.State != cleanupIncomplete {
+				t.Fatalf("refusal %q, want %s", wr.State, cleanupIncomplete)
+			}
+			losses := cleanupRefusalLosses(t, err)
+			if !cleanupHasLoss(losses, "app", string(workspace.LossUntracked)) {
+				t.Fatalf("losses = %+v, want an untracked loss in app", losses)
+			}
+			assertHumanTextListsLosses(t, err, tc.verb, losses)
+		})
+	}
+}
+
+// Without --discard-unpushed a cleanup-incomplete refusal lists no work: the
+// human text is its sentence alone.
+func TestCleanupIncompleteWithoutDiscardListsNoWork(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	f.rmErr = errors.New("rm failed")
+
+	_, _, err := f.run(t, tgtAlpha.sessionID)
+	wr := tgtRefusal(t, err)
+	if wr.State != cleanupIncomplete {
+		t.Fatalf("refusal %q, want %s", wr.State, cleanupIncomplete)
+	}
+	if wr.Detail != wr.DocDetail || strings.Contains(wr.Detail, "\n") {
+		t.Errorf("human text %q, want the one-line sentence %q", wr.Detail, wr.DocDetail)
+	}
+	if losses := cleanupRefusalLosses(t, err); len(losses) != 0 {
+		t.Errorf("losses = %+v, want none", losses)
 	}
 }
 

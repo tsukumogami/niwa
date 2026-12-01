@@ -145,9 +145,16 @@ func (e *cleanupRefusal) RefusalLosses() []clidoc.Loss           { return e.loss
 func (e *cleanupRefusal) RefusalRecords() []clidoc.RecordOutcome { return e.records }
 
 // cleanupRefuseWith is a cleanup refusal of target in state whose document
-// also lists losses and records.
-func cleanupRefuseWith(target, state, detail string, losses []clidoc.Loss, records []clidoc.RecordOutcome) error {
-	wr := &workerRefusal{Verb: verbCleanup, Target: target, State: state, Detail: detail}
+// also lists losses and records. Its human text is detail followed by one
+// line per loss, each saying in verb's words what became of that work
+// (cleanupWorkLine); its document's detail is detail alone, one line, since
+// the document lists the losses in their own member.
+func cleanupRefuseWith(target, state, detail, verb string, losses []clidoc.Loss, records []clidoc.RecordOutcome) error {
+	text := detail
+	for _, l := range losses {
+		text += "\n" + cleanupWorkLine(verb, l)
+	}
+	wr := &workerRefusal{Verb: verbCleanup, Target: target, State: state, Detail: text, DocDetail: detail}
 	return &cleanupRefusal{workerRefusal: wr, losses: losses, records: records}
 }
 
@@ -233,10 +240,23 @@ func cleanupCommand(ctx context.Context, out, errOut io.Writer, jsonOut bool, ar
 	return nil
 }
 
-// cleanupLossLine is the human line for one discarded loss. A loss whose
-// repository name was left out names no repository.
+// The verbs a loss's human line uses for what became of the work.
+const (
+	cleanupVerbDiscarded = "discarded"
+	cleanupVerbFound     = "found"
+	cleanupVerbMaybeGone = "may have discarded"
+)
+
+// cleanupLossLine is the human line for one discarded loss.
 func cleanupLossLine(l clidoc.Loss) string {
-	line := "niwa: discarded " + l.Kind + " work"
+	return cleanupWorkLine(cleanupVerbDiscarded, l)
+}
+
+// cleanupWorkLine is the human line for one loss, with verb saying what
+// became of the work: found by the scan, discarded, or possibly discarded. A
+// loss whose repository name was left out names no repository.
+func cleanupWorkLine(verb string, l clidoc.Loss) string {
+	line := "niwa: " + verb + " " + l.Kind + " work"
 	if l.Repo != "" {
 		line += " in " + l.Repo
 	}
@@ -500,7 +520,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		losses = cleanupLosses(scan)
 		if len(losses) > 0 && !p.discard {
 			detail := fmt.Sprintf("instance %s holds work that isn't pushed; nothing was removed. Pass --%s to remove it anyway", c.InstanceName, cleanupDiscardUnpushedFlag)
-			return cleanupResult{}, cleanupRefuseWith(target, cleanupUnpushedWork, detail, losses, nil)
+			return cleanupResult{}, cleanupRefuseWith(target, cleanupUnpushedWork, detail, cleanupVerbFound, losses, nil)
 		}
 
 		// The worktrees' recheck, split from their removal so it runs before
@@ -539,27 +559,29 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		return append([]clidoc.RecordOutcome{entry, instance, session}, cleanupKeptRecords()...)
 	}
 
-	// discarding is set once the removal of the worktrees and the instance
-	// directory has started under --discard-unpushed. From then on the
-	// scanned work may already be gone, so a cleanup-incomplete refusal
-	// lists it as the result would: no other document names it.
-	discarding := false
+	// incomplete refuses cleanup-incomplete with failed marked failed. It
+	// lists losses as they stand: the unpushed-work refusal above means
+	// losses is empty here unless --discard-unpushed was given, and it is
+	// empty too when the instance wasn't on disk, while every call comes
+	// after the removal of the worktrees and the instance directory has
+	// started. So when it lists any work, that work may already be gone, and
+	// no other document names it. The human lines say it was discarded once
+	// the instance is removed, and that it may have been before.
 	incomplete := func(failed *clidoc.RecordOutcome, reason string) (cleanupResult, error) {
 		failed.Outcome = cleanupFailed
 		failed.Reason = reason
 		detail := fmt.Sprintf("cleanup stopped at the %s: %s", failed.Name, reason)
-		var discarded []clidoc.Loss
-		if discarding {
-			discarded = losses
+		verb := cleanupVerbMaybeGone
+		if instance.Outcome == cleanupRemoved {
+			verb = cleanupVerbDiscarded
 		}
-		return cleanupResult{}, cleanupRefuseWith(target, cleanupIncomplete, detail, discarded, records())
+		return cleanupResult{}, cleanupRefuseWith(target, cleanupIncomplete, detail, verb, losses, records())
 	}
 
 	// The worktrees, already rechecked, and the instance directory come
 	// first, so a removal there that fails leaves the agent's entry and the
 	// session record in place with the instance.
 	if p.onDisk {
-		discarding = p.discard
 		if err := worktrees.removeChecked(errOut); err != nil {
 			return incomplete(&instance, "a worktree in the instance couldn't be removed, so the instance was kept")
 		}
