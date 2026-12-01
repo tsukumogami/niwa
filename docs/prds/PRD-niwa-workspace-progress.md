@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   A program that makes a niwa workspace for someone has to write workspace
   configuration by hand, run `niwa init` and then `niwa create`, read progress
@@ -25,7 +25,7 @@ absorbed:
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-niwa-workspace-progress](docs/briefs/BRIEF-niwa-workspace-progress.md); carried in Absorbed Brief.
 
