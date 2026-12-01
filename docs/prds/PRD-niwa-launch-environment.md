@@ -100,20 +100,25 @@ Code configuration** is the user config file Claude Code reads
 (`$CLAUDE_CONFIG_DIR/.claude.json` when that variable is set, otherwise
 `~/.claude.json`) and Claude Code's config home (`$CLAUDE_CONFIG_DIR`, or
 `~/.claude`): its `settings.json` and its `plugins/` tree. **Instance trust**
-is the existing `[claude] trust_instances` workspace setting. The
-**leave-alone operations** are `niwa create`, `niwa apply`, `niwa reset`,
+is the existing `[claude] trust_instances` workspace setting. An instance's
+own `.claude/settings.json` is the instance's, not the person's. A
+plugin's **name** is the `name` in its `.claude-plugin/plugin.json`
+manifest. A session's **recorded plugin directories** are every plugin
+directory niwa passed at launch: the caller's and, under R13, the
+workspace's and niwa's own. The **leave-alone operations** are `niwa create`, `niwa apply`, `niwa reset`,
 `niwa destroy`, `niwa dispatch`, `niwa resume`, `niwa retask`, `niwa watch`
 and the session-start provisioner (`niwa instance from-hook`).
 
 ### Functional
 
 - **R1. Supply an environment at dispatch.** `niwa dispatch` accepts one
-  optional input: a JSON document, read from a file the caller names on the
-  command line or from standard input, with exactly two fields, an ordered
-  list of directories to put first on the session's PATH and an ordered list
-  of plugin directories for the session to load. Either list may be empty or
-  left out. An environment whose two lists are both empty is the same as no
-  environment. Hooks and an MCP tool server reach the session by being
+  optional input: a JSON object, read from a file the caller names on the
+  command line, or from standard input when the name given is `-`, with at
+  most two fields, an ordered list of directories to put first on the
+  session's PATH and an ordered list of plugin directories for the session
+  to load. Either list may be empty or left out. An environment whose two
+  lists are both empty or absent is the same as no environment. An empty
+  file or empty standard input isn't valid JSON and is refused under R9. Hooks and an MCP tool server reach the session by being
   declared inside a supplied plugin directory. The flag and field names are
   the design's to choose.
 - **R2. The environment holds from the first turn.** A session dispatched
@@ -128,8 +133,11 @@ and the session-start provisioner (`niwa instance from-hook`).
   environment is carried in values Claude Code saves with the job (the
   settings document's `env` and the plugin directory flags), so a session the
   background supervisor brings back (a respawn, or a supervisor restart
-  followed by an attach) still has it. This is established for Claude Code
-  2.1.332, the version niwa's other launch behavior is checked against.
+  followed by an attach) still has it. niwa's tests check that the values
+  are carried in those fields. The survival itself is established for Claude
+  Code 2.1.332 and confirmed by the manual probe: after a supervisor restart
+  and attach, the session's PATH still starts with the supplied directories
+  and a hook from a supplied plugin still fires.
 - **R4. `niwa resume` restores it.** niwa records the environment with the
   launch. `niwa resume` relaunches the session with the recorded PATH
   directories and plugin directories, in the recorded order. Neither
@@ -140,23 +148,25 @@ and the session-start provisioner (`niwa instance from-hook`).
   carries the same environment afterwards.
 - **R6. The checks stay as strict as they are.** The settings and
   saved-options checks `niwa resume` and `niwa retask` run on a recorded
-  launch keep refusing every case they refuse today. A record that carries an
-  environment admits exactly the recorded paths, compared as strings in
-  order, and nothing more; a record without one admits none.
+  launch keep refusing every case their existing tests refuse. A record
+  admits exactly its recorded PATH directories and recorded plugin
+  directories, compared as strings in order, and nothing more; a record with
+  neither admits none.
 - **R7. Refuse a missing directory at dispatch.** When a supplied plugin
   directory or PATH directory doesn't exist, isn't a directory, or can't be
   read and searched by niwa's user (a symlink counts as what it points to),
+  or a supplied plugin directory has no manifest giving the plugin a name,
   `niwa dispatch` refuses before creating any instance, worktree, launch
   record or session. The message names the directory, and the exit is
   non-zero.
-- **R8. Refuse a missing directory at resume and retask.** When a PATH
-  directory or plugin directory recorded in the environment fails R7's test,
-  `niwa resume` and `niwa retask` refuse before launching anything, naming
-  the directory.
+- **R8. Refuse a missing directory at resume and retask.** When a recorded
+  PATH directory or recorded plugin directory fails R7's test, `niwa resume`
+  and `niwa retask` refuse before launching anything, naming the directory.
 - **R9. Refuse malformed input.** An environment input that can't be read,
   isn't valid JSON, has a field other than the two lists, holds an empty or
   relative path, holds a path containing `:` (the PATH list separator on the
-  systems niwa supports), a control character or a NUL byte, repeats a path
+  systems niwa supports), a control character (U+0001 to U+001F, or U+007F)
+  or a NUL byte, repeats a path
   within one list, or names two plugin directories holding plugins of the
   same name, is refused before anything is created, naming what's wrong.
 - **R10. Refuse an agent that can't carry it.** A dispatch that supplies an
@@ -164,7 +174,7 @@ and the session-start provisioner (`niwa instance from-hook`).
   directories across its own resume (today, every agent but Claude Code) is
   refused before anything is created.
 - **R11. One reason a program can match on.** Under `--json`, every refusal
-  in R7 through R10, and the missing declared plugin in R13, is a
+  in R7 through R10, and the missing plugin copy in R13, is a
   `niwa.refusal/v1` document whose `reason` is `environment-unusable`, a word
   new to this feature. It's added to niwa's reason list
   (`internal/clidoc/reasons.go`) and to the reason-word table in
@@ -184,7 +194,8 @@ and the session-start provisioner (`niwa instance from-hook`).
 - **R13. That workspace's Claude Code sessions still get its plugins.** With
   the setting on, every Claude Code worker session niwa launches there gets
   the plugins the workspace declares, and niwa's own plugin, as plugin
-  directories after any the caller supplied. They're recorded with the
+  directories: the caller's first, then the declared plugins in the order
+  the workspace config lists them, then niwa's own. They're recorded with the
   launch and kept through resume and retask by R3 to R5. niwa takes them from
   copies it keeps itself, made by create and apply as today, never from the
   person's plugin registry, and never fetches one at launch. When the caller
@@ -195,8 +206,9 @@ and the session-start provisioner (`niwa instance from-hook`).
   or niwa's own, with no copy on disk at launch fails the dispatch before a
   session starts, naming the plugin. Codex workers and review sessions get
   their plugins the way they do today; R13 doesn't apply to them.
-- **R14. Conflicting settings are refused.** A workspace config that turns on
-  both the leave-alone setting and instance trust fails validation, with a
+- **R14. Conflicting settings are refused.** A workspace config whose merged
+  result (workspace config plus overlay) turns on both the leave-alone
+  setting and instance trust fails validation, with a
   message naming both settings, because instance trust works only by writing
   the person's configuration.
 - **R15. Nothing supplied, nothing changes.** With no environment supplied
@@ -229,8 +241,9 @@ and the session-start provisioner (`niwa instance from-hook`).
 
 - [ ] A dispatch that supplies PATH directories `/a` and `/b` and one plugin
   directory starts a session whose settings document's `env.PATH` begins
-  `/a:/b:` and whose arguments carry that plugin directory as a plugin
-  directory flag. (R1, R2)
+  `/a:/b:`, ahead of any entry niwa itself adds, and whose arguments carry
+  that plugin directory as a plugin directory flag. Whether its hooks fire is
+  Claude Code's part and is checked by the manual probe. (R1, R2)
 - [ ] A dispatch with two plugin directories passes them in the order
   supplied, and a supplied PATH directory already on the person's PATH
   appears first and again at its later position. (R2)
@@ -256,14 +269,15 @@ and the session-start provisioner (`niwa instance from-hook`).
 - [ ] A dispatch naming a plugin directory that doesn't exist exits non-zero,
   names the directory, and leaves no new instance, worktree, launch record
   or session behind. The same holds for a missing PATH directory, a path
-  that is a file, a dangling symlink, and a directory niwa's user can't read.
-  (R7)
+  that is a file, a dangling symlink, a plugin directory with no named
+  manifest, and a directory niwa's user can't read (that last case is
+  skipped when the tests run as root). (R7)
 - [ ] Removing a recorded plugin directory, or a recorded PATH directory, and
   then running `niwa resume` or `niwa retask` on that session exits non-zero,
   names the directory, and launches nothing. (R8)
 - [ ] Each of these environment inputs is refused before anything is
-  created, with a message naming the problem: an unreadable file, invalid
-  JSON, an unknown field, an empty path, a relative path, a path with `:`, a
+  created, with a message naming the problem: an unreadable file, an empty
+  file or empty standard input, invalid JSON, an unknown field, an empty path, a relative path, a path with `:`, a
   path with a control character, a path with a NUL byte, a path repeated in
   one list, and two plugin directories with the same plugin name. (R9)
 - [ ] A dispatch that supplies an environment to a Codex worker is refused
@@ -286,17 +300,25 @@ and the session-start provisioner (`niwa instance from-hook`).
   leave-alone setting with trust off and applied again, keeps the earlier
   trust entry in the user config file. (R12)
 - [ ] In that workspace, a dispatched Claude Code worker gets every declared
-  plugin and niwa's own plugin as plugin directories from niwa's copies,
-  after any the caller supplied, the instance's Claude Code settings name no
-  plugin or marketplace to install, and a resume keeps them. (R13)
+  plugin and niwa's own plugin as plugin directories from niwa's copies, in
+  the order caller's, declared in config order, niwa's own; the instance's
+  Claude Code settings name no plugin or marketplace to install; and a
+  resume keeps them. (R13)
+- [ ] In that workspace, removing the copy of a declared plugin after a
+  dispatch makes `niwa resume` and `niwa retask` of that session exit
+  non-zero with `environment-unusable`, naming the directory. (R8, R13)
+- [ ] The leave-alone setting set only in the workspace overlay takes
+  effect. (R12)
 - [ ] In that workspace, a caller-supplied plugin with a declared plugin's
   name is passed and the declared copy of that name isn't. (R13)
 - [ ] In that workspace, a declared plugin with no copy on disk, and a
   missing copy of niwa's own plugin, each make the dispatch exit non-zero
   naming the plugin, and no session starts. (R13)
 - [ ] A workspace config that sets both the leave-alone setting and
-  `trust_instances` fails validation with a message naming both; either one
-  alone validates. (R14)
+  `trust_instances` fails validation with a message naming both, and so
+  does one that sets the leave-alone setting in the overlay and
+  `trust_instances` in the workspace config; either one alone validates.
+  (R14)
 - [ ] With no environment supplied and the setting off, the golden files for
   dispatch, resume and retask arguments, settings document and launch record
   are unchanged and pass, and the existing functional suite passes
@@ -330,7 +352,8 @@ and the session-start provisioner (`niwa instance from-hook`).
 - **Isolating the Claude Code login or the background supervisor.**
   Sessions still run under the person's account and share that supervisor.
 - **A live probe under an isolated home directory.** It's a manual
-  acceptance check run separately, not part of these requirements' tests.
+  acceptance check run separately, not part of these requirements' tests;
+  R3 states what it confirms.
 
 ## Known Limitations
 
