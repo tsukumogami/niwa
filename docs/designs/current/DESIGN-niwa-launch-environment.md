@@ -215,8 +215,8 @@ field. One function, `resolveLaunchEnvironment`, reads and checks it in a
 fixed order, and dispatch calls it right next to `resolveFirstRead`, before
 reap, admission and provisioning. The checks, in order: the read itself
 (capped at 64 KiB); the decode; the agent's capability; each path's shape
-(absolute, not empty, no `:`, no NUL, no character in U+0001 to U+001F or
-U+007F); duplicates within each list; the filesystem (`os.Stat`, which
+(absolute, not empty, no `:`, no NUL, no character in U+0001 to U+001F,
+U+007F or U+0080 to U+009F); duplicates within each list; the filesystem (`os.Stat`, which
 follows symlinks, must report a directory that isn't writable by everyone,
 and the directory must open and list); each plugin directory's `.claude-plugin/plugin.json` must exist and
 name the plugin; and no two plugin directories may share a name. Each
@@ -374,10 +374,12 @@ check doesn't resolve links), and each root's manifest required to name the
 plugin the file says it is. Every copy already lives there: niwa's own at
 `.niwa/plugin/niwa`, a github marketplace's under `.niwa/`, and a `repo:`
 marketplace in the instance's clone of that repo. Dispatch decides whether to
-read the file from the effective config's leave-alone answer, never from
+read the file from the effective config's leave-alone answer, not from
 whether the file exists, so a file left by an earlier apply is never read
 with the setting off, and a missing file with the setting on fails the
-dispatch. A file of its own keeps `InstanceState`'s shape stable for older
+dispatch. The one exception is an instance state file that can't be read,
+where the recorded answer is unknown: a file that is there then counts as
+the setting being on, since apply writes it only under the setting. A file of its own keeps `InstanceState`'s shape stable for older
 binaries, and dispatch reads one small document.
 
 #### Alternatives Considered

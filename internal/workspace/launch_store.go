@@ -63,14 +63,18 @@ type LaunchRecord struct {
 	// before the field existed, byte-identical.
 	DispatchProfile string `json:"dispatch_profile,omitempty"`
 	// Environment is the PATH and plugin directories the worker was launched
-	// with, nil when it had none. omitempty keeps records written without
+	// with: the caller's --environment and, under [claude] leave_user_config,
+	// the declared plugins and niwa's own. It is nil when there were none.
+	// omitempty keeps records written without
 	// one, and before the field existed, byte-identical.
 	Environment *LaunchEnvironment `json:"environment,omitempty"`
 	WrittenAt   time.Time          `json:"written_at"`
 }
 
-// LaunchEnvironment is what niwa dispatch --environment launched a worker
-// with. Each directory is the string the caller wrote, not a resolved path.
+// LaunchEnvironment is the PATH and plugin directories niwa dispatch launched
+// a worker with: those its --environment document named and, under [claude]
+// leave_user_config, the declared plugins' and niwa's own copies after them.
+// Each directory is the string as given, not a resolved path.
 type LaunchEnvironment struct {
 	// PathDirs are the directories put first on the worker's PATH, in order.
 	PathDirs []string `json:"path_dirs,omitempty"`

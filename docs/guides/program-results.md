@@ -148,9 +148,10 @@ gives `not-in-workspace`; any other error without a state word gives
 `failed`. Standard error and the exit code are the same with or
 without `--json`.
 
-A worker launched with `niwa dispatch --environment` is checked again before
-anything is stopped or woken: when a PATH or plugin directory its launch
-record names no longer passes dispatch's checks, the refusal line carries
+A worker whose launch record holds a launch environment (one launched with
+`niwa dispatch --environment`, or under `[claude] leave_user_config`, which
+records the declared plugins) is checked again before anything is stopped or
+woken: when a PATH or plugin directory its launch record names no longer passes dispatch's checks, the refusal line carries
 `environment-unusable` and so does the document.
 
 ### niwa.resume/v1
@@ -211,8 +212,9 @@ A refusal prints `niwa.refusal/v1` with an empty `request`. An extra argument,
 an empty prompt (given as the argument or typed at the terminal), no prompt
 with no terminal to read one from, a flag error, a `--skill` that isn't
 `<plugin>:<name>`, a `--harness` value niwa doesn't know, `--no-profile`
-beside a non-empty `--profile`, and a `--first-read` that is under 1, has no
-`--brief` or covers the whole brief give `usage`. An
+beside a non-empty `--profile`, an empty `--environment` value, and a
+`--first-read` that is under 1, has no `--brief` or covers the whole brief
+give `usage`. An
 unknown agent named by `NIWA_DISPATCH_HARNESS` or a config file isn't on the
 command line, so it gives `failed`. Run outside a workspace, dispatch gives
 `not-in-workspace`; free
@@ -220,8 +222,11 @@ disk under this machine's launch floor gives `disk-floor`, and
 `--skip-admission` launches anyway. An `--environment` document niwa can't
 read or use, a PATH or plugin directory in it that can't be used, and an
 `--environment` given for an agent that can't carry one give
-`environment-unusable`. Every other refusal gives `failed` with
-the message in `detail`. Standard error and the exit code are the same with
+`environment-unusable`; so does, under `[claude] leave_user_config`, a
+launch plugin list that is missing or can't be trusted, a declared plugin it
+doesn't resolve, or a copy that can't be used. Those come after the
+instance exists, and the rollback removes it. Every other refusal gives
+`failed` with the message in `detail`. Standard error and the exit code are the same with
 or without `--json`, and dispatch exits 1 for every refusal.
 
 The worker is already running by the time the document is written, so a
@@ -593,7 +598,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `detach-required` | dispatch | `--json` was given without `--detach`; dispatch created nothing |
 | `session-unknown` | dispatch | The worker was launched but niwa couldn't identify its session; the refusal's `session` names the dispatch id and the instance, which the rollback has already removed unless it said on standard error that it kept it |
 | `disk-floor` | dispatch | Free disk on the workspace's volume is under this machine's launch floor; dispatch created nothing |
-| `environment-unusable` | dispatch, resume, retask | The `--environment` document, a PATH or plugin directory it names or the launch record holds, or a declared plugin's copy can't be used, or the agent can't carry one; dispatch's rollback removes any instance it made, and resume and retask restore, launch and wake nothing |
+| `environment-unusable` | dispatch, resume, retask | The `--environment` document, a PATH or plugin directory it names or the launch record holds, or a declared plugin's copy can't be used, or the agent can't carry one; dispatch's rollback removes any instance it made, and resume and retask restore, launch, stop and wake nothing |
 | `global-config-unreadable` | workspace list, sessions | niwa's global config can't be read |
 | `global-config-invalid` | workspace list, sessions | niwa's global config doesn't parse |
 | `folder-missing` | workspace check | The folder doesn't exist or isn't a directory |

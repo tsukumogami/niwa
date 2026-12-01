@@ -18,7 +18,9 @@ the flag existed, and its launch record doesn't change either.
 ## The document
 
 `--environment` takes a file, or `-` for standard input, holding one JSON
-object:
+object. Dispatch reads standard input to its end, so use `-` with
+`--detach`: a foreground dispatch would attach the worker to input that's
+already used up.
 
 ```json
 {
@@ -78,9 +80,10 @@ retasks as it always did.
 
 ## Refusals and their reason words
 
-Every dispatch refusal comes before niwa creates anything: no instance, no
-session record, no launch record, and the workspace root is left as it was.
-The message starts with `niwa: error: --environment:` and names the field and
+Every refusal of the caller's `--environment` document comes before niwa
+creates anything: no instance, no session record, no launch record, and the
+workspace root is left as it was. (The declared-plugin refusals described
+below come after the instance exists.) The message starts with `niwa: error: --environment:` and names the field and
 the entry or directory at fault. An entry is quoted with its control
 characters escaped and cut to 80 characters, and the message never repeats
 the document. With `--detach --json`, dispatch prints one `niwa.refusal/v1`
@@ -98,7 +101,7 @@ Dispatch refuses, with `environment-unusable`:
 - a field other than `path` and `plugin_dirs`, or a field that isn't a list
   of strings;
 - an entry that is empty, relative, holds `:`, a NUL byte or a character
-  from U+0001 to U+001F or U+007F, or repeats an earlier entry in its list;
+  from U+0001 to U+001F, U+007F or U+0080 to U+009F, or repeats an earlier entry in its list;
 - a directory that doesn't exist (a dangling symlink included), isn't a
   directory, is writable by everyone, or can't be opened and listed;
 - a plugin directory with no `.claude-plugin/plugin.json`, with a manifest
@@ -172,7 +175,9 @@ apply warns about it. The file is written atomically with mode 0600, and an
 apply with the setting off removes it.
 
 Dispatch decides from the config whether to read the list, not from whether
-the file is there. For a Claude Code worker it adds a `--plugin-dir` pair for
+the file is there. The one exception is an instance state file dispatch
+can't read: the recorded setting is then unknown, so a list that is there
+counts as the setting being on. For a Claude Code worker it adds a `--plugin-dir` pair for
 each listed plugin after the caller's `plugin_dirs`. When the caller's
 `plugin_dirs` already hold a plugin with the same name, niwa's own included,
 the caller's copy wins and the listed one is left out. Each listed copy gets
