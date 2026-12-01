@@ -268,6 +268,7 @@ var dispatchRefusalPaths = []dispatchRefusalPath{
 	{where: "first read guard", wording: "niwa: error: locating niwa for the first-read guard: %w", why: "needs os.Executable to fail"},
 	{where: "launch settings", wording: "niwa: error: %w", why: "needs a dispatch profile whose settings collide with one dispatch adds"},
 	{where: "launch settings", wording: "niwa: error: internal: a launch setting was added for the %q agent, which has no settings flag", why: "an internal check no shipped declaration reaches"},
+	{where: "launch plugin directories", wording: "niwa: error: internal: plugin directories were given for the %q agent, which has no plugin directory flag", why: "an internal check: a launch environment for an agent with no plugin directory flag is refused earlier, as environment-unusable"},
 	{where: "before launch", wording: "niwa: error: dispatch %w %s", why: "needs a signal delivered before the worker is launched"},
 	{where: "capture window", wording: "niwa: error: recording the pending session capture: %w", why: "needs a write inside the instance to fail, which no seam reaches"},
 	{where: "launch", wording: "niwa: error: launching dispatch worker: %w", golden: "launch_failed"},
