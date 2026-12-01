@@ -80,7 +80,7 @@ var reasons = []Reason{
 	{"instance-in-use", "A live process is still using the instance."},
 	{"removal-gate", "The workspace's before-removal gate refused, or its setting couldn't be read."},
 	{"unpushed-work", "The instance holds unpushed work; the refusal's losses lists it."},
-	{"cleanup-incomplete", "A removal step failed partway through; the refusal's records says what happened to each record, and under --discard-unpushed its losses names the work the scan found."},
+	{"cleanup-incomplete", "A removal step failed partway through; the refusal's records says what happened to each record, and under --discard-unpushed, once the instance's removal has started, its losses names the work the scan found."},
 
 	// Stop and cleanup with --workspace.
 	{"workspace-unknown", "The workspace named with --workspace isn't in the registry, or its root isn't usable."},

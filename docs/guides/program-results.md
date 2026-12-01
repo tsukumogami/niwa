@@ -248,15 +248,21 @@ directory the way `niwa destroy` does before its first removal. A process in
 the instance at either listing refuses with `instance-in-use`; a listing that
 can't be read, a worktree that changed or can't be read again, and a job
 directory that fails its check refuse with `state-unknown`. Any of these
-refusals removes nothing. Only then does the removal run: the linked
-worktrees and the instance directory, then the agent's entry, then the session
-record. A removal step that fails stops there and refuses with
-`cleanup-incomplete`, whose `records` says what happened to each record. A
-failure removing the instance leaves the agent's entry and the session record
-in place (`not-attempted`), so the session is never left without its entry
-while its instance is still on disk. An agent entry cleanup had nothing to
-remove for reports its own outcome, `already-gone` or `not-applicable`,
-whichever step failed.
+refusals removes nothing. Only then does the removal run, in `niwa destroy`'s
+order: the agent's entry through `claude rm`, then the linked worktrees and the
+instance directory, then the session record. A removal step that fails stops
+there and refuses with `cleanup-incomplete`, whose `records` says what
+happened to each record. Right before `claude rm` runs, niwa lists the session
+again and treats a row that is running as a failed `claude rm`, so a session
+that came back after the checks keeps its instance and every record. When
+`claude rm` fails, the agent entry is `failed` and the instance and the
+session record are `not-attempted`: nothing was removed. When the instance's
+removal fails after `claude rm` removed the entry, the instance is `failed`
+and the session record is kept (`not-attempted`) for a later reap, as `niwa
+destroy` leaves it. Under `--discard-unpushed`, the refusal lists the scanned
+work only once the instance's removal has started. An agent entry cleanup had
+nothing to remove for reports its own outcome, `already-gone` or
+`not-applicable`, whichever step failed.
 
 Each `losses` entry:
 
@@ -519,7 +525,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `instance-in-use` | cleanup | A live process is still using the instance |
 | `removal-gate` | cleanup | The workspace's before-removal gate refused, or its setting couldn't be read |
 | `unpushed-work` | cleanup | The instance holds unpushed work; the refusal's `losses` lists it |
-| `cleanup-incomplete` | cleanup | A removal step failed partway through; the refusal's `records` says what happened to each record, and under `--discard-unpushed` its `losses` names the work the scan found |
+| `cleanup-incomplete` | cleanup | A removal step failed partway through; the refusal's `records` says what happened to each record, and under `--discard-unpushed`, once the instance's removal has started, its `losses` names the work the scan found |
 | `workspace-unknown` | stop, cleanup | The workspace named with `--workspace` isn't in the registry, or its root isn't usable |
 | `global-config-unreadable` | workspace list, sessions | niwa's global config can't be read |
 | `global-config-invalid` | workspace list, sessions | niwa's global config doesn't parse |

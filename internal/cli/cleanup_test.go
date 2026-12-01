@@ -1291,10 +1291,12 @@ func TestCleanupDiscardUnpushedBypassesNoOtherCheck(t *testing.T) {
 
 // A failure at each removal step stops there and refuses cleanup-incomplete:
 // that record failed, the ones before it with their outcome and the ones
-// after it not attempted. The order is the instance, then the agent entry,
-// then the session record, so a failed instance removal leaves the agent
-// entry in place and claude rm never runs. Neither claude's output nor its
-// error reaches the refusal.
+// after it not attempted. The order is niwa destroy's: the agent entry, then
+// the instance, then the session record. A failed claude rm leaves the
+// instance and the session record in place; a failed instance removal after
+// claude rm removed the entry marks the instance failed and keeps the session
+// record for a later reap. Neither claude's output nor its error reaches the
+// refusal.
 func TestCleanupStopsAtAFailedRemovalStep(t *testing.T) {
 	cases := []struct {
 		name         string
@@ -1303,18 +1305,18 @@ func TestCleanupStopsAtAFailedRemovalStep(t *testing.T) {
 		instanceGone bool
 		rmRuns       int
 	}{
-		{"the instance", failInstanceRemovalAtSecondListing, map[string]string{
-			cleanupRecordInstance:   cleanupFailed,
-			cleanupRecordAgentEntry: cleanupNotAttempted,
-			cleanupRecordSession:    cleanupNotAttempted,
-		}, false, 0},
 		{"the agent entry", func(t *testing.T, f *cleanupFixture) {
 			f.rmErr = errors.New("rm failed with a secret")
 		}, map[string]string{
-			cleanupRecordInstance:   cleanupRemoved,
 			cleanupRecordAgentEntry: cleanupFailed,
+			cleanupRecordInstance:   cleanupNotAttempted,
 			cleanupRecordSession:    cleanupNotAttempted,
-		}, true, 1},
+		}, false, 1},
+		{"the instance", failInstanceRemovalAtSecondListing, map[string]string{
+			cleanupRecordAgentEntry: cleanupRemoved,
+			cleanupRecordInstance:   cleanupFailed,
+			cleanupRecordSession:    cleanupNotAttempted,
+		}, false, 1},
 		{"the session record", func(t *testing.T, f *cleanupFixture) {
 			appendOnReapConfig(t, f.root, `command = "echo on-reap said this; exit 1"`)
 		}, map[string]string{
@@ -1365,8 +1367,8 @@ func TestCleanupStopsAtAFailedRemovalStep(t *testing.T) {
 }
 
 // failInstanceRemovalAtSecondListing makes the instance stop being one at
-// the second process listing, the last check before the first removal, so
-// its removal fails.
+// the second process listing, after the scan and before claude rm, so its
+// removal fails.
 func failInstanceRemovalAtSecondListing(t *testing.T, f *cleanupFixture) {
 	f.procs = func(n int) *removal.Listing {
 		if n == 2 {
@@ -1388,17 +1390,17 @@ func TestCleanupIncompleteListsTheDiscardedWork(t *testing.T) {
 		setup func(t *testing.T, f *cleanupFixture)
 		want  map[string]string
 	}{
-		{"claude rm fails", func(t *testing.T, f *cleanupFixture) {
-			f.rmErr = errors.New("rm failed")
-		}, map[string]string{
-			cleanupRecordInstance:   cleanupRemoved,
-			cleanupRecordAgentEntry: cleanupFailed,
+		{"the instance removal fails", failInstanceRemovalAtSecondListing, map[string]string{
+			cleanupRecordAgentEntry: cleanupRemoved,
+			cleanupRecordInstance:   cleanupFailed,
 			cleanupRecordSession:    cleanupNotAttempted,
 		}},
-		{"the instance removal fails", failInstanceRemovalAtSecondListing, map[string]string{
-			cleanupRecordInstance:   cleanupFailed,
-			cleanupRecordAgentEntry: cleanupNotAttempted,
-			cleanupRecordSession:    cleanupNotAttempted,
+		{"the session record fails", func(t *testing.T, f *cleanupFixture) {
+			appendOnReapConfig(t, f.root, `command = "exit 1"`)
+		}, map[string]string{
+			cleanupRecordAgentEntry: cleanupRemoved,
+			cleanupRecordInstance:   cleanupRemoved,
+			cleanupRecordSession:    cleanupFailed,
 		}},
 	}
 	for _, tc := range cases {
@@ -1438,8 +1440,8 @@ func TestCleanupIncompleteNamesTheDiscardedWorkWithoutJSON(t *testing.T) {
 		setup func(t *testing.T, f *cleanupFixture)
 		verb  string
 	}{
-		{"claude rm fails", func(t *testing.T, f *cleanupFixture) {
-			f.rmErr = errors.New("rm failed")
+		{"the session record fails", func(t *testing.T, f *cleanupFixture) {
+			appendOnReapConfig(t, f.root, `command = "exit 1"`)
 		}, cleanupVerbDiscarded},
 		{"the instance removal fails", failInstanceRemovalAtSecondListing, cleanupVerbMaybeGone},
 	}
@@ -1487,7 +1489,113 @@ func TestCleanupIncompleteWithoutDiscardListsNoWork(t *testing.T) {
 	}
 }
 
-// An agent entry already gone keeps its outcome when an earlier removal step
+// A claude rm that fails comes before any other removal, so under
+// --discard-unpushed the refusal names no work as discarded: the instance,
+// its work and the session record are all still there.
+func TestCleanupFailedClaudeRmDiscardsNothing(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	clone := cleanupCloneInto(t, f.inst)
+	notes := filepath.Join(clone, "notes.txt")
+	writeTestFile(t, notes, "not committed\n")
+	f.rmErr = errors.New("rm failed")
+
+	out, _, err := f.run(t, "--json", "--discard-unpushed", tgtAlpha.sessionID)
+	_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupIncomplete)
+	if doc.Losses != nil {
+		t.Errorf("refusal losses = %+v, want none before the instance's removal started", doc.Losses)
+	}
+	got := cleanupOutcomes(doc.Records)
+	for name, outcome := range map[string]string{
+		cleanupRecordAgentEntry: cleanupFailed,
+		cleanupRecordInstance:   cleanupNotAttempted,
+		cleanupRecordSession:    cleanupNotAttempted,
+	} {
+		if got[name] != outcome {
+			t.Errorf("record %s = %q, want %q (records %+v)", name, got[name], outcome, doc.Records)
+		}
+	}
+	if _, err := os.Lstat(notes); err != nil {
+		t.Errorf("the unpushed work is gone after a failed claude rm: %v", err)
+	}
+	if _, err := workspace.ReadSessionMapping(f.root, tgtAlpha.sessionID); err != nil {
+		t.Errorf("the session record is gone after a failed claude rm: %v", err)
+	}
+
+	_, _, err = f.run(t, "--discard-unpushed", tgtAlpha.sessionID)
+	if losses := cleanupRefusalLosses(t, err); len(losses) != 0 {
+		t.Errorf("human refusal losses = %+v, want none", losses)
+	}
+	if wr := tgtRefusal(t, err); wr.Detail != wr.DocDetail {
+		t.Errorf("human text %q, want the sentence %q alone", wr.Detail, wr.DocDetail)
+	}
+}
+
+// A session that reads running again by the time claude rm runs is refused
+// by the guarded claude rm itself, which lists the sessions right before the
+// call, and since claude rm is the first removal, nothing is destroyed: the
+// instance, its work, the agent's job record and the session record stay.
+// The fixture's checks all pass on a stopped row; the row turns running at
+// the second process listing, the last listing of the checks.
+func TestCleanupRefusesARunningRowAtClaudeRm(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	clone := cleanupCloneInto(t, f.inst)
+	notes := filepath.Join(clone, "notes.txt")
+	writeTestFile(t, notes, "not committed\n")
+
+	// The real guarded claude rm, so its own listing decides. It refuses
+	// the running row before it vets anything or runs claude.
+	removeClaudeSessionFunc = realRemoveClaudeSession
+	turned, listedAfter := false, 0
+	list := listClaudeSessionsFunc
+	listClaudeSessionsFunc = func(ctx context.Context) ([]claudeSessionRow, error) {
+		if turned {
+			listedAfter++
+		}
+		return list(ctx)
+	}
+	f.procs = func(n int) *removal.Listing {
+		if n == 2 {
+			f.rows = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+			turned = true
+		}
+		return &removal.Listing{}
+	}
+
+	out, _, err := f.run(t, "--json", "--discard-unpushed", tgtAlpha.sessionID)
+	_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupIncomplete)
+	if listedAfter != 1 {
+		t.Fatalf("the sessions were listed %d times after the row turned running, want once, by the guard", listedAfter)
+	}
+	got := cleanupOutcomes(doc.Records)
+	for name, outcome := range map[string]string{
+		cleanupRecordAgentEntry: cleanupFailed,
+		cleanupRecordInstance:   cleanupNotAttempted,
+		cleanupRecordSession:    cleanupNotAttempted,
+	} {
+		if got[name] != outcome {
+			t.Errorf("record %s = %q, want %q (records %+v)", name, got[name], outcome, doc.Records)
+		}
+	}
+	if doc.Losses != nil {
+		t.Errorf("refusal losses = %+v, want none: nothing was removed", doc.Losses)
+	}
+	if _, err := os.Lstat(filepath.Join(f.inst, ".niwa", "instance.json")); err != nil {
+		t.Errorf("the instance is gone after the guard refused: %v", err)
+	}
+	if _, err := os.Lstat(notes); err != nil {
+		t.Errorf("the unpushed work is gone after the guard refused: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(f.jobs, tgtAlpha.sessionID[:8], "state.json")); err != nil {
+		t.Errorf("the agent's job record is gone after the guard refused: %v", err)
+	}
+	if _, err := workspace.ReadSessionMapping(f.root, tgtAlpha.sessionID); err != nil {
+		t.Errorf("the session record is gone after the guard refused: %v", err)
+	}
+}
+
+// An agent entry already gone keeps its outcome when a later removal step
 // fails: the refusal reports it already-gone, not not-attempted.
 func TestCleanupIncompleteReportsAnAgentEntryAlreadyGone(t *testing.T) {
 	f := newCleanupFixture(t)
@@ -1682,7 +1790,7 @@ func TestCleanupVetsOnlyTheEntryClaudeRmRemoves(t *testing.T) {
 
 // A stopped session's instance directory, session record and agent entry
 // are all removed; claude rm runs once, with the short id the record holds
-// and never the target as given, after the instance directory is gone and
+// and never the target as given, while the instance is still there and
 // before the session record goes. The launch record is kept.
 func TestCleanupRemovesAStoppedSession(t *testing.T) {
 	f := newCleanupFixture(t)
@@ -1691,8 +1799,8 @@ func TestCleanupRemovesAStoppedSession(t *testing.T) {
 		t.Fatalf("no session record before the run: %v", err)
 	}
 	f.rmHook = func() {
-		if _, err := os.Lstat(f.inst); !errors.Is(err, fs.ErrNotExist) {
-			t.Errorf("claude rm ran while the instance directory was still there (%v)", err)
+		if _, err := os.Lstat(filepath.Join(f.inst, ".niwa", "instance.json")); err != nil {
+			t.Errorf("claude rm ran after the instance was removed: %v", err)
 		}
 		if _, err := workspace.ReadSessionMapping(f.root, tgtAlpha.sessionID); err != nil {
 			t.Errorf("claude rm ran after the session record was removed: %v", err)

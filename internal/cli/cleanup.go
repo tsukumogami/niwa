@@ -98,9 +98,11 @@ nothing removed. When the agent's entry is to go through claude rm, the
 session's job directory is then checked the way niwa destroy checks it, and
 one that fails the check refuses with nothing removed too.
 
-Only once every check has passed does the removal run: the linked worktrees
-and the instance directory, then the agent's entry, then the session record,
-which the workspace's on-reap command settles. A removal step that fails
+Only once every check has passed does the removal run, in niwa destroy's
+order: the agent's entry through claude rm, which lists the session again
+and refuses one that is running, then the linked worktrees and the instance
+directory, then the session record, which the workspace's on-reap command
+settles. A removal step that fails
 stops there, and the refusal says what happened to each record and, under
 --discard-unpushed once the instance's removal has started, lists the work
 the scan found, which may already be gone. The launch
@@ -482,12 +484,13 @@ func cleanupSharedCheck(c sessionCandidate, target string) ([]string, error) {
 // fresh status taken), a second process listing and, when claude rm is to
 // remove the agent's entry, the job-directory vet on the row it will act on,
 // through cc. A check that refuses removes nothing. Only once every check has
-// passed does the removal run: the linked worktrees and the instance
-// directory, then the agent's entry through the guarded claude rm, then the
-// session record. A removal step that fails stops there and refuses
-// cleanup-incomplete, with every record's outcome and, when --discard-unpushed
-// was given and the removal of the worktrees and the instance directory had
-// started, the unpushed work the scan found.
+// passed does the removal run: the agent's entry through the guarded claude
+// rm, which refuses a session that is running again, then the linked
+// worktrees and the instance directory, then the session record. A removal
+// step that fails stops there and refuses cleanup-incomplete, with every
+// record's outcome and, when --discard-unpushed was given and the removal of
+// the worktrees and the instance directory had started, the unpushed work the
+// scan found.
 func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, target string, p cleanupPlan, errOut io.Writer) (cleanupResult, error) {
 	refuse := func(state, format string, args ...any) (cleanupResult, error) {
 		return cleanupResult{}, workerRefuse(verbCleanup, target, state, format, args...)
@@ -561,8 +564,9 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 
 	// The job-directory vet claude rm makes, run here as destroy and the pass
 	// run it before their first removal, so a job directory that fails it
-	// refuses with nothing removed rather than after the instance is gone.
-	// claude rm still vets the directory again right before its call.
+	// refuses with every check's refusal word and nothing removed. claude rm
+	// still lists the session and vets the directory again right before its
+	// call.
 	if p.removeEntry {
 		row := claudeSessionRow{ID: c.ShortID, SessionID: c.SessionID}
 		if err := cleanupVetFunc(ctx, cc, []claudeSessionRow{row}); err != nil {
@@ -573,7 +577,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	// The three records the removal acts on, each starting from what the
 	// checks already know: an agent entry claude rm won't remove has its
 	// outcome (already-gone or not-applicable) from the start, so a failure
-	// at an earlier step reports it as it is rather than as not attempted.
+	// at a later step reports it as it is rather than as not attempted.
 	entry := clidoc.RecordOutcome{Name: cleanupRecordAgentEntry, Outcome: cleanupNotAttempted}
 	if !p.removeEntry {
 		entry.Outcome = p.entryOutcome
@@ -585,27 +589,45 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	}
 
 	// incomplete refuses cleanup-incomplete with failed marked failed. It
-	// lists losses as they stand: the unpushed-work refusal above means
-	// losses is empty here unless --discard-unpushed was given, and it is
-	// empty too when the instance wasn't on disk, while every call comes
-	// after the removal of the worktrees and the instance directory has
-	// started. So when it lists any work, that work may already be gone, and
-	// no other document names it. The human lines say it was discarded once
-	// the instance is removed, and that it may have been before.
+	// lists losses only once the removal of the worktrees and the instance
+	// directory has started: before that the work is still there, and the
+	// refusal names nothing as discarded. The unpushed-work refusal above
+	// means losses is empty here unless --discard-unpushed was given, and it
+	// is empty too when the instance wasn't on disk. So when it lists any
+	// work, that work may already be gone, and no other document names it.
+	// The human lines say it was discarded once the instance is removed, and
+	// that it may have been when its removal failed.
 	incomplete := func(failed *clidoc.RecordOutcome, reason string) (cleanupResult, error) {
 		failed.Outcome = cleanupFailed
 		failed.Reason = reason
 		detail := fmt.Sprintf("cleanup stopped at the %s: %s", failed.Name, reason)
-		verb := cleanupVerbMaybeGone
-		if instance.Outcome == cleanupRemoved {
+		listed, verb := losses, cleanupVerbMaybeGone
+		switch instance.Outcome {
+		case cleanupNotAttempted:
+			listed = nil
+		case cleanupRemoved:
 			verb = cleanupVerbDiscarded
 		}
-		return cleanupResult{}, cleanupRefuseWith(target, cleanupIncomplete, detail, verb, losses, records())
+		return cleanupResult{}, cleanupRefuseWith(target, cleanupIncomplete, detail, verb, listed, records())
 	}
 
-	// The worktrees, already rechecked, and the instance directory come
-	// first, so a removal there that fails leaves the agent's entry and the
-	// session record in place with the instance.
+	// The agent's entry comes first, as niwa destroy and the reap pass remove
+	// it: the guarded claude rm lists the session again right before it runs
+	// and refuses a row that is running, so a session that came back after
+	// the checks keeps its instance and everything else. claude rm takes the
+	// short id the session record holds, never the target as given; its
+	// output is never shown.
+	if p.removeEntry {
+		if _, err := removeClaudeSessionFunc(withRemovalSession(ctx, c.SessionID), c.ShortID); err != nil {
+			return incomplete(&entry, fmt.Sprintf("claude rm %s didn't remove the session's entry, so nothing else was removed", c.ShortID))
+		}
+		entry.Outcome = cleanupRemoved
+	}
+
+	// The worktrees, already rechecked, and the instance directory. A removal
+	// here that fails after claude rm removed the entry is reported as niwa
+	// destroy reports it: the instance failed, and the session record kept
+	// for a later reap.
 	if p.onDisk {
 		if err := worktrees.removeChecked(errOut); err != nil {
 			return incomplete(&instance, "a worktree in the instance couldn't be removed, so the instance was kept")
@@ -616,15 +638,6 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		instance.Outcome = cleanupRemoved
 	} else {
 		instance.Outcome = cleanupAlreadyGone
-	}
-
-	// The agent's entry. claude rm takes the short id the session record
-	// holds, never the target as given; its output is never shown.
-	if p.removeEntry {
-		if _, err := removeClaudeSessionFunc(withRemovalSession(ctx, c.SessionID), c.ShortID); err != nil {
-			return incomplete(&entry, fmt.Sprintf("claude rm %s didn't remove the session's entry", c.ShortID))
-		}
-		entry.Outcome = cleanupRemoved
 	}
 
 	// The session record, settled by the workspace's on-reap command.
