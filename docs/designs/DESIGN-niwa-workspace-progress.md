@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Proposed
+status: Accepted
 problem: |
   niwa's create pipeline is one linear function shared by `niwa create`,
   `niwa apply`, the instance hook and dispatch. It cancels every clone on the
@@ -39,7 +39,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context and Problem Statement
 
