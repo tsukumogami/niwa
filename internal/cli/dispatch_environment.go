@@ -124,14 +124,17 @@ func declaredPluginsUnusable(format string, args ...any) error {
 //
 // Each listed copy gets the checks a caller's plugin directory gets (an
 // absolute path, a directory that isn't writable by everyone, a manifest
-// naming that plugin) and must sit under the instance or under the workspace
-// root's managed marketplace copies, where a repo: marketplace's plugins
-// live. The containment test is on the path as written, so a copy reached
-// through a link into the host plugin store under ~/.niwa, which is how a
-// shared marketplace appears in an instance, is accepted. A list that is missing, can't be trusted, or holds
+// naming that plugin) and must sit under the instance, or in the workspace
+// root's managed copy of one of the instance's repos, where a repo:
+// marketplace's plugins live (see underManagedMarketplace; instanceRepos is
+// nil when the instance state can't be read, and then no managed copy is
+// accepted). The test against the instance is on the path as written, so a
+// copy reached through a link into the host plugin store under ~/.niwa,
+// which is how a shared marketplace appears in an instance, is accepted. A
+// list that is missing, can't be trusted, or holds
 // an unresolved plugin refuses the launch, naming the plugin where there is
 // one. Every refusal is an *errEnvironmentUnusable.
-func mergeDeclaredPlugins(callerEnv *launchEnvironment, instancePath string) (*launchEnvironment, error) {
+func mergeDeclaredPlugins(callerEnv *launchEnvironment, instancePath string, instanceRepos map[string]bool) (*launchEnvironment, error) {
 	lp, err := workspace.ReadLaunchPlugins(instancePath)
 	if err != nil {
 		return nil, declaredPluginsUnusable("%v", err)
@@ -167,8 +170,8 @@ func mergeDeclaredPlugins(callerEnv *launchEnvironment, instancePath string) (*l
 		if err := checkEnvironmentEntry("root", p.Root); err != nil {
 			return nil, declaredPluginsUnusable("plugin %s: %v", quoteEntry(p.Name), err)
 		}
-		if !underInstance(instancePath, p.Root) && !underManagedMarketplaces(instancePath, p.Root) {
-			return nil, declaredPluginsUnusable("plugin %s: its copy %s is outside the instance and the workspace's marketplace copies", quoteEntry(p.Name), quoteEntry(p.Root))
+		if !underInstance(instancePath, p.Root) && !underManagedMarketplace(instancePath, p.Root, instanceRepos) {
+			return nil, declaredPluginsUnusable("plugin %s: its copy %s is outside the instance and the workspace's managed copies of its repos", quoteEntry(p.Name), quoteEntry(p.Root))
 		}
 		if err := checkEnvironmentDir(p.Root); err != nil {
 			return nil, declaredPluginsUnusable("plugin %s: its copy %s %v", quoteEntry(p.Name), quoteEntry(p.Root), err)
@@ -211,14 +214,47 @@ func underInstance(instancePath, path string) bool {
 	return err == nil && withinDir(resolved, path)
 }
 
-// underManagedMarketplaces reports whether path sits under the managed
-// marketplace copies at the workspace root holding the instance, compared as
-// written. Apply lists a repo: marketplace's plugins there, since niwa keeps
-// one copy of each such repo for the whole workspace rather than one per
-// instance.
-func underManagedMarketplaces(instancePath, path string) bool {
+// underManagedMarketplace reports whether path is in the workspace root's
+// managed copy of one of the instance's repos. Apply lists a repo:
+// marketplace's plugins there, since niwa keeps one copy of each such repo
+// for the whole workspace rather than one per instance. Every condition must
+// hold:
+//
+//   - the instance's parent is a workspace root, whose managed copies live
+//     under <root>/.niwa/marketplaces;
+//   - path is clean as written, so no "." or ".." element and no doubled
+//     separator;
+//   - as written, path is <root>/.niwa/marketplaces/<repo>/current or below
+//     it, with <repo> one of instanceRepos;
+//   - with every link resolved, path lies inside that repo's own checkouts
+//     directory, <root>/.niwa/marketplaces/<repo>/checkouts, resolved too, so
+//     neither the current link nor anything below it can lead elsewhere.
+func underManagedMarketplace(instancePath, path string, instanceRepos map[string]bool) bool {
 	root := workspace.InstanceManagedMarketplacesRoot(filepath.Clean(instancePath))
-	return root != "" && withinDir(root, filepath.Clean(path))
+	if root == "" || path != filepath.Clean(path) {
+		return false
+	}
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return false
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	if len(parts) < 2 || parts[1] != workspace.ManagedMarketplaceCurrentLink {
+		return false
+	}
+	repo := parts[0]
+	if repo == "." || repo == ".." || !instanceRepos[repo] {
+		return false
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false
+	}
+	checkouts, err := filepath.EvalSymlinks(filepath.Join(root, repo, workspace.ManagedMarketplaceCheckoutsDir))
+	if err != nil {
+		return false
+	}
+	return resolved != checkouts && withinDir(checkouts, resolved)
 }
 
 // withinDir reports whether path is dir or lies below it, both clean.

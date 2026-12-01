@@ -61,7 +61,7 @@ func TestMergeDeclaredPlugins_AfterTheCallers(t *testing.T) {
 	callerPath := envTestDir(t, t.TempDir(), "bin")
 	caller := &launchEnvironment{PathDirs: []string{callerPath}, PluginDirs: []string{callerPlugin}, PluginNames: []string{"mine"}}
 
-	got, err := mergeDeclaredPlugins(caller, inst)
+	got, err := mergeDeclaredPlugins(caller, inst, nil)
 	if err != nil {
 		t.Fatalf("mergeDeclaredPlugins: %v", err)
 	}
@@ -83,7 +83,7 @@ func TestMergeDeclaredPlugins_WithoutACallerEnvironment(t *testing.T) {
 	inst, demo, niwa := declaredTestInstance(t)
 	writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "demo", Root: demo}, {Name: "niwa", Root: niwa}}, nil)
 
-	got, err := mergeDeclaredPlugins(nil, inst)
+	got, err := mergeDeclaredPlugins(nil, inst, nil)
 	if err != nil {
 		t.Fatalf("mergeDeclaredPlugins: %v", err)
 	}
@@ -109,7 +109,7 @@ func TestMergeDeclaredPlugins_CallersNameWins(t *testing.T) {
 	callerNiwa := envTestPluginDir(t, t.TempDir(), "niwa", "niwa")
 	caller := &launchEnvironment{PluginDirs: []string{callerDemo, callerNiwa}, PluginNames: []string{"demo", "niwa"}}
 
-	got, err := mergeDeclaredPlugins(caller, inst)
+	got, err := mergeDeclaredPlugins(caller, inst, nil)
 	if err != nil {
 		t.Fatalf("mergeDeclaredPlugins: %v", err)
 	}
@@ -135,7 +135,7 @@ func TestMergeDeclaredPlugins_StoreLinkedCopy(t *testing.T) {
 	demo := filepath.Join(link, "plugins", "demo")
 	writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "demo", Root: demo}, {Name: "niwa", Root: niwa}}, nil)
 
-	got, err := mergeDeclaredPlugins(nil, inst)
+	got, err := mergeDeclaredPlugins(nil, inst, nil)
 	if err != nil {
 		t.Fatalf("mergeDeclaredPlugins: %v", err)
 	}
@@ -144,25 +144,126 @@ func TestMergeDeclaredPlugins_StoreLinkedCopy(t *testing.T) {
 	}
 }
 
-// TestMergeDeclaredPlugins_ManagedMarketplaceCopy checks a copy under the
-// workspace root's managed marketplace copies, where apply lists a repo:
-// marketplace's plugins, is accepted for an instance of that workspace, and
-// refused when the instance's parent isn't a workspace root.
+// TestMergeDeclaredPlugins_ManagedMarketplaceCopy checks the one place
+// outside the instance a declared copy may be: the workspace root's managed
+// copy of one of the instance's repos, at
+// <root>/.niwa/marketplaces/<repo>/current, resolving into that repo's own
+// checkouts. Every other path is refused, whether it differs as written or
+// only once its links are resolved.
 func TestMergeDeclaredPlugins_ManagedMarketplaceCopy(t *testing.T) {
-	for _, tc := range []struct {
-		name        string
-		holdsState  bool
+	mkt := map[string]bool{"mkt": true}
+	cases := []struct {
+		name string
+		// notRoot leaves the workspace config out of the instance's parent.
+		notRoot bool
+		repos   map[string]bool
+		// copyPath prepares and returns the path the list names, given the
+		// workspace root and the managed copy of "mkt".
+		copyPath    func(t *testing.T, root, market string) string
 		wantRefusal bool
 	}{
-		{name: "workspace root", holdsState: true},
-		{name: "not a workspace root", holdsState: false, wantRefusal: true},
-	} {
+		{
+			name:  "the managed copy of an instance repo",
+			repos: mkt,
+			copyPath: func(t *testing.T, _, market string) string {
+				return filepath.Join(market, "current", "plugins", "demo")
+			},
+		},
+		{
+			name:    "parent isn't a workspace root",
+			notRoot: true,
+			repos:   mkt,
+			copyPath: func(t *testing.T, _, market string) string {
+				return filepath.Join(market, "current", "plugins", "demo")
+			},
+			wantRefusal: true,
+		},
+		{
+			name:  "repo the instance doesn't have",
+			repos: map[string]bool{"other": true},
+			copyPath: func(t *testing.T, _, market string) string {
+				return filepath.Join(market, "current", "plugins", "demo")
+			},
+			wantRefusal: true,
+		},
+		{
+			name:  "instance state unreadable",
+			repos: nil,
+			copyPath: func(t *testing.T, _, market string) string {
+				return filepath.Join(market, "current", "plugins", "demo")
+			},
+			wantRefusal: true,
+		},
+		{
+			name:  "sibling instance under the workspace root",
+			repos: mkt,
+			copyPath: func(t *testing.T, root, _ string) string {
+				return envTestPluginDir(t, root, filepath.Join("other-inst", "tools", "mkt", "plugins", "demo"), "demo")
+			},
+			wantRefusal: true,
+		},
+		{
+			name:  "elsewhere in the workspace root's .niwa",
+			repos: mkt,
+			copyPath: func(t *testing.T, root, _ string) string {
+				return envTestPluginDir(t, root, filepath.Join(".niwa", "plugins", "demo"), "demo")
+			},
+			wantRefusal: true,
+		},
+		{
+			name:  "dot-dot out of the managed copy",
+			repos: mkt,
+			copyPath: func(t *testing.T, root, market string) string {
+				envTestPluginDir(t, root, filepath.Join(".niwa", "marketplaces", "other", "plugins", "demo"), "demo")
+				return market + string(filepath.Separator) + filepath.Join("current", "..", "..", "other", "plugins", "demo")
+			},
+			wantRefusal: true,
+		},
+		{
+			name:  "a checkout named directly, not through current",
+			repos: mkt,
+			copyPath: func(t *testing.T, _, market string) string {
+				return filepath.Join(market, "checkouts", "abc123", "plugins", "demo")
+			},
+			wantRefusal: true,
+		},
+		{
+			name:  "current linked outside the checkouts",
+			repos: mkt,
+			copyPath: func(t *testing.T, _, market string) string {
+				elsewhere := t.TempDir()
+				envTestPluginDir(t, elsewhere, filepath.Join("plugins", "demo"), "demo")
+				current := filepath.Join(market, "current")
+				if err := os.Remove(current); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(elsewhere, current); err != nil {
+					t.Fatal(err)
+				}
+				return filepath.Join(current, "plugins", "demo")
+			},
+			wantRefusal: true,
+		},
+		{
+			name:  "plugin directory linked outside the checkouts",
+			repos: mkt,
+			copyPath: func(t *testing.T, _, market string) string {
+				outside := envTestPluginDir(t, t.TempDir(), "demo", "demo")
+				if err := os.Symlink(outside, filepath.Join(market, "checkouts", "abc123", "plugins", "linked")); err != nil {
+					t.Fatal(err)
+				}
+				return filepath.Join(market, "current", "plugins", "linked")
+			},
+			wantRefusal: true,
+		},
+	}
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			if err := os.MkdirAll(filepath.Join(root, workspace.StateDir), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if tc.holdsState {
+			if !tc.notRoot {
 				if err := os.WriteFile(filepath.Join(root, workspace.StateDir, workspace.WorkspaceConfigFile), []byte("[workspace]\nname = \"w\"\n"), 0o644); err != nil {
 					t.Fatal(err)
 				}
@@ -172,7 +273,7 @@ func TestMergeDeclaredPlugins_ManagedMarketplaceCopy(t *testing.T) {
 			if err := os.Symlink(filepath.Join(market, "checkouts", "abc123"), filepath.Join(market, "current")); err != nil {
 				t.Fatal(err)
 			}
-			demo := filepath.Join(market, "current", "plugins", "demo")
+			demo := tc.copyPath(t, root, market)
 
 			inst := filepath.Join(root, "inst")
 			if err := os.MkdirAll(filepath.Join(inst, workspace.StateDir), 0o755); err != nil {
@@ -181,7 +282,7 @@ func TestMergeDeclaredPlugins_ManagedMarketplaceCopy(t *testing.T) {
 			niwa := envTestPluginDir(t, inst, filepath.Join(".niwa", "plugin", "niwa"), "niwa")
 			writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "demo", Root: demo}, {Name: "niwa", Root: niwa}}, nil)
 
-			got, err := mergeDeclaredPlugins(nil, inst)
+			got, err := mergeDeclaredPlugins(nil, inst, tc.repos)
 			if tc.wantRefusal {
 				if err == nil || !strings.Contains(err.Error(), "is outside the instance") {
 					t.Fatalf("mergeDeclaredPlugins = %+v, %v; want the outside-the-instance refusal", got, err)
@@ -293,7 +394,7 @@ func TestMergeDeclaredPlugins_Refusals(t *testing.T) {
 			writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "demo", Root: demo}, {Name: "niwa", Root: niwa}}, nil)
 			tc.setup(t, inst, demo, niwa)
 
-			got, err := mergeDeclaredPlugins(nil, inst)
+			got, err := mergeDeclaredPlugins(nil, inst, nil)
 			if err == nil {
 				t.Fatalf("mergeDeclaredPlugins = %+v, want a refusal", got)
 			}

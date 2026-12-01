@@ -919,7 +919,14 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	}
 	launchEnv := callerEnv
 	if spec.Flags.PluginDir != "" && leaveUserConfig {
-		merged, err := mergeDeclaredPlugins(callerEnv, instancePath)
+		var instanceRepos map[string]bool
+		if stateErr == nil {
+			instanceRepos = make(map[string]bool, len(state.Repos))
+			for name := range state.Repos {
+				instanceRepos[name] = true
+			}
+		}
+		merged, err := mergeDeclaredPlugins(callerEnv, instancePath, instanceRepos)
 		if err != nil {
 			return err
 		}

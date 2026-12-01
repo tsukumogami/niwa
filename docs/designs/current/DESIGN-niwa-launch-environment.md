@@ -369,9 +369,12 @@ file of its own were both open.
 apply only when the setting is on, and removed by apply when it's off. It
 gets the launch record's protections: written at 0600, checked for owner and
 mode on read, every root required, as written, to sit under the instance
-root or the workspace root's `.niwa/marketplaces/` (a link there may point
-into niwa's own store under `~/.niwa`, so the check doesn't resolve links),
-and each root's manifest required to name the plugin the file says it is.
+root (a link there may point into niwa's own store under `~/.niwa`, so that
+check doesn't resolve links) or in the workspace root's managed copy of one
+of the instance's repos (exactly `.niwa/marketplaces/<repo>/current` or
+below, clean as written, and with links resolved inside that repo's own
+`checkouts`), and each root's manifest required to name the plugin the file
+says it is.
 Every copy already lives in one of the two: niwa's own at
 `.niwa/plugin/niwa` and a github marketplace's under the instance's
 `.niwa/`, and a `repo:` marketplace in the workspace root's managed copy of

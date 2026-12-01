@@ -83,6 +83,14 @@ func instanceMarketplaceIndex(instanceRoot string, repoIndex map[string]string) 
 	return managedMarketplaceIndex(workspaceRoot, repoIndex)
 }
 
+// ManagedMarketplaceCurrentLink and ManagedMarketplaceCheckoutsDir name the
+// current link and the checkouts directory inside a managed copy, for a
+// caller that checks a path against that layout.
+const (
+	ManagedMarketplaceCurrentLink  = managedCurrentLink
+	ManagedMarketplaceCheckoutsDir = managedCheckoutsDir
+)
+
 // InstanceManagedMarketplacesRoot is the directory holding the managed
 // marketplace copies an instance at instanceRoot reads its repo: marketplaces
 // from, <workspace root>/.niwa/marketplaces. It is empty when the instance's

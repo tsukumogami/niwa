@@ -188,8 +188,13 @@ each listed plugin after the caller's `plugin_dirs`. When the caller's
 the caller's copy wins and the listed one is left out. Each listed copy gets
 the checks a caller's plugin directory gets: a directory that isn't writable
 by everyone, with a manifest naming that plugin. It also has to sit under the
-instance, or under the workspace root's `.niwa/marketplaces/`, where niwa
-keeps the one copy of a `repo:` marketplace that every instance shares. A copy
+instance, or in the one copy of a `repo:` marketplace that niwa keeps at the
+workspace root for every instance to share. That second place is exact: the
+path has to be `.niwa/marketplaces/<repo>/current` under the workspace root
+or below it, written with no `.` or `..` element, `<repo>` has to be one of
+the instance's repos, and with its links resolved the path has to land inside
+that repo's own `checkouts` directory there. Without a readable instance
+state, only the instance itself counts. A copy
 that reaches the host plugin store under `~/.niwa` through a link, as a shared
 marketplace does, still counts as under the instance.
 
