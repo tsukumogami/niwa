@@ -53,18 +53,18 @@ func workspaceUnknown(value, format string, args ...any) error {
 // of which may be missing. The identity fields take the session record's
 // value and fall back to the launch record's.
 type sessionCandidate struct {
-	SessionID     string
-	DispatchID    string
-	SessionName   string
+	SessionID   string
+	DispatchID  string
+	SessionName string
 	// ShortID is the handle the session record holds for the session, the
 	// string the agent's own verbs accept. A session with no session record
 	// has none.
-	ShortID       string
-	InstanceName  string
+	ShortID      string
+	InstanceName string
 	// InstancePath is the canonical workspace root joined with InstanceName.
 	// It is never copied from a record, and it is empty when InstanceName
 	// isn't a single path element.
-	InstancePath  string
+	InstancePath string
 	// WorkspaceRoot is the canonical workspace root.
 	WorkspaceRoot string
 	Agent         string
@@ -74,7 +74,7 @@ type sessionCandidate struct {
 	// Launch is the launch record, nil when there is none. For the candidate
 	// resolveSessionTarget returns, it has been read a second time, strictly
 	// (ReadLaunchRecordChecked).
-	Launch  *workspace.LaunchRecord
+	Launch *workspace.LaunchRecord
 }
 
 // resolveSessionTarget finds the one session arg names in the workspace at
@@ -249,7 +249,9 @@ func matchSessionCandidates(canonRoot string, candidates []sessionCandidate, arg
 	}
 	classes := []func(sessionCandidate) bool{
 		func(c sessionCandidate) bool { return c.InstancePath != "" && c.InstanceName == arg },
-		func(c sessionCandidate) bool { return c.InstancePath != "" && pathName != "" && c.InstanceName == pathName },
+		func(c sessionCandidate) bool {
+			return c.InstancePath != "" && pathName != "" && c.InstanceName == pathName
+		},
 		func(c sessionCandidate) bool { return c.SessionID == arg },
 		func(c sessionCandidate) bool { return c.SessionName == arg },
 		func(c sessionCandidate) bool { return c.ShortID == arg },
