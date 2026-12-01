@@ -254,7 +254,7 @@ var dispatchRefusalPaths = []dispatchRefusalPath{
 	{where: "brief file", wording: "niwa: error: %w", why: "quotes the brief reader's error, which carries the operating system's text"},
 	{where: "first read", wording: "niwa: error: --first-read 0: the count of lines must be 1 or more", golden: "first_read_zero"},
 	{where: "first read", wording: "niwa: error: %w", golden: "first_read_without_brief"},
-	{where: "launch environment", wording: "niwa: error: --environment needs a file, or \"-\" for standard input", why: "a usage refusal for an empty value, given as --environment= or --environment \"\"; it is a flag-value check like the others that give usage"},
+	{where: "launch environment", wording: "niwa: error: --environment needs a file, or \"-\" for standard input", why: "a usage refusal for an empty value, given as --environment= or --environment \"\"; TestDispatchJSONEmptyEnvironmentIsUsage pins its text, its word and that nothing is created"},
 	{where: "launch environment", wording: "niwa: error: --environment: ...", why: "the --environment document's, its directories' and the agent's checks, built in dispatch_environment.go; the launch-environment unit tests and functional scenarios pin each one"},
 	{where: "instance token", wording: "niwa: error: generating instance name: %w", golden: "token_randomness_failed"},
 	{where: "dispatch id", wording: "niwa: error: generating the dispatch id: %w", golden: "dispatch_id_randomness_failed"},

@@ -463,6 +463,44 @@ func TestDispatchJSONProfileCombinationIsUsage(t *testing.T) {
 	}
 }
 
+// An empty --environment value is a command-line error, so under --json it
+// refuses with usage before anything is provisioned, and standard error and
+// the exit code are what the same run prints without the flag.
+func TestDispatchJSONEmptyEnvironmentIsUsage(t *testing.T) {
+	c := dispatchGoldenCase{name: "environment_empty", args: []string{"--detach", "--environment=", "do a thing"}}
+	_, _, flagless, err := runDispatchGoldenCase(t, c)
+	var dr *dispatchRefusal
+	if !errors.As(err, &dr) || dr.reason != clidoc.ReasonUsage {
+		t.Fatalf("error %T %v isn't a usage refusal", err, err)
+	}
+	_, f, got, err := runDispatchGoldenCase(t, c, "--json")
+	if !errors.As(err, &dr) || dr.reason != clidoc.ReasonUsage {
+		t.Fatalf("error %T %v under --json isn't a usage refusal", err, err)
+	}
+	exit, stdout, stderr := splitDispatchGolden(t, got)
+	wantExit, wantStdout, wantStderr := splitDispatchGolden(t, flagless)
+	if wantStdout != "" {
+		t.Errorf("the flagless run printed a report: %q", wantStdout)
+	}
+	if exit != wantExit || exit != "exit: 1" {
+		t.Errorf("%s, want %s", exit, wantExit)
+	}
+	if stderr != wantStderr {
+		t.Errorf("stderr under --json:\n%s\nwant the flagless stderr:\n%s", stderr, wantStderr)
+	}
+	const want = `niwa: error: --environment needs a file, or "-" for standard input`
+	if !strings.HasSuffix(stderr, want+"\n") {
+		t.Errorf("stderr doesn't end with the empty-value refusal: %q", stderr)
+	}
+	doc := decodeRefusal(t, []byte(stdout))
+	if doc.Command != verbDispatch || doc.Reason != clidoc.ReasonUsage || doc.Detail != want || len(doc.Request) != 0 {
+		t.Errorf("refusal = %+v, want command dispatch, reason usage, the refusal as detail and an empty request", doc)
+	}
+	if f.provisionCalled != 0 || f.launchCalled != 0 {
+		t.Errorf("provisioned %d and launched %d times; want nothing", f.provisionCalled, f.launchCalled)
+	}
+}
+
 // firstReadIsUsage names resolveFirstRead's command-line refusals and none of
 // the others.
 func TestFirstReadIsUsage(t *testing.T) {

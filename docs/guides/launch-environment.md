@@ -103,15 +103,15 @@ Dispatch refuses, with `environment-unusable`:
 - a document over 64 KiB;
 - anything but one JSON object: invalid JSON, an array or another value, or
   more than one value;
-- a field other than `path` and `plugin_dirs`, or a field that isn't a list
-  of strings;
+- a field other than `path` and `plugin_dirs`, a field given twice or
+  spelled in another case, or a field that isn't a list of strings;
 - an entry that is empty, relative, holds `:`, a NUL byte or a character
   from U+0001 to U+001F, U+007F or U+0080 to U+009F, or repeats an earlier entry in its list;
 - a directory that doesn't exist (a dangling symlink included), isn't a
   directory, is writable by everyone, or can't be opened and listed;
 - a plugin directory with no `.claude-plugin/plugin.json`, with a manifest
-  that isn't a regular file or isn't a JSON object, or with a manifest that
-  gives no `name`;
+  that can't be read, isn't a regular file, is over 64 KiB or isn't a JSON
+  object, or with a manifest that gives no `name`;
 - two plugin directories whose manifests give the same name;
 - a worker whose agent has no way to carry a launch environment. Codex is one:
   `--environment` with `--harness codex` is refused whatever the document
@@ -160,6 +160,14 @@ doesn't stop that install. In practice that means niwa doesn't:
   saying why;
 - put `enabledPlugins` or `extraKnownMarketplaces` in the settings documents
   it writes into the instance.
+
+Three writes stay outside the setting. `niwa plugins install` exists to
+install niwa's plugin, so it still does when you run it. Removing a dispatched
+session's instance runs `claude rm` for that session, which deletes its job
+under `~/.claude/jobs/`: session state, not configuration. And destroy reads
+the setting from the instance's own state, so for an instance whose state
+can't be read it still prunes the plugin-install records that point into the
+directory it removes.
 
 Declared plugins are therefore neither installed nor enabled in Claude Code.
 A Claude Code worker gets them as plugin directories instead, along with
