@@ -36,8 +36,8 @@ import (
 
 var updateResumeGolden = flag.Bool("update-resume-golden", false, "rewrite the resume golden files from the command's output")
 
-// resumeGoldenDir holds the flagless golden files.
-const resumeGoldenDir = "testdata/resume_flagless"
+// resumeGoldenDir holds the flagless golden files (see goldenDir).
+var resumeGoldenDir = goldenDir("resume_flagless")
 
 // resumeRefusalWords are the state words a resume refusal can carry. Resume
 // leaves them out of its text, but a refusal still holds one.

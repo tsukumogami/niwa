@@ -33,7 +33,19 @@ import (
 var updateRetaskGolden = flag.Bool("update-retask-golden", false, "rewrite the retask golden files from the command's output")
 
 // retaskGoldenDir holds the flagless golden files.
-const retaskGoldenDir = "testdata/retask_flagless"
+var retaskGoldenDir = goldenDir("retask_flagless")
+
+// goldenDir returns the absolute path of testdata/<name>, resolved when the
+// test binary starts in the package directory. Other tests in this package
+// change the working directory and don't always restore it, so a relative
+// path would be read from wherever the last of them left the process.
+func goldenDir(name string) string {
+	dir, err := filepath.Abs(filepath.Join("testdata", name))
+	if err != nil {
+		panic(err)
+	}
+	return dir
+}
 
 // retaskGoldenCase is one recorded run.
 type retaskGoldenCase struct {
