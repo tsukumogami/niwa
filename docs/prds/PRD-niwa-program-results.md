@@ -368,6 +368,8 @@ These terms carry the requirements below.
   registry names bound to its root. Workspaces are the same when their roots
   resolve to the same real path, and such a workspace's sessions appear once.
   A session whose record is gone, for instance after cleanup, isn't listed.
+  Not met in the first release: rows carry no names; a program joins through
+  `session.workspace_root`. Tracked in #609.
 - **R35. Two facts per row about what's gone.** Each row says whether the
   session exists (yes, no, or can't tell) and, separately, whether its instance
   is still on disk. A session whose instance is gone is still listed, since

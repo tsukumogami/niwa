@@ -1010,7 +1010,7 @@ The reason set, with the commands that print each word:
 | Words | Printed by |
 |-------|------------|
 | `unknown-target`, `ambiguous-target` | retask, resume, stop, cleanup |
-| retask's other published state words, unchanged | retask |
+| retask's other published state words, unchanged | retask; resume also prints `instance-occupied`, `transcript-gone` and `policy-tightened` |
 | `usage`, `failed` | every command |
 | `detach-required`, `session-unknown`, `disk-floor` | dispatch (added with `dispatch --json`; `disk-floor` is the free-disk admission refusal, wrapped at dispatch's call site with its text unchanged) |
 | `agent-unsupported` | stop, cleanup, resume (retask's word too) |
