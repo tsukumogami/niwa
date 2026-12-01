@@ -425,7 +425,7 @@ retask's options check, and the six writers of the person's configuration.
   reads and checks the `--environment` document and returns a
   `launchEnvironment{PathDirs, PluginDirs []string; PluginNames []string}`.
   `checkEnvironmentDirs` is shared with resume and retask.
-  `errEnvironmentUnusable` is the typed error whose `refusalReason()` returns
+  `errEnvironmentUnusable` is the typed error whose `RefusalReason()` returns
   `environment-unusable`.
 - **`internal/cli/dispatch.go`.** Registers `--environment`. Calls
   `resolveLaunchEnvironment` beside `resolveFirstRead`, in the checks that

@@ -1029,8 +1029,8 @@ naming the argument and before it restores, maps or launches anything, when:
   long or holds a control character;
 - it holds a `PATH`, in its environment or its settings document, that isn't
   exactly the PATH directories of its launch environment, `:`, and the base
-  PATH it recorded (a record with no launch environment can't carry `PATH` at
-  all);
+  PATH it recorded (a record with no launch environment carries `PATH` only
+  when the workspace's `[session.dispatch_env]` passes it, as before);
 - a PATH or plugin directory its launch environment names no longer passes
   the checks `niwa dispatch --environment` makes: it was removed, replaced by
   something that isn't a directory, made writable by everyone, or can't be

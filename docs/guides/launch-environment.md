@@ -41,7 +41,10 @@ given. Each one has to hold `.claude-plugin/plugin.json` with a `name`, and no
 two may give the same name.
 
 Both fields are optional lists of strings, and the document may hold nothing
-else. A document whose two lists are both empty is the same as no flag. The
+else. Each key must be spelled exactly as shown, in lower case, and appear at
+most once. A document whose two lists are both empty is the same as no flag,
+except for an agent that can't carry an environment, which is refused
+whatever the document holds (see the refusals below). The
 document can be at most 64 KiB. Each entry has to be an absolute path with no
 `:` and no control character, and appear once in its list. niwa keeps every
 entry exactly as written: a symlink to a directory stays a symlink, and
@@ -72,8 +75,10 @@ stops or wakes anything, and again after the wake.
 Both commands run dispatch's directory and plugin checks again on what the
 record names, before anything is restored, launched, stopped or woken. A
 directory that was removed, replaced, made writable by everyone or closed to
-you since the dispatch refuses the command and names the directory. Put it
-back as it was, or dispatch again.
+you since the dispatch refuses the command, and the standard-error line names
+the directory; under `--json` the refusal document carries the reason word
+but, like the other launch record checks, no recorded value. Put it back as
+it was, or dispatch again.
 
 A record written before the `environment` object existed resumes and
 retasks as it always did.
@@ -117,7 +122,7 @@ After a dispatch with an environment, resume and retask refuse with:
 | Reason | Given by | When |
 |---|---|---|
 | `environment-unusable` | resume, retask | A recorded PATH or plugin directory no longer passes the checks above. Nothing is restored, launched, stopped or woken. |
-| `invalid-record` | resume, retask | The recorded `PATH` isn't exactly the recorded directories, `:`, and the recorded base `PATH`, or a record with no `environment` object carries a `PATH`. |
+| `invalid-record` | resume, retask | The recorded `PATH` isn't exactly the recorded directories, `:`, and the recorded base `PATH`, or a record with no `environment` object carries a `PATH` the workspace's `[session.dispatch_env]` doesn't pass. |
 | `options-drift` | retask | The saved `--plugin-dir` values carry one more directory than the record, one fewer, a different one, or the recorded ones in another order, or a record with no `environment` object has a saved `--plugin-dir`. |
 
 ## Leaving the Claude Code configuration alone
