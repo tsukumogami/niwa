@@ -26,7 +26,9 @@ before the flag existed.
 - Ignore fields you don't know. A newer niwa may add fields to a kind without
   changing its version.
 - A field niwa doesn't know is left out of the document. It is never sent as
-  `null`, never as an empty string and never filled with a guess.
+  `null`, never as an empty string and never filled with a guess. The one
+  exception is `request`, which echoes each argument as you gave it, an empty
+  one included.
 - Every string in a document is untrusted display text: names, paths,
   `detail`, warnings, and the `request` echoed back to you. niwa leaves out a
   value that holds a control character, invalid UTF-8 or a bidirectional
@@ -139,8 +141,9 @@ the `instance:` line and the re-entry hints. A refusal prints
 `niwa.refusal/v1` whose `reason` is the state word from the refusal line (see
 [Reason words](#reason-words)), and `request` holds the target as you gave it.
 An empty prompt, a prompt too long for one argument, a prompt holding a NUL
-byte and a wrong argument count give `usage`; any other error without a state
-word gives `failed`. Standard error and the exit code are the same with or
+byte and a wrong argument count give `usage`; run outside a workspace, retask
+gives `not-in-workspace`; any other error without a state word gives
+`failed`. Standard error and the exit code are the same with or
 without `--json`.
 
 ### niwa.resume/v1
@@ -197,10 +200,11 @@ while it works lives under the home directory rather than in the instance, so
 a session whose instance directory is gone can still be stopped too. Without
 `--workspace` it acts on the workspace the working directory is in, and
 refuses with `not-in-workspace` outside any workspace. Before any stop runs it
-refuses a session whose agent
-has no way to be stopped in place (`agent-unsupported`), one niwa has no short
-id for or whose job state it can't read (`state-unknown`), and one whose short
-id Claude Code also lists for another session (`short-id-shared`).
+refuses a session whose agent has no way to be stopped in place
+(`agent-unsupported`), one whose session id, short id or instance name fails
+its check (`invalid-record`), one niwa has no short id for or whose job state
+it can't read (`state-unknown`), and one whose short id Claude Code also lists
+for another session (`short-id-shared`).
 
 ### niwa.cleanup/v1
 
@@ -441,16 +445,23 @@ These hold for every refusal. Some details do carry text niwa didn't write:
   anything shaped like a credential removed, cut at 300 bytes.
 - A `state-unknown` refusal from cleanup whose check of the session's job
   directory failed quotes that check's message, which can name paths inside
-  Claude Code's job directory, scrubbed the same way and cut at 400
-  characters.
+  Claude Code's job directory, with escape sequences, control characters and
+  anything shaped like a credential removed, cut at 400 characters.
 - A refusal from resume whose restore of a destroyed instance failed carries
   the restore's error, which can include provisioning output, git's
   included, joined onto one line.
 - A refusal that says Claude Code's session listing couldn't be read can name
   the character where the listing's output stopped parsing.
-- A `config-syntax` or `config-invalid` refusal from workspace check, and a
-  `global-config-invalid` one, carries the parser's or the check's message,
-  which can quote keys and values from the configuration file.
+- Any refusal caused by a configuration file niwa couldn't load or that
+  failed a check carries the parser's or the check's message, which can quote
+  keys and values from that file. This covers the workspace's configuration
+  and niwa's global config, whichever command reads them: workspace check's
+  `config-syntax` and `config-invalid`, `global-config-invalid` from
+  workspace list and sessions, `workspace-unknown` from stop and cleanup when
+  the global config can't be read, and retask's and resume's `state-unknown`
+  or `failed` when the workspace configuration or the global config won't
+  load or carries a bad dispatch mode or authority key. Workspace check's
+  warning that registry names were left out quotes the same message.
 
 A short id Claude Code lists is quoted only when it passes niwa's own check;
 retask and stop leave out one that fails it. Ids niwa checks before it uses
