@@ -158,6 +158,12 @@ func retaskSessionIdentity(v workerView) clidoc.Session {
 // target ("niwa: error: cannot retask "<target>": <word>: ..."), and the
 // words are a stable contract: scripts and the guide read them, so one is
 // never renamed or dropped, and retaskStateWords lists exactly these.
+//
+// One refusal carries a word from outside this list: a recorded launch
+// environment whose directories no longer pass dispatch's checks gives
+// dispatch's own environment-unusable (clidoc.ReasonEnvironmentUnusable), in
+// retask's text and resume's alike (checkRecordedEnvironmentDirs). It isn't
+// a retask word, so it isn't listed here.
 const (
 	retaskUnknownTarget    = "unknown-target"
 	retaskAmbiguousTarget  = "ambiguous-target"

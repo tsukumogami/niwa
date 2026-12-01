@@ -12,7 +12,9 @@ const ReasonUsage = "usage"
 // registered workspace, or one whose root isn't usable.
 const ReasonWorkspaceUnknown = "workspace-unknown"
 
-// The reasons only dispatch gives.
+// The reasons only dispatch gives, except that resume and retask also give
+// ReasonEnvironmentUnusable, for a recorded launch environment whose
+// directories no longer pass dispatch's checks.
 const (
 	ReasonDetachRequired      = "detach-required"
 	ReasonSessionUnknown      = "session-unknown"

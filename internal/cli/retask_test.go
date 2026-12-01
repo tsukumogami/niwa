@@ -21,6 +21,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -1213,6 +1214,132 @@ func TestRetaskProfiledWorker(t *testing.T) {
 			}
 		})
 	}
+}
+
+// pluginDirOptions is the saved --plugin-dir pairs for dirs, in order.
+func pluginDirOptions(dirs ...string) []string {
+	var out []string
+	for _, d := range dirs {
+		out = append(out, retaskPluginDirOption, d)
+	}
+	return out
+}
+
+// envRetaskSetup gives the fixture's worker the launch environment a
+// dispatch with bin and plugins records, and the saved options Claude Code
+// keeps for it: the recorded ones, then the plugin directories.
+func envRetaskSetup(t *testing.T, bin string, plugins ...string) func(*retaskFixture, *retaskSetup) {
+	return func(_ *retaskFixture, s *retaskSetup) {
+		withLaunchEnvironment(t, bin, plugins...)(&s.Record)
+		s.Session.Respawn = append(recordRespawn(s.Record), pluginDirOptions(plugins...)...)
+	}
+}
+
+// TestRetaskLaunchEnvironment: a worker whose recorded launch environment
+// still passes dispatch's checks, and whose saved plugin directories match
+// the record, is woken with the bare wake, which adds no flag.
+func TestRetaskLaunchEnvironment(t *testing.T) {
+	bin, plugin, other := envResumeDirs(t)
+	rf := newRetaskFixture(t, envRetaskSetup(t, bin, plugin, other))
+	if _, stderr, err := rf.run(t, resumeTestInstance, retaskTestPrompt); err != nil {
+		t.Fatalf("retask: %v\nstderr:\n%s", err, stderr)
+	}
+	wakes := wakeCalls(rf.stubCalls(t))
+	if len(wakes) != 1 {
+		t.Fatalf("%d wakes, want 1", len(wakes))
+	}
+	want := []string{"--bg", "--resume", resumeTestSessionID, "--", retaskTestPrompt}
+	if !slices.Equal(wakes[0], want) {
+		t.Errorf("wake argv %q, want %q", wakes[0], want)
+	}
+}
+
+// TestRetaskLaunchEnvironmentNoLongerUsable: once a recorded PATH or plugin
+// directory is removed or made writable by everyone, retask refuses with
+// environment-unusable naming the directory, before any stop, removal or
+// wake, and changes nothing in the stores.
+func TestRetaskLaunchEnvironmentNoLongerUsable(t *testing.T) {
+	remove := func(t *testing.T, dir string) {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open := func(t *testing.T, dir string) {
+		if err := os.Chmod(dir, 0o777); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name   string
+		plugin bool
+		spoil  func(*testing.T, string)
+		want   string
+	}{
+		{"path directory removed", false, remove, "doesn't exist"},
+		{"plugin directory removed", true, remove, "doesn't exist"},
+		{"path directory writable by everyone", false, open, "is writable by everyone"},
+		{"plugin directory writable by everyone", true, open, "is writable by everyone"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			bin, plugin, _ := envResumeDirs(t)
+			dir, field := bin, environmentPathField
+			if c.plugin {
+				dir, field = plugin, environmentPluginField
+			}
+			rf := newRetaskFixture(t, envRetaskSetup(t, bin, plugin))
+			c.spoil(t, dir)
+			_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
+			msg := assertRefusal(t, err, resumeTestInstance, clidoc.ReasonEnvironmentUnusable)
+			if want := field + " directory " + quoteEntry(dir) + " " + c.want; !strings.Contains(msg, want) {
+				t.Errorf("refusal doesn't name the directory (%q): %s", want, msg)
+			}
+			if strings.Contains(msg, "--environment") {
+				t.Errorf("the refusal names a flag retask wasn't given: %s", msg)
+			}
+			rf.assertNoAction(t)
+			rf.assertStoresUnchanged(t)
+		})
+	}
+}
+
+// TestRetaskLaunchEnvironmentOptionsDrift: saved plugin directories that
+// aren't the recorded ones in the recorded order refuse with options-drift
+// before any action, and so does a saved plugin directory on a worker whose
+// record holds no launch environment.
+func TestRetaskLaunchEnvironmentOptionsDrift(t *testing.T) {
+	bin, plugin, other := envResumeDirs(t)
+	rf := newRetaskFixture(t, envRetaskSetup(t, bin, plugin, other))
+	base := recordRespawn(rf.rec)
+	for name, opts := range map[string][]string{
+		"one more":   append(slices.Clone(base), pluginDirOptions(plugin, other, bin)...),
+		"one fewer":  append(slices.Clone(base), pluginDirOptions(plugin)...),
+		"other path": append(slices.Clone(base), pluginDirOptions(plugin, bin)...),
+		"reordered":  append(slices.Clone(base), pluginDirOptions(other, plugin)...),
+		"none saved": slices.Clone(base),
+	} {
+		t.Run(name, func(t *testing.T) {
+			prev := readSavedOptionsFunc
+			readSavedOptionsFunc = func(string, string) ([]string, error) { return opts, nil }
+			t.Cleanup(func() { readSavedOptionsFunc = prev })
+			rf.resetLog(t)
+			_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
+			if msg := assertRefusal(t, err, resumeTestInstance, retaskOptionsDrift); !strings.Contains(msg, retaskPluginDirOption) {
+				t.Errorf("refusal doesn't name %s: %s", retaskPluginDirOption, msg)
+			}
+			rf.assertNoAction(t)
+		})
+	}
+
+	t.Run("no launch environment", func(t *testing.T) {
+		plain := newRetaskFixture(t, func(_ *retaskFixture, s *retaskSetup) {
+			s.Session.Respawn = append(recordRespawn(s.Record), pluginDirOptions(plugin)...)
+		})
+		_, _, err := plain.run(t, resumeTestInstance, retaskTestPrompt)
+		if msg := assertRefusal(t, err, resumeTestInstance, retaskOptionsDrift); !strings.Contains(msg, retaskPluginDirOption) {
+			t.Errorf("refusal doesn't name %s: %s", retaskPluginDirOption, msg)
+		}
+		plain.assertNoAction(t)
+	})
 }
 
 func TestRetaskPromptByteIdentical(t *testing.T) {

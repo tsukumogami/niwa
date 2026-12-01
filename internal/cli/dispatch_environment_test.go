@@ -140,6 +140,15 @@ func TestResolveLaunchEnvironment_Refusals(t *testing.T) {
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	dangling := filepath.Join(root, "dangling")
+	if err := os.Symlink(filepath.Join(root, "nowhere"), dangling); err != nil {
+		t.Fatal(err)
+	}
+	manifestDir := envTestDir(t, root, "manifest-dir")
+	if err := os.MkdirAll(filepath.Join(manifestDir, ".claude-plugin", "plugin.json"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	long := "/" + strings.Repeat("a", 2*maxQuotedEntryRunes) + "\x01tail"
 
 	doc := func(path, plugins []string) string { return envTestDocument(t, envTestJSON(t, path, plugins)) }
 	tests := []struct {
@@ -162,13 +171,20 @@ func TestResolveLaunchEnvironment_Refusals(t *testing.T) {
 		{"relative entry", doc([]string{"relative/bin"}, nil), agent.AgentClaude, `"relative/bin" must be an absolute path`},
 		{"colon", doc([]string{bin + ":/x"}, nil), agent.AgentClaude, "must not contain ':'"},
 		{"control character", doc(nil, []string{plugin + "\x1b[2J"}), agent.AgentClaude, `\x1b`},
-		{"duplicate", doc([]string{bin, bin}, nil), agent.AgentClaude, "more than once"},
+		{"NUL byte", doc([]string{bin + "\x00x"}, nil), agent.AgentClaude, "path entry " + quoteEntry(bin+"\x00x") + " must not contain a NUL"},
+		{"DEL character", doc(nil, []string{plugin + "\x7f"}), agent.AgentClaude, "plugin_dirs entry " + quoteEntry(plugin+"\x7f") + " must not contain"},
+		{"long control entry", doc([]string{long}, nil), agent.AgentClaude, `"... must not contain a NUL`},
+		{"duplicate", doc([]string{bin, bin}, nil), agent.AgentClaude, "path entry " + quoteEntry(bin) + " is listed more than once"},
+		{"duplicate plugin", doc(nil, []string{plugin, plugin}), agent.AgentClaude, "plugin_dirs entry " + quoteEntry(plugin) + " is listed more than once"},
 		{"missing directory", doc([]string{filepath.Join(root, "gone")}, nil), agent.AgentClaude, "doesn't exist"},
-		{"regular file", doc([]string{file}, nil), agent.AgentClaude, "not a directory"},
-		{"writable by everyone", doc([]string{open}, nil), agent.AgentClaude, "writable by everyone"},
-		{"no manifest", doc(nil, []string{noManifest}), agent.AgentClaude, "has no"},
-		{"manifest without a name", doc(nil, []string{unnamed}), agent.AgentClaude, "gives no name"},
-		{"two plugins, one name", doc(nil, []string{plugin, twin}), agent.AgentClaude, "both name the plugin"},
+		{"regular file", doc([]string{file}, nil), agent.AgentClaude, "path directory " + quoteEntry(file) + " is not a directory"},
+		{"dangling symlink", doc([]string{dangling}, nil), agent.AgentClaude, "path directory " + quoteEntry(dangling) + " doesn't exist"},
+		{"writable by everyone", doc([]string{open}, nil), agent.AgentClaude, "path directory " + quoteEntry(open) + " is writable by everyone"},
+		{"plugin writable by everyone", doc(nil, []string{open}), agent.AgentClaude, "plugin_dirs directory " + quoteEntry(open) + " is writable by everyone"},
+		{"no manifest", doc(nil, []string{noManifest}), agent.AgentClaude, quoteEntry(noManifest) + ": has no"},
+		{"manifest without a name", doc(nil, []string{unnamed}), agent.AgentClaude, quoteEntry(unnamed) + ": .claude-plugin/plugin.json gives no name"},
+		{"manifest is a directory", doc(nil, []string{manifestDir}), agent.AgentClaude, quoteEntry(manifestDir) + ": .claude-plugin/plugin.json is not a regular file"},
+		{"two plugins, one name", doc(nil, []string{plugin, twin}), agent.AgentClaude, `both name the plugin "demo"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -187,10 +203,85 @@ func TestResolveLaunchEnvironment_Refusals(t *testing.T) {
 			if !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("error %q doesn't say %q", err, tt.want)
 			}
-			if strings.ContainsRune(err.Error(), 0x1b) {
+			if strings.IndexFunc(err.Error(), isEnvironmentControl) >= 0 {
 				t.Errorf("error %q holds a raw control character", err)
 			}
+			// A quoted entry is cut, so no message repeats a long value.
+			if strings.Contains(err.Error(), strings.Repeat("a", maxQuotedEntryRunes+1)) {
+				t.Errorf("error %q repeats a long entry uncut", err)
+			}
+			if unusable != nil && (!strings.HasPrefix(err.Error(), environmentErrorPrefix) || strings.HasPrefix(unusable.Problem(), "niwa:")) {
+				t.Errorf("error %q / problem %q: want the flag in front of the error only", err, unusable.Problem())
+			}
 		})
+	}
+}
+
+// TestResolveLaunchEnvironment_EmptyStandardInput: "-" with nothing on
+// standard input, or with no standard input at all, is refused.
+func TestResolveLaunchEnvironment_EmptyStandardInput(t *testing.T) {
+	for name, stdin := range map[string]*strings.Reader{"empty": strings.NewReader(""), "blank": strings.NewReader(" \n")} {
+		_, err := resolveLaunchEnvironment("-", stdin, agent.AgentClaude, claudeLaunchSpec())
+		if err == nil || !strings.Contains(err.Error(), "the document is empty") {
+			t.Errorf("%s standard input: got %v, want the empty-document refusal", name, err)
+		}
+	}
+	if _, err := resolveLaunchEnvironment("-", nil, agent.AgentClaude, claudeLaunchSpec()); err == nil || !strings.Contains(err.Error(), "standard input") {
+		t.Errorf("no standard input: got %v, want a refusal naming standard input", err)
+	}
+}
+
+// TestResolveLaunchEnvironment_Unreadable: a document file and a directory
+// that can't be read are refused. Root reads both, so the test skips there.
+func TestResolveLaunchEnvironment_Unreadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read a file and a directory whatever their mode")
+	}
+	root := t.TempDir()
+	src := envTestDocument(t, `{"path": []}`)
+	if err := os.Chmod(src, 0); err != nil {
+		t.Fatal(err)
+	}
+	_, err := resolveLaunchEnvironment(src, nil, agent.AgentClaude, claudeLaunchSpec())
+	if err == nil || !strings.Contains(err.Error(), "can't read "+quoteEntry(src)) {
+		t.Errorf("unreadable document: got %v, want a refusal naming %s", err, src)
+	}
+
+	closed := envTestDir(t, root, "closed")
+	if err := os.Chmod(closed, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(closed, 0o755) })
+	_, err = resolveLaunchEnvironment(envTestDocument(t, envTestJSON(t, []string{closed}, nil)), nil, agent.AgentClaude, claudeLaunchSpec())
+	if err == nil || !strings.Contains(err.Error(), "path directory "+quoteEntry(closed)+" can't be") {
+		t.Errorf("unreadable directory: got %v, want a refusal naming %s", err, closed)
+	}
+	var unusable *errEnvironmentUnusable
+	if !errors.As(err, &unusable) {
+		t.Errorf("unreadable directory: %v doesn't carry %s", err, clidoc.ReasonEnvironmentUnusable)
+	}
+}
+
+// TestResolveLaunchEnvironment_SymlinkToADirectory: a symlink to a usable
+// directory is accepted, and kept as the caller wrote it.
+func TestResolveLaunchEnvironment_SymlinkToADirectory(t *testing.T) {
+	root := t.TempDir()
+	bin := envTestDir(t, root, "bin")
+	plugin := envTestPluginDir(t, root, "plugin", "demo")
+	binLink := filepath.Join(root, "bin-link")
+	pluginLink := filepath.Join(root, "plugin-link")
+	if err := os.Symlink(bin, binLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(plugin, pluginLink); err != nil {
+		t.Fatal(err)
+	}
+	got, err := resolveLaunchEnvironment(envTestDocument(t, envTestJSON(t, []string{binLink}, []string{pluginLink})), nil, agent.AgentClaude, claudeLaunchSpec())
+	if err != nil {
+		t.Fatalf("symlinks to usable directories were refused: %v", err)
+	}
+	if got == nil || !slices.Equal(got.PathDirs, []string{binLink}) || !slices.Equal(got.PluginDirs, []string{pluginLink}) {
+		t.Errorf("got %+v, want the symlinks as written", got)
 	}
 }
 

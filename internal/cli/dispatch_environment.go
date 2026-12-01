@@ -66,23 +66,33 @@ type environmentDocument struct {
 // errEnvironmentUnusable is every refusal of a launch environment. Its reason
 // word is environment-unusable, so a --json refusal names it with no change
 // to the refusal path.
+//
+// err holds the problem alone. Error() puts the flag in front of it, which is
+// what dispatch prints; resume and retask, which check a recorded environment
+// the user never passed a flag for, quote Problem() instead.
 type errEnvironmentUnusable struct {
 	err error
 }
 
-func (e *errEnvironmentUnusable) Error() string { return e.err.Error() }
+// environmentErrorPrefix starts every dispatch refusal of a launch
+// environment.
+const environmentErrorPrefix = "niwa: error: --environment: "
+
+func (e *errEnvironmentUnusable) Error() string { return environmentErrorPrefix + e.err.Error() }
 
 func (e *errEnvironmentUnusable) Unwrap() error { return e.err }
+
+// Problem is the refusal without the flag in front of it.
+func (e *errEnvironmentUnusable) Problem() string { return e.err.Error() }
 
 // RefusalReason is the word a niwa.refusal/v1 document carries.
 func (e *errEnvironmentUnusable) RefusalReason() string {
 	return clidoc.ReasonEnvironmentUnusable
 }
 
-// environmentUnusable builds a refusal whose text starts with the flag it is
-// about.
+// environmentUnusable builds a refusal of a launch environment.
 func environmentUnusable(format string, args ...any) error {
-	return &errEnvironmentUnusable{err: fmt.Errorf("niwa: error: --environment: "+format, args...)}
+	return &errEnvironmentUnusable{err: fmt.Errorf(format, args...)}
 }
 
 // quoteEntry escapes s and cuts it to maxQuotedEntryRunes, so a message can

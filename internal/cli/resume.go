@@ -333,6 +333,9 @@ func resolveWorkerAt(root string, wsConfig *config.WorkspaceConfig, verb, arg st
 		}
 		return workerTarget{}, launchRecordRefusal(verb, arg, rec.DispatchID, field, err)
 	}
+	if err := checkRecordedEnvironmentDirs(verb, arg, rec); err != nil {
+		return workerTarget{}, err
+	}
 	return workerTarget{
 		Root:        root,
 		WSConfig:    wsConfig,
@@ -344,6 +347,35 @@ func resolveWorkerAt(root string, wsConfig *config.WorkspaceConfig, verb, arg st
 		// The instance path is derived, never read from the record.
 		InstancePath: filepath.Join(root, rec.InstanceName),
 	}, nil
+}
+
+// checkRecordedEnvironmentDirs runs dispatch's directory and plugin checks
+// again on the launch environment rec carries, so a PATH or plugin directory
+// that was removed, replaced or opened to everyone since the dispatch refuses
+// before verb launches or wakes anything. A record with no environment passes
+// unchecked, as it did before the field existed. The refusal carries
+// dispatch's environment-unusable word and names the directory; the flag
+// dispatch's text starts with is left out, since nobody passed it here.
+func checkRecordedEnvironmentDirs(verb, arg string, rec workspace.LaunchRecord) error {
+	env := rec.Environment
+	if env == nil {
+		return nil
+	}
+	_, err := checkEnvironmentDirs(env.PathDirs, env.PluginDirs)
+	if err == nil {
+		return nil
+	}
+	problem := err.Error()
+	var unusable *errEnvironmentUnusable
+	if errors.As(err, &unusable) {
+		problem = unusable.Problem()
+	}
+	return &workerRefusal{
+		Verb:   verb,
+		Target: arg,
+		State:  clidoc.ReasonEnvironmentUnusable,
+		Detail: fmt.Sprintf("launch record %s: its launch environment can't be used: %s", rec.DispatchID, problem),
+	}
 }
 
 // checkWorkerInstance is the instance check both verbs make once they hold
