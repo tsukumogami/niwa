@@ -42,3 +42,24 @@ Feature: Rank-2 deprecation notice and niwa plugin auto-install
     Then the exit code is 0
     And the stderr contains "deprecated rank-2 layout"
     And the stderr contains "niwa plugins install"
+
+  @critical
+  Scenario: leave_user_config in the rank-2 config skips the plugin install
+    Given a clean niwa environment
+    And a local git server is set up
+    And a rank-2 config repo "legacy-leave" exists with body:
+      """
+      [workspace]
+      name = "legacy-leave"
+
+      [claude]
+      leave_user_config = true
+
+      [groups.tools]
+      """
+    And I snapshot the Claude Code configuration in HOME
+    When I run niwa init from config repo "legacy-leave"
+    Then the exit code is 0
+    And the stderr contains "deprecated rank-2 layout"
+    And the stderr does not contain "niwa plugins install"
+    And the Claude Code configuration in HOME matches its snapshot

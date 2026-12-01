@@ -141,10 +141,13 @@ It takes a TOML boolean and can go in `workspace.toml` or in the workspace
 overlay. When both set it, the workspace config wins. It's off by default,
 and a workspace that doesn't set it behaves as it always did.
 
-With it on, create, apply, reset, destroy, dispatch, session-start
+With it on, init, create, apply, reset, destroy, dispatch, session-start
 provisioning and `niwa watch` write nothing to the Claude Code user config
-file, its `settings.json` or its `plugins/` directory. In practice that means
-niwa doesn't:
+file, its `settings.json` or its `plugins/` directory. `niwa init` from a
+legacy config repo (a `workspace.toml` at the repository root) installs
+niwa's own plugin before it fetches the overlay, so there it reads the
+setting from `workspace.toml` alone, and a setting only in the overlay
+doesn't stop that install. In practice that means niwa doesn't:
 
 - register a marketplace or rewrite a registered one's entry;
 - install the plugins the workspace declares;

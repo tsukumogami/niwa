@@ -100,16 +100,19 @@ document with one new reason word, `environment-unusable`, added to
 The second half is the person's configuration. niwa writes it in six places:
 the plugin prewarm (`claude plugin marketplace add`, `install` and `update`
 at local scope, `internal/cli/dispatch_plugins.go`), the install of niwa's own
-plugin (`internal/plugin/installer.go`), the dangling-record heal and the
+plugin (`internal/plugin/installer.go`, called from the apply pipeline and,
+for a legacy config repo, from `niwa init` in `internal/cli/init.go`), the
+dangling-record heal and the
 known-marketplaces reconcile in the apply pipeline
 (`internal/workspace/apply.go`), the record prune at destroy
 (`internal/workspace/destroy.go`), and the trust grants and withdrawals in
 `~/.claude.json` (`internal/workspace/claude_trust.go`, plus the review-trust
 seed in `internal/cli/watch.go`). Only some have an opt-out today, and none
 at workspace level. The requirements ask for one workspace setting, off by
-default, under which none of these run in any of create, apply, reset,
+default, under which none of these run in any of init, create, apply, reset,
 destroy, dispatch, resume, retask, watch or the session-start provisioner
-(R12), while the workspace's declared plugins and niwa's own reach each
+(R12; init installs niwa's plugin before it fetches the overlay, so it reads
+the setting from `workspace.toml` alone), while the workspace's declared plugins and niwa's own reach each
 Claude Code worker as plugin directories from copies niwa keeps itself,
 after the caller's, with the caller's winning a name clash, and a missing
 copy failing the dispatch (R13). The setting conflicts with

@@ -724,10 +724,18 @@ func runInit(cmd *cobra.Command, args []string) error {
 			// unresolvable home comes back as an error, which this path
 			// treats the way it always has: the plugin is not installed
 			// and the init carries on regardless.
-			skipInstall := initNoInstallPlugins || globalCfg.SkipPluginInstall()
-			home, _ := os.UserHomeDir()
-			if action, installErr := plugin.Install(home, plugin.InstallOpts{SkipInstall: skipInstall}); installErr == nil {
-				workspace.EmitPluginInstallNotice(action, reporter)
+			//
+			// A workspace.toml that sets [claude] leave_user_config asks
+			// niwa to write nothing under the person's Claude Code plugins
+			// directory, so the install doesn't run at all and no notice
+			// offers it. Only workspace.toml is read here: the overlay isn't
+			// fetched until buildInitState, after this point.
+			if !initConfigLeavesUserConfig(workspaceRoot) {
+				skipInstall := initNoInstallPlugins || globalCfg.SkipPluginInstall()
+				home, _ := os.UserHomeDir()
+				if action, installErr := plugin.Install(home, plugin.InstallOpts{SkipInstall: skipInstall}); installErr == nil {
+					workspace.EmitPluginInstallNotice(action, reporter)
+				}
 			}
 		}
 	}
@@ -870,6 +878,14 @@ func runInit(cmd *cobra.Command, args []string) error {
 	// Success — disarm the workspace-dir cleanup defer.
 	workspaceCreated = false
 	return nil
+}
+
+// initConfigLeavesUserConfig reports whether the workspace.toml init just
+// materialized under workspaceRoot sets [claude] leave_user_config. A config
+// that can't be loaded reads as false; the post-flight check reports it.
+func initConfigLeavesUserConfig(workspaceRoot string) bool {
+	result, err := config.Load(filepath.Join(workspaceRoot, workspace.StateDir, workspace.WorkspaceConfigFile))
+	return err == nil && result.Config.LeavesUserConfig()
 }
 
 // preflightTargetExists implements the R5 + R6 caller-side existence
