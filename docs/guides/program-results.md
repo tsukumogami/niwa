@@ -78,6 +78,12 @@ or parse, and a root in any other row state refuse with `workspace-unknown`,
 and the refusal's `detail` names the row state. niwa reports a root left
 mid-refresh and doesn't restore it.
 
+Without `--workspace`, both commands act on the workspace the working
+directory is in. Run from a folder that isn't in any workspace, they refuse
+with `not-in-workspace`, the word `niwa workspace check` gives for such a
+folder, and the human line says to run the command from within a workspace or
+pass `--workspace`.
+
 ## Versioning
 
 Each kind carries its own version, so a change to one never moves another.
@@ -182,8 +188,10 @@ of a turn, one waiting for an answer and one with a terminal attached, which
 is where it differs from `niwa retask`. It needs only the session record, so a
 session with no launch record can still be stopped. The instance lock it holds
 while it works lives under the home directory rather than in the instance, so
-a session whose instance directory is gone can still be stopped too. Without `--workspace` it acts on the workspace the
-working directory is in. Before any stop runs it refuses a session whose agent
+a session whose instance directory is gone can still be stopped too. Without
+`--workspace` it acts on the workspace the working directory is in, and
+refuses with `not-in-workspace` outside any workspace. Before any stop runs it
+refuses a session whose agent
 has no way to be stopped in place (`agent-unsupported`), one niwa has no short
 id for or whose job state it can't read (`state-unknown`), and one whose short
 id Claude Code also lists for another session (`short-id-shared`).
@@ -433,7 +441,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `folder-missing` | workspace check | The folder doesn't exist or isn't a directory |
 | `mid-refresh` | workspace check | The workspace was left partway through a configuration refresh |
 | `not-workspace-root` | workspace check | The folder is inside a workspace but isn't its root; the refusal's `root` names the root |
-| `not-in-workspace` | workspace check | The folder isn't in any workspace |
+| `not-in-workspace` | workspace check, stop, cleanup | The folder isn't in any workspace; for stop and cleanup, the working directory when `--workspace` wasn't given |
 | `config-unreadable` | workspace check | The workspace configuration can't be read |
 | `config-syntax` | workspace check | The workspace configuration isn't valid TOML |
 | `config-invalid` | workspace check | The workspace configuration fails niwa's checks |

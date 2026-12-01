@@ -272,8 +272,9 @@ func matchSessionCandidates(canonRoot string, candidates []sessionCandidate, arg
 // sessionWorkspaceRoot is the root of the workspace a session command (stop,
 // cleanup) works in: the root its --workspace flag, named flag, gives when
 // wsSet, or with no flag the root of the workspace the working directory is
-// in. verb and flag name the command and the flag in the refusal for a
-// working directory outside any workspace.
+// in. A working directory outside any workspace refuses not-in-workspace, the
+// word workspace check gives such a folder; verb and flag name the command
+// and the flag in its detail.
 func sessionWorkspaceRoot(verb, flag string, wsSet bool, wsValue string) (string, error) {
 	if wsSet {
 		return resolveWorkspaceFlag(wsValue)
@@ -287,7 +288,7 @@ func sessionWorkspaceRoot(verb, flag string, wsSet bool, wsValue string) (string
 		return "", fmt.Errorf("niwa: error: classifying working directory: %w", err)
 	}
 	if class.WorkspaceRoot == "" {
-		return "", fmt.Errorf("niwa: error: not inside a niwa workspace; run %s from within a workspace or pass --%s", verb, flag)
+		return "", workspaceRefuse(clidoc.ReasonNotInWorkspace, "not inside a niwa workspace; run %s from within a workspace or pass --%s", verb, flag)
 	}
 	return class.WorkspaceRoot, nil
 }

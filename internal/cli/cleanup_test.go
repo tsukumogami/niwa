@@ -174,6 +174,14 @@ func runCleanupCommand(t *testing.T, args ...string) (string, string, error) {
 	return out.String(), errOut.String(), err
 }
 
+// runCleanupCommandOut is runCleanupCommand without standard error, in the
+// shape runStopCommand returns.
+func runCleanupCommandOut(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	out, _, err := runCleanupCommand(t, args...)
+	return out, err
+}
+
 // cleanupGate declares a before-removal gate in root's workspace config that
 // logs one line per ask, "<step> <path> <session ids>", and refuses the step
 // refuseStep (none when empty) with a stated reason. It returns the log.
@@ -369,6 +377,40 @@ func TestCleanupFlagErrorsAreUsageErrors(t *testing.T) {
 		t.Errorf("a flag error locked %v and listed processes %d times", f.locks, f.procCalls)
 	}
 	assertCleanupKeptAll(t, f, tgtAlpha)
+}
+
+// Without --workspace, stop and cleanup run from a folder outside any
+// workspace refuse not-in-workspace, the word workspace check gives such a
+// folder, and the human line still says how to name one.
+func TestSessionCommandsOutsideAWorkspaceRefuseNotInWorkspace(t *testing.T) {
+	cases := []struct {
+		verb string
+		run  func(t *testing.T, args ...string) (string, error)
+	}{
+		{verbStop, runStopCommand},
+		{verbCleanup, runCleanupCommandOut},
+	}
+	for _, tc := range cases {
+		verb := tc.verb
+		t.Run(verb, func(t *testing.T) {
+			chdir(t, canonicalTempDir(t))
+			out, err := tc.run(t, "--json", tgtAlpha.sessionID)
+			if err == nil {
+				t.Fatalf("niwa %s outside a workspace succeeded: %s", verb, out)
+			}
+			var wr *workspaceRefusal
+			if !errors.As(err, &wr) || wr.RefusalReason() != clidoc.ReasonNotInWorkspace {
+				t.Fatalf("error %v (%T), want a not-in-workspace refusal", err, err)
+			}
+			if want := "run " + verb + " from within a workspace or pass --workspace"; !strings.Contains(err.Error(), want) {
+				t.Errorf("error %q doesn't say %q", err, want)
+			}
+			doc := decodeRefusal(t, []byte(out))
+			if doc.Reason != clidoc.ReasonNotInWorkspace || doc.Root != "" || doc.Request["target"] != tgtAlpha.sessionID {
+				t.Errorf("refusal document = %+v", doc)
+			}
+		})
+	}
 }
 
 // A --workspace value that isn't a registered root or name refuses
