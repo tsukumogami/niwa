@@ -90,7 +90,8 @@ creates anything: no instance, no session record, no launch record, and the
 workspace root is left as it was. (The declared-plugin refusals described
 below come after the instance exists.) The message starts with `niwa: error: --environment:` and names the field and
 the entry or directory at fault. An entry is quoted with its control
-characters escaped and cut to 80 characters, and the message never repeats
+characters escaped and cut to its last 80 characters, so a long path still
+ends with the directory's own name, and the message never repeats
 the document. With `--detach --json`, dispatch prints one `niwa.refusal/v1`
 document whose `reason` is `environment-unusable` (see
 [program results](program-results.md)).
@@ -248,6 +249,18 @@ The setting can't be on together with `[claude] trust_instances`, since trust
 is a write to the user config. A config where both end up on, counting the
 overlay, is refused with the `config-invalid` reason, and the message names
 both settings.
+
+So under the setting, trust is yours to give. Claude Code won't start a
+background session in a directory it doesn't trust: the dispatch fails with
+`launching claude: exit status 1:` followed by the last line Claude Code
+wrote, which says the workspace isn't trusted, and niwa removes the instance
+it created. Trust the workspace root once, by starting `claude` there and
+accepting the trust prompt. Outside a git repository Claude Code doesn't ask
+again beneath a directory you've trusted (see
+[instance trust](instance-trust.md)), and an instance root isn't a git
+repository, so that one answer covers every instance niwa creates under the
+root. niwa's warning that a directory is untrusted in Claude Code, printed at
+create and dispatch, is the sign you haven't done it yet.
 
 The workspace root's own settings document follows `workspace.toml` alone, as
 its other settings do. Set only in the overlay, the setting covers every

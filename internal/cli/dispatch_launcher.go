@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
 )
@@ -151,10 +152,24 @@ func realDispatchLaunch(ctx context.Context, req launchRequest) error {
 		// The binary backgrounds its own worker and exits, so the process
 		// started here is the hand-off rather than the work. Waiting for it
 		// costs the hand-off and its exit status says whether that happened.
+		// Its error stream is kept so a refused hand-off says why: Claude Code,
+		// for one, refuses a directory it doesn't trust and says so only there.
+		// A worker the hand-off leaves running may still hold that stream, so
+		// the wait for it is bounded, and a hand-off that exited 0 is a launch
+		// whether or not the stream had closed by then.
 		cmd := exec.CommandContext(ctx, bin, args...)
 		cmd.Dir = instanceDir
 		cmd.Env = worker
+		errOut := &tailBuffer{max: maxLaunchStderrTailBytes}
+		cmd.Stderr = errOut
+		cmd.WaitDelay = launchStderrWaitDelay
 		if err := cmd.Run(); err != nil {
+			if errors.Is(err, exec.ErrWaitDelay) {
+				return nil
+			}
+			if reason := launchFailureReason(errOut.String()); reason != "" {
+				return fmt.Errorf("dispatch: launching %s: %w: %s", spec.Binary, err, reason)
+			}
 			return fmt.Errorf("dispatch: launching %s: %w", spec.Binary, err)
 		}
 		return nil
@@ -290,6 +305,32 @@ func startDetachedWorker(spec agentplan.LaunchSpec, bin string, args []string, i
 	// nothing here is waiting to learn anything from its exit status -- which
 	// for at least one agent does not report whether the work succeeded anyway.
 	return cmd.Process.Release()
+}
+
+const (
+	// maxLaunchStderrTailBytes is how much of a backgrounded hand-off's error
+	// stream is kept: its end, where a refusal says why.
+	maxLaunchStderrTailBytes = 4096
+
+	// maxLaunchFailureReasonBytes bounds the reason a launch refusal quotes.
+	maxLaunchFailureReasonBytes = 300
+
+	// launchStderrWaitDelay bounds how long a backgrounded hand-off's error
+	// stream is read after the hand-off exits.
+	launchStderrWaitDelay = 2 * time.Second
+)
+
+// launchFailureReason is what a launch refusal quotes of a refused hand-off's
+// error stream: its last non-blank line, through scrubGateText, so escape
+// sequences, control and bidi characters and credential-shaped text don't
+// reach the terminal or the refusal document, and it stays one bounded line.
+// An empty stream gives "".
+func launchFailureReason(stderr string) string {
+	line := lastLine(stderr)
+	if line == "" {
+		return ""
+	}
+	return scrubGateText(line, maxLaunchFailureReasonBytes)
 }
 
 // maxWorkerLogTailLines bounds how much of a failed worker's own output is

@@ -550,7 +550,8 @@ The refusal, under `--json`: a `niwa.refusal/v1` document with reason
 `environment-unusable`, and a message naming the field, the entry and what was
 wrong with it, never the file's whole content. Any value the message quotes
 is escaped and cut to a fixed length, since a rejected value is the text most
-likely to hold control characters.
+likely to hold control characters. A path keeps its end, where its own name
+is; a decode error keeps its start, where its cause is.
 
 ### Data Flow
 
@@ -753,6 +754,12 @@ sessions keep today's environment and still refuse `--plugin-dir`.
   refuse until the worker is dispatched again.
 - Turning the setting on doesn't remove what niwa wrote earlier: trust
   grants and registry entries stay until the person removes them.
+- Under the setting niwa grants no trust, and Claude Code refuses a
+  background session in a directory it doesn't trust, so the person trusts
+  the workspace root once. Outside a git repository that covers the
+  directories beneath it, and an instance root isn't one. A refused hand-off
+  reaches the dispatch refusal as the last line of its error stream,
+  scrubbed to one bounded line, so the reason isn't lost.
 - The directory check at resume and the launch that follows aren't atomic. A
   directory removed between the two reaches Claude Code, which reports it.
 

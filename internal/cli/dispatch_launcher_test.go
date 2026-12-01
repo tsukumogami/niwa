@@ -382,6 +382,80 @@ func TestLaunchRequestEnvDecidesTheWorkersEnvironment(t *testing.T) {
 	}
 }
 
+// TestRealDispatchLaunch_BackgroundedRefusalSaysWhy: a backgrounded hand-off
+// that exits non-zero is refused with the last line of what it wrote to its
+// error stream, scrubbed to one safe line, and one that exits 0 is a launch
+// whatever it wrote there, including when a process it left running still
+// holds the stream.
+func TestRealDispatchLaunch_BackgroundedRefusalSaysWhy(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skipf("no shell to launch: %v", err)
+	}
+	launch := func(script string) error {
+		t.Helper()
+		return realDispatchLaunch(context.Background(), launchRequest{
+			Spec:        agentplan.LaunchSpec{Binary: "sh"},
+			Mode:        agentplan.LaunchBackgrounded,
+			InstanceDir: t.TempDir(),
+			Body:        "do the thing",
+			Passthrough: []string{"-c", script},
+		})
+	}
+
+	err := launch(`printf 'an earlier line\nWorkspace not trusted.\033[2J Run it once.\n\n' >&2; exit 1`)
+	if err == nil {
+		t.Fatal("a hand-off that exited 1 was accepted")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "exit status 1: Workspace not trusted.") || !strings.Contains(msg, "Run it once.") {
+		t.Errorf("refusal %q doesn't carry the hand-off's last line", msg)
+	}
+	if strings.Contains(msg, "an earlier line") {
+		t.Errorf("refusal %q quotes more than the last line", msg)
+	}
+	if strings.ContainsAny(msg, "\x1b\n") {
+		t.Errorf("refusal %q holds a control character", msg)
+	}
+
+	if err := launch(`echo 'only a notice' >&2; exit 1`); err == nil || !strings.HasSuffix(err.Error(), ": only a notice") {
+		t.Errorf("refusal = %v, want it to end with the notice", err)
+	}
+	if err := launch(`exit 1`); err == nil || !strings.HasSuffix(err.Error(), "exit status 1") {
+		t.Errorf("refusal = %v, want the exit status alone when nothing was written", err)
+	}
+	if err := launch(`echo 'a warning' >&2; exit 0`); err != nil {
+		t.Errorf("a hand-off that exited 0 was refused: %v", err)
+	}
+
+	start := time.Now()
+	if err := launch(`sleep 5 & exit 0`); err != nil {
+		t.Errorf("a hand-off that exited 0, leaving a process on its error stream, was refused: %v", err)
+	}
+	if took := time.Since(start); took > 4*time.Second {
+		t.Errorf("the launch waited %v on a stream a left-running process held", took)
+	}
+}
+
+// TestQuoteEntryKeepsTheEnd: a long value is cut from the front, so a path's
+// last element survives, and a message is cut from the back.
+func TestQuoteEntryKeepsTheEnd(t *testing.T) {
+	long := "/" + strings.Repeat("d", 2*maxQuotedEntryRunes) + "/named-plugin"
+	got := quoteEntry(long)
+	if !strings.HasPrefix(got, `..."`) || !strings.HasSuffix(got, `/named-plugin"`) {
+		t.Errorf("quoteEntry(long path) = %s, want a leading ... and the last element kept", got)
+	}
+	if n := len([]rune(strings.TrimPrefix(got, "..."))); n != maxQuotedEntryRunes+2 {
+		t.Errorf("quoteEntry kept %d quoted runes, want %d", n, maxQuotedEntryRunes+2)
+	}
+	if got := quoteEntry("/short"); got != `"/short"` {
+		t.Errorf("quoteEntry(short) = %s, want it whole", got)
+	}
+	msg := "invalid character 'x' looking for beginning of value" + strings.Repeat(" padding", 20)
+	if got := quoteMessage(msg); !strings.HasPrefix(got, `"invalid character 'x'`) || !strings.HasSuffix(got, `"...`) {
+		t.Errorf("quoteMessage(long) = %s, want the start kept and a trailing ...", got)
+	}
+}
+
 // TestRealDispatchLaunch_EmptyPromptRejected verifies an empty prompt is
 // rejected before any exec (R43). It does not depend on the binary being
 // present.

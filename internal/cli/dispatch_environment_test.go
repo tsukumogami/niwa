@@ -175,7 +175,11 @@ func TestResolveLaunchEnvironment_Refusals(t *testing.T) {
 		{"control character", doc(nil, []string{plugin + "\x1b[2J"}), agent.AgentClaude, `\x1b`},
 		{"NUL byte", doc([]string{bin + "\x00x"}, nil), agent.AgentClaude, "path entry " + quoteEntry(bin+"\x00x") + " must not contain a NUL"},
 		{"DEL character", doc(nil, []string{plugin + "\x7f"}), agent.AgentClaude, "plugin_dirs entry " + quoteEntry(plugin+"\x7f") + " must not contain"},
-		{"long control entry", doc([]string{long}, nil), agent.AgentClaude, `"... must not contain a NUL`},
+		{"long control entry", doc([]string{long}, nil), agent.AgentClaude, `\x01tail" must not contain a NUL`},
+		// A long path is cut from the front, so the refusal still ends with
+		// the directory's own name.
+		{"long missing plugin path", doc(nil, []string{filepath.Join(root, strings.Repeat("d", 2*maxQuotedEntryRunes), "named-plugin")}), agent.AgentClaude, `plugin_dirs directory ..."`},
+		{"long missing plugin name", doc(nil, []string{filepath.Join(root, strings.Repeat("d", 2*maxQuotedEntryRunes), "named-plugin")}), agent.AgentClaude, `/named-plugin" doesn't exist`},
 		{"duplicate", doc([]string{bin, bin}, nil), agent.AgentClaude, "path entry " + quoteEntry(bin) + " is listed more than once"},
 		{"duplicate plugin", doc(nil, []string{plugin, plugin}), agent.AgentClaude, "plugin_dirs entry " + quoteEntry(plugin) + " is listed more than once"},
 		{"missing directory", doc([]string{filepath.Join(root, "gone")}, nil), agent.AgentClaude, "doesn't exist"},

@@ -275,10 +275,21 @@ func withinDir(dir, path string) bool {
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// quoteEntry escapes s and cuts it to maxQuotedEntryRunes, so a message can
-// name a rejected value without printing a control character or repeating a
-// long input.
+// quoteEntry escapes s and cuts it to its last maxQuotedEntryRunes, so a
+// message can name a rejected value without printing a control character or
+// repeating a long input. The end is kept because the values it quotes are
+// mostly paths, and a path's last element is the one that names it.
 func quoteEntry(s string) string {
+	r := []rune(s)
+	if len(r) > maxQuotedEntryRunes {
+		return "..." + strconv.Quote(string(r[len(r)-maxQuotedEntryRunes:]))
+	}
+	return strconv.Quote(s)
+}
+
+// quoteMessage is quoteEntry for a message rather than a path: it keeps the
+// first maxQuotedEntryRunes, where a message says what went wrong.
+func quoteMessage(s string) string {
 	r := []rune(s)
 	if len(r) > maxQuotedEntryRunes {
 		return strconv.Quote(string(r[:maxQuotedEntryRunes])) + "..."
@@ -404,7 +415,7 @@ func decodeEnvironmentDocument(data []byte) (environmentDocument, error) {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&doc); err != nil {
 		return environmentDocument{}, environmentUnusable("the document must be a JSON object holding only %s and %s, each a list of strings: %s",
-			environmentPathField, environmentPluginField, quoteEntry(err.Error()))
+			environmentPathField, environmentPluginField, quoteMessage(err.Error()))
 	}
 	if _, err := dec.Token(); err != io.EOF {
 		return environmentDocument{}, environmentUnusable("the document holds more than one JSON value")
