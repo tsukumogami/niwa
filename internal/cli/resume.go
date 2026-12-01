@@ -573,11 +573,17 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// id, since the worker was started either way.
 	recordedID := rec.SessionID
 	sessionID := rec.SessionID
+	// shortID is the short id this resume's capture returned. A capture that
+	// fails leaves it empty, so the document leaves short_id out rather than
+	// report the previous session record's handle, which the relaunch made
+	// stale.
+	shortID := ""
 	recordsRoot := recordStoreRoot(spec.Records, home, os.Getenv)
 	if id, handle, err := dispatchCapture(spec.Records, recordsRoot, instancePath, resumeCaptureTimeout, nil, 0); err != nil {
 		fmt.Fprintf(stderr, "niwa: warning: could not confirm the resumed session's id, so it stays mapped as %s: %v\n", rec.SessionID, err)
 	} else {
 		mapping.Handle = handle
+		shortID = handle
 		if id != rec.SessionID {
 			mapping.SessionID = id
 			sessionID = id
@@ -602,7 +608,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 			Session: sessionIdentity(sessionCandidate{
 				DispatchID:    rec.DispatchID,
 				SessionID:     sessionID,
-				ShortID:       mapping.Handle,
+				ShortID:       shortID,
 				SessionName:   rec.SessionName,
 				InstanceName:  rec.InstanceName,
 				InstancePath:  instancePath,

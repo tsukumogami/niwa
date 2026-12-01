@@ -164,6 +164,64 @@ func TestResumeJSONReportsANewSessionID(t *testing.T) {
 	}
 }
 
+// A capture that fails leaves short_id out of the document: the session
+// record's handle from before the relaunch is stale, and niwa never reports a
+// field it doesn't know. The session id is the recorded one, and the flagless
+// run's standard output is the golden file's.
+func TestResumeJSONLeavesAStaleShortIDOut(t *testing.T) {
+	const staleShort = "11111111"
+	failingCase := func() resumeGoldenCase {
+		c := resumeGoldenCaseNamed(t, "present-instance")
+		c.before = func(t *testing.T, f *resumeFixture) {
+			if err := workspace.WriteSessionMapping(f.root, workspace.SessionMapping{
+				SessionID:    resumeTestSessionID,
+				InstanceName: resumeTestInstance,
+				InstancePath: f.instancePath(),
+				Agent:        f.record().Agent,
+				Origin:       workspace.MappingOriginDispatch,
+				DispatchID:   resumeTestDispatchID,
+				Handle:       staleShort,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			// installResumeGoldenSeams has already registered the restore
+			// of the real capture.
+			dispatchCapture = func(agentplan.SessionRecords, string, string, time.Duration, func() time.Time, time.Duration) (string, string, error) {
+				return "", "", fmt.Errorf("no job record appeared")
+			}
+		}
+		return c
+	}
+
+	_, stdout, stderr, code, err := runResumeCase(t, failingCase(), "--json")
+	if err != nil || code != 0 {
+		t.Fatalf("resume --json exited %d (%v); stderr %q", code, err, stderr)
+	}
+	if !strings.Contains(stderr, "could not confirm the resumed session's id") {
+		t.Errorf("standard error %q carries no capture warning", stderr)
+	}
+	doc := decodeResumeJSONDoc(t, stdout)
+	if doc.Session.ShortID != "" || strings.Contains(stdout, `"short_id"`) {
+		t.Errorf("the document reports short_id %q after a failed capture; want it left out", doc.Session.ShortID)
+	}
+	if doc.Session.SessionID != resumeTestSessionID || doc.ResumedFrom != "" {
+		t.Errorf("session id %q, resumed_from %q; want the recorded %q and no resumed_from", doc.Session.SessionID, doc.ResumedFrom, resumeTestSessionID)
+	}
+
+	f, stdout, stderr, code, err := runResumeCase(t, failingCase())
+	if err != nil || code != 0 {
+		t.Fatalf("resume exited %d (%v); stderr %q", code, err, stderr)
+	}
+	_, rest, ok := strings.Cut(resumeGoldenFile(t, "present-instance"), "-- stdout --\n")
+	if !ok {
+		t.Fatal("the present-instance golden file has no stdout section")
+	}
+	wantOut, _, _ := strings.Cut(rest, "-- stderr --\n")
+	if got := f.normalizeResumeGolden(stdout); got != wantOut {
+		t.Errorf("flagless standard output after a failed capture:\n%q\nwant the golden file's:\n%q", got, wantOut)
+	}
+}
+
 // jsonRefusalGoldenText is the golden text a refusal under --json must match:
 // the flagless golden's exit code, nothing on standard output, and on
 // standard error the flagless standard output (the restore lines of a refusal

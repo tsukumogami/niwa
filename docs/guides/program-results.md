@@ -148,7 +148,7 @@ without `--json`.
 | Field | Value |
 |---|---|
 | `schema` | `niwa.resume/v1` |
-| `session` | The session as it stands after the resume, with the new `session_id` and `short_id` when they changed |
+| `session` | The session as it stands after the resume, with the new `session_id` and `short_id` when they changed. When niwa couldn't confirm the resumed session's id, `session_id` is the recorded one and `short_id` is left out |
 | `resumed_from` | The session id the resume continued, present when it differs from `session.session_id` |
 | `restored` | `true` when niwa restored the instance before resuming |
 | `permission_mode` | The permission mode the resumed session runs under, left out when resume passes none and the agent's default applies |
