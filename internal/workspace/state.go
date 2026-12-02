@@ -192,9 +192,10 @@ type InstanceState struct {
 	// declaration, not a Claude Code mode string, so it stays meaningful
 	// whatever the materializer writes into permissions.defaultMode.
 	//
-	// The instance pipeline recomputes it on every Create and Apply; it is
-	// never carried over from an earlier state file. Only `niwa dispatch`
-	// reads it, for the instance it just provisioned. niwa init and
+	// The instance pipeline recomputes it on every Create, Apply and
+	// `niwa workspace retry`; it is never carried over from an earlier state
+	// file. Only `niwa dispatch` reads it, for the instance it just
+	// provisioned. niwa init and
 	// saveWorkspaceRootDisclosures write a multi-instance workspace root's
 	// state file outside the pipeline and never set it; a root that was
 	// applied as a single-instance layout before gaining child instances may

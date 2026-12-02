@@ -17,8 +17,8 @@ import (
 // InstanceState.ClaudePermissions. The recorded posture is trusted only for an
 // instance the calling process just provisioned, so it has exactly one reader
 // in dispatch -- runDispatch, straight after its own Create -- and its only
-// writers are the instance pipeline's CreateWith and Apply, copying the current
-// run's result.
+// writers are the instance pipeline's CreateWith and Apply and the retry's
+// RetryRepo, each copying the current run's result.
 //
 // runResume is the one other reader, and only to tighten a recorded mode,
 // never to loosen it: it reads the posture of an instance it just restored,
@@ -142,15 +142,24 @@ func TestClaudePermissionsHasOneReader(t *testing.T) {
 		}
 	}
 
+	// Each writer runs the instance pipeline and copies that run's result.
+	// RetryRepo is one: it runs runPipeline for one repository, and the
+	// posture is instance-level, computed in runPipeline from the effective
+	// configuration, so it records this run's posture exactly as Apply does.
+	writerFile := map[string]string{
+		"Apply":      "workspace/apply.go",
+		"CreateWith": "workspace/apply.go",
+		"RetryRepo":  "workspace/retry.go",
+	}
 	var fns []string
 	for _, w := range writes {
-		if w.file != "workspace/apply.go" || w.detail != "result.claudePermissions" {
-			t.Errorf("ClaudePermissions may only be set from the current run's pipeline result in workspace/apply.go; found %q in %s (%s)", w.detail, w.file, w.fn)
+		if file, ok := writerFile[w.fn]; !ok || w.file != file || w.detail != "result.claudePermissions" {
+			t.Errorf("ClaudePermissions may only be set from the current run's pipeline result in CreateWith and Apply in workspace/apply.go and RetryRepo in workspace/retry.go; found %q in %s (%s)", w.detail, w.file, w.fn)
 		}
 		fns = append(fns, w.fn)
 	}
 	sort.Strings(fns)
-	if !slices.Equal(fns, []string{"Apply", "CreateWith"}) {
-		t.Errorf("ClaudePermissions must be set by exactly CreateWith and Apply; found it set in %v", fns)
+	if !slices.Equal(fns, []string{"Apply", "CreateWith", "RetryRepo"}) {
+		t.Errorf("ClaudePermissions must be set by exactly CreateWith, Apply and RetryRepo; found it set in %v", fns)
 	}
 }
