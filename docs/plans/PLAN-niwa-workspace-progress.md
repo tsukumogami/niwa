@@ -66,6 +66,8 @@ first and retry comes last, as the design orders it.
 
 **Goal**: Every input the design lists as refused ends in one `niwa.refusal/v1` line naming its reason and exit 1 before anything is written, and a failure after the folder is claimed rolls back only what the run recorded.
 
+Step 1 left in place: `listedRepos` in `internal/cli/workspace_make.go` already produces `repos-empty`, `name-invalid`, `repo-name-invalid`, `derived-name-invalid`, `group-name-invalid`, `repo-name-duplicate`, `derived-name-duplicate` and `url-empty`; `resolveMakeFolder` and `claimMakeFolder` produce `folder-invalid` and `folder-not-empty`; the registry lookup produces `name-registered`; `runWorkspaceMake` already closes the open step with a failed `step-finished` line before the refusal; and the guide and `internal/clidoc` already carry a row for every reason. This step adds `url-invalid`, `url-credentials`, `folder-in-workspace` and `folder-in-instance`, makes the symlinked-folder case hold, turns a failed registry or root-state write into this refusal everywhere, and adds the recorded rollback, which doesn't exist yet: today a failure after the claim leaves the folder, `.niwa`, the registry entry and the instance directory behind. It changes nothing in `internal/workspace/apply.go`.
+
 **Acceptance Criteria**:
 
 - [ ] Each refused input below makes `niwa workspace make --json` print exactly one line on standard output, a `niwa.refusal/v1` document with `command` `workspace make`, `request` holding `name` and `folder` as given, and the listed `reason`, and exit 1. Afterwards a missing folder still doesn't exist, an existing folder holds exactly what it held before, and the registry file is byte-for-byte unchanged:
@@ -82,7 +84,7 @@ first and retry comes last, as the design orders it.
 - [ ] A failure after the folder is claimed ends the run with the open step's `step-finished` line at `result` `failed`, then one `niwa.refusal/v1` line with `reason` `failed`, and exit 1. A clone failure is one such failure in this step, ending the run as `niwa create` does. A registry or root-state write that fails is another: it ends in this same refusal, never in a warning and a success.
 - [ ] After that refusal, everything the run created is gone: the instance directory, `.niwa`, the folder when the run made it, and the registry entry when its name and root still match what the run wrote. A folder that existed and was empty before the run is still there and empty again.
 - [ ] Rollback removes only what the run recorded: a file someone else adds inside the folder during the run is still there afterwards, along with the folder holding it, and when the folder is swapped for a symlink during the run, rollback removes nothing through that link and the link's target is unchanged.
-- [ ] The program-results guide has a reason row for each of the fifteen reasons above, lists `workspace make` among the refusal's commands with its `name` and `folder` request keys, and `go test ./internal/clidoc/` fails when any of those rows is removed.
+- [ ] The program-results guide keeps a reason row for each of the fifteen reasons above (step 1 added them), lists `workspace make` among the refusal's commands with its `name` and `folder` request keys, and `go test ./internal/clidoc/` fails when any of those rows is removed. Each of the fifteen is now produced by a test in `internal/cli/workspace_make_test.go`, so no documented reason is left that the command can't print.
 
 **Check**: In a scratch directory `S` (`S=$(mktemp -d)`), run every command below with `HOME=$S XDG_CONFIG_HOME=$S/cfg` set so the registry is `$S/cfg/niwa/config.toml`. Run `niwa init taken` inside `$S` once to get a registered name, then copy the registry file to `$S/registry.before`. Make `$S/full` holding only a file `.keep`. Then run each of these and look at standard output and the exit status:
 
@@ -98,7 +100,7 @@ After all of them, `$S/w1` doesn't exist, `ls -A $S/full` shows only `.keep`, an
 
 **Dependencies**: Step 1
 
-**Files**: `internal/cli/workspace_make.go`, `internal/cli/workspace_make_test.go`, `internal/workspace/scaffold.go`, `internal/clidoc/reasons.go`, `internal/clidoc/page_test.go`, `docs/guides/program-results.md`
+**Files**: `internal/cli/workspace_make.go`, `internal/cli/workspace_make_rollback.go` (new), `internal/cli/workspace_make_test.go`, `internal/workspace/scaffold_list.go`, `internal/workspace/scaffold_list_test.go`, `internal/clidoc/page_test.go`, `docs/guides/program-results.md`, `test/functional/features/workspace-make.feature`, `test/functional/workspace_make_steps_test.go`
 
 ### Step 3: make runs unattended
 
