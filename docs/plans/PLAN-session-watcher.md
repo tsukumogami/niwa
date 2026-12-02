@@ -199,8 +199,9 @@ through `internal/jobstate` (whether the job entry exists, and `needsAsk`,
 which splits a turn that ended waiting on someone into asked and idle); the
 transcript tail, which step 2's reader now also reads for the runner's
 rate-limit and request-error lines; and the runner's daemon log, through a
-new follower in `internal/observe/sources` that keeps each watched job's
-last settle, retire or claim. The watcher's Trees hook carries
+new reader in `internal/observe/sources` that reads the log's last 4 MiB in
+a pass with a stopped row to classify and keeps each watched job's last
+settle, retire or claim. The watcher's Trees hook carries
 `removal.ReadLiveness`'s verdict beside the tree, and whether a row's pid is
 still in the pass's process listing, so gone and process died come from the
 same one reading per session that step 2 takes. Anything the sources don't
@@ -212,49 +213,53 @@ rendered from it.
 
 **Acceptance Criteria**:
 
-- [ ] A row with a live process is recorded as working (status busy, state
-  working), waiting on a permission prompt (`waitingFor` permission prompt
-  or sandbox request), waiting on a question dialog (input needed, dialog
-  open or goal proposal), or turn ended waiting on someone, asked or idle
-  (status idle, no `waitingFor`, split by whether the job's `state.json`
-  carries `needsAsk`).
-- [ ] A row with no live process and a quiet tree is recorded as stopped by
-  a usage limit (the transcript's last turn is the runner's `rate_limit`
-  error line), stopped by a failed request (a `server_error`,
-  `invalid_request` or `authentication_failed` line), stopped on purpose
-  (the daemon log settles the job `killed`), retired by the runner (the log
-  retires the job, then settles it `done`), process died (the log settles it
-  `crashed`, or the row's pid is in no process of the pass's listing), or
-  finished (state done, a clean turn end, and no settle but a plain `done`).
-- [ ] A session with no row, no job entry, a gone verdict from
-  `removal.ReadLiveness` and a quiet tree is recorded as gone, and its marker
-  is removed as a finished session's is. The verdict reaches the watcher in
-  the value the Trees hook returns per session; nothing calls removal a
-  second time for it.
-- [ ] Each of these is recorded as can't tell, with its own reason and a
-  test: sources that disagree (a busy row whose state isn't working, an idle
-  row with a `waitingFor`, no row while the job entry still exists, a kill, a
-  retire or a crash in the daemon log while the transcript ends on an error
-  line); an unknown value (`waitingFor`, status, a transcript error kind, a
-  settle reason); an unreadable source (the listing, `state.json`, the
-  transcript, the daemon log, the process listing, removal's verdict); a job
-  the daemon log shows retiring, or claimed again with no settle after; and a
-  removal verdict of live for a session with no row.
-- [ ] The class table in `internal/observe` still matches the design's class
+- [x] A row with a live process is recorded as working (status busy, as in
+  step 1, whatever its state), waiting on a permission prompt (`waitingFor`
+  permission prompt or sandbox request), waiting on a question dialog (input
+  needed, dialog open or goal proposal), or turn ended waiting on someone,
+  asked or idle (status idle, no `waitingFor`, split by whether the job's
+  `state.json` carries `needsAsk`).
+- [x] A row with no live process and a quiet tree is recorded as process
+  died (the daemon log settles the job `crashed`, or the row's pid is in no
+  process of the pass's listing), stopped by a usage limit (the transcript's
+  last turn is the runner's `rate_limit` error line), stopped by a failed
+  request (a `server_error`, `invalid_request` or `authentication_failed`
+  line), retired by the runner (the log retires the job for a reason other
+  than its having settled, then settles it `done`), finished (state done, a
+  clean turn end, and the log's last word for the job a plain `done`, a
+  `killed` or nothing), or stopped on purpose (state stopped and the log
+  settles the job `killed`), checked in that order, since the runner settles
+  finished and rate-limited jobs `killed` too.
+- [x] A session with no row, a gone verdict from `removal.ReadLiveness`
+  (which already means no job entry) and a quiet tree is recorded as gone,
+  and its marker is removed as a finished session's is. The verdict reaches
+  the watcher in the value the Trees hook returns per session; nothing calls
+  removal a second time for it.
+- [x] Each of these is recorded as can't tell, with its own reason and a
+  test: sources that disagree (an idle row with a `waitingFor`, a status with
+  no pid, a row with no status whose pid is still live, no row while removal
+  finds the session live, state done with no clean turn end); an unknown
+  value (`waitingFor`, status, a transcript error kind, a settle reason); an
+  unreadable source (the listing, `state.json`, the transcript, the daemon
+  log, the process listing, removal's verdict); a job the daemon log shows
+  retiring, or claimed again with no settle after; and a stopped row the
+  sources don't place.
+- [x] The class table in `internal/observe` still matches the design's class
   list, mapping and would-have actions; each session line carries the
   class's koto-derived state from it; `niwa observe` help and
   `docs/guides/session-watcher.md` print the table rendered from it, and a
   test fails when either differs from the rendering.
-- [ ] The watcher still acts on nothing: step 1's import test and exec
-  allowlist pass with no edit, and the daemon log follower only reads (no
+- [x] The watcher still acts on nothing: step 1's import test and exec
+  allowlist pass with no edit, and the daemon log reader only reads (no
   symlink, a regular file the user owns, a byte cap per pass and a line cap)
   and keeps only lines naming a watched job. Reap's unit tests and
   `reap-*.feature` scenarios pass with no test file changed.
 
 **Check**: Run `go test ./internal/observe/... ./internal/cli/...` and see
 the classifier's tests cover every class and every can't tell reason above,
-the follower's tests read a captured daemon log, and the help and guide
-drift tests pass. Then run `make test-functional` and see the new scenarios
+the reader's tests read a captured daemon log, and the help and guide
+drift tests pass. Then run the functional suite on the new feature and the
+existing ones it sits beside, and see the new scenarios
 in `test/functional/features/session-watcher-classes.feature` pass: a
 session the fake listing shows waiting on a permission prompt is recorded so
 with would-have `unstick-dialog`; one whose job the daemon log settles
@@ -270,7 +275,9 @@ same run. The fakes are local scripts and files, with no network.
 **Files**: `internal/observe/classes.go`, `internal/observe/classify.go`,
 `internal/observe/watcher.go`, `internal/observe/record.go`,
 `internal/observe/sources/transcript.go`,
-`internal/observe/sources/daemonlog.go`, `internal/cli/observe.go`,
+`internal/observe/sources/daemonlog.go`,
+`internal/observe/sources/jobstate.go`, `internal/observe/reasons.go`,
+`internal/observe/render.go`, `internal/cli/observe.go`,
 `docs/guides/session-watcher.md`, `docs/designs/DESIGN-session-watcher.md`,
 `test/functional/features/session-watcher-classes.feature`,
 `test/functional/observe_classes_steps_test.go`

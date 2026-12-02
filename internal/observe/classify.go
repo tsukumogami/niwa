@@ -5,53 +5,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/observe/sources"
 )
 
-// The reasons a reading gives. A can't tell reading always carries one, so a
-// person reading the record can see which source fell short.
-const (
-	// ReasonBusyLivePID: the row has a live process and the runner reports it
-	// busy.
-	ReasonBusyLivePID = "busy-live-pid"
-	// ReasonListingUnreadable: the listing couldn't be read or decoded this
-	// pass, so no session can be classified from it.
-	ReasonListingUnreadable = "listing-unreadable"
-	// ReasonNoRow: the listing holds no row for the session.
-	ReasonNoRow = "no-row"
-	// ReasonDuplicateRows: the listing holds more than one row for the
-	// session, so the watcher can't tell which one is the session.
-	ReasonDuplicateRows = "duplicate-rows"
-	// ReasonNoLiveProcess: the row has no live process and isn't done. The
-	// stop classes that tell such rows apart need sources the watcher
-	// doesn't read yet.
-	ReasonNoLiveProcess = "no-live-process"
-	// ReasonTreeBusy: the row has no live process, but a live process still
-	// has its working directory in the session's instance (a test run the
-	// worker started, say), so the session isn't over.
-	ReasonTreeBusy = "tree-busy"
-	// ReasonTreeUnreadable: the row is done with no live process, and
-	// whether any process still runs in the instance couldn't be read.
-	ReasonTreeUnreadable = "tree-unreadable"
-	// ReasonTranscriptUnreadable: the row is done with a quiet tree, and the
-	// session's transcript couldn't be read.
-	ReasonTranscriptUnreadable = "transcript-unreadable"
-	// ReasonNoCleanTurnEnd: the row is done with a quiet tree, and the
-	// transcript's last turn didn't end cleanly.
-	ReasonNoCleanTurnEnd = "no-clean-turn-end"
-	// ReasonDoneQuietTree: finished. The row is done with no live process,
-	// the transcript's last turn ended cleanly and no process runs in the
-	// instance.
-	ReasonDoneQuietTree = "done-quiet-tree"
-	// ReasonNotClassifiedYet: the row is idle or waiting, which the dialog
-	// and turn-ended classes cover once the watcher reads what tells them
-	// apart.
-	ReasonNotClassifiedYet = "not-classified-yet"
-	// ReasonUnknownStatus: the row's status is a value the watcher doesn't
-	// know.
-	ReasonUnknownStatus = "unknown-status"
-	// ReasonUnusableField: the row carried a value too long or odd to be one
-	// the watcher knows, and the decoder dropped it.
-	ReasonUnusableField = "unusable-field"
-)
-
 // Snapshot is everything Classify reads for one session: the decoded source
 // values only, so a captured snapshot replays without a runner.
 type Snapshot struct {
@@ -62,12 +15,20 @@ type Snapshot struct {
 	ListingUnreadable bool
 	// Rows are the listing's rows whose session id is Session.
 	Rows []runner.Row
-	// Tree is removal's verdict on the processes in the session's instance,
-	// read only for a row with no live process.
-	Tree Tree
-	// TurnEnd is how the transcript's last turn ended, read only for a done
-	// row with no live process and a quiet tree.
+	// Tree is removal's reading for the session: its verdict on the
+	// session, its tree verdict on the instance, and whether the row's pid
+	// is a live process. It is read for a session with no row and for a
+	// row with no live process.
+	Tree TreeReading
+	// TurnEnd is how the transcript's last turn ended, read for a row with
+	// no live process and a quiet tree.
 	TurnEnd sources.TurnEnd
+	// Daemon is the daemon log's last word on the row's job, read for a row
+	// with no live process and a quiet tree.
+	Daemon sources.DaemonEvent
+	// Ask is whether the job state holds a question open, read for an idle
+	// row with a live process.
+	Ask sources.Ask
 }
 
 // Tree is removal's verdict on whether any live process has its working
@@ -86,20 +47,64 @@ const (
 	TreeUnreadable Tree = "unreadable"
 )
 
+// Liveness is removal's verdict on a session (removal.ReadLiveness, the
+// reading reap decides by), carried to the watcher in the value its Trees
+// hook returns.
+type Liveness string
+
+const (
+	// LivenessUnread is the zero value: nobody read the verdict.
+	LivenessUnread Liveness = ""
+	// LivenessGone: removal proved the session finished with.
+	LivenessGone Liveness = "gone"
+	// LivenessLive: removal found the session still there.
+	LivenessLive Liveness = "live"
+	// LivenessUnreadable: removal reached no verdict.
+	LivenessUnreadable Liveness = "unreadable"
+)
+
+// Process is whether a row's pid is a live process, read from the same one
+// process listing the pass takes for the trees.
+type Process string
+
+const (
+	// ProcessUnread is the zero value: nobody looked, or the row has no pid.
+	ProcessUnread Process = ""
+	// ProcessLive: a process with the row's pid is in the listing.
+	ProcessLive Process = "live"
+	// ProcessGone: the listing was read and no process has the row's pid.
+	ProcessGone Process = "gone"
+	// ProcessUnreadable: the process listing couldn't be read.
+	ProcessUnreadable Process = "unreadable"
+)
+
+// TreeReading is the one reading per session the Trees hook returns, all of
+// it from one removal.ReadLiveness call and the pass's one process listing.
+type TreeReading struct {
+	Tree     Tree
+	Liveness Liveness
+	Process  Process
+}
+
 // Sources are the source values that decided a reading, kept in the record so
 // a person can check the class against them. They are the row's own scalar
-// fields and the two verdicts read beside it, never free text: the decoder
-// keeps a string field only when it is a short word (runner.Row's Unusable
-// marks a row it dropped one from), so a worker can't grow a session line past
-// what the record reader accepts.
+// fields and the verdicts read beside it, never free text: the decoder keeps
+// a string field only when it is a short word (runner.Row's Unusable marks a
+// row it dropped one from), and every other field is one of a fixed set of
+// words, so a worker can't grow a session line past what the record reader
+// accepts.
 type Sources struct {
-	ID         string          `json:"id,omitempty"`
-	PID        int             `json:"pid,omitempty"`
-	Status     string          `json:"status,omitempty"`
-	State      string          `json:"state,omitempty"`
-	WaitingFor string          `json:"waitingFor,omitempty"`
-	Tree       Tree            `json:"tree,omitempty"`
-	TurnEnd    sources.TurnEnd `json:"turnEnd,omitempty"`
+	ID         string              `json:"id,omitempty"`
+	PID        int                 `json:"pid,omitempty"`
+	Status     string              `json:"status,omitempty"`
+	State      string              `json:"state,omitempty"`
+	WaitingFor string              `json:"waitingFor,omitempty"`
+	Liveness   Liveness            `json:"liveness,omitempty"`
+	Tree       Tree                `json:"tree,omitempty"`
+	Process    Process             `json:"process,omitempty"`
+	Daemon     sources.DaemonEvent `json:"daemon,omitempty"`
+	TurnEnd    sources.TurnEnd     `json:"turnEnd,omitempty"`
+	Ask        sources.Ask         `json:"ask,omitempty"`
 }
 
 // Reading is one session's class at one pass, with why and what acting work
@@ -118,89 +123,217 @@ const (
 	statusWaiting = "waiting"
 )
 
-// stateDone is the job state the listing reports once a session's task is
-// over.
-const stateDone = "done"
+// The job states the listing reports for a session with no live process.
+const (
+	stateDone    = "done"
+	stateStopped = "stopped"
+)
 
-// NeedsTree reports whether a pass has to read the tree for row: a row with
-// no live process, the one Classify reads a tree for.
-func NeedsTree(row runner.Row) bool {
-	return !row.Unusable && (row.PID <= 0 || row.Status == "")
+// The waitingFor values that name a dialog. Any other value on a waiting row
+// is can't tell.
+var (
+	permissionWaits = map[string]bool{"permission prompt": true, "sandbox request": true}
+	questionWaits   = map[string]bool{"input needed": true, "dialog open": true, "goal proposal": true}
+)
+
+// live reports whether row has a live process: a pid and a status.
+func live(row runner.Row) bool {
+	return row.PID > 0 && row.Status != ""
 }
 
-// NeedsTurnEnd reports whether a pass has to read the transcript for row,
-// given its tree: a done row with no live process and a quiet tree, the one
-// Classify reads a turn end for.
-func NeedsTurnEnd(row runner.Row, tree Tree) bool {
-	return NeedsTree(row) && done(row) && tree == TreeQuiet
+// NeedsTree reports whether a pass has to ask the Trees hook about a session
+// with rows: when it has no row, or one usable row with no live process.
+func NeedsTree(rows []runner.Row) bool {
+	switch len(rows) {
+	case 0:
+		return true
+	case 1:
+		return !rows[0].Unusable && !live(rows[0])
+	default:
+		return false
+	}
 }
 
-func done(row runner.Row) bool {
-	return row.State == stateDone && row.PID == 0 && row.Status == ""
+// NeedsStopSources reports whether a pass has to read the transcript and the
+// daemon log for a session, given its rows and tree: one row with no live
+// process and a quiet tree, the row Classify reads them for.
+func NeedsStopSources(rows []runner.Row, tree Tree) bool {
+	return len(rows) == 1 && NeedsTree(rows) && tree == TreeQuiet
+}
+
+// NeedsAsk reports whether a pass has to read the job state for a session:
+// one usable idle row with a live process and no waitingFor.
+func NeedsAsk(rows []runner.Row) bool {
+	if len(rows) != 1 {
+		return false
+	}
+	row := rows[0]
+	return !row.Unusable && live(row) && row.Status == statusIdle && row.WaitingFor == ""
 }
 
 // Classify reads one session's snapshot. It is pure: the same snapshot gives
 // the same reading, and it reads nothing else.
 //
-// It calls a session working only when its one row has a live process the
-// runner reports busy, and finished only when its row is done with no live
-// process, the transcript's last turn ended cleanly and removal's verdict
-// on the instance's tree is quiet. A row with no live process whose tree is
-// busy is can't tell, tree-busy, whatever else it says. Everything else is
-// can't tell, with the reason that stopped it: an unreadable listing, no row
-// or more than one row, a row with no live process that isn't done, a tree or
-// transcript that couldn't be read, a turn that didn't end cleanly, an idle or
-// waiting row, or a status it doesn't know.
+// It gives a class only when the sources it needs were read and agree, and
+// can't tell otherwise, with a reason naming what fell short (reasons.go).
+// An unreadable listing, more than one row, or a row the decoder dropped a
+// field from decide alone. A session with no row is gone only on removal's
+// gone verdict and a quiet tree. A row with a live process is read from its
+// status and waitingFor, and an idle one from the job state's needsAsk. A
+// row with no live process needs a quiet tree and is read from the daemon
+// log, the transcript's last turn and the row's state, in the order
+// stopped gives.
 func Classify(s Snapshot) Reading {
 	if s.ListingUnreadable {
 		return cantTell(ReasonListingUnreadable, Sources{})
 	}
 	switch len(s.Rows) {
 	case 0:
-		return cantTell(ReasonNoRow, Sources{})
+		return noRow(s)
 	case 1:
 	default:
 		return cantTell(ReasonDuplicateRows, Sources{})
 	}
 	row := s.Rows[0]
 	src := Sources{ID: row.ID, PID: row.PID, Status: row.Status, State: row.State, WaitingFor: row.WaitingFor}
-	if NeedsTree(row) {
-		src.Tree = s.Tree
-		if NeedsTurnEnd(row, s.Tree) {
-			src.TurnEnd = s.TurnEnd
-		}
-	}
 	switch {
 	case row.Unusable:
 		return cantTell(ReasonUnusableField, src)
-	case row.PID > 0 && row.Status == statusBusy:
-		return reading(ClassWorking, ReasonBusyLivePID, src)
-	case NeedsTree(row):
+	case live(row):
+		return running(row, s, src)
+	default:
+		src.Tree, src.Process = s.Tree.Tree, s.Tree.Process
+		if src.Tree == TreeQuiet {
+			src.Daemon, src.TurnEnd = s.Daemon, s.TurnEnd
+		}
 		return stopped(row, src)
-	case row.Status == statusIdle || row.Status == statusWaiting:
-		return cantTell(ReasonNotClassifiedYet, src)
+	}
+}
+
+// noRow classifies a session the listing holds no row for, from removal's
+// verdict and tree.
+func noRow(s Snapshot) Reading {
+	src := Sources{Liveness: s.Tree.Liveness, Tree: s.Tree.Tree}
+	switch {
+	case src.Liveness == LivenessLive:
+		return cantTell(ReasonNoRowLive, src)
+	case src.Liveness != LivenessGone:
+		return cantTell(ReasonLivenessUnreadable, src)
+	case src.Tree == TreeBusy:
+		return cantTell(ReasonTreeBusy, src)
+	case src.Tree != TreeQuiet:
+		return cantTell(ReasonTreeUnreadable, src)
+	default:
+		return reading(ClassGone, ReasonRemovalGone, src)
+	}
+}
+
+// running classifies a row with a live process.
+func running(row runner.Row, s Snapshot, src Sources) Reading {
+	switch row.Status {
+	case statusBusy:
+		return reading(ClassWorking, ReasonBusyLivePID, src)
+	case statusWaiting:
+		switch {
+		case permissionWaits[row.WaitingFor]:
+			return reading(ClassPermissionPrompt, ReasonWaitingPermission, src)
+		case questionWaits[row.WaitingFor]:
+			return reading(ClassQuestionDialog, ReasonWaitingQuestion, src)
+		default:
+			return cantTell(ReasonUnknownWaitingFor, src)
+		}
+	case statusIdle:
+		if row.WaitingFor != "" {
+			return cantTell(ReasonIdleWaitingFor, src)
+		}
+		src.Ask = s.Ask
+		switch s.Ask {
+		case sources.AskAsked:
+			return reading(ClassTurnEndedAsked, ReasonIdleAsked, src)
+		case sources.AskNone:
+			return reading(ClassTurnEndedIdle, ReasonIdleNotAsked, src)
+		case sources.AskNoEntry:
+			return cantTell(ReasonNoJobEntry, src)
+		default:
+			return cantTell(ReasonJobStateUnreadable, src)
+		}
 	default:
 		return cantTell(ReasonUnknownStatus, src)
 	}
 }
 
-// stopped classifies a row with no live process from the tree and turn end
-// recorded in src.
+// stopped classifies a row with no live process from the sources recorded in
+// src. The tree comes first: a busy tree means the work goes on whatever
+// the row says. Then the sources that can contradict the row (a pid still
+// live, a daemon log still counting the job as running or retiring, a settle
+// or error kind nobody knows), then the decisive evidence from the strongest
+// down: a crash, a pid gone, an error line, a retire, the row's state.
+//
+// The daemon settles a job killed whenever it kills the job's process, which
+// it does to a job that ended its task cleanly and to one a usage limit
+// stopped, not only to one stopped on purpose. So a kill decides only for a
+// stopped row with no error line, after the transcript and the row's state
+// have had their say.
 func stopped(row runner.Row, src Sources) Reading {
 	switch {
 	case src.Tree == TreeBusy:
 		return cantTell(ReasonTreeBusy, src)
-	case !done(row):
-		return cantTell(ReasonNoLiveProcess, src)
 	case src.Tree != TreeQuiet:
 		return cantTell(ReasonTreeUnreadable, src)
-	case src.TurnEnd == sources.TurnEndClean:
-		return reading(ClassFinished, ReasonDoneQuietTree, src)
-	case src.TurnEnd == sources.TurnEndNotClean:
-		return cantTell(ReasonNoCleanTurnEnd, src)
-	default:
-		return cantTell(ReasonTranscriptUnreadable, src)
+	case row.Status != "":
+		return cantTell(ReasonStatusNoPID, src)
 	}
+	if row.PID > 0 {
+		switch src.Process {
+		case ProcessLive:
+			return cantTell(ReasonPIDLive, src)
+		case ProcessGone:
+		default:
+			return cantTell(ReasonProcessUnreadable, src)
+		}
+	}
+	switch src.Daemon {
+	case sources.DaemonUnreadable:
+		return cantTell(ReasonDaemonLogUnreadable, src)
+	case sources.DaemonRunning:
+		return cantTell(ReasonDaemonRunning, src)
+	case sources.DaemonRetiring:
+		return cantTell(ReasonDaemonRetiring, src)
+	case sources.DaemonUnknownSettle:
+		return cantTell(ReasonUnknownSettle, src)
+	case sources.DaemonCrashed:
+		return reading(ClassProcessDied, ReasonSettledCrashed, src)
+	}
+	if row.PID > 0 {
+		return reading(ClassProcessDied, ReasonPIDGone, src)
+	}
+	switch src.TurnEnd {
+	case sources.TurnEndRateLimit:
+		return reading(ClassUsageLimit, ReasonRateLimitLine, src)
+	case sources.TurnEndRequestError:
+		return reading(ClassFailedRequest, ReasonRequestErrorLine, src)
+	case sources.TurnEndUnknownError:
+		return cantTell(ReasonUnknownErrorLine, src)
+	}
+	if src.Daemon == sources.DaemonRetired {
+		return reading(ClassRetired, ReasonRetiredThenDone, src)
+	}
+	switch row.State {
+	case stateDone:
+		switch src.TurnEnd {
+		case sources.TurnEndClean:
+			return reading(ClassFinished, ReasonDoneQuietTree, src)
+		case sources.TurnEndNotClean:
+			return cantTell(ReasonNoCleanTurnEnd, src)
+		default:
+			return cantTell(ReasonTranscriptUnreadable, src)
+		}
+	case stateStopped:
+		if src.Daemon == sources.DaemonKilled {
+			return reading(ClassStoppedOnPurpose, ReasonStoppedKilled, src)
+		}
+	}
+	return cantTell(ReasonNoLiveProcess, src)
 }
 
 func reading(c Class, reason string, src Sources) Reading {

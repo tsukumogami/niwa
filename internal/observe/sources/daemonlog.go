@@ -1,0 +1,143 @@
+package sources
+
+import (
+	"bytes"
+	"errors"
+	"io/fs"
+	"path/filepath"
+	"regexp"
+)
+
+// DaemonEvent is what the runner's daemon log last says about one job.
+type DaemonEvent string
+
+const (
+	// DaemonNone is the zero value: the log names the job in no line the
+	// reader keeps, or the log doesn't exist.
+	DaemonNone DaemonEvent = ""
+	// DaemonRunning: the log's last word on the job is a claim or a spawn,
+	// with no settle after it, so the daemon still counts the job as
+	// running.
+	DaemonRunning DaemonEvent = "running"
+	// DaemonDone: the job settled done, with no retire before it.
+	DaemonDone DaemonEvent = "done"
+	// DaemonKilled: the job settled killed. The daemon settles a job killed
+	// whenever it kills the job's process, which it does to a job that
+	// ended its task as well as to one stopped mid-task.
+	DaemonKilled DaemonEvent = "killed"
+	// DaemonCrashed: the job settled crashed.
+	DaemonCrashed DaemonEvent = "crashed"
+	// DaemonRetiring: the daemon retired the job and hasn't settled it
+	// since.
+	DaemonRetiring DaemonEvent = "retiring"
+	// DaemonRetired: the daemon retired the job, then settled it done.
+	DaemonRetired DaemonEvent = "retired"
+	// DaemonUnknownSettle: the job settled with a reason the reader doesn't
+	// know.
+	DaemonUnknownSettle DaemonEvent = "unknown-settle"
+	// DaemonUnreadable: the log exists but couldn't be read.
+	DaemonUnreadable DaemonEvent = "unreadable"
+)
+
+const (
+	// DaemonLogBytes is how much of the daemon log's end a pass reads. The
+	// log grows by a line or two per job event; this much holds months of
+	// them, and a stopped job's settle is always among the newest.
+	DaemonLogBytes = 4 << 20
+
+	// daemonLineMax bounds one log line. A real line is under two hundred
+	// bytes; a longer one is passed over, never half-read.
+	daemonLineMax = 4 << 10
+)
+
+// daemonLine matches the lines the reader keeps: a job's claim, spawn,
+// retire or settle, with the job's id and the rest of the line.
+var daemonLine = regexp.MustCompile(`^\[[^\]]*\] \[bg\] bg (claimed-spare|spawned|retire|settled) ([0-9a-f]{8})(.*)$`)
+
+// settleReason and retireReason read the rest of a settle or retire line.
+var (
+	settleReason = regexp.MustCompile(`^ \(([a-z-]+)\)`)
+	retireReason = regexp.MustCompile(`^: ([a-z-]+)`)
+)
+
+// retireAfterSettle is the retire reason the daemon gives when it retires a
+// job that has already settled: housekeeping after the job's end, which
+// leaves what the settle said standing.
+const retireAfterSettle = "settled"
+
+// ReadDaemonEvents reads the last DaemonLogBytes of the runner's daemon log
+// at path and returns, for each job in jobs that the log names, the last
+// thing it says about that job. Lines naming any other job are passed over
+// and nothing of them is kept.
+//
+// A log that doesn't exist names no job, so the result is empty and the
+// error nil. A log that exists but isn't a regular file the user owns,
+// opened without following a symlink or blocking, is an error, and the
+// caller reads every job's event as DaemonUnreadable.
+//
+// A job's lines fold in order: a claim or spawn makes it running; a settle
+// makes it done, killed, crashed or an unknown settle, except that a done
+// settle after a retire makes it retired; a retire makes it retiring, unless
+// the retire's reason says the job had already settled, which leaves the
+// settle standing.
+func ReadDaemonEvents(path string, jobs map[string]bool) (map[string]DaemonEvent, error) {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return nil, errors.New("the daemon log path is not absolute and clean")
+	}
+	tail, err := readTail(path, DaemonLogBytes, "the daemon log")
+	if errors.Is(err, fs.ErrNotExist) {
+		return map[string]DaemonEvent{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return daemonEvents(tail, jobs), nil
+}
+
+// daemonEvents folds a tail's lines: see ReadDaemonEvents.
+func daemonEvents(tail []byte, jobs map[string]bool) map[string]DaemonEvent {
+	out := map[string]DaemonEvent{}
+	for _, line := range bytes.Split(tail, []byte("\n")) {
+		if len(line) > daemonLineMax {
+			continue
+		}
+		m := daemonLine.FindSubmatch(line)
+		if m == nil || !jobs[string(m[2])] {
+			continue
+		}
+		id, rest := string(m[2]), m[3]
+		switch string(m[1]) {
+		case "claimed-spare", "spawned":
+			out[id] = DaemonRunning
+		case "retire":
+			r := retireReason.FindSubmatch(rest)
+			if r != nil && string(r[1]) == retireAfterSettle {
+				continue
+			}
+			out[id] = DaemonRetiring
+		case "settled":
+			out[id] = settled(out[id], settleReason.FindSubmatch(rest))
+		}
+	}
+	return out
+}
+
+// settled is a job's event after a settle line, given its event before.
+func settled(prev DaemonEvent, reason [][]byte) DaemonEvent {
+	if reason == nil {
+		return DaemonUnknownSettle
+	}
+	switch string(reason[1]) {
+	case "done":
+		if prev == DaemonRetiring {
+			return DaemonRetired
+		}
+		return DaemonDone
+	case "killed":
+		return DaemonKilled
+	case "crashed":
+		return DaemonCrashed
+	default:
+		return DaemonUnknownSettle
+	}
+}

@@ -1,0 +1,93 @@
+package observe
+
+// The reasons a reading gives. Every reading carries one, and a can't tell
+// reading's reason names the source that fell short, so a person reading the
+// record can see why. reasonTable below says what each means; the guide
+// prints it (RenderReasonTable).
+const (
+	ReasonListingUnreadable    = "listing-unreadable"
+	ReasonDuplicateRows        = "duplicate-rows"
+	ReasonUnusableField        = "unusable-field"
+	ReasonRemovalGone          = "removal-gone"
+	ReasonNoRowLive            = "no-row-live"
+	ReasonLivenessUnreadable   = "liveness-unreadable"
+	ReasonBusyLivePID          = "busy-live-pid"
+	ReasonWaitingPermission    = "waiting-permission"
+	ReasonWaitingQuestion      = "waiting-question"
+	ReasonUnknownWaitingFor    = "unknown-waiting-for"
+	ReasonIdleAsked            = "idle-asked"
+	ReasonIdleNotAsked         = "idle-not-asked"
+	ReasonIdleWaitingFor       = "idle-waiting-for"
+	ReasonNoJobEntry           = "no-job-entry"
+	ReasonJobStateUnreadable   = "job-state-unreadable"
+	ReasonUnknownStatus        = "unknown-status"
+	ReasonTreeBusy             = "tree-busy"
+	ReasonTreeUnreadable       = "tree-unreadable"
+	ReasonStatusNoPID          = "status-no-pid"
+	ReasonPIDLive              = "pid-live"
+	ReasonProcessUnreadable    = "process-unreadable"
+	ReasonDaemonLogUnreadable  = "daemon-log-unreadable"
+	ReasonDaemonRunning        = "daemon-running"
+	ReasonDaemonRetiring       = "daemon-retiring"
+	ReasonUnknownSettle        = "unknown-settle"
+	ReasonSettledCrashed       = "settled-crashed"
+	ReasonPIDGone              = "pid-gone"
+	ReasonRateLimitLine        = "rate-limit-line"
+	ReasonRequestErrorLine     = "request-error-line"
+	ReasonUnknownErrorLine     = "unknown-error-line"
+	ReasonRetiredThenDone      = "retired-then-done"
+	ReasonDoneQuietTree        = "done-quiet-tree"
+	ReasonNoCleanTurnEnd       = "no-clean-turn-end"
+	ReasonTranscriptUnreadable = "transcript-unreadable"
+	ReasonStoppedKilled        = "stopped-killed"
+	ReasonNoLiveProcess        = "no-live-process"
+)
+
+// reasonRow is one reason, the class it gives and what it means.
+type reasonRow struct {
+	reason  string
+	class   Class
+	meaning string
+}
+
+// reasonTable is every reason Classify gives, in the order it checks them.
+// TestEveryReasonIsReached fails when Classify gives a reason missing here,
+// or never gives one listed here.
+var reasonTable = []reasonRow{
+	{ReasonListingUnreadable, ClassCantTell, "the listing couldn't be read or decoded this pass, so no session is classified from it"},
+	{ReasonDuplicateRows, ClassCantTell, "the listing holds more than one row for the session"},
+	{ReasonUnusableField, ClassCantTell, "the row carried a value too long or odd to be one the watcher knows"},
+	{ReasonRemovalGone, ClassGone, "no row, removal's verdict is gone (no job entry and nothing rooted in the instance), and the tree is quiet"},
+	{ReasonNoRowLive, ClassCantTell, "no row, but removal finds the session live: the sources disagree"},
+	{ReasonLivenessUnreadable, ClassCantTell, "no row, and removal reached no verdict on the session"},
+	{ReasonBusyLivePID, ClassWorking, "a live process the runner reports busy"},
+	{ReasonWaitingPermission, ClassPermissionPrompt, "a live process waiting on a permission prompt or a sandbox request"},
+	{ReasonWaitingQuestion, ClassQuestionDialog, "a live process waiting on input, an open dialog or a goal proposal"},
+	{ReasonUnknownWaitingFor, ClassCantTell, "a waiting row whose waitingFor is missing or a value the watcher doesn't know"},
+	{ReasonIdleAsked, ClassTurnEndedAsked, "a live idle process whose job state holds a question open (needsAsk)"},
+	{ReasonIdleNotAsked, ClassTurnEndedIdle, "a live idle process whose job state holds no question"},
+	{ReasonIdleWaitingFor, ClassCantTell, "an idle row that also says what it waits for: the sources disagree"},
+	{ReasonNoJobEntry, ClassCantTell, "a live idle row with no job entry: the sources disagree"},
+	{ReasonJobStateUnreadable, ClassCantTell, "a live idle row whose job state couldn't be read"},
+	{ReasonUnknownStatus, ClassCantTell, "a live row whose status is a value the watcher doesn't know"},
+	{ReasonTreeBusy, ClassCantTell, "no live process for the session, but a live process still works in its instance"},
+	{ReasonTreeUnreadable, ClassCantTell, "no live process for the session, and the process listing couldn't be read"},
+	{ReasonStatusNoPID, ClassCantTell, "a row with a status but no pid: the sources disagree"},
+	{ReasonPIDLive, ClassCantTell, "a row with a pid but no status whose pid is still a live process: the sources disagree"},
+	{ReasonProcessUnreadable, ClassCantTell, "a row with a pid but no status, and whether the pid lives couldn't be read"},
+	{ReasonDaemonLogUnreadable, ClassCantTell, "the daemon log exists but couldn't be read"},
+	{ReasonDaemonRunning, ClassCantTell, "the daemon log last claimed the job with no settle after, so it still counts it running: the sources disagree"},
+	{ReasonDaemonRetiring, ClassCantTell, "the daemon log retired the job and hasn't settled it since"},
+	{ReasonUnknownSettle, ClassCantTell, "the daemon log settled the job with a reason the watcher doesn't know"},
+	{ReasonSettledCrashed, ClassProcessDied, "the daemon log settled the job crashed"},
+	{ReasonPIDGone, ClassProcessDied, "the row's pid is in no process of the pass's listing"},
+	{ReasonRateLimitLine, ClassUsageLimit, "the transcript's last turn is the runner's usage-limit error line"},
+	{ReasonRequestErrorLine, ClassFailedRequest, "the transcript's last turn is the runner's error line for a failed request"},
+	{ReasonUnknownErrorLine, ClassCantTell, "the transcript's last turn is a runner error of a kind the watcher doesn't know"},
+	{ReasonRetiredThenDone, ClassRetired, "the daemon log retired the job, then settled it done"},
+	{ReasonDoneQuietTree, ClassFinished, "the row is done and the transcript's last turn ended cleanly"},
+	{ReasonNoCleanTurnEnd, ClassCantTell, "the row is done, but the transcript's last turn didn't end cleanly"},
+	{ReasonTranscriptUnreadable, ClassCantTell, "the row is done, and the transcript couldn't be read"},
+	{ReasonStoppedKilled, ClassStoppedOnPurpose, "the row is stopped and the daemon log settled the job killed"},
+	{ReasonNoLiveProcess, ClassCantTell, "no live process, and nothing above settles which stop it was"},
+}

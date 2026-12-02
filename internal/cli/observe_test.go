@@ -14,6 +14,14 @@ import (
 	"github.com/tsukumogami/niwa/internal/observe"
 )
 
+// TestObserveHelpPrintsTheClassTable fails when observe's help stops carrying
+// the class table exactly as the code renders it.
+func TestObserveHelpPrintsTheClassTable(t *testing.T) {
+	if !strings.Contains(observeCmd.Long, observe.RenderClassTable()) {
+		t.Fatalf("observe's help doesn't carry the class table; it reads:\n%s", observeCmd.Long)
+	}
+}
+
 func TestObserveRunIsHidden(t *testing.T) {
 	if !observeRunCmd.Hidden {
 		t.Fatal("observe run must be hidden")

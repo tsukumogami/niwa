@@ -210,7 +210,10 @@ origin is dispatch. A person's own sessions are never read.
 Each pass reads the session listing once. For each watched session the
 listing row decides first; `state.json` corroborates; and only when the row
 shows no live turn does the watcher read the session's transcript tail and
-the daemon log to tell the kinds of stop apart. The evidence for each class:
+the daemon log to tell the kinds of stop apart. The listing's `state` is the
+one `state.json` holds (every row of a 97-row capture matched), so
+`state.json` adds what the listing lacks: whether the job entry exists, and
+`needsAsk`. The evidence for each class:
 
 | Class | Evidence |
 |-------|----------|
@@ -218,14 +221,31 @@ the daemon log to tell the kinds of stop apart. The evidence for each class:
 | waiting on a permission prompt | `status` waiting, `waitingFor` permission prompt or sandbox request |
 | waiting on a question dialog | `status` waiting, `waitingFor` input needed, dialog open or goal proposal |
 | turn ended waiting on someone | live pid, `status` idle, no `waitingFor`; split by `needsAsk` into asked and idle |
-| finished | `state` done, no live pid, clean turn end in the transcript, quiet tree |
+| finished | `state` done, no live pid, clean turn end in the transcript, no retire or crash in the daemon log, quiet tree |
 | stopped by a usage limit | no live pid, the transcript's last turn ends on the runner's rate-limit line, quiet tree |
 | stopped by a failed request | no live pid, the last turn ends on a server or request error line, quiet tree |
-| stopped on purpose | no live pid, the daemon log's settle for the job follows a kill, quiet tree |
-| retired by the runner | no live pid, the daemon log retires the job and then settles it done, quiet tree |
-| process died | the row's pid is no longer a live process, or the daemon log settles the job as crashed or adopts it dead, quiet tree |
-| gone | no row, no job entry, and removal's verdict is gone |
+| stopped on purpose | no live pid, `state` stopped, the daemon log settles the job killed, no error line ends the transcript, quiet tree |
+| retired by the runner | no live pid, the daemon log retires the job (for a reason other than its having settled) and then settles it done, quiet tree |
+| process died | the row's pid is no longer a live process, or the daemon log settles the job as crashed, quiet tree |
+| gone | no row, no job entry, and removal's verdict is gone, quiet tree |
 | can't tell | anything else, including sources that disagree, an unknown value, an unreadable source, or a busy tree |
+
+The daemon log's own words don't map one to one onto these stops, which is
+why the rows above read as they do. Measured against the runner's jobs and
+their transcripts: the daemon settles a job `killed` whenever it kills the
+job's process, and it does that to jobs that ended their task cleanly
+(`state` done) and to jobs a usage limit stopped, not only to jobs stopped
+mid-task; a retire whose reason is `settled` is housekeeping on a job that
+had already ended; and the log's `adopt:` lines count the dead jobs they
+find without naming any, so no job can be called dead from them. The
+watcher therefore checks, for a row with no live process, in this order:
+a tree that isn't quiet; a pid still live, or a daemon log still counting
+the job as running or retiring, or a settle or error kind it doesn't know
+(each can't tell); a crash settle or a pid gone (process died); the
+transcript's error line (usage limit, failed request); a retire then done
+(retired); then the row's `state`, done with a clean turn end being
+finished and stopped with a kill being stopped on purpose. The reason each
+reading gives is listed with the class table in the session watcher guide.
 
 Every class that says the session's process is gone needs removal's quiet
 tree verdict (Decision 4). A worker stopped with its test run still going is
@@ -427,7 +447,7 @@ people read and annotate its record.
                                                                    │  every 120 s
         claude agents --json --all ────────────────────────────────┤
         ~/.claude/jobs/<id>/state.json, transcript tail ───────────┤ read only
-        ~/.claude/daemon.log (from saved offset) ──────────────────┤
+        ~/.claude/daemon.log (last 4 MiB) ─────────────────────────┤
         removal.ReadLiveness(unit, procs) ─────────────────────────┤
                                                                    ▼
                                  ~/.niwa/observer/record/<day>.jsonl
@@ -453,9 +473,13 @@ people read and annotate its record.
 - **`internal/observe/sources`** (new): the `state.json` reader (through
   `internal/jobstate`), the
   transcript tail reader (last 64 KiB, error and turn-end line types only,
-  never message text), and the daemon log follower (byte offset saved in
-  `~/.niwa/observer/daemon-log.offset`, rereads from zero when the file
-  shrinks, keeps only lines naming a watched job id).
+  never message text), and the daemon log reader (reads the log's last
+  4 MiB in a pass that has a stopped row to classify, keeps only lines
+  naming a watched job id, and folds them into each job's last event). It
+  keeps no offset: the log grows by a line or two per job event, so 4 MiB
+  holds months of it and a stopped job's settle is always among the newest
+  lines, and a reader with no saved state has nothing to lose or repair
+  across a restart or a rotated log.
 - **`internal/removal`**: the exported liveness verdict described in
   Decision 4; reap switched to it. The agent session record reads and the
   writer-lock probe that verdict rests on move from cli into removal with
@@ -494,7 +518,9 @@ people read and annotate its record.
   runner_path, counts, unchanged, unreadable}`, where `unreadable` is true
   only when that pass couldn't read the listing and every session read can't
   tell, and a session line `{t, kind:"session", session,
-  workspace, instance, sources, class, reason, would}`. A correction
+  workspace, instance, sources, class, state, reason, would}`, where `state`
+  is the class's koto-derived state from the class table (`unknown` for
+  can't tell). A correction
   `{t, session, stop_t, class, note}`. A planted case `{t, session, class}`.
 
 ### Data Flow

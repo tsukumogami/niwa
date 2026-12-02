@@ -55,7 +55,9 @@ type PassLine struct {
 }
 
 // SessionLine is one session's reading, written when its class, reason or
-// sources changed since its last line.
+// sources changed since its last line. State and Would are the class's row
+// of the class table (classes.go), written out so a reader of the record
+// needs no table: State is the koto-derived state, "unknown" for can't tell.
 type SessionLine struct {
 	T         time.Time `json:"t"`
 	Kind      string    `json:"kind"`
@@ -64,6 +66,7 @@ type SessionLine struct {
 	Instance  string    `json:"instance"`
 	Sources   Sources   `json:"sources"`
 	Class     Class     `json:"class"`
+	State     string    `json:"state"`
 	Reason    string    `json:"reason"`
 	Would     Would     `json:"would"`
 }

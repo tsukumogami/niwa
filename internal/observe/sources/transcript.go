@@ -34,7 +34,29 @@ const (
 	TurnEndNotClean TurnEnd = "not-clean"
 	// TurnEndUnreadable: the transcript couldn't be read.
 	TurnEndUnreadable TurnEnd = "unreadable"
+	// TurnEndRateLimit: the last turn line is the error the runner writes in
+	// a reply's place when a usage limit stops the session (error
+	// rate_limit).
+	TurnEndRateLimit TurnEnd = "rate-limit"
+	// TurnEndRequestError: the last turn line is the error the runner writes
+	// when a request failed (error server_error, invalid_request or
+	// authentication_failed).
+	TurnEndRequestError TurnEnd = "request-error"
+	// TurnEndUnknownError: the last turn line is a runner error whose kind
+	// the reader doesn't know.
+	TurnEndUnknownError TurnEnd = "unknown-error"
 )
+
+// errorKinds maps the error kinds the runner writes on its error lines to
+// the turn ends they mean: the kinds the runner's transcripts carried when
+// this reader was written. Any other kind is TurnEndUnknownError, so a new
+// one is recorded as can't tell rather than guessed at.
+var errorKinds = map[string]TurnEnd{
+	"rate_limit":            TurnEndRateLimit,
+	"server_error":          TurnEndRequestError,
+	"invalid_request":       TurnEndRequestError,
+	"authentication_failed": TurnEndRequestError,
+}
 
 // TailBytes is how much of a transcript's end the reader reads. A turn's
 // closing lines are a few kilobytes; the runner's bookkeeping after them is
@@ -49,6 +71,7 @@ type turnLine struct {
 	Type        string `json:"type"`
 	IsSidechain bool   `json:"isSidechain"`
 	APIError    bool   `json:"isApiErrorMessage"`
+	Error       string `json:"error"`
 	Message     struct {
 		StopReason string `json:"stop_reason"`
 	} `json:"message"`
@@ -61,8 +84,10 @@ type turnLine struct {
 // without following a symlink or blocking; anything else is unreadable.
 //
 // The last line whose type is "user" or "assistant" and that isn't a
-// subagent's decides: an assistant line with stop_reason end_turn and no API
-// error flag is a clean end, and anything else is not. The runner's own
+// subagent's decides: an assistant line carrying the runner's error flag is
+// the error its kind names (a usage limit, a failed request, or a kind the
+// reader doesn't know), an assistant line with stop_reason end_turn is a
+// clean end, and anything else is not. The runner's own
 // bookkeeping lines after the turn (summaries, costs, hook results) have
 // other types and are passed over. A line cut by the start of the tail, and a
 // line that doesn't decode, are passed over too.
@@ -75,7 +100,7 @@ func ReadTurnEnd(path string, refuse ...string) (TurnEnd, error) {
 			return TurnEndUnreadable, errors.New("the transcript path is inside the instance")
 		}
 	}
-	tail, err := readTail(path, TailBytes)
+	tail, err := readTail(path, TailBytes, "the transcript")
 	if err != nil {
 		return TurnEndUnreadable, err
 	}
@@ -97,7 +122,13 @@ func turnEnd(tail []byte) TurnEnd {
 		if l.IsSidechain || (l.Type != "user" && l.Type != "assistant") {
 			continue
 		}
-		if l.Type == "assistant" && l.Message.StopReason == "end_turn" && !l.APIError {
+		switch {
+		case l.Type == "assistant" && l.APIError:
+			if te, ok := errorKinds[l.Error]; ok {
+				return te
+			}
+			return TurnEndUnknownError
+		case l.Type == "assistant" && l.Message.StopReason == "end_turn":
 			return TurnEndClean
 		}
 		return TurnEndNotClean
@@ -107,22 +138,23 @@ func turnEnd(tail []byte) TurnEnd {
 
 // readTail returns the last max bytes of path, starting at a line boundary:
 // when the read starts mid-file, the partial line before the first newline is
-// dropped.
-func readTail(path string, max int64) ([]byte, error) {
+// dropped. what names the file in errors. An error opening a file that
+// doesn't exist wraps fs.ErrNotExist.
+func readTail(path string, max int64, what string) ([]byte, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, fmt.Errorf("opening the transcript (only a regular file is read, never through a symlink): %w", err)
+		return nil, fmt.Errorf("opening %s (only a regular file is read, never through a symlink): %w", what, err)
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return nil, fmt.Errorf("inspecting the transcript: %w", err)
+		return nil, fmt.Errorf("inspecting %s: %w", what, err)
 	}
 	if !info.Mode().IsRegular() {
-		return nil, errors.New("the transcript is not a regular file")
+		return nil, fmt.Errorf("%s is not a regular file", what)
 	}
 	if !hostdir.OwnedByUser(info) {
-		return nil, errors.New("the transcript is not owned by the current user")
+		return nil, fmt.Errorf("%s is not owned by the current user", what)
 	}
 	start := info.Size() - max
 	if start < 0 {
@@ -130,7 +162,7 @@ func readTail(path string, max int64) ([]byte, error) {
 	}
 	data, err := io.ReadAll(io.LimitReader(io.NewSectionReader(f, start, max), max))
 	if err != nil {
-		return nil, fmt.Errorf("reading the transcript: %w", err)
+		return nil, fmt.Errorf("reading %s: %w", what, err)
 	}
 	if start > 0 {
 		i := bytes.IndexByte(data, '\n')
