@@ -57,23 +57,35 @@ type Config struct {
 	// Log receives what the watcher has to say about itself (a marker it
 	// skipped, a pass it couldn't record); io.Discard when nil.
 	Log io.Writer
-	// Trees reads removal's tree verdict for every session in a pass that
-	// needs one, in one call, so the pass takes at most one process listing
-	// however many sessions have stopped. It answers by session id; a
-	// session it leaves out is TreeUnreadable. The watcher never calls
-	// removal itself: package cli supplies this, through removal's exported
-	// verdict. Nil reads every tree as unreadable.
-	Trees func(ctx context.Context, queries []TreeQuery) map[string]Tree
+	// Trees reads removal's reading for every session in a pass that needs
+	// one (no row, or a row with no live process), in one call, so the pass
+	// takes at most one process listing however many sessions have stopped.
+	// Each answer is one removal.ReadLiveness reading: the verdict on the
+	// session, the tree verdict on its instance, and whether the row's pid
+	// is in that same listing. It answers by session id; a session it leaves
+	// out, or a part of an answer left unread, is unreadable. The watcher
+	// never calls removal itself: package cli supplies this, through
+	// removal's exported reading. Nil reads every answer as unreadable.
+	Trees func(ctx context.Context, queries []TreeQuery) map[string]TreeReading
 	// Transcript gives the path of a session's transcript, or "" when it has
 	// none niwa can name. Nil gives "" for every session.
 	Transcript func(m Marker) string
+	// JobsDir is the runner's jobs directory, where each job's state.json
+	// says whether the session holds a question open. Empty reads every job
+	// state as unreadable.
+	JobsDir string
+	// DaemonLog is the runner's daemon log, which says how each job last
+	// settled. Empty means the runner keeps none, the same as a log that
+	// doesn't exist: no job has an event.
+	DaemonLog string
 }
 
-// TreeQuery names one session whose tree a pass needs and the instance it ran
-// in.
+// TreeQuery names one session whose reading a pass needs, the instance it ran
+// in, and its row's pid (zero when it has no row or the row has no pid).
 type TreeQuery struct {
 	Session  string
 	Instance string
+	PID      int
 }
 
 func (c Config) withDefaults() Config {
@@ -114,14 +126,15 @@ func NewWatcher(cfg Config, version string) *Watcher {
 }
 
 // Pass reads the markers, reads the listing once however many sessions are
-// watched, reads the trees of the sessions with no live process in one call,
-// reads the transcripts of those that are done with a quiet tree, classifies
-// each watched session, and appends the session lines of those whose reading
-// changed followed by one pass line. Once that write lands, the markers of
-// the sessions it recorded finished are removed, so the next pass no longer
-// watches them. A marker that can't be used is skipped and reported to the
-// log once. With no markers the listing isn't read and the pass line records
-// no sessions.
+// watched, reads removal's reading for the sessions with no row or no live
+// process in one call, reads the transcripts of those with a row and a quiet
+// tree and the daemon log once for all of them, reads the job state of idle
+// rows, classifies each watched session, and appends the session lines of
+// those whose reading changed followed by one pass line. Once that write
+// lands, the markers of the sessions it recorded finished or gone are
+// removed, so the next pass no longer watches them. A marker that can't be
+// used is skipped and reported to the log once. With no markers the listing
+// isn't read and the pass line records no sessions.
 func (w *Watcher) Pass(ctx context.Context) error {
 	markers, bad := ReadMarkers(hostdir.ObserverWatchedDir(w.cfg.Home))
 	for _, err := range bad {
@@ -158,23 +171,43 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		if listErr != nil {
 			continue
 		}
-		snaps[i].Rows = listing.Matching(m.SessionID)
-		if len(snaps[i].Rows) == 1 && NeedsTree(snaps[i].Rows[0]) {
-			queries = append(queries, TreeQuery{Session: m.SessionID, Instance: m.Instance})
+		rows := listing.Matching(m.SessionID)
+		snaps[i].Rows = rows
+		switch {
+		case NeedsTree(rows):
+			q := TreeQuery{Session: m.SessionID, Instance: m.Instance}
+			if len(rows) == 1 {
+				q.PID = rows[0].PID
+			}
+			queries = append(queries, q)
+		case NeedsAsk(rows):
+			snaps[i].Ask = sources.ReadAsk(w.cfg.JobsDir, m.SessionID)
 		}
 	}
 	trees := w.readTrees(ctx, queries)
+	jobs := map[string]bool{}
 	for i, m := range markers {
-		if len(snaps[i].Rows) != 1 || !NeedsTree(snaps[i].Rows[0]) {
+		if snaps[i].ListingUnreadable || !NeedsTree(snaps[i].Rows) {
 			continue
 		}
-		snaps[i].Tree = trees[m.SessionID]
-		if snaps[i].Tree == TreeUnread {
-			snaps[i].Tree = TreeUnreadable
-		}
-		if NeedsTurnEnd(snaps[i].Rows[0], snaps[i].Tree) {
+		snaps[i].Tree = answered(trees[m.SessionID], snaps[i].Rows)
+		if NeedsStopSources(snaps[i].Rows, snaps[i].Tree.Tree) {
 			snaps[i].TurnEnd = w.readTurnEnd(m)
+			if id := snaps[i].Rows[0].ID; id != "" {
+				jobs[id] = true
+			}
 		}
+	}
+	events, daemonErr := w.readDaemonEvents(jobs)
+	for i := range markers {
+		if snaps[i].ListingUnreadable || !NeedsStopSources(snaps[i].Rows, snaps[i].Tree.Tree) {
+			continue
+		}
+		if daemonErr != nil {
+			snaps[i].Daemon = sources.DaemonUnreadable
+			continue
+		}
+		snaps[i].Daemon = events[snaps[i].Rows[0].ID]
 	}
 
 	var values []any
@@ -183,7 +216,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	for i, m := range markers {
 		r := Classify(snaps[i])
 		next[m.SessionID] = r
-		if r.Class == ClassFinished {
+		if r.Class == ClassFinished || r.Class == ClassGone {
 			finished = append(finished, m.SessionID)
 		}
 		pass.Counts[string(r.Class)]++
@@ -199,6 +232,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 			Instance:  m.Instance,
 			Sources:   r.Sources,
 			Class:     r.Class,
+			State:     r.Class.State().String(),
 			Reason:    r.Reason,
 			Would:     r.Would,
 		})
@@ -217,7 +251,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	// Only a recorded pass moves the baseline: after a failed write the next
 	// pass writes these sessions' lines again.
 	w.last = next
-	// A finished session's marker goes only once its finished line is on
+	// A finished or gone session's marker goes only once that line is on
 	// the record, so the record never loses a session it stopped watching.
 	// A marker that can't be removed is reported, and the next pass reads
 	// the session again.
@@ -231,13 +265,52 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	return nil
 }
 
-// readTrees asks for the trees of queries in one call, or none when no
+// readTrees asks for the readings of queries in one call, or none when no
 // session needs one.
-func (w *Watcher) readTrees(ctx context.Context, queries []TreeQuery) map[string]Tree {
+func (w *Watcher) readTrees(ctx context.Context, queries []TreeQuery) map[string]TreeReading {
 	if len(queries) == 0 || w.cfg.Trees == nil {
 		return nil
 	}
 	return w.cfg.Trees(ctx, queries)
+}
+
+// answered is the hook's answer for a session with rows, every part the hook
+// left unread made unreadable: the verdict for a session with no row, the
+// tree always, and the pid's process for a row with a pid.
+func answered(r TreeReading, rows []runner.Row) TreeReading {
+	if r.Tree == TreeUnread {
+		r.Tree = TreeUnreadable
+	}
+	if len(rows) == 0 {
+		if r.Liveness == LivenessUnread {
+			r.Liveness = LivenessUnreadable
+		}
+		r.Process = ProcessUnread
+		return r
+	}
+	r.Liveness = LivenessUnread
+	if rows[0].PID <= 0 {
+		r.Process = ProcessUnread
+	} else if r.Process == ProcessUnread {
+		r.Process = ProcessUnreadable
+	}
+	return r
+}
+
+// readDaemonEvents reads the daemon log once for the jobs a pass needs, or
+// not at all when none does. With no log configured every job has no event.
+func (w *Watcher) readDaemonEvents(jobs map[string]bool) (map[string]sources.DaemonEvent, error) {
+	if len(jobs) == 0 || w.cfg.DaemonLog == "" {
+		return nil, nil
+	}
+	events, err := sources.ReadDaemonEvents(w.cfg.DaemonLog, jobs)
+	if err != nil {
+		if msg := fmt.Sprintf("the daemon log couldn't be read: %v", err); !w.reported[msg] {
+			w.reported[msg] = true
+			fmt.Fprintf(w.cfg.Log, "niwa observe: %s\n", msg)
+		}
+	}
+	return events, err
 }
 
 // readTurnEnd reads how m's session's last turn ended, refusing a transcript
@@ -269,9 +342,9 @@ func (w *Watcher) readTurnEnd(m Marker) sources.TurnEnd {
 // nil then. A pass that fails is reported to the log and the next one runs
 // on time.
 //
-// A pass removes the marker of a session it recorded finished. Nothing here
-// ends the watcher when its last marker is gone: the design gives that to a
-// later step, with the gone class. Until then the watcher runs until it is
+// A pass removes the marker of a session it recorded finished or gone.
+// Nothing here ends the watcher when its last marker is gone: the design
+// gives that to a later step. Until then the watcher runs until it is
 // signalled.
 func Run(ctx context.Context, cfg Config) error {
 	cfg = cfg.withDefaults()

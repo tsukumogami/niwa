@@ -6,8 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 )
+
+// DaemonLog is the runner's daemon log under home. The watcher reads it, and
+// this package is the one that names the runner's own files, so the path is
+// spelled here.
+func DaemonLog(home string) string {
+	return filepath.Join(home, ".claude", "daemon.log")
+}
 
 // Row is one session of the runner's listing, reduced to the fields the
 // classifier uses. Every other field of the runner's row is dropped at decode,

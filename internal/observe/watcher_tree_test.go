@@ -43,9 +43,9 @@ func TestPassAsksForTreesOnceAndOnlyForStoppedSessions(t *testing.T) {
 	transcript := cleanTranscript(t)
 	w := NewWatcher(Config{
 		Home: home, Reader: r, PID: 77, Now: (&fakeClock{t: time.Now()}).now,
-		Trees: func(_ context.Context, q []TreeQuery) map[string]Tree {
+		Trees: func(_ context.Context, q []TreeQuery) map[string]TreeReading {
 			calls = append(calls, q)
-			return map[string]Tree{sessB: TreeQuiet}
+			return map[string]TreeReading{sessB: {Tree: TreeQuiet}}
 		},
 		Transcript: func(Marker) string { return transcript },
 	}, "v")
@@ -77,10 +77,12 @@ func TestPassAsksForTreesOnceAndOnlyForStoppedSessions(t *testing.T) {
 // reader is given, or when the reader leaves a session out, and never calls
 // a stopped session finished then.
 func TestPassWithoutATreeReaderCantTell(t *testing.T) {
-	for name, trees := range map[string]func(context.Context, []TreeQuery) map[string]Tree{
-		"no reader":          nil,
-		"session left out":   func(context.Context, []TreeQuery) map[string]Tree { return nil },
-		"an unreadable tree": func(context.Context, []TreeQuery) map[string]Tree { return map[string]Tree{sessA: TreeUnreadable} },
+	for name, trees := range map[string]func(context.Context, []TreeQuery) map[string]TreeReading{
+		"no reader":        nil,
+		"session left out": func(context.Context, []TreeQuery) map[string]TreeReading { return nil },
+		"an unreadable tree": func(context.Context, []TreeQuery) map[string]TreeReading {
+			return map[string]TreeReading{sessA: {Tree: TreeUnreadable}}
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := testHome(t, sessA)
@@ -114,7 +116,9 @@ func TestPassReadsTheTranscriptOnlyForADoneQuietSession(t *testing.T) {
 	w := NewWatcher(Config{
 		Home: home, Reader: &fakeReader{listing: runner.Listing{Rows: []runner.Row{doneRow(sessA, "aaaaaaaa")}}},
 		PID: 77, Now: (&fakeClock{t: time.Now()}).now,
-		Trees:      func(context.Context, []TreeQuery) map[string]Tree { return map[string]Tree{sessA: tree} },
+		Trees: func(context.Context, []TreeQuery) map[string]TreeReading {
+			return map[string]TreeReading{sessA: {Tree: tree}}
+		},
 		Transcript: func(Marker) string { reads++; return "" },
 	}, "v")
 	if err := w.Pass(context.Background()); err != nil {

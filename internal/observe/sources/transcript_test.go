@@ -18,6 +18,13 @@ const (
 	systemLine    = `{"type":"system","subtype":"stop_hook_summary"}`
 )
 
+// errorLine is the line the runner writes in a reply's place when a request
+// fails, in the shape its transcripts carry: a synthetic assistant line with
+// the error flag and the error's kind.
+func errorLine(kind string) string {
+	return `{"type":"assistant","isApiErrorMessage":true,"error":"` + kind + `","message":{"role":"assistant","model":"<synthetic>","stop_reason":"stop_sequence","content":[{"type":"text","text":"an error"}]}}`
+}
+
 func writeTranscript(t *testing.T, lines ...string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "session.jsonl")
@@ -37,7 +44,16 @@ func TestReadTurnEnd(t *testing.T) {
 		"clean end, a subagent's line after": {[]string{userLine, cleanLine, sidechainLine}, TurnEndClean},
 		"ended on a tool call":               {[]string{userLine, toolUseLine}, TurnEndNotClean},
 		"ended on the person's line":         {[]string{cleanLine, userLine}, TurnEndNotClean},
-		"an API error written as the reply":  {[]string{userLine, apiErrorLine}, TurnEndNotClean},
+		"an API error of no kind":            {[]string{userLine, apiErrorLine}, TurnEndUnknownError},
+		"a usage limit":                      {[]string{userLine, errorLine("rate_limit")}, TurnEndRateLimit},
+		"a server error":                     {[]string{userLine, errorLine("server_error")}, TurnEndRequestError},
+		"an invalid request":                 {[]string{userLine, errorLine("invalid_request")}, TurnEndRequestError},
+		"a failed authentication":            {[]string{userLine, errorLine("authentication_failed")}, TurnEndRequestError},
+		"an error of a new kind":             {[]string{userLine, errorLine("overloaded")}, TurnEndUnknownError},
+		"an error line, then a clean turn":   {[]string{errorLine("rate_limit"), userLine, cleanLine}, TurnEndClean},
+		"a clean turn, then an error line":   {[]string{userLine, cleanLine, userLine, errorLine("rate_limit")}, TurnEndRateLimit},
+		"an error field with no error flag":  {[]string{userLine, `{"type":"assistant","error":"rate_limit","message":{"stop_reason":"end_turn"}}`}, TurnEndClean},
+		"a subagent's error line after":      {[]string{userLine, cleanLine, `{"type":"assistant","isSidechain":true,"isApiErrorMessage":true,"error":"rate_limit","message":{}}`}, TurnEndClean},
 		"no turn line":                       {[]string{summaryLine, systemLine}, TurnEndNotClean},
 		"a line that doesn't decode last":    {[]string{userLine, cleanLine, `{"type":"assistant",`}, TurnEndClean},
 		"empty":                              {[]string{""}, TurnEndNotClean},

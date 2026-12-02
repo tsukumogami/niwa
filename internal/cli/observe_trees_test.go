@@ -195,6 +195,96 @@ func TestObserverTakesNoListingWithoutAStoppedSession(t *testing.T) {
 	}
 }
 
+// TestObserverReadsGoneFromRemovalsVerdict runs sessions with no row through
+// the real hook: one whose job entry is gone is recorded gone and loses its
+// marker; one whose job entry is still there is live by removal's verdict,
+// recorded can't tell, and kept. One listing serves the pass.
+func TestObserverReadsGoneFromRemovalsVerdict(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	markers, _ := stoppedSessions(t, home, 2)
+	writeJobStateFile(t, jobsDirUnder(home), markers[1].SessionID[:8], markers[1].SessionID, markers[1].Instance, nil)
+	calls := countListings(t, func() *removal.Listing { return &removal.Listing{} })
+
+	cfg := observerConfig(home, "", io.Discard)
+	cfg.Reader = listingRunner{}
+	if err := observe.NewWatcher(cfg, "2.1.332 (Claude Code)").Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got := readingsOf(t, home)
+	if r := got[markers[0].SessionID]; r.Class != observe.ClassGone || r.Reason != observe.ReasonRemovalGone || r.Sources.Liveness != observe.LivenessGone {
+		t.Fatalf("deleted session reading %+v, want gone", r)
+	}
+	if r := got[markers[1].SessionID]; r.Class != observe.ClassCantTell || r.Reason != observe.ReasonNoRowLive {
+		t.Fatalf("listed session reading %+v, want can't tell, no-row-live", r)
+	}
+	left, _ := observe.ReadMarkers(hostdir.ObserverWatchedDir(home))
+	if len(left) != 1 || left[0].SessionID != markers[1].SessionID {
+		t.Fatalf("markers = %+v, want only the live session's", left)
+	}
+	if n := calls(); n != 1 {
+		t.Fatalf("the pass took %d listings, want 1", n)
+	}
+}
+
+// TestObserverChecksARowsPIDAgainstTheListing finds a row's pid in the pass's
+// one listing: a pid still there is can't tell, a pid gone is process died.
+func TestObserverChecksARowsPIDAgainstTheListing(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	markers, listing := stoppedSessions(t, home, 2)
+	listing.Rows[0].PID, listing.Rows[1].PID = 5151, 5252
+	countListings(t, func() *removal.Listing {
+		return &removal.Listing{Procs: []removal.Process{{PID: 5151, Cwd: filepath.Join(home, "elsewhere")}}}
+	})
+	cfg := observerConfig(home, "", io.Discard)
+	cfg.Reader = listingRunner{listing}
+	if err := observe.NewWatcher(cfg, "2.1.332 (Claude Code)").Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got := readingsOf(t, home)
+	if r := got[markers[0].SessionID]; r.Class != observe.ClassCantTell || r.Reason != observe.ReasonPIDLive {
+		t.Fatalf("listed pid reading %+v, want can't tell, pid-live", r)
+	}
+	if r := got[markers[1].SessionID]; r.Class != observe.ClassProcessDied || r.Reason != observe.ReasonPIDGone {
+		t.Fatalf("missing pid reading %+v, want process died", r)
+	}
+}
+
+func TestObserveLivenessMapsEveryVerdict(t *testing.T) {
+	for in, want := range map[removal.Liveness]observe.Liveness{
+		removal.LivenessGone:       observe.LivenessGone,
+		removal.LivenessLive:       observe.LivenessLive,
+		removal.LivenessUnreadable: observe.LivenessUnreadable,
+	} {
+		if got := observeLiveness(in); got != want {
+			t.Errorf("observeLiveness(%v) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestObserveProcess(t *testing.T) {
+	procs := &removal.Listing{Procs: []removal.Process{{PID: 9}}}
+	for name, tc := range map[string]struct {
+		procs *removal.Listing
+		pid   int
+		want  observe.Process
+	}{
+		"no pid":           {procs, 0, observe.ProcessUnread},
+		"listed":           {procs, 9, observe.ProcessLive},
+		"not listed":       {procs, 10, observe.ProcessGone},
+		"no listing":       {nil, 9, observe.ProcessUnreadable},
+		"a failed listing": {&removal.Listing{Err: io.ErrUnexpectedEOF}, 9, observe.ProcessUnreadable},
+		"no pid, no list":  {nil, 0, observe.ProcessUnread},
+		"a negative pid":   {procs, -1, observe.ProcessUnread},
+		"an empty listing": {&removal.Listing{}, 9, observe.ProcessGone},
+	} {
+		if got := observeProcess(tc.procs, tc.pid); got != tc.want {
+			t.Errorf("%s: observeProcess = %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
 func TestObserveTreeMapsEveryReading(t *testing.T) {
 	for in, want := range map[removal.Tree]observe.Tree{
 		removal.TreeQuiet:      observe.TreeQuiet,
