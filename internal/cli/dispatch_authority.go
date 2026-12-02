@@ -71,8 +71,9 @@ func (optionalStringValue) Type() string { return "string" }
 var writeAuthorityRecordFunc = workspace.WriteAuthorityRecord
 
 // dispatchAuthority is what (2e) resolved: the request, the policy and
-// overlay it was resolved against, the record's policy fields, and the
-// parent link.
+// overlay it was resolved against, the record's policy fields, the parent
+// links, the principal, and the purpose, which (2e) resolves beside the
+// principal from the same parent entry.
 type dispatchAuthority struct {
 	request   authority.Request
 	policy    authority.Policy

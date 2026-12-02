@@ -84,7 +84,9 @@ func (d resumeWakeDeliverer) Deliver(ctx context.Context, s workerSnapshot, prom
 // agree, and the caller's own NIWA_DISPATCH_MODE and NIWA_DISPATCH_PURPOSE,
 // which shapeLaunchEnv drops, can't stand in for them. A record with no mode
 // (written before dispatch set one) and a watch-staged worker put back
-// nothing.
+// nothing. Tying the purpose to the mode check is deliberate: every
+// record that carries a purpose was written by a dispatch that also set a
+// mode, so a record without one predates both.
 func wakeRecordedEnv(v workerView) map[string]string {
 	if v.Record == nil || !config.ValidDispatchMode(v.Record.DispatchMode) {
 		return nil
