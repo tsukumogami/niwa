@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -57,12 +58,109 @@ func retryStateOf(t *testing.T, instanceRoot string) []byte {
 	return data
 }
 
+// retrySnapshotTree returns every entry under dir, keyed by its path relative
+// to dir, with its mode and its content or link target, so two snapshots are
+// equal only when nothing under dir was added, removed or changed.
+func retrySnapshotTree(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	tree := map[string]string{}
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		entry := info.Mode().String()
+		switch {
+		case info.Mode()&fs.ModeSymlink != 0:
+			target, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			entry += " -> " + target
+		case info.Mode().IsRegular():
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			entry += " " + string(data)
+		}
+		tree[rel] = entry
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("reading %s: %v", dir, err)
+	}
+	return tree
+}
+
+// retryWatchGit puts a git first on PATH that appends its working directory
+// and arguments to a log, one line per run, and then runs the real git. It
+// returns the log's path. It skips the test when there is no git to run.
+func retryWatchGit(t *testing.T) string {
+	t.Helper()
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not on PATH")
+	}
+	bin := t.TempDir()
+	logPath := filepath.Join(t.TempDir(), "git.log")
+	script := "#!/bin/sh\nprintf '%s|%s\\n' \"$(pwd -P)\" \"$*\" >> '" + logPath + "'\nexec '" + gitPath + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return logPath
+}
+
 // A retry clones the one repository, runs its steps, reports clone, content
 // and state, records it cloned and leaves every other repository's entry and
-// every file the previous run recorded outside it where they were.
+// every file the previous run recorded outside it where they were. No git
+// command runs in the other repositories' directories, and nothing under
+// them changes, their remotes and a managed file the state lists included.
 func TestRetryRepo_ClonesOnlyTheRetriedRepository(t *testing.T) {
 	h := newSetupVerdictHarness(t, []string{"alpha", "beta", "gamma"}, nil)
 	instanceRoot := keptRetryInstance(t, h, "beta")
+
+	// Each other repository gets a remote and a file of its own, and alpha a
+	// managed file the state lists, which cleanup would remove if the retry
+	// didn't carry it.
+	others := map[string]string{}
+	for _, name := range []string{"alpha", "gamma"} {
+		dir := filepath.Join(instanceRoot, "all", name)
+		others[name] = dir
+		gitConfig := "[remote \"origin\"]\n\turl = https://example.invalid/testorg/" + name + ".git\n"
+		if err := os.WriteFile(filepath.Join(dir, ".git", "config"), []byte(gitConfig), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte(name+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	managed := filepath.Join(others["alpha"], "managed-by-an-earlier-run.md")
+	if err := os.WriteFile(managed, []byte("managed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	seeded, err := LoadState(instanceRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seeded.ManagedFiles = append(seeded.ManagedFiles, ManagedFile{Path: managed, ContentHash: "sha256:seeded", Generated: time.Now()})
+	if err := SaveState(instanceRoot, seeded); err != nil {
+		t.Fatal(err)
+	}
+	trees := map[string]map[string]string{}
+	for name, dir := range others {
+		trees[name] = retrySnapshotTree(t, dir)
+	}
+	gitLog := retryWatchGit(t)
+
 	before, err := LoadState(instanceRoot)
 	if err != nil {
 		t.Fatal(err)
@@ -122,6 +220,9 @@ func TestRetryRepo_ClonesOnlyTheRetriedRepository(t *testing.T) {
 		listed[filepath.Clean(mf.Path)] = true
 	}
 	betaDir := filepath.Join(instanceRoot, "all", "beta")
+	if !listed[managed] {
+		t.Errorf("the retry dropped alpha's managed file %s from the state", managed)
+	}
 	for _, mf := range before.ManagedFiles {
 		if pathUnder(betaDir, mf.Path) {
 			continue
@@ -131,6 +232,43 @@ func TestRetryRepo_ClonesOnlyTheRetriedRepository(t *testing.T) {
 		}
 		if _, err := os.Lstat(mf.Path); err != nil {
 			t.Errorf("the retry removed %s: %v", mf.Path, err)
+		}
+	}
+
+	for name, dir := range others {
+		got := retrySnapshotTree(t, dir)
+		for rel, entry := range trees[name] {
+			if got[rel] != entry {
+				t.Errorf("%s's %s went from %q to %q", name, rel, entry, got[rel])
+			}
+		}
+		for rel := range got {
+			if _, ok := trees[name][rel]; !ok {
+				t.Errorf("the retry added %s under %s", rel, name)
+			}
+		}
+	}
+
+	// git runs only where the retry may run it: never with another
+	// repository's directory as its working directory or in its arguments.
+	logged, err := os.ReadFile(gitLog)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(logged)), "\n") {
+		if line == "" {
+			continue
+		}
+		for name, dir := range others {
+			forms := []string{dir}
+			if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+				forms = append(forms, resolved)
+			}
+			for _, form := range forms {
+				if strings.Contains(line, form) {
+					t.Errorf("git ran in %s's directory: %s", name, line)
+				}
+			}
 		}
 	}
 }
