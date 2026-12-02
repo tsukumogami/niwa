@@ -618,17 +618,19 @@ mark, `WithUnattendedGit`, layered on it adds:
   clone instead of a stuck run. The PRD left a stall limit out of scope; the
   security review added one on the new path only, since an unattended run has
   nobody to stop a hung clone, and `niwa create` keeps today's behaviour.
-- When the user has set neither `GIT_SSH_COMMAND` nor `core.sshCommand`,
-  `GIT_SSH_COMMAND=ssh -o BatchMode=yes -o ForwardAgent=no`, so ssh never
-  prompts and never forwards the user's agent to a host a program chose.
+- When the user has set none of `GIT_SSH_COMMAND`, `GIT_SSH` and
+  `core.sshCommand`, `GIT_SSH_COMMAND=ssh -o BatchMode=yes -o ForwardAgent=no`,
+  so ssh never prompts and never forwards the user's agent to a host a program
+  chose.
 
 Host key checking stays on, so an unknown SSH host fails rather than prompts,
-and a user's own `GIT_SSH_COMMAND` or `core.sshCommand` is left alone: niwa
-reads `core.sshCommand` from the user's git configuration as well as the
-environment, because setting `GIT_SSH_COMMAND` would override it. The other
-settings above still apply when either is set. Clones are never recursive, so no submodule URL is fetched. Neither
+and a user's own `GIT_SSH_COMMAND`, `GIT_SSH` or `core.sshCommand` is left
+alone: niwa reads `core.sshCommand` from the user's git configuration as well
+as the environment, because setting `GIT_SSH_COMMAND` would override it. The
+other settings above still apply when any of them is set. Clones are never recursive, so no submodule URL is fetched. Neither
 command reads standard input. Every child process the two commands start (git,
-mirror fetches, plugin prewarm, setup scripts) gets the null device as standard
+mirror fetches, the `git ls-remote` a declared GitHub marketplace's release
+lookup and reachability check run, plugin prewarm, setup scripts) gets the null device as standard
 input and the unattended environment, and has its standard output sent to
 standard error, so nothing a child prints can land in the stream (R7, R15).
 
