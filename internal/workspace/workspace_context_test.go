@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -531,7 +532,7 @@ func TestInstallGlobalClaudeContentMigratesOldImport(t *testing.T) {
 func stubResolver(t *testing.T, tag string, ok bool) {
 	t.Helper()
 	orig := resolveLatestStableRelease
-	resolveLatestStableRelease = func(string) (string, bool) { return tag, ok }
+	resolveLatestStableRelease = func(context.Context, string) (string, bool) { return tag, ok }
 	t.Cleanup(func() { resolveLatestStableRelease = orig })
 }
 
@@ -557,7 +558,7 @@ func localMarketplaceRepo(t *testing.T, manifest string) map[string]string {
 func TestMapMarketplaceSourceAutoUpdateDefaultOff(t *testing.T) {
 	stubResolver(t, "v1.0.0", true)
 	// GitHub source.
-	_, entry, _, err := mapMarketplaceSourceWithIndex("tsukumogami/shirabe", nil, false, "")
+	_, entry, _, err := mapMarketplaceSourceWithIndex(context.Background(), "tsukumogami/shirabe", nil, false, "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -567,7 +568,7 @@ func TestMapMarketplaceSourceAutoUpdateDefaultOff(t *testing.T) {
 
 	// Local source.
 	repoIndex := localMarketplaceRepo(t, "{}")
-	_, entry, _, err = mapMarketplaceSourceWithIndex("repo:tools/.claude-plugin/marketplace.json", repoIndex, false, "")
+	_, entry, _, err = mapMarketplaceSourceWithIndex(context.Background(), "repo:tools/.claude-plugin/marketplace.json", repoIndex, false, "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -581,7 +582,7 @@ func TestMapMarketplaceSourceAutoUpdateDefaultOff(t *testing.T) {
 func TestMapMarketplaceSourceAutoUpdateOptedIn(t *testing.T) {
 	stubResolver(t, "v1.0.0", true)
 	// GitHub source.
-	_, entry, _, err := mapMarketplaceSourceWithIndex("tsukumogami/shirabe", nil, true, "")
+	_, entry, _, err := mapMarketplaceSourceWithIndex(context.Background(), "tsukumogami/shirabe", nil, true, "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -591,7 +592,7 @@ func TestMapMarketplaceSourceAutoUpdateOptedIn(t *testing.T) {
 
 	// Local source.
 	repoIndex := localMarketplaceRepo(t, "{}")
-	_, entry, _, err = mapMarketplaceSourceWithIndex("repo:tools/.claude-plugin/marketplace.json", repoIndex, true, "")
+	_, entry, _, err = mapMarketplaceSourceWithIndex(context.Background(), "repo:tools/.claude-plugin/marketplace.json", repoIndex, true, "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -605,7 +606,7 @@ func TestMapMarketplaceSourceAutoUpdateOptedIn(t *testing.T) {
 // against it (R14): the source carries a "ref" equal to the resolved tag.
 func TestMapMarketplaceTrackDefaultRelease(t *testing.T) {
 	stubResolver(t, "v1.2.3", true)
-	_, entry, report, err := mapMarketplaceSourceWithIndex("tsukumogami/shirabe", nil, false, "")
+	_, entry, report, err := mapMarketplaceSourceWithIndex(context.Background(), "tsukumogami/shirabe", nil, false, "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -625,13 +626,13 @@ func TestMapMarketplaceTrackDefaultRelease(t *testing.T) {
 // against the default branch and emits no ref (R15).
 func TestMapMarketplaceTrackMain(t *testing.T) {
 	// Resolver must not be consulted for main; make it fail loudly if it is.
-	resolveLatestStableRelease = func(string) (string, bool) {
+	resolveLatestStableRelease = func(context.Context, string) (string, bool) {
 		t.Fatalf("resolver should not be called for track=main")
 		return "", false
 	}
 	t.Cleanup(func() { resolveLatestStableRelease = defaultResolveLatestStableRelease })
 
-	_, entry, report, err := mapMarketplaceSourceWithIndex("tsukumogami/shirabe", nil, false, "main")
+	_, entry, report, err := mapMarketplaceSourceWithIndex(context.Background(), "tsukumogami/shirabe", nil, false, "main")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -647,13 +648,13 @@ func TestMapMarketplaceTrackMain(t *testing.T) {
 // TestMapMarketplaceTrackExplicitRef verifies that an explicit ref/tag is
 // emitted verbatim and the resolver is not consulted (R17).
 func TestMapMarketplaceTrackExplicitRef(t *testing.T) {
-	resolveLatestStableRelease = func(string) (string, bool) {
+	resolveLatestStableRelease = func(context.Context, string) (string, bool) {
 		t.Fatalf("resolver should not be called for an explicit ref")
 		return "", false
 	}
 	t.Cleanup(func() { resolveLatestStableRelease = defaultResolveLatestStableRelease })
 
-	_, entry, report, err := mapMarketplaceSourceWithIndex("tsukumogami/shirabe", nil, false, "v2.0.0")
+	_, entry, report, err := mapMarketplaceSourceWithIndex(context.Background(), "tsukumogami/shirabe", nil, false, "v2.0.0")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -671,7 +672,7 @@ func TestMapMarketplaceTrackExplicitRef(t *testing.T) {
 // a report describing the fallback (R16).
 func TestMapMarketplaceTrackNoReleaseFallback(t *testing.T) {
 	stubResolver(t, "", false)
-	_, entry, report, err := mapMarketplaceSourceWithIndex("tsukumogami/shirabe", nil, false, "")
+	_, entry, report, err := mapMarketplaceSourceWithIndex(context.Background(), "tsukumogami/shirabe", nil, false, "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -689,14 +690,14 @@ func TestMapMarketplaceTrackNoReleaseFallback(t *testing.T) {
 // source's track picks the commit of the managed copy the repo index already
 // resolves to, so the settings entry carries only the directory.
 func TestMapMarketplaceTrackLocalEmitsNoRef(t *testing.T) {
-	resolveLatestStableRelease = func(string) (string, bool) {
+	resolveLatestStableRelease = func(context.Context, string) (string, bool) {
 		t.Fatalf("resolver should not be called for a local source")
 		return "", false
 	}
 	t.Cleanup(func() { resolveLatestStableRelease = defaultResolveLatestStableRelease })
 
 	repoIndex := localMarketplaceRepo(t, "{}")
-	_, entry, report, err := mapMarketplaceSourceWithIndex("repo:tools/.claude-plugin/marketplace.json", repoIndex, false, "v1.2.3")
+	_, entry, report, err := mapMarketplaceSourceWithIndex(context.Background(), "repo:tools/.claude-plugin/marketplace.json", repoIndex, false, "v1.2.3")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -750,7 +751,7 @@ func TestMapMarketplaceSourceNameKeying(t *testing.T) {
 	}
 	repoIndex := map[string]string{"tools": repoDir}
 
-	name, entry, _, err := mapMarketplaceSourceWithIndex("repo:tools/.claude-plugin/marketplace.json", repoIndex, false, "")
+	name, entry, _, err := mapMarketplaceSourceWithIndex(context.Background(), "repo:tools/.claude-plugin/marketplace.json", repoIndex, false, "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -781,7 +782,7 @@ func TestMapMarketplaceSourceNameKeyingFallback(t *testing.T) {
 	}
 	repoIndex := map[string]string{"tools": repoDir}
 
-	name, _, _, err := mapMarketplaceSourceWithIndex("repo:tools/.claude-plugin/marketplace.json", repoIndex, false, "")
+	name, _, _, err := mapMarketplaceSourceWithIndex(context.Background(), "repo:tools/.claude-plugin/marketplace.json", repoIndex, false, "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

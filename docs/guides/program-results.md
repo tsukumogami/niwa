@@ -7,6 +7,11 @@ and the shared refusal kind when it refuses. This page lists every kind with
 its fields, every reason word a refusal can carry, the exit codes and the
 rules for reading all of it.
 
+The two commands that make a workspace, `niwa workspace make` and
+`niwa workspace retry`, print progress lines before that document, so a
+program can show the work as it happens. [Reading a stream](#reading-a-stream)
+says how to read them.
+
 Without `--json` nothing here applies. Each command prints the text it always
 has, and `niwa retask`, `niwa resume` and `niwa dispatch` print exactly what
 they printed before the flag existed.
@@ -40,13 +45,50 @@ they printed before the flag existed.
 - Run niwa with an explicit `PATH` you control. The commands that stop or
   remove a session run the `claude` binary they find on `PATH`.
 
+## Reading a stream
+
+`niwa workspace make --json` and `niwa workspace retry --json` print JSON
+Lines: each line on standard output is one complete JSON document followed by
+a newline, written whole while the run goes on. Every line but the last is a
+`niwa.create.progress/v1` line. The last is the command's result
+(`niwa.workspace.make/v1` or `niwa.workspace.retry/v1`) or a
+`niwa.refusal/v1`.
+
+- Read standard output line by line. The last line decides the outcome; the
+  progress lines before it only say how far the run got.
+- A last line that is a `niwa.create.progress/v1` line, or a last line with
+  no newline, means the stream was cut off and the outcome is unknown.
+- A usage error is found before the stream starts: standard output stays
+  empty, the message goes to standard error and the exit code is 2.
+- A refusal found before any work is the only line. One found during the run
+  comes after the progress lines, and the `step-finished` line before it,
+  with `result` `failed`, names the step that failed.
+- Branch on `event` and ignore an `event` word you don't know, as you ignore
+  fields you don't know. A newer niwa may add events without changing the
+  version.
+- Lines about different repositories can interleave, since clones run side by
+  side. One repository's lines are always in order: its `repo-started` comes
+  before its `repo-finished`.
+- Git's own output, warnings and notices go to standard error, never to
+  standard output.
+
+Without `--json` the same commands print short progress lines to standard
+error and nothing to standard output.
+
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | Success, including work already done: a stop of a session that was already stopped, a cleanup that found nothing left to remove |
 | 1 | A refusal; standard output holds a `niwa.refusal/v1` document |
-| 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa sessions`, `niwa workspace list` and `niwa workspace check`: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or a flag whose value is missing or empty. Under `--json` standard output holds a refusal whose reason is `usage`, except for a flag error where `--json` comes after the flag that failed (below) |
+| 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa sessions`, `niwa workspace list`, `niwa workspace check`, `niwa workspace make` and `niwa workspace retry`: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or a flag whose value is missing or empty. Under `--json` standard output holds a refusal whose reason is `usage`, except for a flag error where `--json` comes after the flag that failed (below), and except for `niwa workspace make` and `niwa workspace retry`, whose standard output stays empty on every usage error |
+| 7 | `niwa workspace make` and `niwa workspace retry` only: the workspace was made, or the retry ran, but at least one repository isn't cloned. The last line is the command's result, which names each repository's outcome |
+
+Exit 7 is the lowest value no niwa command already uses. 3 to 6 mean other
+things on other commands (3 is nothing matched on `niwa worktree destroy`, a
+source that isn't on GitHub on `niwa init --bootstrap`, a held attach lock and
+a decline on `niwa onboard`, which uses 4 to 6 too), and a program that wraps
+several niwa commands could misread a shared value.
 
 `niwa retask`, `niwa resume` and `niwa dispatch` are the exception: they exit
 1 for every failure, usage errors included, with or without `--json`, as they
@@ -109,9 +151,11 @@ Each kind carries its own version, so a change to one never moves another.
 | `niwa.session.list/v1` | `niwa sessions --json` |
 | `niwa.workspace.check/v1` | `niwa workspace check --json` |
 | `niwa.dispatch/v1` | `niwa dispatch --detach --json` |
+| `niwa.create.progress/v1` | `niwa workspace make --json` and `niwa workspace retry --json`, one per progress line before the result |
+| `niwa.workspace.make/v1` | `niwa workspace make --json`, as the stream's last line |
+| `niwa.workspace.retry/v1` | `niwa workspace retry --json`, as the stream's last line |
 | `niwa.refusal/v1` | Every command above, when it refuses |
 | `niwa.session.facts/v1` | Nothing yet; reserved (see below) |
-| `niwa.create.progress/v1` | Nothing yet; reserved (see below) |
 
 ### The session object
 
@@ -456,12 +500,153 @@ The check writes nothing, takes no lock and repairs nothing. It reads the
 configuration and validates it in memory, so it resolves no secret reference
 and makes no network call.
 
+### niwa.create.progress/v1
+
+One progress line. `event` says which other fields it carries; a field an
+event doesn't carry is left out.
+
+| Field | Value |
+|---|---|
+| `schema` | `niwa.create.progress/v1` |
+| `event` | `step-started`, `step-finished`, `repos`, `repo-started` or `repo-finished` |
+| `step` | The step word (see [Steps](#steps)), on step events; `clone` on the repository events |
+| `result` | On `step-finished`: `ok` or `failed` |
+| `repos` | On `repos`: the names of every repository the run clones, in the order given |
+| `repo` | On `repo-started` and `repo-finished`: the repository's name |
+| `outcome` | On `repo-finished`: `cloned` or `failed` (see [Outcomes](#outcomes)) |
+| `reason` | With outcome `failed`: a clone reason word (see [Clone reasons](#clone-reasons)) |
+| `detail` | Optional, with outcome `failed`: one line of display text, not part of the contract |
+
+A make run that clones two repositories prints:
+
+```
+{"schema":"niwa.create.progress/v1","event":"step-started","step":"config"}
+{"schema":"niwa.create.progress/v1","event":"step-finished","step":"config","result":"ok"}
+{"schema":"niwa.create.progress/v1","event":"step-started","step":"register"}
+{"schema":"niwa.create.progress/v1","event":"step-finished","step":"register","result":"ok"}
+{"schema":"niwa.create.progress/v1","event":"step-started","step":"clone"}
+{"schema":"niwa.create.progress/v1","event":"repos","step":"clone","repos":["api","web"]}
+{"schema":"niwa.create.progress/v1","event":"repo-started","step":"clone","repo":"api"}
+{"schema":"niwa.create.progress/v1","event":"repo-started","step":"clone","repo":"web"}
+{"schema":"niwa.create.progress/v1","event":"repo-finished","step":"clone","repo":"web","outcome":"cloned"}
+{"schema":"niwa.create.progress/v1","event":"repo-finished","step":"clone","repo":"api","outcome":"cloned"}
+{"schema":"niwa.create.progress/v1","event":"step-finished","step":"clone","result":"ok"}
+{"schema":"niwa.create.progress/v1","event":"step-started","step":"content"}
+{"schema":"niwa.create.progress/v1","event":"step-finished","step":"content","result":"ok"}
+{"schema":"niwa.workspace.make/v1","workspace":"acme","workspace_root":"/home/u/acme","instance_name":"acme","instance_path":"/home/u/acme/acme","repos":[{"name":"api","group":"repos","outcome":"cloned"},{"name":"web","group":"repos","outcome":"cloned"}]}
+```
+
+### niwa.workspace.make/v1
+
+The last line of `niwa workspace make --json` when the workspace was made.
+
+| Field | Value |
+|---|---|
+| `schema` | `niwa.workspace.make/v1` |
+| `workspace` | The workspace name |
+| `workspace_root` | The workspace root, resolved to its real path |
+| `instance_name` | The instance's name, which is the workspace name |
+| `instance_path` | The instance directory |
+| `repos` | One entry per repository, in the order given: `name`, `group` and `outcome`, plus `reason` and `detail` for a repository whose outcome is `failed` |
+
+The run writes `.niwa/workspace.toml` in the folder from the repository list,
+with `setup_dir = ""` on every repository so no repository's setup scripts run.
+Delete that line for a repository you trust to run them. The workspace is
+registered under its name, so `niwa list` and `niwa create <name>` find it.
+
+A repository that fails to clone doesn't stop the run. The other clones
+finish, content is installed for the repositories that cloned, and the
+instance is kept with the failed repository recorded as not cloned in its
+`.niwa/instance.json`. Its `repo-finished` line and its entry in `repos` say
+`failed` with a clone reason word (see [Clone reasons](#clone-reasons)), the
+clone step still finishes `ok`, and the run exits 7 after printing the result.
+That holds when every clone fails too: the configuration, the registry entry
+and the instance all stay. The kept instance is an ordinary one: `niwa list`
+lists it, `niwa destroy <name>` removes it and `niwa reap` leaves it alone.
+Without `--json`, standard error gets a `could not clone` line for each failed
+repository and a last line naming them with their reasons.
+
+Any other failure still ends the run in the `failed` refusal with exit 1, a
+failed clone in the same run or not, and the run takes back everything it
+made.
+
+The run is unattended: git never prompts and reads nothing from the terminal,
+including for the `git ls-remote` calls a declared GitHub marketplace makes.
+Credential helpers still answer. The user's own ssh choices,
+`GIT_SSH_COMMAND`, `GIT_SSH` and `core.sshCommand`, are left as they are; only
+when none is set does niwa run ssh in batch mode.
+
+### niwa.workspace.retry/v1
+
+The last line of `niwa workspace retry --json` when the retry ran.
+
+| Field | Value |
+|---|---|
+| `schema` | `niwa.workspace.retry/v1` |
+| `workspace_root` | The workspace root, resolved to its real path |
+| `instance_name` | The instance's name |
+| `instance_path` | The instance directory |
+| `repo` | The repository retried |
+| `repos` | Every repository in the instance, in the configuration's order, in the same entry shape as `niwa.workspace.make/v1`; a repository this retry didn't clone and that still isn't cloned is `not-tried` |
+
+`niwa workspace retry <instance> <repo>` clones one repository into an
+instance that records it as not cloned, the state `niwa workspace make` leaves
+a repository in when its clone fails. `<instance>` is the instance's name and
+`<repo>` a repository the workspace configuration lists with a URL and a
+group. The workspace is the one `--workspace` names, by root path or registry
+name, or without the flag the one the working directory is in.
+
+The retry finds the instance, takes its lock, and checks, in this order,
+that its `.niwa/instance.json` can still be read, that the
+configuration lists the repository, that the repository's entry is one
+`niwa workspace make` would have written, that neither its group directory
+nor its directory is a symlink, that the repository isn't already cloned,
+and that its directory is missing or an empty directory. The entry check
+refuses a hand-edited URL make would refuse, with `url-invalid` or
+`url-credentials`, and a name or group that breaks the name grammar, with
+`repo-name-invalid` or `group-name-invalid`; the refusal never quotes the
+URL. Each failed check is a refusal (`instance-unknown`, `instance-locked`,
+`repo-unknown`, one of the four entry words, `repo-cloned` or
+`repo-path-occupied`, listed with the reason words below), and nothing is
+changed. It clones only that repository and runs the content steps
+for it alone: no git command runs in another repository's directory, and
+every other repository's entry in `.niwa/instance.json` and every file an
+earlier run recorded outside the retried repository stay as they were. It
+doesn't refresh the configuration snapshot.
+
+A clone that fails again isn't a refusal: the repository stays recorded not
+cloned, its `repo-finished` line and its entry in `repos` say `failed` with a
+clone reason word, and the run exits 7 after printing the result. When the
+directory was there before the retry, empty, it is still there afterwards; a
+failed attempt removes only what it put in it. The run also exits 7, with
+the retried repository cloned, when another repository is still `not-tried`.
+
+A step that fails after the clone, a content step for instance, ends the run
+with the `failed` refusal and exit 1, after the `step-finished` line with
+`result` `failed` for that step. Before it refuses, the retry restores the
+instance: every file and symlink outside the repository directories is put
+back byte for byte with its mode, as a snapshot taken before the run
+recorded it, links kept as links; whatever the run created there is
+removed; the retried repository's directory is removed when the run made
+it and emptied when it was there before, and a group directory the run
+made goes once nothing is in it; and `.niwa/instance.json` is left
+as it was, so the repository is still recorded not cloned. The other
+repositories' directories aren't touched. A retry whose snapshot would hold
+more than 64 MiB refuses with `failed` before it changes anything.
+
+The retry runs unattended as make does, writes no Claude Code trust entry
+and approves no MCP server, for the retried repository or any other, and
+carries the trust an earlier run recorded unchanged. Without `--json`,
+standard error gets the progress, a `could not clone` line for a failure,
+and a last line naming each repository still not cloned; standard output
+stays empty.
+
 ### niwa.refusal/v1
 
 | Field | Value |
 |---|---|
 | `schema` | `niwa.refusal/v1` |
-| `command` | The command that refused: `retask`, `resume`, `stop`, `cleanup`, `workspace list`, `sessions`, `workspace check` or `dispatch` |
+| `command` | The command that refused: `retask`, `resume`, `stop`, `cleanup`, `workspace list`, `sessions`, `workspace check`, `dispatch`, `workspace make` or `workspace retry` |
 | `request` | What you asked for, as you gave it, with the keys listed below. Always an object; a value niwa can't print safely is left out |
 | `reason` | A word from the closed set below |
 | `detail` | Human text; not part of the contract |
@@ -480,11 +665,32 @@ The keys each command puts in `request`, every value a string:
 | `workspace check` | `folder`, the argument |
 | `workspace list`, `sessions` | none |
 | `dispatch` | none; the prompt is never echoed |
+| `workspace make` | `name` and `folder`, the arguments; the repository list isn't echoed |
+| `workspace retry` | `instance` and `repo`, the arguments |
 
 A key is left out when its argument wasn't given, as in a usage refusal for a
 missing target. A flag error niwa reports before it reads the arguments (an
 unknown flag, or one missing its value) sends an empty `request` from every
-command.
+command. `workspace make` and `workspace retry` print no document for a usage
+error at all.
+
+A refusal from `workspace make` or `workspace retry` found before any work is
+the only line on standard output. One found after work started gives `failed`
+and comes after the progress lines; the `step-finished` line with `result`
+`failed` just before it names the step. From `workspace make` its `detail` is a
+fixed sentence, never what git or another program printed; standard error
+carries the message.
+
+Before `workspace make` prints that `failed` refusal, it takes back what the
+run made: the instance directory, `.niwa`, the files it wrote at the workspace
+root, the folder itself when the run made it and nothing else is in it, and the
+registry entry. The registry gets back the bytes it held before the run when
+nothing else has written it since; otherwise only the entry comes out, and only
+while it still names the folder. Nothing else is touched: a file something else
+put in the folder during the run stays, and so does the folder, and when the
+folder is no longer the directory the run claimed (moved away, or replaced by a
+symlink) nothing in it is removed. Without `--json` the same refusals exit 1
+with the reason word at the end of the error line on standard error.
 
 `detail` is one line. A message niwa prints over several lines, such as the
 matches of an `ambiguous-target` refusal or the `claude stop` and `claude rm`
@@ -595,7 +801,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `removal-gate` | cleanup | The workspace's before-removal gate refused, or its setting couldn't be read |
 | `unpushed-work` | cleanup | The instance holds unpushed work; the refusal's `losses` lists it |
 | `cleanup-incomplete` | cleanup | A removal step failed partway through; the refusal's `records` says what happened to each record, and under `--discard-unpushed`, once the instance's removal has started, its `losses` names the work the scan found |
-| `workspace-unknown` | stop, cleanup | The workspace named with `--workspace` isn't in the registry, or its root isn't usable |
+| `workspace-unknown` | stop, cleanup, workspace retry | The workspace named with `--workspace` isn't in the registry, or its root isn't usable |
 | `detach-required` | dispatch | `--json` was given without `--detach`; dispatch created nothing |
 | `session-unknown` | dispatch | The worker was launched but niwa couldn't identify its session; the refusal's `session` names the dispatch id and the instance, which the rollback has already removed unless it said on standard error that it kept it |
 | `disk-floor` | dispatch | Free disk on the workspace's volume is under this machine's launch floor; dispatch created nothing |
@@ -605,10 +811,35 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `folder-missing` | workspace check | The folder doesn't exist or isn't a directory |
 | `mid-refresh` | workspace check | The workspace was left partway through a configuration refresh |
 | `not-workspace-root` | workspace check | The folder is inside a workspace but isn't its root; the refusal's `root` names the root |
-| `not-in-workspace` | workspace check, retask, resume, stop, cleanup, dispatch | The folder, or for the other commands the working directory, isn't in any workspace; stop and cleanup give it only when `--workspace` wasn't given |
+| `not-in-workspace` | workspace check, retask, resume, stop, cleanup, dispatch, workspace retry | The folder, or for the other commands the working directory, isn't in any workspace; stop and cleanup give it only when `--workspace` wasn't given |
 | `config-unreadable` | workspace check | The workspace configuration can't be read |
 | `config-syntax` | workspace check | The workspace configuration isn't valid TOML |
 | `config-invalid` | workspace check | The workspace configuration fails niwa's checks |
+| `repos-empty` | workspace make | No `--repo` was given |
+| `name-invalid` | workspace make | The workspace name breaks the name grammar |
+| `repo-name-invalid` | workspace make, workspace retry | A name given with `name=`, or for a retry the repository's name in the workspace configuration, breaks the name grammar |
+| `derived-name-invalid` | workspace make | The name derived from a URL breaks the name grammar; give one with `name=` |
+| `group-name-invalid` | workspace make, workspace retry | A group given with `group=`, or for a retry the repository's group in the workspace configuration, breaks the name grammar |
+| `repo-name-duplicate` | workspace make | Two repositories are given the same name |
+| `derived-name-duplicate` | workspace make | Two repositories end up with the same name, at least one of them derived from its URL |
+| `url-empty` | workspace make | A `--repo` value has an empty URL |
+| `url-credentials` | workspace make, workspace retry | A URL carries a password, or an `http` or `https` URL carries user information or a query string |
+| `url-invalid` | workspace make, workspace retry | A URL has a shape that could make git run a command: it starts with `-`, uses a `<helper>::` transport, holds whitespace or a control character, or names an SSH host that starts with `-` |
+| `folder-invalid` | workspace make | The folder path holds a control character, is a symlink, or isn't a directory |
+| `folder-not-empty` | workspace make | The folder holds an entry, a hidden one included, or another make claimed it first |
+| `folder-in-workspace` | workspace make | The folder is inside an existing workspace |
+| `folder-in-instance` | workspace make | The folder is inside an existing instance |
+| `name-registered` | workspace make | The workspace name is registered at another root |
+| `instance-unknown` | workspace retry | No instance of the workspace has that name, or its state can't be read; pass the instance name, not a path |
+| `instance-locked` | workspace retry | Another niwa command holds the instance |
+| `repo-unknown` | workspace retry | The instance's configuration lists no repository of that name |
+| `repo-cloned` | workspace retry | The repository is already cloned |
+| `repo-path-occupied` | workspace retry | The repository's directory exists and isn't empty, or it or its group directory is a symlink |
+
+The name grammar, for a workspace name, a repository name and a group: letters,
+digits, `.`, `_` and `-`, starting with a letter or a digit, and never `.git`
+or `.niwa` in any case. A name derived from a URL is its last path segment
+without a trailing `.git`.
 
 When several refusals apply at once, a command returns one of the applicable
 words. Which one isn't part of the contract.
@@ -627,15 +858,64 @@ a row in any of them doesn't fail the listing.
 | `not-a-workspace` | The root no longer holds a workspace |
 | `sessions-unreadable` | The workspace's session records can't be read; its sessions are missing from the listing |
 
+## Steps
+
+A progress line's `step` is one of these. A make run reports `config`,
+`register`, `clone` and `content`, in that order; a retry reports `clone`,
+`content` and `state`.
+
+| Word | Meaning |
+|---|---|
+| `config` | Writing the workspace configuration and the root's state |
+| `register` | Writing the registry entry |
+| `clone` | Reading the configuration, sorting the repositories, preparing shared history and cloning |
+| `content` | Everything installed after the clones, instance-level files included, and the instance's state on a make run |
+| `state` | A retry's update to the instance's state |
+
+## Outcomes
+
+A repository's `outcome`, on a `repo-finished` line and in a result's `repos`.
+These describe a repository, not a refusal, so `failed` here isn't the reason
+word.
+
+| Word | Meaning |
+|---|---|
+| `cloned` | The repository is cloned |
+| `failed` | The clone failed; `reason` says why |
+| `not-tried` | A retry's result only: the repository isn't cloned and this retry didn't try it |
+
+## Clone reasons
+
+A failed repository's `reason`. They aren't refusal reasons and never appear in
+a `niwa.refusal/v1` document.
+
+| Word | Meaning |
+|---|---|
+| `unreachable` | The repository wasn't found, or access to it was refused |
+| `network` | The host couldn't be reached |
+| `other` | Any other failure |
+
+niwa picks the word from the error lines git printed, ignoring case, and checks
+`unreachable` first, then `network`:
+
+- `unreachable`: a local path or `file://` URL with nothing there, a
+  repository the host says isn't found, HTTP 401, 403 or 404, credentials the
+  host rejected, a credential prompt the unattended run cut off, and an ssh
+  key the host refused.
+- `network`: a host name that doesn't resolve, a refused connection, a port
+  nothing listens on, an unreachable network and a timed-out connection.
+- `other`: anything else, a path that exists but isn't a repository included.
+
+A failed repository's `detail` is display text, not part of the contract: a
+program must not parse it or branch on it. It's the last error line git
+printed, with the user information cut from every URL in it, escape sequences
+and format characters removed, and cut to 300 bytes. It's left out when that
+leaves nothing, or leaves a line that still holds a control character.
+
 ## Reserved kinds
 
-Two kinds are named now so later features fit the same form. No command
-prints either yet.
+One kind is named now so a later feature fits the same form. No command prints
+it yet.
 
 - `niwa.session.facts/v1` is reserved for a read of one session's facts. It
   will be another document kind in the same form, `schema` first.
-- `niwa.create.progress/v1` is reserved for progress while niwa makes a
-  workspace. That output will be JSON Lines: each line a complete
-  `niwa.create.progress/v1` document on its own, and the last line the
-  command's ordinary result or a `niwa.refusal/v1`. A reader that handles the
-  one-document results above reads the last line the same way.

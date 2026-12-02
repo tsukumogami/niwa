@@ -56,19 +56,7 @@ func (c *Cloner) CloneWith(ctx context.Context, url, targetDir string, opts Clon
 
 	sha := isCommitSHA(opts.Ref)
 
-	args := []string{"clone"}
-	if opts.Depth > 0 {
-		args = append(args, "--depth", fmt.Sprintf("%d", opts.Depth))
-	}
-	if opts.Ref != "" && !sha {
-		args = append(args, "--branch", opts.Ref)
-	}
-	if opts.Reference != "" {
-		args = append(args, "--reference-if-able", opts.Reference)
-	}
-	args = append(args, url, targetDir)
-
-	cmd := gitCommand(ctx, args...)
+	cmd := gitCommand(ctx, cloneArgs(ctx, url, targetDir, opts)...)
 	if err := runGitWithReporter(r, cmd); err != nil {
 		return false, fmt.Errorf("cloning %s: %w", url, err)
 	}
@@ -81,6 +69,27 @@ func (c *Cloner) CloneWith(ctx context.Context, url, targetDir string, opts Clon
 	}
 
 	return true, nil
+}
+
+// cloneArgs returns git's arguments for CloneWith's clone of url into
+// targetDir. Under WithUnattendedGit's mark the URL and directory follow --,
+// so neither can be read as an option; without it the command line is the
+// one niwa has always run.
+func cloneArgs(ctx context.Context, url, targetDir string, opts CloneOptions) []string {
+	args := []string{"clone"}
+	if opts.Depth > 0 {
+		args = append(args, "--depth", fmt.Sprintf("%d", opts.Depth))
+	}
+	if opts.Ref != "" && !isCommitSHA(opts.Ref) {
+		args = append(args, "--branch", opts.Ref)
+	}
+	if opts.Reference != "" {
+		args = append(args, "--reference-if-able", opts.Reference)
+	}
+	if _, ok := unattendedGit(ctx); ok {
+		args = append(args, "--")
+	}
+	return append(args, url, targetDir)
 }
 
 // hexPattern matches commit SHAs: 7-40 lowercase hex characters.

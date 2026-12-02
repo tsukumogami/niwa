@@ -1,0 +1,440 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/BurntSushi/toml"
+	"github.com/spf13/cobra"
+
+	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+const (
+	// verbWorkspaceRetry names the command in its refusals.
+	verbWorkspaceRetry = "workspace retry"
+
+	workspaceRetryWorkspaceFlag = "workspace"
+)
+
+func newWorkspaceRetryCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "retry [--json] [--workspace <root|name>] <instance> <repo>",
+		Short: "Clone a repository an instance recorded as not cloned",
+		Long: `Clone one repository into an existing instance that records it as not
+cloned, as niwa workspace make leaves a repository whose clone failed, and
+leave every other repository as it is.
+
+<instance> is the instance's name and <repo> a repository the workspace
+configuration lists. The workspace is the one --workspace names, by its root
+path or its registry name, or without it the one the working directory is in.
+The retry takes the instance's lock, so it refuses while another niwa command
+holds the instance. It refuses a configuration entry niwa workspace make
+would never have written (a name or group that breaks the name grammar, or a
+URL make refuses), a repository that is already cloned, one whose group
+directory or directory is a symlink, and one whose directory holds anything:
+it clones only into a missing or empty directory, and when that clone fails
+it removes only what it put there. When a step after the clone fails, the
+retry puts the instance's files back as they were, removes the clone when it
+made the directory, and leaves the repository recorded as not cloned.
+
+The retry writes no Claude Code trust and approves no MCP server, for the
+retried repository or any other, and runs no git command in another
+repository's directory. A clone that fails again leaves the repository
+recorded as not cloned; the result lists it failed with a reason, and the run
+exits 7. The run also exits 7 when another repository still isn't cloned.
+
+--json prints niwa.create.progress/v1 lines as the run goes, then one
+niwa.workspace.retry/v1 document, or a niwa.refusal/v1 document on a refusal.
+Without it the progress goes to standard error and standard output stays
+empty. A usage error prints nothing on standard output and exits 2.`,
+		Args: cobra.ArbitraryArgs,
+		RunE: runWorkspaceRetry,
+	}
+	cmd.Flags().Bool(workspaceJSONFlag, false, "print the progress stream and a niwa.workspace.retry/v1 document, or a niwa.refusal/v1 document on a refusal")
+	cmd.Flags().StringP(workspaceRetryWorkspaceFlag, "w", "", "the workspace, by its root path or its registry name")
+	// A usage error prints no document: standard output stays empty.
+	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+		return &usageRefusal{err: usageError("niwa: error: %s: %v", verbWorkspaceRetry, err)}
+	})
+	return cmd
+}
+
+func runWorkspaceRetry(cmd *cobra.Command, args []string) error {
+	jsonOut, _ := cmd.Flags().GetBool(workspaceJSONFlag)
+	wsValue, _ := cmd.Flags().GetString(workspaceRetryWorkspaceFlag)
+	wsSet := cmd.Flags().Changed(workspaceRetryWorkspaceFlag)
+	if err := checkWorkspaceRetryArgs(args, wsSet, wsValue); err != nil {
+		return err
+	}
+	instanceName, repo := args[0], args[1]
+	request := map[string]string{"instance": instanceName, "repo": repo}
+
+	out := cmd.OutOrStdout()
+	var sink progressSink
+	if jsonOut {
+		js := newJSONLinesSink(out, nil)
+		sink = js
+		out = js
+	} else {
+		sink = newTextSink(cmd.ErrOrStderr())
+	}
+
+	err := retryRepository(cmd, sink, out, jsonOut, wsSet, wsValue, instanceName, repo)
+	if err == nil {
+		return nil
+	}
+	// A retry that ran with a repository still not cloned isn't a refusal:
+	// the result is already printed, and the run exits 7.
+	var incomplete *retryIncomplete
+	if errors.As(err, &incomplete) {
+		return &exitCodeError{code: clidoc.ExitIncomplete, err: incomplete}
+	}
+	if open := sink.OpenStep(); open != "" {
+		sink.StepFinished(open, false)
+	}
+	err = emitRefusalIfJSON(jsonOut, out, verbWorkspaceRetry, request, err)
+	reason, _ := refusalReasonAndDetail(err)
+	return &reasonLine{err: err, reason: reason}
+}
+
+// checkWorkspaceRetryArgs refuses a wrong command line. Every refusal here is
+// a usage error, which prints no document.
+func checkWorkspaceRetryArgs(args []string, wsSet bool, wsValue string) error {
+	switch {
+	case len(args) < 2:
+		return &usageRefusal{err: usageError("niwa: error: %s needs an instance and a repository", verbWorkspaceRetry)}
+	case len(args) > 2:
+		return &usageRefusal{err: usageError("niwa: error: %s takes an instance and a repository, got %d arguments", verbWorkspaceRetry, len(args))}
+	}
+	for _, a := range args {
+		if a == "" {
+			return &usageRefusal{err: usageError("niwa: error: %s needs an instance and a repository", verbWorkspaceRetry)}
+		}
+		if strings.HasPrefix(a, "-") {
+			return &usageRefusal{err: usageError("niwa: error: %s: an argument can't start with '-': %q", verbWorkspaceRetry, a)}
+		}
+	}
+	if wsSet && wsValue == "" {
+		return &usageRefusal{err: usageError("niwa: error: %s: --%s needs a workspace root or name", verbWorkspaceRetry, workspaceRetryWorkspaceFlag)}
+	}
+	return nil
+}
+
+// retryFailure is an error a retry met after it found the instance and the
+// repository. Its reason is failed whatever the error inside it says.
+type retryFailure struct{ err error }
+
+func (e *retryFailure) Error() string { return e.err.Error() }
+
+func (e *retryFailure) Unwrap() error { return e.err }
+
+// RefusalReason is always failed.
+func (e *retryFailure) RefusalReason() string { return clidoc.ReasonFailed }
+
+// retryFailureDetail is the refusal detail of every retry failure. The error
+// can carry what git or another child printed, which must not reach a field
+// a program parses; standard error still has the whole message.
+const retryFailureDetail = "the retry stopped; the last step-finished line names the step, and standard error says why"
+
+// RefusalDetail is the fixed retryFailureDetail, never the error's text.
+func (e *retryFailure) RefusalDetail() string { return retryFailureDetail }
+
+// retryIncomplete ends a retry that ran with at least one repository still
+// not cloned. The result is printed by then; its message is the line
+// standard error gets, naming each such repository and its outcome or
+// reason.
+type retryIncomplete struct {
+	instance string
+	total    int
+	// missing is each repository not cloned, with its clone reason when the
+	// retry tried it or not-tried when it didn't.
+	missing []string
+}
+
+func (e *retryIncomplete) Error() string {
+	return fmt.Sprintf("niwa: error: %s: instance %s: %d of %d repositories aren't cloned: %s",
+		verbWorkspaceRetry, e.instance, len(e.missing), e.total, strings.Join(e.missing, ", "))
+}
+
+// retryEntry is one repository the workspace configuration lists, with the
+// group it clones into and the URL it clones from.
+type retryEntry struct {
+	name, group, url string
+}
+
+// retryRepository runs the retry: the workspace, instance and repository
+// checks under the instance's lock, then the clone, content and state steps,
+// then the result. A retryIncomplete it returns comes after the result; every
+// other error is the refusal runWorkspaceRetry reports.
+func retryRepository(cmd *cobra.Command, sink progressSink, out io.Writer, jsonOut, wsSet bool, wsValue, instanceName, repo string) error {
+	root, err := sessionWorkspaceRoot(verbWorkspaceRetry, workspaceRetryWorkspaceFlag, wsSet, wsValue)
+	if err != nil {
+		return err
+	}
+	instancePath, err := findRetryInstance(root, instanceName)
+	if err != nil {
+		return err
+	}
+	release, err := takeInstanceLock(instancePath, verbWorkspaceRetry)
+	if err != nil {
+		return workspaceRefuse(clidoc.ReasonInstanceLocked, "instance %q: %s", instanceName, removal.ScrubEvidence(instanceLockReason(err), 200))
+	}
+	defer release()
+
+	// The state is read again under the lock: another command may have
+	// changed it since the search.
+	state, err := workspace.LoadState(instancePath)
+	if err != nil {
+		return workspaceRefuse(clidoc.ReasonInstanceUnknown, "the state of instance %q can't be read", instanceName)
+	}
+	niwaDir := filepath.Join(root, workspace.StateDir)
+	configPath := filepath.Join(niwaDir, workspace.WorkspaceConfigFile)
+	loaded, err := config.Load(configPath)
+	if err != nil {
+		return &retryFailure{err: fmt.Errorf("reading the workspace configuration: %w", err)}
+	}
+	entries := retryEntries(configPath, loaded.Config)
+	var target *retryEntry
+	for i := range entries {
+		if entries[i].name == repo {
+			target = &entries[i]
+		}
+	}
+	if target == nil {
+		return workspaceRefuse(clidoc.ReasonRepoUnknown, "the workspace configuration lists no repository %q", repo)
+	}
+	if err := checkRetryEntry(*target); err != nil {
+		return err
+	}
+	if err := checkRetryRepoDir(state, instancePath, *target); err != nil {
+		return err
+	}
+
+	failed, err := runRetryClone(cmd, sink, loaded, niwaDir, instancePath, repo)
+	if err != nil {
+		return &retryFailure{err: err}
+	}
+
+	// The retry ran. The state it saved says which repositories are cloned;
+	// the retried repository's entry comes from the outcome, since a clone
+	// that failed is recorded cloned: false either way.
+	after, err := workspace.LoadState(instancePath)
+	if err != nil {
+		after = state
+	}
+	failures := make(map[string]workspace.RepoFailure, len(failed))
+	for _, f := range failed {
+		failures[f.Name] = f
+	}
+	doc := clidoc.WorkspaceRetry{
+		Schema:        clidoc.KindWorkspaceRetry,
+		WorkspaceRoot: root,
+		InstanceName:  state.InstanceName,
+		InstancePath:  instancePath,
+		Repo:          repo,
+		Repos:         make([]clidoc.RepoResult, 0, len(entries)),
+	}
+	var missing []string
+	for _, e := range entries {
+		result := clidoc.RepoResult{Name: e.name, Group: e.group, Outcome: clidoc.OutcomeCloned}
+		switch f, ok := failures[e.name]; {
+		case ok:
+			result.Outcome = clidoc.OutcomeFailed
+			result.Reason = f.Reason
+			if cleaned, ok := clidoc.Clean(f.Detail); ok {
+				result.Detail = cleaned
+			}
+			missing = append(missing, fmt.Sprintf("%s (%s)", e.name, f.Reason))
+		case e.name == repo:
+		case !after.Repos[e.name].Cloned:
+			result.Outcome = clidoc.OutcomeNotTried
+			missing = append(missing, fmt.Sprintf("%s (%s)", e.name, clidoc.OutcomeNotTried))
+		}
+		doc.Repos = append(doc.Repos, result)
+	}
+	var incomplete error
+	if len(missing) > 0 {
+		incomplete = &retryIncomplete{instance: state.InstanceName, total: len(entries), missing: missing}
+	}
+	if jsonOut {
+		if err := clidoc.Encode(out, doc); err != nil {
+			return err
+		}
+		return incomplete
+	}
+	if _, ok := failures[repo]; !ok {
+		fmt.Fprintf(cmd.ErrOrStderr(), "retried %s in instance %s at %s\n", repo, state.InstanceName, instancePath)
+	}
+	return incomplete
+}
+
+// findRetryInstance returns the directory of the instance of the workspace at
+// root whose state names it instanceName. An instance whose state can't be
+// read is passed over, so it is never the one found.
+func findRetryInstance(root, instanceName string) (string, error) {
+	instances, err := workspace.EnumerateInstances(root)
+	if err != nil {
+		return "", workspaceRefuse(clidoc.ReasonInstanceUnknown, "the instances of the workspace at %s can't be listed", root)
+	}
+	for _, dir := range instances {
+		state, err := workspace.LoadState(dir)
+		if err != nil {
+			continue
+		}
+		if state.InstanceName == instanceName {
+			return dir, nil
+		}
+	}
+	return "", workspaceRefuse(clidoc.ReasonInstanceUnknown, "the workspace at %s has no instance named %q; pass the instance name, not a path", root, instanceName)
+}
+
+// checkRetryEntry refuses a configuration entry niwa workspace make would
+// never have written, with make's reason word: a URL make refuses, checked
+// first so no refusal quotes it, then a name or a group that breaks the name
+// grammar. A hand-edited group such as .. would otherwise put the clone
+// outside the instance.
+func checkRetryEntry(e retryEntry) error {
+	switch repoURLReason(e.url) {
+	case clidoc.ReasonURLInvalid:
+		return workspaceRefuse(clidoc.ReasonURLInvalid, "the URL of repository %q in the workspace configuration has a shape that could make git run a command", e.name)
+	case clidoc.ReasonURLCredentials:
+		return workspaceRefuse(clidoc.ReasonURLCredentials, "the URL of repository %q in the workspace configuration carries a password, user information or a query string; remove them and let git's credential helper supply what the host needs", e.name)
+	}
+	if !workspace.ValidListName(e.name) {
+		return workspaceRefuse(clidoc.ReasonRepoNameInvalid, "repository name %q in the workspace configuration breaks the name grammar", e.name)
+	}
+	if !workspace.ValidListName(e.group) {
+		return workspaceRefuse(clidoc.ReasonGroupNameInvalid, "group %q of repository %q in the workspace configuration breaks the name grammar", e.group, e.name)
+	}
+	return nil
+}
+
+// checkRetryRepoDir refuses a repository whose group directory or directory
+// is a symlink, whether or not the link's target exists, a repository the
+// instance has cloned, and one whose directory holds anything: something
+// that isn't a directory, or a directory with any entry. A missing directory
+// and an empty one pass; the clone goes into either.
+func checkRetryRepoDir(state *workspace.InstanceState, instancePath string, e retryEntry) error {
+	groupDir := filepath.Join(instancePath, e.group)
+	dir := filepath.Join(groupDir, e.name)
+	for _, p := range []string{groupDir, dir} {
+		fi, err := os.Lstat(p)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			return workspaceRefuse(clidoc.ReasonRepoPathOccupied, "%s, on the path of repository %s, can't be read", p, e.name)
+		case fi.Mode()&fs.ModeSymlink != 0:
+			return workspaceRefuse(clidoc.ReasonRepoPathOccupied, "%s, on the path of repository %s, is a symlink; a retry clones only into a directory inside the instance", p, e.name)
+		case p == groupDir && !fi.IsDir():
+			return workspaceRefuse(clidoc.ReasonRepoPathOccupied, "%s, the group directory of repository %s, isn't a directory", p, e.name)
+		}
+	}
+	if state.Repos[e.name].Cloned {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			return workspaceRefuse(clidoc.ReasonRepoCloned, "repository %s is already cloned at %s", e.name, dir)
+		}
+	}
+	fi, err := os.Lstat(dir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return workspaceRefuse(clidoc.ReasonRepoPathOccupied, "the directory of repository %s, %s, can't be read", e.name, dir)
+	case !fi.IsDir():
+		return workspaceRefuse(clidoc.ReasonRepoPathOccupied, "%s, the directory of repository %s, isn't a directory", dir, e.name)
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return workspaceRefuse(clidoc.ReasonRepoPathOccupied, "the directory of repository %s, %s, can't be read", e.name, dir)
+	}
+	if len(ents) > 0 {
+		return workspaceRefuse(clidoc.ReasonRepoPathOccupied, "%s, the directory of repository %s, isn't empty", dir, e.name)
+	}
+	return nil
+}
+
+// retryEntries returns the repositories the configuration lists with a URL
+// and a group, in the order the file lists them. A file whose order can't be
+// read lists them by name.
+func retryEntries(configPath string, cfg *config.WorkspaceConfig) []retryEntry {
+	listed := func(name string) bool {
+		r, ok := cfg.Repos[name]
+		return ok && r.URL != "" && r.Group != ""
+	}
+	var names []string
+	seen := map[string]bool{}
+	var raw map[string]any
+	if md, err := toml.DecodeFile(configPath, &raw); err == nil {
+		for _, key := range md.Keys() {
+			if len(key) != 2 || key[0] != "repos" {
+				continue
+			}
+			if name := key[1]; listed(name) && !seen[name] {
+				seen[name] = true
+				names = append(names, name)
+			}
+		}
+	}
+	var rest []string
+	for name := range cfg.Repos {
+		if listed(name) && !seen[name] {
+			rest = append(rest, name)
+		}
+	}
+	sort.Strings(rest)
+	names = append(names, rest...)
+
+	entries := make([]retryEntry, 0, len(names))
+	for _, name := range names {
+		entries = append(entries, retryEntry{name: name, group: cfg.Repos[name].Group, url: cfg.Repos[name].URL})
+	}
+	return entries
+}
+
+// runRetryClone runs the clone, content and state steps for repo in the
+// instance at instancePath, and returns the repositories that didn't clone.
+// RetryRepo reports every step to sink.
+func runRetryClone(cmd *cobra.Command, sink progressSink, loaded *config.ParseResult, niwaDir, instancePath, repo string) ([]workspace.RepoFailure, error) {
+	// A program may have started this run and nobody may be there to answer:
+	// every git process it starts runs with the unattended settings, each
+	// clone has a deadline, and each git process stops with its whole
+	// process group.
+	ctx := workspace.WithUnattendedGit(workspace.WithDisposableGit(contextOrBackground(cmd.Context())))
+	globalCfg, err := config.LoadGlobalConfig()
+	if err != nil {
+		return nil, fmt.Errorf("reading niwa's global config: %w", err)
+	}
+	gh := github.NewAPIClient(resolveGitHubToken())
+	applier := workspace.NewApplier(gh)
+	applier.Reporter = workspace.NewReporterWithTTY(os.Stderr, false)
+	configureDeveloperHome(applier)
+	defer wireKeyReport(applier, cmd.ErrOrStderr())()
+	configurePluginAutoInstall(applier, false)
+	applier.CloneWorkers = globalCfg.CloneWorkers()
+	if gDir, gErr := config.GlobalConfigDir(); gErr == nil {
+		applier.GlobalConfigDir = gDir
+	}
+	for _, w := range loaded.Warnings {
+		fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", w)
+	}
+	// The command has no --strict-secrets flag, so the workspace setting
+	// decides, as it does for every other provisioning surface.
+	applier.StrictSecrets = strictSecretsFor(cmd, false, loaded.Config)
+
+	outcome, err := applier.RetryRepo(ctx, loaded.Config, niwaDir, instancePath, repo, workspace.CreateOptions{Progress: sink, WithholdTrust: true})
+	if err != nil {
+		return nil, err
+	}
+	return outcome.Failed, nil
+}

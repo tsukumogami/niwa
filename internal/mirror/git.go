@@ -311,8 +311,9 @@ var gitHook func(args []string)
 // gitProc is what gitProcHook sees of one git process: every -c pair it
 // carries, the environment niwa added after localEnv's scrub, what a network
 // call kept of the parent's environment (inheritedNetworkEnv; empty on a
-// local call), and its arguments after the -c pairs.
-type gitProc struct{ Config, Env, Inherited, Args []string }
+// local call), its arguments after the -c pairs, and the whole environment
+// the process is given.
+type gitProc struct{ Config, Env, Inherited, Args, Proc []string }
 
 // gitProcHook, when a test sets it, is called beside gitHook for every git
 // process the package starts. It's nil outside the tests.
@@ -359,7 +360,9 @@ func gitExecNetwork(ctx context.Context, call string, env, config []string, stdi
 // environment says, since nobody is there to answer: a mirror call runs
 // inside niwa commands and the SessionStart hook, where a credential prompt
 // would hang the command. A credential helper and GIT_ASKPASS still work.
-// config and env, the caller's, come last.
+// config and env, the caller's, come last. Under WithUnattendedGit its
+// settings are applied over all of that, and a call that sends git nothing
+// gets the null device as standard input.
 func gitRun(ctx context.Context, netCall string, env, config []string, stdin string, args ...string) (string, error) {
 	network := netCall != ""
 	hooks, ok := emptyHooksFrom(ctx)
@@ -406,10 +409,14 @@ func gitRun(ctx context.Context, netCall string, env, config []string, stdin str
 	if gitHook != nil {
 		gitHook(slices.Clone(args))
 	}
-	if gitProcHook != nil {
-		gitProcHook(gitProc{Config: slices.Clone(pairs), Env: slices.Clone(added), Inherited: slices.Clone(inherited), Args: slices.Clone(args)})
-	}
 	procEnv := lastWins(append(append(localEnv(parent), inherited...), added...))
+	unattended, isUnattended := unattendedGit(ctx)
+	if isUnattended {
+		procEnv = unattended.Apply(procEnv)
+	}
+	if gitProcHook != nil {
+		gitProcHook(gitProc{Config: slices.Clone(pairs), Env: slices.Clone(added), Inherited: slices.Clone(inherited), Args: slices.Clone(args), Proc: slices.Clone(procEnv)})
+	}
 	if network {
 		noteNetworkCall(ctx, inherited)
 		testhook.ProbeGitEnv(testhook.KindNetwork, netCall, procEnv)
@@ -419,7 +426,11 @@ func gitRun(ctx context.Context, netCall string, env, config []string, stdin str
 	cmd := exec.CommandContext(ctx, "git", full...)
 	exited := makeDisposable(ctx, cmd)
 	cmd.Env = procEnv
-	cmd.Stdin = strings.NewReader(stdin)
+	// Under WithUnattendedGit a call that sends git nothing leaves Stdin nil,
+	// which exec opens as the null device.
+	if stdin != "" || !isUnattended {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

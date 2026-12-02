@@ -1,0 +1,70 @@
+package workspace
+
+import "github.com/tsukumogami/niwa/internal/clidoc"
+
+// The step and outcome words the pipeline reports through a ProgressSink.
+// They are the reference page's words, defined once in clidoc.
+const (
+	StepClone     = clidoc.StepClone
+	StepContent   = clidoc.StepContent
+	StepState     = clidoc.StepState
+	OutcomeCloned = clidoc.OutcomeCloned
+	OutcomeFailed = clidoc.OutcomeFailed
+)
+
+// ProgressSink hears how far a create run has got. The pipeline calls it only
+// from the goroutine running CreateWith, never from a clone worker, so an
+// implementation needs no locking of its own for these calls.
+type ProgressSink interface {
+	// StepStarted and StepFinished bracket one step; ok is false when the
+	// step failed.
+	StepStarted(step string)
+	StepFinished(step string, ok bool)
+	// Repos names every repository the clone step clones, once, before the
+	// first RepoStarted.
+	Repos(names []string)
+	// RepoStarted and RepoFinished bracket one repository's clone. reason
+	// and detail are set only for a failed outcome.
+	RepoStarted(name string)
+	RepoFinished(name, outcome, reason, detail string)
+}
+
+// CreateOptions changes what CreateWith does. The zero value changes
+// nothing: CreateWith with CreateOptions{} is Create.
+type CreateOptions struct {
+	// Progress, when set, receives the clone step's start, the repository
+	// list, each repository's start and finish, the clone step's finish
+	// and the content step's start. The caller reports the steps before
+	// and the content step's finish.
+	Progress ProgressSink
+	// WithholdTrust makes the run write no Claude Code trust entry for the
+	// instance or any repository and approve no MCP server, whatever
+	// [claude] trust_instances says in any configuration layer. A run for a
+	// program, whose repositories nobody has looked at, sets it.
+	WithholdTrust bool
+	// KeepGoing makes a failed clone a result instead of the run's end: the
+	// other clones finish, the failed repository's partial directory is
+	// removed, it is recorded cloned: false, and every per-repository step
+	// skips it. The instance is kept and the outcome's Failed names it. Any
+	// failure that isn't a clone still ends the run and removes the instance.
+	KeepGoing bool
+}
+
+// RepoFailure is one repository whose clone failed in a KeepGoing run.
+// Reason is a clone reason word; Detail is one line of display text, empty
+// when there is none safe to show.
+type RepoFailure struct {
+	Name   string
+	Reason string
+	Detail string
+}
+
+// CreateOutcome is what CreateWith made.
+type CreateOutcome struct {
+	// InstanceRoot is the instance directory, set wherever Create would
+	// return it.
+	InstanceRoot string
+	// Failed names each repository whose clone failed, in the order the
+	// clones finished. Empty unless KeepGoing was set and a clone failed.
+	Failed []RepoFailure
+}

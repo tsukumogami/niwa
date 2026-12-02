@@ -445,6 +445,16 @@ type cloneJob struct {
 	// borrow is ensureMirrors' choice for a new clone of the repo: borrow
 	// from a host mirror, or clone in full with a reason (see cloneNew).
 	borrow borrowChoice
+	// announce makes the worker send a started message before it clones,
+	// so the orchestrator can report the repository as started. Set only
+	// when a progress sink is.
+	announce bool
+	// keepTarget records that targetDir was there before this run's clone.
+	// Every removal after a failed attempt then keeps the directory and
+	// removes only what is in it (clearCloneTarget). Set only in a run
+	// limited by onlyRepos, a retry, which can find the empty directory a
+	// person left.
+	keepTarget bool
 }
 
 // cloneResult carries per-repo outputs back to the orchestrator.
@@ -457,6 +467,12 @@ type cloneResult struct {
 	retries   int    // number of transient-failure retries before this clone succeeded
 	fallback  string // why a clone that was to borrow was made in full; "" otherwise
 	err       error  // non-nil on clone failure; does not include sync errors
+	// started marks the message an announcing job sends before it clones;
+	// it carries only name, and the job's own result follows it.
+	started bool
+	// keepTarget is the job's keepTarget, echoed for the keepGoing branch's
+	// removal of a failed clone.
+	keepTarget bool
 }
 
 // pipelineOpts configures shared pipeline behavior for Create vs Apply.
@@ -469,6 +485,35 @@ type pipelineOpts struct {
 	noWorktreeDelegation bool     // from InstanceState.NoWorktreeDelegation
 	configSourceURL      string   // original source URL for convention overlay discovery
 	disclosedNotices     []string // workspace-root-level notices already shown to the user
+	// progress receives the repository list, each cloned repository's start
+	// and finish, and the clone step's finish and the content step's start;
+	// nil for every caller but niwa workspace make (CreateWith) and niwa
+	// workspace retry (RetryRepo), whose streams both depend on this order.
+	// It is called only from the goroutine running the pipeline.
+	progress ProgressSink
+	// withholdTrust is CreateOptions.WithholdTrust: the run turns
+	// trust_instances off in its effective config, which withholds the
+	// repository MCP approvals and the Claude trust write, and skips
+	// directory trust delivery. False for every caller but niwa workspace
+	// make and RetryRepo.
+	withholdTrust bool
+	// keepGoing is CreateOptions.KeepGoing: a failed clone is recorded,
+	// classified and reported, the other clones finish, and the
+	// per-repository steps skip the repository. False for every caller but
+	// niwa workspace make and RetryRepo.
+	keepGoing bool
+	// onlyRepos, when set, names the repositories this run clones: the
+	// others are still discovered and classified, so the instance-level
+	// steps see every repository, but the mirror step, the clone loop and
+	// every per-repository step skip them. A name classification doesn't
+	// hold, or one whose directory isn't missing or an empty directory, or
+	// whose group directory or directory is a symlink, is an error before any
+	// clone. nil for every caller but RetryRepo.
+	onlyRepos map[string]bool
+	// cloneTargets, when set, gets each directory a run limited by onlyRepos
+	// clones into, mapped to its job's keepTarget, so RetryRepo can take back
+	// what a failed run put there. nil for every caller but RetryRepo.
+	cloneTargets map[string]bool
 }
 
 // pipelineResult holds the outputs of the shared pipeline.
@@ -510,7 +555,8 @@ type pipelineResult struct {
 	trustKeys []string
 	// claudePermissions is the instance's resolved permission posture
 	// ("bypass", "ask", or ""), computed from this run's effective config.
-	// Persisted into InstanceState.ClaudePermissions by Create/Apply.
+	// Persisted into InstanceState.ClaudePermissions by CreateWith, Apply and
+	// RetryRepo.
 	claudePermissions string
 	// approvedMCPServers is the instance root's approval list as the settings
 	// materializer writes it, or nil when niwa did not write the instance
@@ -547,6 +593,10 @@ type pipelineResult struct {
 	// managedFiles: the state must stop claiming niwa owns them. Only the
 	// deletion is exempted, which is what cleanRemovedFiles reads them for.
 	exemptPaths []string
+	// failed names the repositories whose clone failed in a keepGoing run,
+	// in the order their clones finished. Their repoStates entries say
+	// Cloned: false. Always empty without keepGoing.
+	failed []RepoFailure
 }
 
 // logSetupIncomplete prints the counted verdict line naming the repos whose
@@ -614,12 +664,32 @@ func worktreeSetupLocation(repo, worktreePath string) string {
 // The reconcile is not done here because cfg is the caller's value: the caller
 // also derives instanceName and the resolved agent from it, and silently
 // swapping it underneath would leave those disagreeing with what is written.
+//
+// Create is CreateWith with zero-valued options; every caller but niwa
+// workspace make goes through it, so their behaviour is the pipeline's
+// default.
 func (a *Applier) Create(ctx context.Context, cfg *config.WorkspaceConfig, configDir, workspaceRoot, instanceName string) (string, error) {
+	outcome, err := a.CreateWith(ctx, cfg, configDir, workspaceRoot, instanceName, CreateOptions{})
+	return outcome.InstanceRoot, err
+}
+
+// CreateWith is Create with options. A zero CreateOptions runs exactly what
+// Create runs; each option changes only what its own field documents. The
+// outcome's InstanceRoot is set where Create returns the instance path: on
+// success, and on a procedure-routed delivery failure that leaves the
+// instance on disk.
+func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, configDir, workspaceRoot, instanceName string, opts CreateOptions) (CreateOutcome, error) {
 	now := time.Now()
+
+	// The clone step covers the snapshot refresh and the pipeline's reading
+	// and classifying, so it starts before any of them.
+	if opts.Progress != nil {
+		opts.Progress.StepStarted(StepClone)
+	}
 
 	instanceRoot := filepath.Join(workspaceRoot, instanceName)
 	if err := os.MkdirAll(instanceRoot, 0o755); err != nil {
-		return "", fmt.Errorf("creating instance directory: %w", err)
+		return CreateOutcome{}, fmt.Errorf("creating instance directory: %w", err)
 	}
 
 	// Ensure the instance root's .gitignore covers *.local* and the
@@ -628,7 +698,7 @@ func (a *Applier) Create(ctx context.Context, cfg *config.WorkspaceConfig, confi
 	// create twice on the same instance is a no-op after the first run.
 	if err := EnsureInstanceGitignore(instanceRoot, agentplan.InstanceExcludePatterns()...); err != nil {
 		_ = os.RemoveAll(instanceRoot)
-		return "", fmt.Errorf("preparing instance .gitignore: %w", err)
+		return CreateOutcome{}, fmt.Errorf("preparing instance .gitignore: %w", err)
 	}
 
 	// Load init-time state from the workspace root. `niwa init` writes
@@ -647,7 +717,7 @@ func (a *Applier) Create(ctx context.Context, cfg *config.WorkspaceConfig, confi
 	configConverted, teamConfigRank, err := EnsureConfigSnapshotWithStatus(ctx, configDir, config.TeamConfigMarkerSet(), fetcher, a.Reporter)
 	if err != nil {
 		_ = os.RemoveAll(instanceRoot)
-		return "", fmt.Errorf("refreshing team config: %w", err)
+		return CreateOutcome{}, fmt.Errorf("refreshing team config: %w", err)
 	}
 
 	// Resolve the effective workspace name early. Doing this before
@@ -658,7 +728,7 @@ func (a *Applier) Create(ctx context.Context, cfg *config.WorkspaceConfig, confi
 	configName, err := EffectiveConfigName(initState, cfg)
 	if err != nil {
 		_ = os.RemoveAll(instanceRoot)
-		return "", fmt.Errorf("resolving effective workspace name: %w", err)
+		return CreateOutcome{}, fmt.Errorf("resolving effective workspace name: %w", err)
 	}
 
 	var initOverlayURL string
@@ -683,10 +753,13 @@ func (a *Applier) Create(ctx context.Context, cfg *config.WorkspaceConfig, confi
 		noWorktreeDelegation: initNoWorktreeDelegation,
 		configSourceURL:      a.ConfigSourceURL,
 		disclosedNotices:     initDisclosedNotices,
+		progress:             opts.Progress,
+		withholdTrust:        opts.WithholdTrust,
+		keepGoing:            opts.KeepGoing,
 	})
 	if err != nil {
 		_ = os.RemoveAll(instanceRoot)
-		return "", err
+		return CreateOutcome{}, err
 	}
 
 	// PRD R28: emit the lazy-conversion `note:` once per workspace.
@@ -737,8 +810,9 @@ func (a *Applier) Create(ctx context.Context, cfg *config.WorkspaceConfig, confi
 	// to withdraw it. A new instance has no earlier grant, and initState is
 	// the workspace root's state, whose grant (if any) names the root's key,
 	// not this instance's. With leave_user_config on nothing is written.
+	// WithholdTrust writes nothing either.
 	trust := carriedClaudeTrust(nil)
-	if !result.leaveUserConfig {
+	if !result.leaveUserConfig && !opts.WithholdTrust {
 		trust = a.deliverClaudeTrust(instanceRoot, result.trustInstances, result.claudeTrustRepos, nil)
 	}
 	result.warnings = append(result.warnings, trust.warnings...)
@@ -773,7 +847,7 @@ func (a *Applier) Create(ctx context.Context, cfg *config.WorkspaceConfig, confi
 
 	if err := a.saveInstanceState(instanceRoot, state); err != nil {
 		a.undoClaudeTrust(trust.undos)
-		return "", fmt.Errorf("saving instance state: %w", err)
+		return CreateOutcome{}, fmt.Errorf("saving instance state: %w", err)
 	}
 	a.discloseOverlayTrust(workspaceRoot, result.trustFromOverlay, trust.wrote, trust.root, trust.repos)
 
@@ -796,10 +870,10 @@ func (a *Applier) Create(ctx context.Context, cfg *config.WorkspaceConfig, confi
 	// Returning it from the pipeline instead would run this path's os.RemoveAll
 	// over an instance whose only problem is outside it.
 	if result.procedureErr != nil {
-		return instanceRoot, result.procedureErr
+		return CreateOutcome{InstanceRoot: instanceRoot, Failed: result.failed}, result.procedureErr
 	}
 
-	return instanceRoot, nil
+	return CreateOutcome{InstanceRoot: instanceRoot, Failed: result.failed}, nil
 }
 
 // Apply runs the full apply pipeline on an existing instance: discover repos,
@@ -1522,6 +1596,28 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	}
 	allWarnings = append(allWarnings, explicitWarnings...)
 
+	// A run limited to some repositories needs each of them classified.
+	if opts.onlyRepos != nil {
+		for name := range opts.onlyRepos {
+			if !slices.ContainsFunc(classified, func(cr ClassifiedRepo) bool { return cr.Repo.Name == name }) {
+				return nil, fmt.Errorf("repository %s isn't in the workspace configuration", name)
+			}
+		}
+	}
+
+	// The repository list is known once classification is done; a progress
+	// sink hears it before any clone starts. A limited run names only the
+	// repositories it clones.
+	if opts.progress != nil {
+		names := make([]string, 0, len(classified))
+		for _, cr := range classified {
+			if opts.onlyRepos == nil || opts.onlyRepos[cr.Repo.Name] {
+				names = append(names, cr.Repo.Name)
+			}
+		}
+		opts.progress.Repos(names)
+	}
+
 	// Step 2.5: Warn about unknown repo names in [repos] overrides.
 	discoveredNames := make([]string, len(allRepos))
 	for i, r := range allRepos {
@@ -1748,6 +1844,9 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	if err != nil {
 		return nil, err
 	}
+	if opts.withholdTrust {
+		effectiveCfg = withTrustWithheld(effectiveCfg)
+	}
 
 	// Post-merge required/recommended enforcement. This is the single
 	// place fatality is decided: the resolver marks shortfalls rather
@@ -1771,8 +1870,21 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// Step 2.9: Restore any host mirror the workspace's clones borrow from
 	// before anything clones, fetches or reads a borrower, so a deleted mirror
 	// is back in place before a command depends on it, and seed the mirror of
-	// each repo whose new clone is to borrow and has none yet.
-	borrowChoices := a.ensureMirrors(ctx, effectiveCfg, classified, instanceRoot, opts.command)
+	// each repo whose new clone is to borrow and has none yet. A limited run
+	// clones only its own repositories, so it prepares only their mirrors.
+	cloning := classified
+	if opts.onlyRepos != nil {
+		cloning = nil
+		for _, cr := range classified {
+			if opts.onlyRepos[cr.Repo.Name] {
+				cloning = append(cloning, cr)
+			}
+		}
+		if err := checkRetryTargets(instanceRoot, cloning); err != nil {
+			return nil, err
+		}
+	}
+	borrowChoices := a.ensureMirrors(ctx, effectiveCfg, cloning, instanceRoot, opts.command)
 
 	// Step 3: Create group directories and clone repos concurrently.
 	//
@@ -1787,6 +1899,10 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// apply will attempt git fetch on it via SyncRepo. Remove the affected repo
 	// directory and re-run apply to recover.
 	repoStates := map[string]RepoState{}
+	// failed is what a keepGoing run records about each clone that failed;
+	// failedNames holds the same names for repoSteps below.
+	var failed []RepoFailure
+	failedNames := map[string]bool{}
 	for _, cr := range classified {
 		groupDir := filepath.Join(instanceRoot, cr.Group)
 		if err := os.MkdirAll(groupDir, 0o755); err != nil {
@@ -1798,9 +1914,15 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 
-		total := len(classified)
+		total := len(cloning)
 		jobs := make(chan cloneJob, total)
-		results := make(chan cloneResult, total)
+		// An announcing job sends a started message before its result, so
+		// the buffer holds two messages per job and no worker ever blocks.
+		resultsCap := total
+		if opts.progress != nil {
+			resultsCap = 2 * total
+		}
+		results := make(chan cloneResult, resultsCap)
 
 		workers := a.CloneWorkers
 		if workers <= 0 {
@@ -1810,16 +1932,30 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		for range workers {
 			go a.cloneWorker(ctx, jobs, results)
 		}
-		for _, cr := range classified {
+		for _, cr := range cloning {
 			groupDir := filepath.Join(instanceRoot, cr.Group)
+			targetDir := filepath.Join(groupDir, cr.Repo.Name)
+			// A limited run (a retry) records a directory that is already
+			// there, so a failed clone removes only what it put in it.
+			// checkRetryTargets has made sure such a directory is empty.
+			keepTarget := false
+			if opts.onlyRepos != nil {
+				_, statErr := os.Lstat(targetDir)
+				keepTarget = statErr == nil
+				if opts.cloneTargets != nil {
+					opts.cloneTargets[targetDir] = keepTarget
+				}
+			}
 			jobs <- cloneJob{
 				cr:            cr,
 				cloneURL:      RepoCloneURL(effectiveCfg, cr.Repo.Name, cr.Repo.SSHURL, cr.Repo.CloneURL),
 				branch:        RepoCloneBranch(effectiveCfg, cr.Repo.Name),
-				targetDir:     filepath.Join(groupDir, cr.Repo.Name),
+				targetDir:     targetDir,
 				defaultBranch: DefaultBranch(effectiveCfg, cr.Repo.Name),
 				noPull:        a.NoPull,
 				borrow:        borrowChoices[cr.Repo.Name],
+				announce:      opts.progress != nil,
+				keepTarget:    keepTarget,
 			}
 		}
 		close(jobs)
@@ -1828,6 +1964,31 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		var cloneErr error
 		for done := 0; done < total; done++ {
 			r := <-results
+			// A started message isn't a result: report it and read on.
+			for opts.progress != nil && r.started {
+				if cloneErr == nil {
+					opts.progress.RepoStarted(r.name)
+				}
+				r = <-results
+			}
+			if r.err != nil && opts.keepGoing && ctx.Err() == nil {
+				// The failure is this repository's result, not the run's: the
+				// other clones go on, and the per-repository steps skip it.
+				// Nothing here cancels ctx, so an error on it means the caller
+				// cancelled the run: then the clone error ends the run below,
+				// as it does without keepGoing, rather than counting every
+				// clone the cancellation cut short as a failed repository.
+				clearCloneTarget(r.targetDir, r.keepTarget)
+				repoStates[r.name] = RepoState{URL: r.cloneURL, Cloned: false}
+				reason, detail := classifyCloneFailure(r.err)
+				failed = append(failed, RepoFailure{Name: r.name, Reason: reason, Detail: detail})
+				failedNames[r.name] = true
+				if opts.progress != nil {
+					opts.progress.RepoFinished(r.name, OutcomeFailed, reason, detail)
+				}
+				a.Reporter.Status(fmt.Sprintf("cloning repos... (%d/%d done)", done+1, total))
+				continue
+			}
 			if r.err != nil && cloneErr == nil {
 				cloneErr = fmt.Errorf("cloning repo %s: %w", r.name, r.err)
 				cancel()
@@ -1850,12 +2011,47 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 					URL:    r.cloneURL,
 					Cloned: r.cloned || repoAlreadyCloned(r.targetDir),
 				}
+				if opts.progress != nil {
+					opts.progress.RepoFinished(r.name, OutcomeCloned, "", "")
+				}
 			}
 			a.Reporter.Status(fmt.Sprintf("cloning repos... (%d/%d done)", done+1, total))
 		}
 		if cloneErr != nil {
 			return nil, cloneErr
 		}
+	}
+
+	// classified is every repository the configuration names; repoSteps is
+	// the ones whose clone is on disk. The instance-level steps read
+	// classified: the root context documents, the repo index, the managed
+	// marketplaces and the group content, so an instance missing a clone has
+	// the same instance-level files as a full success. Every per-repository
+	// loop reads repoSteps: repo content, plugin skills, payloads,
+	// materializers and the git exclude, trust, setup scripts and the
+	// worktree refresh. The two are the same slice unless keepGoing recorded
+	// a failed clone. A marketplace that names a failed repository therefore
+	// resolves to a path with nothing there, which is what it finds when a
+	// repository is missing on any apply.
+	// TestRunPipeline_PerRepositoryLoopsRangeOverRepoSteps fails when a loop
+	// after this point ranges over classified for anything but the narrowing
+	// below, the repo index or the group content. A run limited by onlyRepos
+	// narrows repoSteps to its own repositories that cloned, so no
+	// per-repository step touches the others.
+	repoSteps := classified
+	if len(failedNames) > 0 || opts.onlyRepos != nil {
+		repoSteps = make([]ClassifiedRepo, 0, len(classified))
+		for _, cr := range classified {
+			if !failedNames[cr.Repo.Name] && (opts.onlyRepos == nil || opts.onlyRepos[cr.Repo.Name]) {
+				repoSteps = append(repoSteps, cr)
+			}
+		}
+	}
+
+	// Every clone is done; what follows installs content.
+	if opts.progress != nil {
+		opts.progress.StepFinished(StepClone, true)
+		opts.progress.StepStarted(StepContent)
 	}
 
 	// Step 4: Install the instance-root context document, for every agent.
@@ -1994,6 +2190,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		RepoDir:            instanceRoot,
 		RepoIndex:          marketplaceIndex,
 		WorktreeDelegation: worktreeDelegation,
+		Context:            ctx,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("installing workspace root settings: %w", err)
@@ -2036,7 +2233,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// than recomputed -- the payload producer sees the entries a plan declared,
 	// not the layers they were folded from.
 	contextChains := map[contextChainKey]int{}
-	for _, cr := range classified {
+	for _, cr := range repoSteps {
 		repoDir := filepath.Join(instanceRoot, cr.Group, cr.Repo.Name)
 		for _, ag := range agent.All() {
 			producer := agentplan.For(ag).Gated(AgentEnabled(effectiveCfg, cr.Repo.Name, string(ag)))
@@ -2085,7 +2282,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	for _, m := range missingPlugins {
 		allWarnings = append(allWarnings, m.String())
 	}
-	for _, cr := range classified {
+	for _, cr := range repoSteps {
 		repoDir := filepath.Join(instanceRoot, cr.Group, cr.Repo.Name)
 		for _, ag := range agent.All() {
 			producer := agentplan.For(ag).Gated(AgentEnabled(effectiveCfg, cr.Repo.Name, string(ag)))
@@ -2227,7 +2424,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		// every agent's payload would decide for an agent that has never heard
 		// of it, which is why the gate arrives here as a producer input rather
 		// than as a skip around the loop.
-		for _, cr := range classified {
+		for _, cr := range repoSteps {
 			repoDir := filepath.Join(instanceRoot, cr.Group, cr.Repo.Name)
 			repoProducer := agentplan.For(ag).Gated(AgentEnabled(effectiveCfg, cr.Repo.Name, string(ag)))
 			repoPayload, err := InstallPayloadConfig(PayloadRequest{
@@ -2267,7 +2464,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		RepoFiles:     repoEnvFiles,
 	}
 
-	for _, cr := range classified {
+	for _, cr := range repoSteps {
 		repoDir := filepath.Join(instanceRoot, cr.Group, cr.Repo.Name)
 		files, envOutputs, err := runRepoMaterializers(a.Materializers, repoMaterializeInputs{
 			Cfg:                   effectiveCfg,
@@ -2288,6 +2485,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 			StrictSecrets:          a.StrictSecrets,
 			SessionEnv:             sessionEnv,
 			SessionEnvSources:      sessionEnvSources,
+			Context:                ctx,
 		})
 		if err != nil {
 			return nil, err
@@ -2315,7 +2513,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// entry is keyed by the canonical path of a directory that has to exist to
 	// be canonicalized. Which agent receives it is a lookup in the declaration
 	// table, not a branch here.
-	repoRoots := make([]string, 0, len(classified))
+	repoRoots := make([]string, 0, len(repoSteps))
 	// The repositories whose Claude settings gate is open: Claude's own
 	// per-repository gate, the one the repository approval list follows too
 	// (see repoMCPApprovals). Claude trust for them is written after the
@@ -2324,13 +2522,17 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// Claude is the only agent that receives hooks; asking Claude's gate
 	// directly keeps another agent's gate from ever opening Claude trust.
 	var claudeTrustRepos []string
-	for _, cr := range classified {
+	for _, cr := range repoSteps {
 		repoRoots = append(repoRoots, filepath.Join(instanceRoot, cr.Group, cr.Repo.Name))
 		if claudeEnabled(effectiveCfg, cr.Repo.Name) {
 			claudeTrustRepos = append(claudeTrustRepos, filepath.ToSlash(filepath.Join(cr.Group, cr.Repo.Name)))
 		}
 	}
-	trustKeys, procErr := a.deliverDirectoryTrust(repoRoots, opts.existingState, &allWarnings)
+	var trustKeys []string
+	var procErr error
+	if !opts.withholdTrust {
+		trustKeys, procErr = a.deliverDirectoryTrust(repoRoots, opts.existingState, &allWarnings)
+	}
 
 	// Step 6.5b: Deliver niwa's own plugin, for whichever agents the contract
 	// declares it implemented for. It runs after the root skills delivery
@@ -2387,7 +2589,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// TestPipeline_CloneSetupRunsBeforeWorktreeFanOut pins this. Without it the
 	// ordering is established by analysis and held in place by nothing.
 	var setupIncomplete []string
-	for _, cr := range classified {
+	for _, cr := range repoSteps {
 		setupDir := ResolveSetupDir(effectiveCfg, cr.Repo.Name)
 		repoDir := filepath.Join(instanceRoot, cr.Group, cr.Repo.Name)
 		// The instance-root anchor goes to clone scripts too, so a script can
@@ -2426,8 +2628,8 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// worktrees are skipped with a warning (R7); a skipped-but-live worktree's
 	// prior managed-file entries are forward-carried so cleanRemovedFiles does
 	// not delete its live secret file on the next apply.
-	repoGroups := make(map[string]string, len(classified))
-	for _, cr := range classified {
+	repoGroups := make(map[string]string, len(repoSteps))
+	for _, cr := range repoSteps {
 		repoGroups[cr.Repo.Name] = cr.Group
 	}
 	worktreeManaged, err := a.refreshWorktreeEnvs(worktreeRefreshInputs{
@@ -2542,6 +2744,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		procedureErr:       procErr,
 		exemptPaths:        exemptPaths,
 		rootWorktreeHooks:  worktreeDelegation != nil,
+		failed:             failed,
 	}, nil
 }
 
@@ -3630,14 +3833,22 @@ func lostRefWarning(repoID string, l mirror.LostRef) string {
 func (a *Applier) cloneWorker(ctx context.Context, jobs <-chan cloneJob, results chan<- cloneResult) {
 	noop := NewReporterWithTTY(io.Discard, false)
 	for job := range jobs {
-		cloned, retries, _, fallback, err := a.cloneNew(ctx, job, noop)
+		if job.announce {
+			results <- cloneResult{name: job.cr.Repo.Name, started: true}
+		}
+		// An unattended run bounds each clone, so one that never finishes
+		// fails as a clone instead of holding the run.
+		cloneCtx, cancelClone := unattendedCloneContext(ctx)
+		cloned, retries, _, fallback, err := a.cloneNew(cloneCtx, job, noop)
+		cancelClone()
 		if err != nil {
 			results <- cloneResult{
-				name:      job.cr.Repo.Name,
-				cloneURL:  job.cloneURL,
-				targetDir: job.targetDir,
-				retries:   retries,
-				err:       err,
+				name:       job.cr.Repo.Name,
+				cloneURL:   job.cloneURL,
+				targetDir:  job.targetDir,
+				retries:    retries,
+				err:        err,
+				keepTarget: job.keepTarget,
 			}
 			continue
 		}
@@ -3690,8 +3901,9 @@ func (a *Applier) cloneWithRetry(ctx context.Context, job cloneJob, r *Reporter)
 		if isPermanentCloneError(err) || i == attempts-1 || ctx.Err() != nil {
 			return false, i, err
 		}
-		// Clear the partial clone so the retry starts from a clean target.
-		_ = os.RemoveAll(job.targetDir)
+		// Clear the partial clone so the retry starts from a clean target. A
+		// directory that was there before the run stays, emptied.
+		clearCloneTarget(job.targetDir, job.keepTarget)
 		select {
 		case <-time.After(cloneBackoff[i]):
 		case <-ctx.Done():
@@ -3699,6 +3911,73 @@ func (a *Applier) cloneWithRetry(ctx context.Context, job cloneJob, r *Reporter)
 		}
 	}
 	return false, attempts - 1, err
+}
+
+// clearCloneTarget removes what a failed clone attempt left at dir. When keep
+// is false it removes dir itself, as a failed clone always has. When keep is
+// true dir was there before the run, so it stays: only the entries in it go,
+// and the next attempt finds the empty directory git needs. A dir that is no
+// longer a directory, a symlink included, is left alone.
+func clearCloneTarget(dir string, keep bool) {
+	if !keep {
+		_ = os.RemoveAll(dir)
+		return
+	}
+	fi, err := os.Lstat(dir)
+	if err != nil || !fi.IsDir() {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		_ = os.RemoveAll(filepath.Join(dir, e.Name()))
+	}
+}
+
+// checkRetryTargets returns an error when a repository a limited run is to
+// clone has something at its directory other than an empty directory, or
+// when its group directory or its directory is a symlink, whether or not the
+// link's target exists. The run then stops before any clone, so it never
+// clones into, or removes, a directory holding someone's files, and never
+// reaches outside the instance through a link.
+func checkRetryTargets(instanceRoot string, repos []ClassifiedRepo) error {
+	for _, cr := range repos {
+		groupDir := filepath.Join(instanceRoot, cr.Group)
+		gfi, err := os.Lstat(groupDir)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			return fmt.Errorf("reading %s: %w", groupDir, err)
+		case gfi.Mode()&fs.ModeSymlink != 0:
+			return fmt.Errorf("%s is a symlink", groupDir)
+		case !gfi.IsDir():
+			return fmt.Errorf("%s isn't a directory", groupDir)
+		}
+		dir := filepath.Join(groupDir, cr.Repo.Name)
+		fi, err := os.Lstat(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("reading %s: %w", dir, err)
+		}
+		if fi.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("%s is a symlink", dir)
+		}
+		if !fi.IsDir() {
+			return fmt.Errorf("%s isn't a directory", dir)
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return fmt.Errorf("reading %s: %w", dir, err)
+		}
+		if len(entries) > 0 {
+			return fmt.Errorf("%s isn't empty", dir)
+		}
+	}
+	return nil
 }
 
 // discoverAllRepos collects repos from all sources, enforcing per-source

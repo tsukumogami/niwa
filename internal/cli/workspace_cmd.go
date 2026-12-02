@@ -39,15 +39,19 @@ func init() {
 func newWorkspaceCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "workspace",
-		Short: "List the registered workspaces and check a workspace folder",
-		Long: `Read-only views of the workspaces niwa knows about.
+		Short: "List, check, make and repair workspaces",
+		Long: `The workspaces niwa knows about, and a way to make one.
 
 niwa workspace list prints every workspace in the registry with what its root
 holds. niwa workspace check <folder> says whether a folder is a workspace root
 with a configuration niwa can use. Neither writes, takes a lock or repairs
-anything, and neither makes a network call.`,
+anything, and neither makes a network call.
+
+niwa workspace make makes a workspace in a folder from a list of
+repositories, registers it and creates its first instance. niwa workspace
+retry clones one repository an instance has recorded as not cloned.`,
 	}
-	cmd.AddCommand(newWorkspaceListCmd(), newWorkspaceCheckCmd())
+	cmd.AddCommand(newWorkspaceListCmd(), newWorkspaceCheckCmd(), newWorkspaceMakeCmd(), newWorkspaceRetryCmd())
 	return cmd
 }
 

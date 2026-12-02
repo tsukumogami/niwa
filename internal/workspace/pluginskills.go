@@ -288,7 +288,7 @@ func ensureMarketplaceContent(ctx context.Context, in PluginSkillsInputs, name s
 		return "", fmt.Errorf("marketplace source %q is not an \"org/repo\" reference", mc.Source)
 	}
 
-	ref := marketplaceContentRef(mc)
+	ref := marketplaceContentRef(ctx, mc)
 	if store, ok := pluginStoreFor(in); ok && !in.SharingOff {
 		commit, err := resolveMarketplaceCommit(ctx, in.Fetcher, owner, repo, ref)
 		if err != nil {
@@ -415,10 +415,10 @@ func fetchMarketplaceIntoInstance(ctx context.Context, fetcher FetchClient, sour
 // latest stable release by default, the default branch on "main", and anything
 // else verbatim. Fetching a different revision from the one Claude registers
 // would give the two agents different versions of the same marketplace.
-func marketplaceContentRef(mc config.MarketplaceConfig) string {
+func marketplaceContentRef(ctx context.Context, mc config.MarketplaceConfig) string {
 	switch mc.Track {
 	case "", trackRelease:
-		if tag, ok := resolveLatestStableRelease(mc.Source); ok {
+		if tag, ok := resolveLatestStableRelease(ctx, mc.Source); ok {
 			return tag
 		}
 		return "HEAD"
@@ -820,10 +820,31 @@ func marketplaceReachable(fetcher FetchClient) pluginstore.Reachable {
 	return pluginstore.NewReachable(lsRemoteTips, behind)
 }
 
+// lsRemoteOutput runs a `git ls-remote` command and returns its standard
+// output. It is a seam: a test replaces it to see the command as built.
+var lsRemoteOutput = func(cmd *exec.Cmd) ([]byte, error) { return cmd.Output() }
+
+// unattendedLsRemote returns `git ls-remote args...` built by gitCommand when
+// ctx carries WithUnattendedGit's mark: the unattended environment, the null
+// device as standard input, and the disposable mark's own process group when
+// ctx carries that too. Without the unattended mark it returns false, and the
+// caller builds the command it always has.
+func unattendedLsRemote(ctx context.Context, args ...string) (*exec.Cmd, bool) {
+	if _, ok := unattendedGit(ctx); !ok {
+		return nil, false
+	}
+	return gitCommand(ctx, append([]string{"ls-remote"}, args...)...), true
+}
+
 // lsRemoteTips lists the source's refs with `git ls-remote`, annotated tags
 // peeled, so a tag names the commit it points at.
 func lsRemoteTips(ctx context.Context, owner, repo string) (map[string]string, error) {
-	out, err := exec.CommandContext(ctx, "git", "ls-remote", "https://github.com/"+owner+"/"+repo).Output()
+	url := "https://github.com/" + owner + "/" + repo
+	cmd, ok := unattendedLsRemote(ctx, url)
+	if !ok {
+		cmd = exec.CommandContext(ctx, "git", "ls-remote", url)
+	}
+	out, err := lsRemoteOutput(cmd)
 	if err != nil {
 		return nil, fmt.Errorf("listing the refs of %s/%s: %w", owner, repo, err)
 	}

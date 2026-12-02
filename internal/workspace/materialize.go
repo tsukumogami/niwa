@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -80,6 +81,11 @@ type MaterializeContext struct {
 	InstalledHooks map[string][]InstalledHookEntry // event -> installed hook entries, populated by hooks materializer
 	DiscoveredEnv  *DiscoveredEnv                  // auto-discovered env files, may be nil
 	RepoIndex      map[string]string               // repo name -> on-disk path, for marketplace resolution
+
+	// Context is the run's context, which the settings document's release
+	// lookup for a github marketplace runs under. nil reads as
+	// context.Background().
+	Context context.Context
 
 	// AllowPlaintextSecrets, when true, downgrades every .env.example pre-pass
 	// fail to warn for this run. Populated from Applier.AllowPlaintextSecrets
@@ -542,6 +548,10 @@ type BuildSettingsConfig struct {
 	// user; leaving it nil discards them.
 	Reports *[]string
 
+	// Context is the run's context, which the release lookup for a github
+	// marketplace runs under. nil reads as context.Background().
+	Context context.Context
+
 	// WorktreeDelegation, when non-nil, installs the worktree-delegation
 	// integration into this document. Supported => WorktreeCreate/WorktreeRemove
 	// hook entries (absolute-path "niwa worktree from-hook" commands).
@@ -793,6 +803,14 @@ func resolvePrBodyHook(eff EffectiveConfig, installed map[string][]InstalledHook
 		return false
 	}
 	return !prBodyHookInstalled(installed)
+}
+
+// runContext returns ctx, or context.Background() when ctx is nil.
+func runContext(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	return ctx
 }
 
 // buildSettingsDoc produces the map[string]any JSON document for Claude Code
@@ -1167,7 +1185,7 @@ func buildSettingsDoc(cfg BuildSettingsConfig) (map[string]any, error) {
 		mkts := make(map[string]any, len(cfg.Marketplaces))
 		for _, mc := range cfg.Marketplaces {
 			source := mc.Source
-			name, entry, report, err := mapMarketplaceSourceWithIndex(source, cfg.RepoIndex, mc.AutoUpdate, mc.Track)
+			name, entry, report, err := mapMarketplaceSourceWithIndex(runContext(cfg.Context), source, cfg.RepoIndex, mc.AutoUpdate, mc.Track)
 			if err != nil {
 				return nil, fmt.Errorf("marketplace %q: %w", source, err)
 			}
@@ -1578,6 +1596,7 @@ func (s *SettingsMaterializer) Materialize(ctx *MaterializeContext) ([]string, e
 		PrBodyHook:         prBodyHook,
 		ApprovedMCPServers: approvedMCP,
 		LeaveUserConfig:    leave,
+		Context:            ctx.Context,
 	})
 	if err != nil {
 		return nil, err

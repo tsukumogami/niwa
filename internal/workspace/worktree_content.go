@@ -267,6 +267,9 @@ type repoMaterializeInputs struct {
 	// SessionEnv, rolled into the settings document's fingerprint alongside
 	// the agent-specific declaration's own.
 	SessionEnvSources []SourceEntry
+	// Context is the run's context, carried to MaterializeContext.Context.
+	// nil reads as context.Background().
+	Context context.Context
 }
 
 // runRepoMaterializers runs the given materializers for a single repo against
@@ -363,6 +366,7 @@ func runRepoMaterializers(materializers []Materializer, in repoMaterializeInputs
 		StrictSecrets:          in.StrictSecrets,
 		SessionEnv:             in.SessionEnv,
 		SessionEnvSources:      in.SessionEnvSources,
+		Context:                in.Context,
 	}
 
 	var written []string

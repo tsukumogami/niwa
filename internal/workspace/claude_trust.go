@@ -106,6 +106,22 @@ func carriedClaudeTrust(existing *InstanceState) claudeTrustDelivery {
 	return claudeTrustDelivery{root: existing.ClaudeTrust, repos: existing.ClaudeTrustRepos}
 }
 
+// withTrustWithheld returns a shallow copy of cfg, the merged config, with
+// [claude] trust_instances off whatever any layer set, for a run under
+// CreateOptions.WithholdTrust. Everything that reads the option
+// (trustInstancesOn: the repository MCP approvals and the Claude trust
+// write) then sees it off. cfg itself is left as it was.
+func withTrustWithheld(cfg *config.WorkspaceConfig) *config.WorkspaceConfig {
+	if cfg == nil {
+		return nil
+	}
+	c := *cfg
+	off := false
+	c.Claude.TrustInstances = &off
+	c.TrustInstancesFromOverlay = false
+	return &c
+}
+
 // trustInstancesOn reports whether [claude] trust_instances is on in cfg, the
 // merged config: set, and true.
 func trustInstancesOn(cfg *config.WorkspaceConfig) bool {

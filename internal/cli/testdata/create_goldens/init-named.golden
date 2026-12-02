@@ -1,0 +1,8 @@
+exit: 0
+-- stdout --
+Workspace "acme" initialized at $ROOT/acme.
+
+Next steps:
+  1. Edit .niwa/workspace.toml to configure sources and groups
+  2. Run niwa apply to set up the workspace
+-- stderr --

@@ -76,6 +76,13 @@ func configurePluginAutoInstall(applier *workspace.Applier, flagOptOut bool) {
 // pre-warming only removes the race -- a provision must never be less robust than
 // before when the plugin CLI is unavailable. reporter may be nil.
 func prewarmDeclaredPlugins(instanceRoot string, reporter *workspace.Reporter, skipInstall bool) {
+	prewarmDeclaredPluginsWith(context.Background(), instanceRoot, reporter, skipInstall)
+}
+
+// prewarmDeclaredPluginsWith is prewarmDeclaredPlugins with each plugin
+// command started under ctx, so a run marked by workspace.WithUnattendedGit
+// gives those commands its environment (see runClaudePluginCmd).
+func prewarmDeclaredPluginsWith(ctx context.Context, instanceRoot string, reporter *workspace.Reporter, skipInstall bool) {
 	if skipInstall {
 		return
 	}
@@ -139,7 +146,7 @@ func prewarmDeclaredPlugins(instanceRoot string, reporter *workspace.Reporter, s
 			if registered[name] {
 				continue
 			}
-			if err := runClaudePluginCmd(context.Background(), instanceRoot, "marketplace", "add", mkt.Source.Path, "--scope", "local"); err != nil {
+			if err := runClaudePluginCmd(ctx, instanceRoot, "marketplace", "add", mkt.Source.Path, "--scope", "local"); err != nil {
 				warnPrewarm(reporter, "pre-warming marketplace %q (%s): %v; it will install on startup instead", name, mkt.Source.Path, err)
 			}
 			continue
@@ -148,7 +155,7 @@ func prewarmDeclaredPlugins(instanceRoot string, reporter *workspace.Reporter, s
 			continue
 		}
 		target := marketplaceAddTarget(mkt.Source)
-		err := runClaudePluginCmd(context.Background(), instanceRoot, "marketplace", "add", target, "--scope", "local")
+		err := runClaudePluginCmd(ctx, instanceRoot, "marketplace", "add", target, "--scope", "local")
 		switch {
 		case err == nil:
 			pinned[name] = mkt.Source.Ref != ""
@@ -185,14 +192,14 @@ func prewarmDeclaredPlugins(instanceRoot string, reporter *workspace.Reporter, s
 	// marketplaces keep install-only behaviour, so an apply does not start silently
 	// upgrading them to the branch tip.
 	for _, plugin := range sortedKeys(pluginNames(settings.EnabledPlugins)) {
-		if err := runClaudePluginCmd(context.Background(), instanceRoot, "install", plugin, "--scope", "local"); err != nil {
+		if err := runClaudePluginCmd(ctx, instanceRoot, "install", plugin, "--scope", "local"); err != nil {
 			warnPrewarm(reporter, "pre-warming plugin %q: %v; it will install on startup instead", plugin, err)
 			continue
 		}
 		if !pinned[pluginMarketplace(plugin)] {
 			continue
 		}
-		if err := runClaudePluginCmd(context.Background(), instanceRoot, "update", plugin, "--scope", "local"); err != nil {
+		if err := runClaudePluginCmd(ctx, instanceRoot, "update", plugin, "--scope", "local"); err != nil {
 			warnPrewarm(reporter, "moving plugin %q to its pinned version: %v", plugin, err)
 		}
 	}
@@ -290,6 +297,13 @@ var runClaudePluginCmd = func(ctx context.Context, dir string, args ...string) e
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, append([]string{"plugin"}, args...)...)
 	cmd.Dir = dir
+	// On an unattended run the command, and the git it runs to clone a
+	// marketplace, gets the run's git settings. Standard input stays the null
+	// device and its output is only ever folded into the error, so nothing it
+	// prints reaches standard output.
+	if env, ok := workspace.UnattendedEnv(ctx, os.Environ()); ok {
+		cmd.Env = env
+	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		if trimmed := strings.TrimSpace(string(out)); trimmed != "" {
