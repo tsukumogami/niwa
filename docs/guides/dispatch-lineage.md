@@ -366,7 +366,10 @@ read or outside a workspace; 2 usage.
 Codex dispatches are unchanged: a Codex launch has no settings document to
 carry the attributes, and whether its telemetry reads them from the launch
 environment is unverified. The capability table in `codex-agent.md` lists this
-as a row niwa hasn't built.
+as a row niwa hasn't built. A Codex dispatch's purpose is still recorded in its
+lineage entry, its session mapping and `NIWA_DISPATCH_PURPOSE` in its launch
+environment, so a telemetry query that filters on `niwa.dispatch.purpose` won't
+see Codex runs; read the entry or the mapping for them.
 
 ## The live check
 

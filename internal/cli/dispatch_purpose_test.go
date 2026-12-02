@@ -54,9 +54,9 @@ func TestDispatchPurposeContract(t *testing.T) {
 	}
 }
 
-// TestDispatchPurpose_UnknownValueIsAUsageError: --purpose deploy, and an
-// empty --purpose, refuse as usage before anything is provisioned or
-// launched.
+// TestDispatchPurpose_UnknownValueIsAUsageError: --purpose deploy refuses as
+// usage before anything is provisioned or launched. An empty --purpose needs
+// the flag parsed, so the dispatch_flagless golden case empty_purpose covers it.
 func TestDispatchPurpose_UnknownValueIsAUsageError(t *testing.T) {
 	for _, v := range []string{"deploy", "Delivery"} {
 		t.Run(v, func(t *testing.T) {

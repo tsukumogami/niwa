@@ -150,6 +150,7 @@ func dispatchGoldenCases() []dispatchGoldenCase {
 		},
 		{name: "bad_skill", args: []string{"--skill", "nocolon", "do a thing"}},
 		{name: "unknown_purpose", args: []string{"--purpose", "deploy", "do a thing"}},
+		{name: "empty_purpose", args: []string{"--purpose", "", "do a thing"}},
 		{name: "first_read_zero", args: []string{"--first-read", "0", "do a thing"}},
 		{name: "first_read_without_brief", args: []string{"--first-read", "3", "do a thing"}},
 		{
