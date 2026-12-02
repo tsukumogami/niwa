@@ -7,12 +7,17 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
+	"github.com/tsukumogami/niwa/internal/removal"
 )
 
 func init() {
@@ -91,7 +96,7 @@ var observeRunCmd = &cobra.Command{
 // no trusted runner binary resolves, the watcher still runs and records every
 // pass as unreadable, so the record shows why it saw nothing.
 func runObserver(ctx context.Context, home, pathEnv string, log io.Writer) error {
-	cfg := observe.Config{Home: home, PID: os.Getpid(), Log: log}
+	cfg := observerConfig(home, pathEnv, log)
 	r, err := runner.New(pathEnv, hostdir.ObserverDir(home))
 	if err != nil {
 		fmt.Fprintf(log, "niwa observe: %v\n", err)
@@ -101,4 +106,61 @@ func runObserver(ctx context.Context, home, pathEnv string, log io.Writer) error
 		cfg.RunnerPath = r.Path()
 	}
 	return observe.Run(ctx, cfg)
+}
+
+// observerConfig is the watcher's configuration without its runner: the
+// readers package observe may not reach itself, supplied from here. Trees is
+// removal's tree verdict through removal.ReadLiveness, the reading reap uses;
+// Transcript names a session's transcript the way attach names it.
+func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
+	return observe.Config{
+		Home:  home,
+		PID:   os.Getpid(),
+		Log:   log,
+		Trees: observerTrees(home, pathEnv),
+		Transcript: func(m observe.Marker) string {
+			return sessionattach.TranscriptPath(home, m.Instance, m.SessionID)
+		},
+	}
+}
+
+// observerTrees reads the tree of every session a pass asks about. It takes
+// one process listing for the whole pass, through the same hook the reap's
+// pass takes its listing through, and only when some session needs a tree;
+// then it reads each session's liveness against that one listing.
+//
+// The listing's environment resolves PATH and lsof only, filtered against
+// the watcher's own directory as the runner's binary is. Every watched
+// session is one niwa dispatched to Claude Code, since dispatch hands no
+// other agent's session to the watcher.
+func observerTrees(home, pathEnv string) func(context.Context, []observe.TreeQuery) map[string]observe.Tree {
+	return func(ctx context.Context, queries []observe.TreeQuery) map[string]observe.Tree {
+		if len(queries) == 0 {
+			return nil
+		}
+		procs := listProcessesFunc(ctx, removal.NewProcessEnv(pathEnv, hostdir.ObserverDir(home)))
+		env := livenessEnv(filepath.Join(home, ".claude", "jobs"), time.Now())
+		out := make(map[string]observe.Tree, len(queries))
+		for _, q := range queries {
+			r := removal.ReadLiveness(ctx, env, removal.LivenessUnit{
+				Agent:        string(agent.AgentClaude),
+				SessionID:    q.Session,
+				InstancePath: q.Instance,
+			}, procs)
+			out[q.Session] = observeTree(r.Tree)
+		}
+		return out
+	}
+}
+
+// observeTree is removal's tree reading in the watcher's words.
+func observeTree(t removal.Tree) observe.Tree {
+	switch t {
+	case removal.TreeQuiet:
+		return observe.TreeQuiet
+	case removal.TreeBusy:
+		return observe.TreeBusy
+	default:
+		return observe.TreeUnreadable
+	}
 }

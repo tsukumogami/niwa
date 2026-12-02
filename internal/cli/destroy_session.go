@@ -1,9 +1,7 @@
 package cli
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/observe/runner"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -268,30 +267,35 @@ func realListClaudeSessions(ctx context.Context) ([]claudeSessionRow, error) {
 	return decodeClaudeRows(out)
 }
 
-// decodeClaudeRows decodes claude agents --json --all output strictly: one
-// JSON array of objects, no null row, nothing after it, and every field
-// niwa reads of its expected type. Anything else is an error, which no
-// caller reads as an empty listing.
+// decodeClaudeRows decodes claude agents --json --all output strictly,
+// through runner.DecodeObjects, the reading the session watcher's decoder
+// goes through too: one JSON array of objects, no null row, nothing after
+// it. Each field niwa reads is matched by its exact key and must be of its
+// expected type; absent and null are the zero value. Anything else is an
+// error, which no caller reads as an empty listing. Values are kept as
+// given: realRemoveClaudeSession checks an id before using it.
 func decodeClaudeRows(out []byte) ([]claudeSessionRow, error) {
-	dec := json.NewDecoder(bytes.NewReader(out))
-	var raw []json.RawMessage
-	if err := dec.Decode(&raw); err != nil {
-		return nil, fmt.Errorf("reading claude agents output: %w", err)
+	objs, err := runner.DecodeObjects(out)
+	if err != nil {
+		return nil, err
 	}
-	if raw == nil {
-		return nil, errors.New("reading claude agents output: not a list")
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return nil, errors.New("reading claude agents output: more after the list")
-	}
-	rows := make([]claudeSessionRow, 0, len(raw))
-	for i, r := range raw {
-		if t := bytes.TrimSpace(r); len(t) == 0 || t[0] != '{' {
-			return nil, fmt.Errorf("reading claude agents output: row %d is not an object", i)
-		}
+	rows := make([]claudeSessionRow, 0, len(objs))
+	for i, o := range objs {
 		var row claudeSessionRow
-		if err := json.Unmarshal(r, &row); err != nil {
-			return nil, fmt.Errorf("reading claude agents output: row %d: %w", i, err)
+		var ferr error
+		for _, f := range []struct {
+			name string
+			to   *string
+		}{{"id", &row.ID}, {"sessionId", &row.SessionID}, {"cwd", &row.Cwd}, {"status", &row.Status}} {
+			if *f.to, ferr = o.String(f.name); ferr != nil {
+				break
+			}
+		}
+		if ferr == nil {
+			row.PID, ferr = o.Int("pid")
+		}
+		if ferr != nil {
+			return nil, fmt.Errorf("reading claude agents output: row %d: %w", i, ferr)
 		}
 		rows = append(rows, row)
 	}

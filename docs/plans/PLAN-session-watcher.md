@@ -143,27 +143,27 @@ reason `tree-busy`.
 
 **Acceptance Criteria**:
 
-- [ ] A dispatched worker that stopped while a test run it started is still
+- [x] A dispatched worker that stopped while a test run it started is still
   going is recorded as can't tell with reason `tree-busy`, and no pass
   records it as finished while that run lives. `niwa observe log` for the
   session shows the `tree-busy` line.
-- [ ] Once that test run ends, the next pass records the session as
+- [x] Once that test run ends, the next pass records the session as
   finished, and its marker under `~/.niwa/observer/watched/` is removed.
-- [ ] A session whose row is done, whose pid is gone, whose transcript's
+- [x] A session whose row is done, whose pid is gone, whose transcript's
   last turn ends cleanly and whose tree has no running process is recorded
   as finished on the first pass that sees it; the same session with no
   clean turn end is recorded as can't tell.
-- [ ] With the watcher running, `niwa reap` still removes a finished unit:
+- [x] With the watcher running, `niwa reap` still removes a finished unit:
   the watcher's process, working directory and open files never keep it, and
   the unit's removal output is the same as with no watcher.
-- [ ] A held instance lock (`~/.niwa/locks/i-<hash>.lock`) doesn't delay a
+- [x] A held instance lock (`~/.niwa/locks/i-<hash>.lock`) doesn't delay a
   pass: with the lock held by another process, the pass still completes in
   its usual time and records its readings.
-- [ ] Reap's existing unit tests and functional scenarios (for example
+- [x] Reap's existing unit tests and functional scenarios (for example
   `reap-loss-scan.feature`, `reap-proof-remotes.feature` and
   `reap-config-refusal.feature`) pass with no edits to them, and reap
   removes and keeps the same units as before the move.
-- [ ] One process listing taken per pass is shared by every unit that needs
+- [x] One process listing taken per pass is shared by every unit that needs
   a verdict: a test that counts calls to removal's process-listing hook sees
   one call for a pass with ten stopped sessions.
 

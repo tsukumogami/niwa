@@ -1,0 +1,347 @@
+package functional
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/cucumber/godog"
+	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+)
+
+// The steps of session-watcher-finished.feature. A pass runs when the watcher
+// starts and then every two minutes, so a scenario that needs the next pass
+// restarts the watcher: it kills this scenario's watcher by pid and starts
+// `niwa observe run` in the observer directory, as a dispatch does, and the
+// new watcher's first pass is the next pass.
+
+func registerObserveFinishedSteps(ctx *godog.ScenarioContext) {
+	ctx.Step(`^a test run the worker started is still going in the dispatch instance$`, aTestRunIsStillGoingInTheDispatchInstance)
+	ctx.Step(`^the test run in the dispatch instance ends$`, theTestRunInTheDispatchInstanceEnds)
+	ctx.Step(`^session "([^"]*)" left a transcript whose last turn ended (cleanly|on a tool call)$`, sessionLeftATranscript)
+	ctx.Step(`^the session watcher is restarted$`, theSessionWatcherIsRestarted)
+	ctx.Step(`^the session watcher is stopped$`, theSessionWatcherIsStopped)
+	ctx.Step(`^the session watcher's next pass records session "([^"]*)" as "([^"]*)" with reason "([^"]*)"$`, theNextPassRecords)
+	ctx.Step(`^the session watcher's next pass completes within (\d+) seconds$`, theNextPassCompletesWithin)
+	ctx.Step(`^no pass of the session watcher has recorded session "([^"]*)" as finished$`, noPassRecordedFinished)
+	ctx.Step(`^the session watcher has no marker for session "([^"]*)"$`, theSessionWatcherHasNoMarker)
+	ctx.Step(`^the reap's output is kept as the output with no watcher$`, theReapsOutputIsKept)
+	ctx.Step(`^the reap's output is the same as with no watcher$`, theReapsOutputIsTheSame)
+}
+
+// aTestRunIsStillGoingInTheDispatchInstance starts a sleep whose working
+// directory is the dispatch instance: the test run a worker started and left
+// going when its own process ended. The After hook kills it if the scenario
+// doesn't.
+func aTestRunIsStillGoingInTheDispatchInstance(ctx context.Context) error {
+	s, o, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	inst, err := dispatchInstanceForStep(s)
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command("sleep", "600")
+	cmd.Dir = inst
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("starting the test run: %w", err)
+	}
+	o.testRun = cmd
+	s.cleanups = append(s.cleanups, func() {
+		if o.testRun != nil {
+			_ = o.testRun.Process.Kill()
+			_ = o.testRun.Wait()
+			o.testRun = nil
+		}
+	})
+	return nil
+}
+
+func theTestRunInTheDispatchInstanceEnds(ctx context.Context) error {
+	_, o, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	if o.testRun == nil {
+		return fmt.Errorf("no test run is going")
+	}
+	_ = o.testRun.Process.Signal(syscall.SIGTERM)
+	_ = o.testRun.Wait()
+	o.testRun = nil
+	return nil
+}
+
+// markerInstance is the instance the session's watcher marker names, the
+// path the watcher names the session's transcript from.
+func markerInstance(s *testState, sessionID string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(s.homeDir, ".niwa", "observer", "watched", sessionID+".json"))
+	if err != nil {
+		return "", fmt.Errorf("no marker for session %s: %w", sessionID, err)
+	}
+	var m struct {
+		Instance string `json:"instance"`
+	}
+	if err := json.Unmarshal(data, &m); err != nil || m.Instance == "" {
+		return "", fmt.Errorf("the marker for session %s names no instance: %v", sessionID, err)
+	}
+	return m.Instance, nil
+}
+
+// sessionLeftATranscript writes the session's transcript where Claude Code
+// keeps it, ending in the runner's reply: one the model ended on its own, or
+// one that ended on a tool call.
+func sessionLeftATranscript(ctx context.Context, sessionID, how string) error {
+	s, _, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	inst, err := markerInstance(s, sessionID)
+	if err != nil {
+		return err
+	}
+	stop := "end_turn"
+	if how != "cleanly" {
+		stop = "tool_use"
+	}
+	path := sessionattach.TranscriptPath(s.homeDir, inst, sessionID)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	body := `{"type":"user","message":{"role":"user","content":"run the tests"}}` + "\n" +
+		`{"type":"assistant","message":{"role":"assistant","stop_reason":"` + stop + `"}}` + "\n"
+	return os.WriteFile(path, []byte(body), 0o600)
+}
+
+// waitForNoWatcher waits up to ten seconds for this scenario's watchers to
+// be gone.
+func waitForNoWatcher(s *testState) error {
+	deadline := time.Now().Add(10 * time.Second)
+	for len(scenarioWatchers(s)) > 0 {
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the session watcher in %s didn't exit", observerDir(s))
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return nil
+}
+
+func theSessionWatcherIsStopped(ctx context.Context) error {
+	s, _, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	killScenarioWatchers(s)
+	return waitForNoWatcher(s)
+}
+
+// recordedPasses reads `niwa observe log` and returns how many passes it
+// holds and, for each session line, the pass it belongs to (1-based: the
+// log prints each pass line before its readings).
+type loggedReading struct {
+	pass   int
+	class  string
+	reason string
+}
+
+func recordedPasses(s *testState, sessionID string) (int, []loggedReading, error) {
+	if err := runNiwa(s, s.workspaceRoot, "niwa observe log"); err != nil {
+		return 0, nil, err
+	}
+	if s.exitCode != 0 {
+		return 0, nil, fmt.Errorf("niwa observe log exited %d: %s", s.exitCode, s.stderr)
+	}
+	passes := 0
+	var readings []loggedReading
+	for _, l := range strings.Split(strings.TrimSpace(s.stdout), "\n") {
+		if l == "" {
+			continue
+		}
+		var m map[string]any
+		if err := json.Unmarshal([]byte(l), &m); err != nil {
+			return 0, nil, fmt.Errorf("niwa observe log printed a line that isn't JSON: %q", l)
+		}
+		switch m["kind"] {
+		case "pass":
+			passes++
+		case "session":
+			if m["session"] == sessionID {
+				class, _ := m["class"].(string)
+				reason, _ := m["reason"].(string)
+				readings = append(readings, loggedReading{pass: passes, class: class, reason: reason})
+			}
+		}
+	}
+	return passes, readings, nil
+}
+
+// theSessionWatcherIsRestarted stops this scenario's watcher and starts a
+// new one the way a dispatch does, in the observer directory, remembering how
+// many passes the record held first.
+func theSessionWatcherIsRestarted(ctx context.Context) error {
+	s, o, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	killScenarioWatchers(s)
+	if err := waitForNoWatcher(s); err != nil {
+		return err
+	}
+	passes, _, err := recordedPasses(s, "")
+	if err != nil {
+		return err
+	}
+	o.passesBefore = passes
+	cmd := exec.Command(s.binPath, "observe", "run")
+	cmd.Dir = observerDir(s)
+	cmd.Env = s.buildEnv()
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("starting the session watcher: %w", err)
+	}
+	// The After hook kills it by its working directory; this only collects
+	// its exit status.
+	go func() { _ = cmd.Wait() }()
+	return nil
+}
+
+// theNextPassRecords waits up to thirty seconds for a pass after the restart
+// whose reading of the session has the class and reason.
+func theNextPassRecords(ctx context.Context, sessionID, class, reason string) error {
+	s, o, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		_, readings, err := recordedPasses(s, sessionID)
+		if err != nil {
+			return err
+		}
+		var newest *loggedReading
+		for i := range readings {
+			if readings[i].pass > o.passesBefore {
+				newest = &readings[i]
+			}
+		}
+		if newest != nil {
+			if newest.class != class || newest.reason != reason {
+				return fmt.Errorf("the pass after the restart recorded session %s as %q with reason %q, want %q with %q:\n%s",
+					sessionID, newest.class, newest.reason, class, reason, s.stdout)
+			}
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("no pass after the restart read session %s within thirty seconds:\n%s", sessionID, s.stdout)
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+}
+
+// theNextPassCompletesWithin waits for a pass after the restart to be in the
+// record.
+func theNextPassCompletesWithin(ctx context.Context, seconds int) error {
+	s, o, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	deadline := time.Now().Add(time.Duration(seconds) * time.Second)
+	for {
+		passes, _, err := recordedPasses(s, "")
+		if err != nil {
+			return err
+		}
+		if passes > o.passesBefore {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("no pass completed within %d seconds of the restart:\n%s", seconds, s.stdout)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+func noPassRecordedFinished(ctx context.Context, sessionID string) error {
+	s, _, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	_, readings, err := recordedPasses(s, sessionID)
+	if err != nil {
+		return err
+	}
+	for _, r := range readings {
+		if r.class == "finished" {
+			return fmt.Errorf("pass %d recorded session %s as finished:\n%s", r.pass, sessionID, s.stdout)
+		}
+	}
+	return nil
+}
+
+func theSessionWatcherHasNoMarker(ctx context.Context, sessionID string) error {
+	s, _, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(s.homeDir, ".niwa", "observer", "watched", sessionID+".json")
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		return fmt.Errorf("the marker for session %s is still there (%v)", sessionID, err)
+	}
+	return nil
+}
+
+// reapOutputWithoutTheUnit is the last command's output with the dispatch
+// instance's path and name taken out, so two reaps of two units compare.
+func reapOutputWithoutTheUnit(s *testState) (string, error) {
+	inst, err := dispatchInstanceForStep(s)
+	if err != nil {
+		return "", err
+	}
+	out := "stdout:\n" + s.stdout + "stderr:\n" + s.stderr
+	names := []string{inst}
+	if real, err := filepath.EvalSymlinks(filepath.Dir(inst)); err == nil {
+		names = append(names, filepath.Join(real, filepath.Base(inst)))
+	}
+	names = append(names, filepath.Base(inst))
+	for _, n := range names {
+		out = strings.ReplaceAll(out, n, "<instance>")
+	}
+	return sessionIDRe.ReplaceAllString(out, "<session>"), nil
+}
+
+// sessionIDRe matches a session id, whole or its leading eight characters.
+var sessionIDRe = regexp.MustCompile(`[0-9a-f]{8}(-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?`)
+
+func theReapsOutputIsKept(ctx context.Context) error {
+	s, o, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	out, err := reapOutputWithoutTheUnit(s)
+	if err != nil {
+		return err
+	}
+	o.reapOutput = out
+	return nil
+}
+
+func theReapsOutputIsTheSame(ctx context.Context) error {
+	s, o, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	out, err := reapOutputWithoutTheUnit(s)
+	if err != nil {
+		return err
+	}
+	if out != o.reapOutput {
+		return fmt.Errorf("with the watcher running the reap printed\n%s\nand with no watcher\n%s", out, o.reapOutput)
+	}
+	return nil
+}

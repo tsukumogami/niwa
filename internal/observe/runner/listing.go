@@ -26,11 +26,12 @@ type Row struct {
 	State string
 	// WaitingFor names the dialog that stands, while one does.
 	WaitingFor string
-	// Unusable names the first field whose value was dropped at decode
-	// because it isn't a short word (see wordValue), or is "" when every
-	// field was kept. The field's value is then "", so nothing a worker can
-	// shape at length reaches the record.
-	Unusable string
+	// Unusable is true when decode dropped a value of this row: an id or
+	// sessionId that isn't a bare name, an id longer than maxIDLen, or a
+	// status, state or waitingFor that isn't a short word (see wordValue).
+	// The dropped field reads "", so nothing a worker can shape reaches the
+	// record, and the row classifies as can't tell.
+	Unusable bool
 }
 
 // maxIDLen and maxWordLen bound what the watcher keeps of a row. Real ids are
@@ -71,31 +72,27 @@ func (l Listing) Matching(sessionID string) []Row {
 	return rows
 }
 
-// DecodeListing decodes `claude agents --json --all` output strictly: one
-// JSON array of objects, no null row, nothing after it. Of each row only id,
-// sessionId, pid, status, state and waitingFor are read, by their exact key;
-// a used field of the wrong type is an error, and a null or absent one is its
-// zero value. id and sessionId are accepted only as bare names, never as
-// paths. Anything else is an error, which the watcher records as an
-// unreadable listing, never as an empty one.
+// DecodeListing decodes `claude agents --json --all` output through
+// DecodeObjects, so it accepts and refuses exactly the listings niwa's other
+// reader of that output does (destroy's, in package cli). Of each row only
+// id, sessionId, pid, status, state and waitingFor are read, by their exact
+// key; a used field of the wrong type is an error, and a null or absent one is
+// its zero value. Any error is recorded as an unreadable listing, never as an
+// empty one.
+//
+// A value of the right type that the watcher won't keep fails only its own
+// row, never the listing: see decodeRow.
 //
 // Error text names the row and the field but never quotes the output, which
 // a worker can shape.
 func DecodeListing(out []byte) (Listing, error) {
-	dec := json.NewDecoder(bytes.NewReader(out))
-	var raw []json.RawMessage
-	if err := dec.Decode(&raw); err != nil {
-		return Listing{}, errors.New("reading claude agents output: not a JSON list")
+	objs, err := DecodeObjects(out)
+	if err != nil {
+		return Listing{}, err
 	}
-	if raw == nil {
-		return Listing{}, errors.New("reading claude agents output: not a list")
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return Listing{}, errors.New("reading claude agents output: more after the list")
-	}
-	rows := make([]Row, 0, len(raw))
-	for i, r := range raw {
-		row, err := decodeRow(r)
+	rows := make([]Row, 0, len(objs))
+	for i, o := range objs {
+		row, err := decodeRow(o)
 		if err != nil {
 			return Listing{}, fmt.Errorf("reading claude agents output: row %d: %w", i, err)
 		}
@@ -104,65 +101,86 @@ func DecodeListing(out []byte) (Listing, error) {
 	return Listing{Rows: rows}, nil
 }
 
-// decodeRow decodes one listing row. Keys are matched exactly, unlike
-// encoding/json's struct decode, which would also take "ID" or "PID".
-func decodeRow(r json.RawMessage) (Row, error) {
-	if t := bytes.TrimSpace(r); len(t) == 0 || t[0] != '{' {
-		return Row{}, errors.New("not an object")
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(r, &fields); err != nil {
-		return Row{}, errors.New("not an object")
-	}
+// decodeRow decodes one listing row. A field of the wrong type is an error;
+// a value the watcher won't keep is dropped and the row marked Unusable.
+//
+// The rule for a kept value: id and sessionId must be bare names (a path
+// would let a worker steer a later read), id at most maxIDLen bytes, and
+// status, state and waitingFor short words. A value failing it is dropped
+// here rather than failing the listing, because an error would make every
+// session can't tell for the pass, and one worker could then blind the
+// watcher to all the others. The row itself classifies as can't tell.
+func decodeRow(o Object) (Row, error) {
 	var row Row
 	var err error
-	if row.ID, err = stringField(fields, "id"); err != nil {
+	if row.ID, err = o.String("id"); err != nil {
 		return Row{}, err
 	}
-	if row.SessionID, err = stringField(fields, "sessionId"); err != nil {
+	if row.SessionID, err = o.String("sessionId"); err != nil {
 		return Row{}, err
 	}
-	if row.Status, err = stringField(fields, "status"); err != nil {
+	if row.Status, err = o.String("status"); err != nil {
 		return Row{}, err
 	}
-	if row.State, err = stringField(fields, "state"); err != nil {
+	if row.State, err = o.String("state"); err != nil {
 		return Row{}, err
 	}
-	if row.WaitingFor, err = stringField(fields, "waitingFor"); err != nil {
+	if row.WaitingFor, err = o.String("waitingFor"); err != nil {
 		return Row{}, err
 	}
-	if row.PID, err = intField(fields, "pid"); err != nil {
+	if row.PID, err = o.Int("pid"); err != nil {
 		return Row{}, err
 	}
-	for _, f := range []struct{ name, value string }{{"id", row.ID}, {"sessionId", row.SessionID}} {
-		if f.value != "" && !BareName(f.value) {
-			return Row{}, fmt.Errorf("%s is not a bare name", f.name)
-		}
+	if row.ID != "" && (!BareName(row.ID) || len(row.ID) > maxIDLen) {
+		row.ID, row.Unusable = "", true
 	}
-	// A value too long or odd to be one the classifier knows is dropped here
-	// rather than failing the listing: an error would make every session
-	// can't tell for the pass, so one worker could blind the watcher to all
-	// the others. The row itself reads can't tell, through Unusable.
-	if len(row.ID) > maxIDLen {
-		row.ID, row.Unusable = "", "id"
+	if row.SessionID != "" && !BareName(row.SessionID) {
+		row.SessionID, row.Unusable = "", true
 	}
-	for _, f := range []struct {
-		name  string
-		value *string
-	}{{"status", &row.Status}, {"state", &row.State}, {"waitingFor", &row.WaitingFor}} {
-		if !wordValue(*f.value) {
-			*f.value = ""
-			if row.Unusable == "" {
-				row.Unusable = f.name
-			}
+	for _, v := range []*string{&row.Status, &row.State, &row.WaitingFor} {
+		if !wordValue(*v) {
+			*v, row.Unusable = "", true
 		}
 	}
 	return row, nil
 }
 
-// stringField reads a string field; absent and null are "".
-func stringField(fields map[string]json.RawMessage, name string) (string, error) {
-	v, ok := fields[name]
+// Object is one row of the runner's listing, its keys not yet read. Its
+// readers match a key exactly, unlike encoding/json's struct decode, which
+// would also take "ID" or "PID".
+type Object map[string]json.RawMessage
+
+// DecodeObjects is the one strict reading of `claude agents --json --all`
+// output that both of niwa's readers of it go through: one JSON array of
+// objects, no null row, nothing after it. Anything else is an error, which no
+// caller reads as an empty listing. An empty list decodes to an empty,
+// non-nil slice.
+func DecodeObjects(out []byte) ([]Object, error) {
+	dec := json.NewDecoder(bytes.NewReader(out))
+	var raw []json.RawMessage
+	if err := dec.Decode(&raw); err != nil {
+		return nil, errors.New("reading claude agents output: not a JSON list")
+	}
+	if raw == nil {
+		return nil, errors.New("reading claude agents output: not a list")
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("reading claude agents output: more after the list")
+	}
+	objs := make([]Object, 0, len(raw))
+	for i, r := range raw {
+		var o Object
+		if t := bytes.TrimSpace(r); len(t) == 0 || t[0] != '{' || json.Unmarshal(r, &o) != nil {
+			return nil, fmt.Errorf("reading claude agents output: row %d: not an object", i)
+		}
+		objs = append(objs, o)
+	}
+	return objs, nil
+}
+
+// String reads a string field; absent and null are "".
+func (o Object) String(name string) (string, error) {
+	v, ok := o[name]
 	if !ok || isNull(v) {
 		return "", nil
 	}
@@ -173,10 +191,10 @@ func stringField(fields map[string]json.RawMessage, name string) (string, error)
 	return s, nil
 }
 
-// intField reads an integer field; absent and null are 0. A fraction, an
-// exponent or a value past int's range is an error.
-func intField(fields map[string]json.RawMessage, name string) (int, error) {
-	v, ok := fields[name]
+// Int reads an integer field; absent and null are 0. A fraction, an exponent
+// or a value past int's range is an error.
+func (o Object) Int(name string) (int, error) {
+	v, ok := o[name]
 	if !ok || isNull(v) {
 		return 0, nil
 	}

@@ -5,30 +5,25 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/jobstate"
 )
 
-// sessionUUIDRe validates Claude session IDs against the canonical UUID
-// format (8-4-4-4-12 lowercase hex, with the version/variant nibbles left
-// unconstrained so any UUID variant Claude Code emits is accepted). A
-// session_id flows from untrusted hook stdin straight into a path component
-// and command arguments, so it MUST be validated before use; anything that
-// does not match this pattern is rejected without touching the filesystem.
-var sessionUUIDRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-
 // ValidSessionID reports whether id is a syntactically valid Claude session
-// id (a lowercase UUID). Callers validate before using the id as a path
-// component or command argument. It is stricter than
+// id (a lowercase UUID, 8-4-4-4-12 hex). A session_id flows from untrusted
+// hook stdin straight into a path component and command arguments, so callers
+// validate before using it; anything that fails is rejected without touching
+// the filesystem. The check itself is jobstate.ValidSessionID, kept in that
+// leaf so the removal rule can apply it too. It is stricter than
 // authority.ValidSessionID, which checks the looser shape (8 to 128 letters,
 // digits, '_' or '-') niwa accepts for any agent's calling-session id in
 // lineage and the authority record; the two aren't interchangeable.
 func ValidSessionID(id string) bool {
-	return sessionUUIDRe.MatchString(id)
+	return jobstate.ValidSessionID(id)
 }
 
 // EphemeralSessionMode reports whether the workspace at workspaceRoot is

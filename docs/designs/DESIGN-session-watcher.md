@@ -343,8 +343,9 @@ The session-record, job-entry and process-tree reading that `sessionState`,
 `rereadLiveness`, `instanceHasLiveJob`, `instanceHasRecordedSession` and
 `checkLiveness` do today moves behind one exported function in
 `internal/removal`. It returns the same Unknown, Gone, Live or Unreadable
-verdict for one unit and accepts a process listing taken once per pass, and
-the reap pass is switched to call it in the same change. That changes
+verdict for one unit, with the process tree's reading beside it rather than
+folded in (Key Interfaces says why), and accepts a process listing taken
+once per pass, and the reap pass is switched to call it in the same change. That changes
 removal's call path, not its meaning, and the watcher never calls the koto
 gate beneath it.
 
@@ -446,7 +447,9 @@ people read and annotate its record.
 - **`internal/jobstate`** (new): the no-follow, owner-checked, size-capped
   `state.json` read that `readJobStateChecked` used to do inside package
   cli. It moves below cli so the watcher can use it without importing a
-  package that acts; cli keeps its own decode on top of it.
+  package that acts. The job entry's decoded type, its lookup by session id
+  and the session id check move with it, since removal's liveness reading
+  needs them too; cli keeps its names for them as aliases.
 - **`internal/observe/sources`** (new): the `state.json` reader (through
   `internal/jobstate`), the
   transcript tail reader (last 64 KiB, error and turn-end line types only,
@@ -454,7 +457,9 @@ people read and annotate its record.
   `~/.niwa/observer/daemon-log.offset`, rereads from zero when the file
   shrinks, keeps only lines naming a watched job id).
 - **`internal/removal`**: the exported liveness verdict described in
-  Decision 4; reap switched to it.
+  Decision 4; reap switched to it. The agent session record reads and the
+  writer-lock probe that verdict rests on move from cli into removal with
+  it, unchanged, and cli keeps thin wrappers under the old names.
 - **`internal/cli`**: the `niwa observe` command family (`status`, `log`,
   `summary`, `correct`, `plant`, and hidden `run`); the spawn helper, which
   detaches the way `startDetachedWorker` does (a new session, the process
@@ -465,10 +470,16 @@ people read and annotate its record.
 
 ### Key Interfaces
 
-- `removal.ReadLiveness(ctx, env, unit, procs) Liveness`: one unit's verdict
-  from its session record, job entry and process tree, where `procs` is a
-  process listing taken once per pass and shared by every unit, with no lock
-  and no file opened inside the instance.
+- `removal.ReadLiveness(ctx, env, unit, procs) LivenessReading`: one unit's
+  reading from its session record, job entry and process tree, where `procs`
+  is a process listing taken once per pass and shared by every unit, with no
+  lock and no file opened inside the instance. The reading carries the
+  verdict reap acts on (`Liveness` and its reason) and, apart from it, the
+  tree (`Tree`: quiet, busy or unreadable, with the evidence the removal
+  rule would give for keeping a gone unit). The two stay apart because a
+  session its runner still lists reads live whatever its tree, and the
+  watcher's finished needs the tree of a session whose row is done. Reap
+  takes the verdict with no listing; the watcher takes the tree.
 - `runner.Reader`, with `List(ctx) (Listing, error)` and
   `Version(ctx) (string, error)`; nothing else.
 - `observe.Classify(Snapshot) Reading`: a pure function from one session's
