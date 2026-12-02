@@ -16,6 +16,8 @@ const (
 	watchedDirName  = "watched"
 	recordDirName   = "record"
 	locksDirName    = "locks"
+	exitingName     = "exiting"
+	spawnedName     = "spawned"
 
 	// ObserverLockName is the watcher's lifetime lock. It sits beside the
 	// instance locks (i-<hash>.lock) and the tombstone locks (t-<hash>.lock),
@@ -38,6 +40,21 @@ func ObserverWatchedDir(home string) string {
 // ObserverRecordDir holds the watcher's day files, ~/.niwa/observer/record.
 func ObserverRecordDir(home string) string {
 	return filepath.Join(ObserverDir(home), recordDirName)
+}
+
+// ObserverExitingPath is the flag a watcher with nothing left to watch writes
+// just before it exits, ~/.niwa/observer/exiting. A command that finds the
+// lifetime lock held while this flag is set starts a new watcher anyway, since
+// the holder is on its way out.
+func ObserverExitingPath(home string) string {
+	return filepath.Join(ObserverDir(home), exitingName)
+}
+
+// ObserverSpawnedPath is where a command that starts a watcher writes the
+// time it did, ~/.niwa/observer/spawned, so a watcher that dies before taking
+// its lock isn't started again by every command that follows.
+func ObserverSpawnedPath(home string) string {
+	return filepath.Join(ObserverDir(home), spawnedName)
 }
 
 // ObserverLockPath is the watcher's lifetime lock, ~/.niwa/locks/o-observer.lock.

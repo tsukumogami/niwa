@@ -12,6 +12,51 @@ read from, and the reason words that say why a session landed where it did.
 The design behind it is `docs/designs/DESIGN-session-watcher.md`; its
 Decision 2 holds the evidence for each class.
 
+## When the watcher runs
+
+A dispatch of a Claude session writes the session's marker to
+`~/.niwa/observer/watched/` and starts the watcher if none is running. Every
+other niwa command makes the same check before it does its own work: when a
+marker is there and no watcher holds the lifetime lock
+(`~/.niwa/locks/o-observer.lock`), it starts one and prints one line on
+standard error, `niwa: started the session watcher again`. A watcher that was
+killed comes back with the next niwa command anyone runs. `niwa observe run`,
+the watcher itself, never makes the check. On a host with no marker the check
+is one directory read; it opens no lock, and the command prints nothing about
+the watcher. Neither does a command that finds a watcher holding the lock.
+When a start fails, the command prints one line, `niwa: the session watcher
+isn't running and couldn't be restarted:` and the reason, and goes on with
+its own work. Dispatch's own start of a watcher prints nothing.
+
+A command that starts a watcher writes the time to `~/.niwa/observer/spawned`.
+For 60 seconds after that, no other command starts one while the lock is
+free, so a watcher that dies before it takes the lock isn't started again by
+every command in the meantime. After 60 seconds the file is ignored, and the
+next command that finds a marker and a free lock starts a watcher and writes
+the time again. Nothing waits on the file or removes it except a watcher
+that has taken the lock.
+
+A pass removes the marker of every session it recorded finished or gone.
+After a pass that leaves no marker, the watcher ends:
+
+1. It writes `~/.niwa/observer/exiting`.
+2. It reads the watched directory once more. A marker written since the pass
+   keeps it running: it removes the flag, and the next pass reads that
+   session.
+3. Otherwise it records a final pass line, one with `"final": true` and no
+   sessions, and exits, releasing the lock.
+
+A command that finds the lock held while `exiting` is there starts a new
+watcher anyway, and that watcher waits up to five seconds for the lock the
+old one is releasing. That covers a dispatch whose marker lands after the
+old watcher's second read. A new watcher removes `exiting` and `spawned` as
+soon as it holds the lock.
+
+The watcher runs with `~/.niwa/observer` as its working directory and its
+standard input on `/dev/null`, whichever command started it, so it never
+holds a workspace or an instance open, and `niwa reap` removes the same
+units with it running as without it.
+
 ## What a session line holds
 
 A session line is written when a session's class, reason or deciding source

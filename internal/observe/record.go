@@ -42,7 +42,9 @@ const (
 // dayFileName matches a day file's name.
 var dayFileName = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}\.jsonl$`)
 
-// PassLine is the line each pass ends with.
+// PassLine is the line each pass ends with. Final marks the last line a
+// watcher writes, once no session is left for it to watch: it reads nothing
+// and records no session, and the watcher exits after it.
 type PassLine struct {
 	T          time.Time      `json:"t"`
 	Kind       string         `json:"kind"`
@@ -52,6 +54,7 @@ type PassLine struct {
 	Counts     map[string]int `json:"counts"`
 	Unchanged  []string       `json:"unchanged"`
 	Unreadable bool           `json:"unreadable,omitempty"`
+	Final      bool           `json:"final,omitempty"`
 }
 
 // SessionLine is one session's reading, written when its class, reason or

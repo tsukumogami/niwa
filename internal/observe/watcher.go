@@ -265,6 +265,64 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	return nil
 }
 
+// beforeSecondLook runs between the exiting flag and the second look at the
+// watched directory. It does nothing; a test replaces it to write a marker in
+// that window, the one a dispatch racing a leaving watcher lands in.
+var beforeSecondLook = func() {}
+
+// leave reports whether the watcher should end now, after a pass, following
+// the order Run describes: no marker, the exiting flag, a second look, and a
+// final pass line. Anything it can't read or write keeps the watcher running,
+// except the final line, which is reported and doesn't keep it.
+func (w *Watcher) leave() bool {
+	watched := hostdir.ObserverWatchedDir(w.cfg.Home)
+	if has, err := HasMarkers(watched); err != nil || has {
+		if err != nil {
+			fmt.Fprintf(w.cfg.Log, "niwa observe: %v\n", err)
+		}
+		return false
+	}
+	exiting := hostdir.ObserverExitingPath(w.cfg.Home)
+	if err := writeStamp(exiting, w.cfg.Now()); err != nil {
+		fmt.Fprintf(w.cfg.Log, "niwa observe: %v\n", err)
+		return false
+	}
+	beforeSecondLook()
+	if has, err := HasMarkers(watched); err != nil || has {
+		if err != nil {
+			fmt.Fprintf(w.cfg.Log, "niwa observe: %v\n", err)
+		}
+		if err := removeIfPresent(exiting); err != nil {
+			fmt.Fprintf(w.cfg.Log, "niwa observe: %v\n", err)
+		}
+		return false
+	}
+	if err := w.recordFinal(); err != nil {
+		fmt.Fprintf(w.cfg.Log, "niwa observe: the final pass couldn't be recorded: %v\n", err)
+	}
+	return true
+}
+
+// recordFinal appends the pass line of a watcher that is ending: no sessions,
+// nothing read, and final set.
+func (w *Watcher) recordFinal() error {
+	now := w.cfg.Now().UTC()
+	data, err := encodeLines(PassLine{
+		T:          now,
+		Kind:       kindPass,
+		PID:        w.cfg.PID,
+		Runner:     w.version,
+		RunnerPath: w.cfg.RunnerPath,
+		Counts:     map[string]int{},
+		Unchanged:  []string{},
+		Final:      true,
+	})
+	if err != nil {
+		return err
+	}
+	return appendRecord(hostdir.ObserverRecordDir(w.cfg.Home), now, data)
+}
+
 // readTrees asks for the readings of queries in one call, or none when no
 // session needs one.
 func (w *Watcher) readTrees(ctx context.Context, queries []TreeQuery) map[string]TreeReading {
@@ -342,10 +400,19 @@ func (w *Watcher) readTurnEnd(m Marker) sources.TurnEnd {
 // nil then. A pass that fails is reported to the log and the next one runs
 // on time.
 //
-// A pass removes the marker of a session it recorded finished or gone.
-// Nothing here ends the watcher when its last marker is gone: the design
-// gives that to a later step. Until then the watcher runs until it is
-// signalled.
+// Once it holds the lock it removes the exiting flag and the spawned file a
+// command left (lifecycle.go): from here on it is the watcher a command finds.
+//
+// A pass removes the marker of a session it recorded finished or gone. After a
+// pass that leaves no marker, the watcher ends: it writes the exiting flag,
+// looks at the watched directory once more, and, still finding no marker,
+// records a final pass line and returns. A marker found on that second look
+// was written while the watcher was leaving; the watcher removes the flag and
+// stays, and the marker's session is read at the next pass. The flag goes
+// before the second look so that a command writing a marker after it always
+// finds the flag, and starts a new watcher that waits for the lock this one is
+// about to release. When the watched directory can't be read, the watcher
+// stays.
 func Run(ctx context.Context, cfg Config) error {
 	cfg = cfg.withDefaults()
 	if cfg.Reader == nil {
@@ -364,6 +431,11 @@ func Run(ctx context.Context, cfg Config) error {
 		return err
 	}
 	defer release()
+	for _, path := range []string{hostdir.ObserverExitingPath(cfg.Home), hostdir.ObserverSpawnedPath(cfg.Home)} {
+		if err := removeIfPresent(path); err != nil {
+			fmt.Fprintf(cfg.Log, "niwa observe: %v\n", err)
+		}
+	}
 
 	version, err := cfg.Reader.Version(ctx)
 	if err != nil {
@@ -375,6 +447,9 @@ func Run(ctx context.Context, cfg Config) error {
 	for {
 		if err := w.Pass(ctx); err != nil {
 			fmt.Fprintf(cfg.Log, "niwa observe: a pass couldn't be recorded: %v\n", err)
+		}
+		if w.leave() {
+			return nil
 		}
 		select {
 		case <-ctx.Done():

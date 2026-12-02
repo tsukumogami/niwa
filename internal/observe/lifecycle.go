@@ -1,0 +1,170 @@
+package observe
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/filelock"
+	"github.com/tsukumogami/niwa/internal/hostdir"
+)
+
+// The watcher's lifetime: who starts it, and when it ends.
+//
+// Dispatch starts a watcher, and so does every other niwa command that finds
+// one missing: WatcherNeeded is the check, and StartWatcher what a command
+// does when the check says so. A watcher ends by itself once no marker is
+// left (Run). Three files carry the handshake between the two sides:
+//
+//   - the lifetime lock, held by the running watcher for as long as it lives;
+//   - exiting, which a watcher with nothing left to watch writes just before
+//     it exits, so a command that finds the lock still held knows the holder
+//     is on its way out and starts a new watcher, which waits for the lock;
+//   - spawned, which a command writes when it starts a watcher, so a watcher
+//     that dies before taking the lock isn't started again by every command
+//     that follows. It is ignored once SpawnedFresh has passed.
+//
+// A watcher removes exiting and spawned as soon as it holds the lock.
+
+// SpawnedFresh is how long a command's start of a watcher keeps other
+// commands from starting another while the lock is still free.
+const SpawnedFresh = 60 * time.Second
+
+// stampMax bounds a read of the spawned file. It holds one timestamp.
+const stampMax = 256
+
+// isMarkerName reports whether name, an entry of the watched directory, is a
+// marker: a name ending in .json that doesn't start with a dot. WriteMarker
+// writes beside the final name under a dot name, which never counts.
+func isMarkerName(name string) bool {
+	return !strings.HasPrefix(name, ".") && strings.HasSuffix(name, markerSuffix)
+}
+
+// HasMarkers reports whether watchedDir holds a marker. It counts names only,
+// so a marker the watcher can't use still counts: the watcher and the
+// command-side check use this same test, and they never disagree about
+// whether a watcher is needed. A missing directory, or a path that isn't a
+// directory, holds none. It stops at the first marker it finds.
+func HasMarkers(watchedDir string) (bool, error) {
+	f, err := os.OpenFile(watchedDir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("listing the watched sessions in %s: %w", watchedDir, err)
+	}
+	defer f.Close()
+	for {
+		names, err := f.Readdirnames(64)
+		for _, n := range names {
+			if isMarkerName(n) {
+				return true, nil
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("listing the watched sessions in %s: %w", watchedDir, err)
+		}
+	}
+}
+
+// WatcherNeeded reports whether a command should start a watcher: some
+// session is watched, and no watcher holds the lifetime lock, or the one that
+// holds it has said it is exiting, and no command started one in the last
+// SpawnedFresh.
+//
+// With no marker it reads one directory and nothing else: the lock isn't
+// opened, so a command on a host with nothing watched pays one directory read.
+// The lock is probed shared and without waiting, so checkers never block each
+// other or the watcher.
+func WatcherNeeded(home string, now time.Time) (bool, error) {
+	if home == "" {
+		return false, nil
+	}
+	has, err := HasMarkers(hostdir.ObserverWatchedDir(home))
+	if err != nil || !has {
+		return false, err
+	}
+	release, err := filelock.TryFileLockShared(hostdir.ObserverLockPath(home))
+	switch {
+	case errors.Is(err, filelock.ErrLockHeld):
+		if !exitingSet(home) {
+			return false, nil
+		}
+	case err != nil:
+		return false, err
+	default:
+		release()
+	}
+	return !spawnedRecently(home, now), nil
+}
+
+// StartWatcher records that a watcher is being started, then starts it with
+// spawn. The record goes first, so a start that fails still keeps the commands
+// that follow from trying again until SpawnedFresh has passed; after that the
+// next command that finds a marker and no watcher tries again, and nothing
+// waits on the old record.
+func StartWatcher(home string, now time.Time, spawn func(home string) error) error {
+	if err := writeStamp(hostdir.ObserverSpawnedPath(home), now); err != nil {
+		return err
+	}
+	return spawn(home)
+}
+
+// exitingSet reports whether the exiting flag is there.
+func exitingSet(home string) bool {
+	_, err := os.Lstat(hostdir.ObserverExitingPath(home))
+	return err == nil
+}
+
+// spawnedRecently reports whether a command started a watcher less than
+// SpawnedFresh before now. A spawned file that can't be read, doesn't hold a
+// time, is older than that or is dated after now is ignored, so a stale or
+// damaged file never keeps a watcher from being started.
+func spawnedRecently(home string, now time.Time) bool {
+	data, err := readPrivateFile(hostdir.ObserverSpawnedPath(home), stampMax)
+	if err != nil {
+		return false
+	}
+	t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(string(data)))
+	if err != nil {
+		return false
+	}
+	age := now.Sub(t)
+	return age >= 0 && age < SpawnedFresh
+}
+
+// writeStamp writes t into path, replacing what was there. The file is
+// created 0600, opened without following a symlink, and must be a regular
+// file of the user's that no one else can reach.
+func writeStamp(path string, t time.Time) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0o600)
+	if err != nil {
+		return fmt.Errorf("writing %s: %w", path, err)
+	}
+	defer f.Close()
+	if _, err := checkPrivateFile(f); err != nil {
+		return fmt.Errorf("writing %s: %w", path, err)
+	}
+	if err := f.Truncate(0); err != nil {
+		return fmt.Errorf("writing %s: %w", path, err)
+	}
+	if _, err := f.WriteString(t.UTC().Format(time.RFC3339Nano) + "\n"); err != nil {
+		return fmt.Errorf("writing %s: %w", path, err)
+	}
+	return nil
+}
+
+// removeIfPresent removes path; one already gone is no error.
+func removeIfPresent(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("removing %s: %w", path, err)
+	}
+	return nil
+}

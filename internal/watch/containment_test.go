@@ -314,6 +314,7 @@ func TestAskPosture_PostGuardStillBlocksPosting(t *testing.T) {
 
 	runHook := func(payload string) int {
 		c := exec.Command("sh", "-c", postGuard)
+		c.Env = scratchHomeEnv(t)
 		c.Stdin = strings.NewReader(payload)
 		if err := c.Run(); err != nil {
 			if ee, ok := err.(*exec.ExitError); ok {

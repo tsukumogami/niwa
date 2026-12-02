@@ -63,10 +63,26 @@ func bashPayload(t *testing.T, command string) string {
 	return string(b)
 }
 
+// scratchHomeEnv is the test's environment with HOME pointed at a scratch
+// directory. Every niwa command checks ~/.niwa/observer for a watched session
+// with no watcher and starts one, so a hook command these tests run under the
+// real HOME could start a real session watcher on the developer's machine.
+func scratchHomeEnv(t *testing.T) []string {
+	t.Helper()
+	env := []string{"HOME=" + t.TempDir()}
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "HOME=") {
+			env = append(env, kv)
+		}
+	}
+	return env
+}
+
 // runHookCommand runs a hook command under sh -c with payload on stdin.
 func runHookCommand(t *testing.T, command, payload string) (int, string, string) {
 	t.Helper()
 	c := exec.Command("sh", "-c", command)
+	c.Env = scratchHomeEnv(t)
 	c.Stdin = strings.NewReader(payload)
 	var stdout, stderr bytes.Buffer
 	c.Stdout, c.Stderr = &stdout, &stderr
@@ -188,6 +204,7 @@ func TestSessionCommandDenyHook_DrainsStdin(t *testing.T) {
 	run := func(command string) (writeErr error, exitCode int) {
 		t.Helper()
 		c := exec.Command("sh", "-c", command)
+		c.Env = scratchHomeEnv(t)
 		stdin, err := c.StdinPipe()
 		if err != nil {
 			t.Fatalf("stdin pipe: %v", err)

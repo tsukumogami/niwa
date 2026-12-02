@@ -160,6 +160,7 @@ func TestSessionReachDenyHook_CommandRefuses(t *testing.T) {
 			}
 			for name, payload := range payloads {
 				c := exec.Command("sh", "-c", cmd)
+				c.Env = scratchHomeEnv(t)
 				c.Stdin = strings.NewReader(payload)
 				var stdout, stderr bytes.Buffer
 				c.Stdout, c.Stderr = &stdout, &stderr
@@ -457,6 +458,7 @@ func TestSessionReachDenyHook_DrainsStdin(t *testing.T) {
 	run := func(command string) (writeErr error, exitCode int) {
 		t.Helper()
 		c := exec.Command("sh", "-c", command)
+		c.Env = scratchHomeEnv(t)
 		stdin, err := c.StdinPipe()
 		if err != nil {
 			t.Fatalf("stdin pipe: %v", err)

@@ -15,6 +15,7 @@ import (
 func runMCPDenyCommand(t *testing.T, command, payload string) (writeErr error, code int, stdout, stderr string) {
 	t.Helper()
 	c := exec.Command("sh", "-c", command)
+	c.Env = scratchHomeEnv(t)
 	var out, errb bytes.Buffer
 	c.Stdout, c.Stderr = &out, &errb
 	stdin, err := c.StdinPipe()

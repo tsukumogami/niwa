@@ -27,7 +27,7 @@ func registerObserveFinishedSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the test run in the dispatch instance ends$`, theTestRunInTheDispatchInstanceEnds)
 	ctx.Step(`^session "([^"]*)" left a transcript whose last turn ended (cleanly|on a tool call)$`, sessionLeftATranscript)
 	ctx.Step(`^the session watcher is restarted$`, theSessionWatcherIsRestarted)
-	ctx.Step(`^the session watcher is stopped$`, theSessionWatcherIsStopped)
+	ctx.Step(`^the session watcher is stopped and its markers removed$`, theSessionWatcherIsStopped)
 	ctx.Step(`^the session watcher's next pass records session "([^"]*)" as "([^"]*)" with reason "([^"]*)"$`, theNextPassRecords)
 	ctx.Step(`^the session watcher's next pass completes within (\d+) seconds$`, theNextPassCompletesWithin)
 	ctx.Step(`^no pass of the session watcher has recorded session "([^"]*)" as finished$`, noPassRecordedFinished)
@@ -133,13 +133,28 @@ func waitForNoWatcher(s *testState) error {
 	return nil
 }
 
+// theSessionWatcherIsStopped kills this scenario's watcher and removes every
+// marker, so the commands that follow run with no watcher: any niwa command
+// restarts a killed watcher while a marker is left.
 func theSessionWatcherIsStopped(ctx context.Context) error {
 	s, _, err := observeState(ctx)
 	if err != nil {
 		return err
 	}
-	killScenarioWatchers(s)
-	return waitForNoWatcher(s)
+	if err := killSettledWatcher(s); err != nil {
+		return err
+	}
+	watched := filepath.Join(s.homeDir, ".niwa", "observer", "watched")
+	names, err := os.ReadDir(watched)
+	if err != nil {
+		return err
+	}
+	for _, n := range names {
+		if err := os.Remove(filepath.Join(watched, n.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // recordedPasses reads `niwa observe log` and returns how many passes it
@@ -182,32 +197,30 @@ func recordedPasses(s *testState, sessionID string) (int, []loggedReading, error
 	return passes, readings, nil
 }
 
-// theSessionWatcherIsRestarted stops this scenario's watcher and starts a
-// new one the way a dispatch does, in the observer directory, remembering how
-// many passes the record held first.
+// theSessionWatcherIsRestarted kills this scenario's watcher and runs a niwa
+// command, which starts a new one the way any command does, remembering how
+// many passes the record held before. The count is read from the record's
+// files, not with `niwa observe log`, since that command would itself start
+// the new watcher, whose first pass could then land before the count.
 func theSessionWatcherIsRestarted(ctx context.Context) error {
 	s, o, err := observeState(ctx)
 	if err != nil {
 		return err
 	}
-	killScenarioWatchers(s)
-	if err := waitForNoWatcher(s); err != nil {
+	if err := killSettledWatcher(s); err != nil {
 		return err
 	}
-	passes, _, err := recordedPasses(s, "")
+	passes, err := passesOnDisk(s)
 	if err != nil {
 		return err
 	}
 	o.passesBefore = passes
-	cmd := exec.Command(s.binPath, "observe", "run")
-	cmd.Dir = observerDir(s)
-	cmd.Env = s.buildEnv()
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("starting the session watcher: %w", err)
+	if err := runNiwa(s, s.workspaceRoot, "niwa observe log"); err != nil {
+		return err
 	}
-	// The After hook kills it by its working directory; this only collects
-	// its exit status.
-	go func() { _ = cmd.Wait() }()
+	if s.exitCode != 0 {
+		return fmt.Errorf("niwa observe log exited %d: %s", s.exitCode, s.stderr)
+	}
 	return nil
 }
 
