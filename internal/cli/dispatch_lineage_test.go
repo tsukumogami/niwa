@@ -17,7 +17,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/lineage"
 )
 
-// TestLineageAttributeNamesArePinned pins the eight names and their order. Other
+// TestLineageAttributeNamesArePinned pins the nine names and their order. Other
 // tools read these attributes by name, so a rename here breaks every reader
 // without a compile error anywhere; this is the one place that notices.
 func TestLineageAttributeNamesArePinned(t *testing.T) {
@@ -30,6 +30,7 @@ func TestLineageAttributeNamesArePinned(t *testing.T) {
 		"niwa.workspace",
 		"niwa.authority.level",
 		"niwa.authority.grant",
+		"niwa.dispatch.purpose",
 	}
 	if !slices.Equal(lineageAttributeNames, want) {
 		t.Fatalf("lineage attribute names = %v, want exactly %v", lineageAttributeNames, want)

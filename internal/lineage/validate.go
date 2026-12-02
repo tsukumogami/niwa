@@ -77,6 +77,10 @@ func validateEntry(e Entry) error {
 		return invalid("principal.source is not a name value")
 	case !validNameValue(e.Principal.Trust):
 		return invalid("principal.trust is not a name value")
+	case e.Purpose != nil && !validNameValue(e.Purpose.Value):
+		return invalid("purpose.value is not a name value")
+	case e.Purpose != nil && !validNameValue(e.Purpose.Source):
+		return invalid("purpose.source is not a name value")
 	}
 	return nil
 }

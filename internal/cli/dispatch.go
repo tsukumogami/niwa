@@ -20,6 +20,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/firstread"
 	"github.com/tsukumogami/niwa/internal/keyreport"
+	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/promptcapture"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/testfault"
@@ -34,6 +35,7 @@ func init() {
 	dispatchCmd.Flags().StringVar(&dispatchProfile, "profile", "", dispatchProfileFlagUsage)
 	dispatchCmd.Flags().BoolVar(&dispatchNoProfile, "no-profile", false, dispatchNoProfileFlagUsage)
 	dispatchCmd.Flags().BoolVar(&dispatchMarkInteractive, "interactive", false, dispatchInteractiveFlagUsage)
+	dispatchCmd.Flags().StringVar(&dispatchPurpose, "purpose", "", dispatchPurposeFlagUsage)
 	dispatchCmd.Flags().StringVar(&dispatchSkill, "skill", "", "the skill the brief asks the worker to run, as <plugin>:<name>, recorded as the dispatch's requested skill on the worker's telemetry; without it none is recorded")
 	dispatchCmd.Flags().StringVarP(&dispatchName, "name", "n", "", "optional display name for the session, sanitized into a slug. The session name is the slug plus the instance's random suffix (<slug>-<id>), and the instance is <config>+<slug>-<id>; with no name the instance is <config>+-<id> and no session name is forwarded -- '+' always marks the end of the config name. An agent with no display-name flag gets no session name, though the slug still names the instance")
 	dispatchCmd.Flags().StringVar(&dispatchModel, "model", "", dispatchModelFlagHelp())
@@ -85,6 +87,10 @@ var (
 	// nothing to do with dispatchInteractive, which asks whether a prompt can
 	// be captured from this terminal.
 	dispatchMarkInteractive bool
+	// dispatchPurpose is --purpose: delivery or evaluation, "" when not
+	// given. The dispatch's purpose is resolved from it and the parent
+	// dispatch's lineage entry (lineage.ResolvePurpose).
+	dispatchPurpose string
 	// dispatchBrief and dispatchSkill feed the worker's lineage resource
 	// attributes (see dispatch_lineage.go): the brief file whose content
 	// digest identifies the brief, and the skill the brief asks for.
@@ -350,6 +356,12 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		if err := validateDispatchPrompt(prompt); err != nil {
 			return dispatchUsage(err)
 		}
+	}
+	// A --purpose that is neither value is a wrong command line too, refused
+	// before the workspace is even looked for, so nothing is created. An
+	// empty --purpose is refused too, rather than read as not given.
+	if (cmd.Flags().Changed("purpose") || dispatchPurpose != "") && !lineage.ValidPurpose(dispatchPurpose) {
+		return dispatchUsage(fmt.Errorf("niwa: error: --purpose %q is neither %s nor %s", dispatchPurpose, lineage.PurposeDelivery, lineage.PurposeEvaluation))
 	}
 
 	// (2) Resolve the enclosing workspace root from cwd. Inside an instance or
@@ -1073,6 +1085,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 			Workspace:       lineageWorkspace(wsConfig, cmd.ErrOrStderr()),
 			AuthorityLevel:  authRecord.Level.String(),
 			AuthorityGrant:  grantAttribute(authRecord),
+			Purpose:         auth.purposeValue(),
 		})
 	}
 	// The reap key is the dispatch id, set whether or not a lineage value
@@ -1101,6 +1114,8 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		// The dispatch mode, interactive or auto, is set on every dispatch,
 		// in both halves.
 		Mode: workerMode,
+		// The purpose the lineage entry records, set only when there is one.
+		Purpose: auth.purposeValue(),
 		// A profile's env values and its marker ride the env shape, so they
 		// reach the settings env block and the process environment alike,
 		// except the compaction window, which goes in the settings env block
@@ -1417,6 +1432,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		ParentSessionID: parentSessionID,
 		DispatchProfile: profile.Name,
 		DispatchMode:    workerMode,
+		Purpose:         auth.purposeValue(),
 		// The same boolean that gates the audit line at (12a), so the record
 		// and the line can never disagree about this session.
 		AcceptsSessionMessages: inboundApplied,

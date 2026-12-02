@@ -18,6 +18,7 @@ resource attributes you already set.
 | `niwa.workspace` | The `name` in the workspace's `.niwa/workspace.toml` | The name doesn't match the value pattern below. A configuration that can't be read refuses the dispatch before launch, so it never reaches this point |
 | `niwa.authority.level` | The dispatch's resolved authority level: `autonomous`, `supervised` or `strict` | Never, for a Claude worker |
 | `niwa.authority.grant` | The granted authorities in `merge-pr`, `close-issue`, `cut-release` order, joined with `/` (`merge-pr/close-issue`), or `none` | Never, for a Claude worker |
+| `niwa.dispatch.purpose` | `delivery` or `evaluation`, the dispatch's recorded purpose (see [What a dispatch is for](#what-a-dispatch-is-for)) | No `--purpose` and no parent dispatch with one |
 
 The two authority attributes are observability only. The record dispatch
 writes into the instance before the worker starts is what anything that
@@ -43,6 +44,9 @@ workspace was initialized under.
   digest identifies the file as it was at dispatch time.
 - `--skill <plugin>:<name>` names the skill the brief asks the worker to run.
   A value of another shape refuses the dispatch before an instance is created.
+- `--purpose delivery|evaluation` says what the dispatch is for. Any other
+  value, an empty one included, is a usage error, and nothing is created or
+  launched. See [What a dispatch is for](#what-a-dispatch-is-for).
 
 The `/dispatch` skill niwa installs at the workspace root passes `--brief` with
 the brief file it writes, and `--skill` when the brief names a skill.
@@ -209,6 +213,56 @@ personal config the environment points niwa at. Clearing it doesn't change
 entries already written. niwa never derives it from a login, a token or the
 operating-system account, and never adds it to the worker's telemetry.
 
+### What a dispatch is for
+
+Delivery runs ship work; evaluation runs exercise a skill or a workflow to see
+how it behaves. Telemetry from both looks the same, so a team that wants to
+count only one kind tags the dispatch:
+
+```sh
+niwa dispatch --purpose delivery "fix the cache eviction bug"
+niwa dispatch --purpose evaluation --skill shirabe:work-on "run the canary issue"
+```
+
+The purpose is recorded in four places:
+
+- the lineage entry, as `"purpose": {"value": "delivery", "source": "flag"}`;
+- the worker's resource attributes, as `niwa.dispatch.purpose`;
+- the worker's environment, as `NIWA_DISPATCH_PURPOSE`, in the launch
+  settings document and the process environment alike, and in the launch
+  record that `niwa resume` and `niwa retask` put back;
+- the session mapping, which `niwa list --json` shows as `"purpose"` on the
+  instance.
+
+A dispatch with no `--purpose` and no parent dispatch records nothing: the
+entry has no `purpose` member, the worker gets neither the attribute nor the
+variable, and one inherited from the dispatching shell is removed rather than
+passed on. A shell's own `niwa.dispatch.purpose` attribute is replaced, never
+sent twice.
+
+**Inheritance.** A dispatch made without the flag from inside a dispatched
+worker takes its parent dispatch's purpose, with `source` `inherited`. The
+parent is found the way the principal's is: the parent dispatch link must
+resolve to an entry that can be read. A purpose this niwa doesn't know (one a
+later release added) isn't inherited.
+
+**Evaluation is kept.** Under an evaluation parent, a child stays evaluation:
+`--purpose delivery` there is recorded as `evaluation` with `source`
+`inherited`, and `niwa dispatch` prints a warning saying so. Under a delivery
+parent, `--purpose evaluation` is taken as asked. Work started to evaluate
+something can't turn its children into delivery counts.
+
+**Child processes.** The variable and the attribute reach every process the
+worker starts, not only its own session. An evaluation run started inside a
+delivery worker without its own dispatch (a nested Claude session, a script
+that exports the telemetry) carries `delivery` too. A consumer that needs
+exact counts should treat the `session_id` the lineage entry records as the
+dispatch's session and any other session under the same `niwa.dispatch.id`
+as nested.
+
+An older niwa reads an entry with a `purpose` member as it reads any member it
+doesn't know: it keeps it and shows the rest of the entry.
+
 ### What the record is not
 
 Any process running as the same user can edit the store, so every entry is
@@ -293,13 +347,13 @@ know included. A level of a later version is `{"dispatch_id", "schema",
 "known": false}`; one that can't be read, or isn't on record, is
 `{"dispatch_id", "error"}`. `session_id` is absent until the worker's session
 is known, and a `parent_session` link that is `unverified` also carries
-`mapped_session_id`.
+`mapped_session_id`. `purpose` is absent when the dispatch has none.
 
 ### `niwa lineage list`
 
 `list` prints every entry in the workspace, latest written first, one line
 each: the dispatch id, the worker session id, the parent session with its
-source, and the principal. An entry that can't be read lists as its id and
+source, the principal, and the purpose (`none` when there is none). An entry that can't be read lists as its id and
 error, and the rest still list. `--json` prints one `niwa.lineage.list/v1`
 document, `{"schema": "niwa.lineage.list/v1", "entries": [...]}`, each entry
 shaped like a chain level above.
@@ -312,7 +366,10 @@ read or outside a workspace; 2 usage.
 Codex dispatches are unchanged: a Codex launch has no settings document to
 carry the attributes, and whether its telemetry reads them from the launch
 environment is unverified. The capability table in `codex-agent.md` lists this
-as a row niwa hasn't built.
+as a row niwa hasn't built. A Codex dispatch's purpose is still recorded in its
+lineage entry, its session mapping and `NIWA_DISPATCH_PURPOSE` in its launch
+environment, so a telemetry query that filters on `niwa.dispatch.purpose` won't
+see Codex runs; read the entry or the mapping for them.
 
 ## The live check
 

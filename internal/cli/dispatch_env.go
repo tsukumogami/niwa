@@ -9,6 +9,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/lineage"
 )
 
 // The environment a launched worker starts with.
@@ -63,6 +64,12 @@ type launchEnvShape struct {
 	// (a watch review or continuation, a resume's or a wake's base) never
 	// carries one from the environment niwa was started in.
 	Mode string
+	// Purpose is the value NIWA_DISPATCH_PURPOSE gets: lineage.PurposeDelivery
+	// or lineage.PurposeEvaluation, the purpose the dispatch's lineage entry
+	// records. Only dispatch fills it, and only when the dispatch has a
+	// purpose. Any other value, "" included, sets nothing, and an inherited
+	// value is removed either way, as the dispatch id is.
+	Purpose string
 	// Profile is the dispatch profile's name, set as NIWA_DISPATCH_PROFILE,
 	// "" for a launch without one. ProfileEnv is the profile's env values, the
 	// agent's spelling from agentplan.ProfileSettings. Both go into the
@@ -144,14 +151,16 @@ func loadDispatchEnvLists(workspaceRoot string) (passthrough, unset []string) {
 // gets the process environment only.
 //
 // The process environment is base with every Unset name, any inherited
-// NIWA_REAP_KEY, NIWA_DISPATCH_ID, NIWA_WORKSPACE, NIWA_DISPATCH_MODE and
-// CLAUDE_CODE_AUTO_COMPACT_WINDOW, and, when a lineage value is composed, the
-// inherited OTEL_RESOURCE_ATTRIBUTES removed; then the
-// lineage value, the reap key, the dispatch identity and the dispatch mode are appended. Passthrough names need nothing here: base is niwa's own
+// NIWA_REAP_KEY, NIWA_DISPATCH_ID, NIWA_WORKSPACE, NIWA_DISPATCH_MODE,
+// NIWA_DISPATCH_PURPOSE and CLAUDE_CODE_AUTO_COMPACT_WINDOW, and, when a
+// lineage value is composed, the inherited OTEL_RESOURCE_ATTRIBUTES removed;
+// then the lineage value, the reap key, the dispatch identity, the dispatch
+// mode and the dispatch purpose are appended. Passthrough names need nothing here: base is niwa's own
 // environment, so a declared name that is set is already in it.
 //
 // The settings env holds the lineage value, each Passthrough name set in base
-// with its value from base, the reap key, the dispatch identity and the dispatch mode. A name set to an empty string is
+// with its value from base, the reap key, the dispatch identity, the dispatch
+// mode and the dispatch purpose. A name set to an empty string is
 // set; one absent from base is skipped without a word.
 //
 // The gate is the agent's settings flag, not a capability-table row of its
@@ -189,7 +198,7 @@ func launchEnvValues(base []string, shape launchEnvShape) map[string]string {
 
 // shapeLaunchEnv computes both halves of applyLaunchEnv. See there.
 func shapeLaunchEnv(base []string, shape launchEnvShape) ([]string, launchEnv) {
-	drop := map[string]bool{config.ReapKeyEnv: true, config.DispatchIDEnv: true, config.WorkspaceEnv: true, config.DispatchModeEnv: true}
+	drop := map[string]bool{config.ReapKeyEnv: true, config.DispatchIDEnv: true, config.WorkspaceEnv: true, config.DispatchModeEnv: true, config.DispatchPurposeEnv: true}
 	for _, n := range shape.Unset {
 		drop[n] = true
 	}
@@ -267,6 +276,10 @@ func shapeLaunchEnv(base []string, shape launchEnvShape) ([]string, launchEnv) {
 	if config.ValidDispatchMode(shape.Mode) {
 		proc = append(proc, config.DispatchModeEnv+"="+shape.Mode)
 		env.Set(config.DispatchModeEnv, shape.Mode)
+	}
+	if lineage.ValidPurpose(shape.Purpose) {
+		proc = append(proc, config.DispatchPurposeEnv+"="+shape.Purpose)
+		env.Set(config.DispatchPurposeEnv, shape.Purpose)
 	}
 	if config.ValidProfileName(shape.Profile) {
 		names := make([]string, 0, len(shape.ProfileEnv))

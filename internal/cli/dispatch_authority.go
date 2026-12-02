@@ -71,8 +71,9 @@ func (optionalStringValue) Type() string { return "string" }
 var writeAuthorityRecordFunc = workspace.WriteAuthorityRecord
 
 // dispatchAuthority is what (2e) resolved: the request, the policy and
-// overlay it was resolved against, the record's policy fields, and the
-// parent link.
+// overlay it was resolved against, the record's policy fields, the parent
+// links, the principal, and the purpose, which (2e) resolves beside the
+// principal from the same parent entry.
 type dispatchAuthority struct {
 	request   authority.Request
 	policy    authority.Policy
@@ -93,6 +94,17 @@ type dispatchAuthority struct {
 	parentSession  lineage.Link
 	parentDispatch lineage.Link
 	principal      lineage.Principal
+	// purpose is what the dispatch is for, nil when it has none: the
+	// --purpose value, or the parent entry's (lineage.ResolvePurpose).
+	purpose *lineage.Purpose
+}
+
+// purposeValue is the dispatch's purpose value, "" when it has none.
+func (a *dispatchAuthority) purposeValue() string {
+	if a == nil || a.purpose == nil {
+		return ""
+	}
+	return a.purpose.Value
 }
 
 // authorityRefusal is a refusal whose message may span lines (one per
@@ -234,6 +246,12 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 	in := gatherLineageInputs(workspaceRoot, caller.ID(), cwdInstance, cwdInInstance, auth.parentID, parentSrc, declared)
 	in.CallerStripped = caller.Stripped()
 	auth.parentSession, auth.parentDispatch, auth.principal = lineage.Resolve(in)
+	var overridden bool
+	auth.purpose, overridden = lineage.ResolvePurpose(dispatchPurpose, in.ParentEntry, auth.parentDispatch)
+	if overridden {
+		fmt.Fprintf(warn, "niwa dispatch: warning: the parent dispatch's purpose is %s, which a child keeps, so --purpose %s is recorded as %s\n",
+			lineage.PurposeEvaluation, dispatchPurpose, lineage.PurposeEvaluation)
+	}
 	return auth, nil
 }
 

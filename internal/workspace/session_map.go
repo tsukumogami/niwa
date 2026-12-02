@@ -128,6 +128,10 @@ type SessionMapping struct {
 	// set it. Like DispatchProfile it is display-only and NEVER read by the
 	// reaper; the launch record's copy is the one resume and retask trust.
 	DispatchMode string `json:"dispatch_mode,omitempty"`
+	// Purpose is what the dispatch is for, "delivery" or "evaluation", as
+	// its lineage entry records it; "" when it has none, and for a mapping
+	// written before dispatch set it. Display-only, never read by the reaper.
+	Purpose string `json:"purpose,omitempty"`
 	// OnReapFailures counts the on-reap runs that failed, timed out or were
 	// skipped for this session after it was removed. The mapping is kept while
 	// the count is below the limit, so a later reap runs the command again;

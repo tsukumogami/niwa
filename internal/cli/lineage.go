@@ -80,6 +80,7 @@ func dispatchLineageEntry(dispatchID, instance, agentName string, now time.Time,
 		ParentSession:  auth.parentSession,
 		ParentDispatch: auth.parentDispatch,
 		Principal:      auth.principal,
+		Purpose:        auth.purpose,
 	}
 }
 
@@ -99,8 +100,9 @@ func newLineageShowCmd() *cobra.Command {
 		Long: `Show a dispatch's lineage entry and then each ancestor reached through its
 parent dispatch ids, whatever their source, nearest first: for each level the
 instance, agent, origin, when it was written, the worker's session id, the
-parent session and parent dispatch links with how niwa came by each, and the
-principal. A level whose parent session id is set prints "directed by <id>".
+parent session and parent dispatch links with how niwa came by each, the
+principal, and the purpose. A level whose parent session id is set prints
+"directed by <id>".
 
 The entry is selected by one of: a dispatch id as the argument; --session,
 the entries whose worker session id it is; --instance, the entries for that
@@ -146,8 +148,9 @@ func newLineageListCmd() *cobra.Command {
 		Short: "List every lineage entry in the workspace",
 		Long: `List every lineage entry in the workspace, latest written first, ties broken
 by dispatch id, one line each: the dispatch id, the worker session id, the
-parent session with its source, and the principal. An entry that can't be
-read lists as its dispatch id and error, and the rest still list.
+parent session with its source, the principal, and the purpose. An entry
+that can't be read lists as its dispatch id and error, and the rest still
+list.
 
 --json prints one ` + lineageListSchemaV1 + ` document, every value as stored.
 
@@ -464,6 +467,7 @@ func writeLineageEntryText(w io.Writer, e lineage.Entry) {
 	fmt.Fprintf(w, "  parent session:  %s\n", lineageLinkText(e.ParentSession))
 	fmt.Fprintf(w, "  parent dispatch: %s\n", lineageLinkText(e.ParentDispatch))
 	fmt.Fprintf(w, "  principal:       %s\n", lineagePrincipalText(e.Principal))
+	fmt.Fprintf(w, "  purpose:         %s\n", lineagePurposeText(e.Purpose))
 	if e.ParentSession.ID != "" {
 		fmt.Fprintf(w, "  directed by %s\n", lineageText(e.ParentSession.ID))
 	}
@@ -498,6 +502,15 @@ func lineageLinkText(l lineage.Link) string {
 // provenance label with no annotation, and its trust.
 func lineagePrincipalText(p lineage.Principal) string {
 	return lineageOrNone(p.Name) + ", source " + lineageText(p.Source) + ", trust " + lineageSourceText(p.Trust)
+}
+
+// lineagePurposeText prints the purpose and its source, or "none" when the
+// entry records no purpose.
+func lineagePurposeText(p *lineage.Purpose) string {
+	if p == nil {
+		return "none"
+	}
+	return lineageText(p.Value) + ", source " + lineageText(p.Source)
 }
 
 func lineageOrNone(s string) string {
@@ -564,6 +577,7 @@ func runLineageList(w io.Writer, jsonOut bool) error {
 				"session " + lineageOrNone(e.SessionID),
 				"parent session " + lineageLinkText(e.ParentSession),
 				"principal " + lineageOrNone(e.Principal.Name),
+				"purpose " + lineagePurposeText(e.Purpose),
 			}, "  "))
 		}
 	}

@@ -22,6 +22,7 @@ Feature: niwa dispatch writes a lineage entry and niwa lineage show reads it
     When I run "niwa dispatch hello-task --detach" from the workspace root
     Then the exit code is 0
     And the dispatch's lineage entry is private to its owner
+    And the dispatch's lineage entry records no purpose
     When I run "niwa apply" from workspace root
     Then the exit code is 0
     When I run "niwa lineage show" for the dispatch with "--json"
@@ -51,6 +52,29 @@ Feature: niwa dispatch writes a lineage entry and niwa lineage show reads it
     When I dispatch with "" from the workspace root
     Then the exit code is 0
     And the dispatch's lineage entry records parent session "handed" and parent dispatch "mapped"
+
+  @critical
+  Scenario: a dispatch's purpose is recorded, inherited, and kept as evaluation
+    Given a config repo "ws" exists with authority fixture "none"
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    Given a fake claude for dispatch that mints a new session per launch
+    And the dispatching session is "c0c0c0c0-1111-4111-8111-c0c0c0c0c0c0"
+    When I run "niwa dispatch coordinator --detach --purpose evaluation" from the workspace root
+    Then the exit code is 0
+    And the dispatch's lineage entry records purpose "evaluation" from "flag"
+    Given I keep the dispatch instance as the first dispatch
+    And the dispatching session is the first dispatch's session
+    When I dispatch with "" from inside the first dispatch instance
+    Then the exit code is 0
+    And the dispatch's lineage entry records purpose "evaluation" from "inherited"
+    When I dispatch with "--purpose delivery" from inside the first dispatch instance
+    Then the exit code is 0
+    And the error output contains "so --purpose delivery is recorded as evaluation"
+    And the dispatch's lineage entry records purpose "evaluation" from "inherited"
+    When I run "niwa dispatch other --detach --purpose deploy" from the workspace root
+    Then the exit code is not 0
+    And the error output contains "is neither delivery nor evaluation"
 
   @critical
   Scenario: a completed entry is unchanged by a reap, another dispatch and an apply

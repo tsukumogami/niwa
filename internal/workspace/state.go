@@ -511,6 +511,10 @@ type InstanceRecord struct {
 	// mapping, filled in by the list command only when it has a profile
 	// name's shape. omitempty keeps unprofiled instances unchanged.
 	DispatchProfile string `json:"dispatch_profile,omitempty"`
+	// Purpose is the dispatch purpose, delivery or evaluation, recorded on
+	// the same newest mapping, filled in by the list command only when it is
+	// one of the two. omitempty keeps instances with no purpose unchanged.
+	Purpose string `json:"purpose,omitempty"`
 	// SessionName is the display name the instance's dispatch forwarded to
 	// the agent and recorded on its session mapping. Like KeepAlive,
 	// EnumerateInstanceRecords leaves it empty and the list command fills it
