@@ -84,7 +84,9 @@ Feature: niwa workspace make makes a workspace from a repository list
     When I run "niwa reap" from the folder "made"
     Then the exit code is 0
     And something exists at "made/acme/.niwa/instance.json" under the workspace root
-    When I run "niwa destroy acme" from the folder "made"
+    # --force: destroy's unpushed-work scan admits only https and ssh remotes,
+    # so it can't read this fixture's local origin and would keep the instance.
+    When I run "niwa destroy --force acme" from the folder "made"
     Then the exit code is 0
     And nothing exists at "made/acme" under the workspace root
 
