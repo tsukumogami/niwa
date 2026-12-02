@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/jobstate"
 	"github.com/tsukumogami/niwa/internal/removal"
 )
@@ -55,8 +56,19 @@ func defaultJobsDir() string {
 	if err != nil {
 		return ""
 	}
+	return jobsDirUnder(home)
+}
+
+// jobsDirUnder is the Claude Code jobs directory under home.
+func jobsDirUnder(home string) string {
 	return filepath.Join(home, ".claude", "jobs")
 }
+
+// observedAgent is the agent the session watcher reads liveness for. Dispatch
+// hands the watcher only sessions it launched through Claude Code's launch
+// description (watchDispatchedSession), so every watched session is that
+// agent's, read through the same liveness rule the reaper uses.
+const observedAgent = string(agent.AgentClaude)
 
 // sessionLive reports whether the session identified by sessionID still exists
 // as a Claude Code background session, evaluated as of now. This is the reaper's

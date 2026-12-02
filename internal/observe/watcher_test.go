@@ -174,7 +174,9 @@ func TestPassWritesOnlyChanges(t *testing.T) {
 	if len(lines) != 6 {
 		t.Fatalf("got %d lines, want 6", len(lines))
 	}
-	if lines[4]["session"] != sessB || lines[4]["class"] != "can't tell" || lines[4]["reason"] != ReasonNoLiveProcess {
+	// B's row is done with no process, and this watcher has no tree reader,
+	// so B can't be called finished.
+	if lines[4]["session"] != sessB || lines[4]["class"] != "can't tell" || lines[4]["reason"] != ReasonTreeUnreadable {
 		t.Fatalf("change line = %v", lines[4])
 	}
 	if u, _ := lines[5]["unchanged"].([]any); len(u) != 1 || u[0] != "aaaaaaaa" {

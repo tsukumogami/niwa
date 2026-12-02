@@ -504,7 +504,7 @@ var excusedAgentNamingFiles = map[string]string{
 	// the hook guard is row 17's, but the reaper reads this file about a
 	// session niwa launched, which is row 22's. Naming both is what keeps the
 	// excusal a claim a reader can check.
-	"job_state.go": "reads one agent's harness job-state file for three callers: the session-start hook's background-worker guard (EphemeralSessions, row 17, AgentCannotReceive for the other agent), the reaper's liveness rule for a session that agent launched (DispatchLaunch, row 22, where the other agent's records are read agent-neutrally through session_records.go), and niwa watch's review continuation",
+	"job_state.go": "reads one agent's harness job-state file for four callers: the session-start hook's background-worker guard (EphemeralSessions, row 17, AgentCannotReceive for the other agent), the reaper's liveness rule for a session that agent launched (DispatchLaunch, row 22, where the other agent's records are read agent-neutrally through session_records.go), the session watcher's reading of that same rule for the sessions dispatch hands it (only that agent's launches, by watchDispatchedSession), and niwa watch's review continuation",
 
 	// The three below were red on this guard's first run, which is the guard
 	// doing its job: each is agent-specific code in this package that no

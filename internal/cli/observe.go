@@ -7,12 +7,10 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
-	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe"
@@ -139,11 +137,11 @@ func observerTrees(home, pathEnv string) func(context.Context, []observe.TreeQue
 			return nil
 		}
 		procs := listProcessesFunc(ctx, removal.NewProcessEnv(pathEnv, hostdir.ObserverDir(home)))
-		env := livenessEnv(filepath.Join(home, ".claude", "jobs"), time.Now())
+		env := livenessEnv(jobsDirUnder(home), time.Now())
 		out := make(map[string]observe.Tree, len(queries))
 		for _, q := range queries {
 			r := removal.ReadLiveness(ctx, env, removal.LivenessUnit{
-				Agent:        string(agent.AgentClaude),
+				Agent:        observedAgent,
 				SessionID:    q.Session,
 				InstancePath: q.Instance,
 			}, procs)
