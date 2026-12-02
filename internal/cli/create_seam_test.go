@@ -76,6 +76,13 @@ func TestProvisioningGoesThroughCreateWithZeroOptions(t *testing.T) {
 		t.Errorf("applier.CreateWith is called from %v, want only runClaimedMake in workspace_make.go", names)
 	}
 
+	// niwa workspace retry clones into an instance that exists; it never
+	// creates one, so it reaches the pipeline through RetryRepo alone.
+	retry := applierCallers(t, "RetryRepo")
+	if len(retry) != 1 || retry["runRetryClone"] != "workspace_retry.go" {
+		t.Errorf("applier.RetryRepo is called from %v, want only runRetryClone in workspace_retry.go", retry)
+	}
+
 	// The hook and dispatch reach provisionInstance through these two
 	// variables; a production value that bypassed it would bypass Create.
 	f, err := parser.ParseFile(token.NewFileSet(), "instance_from_hook.go", nil, 0)

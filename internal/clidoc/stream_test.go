@@ -52,6 +52,26 @@ func TestWorkspaceMakeEncodesInFieldOrder(t *testing.T) {
 	}
 }
 
+// A retry result keeps its fields in the page's order, and a failed entry
+// carries its reason and detail.
+func TestWorkspaceRetryEncodesInFieldOrder(t *testing.T) {
+	doc := WorkspaceRetry{
+		Schema:        KindWorkspaceRetry,
+		WorkspaceRoot: "/home/u/acme",
+		InstanceName:  "acme",
+		InstancePath:  "/home/u/acme/acme",
+		Repo:          "web",
+		Repos: []RepoResult{
+			{Name: "api", Group: "repos", Outcome: OutcomeNotTried},
+			{Name: "web", Group: "repos", Outcome: OutcomeFailed, Reason: CloneReasonNetwork, Detail: "fatal: unable to access"},
+		},
+	}
+	want := `{"schema":"niwa.workspace.retry/v1","workspace_root":"/home/u/acme","instance_name":"acme","instance_path":"/home/u/acme/acme","repo":"web","repos":[{"name":"api","group":"repos","outcome":"not-tried"},{"name":"web","group":"repos","outcome":"failed","reason":"network","detail":"fatal: unable to access"}]}` + "\n"
+	if got := encodeString(t, doc); got != want {
+		t.Errorf("encoded %q, want %q", got, want)
+	}
+}
+
 // The incomplete status is a value no other exit status in the set shares.
 func TestExitIncompleteIsDistinct(t *testing.T) {
 	seen := map[int]bool{}

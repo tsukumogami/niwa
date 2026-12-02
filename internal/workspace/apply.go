@@ -449,6 +449,12 @@ type cloneJob struct {
 	// so the orchestrator can report the repository as started. Set only
 	// when a progress sink is.
 	announce bool
+	// keepTarget records that targetDir was there before this run's clone.
+	// Every removal after a failed attempt then keeps the directory and
+	// removes only what is in it (clearCloneTarget). Set only in a run
+	// limited by onlyRepos, a retry, which can find the empty directory a
+	// person left.
+	keepTarget bool
 }
 
 // cloneResult carries per-repo outputs back to the orchestrator.
@@ -464,6 +470,9 @@ type cloneResult struct {
 	// started marks the message an announcing job sends before it clones;
 	// it carries only name, and the job's own result follows it.
 	started bool
+	// keepTarget is the job's keepTarget, echoed for the keepGoing branch's
+	// removal of a failed clone.
+	keepTarget bool
 }
 
 // pipelineOpts configures shared pipeline behavior for Create vs Apply.
@@ -484,13 +493,20 @@ type pipelineOpts struct {
 	// trust_instances off in its effective config, which withholds the
 	// repository MCP approvals and the Claude trust write, and skips
 	// directory trust delivery. False for every caller but niwa workspace
-	// make.
+	// make and RetryRepo.
 	withholdTrust bool
 	// keepGoing is CreateOptions.KeepGoing: a failed clone is recorded,
 	// classified and reported, the other clones finish, and the
 	// per-repository steps skip the repository. False for every caller but
-	// niwa workspace make.
+	// niwa workspace make and RetryRepo.
 	keepGoing bool
+	// onlyRepos, when set, names the repositories this run clones: the
+	// others are still discovered and classified, so the instance-level
+	// steps see every repository, but the mirror step, the clone loop and
+	// every per-repository step skip them. A name classification doesn't
+	// hold, or one whose directory isn't missing or an empty directory, is an
+	// error before any clone. nil for every caller but RetryRepo.
+	onlyRepos map[string]bool
 }
 
 // pipelineResult holds the outputs of the shared pipeline.
@@ -1572,12 +1588,24 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	}
 	allWarnings = append(allWarnings, explicitWarnings...)
 
+	// A run limited to some repositories needs each of them classified.
+	if opts.onlyRepos != nil {
+		for name := range opts.onlyRepos {
+			if !slices.ContainsFunc(classified, func(cr ClassifiedRepo) bool { return cr.Repo.Name == name }) {
+				return nil, fmt.Errorf("repository %s isn't in the workspace configuration", name)
+			}
+		}
+	}
+
 	// The repository list is known once classification is done; a progress
-	// sink hears it before any clone starts.
+	// sink hears it before any clone starts. A limited run names only the
+	// repositories it clones.
 	if opts.progress != nil {
-		names := make([]string, len(classified))
-		for i, cr := range classified {
-			names[i] = cr.Repo.Name
+		names := make([]string, 0, len(classified))
+		for _, cr := range classified {
+			if opts.onlyRepos == nil || opts.onlyRepos[cr.Repo.Name] {
+				names = append(names, cr.Repo.Name)
+			}
 		}
 		opts.progress.Repos(names)
 	}
@@ -1834,8 +1862,21 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// Step 2.9: Restore any host mirror the workspace's clones borrow from
 	// before anything clones, fetches or reads a borrower, so a deleted mirror
 	// is back in place before a command depends on it, and seed the mirror of
-	// each repo whose new clone is to borrow and has none yet.
-	borrowChoices := a.ensureMirrors(ctx, effectiveCfg, classified, instanceRoot, opts.command)
+	// each repo whose new clone is to borrow and has none yet. A limited run
+	// clones only its own repositories, so it prepares only their mirrors.
+	cloning := classified
+	if opts.onlyRepos != nil {
+		cloning = nil
+		for _, cr := range classified {
+			if opts.onlyRepos[cr.Repo.Name] {
+				cloning = append(cloning, cr)
+			}
+		}
+		if err := checkRetryTargets(instanceRoot, cloning); err != nil {
+			return nil, err
+		}
+	}
+	borrowChoices := a.ensureMirrors(ctx, effectiveCfg, cloning, instanceRoot, opts.command)
 
 	// Step 3: Create group directories and clone repos concurrently.
 	//
@@ -1865,7 +1906,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 
-		total := len(classified)
+		total := len(cloning)
 		jobs := make(chan cloneJob, total)
 		// An announcing job sends a started message before its result, so
 		// the buffer holds two messages per job and no worker ever blocks.
@@ -1883,17 +1924,27 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		for range workers {
 			go a.cloneWorker(ctx, jobs, results)
 		}
-		for _, cr := range classified {
+		for _, cr := range cloning {
 			groupDir := filepath.Join(instanceRoot, cr.Group)
+			targetDir := filepath.Join(groupDir, cr.Repo.Name)
+			// A limited run (a retry) records a directory that is already
+			// there, so a failed clone removes only what it put in it.
+			// checkRetryTargets has made sure such a directory is empty.
+			keepTarget := false
+			if opts.onlyRepos != nil {
+				_, statErr := os.Lstat(targetDir)
+				keepTarget = statErr == nil
+			}
 			jobs <- cloneJob{
 				cr:            cr,
 				cloneURL:      RepoCloneURL(effectiveCfg, cr.Repo.Name, cr.Repo.SSHURL, cr.Repo.CloneURL),
 				branch:        RepoCloneBranch(effectiveCfg, cr.Repo.Name),
-				targetDir:     filepath.Join(groupDir, cr.Repo.Name),
+				targetDir:     targetDir,
 				defaultBranch: DefaultBranch(effectiveCfg, cr.Repo.Name),
 				noPull:        a.NoPull,
 				borrow:        borrowChoices[cr.Repo.Name],
 				announce:      opts.progress != nil,
+				keepTarget:    keepTarget,
 			}
 		}
 		close(jobs)
@@ -1916,7 +1967,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 				// cancelled the run: then the clone error ends the run below,
 				// as it does without keepGoing, rather than counting every
 				// clone the cancellation cut short as a failed repository.
-				_ = os.RemoveAll(r.targetDir)
+				clearCloneTarget(r.targetDir, r.keepTarget)
 				repoStates[r.name] = RepoState{URL: r.cloneURL, Cloned: false}
 				reason, detail := classifyCloneFailure(r.err)
 				failed = append(failed, RepoFailure{Name: r.name, Reason: reason, Detail: detail})
@@ -1973,12 +2024,14 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// repository is missing on any apply.
 	// TestRunPipeline_PerRepositoryLoopsRangeOverRepoSteps fails when a loop
 	// after this point ranges over classified for anything but the narrowing
-	// below, the repo index or the group content.
+	// below, the repo index or the group content. A run limited by onlyRepos
+	// narrows repoSteps to its own repositories that cloned, so no
+	// per-repository step touches the others.
 	repoSteps := classified
-	if len(failedNames) > 0 {
-		repoSteps = make([]ClassifiedRepo, 0, len(classified)-len(failedNames))
+	if len(failedNames) > 0 || opts.onlyRepos != nil {
+		repoSteps = make([]ClassifiedRepo, 0, len(classified))
 		for _, cr := range classified {
-			if !failedNames[cr.Repo.Name] {
+			if !failedNames[cr.Repo.Name] && (opts.onlyRepos == nil || opts.onlyRepos[cr.Repo.Name]) {
 				repoSteps = append(repoSteps, cr)
 			}
 		}
@@ -3779,11 +3832,12 @@ func (a *Applier) cloneWorker(ctx context.Context, jobs <-chan cloneJob, results
 		cancelClone()
 		if err != nil {
 			results <- cloneResult{
-				name:      job.cr.Repo.Name,
-				cloneURL:  job.cloneURL,
-				targetDir: job.targetDir,
-				retries:   retries,
-				err:       err,
+				name:       job.cr.Repo.Name,
+				cloneURL:   job.cloneURL,
+				targetDir:  job.targetDir,
+				retries:    retries,
+				err:        err,
+				keepTarget: job.keepTarget,
 			}
 			continue
 		}
@@ -3836,8 +3890,9 @@ func (a *Applier) cloneWithRetry(ctx context.Context, job cloneJob, r *Reporter)
 		if isPermanentCloneError(err) || i == attempts-1 || ctx.Err() != nil {
 			return false, i, err
 		}
-		// Clear the partial clone so the retry starts from a clean target.
-		_ = os.RemoveAll(job.targetDir)
+		// Clear the partial clone so the retry starts from a clean target. A
+		// directory that was there before the run stays, emptied.
+		clearCloneTarget(job.targetDir, job.keepTarget)
 		select {
 		case <-time.After(cloneBackoff[i]):
 		case <-ctx.Done():
@@ -3845,6 +3900,57 @@ func (a *Applier) cloneWithRetry(ctx context.Context, job cloneJob, r *Reporter)
 		}
 	}
 	return false, attempts - 1, err
+}
+
+// clearCloneTarget removes what a failed clone attempt left at dir. When keep
+// is false it removes dir itself, as a failed clone always has. When keep is
+// true dir was there before the run, so it stays: only the entries in it go,
+// and the next attempt finds the empty directory git needs. A dir that is no
+// longer a directory, a symlink included, is left alone.
+func clearCloneTarget(dir string, keep bool) {
+	if !keep {
+		_ = os.RemoveAll(dir)
+		return
+	}
+	fi, err := os.Lstat(dir)
+	if err != nil || !fi.IsDir() {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		_ = os.RemoveAll(filepath.Join(dir, e.Name()))
+	}
+}
+
+// checkRetryTargets returns an error when a repository a limited run is to
+// clone has something at its directory other than an empty directory. The
+// run then stops before any clone, so it never clones into, or removes, a
+// directory holding someone's files.
+func checkRetryTargets(instanceRoot string, repos []ClassifiedRepo) error {
+	for _, cr := range repos {
+		dir := filepath.Join(instanceRoot, cr.Group, cr.Repo.Name)
+		fi, err := os.Lstat(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("reading %s: %w", dir, err)
+		}
+		if !fi.IsDir() {
+			return fmt.Errorf("%s isn't a directory", dir)
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return fmt.Errorf("reading %s: %w", dir, err)
+		}
+		if len(entries) > 0 {
+			return fmt.Errorf("%s isn't empty", dir)
+		}
+	}
+	return nil
 }
 
 // discoverAllRepos collects repos from all sources, enforcing per-source

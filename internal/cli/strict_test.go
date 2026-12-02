@@ -125,6 +125,7 @@ func TestEveryProvisioningSurfaceResolvesStrictness(t *testing.T) {
 		"reset.go":              "niwa reset",
 		"instance_from_hook.go": "the SessionStart hook, niwa dispatch, niwa watch and the reaper",
 		"workspace_make.go":     "niwa workspace make",
+		"workspace_retry.go":    "niwa workspace retry",
 	}
 
 	for file, surface := range surfaces {

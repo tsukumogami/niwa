@@ -109,3 +109,15 @@ type WorkspaceMake struct {
 	InstancePath  string       `json:"instance_path"`
 	Repos         []RepoResult `json:"repos"`
 }
+
+// WorkspaceRetry is the niwa.workspace.retry/v1 result. Repos lists every
+// repository in the configuration's order; one the retry didn't clone and
+// that still isn't cloned is OutcomeNotTried.
+type WorkspaceRetry struct {
+	Schema        string       `json:"schema"`
+	WorkspaceRoot string       `json:"workspace_root"`
+	InstanceName  string       `json:"instance_name"`
+	InstancePath  string       `json:"instance_path"`
+	Repo          string       `json:"repo"`
+	Repos         []RepoResult `json:"repos"`
+}

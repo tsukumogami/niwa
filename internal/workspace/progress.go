@@ -7,6 +7,7 @@ import "github.com/tsukumogami/niwa/internal/clidoc"
 const (
 	StepClone     = clidoc.StepClone
 	StepContent   = clidoc.StepContent
+	StepState     = clidoc.StepState
 	OutcomeCloned = clidoc.OutcomeCloned
 	OutcomeFailed = clidoc.OutcomeFailed
 )

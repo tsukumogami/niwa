@@ -702,4 +702,8 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	// --- niwa workspace make: the progress stream, the generated
 	// configuration and the clones it leaves ---
 	registerWorkspaceMakeSteps(ctx)
+
+	// --- niwa workspace retry: the stream of a retry and the clone it
+	// leaves ---
+	registerWorkspaceRetrySteps(ctx)
 }

@@ -589,6 +589,38 @@ The last line of `niwa workspace retry --json` when the retry ran.
 | `repo` | The repository retried |
 | `repos` | Every repository in the instance, in the configuration's order, in the same entry shape as `niwa.workspace.make/v1`; a repository this retry didn't clone and that still isn't cloned is `not-tried` |
 
+`niwa workspace retry <instance> <repo>` clones one repository into an
+instance that records it as not cloned, the state `niwa workspace make` leaves
+a repository in when its clone fails. `<instance>` is the instance's name and
+`<repo>` a repository the workspace configuration lists with a URL and a
+group. The workspace is the one `--workspace` names, by root path or registry
+name, or without the flag the one the working directory is in.
+
+The retry takes the instance's lock and checks, in this order, that the
+instance exists, that the configuration lists the repository, that the
+repository isn't already cloned, and that its directory is missing or an
+empty directory. Each failed check is a refusal (`instance-unknown`,
+`instance-locked`, `repo-unknown`, `repo-cloned` or `repo-path-occupied`,
+listed with the reason words below), and nothing is changed. It clones only that repository and runs the content steps
+for it alone: no git command runs in another repository's directory, and
+every other repository's entry in `.niwa/instance.json` and every file an
+earlier run recorded outside the retried repository stay as they were. It
+doesn't refresh the configuration snapshot.
+
+A clone that fails again isn't a refusal: the repository stays recorded not
+cloned, its `repo-finished` line and its entry in `repos` say `failed` with a
+clone reason word, and the run exits 7 after printing the result. When the
+directory was there before the retry, empty, it is still there afterwards; a
+failed attempt removes only what it put in it. The run also exits 7, with
+the retried repository cloned, when another repository is still `not-tried`.
+
+The retry runs unattended as make does, writes no Claude Code trust entry
+and approves no MCP server, for the retried repository or any other, and
+carries the trust an earlier run recorded unchanged. Without `--json`,
+standard error gets the progress, a `could not clone` line for a failure,
+and a last line naming each repository still not cloned; standard output
+stays empty.
+
 ### niwa.refusal/v1
 
 | Field | Value |
