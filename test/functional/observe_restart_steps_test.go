@@ -11,6 +11,9 @@ import (
 	"time"
 
 	"github.com/cucumber/godog"
+
+	"github.com/tsukumogami/niwa/internal/filelock"
+	"github.com/tsukumogami/niwa/internal/hostdir"
 )
 
 // The steps of session-watcher-restart.feature: any niwa command starts a
@@ -20,6 +23,23 @@ import (
 func registerObserveRestartSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the session watcher is killed$`, theSessionWatcherIsKilled)
 	ctx.Step(`^the session watcher's record ends with a final pass$`, theRecordEndsWithAFinalPass)
+	ctx.Step(`^the session watcher's lock is held by the test$`, theSessionWatchersLockIsHeldByTheTest)
+}
+
+// theSessionWatchersLockIsHeldByTheTest takes the scenario's watcher lifetime
+// lock in the test process and keeps it to the scenario's end, standing in
+// for a watcher the commands can't see as a niwa process.
+func theSessionWatchersLockIsHeldByTheTest(ctx context.Context) error {
+	s, _, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	release, err := filelock.TryFileLock(hostdir.ObserverLockPath(s.homeDir), "functional test")
+	if err != nil {
+		return fmt.Errorf("taking the session watcher's lock: %w", err)
+	}
+	s.cleanups = append(s.cleanups, release)
+	return nil
 }
 
 // spawnedPath is the file a command that starts a watcher writes, and the

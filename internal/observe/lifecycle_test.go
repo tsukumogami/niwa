@@ -368,3 +368,29 @@ func BenchmarkWatcherNeededWithNoMarker(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkWatcherNeededWithALiveWatcher times the check on a host with a
+// watched session and a watcher holding the lifetime lock: one directory
+// read, one shared probe of the lock and one look for the exiting flag.
+func BenchmarkWatcherNeededWithALiveWatcher(b *testing.B) {
+	home := b.TempDir()
+	if err := hostdir.EnsureObserverTree(home); err != nil {
+		b.Fatal(err)
+	}
+	marker := filepath.Join(hostdir.ObserverWatchedDir(home), "f0f0f0f0-0000-4000-8000-000000000001.json")
+	if err := os.WriteFile(marker, []byte("{}"), 0o600); err != nil {
+		b.Fatal(err)
+	}
+	release, err := filelock.TryFileLock(hostdir.ObserverLockPath(home), "niwa observe run 1")
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer release()
+	now := time.Now()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if need, err := WatcherNeeded(home, now); err != nil || need {
+			b.Fatal(need, err)
+		}
+	}
+}

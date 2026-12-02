@@ -2,7 +2,9 @@ Feature: any niwa command restarts a killed session watcher, and the watcher end
   Dispatch starts the session watcher, and every other niwa command checks
   for it too: a watched session with no watcher holding the lifetime lock gets
   a new watcher, started the way dispatch starts one, in the observer
-  directory. A watcher whose pass leaves no watched session records a final
+  directory, and the command says so in one line on standard error. A command
+  that finds a watcher holding the lock says nothing about it. A watcher
+  whose pass leaves no watched session records a final
   pass line and exits, and with no marker left no command starts another.
 
   Background:
@@ -33,9 +35,26 @@ Feature: any niwa command restarts a killed session watcher, and the watcher end
     Then exactly 0 session watchers are running
     When I run "niwa list" from the workspace root
     Then the exit code is 0
-    And the error output does not contain "session watcher"
+    And the error output has exactly 1 line containing "niwa: started the session watcher again"
     And exactly 1 session watcher is running
     And the session watcher runs in its observer directory and holds nothing open in the workspace, the instance or the jobs directory
+    When I run "niwa list" from the workspace root
+    Then the exit code is 0
+    And the error output does not contain "session watcher"
+    And exactly 1 session watcher is running
+
+  @critical
+  Scenario: a command run while another process holds the watcher's lock starts none
+    Given a fake claude for dispatch with session "f3f3f3f3-0000-4000-8000-000000000004"
+    When I run "niwa dispatch held-elsewhere --detach" from the workspace root
+    Then the exit code is 0
+    And exactly 1 session watcher is running
+    When the session watcher is killed
+    And the session watcher's lock is held by the test
+    And I run "niwa list" from the workspace root
+    Then the exit code is 0
+    And the error output does not contain "session watcher"
+    And exactly 0 session watchers are running
 
   @critical
   Scenario: commands run while a watcher holds the lock start no second one
@@ -48,7 +67,7 @@ Feature: any niwa command restarts a killed session watcher, and the watcher end
     And exactly 1 session watcher is running
 
   @critical
-  Scenario: the watcher ends once its last session is gone, and no command starts another
+  Scenario: the watcher ends once its last session is gone, no command starts another, and the next dispatch does
     Given a fake claude for dispatch with session "f3f3f3f3-0000-4000-8000-000000000003"
     When I run "niwa dispatch last-one --detach" from the workspace root
     Then the exit code is 0
@@ -62,4 +81,9 @@ Feature: any niwa command restarts a killed session watcher, and the watcher end
     And the session watcher's record ends with a final pass
     When I run "niwa list" from the workspace root
     Then the exit code is 0
+    And the error output does not contain "session watcher"
     And exactly 0 session watchers are running
+    Given a fake claude for dispatch with session "f3f3f3f3-0000-4000-8000-000000000005"
+    When I run "niwa dispatch next-one --detach" from the workspace root
+    Then the exit code is 0
+    And exactly 1 session watcher is running

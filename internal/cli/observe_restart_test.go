@@ -47,15 +47,18 @@ func runRootHook(t *testing.T, cmd *cobra.Command) string {
 
 func TestAnyCommandRestartsAKilledWatcher(t *testing.T) {
 	home := watchedHome(t)
-	if out := runRootHook(t, observeLogCmd); out != "" {
-		t.Fatalf("stderr = %q", out)
+	if out := runRootHook(t, observeLogCmd); out != observerRestartedLine+"\n" {
+		t.Fatalf("stderr = %q, want the one line %q", out, observerRestartedLine)
 	}
 	if n := observerSpawnsFor(home); n != 1 {
 		t.Fatalf("the watcher was started %d times, want once", n)
 	}
 	// The next command, inside the minute the start holds off others for,
-	// starts no second one while the first is still coming up.
-	runRootHook(t, listCmd)
+	// starts no second one while the first is still coming up, and says
+	// nothing about it.
+	if out := runRootHook(t, listCmd); out != "" {
+		t.Fatalf("stderr of the second command = %q, want nothing", out)
+	}
 	if n := observerSpawnsFor(home); n != 1 {
 		t.Fatalf("the watcher was started %d times after a second command, want once", n)
 	}
@@ -85,7 +88,9 @@ func TestNoCommandStartsASecondWatcher(t *testing.T) {
 	}
 	defer release()
 	for _, cmd := range []*cobra.Command{observeLogCmd, listCmd, observeLogCmd} {
-		runRootHook(t, cmd)
+		if out := runRootHook(t, cmd); out != "" {
+			t.Fatalf("stderr with a watcher holding the lock = %q, want nothing", out)
+		}
 	}
 	if n := observerSpawnsFor(home); n != 0 {
 		t.Fatalf("%d watchers were started while one held the lock", n)
@@ -98,7 +103,9 @@ func TestNoCommandStartsAWatcherWithNothingWatched(t *testing.T) {
 	if err := hostdir.EnsureObserverTree(home); err != nil {
 		t.Fatal(err)
 	}
-	runRootHook(t, listCmd)
+	if out := runRootHook(t, listCmd); out != "" {
+		t.Fatalf("stderr with nothing watched = %q, want nothing", out)
+	}
 	if n := observerSpawnsFor(home); n != 0 {
 		t.Fatalf("%d watchers were started with nothing watched", n)
 	}

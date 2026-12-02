@@ -191,8 +191,13 @@ func handToObserver(home string, m observe.Marker) error {
 	if err := observe.WriteMarker(hostdir.ObserverWatchedDir(home), m); err != nil {
 		return err
 	}
-	return ensureWatcher(home)
+	_, err := ensureWatcher(home)
+	return err
 }
+
+// observerRestartedLine is the one line any other command prints when it
+// found a watched session and no watcher, and started one.
+const observerRestartedLine = "niwa: started the session watcher again"
 
 // observerRestartFailedLine is the one line any other command prints when it
 // found a watched session and no watcher, and couldn't start one. The command
@@ -201,12 +206,16 @@ const observerRestartFailedLine = "niwa: the session watcher isn't running and c
 
 // restartWatcher is the check every niwa command but the watcher itself runs
 // from the root's hook: a watched session with no watcher gets one. A host
-// with nothing watched pays one directory read. Its only output is the one
-// line a failure prints.
+// with nothing watched pays one directory read. It prints one line, on
+// stderr, only when it started a watcher or failed to.
 func restartWatcher(stderr io.Writer, home string) {
-	if err := ensureWatcher(home); err != nil {
+	started, err := ensureWatcher(home)
+	switch {
+	case err != nil:
 		reason := strings.Join(strings.Fields(err.Error()), " ")
 		fmt.Fprintln(stderr, observerRestartFailedLine+reason)
+	case started:
+		fmt.Fprintln(stderr, observerRestartedLine)
 	}
 }
 
@@ -215,14 +224,17 @@ func restartWatcher(stderr io.Writer, home string) {
 // said it is exiting), and no start in the last observe.SpawnedFresh. Dispatch
 // and every other command go through this same check. Two commands checking
 // at once may both start one; the watchers' own exclusive lock keeps one of
-// them and the other exits.
-func ensureWatcher(home string) error {
+// them and the other exits. It reports whether it started one.
+func ensureWatcher(home string) (bool, error) {
 	now := time.Now()
 	need, err := observe.WatcherNeeded(home, now)
 	if err != nil || !need {
-		return err
+		return false, err
 	}
-	return observe.StartWatcher(home, now, spawnObserver)
+	if err := observe.StartWatcher(home, now, spawnObserver); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // observerMarker is the marker a dispatch writes for its session.

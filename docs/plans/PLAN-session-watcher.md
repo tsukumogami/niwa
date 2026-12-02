@@ -294,8 +294,8 @@ nothing left to watch goes away. Every niwa command, in
 marker, the command probes the lifetime lock without waiting, and when no
 watcher holds it, prints one line, starts `niwa observe run` the way dispatch
 does and carries on with its own work. A watcher whose pass leaves no marker
-records a final pass, writes the flag file `~/.niwa/observer/exiting`, reads
-the watched directory once more and exits; a checker that finds the lock held
+writes the flag file `~/.niwa/observer/exiting`, reads the watched directory
+once more, records a final pass and exits; a checker that finds the lock held
 with that flag set starts a new watcher, which waits for the lock. A checker
 that starts one writes the time to `~/.niwa/observer/spawned` and starts no
 other while that file is under 60 seconds old, so a watcher that dies before
@@ -320,10 +320,11 @@ check. The watcher still acts on no session.
   starts another. A file older than that, or one whose time can't be read, is
   ignored. A watcher deletes it, and any `exiting` flag, once it holds the
   lock.
-- [ ] A watcher whose pass leaves no marker records a final pass (a pass line
-  with `"final": true`), writes `~/.niwa/observer/exiting`, reads the watched
-  directory once more and exits 0, which releases the lock. When that rescan
-  finds a marker it removes the flag and keeps watching. A marker file the
+- [ ] A watcher whose pass leaves no marker writes `~/.niwa/observer/exiting`,
+  reads the watched directory once more, records a final pass (a pass line
+  with `"final": true`) and exits 0, which releases the lock. When that rescan
+  finds a marker it removes the flag, records no final pass and keeps
+  watching, so a final pass line is always the record's last. A marker file the
   watcher can't use still counts as a marker, for the watcher and for the
   check alike, so the two never disagree about whether a watcher is needed.
 - [ ] A command or dispatch that finds the lock held with the `exiting` flag

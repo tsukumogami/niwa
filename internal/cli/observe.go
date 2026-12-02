@@ -45,8 +45,9 @@ session listing every two minutes, classifies each session niwa dispatched,
 and records the result under ~/.niwa/observer/record/. It changes nothing:
 the record says what it would have done, and nothing acts on that.
 
-Any niwa command that finds a watched session and no watcher starts one, so
-a watcher that was killed comes back with the next command. The watcher
+Any niwa command that finds a watched session and no watcher starts one and
+says so in one line, so a watcher that was killed comes back with the next
+command. The watcher
 stops by itself once every session it watched is finished or gone, and
 writes a final pass line before it goes.
 
