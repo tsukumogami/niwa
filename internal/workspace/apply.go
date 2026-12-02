@@ -1909,9 +1909,13 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 				}
 				r = <-results
 			}
-			if r.err != nil && opts.keepGoing {
+			if r.err != nil && opts.keepGoing && ctx.Err() == nil {
 				// The failure is this repository's result, not the run's: the
 				// other clones go on, and the per-repository steps skip it.
+				// Nothing here cancels ctx, so an error on it means the caller
+				// cancelled the run: then the clone error ends the run below,
+				// as it does without keepGoing, rather than counting every
+				// clone the cancellation cut short as a failed repository.
 				_ = os.RemoveAll(r.targetDir)
 				repoStates[r.name] = RepoState{URL: r.cloneURL, Cloned: false}
 				reason, detail := classifyCloneFailure(r.err)
@@ -1964,7 +1968,12 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// loop reads repoSteps: repo content, plugin skills, payloads,
 	// materializers and the git exclude, trust, setup scripts and the
 	// worktree refresh. The two are the same slice unless keepGoing recorded
-	// a failed clone.
+	// a failed clone. A marketplace that names a failed repository therefore
+	// resolves to a path with nothing there, which is what it finds when a
+	// repository is missing on any apply.
+	// TestRunPipeline_PerRepositoryLoopsRangeOverRepoSteps fails when a loop
+	// after this point ranges over classified for anything but the narrowing
+	// below, the repo index or the group content.
 	repoSteps := classified
 	if len(failedNames) > 0 {
 		repoSteps = make([]ClassifiedRepo, 0, len(classified)-len(failedNames))

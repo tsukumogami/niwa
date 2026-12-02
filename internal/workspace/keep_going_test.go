@@ -3,6 +3,9 @@ package workspace
 import (
 	"context"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"slices"
@@ -171,6 +174,119 @@ func TestCreateWith_WithoutKeepGoingAFailedCloneRemovesTheInstance(t *testing.T)
 	}
 	if _, err := os.Lstat(filepath.Join(h.workspaceRoot, h.instanceName)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the instance is still there: %v", err)
+	}
+}
+
+// A run the caller cancels ends as it does without KeepGoing: the clone the
+// cancellation cut short isn't counted as a failed repository, the run
+// returns an error, and the instance is removed.
+func TestCreateWith_KeepGoingEndsTheRunWhenTheCallerCancels(t *testing.T) {
+	h := newSetupVerdictHarness(t, []string{"alpha", "beta"}, nil)
+	failClones(t, h, "beta")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h.applier.cloneRepo = func(_ context.Context, _, dir, _ string, _ *Reporter) (bool, error) {
+		if filepath.Base(dir) == "beta" {
+			cancel()
+			return false, errors.New("cloning beta: signal: killed")
+		}
+		return false, nil
+	}
+
+	outcome, err := h.applier.CreateWith(ctx, h.cfg, h.niwaDir, h.workspaceRoot, h.instanceName, CreateOptions{KeepGoing: true})
+	if err == nil {
+		t.Fatal("CreateWith succeeded after the caller cancelled the run")
+	}
+	if len(outcome.Failed) != 0 {
+		t.Errorf("Failed = %+v, want none: a cancelled clone isn't a failed repository", outcome.Failed)
+	}
+	if _, err := os.Lstat(filepath.Join(h.workspaceRoot, h.instanceName)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the instance is still there: %v", err)
+	}
+}
+
+// TestRunPipeline_PerRepositoryLoopsRangeOverRepoSteps reads runPipeline's
+// source. After repoSteps is set, a loop over classified is allowed only
+// where its body writes repoSteps (the narrowing itself), repoIndex or
+// installedGroups (the instance-level repo index and group content). Any
+// other loop over the configured repositories there is a per-repository step
+// and must range over repoSteps. A behaviour test sees a per-repository step
+// run for a failed repository only when the harness configures something for
+// that step to do; this sees it for every step, whatever is configured.
+func TestRunPipeline_PerRepositoryLoopsRangeOverRepoSteps(t *testing.T) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "apply.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body *ast.BlockStmt
+	for _, d := range file.Decls {
+		if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv != nil && fn.Name.Name == "runPipeline" {
+			body = fn.Body
+		}
+	}
+	if body == nil {
+		t.Fatal("apply.go has no runPipeline method")
+	}
+
+	isIdent := func(e ast.Expr, name string) bool {
+		id, ok := e.(*ast.Ident)
+		return ok && id.Name == name
+	}
+	var narrowed token.Pos
+	ast.Inspect(body, func(n ast.Node) bool {
+		as, ok := n.(*ast.AssignStmt)
+		if ok && as.Tok == token.DEFINE && len(as.Lhs) == 1 && len(as.Rhs) == 1 &&
+			isIdent(as.Lhs[0], "repoSteps") && isIdent(as.Rhs[0], "classified") {
+			narrowed = as.Pos()
+		}
+		return true
+	})
+	if !narrowed.IsValid() {
+		t.Fatal("runPipeline has no repoSteps := classified")
+	}
+
+	// writes reports whether body assigns to name, or to an element of it.
+	writes := func(body *ast.BlockStmt, names ...string) bool {
+		found := false
+		ast.Inspect(body, func(n ast.Node) bool {
+			as, ok := n.(*ast.AssignStmt)
+			if !ok {
+				return true
+			}
+			for _, lhs := range as.Lhs {
+				if ix, ok := lhs.(*ast.IndexExpr); ok {
+					lhs = ix.X
+				}
+				for _, name := range names {
+					if isIdent(lhs, name) {
+						found = true
+					}
+				}
+			}
+			return true
+		})
+		return found
+	}
+
+	perRepository := 0
+	ast.Inspect(body, func(n ast.Node) bool {
+		rs, ok := n.(*ast.RangeStmt)
+		if !ok || rs.Pos() < narrowed {
+			return true
+		}
+		switch {
+		case isIdent(rs.X, "repoSteps"):
+			perRepository++
+		case isIdent(rs.X, "classified") && !writes(rs.Body, "repoSteps", "repoIndex", "installedGroups"):
+			t.Errorf("%s: a loop after the narrowing ranges over classified; a per-repository step must range over repoSteps", fset.Position(rs.Pos()))
+		}
+		return true
+	})
+	// Repo content, plugin skills, payloads, materializers, the git exclude
+	// and trust, setup scripts and the worktree refresh's groups.
+	if perRepository < 7 {
+		t.Errorf("runPipeline ranges over repoSteps %d times, want at least the 7 per-repository steps", perRepository)
 	}
 }
 

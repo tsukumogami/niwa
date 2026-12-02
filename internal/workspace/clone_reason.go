@@ -35,7 +35,10 @@ var repositoryNotFoundPattern = regexp.MustCompile(`repository '[^']*' not found
 
 // missingLocalRepoPattern matches the line git's upload-pack prints for a
 // path it can't open as a repository, as a file:// URL reaches it. The path
-// is the first group.
+// is the first group. Git prints the same line whether nothing is at the path
+// or something that isn't a repository is, so the text alone can't tell a
+// missing repository (unreachable) from a wrong path (other); the classifier
+// looks at the path itself.
 var missingLocalRepoPattern = regexp.MustCompile(`'([^']+)' does not appear to be a git repository`)
 
 // networkCloneMarkers is the text, lowercased, that makes a failed clone a
