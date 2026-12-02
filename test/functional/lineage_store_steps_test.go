@@ -24,8 +24,46 @@ func registerLineageStoreSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the dispatch's lineage entry is private to its owner$`, theDispatchsLineageEntryIsPrivate)
 	ctx.Step(`^nothing under the workspace root's \.niwa names the dispatch$`, nothingUnderTheRootsNiwaNamesTheDispatch)
 	ctx.Step(`^the dispatch's lineage entry records parent session "([^"]*)" and parent dispatch "([^"]*)"$`, theDispatchsLineageEntryRecordsSources)
+	ctx.Step(`^the dispatch's lineage entry records purpose "([^"]*)" from "([^"]*)"$`, theDispatchsLineageEntryRecordsPurpose)
+	ctx.Step(`^the dispatch's lineage entry records no purpose$`, func(ctx context.Context) error {
+		return theDispatchsLineageEntryRecordsPurpose(ctx, "", "")
+	})
 	registerLineageCompletionSteps(ctx)
 	registerLineageTreeSteps(ctx)
+}
+
+// theDispatchsLineageEntryRecordsPurpose reads the last dispatch's entry from
+// the store and checks its purpose member: the value and its source, or no
+// member at all when both are empty.
+func theDispatchsLineageEntryRecordsPurpose(ctx context.Context, value, source string) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	id, err := lastDispatchID(s)
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(filepath.Join(s.workspaceRoot, ".niwa-lineage", id+".json"))
+	if err != nil {
+		return err
+	}
+	var e struct {
+		Purpose *struct {
+			Value  string `json:"value"`
+			Source string `json:"source"`
+		} `json:"purpose"`
+	}
+	if err := json.Unmarshal(data, &e); err != nil {
+		return fmt.Errorf("entry is not JSON (%v):\n%s", err, data)
+	}
+	switch {
+	case value == "" && e.Purpose != nil:
+		return fmt.Errorf("entry records purpose %+v, want none\n%s", *e.Purpose, data)
+	case value != "" && (e.Purpose == nil || e.Purpose.Value != value || e.Purpose.Source != source):
+		return fmt.Errorf("entry purpose = %+v, want %s from %s\n%s", e.Purpose, value, source, data)
+	}
+	return nil
 }
 
 // theDispatchsLineageEntryRecordsSources reads the last dispatch's entry from

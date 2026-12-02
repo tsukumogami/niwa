@@ -420,9 +420,9 @@ func TestLineageList(t *testing.T) {
 
 	lines := strings.Split(strings.TrimSuffix(list(t), "\n"), "\n")
 	want := []string{
-		lnB + "  session none  parent session none  principal dana",
-		lnC + "  session none  parent session " + lnS + " observed  principal dana",
-		lnA + "  session " + lnS + "  parent session none  principal dana",
+		lnB + "  session none  parent session none  principal dana  purpose none",
+		lnC + "  session none  parent session " + lnS + " observed  principal dana  purpose none",
+		lnA + "  session " + lnS + "  parent session none  principal dana  purpose none",
 		lnD + "  unreadable: lineage entry is malformed",
 		"e0000000-0000-4000-8000-00000000000e  later version niwa.lineage.entry/v2",
 	}

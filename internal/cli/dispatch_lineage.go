@@ -47,6 +47,7 @@ const (
 	attrWorkspace       = "niwa.workspace"
 	attrAuthorityLevel  = "niwa.authority.level"
 	attrAuthorityGrant  = "niwa.authority.grant"
+	attrDispatchPurpose = "niwa.dispatch.purpose"
 )
 
 var lineageAttributeNames = []string{
@@ -58,6 +59,7 @@ var lineageAttributeNames = []string{
 	attrWorkspace,
 	attrAuthorityLevel,
 	attrAuthorityGrant,
+	attrDispatchPurpose,
 }
 
 // lineageNamespace is the prefix niwa owns. An inherited entry under it is
@@ -98,6 +100,9 @@ type lineageInputs struct {
 	// "none" (see grantAttribute).
 	AuthorityLevel string
 	AuthorityGrant string
+	// Purpose is the purpose the dispatch's lineage entry records, "" when
+	// it records none.
+	Purpose string
 }
 
 // lineageEntries renders the inputs as `key=value` entries in the fixed order.
@@ -114,6 +119,7 @@ func lineageEntries(in lineageInputs, warn io.Writer) []string {
 		attrWorkspace:       in.Workspace,
 		attrAuthorityLevel:  in.AuthorityLevel,
 		attrAuthorityGrant:  in.AuthorityGrant,
+		attrDispatchPurpose: in.Purpose,
 	}
 	entries := make([]string, 0, len(lineageAttributeNames))
 	for _, name := range lineageAttributeNames {

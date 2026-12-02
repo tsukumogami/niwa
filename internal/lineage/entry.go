@@ -44,6 +44,21 @@ const (
 	PrincipalDeclared  = "declared"
 )
 
+// The purpose values: what a dispatch is for. A delivery run is work that
+// ships; an evaluation run exercises a skill or workflow. A reader that meets
+// a value it doesn't know keeps it, so a later niwa can add one.
+const (
+	PurposeDelivery   = "delivery"
+	PurposeEvaluation = "evaluation"
+)
+
+// The purpose sources: the dispatch's own --purpose flag, or its parent
+// dispatch's entry.
+const (
+	PurposeFlag      = "flag"
+	PurposeInherited = "inherited"
+)
+
 // The principal trust values.
 const (
 	TrustObserved = "observed"
@@ -68,6 +83,12 @@ type Principal struct {
 	Trust  string `json:"trust"`  // observed | handed | none
 }
 
+// Purpose is what a dispatch is for, and how niwa came by it.
+type Purpose struct {
+	Value  string `json:"value"`  // delivery | evaluation
+	Source string `json:"source"` // flag | inherited
+}
+
 // Entry is one dispatch's lineage entry. Its fields are declared in the order
 // Marshal writes them.
 type Entry struct {
@@ -81,6 +102,10 @@ type Entry struct {
 	ParentSession  Link      `json:"parent_session"`
 	ParentDispatch Link      `json:"parent_dispatch"`
 	Principal      Principal `json:"principal"`
+	// Purpose is optional: nil when the dispatch had no --purpose and no
+	// parent that carried one. A niwa that predates it reads the member as
+	// an unknown v1 member and keeps it.
+	Purpose *Purpose `json:"purpose,omitempty"`
 }
 
 // knownMembers are the top-level members a v1 entry defines.
@@ -95,6 +120,7 @@ var knownMembers = map[string]bool{
 	"parent_session":  true,
 	"parent_dispatch": true,
 	"principal":       true,
+	"purpose":         true,
 }
 
 // Marshal encodes e with its known members in a fixed order, under

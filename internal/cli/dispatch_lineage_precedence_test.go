@@ -83,6 +83,7 @@ func dispatchForPrecedence(t *testing.T, shell string) otelprecedence.Launch {
 	}
 	dispatchName = "precedence"
 	dispatchSkill = "shirabe:work-on"
+	dispatchPurpose = "delivery"
 	dispatchBrief = brief
 	dispatchDetach = true
 

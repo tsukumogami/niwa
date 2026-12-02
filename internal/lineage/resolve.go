@@ -71,6 +71,41 @@ func resolvePrincipal(in Inputs, parentSession, parentDispatch Link) Principal {
 	return Principal{Name: in.DeclaredPrincipal, Source: PrincipalDeclared, Trust: trust}
 }
 
+// ValidPurpose reports whether value is one of the purposes a dispatch may
+// request: delivery or evaluation.
+func ValidPurpose(value string) bool {
+	return value == PurposeDelivery || value == PurposeEvaluation
+}
+
+// ResolvePurpose applies the purpose rules. requested is the --purpose value,
+// "" when it wasn't given, and already checked by ValidPurpose. parent is the
+// parent dispatch's entry, used only when it is the one parentDispatch names,
+// the same condition the principal's inheritance has.
+//
+//   - With no flag, the dispatch inherits its parent's purpose, when the
+//     parent carries one this niwa knows, and has none otherwise.
+//   - Evaluation is sticky: under an evaluation parent, a request for
+//     delivery is recorded as an inherited evaluation, and overridden is true
+//     so the caller can say so.
+//   - Otherwise the requested purpose is recorded with source flag.
+func ResolvePurpose(requested string, parent *Entry, parentDispatch Link) (p *Purpose, overridden bool) {
+	inherited := ""
+	if parentDispatch.ID != "" && parent != nil && parent.DispatchID == parentDispatch.ID &&
+		parent.Purpose != nil && ValidPurpose(parent.Purpose.Value) {
+		inherited = parent.Purpose.Value
+	}
+	switch {
+	case requested == "" && inherited == "":
+		return nil, false
+	case requested == "":
+		return &Purpose{Value: inherited, Source: PurposeInherited}, false
+	case requested == PurposeDelivery && inherited == PurposeEvaluation:
+		return &Purpose{Value: PurposeEvaluation, Source: PurposeInherited}, true
+	default:
+		return &Purpose{Value: requested, Source: PurposeFlag}, false
+	}
+}
+
 func resolveParentSession(in Inputs) Link {
 	id := in.SessionVar
 	switch {

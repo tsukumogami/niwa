@@ -81,7 +81,8 @@ func (e *dispatchRefusal) RefusalDetail() string { return e.detail }
 
 // dispatchUsage gives a command-line error found in the run the usage word:
 // an empty prompt or none where none can be read, a malformed --skill, a
-// --harness value niwa doesn't know, a --first-read the command line itself
+// --purpose that is neither delivery nor evaluation, a --harness value niwa
+// doesn't know, a --first-read the command line itself
 // rules out, and --no-profile beside a non-empty --profile.
 func dispatchUsage(err error) error {
 	return &dispatchRefusal{err: err, reason: clidoc.ReasonUsage}

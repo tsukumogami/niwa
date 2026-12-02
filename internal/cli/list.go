@@ -11,6 +11,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -229,6 +230,9 @@ func annotateFromSessionMappings(records []workspace.InstanceRecord, workspaceRo
 			}
 			if config.ValidProfileName(m.DispatchProfile) {
 				records[i].DispatchProfile = m.DispatchProfile
+			}
+			if lineage.ValidPurpose(m.Purpose) {
+				records[i].Purpose = m.Purpose
 			}
 		}
 	}

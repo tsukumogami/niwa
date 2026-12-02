@@ -233,7 +233,8 @@ func TestLineageShow_Text(t *testing.T) {
 		"  session:         none\n" +
 		"  parent session:  none\n" +
 		"  parent dispatch: none\n" +
-		"  principal:       none, source none, trust observed\n"
+		"  principal:       none, source none, trust observed\n" +
+		"  purpose:         none\n"
 	if out != want {
 		t.Errorf("show =\n%s\nwant\n%s", out, want)
 	}

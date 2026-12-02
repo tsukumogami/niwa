@@ -505,12 +505,19 @@ func ValidDispatchMode(mode string) bool {
 	return mode == DispatchModeInteractive || mode == DispatchModeAuto
 }
 
+// DispatchPurposeEnv carries what a dispatch is for, delivery or evaluation,
+// when it has a purpose: the --purpose value, or the one inherited from its
+// parent dispatch. A dispatch with no purpose doesn't set it. Like the
+// dispatch id, every launch removes an inherited value, so it only ever holds
+// what the launching dispatch recorded in its lineage entry.
+const DispatchPurposeEnv = "NIWA_DISPATCH_PURPOSE"
+
 // LaunchSettingsEnvNames are the names niwa itself writes into a launched
 // worker's settings env object. A declared name equal to one of them would
 // fight niwa for the slot. The NIWA_ prefix already covers the reap key and
 // the identity names; they are listed so this stays the one place that says
 // what niwa sets.
-var LaunchSettingsEnvNames = []string{"OTEL_RESOURCE_ATTRIBUTES", ReapKeyEnv, DispatchIDEnv, WorkspaceEnv, DispatchProfileEnv, DispatchModeEnv}
+var LaunchSettingsEnvNames = []string{"OTEL_RESOURCE_ATTRIBUTES", ReapKeyEnv, DispatchIDEnv, WorkspaceEnv, DispatchProfileEnv, DispatchModeEnv, DispatchPurposeEnv}
 
 // credentialSuffixes and credentialPrefixes are the shapes of a variable name
 // that usually holds a credential, matched against the upper-cased name.

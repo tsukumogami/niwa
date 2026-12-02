@@ -27,6 +27,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/keyreport"
+	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -572,7 +573,10 @@ func runResume(cmd *cobra.Command, args []string) error {
 		// a mapping rewritten after a reap still shows what the worker runs.
 		DispatchProfile: rec.DispatchProfile,
 		DispatchMode:    rec.DispatchMode,
-		Created:         time.Now().UTC(),
+		// The purpose the worker was launched with, checked above with the
+		// rest of the record's environment.
+		Purpose: rec.Env[config.DispatchPurposeEnv],
+		Created: time.Now().UTC(),
 	}
 	prev, prevErr := workspace.ReadSessionMapping(root, rec.SessionID)
 	if prevErr == nil {
@@ -976,6 +980,10 @@ func checkResumeEnv(env map[string]string, allowed func(string) bool, profile di
 			}
 			if v != mode {
 				return fmt.Errorf("environment variable %s is %q, but the record's dispatch mode is %q", n, v, mode)
+			}
+		case n == config.DispatchPurposeEnv:
+			if !lineage.ValidPurpose(v) {
+				return fmt.Errorf("environment variable %s is %q, which is neither %q nor %q", n, v, lineage.PurposeDelivery, lineage.PurposeEvaluation)
 			}
 		case n == config.DispatchProfileEnv:
 			if profile.Name == "" {

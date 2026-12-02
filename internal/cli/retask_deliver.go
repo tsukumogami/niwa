@@ -10,6 +10,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/lineage"
 )
 
 // deliverer hands a worker the core classified its next task. Accepts can only
@@ -77,17 +78,22 @@ func (d resumeWakeDeliverer) Deliver(ctx context.Context, s workerSnapshot, prom
 
 // wakeRecordedEnv is what a wake puts back from the worker's launch record on
 // top of the caller's shaped environment: the dispatch mode it was launched
-// with. The saved settings document carries the same value (the core refuses
-// a wake whose saved --settings differs from the record), so the wake's
-// process environment and the saved settings env agree, and the caller's own
-// NIWA_DISPATCH_MODE, which shapeLaunchEnv drops, can't stand in for it. A
-// record with no mode (written before dispatch set one) and a watch-staged
-// worker put back nothing.
+// with, and its purpose when it had one. The saved settings document carries
+// the same values (the core refuses a wake whose saved --settings differs from
+// the record), so the wake's process environment and the saved settings env
+// agree, and the caller's own NIWA_DISPATCH_MODE and NIWA_DISPATCH_PURPOSE,
+// which shapeLaunchEnv drops, can't stand in for them. A record with no mode
+// (written before dispatch set one) and a watch-staged worker put back
+// nothing.
 func wakeRecordedEnv(v workerView) map[string]string {
 	if v.Record == nil || !config.ValidDispatchMode(v.Record.DispatchMode) {
 		return nil
 	}
-	return map[string]string{config.DispatchModeEnv: v.Record.DispatchMode}
+	env := map[string]string{config.DispatchModeEnv: v.Record.DispatchMode}
+	if p := v.Record.Env[config.DispatchPurposeEnv]; lineage.ValidPurpose(p) {
+		env[config.DispatchPurposeEnv] = p
+	}
+	return env
 }
 
 // resumeWakeArgs is the wake's argv after the binary.

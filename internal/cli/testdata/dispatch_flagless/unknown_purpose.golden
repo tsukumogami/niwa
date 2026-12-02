@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: --purpose "deploy" is neither delivery nor evaluation
