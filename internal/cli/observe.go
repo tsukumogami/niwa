@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 	"time"
 
@@ -136,13 +135,8 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 			return sessionattach.TranscriptPath(home, m.Instance, m.SessionID)
 		},
 		JobsDir:   jobsDirUnder(home),
-		DaemonLog: daemonLogUnder(home),
+		DaemonLog: runner.DaemonLog(home),
 	}
-}
-
-// daemonLogUnder is the Claude Code daemon log under home.
-func daemonLogUnder(home string) string {
-	return filepath.Join(home, ".claude", "daemon.log")
 }
 
 // observerTrees reads removal's reading of every session a pass asks about.
