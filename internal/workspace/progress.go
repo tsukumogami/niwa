@@ -8,6 +8,7 @@ const (
 	StepClone     = clidoc.StepClone
 	StepContent   = clidoc.StepContent
 	OutcomeCloned = clidoc.OutcomeCloned
+	OutcomeFailed = clidoc.OutcomeFailed
 )
 
 // ProgressSink hears how far a create run has got. The pipeline calls it only
@@ -40,6 +41,21 @@ type CreateOptions struct {
 	// [claude] trust_instances says in any configuration layer. A run for a
 	// program, whose repositories nobody has looked at, sets it.
 	WithholdTrust bool
+	// KeepGoing makes a failed clone a result instead of the run's end: the
+	// other clones finish, the failed repository's partial directory is
+	// removed, it is recorded cloned: false, and every per-repository step
+	// skips it. The instance is kept and the outcome's Failed names it. Any
+	// failure that isn't a clone still ends the run and removes the instance.
+	KeepGoing bool
+}
+
+// RepoFailure is one repository whose clone failed in a KeepGoing run.
+// Reason is a clone reason word; Detail is one line of display text, empty
+// when there is none safe to show.
+type RepoFailure struct {
+	Name   string
+	Reason string
+	Detail string
 }
 
 // CreateOutcome is what CreateWith made.
@@ -47,4 +63,7 @@ type CreateOutcome struct {
 	// InstanceRoot is the instance directory, set wherever Create would
 	// return it.
 	InstanceRoot string
+	// Failed names each repository whose clone failed, in the order the
+	// clones finished. Empty unless KeepGoing was set and a clone failed.
+	Failed []RepoFailure
 }

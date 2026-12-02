@@ -49,6 +49,10 @@ The folder is created when it is missing and used when it is an empty
 directory. The configuration is written to <folder>/.niwa/workspace.toml with
 setup_dir = "" on every repository, so no repository's setup scripts run.
 
+A repository that fails to clone doesn't stop the run: the workspace is kept
+with that repository not cloned, the result lists it failed with a reason, and
+the run exits 7. Any other failure takes back everything the run made.
+
 --json prints niwa.create.progress/v1 lines as the run goes, then one
 niwa.workspace.make/v1 document, or a niwa.refusal/v1 document on a refusal.
 Without it the progress goes to standard error and standard output stays
@@ -88,6 +92,12 @@ func runWorkspaceMake(cmd *cobra.Command, args, specs []string) error {
 	err := makeWorkspace(cmd, sink, out, jsonOut, name, folder, specs)
 	if err == nil {
 		return nil
+	}
+	// A workspace made with a repository missing isn't a refusal: the result
+	// is already printed, and the run exits 7.
+	var incomplete *makeIncomplete
+	if errors.As(err, &incomplete) {
+		return &exitCodeError{code: clidoc.ExitIncomplete, err: incomplete}
 	}
 	if open := sink.OpenStep(); open != "" {
 		sink.StepFinished(open, false)
@@ -129,6 +139,24 @@ const makeFailureDetail = "the run stopped at the step the last step-finished li
 // RefusalDetail is the fixed makeFailureDetail, never the error's text.
 func (e *makeFailure) RefusalDetail() string { return makeFailureDetail }
 
+// makeIncomplete ends a make run that made the workspace with at least one
+// repository not cloned. The result is printed by then; its message is the
+// line standard error gets, naming each such repository and its reason.
+type makeIncomplete struct {
+	name   string
+	total  int
+	failed []workspace.RepoFailure
+}
+
+func (e *makeIncomplete) Error() string {
+	parts := make([]string, 0, len(e.failed))
+	for _, f := range e.failed {
+		parts = append(parts, fmt.Sprintf("%s (%s)", f.Name, f.Reason))
+	}
+	return fmt.Sprintf("niwa: error: %s: made workspace %s, but %d of %d repositories didn't clone: %s",
+		verbWorkspaceMake, e.name, len(e.failed), e.total, strings.Join(parts, ", "))
+}
+
 // checkWorkspaceMakeArgs refuses a wrong command line. Every refusal here is
 // a usage error, which prints no document.
 func checkWorkspaceMakeArgs(args, specs []string) error {
@@ -156,9 +184,10 @@ func checkWorkspaceMakeArgs(args, specs []string) error {
 
 // makeWorkspace runs the make: the list's and the folder's checks, the
 // claim, then the config, register, clone and content steps, then the result.
-// Every error it returns is the refusal runWorkspaceMake reports. An error
-// after the claim is a makeFailure, and by the time it returns the run has
-// rolled back what it recorded making.
+// A makeIncomplete it returns comes after the result, which lists a
+// repository that didn't clone; every other error is the refusal
+// runWorkspaceMake reports. An error after the claim is a makeFailure, and by
+// the time it returns the run has rolled back what it recorded making.
 func makeWorkspace(cmd *cobra.Command, sink progressSink, out io.Writer, jsonOut bool, name, folder string, specs []string) error {
 	repos, err := listedRepos(name, specs)
 	if err != nil {
@@ -192,12 +221,18 @@ func makeWorkspace(cmd *cobra.Command, sink progressSink, out io.Writer, jsonOut
 		return err
 	}
 
-	instancePath, err := runClaimedMake(cmd, sink, rb, globalCfg, name, repos)
+	instancePath, failed, err := runClaimedMake(cmd, sink, rb, globalCfg, name, repos)
 	if err != nil {
 		rb.run(cmd.ErrOrStderr())
 		return &makeFailure{err: err}
 	}
 
+	// The workspace is made; a repository that didn't clone is listed failed
+	// with its reason, and the run then exits 7 instead of 0.
+	failures := make(map[string]workspace.RepoFailure, len(failed))
+	for _, f := range failed {
+		failures[f.Name] = f
+	}
 	doc := clidoc.WorkspaceMake{
 		Schema:        clidoc.KindWorkspaceMake,
 		Workspace:     name,
@@ -207,19 +242,35 @@ func makeWorkspace(cmd *cobra.Command, sink progressSink, out io.Writer, jsonOut
 		Repos:         make([]clidoc.RepoResult, 0, len(repos)),
 	}
 	for _, r := range repos {
-		doc.Repos = append(doc.Repos, clidoc.RepoResult{Name: r.Name, Group: r.Group, Outcome: clidoc.OutcomeCloned})
+		result := clidoc.RepoResult{Name: r.Name, Group: r.Group, Outcome: clidoc.OutcomeCloned}
+		if f, ok := failures[r.Name]; ok {
+			result.Outcome = clidoc.OutcomeFailed
+			result.Reason = f.Reason
+			if cleaned, ok := clidoc.Clean(f.Detail); ok {
+				result.Detail = cleaned
+			}
+		}
+		doc.Repos = append(doc.Repos, result)
+	}
+	var incomplete error
+	if len(failed) > 0 {
+		incomplete = &makeIncomplete{name: name, total: len(repos), failed: failed}
 	}
 	if jsonOut {
-		return clidoc.Encode(out, doc)
+		if err := clidoc.Encode(out, doc); err != nil {
+			return err
+		}
+		return incomplete
 	}
 	fmt.Fprintf(cmd.ErrOrStderr(), "made workspace %s at %s\n", name, root)
-	return nil
+	return incomplete
 }
 
 // runClaimedMake runs the config, register, clone and content steps in the
 // folder rb claimed, recording in rb each thing it makes there and the
-// registry entry it writes. It returns the instance's path.
-func runClaimedMake(cmd *cobra.Command, sink progressSink, rb *makeRollback, globalCfg *config.GlobalConfig, name string, repos []workspace.ListedRepo) (string, error) {
+// registry entry it writes. It returns the instance's path and the
+// repositories that didn't clone, in the order their clones finished.
+func runClaimedMake(cmd *cobra.Command, sink progressSink, rb *makeRollback, globalCfg *config.GlobalConfig, name string, repos []workspace.ListedRepo) (string, []workspace.RepoFailure, error) {
 	root := rb.root
 	// A program started this run and nobody is there to answer: every git
 	// process and plugin command it starts runs with the unattended settings
@@ -234,7 +285,7 @@ func runClaimedMake(cmd *cobra.Command, sink progressSink, rb *makeRollback, glo
 	// niwa init writes them.
 	sink.StepStarted(clidoc.StepConfig)
 	if err := workspace.ScaffoldFromList(root, name, repos); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	state := &workspace.InstanceState{
 		SchemaVersion:        workspace.SchemaVersion,
@@ -242,11 +293,11 @@ func runClaimedMake(cmd *cobra.Command, sink progressSink, rb *makeRollback, glo
 		ConfigNameOverride:   name,
 	}
 	if err := workspace.SaveState(root, state); err != nil {
-		return "", fmt.Errorf("writing the workspace root's state: %w", err)
+		return "", nil, fmt.Errorf("writing the workspace root's state: %w", err)
 	}
 	result, err := config.Load(configPath)
 	if err != nil {
-		return "", fmt.Errorf("reading the written configuration: %w", err)
+		return "", nil, fmt.Errorf("reading the written configuration: %w", err)
 	}
 	rb.addFiles(materializeMakeRoot(cmd, result.Config, root)...)
 	sink.StepFinished(clidoc.StepConfig, true)
@@ -255,7 +306,7 @@ func runClaimedMake(cmd *cobra.Command, sink progressSink, rb *makeRollback, glo
 	// fails the run: a workspace nobody can find by its name isn't made.
 	sink.StepStarted(clidoc.StepRegister)
 	if err := registerMadeWorkspace(rb, globalCfg, name, config.RegistryEntry{Root: root, Source: configPath}); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	sink.StepFinished(clidoc.StepRegister, true)
 
@@ -277,7 +328,7 @@ func runClaimedMake(cmd *cobra.Command, sink progressSink, rb *makeRollback, glo
 
 	result, err = workspace.ReconcileAndReloadConfig(ctx, configPath, gh, applier.Reporter, result)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	for _, w := range result.Warnings {
 		fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", w)
@@ -292,12 +343,14 @@ func runClaimedMake(cmd *cobra.Command, sink progressSink, rb *makeRollback, glo
 	// the run trusts none of them, whatever trust_instances says.
 	rb.addTreeIfAbsent(filepath.Join(root, name))
 	rb.addFileIfAbsent(config.SnapshotLockPath(niwaDir))
-	outcome, err := applier.CreateWith(ctx, result.Config, niwaDir, root, name, workspace.CreateOptions{Progress: sink, WithholdTrust: true})
+	// KeepGoing: a repository that fails to clone is recorded as not cloned
+	// and the run goes on; any other failure still stops it.
+	outcome, err := applier.CreateWith(ctx, result.Config, niwaDir, root, name, workspace.CreateOptions{Progress: sink, WithholdTrust: true, KeepGoing: true})
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	sink.StepFinished(clidoc.StepContent, true)
-	return outcome.InstanceRoot, nil
+	return outcome.InstanceRoot, outcome.Failed, nil
 }
 
 // registerMadeWorkspace writes the registry entry and records in rb what the

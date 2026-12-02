@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -43,10 +44,16 @@ const (
 var resolveLatestStableRelease = defaultResolveLatestStableRelease
 
 // defaultResolveLatestStableRelease lists the repo's tags via git ls-remote
-// and returns the highest non-prerelease semver tag.
-func defaultResolveLatestStableRelease(repo string) (string, bool) {
+// and returns the highest non-prerelease semver tag. Under ctx's
+// WithUnattendedGit mark the command runs unattended (see
+// unattendedLsRemote); without it the command is the one niwa has always run.
+func defaultResolveLatestStableRelease(ctx context.Context, repo string) (string, bool) {
 	url := "https://github.com/" + repo
-	out, err := exec.Command("git", "ls-remote", "--tags", "--refs", url).Output()
+	cmd, ok := unattendedLsRemote(ctx, "--tags", "--refs", url)
+	if !ok {
+		cmd = exec.Command("git", "ls-remote", "--tags", "--refs", url)
+	}
+	out, err := lsRemoteOutput(cmd)
 	if err != nil {
 		return "", false
 	}
@@ -452,6 +459,7 @@ func (m *RootSettingsMaterializer) Materialize(ctx *MaterializeContext) ([]strin
 		// so it carries the same worktree integration each repo gets.
 		WorktreeDelegation: ctx.WorktreeDelegation,
 		WorktreeGuard:      true,
+		Context:            ctx.Context,
 		// The layout context goes to every instance root, opted out or not;
 		// BuildRootContext leaves the worktree sentence out when it is.
 		RootContextNiwaPath: rootContextNiwaPath(),
@@ -590,7 +598,7 @@ func readMarketplaceManifestName(dir string) (string, bool) {
 //     report describing the fallback (R14, R16).
 //   - "main": register against the default branch, no ref (R15).
 //   - any other value: treated as an explicit ref and emitted verbatim (R17).
-func mapMarketplaceSourceWithIndex(source string, repoIndex map[string]string, autoUpdate bool, track string) (string, map[string]any, string, error) {
+func mapMarketplaceSourceWithIndex(ctx context.Context, source string, repoIndex map[string]string, autoUpdate bool, track string) (string, map[string]any, string, error) {
 	name, err := marketplaceRegistrationName(source, repoIndex)
 	if err != nil {
 		return "", nil, "", err
@@ -623,7 +631,7 @@ func mapMarketplaceSourceWithIndex(source string, repoIndex map[string]string, a
 			"source": "github",
 			"repo":   source,
 		}
-		report := applyGithubTrack(src, source, track)
+		report := applyGithubTrack(ctx, src, source, track)
 		return name, map[string]any{
 			"source":     src,
 			"autoUpdate": autoUpdate,
@@ -664,11 +672,12 @@ func marketplaceRegistrationName(source string, repoIndex map[string]string) (st
 
 // applyGithubTrack mutates a github source map to register against the
 // configured track and returns a report string (empty when nothing needs
-// reporting). repo is the "org/repo" reference used for release resolution.
-func applyGithubTrack(src map[string]any, repo, track string) string {
+// reporting). repo is the "org/repo" reference used for release resolution,
+// which runs under ctx.
+func applyGithubTrack(ctx context.Context, src map[string]any, repo, track string) string {
 	switch track {
 	case "", trackRelease:
-		tag, ok := resolveLatestStableRelease(repo)
+		tag, ok := resolveLatestStableRelease(ctx, repo)
 		if !ok {
 			// No stable release: fall back to the default branch and report it.
 			return fmt.Sprintf(

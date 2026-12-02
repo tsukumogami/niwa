@@ -554,6 +554,28 @@ with `setup_dir = ""` on every repository so no repository's setup scripts run.
 Delete that line for a repository you trust to run them. The workspace is
 registered under its name, so `niwa list` and `niwa create <name>` find it.
 
+A repository that fails to clone doesn't stop the run. The other clones
+finish, content is installed for the repositories that cloned, and the
+instance is kept with the failed repository recorded as not cloned in its
+`.niwa/instance.json`. Its `repo-finished` line and its entry in `repos` say
+`failed` with a clone reason word (see [Clone reasons](#clone-reasons)), the
+clone step still finishes `ok`, and the run exits 7 after printing the result.
+That holds when every clone fails too: the configuration, the registry entry
+and the instance all stay. The kept instance is an ordinary one: `niwa list`
+lists it, `niwa destroy <name>` removes it and `niwa reap` leaves it alone.
+Without `--json`, standard error gets a `could not clone` line for each failed
+repository and a last line naming them with their reasons.
+
+Any other failure still ends the run in the `failed` refusal with exit 1, a
+failed clone in the same run or not, and the run takes back everything it
+made.
+
+The run is unattended: git never prompts and reads nothing from the terminal,
+including for the `git ls-remote` calls a declared GitHub marketplace makes.
+Credential helpers still answer. The user's own ssh choices,
+`GIT_SSH_COMMAND`, `GIT_SSH` and `core.sshCommand`, are left as they are; only
+when none is set does niwa run ssh in batch mode.
+
 ### niwa.workspace.retry/v1
 
 The last line of `niwa workspace retry --json` when the retry ran.
@@ -820,6 +842,23 @@ a `niwa.refusal/v1` document.
 | `unreachable` | The repository wasn't found, or access to it was refused |
 | `network` | The host couldn't be reached |
 | `other` | Any other failure |
+
+niwa picks the word from the error lines git printed, ignoring case, and checks
+`unreachable` first, then `network`:
+
+- `unreachable`: a local path or `file://` URL with nothing there, a
+  repository the host says isn't found, HTTP 401, 403 or 404, credentials the
+  host rejected, a credential prompt the unattended run cut off, and an ssh
+  key the host refused.
+- `network`: a host name that doesn't resolve, a refused connection, a port
+  nothing listens on, an unreachable network and a timed-out connection.
+- `other`: anything else, a path that exists but isn't a repository included.
+
+A failed repository's `detail` is display text, not part of the contract: a
+program must not parse it or branch on it. It's the last error line git
+printed, with the user information cut from every URL in it, escape sequences,
+control and format characters removed, and cut to 300 bytes. It's left out when
+nothing clean is left.
 
 ## Reserved kinds
 

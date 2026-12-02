@@ -1,0 +1,191 @@
+package workspace
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/clidoc"
+)
+
+// recordingMaterializer notes each repository it runs for, and fails for the
+// one named in fail.
+type recordingMaterializer struct {
+	repos []string
+	fail  string
+}
+
+func (m *recordingMaterializer) Name() string { return "recording" }
+
+func (m *recordingMaterializer) Materialize(ctx *MaterializeContext) ([]string, error) {
+	m.repos = append(m.repos, ctx.RepoName)
+	if ctx.RepoName == m.fail {
+		return nil, errors.New("the materializer failed on purpose")
+	}
+	return nil, nil
+}
+
+// failClones makes the harness's clones of the named repositories fail with
+// a repository-not-found error whose URL carries user information, and every
+// other clone find its repository already there. Retries are off, so a failed
+// clone fails once.
+func failClones(t *testing.T, h *setupVerdictHarness, names ...string) {
+	t.Helper()
+	orig := cloneBackoff
+	cloneBackoff = []time.Duration{}
+	t.Cleanup(func() { cloneBackoff = orig })
+	h.applier.cloneRepo = func(_ context.Context, _, dir, _ string, _ *Reporter) (bool, error) {
+		name := filepath.Base(dir)
+		if slices.Contains(names, name) {
+			return false, errors.New("cloning " + name + ": exit status 128\nfatal: repository 'https://u:s3cret@host/o/" + name + ".git/' not found")
+		}
+		return false, nil
+	}
+}
+
+// With KeepGoing a failed clone is that repository's result: the other
+// clones finish, the sink hears the failure with its reason, the clone and
+// content steps still run, the failed repository's directory is gone and
+// nothing a per-repository step writes lands there, its state is recorded
+// not cloned, and the outcome names it.
+func TestCreateWith_KeepGoingRecordsAFailedClone(t *testing.T) {
+	h := newSetupVerdictHarness(t, []string{"alpha", "beta", "gamma"}, nil)
+	failClones(t, h, "beta")
+	rec := &recordingMaterializer{}
+	h.applier.Materializers = append(h.applier.Materializers, rec)
+	sink := &recordingSink{}
+
+	outcome, err := h.applier.CreateWith(context.Background(), h.cfg, h.niwaDir, h.workspaceRoot, h.instanceName, CreateOptions{Progress: sink, KeepGoing: true})
+	if err != nil {
+		t.Fatalf("CreateWith: %v\n%s", err, h.out.String())
+	}
+	instanceRoot := filepath.Join(h.workspaceRoot, h.instanceName)
+	if outcome.InstanceRoot != instanceRoot {
+		t.Errorf("InstanceRoot = %q, want %q", outcome.InstanceRoot, instanceRoot)
+	}
+
+	wantDetail := "fatal: repository 'https://host/o/beta.git/' not found"
+	if len(outcome.Failed) != 1 || outcome.Failed[0] != (RepoFailure{Name: "beta", Reason: clidoc.CloneReasonUnreachable, Detail: wantDetail}) {
+		t.Errorf("Failed = %+v, want beta unreachable with detail %q", outcome.Failed, wantDetail)
+	}
+
+	calls := strings.Join(sink.calls, "\n")
+	for _, want := range []string{
+		`repo-finished beta failed "unreachable" "` + wantDetail + `"`,
+		`repo-finished alpha cloned "" ""`,
+		`repo-finished gamma cloned "" ""`,
+		"step-finished clone true",
+		"step-started content",
+	} {
+		if !strings.Contains(calls, want) {
+			t.Errorf("the sink never heard %q:\n%s", want, calls)
+		}
+	}
+	if strings.Contains(calls, "s3cret") {
+		t.Error("the user information reached the sink")
+	}
+
+	state, err := LoadState(instanceRoot)
+	if err != nil {
+		t.Fatalf("LoadState: %v", err)
+	}
+	if got := state.Repos["beta"]; got.Cloned || got.URL == "" {
+		t.Errorf("beta's state = %+v, want its URL and cloned false", got)
+	}
+	for _, name := range []string{"alpha", "gamma"} {
+		if !state.Repos[name].Cloned {
+			t.Errorf("%s's state = %+v, want cloned", name, state.Repos[name])
+		}
+	}
+
+	// The per-repository steps ran over the repositories that cloned, and
+	// none of them wrote into the failed one's place.
+	if _, err := os.Lstat(filepath.Join(instanceRoot, "all", "beta")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("something is at the failed repository's path: %v", err)
+	}
+	slices.Sort(rec.repos)
+	if !slices.Equal(rec.repos, []string{"alpha", "gamma"}) {
+		t.Errorf("the materializers ran for %v, want alpha and gamma", rec.repos)
+	}
+	for _, name := range []string{"alpha", "gamma"} {
+		if _, err := os.Stat(filepath.Join(instanceRoot, "all", name)); err != nil {
+			t.Errorf("%s is gone: %v", name, err)
+		}
+	}
+}
+
+// When every clone fails the instance is still kept: its state lists every
+// repository not cloned and the outcome names all of them.
+func TestCreateWith_KeepGoingKeepsTheInstanceWhenEveryCloneFails(t *testing.T) {
+	h := newSetupVerdictHarness(t, []string{"alpha", "beta"}, nil)
+	failClones(t, h, "alpha", "beta")
+	rec := &recordingMaterializer{}
+	h.applier.Materializers = append(h.applier.Materializers, rec)
+
+	outcome, err := h.applier.CreateWith(context.Background(), h.cfg, h.niwaDir, h.workspaceRoot, h.instanceName, CreateOptions{KeepGoing: true})
+	if err != nil {
+		t.Fatalf("CreateWith: %v\n%s", err, h.out.String())
+	}
+	var names []string
+	for _, f := range outcome.Failed {
+		names = append(names, f.Name)
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, []string{"alpha", "beta"}) {
+		t.Errorf("Failed names %v, want alpha and beta", names)
+	}
+	state, err := LoadState(filepath.Join(h.workspaceRoot, h.instanceName))
+	if err != nil {
+		t.Fatalf("the instance's state is gone: %v", err)
+	}
+	for _, name := range []string{"alpha", "beta"} {
+		if s, ok := state.Repos[name]; !ok || s.Cloned {
+			t.Errorf("%s's state = %+v (listed %v), want listed and not cloned", name, s, ok)
+		}
+	}
+	if len(rec.repos) != 0 {
+		t.Errorf("the materializers ran for %v, want none", rec.repos)
+	}
+}
+
+// Without KeepGoing a clone error ends the run and removes the instance, as
+// every caller but make has always had it.
+func TestCreateWith_WithoutKeepGoingAFailedCloneRemovesTheInstance(t *testing.T) {
+	h := newSetupVerdictHarness(t, []string{"alpha", "beta"}, nil)
+	failClones(t, h, "beta")
+
+	outcome, err := h.applier.CreateWith(context.Background(), h.cfg, h.niwaDir, h.workspaceRoot, h.instanceName, CreateOptions{})
+	if err == nil {
+		t.Fatal("CreateWith succeeded with a failed clone")
+	}
+	if !strings.Contains(err.Error(), "cloning repo beta") {
+		t.Errorf("error = %v, want the clone error", err)
+	}
+	if outcome.InstanceRoot != "" || len(outcome.Failed) != 0 {
+		t.Errorf("outcome = %+v, want none", outcome)
+	}
+	if _, err := os.Lstat(filepath.Join(h.workspaceRoot, h.instanceName)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the instance is still there: %v", err)
+	}
+}
+
+// KeepGoing covers clones only: a later failure still ends the run and
+// removes the instance, failed clone and all.
+func TestCreateWith_KeepGoingStillStopsOnAContentFailure(t *testing.T) {
+	h := newSetupVerdictHarness(t, []string{"alpha", "beta"}, nil)
+	failClones(t, h, "beta")
+	h.applier.Materializers = append(h.applier.Materializers, &recordingMaterializer{fail: "alpha"})
+
+	_, err := h.applier.CreateWith(context.Background(), h.cfg, h.niwaDir, h.workspaceRoot, h.instanceName, CreateOptions{KeepGoing: true})
+	if err == nil || !strings.Contains(err.Error(), "failed on purpose") {
+		t.Fatalf("CreateWith = %v, want the materializer's failure", err)
+	}
+	if _, err := os.Lstat(filepath.Join(h.workspaceRoot, h.instanceName)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the instance is still there: %v", err)
+	}
+}

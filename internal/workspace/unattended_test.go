@@ -408,3 +408,64 @@ func TestCloneWorker_UnattendedDeadlineEndsAStalledClone(t *testing.T) {
 		t.Errorf("the unmarked clone failed: %v", res.err)
 	}
 }
+
+// The two git ls-remote calls a declared github marketplace reaches, the ref
+// listing and the release lookup, get the unattended environment and the null
+// device as standard input under the mark. Without it, the disposable mark
+// alone included, each command is the one niwa always built: the caller's
+// environment, no process group of its own, the same arguments.
+func TestLsRemote_UnattendedOnlyUnderTheMark(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	hostileGitEnv(t)
+	var seen []*exec.Cmd
+	orig := lsRemoteOutput
+	lsRemoteOutput = func(cmd *exec.Cmd) ([]byte, error) {
+		seen = append(seen, cmd)
+		return nil, nil
+	}
+	t.Cleanup(func() { lsRemoteOutput = orig })
+	run := func(ctx context.Context) []*exec.Cmd {
+		seen = nil
+		_, _ = lsRemoteTips(ctx, "o", "r")
+		_, _ = defaultResolveLatestStableRelease(ctx, "o/r")
+		if len(seen) != 2 {
+			t.Fatalf("%d ls-remote commands were built, want 2", len(seen))
+		}
+		return seen
+	}
+
+	for i, cmd := range run(WithUnattendedGit(WithDisposableGit(context.Background()))) {
+		kind := []string{"ref listing", "release lookup"}[i]
+		assertUnattendedEnv(t, kind, cmd.Env)
+		if cmd.Stdin != nil {
+			t.Errorf("%s: Stdin = %v, want nil (the null device)", kind, cmd.Stdin)
+		}
+		if !slices.Contains(cmd.Args, "ls-remote") {
+			t.Errorf("%s: args %q aren't an ls-remote", kind, cmd.Args)
+		}
+	}
+
+	want := [][]string{
+		{"git", "ls-remote", "https://github.com/o/r"},
+		{"git", "ls-remote", "--tags", "--refs", "https://github.com/o/r"},
+	}
+	for _, ctx := range []context.Context{context.Background(), WithDisposableGit(context.Background())} {
+		for i, cmd := range run(ctx) {
+			kind := []string{"ref listing", "release lookup"}[i]
+			if cmd.Env != nil {
+				t.Errorf("%s: Env is set (%d entries), want the caller's environment", kind, len(cmd.Env))
+			}
+			if cmd.SysProcAttr != nil {
+				t.Errorf("%s: SysProcAttr = %+v, want none", kind, cmd.SysProcAttr)
+			}
+			if cmd.Stdin != nil {
+				t.Errorf("%s: Stdin = %v, want nil", kind, cmd.Stdin)
+			}
+			if !slices.Equal(cmd.Args, want[i]) {
+				t.Errorf("%s: args %q, want %q", kind, cmd.Args, want[i])
+			}
+		}
+	}
+}

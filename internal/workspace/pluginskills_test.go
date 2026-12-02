@@ -26,7 +26,7 @@ const marketplaceManifest = `{"name":"tools","plugins":[{"name":"shirabe","sourc
 func noStableRelease(t *testing.T) {
 	t.Helper()
 	orig := resolveLatestStableRelease
-	resolveLatestStableRelease = func(string) (string, bool) { return "", false }
+	resolveLatestStableRelease = func(context.Context, string) (string, bool) { return "", false }
 	t.Cleanup(func() { resolveLatestStableRelease = orig })
 }
 

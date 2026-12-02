@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // authFixtureRepo makes a bare repository with one commit, readable over
@@ -142,10 +143,10 @@ func schemaLines(t *testing.T, out string) []map[string]any {
 }
 
 // A make run reaches a repository behind HTTP basic auth through the
-// credential helper the user configured. Without the helper the run fails
+// credential helper the user configured. Without the helper the clone fails
 // at once, even though the caller's own askpass program would have answered:
-// the clone step finishes failed, the run ends in one failed refusal with
-// exit 1, and the folder it made is gone.
+// the repository is listed failed and unreachable, the instance is kept with
+// it not cloned, and the run exits 7.
 func TestWorkspaceMakeCredentialHelperAnswers(t *testing.T) {
 	for _, bin := range []string{"git", "sh"} {
 		if _, err := exec.LookPath(bin); err != nil {
@@ -181,28 +182,31 @@ func TestWorkspaceMakeCredentialHelperAnswers(t *testing.T) {
 		makeEnv(t)
 		folder := filepath.Join(canonicalTempDir(t), "ws")
 		out, err := runMakeBounded(t, "--repo", url, "acme", folder)
-		if wsExitCode(err) != 1 {
-			t.Fatalf("exit = %d (%v), want 1\n%s", wsExitCode(err), err, out)
+		if wsExitCode(err) != clidoc.ExitIncomplete {
+			t.Fatalf("exit = %d (%v), want %d\n%s", wsExitCode(err), err, clidoc.ExitIncomplete, out)
 		}
 		docs := schemaLines(t, out)
 		last := docs[len(docs)-1]
-		if last["schema"] != clidoc.KindRefusal || last["reason"] != clidoc.ReasonFailed || last["detail"] != makeFailureDetail {
-			t.Errorf("last line = %v, want a failed refusal with the fixed detail", last)
+		if last["schema"] != clidoc.KindWorkspaceMake {
+			t.Fatalf("last line = %v, want the made workspace", last)
 		}
-		if len(docs) < 2 {
-			t.Fatalf("no line before the refusal:\n%s", out)
+		repos, _ := last["repos"].([]any)
+		if len(repos) != 1 {
+			t.Fatalf("the last line lists %d repositories, want 1: %v", len(repos), last)
 		}
-		prev := docs[len(docs)-2]
-		if prev["event"] != "step-finished" || prev["step"] != "clone" || prev["result"] != "failed" {
-			t.Errorf("line before the refusal = %v, want the clone step finished failed", prev)
+		repo, _ := repos[0].(map[string]any)
+		if repo["name"] != "fixture" || repo["outcome"] != clidoc.OutcomeFailed || repo["reason"] != clidoc.CloneReasonUnreachable {
+			t.Errorf("repository = %v, want fixture failed and unreachable", repo)
 		}
-		if _, err := os.Lstat(folder); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("the rollback left %s behind: %v", folder, entriesOf(t, folder))
+		state, err := workspace.LoadState(filepath.Join(folder, "acme"))
+		if err != nil {
+			t.Fatalf("the instance wasn't kept: %v", err)
 		}
-		for _, word := range []string{"s3cret", "Authentication", "could not read", "fatal:"} {
-			if strings.Contains(out, word) {
-				t.Errorf("standard output carries %q:\n%s", word, out)
-			}
+		if s, ok := state.Repos["fixture"]; !ok || s.Cloned {
+			t.Errorf("fixture's state = %+v (listed %v), want listed and not cloned", s, ok)
+		}
+		if strings.Contains(out, "s3cret") {
+			t.Error("the password reached standard output")
 		}
 	})
 }

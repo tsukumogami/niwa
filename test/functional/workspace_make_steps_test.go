@@ -358,11 +358,14 @@ func theMadeWorkspaceTrustsNothing(ctx context.Context, repo, folder, instance s
 	return nil
 }
 
-// theMakeStreamEndsInAFailedClone checks the --json stream of a run whose
-// clone failed: config and register opened and closed ok, clone opened, then
-// clone closed failed as the line before last and a niwa.refusal/v1 document
-// from workspace make with reason failed last.
-func theMakeStreamEndsInAFailedClone(ctx context.Context) error {
+// theMakeStreamKeepsAFailedRepo checks the --json stream of a run in which
+// one repository cloned and one failed: the failed one's repo-finished line
+// carries outcome failed and the reason word, the clone and content steps
+// finish ok, no refusal is printed, and the last line is the
+// niwa.workspace.make/v1 document for name in folder listing the cloned
+// repository first and the failed one with its reason. The failed one's
+// detail is display text, so it is only checked to be there.
+func theMakeStreamKeepsAFailedRepo(ctx context.Context, name, folder, cloned, failed, reason string) error {
 	s := getState(ctx)
 	if s == nil {
 		return fmt.Errorf("no test state")
@@ -371,106 +374,62 @@ func theMakeStreamEndsInAFailedClone(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	head := []map[string]any{
-		progress("step-started", "config", nil),
-		progress("step-finished", "config", map[string]any{"result": "ok"}),
-		progress("step-started", "register", nil),
-		progress("step-finished", "register", map[string]any{"result": "ok"}),
-		progress("step-started", "clone", nil),
-	}
-	if len(docs) < len(head)+2 {
-		return fmt.Errorf("got %d lines, want at least %d:\n%s", len(docs), len(head)+2, s.stdout)
-	}
-	for i, want := range head {
-		if err := wantFields(docs[i], want); err != nil {
-			return fmt.Errorf("line %d: %w", i+1, err)
+	seen := map[string]bool{}
+	for _, d := range docs {
+		switch {
+		case d["schema"] == "niwa.refusal/v1":
+			return fmt.Errorf("the run printed a refusal: %v", d)
+		case d["event"] == "repo-finished" && d["repo"] == failed:
+			if d["outcome"] != "failed" || d["reason"] != reason {
+				return fmt.Errorf("%s finished as %v, want failed and %s", failed, d, reason)
+			}
+			seen["failed"] = true
+		case d["event"] == "step-finished" && (d["step"] == "clone" || d["step"] == "content"):
+			if d["result"] != "ok" {
+				return fmt.Errorf("the %s step finished %v, want ok", d["step"], d["result"])
+			}
+			seen[d["step"].(string)] = true
 		}
 	}
-	n := len(docs)
-	if err := wantFields(docs[n-2], progress("step-finished", "clone", map[string]any{"result": "failed"})); err != nil {
-		return fmt.Errorf("line %d: %w", n-1, err)
+	for _, want := range []string{"failed", "clone", "content"} {
+		if !seen[want] {
+			return fmt.Errorf("no %s line in the stream:\n%s", want, s.stdout)
+		}
 	}
-	last := docs[n-1]
-	if last["schema"] != "niwa.refusal/v1" || last["command"] != "workspace make" || last["reason"] != "failed" {
-		return fmt.Errorf("the last line isn't a failed refusal from workspace make: %v", last)
+
+	last := docs[len(docs)-1]
+	repos, _ := last["repos"].([]any)
+	if len(repos) != 2 {
+		return fmt.Errorf("the last line lists %d repositories, want 2: %v", len(repos), last)
 	}
-	return nil
+	second, _ := repos[1].(map[string]any)
+	if detail, _ := second["detail"].(string); detail == "" {
+		return fmt.Errorf("the failed repository has no detail: %v", second)
+	}
+	delete(second, "detail")
+	root := filepath.Join(rootRealPath(s), folder)
+	return wantFields(last, map[string]any{
+		"schema":         workspaceMakeKind,
+		"workspace":      name,
+		"workspace_root": root,
+		"instance_name":  name,
+		"instance_path":  filepath.Join(root, name),
+		"repos": []any{
+			map[string]any{"name": cloned, "group": "repos", "outcome": "cloned"},
+			map[string]any{"name": failed, "group": "repos", "outcome": "failed", "reason": reason},
+		},
+	})
 }
 
-// theFolderUnderTheRootIsEmpty checks a folder under the workspace root exists
-// and holds nothing, a hidden entry included.
-func theFolderUnderTheRootIsEmpty(ctx context.Context, rel string) error {
+// theFileUnderTheRootExists checks a path under the workspace root is there.
+func theFileUnderTheRootExists(ctx context.Context, rel string) error {
 	s := getState(ctx)
 	if s == nil {
 		return fmt.Errorf("no test state")
 	}
 	path := filepath.Join(rootRealPath(s), filepath.FromSlash(rel))
-	entries, err := os.ReadDir(path)
-	if err != nil {
-		return err
-	}
-	if len(entries) != 0 {
-		var names []string
-		for _, e := range entries {
-			names = append(names, e.Name())
-		}
-		return fmt.Errorf("%s holds %v", path, names)
-	}
-	return nil
-}
-
-// niwaRegistryPath is the scenario's workspace registry, under its XDG_CONFIG_HOME.
-func niwaRegistryPath(s *testState) string {
-	return filepath.Join(s.homeDir, ".config", "niwa", "config.toml")
-}
-
-// keptRegistryPath is where theRegistryIsKept copies the registry; a missing
-// registry is kept as a marker file beside it.
-func keptRegistryPath(s *testState) (copyPath, absentPath string) {
-	return filepath.Join(s.sandbox, "registry.kept"), filepath.Join(s.sandbox, "registry.absent")
-}
-
-// theRegistryIsKept keeps a copy of the registry as it is now.
-func theRegistryIsKept(ctx context.Context) (context.Context, error) {
-	s := getState(ctx)
-	if s == nil {
-		return ctx, fmt.Errorf("no test state")
-	}
-	copyPath, absentPath := keptRegistryPath(s)
-	data, err := os.ReadFile(niwaRegistryPath(s))
-	if os.IsNotExist(err) {
-		return ctx, os.WriteFile(absentPath, nil, 0o644)
-	}
-	if err != nil {
-		return ctx, err
-	}
-	return ctx, os.WriteFile(copyPath, data, 0o644)
-}
-
-// theRegistryIsAsKept checks the registry is byte for byte the kept copy, or
-// still missing when it was missing.
-func theRegistryIsAsKept(ctx context.Context) error {
-	s := getState(ctx)
-	if s == nil {
-		return fmt.Errorf("no test state")
-	}
-	copyPath, absentPath := keptRegistryPath(s)
-	now, err := os.ReadFile(niwaRegistryPath(s))
-	if _, absent := os.Stat(absentPath); absent == nil {
-		if err == nil {
-			return fmt.Errorf("the registry was missing and now holds:\n%s", now)
-		}
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("reading the registry: %w", err)
-	}
-	kept, err := os.ReadFile(copyPath)
-	if err != nil {
-		return fmt.Errorf("no kept registry: %w", err)
-	}
-	if !bytes.Equal(now, kept) {
-		return fmt.Errorf("the registry changed:\n%s\nwas:\n%s", now, kept)
+	if _, err := os.Lstat(path); err != nil {
+		return fmt.Errorf("%s isn't there: %w", path, err)
 	}
 	return nil
 }
@@ -488,8 +447,6 @@ func registerWorkspaceMakeSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the repos "([^"]*)" in "([^"]*)" instance "([^"]*)" are at their fixture commits$`, theMadeReposAreAtTheirFixtureCommits)
 	ctx.Step(`^the configuration in "([^"]*)" names "([^"]*)" and lists repos "([^"]*)" with setup off$`, theGeneratedConfigListsTheRepos)
 	ctx.Step(`^nothing exists at "([^"]*)" under the workspace root$`, theFileUnderTheRootDoesNotExist)
-	ctx.Step(`^the make stream ends with a failed clone and a failed refusal$`, theMakeStreamEndsInAFailedClone)
-	ctx.Step(`^the folder "([^"]*)" under the workspace root is empty$`, theFolderUnderTheRootIsEmpty)
-	ctx.Step(`^the registry is kept as it is now$`, theRegistryIsKept)
-	ctx.Step(`^the registry is as it was kept$`, theRegistryIsAsKept)
+	ctx.Step(`^the make stream ends with workspace "([^"]*)" in "([^"]*)" with "([^"]*)" cloned and "([^"]*)" failed as "([^"]*)"$`, theMakeStreamKeepsAFailedRepo)
+	ctx.Step(`^something exists at "([^"]*)" under the workspace root$`, theFileUnderTheRootExists)
 }
