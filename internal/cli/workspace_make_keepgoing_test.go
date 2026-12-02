@@ -55,8 +55,8 @@ func needGit(t *testing.T) {
 	}
 }
 
-// hasLine reports whether one of docs holds every field in want.
-func hasLine(docs []map[string]any, want map[string]any) bool {
+// hasMakeLine reports whether one of docs holds every field in want.
+func hasMakeLine(docs []map[string]any, want map[string]any) bool {
 	for _, d := range docs {
 		match := true
 		for k, v := range want {
@@ -89,10 +89,10 @@ func madeRepos(t *testing.T, docs []map[string]any) []map[string]any {
 	return repos
 }
 
-// assertKept fails unless the made workspace is on disk with its
+// assertMakeKept fails unless the made workspace is on disk with its
 // configuration, its registry entry and an instance state that lists each
 // repository in cloned as cloned and each in failed as not.
-func assertKept(t *testing.T, folder string, cloned, failed []string) {
+func assertMakeKept(t *testing.T, folder string, cloned, failed []string) {
 	t.Helper()
 	if _, err := os.Stat(filepath.Join(folder, workspace.StateDir, workspace.WorkspaceConfigFile)); err != nil {
 		t.Errorf("the configuration is gone: %v", err)
@@ -146,11 +146,11 @@ func TestWorkspaceMakeKeepsTheWorkspaceWhenACloneFails(t *testing.T) {
 		{"event": "step-finished", "step": "clone", "result": "ok"},
 		{"event": "step-finished", "step": "content", "result": "ok"},
 	} {
-		if !hasLine(docs, want) {
+		if !hasMakeLine(docs, want) {
 			t.Errorf("no line holds %v:\n%s", want, out)
 		}
 	}
-	if hasLine(docs, map[string]any{"schema": clidoc.KindRefusal}) {
+	if hasMakeLine(docs, map[string]any{"schema": clidoc.KindRefusal}) {
 		t.Errorf("the run printed a refusal:\n%s", out)
 	}
 
@@ -167,7 +167,7 @@ func TestWorkspaceMakeKeepsTheWorkspaceWhenACloneFails(t *testing.T) {
 		t.Errorf("the failed repository has no detail: %v", r)
 	}
 
-	assertKept(t, folder, []string{"fixture"}, []string{"missing"})
+	assertMakeKept(t, folder, []string{"fixture"}, []string{"missing"})
 	if _, err := os.Stat(filepath.Join(folder, "acme", "repos", "fixture", "README")); err != nil {
 		t.Errorf("the clone that worked has no README: %v", err)
 	}
@@ -200,7 +200,7 @@ func TestWorkspaceMakeTextModeExitsSevenOnAFailedClone(t *testing.T) {
 	if !strings.Contains(err.Error(), "missing (unreachable)") {
 		t.Errorf("the error line doesn't name the failed repository and its reason: %v", err)
 	}
-	assertKept(t, folder, []string{"fixture"}, []string{"missing"})
+	assertMakeKept(t, folder, []string{"fixture"}, []string{"missing"})
 }
 
 // When no repository clones, the workspace is still made: the configuration,
@@ -228,7 +228,7 @@ func TestWorkspaceMakeKeepsTheWorkspaceWhenEveryCloneFails(t *testing.T) {
 			t.Errorf("repository %v, want failed and unreachable", r)
 		}
 	}
-	assertKept(t, folder, nil, []string{"first", "second"})
+	assertMakeKept(t, folder, nil, []string{"first", "second"})
 }
 
 // A clone failure doesn't keep a run some other step fails: with one clone
@@ -266,7 +266,7 @@ func TestWorkspaceMakeRollsBackAContentFailureAfterAFailedClone(t *testing.T) {
 	if prev := docs[len(docs)-2]; prev["event"] != "step-finished" || prev["step"] != "content" || prev["result"] != "failed" {
 		t.Errorf("line before the refusal = %v, want the content step finished failed", prev)
 	}
-	if !hasLine(docs, map[string]any{"event": "repo-finished", "repo": "missing", "outcome": clidoc.OutcomeFailed}) {
+	if !hasMakeLine(docs, map[string]any{"event": "repo-finished", "repo": "missing", "outcome": clidoc.OutcomeFailed}) {
 		t.Errorf("the clone failure wasn't reported:\n%s", out)
 	}
 	if _, err := os.Lstat(folder); !errors.Is(err, os.ErrNotExist) {
@@ -298,7 +298,7 @@ func TestWorkspaceMakeKeepsRewrittenUserInfoOffBothStreams(t *testing.T) {
 	if wsExitCode(err) != clidoc.ExitIncomplete {
 		t.Fatalf("exit = %d (%v), want %d\n%s\n%s", wsExitCode(err), err, clidoc.ExitIncomplete, out, stderr)
 	}
-	if !hasLine(schemaLines(t, out), map[string]any{"event": "repo-finished", "repo": "web", "outcome": clidoc.OutcomeFailed, "reason": clidoc.CloneReasonUnreachable}) {
+	if !hasMakeLine(schemaLines(t, out), map[string]any{"event": "repo-finished", "repo": "web", "outcome": clidoc.OutcomeFailed, "reason": clidoc.CloneReasonUnreachable}) {
 		t.Errorf("web isn't reported failed and unreachable:\n%s", out)
 	}
 	for stream, text := range map[string]string{"standard output": out, "standard error": stderr, "the error": err.Error()} {
