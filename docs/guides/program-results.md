@@ -856,9 +856,9 @@ niwa picks the word from the error lines git printed, ignoring case, and checks
 
 A failed repository's `detail` is display text, not part of the contract: a
 program must not parse it or branch on it. It's the last error line git
-printed, with the user information cut from every URL in it, escape sequences,
-control and format characters removed, and cut to 300 bytes. It's left out when
-nothing clean is left.
+printed, with the user information cut from every URL in it, escape sequences
+and format characters removed, and cut to 300 bytes. It's left out when that
+leaves nothing, or leaves a line that still holds a control character.
 
 ## Reserved kinds
 
