@@ -191,8 +191,93 @@ process tree, with no network and no download.
 
 **Complexity**: testable
 
-### Step 3: every stop class is recorded, and anything unclear is recorded as can't tell
-Each stop class, gone included (gone through step 2's `removal.ReadLiveness`), is read from state.json, step 2's transcript tail reader and the daemon log, with sources that disagree, unknown values or an unreadable source or listing recorded as can't tell, and the class list, its mapping to the four states and each class's would-have action kept in one table in `internal/observe` that matches the design's and is the one place the record, `niwa observe` help and the docs cite.
+### Step 3: Every stop class is recorded, and anything unclear is recorded as can't tell
+
+**Goal**: The watcher gives every class the design names, not only working
+and finished. Each pass reads, beside the listing: the job's `state.json`
+through `internal/jobstate` (whether the job entry exists, and `needsAsk`,
+which splits a turn that ended waiting on someone into asked and idle); the
+transcript tail, which step 2's reader now also reads for the runner's
+rate-limit and request-error lines; and the runner's daemon log, through a
+new follower in `internal/observe/sources` that keeps each watched job's
+last settle, retire or claim. The watcher's Trees hook carries
+`removal.ReadLiveness`'s verdict beside the tree, and whether a row's pid is
+still in the pass's process listing, so gone and process died come from the
+same one reading per session that step 2 takes. Anything the sources don't
+settle is can't tell, with a reason naming what fell short. The class list,
+each class's koto-derived state and its would-have action stay in the one
+table in `internal/observe/classes.go`; the record's session line carries
+the state from it, and `niwa observe` help and a new guide print the table
+rendered from it.
+
+**Acceptance Criteria**:
+
+- [ ] A row with a live process is recorded as working (status busy, state
+  working), waiting on a permission prompt (`waitingFor` permission prompt
+  or sandbox request), waiting on a question dialog (input needed, dialog
+  open or goal proposal), or turn ended waiting on someone, asked or idle
+  (status idle, no `waitingFor`, split by whether the job's `state.json`
+  carries `needsAsk`).
+- [ ] A row with no live process and a quiet tree is recorded as stopped by
+  a usage limit (the transcript's last turn is the runner's `rate_limit`
+  error line), stopped by a failed request (a `server_error`,
+  `invalid_request` or `authentication_failed` line), stopped on purpose
+  (the daemon log settles the job `killed`), retired by the runner (the log
+  retires the job, then settles it `done`), process died (the log settles it
+  `crashed`, or the row's pid is in no process of the pass's listing), or
+  finished (state done, a clean turn end, and no settle but a plain `done`).
+- [ ] A session with no row, no job entry, a gone verdict from
+  `removal.ReadLiveness` and a quiet tree is recorded as gone, and its marker
+  is removed as a finished session's is. The verdict reaches the watcher in
+  the value the Trees hook returns per session; nothing calls removal a
+  second time for it.
+- [ ] Each of these is recorded as can't tell, with its own reason and a
+  test: sources that disagree (a busy row whose state isn't working, an idle
+  row with a `waitingFor`, no row while the job entry still exists, a kill, a
+  retire or a crash in the daemon log while the transcript ends on an error
+  line); an unknown value (`waitingFor`, status, a transcript error kind, a
+  settle reason); an unreadable source (the listing, `state.json`, the
+  transcript, the daemon log, the process listing, removal's verdict); a job
+  the daemon log shows retiring, or claimed again with no settle after; and a
+  removal verdict of live for a session with no row.
+- [ ] The class table in `internal/observe` still matches the design's class
+  list, mapping and would-have actions; each session line carries the
+  class's koto-derived state from it; `niwa observe` help and
+  `docs/guides/session-watcher.md` print the table rendered from it, and a
+  test fails when either differs from the rendering.
+- [ ] The watcher still acts on nothing: step 1's import test and exec
+  allowlist pass with no edit, and the daemon log follower only reads (no
+  symlink, a regular file the user owns, a byte cap per pass and a line cap)
+  and keeps only lines naming a watched job. Reap's unit tests and
+  `reap-*.feature` scenarios pass with no test file changed.
+
+**Check**: Run `go test ./internal/observe/... ./internal/cli/...` and see
+the classifier's tests cover every class and every can't tell reason above,
+the follower's tests read a captured daemon log, and the help and guide
+drift tests pass. Then run `make test-functional` and see the new scenarios
+in `test/functional/features/session-watcher-classes.feature` pass: a
+session the fake listing shows waiting on a permission prompt is recorded so
+with would-have `unstick-dialog`; one whose job the daemon log settles
+`killed` is stopped on purpose with `leave-alone`; one whose transcript ends
+on a rate-limit line is stopped by a usage limit; one deleted from the Agent
+View is gone and loses its marker; and an unreadable daemon log makes a
+stopped session can't tell. The existing `observe.feature`,
+`session-watcher-finished.feature` and `reap-*.feature` scenarios pass in the
+same run. The fakes are local scripts and files, with no network.
+
+**Dependencies**: Step 2
+
+**Files**: `internal/observe/classes.go`, `internal/observe/classify.go`,
+`internal/observe/watcher.go`, `internal/observe/record.go`,
+`internal/observe/sources/transcript.go`,
+`internal/observe/sources/daemonlog.go`, `internal/cli/observe.go`,
+`docs/guides/session-watcher.md`, `docs/designs/DESIGN-session-watcher.md`,
+`test/functional/features/session-watcher-classes.feature`,
+`test/functional/observe_classes_steps_test.go`
+
+**Type**: code
+
+**Complexity**: testable
 
 ### Step 4: any niwa command restarts a killed watcher, and the watcher ends on its own
 After a kill, the next niwa command of any kind starts a new watcher, and the watcher exits after its last watched session is finished or gone.
