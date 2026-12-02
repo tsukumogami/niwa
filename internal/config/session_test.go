@@ -599,6 +599,30 @@ func TestDispatchProfileMarkerRefusedInDispatchEnv(t *testing.T) {
 	}
 }
 
+// TestDispatchModeRefusedInDispatchEnv: the dispatch mode is a name niwa sets
+// on every dispatch, so it is one of the launch settings env names and a
+// workspace that declares it in [session.dispatch_env], in either list,
+// doesn't load.
+func TestDispatchModeRefusedInDispatchEnv(t *testing.T) {
+	if !slices.Contains(LaunchSettingsEnvNames, DispatchModeEnv) || DispatchModeEnv != "NIWA_DISPATCH_MODE" {
+		t.Fatalf("LaunchSettingsEnvNames = %v, want it to hold NIWA_DISPATCH_MODE", LaunchSettingsEnvNames)
+	}
+	if err := ValidateSessionEnvName(DispatchModeEnv); err == nil {
+		t.Fatal("ValidateSessionEnvName accepted NIWA_DISPATCH_MODE")
+	}
+	for _, list := range []string{"passthrough", "unset"} {
+		t.Run(list, func(t *testing.T) {
+			_, err := Parse([]byte(sessionConfigWith(fmt.Sprintf("[session.dispatch_env]\n%s = [\"NIWA_DISPATCH_MODE\"]\n", list))))
+			if err == nil {
+				t.Fatal("loaded without complaint")
+			}
+			if !strings.Contains(err.Error(), "NIWA_DISPATCH_MODE") {
+				t.Errorf("the error does not name the entry: %v", err)
+			}
+		})
+	}
+}
+
 // TestValidProfileName: the recorded-name check accepts exactly the names
 // config load accepts.
 func TestValidProfileName(t *testing.T) {

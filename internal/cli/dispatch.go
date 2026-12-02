@@ -33,6 +33,7 @@ func init() {
 	dispatchCmd.Flags().StringVar(&dispatchEnvironment, "environment", "", `a JSON file, or "-" for standard input, holding {"path": [...], "plugin_dirs": [...]}: absolute directories put first on the worker's PATH, and plugin directories the worker loads. Both are kept on resume and retask. Anything in the document niwa can't use refuses the dispatch before anything is created`)
 	dispatchCmd.Flags().StringVar(&dispatchProfile, "profile", "", dispatchProfileFlagUsage)
 	dispatchCmd.Flags().BoolVar(&dispatchNoProfile, "no-profile", false, dispatchNoProfileFlagUsage)
+	dispatchCmd.Flags().BoolVar(&dispatchMarkInteractive, "interactive", false, dispatchInteractiveFlagUsage)
 	dispatchCmd.Flags().StringVar(&dispatchSkill, "skill", "", "the skill the brief asks the worker to run, as <plugin>:<name>, recorded as the dispatch's requested skill on the worker's telemetry; without it none is recorded")
 	dispatchCmd.Flags().StringVarP(&dispatchName, "name", "n", "", "optional display name for the session, sanitized into a slug. The session name is the slug plus the instance's random suffix (<slug>-<id>), and the instance is <config>+<slug>-<id>; with no name the instance is <config>+-<id> and no session name is forwarded -- '+' always marks the end of the config name. An agent with no display-name flag gets no session name, though the slug still names the instance")
 	dispatchCmd.Flags().StringVar(&dispatchModel, "model", "", dispatchModelFlagHelp())
@@ -78,6 +79,12 @@ var (
 	dispatchHarness        string
 	dispatchDetach         bool
 	dispatchParallel       int
+	// dispatchMarkInteractive is --interactive: the worker is a session a
+	// person will talk to, carried to it as NIWA_DISPATCH_MODE=interactive.
+	// Without it every dispatch carries NIWA_DISPATCH_MODE=auto. It has
+	// nothing to do with dispatchInteractive, which asks whether a prompt can
+	// be captured from this terminal.
+	dispatchMarkInteractive bool
 	// dispatchBrief and dispatchSkill feed the worker's lineage resource
 	// attributes (see dispatch_lineage.go): the brief file whose content
 	// digest identifies the brief, and the skill the brief asks for.
@@ -490,6 +497,17 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	}
 	if dispatchNoProfile && wsConfig != nil && wsConfig.Session.DefaultDispatchProfile != "" {
 		fmt.Fprintln(cmd.ErrOrStderr(), noProfileSkippedDefaultLine(wsConfig.Session.DefaultDispatchProfile))
+	}
+
+	// (2d'') --interactive rides the launch settings env, the one channel
+	// measured to reach the worker's hooks, so an agent whose plan takes no
+	// settings document can't carry it. It refuses before anything is
+	// provisioned, as --profile does for an agent with no profile support,
+	// rather than launch a worker whose mark was silently dropped. It is
+	// independent of --profile and --detach.
+	workerMode, err := resolveDispatchMode(dispatchMarkInteractive, spec, dispatchedAgent)
+	if err != nil {
+		return fmt.Errorf("niwa: error: %w", err)
 	}
 
 	// (2e) Resolve the dispatch's authority level and named grant, and read
@@ -1080,6 +1098,9 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		ReapKey:     dispatchID,
 		DispatchID:  dispatchID,
 		Workspace:   identityWorkspace,
+		// The dispatch mode, interactive or auto, is set on every dispatch,
+		// in both halves.
+		Mode: workerMode,
 		// A profile's env values and its marker ride the env shape, so they
 		// reach the settings env block and the process environment alike,
 		// except the compaction window, which goes in the settings env block
@@ -1395,6 +1416,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		DispatchID:      dispatchID,
 		ParentSessionID: parentSessionID,
 		DispatchProfile: profile.Name,
+		DispatchMode:    workerMode,
 		// The same boolean that gates the audit line at (12a), so the record
 		// and the line can never disagree about this session.
 		AcceptsSessionMessages: inboundApplied,
@@ -1437,6 +1459,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		Settings:        launchDoc,
 		Env:             launchEnvValues(baseEnv, envShape),
 		DispatchProfile: profile.Name,
+		DispatchMode:    workerMode,
 	}
 	// The record keeps each directory as the caller wrote it, and the PATH
 	// the worker would have had without them, so a resume can rebuild and

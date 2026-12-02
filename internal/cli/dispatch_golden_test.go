@@ -244,6 +244,7 @@ var dispatchRefusalPaths = []dispatchRefusalPath{
 	{where: "launch declaration", wording: "niwa: error: %w", why: "every agent resolution accepts has a launch declaration, so the lookup can't fail"},
 	{where: "launch declaration", wording: "niwa: error: niwa dispatch cannot launch a background worker for the %q agent. %s %s, or open a session yourself and run the task there", why: "every agent niwa knows declares the launch implemented; reaching it needs a substituted declaration"},
 	{where: "dispatch profile", wording: "niwa: error: %w", why: "quotes the profile resolver's errors, which need a workspace that declares profiles"},
+	{where: "interactive mark", wording: "niwa: error: %w", why: "quotes resolveDispatchMode's refusal of --interactive for an agent whose launch takes no settings document; TestDispatchInteractive_RefusedWithoutSettingsEnv pins its text and that nothing is provisioned"},
 	{where: "authority", wording: "niwa: error: <each authority refusal line>", golden: "authority_refused"},
 	{where: "agent binary", wording: "niwa: error: %s binary not found in PATH; install it before dispatching", golden: "binary_missing"},
 	{where: "prompt capture", wording: "niwa: error: no prompt given and this is not an interactive terminal; pass the prompt as an argument: niwa dispatch \"<task>\"", golden: "no_prompt_no_terminal"},

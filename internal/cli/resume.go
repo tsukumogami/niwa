@@ -571,6 +571,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 		// The record's profile, checked against the current config above, so
 		// a mapping rewritten after a reap still shows what the worker runs.
 		DispatchProfile: rec.DispatchProfile,
+		DispatchMode:    rec.DispatchMode,
 		Created:         time.Now().UTC(),
 	}
 	prev, prevErr := workspace.ReadSessionMapping(root, rec.SessionID)
@@ -850,15 +851,18 @@ func validateLaunchRecord(rec workspace.LaunchRecord, spec agentplan.LaunchSpec,
 	if err := checkRecordedLaunchEnvironment(rec.Environment); err != nil {
 		return recordFieldError("launch environment", err)
 	}
+	if rec.DispatchMode != "" && !config.ValidDispatchMode(rec.DispatchMode) {
+		return recordFieldError("dispatch mode", fmt.Errorf("dispatch mode %q is neither %q nor %q", rec.DispatchMode, config.DispatchModeInteractive, config.DispatchModeAuto))
+	}
 	launchPath := recordedLaunchPath(rec)
 	allowed := func(name string) bool {
 		return slices.Contains(config.LaunchSettingsEnvNames, name) || slices.Contains(passthrough, name)
 	}
-	if err := checkResumeEnv(rec.Env, allowed, profile, launchPath, false); err != nil {
+	if err := checkResumeEnv(rec.Env, allowed, profile, rec.DispatchMode, launchPath, false); err != nil {
 		return recordFieldError("environment", err)
 	}
 	if rec.Settings != "" {
-		if err := checkResumeSettings(rec.Settings, allowed, profile, launchPath); err != nil {
+		if err := checkResumeSettings(rec.Settings, allowed, profile, rec.DispatchMode, launchPath); err != nil {
 			return recordFieldError("settings document", fmt.Errorf("settings: %w", err))
 		}
 	} else if profile.Name != "" {
@@ -938,7 +942,12 @@ func recordedPluginDirs(rec workspace.LaunchRecord) []string {
 // recorded base PATH. Nothing else stands in for it, neither an added tail
 // nor a passthrough declaration. With launchPath empty PATH is checked like
 // any other name.
-func checkResumeEnv(env map[string]string, allowed func(string) bool, profile dispatchLaunchProfile, launchPath string, inSettings bool) error {
+//
+// The dispatch mode is admitted only as the record's mode says: equal to it,
+// and present, when the record has one; refused whatever its value when the
+// record has none, which is a record written before dispatch set the mode. A
+// planted or edited mark never reaches a resumed worker.
+func checkResumeEnv(env map[string]string, allowed func(string) bool, profile dispatchLaunchProfile, mode, launchPath string, inSettings bool) error {
 	names := make([]string, 0, len(env))
 	for n := range env {
 		names = append(names, n)
@@ -960,6 +969,13 @@ func checkResumeEnv(env map[string]string, allowed func(string) bool, profile di
 			}
 			if err := config.ValidateAutoCompactWindow(v); err != nil {
 				return fmt.Errorf("environment variable %s is %q, which is %v", n, v, err)
+			}
+		case n == config.DispatchModeEnv:
+			if mode == "" {
+				return fmt.Errorf("environment variable %s is set, but the record holds no dispatch mode", n)
+			}
+			if v != mode {
+				return fmt.Errorf("environment variable %s is %q, but the record's dispatch mode is %q", n, v, mode)
 			}
 		case n == config.DispatchProfileEnv:
 			if profile.Name == "" {
@@ -989,6 +1005,9 @@ func checkResumeEnv(env map[string]string, allowed func(string) bool, profile di
 			return fmt.Errorf("environment variable %s holds a control character", n)
 		}
 	}
+	if _, ok := env[config.DispatchModeEnv]; mode != "" && !ok {
+		return fmt.Errorf("the record's dispatch mode is %q, but environment variable %s isn't set", mode, config.DispatchModeEnv)
+	}
 	if profile.Name == "" {
 		return nil
 	}
@@ -1014,7 +1033,7 @@ func checkResumeEnv(env map[string]string, allowed func(string) bool, profile di
 // names in the tool-name grammar equal to the profile's drop_tools, and each
 // other key equal to the profile's value. With the zero profile none of them
 // is admitted.
-func checkResumeSettings(doc string, allowed func(string) bool, profile dispatchLaunchProfile, launchPath string) error {
+func checkResumeSettings(doc string, allowed func(string) bool, profile dispatchLaunchProfile, mode, launchPath string) error {
 	dec := json.NewDecoder(strings.NewReader(doc))
 	var keys map[string]json.RawMessage
 	if err := dec.Decode(&keys); err != nil {
@@ -1061,7 +1080,7 @@ func checkResumeSettings(doc string, allowed func(string) bool, profile dispatch
 			if err := json.Unmarshal(raw, &env); err != nil {
 				return errors.New("env must be an object of string values")
 			}
-			if err := checkResumeEnv(env, allowed, profile, launchPath, true); err != nil {
+			if err := checkResumeEnv(env, allowed, profile, mode, launchPath, true); err != nil {
 				return err
 			}
 		case profilePermissionsKey:
@@ -1080,6 +1099,9 @@ func checkResumeSettings(doc string, allowed func(string) bool, profile dispatch
 				return fmt.Errorf("key %q differs from what dispatch profile %q sets now", k, profile.Name)
 			}
 		}
+	}
+	if _, ok := keys["env"]; mode != "" && !ok {
+		return fmt.Errorf("the record's dispatch mode is %q, but the document has no env object to carry %s", mode, config.DispatchModeEnv)
 	}
 	if profile.Name == "" {
 		return nil

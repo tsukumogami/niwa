@@ -127,6 +127,12 @@ niwa dispatch "Read <abs-path-to-brief> for your complete task brief, then imple
 - **`--skill <plugin>:<name>`** (when it applies) names the skill the brief asks the worker to
   run, such as `--skill shirabe:work-on`, and is recorded as the dispatch's requested skill.
   Pass it only when the brief names one; leave it out otherwise rather than guessing.
+- **`--interactive`** (when it applies) marks the worker as a session a person will talk to.
+  Pass it when the user says they'll talk to the worker themselves: attach to it, answer its
+  questions, or steer it as it goes. Leave it out otherwise, including for every unit of a
+  fan-out nobody will sit with. It works with `--detach`, `--model` and any profile; niwa
+  refuses it for an agent that can't carry it, before anything is created, so drop the flag
+  and dispatch again if that happens.
 - Pass the brief's absolute path in the prompt and keep the inline summary short. The prompt
   rides a single argv element and is never passed through a shell, so quoting and
   metacharacters are not a hazard.

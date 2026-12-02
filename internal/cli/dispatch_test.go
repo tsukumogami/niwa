@@ -203,6 +203,9 @@ func resetDispatchFlags(t *testing.T) {
 	prevEnvironment := dispatchEnvironment
 	dispatchEnvironment = ""
 	t.Cleanup(func() { dispatchEnvironment = prevEnvironment })
+	prevMarkInteractive := dispatchMarkInteractive
+	dispatchMarkInteractive = false
+	t.Cleanup(func() { dispatchMarkInteractive = prevMarkInteractive })
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
