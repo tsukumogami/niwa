@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -31,6 +32,55 @@ func WithDisposableGit(ctx context.Context) context.Context {
 func disposableGit(ctx context.Context) bool {
 	marked, _ := ctx.Value(disposableGitKey{}).(bool)
 	return marked
+}
+
+// unattendedGitKey is the context key WithUnattendedGit sets.
+type unattendedGitKey struct{}
+
+// Unattended is the environment a run nobody watches pins on every git
+// process it starts. Set holds NAME=value entries that replace whatever the
+// process would otherwise get under those names; Unset holds names removed
+// from it. workspace.WithUnattendedGit builds it once per run and sets it
+// here as well as in its own package.
+type Unattended struct {
+	Set   []string
+	Unset []string
+}
+
+// Apply returns environ with every name in u.Set and u.Unset removed and
+// u.Set appended, so u's values win whatever environ held.
+func (u Unattended) Apply(environ []string) []string {
+	drop := map[string]bool{}
+	for _, kv := range u.Set {
+		name, _, _ := strings.Cut(kv, "=")
+		drop[name] = true
+	}
+	for _, name := range u.Unset {
+		drop[name] = true
+	}
+	out := make([]string, 0, len(environ)+len(u.Set))
+	for _, kv := range environ {
+		name, _, _ := strings.Cut(kv, "=")
+		if drop[name] {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, u.Set...)
+}
+
+// WithUnattendedGit returns ctx marked so that every git process a mirror
+// call starts under it gets u applied to its environment and the null
+// device as standard input when the call sends it nothing.
+func WithUnattendedGit(ctx context.Context, u Unattended) context.Context {
+	return context.WithValue(ctx, unattendedGitKey{}, u)
+}
+
+// unattendedGit returns the settings WithUnattendedGit put on ctx, and
+// whether it put any.
+func unattendedGit(ctx context.Context) (Unattended, bool) {
+	u, ok := ctx.Value(unattendedGitKey{}).(Unattended)
+	return u, ok
 }
 
 // gitKillDelay is how long a cancelled git process group has to end on

@@ -480,6 +480,12 @@ type pipelineOpts struct {
 	// caller but niwa workspace make. It is called only from the goroutine
 	// running the pipeline.
 	progress ProgressSink
+	// withholdTrust is CreateOptions.WithholdTrust: the run turns
+	// trust_instances off in its effective config, which withholds the
+	// repository MCP approvals and the Claude trust write, and skips
+	// directory trust delivery. False for every caller but niwa workspace
+	// make.
+	withholdTrust bool
 }
 
 // pipelineResult holds the outputs of the shared pipeline.
@@ -715,6 +721,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		configSourceURL:      a.ConfigSourceURL,
 		disclosedNotices:     initDisclosedNotices,
 		progress:             opts.Progress,
+		withholdTrust:        opts.WithholdTrust,
 	})
 	if err != nil {
 		_ = os.RemoveAll(instanceRoot)
@@ -769,8 +776,9 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	// to withdraw it. A new instance has no earlier grant, and initState is
 	// the workspace root's state, whose grant (if any) names the root's key,
 	// not this instance's. With leave_user_config on nothing is written.
+	// WithholdTrust writes nothing either.
 	trust := carriedClaudeTrust(nil)
-	if !result.leaveUserConfig {
+	if !result.leaveUserConfig && !opts.WithholdTrust {
 		trust = a.deliverClaudeTrust(instanceRoot, result.trustInstances, result.claudeTrustRepos, nil)
 	}
 	result.warnings = append(result.warnings, trust.warnings...)
@@ -1790,6 +1798,9 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	if err != nil {
 		return nil, err
 	}
+	if opts.withholdTrust {
+		effectiveCfg = withTrustWithheld(effectiveCfg)
+	}
 
 	// Post-merge required/recommended enforcement. This is the single
 	// place fatality is decided: the resolver marks shortfalls rather
@@ -2395,7 +2406,11 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 			claudeTrustRepos = append(claudeTrustRepos, filepath.ToSlash(filepath.Join(cr.Group, cr.Repo.Name)))
 		}
 	}
-	trustKeys, procErr := a.deliverDirectoryTrust(repoRoots, opts.existingState, &allWarnings)
+	var trustKeys []string
+	var procErr error
+	if !opts.withholdTrust {
+		trustKeys, procErr = a.deliverDirectoryTrust(repoRoots, opts.existingState, &allWarnings)
+	}
 
 	// Step 6.5b: Deliver niwa's own plugin, for whichever agents the contract
 	// declares it implemented for. It runs after the root skills delivery
@@ -3698,7 +3713,11 @@ func (a *Applier) cloneWorker(ctx context.Context, jobs <-chan cloneJob, results
 		if job.announce {
 			results <- cloneResult{name: job.cr.Repo.Name, started: true}
 		}
-		cloned, retries, _, fallback, err := a.cloneNew(ctx, job, noop)
+		// An unattended run bounds each clone, so one that never finishes
+		// fails as a clone instead of holding the run.
+		cloneCtx, cancelClone := unattendedCloneContext(ctx)
+		cloned, retries, _, fallback, err := a.cloneNew(cloneCtx, job, noop)
+		cancelClone()
 		if err != nil {
 			results <- cloneResult{
 				name:      job.cr.Repo.Name,

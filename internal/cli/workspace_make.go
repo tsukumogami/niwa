@@ -121,6 +121,14 @@ func (e *makeFailure) Unwrap() error { return e.err }
 // RefusalReason is always failed.
 func (e *makeFailure) RefusalReason() string { return clidoc.ReasonFailed }
 
+// makeFailureDetail is the refusal detail of every make failure. The error
+// can carry what git or another child printed, which must not reach a field
+// a program parses; standard error still has the whole message.
+const makeFailureDetail = "the run stopped at the step the last step-finished line names; standard error says why"
+
+// RefusalDetail is the fixed makeFailureDetail, never the error's text.
+func (e *makeFailure) RefusalDetail() string { return makeFailureDetail }
+
 // checkWorkspaceMakeArgs refuses a wrong command line. Every refusal here is
 // a usage error, which prints no document.
 func checkWorkspaceMakeArgs(args, specs []string) error {
@@ -213,7 +221,12 @@ func makeWorkspace(cmd *cobra.Command, sink progressSink, out io.Writer, jsonOut
 // registry entry it writes. It returns the instance's path.
 func runClaimedMake(cmd *cobra.Command, sink progressSink, rb *makeRollback, globalCfg *config.GlobalConfig, name string, repos []workspace.ListedRepo) (string, error) {
 	root := rb.root
-	ctx := contextOrBackground(cmd.Context())
+	// A program started this run and nobody is there to answer: every git
+	// process and plugin command it starts runs with the unattended settings
+	// (no prompt, the null device as standard input, an askpass that always
+	// fails), each clone has a deadline, and each git process stops with its
+	// whole process group.
+	ctx := workspace.WithUnattendedGit(workspace.WithDisposableGit(contextOrBackground(cmd.Context())))
 	niwaDir := filepath.Join(root, workspace.StateDir)
 	configPath := filepath.Join(niwaDir, workspace.WorkspaceConfigFile)
 
@@ -254,6 +267,9 @@ func runClaimedMake(cmd *cobra.Command, sink progressSink, rb *makeRollback, glo
 	configureDeveloperHome(applier)
 	defer wireKeyReport(applier, cmd.ErrOrStderr())()
 	configurePluginAutoInstall(applier, false)
+	applier.PrewarmDeclaredPlugins = func(instanceRoot string, r *workspace.Reporter, skipInstall bool) {
+		prewarmDeclaredPluginsWith(ctx, instanceRoot, r, skipInstall)
+	}
 	applier.CloneWorkers = globalCfg.CloneWorkers()
 	if gDir, gErr := config.GlobalConfigDir(); gErr == nil {
 		applier.GlobalConfigDir = gDir
@@ -272,10 +288,11 @@ func runClaimedMake(cmd *cobra.Command, sink progressSink, rb *makeRollback, glo
 
 	// CreateWith makes the instance directory and, refreshing the
 	// configuration snapshot, the lock file beside .niwa. Each is the run's
-	// only when it isn't there yet.
+	// only when it isn't there yet. A program listed the repositories, so
+	// the run trusts none of them, whatever trust_instances says.
 	rb.addTreeIfAbsent(filepath.Join(root, name))
 	rb.addFileIfAbsent(config.SnapshotLockPath(niwaDir))
-	outcome, err := applier.CreateWith(ctx, result.Config, niwaDir, root, name, workspace.CreateOptions{Progress: sink})
+	outcome, err := applier.CreateWith(ctx, result.Config, niwaDir, root, name, workspace.CreateOptions{Progress: sink, WithholdTrust: true})
 	if err != nil {
 		return "", err
 	}

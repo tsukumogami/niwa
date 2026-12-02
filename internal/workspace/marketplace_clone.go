@@ -383,7 +383,11 @@ func managedGit(ctx context.Context, dir string, args ...string) (string, error)
 		args = append([]string{"-C", dir}, args...)
 	}
 	cmd := gitCommand(ctx, args...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	// A marked context already gave the command an environment with prompts
+	// off, an unattended run's settings among it; keep that one.
+	if cmd.Env == nil {
+		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	}
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

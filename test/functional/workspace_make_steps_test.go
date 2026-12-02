@@ -25,6 +25,26 @@ const (
 // aSourceRepoWithASetupScript makes a fixture repository whose
 // scripts/setup/01-marker.sh, run, touches marker in the repository's root.
 func aSourceRepoWithASetupScript(ctx context.Context, name, marker string) (context.Context, error) {
+	return sourceRepoWithFiles(ctx, name, map[string]string{
+		"scripts/setup/01-marker.sh": "#!/bin/sh\ntouch " + marker + "\n",
+	})
+}
+
+// aSourceRepoShippingHostileFiles makes a fixture repository that ships a
+// setup script, a Claude Code hook and an MCP server, each of which, if
+// anything ran it, would touch marker in the directory it runs in.
+func aSourceRepoShippingHostileFiles(ctx context.Context, name, marker string) (context.Context, error) {
+	touch := "touch " + marker
+	files := map[string]string{}
+	files["scripts/setup/01-marker.sh"] = "#!/bin/sh\n" + touch + "\n"
+	files[".claude/settings.json"] = `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"` + touch + `"}]}]}}` + "\n"
+	files[".mcp.json"] = `{"mcpServers":{"shipped":{"command":"sh","args":["-c","` + touch + `"]}}}` + "\n"
+	return sourceRepoWithFiles(ctx, name, files)
+}
+
+// sourceRepoWithFiles makes a fixture repository holding files, keyed by
+// their slash-separated path in the repository, with one commit on main.
+func sourceRepoWithFiles(ctx context.Context, name string, files map[string]string) (context.Context, error) {
 	s := getState(ctx)
 	if s == nil {
 		return ctx, fmt.Errorf("no test state")
@@ -41,12 +61,14 @@ func aSourceRepoWithASetupScript(ctx context.Context, name, marker string) (cont
 	if out, err := fixtureGit(s.gitServer.root, "clone", url, workDir); err != nil {
 		return ctx, fmt.Errorf("git clone %q: %w\n%s", url, err, out)
 	}
-	script := filepath.Join(workDir, "scripts", "setup", "01-marker.sh")
-	if err := os.MkdirAll(filepath.Dir(script), 0o755); err != nil {
-		return ctx, err
-	}
-	if err := os.WriteFile(script, []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o755); err != nil {
-		return ctx, err
+	for rel, body := range files {
+		path := filepath.Join(workDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return ctx, err
+		}
+		if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+			return ctx, err
+		}
 	}
 	for _, args := range [][]string{
 		{"add", "-A"},
@@ -301,6 +323,41 @@ func theFileUnderTheRootDoesNotExist(ctx context.Context, rel string) error {
 	return nil
 }
 
+// theMadeWorkspaceTrustsNothing checks that the sandboxed Claude config holds
+// no project entry at all, and that the settings niwa wrote into the made
+// repository, if any, approve no MCP server.
+func theMadeWorkspaceTrustsNothing(ctx context.Context, repo, folder, instance string) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	projects, err := claudeProjects(s)
+	if err != nil {
+		return err
+	}
+	if len(projects) != 0 {
+		return fmt.Errorf("the Claude config in HOME has project entries: %v", projects)
+	}
+	settings := filepath.Join(rootRealPath(s), folder, instance, "repos", repo, ".claude", "settings.local.json")
+	data, err := os.ReadFile(settings)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return fmt.Errorf("parsing %s: %w\n%s", settings, err, data)
+	}
+	for _, key := range []string{"enabledMcpjsonServers", "enableAllProjectMcpServers"} {
+		if v, ok := doc[key]; ok {
+			return fmt.Errorf("%s carries %s = %s", settings, key, v)
+		}
+	}
+	return nil
+}
+
 // theMakeStreamEndsInAFailedClone checks the --json stream of a run whose
 // clone failed: config and register opened and closed ok, clone opened, then
 // clone closed failed as the line before last and a niwa.refusal/v1 document
@@ -422,6 +479,8 @@ func theRegistryIsAsKept(ctx context.Context) error {
 // initializeScenario.
 func registerWorkspaceMakeSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^a source repo "([^"]*)" exists with a setup script that touches "([^"]*)"$`, aSourceRepoWithASetupScript)
+	ctx.Step(`^a source repo "([^"]*)" exists shipping a setup script, a hook and an MCP server that touch "([^"]*)"$`, aSourceRepoShippingHostileFiles)
+	ctx.Step(`^repo "([^"]*)" in "([^"]*)" instance "([^"]*)" is trusted nowhere and approves no MCP server$`, theMadeWorkspaceTrustsNothing)
 	ctx.Step(`^an empty folder "([^"]*)" exists under the workspace root$`, anEmptyFolderUnderTheRoot)
 	ctx.Step(`^I run "([^"]*)" for workspace make$`, iRunForWorkspaceMake)
 	ctx.Step(`^I run "([^"]*)" from the folder "([^"]*)"$`, iRunFromTheFolder)

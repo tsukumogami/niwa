@@ -603,7 +603,9 @@ error at all.
 A refusal from `workspace make` or `workspace retry` found before any work is
 the only line on standard output. One found after work started gives `failed`
 and comes after the progress lines; the `step-finished` line with `result`
-`failed` just before it names the step.
+`failed` just before it names the step. From `workspace make` its `detail` is a
+fixed sentence, never what git or another program printed; standard error
+carries the message.
 
 Before `workspace make` prints that `failed` refusal, it takes back what the
 run made: the instance directory, `.niwa`, the files it wrote at the workspace

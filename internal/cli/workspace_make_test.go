@@ -481,6 +481,8 @@ func TestWorkspaceMakeFailsWhenTheRegistryCantBeWritten(t *testing.T) {
 	}
 	if doc := decodeRefusal(t, []byte(lines[len(lines)-1]+"\n")); doc.Reason != clidoc.ReasonFailed || doc.Command != verbWorkspaceMake {
 		t.Errorf("refusal = %+v, want failed from workspace make", doc)
+	} else if doc.Detail != makeFailureDetail {
+		t.Errorf("refusal detail = %q, want the fixed %q, never the error's text", doc.Detail, makeFailureDetail)
 	}
 	if _, err := os.Lstat(folder); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the rollback left %s behind: %v", folder, entriesOf(t, folder))

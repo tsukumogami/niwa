@@ -27,6 +27,19 @@ Feature: niwa workspace make makes a workspace from a repository list
     And the output contains "acme"
 
   @critical
+  Scenario: make runs nothing a listed repository ships and trusts nothing in it
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "shipped" exists shipping a setup script, a hook and an MCP server that touch "ran"
+    When I run "niwa workspace make --json --repo {repo:shipped} acme {root}/made" for workspace make
+    Then the exit code is 0
+    And the make stream for repos "shipped" ends with workspace "acme" in "made"
+    And nothing exists at "made/acme/repos/shipped/ran" under the workspace root
+    And nothing exists at "made/acme/ran" under the workspace root
+    And nothing exists at "made/ran" under the workspace root
+    And repo "shipped" in "made" instance "acme" is trusted nowhere and approves no MCP server
+
+  @critical
   Scenario: make without --json uses an empty folder and prints nothing on standard output
     Given a clean niwa environment
     And a local git server is set up

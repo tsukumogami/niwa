@@ -35,6 +35,11 @@ type CreateOptions struct {
 	// and the content step's start. The caller reports the steps before
 	// and the content step's finish.
 	Progress ProgressSink
+	// WithholdTrust makes the run write no Claude Code trust entry for the
+	// instance or any repository and approve no MCP server, whatever
+	// [claude] trust_instances says in any configuration layer. A run for a
+	// program, whose repositories nobody has looked at, sets it.
+	WithholdTrust bool
 }
 
 // CreateOutcome is what CreateWith made.
