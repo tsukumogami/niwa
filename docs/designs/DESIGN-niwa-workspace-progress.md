@@ -559,9 +559,10 @@ Key assumptions:
 - git's wording for the cases below is stable across supported versions; tests
   pin each marker against real git output from local fixtures and a local HTTPS
   server.
-- With `GIT_ASKPASS` pointing at a helper that answers nothing, a credential
+- With `GIT_ASKPASS` pointing at a program that always fails, a credential
   prompt fails instead of waiting, and git's credential helpers still run first.
-  An empty answer makes the server refuse, which classifies as `unreachable`.
+  git then stops with `could not read Username`, which classifies as
+  `unreachable`.
 
 #### Chosen: Classify the text the pipeline already keeps; run git under the disposable mark plus askpass suppression
 
@@ -594,14 +595,25 @@ The clone retry decision and its timing don't change on any path.
 Both new commands mark their context with `WithDisposableGit`, and a second
 mark, `WithUnattendedGit`, layered on it adds:
 
-- `SSH_ASKPASS_REQUIRE=never`, and `GIT_ASKPASS` and `SSH_ASKPASS` set to the
-  absolute path of the running niwa binary, which answers an empty string when
-  started in its askpass mode. Nothing is looked up through `PATH` and no
-  helper script is written to a shared temporary path.
+- `GIT_TERMINAL_PROMPT=0`, `SSH_ASKPASS_REQUIRE=never`, and `GIT_ASKPASS` and
+  `SSH_ASKPASS` set to the system's `false` at a fixed absolute path (the first
+  of `/usr/bin/false` and `/bin/false` that exists), so any askpass request
+  fails at once. `GIT_ASKPASS` outranks a user's `core.askPass`. Nothing is
+  looked up through `PATH`, no helper script is written, and niwa's own binary
+  has no askpass mode, so nothing changes in how niwa starts. When neither
+  path exists, `GIT_ASKPASS` and `SSH_ASKPASS` are removed from the child's
+  environment instead.
 - `GCM_INTERACTIVE=never`, so a credential manager that would open a dialog or
-  a browser fails instead.
-- `GIT_ALLOW_PROTOCOL=file:git:http:https:ssh`, so a setting in the caller's
-  environment can't re-enable `ext` or another remote helper.
+  a browser fails instead. Credential helpers still run: a helper that answers
+  without asking (a keychain, `gh`'s git credential helper) is how a person
+  grants access to an unattended run, so only the askpass program and the
+  terminal are cut off.
+- No protocol allowlist. The commands clone exactly the transports
+  `niwa create` clones, so a repository `create` can clone (a local path,
+  `file://`, a local mirror, a test fixture) never fails under `make` alone.
+  The `ext` transport and every `<helper>::` form stay out because the
+  `url-invalid` check refuses them before git sees the URL, and git's own
+  default policy refuses `ext`.
 - A deadline on each clone's context (ten minutes), so a hang ends as a failed
   clone instead of a stuck run. The PRD left a stall limit out of scope; the
   security review added one on the new path only, since an unattended run has
@@ -611,10 +623,10 @@ mark, `WithUnattendedGit`, layered on it adds:
   prompts and never forwards the user's agent to a host a program chose.
 
 Host key checking stays on, so an unknown SSH host fails rather than prompts,
-and a user's own `GIT_SSH_COMMAND` or `core.sshCommand` is left alone. The askpass
-mode is reached only when an environment marker niwa sets for its own children
-is present; it ignores its arguments and prints the empty answer and nothing
-else. Clones are never recursive, so no submodule URL is fetched. Neither
+and a user's own `GIT_SSH_COMMAND` or `core.sshCommand` is left alone: niwa
+reads `core.sshCommand` from the user's git configuration as well as the
+environment, because setting `GIT_SSH_COMMAND` would override it. The other
+settings above still apply when either is set. Clones are never recursive, so no submodule URL is fetched. Neither
 command reads standard input. Every child process the two commands start (git,
 mirror fetches, plugin prewarm, setup scripts) gets the null device as standard
 input and the unattended environment, and has its standard output sent to
@@ -962,9 +974,9 @@ marker table (Decision 4), and the `detail` scrubbing.
 
 **internal/workspace/gitproc.go (changed).** `WithUnattendedGit(ctx)`, layered
 on `WithDisposableGit`, adds the environment Decision 4 lists
-(`SSH_ASKPASS_REQUIRE=never`, askpass pointing at niwa's own binary,
-`GCM_INTERACTIVE=never`, `GIT_ALLOW_PROTOCOL`, the default `GIT_SSH_COMMAND`
-and the askpass marker), the null device as standard input, standard output
+(`GIT_TERMINAL_PROMPT=0`, `SSH_ASKPASS_REQUIRE=never`, askpass pointing at
+the system's `false`, `GCM_INTERACTIVE=never` and the default
+`GIT_SSH_COMMAND`), the null device as standard input, standard output
 sent to standard error, and the per-clone deadline. `gitCommand` reads it the
 way it reads the disposable mark; without the mark the command is unchanged.
 The same mark carries a flag `CloneWith` reads to put `--` before the URL.
@@ -976,10 +988,9 @@ mirror fetch on these paths can't prompt either. Plugin prewarm and marketplace
 clones take the mark from the context the same way. Without the mark nothing
 changes.
 
-**cmd/niwa askpass mode (changed).** Before command parsing, `main` checks for
-the askpass marker in its environment. When it's present, niwa prints an empty
-line and exits 0, reading no arguments and no configuration. Without the marker
-the binary behaves as today; there's no flag or subcommand for the mode.
+**cmd/niwa (unchanged).** niwa's own binary is never the askpass program, so
+`main` gains no mode and no check, and nothing changes in what runs when any
+other command, dispatch included, starts.
 
 **internal/clidoc (changed).** Constants for the two final kinds and the
 existing `KindCreateProgress`; the step, outcome and clone-reason sets with
@@ -1111,7 +1122,7 @@ Add the command, the generated configuration, every R4 refusal, the rollback
 record, `CreateWith` with the sink (no keep-going yet: a clone failure cancels
 the others as `niwa create` does and the run rolls back with `failed`), the
 JSON Lines and text sinks, `WithholdTrust`, and the unattended git environment
-with the askpass mode and the mirror step's share of it. In this phase a
+with the mirror step's share of it. In this phase a
 `repo-finished` line only ever says `cloned`: a failed clone ends the run with a
 refusal, so no reason word is printed until Phase 3. Record the before-change
 goldens for `niwa init`, `niwa create` and `niwa create --json` and the
@@ -1121,7 +1132,7 @@ phase is measured against them.
 Deliverables:
 - The make command, the two sinks, `CreateWith` with its `progress` and
   `withholdTrust` branches, `ScaffoldFromList`
-- `WithUnattendedGit`, the mirror step's use of it, and the askpass mode
+- `WithUnattendedGit` and the mirror step's use of it
 - Golden tests for the unchanged commands and a functional scenario for a
   successful stream
 - Tests that hostile input is refused (URL forms, credentials, names) and that
@@ -1188,12 +1199,12 @@ agent, read them outside niwa's control.
 ### Unattended runs
 
 Every child process on these paths gets the null device as standard input, no
-prompts and a fixed protocol allowlist. That covers clones, mirror fetches,
-plugin prewarm and marketplace clones; the mirror step builds its own
+prompts, and an askpass program that always fails. That covers clones, mirror
+fetches, plugin prewarm and marketplace clones; the mirror step builds its own
 environment (internal/mirror/git.go), so the settings are applied there
-explicitly. The askpass mode runs only when an environment marker niwa sets for
-its own children is present, answers an empty string, ignores its arguments and
-finds its path from `os.Executable`. Each clone has a ten-minute deadline, so
+explicitly. The askpass program is the system's `false` at a fixed absolute
+path, never one found through `PATH`. Credential helpers still answer, so
+access a person granted through a keychain or `gh` keeps working. Each clone has a ten-minute deadline, so
 the worst case for a run is the repository count over the worker count, times
 ten minutes.
 
