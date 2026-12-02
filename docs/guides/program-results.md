@@ -605,6 +605,17 @@ the only line on standard output. One found after work started gives `failed`
 and comes after the progress lines; the `step-finished` line with `result`
 `failed` just before it names the step.
 
+Before `workspace make` prints that `failed` refusal, it takes back what the
+run made: the instance directory, `.niwa`, the files it wrote at the workspace
+root, the folder itself when the run made it and nothing else is in it, and the
+registry entry. The registry gets back the bytes it held before the run when
+nothing else has written it since; otherwise only the entry comes out, and only
+while it still names the folder. Nothing else is touched: a file something else
+put in the folder during the run stays, and so does the folder, and when the
+folder is no longer the directory the run claimed (moved away, or replaced by a
+symlink) nothing in it is removed. Without `--json` the same refusals exit 1
+with the reason word at the end of the error line on standard error.
+
 `detail` is one line. A message niwa prints over several lines, such as the
 matches of an `ambiguous-target` refusal or the `claude stop` and `claude rm`
 commands of a `copy-left` one, has its lines joined with `; `.

@@ -277,6 +277,90 @@ func TestTheSyncCheckReportsADifference(t *testing.T) {
 	}
 }
 
+// refusalSection is the refusal kind's section, which holds the command list
+// and the request keys.
+const refusalSection = "### niwa.refusal/v1"
+
+// makeReasons are the reasons niwa workspace make refuses with before it
+// writes anything.
+var makeReasons = []string{
+	ReasonReposEmpty, ReasonNameInvalid, ReasonRepoNameInvalid, ReasonDerivedNameInvalid,
+	ReasonGroupNameInvalid, ReasonRepoNameDuplicate, ReasonDerivedNameDuplicate, ReasonURLEmpty,
+	ReasonURLCredentials, ReasonURLInvalid, ReasonFolderInvalid, ReasonFolderNotEmpty,
+	ReasonFolderInWorkspace, ReasonFolderInInstance, ReasonNameRegistered,
+}
+
+// makeRefusalGaps describes what the page lacks for workspace make's
+// refusals: the command in the refusal's command row, its request-keys row
+// naming name and folder, and a reason row for each of makeReasons that names
+// the command. refusal is the refusal section's lines, reasons the reason
+// section's.
+func makeRefusalGaps(refusal, reasons []string) []string {
+	var gaps []string
+	commandRow, keysRow := false, false
+	for _, l := range refusal {
+		if strings.HasPrefix(l, "| `command` |") && strings.Contains(l, "`workspace make`") {
+			commandRow = true
+		}
+		if strings.HasPrefix(l, "| `workspace make` |") && strings.Contains(l, "`name`") && strings.Contains(l, "`folder`") {
+			keysRow = true
+		}
+	}
+	if !commandRow {
+		gaps = append(gaps, "the refusal's command row doesn't list `workspace make`")
+	}
+	if !keysRow {
+		gaps = append(gaps, "the request keys have no `workspace make` row naming `name` and `folder`")
+	}
+	for _, r := range makeReasons {
+		found := false
+		for _, l := range reasons {
+			if strings.HasPrefix(l, "| `"+r+"` |") && strings.Contains(l, "workspace make") {
+				found = true
+			}
+		}
+		if !found {
+			gaps = append(gaps, fmt.Sprintf("no reason row for %s names workspace make", r))
+		}
+	}
+	return gaps
+}
+
+func TestPageDocumentsWorkspaceMakeRefusals(t *testing.T) {
+	page := readPage(t)
+	for _, gap := range makeRefusalGaps(pageSection(t, page, refusalSection), pageSection(t, page, reasonSection)) {
+		t.Error(gap)
+	}
+}
+
+// The check reports a removed command entry, request-keys row or reason row.
+func TestTheMakeRefusalCheckReportsAMissingRow(t *testing.T) {
+	page := readPage(t)
+	refusal := pageSection(t, page, refusalSection)
+	reasons := pageSection(t, page, reasonSection)
+	without := func(lines []string, prefix string) []string {
+		var out []string
+		for _, l := range lines {
+			if !strings.HasPrefix(l, prefix) {
+				out = append(out, l)
+			}
+		}
+		return out
+	}
+	for _, c := range []struct {
+		label            string
+		refusal, reasons []string
+	}{
+		{"command row", without(refusal, "| `command` |"), reasons},
+		{"request keys row", without(refusal, "| `workspace make` |"), reasons},
+		{"reason row", refusal, without(reasons, "| `"+ReasonFolderInInstance+"` |")},
+	} {
+		if gaps := makeRefusalGaps(c.refusal, c.reasons); len(gaps) != 1 {
+			t.Errorf("%s removed: reported %q, want one gap", c.label, gaps)
+		}
+	}
+}
+
 // The row-state section's words never reach the reason check: ok is on the
 // page as a row state and isn't a reason word.
 func TestRowStatesAreReadApartFromReasons(t *testing.T) {

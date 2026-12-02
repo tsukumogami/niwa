@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -80,13 +81,40 @@ func runWorkspaceMake(cmd *cobra.Command, args []string) error {
 	}
 
 	err := makeWorkspace(cmd, sink, out, jsonOut, name, folder, specs)
-	if err != nil {
-		if open := sink.OpenStep(); open != "" {
-			sink.StepFinished(open, false)
-		}
+	if err == nil {
+		return nil
 	}
-	return emitRefusalIfJSON(jsonOut, out, verbWorkspaceMake, request, err)
+	if open := sink.OpenStep(); open != "" {
+		sink.StepFinished(open, false)
+	}
+	err = emitRefusalIfJSON(jsonOut, out, verbWorkspaceMake, request, err)
+	reason, _ := refusalReasonAndDetail(err)
+	return &reasonLine{err: err, reason: reason}
 }
+
+// reasonLine is a make refusal whose human line ends with its reason word, so
+// standard error names the word the document carries under --json. Its
+// unwrapped error is the refusal itself, so the exit code doesn't change.
+type reasonLine struct {
+	err    error
+	reason string
+}
+
+func (e *reasonLine) Error() string { return e.err.Error() + " (" + e.reason + ")" }
+
+func (e *reasonLine) Unwrap() error { return e.err }
+
+// makeFailure is an error a make run met after it claimed its folder. Its
+// reason is failed whatever the error inside it says: the run had started
+// work, and the step-finished line before the refusal names where it stopped.
+type makeFailure struct{ err error }
+
+func (e *makeFailure) Error() string { return e.err.Error() }
+
+func (e *makeFailure) Unwrap() error { return e.err }
+
+// RefusalReason is always failed.
+func (e *makeFailure) RefusalReason() string { return clidoc.ReasonFailed }
 
 // checkWorkspaceMakeArgs refuses a wrong command line. Every refusal here is
 // a usage error, which prints no document.
@@ -113,9 +141,11 @@ func checkWorkspaceMakeArgs(args, specs []string) error {
 	return nil
 }
 
-// makeWorkspace runs the make: the list's checks, then the config, register,
-// clone and content steps, then the result. Every error it returns is the
-// refusal runWorkspaceMake reports.
+// makeWorkspace runs the make: the list's and the folder's checks, the
+// claim, then the config, register, clone and content steps, then the result.
+// Every error it returns is the refusal runWorkspaceMake reports. An error
+// after the claim is a makeFailure, and by the time it returns the run has
+// rolled back what it recorded making.
 func makeWorkspace(cmd *cobra.Command, sink progressSink, out io.Writer, jsonOut bool, name, folder string, specs []string) error {
 	repos, err := listedRepos(name, specs)
 	if err != nil {
@@ -127,6 +157,9 @@ func makeWorkspace(cmd *cobra.Command, sink progressSink, out io.Writer, jsonOut
 		}
 	}
 
+	if strings.IndexFunc(folder, unicode.IsControl) >= 0 {
+		return workspaceRefuse(clidoc.ReasonFolderInvalid, "the folder path holds a control character")
+	}
 	globalCfg, err := loadRegistry()
 	if err != nil {
 		return err
@@ -135,13 +168,46 @@ func makeWorkspace(cmd *cobra.Command, sink progressSink, out io.Writer, jsonOut
 	if err != nil {
 		return err
 	}
+	if err := checkMakeFolder(root); err != nil {
+		return err
+	}
 	if entry := globalCfg.LookupWorkspace(name); entry != nil && filepath.Clean(entry.Root) != root {
 		return workspaceRefuse(clidoc.ReasonNameRegistered, "workspace name %q is registered at %s", name, entry.Root)
 	}
-	if err := claimMakeFolder(root); err != nil {
+	rb, err := claimMakeFolder(root)
+	if err != nil {
 		return err
 	}
 
+	instancePath, err := runClaimedMake(cmd, sink, rb, globalCfg, name, repos)
+	if err != nil {
+		rb.run(cmd.ErrOrStderr())
+		return &makeFailure{err: err}
+	}
+
+	doc := clidoc.WorkspaceMake{
+		Schema:        clidoc.KindWorkspaceMake,
+		Workspace:     name,
+		WorkspaceRoot: root,
+		InstanceName:  name,
+		InstancePath:  instancePath,
+		Repos:         make([]clidoc.RepoResult, 0, len(repos)),
+	}
+	for _, r := range repos {
+		doc.Repos = append(doc.Repos, clidoc.RepoResult{Name: r.Name, Group: r.Group, Outcome: clidoc.OutcomeCloned})
+	}
+	if jsonOut {
+		return clidoc.Encode(out, doc)
+	}
+	fmt.Fprintf(cmd.ErrOrStderr(), "made workspace %s at %s\n", name, root)
+	return nil
+}
+
+// runClaimedMake runs the config, register, clone and content steps in the
+// folder rb claimed, recording in rb each thing it makes there and the
+// registry entry it writes. It returns the instance's path.
+func runClaimedMake(cmd *cobra.Command, sink progressSink, rb *makeRollback, globalCfg *config.GlobalConfig, name string, repos []workspace.ListedRepo) (string, error) {
+	root := rb.root
 	ctx := contextOrBackground(cmd.Context())
 	niwaDir := filepath.Join(root, workspace.StateDir)
 	configPath := filepath.Join(niwaDir, workspace.WorkspaceConfigFile)
@@ -150,7 +216,7 @@ func makeWorkspace(cmd *cobra.Command, sink progressSink, out io.Writer, jsonOut
 	// niwa init writes them.
 	sink.StepStarted(clidoc.StepConfig)
 	if err := workspace.ScaffoldFromList(root, name, repos); err != nil {
-		return err
+		return "", err
 	}
 	state := &workspace.InstanceState{
 		SchemaVersion:        workspace.SchemaVersion,
@@ -158,20 +224,20 @@ func makeWorkspace(cmd *cobra.Command, sink progressSink, out io.Writer, jsonOut
 		ConfigNameOverride:   name,
 	}
 	if err := workspace.SaveState(root, state); err != nil {
-		return fmt.Errorf("writing the workspace root's state: %w", err)
+		return "", fmt.Errorf("writing the workspace root's state: %w", err)
 	}
 	result, err := config.Load(configPath)
 	if err != nil {
-		return fmt.Errorf("reading the written configuration: %w", err)
+		return "", fmt.Errorf("reading the written configuration: %w", err)
 	}
-	materializeMakeRoot(cmd, result.Config, root)
+	rb.addFiles(materializeMakeRoot(cmd, result.Config, root)...)
 	sink.StepFinished(clidoc.StepConfig, true)
 
-	// register: the registry entry, as niwa init writes it.
+	// register: the registry entry, as niwa init writes it. A failed write
+	// fails the run: a workspace nobody can find by its name isn't made.
 	sink.StepStarted(clidoc.StepRegister)
-	globalCfg.SetRegistryEntry(name, config.RegistryEntry{Root: root, Source: configPath})
-	if err := config.SaveGlobalConfig(globalCfg); err != nil {
-		return fmt.Errorf("writing the registry entry: %w", err)
+	if err := registerMadeWorkspace(rb, globalCfg, name, config.RegistryEntry{Root: root, Source: configPath}); err != nil {
+		return "", err
 	}
 	sink.StepFinished(clidoc.StepRegister, true)
 
@@ -190,7 +256,7 @@ func makeWorkspace(cmd *cobra.Command, sink progressSink, out io.Writer, jsonOut
 
 	result, err = workspace.ReconcileAndReloadConfig(ctx, configPath, gh, applier.Reporter, result)
 	if err != nil {
-		return err
+		return "", err
 	}
 	for _, w := range result.Warnings {
 		fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", w)
@@ -199,46 +265,69 @@ func makeWorkspace(cmd *cobra.Command, sink progressSink, out io.Writer, jsonOut
 	// decides, as it does for every other provisioning surface.
 	applier.StrictSecrets = strictSecretsFor(cmd, false, result.Config)
 
+	// CreateWith makes the instance directory and, refreshing the
+	// configuration snapshot, the lock file beside .niwa. Each is the run's
+	// only when it isn't there yet.
+	rb.addTreeIfAbsent(filepath.Join(root, name))
+	rb.addFileIfAbsent(config.SnapshotLockPath(niwaDir))
 	outcome, err := applier.CreateWith(ctx, result.Config, niwaDir, root, name, workspace.CreateOptions{Progress: sink})
 	if err != nil {
-		return err
+		return "", err
 	}
 	sink.StepFinished(clidoc.StepContent, true)
+	return outcome.InstanceRoot, nil
+}
 
-	doc := clidoc.WorkspaceMake{
-		Schema:        clidoc.KindWorkspaceMake,
-		Workspace:     name,
-		WorkspaceRoot: root,
-		InstanceName:  name,
-		InstancePath:  outcome.InstanceRoot,
-		Repos:         make([]clidoc.RepoResult, 0, len(repos)),
+// registerMadeWorkspace writes the registry entry and records in rb what the
+// registry file held before and after, so a rollback can put it back.
+func registerMadeWorkspace(rb *makeRollback, globalCfg *config.GlobalConfig, name string, entry config.RegistryEntry) error {
+	path, err := config.GlobalConfigPath()
+	if err != nil {
+		return fmt.Errorf("finding the registry: %w", err)
 	}
-	for _, r := range repos {
-		doc.Repos = append(doc.Repos, clidoc.RepoResult{Name: r.Name, Group: r.Group, Outcome: clidoc.OutcomeCloned})
+	before, err := os.ReadFile(path)
+	existed := err == nil
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("reading the registry: %w", err)
 	}
-	if jsonOut {
-		return clidoc.Encode(out, doc)
+	globalCfg.SetRegistryEntry(name, entry)
+	// The write is atomic: when it fails the file still holds what it held,
+	// so there is nothing to record.
+	if err := config.SaveGlobalConfigTo(path, globalCfg); err != nil {
+		return fmt.Errorf("writing the registry entry: %w", err)
 	}
-	fmt.Fprintf(cmd.ErrOrStderr(), "made workspace %s at %s\n", name, root)
+	// A read-back that fails leaves written nil, and the rollback then takes
+	// out the entry by name instead of restoring the file.
+	written, _ := os.ReadFile(path)
+	rb.registry = &registryUndo{
+		path:    path,
+		existed: existed,
+		before:  before,
+		written: written,
+		name:    name,
+		entry:   entry,
+	}
 	return nil
 }
 
 // materializeMakeRoot installs the workspace root's session configuration,
-// as a named niwa init does. A failure is a warning, as it is for init: the
-// workspace works without it and niwa apply at the root puts it back.
-func materializeMakeRoot(cmd *cobra.Command, cfg *config.WorkspaceConfig, root string) {
+// as a named niwa init does, and returns the files it wrote. A failure is a
+// warning, as it is for init: the workspace works without it and niwa apply
+// at the root puts it back.
+func materializeMakeRoot(cmd *cobra.Command, cfg *config.WorkspaceConfig, root string) []string {
 	errOut := cmd.ErrOrStderr()
 	delegation, err := rootWorktreeDelegation(cfg, workspace.ProbeHarness(contextOrBackground(cmd.Context())))
 	if err != nil {
 		fmt.Fprintf(errOut, "warning: could not resolve niwa binary path for worktree hooks (%v); installing deny fallback\n", err)
 	}
-	if _, err := workspace.MaterializeWorkspaceRoot(cfg, root, workspace.RootMaterializeOptions{
+	written, err := workspace.MaterializeWorkspaceRoot(cfg, root, workspace.RootMaterializeOptions{
 		EphemeralSessionMode: true,
 		ConfigDir:            filepath.Join(root, workspace.StateDir),
 		WorktreeDelegation:   delegation,
-	}); err != nil {
+	})
+	if err != nil {
 		fmt.Fprintf(errOut, "warning: could not install workspace-root session config: %v\n", err)
-		return
+		return nil
 	}
 	if delegation != nil {
 		if home, err := os.UserHomeDir(); err == nil {
@@ -247,11 +336,14 @@ func materializeMakeRoot(cmd *cobra.Command, cfg *config.WorkspaceConfig, root s
 			}
 		}
 	}
+	return written
 }
 
 // listedRepos turns the --repo specs into the repositories to clone, in the
-// order given, refusing an empty list, an empty URL, a name or group outside
-// the name grammar and two repositories with one name.
+// order given, refusing an empty list, an empty URL, a URL git could be made
+// to run a command from or that carries a secret, a name or group outside
+// the name grammar and two repositories with one name. A URL is checked
+// before any name is derived from it, so no refusal quotes a refused URL.
 func listedRepos(name string, specs []string) ([]workspace.ListedRepo, error) {
 	if !workspace.ValidListName(name) {
 		return nil, workspaceRefuse(clidoc.ReasonNameInvalid, "workspace name %q breaks the name grammar (letters, digits, '.', '_' and '-', starting with a letter or digit, never .git or .niwa)", name)
@@ -266,6 +358,12 @@ func listedRepos(name string, specs []string) ([]workspace.ListedRepo, error) {
 		s := parseRepoSpec(spec)
 		if s.url == "" {
 			return nil, workspaceRefuse(clidoc.ReasonURLEmpty, "--repo %q has an empty URL", spec)
+		}
+		switch repoURLReason(s.url) {
+		case clidoc.ReasonURLInvalid:
+			return nil, workspaceRefuse(clidoc.ReasonURLInvalid, "the URL of repository %d has a shape that could make git run a command", len(repos)+1)
+		case clidoc.ReasonURLCredentials:
+			return nil, workspaceRefuse(clidoc.ReasonURLCredentials, "the URL of repository %d carries a password, user information or a query string; give it without them and let git's credential helper supply what the host needs", len(repos)+1)
 		}
 		if s.hasName {
 			if !workspace.ValidListName(s.name) {
@@ -350,6 +448,73 @@ func deriveRepoName(url string) string {
 	return strings.TrimSuffix(p, ".git")
 }
 
+// repoURLReason returns the reason a --repo URL is refused for, or "" when it
+// passes. url-invalid is a shape that could make git run a command: a leading
+// '-', which git reads as an option; a <helper>:: transport, which runs
+// git-remote-<helper>; whitespace or a control character; or a host, or the
+// login@host git hands to ssh, that starts with '-'. url-credentials is a URL
+// carrying a secret: a password in the login of any scheme, or any login or
+// query string in an http or https URL. A bare login name, as in
+// ssh://git@host/o/r or git@host:o/r, passes.
+func repoURLReason(url string) string {
+	if strings.HasPrefix(url, "-") {
+		return clidoc.ReasonURLInvalid
+	}
+	if strings.IndexFunc(url, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return clidoc.ReasonURLInvalid
+	}
+	if i := strings.Index(url, "::"); i >= 0 && !strings.Contains(url[:i], "/") {
+		return clidoc.ReasonURLInvalid
+	}
+
+	var scheme, authority, rest string
+	if i := strings.Index(url, "://"); i >= 0 {
+		scheme = strings.ToLower(url[:i])
+		after := url[i+len("://"):]
+		end := strings.IndexAny(after, "/?#")
+		if end < 0 {
+			end = len(after)
+		}
+		authority, rest = after[:end], after[end:]
+	} else {
+		// An scp-like URL, login@host:path, is one with a ':' before any '/'.
+		// Anything else, a local path, has no host.
+		colon := strings.IndexByte(url, ':')
+		slash := strings.IndexByte(url, '/')
+		if colon < 0 || (slash >= 0 && slash < colon) {
+			return ""
+		}
+		authority = url
+		if slash >= 0 {
+			authority = url[:slash]
+		}
+	}
+
+	login, host := "", authority
+	at := strings.LastIndexByte(authority, '@')
+	if at >= 0 {
+		login, host = authority[:at], authority[at+1:]
+	}
+	if scheme == "" {
+		// scp-like: the host ends at the ':' that starts the path.
+		if c := strings.IndexByte(host, ':'); c >= 0 {
+			host = host[:c]
+		}
+	}
+	if strings.HasPrefix(authority, "-") || strings.HasPrefix(host, "-") {
+		return clidoc.ReasonURLInvalid
+	}
+	if strings.Contains(login, ":") {
+		return clidoc.ReasonURLCredentials
+	}
+	if scheme == "http" || scheme == "https" {
+		if at >= 0 || strings.Contains(rest, "?") {
+			return clidoc.ReasonURLCredentials
+		}
+	}
+	return ""
+}
+
 // resolveMakeFolder returns the folder's absolute path with its parent's
 // symlinks resolved, so the root the run records is a real path once the
 // folder exists. A parent that doesn't exist fails the run.
@@ -365,39 +530,105 @@ func resolveMakeFolder(folder string) (string, error) {
 	return filepath.Join(parent, filepath.Base(abs)), nil
 }
 
-// claimMakeFolder makes root when it is missing, or checks it is an empty
-// directory, then makes root/.niwa. Making .niwa is the claim: a second make
-// into the same folder finds it there and refuses.
-func claimMakeFolder(root string) error {
+// checkMakeFolder refuses a folder the run can't use, before anything is
+// written: one that is a symlink or isn't a directory, a directory holding
+// any entry, and a folder inside an existing workspace or instance. The
+// claim checks the first two again, since the folder can change in between.
+func checkMakeFolder(root string) error {
+	fi, err := os.Lstat(root)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return fmt.Errorf("reading %s: %w", root, err)
+	default:
+		if err := checkExistingMakeFolder(root, fi); err != nil {
+			return err
+		}
+	}
+	return checkMakeFolderPlace(root)
+}
+
+// checkExistingMakeFolder refuses root, which exists with fi, unless it is a
+// directory that holds nothing, a hidden entry included.
+func checkExistingMakeFolder(root string, fi fs.FileInfo) error {
+	switch {
+	case fi.Mode()&fs.ModeSymlink != 0:
+		return workspaceRefuse(clidoc.ReasonFolderInvalid, "%s is a symlink", root)
+	case !fi.IsDir():
+		return workspaceRefuse(clidoc.ReasonFolderInvalid, "%s isn't a directory", root)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return fmt.Errorf("reading %s: %w", root, err)
+	}
+	if len(entries) > 0 {
+		return workspaceRefuse(clidoc.ReasonFolderNotEmpty, "%s isn't empty", root)
+	}
+	return nil
+}
+
+// checkMakeFolderPlace refuses a root inside an existing workspace or
+// instance. It walks up from root's parent, and the nearest directory with a
+// .niwa that says what it is decides: a workspace configuration (or one an
+// interrupted refresh left in .niwa.prev) is a workspace root, and a .niwa
+// holding only an instance's state is an instance. It only stats, and a stat
+// that fails counts as nothing there.
+func checkMakeFolderPlace(root string) error {
+	for dir := filepath.Dir(root); ; {
+		ws, _ := probeConfigFile(filepath.Join(dir, config.ConfigDir, config.ConfigFile))
+		prev, _ := probeConfigFile(filepath.Join(dir, config.ConfigDir+config.PrevSuffix, config.ConfigFile))
+		if ws || prev {
+			return workspaceRefuse(clidoc.ReasonFolderInWorkspace, "%s is inside the workspace at %s", root, dir)
+		}
+		if inst, _ := probeConfigFile(filepath.Join(dir, workspace.StateDir, workspace.StateFile)); inst {
+			return workspaceRefuse(clidoc.ReasonFolderInInstance, "%s is inside the instance at %s", root, dir)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return nil
+		}
+		dir = parent
+	}
+}
+
+// claimMakeFolder makes root when it is missing, or checks again that it is
+// an empty directory, then makes root/.niwa. Making .niwa is the claim: a
+// second make into the same folder finds it there and refuses. It returns
+// the rollback record of the claim: root's identity, whether the run made
+// root, and .niwa.
+func claimMakeFolder(root string) (*makeRollback, error) {
+	made := false
 	fi, err := os.Lstat(root)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		if err := os.Mkdir(root, 0o755); err != nil {
 			if errors.Is(err, fs.ErrExist) {
-				return workspaceRefuse(clidoc.ReasonFolderNotEmpty, "%s was made by something else while this run was claiming it", root)
+				return nil, workspaceRefuse(clidoc.ReasonFolderNotEmpty, "%s was made by something else while this run was claiming it", root)
 			}
-			return fmt.Errorf("making %s: %w", root, err)
+			return nil, fmt.Errorf("making %s: %w", root, err)
+		}
+		made = true
+		if fi, err = os.Lstat(root); err != nil {
+			return nil, fmt.Errorf("reading %s: %w", root, err)
 		}
 	case err != nil:
-		return fmt.Errorf("reading %s: %w", root, err)
-	case fi.Mode()&fs.ModeSymlink != 0:
-		return workspaceRefuse(clidoc.ReasonFolderInvalid, "%s is a symlink", root)
-	case !fi.IsDir():
-		return workspaceRefuse(clidoc.ReasonFolderInvalid, "%s isn't a directory", root)
+		return nil, fmt.Errorf("reading %s: %w", root, err)
 	default:
-		entries, err := os.ReadDir(root)
-		if err != nil {
-			return fmt.Errorf("reading %s: %w", root, err)
-		}
-		if len(entries) > 0 {
-			return workspaceRefuse(clidoc.ReasonFolderNotEmpty, "%s isn't empty", root)
+		if err := checkExistingMakeFolder(root, fi); err != nil {
+			return nil, err
 		}
 	}
-	if err := os.Mkdir(filepath.Join(root, workspace.StateDir), 0o755); err != nil {
+	niwaDir := filepath.Join(root, workspace.StateDir)
+	if err := os.Mkdir(niwaDir, 0o755); err != nil {
 		if errors.Is(err, fs.ErrExist) {
-			return workspaceRefuse(clidoc.ReasonFolderNotEmpty, "another make claimed %s first", root)
+			return nil, workspaceRefuse(clidoc.ReasonFolderNotEmpty, "another make claimed %s first", root)
 		}
-		return fmt.Errorf("making %s: %w", filepath.Join(root, workspace.StateDir), err)
+		if made {
+			_ = os.Remove(root)
+		}
+		return nil, fmt.Errorf("making %s: %w", niwaDir, err)
 	}
-	return nil
+	rb := &makeRollback{root: root, rootInfo: fi, madeRoot: made}
+	rb.trees = append(rb.trees, niwaDir)
+	return rb, nil
 }

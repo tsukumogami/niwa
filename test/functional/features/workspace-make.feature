@@ -55,6 +55,24 @@ Feature: niwa workspace make makes a workspace from a repository list
     And nothing exists at "made/.niwa" under the workspace root
 
   @critical
+  Scenario: a failed clone takes back what make made and leaves the registry as it was
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "alpha" exists with a commit
+    And an empty folder "made" exists under the workspace root
+    And the registry is kept as it is now
+    When I run "niwa workspace make --json --repo {repo:alpha} --repo file://{root}/missing.git acme {root}/made" for workspace make
+    Then the exit code is 1
+    And the make stream ends with a failed clone and a failed refusal
+    And the folder "made" under the workspace root is empty
+    And the registry is as it was kept
+    When I run "niwa workspace make --json --repo {repo:alpha} --repo file://{root}/missing.git acme {root}/fresh" for workspace make
+    Then the exit code is 1
+    And the make stream ends with a failed clone and a failed refusal
+    And nothing exists at "fresh" under the workspace root
+    And the registry is as it was kept
+
+  @critical
   Scenario: init, create and create --json print what they printed before make existed
     Given a clean niwa environment
     And a local git server is set up

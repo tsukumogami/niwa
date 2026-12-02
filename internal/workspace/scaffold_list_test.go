@@ -3,8 +3,11 @@ package workspace
 import (
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
+
+	"github.com/BurntSushi/toml"
 
 	"github.com/tsukumogami/niwa/internal/config"
 )
@@ -112,6 +115,67 @@ func TestScaffoldFromList_EscapesAHostileURL(t *testing.T) {
 	}
 	if got.SetupDir == nil || *got.SetupDir != "" {
 		t.Error("the URL turned setup scripts back on")
+	}
+}
+
+// tableKeys is m's keys, sorted and joined with commas.
+func tableKeys(m map[string]any) string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return strings.Join(keys, ",")
+}
+
+// URLs holding characters TOML gives a meaning to come back out of the file
+// unchanged, and the file holds exactly the tables and keys the list calls
+// for: the workspace's name, an empty table per group, and url, group and
+// setup_dir per repository.
+func TestScaffoldFromList_KeepsTOMLCharactersInsideTheirStrings(t *testing.T) {
+	dir := scaffoldListDir(t)
+	repos := []ListedRepo{
+		{Name: "api", Group: "repos", URL: `https://host/o/a"b.git`},
+		{Name: "web", Group: "front.end", URL: `git@host:o/w]x=y.git`},
+		{Name: "docs", Group: "repos", URL: `file:///srv/#[repos.evil]'d'.git`},
+		{Name: "cli", Group: "front.end", URL: `https://host/o/c"]\n[repos.x]\nurl = "y.git`},
+	}
+	if err := ScaffoldFromList(dir, "acme", repos); err != nil {
+		t.Fatalf("ScaffoldFromList: %v", err)
+	}
+
+	var raw map[string]any
+	if _, err := toml.DecodeFile(filepath.Join(dir, StateDir, WorkspaceConfigFile), &raw); err != nil {
+		t.Fatalf("the written file doesn't decode: %v", err)
+	}
+	if got := tableKeys(raw); got != "groups,repos,workspace" {
+		t.Fatalf("top-level tables = %s, want groups,repos,workspace", got)
+	}
+	ws, _ := raw["workspace"].(map[string]any)
+	if got := tableKeys(ws); got != "name" || ws["name"] != "acme" {
+		t.Errorf("workspace table = %v, want only name = acme", ws)
+	}
+	groups, _ := raw["groups"].(map[string]any)
+	if got := tableKeys(groups); got != "front.end,repos" {
+		t.Errorf("groups = %s, want front.end,repos", got)
+	}
+	for g, v := range groups {
+		if table, _ := v.(map[string]any); len(table) != 0 {
+			t.Errorf("group %s holds %v, want nothing", g, table)
+		}
+	}
+	tables, _ := raw["repos"].(map[string]any)
+	if got := tableKeys(tables); got != "api,cli,docs,web" {
+		t.Fatalf("repositories = %s, want api,cli,docs,web", got)
+	}
+	for _, r := range repos {
+		table, _ := tables[r.Name].(map[string]any)
+		if got := tableKeys(table); got != "group,setup_dir,url" {
+			t.Errorf("repository %s has keys %s, want group,setup_dir,url", r.Name, got)
+		}
+		if table["url"] != r.URL || table["group"] != r.Group || table["setup_dir"] != "" {
+			t.Errorf("repository %s read back as %v, want url %q and group %q", r.Name, table, r.URL, r.Group)
+		}
 	}
 }
 
