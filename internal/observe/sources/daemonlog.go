@@ -41,8 +41,9 @@ const (
 
 const (
 	// DaemonLogBytes is how much of the daemon log's end a pass reads. The
-	// log grows by a line or two per job event; this much holds months of
-	// them, and a stopped job's settle is always among the newest.
+	// log grows by a line or two per job event: one developer host's whole
+	// log was 1.26 MB after four and a half months, so this much holds well
+	// over a year, and a stopped job's settle is among the newest lines.
 	DaemonLogBytes = 4 << 20
 
 	// daemonLineMax bounds one log line. A real line is under two hundred

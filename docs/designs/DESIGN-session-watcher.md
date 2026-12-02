@@ -242,8 +242,9 @@ watcher therefore checks, for a row with no live process, in this order:
 a tree that isn't quiet; a pid still live, or a daemon log still counting
 the job as running or retiring, or a settle or error kind it doesn't know
 (each can't tell); a crash settle or a pid gone (process died); the
-transcript's error line (usage limit, failed request); a retire then done
-(retired); then the row's `state`, done with a clean turn end being
+transcript's error line (usage limit, failed request), with a transcript
+that couldn't be read being can't tell since it could hide one; a retire
+then done (retired); then the row's `state`, done with a clean turn end being
 finished and stopped with a kill being stopped on purpose. The reason each
 reading gives is listed with the class table in the session watcher guide.
 
@@ -476,10 +477,13 @@ people read and annotate its record.
   never message text), and the daemon log reader (reads the log's last
   4 MiB in a pass that has a stopped row to classify, keeps only lines
   naming a watched job id, and folds them into each job's last event). It
-  keeps no offset: the log grows by a line or two per job event, so 4 MiB
-  holds months of it and a stopped job's settle is always among the newest
-  lines, and a reader with no saved state has nothing to lose or repair
-  across a restart or a rotated log.
+  keeps no offset: the log grows by a line or two per job event (one
+  developer host's whole log was 1.26 MB after four and a half months of
+  daily dispatching), so 4 MiB holds well over a year of it and a stopped
+  job's settle is among the newest lines, and a reader with no saved state
+  has nothing to lose or repair across a restart or a rotated log. A settle
+  older than the window reads as no event, which can only leave a stopped
+  row can't tell or let a done row with a clean turn end read finished.
 - **`internal/removal`**: the exported liveness verdict described in
   Decision 4; reap switched to it. The agent session record reads and the
   writer-lock probe that verdict rests on move from cli into removal with

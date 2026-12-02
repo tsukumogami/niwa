@@ -113,6 +113,17 @@ var classifyCases = map[string]classifyCase{
 	"unknown error kind": {Snapshot{Session: sessA, Rows: one(row(0, "", "stopped")), Tree: quiet, TurnEnd: sources.TurnEndUnknownError, Daemon: sources.DaemonKilled},
 		ClassCantTell, ReasonUnknownErrorLine},
 
+	// A transcript not read could hide an error line, so nothing past the
+	// error lines is decided without it.
+	"killed, transcript unreadable": {Snapshot{Session: sessA, Rows: one(row(0, "", "stopped")), Tree: quiet, TurnEnd: sources.TurnEndUnreadable, Daemon: sources.DaemonKilled},
+		ClassCantTell, ReasonTranscriptUnreadable},
+	"killed, transcript unread": {Snapshot{Session: sessA, Rows: one(row(0, "", "stopped")), Tree: quiet, Daemon: sources.DaemonKilled},
+		ClassCantTell, ReasonTranscriptUnreadable},
+	"retired, transcript unreadable": {Snapshot{Session: sessA, Rows: one(row(0, "", "done")), Tree: quiet, TurnEnd: sources.TurnEndUnreadable, Daemon: sources.DaemonRetired},
+		ClassCantTell, ReasonTranscriptUnreadable},
+	"no daemon event, transcript unreadable": {Snapshot{Session: sessA, Rows: one(row(0, "", "stopped")), Tree: quiet, TurnEnd: sources.TurnEndUnreadable},
+		ClassCantTell, ReasonTranscriptUnreadable},
+
 	// A retire.
 	"retired": {Snapshot{Session: sessA, Rows: one(row(0, "", "done")), Tree: quiet, TurnEnd: sources.TurnEndClean, Daemon: sources.DaemonRetired},
 		ClassRetired, ReasonRetiredThenDone},

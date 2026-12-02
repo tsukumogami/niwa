@@ -84,10 +84,10 @@ var reasonTable = []reasonRow{
 	{ReasonRateLimitLine, ClassUsageLimit, "the transcript's last turn is the runner's usage-limit error line"},
 	{ReasonRequestErrorLine, ClassFailedRequest, "the transcript's last turn is the runner's error line for a failed request"},
 	{ReasonUnknownErrorLine, ClassCantTell, "the transcript's last turn is a runner error of a kind the watcher doesn't know"},
+	{ReasonTranscriptUnreadable, ClassCantTell, "the transcript couldn't be read, so whether it ends on an error line is unknown"},
 	{ReasonRetiredThenDone, ClassRetired, "the daemon log retired the job, then settled it done"},
 	{ReasonDoneQuietTree, ClassFinished, "the row is done and the transcript's last turn ended cleanly"},
 	{ReasonNoCleanTurnEnd, ClassCantTell, "the row is done, but the transcript's last turn didn't end cleanly"},
-	{ReasonTranscriptUnreadable, ClassCantTell, "the row is done, and the transcript couldn't be read"},
 	{ReasonStoppedKilled, ClassStoppedOnPurpose, "the row is stopped and the daemon log settled the job killed"},
 	{ReasonNoLiveProcess, ClassCantTell, "no live process, and nothing above settles which stop it was"},
 }

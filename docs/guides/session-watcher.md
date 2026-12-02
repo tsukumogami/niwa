@@ -83,9 +83,11 @@ job's process, which happens to jobs that finished and to jobs a usage limit
 stopped as well as to jobs stopped mid-task. In order: a tree that isn't
 quiet, a pid still live, or a daemon log still counting the job as running
 or retiring is can't tell; a crash settle or a missing pid is process died;
-the transcript's error line is a usage limit or a failed request; a retire
-then done is retired; and then the row's `state` decides, done with a clean
-turn end being finished and stopped with a kill being stopped on purpose.
+the transcript's error line is a usage limit or a failed request, and a
+transcript that couldn't be read is can't tell, since it could hide one; a
+retire then done is retired; and then the row's `state` decides, done with a
+clean turn end being finished and stopped with a kill being stopped on
+purpose.
 
 ## Can't tell
 
@@ -136,10 +138,10 @@ In the order the classifier checks them:
 | `rate-limit-line` | stopped by a usage limit | the transcript's last turn is the runner's usage-limit error line |
 | `request-error-line` | stopped by a failed request | the transcript's last turn is the runner's error line for a failed request |
 | `unknown-error-line` | can't tell | the transcript's last turn is a runner error of a kind the watcher doesn't know |
+| `transcript-unreadable` | can't tell | the transcript couldn't be read, so whether it ends on an error line is unknown |
 | `retired-then-done` | retired by the runner | the daemon log retired the job, then settled it done |
 | `done-quiet-tree` | finished | the row is done and the transcript's last turn ended cleanly |
 | `no-clean-turn-end` | can't tell | the row is done, but the transcript's last turn didn't end cleanly |
-| `transcript-unreadable` | can't tell | the row is done, and the transcript couldn't be read |
 | `stopped-killed` | stopped on purpose | the row is stopped and the daemon log settled the job killed |
 | `no-live-process` | can't tell | no live process, and nothing above settles which stop it was |
 <!-- reason-table:end -->

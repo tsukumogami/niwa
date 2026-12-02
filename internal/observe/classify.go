@@ -267,7 +267,9 @@ func running(row runner.Row, s Snapshot, src Sources) Reading {
 // the row says. Then the sources that can contradict the row (a pid still
 // live, a daemon log still counting the job as running or retiring, a settle
 // or error kind nobody knows), then the decisive evidence from the strongest
-// down: a crash, a pid gone, an error line, a retire, the row's state.
+// down: a crash, a pid gone, an error line, a retire, the row's state. The
+// last three need the transcript read: one that wasn't could end on an error
+// line, so nothing past the error lines is decided without it.
 //
 // The daemon settles a job killed whenever it kills the job's process, which
 // it does to a job that ended its task cleanly and to one a usage limit
@@ -314,20 +316,21 @@ func stopped(row runner.Row, src Sources) Reading {
 		return reading(ClassFailedRequest, ReasonRequestErrorLine, src)
 	case sources.TurnEndUnknownError:
 		return cantTell(ReasonUnknownErrorLine, src)
+	case sources.TurnEndClean, sources.TurnEndNotClean:
+	default:
+		// A transcript that wasn't read could end on an error line, and
+		// every class below is decided on there being none.
+		return cantTell(ReasonTranscriptUnreadable, src)
 	}
 	if src.Daemon == sources.DaemonRetired {
 		return reading(ClassRetired, ReasonRetiredThenDone, src)
 	}
 	switch row.State {
 	case stateDone:
-		switch src.TurnEnd {
-		case sources.TurnEndClean:
+		if src.TurnEnd == sources.TurnEndClean {
 			return reading(ClassFinished, ReasonDoneQuietTree, src)
-		case sources.TurnEndNotClean:
-			return cantTell(ReasonNoCleanTurnEnd, src)
-		default:
-			return cantTell(ReasonTranscriptUnreadable, src)
 		}
+		return cantTell(ReasonNoCleanTurnEnd, src)
 	case stateStopped:
 		if src.Daemon == sources.DaemonKilled {
 			return reading(ClassStoppedOnPurpose, ReasonStoppedKilled, src)
