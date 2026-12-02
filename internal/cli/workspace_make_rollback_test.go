@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 )
 
@@ -32,6 +33,47 @@ func claimedMake(t *testing.T, root string) *makeRollback {
 	rb.addFileIfAbsent(lock)
 	probeWriteFile(t, lock, "")
 	return rb
+}
+
+// Of runs claiming one empty folder at once, exactly one gets the claim, and
+// each other ends in folder-not-empty with what the winner made untouched.
+func TestMakeClaimLetsOneRunIn(t *testing.T) {
+	for _, made := range []bool{false, true} {
+		root := filepath.Join(canonicalTempDir(t), "ws")
+		if made {
+			if err := os.Mkdir(root, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		const runs = 8
+		errs := make(chan error, runs)
+		start := make(chan struct{})
+		for i := 0; i < runs; i++ {
+			go func() {
+				<-start
+				_, err := claimMakeFolder(root)
+				errs <- err
+			}()
+		}
+		close(start)
+		won := 0
+		for i := 0; i < runs; i++ {
+			err := <-errs
+			if err == nil {
+				won++
+				continue
+			}
+			if reason, _ := refusalReasonAndDetail(err); reason != clidoc.ReasonFolderNotEmpty {
+				t.Errorf("a losing claim gave %q (%v), want folder-not-empty", reason, err)
+			}
+		}
+		if won != 1 {
+			t.Errorf("folder existed %t: %d claims won, want 1", made, won)
+		}
+		if got := strings.Join(entriesOf(t, root), ","); got != ".niwa" {
+			t.Errorf("folder existed %t: the folder holds %s, want .niwa", made, got)
+		}
+	}
 }
 
 // A folder the run made is gone after the rollback.
