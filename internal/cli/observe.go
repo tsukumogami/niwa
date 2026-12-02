@@ -45,6 +45,11 @@ session listing every two minutes, classifies each session niwa dispatched,
 and records the result under ~/.niwa/observer/record/. It changes nothing:
 the record says what it would have done, and nothing acts on that.
 
+Any niwa command that finds a watched session and no watcher starts one, so
+a watcher that was killed comes back with the next command. The watcher
+stops by itself once every session it watched is finished or gone, and
+writes a final pass line before it goes.
+
 Each session line carries one of these classes, the state it lines up
 with, and the action acting work would have taken (WOULD):
 
@@ -78,12 +83,13 @@ file anyone but you can read or write.`,
 	},
 }
 
-// observeRunCmd is the watcher process dispatch starts. It is hidden because
-// no one runs it by hand: dispatch starts it detached, and a second one exits
-// at once while the first holds the host's lock.
+// observeRunCmd is the watcher process dispatch starts, and any other command
+// restarts when it finds a watched session with no watcher. It is hidden
+// because no one runs it by hand: it is started detached, and a second one
+// exits once its wait for the host's lock runs out.
 var observeRunCmd = &cobra.Command{
 	Use:    "run",
-	Short:  "Run the session watcher (started by niwa dispatch)",
+	Short:  "Run the session watcher (started by niwa dispatch and restarted by any niwa command)",
 	Hidden: true,
 	Args:   cobra.NoArgs,
 	// No hook of its own: rootPersistentPreRun runs for it and returns right

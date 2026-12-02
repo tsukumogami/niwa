@@ -69,6 +69,7 @@ Feature: the session watcher records every stop class, and can't tell for what i
     When I run "niwa dispatch delete-me --detach" from the workspace root
     Then the exit code is 0
     And the session watcher has a marker for session "f2f2f2f2-0000-4000-8000-000000000004"
+    And the session watcher's log for session "f2f2f2f2-0000-4000-8000-000000000004" shows class "working" and runner "2.1.332 (Claude Code)"
     When the dispatch session "f2f2f2f2-0000-4000-8000-000000000004" is deleted from the Agent View
     And the session watcher is restarted
     Then the session watcher's next pass records session "f2f2f2f2-0000-4000-8000-000000000004" as "gone" with reason "removal-gone"

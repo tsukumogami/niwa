@@ -287,7 +287,87 @@ same run. The fakes are local scripts and files, with no network.
 **Complexity**: testable
 
 ### Step 4: any niwa command restarts a killed watcher, and the watcher ends on its own
-After a kill, the next niwa command of any kind starts a new watcher, and the watcher exits after its last watched session is finished or gone.
+
+**Goal**: A killed watcher comes back without a dispatch, and a watcher with
+nothing left to watch goes away. Every niwa command, in
+`rootPersistentPreRun`, reads `~/.niwa/observer/watched/`; when it holds a
+marker, the command probes the lifetime lock without waiting, and when no
+watcher holds it, prints one line, starts `niwa observe run` the way dispatch
+does and carries on with its own work. A watcher whose pass leaves no marker
+records a final pass, writes the flag file `~/.niwa/observer/exiting`, reads
+the watched directory once more and exits; a checker that finds the lock held
+with that flag set starts a new watcher, which waits for the lock. A checker
+that starts one writes the time to `~/.niwa/observer/spawned` and starts no
+other while that file is under 60 seconds old, so a watcher that dies before
+taking the lock isn't started again by every command. A watcher deletes both
+files once it holds the lock. Dispatch's own start goes through the same
+check. The watcher still acts on no session.
+
+**Acceptance Criteria**:
+
+- [ ] After the watcher is killed, the next niwa command of any kind (`niwa
+  list` in the check) that finds a watched-session marker and no lock holder
+  prints one line saying it started the session watcher again, and exactly
+  one `niwa observe run` process then holds the lock.
+- [ ] While a live process holds the lifetime lock, a niwa command starts no
+  watcher and prints nothing about one. With no marker under
+  `~/.niwa/observer/watched/` it starts none, prints nothing and doesn't open
+  the lock file, so the check costs a command one directory read; a benchmark
+  of the check with no marker and with a live watcher reports its time per
+  command.
+- [ ] A command that starts a watcher writes `~/.niwa/observer/spawned`, and
+  while that file is under 60 seconds old and the lock is free no command
+  starts another. A file older than that, or one whose time can't be read, is
+  ignored. A watcher deletes it, and any `exiting` flag, once it holds the
+  lock.
+- [ ] A watcher whose pass leaves no marker records a final pass (a pass line
+  with `"final": true`), writes `~/.niwa/observer/exiting`, reads the watched
+  directory once more and exits 0, which releases the lock. When that rescan
+  finds a marker it removes the flag and keeps watching. A marker file the
+  watcher can't use still counts as a marker, for the watcher and for the
+  check alike, so the two never disagree about whether a watcher is needed.
+- [ ] A command or dispatch that finds the lock held with the `exiting` flag
+  set starts a watcher, which waits for the lock and takes over once the
+  exiting one is gone. A dispatch after a watcher exited starts a new one.
+- [ ] The restarted watcher runs with `~/.niwa/observer` as its working
+  directory and holds nothing open in the workspace, the instance or the jobs
+  directory, even when the command that started it ran inside an instance, so
+  reap's tree guard (a live process whose working directory or an open file
+  lies in the instance) never matches it. Reap's unit tests and
+  `reap-*.feature` scenarios pass with no test file changed, and step 1's
+  import test and the runner's exec allowlist pass with no edit.
+- [ ] `niwa observe run` never runs the check, since a watcher waiting for
+  the lock would otherwise start a copy of itself.
+
+**Check**: Run `go test ./internal/observe/... ./internal/cli/...` and see
+the check's tests (no marker, a live holder, a free lock, the `exiting` flag,
+a fresh and a stale `spawned` file), the watcher's exit and rescan tests and
+the benchmark pass. Then run the functional suite on the new
+`test/functional/features/session-watcher-restart.feature` beside
+`observe.feature`, `session-watcher-finished.feature`,
+`session-watcher-classes.feature` and the `reap-*.feature` scenarios, and see
+the new scenarios pass: a watcher killed after a dispatch is started again by
+`niwa list`, which prints one line, and the new one runs in its observer
+directory with nothing open in the instance; a second `niwa list` prints
+nothing and still leaves one watcher; with the lock held by another process
+`niwa list` starts none; a watcher whose session is deleted from the Agent
+View records it gone, records a final pass and exits, after which `niwa list`
+starts none and a new dispatch starts one. The fakes are local scripts and
+files, with no network.
+
+**Dependencies**: Step 2
+
+**Files**: `internal/observe/lifecycle.go`,
+`internal/observe/lifecycle_test.go`, `internal/observe/watcher.go`,
+`internal/observe/record.go`, `internal/hostdir/observer.go`,
+`internal/cli/root.go`, `internal/cli/spawn_detached.go`,
+`internal/cli/observe.go`, `docs/guides/session-watcher.md`,
+`test/functional/features/session-watcher-restart.feature`,
+`test/functional/observe_restart_steps_test.go`
+
+**Type**: code
+
+**Complexity**: testable
 
 ### Step 5: the record keeps thirty days of stops within its size bound
 Day files stay under 64 MiB per host with thirty days of stops kept, and `niwa observe log` filters by session id and by time.

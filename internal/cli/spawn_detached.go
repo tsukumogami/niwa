@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
-	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe"
 )
@@ -192,19 +191,38 @@ func handToObserver(home string, m observe.Marker) error {
 	if err := observe.WriteMarker(hostdir.ObserverWatchedDir(home), m); err != nil {
 		return err
 	}
-	// A shared probe: it succeeds only while no watcher holds the lifetime
-	// lock. Taken shared, two dispatches probing at once don't block each
-	// other; both see the lock free and both start a watcher, and the
-	// watchers' own exclusive lock keeps one of them while the other exits.
-	release, err := filelock.TryFileLockShared(hostdir.ObserverLockPath(home))
-	if errors.Is(err, filelock.ErrLockHeld) {
-		return nil
+	return ensureWatcher(home)
+}
+
+// observerRestartFailedLine is the one line any other command prints when it
+// found a watched session and no watcher, and couldn't start one. The command
+// goes on: the watcher is never a reason for a command to fail.
+const observerRestartFailedLine = "niwa: the session watcher isn't running and couldn't be restarted: "
+
+// restartWatcher is the check every niwa command but the watcher itself runs
+// from the root's hook: a watched session with no watcher gets one. A host
+// with nothing watched pays one directory read. Its only output is the one
+// line a failure prints.
+func restartWatcher(stderr io.Writer, home string) {
+	if err := ensureWatcher(home); err != nil {
+		reason := strings.Join(strings.Fields(err.Error()), " ")
+		fmt.Fprintln(stderr, observerRestartFailedLine+reason)
 	}
-	if err != nil {
+}
+
+// ensureWatcher starts a watcher when observe.WatcherNeeded says one is
+// missing: a marker, and no watcher holding the lifetime lock (or one that has
+// said it is exiting), and no start in the last observe.SpawnedFresh. Dispatch
+// and every other command go through this same check. Two commands checking
+// at once may both start one; the watchers' own exclusive lock keeps one of
+// them and the other exits.
+func ensureWatcher(home string) error {
+	now := time.Now()
+	need, err := observe.WatcherNeeded(home, now)
+	if err != nil || !need {
 		return err
 	}
-	release()
-	return spawnObserver(home)
+	return observe.StartWatcher(home, now, spawnObserver)
 }
 
 // observerMarker is the marker a dispatch writes for its session.
