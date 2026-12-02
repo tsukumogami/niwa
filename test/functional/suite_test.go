@@ -616,6 +616,7 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	// reclamation, driven offline against the localGitServer with a fake claude ---
 	registerDispatchSteps(ctx)
 	registerObserveSteps(ctx)
+	registerObserveFinishedSteps(ctx)
 	registerDispatchInterruptSteps(ctx)
 	registerDispatchSpillSteps(ctx)
 	registerReapLossScanSteps(ctx)

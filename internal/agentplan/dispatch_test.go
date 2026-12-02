@@ -202,8 +202,9 @@ func checkRecords(t *testing.T, ag agent.Agent, r SessionRecords) {
 // is a field somebody reads.
 //
 // So: every field of the launch description, and of the two structures it
-// carries, must be selected somewhere in this package or in the package that
-// does the launching. A field nobody reads is either a decision that has not
+// carries, must be selected somewhere in this package, in the package that
+// does the launching, or in internal/removal, which reads the session records
+// for the liveness reading reap and the session watcher share. A field nobody reads is either a decision that has not
 // been wired up, or a decision nobody needed -- and neither should be able to
 // merge quietly. Completeness suites that check a field is *populated* do not
 // catch this: a populated field nothing reads is exactly the failure.
@@ -242,7 +243,7 @@ func TestEveryLaunchSpecFieldIsRead(t *testing.T) {
 	}
 
 	var files []*ast.File
-	for _, dir := range []string{leafDir, "../cli"} {
+	for _, dir := range []string{leafDir, "../cli", "../removal"} {
 		for _, pf := range parsePackageFiles(t, dir) {
 			files = append(files, pf.file)
 		}

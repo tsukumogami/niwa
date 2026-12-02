@@ -87,6 +87,19 @@ func WriteMarker(watchedDir string, m Marker) error {
 	return nil
 }
 
+// RemoveMarker removes the marker for sessionID from watchedDir. A marker
+// already gone is no error. The id must be a bare name, so the removal can't
+// reach outside watchedDir.
+func RemoveMarker(watchedDir, sessionID string) error {
+	if !runner.BareName(sessionID) {
+		return fmt.Errorf("not removing the marker for session %q: its id is not a bare name", sessionID)
+	}
+	if err := os.Remove(filepath.Join(watchedDir, sessionID+markerSuffix)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("removing the marker for session %s: %w", sessionID, err)
+	}
+	return nil
+}
+
 // ReadMarkers reads every marker in watchedDir, sorted by session id. A
 // missing directory holds none. Each marker that can't be used (not a regular
 // file of the user's, too large, not a marker, or naming another session than

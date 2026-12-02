@@ -430,20 +430,12 @@ func reapTargetName(t reapTarget) string {
 // rereadLiveness is the reap's own liveness verdict, read again under the
 // instance's lock: the session must still be gone, and no worker may be
 // rooted in the instance by either reading niwa has. The rule carries it
-// unchanged.
+// unchanged. It is removal.ReadLiveness with no process listing: the rule's
+// own liveness check reads the pass's listing.
 func rereadLiveness(t reapTarget, jobsDir string, at time.Time) (removal.Liveness, string) {
-	verdict, reason := sessionState(t.Agent, t.SessionID, jobsDir, t.InstancePath, at)
-	switch verdict {
-	case sessionIsGone:
-	case sessionIsLive:
-		return removal.LivenessLive, ""
-	default:
-		return removal.LivenessUnreadable, reason
-	}
-	if _, recorded := instanceHasRecordedSession(t.InstancePath, at); recorded || instanceHasLiveJob(jobsDir, t.InstancePath) {
-		return removal.LivenessLive, "a worker is still rooted in the instance"
-	}
-	return removal.LivenessGone, ""
+	r := removal.ReadLiveness(context.Background(), livenessEnv(jobsDir, at),
+		removal.LivenessUnit{Agent: t.Agent, SessionID: t.SessionID, InstancePath: t.InstancePath}, nil)
+	return r.Liveness, r.Reason
 }
 
 // reportKeptUnit prints one line for a unit the pass kept, naming the

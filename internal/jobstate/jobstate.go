@@ -8,6 +8,9 @@
 // decodes from the bytes is its own business; this package checks where the
 // file is, what kind of file it is, who owns it, how big it is and which
 // session it names.
+//
+// It also holds State and the lenient Find and Decode (state.go), the read
+// the removal rule's liveness reading and its callers in package cli share.
 package jobstate
 
 import (

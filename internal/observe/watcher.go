@@ -20,6 +20,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
+	"github.com/tsukumogami/niwa/internal/observe/sources"
 )
 
 const (
@@ -56,6 +57,23 @@ type Config struct {
 	// Log receives what the watcher has to say about itself (a marker it
 	// skipped, a pass it couldn't record); io.Discard when nil.
 	Log io.Writer
+	// Trees reads removal's tree verdict for every session in a pass that
+	// needs one, in one call, so the pass takes at most one process listing
+	// however many sessions have stopped. It answers by session id; a
+	// session it leaves out is TreeUnreadable. The watcher never calls
+	// removal itself: package cli supplies this, through removal's exported
+	// verdict. Nil reads every tree as unreadable.
+	Trees func(ctx context.Context, queries []TreeQuery) map[string]Tree
+	// Transcript gives the path of a session's transcript, or "" when it has
+	// none niwa can name. Nil gives "" for every session.
+	Transcript func(m Marker) string
+}
+
+// TreeQuery names one session whose tree a pass needs and the instance it ran
+// in.
+type TreeQuery struct {
+	Session  string
+	Instance string
 }
 
 func (c Config) withDefaults() Config {
@@ -96,10 +114,14 @@ func NewWatcher(cfg Config, version string) *Watcher {
 }
 
 // Pass reads the markers, reads the listing once however many sessions are
-// watched, classifies each watched session, and appends the session lines of
-// those whose reading changed followed by one pass line. A marker that can't
-// be used is skipped and reported to the log once. With no markers the
-// listing isn't read and the pass line records no sessions.
+// watched, reads the trees of the sessions with no live process in one call,
+// reads the transcripts of those that are done with a quiet tree, classifies
+// each watched session, and appends the session lines of those whose reading
+// changed followed by one pass line. Once that write lands, the markers of
+// the sessions it recorded finished are removed, so the next pass no longer
+// watches them. A marker that can't be used is skipped and reported to the
+// log once. With no markers the listing isn't read and the pass line records
+// no sessions.
 func (w *Watcher) Pass(ctx context.Context) error {
 	markers, bad := ReadMarkers(hostdir.ObserverWatchedDir(w.cfg.Home))
 	for _, err := range bad {
@@ -129,15 +151,41 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		Unchanged:  []string{},
 		Unreadable: listErr != nil,
 	}
-	var values []any
-	next := make(map[string]Reading, len(markers))
-	for _, m := range markers {
-		snap := Snapshot{Session: m.SessionID, ListingUnreadable: listErr != nil}
-		if listErr == nil {
-			snap.Rows = listing.Matching(m.SessionID)
+	snaps := make([]Snapshot, len(markers))
+	var queries []TreeQuery
+	for i, m := range markers {
+		snaps[i] = Snapshot{Session: m.SessionID, ListingUnreadable: listErr != nil}
+		if listErr != nil {
+			continue
 		}
-		r := Classify(snap)
+		snaps[i].Rows = listing.Matching(m.SessionID)
+		if len(snaps[i].Rows) == 1 && NeedsTree(snaps[i].Rows[0]) {
+			queries = append(queries, TreeQuery{Session: m.SessionID, Instance: m.Instance})
+		}
+	}
+	trees := w.readTrees(ctx, queries)
+	for i, m := range markers {
+		if len(snaps[i].Rows) != 1 || !NeedsTree(snaps[i].Rows[0]) {
+			continue
+		}
+		snaps[i].Tree = trees[m.SessionID]
+		if snaps[i].Tree == TreeUnread {
+			snaps[i].Tree = TreeUnreadable
+		}
+		if NeedsTurnEnd(snaps[i].Rows[0], snaps[i].Tree) {
+			snaps[i].TurnEnd = w.readTurnEnd(m)
+		}
+	}
+
+	var values []any
+	var finished []string
+	next := make(map[string]Reading, len(markers))
+	for i, m := range markers {
+		r := Classify(snaps[i])
 		next[m.SessionID] = r
+		if r.Class == ClassFinished {
+			finished = append(finished, m.SessionID)
+		}
 		pass.Counts[string(r.Class)]++
 		if prev, ok := w.last[m.SessionID]; ok && prev == r {
 			pass.Unchanged = append(pass.Unchanged, shortID(m.SessionID))
@@ -169,7 +217,47 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	// Only a recorded pass moves the baseline: after a failed write the next
 	// pass writes these sessions' lines again.
 	w.last = next
+	// A finished session's marker goes only once its finished line is on
+	// the record, so the record never loses a session it stopped watching.
+	// A marker that can't be removed is reported, and the next pass reads
+	// the session again.
+	for _, id := range finished {
+		if err := RemoveMarker(hostdir.ObserverWatchedDir(w.cfg.Home), id); err != nil {
+			fmt.Fprintf(w.cfg.Log, "niwa observe: %v\n", err)
+			continue
+		}
+		delete(w.last, id)
+	}
 	return nil
+}
+
+// readTrees asks for the trees of queries in one call, or none when no
+// session needs one.
+func (w *Watcher) readTrees(ctx context.Context, queries []TreeQuery) map[string]Tree {
+	if len(queries) == 0 || w.cfg.Trees == nil {
+		return nil
+	}
+	return w.cfg.Trees(ctx, queries)
+}
+
+// readTurnEnd reads how m's session's last turn ended, refusing a transcript
+// inside its instance.
+func (w *Watcher) readTurnEnd(m Marker) sources.TurnEnd {
+	path := ""
+	if w.cfg.Transcript != nil {
+		path = w.cfg.Transcript(m)
+	}
+	if path == "" {
+		return sources.TurnEndUnreadable
+	}
+	te, err := sources.ReadTurnEnd(path, m.Instance)
+	if err != nil {
+		if msg := fmt.Sprintf("the transcript of session %s couldn't be read: %v", m.SessionID, err); !w.reported[msg] {
+			w.reported[msg] = true
+			fmt.Fprintf(w.cfg.Log, "niwa observe: %s\n", msg)
+		}
+	}
+	return te
 }
 
 // Run is the watcher process. It makes the observer tree private, takes the
@@ -181,9 +269,10 @@ func (w *Watcher) Pass(ctx context.Context) error {
 // nil then. A pass that fails is reported to the log and the next one runs
 // on time.
 //
-// Nothing here removes a marker or ends the watcher when its last session is
-// gone: the design gives both to later steps, which first need the finished
-// and gone classes. Until then the watcher runs until it is signalled.
+// A pass removes the marker of a session it recorded finished. Nothing here
+// ends the watcher when its last marker is gone: the design gives that to a
+// later step, with the gone class. Until then the watcher runs until it is
+// signalled.
 func Run(ctx context.Context, cfg Config) error {
 	cfg = cfg.withDefaults()
 	if cfg.Reader == nil {

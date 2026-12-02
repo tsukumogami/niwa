@@ -9,7 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/jobstate"
+	"github.com/tsukumogami/niwa/internal/removal"
 )
 
 // jobState is the subset of ~/.claude/jobs/<id>/state.json niwa reads. The dir
@@ -38,45 +40,13 @@ import (
 // Which agents that rule applies to is decided before it is called, from the
 // agent recorded on the session mapping.
 //
+// The type, its lenient read and the liveness rule live in internal/jobstate
+// and internal/removal, where the removal rule's liveness reading uses them;
+// the names here are this package's aliases and wrappers over them.
+//
 // state.json is an undocumented internal Claude Code file, so absent fields
 // decode to their zero value and every reader fails safe on a miss.
-type jobState struct {
-	SessionID string `json:"sessionId"`
-	Template  string `json:"template"`
-	// Cwd is the working directory the background worker launched in. The
-	// dispatch identity-capture path (dispatch_capture.go) correlates a
-	// launched worker to its instance by matching this against the unique
-	// instance directory. Absent decodes to "".
-	Cwd string `json:"cwd"`
-	// The remaining fields feed ONLY the watch continuation classifier
-	// (recordJobActivity -> watch.ClassifySessionActivity). They are the job
-	// lifecycle/tempo fields the reaper and capture paths deliberately ignore.
-	// Absent decodes to the zero value, so a state.json without them classifies
-	// dead/unknown (fail-closed), never a wrong Continue.
-	//
-	// State is the job lifecycle ("done", "working", "blocked"); Tempo is the
-	// session tempo ("idle", "active", "blocked").
-	State string `json:"state"`
-	Tempo string `json:"tempo"`
-	// InFlight.Tasks counts in-flight sub-tasks. Advisory only: a nonzero value
-	// forces busy unless every task is an armed session_cron self-wake (see
-	// jobActivityFromState), but a zero value is not sufficient for idle on its
-	// own (stale teammate counts persist after a turn ends).
-	//
-	// InFlight.Kinds lists the kinds of the in-flight tasks ("session_cron",
-	// "local_bash", ...). It is lenient: any shape other than an array of
-	// strings decodes as empty instead of failing the whole decode, so a change
-	// in this field can never break the reaper's liveness reads.
-	InFlight struct {
-		Tasks int          `json:"tasks"`
-		Kinds jobTaskKinds `json:"kinds"`
-	} `json:"inFlight"`
-	// Block is present (non-nil) when the session is blocked on a pending
-	// question; Needs is non-empty when it needs a human answer. Either marks
-	// the session as awaiting a human (the "attached" proxy).
-	Block json.RawMessage `json:"block"`
-	Needs string          `json:"needs"`
-}
+type jobState = jobstate.State
 
 // defaultJobsDir returns the Claude Code jobs directory (~/.claude/jobs). A
 // failure to resolve the home directory yields an empty string, which callers
@@ -86,8 +56,19 @@ func defaultJobsDir() string {
 	if err != nil {
 		return ""
 	}
+	return jobsDirUnder(home)
+}
+
+// jobsDirUnder is the Claude Code jobs directory under home.
+func jobsDirUnder(home string) string {
 	return filepath.Join(home, ".claude", "jobs")
 }
+
+// observedAgent is the agent the session watcher reads liveness for. Dispatch
+// hands the watcher only sessions it launched through Claude Code's launch
+// description (watchDispatchedSession), so every watched session is that
+// agent's, read through the same liveness rule the reaper uses.
+const observedAgent = string(agent.AgentClaude)
 
 // sessionLive reports whether the session identified by sessionID still exists
 // as a Claude Code background session, evaluated as of now. This is the reaper's
@@ -115,25 +96,11 @@ func defaultJobsDir() string {
 // non-ephemeral instance). The `now` parameter is retained for signature
 // stability with the reaper's injected clock; the entry-present rule does not
 // consult it.
+//
+// The rule is removal.SessionListed, which the removal rule's liveness reading
+// applies.
 func sessionLive(jobsDir, sessionID string, now time.Time) bool {
-	if jobsDir == "" {
-		return false
-	}
-	js, ok := readJobState(jobsDir, sessionID)
-	if !ok {
-		// Job entry gone: the session was deleted, so it is dead.
-		return false
-	}
-	// The dir is keyed by the session-id prefix, so confirm the full id inside
-	// matches before trusting it -- a colliding prefix must not be mistaken for
-	// this session. A recorded mismatch means this is not our job (treat as dead
-	// for our session).
-	if js.SessionID != "" && js.SessionID != sessionID {
-		return false
-	}
-	// The entry exists and is ours: the session is live (running or
-	// idle-but-resumable). It is reclaimed only once this entry disappears.
-	return true
+	return removal.SessionListed(jobsDir, sessionID)
 }
 
 // instanceHasLiveJob reports whether any present Claude Code job is rooted
@@ -153,74 +120,22 @@ func sessionLive(jobsDir, sessionID string, now time.Time) bool {
 // unreadable jobs tree yields false: with no evidence of a live job the guard
 // does not spare, so the caller falls back to its other eligibility gates
 // (name, TTL, mapping) -- it never widens what is reaped, only narrows it.
+//
+// The guard is removal.InstanceHasLiveJob, which the removal rule's liveness
+// reading applies.
 func instanceHasLiveJob(jobsDir, instancePath string) bool {
-	if jobsDir == "" || instancePath == "" {
-		return false
-	}
-	instance := filepath.Clean(instancePath)
-
-	entries, err := os.ReadDir(jobsDir)
-	if err != nil {
-		return false
-	}
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		js, ok := decodeJobState(filepath.Join(jobsDir, e.Name(), "state.json"))
-		if !ok || js.Cwd == "" {
-			continue
-		}
-		if pathWithin(filepath.Clean(js.Cwd), instance) {
-			return true
-		}
-	}
-	return false
+	return removal.InstanceHasLiveJob(jobsDir, instancePath)
 }
 
-// pathWithin reports whether path is at or below base. Both are expected to be
-// cleaned absolute paths. It matches an exact equality and a true descendant
-// (base + separator prefix), so "/a/binstance" is NOT treated as within "/a/b".
+// pathWithin reports whether path is at or below base; see removal.PathWithin.
 func pathWithin(path, base string) bool {
-	if path == base {
-		return true
-	}
-	return strings.HasPrefix(path, base+string(os.PathSeparator))
+	return removal.PathWithin(path, base)
 }
 
 // readJobState locates the job-state file for sessionID under jobsDir and
-// decodes it. The job dir name is the session-id prefix, so it first tries an
-// exact match on the full id, then falls back to scanning for a directory whose
-// name is a prefix of sessionID (the empirically observed layout). It returns
-// ok=false on any miss or decode failure.
+// decodes it, ok=false on any miss or decode failure; see jobstate.Find.
 func readJobState(jobsDir, sessionID string) (jobState, bool) {
-	// Fast path: a directory named by the full session id.
-	if js, ok := decodeJobState(filepath.Join(jobsDir, sessionID, "state.json")); ok {
-		return js, true
-	}
-
-	// Fall back to scanning for a job dir whose name is a prefix of the
-	// session id (the observed layout uses a leading slice of the UUID).
-	entries, err := os.ReadDir(jobsDir)
-	if err != nil {
-		return jobState{}, false
-	}
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		name := e.Name()
-		if name == "" || len(name) > len(sessionID) {
-			continue
-		}
-		if sessionID[:len(name)] != name {
-			continue
-		}
-		if js, ok := decodeJobState(filepath.Join(jobsDir, name, "state.json")); ok {
-			return js, true
-		}
-	}
-	return jobState{}, false
+	return jobstate.Find(jobsDir, sessionID)
 }
 
 // jobEntryGone reports whether jobsDir positively lists no job entry for
@@ -255,31 +170,11 @@ func jobEntryGone(jobsDir, sessionID string) bool {
 // decodeJobState reads and decodes a single job-state file. ok=false on any
 // read or parse failure.
 func decodeJobState(path string) (jobState, bool) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return jobState{}, false
-	}
-	var js jobState
-	if err := json.Unmarshal(data, &js); err != nil {
-		return jobState{}, false
-	}
-	return js, true
+	return jobstate.Decode(path)
 }
 
-// jobTaskKinds is inFlight.kinds. Its decoder never fails: a value that is not
-// an array of strings leaves it empty, and the classifier then counts every
-// in-flight task as busy.
-type jobTaskKinds []string
-
-func (k *jobTaskKinds) UnmarshalJSON(data []byte) error {
-	var kinds []string
-	if err := json.Unmarshal(data, &kinds); err != nil {
-		*k = nil
-		return nil
-	}
-	*k = kinds
-	return nil
-}
+// jobTaskKinds is inFlight.kinds; see jobstate.TaskKinds.
+type jobTaskKinds = jobstate.TaskKinds
 
 // jobStateOwnerUID is the uid a job-state file must belong to for the checked
 // read. A package variable so tests can check the ownership refusal.

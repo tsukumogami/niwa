@@ -47,13 +47,19 @@ func TestDecodeListingDropsUnusableValues(t *testing.T) {
 		in   string
 		want Row
 	}{
-		"long status":      {`[{"id":"a","sessionId":"a-1","pid":4,"status":"` + long + `"}]`, Row{ID: "a", SessionID: "a-1", PID: 4, Unusable: "status"}},
-		"long state":       {`[{"id":"a","sessionId":"a-1","state":"` + strings.Repeat("y", 2<<20) + `"}]`, Row{ID: "a", SessionID: "a-1", Unusable: "state"}},
-		"odd waitingFor":   {`[{"id":"a","sessionId":"a-1","waitingFor":"a\nb"}]`, Row{ID: "a", SessionID: "a-1", Unusable: "waitingFor"}},
-		"quote in status":  {`[{"id":"a","sessionId":"a-1","status":"bu\"sy"}]`, Row{ID: "a", SessionID: "a-1", Unusable: "status"}},
-		"long id":          {`[{"id":"` + strings.Repeat("i", maxIDLen+1) + `","sessionId":"a-1","status":"busy"}]`, Row{SessionID: "a-1", Status: "busy", Unusable: "id"}},
-		"first one named":  {`[{"id":"a","sessionId":"a-1","status":"` + long + `","state":"` + long + `"}]`, Row{ID: "a", SessionID: "a-1", Unusable: "status"}},
-		"words at the cap": {`[{"id":"a","sessionId":"a-1","status":"` + long[1:] + `"}]`, Row{ID: "a", SessionID: "a-1", Status: long[1:]}},
+		"long status":         {`[{"id":"a","sessionId":"a-1","pid":4,"status":"` + long + `"}]`, Row{ID: "a", SessionID: "a-1", PID: 4, Unusable: true}},
+		"long state":          {`[{"id":"a","sessionId":"a-1","state":"` + strings.Repeat("y", 2<<20) + `"}]`, Row{ID: "a", SessionID: "a-1", Unusable: true}},
+		"odd waitingFor":      {`[{"id":"a","sessionId":"a-1","waitingFor":"a\nb"}]`, Row{ID: "a", SessionID: "a-1", Unusable: true}},
+		"quote in status":     {`[{"id":"a","sessionId":"a-1","status":"bu\"sy"}]`, Row{ID: "a", SessionID: "a-1", Unusable: true}},
+		"long id":             {`[{"id":"` + strings.Repeat("i", maxIDLen+1) + `","sessionId":"a-1","status":"busy"}]`, Row{SessionID: "a-1", Status: "busy", Unusable: true}},
+		"two dropped":         {`[{"id":"a","sessionId":"a-1","status":"` + long + `","state":"` + long + `"}]`, Row{ID: "a", SessionID: "a-1", Unusable: true}},
+		"words at the cap":    {`[{"id":"a","sessionId":"a-1","status":"` + long[1:] + `"}]`, Row{ID: "a", SessionID: "a-1", Status: long[1:]}},
+		"id a path":           {`[{"id":"../a","sessionId":"a-1","status":"busy"}]`, Row{SessionID: "a-1", Status: "busy", Unusable: true}},
+		"id dot dot":          {`[{"id":"..","sessionId":"a-1"}]`, Row{SessionID: "a-1", Unusable: true}},
+		"sessionId a path":    {`[{"id":"a","sessionId":"a/b"}]`, Row{ID: "a", Unusable: true}},
+		"sessionId backslash": {`[{"id":"a","sessionId":"a\\b"}]`, Row{ID: "a", Unusable: true}},
+		"sessionId dot":       {`[{"id":"a","sessionId":"."}]`, Row{ID: "a", Unusable: true}},
+		"sessionId with NUL":  {`[{"id":"a","sessionId":"a\u0000b"}]`, Row{ID: "a", Unusable: true}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			l, err := DecodeListing([]byte(tc.in))
@@ -62,6 +68,41 @@ func TestDecodeListingDropsUnusableValues(t *testing.T) {
 			}
 			if len(l.Rows) != 1 || !reflect.DeepEqual(l.Rows[0], tc.want) {
 				t.Fatalf("rows = %+v, want %+v", l.Rows, tc.want)
+			}
+		})
+	}
+}
+
+// TestDecodeListingOneBadRowLeavesTheOthers is #599: a row whose id or
+// sessionId isn't a bare name marks only itself unusable, and every other
+// row of the listing still decodes.
+func TestDecodeListingOneBadRowLeavesTheOthers(t *testing.T) {
+	for name, bad := range map[string]string{
+		"id a path":         `{"id":"../x","sessionId":"x-1","pid":9,"status":"busy"}`,
+		"sessionId a path":  `{"id":"x","sessionId":"../../x","pid":9,"status":"busy"}`,
+		"sessionId dot dot": `{"id":"x","sessionId":".."}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := `[{"id":"a","sessionId":"a-1","pid":4,"status":"busy","state":"working"},` + bad +
+				`,{"id":"b","sessionId":"b-1","state":"done"}]`
+			l, err := DecodeListing([]byte(in))
+			if err != nil {
+				t.Fatalf("one bad row failed the listing: %v", err)
+			}
+			if len(l.Rows) != 3 || !l.Rows[1].Unusable {
+				t.Fatalf("rows = %+v, want three with the middle one unusable", l.Rows)
+			}
+			want := []Row{
+				{ID: "a", SessionID: "a-1", PID: 4, Status: "busy", State: "working"},
+				{ID: "b", SessionID: "b-1", State: "done"},
+			}
+			if got := []Row{l.Rows[0], l.Rows[2]}; !reflect.DeepEqual(got, want) {
+				t.Fatalf("the good rows = %+v, want %+v", got, want)
+			}
+			for _, r := range l.Rows[1:2] {
+				if strings.Contains(r.ID+r.SessionID, "/") || r.SessionID == ".." {
+					t.Fatalf("a non-bare value was kept: %+v", r)
+				}
 			}
 		})
 	}
@@ -87,12 +128,6 @@ func TestDecodeListingBadShapes(t *testing.T) {
 		"state a bool":         `[{"id":"a","sessionId":"a-1","state":true}]`,
 		"waitingFor an object": `[{"id":"a","sessionId":"a-1","waitingFor":{}}]`,
 		"id a number":          `[{"id":1,"sessionId":"a-1"}]`,
-		"id a path":            `[{"id":"../a","sessionId":"a-1"}]`,
-		"id dot dot":           `[{"id":"..","sessionId":"a-1"}]`,
-		"sessionId a path":     `[{"id":"a","sessionId":"a/b"}]`,
-		"sessionId backslash":  `[{"id":"a","sessionId":"a\\b"}]`,
-		"sessionId dot":        `[{"id":"a","sessionId":"."}]`,
-		"sessionId with NUL":   `[{"id":"a","sessionId":"a\u0000b"}]`,
 		"truncated":            `[{"id":"a"`,
 	} {
 		t.Run(name, func(t *testing.T) {

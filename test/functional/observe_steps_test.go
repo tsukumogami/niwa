@@ -29,6 +29,16 @@ import (
 // observeScenario is what the session watcher steps remember.
 type observeScenario struct {
 	concurrent []observeRun
+
+	// testRun is the process standing for a test run a stopped worker left
+	// going in its instance; see observe_finished_steps_test.go.
+	testRun *exec.Cmd
+	// passesBefore is how many passes the record held when the watcher was
+	// last restarted.
+	passesBefore int
+	// reapOutput is the output of the reap that ran with no watcher, with
+	// the unit's own names taken out.
+	reapOutput string
 }
 
 type observeRun struct {

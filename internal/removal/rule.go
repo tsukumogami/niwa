@@ -14,7 +14,6 @@ package removal
 
 import (
 	"context"
-	"fmt"
 	"path/filepath"
 	"strings"
 )
@@ -99,9 +98,10 @@ func (v Verdict) First() (Check, bool) {
 	return v.Checks[0], true
 }
 
-// Liveness is the caller's verdict on the session behind a unit. The rule
-// doesn't read sessions itself yet; it carries the reap's own verdict, so a
-// unit the reap would have spared for its liveness is still spared.
+// Liveness is the caller's verdict on the session behind a unit, as
+// ReadLiveness reads it. Evaluate doesn't read sessions itself; it carries the
+// verdict the caller read, so a unit the reap would have spared for its
+// liveness is still spared.
 type Liveness uint8
 
 const (
@@ -247,19 +247,9 @@ func checkLiveness(_ context.Context, u Unit, p Policy, _ *evalState) []Check {
 		}
 		return []Check{{Evidence: reason}}
 	}
-	if p.Processes == nil {
-		return []Check{{Evidence: "no process listing was taken"}}
-	}
-	if p.Processes.Err != nil {
-		return []Check{{Evidence: "the process listing failed: " + p.Processes.Err.Error()}}
-	}
-	var keeps []Check
-	for _, pr := range p.Processes.CwdWithin(u.InstancePath) {
-		keeps = append(keeps, Check{
-			Paths:    []string{relOrSelf(u.InstancePath, pr.Cwd)},
-			Evidence: fmt.Sprintf("a live process has its working directory in the instance: pid %d in %s", pr.PID, relOrSelf(u.InstancePath, pr.Cwd)),
-		})
-	}
+	// The tree reading the session watcher gets from ReadLiveness, so the two
+	// can't word a live process differently.
+	_, keeps := readTree(p.Processes, u.InstancePath)
 	return keeps
 }
 

@@ -12,8 +12,6 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"github.com/tsukumogami/niwa/internal/agent"
-	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -454,18 +452,20 @@ type sparedInstance struct {
 // mapping. Three answers, and the third is not a shade of the second: an
 // instance whose session is gone is reclaimed, and one whose session cannot be
 // read is left alone.
-type sessionVerdict uint8
+// It is removal.SessionVerdict, the verdict the removal rule's liveness
+// reading gives.
+type sessionVerdict = removal.SessionVerdict
 
 const (
 	// sessionIsLive means the session is still there -- running, between
 	// turns, or waiting to be come back to.
-	sessionIsLive sessionVerdict = iota + 1
+	sessionIsLive = removal.SessionLive
 
 	// sessionIsGone means the session has been proven finished with.
-	sessionIsGone
+	sessionIsGone = removal.SessionGone
 
 	// sessionIsUnreadable means no conclusion was reached.
-	sessionIsUnreadable
+	sessionIsUnreadable = removal.SessionUnreadable
 )
 
 // sessionState decides which of the three a mapping is in, by asking the
@@ -478,52 +478,11 @@ const (
 // mapping written by something this build does not recognize, an agent niwa
 // launches no worker for and so keeps no records of, and an agent that declares
 // no readable signal -- and all three mean the same thing here.
+//
+// The decision is removal.SessionState, which the removal rule's liveness
+// reading makes; this resolves its environment the way the sweep always has.
 func sessionState(recorded, sessionID, jobsDir, instancePath string, now time.Time) (sessionVerdict, string) {
-	ag, err := agent.ParseAgent(recorded)
-	if err != nil {
-		return sessionIsUnreadable, fmt.Sprintf("its mapping records agent %q, which this build does not recognize", recorded)
-	}
-	spec, ok := agentplan.For(ag).LaunchSpec()
-	if !ok {
-		return sessionIsUnreadable, fmt.Sprintf("niwa launches no background worker for %s, so there are no session records to read", ag)
-	}
-
-	switch spec.Records.Liveness {
-	case agentplan.LivenessRecordPresence:
-		// The record is removed when the session is deleted, so its presence
-		// is the answer and nothing else has to be read.
-		if sessionLive(jobsDir, sessionID, now) {
-			return sessionIsLive, ""
-		}
-		return sessionIsGone, ""
-
-	case agentplan.LivenessRecordActivity:
-		// The record outlives the session, so presence says nothing. What
-		// answers instead is whether anybody has worked in it lately and
-		// whether a writer is attached right now.
-		rec, ok := recordForInstance(spec.Records, instancePath, sessionID)
-		if !ok {
-			// The mapping names a session of this agent's and the store has no
-			// record of it rooted here. That is a store this sweep cannot
-			// reason about rather than a session it may declare gone.
-			return sessionIsUnreadable, fmt.Sprintf("its mapping names a %s session that agent's own records do not describe as having run there", ag)
-		}
-		live, known := recordActivityLive(spec.Records, rec, userHomeDir(), os.Getenv, now, reapIdleGrace())
-		switch {
-		case !known:
-			return sessionIsUnreadable, fmt.Sprintf("niwa could not read whether its %s session is still being worked in", ag)
-		case live:
-			return sessionIsLive, ""
-		default:
-			// The one reclamation nobody asked for, so it is the one that has
-			// to explain itself. The reason travels with the verdict and is
-			// printed when the instance actually goes.
-			return sessionIsGone, fmt.Sprintf("its %s session had gone %s without being worked in, and nothing was writing to it", ag, reapIdleGrace())
-		}
-
-	default:
-		return sessionIsUnreadable, fmt.Sprintf("%s never removes a session's record, so its presence cannot tell a live session from a deleted one", ag)
-	}
+	return removal.SessionState(livenessEnv(jobsDir, now), recorded, sessionID, instancePath)
 }
 
 // selectReapTargets joins the workspace's instances against their session

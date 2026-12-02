@@ -1,6 +1,6 @@
 //go:build unix
 
-package cli
+package removal
 
 import (
 	"errors"
@@ -9,7 +9,7 @@ import (
 	"syscall"
 )
 
-// writerLockHeld reports whether another process currently holds the advisory
+// WriterLockHeld reports whether another process currently holds the advisory
 // lock at lockPath, and whether that question could be answered at all.
 //
 // The probe is an acquire-and-release rather than a read, because there is no
@@ -35,7 +35,7 @@ import (
 // The file is a fresh inode each time a writer attaches. Nothing here may be
 // cached between probes: the path is opened again on every call, and the handle
 // is closed before returning.
-func writerLockHeld(lockPath string) (held bool, known bool) {
+func WriterLockHeld(lockPath string) (held bool, known bool) {
 	if lockPath == "" {
 		return false, false
 	}
