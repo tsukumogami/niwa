@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -410,16 +411,18 @@ func TestWorkspaceMakeRefusalsCoverEveryReason(t *testing.T) {
 }
 
 // A URL carrying a secret is refused without the secret reaching the
-// refusal line or the error, whichever form carries it.
+// refusal line or the error, whichever form carries it. Subtests are named
+// by index: a subtest named after its URL would put the secret in its own
+// temporary directory's path, and so in the refusal's folder.
 func TestWorkspaceMakeKeepsCredentialsOutOfTheRefusal(t *testing.T) {
-	for _, url := range []string{
+	for i, url := range []string{
 		"https://u:s3cret@host/o/r.git",
 		"ssh://git:s3cret@host/o/r.git",
 		"git:s3cret@host:o/r.git",
 		"https://s3cret@host/o/r.git",
 		"https://host/o/r.git?token=s3cret",
 	} {
-		t.Run(url, func(t *testing.T) {
+		t.Run(fmt.Sprintf("form-%d", i), func(t *testing.T) {
 			probeRegistry(t, "")
 			folder := filepath.Join(canonicalTempDir(t), "ws")
 			out, err := runWorkspaceCommand(t, "make", "--json", "--repo", url, "acme", folder)

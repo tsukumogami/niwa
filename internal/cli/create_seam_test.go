@@ -72,8 +72,8 @@ func TestProvisioningGoesThroughCreateWithZeroOptions(t *testing.T) {
 		names = append(names, fn+" in "+file)
 	}
 	sort.Strings(names)
-	if len(with) != 1 || with["makeWorkspace"] != "workspace_make.go" {
-		t.Errorf("applier.CreateWith is called from %v, want only makeWorkspace in workspace_make.go", names)
+	if len(with) != 1 || with["runClaimedMake"] != "workspace_make.go" {
+		t.Errorf("applier.CreateWith is called from %v, want only runClaimedMake in workspace_make.go", names)
 	}
 
 	// The hook and dispatch reach provisionInstance through these two
