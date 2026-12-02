@@ -485,9 +485,11 @@ type pipelineOpts struct {
 	noWorktreeDelegation bool     // from InstanceState.NoWorktreeDelegation
 	configSourceURL      string   // original source URL for convention overlay discovery
 	disclosedNotices     []string // workspace-root-level notices already shown to the user
-	// progress receives the clone step's repository events; nil for every
-	// caller but niwa workspace make. It is called only from the goroutine
-	// running the pipeline.
+	// progress receives the repository list, each cloned repository's start
+	// and finish, and the clone step's finish and the content step's start;
+	// nil for every caller but niwa workspace make (CreateWith) and niwa
+	// workspace retry (RetryRepo), whose streams both depend on this order.
+	// It is called only from the goroutine running the pipeline.
 	progress ProgressSink
 	// withholdTrust is CreateOptions.WithholdTrust: the run turns
 	// trust_instances off in its effective config, which withholds the
@@ -553,7 +555,8 @@ type pipelineResult struct {
 	trustKeys []string
 	// claudePermissions is the instance's resolved permission posture
 	// ("bypass", "ask", or ""), computed from this run's effective config.
-	// Persisted into InstanceState.ClaudePermissions by Create/Apply.
+	// Persisted into InstanceState.ClaudePermissions by CreateWith, Apply and
+	// RetryRepo.
 	claudePermissions string
 	// approvedMCPServers is the instance root's approval list as the settings
 	// materializer writes it, or nil when niwa did not write the instance

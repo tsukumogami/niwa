@@ -40,8 +40,8 @@ import (
 // content, materializer or setup step) or before it, the snapshot is put
 // back: each recorded file and link byte for byte with its mode, and each
 // path the run made outside the repository directories removed. The retried
-// repository's directory goes only when the run made it, its group directory
-// goes when the run made that too and it is left empty, and the state file
+// repository's directory goes only when the run made it, a group directory
+// the run made goes once it is empty, and the state file
 // is left as it was, so it still records the repository not cloned.
 //
 // opts.Progress hears the clone step's start, the repository list (repo

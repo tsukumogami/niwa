@@ -134,8 +134,9 @@ func TestRetrySnapshot_RestorePutsBackWhatTheRunChanged(t *testing.T) {
 	}
 }
 
-// A failed retry removes the group directory its run made for the clone,
-// and keeps one that was there before or that still holds something.
+// A failed retry removes each group directory its run made, the clone
+// target's and any other group's, and keeps one that was there before or
+// that still holds something.
 func TestRestoreFailedRetry_RemovesTheGroupDirectoryTheRunMade(t *testing.T) {
 	root := t.TempDir()
 	kept := filepath.Join(root, "kept")
@@ -144,23 +145,33 @@ func TestRestoreFailedRetry_RemovesTheGroupDirectoryTheRunMade(t *testing.T) {
 	}
 	made := filepath.Join(root, "made")
 	busy := filepath.Join(root, "busy")
+	other := filepath.Join(root, "other")
 	repoDirs := map[string]bool{
-		filepath.Join(kept, "a"): true,
-		filepath.Join(made, "b"): true,
-		filepath.Join(busy, "c"): true,
-		filepath.Join(busy, "d"): true,
+		filepath.Join(kept, "a"):  true,
+		filepath.Join(made, "b"):  true,
+		filepath.Join(busy, "c"):  true,
+		filepath.Join(busy, "d"):  true,
+		filepath.Join(other, "e"): true,
 	}
 	snap, err := takeRetrySnapshot(root, repoDirs)
 	if err != nil {
 		t.Fatalf("takeRetrySnapshot: %v", err)
 	}
 
-	// What a failed run might leave: a clone in each group, the busy group
-	// also holding another repository's directory the restore never touches.
+	// What a failed run might leave: a clone in each target's group, the
+	// busy group also holding another repository's directory the restore
+	// never touches, and an empty group made for a repository it didn't
+	// clone, as the pipeline makes every group it classifies.
 	for dir := range repoDirs {
+		if dir == filepath.Join(other, "e") {
+			continue
+		}
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := os.Mkdir(other, 0o755); err != nil {
+		t.Fatal(err)
 	}
 	targets := map[string]bool{
 		filepath.Join(kept, "a"): false,
@@ -172,6 +183,9 @@ func TestRestoreFailedRetry_RemovesTheGroupDirectoryTheRunMade(t *testing.T) {
 	}
 	if _, err := os.Lstat(made); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the group directory the run made is still there: %v", err)
+	}
+	if _, err := os.Lstat(other); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the empty group directory the run made for another repository is still there: %v", err)
 	}
 	if fi, err := os.Lstat(kept); err != nil || !fi.IsDir() {
 		t.Errorf("the group directory that was there before is gone: %v", err)

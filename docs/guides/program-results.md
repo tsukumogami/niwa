@@ -596,8 +596,8 @@ a repository in when its clone fails. `<instance>` is the instance's name and
 group. The workspace is the one `--workspace` names, by root path or registry
 name, or without the flag the one the working directory is in.
 
-The retry takes the instance's lock and checks, in this order, that the
-instance exists and its `.niwa/instance.json` can be read, that the
+The retry finds the instance, takes its lock, and checks, in this order,
+that its `.niwa/instance.json` can still be read, that the
 configuration lists the repository, that the repository's entry is one
 `niwa workspace make` would have written, that neither its group directory
 nor its directory is a symlink, that the repository isn't already cloned,
@@ -628,8 +628,8 @@ instance: every file and symlink outside the repository directories is put
 back byte for byte with its mode, as a snapshot taken before the run
 recorded it, links kept as links; whatever the run created there is
 removed; the retried repository's directory is removed when the run made
-it and emptied when it was there before, and its group directory goes too
-when the run made it and nothing else is in it; and `.niwa/instance.json` is left
+it and emptied when it was there before, and a group directory the run
+made goes once nothing is in it; and `.niwa/instance.json` is left
 as it was, so the repository is still recorded not cloned. The other
 repositories' directories aren't touched. A retry whose snapshot would hold
 more than 64 MiB refuses with `failed` before it changes anything.
