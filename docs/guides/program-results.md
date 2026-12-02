@@ -628,7 +628,8 @@ instance: every file and symlink outside the repository directories is put
 back byte for byte with its mode, as a snapshot taken before the run
 recorded it, links kept as links; whatever the run created there is
 removed; the retried repository's directory is removed when the run made
-it and emptied when it was there before; and `.niwa/instance.json` is left
+it and emptied when it was there before, and its group directory goes too
+when the run made it and nothing else is in it; and `.niwa/instance.json` is left
 as it was, so the repository is still recorded not cloned. The other
 repositories' directories aren't touched. A retry whose snapshot would hold
 more than 64 MiB refuses with `failed` before it changes anything.

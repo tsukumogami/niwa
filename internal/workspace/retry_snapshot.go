@@ -271,7 +271,9 @@ func (e retrySnapshotEntry) put(path string) error {
 // in it, one the run made goes. A target whose group directory isn't a real
 // directory any more, a symlink included, is left alone, so nothing is
 // removed through a link. Then the snapshot puts back the files outside the
-// repository directories.
+// repository directories. Last, a target's group directory that the snapshot
+// doesn't have, so the run made it, goes when it is empty: the snapshot's
+// restore leaves a directory a repository directory could sit below.
 func restoreFailedRetry(snap *retrySnapshot, cloneTargets map[string]bool) error {
 	for dir, keep := range cloneTargets {
 		fi, err := os.Lstat(filepath.Dir(dir))
@@ -282,6 +284,19 @@ func restoreFailedRetry(snap *retrySnapshot, cloneTargets map[string]bool) error
 	}
 	if err := snap.restore(); err != nil {
 		return fmt.Errorf("restoring the instance's files: %w", err)
+	}
+	for dir := range cloneTargets {
+		group := filepath.Dir(dir)
+		if _, recorded := snap.entries[group]; recorded {
+			continue
+		}
+		fi, err := os.Lstat(group)
+		if err != nil || !fi.IsDir() {
+			continue
+		}
+		// os.Remove takes only an empty directory, so one still holding
+		// anything stays, and that error is expected.
+		_ = os.Remove(group)
 	}
 	return nil
 }

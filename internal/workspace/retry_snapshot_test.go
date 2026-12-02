@@ -134,6 +134,58 @@ func TestRetrySnapshot_RestorePutsBackWhatTheRunChanged(t *testing.T) {
 	}
 }
 
+// A failed retry removes the group directory its run made for the clone,
+// and keeps one that was there before or that still holds something.
+func TestRestoreFailedRetry_RemovesTheGroupDirectoryTheRunMade(t *testing.T) {
+	root := t.TempDir()
+	kept := filepath.Join(root, "kept")
+	if err := os.Mkdir(kept, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	made := filepath.Join(root, "made")
+	busy := filepath.Join(root, "busy")
+	repoDirs := map[string]bool{
+		filepath.Join(kept, "a"): true,
+		filepath.Join(made, "b"): true,
+		filepath.Join(busy, "c"): true,
+		filepath.Join(busy, "d"): true,
+	}
+	snap, err := takeRetrySnapshot(root, repoDirs)
+	if err != nil {
+		t.Fatalf("takeRetrySnapshot: %v", err)
+	}
+
+	// What a failed run might leave: a clone in each group, the busy group
+	// also holding another repository's directory the restore never touches.
+	for dir := range repoDirs {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	targets := map[string]bool{
+		filepath.Join(kept, "a"): false,
+		filepath.Join(made, "b"): false,
+		filepath.Join(busy, "c"): false,
+	}
+	if err := restoreFailedRetry(snap, targets); err != nil {
+		t.Fatalf("restoreFailedRetry: %v", err)
+	}
+	if _, err := os.Lstat(made); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the group directory the run made is still there: %v", err)
+	}
+	if fi, err := os.Lstat(kept); err != nil || !fi.IsDir() {
+		t.Errorf("the group directory that was there before is gone: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(busy, "d")); err != nil {
+		t.Errorf("a group directory still holding a repository directory lost it: %v", err)
+	}
+	for dir := range targets {
+		if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the clone target %s is still there: %v", dir, err)
+		}
+	}
+}
+
 // A snapshot that would hold more than the limit is refused with
 // errRetrySnapshotTooLarge; a link's target never counts toward it.
 func TestRetrySnapshot_RefusesOverTheLimit(t *testing.T) {
