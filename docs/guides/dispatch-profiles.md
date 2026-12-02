@@ -10,6 +10,9 @@ settings document it did before profiles existed. The one change it sees is
 that an inherited `CLAUDE_CODE_AUTO_COMPACT_WINDOW` is removed from its
 process environment (see [The compaction window](#the-compaction-window)).
 Interactive sessions and `niwa watch`'s launches never take a profile.
+`niwa dispatch --interactive` is a separate mark and combines with any
+profile; [dispatch-interactive-mode.md](dispatch-interactive-mode.md) has the
+`NIWA_DISPATCH_MODE` contract it sets beside `NIWA_DISPATCH_PROFILE`.
 
 The case it was built for is a coordinator, a long-running session that hands
 work to other sessions and implements nothing itself. A coordinator pays for

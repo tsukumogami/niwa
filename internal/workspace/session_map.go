@@ -123,6 +123,11 @@ type SessionMapping struct {
 	// record's copy is the one resume trusts. omitempty keeps mappings of
 	// unprofiled dispatches byte-identical.
 	DispatchProfile string `json:"dispatch_profile,omitempty"`
+	// DispatchMode is the NIWA_DISPATCH_MODE value the session was launched
+	// with, "interactive" or "auto", "" for a mapping written before dispatch
+	// set it. Like DispatchProfile it is display-only and NEVER read by the
+	// reaper; the launch record's copy is the one resume and retask trust.
+	DispatchMode string `json:"dispatch_mode,omitempty"`
 	// OnReapFailures counts the on-reap runs that failed, timed out or were
 	// skipped for this session after it was removed. The mapping is kept while
 	// the count is below the limit, so a later reap runs the command again;

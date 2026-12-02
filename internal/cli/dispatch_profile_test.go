@@ -19,7 +19,9 @@ import (
 
 // The no-profile fixtures under testdata/dispatch_profile are the argv a
 // dispatch without --profile launches, recorded from the code as it was before
-// dispatch profiles existed. A dispatch without the flag must keep producing
+// dispatch profiles existed, plus the NIWA_DISPATCH_MODE=auto entry every
+// dispatch's settings env has carried since the mode was added (see
+// dispatch_mode_test.go). A dispatch without the flag must keep producing
 // them byte for byte, the settings document included, so a profile can never
 // change a launch that didn't ask for one. The token and the dispatch id come
 // from a pinned random source and the workspace root is replaced by a

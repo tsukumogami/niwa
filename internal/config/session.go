@@ -482,12 +482,35 @@ const (
 // doesn't inherit the profile.
 const DispatchProfileEnv = "NIWA_DISPATCH_PROFILE"
 
+// DispatchModeEnv says how a worker was dispatched: DispatchModeInteractive
+// when `niwa dispatch --interactive` marked it as a session a person will
+// talk to, DispatchModeAuto for every other dispatch. Every dispatch sets it,
+// in the launch settings env and the process environment, and every launch
+// removes an inherited value, so it only ever holds what the launching
+// dispatch decided. It is a contract other tools read (a question guard lets
+// a session's opening turn ask only when it is exactly "interactive"), so the
+// name and both values are fixed. It names the mode the session was
+// dispatched in, not a mode it may be switched to later.
+const DispatchModeEnv = "NIWA_DISPATCH_MODE"
+
+// The two values DispatchModeEnv takes.
+const (
+	DispatchModeInteractive = "interactive"
+	DispatchModeAuto        = "auto"
+)
+
+// ValidDispatchMode reports whether mode is one of the two values
+// DispatchModeEnv takes.
+func ValidDispatchMode(mode string) bool {
+	return mode == DispatchModeInteractive || mode == DispatchModeAuto
+}
+
 // LaunchSettingsEnvNames are the names niwa itself writes into a launched
 // worker's settings env object. A declared name equal to one of them would
 // fight niwa for the slot. The NIWA_ prefix already covers the reap key and
 // the identity names; they are listed so this stays the one place that says
 // what niwa sets.
-var LaunchSettingsEnvNames = []string{"OTEL_RESOURCE_ATTRIBUTES", ReapKeyEnv, DispatchIDEnv, WorkspaceEnv, DispatchProfileEnv}
+var LaunchSettingsEnvNames = []string{"OTEL_RESOURCE_ATTRIBUTES", ReapKeyEnv, DispatchIDEnv, WorkspaceEnv, DispatchProfileEnv, DispatchModeEnv}
 
 // credentialSuffixes and credentialPrefixes are the shapes of a variable name
 // that usually holds a credential, matched against the upper-cased name.

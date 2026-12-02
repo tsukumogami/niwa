@@ -62,6 +62,11 @@ type LaunchRecord struct {
 	// current config. omitempty keeps records written without a profile, and
 	// before the field existed, byte-identical.
 	DispatchProfile string `json:"dispatch_profile,omitempty"`
+	// DispatchMode is the NIWA_DISPATCH_MODE value the worker was launched
+	// with, "interactive" or "auto". It is "" only on a record written before
+	// dispatch set the mode: resume and retask then put none back and refuse
+	// any recorded value, and with one they put exactly this value back.
+	DispatchMode string `json:"dispatch_mode,omitempty"`
 	// Environment is the PATH and plugin directories the worker was launched
 	// with: the caller's --environment and, under [claude] leave_user_config,
 	// the declared plugins and niwa's own. It is nil when there were none.

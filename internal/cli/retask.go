@@ -20,6 +20,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -499,6 +500,12 @@ func retaskViewFor(t workerTarget, target string) (workerView, error) {
 	if !safeRetaskHandle(m.Handle) {
 		return workerView{}, workerRefuse(verbRetask, target, retaskInvalidRecord,
 			"the session mapping of session %s records no usable short id", rec.SessionID)
+	}
+	// The wake puts the recorded dispatch mode back, so a value that isn't
+	// one of the two refuses here rather than reach the worker.
+	if rec.DispatchMode != "" && !config.ValidDispatchMode(rec.DispatchMode) {
+		return workerView{}, workerRefuse(verbRetask, target, retaskInvalidRecord,
+			"launch record %s holds a dispatch mode that is neither %q nor %q", rec.DispatchID, config.DispatchModeInteractive, config.DispatchModeAuto)
 	}
 	return workerView{
 		SessionID:     rec.SessionID,

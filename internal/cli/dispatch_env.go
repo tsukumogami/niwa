@@ -56,6 +56,13 @@ type launchEnvShape struct {
 	// either way, so a launch that isn't a dispatch never carries one.
 	DispatchID string
 	Workspace  string
+	// Mode is the value NIWA_DISPATCH_MODE gets: config.DispatchModeInteractive
+	// or config.DispatchModeAuto. Only dispatch fills it, and it fills it on
+	// every dispatch. Any other value, "" included, sets nothing, and an
+	// inherited value is removed either way, so a launch that isn't a dispatch
+	// (a watch review or continuation, a resume's or a wake's base) never
+	// carries one from the environment niwa was started in.
+	Mode string
 	// Profile is the dispatch profile's name, set as NIWA_DISPATCH_PROFILE,
 	// "" for a launch without one. ProfileEnv is the profile's env values, the
 	// agent's spelling from agentplan.ProfileSettings. Both go into the
@@ -137,14 +144,14 @@ func loadDispatchEnvLists(workspaceRoot string) (passthrough, unset []string) {
 // gets the process environment only.
 //
 // The process environment is base with every Unset name, any inherited
-// NIWA_REAP_KEY, NIWA_DISPATCH_ID, NIWA_WORKSPACE and
+// NIWA_REAP_KEY, NIWA_DISPATCH_ID, NIWA_WORKSPACE, NIWA_DISPATCH_MODE and
 // CLAUDE_CODE_AUTO_COMPACT_WINDOW, and, when a lineage value is composed, the
 // inherited OTEL_RESOURCE_ATTRIBUTES removed; then the
-// lineage value, the reap key and the dispatch identity are appended. Passthrough names need nothing here: base is niwa's own
+// lineage value, the reap key, the dispatch identity and the dispatch mode are appended. Passthrough names need nothing here: base is niwa's own
 // environment, so a declared name that is set is already in it.
 //
 // The settings env holds the lineage value, each Passthrough name set in base
-// with its value from base, the reap key and the dispatch identity. A name set to an empty string is
+// with its value from base, the reap key, the dispatch identity and the dispatch mode. A name set to an empty string is
 // set; one absent from base is skipped without a word.
 //
 // The gate is the agent's settings flag, not a capability-table row of its
@@ -182,7 +189,7 @@ func launchEnvValues(base []string, shape launchEnvShape) map[string]string {
 
 // shapeLaunchEnv computes both halves of applyLaunchEnv. See there.
 func shapeLaunchEnv(base []string, shape launchEnvShape) ([]string, launchEnv) {
-	drop := map[string]bool{config.ReapKeyEnv: true, config.DispatchIDEnv: true, config.WorkspaceEnv: true}
+	drop := map[string]bool{config.ReapKeyEnv: true, config.DispatchIDEnv: true, config.WorkspaceEnv: true, config.DispatchModeEnv: true}
 	for _, n := range shape.Unset {
 		drop[n] = true
 	}
@@ -256,6 +263,10 @@ func shapeLaunchEnv(base []string, shape launchEnvShape) ([]string, launchEnv) {
 			proc = append(proc, id.name+"="+id.value)
 			env.Set(id.name, id.value)
 		}
+	}
+	if config.ValidDispatchMode(shape.Mode) {
+		proc = append(proc, config.DispatchModeEnv+"="+shape.Mode)
+		env.Set(config.DispatchModeEnv, shape.Mode)
 	}
 	if config.ValidProfileName(shape.Profile) {
 		names := make([]string, 0, len(shape.ProfileEnv))

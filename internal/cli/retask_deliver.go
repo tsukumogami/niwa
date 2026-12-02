@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/config"
 )
 
 // deliverer hands a worker the core classified its next task. Accepts can only
@@ -70,8 +71,23 @@ func (d resumeWakeDeliverer) Deliver(ctx context.Context, s workerSnapshot, prom
 	// The process environment is the caller's, less the names a dispatch
 	// keeps from a worker. The worker's own environment is the one Claude
 	// Code saved with the job.
-	env := resumeEnv(os.Environ(), s.View.Unset, nil)
+	env := resumeEnv(os.Environ(), s.View.Unset, wakeRecordedEnv(s.View))
 	return retaskWakeFunc(ctx, bin, argv, s.View.InstancePath, env)
+}
+
+// wakeRecordedEnv is what a wake puts back from the worker's launch record on
+// top of the caller's shaped environment: the dispatch mode it was launched
+// with. The saved settings document carries the same value (the core refuses
+// a wake whose saved --settings differs from the record), so the wake's
+// process environment and the saved settings env agree, and the caller's own
+// NIWA_DISPATCH_MODE, which shapeLaunchEnv drops, can't stand in for it. A
+// record with no mode (written before dispatch set one) and a watch-staged
+// worker put back nothing.
+func wakeRecordedEnv(v workerView) map[string]string {
+	if v.Record == nil || !config.ValidDispatchMode(v.Record.DispatchMode) {
+		return nil
+	}
+	return map[string]string{config.DispatchModeEnv: v.Record.DispatchMode}
 }
 
 // resumeWakeArgs is the wake's argv after the binary.
