@@ -504,9 +504,14 @@ type pipelineOpts struct {
 	// others are still discovered and classified, so the instance-level
 	// steps see every repository, but the mirror step, the clone loop and
 	// every per-repository step skip them. A name classification doesn't
-	// hold, or one whose directory isn't missing or an empty directory, is an
-	// error before any clone. nil for every caller but RetryRepo.
+	// hold, or one whose directory isn't missing or an empty directory, or
+	// whose group directory or directory is a symlink, is an error before any
+	// clone. nil for every caller but RetryRepo.
 	onlyRepos map[string]bool
+	// cloneTargets, when set, gets each directory a run limited by onlyRepos
+	// clones into, mapped to its job's keepTarget, so RetryRepo can take back
+	// what a failed run put there. nil for every caller but RetryRepo.
+	cloneTargets map[string]bool
 }
 
 // pipelineResult holds the outputs of the shared pipeline.
@@ -1934,6 +1939,9 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 			if opts.onlyRepos != nil {
 				_, statErr := os.Lstat(targetDir)
 				keepTarget = statErr == nil
+				if opts.cloneTargets != nil {
+					opts.cloneTargets[targetDir] = keepTarget
+				}
 			}
 			jobs <- cloneJob{
 				cr:            cr,
@@ -3926,18 +3934,34 @@ func clearCloneTarget(dir string, keep bool) {
 }
 
 // checkRetryTargets returns an error when a repository a limited run is to
-// clone has something at its directory other than an empty directory. The
-// run then stops before any clone, so it never clones into, or removes, a
-// directory holding someone's files.
+// clone has something at its directory other than an empty directory, or
+// when its group directory or its directory is a symlink, whether or not the
+// link's target exists. The run then stops before any clone, so it never
+// clones into, or removes, a directory holding someone's files, and never
+// reaches outside the instance through a link.
 func checkRetryTargets(instanceRoot string, repos []ClassifiedRepo) error {
 	for _, cr := range repos {
-		dir := filepath.Join(instanceRoot, cr.Group, cr.Repo.Name)
+		groupDir := filepath.Join(instanceRoot, cr.Group)
+		gfi, err := os.Lstat(groupDir)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			return fmt.Errorf("reading %s: %w", groupDir, err)
+		case gfi.Mode()&fs.ModeSymlink != 0:
+			return fmt.Errorf("%s is a symlink", groupDir)
+		case !gfi.IsDir():
+			return fmt.Errorf("%s isn't a directory", groupDir)
+		}
+		dir := filepath.Join(groupDir, cr.Repo.Name)
 		fi, err := os.Lstat(dir)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
 			return fmt.Errorf("reading %s: %w", dir, err)
+		}
+		if fi.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("%s is a symlink", dir)
 		}
 		if !fi.IsDir() {
 			return fmt.Errorf("%s isn't a directory", dir)

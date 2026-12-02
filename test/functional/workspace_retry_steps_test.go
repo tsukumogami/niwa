@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/cucumber/godog"
@@ -106,6 +108,38 @@ func theRetriedCloneIsAtTheCommitOf(ctx context.Context, repo, folder, instance,
 	return nil
 }
 
+// handEditTheRetryURL rewrites the url line of repo's entry in the workspace
+// configuration under <folder>/.niwa/ to url, as a person editing the file by
+// hand would.
+func handEditTheRetryURL(ctx context.Context, repo, folder, url string) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	path := filepath.Join(rootRealPath(s), folder, ".niwa", "workspace.toml")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	text := string(data)
+	header := "[repos." + repo + "]\n"
+	at := strings.Index(text, header)
+	if at < 0 {
+		return fmt.Errorf("%s has no %q entry", path, repo)
+	}
+	start := strings.Index(text[at:], "\nurl = ")
+	if start < 0 {
+		return fmt.Errorf("the %q entry in %s has no url line", repo, path)
+	}
+	start += at + 1
+	end := strings.Index(text[start:], "\n")
+	if end < 0 {
+		end = len(text) - start
+	}
+	text = text[:start] + "url = " + strconv.Quote(url) + text[start+end:]
+	return os.WriteFile(path, []byte(text), 0o644)
+}
+
 // registerWorkspaceRetrySteps wires the workspace retry steps. Called from
 // initializeScenario.
 func registerWorkspaceRetrySteps(ctx *godog.ScenarioContext) {
@@ -113,4 +147,5 @@ func registerWorkspaceRetrySteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^I run "([^"]*)" for workspace retry$`, iRunForWorkspaceMake)
 	ctx.Step(`^the retry stream clones "([^"]*)" in "([^"]*)" instance "([^"]*)" and lists "([^"]*)" cloned$`, theRetryStreamClones)
 	ctx.Step(`^the clone of "([^"]*)" in "([^"]*)" instance "([^"]*)" is at source repo "([^"]*)"'s commit$`, theRetriedCloneIsAtTheCommitOf)
+	ctx.Step(`^the URL of repo "([^"]*)" in the "([^"]*)" configuration is hand-edited to "([^"]*)"$`, handEditTheRetryURL)
 }

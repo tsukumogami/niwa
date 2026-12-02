@@ -597,11 +597,18 @@ group. The workspace is the one `--workspace` names, by root path or registry
 name, or without the flag the one the working directory is in.
 
 The retry takes the instance's lock and checks, in this order, that the
-instance exists, that the configuration lists the repository, that the
-repository isn't already cloned, and that its directory is missing or an
-empty directory. Each failed check is a refusal (`instance-unknown`,
-`instance-locked`, `repo-unknown`, `repo-cloned` or `repo-path-occupied`,
-listed with the reason words below), and nothing is changed. It clones only that repository and runs the content steps
+instance exists and its `.niwa/instance.json` can be read, that the
+configuration lists the repository, that the repository's entry is one
+`niwa workspace make` would have written, that neither its group directory
+nor its directory is a symlink, that the repository isn't already cloned,
+and that its directory is missing or an empty directory. The entry check
+refuses a hand-edited URL make would refuse, with `url-invalid` or
+`url-credentials`, and a name or group that breaks the name grammar, with
+`repo-name-invalid` or `group-name-invalid`; the refusal never quotes the
+URL. Each failed check is a refusal (`instance-unknown`, `instance-locked`,
+`repo-unknown`, one of the four entry words, `repo-cloned` or
+`repo-path-occupied`, listed with the reason words below), and nothing is
+changed. It clones only that repository and runs the content steps
 for it alone: no git command runs in another repository's directory, and
 every other repository's entry in `.niwa/instance.json` and every file an
 earlier run recorded outside the retried repository stay as they were. It
@@ -613,6 +620,18 @@ clone reason word, and the run exits 7 after printing the result. When the
 directory was there before the retry, empty, it is still there afterwards; a
 failed attempt removes only what it put in it. The run also exits 7, with
 the retried repository cloned, when another repository is still `not-tried`.
+
+A step that fails after the clone, a content step for instance, ends the run
+with the `failed` refusal and exit 1, after the `step-finished` line with
+`result` `failed` for that step. Before it refuses, the retry restores the
+instance: every file and symlink outside the repository directories is put
+back byte for byte with its mode, as a snapshot taken before the run
+recorded it, links kept as links; whatever the run created there is
+removed; the retried repository's directory is removed when the run made
+it and emptied when it was there before; and `.niwa/instance.json` is left
+as it was, so the repository is still recorded not cloned. The other
+repositories' directories aren't touched. A retry whose snapshot would hold
+more than 64 MiB refuses with `failed` before it changes anything.
 
 The retry runs unattended as make does, writes no Claude Code trust entry
 and approves no MCP server, for the retried repository or any other, and
@@ -797,14 +816,14 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `config-invalid` | workspace check | The workspace configuration fails niwa's checks |
 | `repos-empty` | workspace make | No `--repo` was given |
 | `name-invalid` | workspace make | The workspace name breaks the name grammar |
-| `repo-name-invalid` | workspace make | A name given with `name=` breaks the name grammar |
+| `repo-name-invalid` | workspace make, workspace retry | A name given with `name=`, or for a retry the repository's name in the workspace configuration, breaks the name grammar |
 | `derived-name-invalid` | workspace make | The name derived from a URL breaks the name grammar; give one with `name=` |
-| `group-name-invalid` | workspace make | A group given with `group=` breaks the name grammar |
+| `group-name-invalid` | workspace make, workspace retry | A group given with `group=`, or for a retry the repository's group in the workspace configuration, breaks the name grammar |
 | `repo-name-duplicate` | workspace make | Two repositories are given the same name |
 | `derived-name-duplicate` | workspace make | Two repositories end up with the same name, at least one of them derived from its URL |
 | `url-empty` | workspace make | A `--repo` value has an empty URL |
-| `url-credentials` | workspace make | A URL carries a password, or an `http` or `https` URL carries user information or a query string |
-| `url-invalid` | workspace make | A URL has a shape that could make git run a command: it starts with `-`, uses a `<helper>::` transport, holds whitespace or a control character, or names an SSH host that starts with `-` |
+| `url-credentials` | workspace make, workspace retry | A URL carries a password, or an `http` or `https` URL carries user information or a query string |
+| `url-invalid` | workspace make, workspace retry | A URL has a shape that could make git run a command: it starts with `-`, uses a `<helper>::` transport, holds whitespace or a control character, or names an SSH host that starts with `-` |
 | `folder-invalid` | workspace make | The folder path holds a control character, is a symlink, or isn't a directory |
 | `folder-not-empty` | workspace make | The folder holds an entry, a hidden one included, or another make claimed it first |
 | `folder-in-workspace` | workspace make | The folder is inside an existing workspace |
@@ -814,7 +833,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `instance-locked` | workspace retry | Another niwa command holds the instance |
 | `repo-unknown` | workspace retry | The instance's configuration lists no repository of that name |
 | `repo-cloned` | workspace retry | The repository is already cloned |
-| `repo-path-occupied` | workspace retry | The repository's directory exists and isn't empty |
+| `repo-path-occupied` | workspace retry | The repository's directory exists and isn't empty, or it or its group directory is a symlink |
 
 The name grammar, for a workspace name, a repository name and a group: letters,
 digits, `.`, `_` and `-`, starting with a letter or a digit, and never `.git`

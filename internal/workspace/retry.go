@@ -32,6 +32,17 @@ import (
 // configuration snapshot, rewrite the instance's .gitignore or prewarm
 // plugins.
 //
+// Before the pipeline runs, RetryRepo snapshots every directory, regular
+// file and symlink under the instance root outside the repository
+// directories the configuration or the state lists, links kept as links,
+// and stops with an error, having changed nothing, when that would hold more
+// than retrySnapshotLimit. When the pipeline fails, after the clone (a
+// content, materializer or setup step) or before it, the snapshot is put
+// back: each recorded file and link byte for byte with its mode, and each
+// path the run made outside the repository directories removed. The retried
+// repository's directory goes only when the run made it, and the state file
+// is left as it was, so it still records the repository not cloned.
+//
 // opts.Progress hears the clone step's start, the repository list (repo
 // alone), repo's start and finish, the clone step's finish, the content
 // step's start and finish, and the state step's start and finish around the
@@ -54,6 +65,15 @@ func (a *Applier) RetryRepo(ctx context.Context, cfg *config.WorkspaceConfig, co
 		wsDisclosedNotices = wsRootState.DisclosedNotices
 	}
 
+	// The snapshot is taken before anything changes, so a run that fails
+	// after its clone can put the instance back; one too large to take stops
+	// the retry here.
+	snap, err := takeRetrySnapshot(instanceRoot, retryRepoDirs(cfg, existing, instanceRoot))
+	if err != nil {
+		return CreateOutcome{}, fmt.Errorf("snapshotting the instance before the retry: %w", err)
+	}
+	cloneTargets := map[string]bool{}
+
 	result, err := a.runPipeline(ctx, cfg, configDir, instanceRoot, now, &pipelineOpts{
 		command:              "retry",
 		existingState:        existing,
@@ -67,8 +87,16 @@ func (a *Applier) RetryRepo(ctx context.Context, cfg *config.WorkspaceConfig, co
 		withholdTrust:        true,
 		keepGoing:            true,
 		onlyRepos:            map[string]bool{repo: true},
+		cloneTargets:         cloneTargets,
 	})
 	if err != nil {
+		// A step after the clone failed, or the run stopped before it: the
+		// instance goes back to what the snapshot recorded, the retried
+		// directory goes when the run made it, and the state file, which the
+		// run hadn't saved, still records the repository not cloned.
+		if rerr := restoreFailedRetry(snap, cloneTargets); rerr != nil {
+			return CreateOutcome{}, fmt.Errorf("%w; %v", err, rerr)
+		}
 		return CreateOutcome{}, err
 	}
 	if progress != nil {

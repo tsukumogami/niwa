@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -317,6 +318,316 @@ func TestWorkspaceRetryRefusals(t *testing.T) {
 				t.Errorf("the repository's directory went from %s to %s", entriesBefore, got)
 			}
 		})
+	}
+}
+
+// retryFolderTree returns every entry under root, keyed by its path relative
+// to root, with its mode and its content or link target, leaving out the
+// entries at or below any relative path in skip. Two trees are equal only
+// when nothing outside skip was added, removed or changed.
+func retryFolderTree(t *testing.T, root string, skip ...string) map[string]string {
+	t.Helper()
+	tree := map[string]string{}
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		for _, s := range skip {
+			if rel == s {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		entry := info.Mode().String()
+		switch {
+		case info.Mode()&fs.ModeSymlink != 0:
+			target, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			entry += " -> " + target
+		case info.Mode().IsRegular():
+			data, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			entry += " " + string(data)
+		}
+		tree[rel] = entry
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tree
+}
+
+// retryTreeChanges returns one line for each entry added, removed or changed
+// between before and after, so an empty result means the trees are equal.
+func retryTreeChanges(before, after map[string]string) []string {
+	var changes []string
+	for rel, entry := range before {
+		if got, ok := after[rel]; !ok {
+			changes = append(changes, rel+" is gone")
+		} else if got != entry {
+			changes = append(changes, rel+" changed")
+		}
+	}
+	for rel := range after {
+		if _, ok := before[rel]; !ok {
+			changes = append(changes, rel+" was added")
+		}
+	}
+	return changes
+}
+
+// retryEditConfig replaces the first old after the first anchor in the
+// workspace configuration at folder, failing the test when either isn't
+// there.
+func retryEditConfig(t *testing.T, folder, anchor, old, replacement string) {
+	t.Helper()
+	path := filepath.Join(folder, workspace.StateDir, workspace.WorkspaceConfigFile)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	at := strings.Index(text, anchor)
+	if at < 0 {
+		t.Fatalf("the configuration has no %q:\n%s", anchor, text)
+	}
+	rel := strings.Index(text[at:], old)
+	if rel < 0 {
+		t.Fatalf("the configuration has no %q after %q:\n%s", old, anchor, text)
+	}
+	i := at + rel
+	text = text[:i] + replacement + text[i+len(old):]
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A configuration entry niwa workspace make would never have written is
+// refused before any clone with make's reason word, exit 1 and one line,
+// the workspace folder byte-identical afterwards. A URL with a password
+// never reaches either stream or the error line.
+func TestWorkspaceRetryRefusesAHandEditedEntry(t *testing.T) {
+	const password = "hand-edited-pw"
+	cases := []struct {
+		name   string
+		repo   string
+		edit   func(t *testing.T, folder, missingURL string)
+		reason string
+	}{
+		{name: "a URL with a password", repo: "missing", reason: clidoc.ReasonURLCredentials, edit: func(t *testing.T, folder, missingURL string) {
+			retryEditConfig(t, folder, "[repos.missing]", `"`+missingURL+`"`, `"https://u:`+password+`@example.invalid/o/missing.git"`)
+		}},
+		{name: "a URL with a query", repo: "missing", reason: clidoc.ReasonURLCredentials, edit: func(t *testing.T, folder, missingURL string) {
+			retryEditConfig(t, folder, "[repos.missing]", `"`+missingURL+`"`, `"https://example.invalid/o/missing.git?token=`+password+`"`)
+		}},
+		{name: "a URL that starts with a dash", repo: "missing", reason: clidoc.ReasonURLInvalid, edit: func(t *testing.T, folder, missingURL string) {
+			retryEditConfig(t, folder, "[repos.missing]", `"`+missingURL+`"`, `"-uhack"`)
+		}},
+		{name: "a name that breaks the grammar", repo: "_missing", reason: clidoc.ReasonRepoNameInvalid, edit: func(t *testing.T, folder, _ string) {
+			retryEditConfig(t, folder, "[repos.missing]", "[repos.missing]", "[repos._missing]")
+		}},
+		{name: "a group that leaves the instance", repo: "missing", reason: clidoc.ReasonGroupNameInvalid, edit: func(t *testing.T, folder, _ string) {
+			retryEditConfig(t, folder, "[repos.missing]", `group = "repos"`, `group = ".."`)
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			folder, _, absent := madeForRetry(t, "missing")
+			c.edit(t, folder, "file://"+absent["missing"])
+			before := retryFolderTree(t, folder)
+
+			out, stderr, err := runRetryCapturing(t, "--json", "--workspace", folder, "acme", c.repo)
+			if wsExitCode(err) != 1 {
+				t.Fatalf("exit = %d (%v), want 1\n%s\n%s", wsExitCode(err), err, out, stderr)
+			}
+			doc := decodeRefusal(t, []byte(out))
+			if doc.Reason != c.reason || doc.Command != verbWorkspaceRetry {
+				t.Errorf("refusal = %+v, want %s from workspace retry", doc, c.reason)
+			}
+			if changes := retryTreeChanges(before, retryFolderTree(t, folder)); len(changes) != 0 {
+				t.Errorf("the refusal changed the workspace: %v", changes)
+			}
+			for stream, text := range map[string]string{"standard output": out, "standard error": stderr, "the error line": err.Error()} {
+				if strings.Contains(text, password) {
+					t.Errorf("%s carries the URL's secret:\n%s", stream, text)
+				}
+			}
+
+			// Text mode refuses the same way and keeps the secret off both
+			// streams too.
+			stdout, stderr, err := runRetryCapturing(t, "--workspace", folder, "acme", c.repo)
+			if wsExitCode(err) != 1 {
+				t.Fatalf("text exit = %d (%v), want 1", wsExitCode(err), err)
+			}
+			if strings.Contains(stdout+stderr+err.Error(), password) {
+				t.Errorf("text mode carries the URL's secret:\n%s\n%s", stdout, stderr)
+			}
+		})
+	}
+}
+
+// A group directory that is a symlink is refused before any clone, whether
+// its target is a directory outside the instance holding a file or isn't
+// there at all: exit 1, repo-path-occupied, the link and what it points at
+// unchanged, and nothing cloned through it.
+func TestWorkspaceRetryRefusesASymlinkedGroupDirectory(t *testing.T) {
+	for _, dangling := range []bool{false, true} {
+		name := "pointing at a directory outside the instance"
+		if dangling {
+			name = "pointing at nothing"
+		}
+		t.Run(name, func(t *testing.T) {
+			folder, fixture, absent := madeForRetry(t, "missing")
+			bareCloneFor(t, fixture, absent["missing"])
+			instancePath := filepath.Join(folder, "acme")
+			groupDir := filepath.Join(instancePath, "repos")
+			outside := filepath.Join(canonicalTempDir(t), "elsewhere")
+			if err := os.Rename(groupDir, outside); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(outside, "keep.txt"), []byte("mine\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			target := outside
+			if dangling {
+				target = filepath.Join(canonicalTempDir(t), "nothing-here")
+			}
+			if err := os.Symlink(target, groupDir); err != nil {
+				t.Fatal(err)
+			}
+			outsideBefore := retryFolderTree(t, outside)
+			before := retryFolderTree(t, folder)
+
+			out, _, err := runRetryCapturing(t, "--json", "--workspace", folder, "acme", "missing")
+			if wsExitCode(err) != 1 {
+				t.Fatalf("exit = %d (%v), want 1\n%s", wsExitCode(err), err, out)
+			}
+			doc := decodeRefusal(t, []byte(out))
+			if doc.Reason != clidoc.ReasonRepoPathOccupied {
+				t.Errorf("refusal = %+v, want %s", doc, clidoc.ReasonRepoPathOccupied)
+			}
+			if changes := retryTreeChanges(outsideBefore, retryFolderTree(t, outside)); len(changes) != 0 {
+				t.Errorf("the directory the link points at changed: %v", changes)
+			}
+			if changes := retryTreeChanges(before, retryFolderTree(t, folder)); len(changes) != 0 {
+				t.Errorf("the workspace changed: %v", changes)
+			}
+			if got, err := os.Readlink(groupDir); err != nil || got != target {
+				t.Errorf("the group link is now %q (%v), want it pointing at %s", got, err, target)
+			}
+			if dangling {
+				if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("the retry made the link's target: %v", err)
+				}
+			}
+		})
+	}
+}
+
+// A content step that fails after the clone ends the run with the content
+// step closed as failed and then one failed refusal with the fixed detail,
+// exit 1. The instance is back as it was outside the repository
+// directories, the retried directory, which the run made, is gone, the other
+// repository's files are unchanged, and the state still records the
+// repository not cloned.
+func TestWorkspaceRetryRestoresTheInstanceWhenAContentStepFails(t *testing.T) {
+	folder, fixture, absent := madeForRetry(t, "missing")
+	bareCloneFor(t, fixture, absent["missing"])
+	instancePath := filepath.Join(folder, "acme")
+	statePath := filepath.Join(instancePath, workspace.StateDir, workspace.StateFile)
+	if err := os.WriteFile(filepath.Join(instancePath, "notes.md"), []byte("mine\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// A template whose info is a file makes the clone's .git/info a file,
+	// so recording the git exclude coverage, a content step, fails.
+	templates := canonicalTempDir(t)
+	if err := os.WriteFile(filepath.Join(templates, "info"), []byte("not a directory\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(os.Getenv("GIT_CONFIG_GLOBAL"), []byte("[init]\n\ttemplateDir = "+templates+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	fixtureGit := filepath.Join("repos", filepath.Base(strings.TrimSuffix(fixture, ".git")), ".git")
+	before := retryFolderTree(t, instancePath, fixtureGit)
+	stateBefore, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out, stderr, err := runRetryCapturing(t, "--json", "--workspace", folder, "acme", "missing")
+	if wsExitCode(err) != 1 {
+		t.Fatalf("exit = %d (%v), want 1\n%s\n%s", wsExitCode(err), err, out, stderr)
+	}
+	docs := schemaLines(t, out)
+	last := docs[len(docs)-1]
+	if last["schema"] != clidoc.KindRefusal || last["reason"] != clidoc.ReasonFailed || last["detail"] != retryFailureDetail {
+		t.Errorf("last line = %v, want a failed refusal with the fixed detail", last)
+	}
+	if len(docs) < 2 {
+		t.Fatalf("no line before the refusal:\n%s", out)
+	}
+	if prev := docs[len(docs)-2]; prev["event"] != "step-finished" || prev["step"] != "content" || prev["result"] != "failed" {
+		t.Errorf("line before the refusal = %v, want the content step finished failed", prev)
+	}
+	if !retryLineHolds(docs, map[string]any{"event": "repo-finished", "repo": "missing", "outcome": clidoc.OutcomeCloned}) {
+		t.Errorf("the clone didn't finish before the failure:\n%s", out)
+	}
+
+	if changes := retryTreeChanges(before, retryFolderTree(t, instancePath, fixtureGit)); len(changes) != 0 {
+		t.Errorf("the instance wasn't restored: %v", changes)
+	}
+	if _, err := os.Lstat(filepath.Join(instancePath, "repos", "missing")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the directory the retry made is still there: %v", err)
+	}
+	stateAfter, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(stateBefore, stateAfter) {
+		t.Error("the instance's state changed")
+	}
+}
+
+// An instance whose .niwa/instance.json doesn't parse is instance-unknown,
+// exit 1, and the file is byte-identical afterwards.
+func TestWorkspaceRetryRefusesAnUnparseableState(t *testing.T) {
+	folder, _, _ := madeForRetry(t, "missing")
+	statePath := filepath.Join(folder, "acme", workspace.StateDir, workspace.StateFile)
+	broken := []byte("{\"instance_name\": \"acme\", not json\n")
+	if err := os.WriteFile(statePath, broken, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	out, _, err := runRetryCapturing(t, "--json", "--workspace", folder, "acme", "missing")
+	if wsExitCode(err) != 1 {
+		t.Fatalf("exit = %d (%v), want 1\n%s", wsExitCode(err), err, out)
+	}
+	if doc := decodeRefusal(t, []byte(out)); doc.Reason != clidoc.ReasonInstanceUnknown {
+		t.Errorf("refusal = %+v, want %s", doc, clidoc.ReasonInstanceUnknown)
+	}
+	after, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(after, broken) {
+		t.Errorf("the state file went from %q to %q", broken, after)
 	}
 }
 

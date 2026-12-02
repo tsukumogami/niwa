@@ -143,9 +143,9 @@ var reasons = []Reason{
 	// Workspace make and workspace retry.
 	{ReasonReposEmpty, "No --repo was given."},
 	{ReasonNameInvalid, "The workspace name breaks the name grammar."},
-	{ReasonRepoNameInvalid, "A name given with name= breaks the name grammar."},
+	{ReasonRepoNameInvalid, "A name given with name=, or for a retry the repository's name in the workspace configuration, breaks the name grammar."},
 	{ReasonDerivedNameInvalid, "The name derived from a URL breaks the name grammar; give one with name=."},
-	{ReasonGroupNameInvalid, "A group given with group= breaks the name grammar."},
+	{ReasonGroupNameInvalid, "A group given with group=, or for a retry the repository's group in the workspace configuration, breaks the name grammar."},
 	{ReasonRepoNameDuplicate, "Two repositories are given the same name."},
 	{ReasonDerivedNameDuplicate, "Two repositories end up with the same name, at least one of them derived from its URL."},
 	{ReasonURLEmpty, "A --repo value has an empty URL."},
@@ -160,7 +160,7 @@ var reasons = []Reason{
 	{ReasonInstanceLocked, "Another niwa command holds the instance."},
 	{ReasonRepoUnknown, "The instance's configuration lists no repository of that name."},
 	{ReasonRepoCloned, "The repository is already cloned."},
-	{ReasonRepoPathOccupied, "The repository's directory exists and isn't empty."},
+	{ReasonRepoPathOccupied, "The repository's directory exists and isn't empty, or it or its group directory is a symlink."},
 }
 
 // Reasons returns the closed reason set, in the order the reference page

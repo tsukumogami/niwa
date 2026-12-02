@@ -438,6 +438,218 @@ func TestRetryRepo_StopsBeforeCloning(t *testing.T) {
 	}
 }
 
+// retryFailingMaterializer stands in for a content step that fails after the
+// clone: for the repository named in repo it writes into the clone, changes,
+// removes and adds files at the instance root, swaps a link for a file and
+// changes a mode, and then fails.
+type retryFailingMaterializer struct {
+	repo string
+}
+
+func (m *retryFailingMaterializer) Name() string { return "retry-failing" }
+
+func (m *retryFailingMaterializer) Materialize(ctx *MaterializeContext) ([]string, error) {
+	if ctx.RepoName != m.repo {
+		return nil, nil
+	}
+	instanceRoot := filepath.Dir(filepath.Dir(ctx.RepoDir))
+	steps := []func() error{
+		func() error {
+			return os.WriteFile(filepath.Join(ctx.RepoDir, "content.md"), []byte("written by the run\n"), 0o644)
+		},
+		func() error {
+			return os.WriteFile(filepath.Join(instanceRoot, "notes.md"), []byte("changed by the run\n"), 0o644)
+		},
+		func() error { return os.Chmod(filepath.Join(instanceRoot, "run.sh"), 0o600) },
+		func() error { return os.Remove(filepath.Join(instanceRoot, "sub", "inner.txt")) },
+		func() error { return os.Remove(filepath.Join(instanceRoot, "outside-link")) },
+		func() error {
+			return os.WriteFile(filepath.Join(instanceRoot, "outside-link"), []byte("a file where the link was\n"), 0o644)
+		},
+		func() error {
+			return os.WriteFile(filepath.Join(instanceRoot, "created.txt"), []byte("created by the run\n"), 0o644)
+		},
+		func() error { return os.MkdirAll(filepath.Join(instanceRoot, "created-dir", "deep"), 0o755) },
+		func() error {
+			return os.WriteFile(filepath.Join(instanceRoot, "created-dir", "deep", "file"), []byte("created\n"), 0o644)
+		},
+	}
+	for _, step := range steps {
+		if err := step(); err != nil {
+			return nil, err
+		}
+	}
+	return nil, errors.New("the content step failed on purpose")
+}
+
+// A content step that fails after a successful clone leaves the instance as
+// the retry found it: every file outside the repository directories is back
+// byte for byte with its mode, what the run added there is gone, a link is a
+// link again and its target untouched, the retried directory is gone when
+// the run made it and there and empty when it was there before, the other
+// repository is unchanged, and the state file is as it was, so the
+// repository is still recorded not cloned.
+func TestRetryRepo_RestoresTheInstanceWhenAContentStepFails(t *testing.T) {
+	for _, preExisting := range []bool{false, true} {
+		name := "the run made the directory"
+		if preExisting {
+			name = "an empty directory was there"
+		}
+		t.Run(name, func(t *testing.T) {
+			h := newSetupVerdictHarness(t, []string{"alpha", "beta"}, nil)
+			instanceRoot := keptRetryInstance(t, h, "beta")
+			betaDir := filepath.Join(instanceRoot, "all", "beta")
+			if preExisting {
+				if err := os.MkdirAll(betaDir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			outside := t.TempDir()
+			outsideFile := filepath.Join(outside, "kept.txt")
+			planted := [][2]string{
+				{outsideFile, "outside\n"},
+				{filepath.Join(instanceRoot, "notes.md"), "before\n"},
+				{filepath.Join(instanceRoot, "run.sh"), "#!/bin/sh\n"},
+				{filepath.Join(instanceRoot, "sub", "inner.txt"), "inner\n"},
+			}
+			for _, p := range planted {
+				if err := os.MkdirAll(filepath.Dir(p[0]), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p[0], []byte(p[1]), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Chmod(filepath.Join(instanceRoot, "run.sh"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outsideFile, filepath.Join(instanceRoot, "outside-link")); err != nil {
+				t.Fatal(err)
+			}
+			repoDirs := []string{filepath.Join("all", "alpha"), filepath.Join("all", "beta")}
+			before := retryTreeOutside(t, instanceRoot, repoDirs...)
+			alphaBefore := retrySnapshotTree(t, filepath.Join(instanceRoot, "all", "alpha"))
+			outsideBefore := retrySnapshotTree(t, outside)
+			stateBefore := retryStateOf(t, instanceRoot)
+
+			var cloned []string
+			cloneRetriedInto(h, &cloned)
+			h.applier.Materializers = append(h.applier.Materializers, &retryFailingMaterializer{repo: "beta"})
+			sink := &recordingSink{}
+
+			_, err := h.applier.RetryRepo(context.Background(), h.cfg, h.niwaDir, instanceRoot, "beta", CreateOptions{Progress: sink})
+			if err == nil || !strings.Contains(err.Error(), "failed on purpose") {
+				t.Fatalf("RetryRepo = %v, want the content step's failure\n%s", err, h.out.String())
+			}
+			if !slices.Equal(cloned, []string{"beta"}) {
+				t.Fatalf("cloned %v, want beta: the failure has to come after the clone", cloned)
+			}
+			if !slices.Contains(sink.calls, `repo-finished beta cloned "" ""`) {
+				t.Errorf("the clone didn't finish before the failure:\n%s", strings.Join(sink.calls, "\n"))
+			}
+
+			retryTreesDiffer(t, before, retryTreeOutside(t, instanceRoot, repoDirs...))
+			retryTreesDiffer(t, alphaBefore, retrySnapshotTree(t, filepath.Join(instanceRoot, "all", "alpha")))
+			retryTreesDiffer(t, outsideBefore, retrySnapshotTree(t, outside))
+			if !bytes.Equal(retryStateOf(t, instanceRoot), stateBefore) {
+				t.Error("the state file changed")
+			}
+			if preExisting {
+				entries, err := os.ReadDir(betaDir)
+				if err != nil {
+					t.Fatalf("the directory that was there before the retry is gone: %v", err)
+				}
+				if len(entries) != 0 {
+					t.Errorf("the directory that was there before the retry still holds %v", entries)
+				}
+			} else if _, err := os.Lstat(betaDir); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the directory the run made is still there: %v", err)
+			}
+			state, err := LoadState(instanceRoot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if state.Repos["beta"].Cloned {
+				t.Errorf("beta's state = %+v, want cloned false", state.Repos["beta"])
+			}
+		})
+	}
+}
+
+// A retry whose snapshot would pass the limit stops before it changes
+// anything: nothing is cloned and the instance and its state are as they
+// were. The same retry with the limit back clones the repository, so the
+// limit is what stopped it.
+func TestRetryRepo_RefusesASnapshotOverTheLimit(t *testing.T) {
+	h := newSetupVerdictHarness(t, []string{"alpha", "beta"}, nil)
+	instanceRoot := keptRetryInstance(t, h, "beta")
+	if err := os.WriteFile(filepath.Join(instanceRoot, "large.bin"), make([]byte, 4096), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var cloned []string
+	cloneRetriedInto(h, &cloned)
+	before := retrySnapshotTree(t, instanceRoot)
+	orig := retrySnapshotLimit
+	t.Cleanup(func() { retrySnapshotLimit = orig })
+
+	retrySnapshotLimit = 1024
+	_, err := h.applier.RetryRepo(context.Background(), h.cfg, h.niwaDir, instanceRoot, "beta", CreateOptions{})
+	if !errors.Is(err, errRetrySnapshotTooLarge) {
+		t.Fatalf("RetryRepo = %v, want errRetrySnapshotTooLarge", err)
+	}
+	if len(cloned) != 0 {
+		t.Errorf("cloned %v, want nothing", cloned)
+	}
+	retryTreesDiffer(t, before, retrySnapshotTree(t, instanceRoot))
+
+	retrySnapshotLimit = orig
+	if _, err := h.applier.RetryRepo(context.Background(), h.cfg, h.niwaDir, instanceRoot, "beta", CreateOptions{}); err != nil {
+		t.Fatalf("RetryRepo under the limit: %v\n%s", err, h.out.String())
+	}
+	if !slices.Equal(cloned, []string{"beta"}) {
+		t.Errorf("cloned %v, want beta", cloned)
+	}
+}
+
+// A retry stops before any clone when the group directory is a symlink, so
+// nothing is cloned, written or removed through it: the directory it points
+// at, outside the instance, keeps its file and gains nothing, and the link
+// is still there pointing where it did.
+func TestRetryRepo_RefusesASymlinkedGroupDirectory(t *testing.T) {
+	h := newSetupVerdictHarness(t, []string{"alpha", "beta"}, nil)
+	instanceRoot := keptRetryInstance(t, h, "beta")
+	groupDir := filepath.Join(instanceRoot, "all")
+	outside := filepath.Join(t.TempDir(), "elsewhere")
+	if err := os.Rename(groupDir, outside); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "keep.txt"), []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, groupDir); err != nil {
+		t.Fatal(err)
+	}
+	outsideBefore := retrySnapshotTree(t, outside)
+	stateBefore := retryStateOf(t, instanceRoot)
+	var cloned []string
+	cloneRetriedInto(h, &cloned)
+
+	_, err := h.applier.RetryRepo(context.Background(), h.cfg, h.niwaDir, instanceRoot, "beta", CreateOptions{})
+	if err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("RetryRepo = %v, want a refusal of the symlinked group directory", err)
+	}
+	if len(cloned) != 0 {
+		t.Errorf("cloned %v, want nothing", cloned)
+	}
+	retryTreesDiffer(t, outsideBefore, retrySnapshotTree(t, outside))
+	if target, err := os.Readlink(groupDir); err != nil || target != outside {
+		t.Errorf("the group link is now %q, %v; want it pointing at %s", target, err, outside)
+	}
+	if !bytes.Equal(retryStateOf(t, instanceRoot), stateBefore) {
+		t.Error("the state file changed")
+	}
+}
+
 // A retry writes no Claude Code trust and approves no MCP server, even in a
 // workspace whose configuration turns trust_instances on.
 func TestRetryRepo_WritesNoTrust(t *testing.T) {

@@ -5,8 +5,10 @@ Feature: niwa workspace retry clones a repository an instance records as not clo
   as it is. Under --json it prints niwa.create.progress/v1 lines for the
   clone, content and state steps and one niwa.workspace.retry/v1 document
   last. A clone that fails again exits 7 with the repository listed failed,
-  and a directory the retry didn't create is still there afterwards. The
-  stream and the documents are in docs/guides/program-results.md.
+  and a directory the retry didn't create is still there afterwards. A
+  hand-edited entry make would refuse is refused before any clone, its URL
+  quoted nowhere. The stream and the documents are in
+  docs/guides/program-results.md.
 
   @critical
   Scenario: retry clones the repository a make couldn't and lists every repository cloned
@@ -66,3 +68,19 @@ Feature: niwa workspace retry clones a repository an instance records as not clo
     And the output is one JSON document of kind "niwa.refusal/v1"
     And the refusal reason is "repo-cloned"
     And the repos "alpha" in "made" instance "acme" are at their fixture commits
+
+  @critical
+  Scenario: retry refuses a hand-edited URL with a password and prints the password nowhere
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "alpha" exists with a commit
+    When I run "niwa workspace make --json --repo {repo:alpha} --repo file://{root}/missing.git acme {root}/made" for workspace make
+    Then the exit code is 7
+    Given the URL of repo "missing" in the "made" configuration is hand-edited to "https://u:retry-pw-1234@example.invalid/o/missing.git"
+    When I run "niwa workspace retry --json --workspace {root}/made acme missing" for workspace retry
+    Then the exit code is 1
+    And the output is one JSON document of kind "niwa.refusal/v1"
+    And the refusal reason is "url-credentials"
+    And the output does not contain "retry-pw-1234"
+    And the error output does not contain "retry-pw-1234"
+    And nothing exists at "made/acme/repos/missing" under the workspace root

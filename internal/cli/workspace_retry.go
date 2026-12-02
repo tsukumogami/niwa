@@ -39,9 +39,14 @@ leave every other repository as it is.
 configuration lists. The workspace is the one --workspace names, by its root
 path or its registry name, or without it the one the working directory is in.
 The retry takes the instance's lock, so it refuses while another niwa command
-holds the instance. It refuses a repository that is already cloned, and one
-whose directory holds anything: it clones only into a missing or empty
-directory, and when that clone fails it removes only what it put there.
+holds the instance. It refuses a configuration entry niwa workspace make
+would never have written (a name or group that breaks the name grammar, or a
+URL make refuses), a repository that is already cloned, one whose group
+directory or directory is a symlink, and one whose directory holds anything:
+it clones only into a missing or empty directory, and when that clone fails
+it removes only what it put there. When a step after the clone fails, the
+retry puts the instance's files back as they were, removes the clone when it
+made the directory, and leaves the repository recorded as not cloned.
 
 The retry writes no Claude Code trust and approves no MCP server, for the
 retried repository or any other, and runs no git command in another
@@ -163,9 +168,9 @@ func (e *retryIncomplete) Error() string {
 }
 
 // retryEntry is one repository the workspace configuration lists, with the
-// group it clones into.
+// group it clones into and the URL it clones from.
 type retryEntry struct {
-	name, group string
+	name, group, url string
 }
 
 // retryRepository runs the retry: the workspace, instance and repository
@@ -208,6 +213,9 @@ func retryRepository(cmd *cobra.Command, sink progressSink, out io.Writer, jsonO
 	}
 	if target == nil {
 		return workspaceRefuse(clidoc.ReasonRepoUnknown, "the workspace configuration lists no repository %q", repo)
+	}
+	if err := checkRetryEntry(*target); err != nil {
+		return err
 	}
 	if err := checkRetryRepoDir(state, instancePath, *target); err != nil {
 		return err
@@ -291,12 +299,47 @@ func findRetryInstance(root, instanceName string) (string, error) {
 	return "", workspaceRefuse(clidoc.ReasonInstanceUnknown, "the workspace at %s has no instance named %q; pass the instance name, not a path", root, instanceName)
 }
 
-// checkRetryRepoDir refuses a repository the instance has cloned, and one
-// whose directory holds anything: something that isn't a directory, a
-// symlink included, or a directory with any entry. A missing directory and an
-// empty one pass; the clone goes into either.
+// checkRetryEntry refuses a configuration entry niwa workspace make would
+// never have written, with make's reason word: a URL make refuses, checked
+// first so no refusal quotes it, then a name or a group that breaks the name
+// grammar. A hand-edited group such as .. would otherwise put the clone
+// outside the instance.
+func checkRetryEntry(e retryEntry) error {
+	switch repoURLReason(e.url) {
+	case clidoc.ReasonURLInvalid:
+		return workspaceRefuse(clidoc.ReasonURLInvalid, "the URL of repository %q in the workspace configuration has a shape that could make git run a command", e.name)
+	case clidoc.ReasonURLCredentials:
+		return workspaceRefuse(clidoc.ReasonURLCredentials, "the URL of repository %q in the workspace configuration carries a password, user information or a query string; remove them and let git's credential helper supply what the host needs", e.name)
+	}
+	if !workspace.ValidListName(e.name) {
+		return workspaceRefuse(clidoc.ReasonRepoNameInvalid, "repository name %q in the workspace configuration breaks the name grammar", e.name)
+	}
+	if !workspace.ValidListName(e.group) {
+		return workspaceRefuse(clidoc.ReasonGroupNameInvalid, "group %q of repository %q in the workspace configuration breaks the name grammar", e.group, e.name)
+	}
+	return nil
+}
+
+// checkRetryRepoDir refuses a repository whose group directory or directory
+// is a symlink, whether or not the link's target exists, a repository the
+// instance has cloned, and one whose directory holds anything: something
+// that isn't a directory, or a directory with any entry. A missing directory
+// and an empty one pass; the clone goes into either.
 func checkRetryRepoDir(state *workspace.InstanceState, instancePath string, e retryEntry) error {
-	dir := filepath.Join(instancePath, e.group, e.name)
+	groupDir := filepath.Join(instancePath, e.group)
+	dir := filepath.Join(groupDir, e.name)
+	for _, p := range []string{groupDir, dir} {
+		fi, err := os.Lstat(p)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			return workspaceRefuse(clidoc.ReasonRepoPathOccupied, "%s, on the path of repository %s, can't be read", p, e.name)
+		case fi.Mode()&fs.ModeSymlink != 0:
+			return workspaceRefuse(clidoc.ReasonRepoPathOccupied, "%s, on the path of repository %s, is a symlink; a retry clones only into a directory inside the instance", p, e.name)
+		case p == groupDir && !fi.IsDir():
+			return workspaceRefuse(clidoc.ReasonRepoPathOccupied, "%s, the group directory of repository %s, isn't a directory", p, e.name)
+		}
+	}
 	if state.Repos[e.name].Cloned {
 		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
 			return workspaceRefuse(clidoc.ReasonRepoCloned, "repository %s is already cloned at %s", e.name, dir)
@@ -354,7 +397,7 @@ func retryEntries(configPath string, cfg *config.WorkspaceConfig) []retryEntry {
 
 	entries := make([]retryEntry, 0, len(names))
 	for _, name := range names {
-		entries = append(entries, retryEntry{name: name, group: cfg.Repos[name].Group})
+		entries = append(entries, retryEntry{name: name, group: cfg.Repos[name].Group, url: cfg.Repos[name].URL})
 	}
 	return entries
 }
