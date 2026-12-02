@@ -180,14 +180,21 @@ func processOpenFiles(pid int) ([]string, error) {
 }
 
 // scenarioWatchers are the `niwa observe run` processes whose working
-// directory is this scenario's observer directory.
+// directory is exactly this scenario's observer directory. The pgrep pattern
+// only lists candidates; a pid is kept, and so may be killed, only when its
+// working directory equals that path. The path must sit inside this test
+// process's own sandbox, so a watcher running in a real ~/.niwa/observer is
+// never counted or killed, even if the scenario's home were set wrong.
 func scenarioWatchers(s *testState) []int {
+	dir := observerDir(s)
+	if processSandboxRoot == "" || !strings.HasPrefix(dir, processSandboxRoot+string(filepath.Separator)) {
+		return nil
+	}
 	out, err := exec.Command("pgrep", "-f", "observe run").Output()
 	if err != nil {
 		// pgrep exits 1 when nothing matches.
 		return nil
 	}
-	dir := observerDir(s)
 	var pids []int
 	sc := bufio.NewScanner(strings.NewReader(string(out)))
 	for sc.Scan() {
