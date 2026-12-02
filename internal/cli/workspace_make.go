@@ -29,6 +29,10 @@ const (
 )
 
 func newWorkspaceMakeCmd() *cobra.Command {
+	// specs is bound to --repo and read directly: GetStringArray turns a lone
+	// --repo "" into an empty list, which would hide the usage error behind
+	// repos-empty.
+	var specs []string
 	cmd := &cobra.Command{
 		Use:   "make [--json] --repo <spec> [--repo <spec> ...] <name> <folder>",
 		Short: "Make a workspace from a list of repositories",
@@ -50,10 +54,12 @@ niwa.workspace.make/v1 document, or a niwa.refusal/v1 document on a refusal.
 Without it the progress goes to standard error and standard output stays
 empty. A usage error prints nothing on standard output and exits 2.`,
 		Args: cobra.ArbitraryArgs,
-		RunE: runWorkspaceMake,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runWorkspaceMake(cmd, args, specs)
+		},
 	}
 	cmd.Flags().Bool(workspaceJSONFlag, false, "print the progress stream and a niwa.workspace.make/v1 document, or a niwa.refusal/v1 document on a refusal")
-	cmd.Flags().StringArray(workspaceMakeRepoFlag, nil, "a repository to clone: a URL, or name=<n>,group=<g>,url=<url> (repeat for each repository)")
+	cmd.Flags().StringArrayVar(&specs, workspaceMakeRepoFlag, nil, "a repository to clone: a URL, or name=<n>,group=<g>,url=<url> (repeat for each repository)")
 	// A usage error prints no document: standard output stays empty.
 	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		return &usageRefusal{err: usageError("niwa: error: %s: %v", verbWorkspaceMake, err)}
@@ -61,9 +67,8 @@ empty. A usage error prints nothing on standard output and exits 2.`,
 	return cmd
 }
 
-func runWorkspaceMake(cmd *cobra.Command, args []string) error {
+func runWorkspaceMake(cmd *cobra.Command, args, specs []string) error {
 	jsonOut, _ := cmd.Flags().GetBool(workspaceJSONFlag)
-	specs, _ := cmd.Flags().GetStringArray(workspaceMakeRepoFlag)
 	if err := checkWorkspaceMakeArgs(args, specs); err != nil {
 		return err
 	}

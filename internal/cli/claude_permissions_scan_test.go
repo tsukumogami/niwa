@@ -17,7 +17,7 @@ import (
 // InstanceState.ClaudePermissions. The recorded posture is trusted only for an
 // instance the calling process just provisioned, so it has exactly one reader
 // in dispatch -- runDispatch, straight after its own Create -- and its only
-// writers are the instance pipeline's Create and Apply, copying the current
+// writers are the instance pipeline's CreateWith and Apply, copying the current
 // run's result.
 //
 // runResume is the one other reader, and only to tighten a recorded mode,
@@ -150,7 +150,7 @@ func TestClaudePermissionsHasOneReader(t *testing.T) {
 		fns = append(fns, w.fn)
 	}
 	sort.Strings(fns)
-	if !slices.Equal(fns, []string{"Apply", "Create"}) {
-		t.Errorf("ClaudePermissions must be set by exactly Create and Apply; found it set in %v", fns)
+	if !slices.Equal(fns, []string{"Apply", "CreateWith"}) {
+		t.Errorf("ClaudePermissions must be set by exactly CreateWith and Apply; found it set in %v", fns)
 	}
 }
