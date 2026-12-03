@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -93,15 +94,39 @@ func stillThere(t *testing.T, paths ...string) {
 // at reap, a PATH shim tmp/bash32/sh -> /bin/sh, passes with the built-in
 // system set. On Linux with a merged /usr, /bin/sh resolves into /usr/bin.
 func TestVetJobDirPassesAShimToARealSystemBinary(t *testing.T) {
-	if _, err := os.Stat("/bin/sh"); err != nil {
-		t.Skipf("no /bin/sh on this host: %v", err)
-	}
+	skipUnlessSystemShell(t)
 	f := newVetFixture(t)
 	link := f.shim(t, "/bin/sh")
 	if err := VetJobDir(context.Background(), f.jobs, f.home, f.id, f.id); err != nil {
 		t.Fatalf("the vet refused a shim to /bin/sh: %v", err)
 	}
 	stillThere(t, link, "/bin/sh")
+}
+
+// skipUnlessSystemShell skips a test that shims the host's real /bin/sh
+// unless /bin/sh resolves to a file directly inside a directory of the
+// built-in set, with the file and the directory both owned by uid 0. A host
+// where it doesn't, such as NixOS or a rootless container that shows files
+// as nobody, would refuse the shim by design.
+func skipUnlessSystemShell(t *testing.T) {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks("/bin/sh")
+	if err != nil {
+		t.Skipf("skipping: /bin/sh doesn't resolve on this host: %v", err)
+	}
+	dir := filepath.Dir(resolved)
+	if !slices.Contains(systemBinaryDirs, dir) {
+		t.Skipf("skipping: /bin/sh resolves to %s, outside the system binary set", resolved)
+	}
+	for _, p := range []string{dir, resolved} {
+		info, err := os.Lstat(p)
+		if err != nil {
+			t.Skipf("skipping: %s can't be read: %v", p, err)
+		}
+		if uid, _, ok := statIDs(info); !ok || uid != 0 {
+			t.Skipf("skipping: %s isn't owned by uid 0 on this host", p)
+		}
+	}
 }
 
 // TestVetJobDirRefusesRealEscapesPastTheSystemSet: with the built-in set, a
@@ -194,7 +219,10 @@ func TestVetJobDirRefusesEveryOtherShimOutsideWithTheWayOut(t *testing.T) {
 		{"a .. back out of the system directory", func(f sysBinFixture) string { return f.bin + "/../etc/tool" }, nil},
 		{"a file in a subdirectory of it", func(f sysBinFixture) string { return filepath.Join(f.bin, "sub", "tool") }, nil},
 		{"a directory inside it", func(f sysBinFixture) string { return filepath.Join(f.bin, "sub") }, nil},
-		{"the system directory itself", func(f sysBinFixture) string { return f.bin }, nil},
+		// This one fails on the set match, since the directory a link to
+		// sys/bin ends in is sys. The regular-file check is pinned by the
+		// directory and named pipe cases, which do sit in the set.
+		{"the system directory itself, which ends in its parent", func(f sysBinFixture) string { return f.bin }, nil},
 		{"nothing in it (dangling)", func(f sysBinFixture) string { return filepath.Join(f.bin, "missing") }, nil},
 		{"a named pipe in it", func(f sysBinFixture) string { return filepath.Join(f.bin, "pipe") }, nil},
 		{"a group-writable file in it", func(f sysBinFixture) string { return filepath.Join(f.bin, "gw") }, nil},

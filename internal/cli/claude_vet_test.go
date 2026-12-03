@@ -718,9 +718,7 @@ func TestDestroyVet_ACleanJobDirectoryLetsDestroyRemoveTheSession(t *testing.T) 
 // step and no --force. The vet leaves the shim and /bin/sh alone; claude rm
 // (faked here) removes the link, never what it points at.
 func TestDestroyVet_ASystemBinaryShimLetsDestroyRemoveTheSession(t *testing.T) {
-	if _, err := os.Stat("/bin/sh"); err != nil {
-		t.Skipf("no /bin/sh on this host: %v", err)
-	}
+	skipUnlessSystemShellForVet(t)
 	root, jobDir, fake := destroyVetSetup(t, false, false, "")
 	shimDir := filepath.Join(jobDir, "tmp", "bash32")
 	if err := os.MkdirAll(shimDir, 0o700); err != nil {
@@ -744,11 +742,43 @@ func TestDestroyVet_ASystemBinaryShimLetsDestroyRemoveTheSession(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "alpha")); !os.IsNotExist(err) {
 		t.Fatalf("alpha should be gone: %v", err)
 	}
+	// The job directory sits under the test's HOME, outside the destroyed
+	// instance, and claude rm is faked, so the shim is still there: the vet
+	// only read it.
 	if _, err := os.Lstat(shim); err != nil {
 		t.Fatalf("the vet disturbed the shim: %v", err)
 	}
 	if _, err := os.Stat("/bin/sh"); err != nil {
 		t.Fatalf("/bin/sh: %v", err)
+	}
+}
+
+// skipUnlessSystemShellForVet skips a test that shims the host's real
+// /bin/sh unless /bin/sh resolves to a file directly inside /bin, /sbin,
+// /usr/bin or /usr/sbin, with the file and the directory both owned by uid
+// 0: the only shims the job-directory vet accepts. A host where it doesn't,
+// such as NixOS or a rootless container that shows files as nobody, would
+// refuse the shim by design.
+func skipUnlessSystemShellForVet(t *testing.T) {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks("/bin/sh")
+	if err != nil {
+		t.Skipf("skipping: /bin/sh doesn't resolve on this host: %v", err)
+	}
+	dir := filepath.Dir(resolved)
+	switch dir {
+	case "/bin", "/sbin", "/usr/bin", "/usr/sbin":
+	default:
+		t.Skipf("skipping: /bin/sh resolves to %s, outside the system binary set", resolved)
+	}
+	for _, p := range []string{dir, resolved} {
+		info, err := os.Lstat(p)
+		if err != nil {
+			t.Skipf("skipping: %s can't be read: %v", p, err)
+		}
+		if st, ok := info.Sys().(*syscall.Stat_t); !ok || st.Uid != 0 {
+			t.Skipf("skipping: %s isn't owned by uid 0 on this host", p)
+		}
 	}
 }
 
