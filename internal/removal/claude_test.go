@@ -533,7 +533,7 @@ func TestVetJobDirKeepsOnARealLinkAndPipeInside(t *testing.T) {
 		t.Fatal(err)
 	}
 	ve := vetErr(t, VetJobDir(context.Background(), f.jobs, f.home, f.id, f.id))
-	if ve.Path != out || ve.Reason != "a symbolic link at "+out {
+	if ve.Path != out || !strings.HasPrefix(ve.Reason, "a symbolic link at "+out) {
 		t.Fatalf("vet named %q (%s); want the link at %s", ve.Path, ve.Reason, out)
 	}
 	if err := os.Remove(out); err != nil {
@@ -551,55 +551,221 @@ func TestVetJobDirKeepsOnARealLinkAndPipeInside(t *testing.T) {
 	}
 }
 
-// TestVetJobDirRefusesEveryLinkInsideWithTheWayOut: a link inside the job
-// directory fails the vet wherever it points, its target untouched, and
-// the refusal names the way out: remove what holds the link, or check
-// every link before claude rm.
-func TestVetJobDirRefusesEveryLinkInsideWithTheWayOut(t *testing.T) {
-	const want = "niwa won't pass a job directory holding a symbolic link to claude rm. " +
-		"Remove what holds the link (a scratch clone, say) from the job directory and run this again, " +
-		"or check where every link points, then run niwa destroy --keep-session and claude rm abcdef12 yourself."
+// inDirWayOut is the way out a refused link inside the job directory names.
+const inDirWayOut = "niwa passes a job directory to claude rm only when each symbolic link in it ends at a regular file inside it. " +
+	"Remove what holds this link (a scratch clone, say) from the job directory and run this again, " +
+	"or check where the link points, then run niwa destroy --keep-session and claude rm abcdef12 yourself."
+
+// TestVetJobDirPassesALinkToARegularFileInside: a link that ends, on disk,
+// at a regular file inside the job directory passes the vet, and neither
+// the link nor its target is disturbed.
+func TestVetJobDirPassesALinkToARegularFileInside(t *testing.T) {
+	cases := []struct {
+		name string
+		// links are made in order inside the job directory's scratch
+		// directory, name to target.
+		links [][2]string
+	}{
+		{"a file beside it, relative", [][2]string{{"link", "out"}}},
+		{"a file inside, by a .. that stays inside", [][2]string{{"link", filepath.Join("..", "state.json")}}},
+		// Spelled out: filepath.Join would clean it to ../state.json.
+		{"a file inside, by a .. back out of a real directory", [][2]string{{"link", "../scratch/../state.json"}}},
+		{"a chain of links inside, ending at a file", [][2]string{{"l2", "out"}, {"l1", "l2"}}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newVetFixture(t)
+			for _, l := range c.links {
+				if err := os.Symlink(l[1], filepath.Join(f.jobDir, "scratch", l[0])); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := VetJobDir(context.Background(), f.jobs, f.home, f.id, f.id); err != nil {
+				t.Fatalf("the vet refused a link to a regular file inside: %v", err)
+			}
+			for _, l := range c.links {
+				if _, err := os.Lstat(filepath.Join(f.jobDir, "scratch", l[0])); err != nil {
+					t.Fatalf("the vet disturbed the link: %v", err)
+				}
+			}
+			if b, err := os.ReadFile(filepath.Join(f.jobDir, "scratch", "out")); err != nil || string(b) != "x" {
+				t.Fatalf("the vet disturbed the target: %q, %v", b, err)
+			}
+		})
+	}
+}
+
+// TestVetJobDirRefusesEveryOtherLinkInsideWithTheWayOut: a link inside the
+// job directory that doesn't end at a regular file inside it fails the vet,
+// its target untouched, and the refusal names the way out: remove what
+// holds the link, or check the link before claude rm. An absolute link to
+// a file inside fails too: the os.Root that resolves it takes no absolute
+// target.
+func TestVetJobDirRefusesEveryOtherLinkInsideWithTheWayOut(t *testing.T) {
 	cases := []struct {
 		name string
 		// target is the link's target, given the fixture and a directory
 		// outside the home holding a marker file.
 		target func(f vetFixture, outside string) string
 	}{
-		{"a file inside, relative", func(vetFixture, string) string { return "out" }},
 		{"a file inside, absolute", func(f vetFixture, _ string) string { return filepath.Join(f.jobDir, "state.json") }},
 		{"a directory inside", func(vetFixture, string) string { return ".." }},
+		{"the directory it sits in", func(vetFixture, string) string { return "." }},
 		{"the job directory itself", func(f vetFixture, _ string) string { return f.jobDir }},
 		{"the jobs root", func(f vetFixture, _ string) string { return f.jobs }},
 		{"nothing (dangling)", func(vetFixture, string) string { return "missing" }},
+		{"itself (a loop)", func(vetFixture, string) string { return "link" }},
+		{"through a file as if it were a directory", func(vetFixture, string) string { return filepath.Join("out", "x") }},
 		{"outside, absolute", func(_ vetFixture, outside string) string { return outside }},
+		{"outside, absolute to a file", func(_ vetFixture, outside string) string { return filepath.Join(outside, "marker") }},
 		{"outside, by ..", func(vetFixture, string) string { return filepath.Join("..", "..", "..", "..", "..", "outside") }},
 		{"outside, by .. to a file", func(vetFixture, string) string {
 			return filepath.Join("..", "..", "..", "..", "..", "outside", "marker")
+		}},
+		{"the jobs root's other entry, by ..", func(vetFixture, string) string {
+			return filepath.Join("..", "..", "sibling")
 		}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			f := newVetFixture(t)
 			outside := f.outside(t, "outside")
+			sibling := filepath.Join(f.jobs, "sibling")
+			if err := os.WriteFile(sibling, []byte("keep"), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			link := filepath.Join(f.jobDir, "scratch", "link")
 			if err := os.Symlink(c.target(f, outside), link); err != nil {
 				t.Fatal(err)
 			}
 			err := VetJobDir(context.Background(), f.jobs, f.home, f.id, f.id)
 			ve := vetErr(t, err)
-			if ve.Path != link || ve.Reason != "a symbolic link at "+link {
+			if ve.Path != link || !strings.HasPrefix(ve.Reason, "a symbolic link at "+link) {
 				t.Fatalf("vet named %q (%s); want the link at %s", ve.Path, ve.Reason, link)
 			}
-			if ve.Remedy != want || VetRemedy(err) != want {
-				t.Fatalf("the link named the way out %q; want %q", ve.Remedy, want)
+			if ve.Remedy != inDirWayOut || VetRemedy(err) != inDirWayOut {
+				t.Fatalf("the link named the way out %q; want %q", ve.Remedy, inDirWayOut)
 			}
-			if _, err := os.Stat(filepath.Join(outside, "marker")); err != nil {
-				t.Fatalf("the vet disturbed what lies outside: %v", err)
+			for _, keep := range []string{filepath.Join(outside, "marker"), sibling} {
+				if b, err := os.ReadFile(keep); err != nil || string(b) != "keep" {
+					t.Fatalf("the vet disturbed %s: %q, %v", keep, b, err)
+				}
 			}
 			if _, err := os.Lstat(link); err != nil {
 				t.Fatalf("the vet disturbed the link: %v", err)
 			}
 		})
+	}
+}
+
+// TestVetJobDirRefusesALinkThatLeavesThroughAnotherLink: with J/b -> . and
+// J/a -> b/../x, a lexical join puts a at J/x, a regular file inside, but on
+// disk b resolves before the .., so a ends at x beside the job directory.
+// The vet resolves on disk and refuses a.
+func TestVetJobDirRefusesALinkThatLeavesThroughAnotherLink(t *testing.T) {
+	f := newVetFixture(t)
+	for _, p := range []string{filepath.Join(f.jobDir, "x"), filepath.Join(f.jobs, "x")} {
+		if err := os.WriteFile(p, []byte("keep"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(".", filepath.Join(f.jobDir, "b")); err != nil {
+		t.Fatal(err)
+	}
+	a := filepath.Join(f.jobDir, "a")
+	// Spelled out: filepath.Join would clean it to "x".
+	if err := os.Symlink("b/../x", a); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.jobs, "x"), []byte("beside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(a); err != nil || string(got) != "beside" {
+		t.Fatalf("the kernel doesn't resolve %s beside the job directory: %q, %v", a, got, err)
+	}
+	err := VetJobDir(context.Background(), f.jobs, f.home, f.id, f.id)
+	ve := vetErr(t, err)
+	if ve.Path != a || !strings.HasPrefix(ve.Reason, "a symbolic link at "+a+", which doesn't end at a file inside the job directory") {
+		t.Fatalf("vet named %q (%s); want the link at %s refused for where it ends", ve.Path, ve.Reason, a)
+	}
+	if ve.Remedy != inDirWayOut {
+		t.Fatalf("the link named the way out %q; want %q", ve.Remedy, inDirWayOut)
+	}
+	if b, err := os.ReadFile(filepath.Join(f.jobs, "x")); err != nil || string(b) != "beside" {
+		t.Fatalf("the vet disturbed what lies beside the job directory: %q, %v", b, err)
+	}
+}
+
+// TestVetJobDirRefusesALinkToAPipeInside: a link to an entry inside that
+// isn't a regular file fails, naming what it ends at.
+func TestVetJobDirRefusesALinkToAPipeInside(t *testing.T) {
+	f := newVetFixture(t)
+	if err := syscall.Mkfifo(filepath.Join(f.jobDir, "zpipe"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(f.jobDir, "scratch", "link")
+	if err := os.Symlink(filepath.Join("..", "zpipe"), link); err != nil {
+		t.Fatal(err)
+	}
+	ve := vetErr(t, VetJobDir(context.Background(), f.jobs, f.home, f.id, f.id))
+	if ve.Path != link || ve.Reason != "a symbolic link at "+link+" to a named pipe" {
+		t.Fatalf("vet named %q (%s); want the link at %s to a named pipe", ve.Path, ve.Reason, link)
+	}
+	if ve.Remedy != inDirWayOut {
+		t.Fatalf("the link named the way out %q; want %q", ve.Remedy, inDirWayOut)
+	}
+}
+
+// TestVetJobDirRefusesALinkToAFileOnAnotherDevice: a link's target must sit
+// on the jobs root's device. A test host can't mount one, so the device the
+// vet reads for the link's resolved target is changed.
+func TestVetJobDirRefusesALinkToAFileOnAnotherDevice(t *testing.T) {
+	f := newVetFixture(t)
+	if err := os.WriteFile(filepath.Join(f.jobDir, "scratch", "target"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(f.jobDir, "scratch", "link")
+	if err := os.Symlink("target", link); err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.Lstat(filepath.Join(f.jobDir, "scratch", "target"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := defaultJobDirVet()
+	v.ids = func(info os.FileInfo) (uint32, uint64, bool) {
+		uid, dev, ok := statIDs(info)
+		// The walk reaches link before target, so the device read for the
+		// link's resolved target is the first that differs.
+		if sameInode(info, want) {
+			dev++
+		}
+		return uid, dev, ok
+	}
+	ve := vetErr(t, v.run(context.Background(), f.jobs, f.home, f.id, f.id))
+	if ve.Path != link || ve.Reason != "a symbolic link at "+link+" to a file on another filesystem" {
+		t.Fatalf("vet named %q (%s); want the link at %s to another filesystem", ve.Path, ve.Reason, link)
+	}
+	if ve.Remedy != inDirWayOut {
+		t.Fatalf("the link named the way out %q; want %q", ve.Remedy, inDirWayOut)
+	}
+}
+
+// TestVetJobDirRefusesARootThatIsntTheCheckedJobDirectory: the os.Root links
+// are resolved through must be the job directory the vet Lstat'd. When it
+// isn't, the vet fails plainly, with no way out for a link, since none was
+// refused.
+func TestVetJobDirRefusesARootThatIsntTheCheckedJobDirectory(t *testing.T) {
+	f := newVetFixture(t)
+	elsewhere := f.outside(t, "elsewhere")
+	v := defaultJobDirVet()
+	v.openRoot = func(string) (*os.Root, error) { return os.OpenRoot(elsewhere) }
+	ve := vetErr(t, v.run(context.Background(), f.jobs, f.home, f.id, f.id))
+	if ve.Path != f.jobDir || ve.Reason != "the job directory at "+f.jobDir+" changed while it was checked" {
+		t.Fatalf("vet named %q (%s); want the job directory named as changed", ve.Path, ve.Reason)
+	}
+	if ve.Remedy != "" {
+		t.Fatalf("a refusal that isn't about a link named the way out %q", ve.Remedy)
 	}
 }
 
