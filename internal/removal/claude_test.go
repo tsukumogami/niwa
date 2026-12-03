@@ -351,9 +351,17 @@ func TestVetJobDirRefusesALinkAtEachLevel(t *testing.T) {
 			if err := os.Symlink(target, at); err != nil {
 				t.Fatal(err)
 			}
-			ve := vetErr(t, VetJobDir(context.Background(), f.jobs, f.home, f.id, f.id))
+			err := VetJobDir(context.Background(), f.jobs, f.home, f.id, f.id)
+			ve := vetErr(t, err)
 			if ve.Path != at || !strings.Contains(ve.Reason, "symbolic link") {
 				t.Fatalf("vet named %q (%s); want the link at %s", ve.Path, ve.Reason, at)
+			}
+			// The jobs root's link is met on the chain to it; the job
+			// directory's in checkDir. Both name the same way out.
+			want := "niwa won't pass a job directory reached through a symbolic link to claude rm. " +
+				"Run niwa destroy --keep-session, check where the link points, then run claude rm abcdef12 yourself."
+			if ve.Remedy != want || VetRemedy(err) != want {
+				t.Fatalf("the link at %s named the way out %q; want %q", at, ve.Remedy, want)
 			}
 			if _, err := os.Stat(filepath.Join(target, "marker")); err != nil {
 				t.Fatalf("the vet disturbed the link's target: %v", err)
@@ -537,6 +545,88 @@ func TestVetJobDirKeepsOnARealLinkAndPipeInside(t *testing.T) {
 	ve = vetErr(t, VetJobDir(context.Background(), f.jobs, f.home, f.id, f.id))
 	if ve.Path != out || ve.Reason != "a named pipe at "+out {
 		t.Fatalf("vet named %q (%s); want the pipe at %s", ve.Path, ve.Reason, out)
+	}
+	if ve.Remedy != "" {
+		t.Fatalf("a pipe named the way out %q; only a link names one", ve.Remedy)
+	}
+}
+
+// TestVetJobDirRefusesEveryLinkInsideWithTheWayOut: a link inside the job
+// directory fails the vet wherever it points, its target untouched, and
+// the refusal names the way out: remove what holds the link, or check
+// every link before claude rm.
+func TestVetJobDirRefusesEveryLinkInsideWithTheWayOut(t *testing.T) {
+	const want = "niwa won't pass a job directory holding a symbolic link to claude rm. " +
+		"Remove what holds the link (a scratch clone, say) from the job directory and run this again, " +
+		"or check where every link points, then run niwa destroy --keep-session and claude rm abcdef12 yourself."
+	cases := []struct {
+		name string
+		// target is the link's target, given the fixture and a directory
+		// outside the home holding a marker file.
+		target func(f vetFixture, outside string) string
+	}{
+		{"a file inside, relative", func(vetFixture, string) string { return "out" }},
+		{"a file inside, absolute", func(f vetFixture, _ string) string { return filepath.Join(f.jobDir, "state.json") }},
+		{"a directory inside", func(vetFixture, string) string { return ".." }},
+		{"the job directory itself", func(f vetFixture, _ string) string { return f.jobDir }},
+		{"the jobs root", func(f vetFixture, _ string) string { return f.jobs }},
+		{"nothing (dangling)", func(vetFixture, string) string { return "missing" }},
+		{"outside, absolute", func(_ vetFixture, outside string) string { return outside }},
+		{"outside, by ..", func(vetFixture, string) string { return filepath.Join("..", "..", "..", "..", "..", "outside") }},
+		{"outside, by .. to a file", func(vetFixture, string) string {
+			return filepath.Join("..", "..", "..", "..", "..", "outside", "marker")
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newVetFixture(t)
+			outside := f.outside(t, "outside")
+			link := filepath.Join(f.jobDir, "scratch", "link")
+			if err := os.Symlink(c.target(f, outside), link); err != nil {
+				t.Fatal(err)
+			}
+			err := VetJobDir(context.Background(), f.jobs, f.home, f.id, f.id)
+			ve := vetErr(t, err)
+			if ve.Path != link || ve.Reason != "a symbolic link at "+link {
+				t.Fatalf("vet named %q (%s); want the link at %s", ve.Path, ve.Reason, link)
+			}
+			if ve.Remedy != want || VetRemedy(err) != want {
+				t.Fatalf("the link named the way out %q; want %q", ve.Remedy, want)
+			}
+			if _, err := os.Stat(filepath.Join(outside, "marker")); err != nil {
+				t.Fatalf("the vet disturbed what lies outside: %v", err)
+			}
+			if _, err := os.Lstat(link); err != nil {
+				t.Fatalf("the vet disturbed the link: %v", err)
+			}
+		})
+	}
+}
+
+// TestVetJobDirsWayOutNeverSendsToClaudeRmFirst: each way out a link
+// refusal names checks where the link points before it names claude rm,
+// and an id claude rm can't take isn't printed as one.
+func TestVetJobDirsWayOutNeverSendsToClaudeRmFirst(t *testing.T) {
+	for _, place := range []linkPlace{linkInJobDir, linkOnTheWay} {
+		r := linkRemedy(place, "abcdef12")
+		check, rm := strings.Index(r, "check where"), strings.Index(r, "claude rm abcdef12")
+		if check < 0 || rm < 0 || rm < check {
+			t.Errorf("place %d: the way out %q doesn't check the link before claude rm", place, r)
+		}
+		if !strings.Contains(r, "niwa destroy --keep-session") {
+			t.Errorf("place %d: the way out %q doesn't name --keep-session", place, r)
+		}
+		for _, bad := range []string{"", "a/b", ".."} {
+			if r := linkRemedy(place, bad); !strings.Contains(r, "claude rm on the session") {
+				t.Errorf("place %d, id %q: the way out is %q", place, bad, r)
+			}
+		}
+	}
+	if r := linkRemedy(noLink, "abcdef12"); r != "" {
+		t.Errorf("a refusal that isn't about a link named the way out %q", r)
+	}
+	if r := VetRemedy(errors.New("not a vet failure")); r != "" {
+		t.Errorf("VetRemedy of a plain error is %q", r)
 	}
 }
 
