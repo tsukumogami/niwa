@@ -712,6 +712,46 @@ func TestDestroyVet_ACleanJobDirectoryLetsDestroyRemoveTheSession(t *testing.T) 
 	}
 }
 
+// TestDestroyVet_ASystemBinaryShimLetsDestroyRemoveTheSession: a job
+// directory holding a PATH shim to a system binary, tmp/bash32/sh ->
+// /bin/sh, passes the vet, and destroy removes the session with no hand
+// step and no --force. The vet leaves the shim and /bin/sh alone; claude rm
+// (faked here) removes the link, never what it points at.
+func TestDestroyVet_ASystemBinaryShimLetsDestroyRemoveTheSession(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skipf("no /bin/sh on this host: %v", err)
+	}
+	root, jobDir, fake := destroyVetSetup(t, false, false, "")
+	shimDir := filepath.Join(jobDir, "tmp", "bash32")
+	if err := os.MkdirAll(shimDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{filepath.Join(jobDir, "tmp"), shimDir} {
+		if err := os.Chmod(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shim := filepath.Join(shimDir, "sh")
+	if err := os.Symlink("/bin/sh", shim); err != nil {
+		t.Fatal(err)
+	}
+	if err := runDestroy(destroyCmd, []string{"alpha"}); err != nil {
+		t.Fatalf("destroy: %v", err)
+	}
+	if len(fake.removed) != 1 || fake.removed[0] != ownerSID[:8] {
+		t.Fatalf("claude rm calls %q; want one for %s", fake.removed, ownerSID[:8])
+	}
+	if _, err := os.Stat(filepath.Join(root, "alpha")); !os.IsNotExist(err) {
+		t.Fatalf("alpha should be gone: %v", err)
+	}
+	if _, err := os.Lstat(shim); err != nil {
+		t.Fatalf("the vet disturbed the shim: %v", err)
+	}
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Fatalf("/bin/sh: %v", err)
+	}
+}
+
 func TestDestroyVet_AnInvalidConfigDirectoryStopsDestroy(t *testing.T) {
 	root, _, fake := destroyVetSetup(t, true, false, "")
 	t.Setenv("CLAUDE_CONFIG_DIR", "relative/cfg")
