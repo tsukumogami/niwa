@@ -1082,23 +1082,45 @@ than one record refuses and lists them. A prompt that begins with a dash goes
 after `--`: `niwa retask <target> -- "--a prompt"`.
 
 Retask owns a worker whose instance is there and whose job entry Claude Code
-still lists, whether its process is live and idle or stopped. Under the
-instance's lock, it:
+still lists, whether its process is live and idle or stopped. A stopped
+worker, one whose job state reads `stopped` and that has no live process, is
+woken in place with no stop. That covers a worker `niwa stop` stopped, one an
+earlier retask left stopped (after `copy-started`, say), and one that stopped
+holding a question it asked in its last turn: Claude Code keeps such a
+question in the job state (`needsAsk`), and the prompt goes to the worker as
+its answer. Retask then prints an `open ask:` line, and `--json` reports
+`open_ask: true`, without the question's text. Under the instance's lock, it:
 
 1. checks the Claude Code build with `claude --version` (2.1.314 or later);
-2. reads the worker's row in `claude agents --json --all` and its job state,
-   and checks that the options Claude Code saved with the job are the ones
-   the launch record holds;
-3. stops a live worker with `claude stop <short id>`, after matching the row's
-   full session id to the mapping, and waits until the listing shows the row
-   with no pid and no status (every 250 ms, for up to 15 seconds);
+2. reads the worker's row in `claude agents --json --all`, its job state and
+   the end of its transcript, refuses a worker a person may be waiting on
+   (below), and checks that the options Claude Code saved with the job are
+   the ones the launch record holds;
+3. writes a stop note for the session, then stops a live worker with
+   `claude stop <short id>`, after matching the row's full session id to the
+   mapping, and waits until the listing shows the row with no pid and no
+   status (every 250 ms, for up to 15 seconds). It then runs the person-prompt
+   guard again on the stopped worker: a prompt the worker raised after the
+   first check and before the stop refuses `awaiting-input` and leaves the
+   worker stopped. A worker that was already stopped isn't stopped again, and
+   gets no note;
 4. runs exactly `claude --bg --resume <session id> -- <prompt>` from the
    instance, with no other argument, so Claude Code re-applies the saved
    options and continues the session under the same id;
 5. checks the listing (every 500 ms, for up to 20 seconds) until the same
    session is running, and removes a copy the wake started instead;
 6. reads the options Claude Code saved for the woken session and checks them
-   against the launch record again, as in step 2.
+   against the launch record again, as in step 2, and removes the stop note.
+
+Claude Code saves `--model` with a job even when the launch passed none: the
+model the session resolved at startup, often an alias such as `opus` (seen on
+Claude Code 2.1.335). So a launch record with no model is checked against the
+model the transcript shows the session first ran on, before the stop and
+after the wake alike: the saved `--model` must be that model id, or an alias
+Claude Code knows whose family the id carries (`opus` for `claude-opus-5-5`).
+A different model, or a transcript whose first reply names none, gives
+`options-drift` before the stop and `woke-with-drift` after the wake. A record
+that names a model is compared with the saved value exactly.
 
 The last check exists because Claude Code writes the model a session resolved
 at startup into that session's own saved options. A wake that re-applies the
@@ -1119,6 +1141,66 @@ A busy worker is refused, not queued: send the follow-up again once its turn
 ends. Retask can't see a `claude attach` viewer that is attached but silent,
 and stops the worker under it like any other live idle worker.
 
+#### A worker a person may be waiting on
+
+Retask never answers a person's prompt. It refuses with `awaiting-input`,
+naming `claude attach <short id>`, before it wakes anything, and no flag
+passes it, `--interrupt` included. It checks before any stop, and again once
+a live worker's stop has settled, so a prompt the worker raised in between
+refuses too and leaves the worker stopped. It refuses when:
+
+- the worker's transcript ends on an `AskUserQuestion` or `ExitPlanMode` call
+  that has no result, or whose only result is the interrupted marker Claude
+  Code writes when a stopped session is resumed;
+- a stopped worker's transcript ends on any other call with no result that
+  the session's stop note doesn't name. A permission prompt leaves exactly
+  that: the call, and nothing else, once the session is stopped;
+- the transcript can't be read, or the last 64 KiB retask reads don't reach
+  back to the last turn's calls (one very long line, or results long enough
+  to push the calls out of it). Claude Code writes each block of a reply as
+  its own line, and writes the result of a call that ran while the reply
+  streamed between them, so retask gathers a reply's parallel calls from all
+  of its lines, past those results, and one answered call doesn't hide
+  another still waiting;
+- a stopped worker's stop note says niwa stopped it while it was waiting for
+  an answer or attached, even when its transcript ends on a clean end_turn
+  (`niwa stop` records what the job state said, and the stop clears the job
+  state), or its stop note exists but can't be read;
+- the job state holds `needs` or a `block`, or reads `blocked`, or the
+  listing's status is `waiting`;
+- one of the worker's koto workflows holds an open question for a person, or
+  retask couldn't read them. Retask reads the questions open at the newest
+  koto anchor for the session and at every koto session whose working
+  directory is the instance or below it, at most 8 of them, each read held to
+  10 seconds and the whole read to 20. A question counts when it waits on, or
+  has waited on, a person, or a recipient written before koto typed its
+  recipients, which may be one. koto missing from `PATH`, a read that
+  fails or carries no questions list and a read that runs late all refuse, and the refusal says which and
+  names `/shirabe:pending`. A session koto holds no anchor for refuses too.
+  The anchor is created when the session starts, by the koto-skills plugin's
+  SessionStart hook, so a worker that started without that plugin never has
+  one, and retrying doesn't help. The refusal names the missing anchor and the
+  hook and sends you to `claude attach <short id>`.
+
+The stop note is how retask tells a call niwa's own stop cut from a call a
+person was asked to approve. `niwa stop` and retask write it, under the
+instance's lock and before `claude stop`, as
+`.niwa-launch/stop-notes/<session id>.json` under the workspace root (mode
+0600, in directories of mode 0700). It names the tool calls the transcript
+left unanswered at that moment and what the worker was doing (`busy`, `idle`,
+`awaiting-input` or `attached`). Retask's note names only the calls its guard
+had already seen unanswered: a call the worker made between the guard's read
+and the stop was never checked, so the guard's second run, after the stop,
+refuses it, and so does any later retask. A note counts
+only for its own session and only for the calls it names; a note retask
+can't write refuses the stop with `state-unknown`, and a confirmed wake
+removes it.
+
+Don't resume a worker that is waiting on a person by hand, with
+`claude --bg --resume` or any other way. Claude Code writes the interrupted
+marker in place of the answer the person never gave, and the worker carries
+on without it. Attach to the worker instead, and answer there.
+
 #### Restarting a worker stuck mid-turn
 
 A worker whose turn never ends, for example one blocked inside a shell
@@ -1131,17 +1213,19 @@ back under the same session id, so its session mapping, authority binding
 and short id still reach it.
 
 Whatever the stopped turn was doing is cut off, so the prompt should tell the
-worker what was interrupted. `--interrupt` changes nothing else: a worker
-waiting for an answer is still refused with `awaiting-input`, and a worker
-that reads as busy but has no live process refuses with `state-unknown`.
+worker what was interrupted. The stop note names the call the stop cut, so a
+later retask still wakes the worker when the wake doesn't complete, after
+`copy-started` for example. `--interrupt` changes nothing else: a worker a
+person may be waiting on is still refused with `awaiting-input`.
 
-Prefer `--interrupt` to stopping and resuming the worker by hand. A
+Use `--interrupt` rather than stopping and resuming the worker by hand. A
 `claude --bg --resume` issued before the stop has settled, or with flags of
 its own, starts a copy under a new session id. That copy keeps only the flags
 on its resume command line, so the dispatched name, settings and permission
 mode are gone, and with no `--model` it runs on the machine's default model.
-Retask waits for the stop to settle, wakes with no flags, removes a copy if
-one starts anyway, and checks the model afterwards.
+A hand resume also skips every check above. Retask waits for the stop to
+settle, wakes with no flags, removes a copy if one starts anyway, and checks
+the model afterwards.
 
 Every refusal names one state word, right after the target:
 `niwa: error: cannot retask "<target>": <state>: ...`. The words are stable,
@@ -1157,7 +1241,7 @@ so a script can act on them.
 | `transcript-gone` | The session's transcript is gone. | Nothing to continue; dispatch again. |
 | `job-entry-gone` | Claude Code no longer lists the session. | `niwa resume <target> <prompt>`. |
 | `state-unknown` | The listing and the job state don't agree, or don't read as a state retask acts on. | Check `claude agents`. |
-| `awaiting-input` | The worker is waiting for an answer. | `claude attach <short id>`. |
+| `awaiting-input` | The worker is, or may be, waiting for a person's answer (see above); the error says which signal said so. | `claude attach <short id>`, and answer there. |
 | `busy` | The worker is in the middle of a turn. | Retry once it's idle, or, when the turn is stuck, `niwa retask --interrupt <target> <prompt>`. |
 | `policy-tightened` | The recorded permission mode is looser than the one current policy gives a new dispatch. | Change the policy back, or dispatch again. |
 | `options-drift` | The options Claude Code saved for the job differ from the launch record; the error names the flag, never its value. | Dispatch again. |
@@ -1167,7 +1251,7 @@ so a script can act on them.
 | `build-forks` | The Claude Code build is older than 2.1.314, or can't be read. | Upgrade, or use the escape below. |
 | `stop-failed` | `claude stop` failed. | Retry `niwa retask`. |
 | `settle-timeout` | The stop didn't settle in time, so retask didn't wake the worker. | Retry `niwa retask`. |
-| `copy-started` | Claude Code started a copy instead of continuing the session; retask removed the copy. | Retry, or use the escape below. |
+| `copy-started` | Claude Code started a copy instead of continuing the session; retask removed the copy, and the worker itself is left stopped. | `niwa retask <target> <prompt>` wakes it in place; if copies keep starting, use the escape below. |
 | `copy-left` | A copy started and retask couldn't remove it; the error prints the `claude stop` and `claude rm` lines that do. | Run them, then retry. |
 | `wake-unconfirmed` | The wake ran but the listing never showed the same session running. | Check `niwa list` and `claude logs <short id>`. |
 | `woke-with-drift` | The wake continued the same session, but the options Claude Code saved for it afterwards differ from the launch record (the model, most often); retask stopped it again. | Dispatch again. |
@@ -1182,11 +1266,12 @@ the recorded order give `options-drift` before the stop and
 `woke-with-drift` after the wake, like any other saved option. See
 the [launch environment guide](launch-environment.md).
 
-After `stop-failed`, `settle-timeout`, `copy-started`, `copy-left` and
+After `copy-started` the worker is left stopped, and the next `niwa retask`
+wakes it in place. After `stop-failed`, `settle-timeout`, `copy-left` and
 `woke-with-drift` the worker may have been left stopped; it stays resumable
 with another `niwa retask` (after `woke-with-drift` the saved options no
-longer match the record, so retask refuses it with `options-drift`), and a
-keep-alive worker's self-wake is silent until the next wake. After
+longer match the record, so retask refuses it with `options-drift`). Either
+way a keep-alive worker's self-wake is silent until the next wake. After
 `copy-started`, `copy-left`, `wake-unconfirmed` and `woke-with-drift` the
 prompt may already have been acted on: check `niwa list` and
 `claude logs <short id>` before sending it again.
@@ -1199,7 +1284,9 @@ then runs `claude rm`.
 
 If a Claude Code build always starts a copy, take the worker out of retask's
 hands: `claude rm <short id>`, then `niwa resume <instance> "<prompt>"`, which
-starts it again on the same conversation from its launch record.
+starts it again on the same conversation from its launch record. Do this only
+for a worker retask would otherwise wake: resume doesn't check whether a
+person is being asked something.
 
 Prompts appear in the process table and in Claude Code's transcripts, a
 removed copy's included, so they must not carry secrets.

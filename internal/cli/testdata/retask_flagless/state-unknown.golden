@@ -1,4 +1,4 @@
 exit: 1
 -- stdout --
 -- stderr --
-niwa: error: cannot retask "rs+work-0123abcd": state-unknown: the job state of session 11111111-2222-4333-8444-555555555555 doesn't read as idle
+niwa: error: cannot retask "rs+work-0123abcd": state-unknown: Claude Code reports session 11111111-2222-4333-8444-555555555555 as "compacting", which retask doesn't act on

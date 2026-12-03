@@ -141,20 +141,28 @@ func turnEnd(tail []byte) TurnEnd {
 // dropped. what names the file in errors. An error opening a file that
 // doesn't exist wraps fs.ErrNotExist.
 func readTail(path string, max int64, what string) ([]byte, error) {
+	data, _, err := readTailCut(path, max, what)
+	return data, err
+}
+
+// readTailCut is readTail that also reports cut: the file is longer than max,
+// so lines before the returned tail weren't read. A last line longer than max
+// returns no data, cut.
+func readTailCut(path string, max int64, what string) ([]byte, bool, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, fmt.Errorf("opening %s (only a regular file is read, never through a symlink): %w", what, err)
+		return nil, false, fmt.Errorf("opening %s (only a regular file is read, never through a symlink): %w", what, err)
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return nil, fmt.Errorf("inspecting %s: %w", what, err)
+		return nil, false, fmt.Errorf("inspecting %s: %w", what, err)
 	}
 	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a regular file", what)
+		return nil, false, fmt.Errorf("%s is not a regular file", what)
 	}
 	if !hostdir.OwnedByUser(info) {
-		return nil, fmt.Errorf("%s is not owned by the current user", what)
+		return nil, false, fmt.Errorf("%s is not owned by the current user", what)
 	}
 	start := info.Size() - max
 	if start < 0 {
@@ -162,16 +170,16 @@ func readTail(path string, max int64, what string) ([]byte, error) {
 	}
 	data, err := io.ReadAll(io.LimitReader(io.NewSectionReader(f, start, max), max))
 	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", what, err)
+		return nil, false, fmt.Errorf("reading %s: %w", what, err)
 	}
 	if start > 0 {
 		i := bytes.IndexByte(data, '\n')
 		if i < 0 {
-			return nil, nil
+			return nil, true, nil
 		}
 		data = data[i+1:]
 	}
-	return data, nil
+	return data, start > 0, nil
 }
 
 // within reports whether path is base or below it.

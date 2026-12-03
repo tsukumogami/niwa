@@ -85,12 +85,35 @@ func (c retaskGoldenCase) commandLine() []string {
 	return []string{target, prompt}
 }
 
-// retaskGoldenCases is every recorded run: a delivered retask, one refusal
+// delivered reports whether the case is a delivered retask rather than a
+// refusal: "delivered" or a name starting "delivered-".
+func (c retaskGoldenCase) delivered() bool {
+	return c.name == "delivered" || strings.HasPrefix(c.name, "delivered-")
+}
+
+// retaskGoldenCases is every recorded run: the delivered retasks, one refusal
 // per state word, the prompt refusals, a refusal from the shared resolver and
 // an argument-count error.
 func retaskGoldenCases() []retaskGoldenCase {
 	return []retaskGoldenCase{
 		{name: "delivered"},
+		{
+			// A worker niwa stop left, stopped at a clean end of turn, is
+			// woken in place (niwa#602). This case replaced the
+			// state-unknown refusal the same worker used to get.
+			name: "delivered-stopped",
+			mod:  func(_ *testing.T, rf *retaskFixture, s *retaskSetup) { stoppedWorker(rf, s) },
+		},
+		{
+			// A stopped worker that had asked a question in prose: the
+			// follow-up is its answer, and the output says one was open
+			// without quoting it.
+			name: "delivered-open-ask",
+			mod:  func(_ *testing.T, rf *retaskFixture, s *retaskSetup) { stoppedWorker(rf, s) },
+			before: func(t *testing.T, rf *retaskFixture) {
+				rf.setJobFields(t, withNeedsAsk)
+			},
+		},
 		{name: "unknown-target", word: retaskUnknownTarget, target: "rs+other-89abcdef"},
 		{
 			name: "ambiguous-target", word: retaskAmbiguousTarget, target: resumeTestName,
@@ -138,12 +161,12 @@ func retaskGoldenCases() []retaskGoldenCase {
 			mod: func(_ *testing.T, _ *retaskFixture, s *retaskSetup) { s.Session = nil },
 		},
 		{
-			// A stopped worker whose job state reads stopped: refused, not
-			// woken.
+			// A live worker Claude Code lists under a status retask doesn't
+			// act on. (A stopped worker whose job state reads stopped
+			// used to be this case; it is woken now, delivered-stopped.)
 			name: "state-unknown", word: retaskStateUnknown,
 			mod: func(_ *testing.T, _ *retaskFixture, s *retaskSetup) {
-				s.Session.Alive = false
-				s.Session.State = "stopped"
+				s.Session.Status = "compacting"
 			},
 		},
 		{

@@ -86,7 +86,7 @@ var reasons = []Reason{
 	{"transcript-gone", "The session's transcript is gone."},
 	{"job-entry-gone", "Claude Code no longer lists the session."},
 	{"state-unknown", "niwa can't tell what state the session is in."},
-	{"awaiting-input", "The worker is waiting for an answer."},
+	{"awaiting-input", "The worker is, or may be, waiting for a person's answer."},
 	{"busy", "The worker is in the middle of a turn."},
 	{"policy-tightened", "The recorded permission mode is looser than the one current policy gives a new dispatch, or the current policy's mode can't be ordered against it."},
 	{"options-drift", "The options Claude Code saved for the job differ from the launch record."},

@@ -1,0 +1,212 @@
+package sources
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func cl(v map[string]any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}
+
+func cPrompt(text string) string {
+	return cl(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": text}})
+}
+
+func cEnd(model string) string {
+	return cl(map[string]any{"type": "assistant", "message": map[string]any{"model": model, "stop_reason": "end_turn",
+		"content": []any{map[string]any{"type": "text", "text": "done"}}}})
+}
+
+func cCalls(model string, sidechain bool, calls ...[2]string) string {
+	var blocks []any
+	blocks = append(blocks, map[string]any{"type": "thinking", "thinking": "..."})
+	for _, c := range calls {
+		blocks = append(blocks, map[string]any{"type": "tool_use", "id": c[0], "name": c[1], "input": map[string]any{}})
+	}
+	return cl(map[string]any{"type": "assistant", "isSidechain": sidechain,
+		"message": map[string]any{"model": model, "stop_reason": "tool_use", "content": blocks}})
+}
+
+// cReply is one line of a reply written a block per line: one call, with the
+// reply's message id; input nil is an empty input.
+func cReply(msgID, id, name string, input any) string {
+	if input == nil {
+		input = map[string]any{}
+	}
+	return cl(map[string]any{"type": "assistant", "message": map[string]any{"id": msgID, "model": "claude-opus-5-5", "stop_reason": "tool_use",
+		"content": []any{map[string]any{"type": "tool_use", "id": id, "name": name, "input": input}}}})
+}
+
+func cResult(id string, isErr bool, content any) string {
+	return cl(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": []any{
+		map[string]any{"type": "tool_result", "tool_use_id": id, "is_error": isErr, "content": content},
+	}}})
+}
+
+const interruptedText = "[Tool call interrupted: the session ended before this call's result was recorded, so its outcome is unknown.]"
+
+func writeLines(t *testing.T, lines ...string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "t.jsonl")
+	if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestReadPendingCalls(t *testing.T) {
+	const m = "claude-opus-5-5"
+	synthetic := cl(map[string]any{"type": "assistant", "message": map[string]any{"model": "<synthetic>", "stop_reason": "stop_sequence",
+		"content": []any{map[string]any{"type": "text", "text": "No response requested."}}}})
+	bookkeeping := cl(map[string]any{"type": "system", "subtype": "turn_duration"})
+	cases := []struct {
+		name  string
+		lines []string
+		want  string // "id:name[:i]" joined by ","
+	}{
+		{"a clean end of turn", []string{cPrompt("go"), cEnd(m)}, ""},
+		{"a prompt last", []string{cEnd(m), cPrompt("next")}, ""},
+		{"an unanswered call", []string{cPrompt("go"), cCalls(m, false, [2]string{"t1", "Bash"})}, "t1:Bash"},
+		{"an answered call mid-turn", []string{cPrompt("go"), cCalls(m, false, [2]string{"t1", "Bash"}), cResult("t1", false, "ok")}, ""},
+		{"one of two calls answered", []string{cCalls(m, false, [2]string{"t1", "Read"}, [2]string{"t2", "Bash"}), cResult("t1", false, "ok")}, "t2:Bash"},
+		{"an error result is an answer", []string{cCalls(m, false, [2]string{"t1", "Bash"}), cResult("t1", true, "exit 1")}, ""},
+		{"the interrupted marker is no answer", []string{cCalls(m, false, [2]string{"q", "AskUserQuestion"}), cResult("q", true, interruptedText), synthetic}, "q:AskUserQuestion:i"},
+		{"the marker as text blocks", []string{cCalls(m, false, [2]string{"q", "ExitPlanMode"}), cResult("q", true, []any{map[string]any{"type": "text", "text": "[Request interrupted by user for tool use]"}})}, "q:ExitPlanMode:i"},
+		{"the marker text without is_error is an answer", []string{cCalls(m, false, [2]string{"q", "Bash"}), cResult("q", false, interruptedText)}, ""},
+		{"a denied question is answered", []string{cCalls(m, false, [2]string{"q", "AskUserQuestion"}), cResult("q", true, "A question prompt was denied"), cEnd(m)}, ""},
+		{"sidechain and bookkeeping lines are passed over", []string{cCalls(m, false, [2]string{"t1", "Task"}), cCalls(m, true, [2]string{"s1", "Bash"}), bookkeeping, "not json"}, "t1:Task"},
+		{"the resumed turn after the marker", []string{cCalls(m, false, [2]string{"t1", "Bash"}), cResult("t1", true, interruptedText), synthetic, cPrompt("next"), cEnd(m)}, ""},
+		{"no turn line", []string{bookkeeping, "{}"}, ""},
+		{"parallel calls a line each, the earlier unanswered", []string{cPrompt("go"),
+			cReply("msg_1", "t1", "Bash", nil), cReply("msg_1", "t2", "Read", nil), cResult("t2", false, "ok")}, "t1:Bash"},
+		{"parallel calls a line each, both unanswered", []string{cPrompt("go"),
+			cReply("msg_1", "t1", "Bash", nil), cReply("msg_1", "t2", "Read", nil)}, "t1:Bash,t2:Read"},
+		{"a reply's thinking line shares its id", []string{cPrompt("go"),
+			cl(map[string]any{"type": "assistant", "message": map[string]any{"id": "msg_1", "model": m, "content": []any{map[string]any{"type": "thinking", "thinking": "..."}}}}),
+			cReply("msg_1", "t1", "Bash", nil), cReply("msg_1", "t2", "Read", nil), cResult("t2", false, "ok")}, "t1:Bash"},
+		// Claude Code writes a result inside the reply when a call runs while
+		// the reply streams: the call before it is still the reply's.
+		{"a sibling's result written inside the reply", []string{cPrompt("go"),
+			cReply("msg_1", "t1", "Bash", nil), cReply("msg_1", "t2", "Read", nil), cResult("t2", false, "ok"),
+			cReply("msg_1", "t3", "Read", nil), cResult("t3", false, "ok")}, "t1:Bash"},
+		{"results inside the reply answer its calls", []string{cPrompt("go"),
+			cReply("msg_1", "t1", "Read", nil), cResult("t1", false, "ok"), cReply("msg_1", "t2", "Read", nil)}, "t2:Read"},
+		{"a person's prompt inside the walk ends the reply", []string{
+			cReply("msg_1", "t0", "Bash", nil), cPrompt("go"), cReply("msg_1", "t1", "Read", nil)}, "t1:Read"},
+		{"an earlier reply's calls are not this reply's", []string{cPrompt("go"),
+			cReply("msg_0", "t0", "Bash", nil), cResult("t0", false, "ok"), cReply("msg_1", "t1", "Read", nil)}, "t1:Read"},
+		{"a meta line is passed over", []string{cCalls(m, false, [2]string{"t1", "Bash"}),
+			cl(map[string]any{"type": "user", "isMeta": true, "message": map[string]any{"role": "user", "content": "Caveat: ..."}})}, "t1:Bash"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ReadPendingCalls(writeLines(t, tc.lines...))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var parts []string
+			for _, c := range got {
+				s := c.ID + ":" + c.Name
+				if c.Interrupted {
+					s += ":i"
+				}
+				parts = append(parts, s)
+			}
+			if g := strings.Join(parts, ","); g != tc.want {
+				t.Errorf("pending = %q, want %q", g, tc.want)
+			}
+		})
+	}
+}
+
+// TestReadPendingCallsCutTail: when the part read doesn't reach back to the
+// last turn's calls, the answer is unknown, never "nothing pending"; a cut
+// tail that does reach them is read as usual.
+func TestReadPendingCallsCutTail(t *testing.T) {
+	big := strings.Repeat("x", TailBytes+1024)
+	half := strings.Repeat("y", TailBytes*2/3)
+	filler := cPrompt(strings.Repeat("z", TailBytes))
+	unknown := []struct {
+		name  string
+		lines []string
+	}{
+		{"a last line longer than the part read", []string{cPrompt("go"), cReply("msg_1", "t1", "Write", map[string]any{"content": big})}},
+		{"results that push the calls' line out of the part read", []string{cPrompt("go"),
+			cl(map[string]any{"type": "assistant", "message": map[string]any{"id": "msg_1", "model": "claude-opus-5-5", "stop_reason": "tool_use", "content": []any{
+				map[string]any{"type": "tool_use", "id": "t1", "name": "Read", "input": map[string]any{}},
+				map[string]any{"type": "tool_use", "id": "t2", "name": "Read", "input": map[string]any{}},
+				map[string]any{"type": "tool_use", "id": "t3", "name": "Bash", "input": map[string]any{}},
+			}}}),
+			cResult("t1", false, half), cResult("t2", false, half)}},
+		{"a reply's lines that start before the part read", []string{cPrompt("go"),
+			cReply("msg_1", "t1", "Bash", map[string]any{"command": half}), cReply("msg_1", "t2", "Read", map[string]any{"path": half})}},
+	}
+	for _, tc := range unknown {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ReadPendingCalls(writeLines(t, tc.lines...))
+			if !errors.Is(err, ErrPendingUnknown) {
+				t.Errorf("ReadPendingCalls = %v, %v; want ErrPendingUnknown", got, err)
+			}
+		})
+	}
+	known := []struct {
+		name  string
+		lines []string
+		want  string
+	}{
+		{"a clean end after a long history", []string{filler, cPrompt("go"), cEnd("claude-opus-5-5")}, ""},
+		{"an unanswered call after a long history", []string{filler, cPrompt("go"), cReply("msg_1", "t1", "Bash", nil)}, "t1"},
+	}
+	for _, tc := range known {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ReadPendingCalls(writeLines(t, tc.lines...))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var ids []string
+			for _, c := range got {
+				ids = append(ids, c.ID)
+			}
+			if g := strings.Join(ids, ","); g != tc.want {
+				t.Errorf("pending = %q, want %q", g, tc.want)
+			}
+		})
+	}
+}
+
+func TestReadPendingCallsRefusesSymlinksAndRelativePaths(t *testing.T) {
+	p := writeLines(t, cPrompt("go"))
+	link := filepath.Join(t.TempDir(), "link.jsonl")
+	if err := os.Symlink(p, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadPendingCalls(link); err == nil {
+		t.Error("read through a symlink")
+	}
+	if _, err := ReadPendingCalls("t.jsonl"); err == nil {
+		t.Error("read a relative path")
+	}
+	if _, err := ReadPendingCalls(filepath.Join(t.TempDir(), "missing.jsonl")); err == nil {
+		t.Error("read a missing transcript")
+	}
+}
+
+func TestReadFirstModel(t *testing.T) {
+	synthetic := cl(map[string]any{"type": "assistant", "message": map[string]any{"model": "<synthetic>"}})
+	p := writeLines(t, cPrompt("go"), synthetic, cCalls("claude-haiku-5-5", true, [2]string{"s", "Read"}), cEnd("claude-opus-5-5"), cEnd("claude-sonnet-5-5"))
+	if m, err := ReadFirstModel(p); err != nil || m != "claude-opus-5-5" {
+		t.Errorf("first model = %q, %v; want claude-opus-5-5", m, err)
+	}
+	if _, err := ReadFirstModel(writeLines(t, cPrompt("go"))); !errors.Is(err, ErrNoModel) {
+		t.Errorf("a transcript with no reply: %v, want ErrNoModel", err)
+	}
+}

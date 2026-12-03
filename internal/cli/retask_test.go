@@ -169,8 +169,15 @@ func shortenRetaskBounds(t *testing.T, settle, verify time.Duration) {
 func (rf *retaskFixture) storeBytes(t *testing.T) map[string][]byte {
 	t.Helper()
 	out := map[string][]byte{}
+	// The stop notes are left out: a run that stops a worker writes one
+	// before the stop, which is the record of that stop, not a change to
+	// the session or launch records. Tests of the note read it directly.
+	notes := workspace.StopNoteDir(rf.root)
 	for _, dir := range []string{filepath.Join(rf.root, workspace.StateDir, "sessions"), workspace.LaunchDir(rf.root)} {
 		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+			if err == nil && d.IsDir() && p == notes {
+				return filepath.SkipDir
+			}
 			if err != nil || d.IsDir() {
 				return nil
 			}
@@ -736,7 +743,13 @@ func TestRetaskStateWords(t *testing.T) {
 				}
 
 				if c.stopped {
-					for _, w := range []string{"may have been left stopped", "resumable with another niwa retask"} {
+					words := []string{"may have been left stopped", "resumable with another niwa retask"}
+					if c.state == retaskCopyStarted {
+						// The copy is gone and the worker is stopped for
+						// certain; the next retask wakes it in place.
+						words = []string{"The worker itself is left stopped", "niwa retask " + resumeTestInstance + " <prompt> wakes it in place"}
+					}
+					for _, w := range words {
 						if !strings.Contains(msg, w) {
 							t.Errorf("refusal lacks %q: %s", w, msg)
 						}
