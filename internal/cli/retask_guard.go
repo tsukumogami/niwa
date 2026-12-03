@@ -107,6 +107,9 @@ func noteStopSeen(root, transcript, sessionID, prior string, seen []sources.Pend
 // writeNote reads the transcript's unanswered calls and writes the stop note
 // naming those keep allows, or all of them when keep is nil.
 func writeNote(root, transcript, sessionID, prior string, keep func(sources.PendingCall) bool) error {
+	// A transcript that can't be read leaves the note naming no call, so
+	// every call found there later refuses. Returning the error instead
+	// would refuse the stop itself, which a stuck worker may need.
 	calls, _ := readPendingCallsFunc(transcript)
 	if keep != nil {
 		calls = slices.DeleteFunc(calls, func(c sources.PendingCall) bool { return !keep(c) })

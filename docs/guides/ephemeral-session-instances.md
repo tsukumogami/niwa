@@ -1126,8 +1126,10 @@ and stops the worker under it like any other live idle worker.
 #### A worker a person may be waiting on
 
 Retask never answers a person's prompt. It refuses with `awaiting-input`,
-naming `claude attach <short id>`, before it stops or wakes anything, and no
-flag passes it, `--interrupt` included, when:
+naming `claude attach <short id>`, before it wakes anything, and no flag
+passes it, `--interrupt` included. It checks before any stop, and again once
+a live worker's stop has settled, so a prompt the worker raised in between
+refuses too and leaves the worker stopped. It refuses when:
 
 - the worker's transcript ends on an `AskUserQuestion` or `ExitPlanMode` call
   that has no result, or whose only result is the interrupted marker Claude

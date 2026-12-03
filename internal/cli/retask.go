@@ -74,13 +74,15 @@ transcript shows the session first ran on: the saved --model must be that id
 or its alias (opus for claude-opus-...).
 
 A person's prompt is never answered by retask. It refuses with
-awaiting-input, naming claude attach, before it stops or wakes anything and
-under every flag, a worker whose transcript ends on an AskUserQuestion or
+awaiting-input, naming claude attach, before it wakes anything and under
+every flag, a worker whose transcript ends on an AskUserQuestion or
 ExitPlanMode call with no answer, or on any other unanswered call that no
 stop note of niwa's names (a permission prompt leaves only the call); one
 niwa stopped while it was waiting for an answer or attached; one whose job
 state or listing reads as waiting; and one whose koto workflows hold a
-question for a person, or whose questions can't be read. Don't resume such a
+question for a person, or whose questions can't be read. It checks before
+any stop and again once a live worker's stop settles, so a prompt raised in
+between refuses too and leaves the worker stopped. Don't resume such a
 worker by hand with claude --bg --resume: Claude Code records the prompt as
 interrupted and the worker carries on without the person's answer.
 
@@ -564,7 +566,9 @@ type retaskRun struct {
 	// transcript is the worker's transcript path.
 	transcript string
 	// pending are the calls the transcript's last turn left unanswered when
-	// the guard read it, which the stop note names.
+	// the guard's first run read it, which the stop note names. The second
+	// run, after the stop, judges the transcript against that note and
+	// doesn't change pending.
 	pending []sources.PendingCall
 	res     retaskResult
 }
