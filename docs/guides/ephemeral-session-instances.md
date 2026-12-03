@@ -394,14 +394,20 @@ instance is gone.
 
 **A symbolic link in a job directory.** Claude Code deletes a job directory
 by its own means, which niwa can't see, so niwa can't tell whether that
-delete follows a link. The job-directory check therefore refuses every
-symbolic link, wherever it points: one inside the job directory (a scratch
-clone of a repository that tracks a link is the usual case), the job
-directory itself, and the jobs root or any directory on the way to it.
-`--force` doesn't skip it. When `niwa destroy` or a worker's cleanup refuses
-on a link, it names the way out. For a link inside the job directory: remove
-what holds it (the scratch clone, say) and run the command again, or check
-where every link points, then run `niwa destroy --keep-session` and
+delete follows a link. The job-directory check therefore passes a link
+inside the job directory only when it ends at a regular file inside the job
+directory, on the same filesystem: deleting a link to a file removes only
+the link. The check resolves the link on disk, one step at a time, so a
+chain that leaves the job directory at any step is refused. So are a link
+to a directory, a dangling link, an absolute link, and a link to anything
+other than a regular file. A link at the job directory itself, at the jobs
+root or on any directory on the way to it is always refused. A scratch clone
+of a repository that tracks links is the usual case: one whose links all
+point at its own files passes. `--force` doesn't skip the check. When
+`niwa destroy` or a worker's cleanup refuses on a link, it names the way out.
+For a link inside the job directory: remove what holds it (the scratch clone,
+say) and run the command again, or check where the link points, then run
+`niwa destroy --keep-session` and
 `claude rm <id>` yourself. For a job directory reached through a link: run
 `niwa destroy --keep-session`, check where the link points, then run
 `claude rm <id>` yourself. The way out is printed after the failure's text,

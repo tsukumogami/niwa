@@ -1,5 +1,6 @@
 ---
-status: Accepted
+status: Superseded
+superseded_by: docs/decisions/DECISION-jobdir-vet-file-links-2026-12-03.md
 decision: |
   The job-directory vet that runs before every `claude rm` keeps refusing
   every symbolic link, wherever it points: inside the job directory, at the
@@ -25,7 +26,9 @@ rationale: |
 
 ## Status
 
-Accepted
+Superseded by
+[DECISION-jobdir-vet-file-links-2026-12-03.md](DECISION-jobdir-vet-file-links-2026-12-03.md),
+which accepts a link that ends at a regular file inside the job directory.
 
 ## Context
 

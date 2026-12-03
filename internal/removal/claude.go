@@ -192,9 +192,9 @@ func linkRemedy(place linkPlace, rmID string) string {
 	}
 	switch place {
 	case linkInJobDir:
-		return "niwa won't pass a job directory holding a symbolic link to claude rm. " +
-			"Remove what holds the link (a scratch clone, say) from the job directory and run this again, " +
-			"or check where every link points, then run niwa destroy --keep-session and " + rm + " yourself."
+		return "niwa passes a job directory to claude rm only when each symbolic link in it ends at a regular file inside it. " +
+			"Remove what holds this link (a scratch clone, say) from the job directory and run this again, " +
+			"or check where the link points, then run niwa destroy --keep-session and " + rm + " yourself."
 	case linkOnTheWay:
 		return "niwa won't pass a job directory reached through a symbolic link to claude rm. " +
 			"Run niwa destroy --keep-session, check where the link points, then run " + rm + " yourself."
@@ -221,12 +221,19 @@ func linkRemedy(place linkPlace, rmID string) string {
 //     directory, not a link, owned by the person's uid, with no group or
 //     other write permission, and the job directory must sit on the jobs
 //     root's device;
-//   - walks the job directory with Lstat, follows no link, reads each
-//     directory's entries sorted by name, and fails on the first entry that
-//     is neither a regular file nor a directory, on an entry on another
-//     device ("another filesystem at <path>"), and on any Lstat or directory
-//     read that fails. A symbolic link fails wherever it points, inside the
-//     job directory or out of it;
+//   - walks the job directory with Lstat, reads each directory's entries
+//     sorted by name, and fails on the first entry that is neither a regular
+//     file, a directory nor a symbolic link, on an entry on another device
+//     ("another filesystem at <path>"), and on any Lstat or directory read
+//     that fails;
+//   - passes a symbolic link inside the job directory only when its target,
+//     resolved on disk through an os.Root opened on the job directory (and
+//     checked to be the directory the vet Lstat'd), is a regular file on the
+//     jobs root's device. The os.Root fails a chain that leaves the job
+//     directory at any step and an absolute target, so those are refused
+//     with links to directories, dangling links and links to anything else.
+//     The walk never descends through a link: a passed link's target is an
+//     entry of the job directory, which the walk checks on its own;
 //   - last, Lstats jobsRoot/<rmID>, the path claude rm acts on, and fails
 //     naming it unless it is the job directory the vet checked (same device
 //     and inode). The file system resolves that name, folding case where the
@@ -238,6 +245,10 @@ func linkRemedy(place linkPlace, rmID string) string {
 // A context that ends before the vet does fails it too. Every failure is a
 // *VetError, and every refused symbolic link, at any level, carries a Remedy
 // naming the way out.
+//
+// Removing a path that is a link to a file removes only the link, and a
+// recursive delete never descends through one, so a link that ends at a
+// regular file inside the job directory can't lead claude rm out of it.
 func VetJobDir(ctx context.Context, jobsRoot, home, id, rmID string) error {
 	return defaultJobDirVet().run(ctx, jobsRoot, home, id, rmID)
 }
@@ -255,10 +266,12 @@ type jobDirVet struct {
 	// readNames lists a directory's entries, opened without following a
 	// link and checked to be the directory lstat read.
 	readNames func(dir string, want os.FileInfo) ([]string, error)
+	// openRoot opens the os.Root a link's target is resolved through.
+	openRoot func(dir string) (*os.Root, error)
 }
 
 func defaultJobDirVet() jobDirVet {
-	return jobDirVet{lstat: os.Lstat, ids: statIDs, uid: uint32(os.Getuid()), readNames: vetDirNames}
+	return jobDirVet{lstat: os.Lstat, ids: statIDs, uid: uint32(os.Getuid()), readNames: vetDirNames, openRoot: os.OpenRoot}
 }
 
 // statIDs reads the owner's uid and the device from a stat result.
@@ -375,10 +388,36 @@ func (v jobDirVet) check(ctx context.Context, jobsRoot, home, id, rmID string) e
 	if dev != rootDev {
 		return vetFail(jobDir, "another filesystem at %s", jobDir)
 	}
-	if err := v.walk(ctx, jobDir, info, rootDev); err != nil {
+	root, err := v.openJobRoot(jobDir, info)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := v.walk(ctx, root, jobDir, jobDir, info, rootDev); err != nil {
 		return err
 	}
 	return v.removedIsVetted(jobsRoot, rmID, jobDir, info)
+}
+
+// openJobRoot opens the os.Root links inside jobDir are resolved through,
+// and fails unless it is the job directory the vet Lstat'd (same device and
+// inode), so a directory swapped in after the Lstat can't be the one a
+// link is resolved against.
+func (v jobDirVet) openJobRoot(jobDir string, vetted os.FileInfo) (*os.Root, error) {
+	root, err := v.openRoot(jobDir)
+	if err != nil {
+		return nil, vetFail(jobDir, "the job directory can't be opened at %s: %s", jobDir, errText(err))
+	}
+	opened, err := root.Stat(".")
+	if err != nil {
+		root.Close()
+		return nil, vetFail(jobDir, "the job directory can't be read at %s: %s", jobDir, errText(err))
+	}
+	if !sameInode(opened, vetted) {
+		root.Close()
+		return nil, vetFail(jobDir, "the job directory at %s changed while it was checked", jobDir)
+	}
+	return root, nil
 }
 
 // removedIsVetted fails unless jobsRoot/<rmID>, the path claude rm acts on,
@@ -433,8 +472,9 @@ func (v jobDirVet) checkDir(p string, info os.FileInfo) (uint64, error) {
 	return dev, nil
 }
 
-// walk checks every entry under dir, depth first, in name order.
-func (v jobDirVet) walk(ctx context.Context, dir string, dirInfo os.FileInfo, rootDev uint64) error {
+// walk checks every entry under dir, depth first, in name order. root is
+// the os.Root opened on jobDir, which links are resolved through.
+func (v jobDirVet) walk(ctx context.Context, root *os.Root, jobDir, dir string, dirInfo os.FileInfo, rootDev uint64) error {
 	names, err := v.readNames(dir, dirInfo)
 	if err != nil {
 		return vetFail(dir, "the directory %s can't be read: %s", dir, errText(err))
@@ -450,10 +490,14 @@ func (v jobDirVet) walk(ctx context.Context, dir string, dirInfo os.FileInfo, ro
 		}
 		mode := info.Mode()
 		if mode&fs.ModeSymlink != 0 {
-			// Refused wherever it points: Claude Code deletes the job
-			// directory by its own means, and niwa can't tell whether
-			// that follows a link.
-			return vetLinkFail(linkInJobDir, p, "%s at %s", entryKind(mode), p)
+			// Claude Code deletes the job directory by its own means, and
+			// niwa can't tell whether that follows a link, so only a link
+			// that ends at a regular file inside the job directory passes.
+			// It is never descended: its target is checked as its own entry.
+			if err := v.vetLink(root, jobDir, p, rootDev); err != nil {
+				return err
+			}
+			continue
 		}
 		if !mode.IsRegular() && !mode.IsDir() {
 			return vetFail(p, "%s at %s", entryKind(mode), p)
@@ -466,10 +510,42 @@ func (v jobDirVet) walk(ctx context.Context, dir string, dirInfo os.FileInfo, ro
 			return vetFail(p, "another filesystem at %s", p)
 		}
 		if mode.IsDir() {
-			if err := v.walk(ctx, p, info, rootDev); err != nil {
+			if err := v.walk(ctx, root, jobDir, p, info, rootDev); err != nil {
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+// vetLink passes the link at p, inside jobDir, only when its target,
+// resolved on disk through root, is a regular file on the jobs root's
+// device. root.Stat follows the link and every link after it on disk, and
+// fails on a chain that leaves jobDir at any step and on an absolute
+// target, so a lexical join never stands in for where the link ends.
+func (v jobDirVet) vetLink(root *os.Root, jobDir, p string, rootDev uint64) error {
+	rel, err := filepath.Rel(jobDir, p)
+	if err != nil {
+		return vetLinkFail(linkInJobDir, p, "a symbolic link at %s, which can't be resolved inside the job directory: %s", p, errText(err))
+	}
+	target, err := root.Stat(rel)
+	if err != nil {
+		return vetLinkFail(linkInJobDir, p, "a symbolic link at %s, which doesn't end at a file inside the job directory: %s", p, errText(err))
+	}
+	tmode := target.Mode()
+	if !tmode.IsRegular() {
+		kind := "a directory"
+		if !tmode.IsDir() {
+			kind = entryKind(tmode)
+		}
+		return vetLinkFail(linkInJobDir, p, "a symbolic link at %s to %s", p, kind)
+	}
+	_, dev, ok := v.ids(target)
+	if !ok {
+		return vetLinkFail(linkInJobDir, p, "a symbolic link at %s to a file whose device can't be read", p)
+	}
+	if dev != rootDev {
+		return vetLinkFail(linkInJobDir, p, "a symbolic link at %s to a file on another filesystem", p)
 	}
 	return nil
 }

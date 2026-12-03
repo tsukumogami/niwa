@@ -34,10 +34,9 @@ func longLinkVetFailure(t *testing.T) (error, string) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(deep, "file"), []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("file", filepath.Join(deep, "link")); err != nil {
+	// A link to a directory: the vet refuses it, as it does every link that
+	// doesn't end at a regular file inside the job directory.
+	if err := os.Symlink(".", filepath.Join(deep, "link")); err != nil {
 		t.Fatal(err)
 	}
 
