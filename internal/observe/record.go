@@ -61,17 +61,27 @@ type PassLine struct {
 // sources changed since its last line. State and Would are the class's row
 // of the class table (classes.go), written out so a reader of the record
 // needs no table: State is the koto-derived state, "unknown" for can't tell.
+//
+// Watched is true for a session niwa dispatched and false for one it didn't,
+// whose line names no workspace or instance. WaitingOnPerson is the
+// waiting-on-a-person rule at that pass, for either kind, so a reader that
+// wants every session waiting on a person selects
+// kind == "session" and waiting_on_person, with no class table. A line
+// written before either field existed is a dispatched session's, and reads
+// as watched.
 type SessionLine struct {
-	T         time.Time `json:"t"`
-	Kind      string    `json:"kind"`
-	Session   string    `json:"session"`
-	Workspace string    `json:"workspace"`
-	Instance  string    `json:"instance"`
-	Sources   Sources   `json:"sources"`
-	Class     Class     `json:"class"`
-	State     string    `json:"state"`
-	Reason    string    `json:"reason"`
-	Would     Would     `json:"would"`
+	T               time.Time `json:"t"`
+	Kind            string    `json:"kind"`
+	Session         string    `json:"session"`
+	Workspace       string    `json:"workspace"`
+	Instance        string    `json:"instance"`
+	Watched         bool      `json:"watched"`
+	WaitingOnPerson bool      `json:"waiting_on_person"`
+	Sources         Sources   `json:"sources"`
+	Class           Class     `json:"class"`
+	State           string    `json:"state"`
+	Reason          string    `json:"reason"`
+	Would           Would     `json:"would"`
 }
 
 // shortID is the part of a session id the pass line keeps.
@@ -109,10 +119,16 @@ func encodeLines(values ...any) ([]byte, error) {
 // line stays one invalid line that readers skip, rather than swallowing the
 // first line written after it.
 func appendRecord(recordDir string, t time.Time, data []byte) error {
+	return appendPrivate(recordDir, dayFile(recordDir, t), data)
+}
+
+// appendPrivate appends data, whole lines, to path in recordDir, under the
+// rules appendRecord describes. The day files and the files beside them
+// (corrections.go) are all written through it.
+func appendPrivate(recordDir, path string, data []byte) error {
 	if err := hostdir.EnsurePrivateDir(recordDir); err != nil {
 		return err
 	}
-	path := dayFile(recordDir, t)
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0o600)
 	if err != nil {
 		return fmt.Errorf("opening the record %s: %w", path, err)
@@ -138,9 +154,12 @@ func appendRecord(recordDir string, t time.Time, data []byte) error {
 }
 
 // recordLine is one valid line of the record: a pass line or a session line.
+// day is the day file it was read from: a pass writes all its lines to one day
+// file, so a session line never belongs to a pass in another file.
 type recordLine struct {
 	pass    *PassLine
 	session *SessionLine
+	day     string
 }
 
 // readRecord reads every valid line of every day file under recordDir, day
@@ -174,34 +193,47 @@ func readRecord(recordDir string) ([]recordLine, error) {
 		if err != nil {
 			return nil, err
 		}
+		for i := range got {
+			got[i].day = name
+		}
 		lines = append(lines, got...)
 	}
 	return lines, nil
 }
 
 func readDayFile(path string) ([]recordLine, error) {
+	var lines []recordLine
+	err := readPrivateLines(path, func(raw []byte) {
+		if l, ok := parseRecordLine(raw); ok {
+			lines = append(lines, l)
+		}
+	})
+	return lines, err
+}
+
+// readPrivateLines calls each with every whole line of path, a regular file of
+// the user's that no one else can reach, opened without following a symlink.
+// A torn or overlong line is skipped.
+func readPrivateLines(path string, each func(raw []byte)) error {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, fmt.Errorf("opening the record %s (only a regular file is read, never through a symlink): %w", path, err)
+		return fmt.Errorf("opening the record %s (only a regular file is read, never through a symlink): %w", path, err)
 	}
 	defer f.Close()
 	if _, err := checkPrivateFile(f); err != nil {
-		return nil, fmt.Errorf("the record %s: %w", path, err)
+		return fmt.Errorf("the record %s: %w", path, err)
 	}
-	var lines []recordLine
 	r := bufio.NewReaderSize(f, 64<<10)
 	for {
 		raw, err := readBoundedLine(r)
 		if raw != nil {
-			if l, ok := parseRecordLine(raw); ok {
-				lines = append(lines, l)
-			}
+			each(raw)
 		}
 		if errors.Is(err, io.EOF) {
-			return lines, nil
+			return nil
 		}
 		if err != nil {
-			return nil, fmt.Errorf("reading the record %s: %w", path, err)
+			return fmt.Errorf("reading the record %s: %w", path, err)
 		}
 	}
 }
@@ -252,7 +284,7 @@ func parseRecordLine(raw []byte) (recordLine, bool) {
 		}
 		return recordLine{pass: &p}, true
 	case kindSession:
-		var s SessionLine
+		s := SessionLine{Watched: true}
 		if err := json.Unmarshal(raw, &s); err != nil || s.T.IsZero() || !runner.BareName(s.Session) || s.Class == "" {
 			return recordLine{}, false
 		}

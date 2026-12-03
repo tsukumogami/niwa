@@ -67,6 +67,61 @@ func registerObserveSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^every command that ran at once exited 0$`, everyCommandThatRanAtOnceExitedZero)
 	ctx.Step(`^a regular file stands where the session watcher's directory goes$`, aRegularFileStandsWhereTheObserverDirectoryGoes)
 	ctx.Step(`^the session watcher read the listing once per recorded pass$`, theSessionWatcherReadTheListingOncePerPass)
+	ctx.Step(`^a session niwa didn't dispatch, "([^"]*)", waits on a permission prompt$`, aSessionNiwaDidntDispatchWaits)
+	ctx.Step(`^the session watcher's log for session "([^"]*)" shows it waiting on a person, not watched$`, theSessionWatchersLogShowsItWaiting)
+}
+
+// aSessionNiwaDidntDispatchWaits writes a job entry the fake claude lists as
+// a live row waiting on a permission prompt. Its cwd is outside the
+// workspace, so dispatch's capture never takes it for the session it
+// launched, and niwa writes no marker for it.
+func aSessionNiwaDidntDispatchWaits(ctx context.Context, sessionID string) error {
+	s, _, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(s.homeDir, ".claude", "jobs", sessionID[:8])
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	state := fmt.Sprintf(`{"sessionId":%q,"template":"bg","state":"working","cwd":"/not-a-workspace"}`+"\n", sessionID)
+	if err := os.WriteFile(filepath.Join(dir, "state.json"), []byte(state), 0o600); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "waiting-for"), []byte("permission prompt"), 0o600)
+}
+
+// theSessionWatchersLogShowsItWaiting polls niwa observe log for the
+// session's line: class "waiting on a person", watched false and
+// waiting_on_person true, after one pass.
+func theSessionWatchersLogShowsItWaiting(ctx context.Context, sessionID string) error {
+	s, _, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		if err := runNiwa(s, s.workspaceRoot, "niwa observe log --session "+sessionID); err != nil {
+			return err
+		}
+		if s.exitCode != 0 {
+			return fmt.Errorf("niwa observe log exited %d: %s", s.exitCode, s.stderr)
+		}
+		for _, l := range strings.Split(strings.TrimSpace(s.stdout), "\n") {
+			var m map[string]any
+			if l == "" || json.Unmarshal([]byte(l), &m) != nil {
+				continue
+			}
+			if m["kind"] == "session" && m["session"] == sessionID && m["class"] == "waiting on a person" &&
+				m["watched"] == false && m["waiting_on_person"] == true && m["would"] == "leave-alone" {
+				return nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the log for session %s shows no line waiting on a person:\n%s", sessionID, s.stdout)
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
 }
 
 // theSessionWatcherReadTheListingOncePerPass compares the fake claude's call

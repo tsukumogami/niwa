@@ -29,6 +29,13 @@ type Snapshot struct {
 	// Ask is whether the job state holds a question open, read for an idle
 	// row with a live process.
 	Ask sources.Ask
+	// Job is whether the job state says the runner holds the session for a
+	// person, read for every session with a live row.
+	Job sources.JobBlock
+	// Unwatched marks a session niwa didn't dispatch: one with rows in the
+	// listing and no marker, or one the record last showed waiting on a
+	// person. It is asked only whether it waits on a person.
+	Unwatched bool
 }
 
 // Tree is removal's verdict on whether any live process has its working
@@ -105,15 +112,20 @@ type Sources struct {
 	Daemon     sources.DaemonEvent `json:"daemon,omitempty"`
 	TurnEnd    sources.TurnEnd     `json:"turnEnd,omitempty"`
 	Ask        sources.Ask         `json:"ask,omitempty"`
+	JobBlock   sources.JobBlock    `json:"job_block,omitempty"`
 }
 
 // Reading is one session's class at one pass, with why and what acting work
-// would have done about it.
+// would have done about it. WaitingOnPerson is the design's Decision 5 rule,
+// decided from the row and the job state alone: the row waits on a
+// permission prompt, or the job state holds the session blocked or needing a
+// person's answer.
 type Reading struct {
-	Class   Class
-	Reason  string
-	Would   Would
-	Sources Sources
+	Class           Class
+	Reason          string
+	Would           Would
+	Sources         Sources
+	WaitingOnPerson bool
 }
 
 // The status values the listing reports while a process lives.
@@ -132,9 +144,31 @@ const (
 // The waitingFor values that name a dialog. Any other value on a waiting row
 // is can't tell.
 var (
-	permissionWaits = map[string]bool{"permission prompt": true, "sandbox request": true}
+	permissionWaits = map[string]bool{waitingPermissionPrompt: true, "sandbox request": true}
 	questionWaits   = map[string]bool{"input needed": true, "dialog open": true, "goal proposal": true}
 )
+
+// waitingPermissionPrompt is the waitingFor value the waiting-on-a-person
+// rule names.
+const waitingPermissionPrompt = "permission prompt"
+
+// waitsOnPerson is the waiting-on-a-person rule for one live row and its
+// session's job state.
+func waitsOnPerson(row runner.Row, job sources.JobBlock) bool {
+	return row.WaitingFor == waitingPermissionPrompt || job.Waits()
+}
+
+// anyWaitsOnPerson is the rule over all of a session's rows: any usable row
+// with a live process that waits on a person sets the flag, however many
+// rows the session has.
+func anyWaitsOnPerson(rows []runner.Row, job sources.JobBlock) bool {
+	for _, row := range rows {
+		if !row.Unusable && live(row) && waitsOnPerson(row, job) {
+			return true
+		}
+	}
+	return false
+}
 
 // live reports whether row has a live process: a pid and a status.
 func live(row runner.Row) bool {
@@ -161,8 +195,20 @@ func NeedsStopSources(rows []runner.Row, tree Tree) bool {
 	return len(rows) == 1 && NeedsTree(rows) && tree == TreeQuiet
 }
 
-// NeedsAsk reports whether a pass has to read the job state for a session:
-// one usable idle row with a live process and no waitingFor.
+// NeedsJob reports whether a pass has to read the job state for a watched
+// session: any usable row with a live process, for the waiting-on-a-person
+// flag every live row carries, one row or several.
+func NeedsJob(rows []runner.Row) bool {
+	for _, row := range rows {
+		if !row.Unusable && live(row) {
+			return true
+		}
+	}
+	return false
+}
+
+// NeedsAsk reports whether a pass uses the job state's needsAsk for a
+// session: one usable idle row with a live process and no waitingFor.
 func NeedsAsk(rows []runner.Row) bool {
 	if len(rows) != 1 {
 		return false
@@ -183,16 +229,30 @@ func NeedsAsk(rows []runner.Row) bool {
 // row with no live process needs a quiet tree and is read from the daemon
 // log, the transcript's last turn and the row's state, in the order
 // stopped gives.
+//
+// A live row's reading also carries the waiting-on-a-person flag and the job
+// state it was read from, and so does a session with more than one row, from
+// any of its usable live rows. The flag never changes the class: a row the listing
+// settled keeps its class whatever the job state says, and an unreadable job
+// state sets no flag. A session niwa didn't dispatch is read by unwatched
+// instead.
 func Classify(s Snapshot) Reading {
 	if s.ListingUnreadable {
 		return cantTell(ReasonListingUnreadable, Sources{})
+	}
+	if s.Unwatched {
+		return unwatched(s)
 	}
 	switch len(s.Rows) {
 	case 0:
 		return noRow(s)
 	case 1:
 	default:
-		return cantTell(ReasonDuplicateRows, Sources{})
+		// More than one row decides the class alone, but not the flag:
+		// any of the rows waiting on a person sets it.
+		r := cantTell(ReasonDuplicateRows, Sources{JobBlock: s.Job})
+		r.WaitingOnPerson = anyWaitsOnPerson(s.Rows, s.Job)
+		return r
 	}
 	row := s.Rows[0]
 	src := Sources{ID: row.ID, PID: row.PID, Status: row.Status, State: row.State, WaitingFor: row.WaitingFor}
@@ -200,7 +260,10 @@ func Classify(s Snapshot) Reading {
 	case row.Unusable:
 		return cantTell(ReasonUnusableField, src)
 	case live(row):
-		return running(row, s, src)
+		src.JobBlock = s.Job
+		r := running(row, s, src)
+		r.WaitingOnPerson = waitsOnPerson(row, s.Job)
+		return r
 	default:
 		src.Tree, src.Process = s.Tree.Tree, s.Tree.Process
 		if src.Tree == TreeQuiet {
@@ -337,6 +400,44 @@ func stopped(row runner.Row, src Sources) Reading {
 		}
 	}
 	return cantTell(ReasonNoLiveProcess, src)
+}
+
+// unwatched reads a session niwa didn't dispatch: waiting on a person when a
+// usable live row waits on a permission prompt or the job state holds it for
+// a person, not waiting otherwise. Its sources are the row's status,
+// waitingFor and state and the job state's hold, nothing else: no id, pid,
+// transcript, daemon log or tree is read for it.
+func unwatched(s Snapshot) Reading {
+	if len(s.Rows) == 0 {
+		return reading(ClassNotWaitingOnPerson, ReasonNotListed, Sources{})
+	}
+	for _, row := range s.Rows {
+		if row.Unusable || !live(row) {
+			continue
+		}
+		src := Sources{Status: row.Status, State: row.State, WaitingFor: row.WaitingFor, JobBlock: s.Job}
+		var r Reading
+		switch {
+		case row.WaitingFor == waitingPermissionPrompt:
+			r = reading(ClassWaitingOnPerson, ReasonPersonPermission, src)
+		case s.Job == sources.JobBlockBlocked:
+			r = reading(ClassWaitingOnPerson, ReasonPersonBlocked, src)
+		case s.Job == sources.JobBlockNeeds:
+			r = reading(ClassWaitingOnPerson, ReasonPersonNeeds, src)
+		default:
+			continue
+		}
+		r.WaitingOnPerson = true
+		return r
+	}
+	src := Sources{JobBlock: s.Job}
+	for _, row := range s.Rows {
+		if !row.Unusable {
+			src.Status, src.State, src.WaitingFor = row.Status, row.State, row.WaitingFor
+			break
+		}
+	}
+	return reading(ClassNotWaitingOnPerson, ReasonNotWaiting, src)
 }
 
 func reading(c Class, reason string, src Sources) Reading {

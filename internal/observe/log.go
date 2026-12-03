@@ -7,6 +7,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/hostdir"
 )
@@ -17,6 +18,49 @@ import (
 type LogEntry struct {
 	Pass     PassLine
 	Readings []SessionLine
+}
+
+// LogFilter selects what ReadLog prints. Session is a full session id or a
+// leading part of one, empty for every session. Since and Until bound the
+// passes by their time, each end included; a zero time leaves that end open.
+type LogFilter struct {
+	Session string
+	Since   time.Time
+	Until   time.Time
+}
+
+// inSpan reports whether t is inside the filter's span.
+func (f LogFilter) inSpan(t time.Time) bool {
+	if !f.Since.IsZero() && t.Before(f.Since) {
+		return false
+	}
+	if !f.Until.IsZero() && t.After(f.Until) {
+		return false
+	}
+	return true
+}
+
+// The forms --since and --until accept: an RFC 3339 time, or a date, which
+// is a UTC day.
+const (
+	timeForms = "an RFC 3339 time such as 2026-12-03T14:05:00Z, or a date such as 2026-12-03 (a UTC day)"
+)
+
+// ParseLogTime parses a --since or --until value. A date is the start of its
+// UTC day, or, when end is set, the last instant of it, so --until with a
+// date takes in the whole day. Anything else is refused with a message
+// naming the forms accepted.
+func ParseLogTime(value string, end bool) (time.Time, error) {
+	if t, err := time.Parse(time.RFC3339Nano, value); err == nil {
+		return t.UTC(), nil
+	}
+	if d, err := time.ParseInLocation(dayLayout, value, time.UTC); err == nil {
+		if end {
+			return d.AddDate(0, 0, 1).Add(-time.Nanosecond), nil
+		}
+		return d, nil
+	}
+	return time.Time{}, fmt.Errorf("%q isn't a time niwa reads: give %s", value, timeForms)
 }
 
 // matchSession reports whether id is selected by filter: every id when filter
@@ -32,14 +76,19 @@ func matchSession(id, filter string) bool {
 // passes that watched a selected session are kept, each with the selected
 // sessions' readings alone.
 //
-// Session lines a pass wrote with no pass line after them (a watcher killed
-// mid-write) still count as those sessions' latest readings, but start no
-// entry of their own.
-func rebuild(lines []recordLine, filter string) []LogEntry {
+// Session lines a pass wrote with no pass line after them in the same day file
+// (a watcher killed mid-write, or a day file compacted to its session lines)
+// still count as those sessions' latest readings, but start no entry of their
+// own and are never taken as watched by a pass in a later file.
+func rebuild(lines []recordLine, filter LogFilter) []LogEntry {
 	latest := map[string]SessionLine{}
 	var pending []string
 	var entries []LogEntry
+	day := ""
 	for _, l := range lines {
+		if l.day != day {
+			day, pending = l.day, nil
+		}
 		if l.session != nil {
 			latest[l.session.Session] = *l.session
 			pending = append(pending, l.session.Session)
@@ -60,13 +109,16 @@ func rebuild(lines []recordLine, filter string) []LogEntry {
 				}
 			}
 		}
+		if !filter.inSpan(l.pass.T) {
+			continue
+		}
 		ids := make([]string, 0, len(watched))
 		for id := range watched {
-			if matchSession(id, filter) {
+			if matchSession(id, filter.Session) {
 				ids = append(ids, id)
 			}
 		}
-		if filter != "" && len(ids) == 0 {
+		if filter.Session != "" && len(ids) == 0 {
 			continue
 		}
 		sort.Strings(ids)
@@ -79,12 +131,22 @@ func rebuild(lines []recordLine, filter string) []LogEntry {
 	return entries
 }
 
-// ReadLog rebuilds every pass in the record under home's observer tree,
-// filtered by session id (a full id or a leading part of one; empty for
-// every session). The observer directory and the record must be private to
+// ReadLog rebuilds every pass in the record under home's observer tree that
+// filter selects. The observer directory and the record must be private to
 // the user, or it refuses. A host where no watcher has run yet has an empty
 // log.
-func ReadLog(home, session string) ([]LogEntry, error) {
+func ReadLog(home string, filter LogFilter) ([]LogEntry, error) {
+	lines, err := readHostRecord(home)
+	if err != nil {
+		return nil, err
+	}
+	return rebuild(lines, filter), nil
+}
+
+// readHostRecord reads every valid line of home's record after checking the
+// observer directory is private to the user. A host where no watcher has run
+// yet has no lines.
+func readHostRecord(home string) ([]recordLine, error) {
 	dir := hostdir.ObserverDir(home)
 	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -96,7 +158,7 @@ func ReadLog(home, session string) ([]LogEntry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("refusing to read the session watcher's record: %w", err)
 	}
-	return rebuild(lines, session), nil
+	return lines, nil
 }
 
 // WriteLog prints entries as JSON Lines: each pass line, then its readings.

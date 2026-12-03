@@ -43,6 +43,43 @@ func TestReadAsk(t *testing.T) {
 	}
 }
 
+func TestReadJobBlock(t *testing.T) {
+	head := `{"sessionId":"` + askSession + `",`
+	for name, tc := range map[string]struct {
+		body string
+		want JobBlock
+	}{
+		"a block object":      {head + `"state":"working","block":{"reason":"approve this"}}`, JobBlockBlocked},
+		"state blocked":       {head + `"state":"blocked"}`, JobBlockBlocked},
+		"tempo blocked":       {head + `"state":"working","tempo":"blocked"}`, JobBlockBlocked},
+		"needs a person":      {head + `"state":"working","needs":"a decision on the schema"}`, JobBlockNeeds},
+		"nothing held":        {head + `"state":"working","tempo":"active"}`, JobBlockNone},
+		"null fields":         {head + `"state":"working","block":null,"needs":null,"tempo":null}`, JobBlockNone},
+		"empty needs":         {head + `"state":"working","needs":""}`, JobBlockNone},
+		"block not an object": {head + `"block":"yes"}`, JobBlockUnreadable},
+		"state not a string":  {head + `"state":7}`, JobBlockUnreadable},
+		"needs not a string":  {head + `"needs":["a"]}`, JobBlockUnreadable},
+		"another session's":   {`{"sessionId":"bbbbbbbb-2222-4222-8222-222222222222","state":"blocked"}`, JobBlockUnreadable},
+		"doesn't decode":      {`{"sessionId":`, JobBlockUnreadable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, got := ReadJob(writeJobState(t, tc.body), askSession); got != tc.want {
+				t.Fatalf("ReadJob block = %q, want %q", got, tc.want)
+			}
+			if got := tc.want.Waits(); got != (tc.want == JobBlockBlocked || tc.want == JobBlockNeeds) {
+				t.Fatalf("%q.Waits() = %v", tc.want, got)
+			}
+		})
+	}
+	if ask, job := ReadJob(t.TempDir(), askSession); ask != AskNoEntry || job != JobBlockNoEntry {
+		t.Fatalf("no entry: %q / %q", ask, job)
+	}
+	// A block field of the wrong type leaves needsAsk readable.
+	if ask, job := ReadJob(writeJobState(t, head+`"block":3,"needsAsk":{"id":"q"}}`), askSession); ask != AskAsked || job != JobBlockUnreadable {
+		t.Fatalf("a bad block field: %q / %q", ask, job)
+	}
+}
+
 func TestReadAskWithNoEntry(t *testing.T) {
 	if got := ReadAsk(t.TempDir(), askSession); got != AskNoEntry {
 		t.Fatalf("an empty jobs directory: %q, want %q", got, AskNoEntry)

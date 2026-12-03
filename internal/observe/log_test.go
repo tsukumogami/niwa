@@ -36,7 +36,7 @@ func threePasses(t *testing.T) string {
 
 func TestReadLogRebuildsEveryPass(t *testing.T) {
 	home := threePasses(t)
-	entries, err := ReadLog(home, "")
+	entries, err := ReadLog(home, LogFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestReadLogRebuildsEveryPass(t *testing.T) {
 func TestReadLogFiltersBySession(t *testing.T) {
 	home := threePasses(t)
 	for _, filter := range []string{sessB, "bbbb"} {
-		entries, err := ReadLog(home, filter)
+		entries, err := ReadLog(home, LogFilter{Session: filter})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -84,7 +84,7 @@ func TestReadLogFiltersBySession(t *testing.T) {
 			}
 		}
 	}
-	entries, err := ReadLog(home, "cccc")
+	entries, err := ReadLog(home, LogFilter{Session: "cccc"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestReadLogFiltersBySession(t *testing.T) {
 
 func TestWriteLogPrintsJSONLines(t *testing.T) {
 	home := threePasses(t)
-	entries, err := ReadLog(home, sessA)
+	entries, err := ReadLog(home, LogFilter{Session: sessA})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestReadLogSkipsTornAndInvalidLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.Close()
-	entries, err := ReadLog(home, "")
+	entries, err := ReadLog(home, LogFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestReadLogSkipsTornAndInvalidLines(t *testing.T) {
 	if err := w.Pass(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	entries, err = ReadLog(home, "")
+	entries, err = ReadLog(home, LogFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestReadLogRefusesATreeThatIsntPrivate(t *testing.T) {
 		if err := os.Chmod(hostdir.ObserverDir(home), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := ReadLog(home, ""); err == nil {
+		if _, err := ReadLog(home, LogFilter{}); err == nil {
 			t.Fatal("read a record under a 0755 observer directory")
 		}
 	})
@@ -180,7 +180,7 @@ func TestReadLogRefusesATreeThatIsntPrivate(t *testing.T) {
 		if err := os.Chmod(hostdir.ObserverRecordDir(home), 0o711); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := ReadLog(home, ""); err == nil {
+		if _, err := ReadLog(home, LogFilter{}); err == nil {
 			t.Fatal("read a 0711 record directory")
 		}
 	})
@@ -190,7 +190,7 @@ func TestReadLogRefusesATreeThatIsntPrivate(t *testing.T) {
 		if err := os.Chmod(hostdir.ObserverRecordDir(home)+"/"+files[0].Name(), 0o640); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := ReadLog(home, ""); err == nil {
+		if _, err := ReadLog(home, LogFilter{}); err == nil {
 			t.Fatal("read a 0640 day file")
 		}
 	})
@@ -200,12 +200,12 @@ func TestReadLogRefusesATreeThatIsntPrivate(t *testing.T) {
 		if err := os.Symlink(dir+"/elsewhere", dir+"/2026-12-01.jsonl"); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := ReadLog(home, ""); err == nil {
+		if _, err := ReadLog(home, LogFilter{}); err == nil {
 			t.Fatal("read through a symlinked day file")
 		}
 	})
 	t.Run("no watcher yet", func(t *testing.T) {
-		entries, err := ReadLog(t.TempDir(), "")
+		entries, err := ReadLog(t.TempDir(), LogFilter{})
 		if err != nil || len(entries) != 0 {
 			t.Fatalf("entries %v, err %v", entries, err)
 		}

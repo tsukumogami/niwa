@@ -22,11 +22,51 @@ func init() {
 	rootCmd.AddCommand(observeCmd)
 	observeCmd.AddCommand(observeLogCmd)
 	observeCmd.AddCommand(observeRunCmd)
+	observeCmd.AddCommand(observeCorrectCmd)
+	observeCmd.AddCommand(observePlantCmd)
+	observeCmd.AddCommand(observeSummaryCmd)
 	observeLogCmd.Flags().StringVar(&observeLogSession, "session", "",
 		"show only this session (its full id or a leading part of it)")
+	observeLogCmd.Flags().StringVar(&observeLogSince, "since", "",
+		"show only passes at or after this time (RFC 3339, or a date for the start of that UTC day)")
+	observeLogCmd.Flags().StringVar(&observeLogUntil, "until", "",
+		"show only passes at or before this time (RFC 3339, or a date for the whole of that UTC day)")
+	observeCorrectCmd.Flags().StringVar(&observeCorrectAt, "at", "",
+		"the t of the session line that started the stop, as the log prints it")
+	observeCorrectCmd.Flags().StringVar(&observeCorrectClass, "class", "",
+		"the class the stop should have had")
+	observeCorrectCmd.Flags().StringVar(&observeCorrectNote, "note", "",
+		"why the stop was wrongly classed, kept on the correction line (optional)")
+	observePlantCmd.Flags().StringVar(&observePlantClass, "class", "",
+		"the class the planted session's first stop should get")
+	observeSummaryCmd.Flags().BoolVar(&observeSummaryJSON, "json", false,
+		"print the summary as one JSON object")
+	for _, c := range []*cobra.Command{observeCorrectCmd, observePlantCmd} {
+		_ = c.MarkFlagRequired("class")
+	}
+	_ = observeCorrectCmd.MarkFlagRequired("at")
 }
 
-var observeLogSession string
+var (
+	observeLogSession   string
+	observeLogSince     string
+	observeLogUntil     string
+	observeCorrectAt    string
+	observeCorrectClass string
+	observeCorrectNote  string
+	observePlantClass   string
+	observeSummaryJSON  bool
+)
+
+// observeHome is the home directory the record lives under, or an error
+// saying it can't be found.
+func observeHome() (string, error) {
+	home := userHomeDir()
+	if home == "" {
+		return "", errors.New("can't find your home directory, where the session watcher's record lives")
+	}
+	return home, nil
+}
 
 var observeCmd = &cobra.Command{
 	Use:   "observe",
@@ -56,7 +96,15 @@ with, and the action acting work would have taken (WOULD):
 
 ` + observe.RenderClassTable() + `
 A session the sources don't settle is "can't tell", and its line's reason
-names the source that fell short.`
+names the source that fell short.
+
+Every session line also says whether niwa dispatched the session (watched)
+and whether it waits on a person (waiting_on_person): its listing row waits
+on a permission prompt, or its job state is blocked or needs a person. A
+session niwa didn't dispatch is recorded only while it waits on a person,
+as "waiting on a person", and once more as "not waiting on a person" when
+it stops; it never keeps the watcher running. An alert reads lines where
+kind is "session" and waiting_on_person is true.`
 }
 
 var observeLogCmd = &cobra.Command{
@@ -67,20 +115,131 @@ var observeLogCmd = &cobra.Command{
 Each pass prints its pass line followed by the reading of every session it
 watched, rebuilt from the record. With --session, only the passes that
 watched that session are printed, each with that session's reading alone.
+--since and --until keep only the passes inside that span, each end
+included; each takes an RFC 3339 time or a date, which is a UTC day.
+
+The record keeps thirty days, and stays within 64 MiB by dropping the pass
+lines of its oldest days first, so an old day may print no passes.
 
 The record names projects and paths, so log refuses a record directory or
 file anyone but you can read or write.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		home := userHomeDir()
-		if home == "" {
-			return errors.New("can't find your home directory, where the session watcher's record lives")
+		home, err := observeHome()
+		if err != nil {
+			return err
 		}
-		entries, err := observe.ReadLog(home, observeLogSession)
+		filter := observe.LogFilter{Session: observeLogSession}
+		if observeLogSince != "" {
+			if filter.Since, err = observe.ParseLogTime(observeLogSince, false); err != nil {
+				return fmt.Errorf("--since: %w", err)
+			}
+		}
+		if observeLogUntil != "" {
+			if filter.Until, err = observe.ParseLogTime(observeLogUntil, true); err != nil {
+				return fmt.Errorf("--until: %w", err)
+			}
+		}
+		if !filter.Since.IsZero() && !filter.Until.IsZero() && filter.Until.Before(filter.Since) {
+			return fmt.Errorf("--until %s is before --since %s", observeLogUntil, observeLogSince)
+		}
+		entries, err := observe.ReadLog(home, filter)
 		if err != nil {
 			return err
 		}
 		return observe.WriteLog(cmd.OutOrStdout(), entries)
+	},
+}
+
+var observeCorrectCmd = &cobra.Command{
+	Use:   "correct <session> --at <time> --class <class> [--note <text>]",
+	Short: "Mark a recorded stop as wrongly classed",
+	Long: `Mark a recorded stop as wrongly classed.
+
+A stop is a dispatched session leaving working, named by its session and
+the t of the session line that started it, as niwa observe log prints it.
+correct appends one line beside the record naming the stop, the class it
+was recorded with and the class you give, which niwa observe summary
+counts. --note keeps your reason on the line, up to 1024 bytes. It refuses a
+time that starts no stop of that session, a class the watcher doesn't
+record and a longer note, and then writes nothing.`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		home, err := observeHome()
+		if err != nil {
+			return err
+		}
+		at, err := time.Parse(time.RFC3339Nano, observeCorrectAt)
+		if err != nil {
+			return fmt.Errorf("--at %q isn't an RFC 3339 time: give the t of the stop's session line as niwa observe log prints it", observeCorrectAt)
+		}
+		line, err := observe.Correct(home, args[0], at, observe.Class(observeCorrectClass), observeCorrectNote, time.Now())
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "corrected the stop of %s at %s from %q to %q\n",
+			line.Session, line.At.Format(time.RFC3339Nano), line.Recorded, line.Class)
+		return nil
+	},
+}
+
+var observePlantCmd = &cobra.Command{
+	Use:   "plant <session> --class <class>",
+	Short: "Register a planted case for the accuracy summary",
+	Long: `Register a planted case for the accuracy summary.
+
+A planted case is a session you ran into a known stop on purpose. plant
+appends one line beside the record naming the session's full id and the
+class its first stop should get; niwa observe summary lists the case with
+the class it got. The session needn't have run yet.`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		home, err := observeHome()
+		if err != nil {
+			return err
+		}
+		line, err := observe.Plant(home, args[0], observe.Class(observePlantClass), time.Now())
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "planted %s: its first stop should be %q\n", line.Session, line.Class)
+		return nil
+	},
+}
+
+var observeSummaryCmd = &cobra.Command{
+	Use:   "summary",
+	Short: "Score the record against the accuracy bar",
+	Long: `Score the session watcher's record against the accuracy bar.
+
+summary counts the stops of dispatched sessions: a session leaving working,
+counted once under the class it first got. A pass whose listing couldn't be
+read neither starts nor ends a stop, and sessions niwa didn't dispatch
+count toward none. It prints the stops, the can't-tell and corrected counts
+with their shares, each planted case with the class it should get and the
+class it got, and the four conditions, each pass or fail:
+
+  at least 200 stops
+  every planted case classed as planted
+  fewer than 1 in 100 stops corrected
+  no more than 1 in 5 stops can't tell
+
+The record passes only when all four do. --json prints the same as one
+JSON object.`,
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		home, err := observeHome()
+		if err != nil {
+			return err
+		}
+		s, err := observe.ReadSummary(home)
+		if err != nil {
+			return err
+		}
+		if observeSummaryJSON {
+			return observe.WriteSummaryJSON(cmd.OutOrStdout(), s)
+		}
+		return observe.WriteSummary(cmd.OutOrStdout(), s)
 	},
 }
 

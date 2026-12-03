@@ -163,6 +163,7 @@ case "$1" in
       sid=$(sed -n 's/.*"sessionId":"\([^"]*\)".*/\1/p' "$st")
       live=''
       [ -f "$d/running" ] && live=',"pid":4242,"status":"busy"'
+      [ -f "$d/waiting-for" ] && live=',"pid":4243,"status":"waiting","waitingFor":"'"$(cat "$d/waiting-for")"'"'
       printf '%%s{"id":"%%s","sessionId":"%%s","kind":"background","state":"done"%%s}' "$sep" "$id" "$sid" "$live"
       sep=','
     done

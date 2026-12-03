@@ -205,7 +205,8 @@ Key assumptions:
 
 The watcher observes only sessions niwa dispatched: the watched markers,
 backfilled on start from each registered workspace's session mappings whose
-origin is dispatch. A person's own sessions are never read.
+origin is dispatch. Other sessions on the host are asked only whether they
+wait on a person (Decision 5), and are classed no further.
 
 Each pass reads the session listing once. For each watched session the
 listing row decides first; `state.json` corroborates; and only when the row
@@ -283,10 +284,12 @@ boundaries and calls every blocked session attached.
 not refused: the record doesn't exist yet. The optional input is where it
 plugs in, and it can only weaken a class.
 
-**Observing every runner session on the host.** Rejected: a person's own
-sessions would add noise to the accuracy figures and put their activity in a
-record niwa has no business keeping. They never keep the watcher alive
-either.
+**Observing every runner session on the host.** Rejected as first written,
+then taken up in part (Decision 5). Classing every session fully would add a
+person's own sessions to the accuracy figures and put their activity in the
+record. What Decision 5 keeps of it is one question asked of every session,
+whether it waits on a person, with nothing else recorded about a session niwa
+didn't dispatch. Such sessions still never keep the watcher alive.
 
 **Runner hooks.** Rejected: they need a settings change in every session's
 configuration, which is an install step, and they say nothing about a
@@ -402,6 +405,86 @@ niwa's, and koto's call path is already changing.
 
 **A runtime flag that switches acting off.** Rejected: the code to act would
 still be linked in and reachable.
+
+### Decision 5: Every session waiting on a person, dispatched or not
+
+Resolved inline. The project's merge reviewer settled the rule on
+2026-12-03, after the decisions above had shipped.
+
+A session standing on a permission prompt waits for a person whether niwa
+dispatched it or not, and the sessions that coordinate dispatched work are
+the ones niwa never dispatched. Leaving them out of the record means the one
+reading an alert would need is missing for exactly those sessions. The rule
+is fixed by the decision. Every runner session on the host whose listing
+row reads `waitingFor` "permission prompt", or whose job state reads blocked
+or needs, is waiting on a person. That is decided from that state alone,
+with no elapsed-time test, and recorded on the first pass that sees it.
+
+Key assumptions:
+
+- The listing the watcher already reads holds every runner session on the
+  host, not only the ones niwa dispatched; the watcher already reads it
+  whole and picks out the watched rows.
+- `state.json` holds `block` (an object) while the runner holds a session on
+  a pending question and `needs` (a non-empty string) while it needs a
+  person's answer; its `state` or `tempo` reads `blocked` while it is held.
+  `niwa watch` already reads the first two as awaiting input.
+
+#### Chosen: one flag on every session line, and a narrow reading of sessions niwa didn't dispatch
+
+Every session line gains two fields. `watched` is true for a session niwa
+dispatched and false otherwise. `waiting_on_person` is true when the rule
+above holds for the session at that pass. A reader that wants every session
+waiting on a person, such as a later alert, selects
+`kind == "session" and waiting_on_person` and needs no class table. The
+flag is part of the reading, so a pass that flips it writes a line, and the
+first pass to see a prompt records it.
+
+A dispatched session keeps its finer class. A row whose `waitingFor` is
+"permission prompt" is already "waiting on a permission prompt". An idle row
+whose job state reads blocked or needs keeps its turn-ended class, with the
+flag set. The job-state values are read for every row with a live process,
+not only idle ones, and recorded in the line's sources as `job_block`
+(`blocked`, `needs`, `none`, `no-entry` or `unreadable`). An unreadable job
+state never sets the flag on its own, and it doesn't turn a class the
+listing settled into can't tell.
+
+A session niwa didn't dispatch gets one of two classes and nothing more.
+"waiting on a person" (koto-derived state: stopped at a prompt for a person)
+applies while the rule holds. "not waiting on a person" (koto-derived state:
+none, since niwa makes no further reading) applies once it stops holding, so
+a session's last line always says whether it still waits. Such a session's
+first line is written only once it is seen waiting, so a person's sessions
+that never wait on anyone never reach the record. Its line names no
+workspace or instance, and its sources are the listing row's `status`,
+`waitingFor` and `state` and the `job_block` value: no transcript, daemon log
+or process tree is read for it. The would-have action is always "leave
+alone": niwa doesn't act on sessions it didn't dispatch, now or later.
+
+When the listing can't be read, every session the record last showed
+waiting on a person, watched or not, is recorded as can't tell with reason
+`listing-unreadable` for that pass, like the watched sessions are already.
+Sessions niwa didn't dispatch count toward no stop, so the accuracy figures
+stay those of dispatched sessions. A planted case may name any session in
+the record.
+
+They're read only while the watcher runs, which is while a dispatched
+session exists on the host. The lifetime rule is unchanged: such sessions
+have no marker and never keep the watcher running.
+
+#### Alternatives Considered
+
+**Folding the permission-prompt and question classes into one "waiting on a
+person" class.** Rejected: the PRD lets a class split but not merge, and the
+later stuck rule needs a prompt told from a question.
+
+**Recording every session niwa didn't dispatch on every pass.** Rejected:
+it puts a person's own sessions' activity in a record that only needs to
+know when they wait on someone.
+
+**Requiring the prompt to stand for some minutes first.** Rejected by the
+decision: the state is the evidence, and a delay belongs to whatever reads
+the record.
 
 ## Decision Outcome
 
@@ -524,8 +607,10 @@ people read and annotate its record.
   tell, and a session line `{t, kind:"session", session,
   workspace, instance, sources, class, state, reason, would}`, where `state`
   is the class's koto-derived state from the class table (`unknown` for
-  can't tell). A correction
-  `{t, session, stop_t, class, note}`. A planted case `{t, session, class}`.
+  can't tell). A correction `{t, kind:"correction", session, at, recorded,
+  class, note}`, where `at` is the t of the session line that started the
+  stop, `recorded` the class it was given, and `note` the person's optional
+  reason. A planted case `{t, kind:"planted", session, class}`.
 
 ### Data Flow
 

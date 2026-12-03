@@ -41,6 +41,13 @@ const (
 	ReasonTranscriptUnreadable = "transcript-unreadable"
 	ReasonStoppedKilled        = "stopped-killed"
 	ReasonNoLiveProcess        = "no-live-process"
+
+	// The reasons a session niwa didn't dispatch gets.
+	ReasonPersonPermission = "permission-prompt"
+	ReasonPersonBlocked    = "job-blocked"
+	ReasonPersonNeeds      = "job-needs"
+	ReasonNotWaiting       = "not-waiting"
+	ReasonNotListed        = "not-listed"
 )
 
 // reasonRow is one reason, the class it gives and what it means.
@@ -90,4 +97,9 @@ var reasonTable = []reasonRow{
 	{ReasonNoCleanTurnEnd, ClassCantTell, "the row is done, but the transcript's last turn didn't end cleanly"},
 	{ReasonStoppedKilled, ClassStoppedOnPurpose, "the row is stopped and the daemon log settled the job killed"},
 	{ReasonNoLiveProcess, ClassCantTell, "no live process, and nothing above settles which stop it was"},
+	{ReasonPersonPermission, ClassWaitingOnPerson, "a session niwa didn't dispatch whose live row waits on a permission prompt"},
+	{ReasonPersonBlocked, ClassWaitingOnPerson, "a session niwa didn't dispatch whose job state holds it blocked (a block object, or state or tempo blocked)"},
+	{ReasonPersonNeeds, ClassWaitingOnPerson, "a session niwa didn't dispatch whose job state says it needs a person's answer"},
+	{ReasonNotWaiting, ClassNotWaitingOnPerson, "a session niwa didn't dispatch, last recorded waiting, whose row and job state no longer say it waits on a person"},
+	{ReasonNotListed, ClassNotWaitingOnPerson, "a session niwa didn't dispatch, last recorded waiting, that the listing no longer holds"},
 }

@@ -32,6 +32,25 @@ Feature: niwa observe: the session watcher a dispatch starts
     And the session watcher runs in its observer directory and holds nothing open in the workspace, the instance or the jobs directory
 
   @critical
+  Scenario: the watcher records a session niwa didn't dispatch waiting on a person
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given a fake claude for dispatch with session "0b5e0b5e-0000-4000-8000-000000000004"
+    And a session niwa didn't dispatch, "0f0f0f0f-0000-4000-8000-000000000005", waits on a permission prompt
+    When I run "niwa dispatch hello-task --detach" from the workspace root
+    Then the exit code is 0
+    And exactly 1 session watcher is running
+    And the session watcher's log for session "0f0f0f0f-0000-4000-8000-000000000005" shows it waiting on a person, not watched
+    And the session watcher's log for session "0b5e0b5e-0000-4000-8000-000000000004" shows class "working" and runner "2.1.332 (Claude Code)"
+
+  @critical
   Scenario: dispatches and watcher starts racing each other leave one watcher
     Given a clean niwa environment
     And a local git server is set up
