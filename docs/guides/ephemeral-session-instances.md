@@ -1146,9 +1146,13 @@ flag passes it, `--interrupt` included, when:
   retask couldn't read them. Retask reads the questions open at the newest
   koto anchor for the session and at every koto session whose working
   directory is the instance or below it, at most 8 of them, each read held to
-  10 seconds and the whole read to 20. koto missing from `PATH`, no anchor
-  for the session, a read that fails and a read that runs late all refuse,
-  and the refusal says which and names `/shirabe:pending`.
+  10 seconds and the whole read to 20. koto missing from `PATH`, a read that
+  fails and a read that runs late all refuse, and the refusal says which and
+  names `/shirabe:pending`. A session koto holds no anchor for refuses too.
+  The anchor is created when the session starts, by the koto-skills plugin's
+  SessionStart hook, so a worker that started without that plugin never has
+  one, and retrying doesn't help. The refusal names the missing anchor and the
+  hook and sends you to `claude attach <short id>`.
 
 The stop note is how retask tells a call niwa's own stop cut from a call a
 person was asked to approve. `niwa stop` and retask write it, under the

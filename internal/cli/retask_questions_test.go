@@ -278,7 +278,6 @@ func TestRetaskRefusesAnOpenPersonQuestion(t *testing.T) {
 		{"an open person question", personQuestions{Open: 1, Positions: 2}, nil, "has 1 open question(s) addressed to a person in its koto workflows"},
 		{"koto not found", personQuestions{}, errQuestionsKotoMissing, "couldn't read open questions: koto not found"},
 		{"a late read", personQuestions{}, errQuestionsLate, "couldn't read open questions within 20s (koto slow; retry)"},
-		{"no anchor", personQuestions{}, &questionsAnchorMissingError{anchor: "anchor-" + resumeTestSessionID}, "koto holds no anchor anchor-" + resumeTestSessionID},
 	}
 	for _, tc := range cases {
 		for _, mod := range []struct {
@@ -310,5 +309,47 @@ func TestRetaskRefusesAnOpenPersonQuestion(t *testing.T) {
 				rf.assertNoAction(t)
 			})
 		}
+	}
+}
+
+// TestRetaskRefusesASessionWithNoKotoAnchor: a worker koto holds no anchor
+// for is refused awaiting-input with text of its own. It names the missing
+// anchor and the koto-skills SessionStart hook that creates one, and sends
+// the person to claude attach. It doesn't say to retry or that koto was slow,
+// since neither would change it. It stops and wakes nothing, under any flag.
+func TestRetaskRefusesASessionWithNoKotoAnchor(t *testing.T) {
+	anchor := "anchor-" + resumeTestSessionID
+	for _, mod := range []struct {
+		name string
+		fn   func(*retaskFixture, *retaskSetup)
+	}{{"stopped", stoppedWorker}, {"live idle", nil}} {
+		t.Run(mod.name, func(t *testing.T) {
+			rf := newRetaskFixture(t, mod.fn)
+			saved := personQuestionsFunc
+			t.Cleanup(func() { personQuestionsFunc = saved })
+			personQuestionsFunc = func(context.Context, string, string) (personQuestions, error) {
+				return personQuestions{}, &questionsAnchorMissingError{anchor: anchor}
+			}
+			for _, flags := range [][]string{nil, {"--" + retaskInterruptFlag}} {
+				args := append(flags, resumeTestInstance, retaskTestPrompt)
+				_, _, _, err := runRetaskCommandLine(t, args)
+				msg := assertRefusal(t, err, resumeTestInstance, retaskAwaitingInput)
+				for _, w := range []string{
+					"session " + resumeTestSessionID + " holds no koto anchor (koto has no " + anchor + ")",
+					"koto-skills plugin's SessionStart hook creates one",
+					"attach to it with claude attach " + retaskTestShort,
+				} {
+					if !strings.Contains(msg, w) {
+						t.Errorf("refusal lacks %q: %s", w, msg)
+					}
+				}
+				for _, w := range []string{"Retry", "within 20s", "koto slow"} {
+					if strings.Contains(msg, w) {
+						t.Errorf("refusal says %q, which can't help a session with no anchor: %s", w, msg)
+					}
+				}
+			}
+			rf.assertNoAction(t)
+		})
 	}
 }

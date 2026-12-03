@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 
@@ -137,8 +138,19 @@ func awaitingInputText(sessionID, shortID, why string) string {
 }
 
 // questionsRefusalText is the text of an awaiting-input refusal from the koto
-// question read: an open person question, or a read that didn't finish.
+// question read: an open person question, a session koto holds no anchor
+// for, or a read that didn't finish.
+//
+// A missing anchor gets its own text because a retry can't change it: the
+// anchor is created when the session starts, by the koto-skills plugin's
+// SessionStart hook, so a worker that started without one never gets one and
+// only a person who attaches can say whether it waits on them.
 func questionsRefusalText(sessionID, shortID string, q personQuestions, err error) string {
+	var missing *questionsAnchorMissingError
+	if errors.As(err, &missing) {
+		return fmt.Sprintf("session %s holds no koto anchor (koto has no %s). The koto-skills plugin's SessionStart hook creates one when a session starts, so this worker started without it and retask can't tell whether it waits on a person; attach to it with claude attach %s",
+			sessionID, missing.anchor, shortID)
+	}
 	if err != nil {
 		return fmt.Sprintf("%s, so retask can't tell whether session %s waits on a person. Retry; to check by hand, run /shirabe:pending, or attach with claude attach %s",
 			questionRefusalReason(err), sessionID, shortID)
