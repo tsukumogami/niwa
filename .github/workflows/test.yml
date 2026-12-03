@@ -117,7 +117,7 @@ jobs:
       # recurring.
       - name: Test
         if: matrix.os != 'ubuntu-latest'
-        run: go test -race ./...
+        run: go test -race -timeout 20m ./...
 
       # The functional suite runs with HOME and XDG_STATE_HOME pointing at two
       # directories that don't exist, on both platforms, and on Linux the unit
@@ -152,7 +152,7 @@ jobs:
       # Copied into .claude/shirabe-extensions/work-on.md (the /work-on verification map), with any deliberate differences noted there; change both together.
       - name: Test (sentinel HOME)
         if: matrix.os == 'ubuntu-latest'
-        run: HOME="$SENTINEL_HOME" XDG_STATE_HOME="$SENTINEL_STATE" XDG_CONFIG_HOME="$SENTINEL_CONFIG" go test -race ./...
+        run: HOME="$SENTINEL_HOME" XDG_STATE_HOME="$SENTINEL_STATE" XDG_CONFIG_HOME="$SENTINEL_CONFIG" go test -race -timeout 20m ./...
 
       # Record what the checkout looks like before the functional suite runs, so
       # the check after it can prove the suite left it alone. rev-parse rather

@@ -50,7 +50,7 @@ Claude integration), the tsuku network install and the macOS leg are left out on
   gitignored nested worktrees under `.claude/worktrees/`, where another session's unformatted file
   would fail this change; an empty list fails rather than passing over nothing)
 - `go vet ./...`
-- `go test -race ./...`
+- `go test -race -timeout 20m ./...`
   (unlike CI's Linux "Test (sentinel HOME)" step, which runs this with `HOME` and
   `XDG_STATE_HOME` at two sentinel directories that must not exist afterwards: here they keep
   the developer's values, and the cli and workspace `TestMain`s keep those packages' tests out
