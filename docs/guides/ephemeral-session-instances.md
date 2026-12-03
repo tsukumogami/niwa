@@ -1131,6 +1131,11 @@ flag passes it, `--interrupt` included, when:
 - a stopped worker's transcript ends on any other call with no result that
   the session's stop note doesn't name. A permission prompt leaves exactly
   that: the call, and nothing else, once the session is stopped;
+- the transcript can't be read, or the last 64 KiB retask reads don't reach
+  back to the last turn's calls (one very long line, or results long enough
+  to push the calls out of it). Claude Code writes each block of a reply as
+  its own line, so retask gathers a reply's parallel calls from all of its
+  lines, and one answered call doesn't hide another still waiting;
 - the stop note says niwa stopped the worker while it was waiting for an
   answer or attached;
 - the job state holds `needs` or a `block`, or reads `blocked`, or the
@@ -1149,9 +1154,12 @@ instance's lock and before `claude stop`, as
 `.niwa-launch/stop-notes/<session id>.json` under the workspace root (mode
 0600, in directories of mode 0700). It names the tool calls the transcript
 left unanswered at that moment and what the worker was doing (`busy`, `idle`,
-`awaiting-input` or `attached`). A note counts only for its own session and
-only for the calls it names; a note retask can't write refuses the stop with
-`state-unknown`, and a confirmed wake removes it.
+`awaiting-input` or `attached`). Retask's note names only the calls its guard
+had already seen unanswered: a call the worker made between the guard's read
+and the stop was never checked, so a later retask refuses it. A note counts
+only for its own session and only for the calls it names; a note retask
+can't write refuses the stop with `state-unknown`, and a confirmed wake
+removes it.
 
 Don't resume a worker that is waiting on a person by hand, with
 `claude --bg --resume` or any other way. Claude Code writes the interrupted

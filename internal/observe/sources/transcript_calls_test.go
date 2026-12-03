@@ -36,6 +36,16 @@ func cCalls(model string, sidechain bool, calls ...[2]string) string {
 		"message": map[string]any{"model": model, "stop_reason": "tool_use", "content": blocks}})
 }
 
+// cReply is one line of a reply written a block per line: one call, with the
+// reply's message id; input nil is an empty input.
+func cReply(msgID, id, name string, input any) string {
+	if input == nil {
+		input = map[string]any{}
+	}
+	return cl(map[string]any{"type": "assistant", "message": map[string]any{"id": msgID, "model": "claude-opus-5-5", "stop_reason": "tool_use",
+		"content": []any{map[string]any{"type": "tool_use", "id": id, "name": name, "input": input}}}})
+}
+
 func cResult(id string, isErr bool, content any) string {
 	return cl(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": []any{
 		map[string]any{"type": "tool_result", "tool_use_id": id, "is_error": isErr, "content": content},
@@ -76,6 +86,17 @@ func TestReadPendingCalls(t *testing.T) {
 		{"sidechain and bookkeeping lines are passed over", []string{cCalls(m, false, [2]string{"t1", "Task"}), cCalls(m, true, [2]string{"s1", "Bash"}), bookkeeping, "not json"}, "t1:Task"},
 		{"the resumed turn after the marker", []string{cCalls(m, false, [2]string{"t1", "Bash"}), cResult("t1", true, interruptedText), synthetic, cPrompt("next"), cEnd(m)}, ""},
 		{"no turn line", []string{bookkeeping, "{}"}, ""},
+		{"parallel calls a line each, the earlier unanswered", []string{cPrompt("go"),
+			cReply("msg_1", "t1", "Bash", nil), cReply("msg_1", "t2", "Read", nil), cResult("t2", false, "ok")}, "t1:Bash"},
+		{"parallel calls a line each, both unanswered", []string{cPrompt("go"),
+			cReply("msg_1", "t1", "Bash", nil), cReply("msg_1", "t2", "Read", nil)}, "t1:Bash,t2:Read"},
+		{"a reply's thinking line shares its id", []string{cPrompt("go"),
+			cl(map[string]any{"type": "assistant", "message": map[string]any{"id": "msg_1", "model": m, "content": []any{map[string]any{"type": "thinking", "thinking": "..."}}}}),
+			cReply("msg_1", "t1", "Bash", nil), cReply("msg_1", "t2", "Read", nil), cResult("t2", false, "ok")}, "t1:Bash"},
+		{"an earlier reply's calls are not this reply's", []string{cPrompt("go"),
+			cReply("msg_0", "t0", "Bash", nil), cResult("t0", false, "ok"), cReply("msg_1", "t1", "Read", nil)}, "t1:Read"},
+		{"a meta line is passed over", []string{cCalls(m, false, [2]string{"t1", "Bash"}),
+			cl(map[string]any{"type": "user", "isMeta": true, "message": map[string]any{"role": "user", "content": "Caveat: ..."}})}, "t1:Bash"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -92,6 +113,61 @@ func TestReadPendingCalls(t *testing.T) {
 				parts = append(parts, s)
 			}
 			if g := strings.Join(parts, ","); g != tc.want {
+				t.Errorf("pending = %q, want %q", g, tc.want)
+			}
+		})
+	}
+}
+
+// TestReadPendingCallsCutTail: when the part read doesn't reach back to the
+// last turn's calls, the answer is unknown, never "nothing pending"; a cut
+// tail that does reach them is read as usual.
+func TestReadPendingCallsCutTail(t *testing.T) {
+	big := strings.Repeat("x", TailBytes+1024)
+	half := strings.Repeat("y", TailBytes*2/3)
+	filler := cPrompt(strings.Repeat("z", TailBytes))
+	unknown := []struct {
+		name  string
+		lines []string
+	}{
+		{"a last line longer than the part read", []string{cPrompt("go"), cReply("msg_1", "t1", "Write", map[string]any{"content": big})}},
+		{"results that push the calls' line out of the part read", []string{cPrompt("go"),
+			cl(map[string]any{"type": "assistant", "message": map[string]any{"id": "msg_1", "model": "claude-opus-5-5", "stop_reason": "tool_use", "content": []any{
+				map[string]any{"type": "tool_use", "id": "t1", "name": "Read", "input": map[string]any{}},
+				map[string]any{"type": "tool_use", "id": "t2", "name": "Read", "input": map[string]any{}},
+				map[string]any{"type": "tool_use", "id": "t3", "name": "Bash", "input": map[string]any{}},
+			}}}),
+			cResult("t1", false, half), cResult("t2", false, half)}},
+		{"a reply's lines that start before the part read", []string{cPrompt("go"),
+			cReply("msg_1", "t1", "Bash", map[string]any{"command": half}), cReply("msg_1", "t2", "Read", map[string]any{"path": half})}},
+	}
+	for _, tc := range unknown {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ReadPendingCalls(writeLines(t, tc.lines...))
+			if !errors.Is(err, ErrPendingUnknown) {
+				t.Errorf("ReadPendingCalls = %v, %v; want ErrPendingUnknown", got, err)
+			}
+		})
+	}
+	known := []struct {
+		name  string
+		lines []string
+		want  string
+	}{
+		{"a clean end after a long history", []string{filler, cPrompt("go"), cEnd("claude-opus-5-5")}, ""},
+		{"an unanswered call after a long history", []string{filler, cPrompt("go"), cReply("msg_1", "t1", "Bash", nil)}, "t1"},
+	}
+	for _, tc := range known {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ReadPendingCalls(writeLines(t, tc.lines...))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var ids []string
+			for _, c := range got {
+				ids = append(ids, c.ID)
+			}
+			if g := strings.Join(ids, ","); g != tc.want {
 				t.Errorf("pending = %q, want %q", g, tc.want)
 			}
 		})

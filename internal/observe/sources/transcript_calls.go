@@ -41,7 +41,9 @@ var interruptedPrefixes = []string{
 type callLine struct {
 	Type        string `json:"type"`
 	IsSidechain bool   `json:"isSidechain"`
+	IsMeta      bool   `json:"isMeta"`
 	Message     struct {
+		ID         string          `json:"id"`
 		Model      string          `json:"model"`
 		StopReason string          `json:"stop_reason"`
 		Content    json.RawMessage `json:"content"`
@@ -61,48 +63,57 @@ type callBlock struct {
 // rather than the model's reply.
 const syntheticModel = "<synthetic>"
 
+// ErrPendingUnknown is returned by ReadPendingCalls when the part of the
+// transcript it reads doesn't reach back to where the last turn's calls are
+// settled: the last line alone is longer than TailBytes, or the walk back
+// ran off the start of a tail cut from a longer file. Unanswered calls may
+// lie before it, so a caller must not read it as none.
+var ErrPendingUnknown = errors.New("the transcript's last turn starts before the part read, so its unanswered calls can't be told")
+
 // ReadPendingCalls reads the last TailBytes of the transcript at path and
 // returns the calls its last main-chain turn left unanswered. The file must
 // be a regular file the user owns, opened without following a symlink.
 //
 // It walks the turn lines back from the end, passing over subagent lines,
-// lines that don't decode, the runner's bookkeeping lines and lines Claude
-// Code wrote itself (model "<synthetic>"):
+// lines that don't decode, the runner's bookkeeping lines, lines Claude Code
+// marks as its own (isMeta) and lines Claude Code wrote itself (model
+// "<synthetic>"):
 //   - an assistant reply that ended the turn (end_turn) means nothing is
 //     pending;
 //   - a person's prompt means nothing is pending;
 //   - a result is noted against its call id, as an answer or, when it is
 //     only the interrupted marker, as no answer;
-//   - the first assistant line carrying tool calls ends the walk: each of its
-//     calls with no answer noted is pending.
+//   - the first assistant line carrying tool calls ends the walk, with the
+//     calls of the lines before it that belong to the same reply (Claude
+//     Code writes each block of a reply as its own line, sharing the reply's
+//     message id): each of those calls with no answer noted is pending.
 //
-// A tail that holds no turn line is no pending call.
+// A whole file that holds no turn line is no pending call. A tail cut from a
+// longer file that the walk runs off is ErrPendingUnknown.
 func ReadPendingCalls(path string) ([]PendingCall, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return nil, errors.New("the transcript path is not absolute and clean")
 	}
-	tail, err := readTail(path, TailBytes, "the transcript")
+	tail, cut, err := readTailCut(path, TailBytes, "the transcript")
 	if err != nil {
 		return nil, err
 	}
-	return pendingCalls(tail), nil
+	calls, known := pendingCalls(tail, cut)
+	if !known {
+		return nil, ErrPendingUnknown
+	}
+	return calls, nil
 }
 
-// pendingCalls judges a tail: see ReadPendingCalls.
-func pendingCalls(tail []byte) []PendingCall {
+// pendingCalls judges a tail: see ReadPendingCalls. cut says lines before the
+// tail weren't read; known is false when the answer may lie in them.
+func pendingCalls(tail []byte, cut bool) (calls []PendingCall, known bool) {
 	answered := map[string]bool{}
 	interrupted := map[string]bool{}
 	lines := bytes.Split(tail, []byte("\n"))
 	for i := len(lines) - 1; i >= 0; i-- {
-		line := bytes.TrimSpace(lines[i])
-		if len(line) == 0 {
-			continue
-		}
-		var l callLine
-		if json.Unmarshal(line, &l) != nil {
-			continue
-		}
-		if l.IsSidechain || (l.Type != "user" && l.Type != "assistant") {
+		l, ok := turnLine(lines[i])
+		if !ok {
 			continue
 		}
 		blocks, isText := contentBlocks(l.Message.Content)
@@ -111,19 +122,18 @@ func pendingCalls(tail []byte) []PendingCall {
 			if l.Message.Model == syntheticModel {
 				continue
 			}
-			var calls []PendingCall
-			for _, b := range blocks {
-				if b.Type == "tool_use" && b.ID != "" {
-					calls = append(calls, PendingCall{ID: b.ID, Name: b.Name})
-				}
-			}
+			calls := toolCalls(blocks)
 			if len(calls) == 0 {
 				if l.Message.StopReason == "end_turn" {
-					return nil
+					return nil, true
 				}
 				// A reply that is only thinking or text before the calls
 				// it ends on: keep walking back to the calls' line.
 				continue
+			}
+			calls, known := replyCalls(lines[:i], l.Message.ID, calls, cut)
+			if !known {
+				return nil, false
 			}
 			var out []PendingCall
 			for _, c := range calls {
@@ -133,10 +143,10 @@ func pendingCalls(tail []byte) []PendingCall {
 				c.Interrupted = interrupted[c.ID]
 				out = append(out, c)
 			}
-			return out
+			return out, true
 		case "user":
 			if isText {
-				return nil
+				return nil, true
 			}
 			results := false
 			for _, b := range blocks {
@@ -153,11 +163,61 @@ func pendingCalls(tail []byte) []PendingCall {
 			if !results {
 				// A prompt given as blocks (text, an image): a person's
 				// turn, so nothing before it is pending.
-				return nil
+				return nil, true
 			}
 		}
 	}
-	return nil
+	return nil, !cut
+}
+
+// turnLine decodes a transcript line that is a main-chain turn line: a user
+// or assistant line that isn't a subagent's and that Claude Code didn't mark
+// as its own (isMeta). ok is false for any other line.
+func turnLine(raw []byte) (l callLine, ok bool) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || json.Unmarshal(raw, &l) != nil {
+		return l, false
+	}
+	if l.IsSidechain || l.IsMeta || (l.Type != "user" && l.Type != "assistant") {
+		return l, false
+	}
+	return l, true
+}
+
+// toolCalls are the tool_use blocks among blocks, as calls.
+func toolCalls(blocks []callBlock) []PendingCall {
+	var calls []PendingCall
+	for _, b := range blocks {
+		if b.Type == "tool_use" && b.ID != "" {
+			calls = append(calls, PendingCall{ID: b.ID, Name: b.Name})
+		}
+	}
+	return calls
+}
+
+// replyCalls gathers the calls of one reply: last are those of its last
+// line, and earlier the tail's lines before it, walked back while they are
+// assistant lines of the same message id. Claude Code writes each block of a
+// reply as its own line, so parallel calls sit on lines of their own. A reply
+// with no message id is its last line alone. known is false when the walk
+// runs off the start of a cut tail, where more of the reply may lie.
+func replyCalls(earlier [][]byte, msgID string, last []PendingCall, cut bool) (calls []PendingCall, known bool) {
+	calls = last
+	if msgID == "" {
+		return calls, true
+	}
+	for j := len(earlier) - 1; j >= 0; j-- {
+		l, ok := turnLine(earlier[j])
+		if !ok {
+			continue
+		}
+		if l.Type != "assistant" || l.Message.ID != msgID {
+			return calls, true
+		}
+		blocks, _ := contentBlocks(l.Message.Content)
+		calls = append(toolCalls(blocks), calls...)
+	}
+	return calls, !cut
 }
 
 // contentBlocks decodes a message's content: its blocks, or isText when the

@@ -56,6 +56,17 @@ func (rf *retaskFixture) writeStopNote(t *testing.T, note workspace.StopNote) {
 	}
 }
 
+// tReplyCall is one line of a reply Claude Code wrote a block per line:
+// a single call, carrying the reply's message id, with input as its input.
+func tReplyCall(msgID, id, name string, input any) string {
+	return tLine(map[string]any{
+		"type": "assistant",
+		"message": map[string]any{"id": msgID, "model": guardModel, "stop_reason": "tool_use", "content": []any{
+			map[string]any{"type": "tool_use", "id": id, "name": name, "input": input},
+		}},
+	})
+}
+
 // liveBusyWorker is a worker in the middle of a turn.
 func liveBusyWorker(_ *retaskFixture, s *retaskSetup) {
 	s.Session.Status, s.Session.State, s.Session.Tempo = "busy", "working", "active"
@@ -113,6 +124,25 @@ func TestRetaskRefusesAPersonPrompt(t *testing.T) {
 			name:  "another unanswered call no stop note names",
 			lines: cut,
 			why:   "no stop of niwa's names",
+		},
+		{
+			// Parallel calls sit on lines of their own: the answered one
+			// last mustn't hide the earlier one still waiting on approval.
+			name: "a parallel call behind an answered sibling",
+			lines: []string{tUserPrompt("first task"),
+				tReplyCall("msg_1", "toolu_perm", "Bash", map[string]any{}),
+				tReplyCall("msg_1", "toolu_read", "Read", map[string]any{}),
+				tToolResult("toolu_read", "ok")},
+			note: &workspace.StopNote{SessionID: resumeTestSessionID, PendingCallIDs: []string{"toolu_read"}, PriorClass: stopPriorBusy},
+			why:  "no stop of niwa's names",
+		},
+		{
+			// A last line longer than the part read leaves the turn
+			// unknown, never "nothing pending".
+			name: "a last line longer than the part of the transcript read",
+			lines: []string{tUserPrompt("first task"),
+				tReplyCall("msg_1", "toolu_big", "Write", map[string]any{"content": strings.Repeat("x", sources.TailBytes+1024)})},
+			why: "can't be read to tell",
 		},
 		{
 			name:  "a stop note for another call id",
@@ -425,6 +455,48 @@ func TestRetaskTranscriptUnreadableRefuses(t *testing.T) {
 		t.Errorf("refusal: %s", msg)
 	}
 	rf.assertNoAction(t)
+}
+
+// TestRetaskNoteNamesOnlyCallsTheGuardSaw: a call the worker makes after the
+// guard read its transcript and before the stop note is written was never
+// judged, so the note leaves it out and a later retask refuses it.
+func TestRetaskNoteNamesOnlyCallsTheGuardSaw(t *testing.T) {
+	rf := newRetaskFixture(t, liveBusyWorker)
+	rf.writeTranscriptLines(t, tUserPrompt("first task"), tReplyCall("msg_1", "toolu_cut", "Bash", map[string]any{}))
+	transcript := sessionattach.TranscriptPath(rf.home, rf.instancePath(), resumeTestSessionID)
+
+	// The options check runs after the guard and before the note: the
+	// worker's reply gains a second call there.
+	innerOpts := readSavedOptionsFunc
+	innerStop := stopSessionFunc
+	t.Cleanup(func() { readSavedOptionsFunc, stopSessionFunc = innerOpts, innerStop })
+	appended := false
+	readSavedOptionsFunc = func(jobsDir, sid string) ([]string, error) {
+		if !appended {
+			appended = true
+			rf.writeTranscriptLines(t, tUserPrompt("first task"),
+				tReplyCall("msg_1", "toolu_cut", "Bash", map[string]any{}),
+				tReplyCall("msg_1", "toolu_new", "Bash", map[string]any{}))
+		}
+		return innerOpts(jobsDir, sid)
+	}
+	var atStop *workspace.StopNote
+	stopSessionFunc = func(ctx context.Context, short string) error {
+		if atStop == nil {
+			if n, err := workspace.ReadStopNote(rf.root, resumeTestSessionID); err == nil {
+				atStop = &n
+			}
+		}
+		return innerStop(ctx, short)
+	}
+
+	_, _, _, _ = runRetaskCommandLine(t, []string{"--" + retaskInterruptFlag, resumeTestInstance, retaskTestPrompt})
+	if !appended {
+		t.Fatal("the options check never ran, so the test added no call between the guard and the note")
+	}
+	if atStop == nil || !slices.Equal(atStop.PendingCallIDs, []string{"toolu_cut"}) {
+		t.Errorf("note at the stop = %+v, want only toolu_cut, the call the guard saw (transcript %s)", atStop, transcript)
+	}
 }
 
 // stopNoteJSON decodes a note file for a test.

@@ -81,14 +81,35 @@ func guardTranscript(root, sessionID, transcript string, state workerState) prom
 var writeStopNoteFunc = workspace.WriteStopNote
 
 // noteStop writes the stop note for sessionID under root just before niwa
-// stops it: the calls its transcript's last turn leaves unanswered now, and
-// prior, what the session was doing. The transcript is read at this moment,
-// not when the guard ran, since a busy worker's turn moves on in between. A
-// transcript that can't be read leaves the note naming no call, so a call
-// found there later refuses. A call the worker makes after this read and
-// before the stop lands isn't named either, and refuses the same way.
+// stop stops it: the calls its transcript's last turn leaves unanswered now,
+// and prior, what the session was doing. A transcript that can't be read
+// leaves the note naming no call, so a call found there later refuses. A
+// call the worker makes after this read and before the stop lands isn't
+// named either, and refuses the same way.
 func noteStop(root, transcript, sessionID, prior string) error {
+	return writeNote(root, transcript, sessionID, prior, nil)
+}
+
+// noteStopSeen is noteStop for retask, which names only the calls that are
+// still unanswered now and that its guard already saw unanswered. A call
+// made between the guard's read and this one was never judged, and may be
+// a permission prompt that came up in between, so the note leaves it out
+// and a later retask refuses it. A busy worker's turn moves on between the
+// two reads, which is why the note isn't the guard's list as it stood.
+func noteStopSeen(root, transcript, sessionID, prior string, seen []sources.PendingCall) error {
+	ids := pendingIDs(seen)
+	return writeNote(root, transcript, sessionID, prior, func(c sources.PendingCall) bool {
+		return slices.Contains(ids, c.ID)
+	})
+}
+
+// writeNote reads the transcript's unanswered calls and writes the stop note
+// naming those keep allows, or all of them when keep is nil.
+func writeNote(root, transcript, sessionID, prior string, keep func(sources.PendingCall) bool) error {
 	calls, _ := readPendingCallsFunc(transcript)
+	if keep != nil {
+		calls = slices.DeleteFunc(calls, func(c sources.PendingCall) bool { return !keep(c) })
+	}
 	return writeStopNoteFunc(root, workspace.StopNote{
 		SessionID:      sessionID,
 		PendingCallIDs: pendingIDs(calls),
