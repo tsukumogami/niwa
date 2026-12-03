@@ -93,7 +93,9 @@ yes on its own.
 A dispatched session keeps its own class and gets the flag: a permission
 prompt is still "waiting on a permission prompt", and a working or idle row
 whose job state reads blocked keeps its class with `waiting_on_person: true`.
-A change in the flag writes a line.
+A session the listing holds more than one row for is still can't tell
+(`duplicate-rows`), and it gets the flag when any of its live rows waits on
+a person. A change in the flag writes a line.
 
 A session niwa didn't dispatch gets a line, with `watched: false` and no
 workspace or instance, only once it's seen waiting: class "waiting on a
@@ -281,12 +283,14 @@ its session and the `t` of that line, and counted once, under that line's
 class, can't tell included. A `listing-unreadable` line neither starts nor
 ends a stop. Sessions niwa didn't dispatch count toward no stop.
 
-- `niwa observe correct <session> --at <time> --class <class>` marks one
-  stop as wrongly classed. It appends one line to `corrections.jsonl` in the
-  record directory naming the session, the stop's time, the class recorded
-  and the class given. It refuses a time that starts no stop of that
-  session, a class a dispatched session can't have, and the class the stop
-  already has, and then writes nothing.
+- `niwa observe correct <session> --at <time> --class <class> [--note
+  <text>]` marks one stop as wrongly classed. It appends one line to
+  `corrections.jsonl` in the record directory naming the session, the
+  stop's time, the class recorded, the class given and, with `--note`, the
+  reason in the person's own words. It refuses a time that starts no stop
+  of that session, a class a dispatched session can't have, the class the
+  stop already has, and a note over 1024 bytes or not UTF-8, and then
+  writes nothing.
 - `niwa observe plant <session> --class <class>` registers a planted case:
   a session someone ran into a known stop on purpose, and the class its
   first stop should get. It appends one line to `planted.jsonl`. The session
@@ -294,13 +298,17 @@ ends a stop. Sessions niwa didn't dispatch count toward no stop.
 - `niwa observe summary` scores the record. It prints the stops, the
   can't-tell and corrected counts with their shares of all stops, each
   planted case with the class it should get and the class its first stop
-  got (or "no stop recorded yet"), and four conditions, each pass or fail:
+  got (or "no stop recorded yet, not judged"), and four conditions, each
+  pass or fail:
   at least 200 stops; every planted case classed as planted; fewer than
   1 in 100 stops corrected; no more than 1 in 5 stops can't tell. The
   record passes only when all four do. A stop corrected more than once
-  counts once, and a planted case with no stop yet doesn't fail its
-  condition. `--json` prints the same as one object whose `schema` is
-  `niwa.observe.summary/v1`.
+  counts once. A planted case with no stop recorded is not judged, and it
+  fails its condition until it is: the case's stop may not have happened
+  yet, its session id may be mistyped, or niwa may not have dispatched the
+  session, whose stops no count includes. `--json` prints the same as one
+  object whose `schema` is `niwa.observe.summary/v1`, each planted case
+  carrying `judged` and `right`.
 
 Only these commands write the two files; the watcher's pass never opens
 either. They're written and read under the same checks as the day files: a

@@ -134,9 +134,30 @@ func TestSummaryConditionsAtTheirBoundaries(t *testing.T) {
 	if s := summarize(stops, nil, wrong); conditionHolds(t, s, condPlanted) || s.Pass || s.Planted[0].Got != ClassFinished {
 		t.Fatal("a planted case classed otherwise passed")
 	}
+	// A case with no stop recorded (its stop hasn't happened, its id is
+	// mistyped, or niwa didn't dispatch it) is not judged, and never passes.
 	waiting := []PlantedLine{{Kind: kindPlanted, Session: sessC, Class: ClassFinished}}
-	if s := summarize(stops, nil, waiting); !conditionHolds(t, s, condPlanted) || s.Planted[0].Got != "" {
-		t.Fatal("a planted case with no stop yet failed the condition")
+	if s := summarize(stops, nil, waiting); conditionHolds(t, s, condPlanted) || s.Pass || s.Planted[0].Got != "" || s.Planted[0].Judged || s.Planted[0].Right {
+		t.Fatalf("a planted case with no stop passed the condition: %+v", s.Planted)
+	}
+	// One case not judged fails the condition beside one that is right.
+	mixed := append(append([]PlantedLine{}, right...), waiting...)
+	if s := summarize(stops, nil, mixed); conditionHolds(t, s, condPlanted) || len(s.Planted) != 2 || !s.Planted[0].Right || s.Planted[1].Judged {
+		t.Fatalf("a case not judged beside a right one passed: %+v", s.Planted)
+	}
+}
+
+// TestPlantedCaseOnAnUndispatchedSessionIsNotJudged plants a case on a
+// session niwa didn't dispatch, whose lines the record holds: stopsOf counts
+// none of its stops, so the case is never judged and the condition fails.
+func TestPlantedCaseOnAnUndispatchedSessionIsNotJudged(t *testing.T) {
+	lines := []recordLine{
+		{session: &SessionLine{T: time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC), Session: sessC, Watched: false, Class: ClassWaitingOnPerson}},
+		{session: &SessionLine{T: time.Date(2026, 12, 3, 10, 2, 0, 0, time.UTC), Session: sessC, Watched: false, Class: ClassNotWaitingOnPerson}},
+	}
+	s := summarize(stopsOf(lines), nil, []PlantedLine{{Kind: kindPlanted, Session: sessC, Class: ClassWaitingOnPerson}})
+	if s.Stops != 0 || conditionHolds(t, s, condPlanted) || s.Planted[0].Judged {
+		t.Fatalf("a case on an undispatched session was judged or passed: %+v", s)
 	}
 }
 
@@ -168,16 +189,20 @@ func TestCorrectAppendsOneLineForARecordedStop(t *testing.T) {
 		t.Fatalf("stops = %+v", stops)
 	}
 	now := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
-	line, err := Correct(home, "aaaa", stops[0].T, ClassQuestionDialog, now)
+	const note = "the prompt was an AskUserQuestion"
+	line, err := Correct(home, "aaaa", stops[0].T, ClassQuestionDialog, note, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if line.Session != sessA || !line.At.Equal(stops[0].T) || line.Recorded != ClassPermissionPrompt || line.Class != ClassQuestionDialog {
+	if line.Session != sessA || !line.At.Equal(stops[0].T) || line.Recorded != ClassPermissionPrompt || line.Class != ClassQuestionDialog || line.Note != note {
 		t.Fatalf("line = %+v", line)
 	}
 	data, err := os.ReadFile(correctionsPath(home))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if read, err := readCorrections(home); err != nil || len(read) != 1 || read[0].Note != note {
+		t.Fatalf("corrections read back = %+v, %v", read, err)
 	}
 	if n := strings.Count(string(data), "\n"); n != 1 {
 		t.Fatalf("corrections file holds %d lines", n)
@@ -193,27 +218,35 @@ func TestCorrectAppendsOneLineForARecordedStop(t *testing.T) {
 	before := string(data)
 	for name, try := range map[string]func() error{
 		"a time that starts no stop": func() error {
-			_, err := Correct(home, sessA, stops[0].T.Add(time.Second), ClassTurnEndedIdle, now)
+			_, err := Correct(home, sessA, stops[0].T.Add(time.Second), ClassTurnEndedIdle, "", now)
 			return err
 		},
 		"a working line's time": func() error {
-			_, err := Correct(home, sessA, time.Date(2026, 12, 1, 0, 1, 0, 0, time.UTC), ClassTurnEndedIdle, now)
+			_, err := Correct(home, sessA, time.Date(2026, 12, 1, 0, 1, 0, 0, time.UTC), ClassTurnEndedIdle, "", now)
 			return err
 		},
 		"another session's stop": func() error {
-			_, err := Correct(home, sessB, stops[0].T, ClassTurnEndedIdle, now)
+			_, err := Correct(home, sessB, stops[0].T, ClassTurnEndedIdle, "", now)
 			return err
 		},
 		"an unknown class": func() error {
-			_, err := Correct(home, sessA, stops[0].T, "asleep", now)
+			_, err := Correct(home, sessA, stops[0].T, "asleep", "", now)
 			return err
 		},
 		"the class it has": func() error {
-			_, err := Correct(home, sessA, stops[0].T, ClassPermissionPrompt, now)
+			_, err := Correct(home, sessA, stops[0].T, ClassPermissionPrompt, "", now)
+			return err
+		},
+		"a note past the bound": func() error {
+			_, err := Correct(home, sessA, stops[0].T, ClassTurnEndedIdle, strings.Repeat("x", MaxNoteBytes+1), now)
+			return err
+		},
+		"a note that isn't UTF-8": func() error {
+			_, err := Correct(home, sessA, stops[0].T, ClassTurnEndedIdle, "bad \xff byte", now)
 			return err
 		},
 		"no session": func() error {
-			_, err := Correct(home, "", stops[0].T, ClassTurnEndedIdle, now)
+			_, err := Correct(home, "", stops[0].T, ClassTurnEndedIdle, "", now)
 			return err
 		},
 	} {

@@ -35,6 +35,8 @@ func init() {
 		"the t of the session line that started the stop, as the log prints it")
 	observeCorrectCmd.Flags().StringVar(&observeCorrectClass, "class", "",
 		"the class the stop should have had")
+	observeCorrectCmd.Flags().StringVar(&observeCorrectNote, "note", "",
+		"why the stop was wrongly classed, kept on the correction line (optional)")
 	observePlantCmd.Flags().StringVar(&observePlantClass, "class", "",
 		"the class the planted session's first stop should get")
 	observeSummaryCmd.Flags().BoolVar(&observeSummaryJSON, "json", false,
@@ -51,6 +53,7 @@ var (
 	observeLogUntil     string
 	observeCorrectAt    string
 	observeCorrectClass string
+	observeCorrectNote  string
 	observePlantClass   string
 	observeSummaryJSON  bool
 )
@@ -149,7 +152,7 @@ file anyone but you can read or write.`,
 }
 
 var observeCorrectCmd = &cobra.Command{
-	Use:   "correct <session> --at <time> --class <class>",
+	Use:   "correct <session> --at <time> --class <class> [--note <text>]",
 	Short: "Mark a recorded stop as wrongly classed",
 	Long: `Mark a recorded stop as wrongly classed.
 
@@ -157,8 +160,9 @@ A stop is a dispatched session leaving working, named by its session and
 the t of the session line that started it, as niwa observe log prints it.
 correct appends one line beside the record naming the stop, the class it
 was recorded with and the class you give, which niwa observe summary
-counts. It refuses a time that starts no stop of that session and a class
-the watcher doesn't record, and then writes nothing.`,
+counts. --note keeps your reason on the line, up to 1024 bytes. It refuses a
+time that starts no stop of that session, a class the watcher doesn't
+record and a longer note, and then writes nothing.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		home, err := observeHome()
@@ -169,7 +173,7 @@ the watcher doesn't record, and then writes nothing.`,
 		if err != nil {
 			return fmt.Errorf("--at %q isn't an RFC 3339 time: give the t of the stop's session line as niwa observe log prints it", observeCorrectAt)
 		}
-		line, err := observe.Correct(home, args[0], at, observe.Class(observeCorrectClass), time.Now())
+		line, err := observe.Correct(home, args[0], at, observe.Class(observeCorrectClass), observeCorrectNote, time.Now())
 		if err != nil {
 			return err
 		}

@@ -161,6 +161,37 @@ func TestPassReadsTheJobStateForEveryLiveRow(t *testing.T) {
 	}
 }
 
+// TestDispatchedSessionWithTwoRowsGetsTheFlagFromEither records a dispatched
+// session the listing holds two rows for as can't tell, duplicate rows, with
+// the waiting-on-a-person flag set when either row waits on a permission
+// prompt or the job state holds the session, and clear when neither does.
+func TestDispatchedSessionWithTwoRowsGetsTheFlagFromEither(t *testing.T) {
+	prompt := runner.Row{ID: "aaaaaaaa", SessionID: sessA, PID: 4243, Status: "waiting", WaitingFor: "permission prompt"}
+	for name, tc := range map[string]struct {
+		rows  []runner.Row
+		state string
+		want  bool
+	}{
+		"prompt on the second row": {[]runner.Row{busy(sessA, "aaaaaaaa"), prompt}, `,"state":"working"`, true},
+		"prompt on the first row":  {[]runner.Row{prompt, busy(sessA, "aaaaaaaa")}, `,"state":"working"`, true},
+		"job state blocked":        {[]runner.Row{busy(sessA, "aaaaaaaa"), busy(sessA, "aaaaaaaa")}, `,"state":"blocked"`, true},
+		"neither":                  {[]runner.Row{busy(sessA, "aaaaaaaa"), busy(sessA, "aaaaaaaa")}, `,"state":"working"`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := testHome(t, sessA)
+			jobs := jobsWith(t, map[string]string{sessA: tc.state})
+			w := personWatcher(home, jobs, &fakeReader{listing: runner.Listing{Rows: tc.rows}})
+			if err := w.Pass(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			a := lineFor(sessionLines(recordLines(t, home), 0), sessA)
+			if a == nil || a["class"] != string(ClassCantTell) || a["reason"] != ReasonDuplicateRows || a["watched"] != true || a["waiting_on_person"] != tc.want {
+				t.Fatalf("two-row line = %v, want waiting_on_person %v", a, tc.want)
+			}
+		})
+	}
+}
+
 // TestIdleDispatchedSessionKeepsItsClassWithTheFlag keeps an idle dispatched
 // session's turn-ended class when its job state turns blocked, and writes a
 // line for the flag's flip alone.

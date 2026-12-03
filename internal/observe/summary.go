@@ -59,10 +59,13 @@ func stopsOf(lines []recordLine) []Stop {
 
 // PlantedResult is one planted case beside what the record gave it: Got is
 // the class of the session's first stop, empty when no stop is recorded yet.
+// Judged is false until such a stop is recorded, and a case not judged is
+// never right.
 type PlantedResult struct {
 	Session string `json:"session"`
 	Want    Class  `json:"want"`
 	Got     Class  `json:"got,omitempty"`
+	Judged  bool   `json:"judged"`
 	Right   bool   `json:"right"`
 }
 
@@ -96,9 +99,11 @@ const (
 // summarize scores stops, the corrections and the planted cases. A stop counts
 // as corrected when at least one correction names its session and time,
 // however many do. A planted case is right when its session's first stop got
-// the class it should; one with no stop recorded yet is listed but doesn't
-// fail the condition, which holds over the cases that have one. A session
-// planted twice is listed once, under its latest line.
+// the class it should. One with no stop recorded is not judged yet, and it
+// fails the condition until it is: a mistyped session id, a session niwa
+// didn't dispatch (stopsOf counts none of its stops) or a case whose stop
+// hasn't happened can never pass the bar unseen. A session planted twice is
+// listed once, under its latest line.
 func summarize(stops []Stop, corrections []CorrectionLine, planted []PlantedLine) Summary {
 	s := Summary{Schema: summarySchema, Stops: len(stops), Planted: []PlantedResult{}}
 	type stopKey struct {
@@ -137,8 +142,9 @@ func summarize(stops []Stop, corrections []CorrectionLine, planted []PlantedLine
 	plantedRight := true
 	for _, id := range ids {
 		r := PlantedResult{Session: id, Want: want[id], Got: first[id]}
-		r.Right = r.Got == r.Want
-		if r.Got != "" && !r.Right {
+		r.Judged = r.Got != ""
+		r.Right = r.Judged && r.Got == r.Want
+		if !r.Right {
 			plantedRight = false
 		}
 		s.Planted = append(s.Planted, r)
@@ -197,7 +203,7 @@ func WriteSummary(w io.Writer, s Summary) error {
 		for _, p := range s.Planted {
 			got := string(p.Got)
 			if got == "" {
-				got = "no stop recorded yet"
+				got = "no stop recorded yet, not judged"
 			}
 			ew.printf("  %s  should be %q, got %s\n", p.Session, p.Want, quoteClass(got, p.Got != ""))
 		}

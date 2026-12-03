@@ -88,3 +88,52 @@ Feature: the session watcher records every stop class, and can't tell for what i
     Then the session watcher's next pass records session "f2f2f2f2-0000-4000-8000-000000000005" as "can't tell" with reason "daemon-log-unreadable"
     And the session watcher's last reading of session "f2f2f2f2-0000-4000-8000-000000000005" is state "unknown" and would have done "leave-alone"
     And the session watcher has a marker for session "f2f2f2f2-0000-4000-8000-000000000005"
+
+  @critical
+  Scenario: known cases planted on a test host are each scored with the class they should get
+    Given a fake claude for dispatch with session "a1a1a1a1-0000-4000-8000-000000000001"
+    When I run "niwa dispatch plant-prompt --detach" from the workspace root
+    Then the exit code is 0
+    Given the next dispatch's session is "a2a2a2a2-0000-4000-8000-000000000002"
+    When I run "niwa dispatch plant-question --detach" from the workspace root
+    Then the exit code is 0
+    Given the next dispatch's session is "a3a3a3a3-0000-4000-8000-000000000003"
+    When I run "niwa dispatch plant-limit --detach" from the workspace root
+    Then the exit code is 0
+    Given the next dispatch's session is "a4a4a4a4-0000-4000-8000-000000000004"
+    When I run "niwa dispatch plant-stop --detach" from the workspace root
+    Then the exit code is 0
+    Given the next dispatch's session is "a5a5a5a5-0000-4000-8000-000000000005"
+    When I run "niwa dispatch plant-finish --detach" from the workspace root
+    Then the exit code is 0
+    When the runner lists session "a1a1a1a1-0000-4000-8000-000000000001" as waiting on "permission prompt"
+    And the runner lists session "a2a2a2a2-0000-4000-8000-000000000002" as waiting on "input needed"
+    And the dispatch session "a3a3a3a3-0000-4000-8000-000000000003" has exited
+    And session "a3a3a3a3-0000-4000-8000-000000000003" left a transcript whose last turn is the runner's "rate_limit" error line
+    And the daemon log settles session "a3a3a3a3-0000-4000-8000-000000000003" as "killed"
+    And the dispatch session "a4a4a4a4-0000-4000-8000-000000000004" has exited
+    And session "a4a4a4a4-0000-4000-8000-000000000004" left a transcript whose last turn ended on a tool call
+    And the runner lists session "a4a4a4a4-0000-4000-8000-000000000004" as stopped with no process
+    And the daemon log settles session "a4a4a4a4-0000-4000-8000-000000000004" as "killed"
+    And the dispatch session "a5a5a5a5-0000-4000-8000-000000000005" has exited
+    And session "a5a5a5a5-0000-4000-8000-000000000005" left a transcript whose last turn ended cleanly
+    And session "a1a1a1a1-0000-4000-8000-000000000001" is planted as "waiting on a permission prompt"
+    And session "a2a2a2a2-0000-4000-8000-000000000002" is planted as "waiting on a question dialog"
+    And session "a3a3a3a3-0000-4000-8000-000000000003" is planted as "stopped by a usage limit"
+    And session "a4a4a4a4-0000-4000-8000-000000000004" is planted as "stopped on purpose"
+    And session "a5a5a5a5-0000-4000-8000-000000000005" is planted as "finished"
+    And the session watcher is restarted
+    Then the session watcher's next pass records session "a1a1a1a1-0000-4000-8000-000000000001" as "waiting on a permission prompt" with reason "waiting-permission"
+    And the session watcher's next pass records session "a2a2a2a2-0000-4000-8000-000000000002" as "waiting on a question dialog" with reason "waiting-question"
+    And the session watcher's next pass records session "a3a3a3a3-0000-4000-8000-000000000003" as "stopped by a usage limit" with reason "rate-limit-line"
+    And the session watcher's next pass records session "a4a4a4a4-0000-4000-8000-000000000004" as "stopped on purpose" with reason "stopped-killed"
+    And the session watcher's next pass records session "a5a5a5a5-0000-4000-8000-000000000005" as "finished" with reason "done-quiet-tree"
+    And the accuracy summary scores session "a1a1a1a1-0000-4000-8000-000000000001" as planted "waiting on a permission prompt", right
+    And the accuracy summary scores session "a2a2a2a2-0000-4000-8000-000000000002" as planted "waiting on a question dialog", right
+    And the accuracy summary scores session "a3a3a3a3-0000-4000-8000-000000000003" as planted "stopped by a usage limit", right
+    And the accuracy summary scores session "a4a4a4a4-0000-4000-8000-000000000004" as planted "stopped on purpose", right
+    And the accuracy summary scores session "a5a5a5a5-0000-4000-8000-000000000005" as planted "finished", right
+    And the accuracy summary's planted condition passes
+    When session "a6a6a6a6-0000-4000-8000-000000000006" is planted as "finished"
+    Then the accuracy summary scores session "a6a6a6a6-0000-4000-8000-000000000006" as planted "finished", not judged
+    And the accuracy summary's planted condition fails

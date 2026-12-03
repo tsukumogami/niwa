@@ -158,6 +158,18 @@ func waitsOnPerson(row runner.Row, job sources.JobBlock) bool {
 	return row.WaitingFor == waitingPermissionPrompt || job.Waits()
 }
 
+// anyWaitsOnPerson is the rule over all of a session's rows: any usable row
+// with a live process that waits on a person sets the flag, however many
+// rows the session has.
+func anyWaitsOnPerson(rows []runner.Row, job sources.JobBlock) bool {
+	for _, row := range rows {
+		if !row.Unusable && live(row) && waitsOnPerson(row, job) {
+			return true
+		}
+	}
+	return false
+}
+
 // live reports whether row has a live process: a pid and a status.
 func live(row runner.Row) bool {
 	return row.PID > 0 && row.Status != ""
@@ -184,10 +196,15 @@ func NeedsStopSources(rows []runner.Row, tree Tree) bool {
 }
 
 // NeedsJob reports whether a pass has to read the job state for a watched
-// session: one usable row with a live process, for the waiting-on-a-person
-// flag every live row carries.
+// session: any usable row with a live process, for the waiting-on-a-person
+// flag every live row carries, one row or several.
 func NeedsJob(rows []runner.Row) bool {
-	return len(rows) == 1 && !rows[0].Unusable && live(rows[0])
+	for _, row := range rows {
+		if !row.Unusable && live(row) {
+			return true
+		}
+	}
+	return false
 }
 
 // NeedsAsk reports whether a pass uses the job state's needsAsk for a
@@ -214,7 +231,8 @@ func NeedsAsk(rows []runner.Row) bool {
 // stopped gives.
 //
 // A live row's reading also carries the waiting-on-a-person flag and the job
-// state it was read from. The flag never changes the class: a row the listing
+// state it was read from, and so does a session with more than one row, from
+// any of its usable live rows. The flag never changes the class: a row the listing
 // settled keeps its class whatever the job state says, and an unreadable job
 // state sets no flag. A session niwa didn't dispatch is read by unwatched
 // instead.
@@ -230,7 +248,11 @@ func Classify(s Snapshot) Reading {
 		return noRow(s)
 	case 1:
 	default:
-		return cantTell(ReasonDuplicateRows, Sources{})
+		// More than one row decides the class alone, but not the flag:
+		// any of the rows waiting on a person sets it.
+		r := cantTell(ReasonDuplicateRows, Sources{JobBlock: s.Job})
+		r.WaitingOnPerson = anyWaitsOnPerson(s.Rows, s.Job)
+		return r
 	}
 	row := s.Rows[0]
 	src := Sources{ID: row.ID, PID: row.PID, Status: row.Status, State: row.State, WaitingFor: row.WaitingFor}

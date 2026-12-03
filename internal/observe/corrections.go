@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
@@ -30,7 +31,7 @@ const (
 // CorrectionLine is a person's mark that one stop was wrongly classed: the
 // stop is named by its session and the time of the session line that started
 // it, beside the class it was recorded with and the class the person says is
-// right.
+// right. Note is the person's own word on why, empty when none is given.
 type CorrectionLine struct {
 	T        time.Time `json:"t"`
 	Kind     string    `json:"kind"`
@@ -38,7 +39,12 @@ type CorrectionLine struct {
 	At       time.Time `json:"at"`
 	Recorded Class     `json:"recorded"`
 	Class    Class     `json:"class"`
+	Note     string    `json:"note,omitempty"`
 }
+
+// MaxNoteBytes bounds a correction's note, so a side file line stays far
+// below the readers' line cap.
+const MaxNoteBytes = 1024
 
 // PlantedLine registers a planted case: a session a reviewer ran into a known
 // stop, and the class its first stop should get.
@@ -77,11 +83,14 @@ func knownClass(c Class) error {
 // appended. session is a full id or a leading part of one that names one
 // session with a stop at that time. It refuses, writing nothing, a class
 // outside the table, a time that starts no stop of the session, a part of an
-// id that names more than one such session, and a class the stop already
-// has.
-func Correct(home, session string, at time.Time, class Class, now time.Time) (CorrectionLine, error) {
+// id that names more than one such session, a class the stop already has,
+// and a note longer than MaxNoteBytes or not valid UTF-8. note may be empty.
+func Correct(home, session string, at time.Time, class Class, note string, now time.Time) (CorrectionLine, error) {
 	if err := knownClass(class); err != nil {
 		return CorrectionLine{}, err
+	}
+	if len(note) > MaxNoteBytes || !utf8.ValidString(note) {
+		return CorrectionLine{}, fmt.Errorf("the note must be valid UTF-8 of at most %d bytes", MaxNoteBytes)
 	}
 	if session == "" {
 		return CorrectionLine{}, errors.New("name the session whose stop you are correcting")
@@ -104,7 +113,7 @@ func Correct(home, session string, at time.Time, class Class, now time.Time) (Co
 	case found[0].Class == class:
 		return CorrectionLine{}, fmt.Errorf("the stop of session %s at %s is already recorded as %q", found[0].Session, at.UTC().Format(time.RFC3339Nano), class)
 	}
-	line := CorrectionLine{T: now.UTC(), Kind: kindCorrection, Session: found[0].Session, At: found[0].T, Recorded: found[0].Class, Class: class}
+	line := CorrectionLine{T: now.UTC(), Kind: kindCorrection, Session: found[0].Session, At: found[0].T, Recorded: found[0].Class, Class: class, Note: note}
 	return line, appendSideLine(home, correctionsPath(home), line)
 }
 

@@ -420,8 +420,9 @@ home.
 case, and `niwa observe summary` reports the four accuracy conditions from
 the record. `niwa observe correct <session> --at <time> --class <class>`
 names a stop entry by its session and the time of its session line and the
-class the person says is right. It's refused when no stop entry has that
-session and time, or the class isn't in the table. `niwa observe plant
+class the person says is right, with an optional `--note` giving the
+person's reason, kept on the line as the design's `note`. It's refused when
+no stop entry has that session and time, or the class isn't in the table. `niwa observe plant
 <session> --class <class>` registers a planted case. Both append one line
 to `corrections.jsonl` or `planted.jsonl` beside the record, through the same
 private-file checks the record uses. The watcher never writes either file.
@@ -429,17 +430,31 @@ private-file checks the record uses. The watcher never writes either file.
 session lines of dispatched sessions, skipping `listing-unreadable` lines.
 It prints the number of stops, the can't-tell count and share, the
 corrected count and share, each planted case with the class it should get
-and the class its first stop got (or "no stop recorded yet"), and whether
-each of the four conditions holds.
+and the class its first stop got (or "no stop recorded yet, not judged"),
+and whether each of the four conditions holds. A planted case with no stop
+recorded is not judged, and it fails the planted condition until it is, so a
+mistyped session id or a session niwa didn't dispatch can't pass the bar
+unseen (PRD R26).
 
 **Acceptance Criteria**:
 
 - [ ] `niwa observe correct` on a recorded stop appends one correction line
-  naming the session, the stop's time, the recorded class and the corrected
-  class. The same command on a time that isn't a stop of that session, or
-  with an unknown class, is refused, and nothing is written.
+  naming the session, the stop's time, the recorded class, the corrected
+  class and the note when one is given. The same command on a time that
+  isn't a stop of that session, with an unknown class, or with a note over
+  1024 bytes, is refused, and nothing is written.
 - [ ] `niwa observe plant` appends one planted line; the summary lists the
   case with the class it should get and the class it got.
+- [ ] A planted case with no stop recorded (its stop not yet happened, a
+  mistyped id, or a session niwa didn't dispatch) is listed as not judged
+  and fails the planted condition; it is never counted as right.
+- [ ] A functional scenario plants the known cases on a test host (the
+  design's Phase 5): dispatched sessions with the fake `claude` are driven
+  into a permission prompt, a question dialog, a usage-limit stop, a
+  deliberate stop and a clean finish, each is planted with the class it
+  should get, and the summary scores every one right and the planted
+  condition passing; a case planted on a session with no stop then shows as
+  not judged and the condition fails.
 - [ ] The summary counts a stop once per leaving of working, under the class
   of its first line, can't tell included. A `listing-unreadable` line
   neither starts nor ends a stop, and sessions niwa didn't dispatch count
@@ -453,12 +468,16 @@ each of the four conditions holds.
   `corrections.jsonl` or `planted.jsonl` for writing (the import test's
   allowlist stays as it is).
 
-**Check**: `go test ./internal/observe/... ./internal/cli/...`.
+**Check**: `go test ./internal/observe/... ./internal/cli/...`; then the
+functional suite on `test/functional/features/session-watcher-classes.feature`,
+whose planted-cases scenario passes.
 
 **Dependencies**: Step 3, Step 5
 
 **Files**: `internal/observe/corrections.go`, `internal/observe/summary.go`,
-`internal/cli/observe.go`, `docs/guides/session-watcher.md`
+`internal/cli/observe.go`, `docs/guides/session-watcher.md`,
+`test/functional/features/session-watcher-classes.feature`,
+`test/functional/observe_summary_steps_test.go`
 
 **Type**: code
 
@@ -492,6 +511,9 @@ nothing, and a session without a marker never keeps it running.
   a permission prompt" and carries `waiting_on_person: true`. An idle
   dispatched row whose job state reads blocked or needs keeps its turn-ended
   class and carries the flag; the flag's flip alone writes a line.
+- [ ] A dispatched session the listing holds more than one row for stays
+  can't tell with reason `duplicate-rows`, and carries the flag when any of
+  its live rows waits on a person.
 - [ ] An unreadable job state sets no flag and turns no class the listing
   settled into can't tell.
 - [ ] With the listing unreadable, a pass records every session whose last
@@ -499,7 +521,9 @@ nothing, and a session without a marker never keeps it running.
   `listing-unreadable`, beside the watched sessions.
 - [ ] A watcher whose only listed sessions have no marker exits as before,
   and a pass records nothing for a session without a marker that doesn't
-  wait.
+  wait. A session without a marker that still waits on a person doesn't
+  keep the watcher running once the last dispatched session's marker is
+  gone.
 - [ ] The class table renders the two new classes with their states and
   "leave alone", and the guide's generated tables match it.
 

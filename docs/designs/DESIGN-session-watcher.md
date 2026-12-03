@@ -607,8 +607,10 @@ people read and annotate its record.
   tell, and a session line `{t, kind:"session", session,
   workspace, instance, sources, class, state, reason, would}`, where `state`
   is the class's koto-derived state from the class table (`unknown` for
-  can't tell). A correction
-  `{t, session, stop_t, class, note}`. A planted case `{t, session, class}`.
+  can't tell). A correction `{t, kind:"correction", session, at, recorded,
+  class, note}`, where `at` is the t of the session line that started the
+  stop, `recorded` the class it was given, and `note` the person's optional
+  reason. A planted case `{t, kind:"planted", session, class}`.
 
 ### Data Flow
 
