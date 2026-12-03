@@ -1081,7 +1081,11 @@ its answer. Retask then prints an `open ask:` line, and `--json` reports
 3. writes a stop note for the session, then stops a live worker with
    `claude stop <short id>`, after matching the row's full session id to the
    mapping, and waits until the listing shows the row with no pid and no
-   status (every 250 ms, for up to 15 seconds);
+   status (every 250 ms, for up to 15 seconds). It then runs the person-prompt
+   guard again on the stopped worker: a prompt the worker raised after the
+   first check and before the stop refuses `awaiting-input` and leaves the
+   worker stopped. A worker that was already stopped isn't stopped again, and
+   gets no note;
 4. runs exactly `claude --bg --resume <session id> -- <prompt>` from the
    instance, with no other argument, so Claude Code re-applies the saved
    options and continues the session under the same id;
@@ -1162,7 +1166,8 @@ instance's lock and before `claude stop`, as
 left unanswered at that moment and what the worker was doing (`busy`, `idle`,
 `awaiting-input` or `attached`). Retask's note names only the calls its guard
 had already seen unanswered: a call the worker made between the guard's read
-and the stop was never checked, so a later retask refuses it. A note counts
+and the stop was never checked, so the guard's second run, after the stop,
+refuses it, and so does any later retask. A note counts
 only for its own session and only for the calls it names; a note retask
 can't write refuses the stop with `state-unknown`, and a confirmed wake
 removes it.

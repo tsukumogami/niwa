@@ -581,7 +581,8 @@ type retaskRun struct {
 //  4. check the saved options and the permission policy (the CLI), or run
 //     PreStop (watch);
 //  5. for a live idle worker, stop it by its short id after matching the
-//     row's full session id, and wait for the stop to settle;
+//     row's full session id, wait for the stop to settle, and run the
+//     person-prompt guard again on the stopped worker;
 //  6. run PreWake;
 //  7. re-read the listing and the job state, and snapshot the sessions
 //     rooted at the instance;
@@ -680,6 +681,16 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 		default:
 			return r.refuse(retaskSettleTimeout, "session %s still showed a live process %s after claude stop, and a wake before the stop settles starts a copy, so retask didn't wake it. %s",
 				v.SessionID, retaskSettleBound, r.stoppedNote())
+		}
+		// (5b) The guard again, now that the worker is stopped. Its first
+		// run read a live worker, which can put a person-prompt call or a
+		// question to a person between that read and the stop; the stop
+		// cuts that call and clears the job state's signals, so only the
+		// transcript, judged against the note just written, and koto can
+		// still show it. The note names only calls the first run saw, so a
+		// call made since refuses here, as it would at a later retask.
+		if res, err := r.guardStopped(); err != nil {
+			return res, err
 		}
 	}
 
@@ -902,6 +913,22 @@ func (r *retaskRun) classify(rows []claudeSessionRow) (workerSnapshot, retaskRes
 	// prompt; it is reported, never its text.
 	r.res.OpenAsk = sources.ReadAsk(r.jobsDir, v.SessionID) == sources.AskAsked
 	return snap, r.res, nil
+}
+
+// guardStopped is step 5b: the person-prompt guard on a worker retask has
+// just stopped, before anything wakes it. A refusal leaves the worker
+// stopped, and the stop note still names only the calls the first guard
+// saw, so a later retask refuses the same call until a person answers it.
+func (r *retaskRun) guardStopped() (retaskResult, error) {
+	v := r.v
+	left := "retask found it after stopping the worker, which is left stopped"
+	if g := guardTranscript(v.Root, v.SessionID, r.transcript, stoppedWithEntry); g.refuse != "" {
+		return r.refuse(retaskAwaitingInput, "%s; %s", awaitingInputText(v.SessionID, v.ShortID, g.refuse), left)
+	}
+	if q, err := questionsRead(r.ctx, v); err != nil || q.Open > 0 {
+		return r.refuse(retaskAwaitingInput, "%s; %s", questionsRefusalText(v.SessionID, v.ShortID, q, err), left)
+	}
+	return r.res, nil
 }
 
 // checkOptionsAndPolicy is step 4 for the CLI: the options Claude Code saved

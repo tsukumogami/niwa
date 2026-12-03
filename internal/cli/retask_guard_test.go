@@ -619,3 +619,87 @@ func TestStopRefusesWhenTheStopNoteCantBeWritten(t *testing.T) {
 		t.Errorf("claude stop ran for %v, want none", f.stops)
 	}
 }
+
+// TestRetaskGuardsAgainAfterTheStop: a live worker can raise a person prompt
+// between the guard's read and the stop, and the stop cuts it and clears the
+// job state's signals. Retask runs the guard again once the stop settles, so
+// a call the first read didn't see, or a koto question opened since, refuses
+// awaiting-input and leaves the worker stopped instead of waking it. A busy
+// worker under --interrupt and an idle one are covered.
+func TestRetaskGuardsAgainAfterTheStop(t *testing.T) {
+	type start struct {
+		name   string
+		mod    func(*retaskFixture, *retaskSetup)
+		flags  []string
+		lines  []string // the transcript the first guard reads
+		before []string // the reply the late call joins, at the stop
+	}
+	prompt := tUserPrompt("first task")
+	seen := tReplyCall("msg_1", "toolu_seen", "Bash", map[string]any{})
+	starts := []start{
+		{"live idle", nil, nil, []string{prompt, tAssistantEnd(guardModel)}, []string{prompt}},
+		{"live busy under --interrupt", liveBusyWorker, []string{"--" + retaskInterruptFlag}, []string{prompt, seen}, []string{prompt, seen}},
+	}
+	type late struct {
+		name string
+		call string // a call the worker makes before the stop lands; "" for none
+		koto bool   // a person question koto opens before the stop lands
+		want string
+	}
+	lates := []late{
+		{"an AskUserQuestion call", "AskUserQuestion", false, "unanswered AskUserQuestion call"},
+		{"a call that may be a permission prompt", "Write", false, "no stop of niwa's names"},
+		{"a koto question for a person", "", true, "open question(s) addressed to a person"},
+	}
+	for _, st := range starts {
+		for _, lt := range lates {
+			t.Run(st.name+"/"+lt.name, func(t *testing.T) {
+				rf := newRetaskFixture(t, st.mod)
+				rf.writeTranscriptLines(t, st.lines...)
+				savedStop, savedQ := stopSessionFunc, personQuestionsFunc
+				t.Cleanup(func() { stopSessionFunc, personQuestionsFunc = savedStop, savedQ })
+				stopped := false
+				stopSessionFunc = func(ctx context.Context, short string) error {
+					if lt.call != "" {
+						rf.writeTranscriptLines(t, append(slices.Clone(st.before), tReplyCall("msg_1", "toolu_late", lt.call, map[string]any{}))...)
+					}
+					stopped = true
+					return savedStop(ctx, short)
+				}
+				reads := 0
+				personQuestionsFunc = func(context.Context, string, string) (personQuestions, error) {
+					reads++
+					if lt.koto && stopped {
+						return personQuestions{Open: 1, Positions: 1}, nil
+					}
+					return personQuestions{}, nil
+				}
+				args := append(slices.Clone(st.flags), resumeTestInstance, retaskTestPrompt)
+				_, _, _, err := runRetaskCommandLine(t, args)
+				msg := assertRefusal(t, err, resumeTestInstance, retaskAwaitingInput)
+				for _, w := range []string{lt.want, "left stopped", "claude attach " + retaskTestShort} {
+					if !strings.Contains(msg, w) {
+						t.Errorf("refusal lacks %q: %s", w, msg)
+					}
+				}
+				// A late call refuses on the transcript, before koto is read
+				// again; a koto question needs the second read to be seen.
+				if want := map[bool]int{true: 2, false: 1}[lt.koto]; reads != want {
+					t.Errorf("koto was read %d times, want %d", reads, want)
+				}
+				if stops, rms, wakes := actionCount(rf.stubCalls(t)); stops != 1 || rms != 0 || wakes != 0 {
+					t.Errorf("stub log holds %d stop, %d rm and %d wake calls, want one stop and nothing else", stops, rms, wakes)
+				}
+				// The note still names only what the first guard saw, so a
+				// later retask refuses the late call too.
+				note, nerr := workspace.ReadStopNote(rf.root, resumeTestSessionID)
+				if nerr != nil {
+					t.Fatalf("no stop note after the stop: %v", nerr)
+				}
+				if slices.Contains(note.PendingCallIDs, "toolu_late") {
+					t.Errorf("the note names toolu_late, a call the first guard never saw: %+v", note)
+				}
+			})
+		}
+	}
+}
