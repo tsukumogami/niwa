@@ -10,7 +10,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/config"
-	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/tui"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -297,7 +296,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// it guards lies outside the instance. --keep-session passes no session.
 	if !destroyKeepSession {
 		if err := vetDestroySessions(ctx, cc, workspaceRoot, []string{instanceDir}, listSessions); err != nil {
-			return fmt.Errorf("nothing was destroyed: %s", removal.ScrubEvidence(err.Error(), 400))
+			return destroyVetRefusal(err)
 		}
 	}
 
@@ -645,7 +644,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) erro
 	// failure on any stops the whole destroy with nothing removed.
 	if !destroyKeepSession {
 		if err := vetDestroySessions(ctx, cc, workspaceRoot, instances, listSessions); err != nil {
-			return fmt.Errorf("nothing was destroyed: %s", removal.ScrubEvidence(err.Error(), 400))
+			return destroyVetRefusal(err)
 		}
 	}
 

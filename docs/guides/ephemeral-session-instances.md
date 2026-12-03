@@ -392,6 +392,21 @@ runs. A `claude rm` that fails keeps the unit and renames back what is left.
 Then the tombstone is removed, and the on-reap command runs last, once the
 instance is gone.
 
+**A symbolic link in a job directory.** Claude Code deletes a job directory
+by its own means, which niwa can't see, so niwa can't tell whether that
+delete follows a link. The job-directory check therefore refuses every
+symbolic link, wherever it points: one inside the job directory (a scratch
+clone of a repository that tracks a link is the usual case), the job
+directory itself, and the jobs root or any directory on the way to it.
+`--force` doesn't skip it. Each of these refusals names the way out. For a
+link inside the job directory: remove what holds it (the scratch clone, say)
+and run the command again, or check where every link points, then run
+`niwa destroy --keep-session` and `claude rm <id>` yourself. For a job
+directory reached through a link: run `niwa destroy --keep-session`, check
+where the link points, then run `claude rm <id>` yourself. The way out is
+printed after the failure's text, never cut off by the bound on it.
+`docs/decisions/DECISION-jobdir-vet-links-2026-12-03.md` records why.
+
 **The worktrees inside the instance.** Before the rename, the reap reads each
 linked worktree niwa's walk found inside the instance: its repository's
 configuration is read again, its HEAD and refs must match what the re-read

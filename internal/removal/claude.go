@@ -146,9 +146,61 @@ func validJobID(id string) bool {
 type VetError struct {
 	Path   string
 	Reason string
+	// Remedy is the way out the refusal names, or empty when it names none.
+	// Every symbolic link the vet refuses has one. It isn't part of Error(),
+	// so a caller that bounds the reason's length shows it after the bound,
+	// where a long path can't cut it off (VetRemedy).
+	Remedy string
+
+	// link is where a refused link sat, which picks its Remedy.
+	link linkPlace
 }
 
 func (e *VetError) Error() string { return e.Reason }
+
+// VetRemedy returns the way out a failed job-directory vet names, or "" when
+// err isn't a *VetError or names none.
+func VetRemedy(err error) string {
+	var ve *VetError
+	if errors.As(err, &ve) {
+		return ve.Remedy
+	}
+	return ""
+}
+
+// linkPlace is where a symbolic link the vet refused sat.
+type linkPlace int
+
+const (
+	// noLink: the refusal isn't about a link.
+	noLink linkPlace = iota
+	// linkInJobDir: an entry inside the job directory.
+	linkInJobDir
+	// linkOnTheWay: the job directory itself, the jobs root, or a directory
+	// on the way to it.
+	linkOnTheWay
+)
+
+// linkRemedy is the way out for a link refused at place, naming the id claude
+// rm is given when it is a valid one. Neither sends the person to claude rm
+// before they have checked where the link points: claude rm deletes the job
+// directory by Claude Code's own means, which niwa can't see.
+func linkRemedy(place linkPlace, rmID string) string {
+	rm := "claude rm " + rmID
+	if !validJobID(rmID) {
+		rm = "claude rm on the session"
+	}
+	switch place {
+	case linkInJobDir:
+		return "niwa won't pass a job directory holding a symbolic link to claude rm. " +
+			"Remove what holds the link (a scratch clone, say) from the job directory and run this again, " +
+			"or check where every link points, then run niwa destroy --keep-session and " + rm + " yourself."
+	case linkOnTheWay:
+		return "niwa won't pass a job directory reached through a symbolic link to claude rm. " +
+			"Run niwa destroy --keep-session, check where the link points, then run " + rm + " yourself."
+	}
+	return ""
+}
 
 // VetJobDir is the vet that runs before every claude rm. Claude Code deletes
 // a session's job directory by its own means, which niwa can't see, so the
@@ -173,7 +225,8 @@ func (e *VetError) Error() string { return e.Reason }
 //     directory's entries sorted by name, and fails on the first entry that
 //     is neither a regular file nor a directory, on an entry on another
 //     device ("another filesystem at <path>"), and on any Lstat or directory
-//     read that fails;
+//     read that fails. A symbolic link fails wherever it points, inside the
+//     job directory or out of it;
 //   - last, Lstats jobsRoot/<rmID>, the path claude rm acts on, and fails
 //     naming it unless it is the job directory the vet checked (same device
 //     and inode). The file system resolves that name, folding case where the
@@ -183,7 +236,8 @@ func (e *VetError) Error() string { return e.Reason }
 //     directory does.
 //
 // A context that ends before the vet does fails it too. Every failure is a
-// *VetError.
+// *VetError, and every refused symbolic link, at any level, carries a Remedy
+// naming the way out.
 func VetJobDir(ctx context.Context, jobsRoot, home, id, rmID string) error {
 	return defaultJobDirVet().run(ctx, jobsRoot, home, id, rmID)
 }
@@ -253,7 +307,23 @@ func vetFail(path, format string, args ...any) error {
 	return &VetError{Path: path, Reason: fmt.Sprintf(format, args...)}
 }
 
+// vetLinkFail is vetFail for a symbolic link refused at place; run fills in
+// its Remedy.
+func vetLinkFail(place linkPlace, path, format string, args ...any) error {
+	return &VetError{Path: path, Reason: fmt.Sprintf(format, args...), link: place}
+}
+
+// run is the vet, with the way out filled in on a refused link.
 func (v jobDirVet) run(ctx context.Context, jobsRoot, home, id, rmID string) error {
+	err := v.check(ctx, jobsRoot, home, id, rmID)
+	var ve *VetError
+	if errors.As(err, &ve) && ve.link != noLink {
+		ve.Remedy = linkRemedy(ve.link, rmID)
+	}
+	return err
+}
+
+func (v jobDirVet) check(ctx context.Context, jobsRoot, home, id, rmID string) error {
 	if jobsRoot == "" || !filepath.IsAbs(jobsRoot) || filepath.Clean(jobsRoot) != jobsRoot {
 		return vetFail(jobsRoot, "the jobs root %q isn't a clean absolute path", jobsRoot)
 	}
@@ -266,7 +336,7 @@ func (v jobDirVet) run(ctx context.Context, jobsRoot, home, id, rmID string) err
 			return vetFail(p, "the jobs root's chain can't be read at %s: %s", p, errText(err))
 		}
 		if info.Mode()&fs.ModeSymlink != 0 {
-			return vetFail(p, "a symbolic link at %s, on the way to the jobs root", p)
+			return vetLinkFail(linkOnTheWay, p, "a symbolic link at %s, on the way to the jobs root", p)
 		}
 		if !info.IsDir() {
 			return vetFail(p, "%s, on the way to the jobs root, isn't a directory", p)
@@ -345,7 +415,7 @@ func (v jobDirVet) expired(ctx context.Context, at string) error {
 // other write permission. It returns the directory's device.
 func (v jobDirVet) checkDir(p string, info os.FileInfo) (uint64, error) {
 	if info.Mode()&fs.ModeSymlink != 0 {
-		return 0, vetFail(p, "a symbolic link at %s", p)
+		return 0, vetLinkFail(linkOnTheWay, p, "a symbolic link at %s", p)
 	}
 	if !info.IsDir() {
 		return 0, vetFail(p, "%s isn't a directory", p)
@@ -379,6 +449,12 @@ func (v jobDirVet) walk(ctx context.Context, dir string, dirInfo os.FileInfo, ro
 			return vetFail(p, "%s can't be read: %s", p, errText(err))
 		}
 		mode := info.Mode()
+		if mode&fs.ModeSymlink != 0 {
+			// Refused wherever it points: Claude Code deletes the job
+			// directory by its own means, and niwa can't tell whether
+			// that follows a link.
+			return vetLinkFail(linkInJobDir, p, "%s at %s", entryKind(mode), p)
+		}
 		if !mode.IsRegular() && !mode.IsDir() {
 			return vetFail(p, "%s at %s", entryKind(mode), p)
 		}

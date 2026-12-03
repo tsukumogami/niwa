@@ -435,6 +435,23 @@ func vetBeforeRemoval(ctx context.Context, cc *claudeCalls, sessions []claudeSes
 	return nil
 }
 
+// vetRemedy is the way out a failed job-directory vet names, as a sentence
+// to append after the failure's text, or "" when it names none. A caller
+// that bounds the failure's text with removal.ScrubEvidence appends this
+// after the bound, so a long path can't cut the way out off.
+func vetRemedy(err error) string {
+	if r := removal.VetRemedy(err); r != "" {
+		return ". " + r
+	}
+	return ""
+}
+
+// destroyVetRefusal is the error destroy stops with when a job directory
+// fails its vet: the failure's text, bounded, then the way out it names.
+func destroyVetRefusal(err error) error {
+	return fmt.Errorf("nothing was destroyed: %s%s", removal.ScrubEvidence(err.Error(), 400), vetRemedy(err))
+}
+
 // vetDestroySessions is destroy's vet before its first removal step: every
 // mapped Claude session of instanceDirs that the listing holds and that
 // removeOwningSessionsListed will pass to claude rm has its job directory
