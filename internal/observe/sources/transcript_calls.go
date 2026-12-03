@@ -86,7 +86,8 @@ var ErrPendingUnknown = errors.New("the transcript's last turn starts before the
 //   - the first assistant line carrying tool calls ends the walk, with the
 //     calls of the lines before it that belong to the same reply (Claude
 //     Code writes each block of a reply as its own line, sharing the reply's
-//     message id): each of those calls with no answer noted is pending.
+//     message id, and may write a result between them): each of those calls
+//     with no answer noted is pending.
 //
 // A whole file that holds no turn line is no pending call. A tail cut from a
 // longer file that the walk runs off is ErrPendingUnknown.
@@ -131,7 +132,7 @@ func pendingCalls(tail []byte, cut bool) (calls []PendingCall, known bool) {
 				// it ends on: keep walking back to the calls' line.
 				continue
 			}
-			calls, known := replyCalls(lines[:i], l.Message.ID, calls, cut)
+			calls, known := replyCalls(lines[:i], l.Message.ID, calls, cut, answered, interrupted)
 			if !known {
 				return nil, false
 			}
@@ -145,29 +146,33 @@ func pendingCalls(tail []byte, cut bool) (calls []PendingCall, known bool) {
 			}
 			return out, true
 		case "user":
-			if isText {
-				return nil, true
-			}
-			results := false
-			for _, b := range blocks {
-				if b.Type != "tool_result" || b.ToolUseID == "" {
-					continue
-				}
-				results = true
-				if b.IsError && isInterruptedMarker(b.Content) {
-					interrupted[b.ToolUseID] = true
-				} else {
-					answered[b.ToolUseID] = true
-				}
-			}
-			if !results {
-				// A prompt given as blocks (text, an image): a person's
-				// turn, so nothing before it is pending.
+			if isText || !noteResults(blocks, answered, interrupted) {
+				// A person's prompt, as a string or as blocks (text, an
+				// image): nothing before it is pending.
 				return nil, true
 			}
 		}
 	}
 	return nil, !cut
+}
+
+// noteResults notes each tool result among blocks against its call id, as an
+// answer or, when it is only the interrupted marker, as no answer. It reports
+// whether blocks held a result: a user line without one is a person's prompt.
+func noteResults(blocks []callBlock, answered, interrupted map[string]bool) bool {
+	results := false
+	for _, b := range blocks {
+		if b.Type != "tool_result" || b.ToolUseID == "" {
+			continue
+		}
+		results = true
+		if b.IsError && isInterruptedMarker(b.Content) {
+			interrupted[b.ToolUseID] = true
+		} else {
+			answered[b.ToolUseID] = true
+		}
+	}
+	return results
 }
 
 // mainChainLine decodes a transcript line that is a main-chain turn line: a user
@@ -196,12 +201,17 @@ func toolCalls(blocks []callBlock) []PendingCall {
 }
 
 // replyCalls gathers the calls of one reply: last are those of its last
-// line, and earlier the tail's lines before it, walked back while they are
-// assistant lines of the same message id. Claude Code writes each block of a
-// reply as its own line, so parallel calls sit on lines of their own. A reply
-// with no message id is its last line alone. known is false when the walk
-// runs off the start of a cut tail, where more of the reply may lie.
-func replyCalls(earlier [][]byte, msgID string, last []PendingCall, cut bool) (calls []PendingCall, known bool) {
+// line, and earlier the tail's lines before it, walked back to the first
+// line that isn't the reply's. Claude Code writes each block of a reply as
+// its own line, so parallel calls sit on lines of their own, and a call that
+// runs while the reply is still streaming has its result written between
+// them: the walk passes over such a result line, noting its answers in
+// answered and interrupted as pendingCalls does, and over lines Claude Code
+// wrote itself. It stops at an assistant line of another message id and at a
+// person's prompt. A reply with no message id is its last line alone. known
+// is false when the walk runs off the start of a cut tail, where more of the
+// reply may lie.
+func replyCalls(earlier [][]byte, msgID string, last []PendingCall, cut bool, answered, interrupted map[string]bool) (calls []PendingCall, known bool) {
 	calls = last
 	if msgID == "" {
 		return calls, true
@@ -211,11 +221,17 @@ func replyCalls(earlier [][]byte, msgID string, last []PendingCall, cut bool) (c
 		if !ok {
 			continue
 		}
-		if l.Type != "assistant" || l.Message.ID != msgID {
+		blocks, isText := contentBlocks(l.Message.Content)
+		switch {
+		case l.Type == "assistant" && l.Message.Model == syntheticModel:
+			continue
+		case l.Type == "assistant" && l.Message.ID == msgID:
+			calls = append(toolCalls(blocks), calls...)
+		case l.Type == "user" && !isText && noteResults(blocks, answered, interrupted):
+			continue
+		default:
 			return calls, true
 		}
-		blocks, _ := contentBlocks(l.Message.Content)
-		calls = append(toolCalls(blocks), calls...)
 	}
 	return calls, !cut
 }

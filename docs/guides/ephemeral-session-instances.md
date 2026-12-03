@@ -1134,8 +1134,10 @@ flag passes it, `--interrupt` included, when:
 - the transcript can't be read, or the last 64 KiB retask reads don't reach
   back to the last turn's calls (one very long line, or results long enough
   to push the calls out of it). Claude Code writes each block of a reply as
-  its own line, so retask gathers a reply's parallel calls from all of its
-  lines, and one answered call doesn't hide another still waiting;
+  its own line, and writes the result of a call that ran while the reply
+  streamed between them, so retask gathers a reply's parallel calls from all
+  of its lines, past those results, and one answered call doesn't hide
+  another still waiting;
 - the stop note says niwa stopped the worker while it was waiting for an
   answer or attached;
 - the job state holds `needs` or a `block`, or reads `blocked`, or the

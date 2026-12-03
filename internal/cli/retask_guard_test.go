@@ -137,6 +137,20 @@ func TestRetaskRefusesAPersonPrompt(t *testing.T) {
 			why:  "no stop of niwa's names",
 		},
 		{
+			// A call that ran while the reply streamed has its result
+			// written between the reply's lines: the walk goes on past it
+			// to the call still waiting on approval.
+			name: "a call behind a sibling's result written inside the reply",
+			lines: []string{tUserPrompt("first task"),
+				tReplyCall("msg_1", "toolu_perm", "Bash", map[string]any{}),
+				tReplyCall("msg_1", "toolu_read", "Read", map[string]any{}),
+				tToolResult("toolu_read", "ok"),
+				tReplyCall("msg_1", "toolu_read2", "Read", map[string]any{}),
+				tToolResult("toolu_read2", "ok")},
+			note: &workspace.StopNote{SessionID: resumeTestSessionID, PendingCallIDs: []string{"toolu_read2"}, PriorClass: stopPriorBusy},
+			why:  "no stop of niwa's names",
+		},
+		{
 			// A last line longer than the part read leaves the turn
 			// unknown, never "nothing pending".
 			name: "a last line longer than the part of the transcript read",

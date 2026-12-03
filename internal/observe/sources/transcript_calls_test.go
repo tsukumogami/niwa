@@ -93,6 +93,15 @@ func TestReadPendingCalls(t *testing.T) {
 		{"a reply's thinking line shares its id", []string{cPrompt("go"),
 			cl(map[string]any{"type": "assistant", "message": map[string]any{"id": "msg_1", "model": m, "content": []any{map[string]any{"type": "thinking", "thinking": "..."}}}}),
 			cReply("msg_1", "t1", "Bash", nil), cReply("msg_1", "t2", "Read", nil), cResult("t2", false, "ok")}, "t1:Bash"},
+		// Claude Code writes a result inside the reply when a call runs while
+		// the reply streams: the call before it is still the reply's.
+		{"a sibling's result written inside the reply", []string{cPrompt("go"),
+			cReply("msg_1", "t1", "Bash", nil), cReply("msg_1", "t2", "Read", nil), cResult("t2", false, "ok"),
+			cReply("msg_1", "t3", "Read", nil), cResult("t3", false, "ok")}, "t1:Bash"},
+		{"results inside the reply answer its calls", []string{cPrompt("go"),
+			cReply("msg_1", "t1", "Read", nil), cResult("t1", false, "ok"), cReply("msg_1", "t2", "Read", nil)}, "t2:Read"},
+		{"a person's prompt inside the walk ends the reply", []string{
+			cReply("msg_1", "t0", "Bash", nil), cPrompt("go"), cReply("msg_1", "t1", "Read", nil)}, "t1:Read"},
 		{"an earlier reply's calls are not this reply's", []string{cPrompt("go"),
 			cReply("msg_0", "t0", "Bash", nil), cResult("t0", false, "ok"), cReply("msg_1", "t1", "Read", nil)}, "t1:Read"},
 		{"a meta line is passed over", []string{cCalls(m, false, [2]string{"t1", "Bash"}),
