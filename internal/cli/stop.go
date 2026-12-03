@@ -12,6 +12,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -170,9 +171,11 @@ func stopCommand(ctx context.Context, out io.Writer, jsonOut bool, args []string
 // issued; any other is stopped with claude stop under the instance's lock,
 // and the stop counts once Claude Code's listing shows it.
 //
-// Unlike retask it reads no profile, permission policy, saved options or
-// transcript, and it stops a session in any activity, a busy one or one
-// waiting for an answer included.
+// Unlike retask it reads no profile, permission policy or saved options, and
+// it stops a session in any activity, a busy one or one waiting for an answer
+// included. Before the stop it writes the session's stop note (noteStop),
+// which reads the transcript's unanswered calls, so a later retask can tell
+// the calls this stop cut from a prompt a person was asked.
 func stopSession(ctx context.Context, c sessionCandidate, target string) (stopOutcome, error) {
 	refuse := func(state, format string, args ...any) (stopOutcome, error) {
 		return stopOutcome{}, workerRefuse(verbStop, target, state, format, args...)
@@ -313,6 +316,13 @@ func stopSession(ctx context.Context, c sessionCandidate, target string) (stopOu
 		return refuse(retaskStateUnknown, "Claude Code's listing and job state for session %s don't say what it is doing", c.SessionID)
 	}
 
+	// The stop note, before the stop: which calls niwa's own stop cuts, and
+	// what the session was doing, so a later retask can tell them from a
+	// prompt a person was asked.
+	transcript := sessionattach.TranscriptPath(userHomeDir(), c.InstancePath, c.SessionID)
+	if err := noteStop(c.WorkspaceRoot, transcript, c.SessionID, prior); err != nil {
+		return refuse(retaskStateUnknown, "the stop note for session %s couldn't be written (%v), and a later retask needs it to tell niwa's stop from a person's prompt, so niwa didn't stop it", c.SessionID, err)
+	}
 	if err := stopSessionFunc(ctx, c.ShortID); err != nil {
 		return refuse(retaskStopFailed, "claude stop %s failed (%v)", c.ShortID, err)
 	}

@@ -71,6 +71,35 @@ func (rf *retaskFixture) writeTranscriptLines(t *testing.T, lines ...string) {
 	}
 }
 
+// setJobFields merges fields into the worker's job state, as Claude Code
+// would have left them.
+func (rf *retaskFixture) setJobFields(t *testing.T, fields map[string]any) {
+	t.Helper()
+	p := filepath.Join(rf.home, ".claude", "jobs", retaskTestShort, "state.json")
+	data, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := map[string]any{}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range fields {
+		doc[k] = v
+	}
+	if err := rf.stub.WriteJobState(retaskTestShort, doc); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// askText is the text of the question a needsAsk carries in these tests; no
+// output may hold it.
+const askText = "Which of the two schemas should the migration keep?"
+
+// withNeedsAsk is the needsAsk a worker that asked a question in prose and
+// was then stopped keeps in its job state (measured on Claude Code 2.1.335).
+var withNeedsAsk = map[string]any{"needsAsk": map[string]any{"id": "ask-1", "text": askText}}
+
 // stoppedWorker is the setup of a worker niwa stop left: listed, no process,
 // job state stopped.
 func stoppedWorker(_ *retaskFixture, s *retaskSetup) {

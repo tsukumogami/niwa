@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -47,7 +48,16 @@ func TestMain(m *testing.M) {
 	// launch directory, which the worktree hooks anchor on. Tests that want an
 	// anchor set it themselves.
 	os.Unsetenv("CLAUDE_PROJECT_DIR")
+	// Retask's question read runs koto. No unit test reaches the host's koto
+	// store: the read finds nothing open unless a test sets its own.
+	personQuestionsFunc = noPersonQuestions
 	os.Exit(runWithAgentStubs(m))
+}
+
+// noPersonQuestions is the question read every unit test gets by default:
+// one position read, nothing open.
+func noPersonQuestions(context.Context, string, string) (personQuestions, error) {
+	return personQuestions{Positions: 1}, nil
 }
 
 // observerSpawns records each home the stubbed spawnObserver was asked to

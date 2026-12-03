@@ -1,0 +1,127 @@
+package cli
+
+import (
+	"fmt"
+	"slices"
+
+	"github.com/tsukumogami/niwa/internal/observe/sources"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+// The person-prompt guard. Retask hands a worker its next task only when no
+// person is being asked something: a permission prompt, a plan to approve, a
+// question the worker put to its owner. Claude Code's job state says so
+// while the session runs (block, needs, a blocked state or tempo, a row
+// status of waiting), but a stop clears all of it (measured on Claude Code
+// 2.1.335): after the stop, the transcript is what's left, ending on the
+// call that waited. So the guard reads the transcript too, and tells a call
+// niwa's own stop cut from one a person was asked about by the stop note
+// niwa writes before it stops a worker. No flag passes the guard.
+
+// personPromptTools are the tool calls that wait on a person by what they
+// are: a question for the owner and a plan to approve. One left unanswered
+// refuses whatever a stop note says.
+var personPromptTools = []string{"AskUserQuestion", "ExitPlanMode"}
+
+// stopNotePriorRefuses are the prior classes of a stop note that refuse: the
+// session was waiting on a person, or a person was attached to it, when niwa
+// stopped it.
+var stopNotePriorRefuses = []string{stopPriorAwaitingInput, stopPriorAttached}
+
+// readPendingCallsFunc reads the calls a transcript's last turn left
+// unanswered. A seam so a test can make the read fail.
+var readPendingCallsFunc = sources.ReadPendingCalls
+
+// promptGuard is the guard's verdict: "" when no person is being asked, or
+// the reason retask refuses with awaiting-input.
+type promptGuard struct {
+	refuse string
+	// pending are the transcript's unanswered calls, which the stop note
+	// retask writes names.
+	pending []sources.PendingCall
+}
+
+// guardTranscript judges the transcript's unanswered calls for a worker in
+// state. A call to a person-prompt tool refuses in every state. For a
+// stopped worker every other unanswered call must be one a stop note for
+// this session names, and the note must not say the session was waiting on
+// a person or attached. For a live worker those calls are the turn in
+// progress, which the job state's own signals judge, and retask's stop
+// note will name them.
+func guardTranscript(root, sessionID, transcript string, state workerState) promptGuard {
+	pending, err := readPendingCallsFunc(transcript)
+	if err != nil {
+		return promptGuard{refuse: fmt.Sprintf("its transcript can't be read to tell whether a person is being asked (%v)", err)}
+	}
+	for _, c := range pending {
+		if slices.Contains(personPromptTools, c.Name) {
+			return promptGuard{refuse: fmt.Sprintf("its transcript ends on an unanswered %s call, which waits on a person", c.Name), pending: pending}
+		}
+	}
+	if state != stoppedWithEntry || len(pending) == 0 {
+		return promptGuard{pending: pending}
+	}
+	note, err := workspace.ReadStopNote(root, sessionID)
+	if err != nil {
+		return promptGuard{refuse: "its transcript ends on an unanswered tool call that no stop of niwa's names, so it may be waiting on a person's approval", pending: pending}
+	}
+	if slices.Contains(stopNotePriorRefuses, note.PriorClass) {
+		return promptGuard{refuse: fmt.Sprintf("niwa stopped it while it was %s", note.PriorClass), pending: pending}
+	}
+	for _, c := range pending {
+		if !slices.Contains(note.PendingCallIDs, c.ID) {
+			return promptGuard{refuse: "its transcript ends on an unanswered tool call that no stop of niwa's names, so it may be waiting on a person's approval", pending: pending}
+		}
+	}
+	return promptGuard{pending: pending}
+}
+
+// writeStopNoteFunc writes a stop note; a seam so a test can make the write
+// fail.
+var writeStopNoteFunc = workspace.WriteStopNote
+
+// noteStop writes the stop note for sessionID under root just before niwa
+// stops it: the calls its transcript's last turn leaves unanswered now, and
+// prior, what the session was doing. The transcript is read at this moment,
+// not when the guard ran, since a busy worker's turn moves on in between. A
+// transcript that can't be read leaves the note naming no call, so a call
+// found there later refuses. A call the worker makes after this read and
+// before the stop lands isn't named either, and refuses the same way.
+func noteStop(root, transcript, sessionID, prior string) error {
+	calls, _ := readPendingCallsFunc(transcript)
+	return writeStopNoteFunc(root, workspace.StopNote{
+		SessionID:      sessionID,
+		PendingCallIDs: pendingIDs(calls),
+		PriorClass:     prior,
+	})
+}
+
+// pendingIDs are the ids of calls.
+func pendingIDs(calls []sources.PendingCall) []string {
+	out := make([]string, 0, len(calls))
+	for _, c := range calls {
+		out = append(out, c.ID)
+	}
+	return out
+}
+
+// awaitingInputText is the text of an awaiting-input refusal: why, when it
+// isn't Claude Code's own job state or listing that said so, and the way a
+// person answers it.
+func awaitingInputText(sessionID, shortID, why string) string {
+	if why == "" {
+		return fmt.Sprintf("session %s is waiting for an answer; attach to it with claude attach %s", sessionID, shortID)
+	}
+	return fmt.Sprintf("session %s is waiting for an answer (%s); attach to it with claude attach %s", sessionID, why, shortID)
+}
+
+// questionsRefusalText is the text of an awaiting-input refusal from the koto
+// question read: an open person question, or a read that didn't finish.
+func questionsRefusalText(sessionID, shortID string, q personQuestions, err error) string {
+	if err != nil {
+		return fmt.Sprintf("%s, so retask can't tell whether session %s waits on a person. Retry; to check by hand, run /shirabe:pending, or attach with claude attach %s",
+			questionRefusalReason(err), sessionID, shortID)
+	}
+	return fmt.Sprintf("session %s has %d open question(s) addressed to a person in its koto workflows; answer them with /shirabe:pending, or attach with claude attach %s",
+		sessionID, q.Open, shortID)
+}

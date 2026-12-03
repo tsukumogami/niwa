@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -105,7 +106,7 @@ func TestObserveWorkerActivity(t *testing.T) {
 		{"busy by the listing status over an idle job state", "busy", jobState{State: "done", Tempo: "idle"}, activityBusy},
 		{"awaiting input before the listing status", "busy", jobState{State: "done", Tempo: "idle", Needs: "an answer"}, activityAwaitingInput},
 		{"attached", "", jobState{State: "blocked", Tempo: "idle"}, activityAttached},
-		{"a status that is neither busy nor idle", "waiting", jobState{State: "working", Tempo: "active"}, activityUnknownStatus},
+		{"a status that is neither busy nor idle", "compacting", jobState{State: "working", Tempo: "active"}, activityUnknownStatus},
 		{"a job state that reads as nothing known", "", jobState{State: "done"}, activityUnrecognized},
 	}
 	for _, tc := range cases {
@@ -175,14 +176,29 @@ func TestObserveWorkerStrays(t *testing.T) {
 func observeTestRun(t *testing.T, inst string, interrupt bool) (*retaskRun, string) {
 	t.Helper()
 	jobs := t.TempDir()
+	root := t.TempDir()
 	r := &retaskRun{
 		ctx:     context.Background(),
-		v:       workerView{SessionID: observeTestSID, ShortID: observeTestShort, InstancePath: inst},
+		v:       workerView{SessionID: observeTestSID, ShortID: observeTestShort, InstancePath: inst, Root: root},
 		c:       retaskCaller{Kind: retaskCallerCLI, Interrupt: interrupt},
 		target:  observeTestTarget,
 		jobsDir: jobs,
+		// A transcript whose last turn ended cleanly, so the person-prompt
+		// guard passes unless a test writes another.
+		transcript: writeObserveTranscript(t, tAssistantEnd("claude-opus-5-5")),
 	}
 	return r, jobs
+}
+
+// writeObserveTranscript writes lines as a transcript in a fresh directory
+// and returns its path.
+func writeObserveTranscript(t *testing.T, lines ...string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), observeTestSID+".jsonl")
+	if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
 
 // writeObserveJob writes body as the observed session's job state in jobs.
@@ -299,10 +315,26 @@ func TestRetaskClassifyRefusals(t *testing.T) {
 		},
 		{
 			name:   "unknown status before busy",
-			rows:   []claudeSessionRow{listed(short, 42, "waiting")},
+			rows:   []claudeSessionRow{listed(short, 42, "compacting")},
 			job:    busy,
 			state:  retaskStateUnknown,
-			detail: fmt.Sprintf("Claude Code reports session %s as %s, which retask doesn't act on", sid, `"waiting"`),
+			detail: fmt.Sprintf("Claude Code reports session %s as %s, which retask doesn't act on", sid, `"compacting"`),
+		},
+		{
+			// Claude Code lists a session waiting on a person's answer as
+			// waiting, whatever its job state says.
+			name:   "a waiting row is awaiting input",
+			rows:   []claudeSessionRow{listed(short, 42, "waiting")},
+			job:    busy,
+			state:  retaskAwaitingInput,
+			detail: fmt.Sprintf("session %s is waiting for an answer; attach to it with claude attach %s", sid, short),
+		},
+		{
+			name:   "a waiting row with an idle job state is awaiting input",
+			rows:   []claudeSessionRow{listed(short, 42, "waiting")},
+			job:    idle,
+			state:  retaskAwaitingInput,
+			detail: fmt.Sprintf("session %s is waiting for an answer; attach to it with claude attach %s", sid, short),
 		},
 		{
 			name:   "a job state that doesn't read as idle",
@@ -402,12 +434,14 @@ func TestRetaskClassifyActedStates(t *testing.T) {
 }
 
 // TestObserveWorkerStoppedJobState checks that a job state reading stopped is
-// observed as stopped, while retask still refuses that worker as it always
-// has.
+// observed as stopped, and that retask classifies a worker stopped in place,
+// with no live process, as one to wake (niwa#602): the job state Claude Code
+// leaves after a stop (state stopped, tempo idle) is no longer refused as
+// state-unknown.
 func TestObserveWorkerStoppedJobState(t *testing.T) {
 	inst := observeTestInstance(t)
 	r, jobs := observeTestRun(t, inst, false)
-	writeObserveJob(t, jobs, observeJobBody(`"state":"stopped"`))
+	writeObserveJob(t, jobs, observeJobBody(`"state":"stopped","tempo":"idle"`))
 	rows := []claudeSessionRow{{ID: observeTestShort, SessionID: observeTestSID}}
 
 	js, err := readJobStateChecked(jobs, observeTestSID)
@@ -416,6 +450,22 @@ func TestObserveWorkerStoppedJobState(t *testing.T) {
 		t.Fatalf("observation = %+v, want a readable job state that reads stopped", obs)
 	}
 
+	snap, _, cerr := r.classify(rows)
+	if cerr != nil {
+		t.Fatalf("classify: %v", cerr)
+	}
+	if snap.State != stoppedWithEntry {
+		t.Errorf("state = %s, want %s", snap.State, stoppedWithEntry)
+	}
+}
+
+// TestObserveWorkerStoppedJobStateWithProcess checks that a job state reading
+// stopped while the listing still shows a live process is not taken for a
+// worker stopped in place: the stop hasn't settled, so retask refuses.
+func TestObserveWorkerStoppedJobStateWithProcess(t *testing.T) {
+	r, jobs := observeTestRun(t, observeTestInstance(t), false)
+	writeObserveJob(t, jobs, observeJobBody(`"state":"stopped","tempo":"idle"`))
+	rows := []claudeSessionRow{{ID: observeTestShort, SessionID: observeTestSID, PID: 42}}
 	_, _, cerr := r.classify(rows)
 	assertRetaskRefusal(t, cerr, retaskStateUnknown, fmt.Sprintf("the job state of session %s doesn't read as idle", observeTestSID))
 }

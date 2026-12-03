@@ -126,13 +126,14 @@ func observeWorker(rows []claudeSessionRow, js jobStateRead, m workspace.Session
 }
 
 // activityOf reads a worker's activity from its listing status and its job
-// state. A pending question in the job state comes first. The listing's own
-// status counts on its own after that: a worker Claude Code reports busy is
-// busy even when its job state reads idle, and a status other than busy or
+// state. A pending question in the job state comes first, and a row Claude
+// Code lists as waiting (on a person's answer) reads the same. The listing's
+// own status counts on its own after that: a worker Claude Code reports busy
+// is busy even when its job state reads idle, and a status other than busy or
 // idle is reported as such. Only an empty or idle status leaves the answer to
 // the job state's classifier.
 func activityOf(status string, act watch.JobActivity) workerActivity {
-	if act.AwaitingInput {
+	if act.AwaitingInput || status == "waiting" {
 		return activityAwaitingInput
 	}
 	switch {

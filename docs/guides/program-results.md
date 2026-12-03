@@ -181,6 +181,7 @@ it.
 | `schema` | `niwa.retask/v1` |
 | `session` | The worker that took the follow-up |
 | `stopped_first` | `true` when niwa stopped the worker before handing it the follow-up |
+| `open_ask` | `true` when the worker's job state still held a question it had asked in its last turn (Claude Code's `needsAsk`), so the follow-up went to it as the answer; the question's text is never included |
 
 Only a delivered retask prints it, in place of the `Retasked session` line,
 the `instance:` line and the re-entry hints. A refusal prints
@@ -778,7 +779,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `transcript-gone` | retask, resume | The session's transcript is gone |
 | `job-entry-gone` | retask | Claude Code no longer lists the session |
 | `state-unknown` | retask, resume, stop, cleanup | niwa can't tell what state the session is in |
-| `awaiting-input` | retask | The worker is waiting for an answer |
+| `awaiting-input` | retask | The worker is, or may be, waiting for a person's answer |
 | `busy` | retask | The worker is in the middle of a turn |
 | `policy-tightened` | retask, resume | The recorded permission mode is looser than the one current policy gives a new dispatch, or the current policy's mode can't be ordered against it |
 | `options-drift` | retask | The options Claude Code saved for the job differ from the launch record |

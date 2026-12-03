@@ -25,6 +25,7 @@ type retaskJSONDoc struct {
 	Schema       string         `json:"schema"`
 	Session      clidoc.Session `json:"session"`
 	StoppedFirst bool           `json:"stopped_first"`
+	OpenAsk      bool           `json:"open_ask"`
 }
 
 // wantRetaskReason is the reason a case's refusal document carries: its
@@ -44,13 +45,22 @@ func TestRetaskJSONDelivered(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		mod     func(*retaskFixture, *retaskSetup)
+		job     map[string]any
 		stopped bool
+		openAsk bool
 	}{
-		{"live idle worker", nil, true},
-		{"stopped worker", func(_ *retaskFixture, s *retaskSetup) { s.Session.Alive = false }, false},
+		{"live idle worker", nil, nil, true, false},
+		{"stopped worker", func(_ *retaskFixture, s *retaskSetup) { s.Session.Alive = false }, nil, false, false},
+		{"worker niwa stop left", stoppedWorker, nil, false, false},
+		// A question put in prose stays answerable by the follow-up, and the
+		// document says one was open without carrying its text.
+		{"stopped worker with needsAsk", stoppedWorker, withNeedsAsk, false, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			rf := newRetaskFixture(t, c.mod)
+			if c.job != nil {
+				rf.setJobFields(t, c.job)
+			}
 			stdout, stderr, code, err := runRetaskCommandLine(t, []string{"--" + retaskJSONFlag, resumeTestInstance, retaskTestPrompt})
 			if err != nil || code != 0 {
 				t.Fatalf("retask --json: exit %d, %v\nstderr:\n%s", code, err, stderr)
@@ -74,8 +84,11 @@ func TestRetaskJSONDelivered(t *testing.T) {
 			if err := json.Unmarshal([]byte(stdout), &raw); err != nil {
 				t.Fatalf("decode: %v\n%s", err, stdout)
 			}
-			if keys := slices.Sorted(maps.Keys(raw)); !slices.Equal(keys, []string{"schema", "session", "stopped_first"}) {
-				t.Errorf("document members %q, want schema, session and stopped_first", keys)
+			if keys := slices.Sorted(maps.Keys(raw)); !slices.Equal(keys, []string{"open_ask", "schema", "session", "stopped_first"}) {
+				t.Errorf("document members %q, want open_ask, schema, session and stopped_first", keys)
+			}
+			if strings.Contains(stdout, askText) || strings.Contains(stderr, askText) {
+				t.Errorf("the output carries the question's text:\n%s%s", stdout, stderr)
 			}
 			var doc retaskJSONDoc
 			if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
@@ -97,13 +110,16 @@ func TestRetaskJSONDelivered(t *testing.T) {
 			if doc.StoppedFirst != c.stopped {
 				t.Errorf("stopped_first = %v, want %v", doc.StoppedFirst, c.stopped)
 			}
+			if doc.OpenAsk != c.openAsk {
+				t.Errorf("open_ask = %v, want %v", doc.OpenAsk, c.openAsk)
+			}
 		})
 	}
 }
 
 func TestRetaskJSONRefusals(t *testing.T) {
 	for _, c := range retaskGoldenCases() {
-		if c.name == "delivered" {
+		if c.delivered() {
 			continue
 		}
 		t.Run(c.name, func(t *testing.T) {
@@ -158,7 +174,7 @@ func TestRetaskJSONRefusals(t *testing.T) {
 func TestRetaskJSONRefusalsCoverEveryWord(t *testing.T) {
 	reasons := map[string]bool{}
 	for _, c := range retaskGoldenCases() {
-		if c.name != "delivered" {
+		if !c.delivered() {
 			reasons[wantRetaskReason(c)] = true
 		}
 	}
