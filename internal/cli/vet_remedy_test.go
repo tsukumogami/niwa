@@ -1,0 +1,96 @@
+package cli
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tsukumogami/niwa/internal/removal"
+)
+
+// longLinkVetFailure runs the real vet, as destroy and cleanup run it, over
+// a job directory holding a link deep enough that the failure's text runs
+// past the 400-byte bound on it, and returns the failure and the way out it
+// names.
+func longLinkVetFailure(t *testing.T) (error, string) {
+	t.Helper()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(base, "home")
+	jobs := filepath.Join(home, ".claude", "jobs")
+	deep := filepath.Join(jobs, "abcdef12", "tmp")
+	for i := 0; i < 6; i++ {
+		deep = filepath.Join(deep, strings.Repeat("d", 60))
+	}
+	if err := os.MkdirAll(deep, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for d := deep; d != base; d = filepath.Dir(d) {
+		if err := os.Chmod(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(deep, "file"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("file", filepath.Join(deep, "link")); err != nil {
+		t.Fatal(err)
+	}
+
+	cc := &claudeCalls{home: home, jobsRoot: jobs}
+	err = vetBeforeRemoval(context.Background(), cc, []claudeSessionRow{{ID: "abcdef12", SessionID: "abcdef12"}})
+	if err == nil {
+		t.Fatal("the vet passed a job directory holding a link")
+	}
+	if len(err.Error()) <= 400 {
+		t.Fatalf("the failure is %d bytes; the test needs one past the 400-byte bound", len(err.Error()))
+	}
+	way := removal.VetRemedy(err)
+	if way == "" || !strings.Contains(way, "claude rm abcdef12") {
+		t.Fatalf("the failure named the way out %q", way)
+	}
+	return err, way
+}
+
+// TestDestroyVetRefusalKeepsTheWayOutPastTheScrubBound: a job directory
+// holding a link deep enough that the vet's failure runs past the 400-byte
+// bound destroy puts on it still stops destroy with the whole way out, after
+// the bounded text.
+func TestDestroyVetRefusalKeepsTheWayOutPastTheScrubBound(t *testing.T) {
+	err, way := longLinkVetFailure(t)
+	got := destroyVetRefusal(err).Error()
+	if !strings.HasPrefix(got, "nothing was destroyed: the job directory of Claude session abcdef12 failed its check: a symbolic link at ") {
+		t.Fatalf("destroy stopped with %q", got)
+	}
+	if !strings.HasSuffix(got, ". "+way) {
+		t.Fatalf("destroy stopped with %q; want it to end with the whole way out %q", got, way)
+	}
+}
+
+// TestCleanupVetRefusalKeepsTheWayOutPastTheScrubBound: the same failure
+// refuses cleanup state-unknown with nothing removed, and the refusal ends
+// with the whole way out, after the bounded text, in both the error and the
+// JSON document.
+func TestCleanupVetRefusalKeepsTheWayOutPastTheScrubBound(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	vetErr, way := longLinkVetFailure(t)
+	f.vetErr = vetErr
+
+	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	wr, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, retaskStateUnknown)
+	if !strings.Contains(wr.Detail, "can't run; nothing was removed. ") {
+		t.Errorf("cleanup refused with %q", wr.Detail)
+	}
+	if !strings.HasSuffix(wr.Detail, ". "+way) {
+		t.Errorf("cleanup refused with %q; want it to end with the whole way out %q", wr.Detail, way)
+	}
+	if !strings.HasSuffix(doc.Detail, ". "+way) {
+		t.Errorf("the refusal document's detail is %q; want it to end with the whole way out %q", doc.Detail, way)
+	}
+	assertCleanupKeptAll(t, f, tgtAlpha)
+}

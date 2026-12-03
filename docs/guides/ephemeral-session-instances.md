@@ -398,13 +398,16 @@ delete follows a link. The job-directory check therefore refuses every
 symbolic link, wherever it points: one inside the job directory (a scratch
 clone of a repository that tracks a link is the usual case), the job
 directory itself, and the jobs root or any directory on the way to it.
-`--force` doesn't skip it. Each of these refusals names the way out. For a
-link inside the job directory: remove what holds it (the scratch clone, say)
-and run the command again, or check where every link points, then run
-`niwa destroy --keep-session` and `claude rm <id>` yourself. For a job
-directory reached through a link: run `niwa destroy --keep-session`, check
-where the link points, then run `claude rm <id>` yourself. The way out is
-printed after the failure's text, never cut off by the bound on it.
+`--force` doesn't skip it. When `niwa destroy` or a worker's cleanup refuses
+on a link, it names the way out. For a link inside the job directory: remove
+what holds it (the scratch clone, say) and run the command again, or check
+where every link points, then run `niwa destroy --keep-session` and
+`claude rm <id>` yourself. For a job directory reached through a link: run
+`niwa destroy --keep-session`, check where the link points, then run
+`claude rm <id>` yourself. The way out is printed after the failure's text,
+never cut off by the bound on it. A reap that the check keeps reports the
+failure without the way out and leaves the instance in place, and
+`niwa destroy` on that instance prints it.
 `docs/decisions/DECISION-jobdir-vet-links-2026-12-03.md` records why.
 
 **The worktrees inside the instance.** Before the rename, the reap reads each

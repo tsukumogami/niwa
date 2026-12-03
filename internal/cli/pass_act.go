@@ -490,7 +490,7 @@ func (a *passActor) lastSessionCheck(t passUnit, chosen []claudeSessionRow) stri
 		}
 	}
 	if err := vetBeforeRemoval(a.ctx, a.claude, remove); err != nil {
-		return err.Error() + vetRemedy(err)
+		return err.Error()
 	}
 	return ""
 }
@@ -553,7 +553,7 @@ func (a *passActor) sessionsToRemove(t passUnit) ([]claudeSessionRow, string) {
 		return nil, refused[0]
 	}
 	if err := vetBeforeRemoval(a.ctx, a.claude, remove); err != nil {
-		return nil, err.Error() + vetRemedy(err)
+		return nil, err.Error()
 	}
 	return remove, ""
 }

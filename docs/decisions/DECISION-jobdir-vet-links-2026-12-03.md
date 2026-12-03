@@ -3,13 +3,15 @@ status: Accepted
 decision: |
   The job-directory vet that runs before every `claude rm` keeps refusing
   every symbolic link, wherever it points: inside the job directory, at the
-  job directory itself, and at the jobs root or on the way to it. Each of
-  those refusals now names the way out, printed after the failure's bounded
-  text. For a link inside the job directory: remove what holds it and run the
-  command again, or check where every link points, then run
-  `niwa destroy --keep-session` and `claude rm <id>`. For a job directory
-  reached through a link: run `niwa destroy --keep-session`, check where the
-  link points, then run `claude rm <id>`.
+  job directory itself, and at the jobs root or on the way to it. When
+  destroy or a worker's cleanup refuses on a link, it now names the way out,
+  printed after the failure's bounded text. For a link inside the job
+  directory: remove what holds it and run the command again, or check where
+  every link points, then run `niwa destroy --keep-session` and
+  `claude rm <id>`. For a job directory reached through a link: run
+  `niwa destroy --keep-session`, check where the link points, then run
+  `claude rm <id>`. A reap the vet keeps leaves the instance for
+  `niwa destroy`, which prints the way out.
 rationale: |
   niwa doesn't delete the job directory. Claude Code does, by its own means,
   and niwa can't see whether that delete follows a link. Refusing every link
@@ -51,9 +53,13 @@ mentioned anywhere near the failure.
 
 The vet keeps refusing every symbolic link, at every level it checks. Each
 link refusal carries a way out (`VetError.Remedy`, read with
-`removal.VetRemedy`). Destroy, cleanup and the reap pass print it after the
+`removal.VetRemedy`). Destroy and a worker's cleanup print it after the
 failure's text, outside the 400-byte bound that text is cut to, so a long path
-can't cut it off.
+can't cut it off. The reap pass keeps its reason as it was. Its reports cut
+kept reasons to 400 and 200 bytes, so a way out added there would be cut off
+on a long path, and showing part of it is worse than showing none. A unit the
+reap keeps stays in place, and `niwa destroy` on that instance prints the way
+out in full.
 
 For a link inside the job directory:
 
