@@ -400,7 +400,13 @@ directory, on the same filesystem: deleting a link to a file removes only
 the link. The check resolves the link on disk, one step at a time, so a
 chain that leaves the job directory at any step is refused. So are a link
 to a directory, a dangling link, an absolute link, and a link to anything
-other than a regular file. A link at the job directory itself, at the jobs
+other than a regular file. The one link that may leave the job directory is
+a PATH shim to a system binary, such as `tmp/bash32/bash -> /bin/bash`: it
+passes when, resolved on disk, it ends at a regular file directly inside
+`/bin`, `/sbin`, `/usr/bin` or `/usr/sbin`, with that file and directory
+owned by root and not writable by group or others. Anything else outside,
+`/usr/local/bin` and `/opt/homebrew/bin` included, is still refused. A link
+at the job directory itself, at the jobs
 root or on any directory on the way to it is always refused. A scratch clone
 of a repository that tracks links is the usual case: one whose links all
 point at its own files passes. `--force` doesn't skip the check. When
@@ -414,7 +420,9 @@ say) and run the command again, or check where the link points, then run
 never cut off by the bound on it. A reap that the check keeps reports the
 failure without the way out and leaves the instance in place, and
 `niwa destroy` on that instance prints it.
-`docs/decisions/DECISION-jobdir-vet-links-2026-12-03.md` records why.
+`docs/decisions/DECISION-jobdir-vet-links-2026-12-03.md` records why, and
+`docs/decisions/DECISION-jobdir-vet-system-binary-links-2026-12-03.md` records
+the system-binary shims.
 
 **The worktrees inside the instance.** Before the rename, the reap reads each
 linked worktree niwa's walk found inside the instance: its repository's

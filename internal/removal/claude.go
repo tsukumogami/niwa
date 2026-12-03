@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -232,8 +233,13 @@ func linkRemedy(place linkPlace, rmID string) string {
 //     jobs root's device. The os.Root fails a chain that leaves the job
 //     directory at any step and an absolute target, so those are refused
 //     with links to directories, dangling links and links to anything else.
-//     The walk never descends through a link: a passed link's target is an
-//     entry of the job directory, which the walk checks on its own;
+//     The one link that leaves the job directory and passes is a PATH shim
+//     to a system binary: its target, resolved on disk, is a regular file
+//     directly inside /bin, /sbin, /usr/bin or /usr/sbin, owned by root
+//     with no group or other write permission, as is that directory
+//     (systemBinary). The walk never descends through a link: a passed
+//     link's target is either an entry of the job directory, which the walk
+//     checks on its own, or such a binary, which claude rm never reaches;
 //   - last, Lstats jobsRoot/<rmID>, the path claude rm acts on, and fails
 //     naming it unless it is the job directory the vet checked (same device
 //     and inode). The file system resolves that name, folding case where the
@@ -268,10 +274,33 @@ type jobDirVet struct {
 	readNames func(dir string, want os.FileInfo) ([]string, error)
 	// openRoot opens the os.Root a link's target is resolved through.
 	openRoot func(dir string) (*os.Root, error)
+	// binDirs are the system binary directories a link may end in when it
+	// leaves the job directory (systemBinaryDirs), matched exactly against
+	// the directory of the link's resolved target.
+	binDirs []string
+	// binOwner is the uid a system binary and its directory must be owned
+	// by: root.
+	binOwner uint32
 }
 
+// systemBinaryDirs is the fixed set of read-only system binary directories
+// a link inside a job directory may end in, for a PATH shim such as
+// tmp/bash32/bash -> /bin/bash. On Linux with a merged /usr, /bin and /sbin
+// are links to /usr/bin and /usr/sbin, and a target resolves into those.
+// Package-manager directories (/usr/local/bin, /opt/homebrew/bin) are left
+// out on purpose: the person can write to them.
+var systemBinaryDirs = []string{"/bin", "/sbin", "/usr/bin", "/usr/sbin"}
+
 func defaultJobDirVet() jobDirVet {
-	return jobDirVet{lstat: os.Lstat, ids: statIDs, uid: uint32(os.Getuid()), readNames: vetDirNames, openRoot: os.OpenRoot}
+	return jobDirVet{
+		lstat:     os.Lstat,
+		ids:       statIDs,
+		uid:       uint32(os.Getuid()),
+		readNames: vetDirNames,
+		openRoot:  os.OpenRoot,
+		binDirs:   systemBinaryDirs,
+		binOwner:  0,
+	}
 }
 
 // statIDs reads the owner's uid and the device from a stat result.
@@ -523,6 +552,10 @@ func (v jobDirVet) walk(ctx context.Context, root *os.Root, jobDir, dir string, 
 // device. root.Stat follows the link and every link after it on disk, and
 // fails on a chain that leaves jobDir at any step and on an absolute
 // target, so a lexical join never stands in for where the link ends.
+//
+// A link root.Stat can't resolve passes in one more case: it ends at a
+// system binary (systemBinary). Everything else it can't resolve fails as
+// before.
 func (v jobDirVet) vetLink(root *os.Root, jobDir, p string, rootDev uint64) error {
 	rel, err := filepath.Rel(jobDir, p)
 	if err != nil {
@@ -530,6 +563,9 @@ func (v jobDirVet) vetLink(root *os.Root, jobDir, p string, rootDev uint64) erro
 	}
 	target, err := root.Stat(rel)
 	if err != nil {
+		if v.systemBinary(p) {
+			return nil
+		}
 		return vetLinkFail(linkInJobDir, p, "a symbolic link at %s, which doesn't end at a file inside the job directory: %s", p, errText(err))
 	}
 	tmode := target.Mode()
@@ -548,6 +584,54 @@ func (v jobDirVet) vetLink(root *os.Root, jobDir, p string, rootDev uint64) erro
 		return vetLinkFail(linkInJobDir, p, "a symbolic link at %s to a file on another filesystem", p)
 	}
 	return nil
+}
+
+// systemBinary reports whether the link at p ends, resolved on disk, at a
+// regular file directly inside one of v.binDirs, with that file and that
+// directory each owned by v.binOwner and not writable by group or others.
+// This is a PATH shim such as tmp/bash32/bash -> /bin/bash.
+//
+// The match is made on the fully resolved path, never on the link's text or
+// on a hop in between: filepath.EvalSymlinks follows every link in the chain
+// and cleans the result, so /bin/../etc/x is judged where it ends, and the
+// directory must equal a member of the set exactly, so /binx/x and a file
+// in a subdirectory of /bin don't match. The owner and mode are read with
+// Lstat on that final file and directory, and a directory that is itself a
+// link at that point fails. A dangling link, a link to a directory, and a
+// link to anything but a regular file all fail. Every failure falls back to
+// the refusal vetLink gives today.
+//
+// Accepting such a link is safe for the same reason a link to a file inside
+// is: removing a link removes only the link, and a recursive delete never
+// descends through one, so claude rm never reaches the binary.
+func (v jobDirVet) systemBinary(p string) bool {
+	if len(v.binDirs) == 0 {
+		return false
+	}
+	resolved, err := filepath.EvalSymlinks(p)
+	if err != nil || !filepath.IsAbs(resolved) {
+		return false
+	}
+	dir := filepath.Dir(resolved)
+	if !slices.Contains(v.binDirs, dir) {
+		return false
+	}
+	dirInfo, err := v.lstat(dir)
+	if err != nil || !dirInfo.IsDir() || !v.systemOwned(dirInfo) {
+		return false
+	}
+	info, err := v.lstat(resolved)
+	if err != nil || !info.Mode().IsRegular() || !v.systemOwned(info) {
+		return false
+	}
+	return true
+}
+
+// systemOwned reports whether info is owned by v.binOwner and not writable
+// by group or others.
+func (v jobDirVet) systemOwned(info os.FileInfo) bool {
+	uid, _, ok := v.ids(info)
+	return ok && uid == v.binOwner && info.Mode().Perm()&0o022 == 0
 }
 
 // entryKind names what a non-regular, non-directory entry is.
