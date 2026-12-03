@@ -4,11 +4,11 @@ status: Active
 execution_mode: multi-pr
 split_mode_source: flag
 split_rationale: |
-  Hard Constraint. Step 7's accuracy check reads the record a released
+  Hard Constraint. Step 8's accuracy check reads the record a released
   watcher writes on real hosts over the days it takes to collect 200
-  classified stops per host, so the code from steps 1 to 6 must be merged
-  and released before step 7 can run. Step 7 can't share a pull request
-  with steps 1 to 6, so the plan can't land as one pull request.
+  classified stops per host, so the code from steps 1 to 7 must be merged
+  and released before step 8 can run. Step 8 can't share a pull request
+  with steps 1 to 7, so the plan can't land as one pull request.
   Steps 1 to 6 are split from one another on Incremental Value: each lands
   behaviour a person can use on its own (one watcher and its log, finished
   by removal's test, every stop class, restart after a kill, a bounded
@@ -17,7 +17,7 @@ split_rationale: |
 tracking_level: none
 upstream: docs/designs/DESIGN-session-watcher.md
 milestone: "Session watcher observes and records"
-step_count: 7
+step_count: 8
 ---
 
 # PLAN: session-watcher
@@ -52,8 +52,9 @@ Each later step adds one behaviour on top. Step 2 brings in removal's shared
 liveness verdict, so finished means what reap means by it. Step 3 adds every
 stop class and the single class-to-state table. Step 4 adds restart after a
 kill and the watcher's own exit. Step 5 bounds the record. Step 6 adds
-corrections, planted cases and the summary. Step 7 is the accuracy check on
-real hosts.
+corrections, planted cases and the summary. Step 7, added later, records
+every session on the host that waits on a person, dispatched or not; it
+lands with steps 5 and 6. Step 8 is the accuracy check on real hosts.
 
 ## Steps
 
@@ -371,12 +372,154 @@ files, with no network.
 **Complexity**: testable
 
 ### Step 5: the record keeps thirty days of stops within its size bound
-Day files stay under 64 MiB per host with thirty days of stops kept, and `niwa observe log` filters by session id and by time.
+
+**Goal**: The record and everything beside it stay under 64 MiB per host
+while every stop, correction and planted case of the last thirty days is
+kept. The watcher prunes once when it takes the lock and again on the first
+pass of each new UTC day. Day files older than thirty days go. If the
+directory is still over the bound, the oldest day files are compacted, one
+at a time, by dropping their pass lines and keeping every session line,
+written to a temporary file and renamed over the day file. The
+corrections and planted files count toward the bound and are never
+dropped. `niwa observe log` gains `--since` and `--until` beside its session
+filter.
+
+**Acceptance Criteria**:
+
+- [ ] A day file older than thirty days is deleted at the next prune, and a
+  file inside the window is kept.
+- [ ] With the record over 64 MiB, a prune compacts the oldest day files
+  until the total is under the bound. A compacted file holds every session
+  line it held before, in order, and no pass line, so the stops the summary
+  counts from it are unchanged (a test counts them before and after).
+- [ ] A torn last line is never rewritten by compaction: the compacted file
+  holds only the valid lines, and a file whose temporary copy can't be
+  written is left as it was, with the reason in the watcher's own log.
+- [ ] `niwa observe log --since <time> --until <time>` prints only the pass
+  entries in that span, and combines with `--session`. A time that doesn't
+  parse is refused with a message naming the accepted forms (RFC 3339, or
+  a date).
+
+**Check**: `go test ./internal/observe/... ./internal/cli/...`; the prune
+and compaction tests write day files with set times and sizes into a temp
+home.
+
+**Dependencies**: Step 1
+
+**Files**: `internal/observe/retention.go`, `internal/observe/record.go`,
+`internal/observe/watcher.go`, `internal/observe/log.go`,
+`internal/cli/observe.go`, `docs/guides/session-watcher.md`
+
+**Type**: code
+
+**Complexity**: testable
 
 ### Step 6: people correct the record and plant cases, and the summary scores it
-`niwa observe correct` and `niwa observe plant` record corrections and planted cases, and `niwa observe summary` reports the four accuracy conditions.
 
-### Step 7: each host passes the accuracy check
+**Goal**: A person can mark a stop as wrongly classed and register a planted
+case, and `niwa observe summary` reports the four accuracy conditions from
+the record. `niwa observe correct <session> --at <time> --class <class>`
+names a stop entry by its session and the time of its session line and the
+class the person says is right. It's refused when no stop entry has that
+session and time, or the class isn't in the table. `niwa observe plant
+<session> --class <class>` registers a planted case. Both append one line
+to `corrections.jsonl` or `planted.jsonl` beside the record, through the same
+private-file checks the record uses. The watcher never writes either file.
+`niwa observe summary` (and `--json`) counts stops by PRD R9a from the
+session lines of dispatched sessions, skipping `listing-unreadable` lines.
+It prints the number of stops, the can't-tell count and share, the
+corrected count and share, each planted case with the class it should get
+and the class its first stop got (or "no stop recorded yet"), and whether
+each of the four conditions holds.
+
+**Acceptance Criteria**:
+
+- [ ] `niwa observe correct` on a recorded stop appends one correction line
+  naming the session, the stop's time, the recorded class and the corrected
+  class. The same command on a time that isn't a stop of that session, or
+  with an unknown class, is refused, and nothing is written.
+- [ ] `niwa observe plant` appends one planted line; the summary lists the
+  case with the class it should get and the class it got.
+- [ ] The summary counts a stop once per leaving of working, under the class
+  of its first line, can't tell included. A `listing-unreadable` line
+  neither starts nor ends a stop, and sessions niwa didn't dispatch count
+  toward none.
+- [ ] The summary's four conditions read: at least 200 stops; every planted
+  case classed as planted; fewer than 1 in 100 stops corrected; no more
+  than 1 in 5 stops can't tell. Each prints pass or fail, and the record
+  passes only when all four do. A test builds records on each side of each
+  boundary.
+- [ ] No code under `internal/observe` that the watcher's pass runs opens
+  `corrections.jsonl` or `planted.jsonl` for writing (the import test's
+  allowlist stays as it is).
+
+**Check**: `go test ./internal/observe/... ./internal/cli/...`.
+
+**Dependencies**: Step 3, Step 5
+
+**Files**: `internal/observe/corrections.go`, `internal/observe/summary.go`,
+`internal/cli/observe.go`, `docs/guides/session-watcher.md`
+
+**Type**: code
+
+**Complexity**: testable
+
+### Step 7: every session on the host waiting on a person is recorded, dispatched or not
+
+**Goal**: The design's Decision 5. Each pass reads the job state of every
+listing row with a live process and sets `waiting_on_person` on every
+session line where the row's `waitingFor` is "permission prompt" or the job
+state reads blocked or needs, decided from that state alone. A dispatched
+session keeps its class and carries the flag and `watched: true`. A row with
+no marker, seen waiting, gets a line with `watched: false` and class
+"waiting on a person", and a line with class "not waiting on a person" once
+it stops; it is never classed further, and its line names no workspace or
+instance. A pass whose listing can't be read records every session last
+seen waiting, watched or not, as can't tell. The watcher still acts on
+nothing, and a session without a marker never keeps it running.
+
+**Acceptance Criteria**:
+
+- [ ] A listing row niwa didn't dispatch, with `waitingFor` "permission
+  prompt", is recorded as "waiting on a person" with `watched: false` and
+  `waiting_on_person: true` on the first pass that reads it, with no earlier
+  pass needed. The same holds for a row whose job state reads `block`,
+  `needs` or state or tempo `blocked`.
+- [ ] Once that row reads anything else, the next pass records it as "not
+  waiting on a person", and nothing more is written for it while that stays
+  so. A row that never waits on a person is never written.
+- [ ] A dispatched session at a permission prompt keeps the class "waiting on
+  a permission prompt" and carries `waiting_on_person: true`. An idle
+  dispatched row whose job state reads blocked or needs keeps its turn-ended
+  class and carries the flag; the flag's flip alone writes a line.
+- [ ] An unreadable job state sets no flag and turns no class the listing
+  settled into can't tell.
+- [ ] With the listing unreadable, a pass records every session whose last
+  line said it waited on a person as can't tell with reason
+  `listing-unreadable`, beside the watched sessions.
+- [ ] A watcher whose only listed sessions have no marker exits as before,
+  and a pass records nothing for a session without a marker that doesn't
+  wait.
+- [ ] The class table renders the two new classes with their states and
+  "leave alone", and the guide's generated tables match it.
+
+**Check**: `go test ./internal/observe/... ./internal/cli/...`; a functional
+scenario with the fake `claude` lists a session niwa didn't dispatch at a
+permission prompt beside a dispatched worker and sees it in `niwa observe
+log` after one pass.
+
+**Dependencies**: Step 3
+
+**Files**: `internal/observe/classes.go`, `internal/observe/classify.go`,
+`internal/observe/watcher.go`, `internal/observe/record.go`,
+`internal/observe/sources/jobstate.go`, `internal/observe/log.go`,
+`docs/guides/session-watcher.md`
+
+**Type**: code
+
+**Complexity**: testable
+
+### Step 8: each host passes the accuracy check
 Each host's summary shows at least 200 classified stops, every planted case right, fewer than 1 in 100 reported wrong, and no more than 1 in 5 can't tell.
 
 ## Implementation Sequence
@@ -385,6 +528,14 @@ Each step lands in its own pull request, for the reasons the split rationale
 gives. Step 1 lands first. Step 2 follows it, and step 3 follows step 2, since
 it reads through `removal.ReadLiveness`. Step 5 touches only the record, so it
 can run beside steps 2 and 3. Step 4 needs step 2's marker removal, and step 6
-needs steps 3 and 5. Step 7 runs last, on real hosts, once steps 1 to 6 have
-merged and been released. The plan's owner details each step from step 3 on
-once the step before it reaches its terminal.
+needs steps 3 and 5. The accuracy check, now step 8, runs last, on real
+hosts, once steps 1 to 7 have merged and been released. The plan's owner
+details each step from step 3 on once the step before it reaches its
+terminal.
+
+Step 7 was added on 2026-12-03, when the merge reviewer settled that every
+session on the host waiting on a person is recorded (the design's Decision
+5); the accuracy check moved from step 7 to step 8. On the same day the
+reviewer had steps 5, 6 and 7 land together in one pull request, since all
+three change the record and its reading commands and the accuracy check
+needs all of them released.
