@@ -1144,16 +1144,20 @@ refuses too and leaves the worker stopped. It refuses when:
   streamed between them, so retask gathers a reply's parallel calls from all
   of its lines, past those results, and one answered call doesn't hide
   another still waiting;
-- the stop note says niwa stopped the worker while it was waiting for an
-  answer or attached;
+- a stopped worker's stop note says niwa stopped it while it was waiting for
+  an answer or attached, even when its transcript ends on a clean end_turn
+  (`niwa stop` records what the job state said, and the stop clears the job
+  state), or its stop note exists but can't be read;
 - the job state holds `needs` or a `block`, or reads `blocked`, or the
   listing's status is `waiting`;
 - one of the worker's koto workflows holds an open question for a person, or
   retask couldn't read them. Retask reads the questions open at the newest
   koto anchor for the session and at every koto session whose working
   directory is the instance or below it, at most 8 of them, each read held to
-  10 seconds and the whole read to 20. koto missing from `PATH`, a read that
-  fails and a read that runs late all refuse, and the refusal says which and
+  10 seconds and the whole read to 20. A question counts when it waits on, or
+  has waited on, a person, or a recipient written before koto typed its
+  recipients, which may be one. koto missing from `PATH`, a read that
+  fails or carries no questions list and a read that runs late all refuse, and the refusal says which and
   names `/shirabe:pending`. A session koto holds no anchor for refuses too.
   The anchor is created when the session starts, by the koto-skills plugin's
   SessionStart hook, so a worker that started without that plugin never has

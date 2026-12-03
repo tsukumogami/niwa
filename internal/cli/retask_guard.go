@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"slices"
 
 	"github.com/tsukumogami/niwa/internal/observe/sources"
@@ -44,9 +45,10 @@ type promptGuard struct {
 
 // guardTranscript judges the transcript's unanswered calls for a worker in
 // state. A call to a person-prompt tool refuses in every state. For a
-// stopped worker every other unanswered call must be one a stop note for
-// this session names, and the note must not say the session was waiting on
-// a person or attached. For a live worker those calls are the turn in
+// stopped worker a stop note that says the session was waiting on a person
+// or attached refuses, pending calls or not, and so does one that can't be
+// read; every other unanswered call must be one the note names. For a live
+// worker those calls are the turn in
 // progress, which the job state's own signals judge, and retask's stop
 // note will name them.
 func guardTranscript(root, sessionID, transcript string, state workerState) promptGuard {
@@ -59,11 +61,20 @@ func guardTranscript(root, sessionID, transcript string, state workerState) prom
 			return promptGuard{refuse: fmt.Sprintf("its transcript ends on an unanswered %s call, which waits on a person", c.Name), pending: pending}
 		}
 	}
-	if state != stoppedWithEntry || len(pending) == 0 {
+	if state != stoppedWithEntry {
 		return promptGuard{pending: pending}
 	}
+	// A stopped worker's note is read even when nothing is pending: niwa
+	// stop records what the job state said, which the stop then clears, so a
+	// session stopped while it waited on a person can end on a clean
+	// end_turn.
 	note, err := workspace.ReadStopNote(root, sessionID)
-	if err != nil {
+	switch {
+	case err != nil && errors.Is(err, fs.ErrNotExist) && len(pending) == 0:
+		return promptGuard{pending: pending}
+	case err != nil && len(pending) == 0:
+		return promptGuard{refuse: fmt.Sprintf("its stop note can't be read (%v), so retask can't tell whether niwa stopped it while a person was being asked", err)}
+	case err != nil:
 		return promptGuard{refuse: "its transcript ends on an unanswered tool call that no stop of niwa's names, so it may be waiting on a person's approval", pending: pending}
 	}
 	if slices.Contains(stopNotePriorRefuses, note.PriorClass) {

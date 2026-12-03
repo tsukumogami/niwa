@@ -212,8 +212,11 @@ func readOpenAt(ctx context.Context, bin, position string) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("reading the open questions at %s: %w", position, err)
 	}
+	// koto's decisions open prints {"v", "at", "questions": [...]}, each
+	// question carrying the recipient it waits on now (addressee) and every
+	// one it has had (addressees).
 	var doc struct {
-		Questions []struct {
+		Questions *[]struct {
 			Addressee  questionRecipient   `json:"addressee"`
 			Addressees []questionRecipient `json:"addressees"`
 		} `json:"questions"`
@@ -221,11 +224,15 @@ func readOpenAt(ctx context.Context, bin, position string) (int, error) {
 	if err := json.Unmarshal(out, &doc); err != nil {
 		return 0, fmt.Errorf("the open questions at %s don't parse: %w", position, err)
 	}
+	// A read with no questions list isn't koto saying nothing is open.
+	if doc.Questions == nil {
+		return 0, fmt.Errorf("the open questions at %s carry no questions list", position)
+	}
 	n := 0
-	for _, q := range doc.Questions {
-		person := q.Addressee.Kind == "person"
+	for _, q := range *doc.Questions {
+		person := q.Addressee.mayBePerson()
 		for _, a := range q.Addressees {
-			person = person || a.Kind == "person"
+			person = person || a.mayBePerson()
 		}
 		if person {
 			n++
@@ -234,8 +241,18 @@ func readOpenAt(ctx context.Context, bin, position string) (int, error) {
 	return n, nil
 }
 
+// questionRecipient is a recipient as koto prints it: typed, with a kind of
+// session, anchor or person, or untyped ("typed": false), as every
+// recipient written before koto typed them reads back.
 type questionRecipient struct {
-	Kind string `json:"kind"`
+	Typed *bool  `json:"typed"`
+	Kind  string `json:"kind"`
+}
+
+// mayBePerson says whether the recipient is, or may be, a person: a typed
+// person, or an untyped recipient, which nothing tells from one.
+func (r questionRecipient) mayBePerson() bool {
+	return r.Kind == "person" || (r.Typed != nil && !*r.Typed)
 }
 
 // kotoExitError is a koto call that exited non-zero: its exit code and the

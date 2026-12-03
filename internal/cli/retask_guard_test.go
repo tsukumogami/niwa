@@ -189,6 +189,29 @@ func TestRetaskRefusesAPersonPrompt(t *testing.T) {
 			why:   "niwa stopped it while it was attached",
 		},
 		{
+			// niwa stop records what the job state said, whatever the
+			// transcript holds, and the stop clears the job state: a clean
+			// end_turn with nothing pending doesn't pass the note's prior.
+			name:  "an end_turn whose stop note's prior class is awaiting-input",
+			lines: []string{tUserPrompt("first task"), tAssistantEnd(guardModel)},
+			note:  &workspace.StopNote{SessionID: resumeTestSessionID, PendingCallIDs: []string{}, PriorClass: stopPriorAwaitingInput},
+			why:   "niwa stopped it while it was awaiting-input",
+		},
+		{
+			name:  "an end_turn whose stop note's prior class is attached",
+			lines: []string{tUserPrompt("first task"), tAssistantEnd(guardModel)},
+			note:  &workspace.StopNote{SessionID: resumeTestSessionID, PendingCallIDs: []string{}, PriorClass: stopPriorAttached},
+			why:   "niwa stopped it while it was attached",
+		},
+		{
+			// A note that can't be read may hold a prior class that
+			// refuses, so it refuses even with nothing pending.
+			name:    "an end_turn whose stop note can't be read",
+			lines:   []string{tUserPrompt("first task"), tAssistantEnd(guardModel)},
+			rawNote: `{"schema":"niwa.stop-note/v1","session_id":`,
+			why:     "its stop note can't be read",
+		},
+		{
 			name: "a stopped job state that still holds needs",
 			job:  map[string]any{"needs": "approve Bash: rm -rf build"},
 		},

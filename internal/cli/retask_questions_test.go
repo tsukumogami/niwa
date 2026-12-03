@@ -82,7 +82,7 @@ func (k *fakeKoto) file(t *testing.T, name, body string) {
 
 // openPerson makes pos hold one open question for a person.
 func (k *fakeKoto) openPerson(t *testing.T, pos string) {
-	k.file(t, "open-"+pos+".json", `{"questions":[{"id":"q1","addressee":{"kind":"person","name":"owner"}}]}`)
+	k.file(t, "open-"+pos+".json", `{"questions":[{"id":"q1","addressee":{"typed":true,"kind":"person","handle":"owner"}}]}`)
 }
 
 func (k *fakeKoto) calls(t *testing.T) string {
@@ -131,6 +131,41 @@ func TestPersonQuestionsCountsOnlyPersons(t *testing.T) {
 	q, err := readPersonQuestions(context.Background(), qSID, k.instance)
 	if err != nil || q.Open != 1 {
 		t.Errorf("read = %+v, %v; want the one question that passed through a person", q, err)
+	}
+}
+
+// TestPersonQuestionsReadsKotosOwnShape: the elements koto's decisions open
+// prints (src/decisions/questions.rs element, src/decisions/body.rs
+// Recipient::to_json): a typed person recipient counts, typed session and
+// anchor ones don't, and an untyped one, which every recipient written
+// before koto typed them is, might be a person, so it counts.
+func TestPersonQuestionsReadsKotosOwnShape(t *testing.T) {
+	k := newFakeKoto(t)
+	k.list(t, kotoSession{ID: anchor("")})
+	k.file(t, "open-"+anchor("")+".json", `{"v":1,"at":"`+anchor("")+`","questions":[
+		{"identity":"a","session":"s1","id":"q1","recipient":{"typed":true,"kind":"session","name":"s1"},
+		 "addressee":{"typed":true,"kind":"session","name":"s1"},"addressees":[{"typed":true,"kind":"session","name":"s1"}],"relation":"below"},
+		{"identity":"b","session":"s1","id":"q2","recipient":{"typed":true,"kind":"anchor","name":"a1"},
+		 "addressee":{"typed":true,"kind":"anchor","name":"a1"},"addressees":[{"typed":true,"kind":"anchor","name":"a1"}],"relation":"below"},
+		{"identity":"c","session":"s1","id":"q3","recipient":{"typed":true,"kind":"person","handle":"owner"},
+		 "addressee":{"typed":true,"kind":"person","handle":"owner"},"addressees":[{"typed":true,"kind":"person","handle":"owner"}],"relation":"below"},
+		{"identity":"d","session":"s1","id":"q4","recipient":{"typed":false,"value":"owner"},
+		 "addressee":{"typed":false,"value":"owner"},"addressees":[{"typed":false,"value":"owner"}],"relation":"below"}]}`)
+	q, err := readPersonQuestions(context.Background(), qSID, k.instance)
+	if err != nil || q.Open != 2 {
+		t.Errorf("read = %+v, %v; want the typed person question and the untyped one", q, err)
+	}
+}
+
+// TestPersonQuestionsRefusesAReadWithNoQuestionsKey: output that parses but
+// carries no questions list isn't koto saying nothing is open.
+func TestPersonQuestionsRefusesAReadWithNoQuestionsKey(t *testing.T) {
+	k := newFakeKoto(t)
+	k.list(t, kotoSession{ID: anchor("")})
+	k.file(t, "open-"+anchor("")+".json", `{"v":1,"at":"`+anchor("")+`","open":[]}`)
+	_, err := readPersonQuestions(context.Background(), qSID, k.instance)
+	if err == nil || !strings.Contains(err.Error(), "carry no questions list") {
+		t.Errorf("read err = %v; want a refusal naming the missing questions list", err)
 	}
 }
 
