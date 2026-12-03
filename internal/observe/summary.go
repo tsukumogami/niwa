@@ -1,0 +1,244 @@
+package observe
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"sort"
+	"time"
+)
+
+// The accuracy bar a host's record has to pass (PRD R26): at least MinStops
+// stops, every planted case classed as planted, fewer than 1 in
+// correctedOneIn stops corrected, and no more than 1 in cantTellOneIn stops
+// can't tell.
+const (
+	MinStops       = 200
+	correctedOneIn = 100
+	cantTellOneIn  = 5
+
+	summarySchema = "niwa.observe.summary/v1"
+)
+
+// Stop is one watched session leaving working (PRD R9a), named by its session
+// and the time of the session line that started it, under the class that line
+// gave it.
+type Stop struct {
+	Session string    `json:"session"`
+	T       time.Time `json:"t"`
+	Class   Class     `json:"class"`
+}
+
+// stopsOf counts the stops in the record's lines, in record order. Only the
+// session lines of watched sessions count. A session's line starts a stop when
+// its class isn't working and the session's previous counted line was working
+// or it had none; a listing-unreadable line is skipped, neither starting nor
+// ending a stop, so the next readable line carries on from the one before it.
+// A session line is written only when the reading changed, so its lines are
+// the session's passes with the unchanged ones left out, and a reading that
+// didn't change never starts a second stop.
+func stopsOf(lines []recordLine) []Stop {
+	prev := map[string]Class{}
+	var stops []Stop
+	for _, l := range lines {
+		s := l.session
+		if s == nil || !s.Watched || s.Reason == ReasonListingUnreadable {
+			continue
+		}
+		before, seen := prev[s.Session]
+		prev[s.Session] = s.Class
+		if s.Class == ClassWorking {
+			continue
+		}
+		if !seen || before == ClassWorking {
+			stops = append(stops, Stop{Session: s.Session, T: s.T, Class: s.Class})
+		}
+	}
+	return stops
+}
+
+// PlantedResult is one planted case beside what the record gave it: Got is
+// the class of the session's first stop, empty when no stop is recorded yet.
+type PlantedResult struct {
+	Session string `json:"session"`
+	Want    Class  `json:"want"`
+	Got     Class  `json:"got,omitempty"`
+	Right   bool   `json:"right"`
+}
+
+// Condition is one of the four accuracy conditions and whether it holds.
+type Condition struct {
+	Name string `json:"name"`
+	Pass bool   `json:"pass"`
+}
+
+// Summary is the record scored against the accuracy bar.
+type Summary struct {
+	Schema    string          `json:"schema"`
+	Stops     int             `json:"stops"`
+	CantTell  int             `json:"cant_tell"`
+	Corrected int             `json:"corrected"`
+	Planted   []PlantedResult `json:"planted"`
+	// Conditions are, in order: enough stops, every planted case right, few
+	// enough stops corrected, few enough stops can't tell.
+	Conditions []Condition `json:"conditions"`
+	Pass       bool        `json:"pass"`
+}
+
+// Condition names, as the summary prints them.
+const (
+	condStops     = "at least 200 stops"
+	condPlanted   = "every planted case classed as planted"
+	condCorrected = "fewer than 1 in 100 stops corrected"
+	condCantTell  = "no more than 1 in 5 stops can't tell"
+)
+
+// summarize scores stops, the corrections and the planted cases. A stop counts
+// as corrected when at least one correction names its session and time,
+// however many do. A planted case is right when its session's first stop got
+// the class it should; one with no stop recorded yet is listed but doesn't
+// fail the condition, which holds over the cases that have one. A session
+// planted twice is listed once, under its latest line.
+func summarize(stops []Stop, corrections []CorrectionLine, planted []PlantedLine) Summary {
+	s := Summary{Schema: summarySchema, Stops: len(stops), Planted: []PlantedResult{}}
+	type stopKey struct {
+		session string
+		t       int64
+	}
+	isStop := make(map[stopKey]bool, len(stops))
+	first := map[string]Class{}
+	for _, st := range stops {
+		isStop[stopKey{st.Session, st.T.UnixNano()}] = true
+		if _, ok := first[st.Session]; !ok {
+			first[st.Session] = st.Class
+		}
+		if st.Class == ClassCantTell {
+			s.CantTell++
+		}
+	}
+	corrected := map[stopKey]bool{}
+	for _, c := range corrections {
+		k := stopKey{c.Session, c.At.UnixNano()}
+		if isStop[k] {
+			corrected[k] = true
+		}
+	}
+	s.Corrected = len(corrected)
+
+	want := map[string]Class{}
+	for _, p := range planted {
+		want[p.Session] = p.Class
+	}
+	ids := make([]string, 0, len(want))
+	for id := range want {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	plantedRight := true
+	for _, id := range ids {
+		r := PlantedResult{Session: id, Want: want[id], Got: first[id]}
+		r.Right = r.Got == r.Want
+		if r.Got != "" && !r.Right {
+			plantedRight = false
+		}
+		s.Planted = append(s.Planted, r)
+	}
+
+	s.Conditions = []Condition{
+		{condStops, s.Stops >= MinStops},
+		{condPlanted, plantedRight},
+		{condCorrected, s.Corrected*correctedOneIn < s.Stops},
+		{condCantTell, s.CantTell*cantTellOneIn <= s.Stops},
+	}
+	s.Pass = true
+	for _, c := range s.Conditions {
+		s.Pass = s.Pass && c.Pass
+	}
+	return s
+}
+
+// ReadSummary scores home's record: its stops, its corrections and its
+// planted cases. The observer directory and every file read must be private to
+// the user, or it refuses. A host where no watcher has run yet has no stops.
+func ReadSummary(home string) (Summary, error) {
+	lines, err := readHostRecord(home)
+	if err != nil {
+		return Summary{}, err
+	}
+	corrections, err := readCorrections(home)
+	if err != nil {
+		return Summary{}, err
+	}
+	planted, err := readPlanted(home)
+	if err != nil {
+		return Summary{}, err
+	}
+	return summarize(stopsOf(lines), corrections, planted), nil
+}
+
+// share renders n out of all as a percentage.
+func share(n, all int) string {
+	if all == 0 {
+		return "-"
+	}
+	return fmt.Sprintf("%.1f%%", float64(n)*100/float64(all))
+}
+
+// WriteSummary prints s for a person.
+func WriteSummary(w io.Writer, s Summary) error {
+	ew := &errWriter{w: w}
+	ew.printf("stops: %d\n", s.Stops)
+	ew.printf("can't tell: %d (%s of stops)\n", s.CantTell, share(s.CantTell, s.Stops))
+	ew.printf("corrected: %d (%s of stops)\n", s.Corrected, share(s.Corrected, s.Stops))
+	if len(s.Planted) == 0 {
+		ew.printf("planted cases: none\n")
+	} else {
+		ew.printf("planted cases:\n")
+		for _, p := range s.Planted {
+			got := string(p.Got)
+			if got == "" {
+				got = "no stop recorded yet"
+			}
+			ew.printf("  %s  should be %q, got %s\n", p.Session, p.Want, quoteClass(got, p.Got != ""))
+		}
+	}
+	ew.printf("conditions:\n")
+	for _, c := range s.Conditions {
+		ew.printf("  %-4s %s\n", passWord(c.Pass), c.Name)
+	}
+	ew.printf("record: %s\n", passWord(s.Pass))
+	return ew.err
+}
+
+// WriteSummaryJSON prints s as one JSON object.
+func WriteSummaryJSON(w io.Writer, s Summary) error {
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	return enc.Encode(s)
+}
+
+func quoteClass(s string, isClass bool) string {
+	if isClass {
+		return fmt.Sprintf("%q", s)
+	}
+	return s
+}
+
+func passWord(ok bool) string {
+	if ok {
+		return "pass"
+	}
+	return "fail"
+}
+
+// errWriter keeps the first write error, so a run of prints is checked once.
+type errWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (e *errWriter) printf(format string, args ...any) {
+	if e.err == nil {
+		_, e.err = fmt.Fprintf(e.w, format, args...)
+	}
+}

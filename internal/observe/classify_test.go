@@ -151,6 +151,58 @@ var classifyCases = map[string]classifyCase{
 		ClassCantTell, ReasonNoLiveProcess},
 	"working state, no process": {Snapshot{Session: sessA, Rows: one(row(0, "", "working")), Tree: quiet, TurnEnd: sources.TurnEndClean, Daemon: sources.DaemonKilled},
 		ClassCantTell, ReasonNoLiveProcess},
+
+	// A session niwa didn't dispatch: waiting on a person or not, from the
+	// listing row and the job state alone.
+	"other, permission prompt": {Snapshot{Session: sessA, Unwatched: true, Rows: one(waitingRow("permission prompt"))}, ClassWaitingOnPerson, ReasonPersonPermission},
+	"other, job blocked":       {Snapshot{Session: sessA, Unwatched: true, Rows: one(row(4242, "idle", "working")), Job: sources.JobBlockBlocked}, ClassWaitingOnPerson, ReasonPersonBlocked},
+	"other, job needs":         {Snapshot{Session: sessA, Unwatched: true, Rows: one(row(4242, "busy", "working")), Job: sources.JobBlockNeeds}, ClassWaitingOnPerson, ReasonPersonNeeds},
+	"other, busy":              {Snapshot{Session: sessA, Unwatched: true, Rows: one(row(4242, "busy", "working")), Job: sources.JobBlockNone}, ClassNotWaitingOnPerson, ReasonNotWaiting},
+	"other, input needed":      {Snapshot{Session: sessA, Unwatched: true, Rows: one(waitingRow("input needed")), Job: sources.JobBlockNone}, ClassNotWaitingOnPerson, ReasonNotWaiting},
+	"other, no live process":   {Snapshot{Session: sessA, Unwatched: true, Rows: one(row(0, "", "blocked")), Job: sources.JobBlockBlocked}, ClassNotWaitingOnPerson, ReasonNotWaiting},
+	"other, not listed":        {Snapshot{Session: sessA, Unwatched: true}, ClassNotWaitingOnPerson, ReasonNotListed},
+	"other, unreadable":        {Snapshot{Session: sessA, Unwatched: true, ListingUnreadable: true}, ClassCantTell, ReasonListingUnreadable},
+}
+
+// TestWaitingOnPersonFromStateAlone holds the waiting-on-a-person rule to
+// the row and the job state, for dispatched sessions and others alike: a live
+// row waiting on a permission prompt, or a job state of blocked or needs, sets
+// the flag on the reading Classify gives, with no other source and no time;
+// nothing else sets it.
+func TestWaitingOnPersonFromStateAlone(t *testing.T) {
+	jobs := []sources.JobBlock{sources.JobBlockUnread, sources.JobBlockNone, sources.JobBlockBlocked, sources.JobBlockNeeds, sources.JobBlockNoEntry, sources.JobBlockUnreadable}
+	for _, unwatched := range []bool{false, true} {
+		for _, status := range []string{"busy", "idle", "waiting"} {
+			for _, waiting := range []string{"", "permission prompt", "input needed", "sandbox request"} {
+				for _, job := range jobs {
+					r := runner.Row{ID: "aaaaaaaa", SessionID: sessA, PID: 4242, Status: status, State: "working", WaitingFor: waiting}
+					got := Classify(Snapshot{Session: sessA, Rows: one(r), Job: job, Unwatched: unwatched})
+					want := waiting == "permission prompt" || job == sources.JobBlockBlocked || job == sources.JobBlockNeeds
+					if got.WaitingOnPerson != want {
+						t.Fatalf("unwatched %v status %q waitingFor %q job %q: waiting_on_person %v, want %v", unwatched, status, waiting, job, got.WaitingOnPerson, want)
+					}
+					if unwatched && (got.Class == ClassWaitingOnPerson) != want {
+						t.Fatalf("unwatched status %q waitingFor %q job %q: class %q", status, waiting, job, got.Class)
+					}
+					if got.Sources.JobBlock != job {
+						t.Fatalf("job state %q not recorded: %q", job, got.Sources.JobBlock)
+					}
+					// The job state's hold changes no dispatched session's
+					// class; an unreadable one turns nothing into can't tell.
+					if base := Classify(Snapshot{Session: sessA, Rows: one(r)}); !unwatched && got.Class != base.Class {
+						t.Fatalf("status %q waitingFor %q job %q: class %q, %q without the job state", status, waiting, job, got.Class, base.Class)
+					}
+				}
+			}
+		}
+	}
+	// No live process: nothing waits on a person, whatever the job says.
+	for _, unwatched := range []bool{false, true} {
+		got := Classify(Snapshot{Session: sessA, Rows: one(row(0, "", "blocked")), Job: sources.JobBlockBlocked, Unwatched: unwatched, Tree: quiet})
+		if got.WaitingOnPerson {
+			t.Fatalf("unwatched %v: a row with no live process waits on a person", unwatched)
+		}
+	}
 }
 
 func TestClassify(t *testing.T) {

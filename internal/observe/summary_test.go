@@ -1,0 +1,347 @@
+package observe
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/observe/runner"
+)
+
+func sline(session, t string, class Class, reason string, watched bool) recordLine {
+	ts, _ := time.Parse(time.RFC3339, t)
+	return recordLine{session: &SessionLine{T: ts, Kind: kindSession, Session: session, Class: class, Reason: reason, Watched: watched}}
+}
+
+func TestStopsCountEachLeavingOfWorking(t *testing.T) {
+	lines := []recordLine{
+		sline(sessA, "2026-12-01T10:00:00Z", ClassWorking, ReasonBusyLivePID, true),
+		sline(sessA, "2026-12-01T10:02:00Z", ClassTurnEndedIdle, "r", true),                // stop 1
+		sline(sessA, "2026-12-01T10:04:00Z", ClassPermissionPrompt, "r", true),             // same stop
+		sline(sessA, "2026-12-01T10:06:00Z", ClassCantTell, ReasonListingUnreadable, true), // skipped
+		sline(sessA, "2026-12-01T10:08:00Z", ClassWorking, ReasonBusyLivePID, true),
+		sline(sessA, "2026-12-01T10:10:00Z", ClassCantTell, ReasonListingUnreadable, true), // skipped
+		sline(sessA, "2026-12-01T10:12:00Z", ClassWorking, ReasonBusyLivePID, true),        // carries on working
+		sline(sessA, "2026-12-01T10:14:00Z", ClassCantTell, ReasonNoLiveProcess, true),     // stop 2, can't tell
+		sline(sessB, "2026-12-01T10:00:00Z", ClassFinished, "r", true),                     // first line not working: stop 3
+		sline(sessC, "2026-12-01T10:00:00Z", ClassWaitingOnPerson, ReasonPersonPermission, false),
+		sline(sessC, "2026-12-01T10:02:00Z", ClassNotWaitingOnPerson, ReasonNotWaiting, false),
+	}
+	got := stopsOf(lines)
+	want := []struct {
+		session string
+		t       string
+		class   Class
+	}{
+		{sessA, "2026-12-01T10:02:00Z", ClassTurnEndedIdle},
+		{sessA, "2026-12-01T10:14:00Z", ClassCantTell},
+		{sessB, "2026-12-01T10:00:00Z", ClassFinished},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("stops = %+v", got)
+	}
+	for i, w := range want {
+		if got[i].Session != w.session || got[i].T.Format(time.RFC3339) != w.t || got[i].Class != w.class {
+			t.Errorf("stop %d = %+v, want %+v", i, got[i], w)
+		}
+	}
+}
+
+// stopsN is n stops of distinct sessions, cantTell of them can't tell.
+func stopsN(n, cantTell int) []Stop {
+	base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	out := make([]Stop, n)
+	for i := range out {
+		class := ClassFinished
+		if i < cantTell {
+			class = ClassCantTell
+		}
+		out[i] = Stop{Session: sessionN(i), T: base.Add(time.Duration(i) * time.Second), Class: class}
+	}
+	return out
+}
+
+func sessionN(i int) string {
+	return fmt.Sprintf("%08x-0000-4000-8000-000000000000", i)
+}
+
+func correctionsFor(stops []Stop, n int) []CorrectionLine {
+	var out []CorrectionLine
+	for _, s := range stops[:n] {
+		out = append(out, CorrectionLine{Kind: kindCorrection, Session: s.Session, At: s.T, Recorded: s.Class, Class: ClassTurnEndedIdle})
+	}
+	return out
+}
+
+func conditionHolds(t *testing.T, s Summary, name string) bool {
+	t.Helper()
+	for _, c := range s.Conditions {
+		if c.Name == name {
+			return c.Pass
+		}
+	}
+	t.Fatalf("no condition %q", name)
+	return false
+}
+
+// TestSummaryConditionsAtTheirBoundaries builds records on each side of each
+// of the four conditions.
+func TestSummaryConditionsAtTheirBoundaries(t *testing.T) {
+	if s := summarize(stopsN(199, 0), nil, nil); conditionHolds(t, s, condStops) || s.Pass {
+		t.Fatal("199 stops passed")
+	}
+	if s := summarize(stopsN(200, 0), nil, nil); !conditionHolds(t, s, condStops) || !s.Pass {
+		t.Fatalf("200 stops failed: %+v", s.Conditions)
+	}
+
+	stops := stopsN(200, 0)
+	if s := summarize(stops, correctionsFor(stops, 1), nil); !conditionHolds(t, s, condCorrected) || s.Corrected != 1 {
+		t.Fatal("1 in 200 corrected failed")
+	}
+	if s := summarize(stops, correctionsFor(stops, 2), nil); conditionHolds(t, s, condCorrected) || s.Pass {
+		t.Fatal("2 in 200 corrected passed")
+	}
+	// Two corrections of one stop count it once; a correction naming no stop
+	// counts nothing.
+	twice := append(correctionsFor(stops, 1), correctionsFor(stops, 1)...)
+	twice = append(twice, CorrectionLine{Kind: kindCorrection, Session: sessB, At: time.Now(), Class: ClassTurnEndedIdle})
+	if s := summarize(stops, twice, nil); s.Corrected != 1 {
+		t.Fatalf("corrected = %d", s.Corrected)
+	}
+
+	if s := summarize(stopsN(200, 40), nil, nil); !conditionHolds(t, s, condCantTell) || s.CantTell != 40 {
+		t.Fatal("40 in 200 can't tell failed")
+	}
+	if s := summarize(stopsN(200, 41), nil, nil); conditionHolds(t, s, condCantTell) || s.Pass {
+		t.Fatal("41 in 200 can't tell passed")
+	}
+
+	right := []PlantedLine{{Kind: kindPlanted, Session: stops[0].Session, Class: ClassFinished}}
+	if s := summarize(stops, nil, right); !conditionHolds(t, s, condPlanted) || !s.Planted[0].Right {
+		t.Fatal("a planted case classed as planted failed")
+	}
+	wrong := []PlantedLine{{Kind: kindPlanted, Session: stops[0].Session, Class: ClassUsageLimit}}
+	if s := summarize(stops, nil, wrong); conditionHolds(t, s, condPlanted) || s.Pass || s.Planted[0].Got != ClassFinished {
+		t.Fatal("a planted case classed otherwise passed")
+	}
+	waiting := []PlantedLine{{Kind: kindPlanted, Session: sessC, Class: ClassFinished}}
+	if s := summarize(stops, nil, waiting); !conditionHolds(t, s, condPlanted) || s.Planted[0].Got != "" {
+		t.Fatal("a planted case with no stop yet failed the condition")
+	}
+}
+
+// writeStops records three dispatched stops through a watcher, so the
+// commands below work on a real record.
+func writeStops(t *testing.T) (string, []Stop) {
+	t.Helper()
+	home := testHome(t, sessA, sessB)
+	r := &fakeReader{listing: runner.Listing{Rows: []runner.Row{busy(sessA, "aaaaaaaa"), busy(sessB, "bbbbbbbb")}}}
+	w := newTestWatcher(home, r, &fakeClock{t: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)})
+	ctx := context.Background()
+	for _, l := range []runner.Listing{
+		{Rows: []runner.Row{busy(sessA, "aaaaaaaa"), busy(sessB, "bbbbbbbb")}},
+		{Rows: []runner.Row{waitingRowFor(sessA, "permission prompt"), busy(sessB, "bbbbbbbb")}},
+		{Rows: []runner.Row{busy(sessA, "aaaaaaaa"), waitingRowFor(sessB, "input needed")}},
+		{Rows: []runner.Row{waitingRowFor(sessA, "input needed"), waitingRowFor(sessB, "input needed")}},
+	} {
+		r.set(l, nil)
+		if err := w.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return home, readStops(t, home)
+}
+
+func TestCorrectAppendsOneLineForARecordedStop(t *testing.T) {
+	home, stops := writeStops(t)
+	if len(stops) != 3 {
+		t.Fatalf("stops = %+v", stops)
+	}
+	now := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
+	line, err := Correct(home, "aaaa", stops[0].T, ClassQuestionDialog, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if line.Session != sessA || !line.At.Equal(stops[0].T) || line.Recorded != ClassPermissionPrompt || line.Class != ClassQuestionDialog {
+		t.Fatalf("line = %+v", line)
+	}
+	data, err := os.ReadFile(correctionsPath(home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(data), "\n"); n != 1 {
+		t.Fatalf("corrections file holds %d lines", n)
+	}
+	if info, _ := os.Stat(correctionsPath(home)); info.Mode().Perm() != 0o600 {
+		t.Fatalf("corrections file mode %v", info.Mode().Perm())
+	}
+	s, err := ReadSummary(home)
+	if err != nil || s.Stops != 3 || s.Corrected != 1 {
+		t.Fatalf("summary = %+v, %v", s, err)
+	}
+
+	before := string(data)
+	for name, try := range map[string]func() error{
+		"a time that starts no stop": func() error {
+			_, err := Correct(home, sessA, stops[0].T.Add(time.Second), ClassTurnEndedIdle, now)
+			return err
+		},
+		"a working line's time": func() error {
+			_, err := Correct(home, sessA, time.Date(2026, 12, 1, 0, 1, 0, 0, time.UTC), ClassTurnEndedIdle, now)
+			return err
+		},
+		"another session's stop": func() error {
+			_, err := Correct(home, sessB, stops[0].T, ClassTurnEndedIdle, now)
+			return err
+		},
+		"an unknown class": func() error {
+			_, err := Correct(home, sessA, stops[0].T, "asleep", now)
+			return err
+		},
+		"the class it has": func() error {
+			_, err := Correct(home, sessA, stops[0].T, ClassPermissionPrompt, now)
+			return err
+		},
+		"no session": func() error {
+			_, err := Correct(home, "", stops[0].T, ClassTurnEndedIdle, now)
+			return err
+		},
+	} {
+		if err := try(); err == nil {
+			t.Errorf("%s: corrected", name)
+		}
+	}
+	if after, _ := os.ReadFile(correctionsPath(home)); string(after) != before {
+		t.Fatal("a refused correction wrote a line")
+	}
+}
+
+func TestPlantAppendsALineTheSummaryLists(t *testing.T) {
+	home, _ := writeStops(t)
+	now := time.Now()
+	if _, err := Plant(home, sessB, ClassQuestionDialog, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Plant(home, sessC, ClassFinished, now); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []struct {
+		session string
+		class   Class
+	}{{sessA, "asleep"}, {sessA, ClassWaitingOnPerson}, {"../x", ClassFinished}, {"", ClassFinished}} {
+		if _, err := Plant(home, bad.session, bad.class, now); err == nil {
+			t.Errorf("planted %q as %q", bad.session, bad.class)
+		}
+	}
+	s, err := ReadSummary(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Planted) != 2 || s.Planted[0].Session != sessB || s.Planted[0].Got != ClassQuestionDialog || !s.Planted[0].Right ||
+		s.Planted[1].Session != sessC || s.Planted[1].Got != "" {
+		t.Fatalf("planted = %+v", s.Planted)
+	}
+
+	var out bytes.Buffer
+	if err := WriteSummary(&out, s); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"stops: 3", "no stop recorded yet", `should be "waiting on a question dialog", got "waiting on a question dialog"`, "fail at least 200 stops", "record: fail"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("summary lacks %q:\n%s", want, out.String())
+		}
+	}
+	out.Reset()
+	if err := WriteSummaryJSON(&out, s); err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(out.Bytes(), &m); err != nil || m["schema"] != summarySchema || m["stops"] != float64(3) || len(m["conditions"].([]any)) != 4 {
+		t.Fatalf("summary JSON = %s (%v)", out.String(), err)
+	}
+}
+
+func TestSideFilesRefuseWhatOthersCanReach(t *testing.T) {
+	home, _ := writeStops(t)
+	if _, err := Plant(home, sessB, ClassFinished, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(plantedPath(home), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadSummary(home); err == nil {
+		t.Fatal("read a planted file others can read")
+	}
+	if _, err := Plant(home, sessB, ClassFinished, time.Now()); err == nil {
+		t.Fatal("appended to a planted file others can read")
+	}
+	if err := os.Remove(plantedPath(home)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(t.TempDir(), "x"), correctionsPath(home)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadSummary(home); err == nil {
+		t.Fatal("read a symlinked corrections file")
+	}
+	if s, err := ReadSummary(t.TempDir()); err != nil || s.Stops != 0 {
+		t.Fatalf("no watcher yet: %+v, %v", s, err)
+	}
+}
+
+// TestOnlyPeopleWriteSideFiles holds the watcher to never writing the
+// corrections or planted file: a run of passes leaves neither, and in the
+// package's own code only Correct and Plant reach the helper that appends
+// to them, and only Correct, Plant and the readers name their paths.
+func TestOnlyPeopleWriteSideFiles(t *testing.T) {
+	home, _ := writeStops(t)
+	for _, p := range []string{correctionsPath(home), plantedPath(home)} {
+		if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("the watcher's passes made %s", p)
+		}
+	}
+	allowed := map[string]map[string]bool{
+		"appendSideLine":  {"Correct": true, "Plant": true},
+		"correctionsPath": {"Correct": true, "readCorrections": true},
+		"plantedPath":     {"Plant": true, "readPlanted": true},
+		"correctionsFile": {"correctionsPath": true},
+		"plantedFile":     {"plantedPath": true},
+	}
+	fset := token.NewFileSet()
+	files, _ := filepath.Glob("*.go")
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok {
+				continue
+			}
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				id, ok := n.(*ast.Ident)
+				if !ok {
+					return true
+				}
+				if callers, watched := allowed[id.Name]; watched && !callers[fn.Name.Name] {
+					t.Errorf("%s: %s uses %s", fset.Position(id.Pos()), fn.Name.Name, id.Name)
+				}
+				return true
+			})
+		}
+	}
+}

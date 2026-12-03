@@ -83,7 +83,7 @@ func stoppedSessions(t *testing.T, home string, n int) ([]observe.Marker, runner
 
 func readingsOf(t *testing.T, home string) map[string]observe.SessionLine {
 	t.Helper()
-	entries, err := observe.ReadLog(home, "")
+	entries, err := observe.ReadLog(home, observe.LogFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}

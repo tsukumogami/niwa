@@ -32,6 +32,12 @@ const (
 	ClassProcessDied      Class = "process died"
 	ClassGone             Class = "gone"
 	ClassCantTell         Class = "can't tell"
+
+	// The two classes a session niwa didn't dispatch can get (the design's
+	// Decision 5). Such a session is asked only whether it waits on a
+	// person, and classed no further.
+	ClassWaitingOnPerson    Class = "waiting on a person"
+	ClassNotWaitingOnPerson Class = "not waiting on a person"
 )
 
 // The koto-derived states. A can't tell reading lines up with none of them,
@@ -62,7 +68,7 @@ type classRow struct {
 // classTable is the one table of classes, each with its koto-derived state
 // and its would-have action, in the order the design lists them. The record,
 // the help and the docs cite it; the design test holds it to the design's
-// two tables.
+// two tables and to Decision 5 for the last two rows.
 var classTable = []classRow{
 	{ClassWorking, StateWorking, WouldLeaveAlone},
 	{ClassPermissionPrompt, StatePrompt, WouldUnstickDialog},
@@ -77,6 +83,27 @@ var classTable = []classRow{
 	{ClassProcessDied, StateStopped, WouldBringBack},
 	{ClassGone, StateStopped, WouldForget},
 	{ClassCantTell, StateNone, WouldLeaveAlone},
+	{ClassWaitingOnPerson, StatePrompt, WouldLeaveAlone},
+	{ClassNotWaitingOnPerson, StateNone, WouldLeaveAlone},
+}
+
+// unwatchedClasses are the classes only a session niwa didn't dispatch gets.
+// Every other class is a dispatched session's, from the design's Decision 2.
+var unwatchedClasses = map[Class]bool{
+	ClassWaitingOnPerson:    true,
+	ClassNotWaitingOnPerson: true,
+}
+
+// DispatchedClasses lists the classes a dispatched session can get, in table
+// order: every class but the two of a session niwa didn't dispatch.
+func DispatchedClasses() []Class {
+	var out []Class
+	for _, r := range classTable {
+		if !unwatchedClasses[r.class] {
+			out = append(out, r.class)
+		}
+	}
+	return out
 }
 
 // woulds is the closed list of would-have actions, in the design's order.

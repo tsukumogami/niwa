@@ -123,6 +123,76 @@ func TestObserveRunRecordsAPass(t *testing.T) {
 	}
 }
 
+// runObserveCmd runs one of observe's commands with the given flag values
+// set for the run.
+func runObserveCmd(t *testing.T, c *cobra.Command, args []string, flags map[*string]string, json bool) (string, error) {
+	t.Helper()
+	for p, v := range flags {
+		prev := *p
+		*p = v
+		t.Cleanup(func() { *p = prev })
+	}
+	prevJSON := observeSummaryJSON
+	observeSummaryJSON = json
+	t.Cleanup(func() { observeSummaryJSON = prevJSON })
+	var out bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	err := c.RunE(cmd, args)
+	return out.String(), err
+}
+
+func TestObserveLogRefusesABadTime(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	for _, tc := range []map[*string]string{
+		{&observeLogSince: "yesterday"},
+		{&observeLogUntil: "12/03/2026"},
+		{&observeLogSince: "2026-12-03", &observeLogUntil: "2026-12-02"},
+	} {
+		_, err := runObserveCmd(t, observeLogCmd, nil, tc, false)
+		if err == nil {
+			t.Fatalf("%v: accepted", tc)
+		}
+		if !strings.Contains(err.Error(), "RFC 3339") && !strings.Contains(err.Error(), "is before") {
+			t.Fatalf("%v: %v", tc, err)
+		}
+	}
+	if _, err := runObserveCmd(t, observeLogCmd, nil, map[*string]string{&observeLogSince: "2026-12-02", &observeLogUntil: "2026-12-03T10:00:00Z"}, false); err != nil {
+		t.Fatalf("a good span: %v", err)
+	}
+}
+
+func TestObservePlantCorrectAndSummary(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	out, err := runObserveCmd(t, observeSummaryCmd, nil, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s map[string]any
+	if err := json.Unmarshal([]byte(out), &s); err != nil || s["schema"] != "niwa.observe.summary/v1" || s["stops"] != float64(0) || s["pass"] != false {
+		t.Fatalf("an empty record's summary: %s (%v)", out, err)
+	}
+	out, err = runObserveCmd(t, observePlantCmd, []string{dispatchTestSessionID}, map[*string]string{&observePlantClass: "finished"}, false)
+	if err != nil || !strings.Contains(out, "planted "+dispatchTestSessionID) {
+		t.Fatalf("plant: %q, %v", out, err)
+	}
+	if _, err := runObserveCmd(t, observePlantCmd, []string{dispatchTestSessionID}, map[*string]string{&observePlantClass: "asleep"}, false); err == nil {
+		t.Fatal("planted an unknown class")
+	}
+	out, err = runObserveCmd(t, observeSummaryCmd, nil, nil, false)
+	if err != nil || !strings.Contains(out, dispatchTestSessionID) || !strings.Contains(out, "no stop recorded yet") || !strings.Contains(out, "record: fail") {
+		t.Fatalf("summary: %q, %v", out, err)
+	}
+	if _, err := runObserveCmd(t, observeCorrectCmd, []string{dispatchTestSessionID}, map[*string]string{&observeCorrectAt: "now", &observeCorrectClass: "finished"}, false); err == nil || !strings.Contains(err.Error(), "RFC 3339") {
+		t.Fatalf("a bad --at: %v", err)
+	}
+	if _, err := runObserveCmd(t, observeCorrectCmd, []string{dispatchTestSessionID}, map[*string]string{&observeCorrectAt: "2026-12-03T10:00:00Z", &observeCorrectClass: "finished"}, false); err == nil || !strings.Contains(err.Error(), "no stop") {
+		t.Fatalf("a time that starts no stop: %v", err)
+	}
+}
+
 func TestObserveLogRefusesAWideRecord(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
