@@ -112,7 +112,7 @@ func pendingCalls(tail []byte, cut bool) (calls []PendingCall, known bool) {
 	interrupted := map[string]bool{}
 	lines := bytes.Split(tail, []byte("\n"))
 	for i := len(lines) - 1; i >= 0; i-- {
-		l, ok := turnLine(lines[i])
+		l, ok := mainChainLine(lines[i])
 		if !ok {
 			continue
 		}
@@ -170,10 +170,10 @@ func pendingCalls(tail []byte, cut bool) (calls []PendingCall, known bool) {
 	return nil, !cut
 }
 
-// turnLine decodes a transcript line that is a main-chain turn line: a user
+// mainChainLine decodes a transcript line that is a main-chain turn line: a user
 // or assistant line that isn't a subagent's and that Claude Code didn't mark
 // as its own (isMeta). ok is false for any other line.
-func turnLine(raw []byte) (l callLine, ok bool) {
+func mainChainLine(raw []byte) (l callLine, ok bool) {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || json.Unmarshal(raw, &l) != nil {
 		return l, false
@@ -207,7 +207,7 @@ func replyCalls(earlier [][]byte, msgID string, last []PendingCall, cut bool) (c
 		return calls, true
 	}
 	for j := len(earlier) - 1; j >= 0; j-- {
-		l, ok := turnLine(earlier[j])
+		l, ok := mainChainLine(earlier[j])
 		if !ok {
 			continue
 		}
