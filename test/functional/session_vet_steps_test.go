@@ -112,7 +112,8 @@ exec "$real" "$@"
 `
 
 // theFakeClaudeIsWrapped puts the wrapper first on PATH, over whichever
-// fake claude the scenario installed.
+// fake claude the scenario installed. A fake koto installed beside that
+// claude stays reachable: the wrapper's directory gets a koto that runs it.
 func theFakeClaudeIsWrapped(ctx context.Context) (context.Context, error) {
 	s, _, err := vetState(ctx)
 	if err != nil {
@@ -128,6 +129,11 @@ func theFakeClaudeIsWrapped(ctx context.Context) (context.Context, error) {
 	}
 	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(fmt.Sprintf(claudeWrapperScript, real)), 0o755); err != nil {
 		return ctx, err
+	}
+	if koto := filepath.Join(s.pathPrefix, "koto"); func() bool { _, err := os.Stat(koto); return err == nil }() {
+		if err := os.WriteFile(filepath.Join(dir, "koto"), []byte(fmt.Sprintf("#!/bin/sh\nexec '%s' \"$@\"\n", koto)), 0o755); err != nil {
+			return ctx, err
+		}
 	}
 	s.pathPrefix = dir
 	return ctx, nil

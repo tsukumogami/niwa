@@ -1401,7 +1401,7 @@ func savedOptionsDriftWith(opts []string, rec workspace.LaunchRecord, firstModel
 			if err != nil {
 				return f.name, "saved, but the record has none and the model the session first ran on can't be read from its transcript"
 			}
-			if !sameModel(value, m) {
+			if !sameModel(rec.Agent, value, m) {
 				return f.name, "saved, but the record has none and the saved model isn't the one the session first ran on"
 			}
 		case ok && f.recorded == "":
@@ -1431,17 +1431,22 @@ func savedOptionsDriftWith(opts []string, rec workspace.LaunchRecord, firstModel
 }
 
 // sameModel reports whether a saved --model value names the model a
-// transcript shows: the same string, or a versionless alias the Claude agent
-// declares (opus, sonnet...) whose family the full model id carries
-// (claude-opus-5-5 for opus).
-func sameModel(saved, transcript string) bool {
+// transcript shows: the same string, or a versionless alias the record's
+// agent declares (opus, sonnet...) whose family the full model id carries
+// (claude-opus-5-5 for opus). An agent niwa doesn't know matches only the
+// same string.
+func sameModel(recordAgent, saved, transcript string) bool {
 	if saved == "" || transcript == "" {
 		return false
 	}
 	if saved == transcript {
 		return true
 	}
-	spec, ok := dispatchLaunchSpec(agent.AgentClaude)
+	ag, err := agent.ParseAgent(recordAgent)
+	if err != nil {
+		return false
+	}
+	spec, ok := dispatchLaunchSpec(ag)
 	if !ok || !slices.Contains(spec.KnownModels, saved) {
 		return false
 	}

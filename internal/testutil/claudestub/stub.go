@@ -40,6 +40,12 @@
 // Claude Code writes the model a session resolved at startup into its own
 // respawnFlags) and ARMED (1 makes a new session an armed keep-alive worker:
 // state working, one session_cron task in flight).
+//
+// Beside it the stub installs `koto` (koto.sh), which answers the open-question
+// read niwa retask makes before a wake: `session list` names an anchor,
+// anchor-<id>, for each of the stub's sessions, and `decisions open` reports
+// no open question. So no test that puts the stub first on PATH reads the
+// host's koto.
 package claudestub
 
 import (
@@ -58,12 +64,15 @@ import (
 //go:embed claude.sh
 var script []byte
 
+//go:embed koto.sh
+var kotoScript []byte
+
 // Script returns the stub's text.
 func Script() []byte { return bytes.Clone(script) }
 
 // Stub is one installed stub.
 type Stub struct {
-	// BinDir holds the `claude` script; put it first on PATH.
+	// BinDir holds the `claude` and `koto` scripts; put it first on PATH.
 	BinDir string
 	// State is FAKE_CLAUDE_STATE, where the stub keeps its sessions and knobs.
 	State string
@@ -87,6 +96,9 @@ func New(dir, home string) (*Stub, error) {
 		}
 	}
 	if err := os.WriteFile(filepath.Join(s.BinDir, "claude"), script, 0o755); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(filepath.Join(s.BinDir, "koto"), kotoScript, 0o755); err != nil {
 		return nil, err
 	}
 	return s, nil
