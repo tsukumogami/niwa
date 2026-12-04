@@ -7,7 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
@@ -79,17 +79,25 @@ func (d resumeWakeDeliverer) Deliver(ctx context.Context, s workerSnapshot, prom
 	// keeps from a worker. The worker's own environment is the one Claude
 	// Code saved with the job.
 	recorded := wakeRecordedEnv(s.View)
-	if m, ok := savedModel(s.Options); ok {
+	unset := s.View.Unset
+	switch m, present, ok := savedModel(s.Options); {
+	case ok:
 		// A wake that continues the session in place keeps its saved --model
 		// whatever this says, but one Claude Code turns into a copy takes the
-		// model from ANTHROPIC_MODEL ahead of the machine default. The saved
-		// value overrides any the caller's own environment holds.
+		// model from ANTHROPIC_MODEL ahead of the machine default (observed
+		// on Claude Code 2.1.336). The saved value overrides any the caller's
+		// own environment holds.
 		if recorded == nil {
 			recorded = map[string]string{}
 		}
 		recorded[retaskModelEnv] = m
+	case !present:
+		// A worker saved with no --model runs on the machine default in
+		// place, so a copy must too: the caller's own ANTHROPIC_MODEL is
+		// left out of the wake.
+		unset = append(slices.Clone(unset), retaskModelEnv)
 	}
-	env := resumeEnv(os.Environ(), s.View.Unset, recorded)
+	env := resumeEnv(os.Environ(), unset, recorded)
 	return retaskWakeFunc(ctx, bin, argv, s.View.InstancePath, env)
 }
 
@@ -97,14 +105,13 @@ func (d resumeWakeDeliverer) Deliver(ctx context.Context, s workerSnapshot, prom
 // session Claude Code starts as a copy.
 const retaskModelEnv = "ANTHROPIC_MODEL"
 
-// retaskModelRe is the shape a saved model must have to ride the wake's
-// environment: letters, digits and . _ - : [ ].
-var retaskModelRe = regexp.MustCompile(`^[A-Za-z0-9._:\[\]-]+$`)
-
-// savedModel returns the value of the saved --model ("--model X" or
-// "--model=X") when there is exactly one and it has the shape retaskModelRe
-// allows.
-func savedModel(opts []string) (string, bool) {
+// savedModel reads the saved --model ("--model X" or "--model=X"). present
+// reports whether any --model is saved. ok reports whether the wake can pin
+// it: exactly one, with the shape a launch record's model may have
+// (resumeModelRe, at most maxResumeTokenLen bytes).
+// A saved --model the wake can't pin is refused, since a copy would then run
+// on another model; a worker saved with none has nothing to pin.
+func savedModel(opts []string) (value string, present, ok bool) {
 	found, value := 0, ""
 	for i := 0; i < len(opts); i++ {
 		switch {
@@ -120,10 +127,10 @@ func savedModel(opts []string) (string, bool) {
 			value = strings.TrimPrefix(opts[i], "--model=")
 		}
 	}
-	if found != 1 || !retaskModelRe.MatchString(value) || strings.HasPrefix(value, "-") {
-		return "", false
+	if found != 1 || len(value) > maxResumeTokenLen || !resumeModelRe.MatchString(value) {
+		return "", found > 0, false
 	}
-	return value, true
+	return value, true, true
 }
 
 // wakeRecordedEnv is what a wake puts back from the worker's launch record on

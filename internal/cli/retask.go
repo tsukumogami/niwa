@@ -66,8 +66,9 @@ the session with
 "claude --bg --resume <session id> -- <prompt>" from the instance, with no
 other argument, so Claude Code re-applies the options it saved with the job.
 The wake's environment carries ANTHROPIC_MODEL set to the saved --model, which
-a copy Claude Code might start takes its model from; a session with no usable
-saved --model is refused as options-drift before any stop. A worker retask
+a copy Claude Code might start takes its model from; a session saved with no
+--model is woken without the caller's own ANTHROPIC_MODEL, and one whose saved
+--model can't be carried is refused as options-drift before any stop. A worker retask
 stopped earlier that reads busy with no process is woken like a stopped one.
 It then checks from Claude Code's listing that the same session is running,
 removes a copy the wake started instead, checks the options Claude Code saved
@@ -753,9 +754,9 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 	}
 
 	// (4b) The wake carries the saved --model in ANTHROPIC_MODEL, which is
-	// what a copy Claude Code might start takes its model from. A session with
-	// no usable saved model would give a copy the machine's default, so it is
-	// refused before any stop.
+	// what a copy Claude Code might start takes its model from. A saved
+	// --model the wake can't carry would give a copy the machine's default,
+	// so it is refused before any stop.
 	if snap.Options == nil {
 		opts, err := readSavedOptionsFunc(r.jobsDir, v.SessionID)
 		if err != nil {
@@ -1060,13 +1061,15 @@ func (r *retaskRun) classify(rows []claudeSessionRow) (workerSnapshot, retaskRes
 	return snap, r.res, nil
 }
 
-// checkSavedModel refuses a worker whose saved options carry no --model the
-// wake can pin in ANTHROPIC_MODEL.
+// checkSavedModel refuses a worker whose saved options carry a --model the
+// wake can't pin in ANTHROPIC_MODEL: one with an unusual value, or more than
+// one. A worker saved with no --model passes, since it runs on the machine's
+// default in place and the wake gives a copy the same.
 func (r *retaskRun) checkSavedModel(opts []string) (retaskResult, error) {
-	if _, ok := savedModel(opts); ok {
+	if _, present, ok := savedModel(opts); ok || !present {
 		return r.res, nil
 	}
-	return r.refuse(retaskOptionsDrift, "Claude Code saved no usable --model for session %s, so a copy the wake might start would run on the machine's default model, and retask won't wake it%s", r.v.SessionID, r.stoppedSuffix())
+	return r.refuse(retaskOptionsDrift, "the --model Claude Code saved for session %s can't be carried into the wake, so a copy the wake might start would run on the machine's default model instead, and retask won't wake it%s", r.v.SessionID, r.stoppedSuffix())
 }
 
 // hasStopNote reports whether retask left a readable stop note for the worker.
@@ -1276,7 +1279,7 @@ func (r *retaskRun) handleCopies(copies []claudeSessionRow, before map[string]bo
 	r.res.CopyID = copyHandle(copies[0])
 	lostNote := ""
 	if len(lost) > 0 {
-		lostNote = fmt.Sprintf(" The copy saved its launch without %s (or with another value), so a claude respawn of it would run without them as the worker has them.", joinWords(lost))
+		lostNote = fmt.Sprintf(" The copy saved its launch without %s (or with another value), so it doesn't run as the worker does.", joinWords(lost))
 	}
 	if len(left) == 0 {
 		r.res.Outcome = retaskCopyRemoved

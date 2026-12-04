@@ -10,7 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
+	"github.com/tsukumogami/niwa/internal/watch"
 )
 
 // The tests here cover what retask does so a wake that Claude Code turns into
@@ -69,41 +72,76 @@ func TestRetaskCopyKeepsSavedModel(t *testing.T) {
 	}
 }
 
-// TestRetaskNoSavedModelRefuses: a worker with no saved --model refuses before
-// any stop or wake.
-func TestRetaskNoSavedModelRefuses(t *testing.T) {
+// TestRetaskNoSavedModelWakes: a worker saved with no --model runs on the
+// machine default in place, so it is woken as before, and the caller's own
+// ANTHROPIC_MODEL is left out of the wake so a copy gets that default too.
+func TestRetaskNoSavedModelWakes(t *testing.T) {
 	rf := newRetaskFixture(t, func(_ *retaskFixture, s *retaskSetup) {
 		s.Record.Model = ""
 		s.Session.Respawn = recordRespawn(s.Record)
 	})
-	_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
-	msg := assertRefusal(t, err, resumeTestInstance, retaskOptionsDrift)
-	if !strings.Contains(msg, "no usable --model") {
-		t.Errorf("refusal doesn't say the model is missing: %s", msg)
+	t.Setenv("ANTHROPIC_MODEL", "caller-model")
+	if _, stderr, err := rf.run(t, resumeTestInstance, retaskTestPrompt); err != nil {
+		t.Fatalf("retask: %v\nstderr:\n%s", err, stderr)
 	}
-	rf.assertNoAction(t)
+	got, err := rf.stub.LastWakeModel()
+	if err != nil || got != "" {
+		t.Errorf("the wake ran with ANTHROPIC_MODEL %q (%v), want it unset", got, err)
+	}
+}
+
+// TestRetaskUnpinnableModelRefuses: a saved --model the wake can't carry
+// refuses before any stop or wake. The CLI's saved-options check refuses such
+// options first, so this drives the core as the watch caller does.
+func TestRetaskUnpinnableModelRefuses(t *testing.T) {
+	rf := newRetaskFixture(t, nil)
+	prev := readSavedOptionsFunc
+	readSavedOptionsFunc = func(string, string) ([]string, error) {
+		return []string{"--model", "a", "--model", "b"}, nil
+	}
+	t.Cleanup(func() { readSavedOptionsFunc = prev })
+	spec, _ := agentplan.For(agent.AgentClaude).LaunchSpec()
+	view := workerView{
+		SessionID:    resumeTestSessionID,
+		ShortID:      retaskTestShort,
+		InstancePath: rf.instancePath(),
+		Staged:       &watch.StagedRecord{SessionID: resumeTestSessionID, ShortID: retaskTestShort, InstancePath: rf.instancePath()},
+		Root:         rf.root,
+		Spec:         spec,
+	}
+	res, err := retaskCore(context.Background(), view, retaskCaller{Kind: retaskCallerWatch, Prompt: retaskTestPrompt})
+	msg := assertRefusal(t, err, resumeTestSessionID, retaskOptionsDrift)
+	if res.Outcome != retaskRefused || !strings.Contains(msg, "can't be carried into the wake") {
+		t.Errorf("core = %+v; refusal %s", res, msg)
+	}
+	if stops, _, wakes := actionCount(rf.stubCalls(t)); stops != 0 || wakes != 0 {
+		t.Errorf("%d stops and %d wakes ran, want none", stops, wakes)
+	}
 }
 
 // TestRetaskModelShapes pins which saved models ride the wake's environment.
 func TestRetaskModelShapes(t *testing.T) {
 	for _, c := range []struct {
-		opts []string
-		want string
-		ok   bool
+		opts    []string
+		want    string
+		present bool
+		ok      bool
 	}{
-		{[]string{"--model", "opus"}, "opus", true},
-		{[]string{"--model=claude-opus-5-5"}, "claude-opus-5-5", true},
-		{[]string{"--model", "sonnet[1m]"}, "sonnet[1m]", true},
-		{[]string{"--name", "x"}, "", false},
-		{[]string{"--model"}, "", false},
-		{[]string{"--model", "a b"}, "", false},
-		{[]string{"--model", "x;rm"}, "", false},
-		{[]string{"--model", "-x"}, "", false},
-		{[]string{"--model", "a", "--model", "b"}, "", false},
+		{[]string{"--model", "opus"}, "opus", true, true},
+		{[]string{"--model=claude-opus-5-5"}, "claude-opus-5-5", true, true},
+		{[]string{"--model", "sonnet[1m]"}, "sonnet[1m]", true, true},
+		{[]string{"--model", "us.anthropic/x@1+b"}, "us.anthropic/x@1+b", true, true},
+		{[]string{"--name", "x"}, "", false, false},
+		{nil, "", false, false},
+		{[]string{"--model"}, "", true, false},
+		{[]string{"--model", "a b"}, "", true, false},
+		{[]string{"--model", "x;rm"}, "", true, false},
+		{[]string{"--model", "-x"}, "", true, false},
+		{[]string{"--model", "a", "--model", "b"}, "", true, false},
 	} {
-		got, ok := savedModel(c.opts)
-		if got != c.want || ok != c.ok {
-			t.Errorf("savedModel(%q) = %q, %v; want %q, %v", c.opts, got, ok, c.want, c.ok)
+		got, present, ok := savedModel(c.opts)
+		if got != c.want || present != c.present || ok != c.ok {
+			t.Errorf("savedModel(%q) = %q, %v, %v; want %q, %v, %v", c.opts, got, present, ok, c.want, c.present, c.ok)
 		}
 	}
 }
@@ -288,7 +326,7 @@ func TestRetaskCopyNamesLostFlags(t *testing.T) {
 				t.Fatalf("message doesn't name the lost flags:\n%s", msg)
 			}
 			sentence := msg[strings.Index(msg, "The copy saved its launch without "):]
-			sentence = sentence[:strings.Index(sentence, "respawn of it")]
+			sentence = sentence[:strings.Index(sentence, "doesn't run as the worker does")]
 			for _, f := range []string{"--permission-mode", "--name", "--settings"} {
 				if !strings.Contains(sentence, f) {
 					t.Errorf("lost flags lack %s: %s", f, sentence)

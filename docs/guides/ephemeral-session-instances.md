@@ -1117,9 +1117,9 @@ still refused. Under the instance's lock, it:
 3. writes a stop note for the session, then stops a live worker with
    `claude stop <short id>`, after matching the row's full session id to the
    mapping, and waits until the listing shows the row with no pid and no
-   status (every 250 ms, for up to 15 seconds). It then waits for the job
-   state to read `done` or `stopped` within the same bound, since Claude Code
-   starts a copy of a session it still counts as running. It then checks for a hold
+   status (every 250 ms, for up to 15 seconds). It then waits, on a fresh
+   15-second bound, for the job state to read `done` or `stopped`, since Claude
+   Code starts a copy of a session it still counts as running. It then checks for a hold
    again on the stopped worker: a hold the worker set after the first check
    and before the stop refuses `held-for-person` and leaves the worker
    stopped. A worker that was already stopped isn't stopped again, and gets no
@@ -1159,13 +1159,16 @@ value.
 
 A wake that continues the session keeps its saved `--model` whatever
 `ANTHROPIC_MODEL` says. A copy keeps only the flags on its command line, and
-takes its model from `ANTHROPIC_MODEL`, else the machine's default. So retask
-sets the variable from the saved `--model`, and refuses with `options-drift`,
-before any stop, a session whose saved options hold no `--model` made of
-letters, digits and `.` `_` `-` `:` `[` `]`. A copy retask finds is named
+takes its model from `ANTHROPIC_MODEL`, else the machine's default (observed
+on Claude Code 2.1.336). So retask sets the variable from the saved
+`--model`. A session saved with no `--model` runs on the machine's default in
+place, so its wake drops any `ANTHROPIC_MODEL` from your environment and a
+copy gets that default too. Retask refuses with `options-drift`, before any
+stop, a session whose saved `--model` it can't carry: more than one, or a
+value a launch record's model couldn't hold. A copy retask finds is named
 against the worker's saved `--permission-mode`, `--name`, `--model` and
 `--settings`: the error lists each one the copy lacks or holds differently
-(names only), since a `claude` respawn of the copy would run without them.
+(names only), since the copy doesn't run as the worker does.
 
 Retask refuses a prompt that begins with `/compact` or `/clear`. A woken
 session takes the prompt as its task and not as a command on its own
@@ -1412,7 +1415,7 @@ so a script can act on them.
 | `held-for-person` | The worker set a hold with `niwa wait set`, or its hold record can't be read; the error quotes the reason and its age. | The worker's own `niwa wait clear`, or `niwa wait clear --session <session id>` from a terminal, or `claude attach <short id>` to answer. |
 | `busy` | The worker is in the middle of a turn. | Retry once it's idle, or, when the turn is stuck, `niwa retask --interrupt <target> <prompt>`. |
 | `policy-tightened` | The recorded permission mode is looser than the one current policy gives a new dispatch. | Change the policy back, or dispatch again. |
-| `options-drift` | The options Claude Code saved for the job differ from the launch record, or hold no usable `--model`; the error names the flag, never its value. | Dispatch again. |
+| `options-drift` | The options Claude Code saved for the job differ from the launch record, or hold a `--model` retask can't carry into the wake; the error names the flag, never its value. | Dispatch again. |
 | `stray-session` | Another session is rooted in the instance; retask leaves it alone. | Stop or remove that session yourself. |
 | `concurrency` | Another niwa command holds the instance's lock (it is named), or the platform has no file locking. | Retry once it finishes. |
 | `agent-unsupported` | The worker's agent declares no way to hand it a task in place. | `niwa resume` once its job is gone. |
