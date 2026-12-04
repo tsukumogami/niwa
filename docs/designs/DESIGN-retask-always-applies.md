@@ -20,7 +20,7 @@ decision: |
   session that truly needs a person runs `niwa wait set --reason`, which
   writes a hold record; retask refuses a held session with `held-for-person`.
   The session clears its own hold, a person can clear it from outside a
-  session, and reap, destroy and resume remove it. A session with live
+  session, and reap and destroy remove it. A session with live
   dependants can't hold. The stop note stays at v1 as label evidence only, and
   inputs retask can't read cost names, never the wake.
 rationale: |
@@ -366,8 +366,13 @@ The hold has no timer. It lasts until one of these happens:
 
 - the session runs `niwa wait clear`;
 - a person runs `niwa wait clear --session <id>` from a terminal;
-- `niwa resume` starts the session again;
-- reap or destroy removes the session.
+- reap or destroy removes the session, which is gone by then.
+
+`niwa resume` keeps the hold and prints it. Resume can be run by another
+session, such as a coordinator, so starting a session again says nothing
+about whether its question was answered. A hold ends only when the session
+or a person decides it has, and a resumed session that no longer needs a
+person clears its own hold.
 
 The `--session` form only clears, never sets. It refuses when
 `CLAUDE_CODE_SESSION_ID` is set, so a session doesn't clear another's hold
@@ -510,7 +515,8 @@ A session that really can't move without a person runs `niwa wait set
 --reason <text>`. Retask then refuses it with `held-for-person`, quoting the
 reason and the hold's age and naming both ways to clear it. The session
 releases itself with `niwa wait clear`. A person can lift a stale hold with
-`niwa wait clear --session <id>`. Reap, destroy and a resume remove the hold.
+`niwa wait clear --session <id>`. Reap and destroy remove the hold; a resume
+keeps it.
 A session that other live sessions depend on can't hold: it hands its
 question up instead.
 
@@ -620,8 +626,7 @@ change.
   destroy**
   - `niwa stop` prints a held session's hold and leaves it.
   - `niwa sessions` adds the `held` marker and the `held_for_person` field.
-  - `niwa resume` removes a hold when it starts a session and prints that it
-    did.
+  - `niwa resume` keeps a hold when it starts a session and prints it.
   - Reap and destroy remove the session's hold and stop note with its other
     launch-store files.
 
@@ -709,7 +714,7 @@ Deliverables:
 ### Phase 2: Retask refuses a hold, and the listings show it
 
 The `held-for-person` checks before and after the stop, the unreadable-hold
-refusal, `niwa sessions` and `niwa stop` output, resume clearing a hold, and
+refusal, `niwa sessions`, `niwa stop` and `niwa resume` output, and
 reap and destroy removing holds and stop notes. Retask's other refusals don't
 change yet. Tests: a held session is refused, and the refusal names the
 state, the reason and both clears. A hold set after the pre-stop check
@@ -891,7 +896,7 @@ approved, and the PR review is where that acceptance is given:
   check, but the partial effects remain.
 - The usable prompt size drops by 4096 bytes.
 - A session can hold and never clear. Only a person's `niwa wait clear
-  --session`, a resume, or reap and destroy lift it.
+  --session`, or reap and destroy, lift it; a resume doesn't.
 - `awaiting-input` leaves retask's refusal words, so a program that branched
   on it never sees it again.
 - Subagent prompts are cancelled but not named until #645 is settled.

@@ -197,7 +197,7 @@ open call recorded as interrupted and not run.
 
 ### Step 3: the listings show a hold, and the lifecycle commands remove it
 
-`niwa sessions` shows a `held` marker and a `held_for_person` field (an unreadable hold included), `niwa stop` reports a hold without clearing it, and resume, reap and destroy remove holds and stop notes, with tests for each and the field in `docs/guides/program-results.md` and `internal/clidoc`.
+`niwa sessions` shows a `held` marker and a `held_for_person` field (an unreadable hold included), `niwa stop` and `niwa resume` report a hold without clearing it, and reap and destroy remove holds and stop notes, with tests for each and the field in `docs/guides/program-results.md` and `internal/clidoc`.
 
 ### Step 4: retask's help text and the retask guide describe the decline and the hold
 
