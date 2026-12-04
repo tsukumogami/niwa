@@ -1494,6 +1494,49 @@ call it watches never has to run:
 This check hasn't been run yet on a recorded build. The line recording the
 Claude Code version it last passed on goes here once it has.
 
+### The koto dispatcher
+
+koto records, for each agent session's anchor, the session that dispatched
+it. It reads that from two variables when the session starts:
+`KOTO_DISPATCHER_ANCHOR`, the dispatcher's anchor name, and
+`KOTO_DISPATCHER_PREFIX`, the dispatcher's 16-hex workspace prefix. The
+worker's first koto command then leaves a pointer under the dispatcher, so
+the dispatcher's open questions include the worker's.
+
+`niwa dispatch` sets both for its worker, in the process environment and in
+the settings document's env, and writes both into the launch record. The
+anchor is the dispatching session's own `KOTO_DISPATCHER_ANCHOR` when that
+holds a valid koto session name, else `anchor-<parent session id>`. The
+prefix comes only from the dispatching session's `KOTO_DISPATCHER_PREFIX`.
+When that is missing or malformed the worker gets no prefix, and dispatch
+says so on stderr. Any value the dispatching shell exports for either name
+is dropped first, so a worker never inherits a stale one.
+
+Dispatch checks the installed koto before it creates anything. A koto older
+than 0.48.0 refuses the dispatch, naming the installed version and the one
+it needs, and leaves no instance, launch record or session behind. A machine
+without koto dispatches as before, and a koto whose version can't be read
+prints a warning and dispatches.
+
+`niwa resume` and `niwa retask` put back the launch record's values and
+ignore the caller's, so a worker brought back from another session keeps its
+first dispatcher. A record written before dispatch set the prefix restores
+the anchor alone. A record whose value for either name is malformed refuses
+the resume with `invalid-record`.
+
+A session that comes back with a new session id, as a retask copy does,
+opens a new anchor, and koto may have named the wrong dispatcher for it. The
+SessionStart hooks (`niwa instance context` at the instance root and
+`niwa instance from-hook` at the workspace root) fix that. They find the
+session's launch record, ask `koto session origin` which dispatcher the
+anchor names, and when it differs from the record run
+`koto session anchor correct`, which appends a `dispatcher_corrected` entry
+and writes the pointer under the recorded dispatcher. A match writes
+nothing, so running the hook twice leaves one correction. A session with no
+launch record, or a record that names no dispatcher, makes no koto call. A
+koto that is missing, times out or refuses the correction never fails the
+hook: the hook's context says the correction was not written and why.
+
 ## Context-aware `niwa apply`
 
 Hosting the session hooks, the permission posture, and a root `CLAUDE.md` makes
