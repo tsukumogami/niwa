@@ -39,6 +39,11 @@ func TestLiveKotoDispatcherCorrection(t *testing.T) {
 
 	dir := t.TempDir()
 	ctx := context.Background()
+	// The koto under test must clear dispatch's version check: a release that
+	// carries the correction is one dispatch accepts, with its version read.
+	if err := checkKotoVersion(ctx, func(w string) { t.Fatalf("version check warned: %s", w) }); err != nil {
+		t.Fatalf("dispatch refuses this koto: %v", err)
+	}
 	koto := func(args ...string) string {
 		t.Helper()
 		out, code, err := runKoto(ctx, bin, dir, args...)
