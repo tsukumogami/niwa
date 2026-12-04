@@ -658,6 +658,9 @@ Deliverables:
 - `internal/cli/retask.go`, `retask_guard.go`, `retask_deliver.go`,
   `retask_questions.go`.
 - The retask tests and golden data under `internal/cli/testdata/`.
+- A live check, opt-in like the guide's other live checks, that a resumed
+  session on the floor build records an open call as interrupted and doesn't
+  run it. The guide records the version it last passed on.
 
 ### Phase 3: The hold record and `niwa wait`
 
@@ -696,7 +699,54 @@ Deliverables:
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+This design changes which sessions retask stops and what it writes into the
+woken session's task. It adds one record type and one command. It adds no
+download, dependency or executable, so supply chain trust doesn't apply.
+
+**Retask cancels and never approves, and that rests on Claude Code.** The
+decline is a stop followed by a resume. On resume, Claude Code records each
+open call as interrupted and doesn't run it. If a Claude Code build ran an
+open call on resume instead, retask would run it. Retask already refuses
+builds below its floor (`checkBuild`). The implementation adds a check of
+this resume behaviour on the floor build, and the retask guide records the
+Claude Code version the check last passed on. Retask never sends an approval
+or an answer, so no other path can make it run a call.
+
+**Transcript content enters the task as data.** A declined call's input can
+carry text the session read from an untrusted source, such as a web page, a
+file or command output, and that text can try to pose as niwa's notice or as
+instructions. The composer re-encodes the input as compact JSON and escapes
+control characters, U+2028, U+2029, DEL and backticks, so the input can't
+close its fence or start a new line. It checks tool names against a fixed
+character set, cuts each input at 512 bytes, caps the block, and says in
+fixed text that the fenced lines are data. A model can still follow
+instructions it reads inside data. The content was already in the session's
+own context, since the session issued the call, so the block adds no new
+source.
+
+**The task travels in argv.** As the prompt does today, the composed task
+rides the command line of `claude --bg --resume`. Other processes can read
+that command line, including other users' processes on hosts that don't hide
+it. Up to 4096 bytes of tool input now go with it, so a declined command
+holding a token is copied there for the launcher's life. This is a residual
+risk. The per-call cut and the cap bound it. The input is never written to
+the stop note, the hold or any other niwa file, and retask's text and JSON
+results never print it.
+
+**A hold is a coordination signal, not an access boundary.** `niwa wait`
+takes its identity from `CLAUDE_CODE_SESSION_ID`. Any process running as the
+same user can set that variable to another session's id and put a hold on
+that session, or unset it and run the person-side clear. That is within one
+user's trust domain, where any such process can already stop or retask the
+session. The refusal names the hold, its reason and its age, and a person
+can lift it with one command. The hold file follows the stop note's
+discipline: an id validated before the path is built, 0600 in 0700, and
+no-follow, owner, mode and size checks on read.
+
+**Session-written text reaches a person's terminal.** The hold reason is
+shown in refusals and listings. `niwa wait set` refuses control characters
+and anything over 512 bytes, and output escapes the reason again when
+printing.
 
 ## Consequences
 
