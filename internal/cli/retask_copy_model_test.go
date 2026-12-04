@@ -171,10 +171,26 @@ func TestRetaskSettleGateOnJobState(t *testing.T) {
 // TestRetaskStubStopWritesStoppedState: the stub's stop moves a live session's
 // job state to stopped, as Claude Code does, unless the knob holds it.
 func TestRetaskStubStopWritesStoppedState(t *testing.T) {
-	for _, keep := range []bool{false, true} {
+	for _, c := range []struct {
+		before string
+		keep   bool
+		want   string
+	}{
+		{"working", false, "stopped"},
+		{"working", true, "working"},
+		{"blocked", false, "stopped"},
+		{"done", false, "done"},
+	} {
 		rf := newRetaskFixture(t, nil)
-		if keep {
+		if c.keep {
 			setKnob(t, rf, "STOP_KEEPS_STATE", "1")
+		}
+		if err := rf.stub.WriteJobState(retaskTestShort, map[string]any{
+			"sessionId": resumeTestSessionID,
+			"state":     c.before,
+			"tempo":     "idle",
+		}); err != nil {
+			t.Fatal(err)
 		}
 		if err := exec.Command("claude", "stop", retaskTestShort).Run(); err != nil {
 			t.Fatal(err)
@@ -183,12 +199,8 @@ func TestRetaskStubStopWritesStoppedState(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := "stopped"
-		if keep {
-			want = "done"
-		}
-		if js.State != want {
-			t.Errorf("keep=%v: job state reads %q after the stop, want %q", keep, js.State, want)
+		if js.State != c.want {
+			t.Errorf("state %s, keep=%v: job state reads %q after the stop, want %q", c.before, c.keep, js.State, c.want)
 		}
 	}
 }

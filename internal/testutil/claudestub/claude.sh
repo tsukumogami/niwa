@@ -273,9 +273,12 @@ case "${1:-}" in
       printf 0 > "$st_d/alive"
       st_n=$(knob SETTLE_LISTINGS)
       printf '%s' "${st_n:-2}" > "$st_d/settle"
-      # Claude Code writes the job state's state as stopped once the process is
-      # gone, unless STOP_KEEPS_STATE=1 holds it where it was.
-      if [ "$(knob STOP_KEEPS_STATE)" != 1 ]; then
+      # A job whose turn had ended (done) keeps its state: claude stop leaves
+      # it alone. One stopped mid-turn reads stopped once the process is gone,
+      # unless STOP_KEEPS_STATE=1 holds it where it was.
+      st_state=$(sed -n 's/.*"state":"\([^"]*\)".*/\1/p' "$jobs/$2/state.json" 2>/dev/null)
+      [ -n "$st_state" ] || st_state=$(cat "$st_d/state")
+      if [ "$st_state" != done ] && [ "$(knob STOP_KEEPS_STATE)" != 1 ]; then
         printf stopped > "$st_d/state"
         printf idle > "$st_d/tempo"
         write_job "$2"

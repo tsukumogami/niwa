@@ -11,9 +11,10 @@
 //     and cwd, and pid and status while the session's process is alive.
 //   - `stop <short>` stops the session but keeps its pid and status in the
 //     next FAKE_CLAUDE_SETTLE_LISTINGS listings (2 by default) before
-//     dropping them. When the session had a live process it also writes the
-//     job state's state as "stopped" (tempo idle), as Claude Code does, unless
-//     STOP_KEEPS_STATE is 1; the cwd and saved options stay as they were.
+//     dropping them. A job whose turn had ended ("done") keeps its job state.
+//     One stopped mid-turn, with a live process, has its state written as
+//     "stopped" (tempo idle), unless STOP_KEEPS_STATE is 1; the cwd and saved
+//     options stay as they were.
 //   - `--bg --resume <id> [args]` starts a copy under a newly minted id (a new
 //     job entry rooted at the same cwd, with its own transcript) when the args
 //     hold anything other than "--" and one prompt element, when the
