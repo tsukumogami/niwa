@@ -847,8 +847,14 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 	}
 
 	// (8) The commit point. The deliverer sends the resume with the task and
-	// nothing else: nothing approves, denies or answers a call.
-	deliverErr := d.Deliver(ctx, snap, composeTask(c.Prompt, r.declined, r.namesLost))
+	// nothing else: nothing approves, denies or answers a call. A worker
+	// whose last turns ran in a niwa worktree is told which one, since the
+	// wake brings it back at the instance root.
+	task := composeTask(c.Prompt, r.declined, r.namesLost)
+	if wt := workerWorktree(v.InstancePath, r.transcript); wt != "" {
+		task = worktreeNote(wt) + task
+	}
+	deliverErr := d.Deliver(ctx, snap, task)
 
 	// (9) Verify, remove a copy, and tell PostCommit.
 	res, err = r.settleOutcome(before, deliverErr)
