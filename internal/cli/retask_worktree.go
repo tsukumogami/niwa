@@ -66,9 +66,10 @@ func workerWorktree(instance, transcript string) string {
 
 // worktreeNote is the line put ahead of a woken worker's task when its last
 // turns ran in the niwa worktree at path. It points at env -C rather than
-// EnterWorktree, which refuses a niwa worktree.
+// EnterWorktree, which refuses a niwa worktree. The path in the command is
+// shell-quoted, so the worker can run it as written whatever the path holds.
 func worktreeNote(path string) string {
 	return "Before this stop you were working in the niwa worktree " + path +
 		". This session resumes at the instance root, so run your commands in that worktree, for example with env -C " +
-		path + " <command>.\n\n"
+		shellToken(path) + " <command>.\n\n"
 }

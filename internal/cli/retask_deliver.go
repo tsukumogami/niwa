@@ -64,8 +64,9 @@ func (d resumeWakeDeliverer) Accepts(state workerState, callerKind string) bool 
 
 // Deliver runs the wake. The prompt it is given is the task the core
 // composed: the caller's prompt, behind the decline block when calls were
-// declined. The wake is the only command it runs: nothing approves, denies or
-// answers a call the session left open.
+// declined, and behind the worktree note (worktreeNote) when the worker's
+// last turns ran in a niwa worktree. The wake is the only command it runs:
+// nothing approves, denies or answers a call the session left open.
 func (d resumeWakeDeliverer) Deliver(ctx context.Context, s workerSnapshot, prompt string) error {
 	argv := resumeWakeArgs(d.spec, s.View.SessionID, s.View.InstancePath, prompt)
 	if argv == nil {

@@ -68,8 +68,8 @@ func TestRetaskNamesWorkersWorktree(t *testing.T) {
 	if !strings.Contains(task, wt) {
 		t.Fatalf("retask woke the worker at the instance root, losing the worktree it was working in: the wake task %q doesn't name %s", task, wt)
 	}
-	if !strings.Contains(task, "env -C "+wt) {
-		t.Errorf("the wake task %q doesn't say to run commands with env -C %s", task, wt)
+	if !strings.Contains(task, "env -C "+shellToken(wt)+" ") {
+		t.Errorf("the wake task %q doesn't say to run commands with env -C %s", task, shellToken(wt))
 	}
 	if !strings.HasSuffix(task, retaskTestPrompt) || task == retaskTestPrompt {
 		t.Errorf("the wake task %q doesn't end with the prompt %q behind the note", task, retaskTestPrompt)
@@ -121,5 +121,15 @@ func TestRetaskLeavesTaskOutsideWorktree(t *testing.T) {
 				t.Errorf("the wake task is %q, want the prompt %q unchanged", task, retaskTestPrompt)
 			}
 		})
+	}
+}
+
+// TestWorktreeNoteQuotesPath: the env -C command in the note quotes a path
+// the shell would split, so the worker can run it as written.
+func TestWorktreeNoteQuotesPath(t *testing.T) {
+	p := "/work/my inst/.niwa/worktrees/niwa-abcd1234"
+	note := worktreeNote(p)
+	if want := "env -C '" + p + "' <command>"; !strings.Contains(note, want) {
+		t.Errorf("worktreeNote(%q) = %q, want it to hold %q", p, note, want)
 	}
 }

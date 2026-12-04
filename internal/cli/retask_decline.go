@@ -257,11 +257,11 @@ func renderBlock(calls []blockCall, shows []int, total int, namesLost bool) stri
 	return b.String()
 }
 
-// composeTask is the task the woken session gets: prompt unchanged when
-// nothing was declined and every name was kept, otherwise the fixed block
-// followed by prompt, which stays its exact suffix. namesLost says the
-// transcript couldn't be read, so calls the block doesn't name may have been
-// declined.
+// composeTask is the task the woken session gets, less the worktree note the
+// core may put ahead of it (worktreeNote): prompt unchanged when nothing was
+// declined and every name was kept, otherwise the fixed block followed by
+// prompt, which stays its exact suffix. namesLost says the transcript
+// couldn't be read, so calls the block doesn't name may have been declined.
 //
 // The block holds at most declineMaxCalls calls and declineBlockCap bytes. It
 // lists the calls waiting on approval first, then the cut ones. Every call it
