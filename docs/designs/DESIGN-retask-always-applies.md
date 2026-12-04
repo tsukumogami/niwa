@@ -423,6 +423,27 @@ watcher's turn-end read.
 **Fail open on the hold record.** Rejected. It would wake a session that
 asked not to be woken.
 
+### Decision 5: What retask's result says about declined calls
+
+The person or program that ran retask needs to know whether a call was
+declined, but the call's input may hold paths, commands or values the
+caller has no reason to see printed again.
+
+#### Chosen: the tool name and label, never the input
+
+The text result adds one line, `declined N call(s)`. The `--json` document
+adds `declined`, a list of `{"tool", "label"}` entries, and `names_lost` when
+the fallback line was used. The input reaches only the woken session, which
+wrote it in the first place.
+
+#### Alternatives Considered
+
+**Report the input too.** Rejected. It would copy transcript content into
+the caller's terminal, logs and programs, for no decision the caller makes.
+
+**Report nothing.** Rejected. A caller couldn't tell a plain retask from one
+that cancelled a call. A coordinator that hands questions up needs that fact.
+
 ## Decision Outcome
 
 Retask applies to every dispatched session, coordinators and workers alike,
@@ -461,11 +482,217 @@ lines, so the block doesn't name them. Naming them waits on the observation
 
 ## Solution Architecture
 
-Not written yet: a later /design phase replaces this line.
+### Overview
+
+The change has three parts. First, retask's classification and guard stop
+refusing a session that waits on a person and instead stop it like any
+other. Second, a composer turns the post-stop transcript read into the
+decline block placed before the caller's prompt. Third, a new hold record,
+set and cleared through `niwa wait`, becomes the only waiting refusal.
+Retask's lock, stop, settle, final reread, wake and verify steps don't
+change.
+
+### Components
+
+- **`internal/observe/sources/transcript_calls.go`**
+  - `PendingCall` gains `Input json.RawMessage`.
+  - `ReadPendingCalls` copies the `tool_use` block's input into it for
+    pending calls only. Nothing is written to disk.
+  - The walk, the sidechain skip and `ErrPendingUnknown` don't change.
+- **`internal/cli/retask_decline.go`** (new)
+  - `declinedCall` holds the tool name, the input and the label (`waiting` or
+    `cut`).
+  - `labelDeclined(post []PendingCall, evidence)` labels the calls from the
+    post-stop read. The evidence is the person-prompt tool set, whether the
+    job state or listing read as waiting before the stop, and the stop note
+    (prior class and call ids, if readable).
+  - `composeTask(prompt string, calls []declinedCall, namesLost bool) string`
+    returns `prompt` unchanged when `calls` is empty and `namesLost` is
+    false. Otherwise it returns the fixed block followed by `prompt`.
+  - The fixed text, the escaping, the per-call 512-byte cut, and the
+    4096-byte and 16-call caps all live here and nowhere else.
+- **`internal/cli/retask.go`**
+  - `classify` gains the live-waiting state. It is no longer refused as
+    `awaiting-input` and is stopped without `--interrupt`.
+  - `checkRetaskPrompt` bounds the prompt at `maxArgStringBytes -
+    declineBlockCap`.
+  - `retaskCore` checks the hold before the stop and again in the post-stop
+    step. After the settle it runs the post-stop read, labels the calls,
+    composes the task, and hands the composed task to `d.Deliver` in place
+    of the raw prompt.
+  - The help text drops the refusal paragraph and the warning against a
+    hand resume. In their place it describes the decline, the block and
+    `niwa wait`.
+  - The `awaiting-input` word leaves retask's state words, and
+    `held-for-person` joins them.
+- **`internal/cli/retask_guard.go`**
+  - `guardTranscript` stops refusing. Its person-prompt-tool, unanswered-call
+    and stop-note branches become inputs to `labelDeclined`.
+  - `questionsRefusalText` and the koto refusal in `classify` are removed.
+    The koto read stays only as far as `retaskDoc` reports it.
+  - `noteStopSeen` writes prior class `awaiting-input` or `attached` when it
+    stops a live-waiting session.
+  - `guardStopped` becomes the post-stop hold check.
+- **`internal/cli/retask_deliver.go`**: `Accepts` admits the live-waiting
+  state for the CLI and watch deliverers. `Deliver` is unchanged; it carries
+  whatever task it is given.
+- **`internal/workspace/hold.go`** (new)
+  - `Hold{Schema, SessionID, Reason, SetAt}` with schema
+    `niwa.held-for-person/v1`.
+  - `WriteHold`, `ReadHold` and `RemoveHold` live under
+    `<root>/.niwa-launch/held/<sid>.json`, with the write and read discipline
+    of `stop_note.go`: id validated before the path is built, temp file and
+    rename, 0600 in 0700, no-follow, owner, mode and a 64 KiB read cap.
+  - A missing file is no hold. Any other read failure is reported as
+    unreadable.
+- **`internal/cli/wait.go`** (new): the `niwa wait` group.
+  - `set --reason <text>`:
+    1. Resolves the session from `CLAUDE_CODE_SESSION_ID` the way
+       `readCallerSession` does.
+    2. Requires a mapping with dispatch origin.
+    3. Checks the reason's bound and character set.
+    4. Checks for live dependants: mappings under the workspace's
+       `.niwa/sessions/` whose `parent_session_id` is this session and whose
+       job entry is listed.
+    5. Writes the hold.
+  - `clear` with no flag resolves the session the same way and removes its
+    hold.
+  - `clear --session <id>` refuses when `CLAUDE_CODE_SESSION_ID` is set,
+    validates the id, removes that hold and prints what it removed.
+  - Both forms take `--json` and print `niwa.wait/v1`.
+- **`internal/cli/stop.go`, `sessions_cmd.go`, `resume.go`, reap and
+  destroy**
+  - `niwa stop` prints a held session's hold and leaves it.
+  - `niwa sessions` adds the `held` marker and the `held_for_person` field.
+  - `niwa resume` removes a hold when it starts a session and prints that it
+    did.
+  - Reap and destroy remove the session's hold and stop note with its other
+    launch-store files.
+
+### Key Interfaces
+
+- **`niwa retask <target> <prompt>`.**
+  - Its refusals lose `awaiting-input` and gain `held-for-person`.
+  - Its text result adds `declined N call(s)` when N is above zero.
+  - Its `--json` document gains `declined`, a list of `{"tool": <name>,
+    "label": "waiting"|"cut"}` with no input, and `names_lost` when the
+    fallback line was used.
+  - Its prompt bound drops by 4096 bytes.
+- **The decline block.** Fixed English text in `retask_decline.go`, the shape
+  shown in Decision 1. It is versioned only through niwa releases and pinned
+  by a golden test. The caller's prompt is always its exact suffix.
+- **`niwa wait set --reason <text>`, `niwa wait clear` and `niwa wait clear
+  --session <id>`.**
+  - Exit 0 on success.
+  - Refusals print `niwa.refusal/v1` under `--json` with the words
+    `unbound-session`, `has-dependants`, `reason-invalid` or
+    `session-context`. The last is a person-side clear run from inside a
+    session.
+- **The `held-for-person` refusal text**, one form before the stop and one
+  after it:
+
+  ```text
+  cannot retask "<target>": held-for-person: the session set a hold at <set_at> (<age> ago): "<reason>". It clears it with niwa wait clear; a person answers it with claude attach <short>, or lifts it with niwa wait clear --session <sid>.
+  ```
+
+  The post-stop form adds that the session was stopped and is left stopped.
+  An unreadable hold names `<root>/.niwa-launch/held/<sid>.json` in place of
+  the reason.
+- **`niwa sessions --json`.** The session object gains `held_for_person:
+  {"reason", "set_at"}`, absent when there is no hold.
+
+### Data Flow
+
+A retask of a session blocked on a permission prompt:
+
+1. Under the instance lock, classify reads the job state as blocked: live
+   waiting. The hold check finds no record.
+2. The pre-stop transcript read finds the pending `Bash` call. `noteStopSeen`
+   writes the stop note with prior class `awaiting-input` and that call's id.
+   Retask stops the session and waits for the settle.
+3. The post-stop hold check finds no record. The post-stop read finds the
+   same pending call. `labelDeclined` labels it `waiting`, because the note's
+   prior class is `awaiting-input` and the note names its id.
+4. `composeTask` returns the block, with the call under "Declined while
+   waiting for approval", followed by the prompt. The final reread runs, and
+   `d.Deliver` wakes the session with `claude --bg --resume <sid> -- <task>`.
+5. Claude Code records the call as interrupted. The session reads the block
+   and the prompt, and either carries on or sets a hold of its own.
+6. Verify confirms the wake. The stop note is removed. The result reports one
+   declined call.
+
+A retask of a held session refuses at step 1 and changes nothing. A hold set
+between the pre-stop check and the settle refuses at step 3, and the session
+is left stopped. A plain idle session follows the same path with no pending
+calls, and its task is the prompt unchanged.
 
 ## Implementation Approach
 
-Not written yet: a later /design phase replaces this line.
+The code lands in one pull request after this design. The phases below are
+its commits, in order. Each keeps the suite green.
+
+### Phase 1: The transcript reader keeps the input, and the composer
+
+`PendingCall.Input`, `retask_decline.go` with `labelDeclined` and
+`composeTask`, and their unit tests: the golden block, escaping and fence
+safety, every cap, the names-lost line, and the empty case returning the
+prompt unchanged. Nothing calls the composer yet.
+
+Deliverables:
+- `internal/observe/sources/transcript_calls.go` and its test.
+- `internal/cli/retask_decline.go` and `retask_decline_test.go`.
+
+### Phase 2: Retask declines instead of refusing
+
+The live-waiting state, the stop without `--interrupt`, removal of the
+awaiting-input, stop-note and koto refusals, the post-stop labelling and
+composition in `retaskCore`, the prompt reserve, the read-failure fallbacks,
+and the result's `declined` field. Tests: a permission-prompt session is
+woken with the declined call and the hint, and the call is named exactly
+once. A session with an open `AskUserQuestion` is retasked. A session with an
+open koto question is retasked. `TestRetaskPromptByteIdentical` still passes
+for an idle session. Existing refusal tests that pinned `awaiting-input`
+move to the new behaviour.
+
+Deliverables:
+- `internal/cli/retask.go`, `retask_guard.go`, `retask_deliver.go`,
+  `retask_questions.go`.
+- The retask tests and golden data under `internal/cli/testdata/`.
+
+### Phase 3: The hold record and `niwa wait`
+
+`internal/workspace/hold.go`, `internal/cli/wait.go`, the identity, reason
+and dependants checks, and their tests. That includes the refusal of `wait
+set` for a session with a live dependant and the refusal of `clear
+--session` from inside a session.
+
+Deliverables:
+- `internal/workspace/hold.go` and its test.
+- `internal/cli/wait.go` and its test.
+- A `@critical` functional scenario for `niwa wait` outside a session.
+
+### Phase 4: Retask refuses a hold, and the listings show it
+
+The `held-for-person` checks before and after the stop, the unreadable-hold
+refusal, `niwa sessions` and `niwa stop` output, resume clearing a hold, and
+reap and destroy removing holds and stop notes. Tests: a held session is
+refused and the refusal names the state, the reason and both clears. A hold
+set after the pre-stop check refuses after the stop.
+
+Deliverables:
+- `internal/cli/retask.go`, `stop.go`, `sessions_cmd.go`, `resume.go`, and
+  the reap and destroy paths, with their tests.
+
+### Phase 5: Help text and guides
+
+Retask's help text, `docs/guides/program-results.md` (the new words, the
+retired `awaiting-input` for retask, the `declined` field and the
+`niwa.wait/v1` kind), the retask section of
+`docs/guides/ephemeral-session-instances.md`, and `internal/clidoc`, whose
+page test checks the guide against the code.
+
+Deliverables:
+- `internal/cli/retask.go` (help text), `internal/clidoc`, the two guides.
 
 ## Security Considerations
 
@@ -473,4 +700,52 @@ Not written yet: a later /design phase replaces this line.
 
 ## Consequences
 
-Not written yet: a later /design phase replaces this line.
+### Positive
+
+- Every dispatched session can be moved. A coordinator stuck on a prompt is
+  declined and woken, so the sessions that depend on it aren't held up.
+- A person who sees a prompt that shouldn't run has a supported way to
+  decline it and redirect the session, in place of a hand resume.
+- The woken session is told which call was declined, and is told not to run
+  it again as written. That addresses the re-run failure #664 records in the
+  task itself.
+- Waiting on a person becomes a choice the session makes and names. The
+  refusal says why and how to lift it.
+- The stale stop-note refusal of #643 and the misread prompts of #644 stop
+  being refusal problems.
+- A plain retask is unchanged: same stop, same wake, same byte-identical
+  prompt.
+
+### Negative
+
+- Retask now cancels a person's pending prompt, where before it refused.
+  Someone who meant to attach and approve a prompt loses it once any retask
+  runs.
+- The decline block is text the model reads. It can't stop a model that
+  ignores it from issuing the same call again. That new call raises a fresh
+  prompt under the session's permission mode.
+- A call cut mid-run is still cut. "May have partly run" tells the model to
+  check, but the partial effects remain.
+- The usable prompt size drops by 4096 bytes.
+- A session can hold and never clear. Only a person's `niwa wait clear
+  --session`, a resume, or reap and destroy lift it.
+- `awaiting-input` leaves retask's refusal words, so a program that branched
+  on it never sees it again.
+- Subagent prompts are cancelled but not named until #645 is settled.
+
+### Mitigations
+
+- A session that needs a person's answer sets a hold before it asks. A
+  retask then refuses instead of declining. A person who wants to approve a
+  prompt attaches before retasking.
+- A re-issued call goes through the session's permission mode again, so a
+  call that needed approval still needs it. The block raises the cost of a
+  re-run; the permission mode is the real limit.
+- The cut wording names the risk, and `--interrupt` is still required to
+  cut a busy turn at all.
+- 4096 bytes is under 4% of the prompt bound, and the refusal names the new
+  limit.
+- The hold's refusal shows its age, `niwa sessions` marks it, and the person
+  can lift it in one command.
+- `program-results.md` records the word change, and the release notes call
+  it out.
