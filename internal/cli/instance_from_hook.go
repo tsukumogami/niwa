@@ -260,8 +260,12 @@ func runInstanceHookStart(cmd *cobra.Command, payload instanceHookPayload, jobsD
 	// Neither this path nor a declined guard provisions, so neither runs the
 	// mirror check a provision would; each checks the workspace's recorded
 	// mirrors itself and reports only a mirror that wasn't healthy.
+	//
+	// A dispatched session's start is also where koto's dispatcher record is
+	// put back to the one its launch record names (correctKotoDispatcher);
+	// its notice rides the same payload.
 	if m, err := workspace.ReadSessionMapping(workspaceRoot, payload.SessionID); err == nil && m.Origin == workspace.MappingOriginDispatch {
-		return writeHookMirrorNotices(cmd, workspaceRoot)
+		return writeHookMirrorNotices(cmd, workspaceRoot, hookKotoNotice(workspaceRoot, payload))
 	}
 
 	if !sessionStartGuardPasses(workspaceRoot, payload.Cwd, payload.SessionID, jobsDir) {
@@ -797,8 +801,16 @@ func mirrorNoticeText(notices []string) string {
 // this is the only place the session learns of either. A healthy workspace
 // whose log was written, or one with no mirrors, prints nothing, so the
 // session starts exactly as it did before. Nothing here fails the hook.
-func writeHookMirrorNotices(cmd *cobra.Command, workspaceRoot string) error {
+//
+// extra holds notices of the hook's own to print with them; an empty one is
+// skipped.
+func writeHookMirrorNotices(cmd *cobra.Command, workspaceRoot string, extra ...string) error {
 	notices := mirrorResultNotices(checkRecordedMirrors(cmd.Context(), workspaceRoot))
+	for _, n := range extra {
+		if n != "" {
+			notices = append(notices, n)
+		}
+	}
 	if len(notices) == 0 {
 		return nil
 	}

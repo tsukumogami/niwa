@@ -1002,6 +1002,17 @@ func checkResumeEnv(env map[string]string, allowed func(string) bool, profile di
 			if v != mode {
 				return fmt.Errorf("environment variable %s is %q, but the record's dispatch mode is %q", n, v, mode)
 			}
+		case n == config.KotoDispatcherAnchorEnv:
+			if !config.ValidKotoSessionName(v) {
+				return fmt.Errorf("environment variable %s is %q, which isn't a koto session name", n, v)
+			}
+		case n == config.KotoDispatcherPrefixEnv:
+			if !config.ValidKotoWorkspacePrefix(v) {
+				return fmt.Errorf("environment variable %s is %q, which isn't 16 lowercase hex digits", n, v)
+			}
+			if _, ok := env[config.KotoDispatcherAnchorEnv]; !ok {
+				return fmt.Errorf("environment variable %s is set, but %s isn't", n, config.KotoDispatcherAnchorEnv)
+			}
 		case n == config.DispatchPurposeEnv:
 			if !lineage.ValidPurpose(v) {
 				return fmt.Errorf("environment variable %s is %q, which is neither %q nor %q", n, v, lineage.PurposeDelivery, lineage.PurposeEvaluation)
@@ -1264,8 +1275,13 @@ func displayMode(m string) string {
 // workspace's unset names, the reap key and an inherited compaction window,
 // with the recorded names set to their recorded values. A recorded window
 // rides the recorded settings document, never this environment.
+//
+// The caller's KOTO_DISPATCHER_ANCHOR and KOTO_DISPATCHER_PREFIX are
+// removed too: the worker's dispatcher is the one its launch record names,
+// and a record that names none (or, written before dispatch set the prefix,
+// names the anchor alone) gets nothing from the shell that resumes it.
 func resumeEnv(base, unset []string, recorded map[string]string) []string {
-	proc, _ := shapeLaunchEnv(base, launchEnvShape{Unset: unset})
+	proc, _ := shapeLaunchEnv(base, launchEnvShape{Unset: unset, KotoDispatcher: true})
 	out := make([]string, 0, len(proc)+len(recorded))
 	for _, kv := range proc {
 		name, _, _ := strings.Cut(kv, "=")

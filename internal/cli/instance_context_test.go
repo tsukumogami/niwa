@@ -10,7 +10,7 @@ import (
 func TestWriteInstanceContext(t *testing.T) {
 	root := guardInstance(t)
 	var out bytes.Buffer
-	if err := writeInstanceContext(&out, root); err != nil {
+	if err := writeInstanceContext(&out, root, instanceHookPayload{}); err != nil {
 		t.Fatal(err)
 	}
 	var inj sessionStartInjection
@@ -28,7 +28,7 @@ func TestWriteInstanceContext(t *testing.T) {
 	}
 
 	out.Reset()
-	if err := writeInstanceContext(&out, t.TempDir()); err != nil || out.Len() != 0 {
+	if err := writeInstanceContext(&out, t.TempDir(), instanceHookPayload{}); err != nil || out.Len() != 0 {
 		t.Errorf("outside an instance: want no output, got %q (%v)", out.String(), err)
 	}
 }

@@ -47,6 +47,12 @@ func TestMain(m *testing.M) {
 	// launch directory, which the worktree hooks anchor on. Tests that want an
 	// anchor set it themselves.
 	os.Unsetenv("CLAUDE_PROJECT_DIR")
+	// A run started from a session koto's start hook ran in inherits that
+	// session's koto dispatcher, which dispatch hands its worker. Tests that
+	// want one set it themselves.
+	for _, name := range []string{"KOTO_ANCHOR", "KOTO_DISPATCHER_ANCHOR", "KOTO_DISPATCHER_PREFIX"} {
+		os.Unsetenv(name)
+	}
 	os.Exit(runWithAgentStubs(m))
 }
 
@@ -147,6 +153,11 @@ func runWithAgentStubs(m *testing.M) int {
 	// would be this test binary run as `observe run`, outliving the test.
 	// Record the start instead; a test that wants to see it reads the record.
 	spawnObserver = recordObserverSpawn
+
+	// koto, when the host has one, is never run by a test that didn't ask
+	// for it: dispatch would check its version and a session start would
+	// write to its store. A test that wants koto stubs lookKoto and runKoto.
+	lookKoto = func() (string, error) { return "", fmt.Errorf("koto is stubbed out by internal/cli TestMain") }
 
 	code := m.Run()
 

@@ -1,0 +1,436 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+const (
+	testDispatcher       = "anchor-11111111-2222-4333-8444-555555555555"
+	testDispatcherPrefix = "0123456789abcdef"
+	callerDispatcher     = "anchor-99999999-8888-4777-8666-555555555555"
+	callerPrefix         = "fedcba9876543210"
+	kotoTestSessionID    = "6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d"
+)
+
+// envMap reads a process environment into a map; the last value wins.
+func envMap(env []string) map[string]string {
+	m := map[string]string{}
+	for _, kv := range env {
+		k, v, _ := strings.Cut(kv, "=")
+		m[k] = v
+	}
+	return m
+}
+
+func TestDispatchShapeSetsKotoDispatcher(t *testing.T) {
+	base := []string{
+		config.KotoDispatcherAnchorEnv + "=" + callerDispatcher,
+		config.KotoDispatcherPrefixEnv + "=" + callerPrefix,
+		"HOME=/h",
+	}
+	shape := launchEnvShape{
+		// A workspace that still passes the anchor through gets niwa's
+		// value, not the caller's.
+		Passthrough:      []string{config.KotoDispatcherAnchorEnv},
+		KotoDispatcher:   true,
+		DispatcherAnchor: testDispatcher,
+		DispatcherPrefix: testDispatcherPrefix,
+	}
+	settings := map[string]any{}
+	proc := envMap(applyLaunchEnv(claudeLaunchSpec(), settings, base, shape))
+	if proc[config.KotoDispatcherAnchorEnv] != testDispatcher || proc[config.KotoDispatcherPrefixEnv] != testDispatcherPrefix {
+		t.Errorf("worker environment = %v, want the dispatcher's anchor and prefix", proc)
+	}
+	raw, err := json.Marshal(settings["env"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var env map[string]string
+	if err := json.Unmarshal(raw, &env); err != nil {
+		t.Fatal(err)
+	}
+	if env[config.KotoDispatcherAnchorEnv] != testDispatcher || env[config.KotoDispatcherPrefixEnv] != testDispatcherPrefix {
+		t.Errorf("settings env = %v, want the dispatcher's anchor and prefix", env)
+	}
+
+	// The launch record holds both, and they survive a write and a read.
+	root := t.TempDir()
+	rec := workspace.LaunchRecord{DispatchID: resumeTestDispatchID, SessionID: kotoTestSessionID, Env: launchEnvValues(base, shape)}
+	if err := workspace.WriteLaunchRecord(root, rec); err != nil {
+		t.Fatal(err)
+	}
+	got, err := workspace.ReadLaunchRecord(root, resumeTestDispatchID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Env[config.KotoDispatcherAnchorEnv] != testDispatcher || got.Env[config.KotoDispatcherPrefixEnv] != testDispatcherPrefix {
+		t.Errorf("launch record env = %v, want the dispatcher's anchor and prefix", got.Env)
+	}
+}
+
+func TestDispatchShapeWithoutDispatcherDropsCallerValues(t *testing.T) {
+	base := []string{
+		config.KotoDispatcherAnchorEnv + "=" + callerDispatcher,
+		config.KotoDispatcherPrefixEnv + "=" + callerPrefix,
+	}
+	for name, shape := range map[string]launchEnvShape{
+		"no dispatcher":       {KotoDispatcher: true},
+		"malformed anchor":    {KotoDispatcher: true, DispatcherAnchor: "1bad", DispatcherPrefix: testDispatcherPrefix},
+		"prefix without one":  {KotoDispatcher: true, DispatcherPrefix: testDispatcherPrefix},
+		"malformed prefix":    {KotoDispatcher: true, DispatcherAnchor: testDispatcher, DispatcherPrefix: "ABCDEF0123456789"},
+		"short prefix":        {KotoDispatcher: true, DispatcherAnchor: testDispatcher, DispatcherPrefix: "0123"},
+		"anchor with a slash": {KotoDispatcher: true, DispatcherAnchor: "anchor/x"},
+	} {
+		proc, env := shapeLaunchEnv(base, shape)
+		m := envMap(proc)
+		if m[config.KotoDispatcherAnchorEnv] == callerDispatcher || m[config.KotoDispatcherPrefixEnv] == callerPrefix {
+			t.Errorf("%s: the caller's value reached the worker: %v", name, m)
+		}
+		if _, ok := m[config.KotoDispatcherPrefixEnv]; ok {
+			t.Errorf("%s: a prefix was set: %v", name, m)
+		}
+		if _, ok := env.values[config.KotoDispatcherPrefixEnv]; ok {
+			t.Errorf("%s: a prefix went into the settings env", name)
+		}
+	}
+}
+
+// A launch that doesn't own the two names (a watch review) shapes them like
+// any other variable.
+func TestWatchShapeLeavesKotoDispatcherAlone(t *testing.T) {
+	base := []string{config.KotoDispatcherAnchorEnv + "=" + callerDispatcher}
+	proc, _ := shapeLaunchEnv(base, launchEnvShape{})
+	if envMap(proc)[config.KotoDispatcherAnchorEnv] != callerDispatcher {
+		t.Errorf("a watch launch lost the inherited anchor: %v", proc)
+	}
+}
+
+func TestCallerKotoDispatcher(t *testing.T) {
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	const parent = "11111111-2222-4333-8444-555555555555"
+
+	anchor, prefix, notice := callerKotoDispatcher(env(map[string]string{
+		config.KotoDispatcherAnchorEnv: callerDispatcher,
+		config.KotoDispatcherPrefixEnv: callerPrefix,
+	}), parent)
+	if anchor != callerDispatcher || prefix != callerPrefix || notice != "" {
+		t.Errorf("both set: got %q %q %q", anchor, prefix, notice)
+	}
+
+	anchor, prefix, notice = callerKotoDispatcher(env(nil), parent)
+	if anchor != "anchor-"+parent || prefix != "" || !strings.Contains(notice, config.KotoDispatcherPrefixEnv) {
+		t.Errorf("nothing set: got %q %q %q, want the parent session's anchor and a notice", anchor, prefix, notice)
+	}
+
+	anchor, prefix, notice = callerKotoDispatcher(env(map[string]string{config.KotoDispatcherPrefixEnv: callerPrefix}), "")
+	if anchor != "" || prefix != "" || notice != "" {
+		t.Errorf("no anchor and no parent: got %q %q %q, want nothing", anchor, prefix, notice)
+	}
+}
+
+func TestResumeEnvRestoresRecordedDispatcher(t *testing.T) {
+	base := []string{
+		config.KotoDispatcherAnchorEnv + "=" + callerDispatcher,
+		config.KotoDispatcherPrefixEnv + "=" + callerPrefix,
+		"HOME=/h",
+	}
+	got := envMap(resumeEnv(base, nil, map[string]string{
+		config.KotoDispatcherAnchorEnv: testDispatcher,
+		config.KotoDispatcherPrefixEnv: testDispatcherPrefix,
+	}))
+	if got[config.KotoDispatcherAnchorEnv] != testDispatcher || got[config.KotoDispatcherPrefixEnv] != testDispatcherPrefix {
+		t.Errorf("resumed environment = %v, want the recorded dispatcher", got)
+	}
+
+	// A record written before dispatch set the prefix restores the anchor
+	// and gives the worker no prefix at all, not the caller's.
+	got = envMap(resumeEnv(base, nil, map[string]string{config.KotoDispatcherAnchorEnv: testDispatcher}))
+	if got[config.KotoDispatcherAnchorEnv] != testDispatcher {
+		t.Errorf("pre-change record: anchor = %q, want %q", got[config.KotoDispatcherAnchorEnv], testDispatcher)
+	}
+	if v, ok := got[config.KotoDispatcherPrefixEnv]; ok {
+		t.Errorf("pre-change record: the caller's prefix %q reached the worker", v)
+	}
+
+	// A record with no dispatcher passes neither of the caller's values.
+	got = envMap(resumeEnv(base, nil, nil))
+	if _, ok := got[config.KotoDispatcherAnchorEnv]; ok {
+		t.Errorf("no recorded dispatcher: the caller's anchor reached the worker")
+	}
+}
+
+func TestCheckResumeEnvAdmitsKotoDispatcher(t *testing.T) {
+	none := func(string) bool { return false }
+	ok := map[string]string{config.KotoDispatcherAnchorEnv: testDispatcher, config.KotoDispatcherPrefixEnv: testDispatcherPrefix}
+	if err := checkResumeEnv(ok, none, dispatchLaunchProfile{}, "", "", false); err != nil {
+		t.Errorf("a well-formed dispatcher was refused: %v", err)
+	}
+	if err := checkResumeEnv(map[string]string{config.KotoDispatcherAnchorEnv: testDispatcher}, none, dispatchLaunchProfile{}, "", "", false); err != nil {
+		t.Errorf("a pre-change record's anchor was refused: %v", err)
+	}
+	for name, env := range map[string]map[string]string{
+		"bad anchor":           {config.KotoDispatcherAnchorEnv: "anchor x"},
+		"bad prefix":           {config.KotoDispatcherAnchorEnv: testDispatcher, config.KotoDispatcherPrefixEnv: "nothex0123456789"},
+		"prefix and no anchor": {config.KotoDispatcherPrefixEnv: testDispatcherPrefix},
+	} {
+		if err := checkResumeEnv(env, none, dispatchLaunchProfile{}, "", "", false); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestWakeRestoresRecordedDispatcher(t *testing.T) {
+	caller := []string{
+		config.KotoDispatcherAnchorEnv + "=" + callerDispatcher,
+		config.KotoDispatcherPrefixEnv + "=" + callerPrefix,
+	}
+	for name, rec := range map[string]workspace.LaunchRecord{
+		"with a mode": {DispatchMode: config.DispatchModeAuto, Env: map[string]string{
+			config.DispatchModeEnv:         config.DispatchModeAuto,
+			config.KotoDispatcherAnchorEnv: testDispatcher,
+			config.KotoDispatcherPrefixEnv: testDispatcherPrefix,
+		}},
+		"before modes": {Env: map[string]string{
+			config.KotoDispatcherAnchorEnv: testDispatcher,
+			config.KotoDispatcherPrefixEnv: testDispatcherPrefix,
+		}},
+	} {
+		got := envMap(resumeEnv(caller, nil, wakeRecordedEnv(workerView{Record: &rec})))
+		if got[config.KotoDispatcherAnchorEnv] != testDispatcher || got[config.KotoDispatcherPrefixEnv] != testDispatcherPrefix {
+			t.Errorf("%s: wake environment = %v, want the recorded dispatcher", name, got)
+		}
+	}
+	// A watch-staged worker, with no record, gets neither of the caller's.
+	got := envMap(resumeEnv(caller, nil, wakeRecordedEnv(workerView{})))
+	if _, ok := got[config.KotoDispatcherAnchorEnv]; ok {
+		t.Errorf("no record: the caller's anchor reached the wake")
+	}
+}
+
+func TestKotoVersionOrder(t *testing.T) {
+	required, ok := parseKotoVersion(requiredKotoVersion)
+	if !ok {
+		t.Fatalf("requiredKotoVersion %q doesn't parse", requiredKotoVersion)
+	}
+	for _, c := range []struct {
+		v     string
+		older bool
+	}{
+		{"0.46.1", true},
+		{"0.47.0", true},
+		{requiredKotoVersion + "-dev", true},
+		{requiredKotoVersion, false},
+		{"0.48.1", false},
+		{"0.49.0-dev", false},
+		{"1.0.0", false},
+	} {
+		v, ok := parseKotoVersion(c.v)
+		if !ok {
+			t.Fatalf("%q doesn't parse", c.v)
+		}
+		if got := v.less(required); got != c.older {
+			t.Errorf("%s older than %s = %v, want %v", c.v, requiredKotoVersion, got, c.older)
+		}
+	}
+	for _, bad := range []string{"", "0.48", "x.y.z", "0.48.0.1"} {
+		if _, ok := parseKotoVersion(bad); ok {
+			t.Errorf("%q parsed", bad)
+		}
+	}
+}
+
+// stubKoto replaces koto's lookup and runner for one test. run answers each
+// invocation; calls records them.
+func stubKoto(t *testing.T, present bool, run func(args []string) ([]byte, int, error)) *[][]string {
+	t.Helper()
+	var calls [][]string
+	oldLook, oldRun := lookKoto, runKoto
+	t.Cleanup(func() { lookKoto, runKoto = oldLook, oldRun })
+	lookKoto = func() (string, error) {
+		if !present {
+			return "", errors.New("not found")
+		}
+		return "/stub/koto", nil
+	}
+	runKoto = func(_ context.Context, _, _ string, args ...string) ([]byte, int, error) {
+		calls = append(calls, args)
+		return run(args)
+	}
+	return &calls
+}
+
+func TestCheckKotoVersion(t *testing.T) {
+	answer := func(v string) func([]string) ([]byte, int, error) {
+		return func([]string) ([]byte, int, error) {
+			return []byte(`{"version":"` + v + `","commit":"x","built_at":"y"}`), 0, nil
+		}
+	}
+	var warned []string
+	warn := func(s string) { warned = append(warned, s) }
+
+	stubKoto(t, true, answer("0.47.0"))
+	err := checkKotoVersion(context.Background(), warn)
+	if err == nil {
+		t.Fatal("koto 0.47.0 was let through")
+	}
+	if !strings.Contains(err.Error(), "0.47.0") || !strings.Contains(err.Error(), requiredKotoVersion) {
+		t.Errorf("the refusal doesn't name both versions: %v", err)
+	}
+
+	stubKoto(t, true, answer(requiredKotoVersion))
+	if err := checkKotoVersion(context.Background(), warn); err != nil {
+		t.Errorf("koto %s refused: %v", requiredKotoVersion, err)
+	}
+
+	stubKoto(t, false, nil)
+	if err := checkKotoVersion(context.Background(), warn); err != nil {
+		t.Errorf("a machine without koto refused: %v", err)
+	}
+
+	warned = nil
+	stubKoto(t, true, func([]string) ([]byte, int, error) { return []byte("garbage"), 0, nil })
+	if err := checkKotoVersion(context.Background(), warn); err != nil || len(warned) != 1 {
+		t.Errorf("an unreadable version: err %v, warnings %v; want a warning and no refusal", err, warned)
+	}
+}
+
+// writeKotoTestRecord writes a launch record for kotoTestSessionID under a
+// fresh root and returns the root.
+func writeKotoTestRecord(t *testing.T, env map[string]string) string {
+	t.Helper()
+	root := t.TempDir()
+	if err := workspace.WriteLaunchRecord(root, workspace.LaunchRecord{DispatchID: resumeTestDispatchID, SessionID: kotoTestSessionID, Env: env}); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+// fakeOrigin is a koto that keeps one anchor's dispatcher record and counts
+// the corrections it writes.
+type fakeOrigin struct {
+	dispatcher, prefix string
+	corrections        int
+}
+
+func (f *fakeOrigin) run(args []string) ([]byte, int, error) {
+	switch strings.Join(args[:3], " ") {
+	case "session origin anchor-" + kotoTestSessionID:
+		state := "none"
+		if f.dispatcher != "" {
+			state = "dispatched"
+		}
+		doc := map[string]any{"session": args[2], "origin": map[string]string{"state": state, "dispatcher": f.dispatcher, "dispatcher_prefix": f.prefix}}
+		out, _ := json.Marshal(doc)
+		return out, 0, nil
+	case "session anchor correct":
+		var old, nw, prefix string
+		for i := 3; i < len(args); i++ {
+			switch {
+			case strings.HasPrefix(args[i], "--old="):
+				old = strings.TrimPrefix(args[i], "--old=")
+			case args[i] == "--new":
+				i++
+				nw = args[i]
+			case args[i] == "--new-prefix":
+				i++
+				prefix = args[i]
+			}
+		}
+		if old != f.dispatcher {
+			return []byte(`{"error":"mismatch"}`), 2, nil
+		}
+		f.dispatcher, f.prefix = nw, prefix
+		f.corrections++
+		return []byte("corrected=yes\n"), 0, nil
+	}
+	return nil, 2, nil
+}
+
+func TestCorrectKotoDispatcherMismatch(t *testing.T) {
+	root := writeKotoTestRecord(t, map[string]string{config.KotoDispatcherAnchorEnv: testDispatcher, config.KotoDispatcherPrefixEnv: testDispatcherPrefix})
+	koto := &fakeOrigin{dispatcher: callerDispatcher, prefix: callerPrefix}
+	calls := stubKoto(t, true, koto.run)
+
+	notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root)
+	if koto.corrections != 1 || koto.dispatcher != testDispatcher || koto.prefix != testDispatcherPrefix {
+		t.Fatalf("koto holds %q at %q after %d corrections; want the recorded dispatcher", koto.dispatcher, koto.prefix, koto.corrections)
+	}
+	if !strings.Contains(notice, callerDispatcher) || !strings.Contains(notice, testDispatcher) {
+		t.Errorf("notice %q doesn't name the old and new dispatchers", notice)
+	}
+	last := strings.Join((*calls)[len(*calls)-1], " ")
+	want := "session anchor correct --anchor anchor-" + kotoTestSessionID + " --old=" + callerDispatcher + " --new " + testDispatcher + " --new-prefix " + testDispatcherPrefix
+	if last != want {
+		t.Errorf("correction = %q, want %q", last, want)
+	}
+
+	// A second start finds the record matching and writes nothing.
+	if notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root); notice != "" || koto.corrections != 1 {
+		t.Errorf("second run: notice %q, %d corrections; want none and one", notice, koto.corrections)
+	}
+}
+
+func TestCorrectKotoDispatcherNoneRecorded(t *testing.T) {
+	root := writeKotoTestRecord(t, map[string]string{config.KotoDispatcherAnchorEnv: testDispatcher})
+	koto := &fakeOrigin{}
+	stubKoto(t, true, koto.run)
+	correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root)
+	if koto.corrections != 1 || koto.dispatcher != testDispatcher {
+		t.Errorf("an anchor with no dispatcher: koto holds %q after %d corrections", koto.dispatcher, koto.corrections)
+	}
+}
+
+func TestCorrectKotoDispatcherMatchWritesNothing(t *testing.T) {
+	root := writeKotoTestRecord(t, map[string]string{config.KotoDispatcherAnchorEnv: testDispatcher, config.KotoDispatcherPrefixEnv: testDispatcherPrefix})
+	koto := &fakeOrigin{dispatcher: testDispatcher, prefix: testDispatcherPrefix}
+	calls := stubKoto(t, true, koto.run)
+	if notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root); notice != "" {
+		t.Errorf("notice %q for a matching record", notice)
+	}
+	if koto.corrections != 0 || len(*calls) != 1 {
+		t.Errorf("a matching record ran %v", *calls)
+	}
+}
+
+func TestCorrectKotoDispatcherNoRecordRunsNothing(t *testing.T) {
+	calls := stubKoto(t, true, (&fakeOrigin{}).run)
+	if notice := correctKotoDispatcher(context.Background(), t.TempDir(), kotoTestSessionID, ""); notice != "" || len(*calls) != 0 {
+		t.Errorf("no launch record: notice %q, koto calls %v; want neither", notice, *calls)
+	}
+	// A record naming no dispatcher runs nothing either.
+	root := writeKotoTestRecord(t, map[string]string{config.ReapKeyEnv: resumeTestDispatchID})
+	if notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root); notice != "" || len(*calls) != 0 {
+		t.Errorf("no recorded dispatcher: notice %q, koto calls %v; want neither", notice, *calls)
+	}
+}
+
+func TestCorrectKotoDispatcherFailuresAreNotices(t *testing.T) {
+	root := writeKotoTestRecord(t, map[string]string{config.KotoDispatcherAnchorEnv: testDispatcher})
+
+	stubKoto(t, false, nil)
+	if notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root); !strings.Contains(notice, "not written") {
+		t.Errorf("koto missing: notice %q", notice)
+	}
+
+	stubKoto(t, true, func(args []string) ([]byte, int, error) {
+		if args[1] == "origin" {
+			return []byte(`{"origin":{"state":"none"}}`), 0, nil
+		}
+		return []byte(`{"error":"bucket unreachable"}`), 3, nil
+	})
+	if notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root); !strings.Contains(notice, "not written") {
+		t.Errorf("koto infrastructure failure: notice %q", notice)
+	}
+
+	stubKoto(t, true, func([]string) ([]byte, int, error) { return nil, -1, errors.New("timed out") })
+	if notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root); !strings.Contains(notice, "not written") {
+		t.Errorf("koto not answering: notice %q", notice)
+	}
+}

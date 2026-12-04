@@ -512,6 +512,62 @@ func ValidDispatchMode(mode string) bool {
 // what the launching dispatch recorded in its lineage entry.
 const DispatchPurposeEnv = "NIWA_DISPATCH_PURPOSE"
 
+// KotoDispatcherAnchorEnv and KotoDispatcherPrefixEnv name the session that
+// dispatched a worker, in koto's spelling: the dispatcher's koto anchor and
+// that anchor's workspace prefix in koto's shared store. koto's start hook
+// reads them when it opens the worker's anchor, so the anchor records its
+// dispatcher and leaves a pointer under it. Dispatch sets both from the
+// dispatching session, and resume and retask restore them from the launch
+// record, so a caller's own values never reach a relaunched worker.
+//
+// They are not in LaunchSettingsEnvNames: a workspace that already passes
+// KOTO_DISPATCHER_ANCHOR through [session.dispatch_env] keeps loading, and
+// the declaration simply has no effect on a dispatch.
+const (
+	KotoDispatcherAnchorEnv = "KOTO_DISPATCHER_ANCHOR"
+	KotoDispatcherPrefixEnv = "KOTO_DISPATCHER_PREFIX"
+)
+
+// maxKotoSessionNameLen is the longest session name koto accepts, in bytes.
+const maxKotoSessionNameLen = 256
+
+// ValidKotoSessionName reports whether name passes koto's session-name rule:
+// a letter, then letters, digits, '.', '_', '-' or '~', at most 256 bytes.
+func ValidKotoSessionName(name string) bool {
+	if name == "" || len(name) > maxKotoSessionNameLen {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		letter := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+		if i == 0 {
+			if !letter {
+				return false
+			}
+			continue
+		}
+		if !letter && !(c >= '0' && c <= '9') && c != '.' && c != '_' && c != '-' && c != '~' {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidKotoWorkspacePrefix reports whether prefix has the shape of a koto
+// workspace prefix: 16 lowercase hex digits.
+func ValidKotoWorkspacePrefix(prefix string) bool {
+	if len(prefix) != 16 {
+		return false
+	}
+	for i := 0; i < len(prefix); i++ {
+		c := prefix[i]
+		if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 // LaunchSettingsEnvNames are the names niwa itself writes into a launched
 // worker's settings env object. A declared name equal to one of them would
 // fight niwa for the slot. The NIWA_ prefix already covers the reap key and

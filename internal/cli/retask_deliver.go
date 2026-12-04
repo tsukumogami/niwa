@@ -141,16 +141,31 @@ func savedModel(opts []string) (value string, present, ok bool) {
 // agree, and the caller's own NIWA_DISPATCH_MODE and NIWA_DISPATCH_PURPOSE,
 // which shapeLaunchEnv drops, can't stand in for them. A record with no mode
 // (written before dispatch set one) and a watch-staged worker put back
-// nothing. Tying the purpose to the mode check is deliberate: every
+// no mode or purpose. Tying the purpose to the mode check is deliberate: every
 // record that carries a purpose was written by a dispatch that also set a
 // mode, so a record without one predates both.
+//
+// The worker's koto dispatcher, KOTO_DISPATCHER_ANCHOR and, beside it,
+// KOTO_DISPATCHER_PREFIX, comes back from the record whatever its age:
+// resumeEnv drops the caller's values, so a session Claude Code starts as a
+// copy opens its koto anchor under the dispatcher the record names, never
+// under the shell that ran the retask.
 func wakeRecordedEnv(v workerView) map[string]string {
-	if v.Record == nil || !config.ValidDispatchMode(v.Record.DispatchMode) {
+	if v.Record == nil {
 		return nil
 	}
-	env := map[string]string{config.DispatchModeEnv: v.Record.DispatchMode}
-	if p := v.Record.Env[config.DispatchPurposeEnv]; lineage.ValidPurpose(p) {
-		env[config.DispatchPurposeEnv] = p
+	env := map[string]string{}
+	if config.ValidDispatchMode(v.Record.DispatchMode) {
+		env[config.DispatchModeEnv] = v.Record.DispatchMode
+		if p := v.Record.Env[config.DispatchPurposeEnv]; lineage.ValidPurpose(p) {
+			env[config.DispatchPurposeEnv] = p
+		}
+	}
+	for k, val := range recordedKotoDispatcher(v.Record.Env) {
+		env[k] = val
+	}
+	if len(env) == 0 {
+		return nil
 	}
 	return env
 }

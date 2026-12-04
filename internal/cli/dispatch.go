@@ -545,6 +545,14 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	if _, err := lookAgentBinary(spec.Binary); err != nil {
 		return fmt.Errorf("niwa: error: %s binary not found in PATH; install it before dispatching", spec.Binary)
 	}
+	// (3a) koto, when it is installed, has to be one that keeps the worker's
+	// dispatcher. Checked with the binary, before anything is created, so a
+	// refusal leaves no instance, launch record or worker behind.
+	if err := checkKotoVersion(cmd.Context(), func(w string) {
+		fmt.Fprintf(cmd.ErrOrStderr(), "niwa dispatch: %s\n", w)
+	}); err != nil {
+		return err
+	}
 
 	// (3b) A worker is launched at the instance root, and for an agent whose
 	// project layer niwa writes only inside repositories it starts without the
@@ -1104,13 +1112,22 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		identityWorkspace = ""
 	}
 	baseEnv := os.Environ()
+	// The worker's koto dispatcher is the session that ran this dispatch,
+	// whatever the caller's shell or [session.dispatch_env] would pass.
+	kotoAnchor, kotoPrefix, kotoNotice := callerKotoDispatcher(os.Getenv, parentSessionID)
+	if kotoNotice != "" {
+		fmt.Fprintf(cmd.ErrOrStderr(), "niwa dispatch: %s\n", kotoNotice)
+	}
 	envShape := launchEnvShape{
-		Lineage:     lineageValue,
-		Passthrough: passthroughNames,
-		Unset:       unsetNames,
-		ReapKey:     dispatchID,
-		DispatchID:  dispatchID,
-		Workspace:   identityWorkspace,
+		KotoDispatcher:   true,
+		DispatcherAnchor: kotoAnchor,
+		DispatcherPrefix: kotoPrefix,
+		Lineage:          lineageValue,
+		Passthrough:      passthroughNames,
+		Unset:            unsetNames,
+		ReapKey:          dispatchID,
+		DispatchID:       dispatchID,
+		Workspace:        identityWorkspace,
 		// The dispatch mode, interactive or auto, is set on every dispatch,
 		// in both halves.
 		Mode: workerMode,
