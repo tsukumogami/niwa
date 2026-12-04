@@ -170,12 +170,6 @@ func retaskGoldenCases() []retaskGoldenCase {
 			},
 		},
 		{
-			name: "awaiting-input", word: retaskAwaitingInput,
-			before: func(t *testing.T, rf *retaskFixture) {
-				writeJob(t, rf, map[string]any{"sessionId": resumeTestSessionID, "state": "done", "tempo": "idle", "needs": "an answer", "respawnFlags": recordRespawn(rf.rec)})
-			},
-		},
-		{
 			name: "held-for-person", word: retaskHeldForPerson,
 			mod: func(t *testing.T, rf *retaskFixture, _ *retaskSetup) {
 				writeHoldRecord(t, rf.root, resumeTestSessionID, "need the API key", holdTestSetAt)

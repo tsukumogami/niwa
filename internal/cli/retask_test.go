@@ -537,7 +537,7 @@ func TestRetaskStateWordsAreStable(t *testing.T) {
 	want := []string{
 		"unknown-target", "ambiguous-target", "invalid-record", "instance-gone",
 		"instance-occupied", "transcript-gone", "job-entry-gone", "state-unknown",
-		"awaiting-input", "held-for-person", "busy", "policy-tightened", "options-drift",
+		"held-for-person", "busy", "policy-tightened", "options-drift",
 		"stray-session", "concurrency", "agent-unsupported", "build-forks",
 		"stop-failed", "settle-timeout", "copy-started", "copy-left",
 		"wake-unconfirmed", "woke-with-drift",
@@ -617,12 +617,6 @@ func TestRetaskStateWords(t *testing.T) {
 			name: "state-unknown/job state for another session", state: retaskStateUnknown,
 			before: func(t *testing.T, rf *retaskFixture) {
 				writeJob(t, rf, map[string]any{"sessionId": retaskTestOtherSID, "state": "done", "tempo": "idle", "respawnFlags": recordRespawn(rf.rec)})
-			},
-		},
-		{
-			name: "awaiting-input", state: retaskAwaitingInput, contains: []string{"claude attach " + retaskTestShort},
-			before: func(t *testing.T, rf *retaskFixture) {
-				writeJob(t, rf, map[string]any{"sessionId": resumeTestSessionID, "state": "done", "tempo": "idle", "needs": "an answer", "respawnFlags": recordRespawn(rf.rec)})
 			},
 		},
 		{
@@ -1371,8 +1365,12 @@ func TestRetaskPromptByteIdentical(t *testing.T) {
 			t.Fatalf("retask %q: %v\nstderr:\n%s", prompt, err, stderr)
 		}
 		wakes := wakeCalls(rf.stubCalls(t))
-		if len(wakes) != 1 || wakes[0][len(wakes[0])-1] != prompt || len(wakes[0]) != 5 {
-			t.Errorf("prompt %q reached the wake as %q", prompt, wakes)
+		// The exact argv: the full session id, never a short one, then a bare
+		// "--", then the prompt as one argument. Without the "--", or with a
+		// short id, the agent starts a fresh session instead of waking this one.
+		want := []string{"--bg", "--resume", resumeTestSessionID, "--", prompt}
+		if len(wakes) != 1 || !slices.Equal(wakes[0], want) {
+			t.Errorf("prompt %q reached the wake as %q, want %q", prompt, wakes, want)
 		}
 		got := rf.transcriptPrompts(t, resumeTestSessionID)
 		if len(got) == 0 || got[len(got)-1] != prompt {

@@ -128,6 +128,33 @@ func TestReadPendingCalls(t *testing.T) {
 	}
 }
 
+// TestReadPendingCalls_KeepsInput: each pending call carries its input as the
+// transcript holds it, and an answered call is left out with its input.
+func TestReadPendingCalls_KeepsInput(t *testing.T) {
+	lines := []string{cPrompt("go"),
+		cReply("msg_1", "t1", "Bash", map[string]any{"command": "rm -rf build/", "description": "Clean"}),
+		cReply("msg_1", "t2", "Read", map[string]any{"file_path": "/tmp/x"}),
+		cReply("msg_1", "t3", "Write", nil),
+		cResult("t2", false, "ok")}
+	got, err := ReadPendingCalls(writeLines(t, lines...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].ID != "t1" || got[1].ID != "t3" {
+		t.Fatalf("pending = %+v, want t1 and t3", got)
+	}
+	var in map[string]string
+	if err := json.Unmarshal(got[0].Input, &in); err != nil {
+		t.Fatalf("input %q doesn't decode: %v", got[0].Input, err)
+	}
+	if in["command"] != "rm -rf build/" || in["description"] != "Clean" {
+		t.Errorf("input = %v, want the call's command and description", in)
+	}
+	if string(got[1].Input) != "{}" {
+		t.Errorf("an empty input reads %q, want {}", got[1].Input)
+	}
+}
+
 // TestReadPendingCallsCutTail: when the part read doesn't reach back to the
 // last turn's calls, the answer is unknown, never "nothing pending"; a cut
 // tail that does reach them is read as usual.

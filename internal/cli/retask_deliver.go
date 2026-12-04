@@ -46,8 +46,9 @@ type resumeWakeDeliverer struct {
 	spec agentplan.LaunchSpec
 }
 
-// Accepts takes a live idle worker (which the core stops and settles first) or
-// a stopped worker whose job entry is listed, for either caller.
+// Accepts takes a live idle or live waiting worker (which the core stops and
+// settles first) or a stopped worker whose job entry is listed, for either
+// caller.
 func (d resumeWakeDeliverer) Accepts(state workerState, callerKind string) bool {
 	if callerKind != retaskCallerCLI && callerKind != retaskCallerWatch {
 		return false
@@ -56,10 +57,13 @@ func (d resumeWakeDeliverer) Accepts(state workerState, callerKind string) bool 
 		// Only the CLI's --interrupt stops a worker mid-turn.
 		return callerKind == retaskCallerCLI
 	}
-	return state == liveIdle || state == stoppedWithEntry
+	return state == liveIdle || state == liveWaiting || state == stoppedWithEntry
 }
 
-// Deliver runs the wake.
+// Deliver runs the wake. The prompt it is given is the task the core
+// composed: the caller's prompt, behind the decline block when calls were
+// declined. The wake is the only command it runs: nothing approves, denies or
+// answers a call the session left open.
 func (d resumeWakeDeliverer) Deliver(ctx context.Context, s workerSnapshot, prompt string) error {
 	argv := resumeWakeArgs(d.spec, s.View.SessionID, s.View.InstancePath, prompt)
 	if argv == nil {

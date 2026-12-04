@@ -183,6 +183,16 @@ it.
 | `session` | The worker that took the follow-up |
 | `stopped_first` | `true` when niwa stopped the worker before handing it the follow-up |
 | `open_ask` | `true` when the worker's job state still held a question it had asked in its last turn (Claude Code's `needsAsk`), so the follow-up went to it as the answer; the question's text is never included |
+| `declined` | Left out when nothing was declined. Otherwise a list of `{"tool", "label"}` entries, one per call the stop left open and the worker's task names: `label` is `waiting` for a call that was waiting on a person's approval and didn't run, and `cut` for a call that was running and may have partly run. `tool` is the tool's name, or `(unnamed tool)` for a name outside letters, digits and `_.:-`. The call's input is never included |
+| `names_lost` | Left out unless `true`: niwa couldn't read the session's transcript after the stop, so calls it declined may not be named in `declined` or in the worker's task |
+
+A retask never approves, denies or answers a call a session left open, so a
+session waiting on a permission prompt, an open question or a plan to approve
+is stopped and woken, not refused: the worker's task starts with a block
+naming each call it declined, and the caller's prompt follows it unchanged. A
+retask that declines nothing sends the prompt byte for byte. The block takes at
+most 4096 bytes of the one argument the task travels in, so a prompt longer
+than 126975 bytes gives `usage`.
 
 Only a delivered retask prints it, in place of the `Retasked session` line,
 the `instance:` line and the re-entry hints. A refusal prints
@@ -807,7 +817,6 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `transcript-gone` | retask, resume | The session's transcript is gone |
 | `job-entry-gone` | retask | Claude Code no longer lists the session |
 | `state-unknown` | retask, resume, stop, cleanup | niwa can't tell what state the session is in |
-| `awaiting-input` | retask | The worker is, or may be, waiting for a person's answer |
 | `held-for-person` | retask | The session set a hold with `niwa wait set`, or its hold record can't be read; retask leaves it alone until the hold is lifted |
 | `busy` | retask | The worker is in the middle of a turn |
 | `policy-tightened` | retask, resume | The recorded permission mode is looser than the one current policy gives a new dispatch, or the current policy's mode can't be ordered against it |

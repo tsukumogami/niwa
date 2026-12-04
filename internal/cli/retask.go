@@ -147,12 +147,17 @@ func (e *commandLineError) RefusalReason() string { return clidoc.ReasonUsage }
 // retaskDoc is the niwa.retask/v1 document. StoppedFirst is true when retask
 // stopped a live worker before it woke the session. OpenAsk is true when the
 // worker's job state carried a question it had put in prose (needsAsk), which
-// the follow-up then answered; the question's text is never carried.
+// the follow-up then answered; the question's text is never carried. Declined
+// lists the calls the stop declined, by tool and label and never by input, and
+// NamesLost says the transcript couldn't be read, so calls it doesn't list may
+// have been declined too. Both are left out when there is nothing to report.
 type retaskDoc struct {
-	Schema       string         `json:"schema"`
-	Session      clidoc.Session `json:"session"`
-	StoppedFirst bool           `json:"stopped_first"`
-	OpenAsk      bool           `json:"open_ask"`
+	Schema       string            `json:"schema"`
+	Session      clidoc.Session    `json:"session"`
+	StoppedFirst bool              `json:"stopped_first"`
+	OpenAsk      bool              `json:"open_ask"`
+	Declined     []declinedSummary `json:"declined,omitempty"`
+	NamesLost    bool              `json:"names_lost,omitempty"`
 }
 
 // retaskSessionIdentity is the session object of a niwa.retask/v1 document:
@@ -201,7 +206,6 @@ const (
 	retaskTranscriptGone   = "transcript-gone"
 	retaskJobEntryGone     = "job-entry-gone"
 	retaskStateUnknown     = "state-unknown"
-	retaskAwaitingInput    = "awaiting-input"
 	retaskHeldForPerson    = "held-for-person"
 	retaskBusy             = "busy"
 	retaskPolicyTightened  = "policy-tightened"
@@ -233,7 +237,6 @@ var retaskStateWords = []string{
 	retaskTranscriptGone,
 	retaskJobEntryGone,
 	retaskStateUnknown,
-	retaskAwaitingInput,
 	retaskHeldForPerson,
 	retaskBusy,
 	retaskPolicyTightened,
@@ -345,10 +348,16 @@ const (
 	// caller passed --interrupt: its turn is stopped, left to settle, then
 	// woken, exactly as a live idle worker is.
 	liveBusy
+	// liveWaiting is a worker whose process is alive and that is waiting on a
+	// person: a permission prompt or another waiting job state, or an open
+	// AskUserQuestion or ExitPlanMode call. It isn't in a turn, and the call
+	// it waits on is what the stop declines, so it is stopped without
+	// --interrupt, settled and woken like an idle worker.
+	liveWaiting
 )
 
 // stopsFirst reports whether the core stops the worker before the wake.
-func (s workerState) stopsFirst() bool { return s == liveIdle || s == liveBusy }
+func (s workerState) stopsFirst() bool { return s == liveIdle || s == liveBusy || s == liveWaiting }
 
 func (s workerState) String() string {
 	switch s {
@@ -358,6 +367,8 @@ func (s workerState) String() string {
 		return "stopped"
 	case liveBusy:
 		return "live busy"
+	case liveWaiting:
+		return "live waiting"
 	}
 	return "unclassified"
 }
@@ -421,6 +432,11 @@ type retaskResult struct {
 	// in prose (needsAsk) when retask read it. The question's text is never
 	// kept.
 	OpenAsk bool
+	// Declined are the calls the wake's task names as declined, by tool and
+	// label; their input stays in the task. NamesLost is whether the
+	// transcript couldn't be read, so calls it holds may be declined unnamed.
+	Declined  []declinedSummary
+	NamesLost bool
 }
 
 // safeRetaskHandle reports whether a short id may become an argument of a
@@ -465,6 +481,8 @@ func runRetask(cmd *cobra.Command, args []string) error {
 			Session:      retaskSessionIdentity(v),
 			StoppedFirst: res.Stopped,
 			OpenAsk:      res.OpenAsk,
+			Declined:     res.Declined,
+			NamesLost:    res.NamesLost,
 		})
 	}
 	fmt.Fprintf(out, "Retasked session %s\n", v.SessionID)
@@ -472,23 +490,36 @@ func runRetask(cmd *cobra.Command, args []string) error {
 	if res.OpenAsk {
 		fmt.Fprintf(out, "  open ask: the worker had asked a question in its last turn; the follow-up went to it as the answer\n")
 	}
+	if n := len(res.Declined); n > 0 {
+		fmt.Fprintf(out, "  declined %d call(s): the worker's task names them, and none was approved or answered\n", n)
+	}
+	if res.NamesLost {
+		fmt.Fprintf(out, "  names lost: the transcript couldn't be read, so calls it declined may not be named\n")
+	}
 	for _, line := range reentryHints(v.Spec, v.ShortID, v.InstancePath) {
 		fmt.Fprintf(out, "  %s\n", line)
 	}
 	return nil
 }
 
+// maxRetaskPromptBytes is the longest prompt retask takes. The wake's task is
+// the prompt behind the decline block, which takes at most declineBlockCap
+// bytes, so a composed task always fits one argument and a prompt's size can
+// never refuse a retask after the stop.
+const maxRetaskPromptBytes = maxArgStringBytes - declineBlockCap
+
 // checkRetaskPrompt refuses a prompt that can't travel as one argument:
-// empty or only whitespace, longer than one argv element may be, or holding a
+// empty or only whitespace, longer than maxRetaskPromptBytes, or holding a
 // NUL byte. It runs before anything else, so a bad prompt invokes nothing.
 // Unlike dispatch, retask never spills a long prompt to a file: the wake must
-// carry the caller's prompt and nothing else.
+// carry the caller's prompt, behind the decline block when one is needed, and
+// nothing else.
 func checkRetaskPrompt(target, prompt string) error {
 	switch {
 	case strings.TrimSpace(prompt) == "":
 		return resumeRefusal(verbRetask, target, "the prompt must not be empty")
-	case len(prompt) > maxArgStringBytes:
-		return resumeRefusal(verbRetask, target, "the prompt is longer than %d bytes, the most one argument can carry", maxArgStringBytes)
+	case len(prompt) > maxRetaskPromptBytes:
+		return resumeRefusal(verbRetask, target, "the prompt is longer than %d bytes, the most retask takes: one argument carries %d, and %d are kept for the block that names the calls retask declines", maxRetaskPromptBytes, maxArgStringBytes, declineBlockCap)
 	case strings.ContainsRune(prompt, 0):
 		return resumeRefusal(verbRetask, target, "the prompt holds a NUL byte, which no argument can carry")
 	}
@@ -568,11 +599,18 @@ type retaskRun struct {
 	// transcript is the worker's transcript path.
 	transcript string
 	// pending are the calls the transcript's last turn left unanswered when
-	// the guard's first run read it, which the stop note names. The second
-	// run, after the stop, judges the transcript against that note and
-	// doesn't change pending.
+	// classify read it before the stop, which the stop note names and which
+	// are label evidence only. A read that failed leaves it empty.
 	pending []sources.PendingCall
-	res     retaskResult
+	// waitingPrior is the prior class the stop note records when the core
+	// stops a live waiting worker: attached when the job state reads blocked
+	// on an attached person, awaiting-input otherwise.
+	waitingPrior string
+	// declined are the calls the post-stop read found open, labelled, and
+	// namesLost whether that read failed, so calls may be declined unnamed.
+	declined  []declinedCall
+	namesLost bool
+	res       retaskResult
 }
 
 // retaskCore hands the worker v names its next task in the same session, for
@@ -581,18 +619,21 @@ type retaskRun struct {
 //  1. take the lock, re-read the launch record and mapping, check the
 //     instance and the transcript;
 //  2. check the Claude Code build (`claude --version`) before any stop;
-//  3. list once, read the job state and classify the worker as live idle,
-//     stopped with its job entry, or a refusal; refuse a stray session, then
-//     ask the deliverer whether it accepts the state;
+//  3. list once, read the job state and the transcript and classify the
+//     worker as live idle, live waiting on a person, live busy (under
+//     --interrupt), stopped with its job entry, or a refusal; refuse a stray
+//     session, then ask the deliverer whether it accepts the state;
 //  4. check the saved options and the permission policy (the CLI), or run
 //     PreStop (watch);
-//  5. for a live idle worker, stop it by its short id after matching the
-//     row's full session id, wait for the stop to settle, and run the
-//     person-prompt guard again on the stopped worker;
+//  5. for a live worker, stop it by its short id after matching the row's
+//     full session id, and wait for the stop to settle;
+//     then, for every worker, read the transcript again: the calls it still
+//     holds open are what the wake declines, labelled and composed into the
+//     task ahead of the caller's prompt;
 //  6. run PreWake;
 //  7. re-read the listing and the job state, and snapshot the sessions
 //     rooted at the instance;
-//  8. deliver: the commit point;
+//  8. deliver the composed task: the commit point;
 //  9. verify from the listing, remove a copy the wake started, run
 //     PostCommit, and release the lock.
 //
@@ -669,18 +710,22 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 		}
 	}
 
-	// (5) Stop a live worker, idle or (under --interrupt) mid-turn, and wait
-	// for the stop to settle: a wake before then starts a copy.
+	// (5) Stop a live worker, idle, waiting on a person or (under
+	// --interrupt) mid-turn, and wait for the stop to settle: a wake before
+	// then starts a copy.
 	if snap.State.stopsFirst() {
 		if row, ok := findSessionRow(rows, v.SessionID); !ok || row.SessionID != v.SessionID || row.ID != v.ShortID {
 			return r.refuse(retaskStateUnknown, "the listing no longer matches session %s to short id %s", v.SessionID, v.ShortID)
 		}
 		prior := stopPriorIdle
-		if snap.State == liveBusy {
+		switch snap.State {
+		case liveBusy:
 			prior = stopPriorBusy
+		case liveWaiting:
+			prior = r.waitingPrior
 		}
 		if err := noteStopSeen(v.Root, r.transcript, v.SessionID, prior, r.pending); err != nil {
-			return r.refuse(retaskStateUnknown, "the stop note for session %s couldn't be written (%v), and a later retask needs it to tell niwa's stop from a person's prompt, so retask didn't stop it", v.SessionID, err)
+			return r.refuse(retaskStateUnknown, "the stop note for session %s couldn't be written (%v), and a later retask needs it to tell a call that waited on approval from one cut mid-run, so retask didn't stop it", v.SessionID, err)
 		}
 		if err := stopSessionFunc(ctx, v.ShortID); err != nil {
 			r.res.Stopped = true
@@ -701,17 +746,14 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 		if res, err := r.checkHold(true); err != nil {
 			return res, err
 		}
-		// (5b) The guard again, now that the worker is stopped. Its first
-		// run read a live worker, which can put a person-prompt call or a
-		// question to a person between that read and the stop; the stop
-		// cuts that call and clears the job state's signals, so only the
-		// transcript, judged against the note just written, and koto can
-		// still show it. The note names only calls the first run saw, so a
-		// call made since refuses here, as it would at a later retask.
-		if res, err := r.guardStopped(); err != nil {
-			return res, err
-		}
 	}
+
+	// (5b) The calls the wake declines, from a read of the transcript now that
+	// the worker is stopped: the read that matches what Claude Code records as
+	// interrupted on the resume. A call answered since the first read is left
+	// out, and one made since is named. A stopped worker's read is the same
+	// read, taken just before its wake.
+	r.decline(snap.State == liveWaiting)
 
 	// (6) PreWake, with the saved options as they read after the stop.
 	if c.PreWake != nil {
@@ -735,8 +777,9 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 		return res, err
 	}
 
-	// (8) The commit point.
-	deliverErr := d.Deliver(ctx, snap, c.Prompt)
+	// (8) The commit point. The deliverer sends the resume with the task and
+	// nothing else: nothing approves, denies or answers a call.
+	deliverErr := d.Deliver(ctx, snap, composeTask(c.Prompt, r.declined, r.namesLost))
 
 	// (9) Verify, remove a copy, and tell PostCommit.
 	res, err = r.settleOutcome(before, deliverErr)
@@ -881,18 +924,37 @@ func (r *retaskRun) classify(rows []claudeSessionRow) (workerSnapshot, retaskRes
 
 	// A job Claude Code recorded stopped, with no live process, is a worker
 	// stopped in place: niwa stop's, a copy-started refusal's, or one
-	// stopped at its prompt. The guard below decides whether a person is
-	// being asked.
+	// stopped at its prompt. Nothing about a person being asked refuses it.
 	stopped := obs.JobStopped && !obs.LiveProcess
+
+	// The transcript's open calls before any stop: label evidence, and the
+	// way an open AskUserQuestion or ExitPlanMode call shows a live worker is
+	// waiting on a person before its job state says so. A transcript that
+	// can't be read here costs the evidence, never the retask: the read after
+	// the stop names the calls, and the fallback line says when it can't.
+	if pending, err := readPendingCallsFunc(r.transcript); err == nil {
+		r.pending = pending
+	}
+
+	// A worker waiting on a person is one the job state or the listing reads
+	// as waiting, or whose transcript ends on a call that waits on a person.
+	waiting := obs.Activity == activityAwaitingInput || obs.Activity == activityAttached
+	r.waitingPrior = stopPriorAwaitingInput
+	if obs.Activity == activityAttached {
+		r.waitingPrior = stopPriorAttached
+	}
+	for _, c := range r.pending {
+		if slices.Contains(personPromptTools, c.Name) {
+			waiting = true
+		}
+	}
 
 	// The row's own status counts on its own: a worker Claude Code reports
 	// busy is busy even when its job state reads idle (see activityOf).
 	switch obs.Activity {
-	case activityAwaitingInput, activityAttached:
-		return fail(retaskAwaitingInput, "%s", awaitingInputText(v.SessionID, v.ShortID, ""))
 	case activityUnknownStatus:
 		return fail(retaskStateUnknown, "Claude Code reports session %s as %s, which retask doesn't act on", v.SessionID, strconv.Quote(sanitizeRemovalGateText(obs.Row.Status, 40)))
-	case activityBusy, activityIdle:
+	case activityAwaitingInput, activityAttached, activityBusy, activityIdle:
 	default:
 		if !stopped {
 			return fail(retaskStateUnknown, "the job state of session %s doesn't read as idle", v.SessionID)
@@ -900,6 +962,8 @@ func (r *retaskRun) classify(rows []claudeSessionRow) (workerSnapshot, retaskRes
 	}
 	busy := obs.Activity == activityBusy && !stopped
 	switch {
+	case waiting && obs.LiveProcess:
+		snap.State = liveWaiting
 	case busy && !r.c.Interrupt:
 		return fail(retaskBusy, "session %s is in the middle of a turn; retask hands a worker its next task once it is idle and doesn't queue one. If the turn is stuck, niwa retask --interrupt %s <prompt> stops it and wakes the session in place", v.SessionID, shellToken(r.target))
 	case busy && !obs.LiveProcess:
@@ -917,37 +981,33 @@ func (r *retaskRun) classify(rows []claudeSessionRow) (workerSnapshot, retaskRes
 		return fail(retaskStraySession, "%s; retask doesn't act on an instance holding a session it didn't dispatch, and leaves that session alone", strayNames(obs.Strays))
 	}
 
-	// The person-prompt guard: the transcript, with the stop note for a
-	// stopped worker, then the questions open in the worker's koto
-	// workflows. No flag passes either.
-	g := guardTranscript(v.Root, v.SessionID, r.transcript, snap.State)
-	if g.refuse != "" {
-		return fail(retaskAwaitingInput, "%s", awaitingInputText(v.SessionID, v.ShortID, g.refuse))
-	}
-	r.pending = g.pending
-	if q, err := questionsRead(r.ctx, v); err != nil || q.Open > 0 {
-		return fail(retaskAwaitingInput, "%s", questionsRefusalText(v.SessionID, v.ShortID, q, err))
-	}
 	// A question the worker put in prose stays answerable by the retask's
 	// prompt; it is reported, never its text.
 	r.res.OpenAsk = sources.ReadAsk(r.jobsDir, v.SessionID) == sources.AskAsked
 	return snap, r.res, nil
 }
 
-// guardStopped is step 5b: the person-prompt guard on a worker retask has
-// just stopped, before anything wakes it. A refusal leaves the worker
-// stopped, and the stop note still names only the calls the first guard
-// saw, so a later retask refuses the same call until a person answers it.
-func (r *retaskRun) guardStopped() (retaskResult, error) {
+// decline is step 5b: the calls the wake declines. It reads the transcript
+// again, now that a live worker is stopped, and labels what it finds open;
+// preStopWaiting says retask classified the worker as live waiting before the
+// stop. A read that fails, or a tail too cut to walk, costs the names and not
+// the wake: the calls the first read found are named, and the block says it
+// couldn't read the transcript. A stop note that can't be read drops the
+// third case of the labelling rule.
+func (r *retaskRun) decline(preStopWaiting bool) {
 	v := r.v
-	left := "retask found it after stopping the worker, which is left stopped"
-	if g := guardTranscript(v.Root, v.SessionID, r.transcript, stoppedWithEntry); g.refuse != "" {
-		return r.refuse(retaskAwaitingInput, "%s; %s", awaitingInputText(v.SessionID, v.ShortID, g.refuse), left)
+	post, err := readPendingCallsFunc(r.transcript)
+	if err != nil {
+		r.namesLost = true
+		post = r.pending
 	}
-	if q, err := questionsRead(r.ctx, v); err != nil || q.Open > 0 {
-		return r.refuse(retaskAwaitingInput, "%s; %s", questionsRefusalText(v.SessionID, v.ShortID, q, err), left)
+	ev := labelEvidence{PreStopWaiting: preStopWaiting, PreStopIDs: pendingIDs(r.pending)}
+	if note, err := workspace.ReadStopNote(v.Root, v.SessionID); err == nil {
+		ev.NotePrior, ev.NoteIDs = note.PriorClass, note.PendingCallIDs
 	}
-	return r.res, nil
+	r.declined = labelDeclined(post, ev)
+	r.res.Declined = summarizeDeclined(r.declined)
+	r.res.NamesLost = r.namesLost
 }
 
 // checkOptionsAndPolicy is step 4 for the CLI: the options Claude Code saved

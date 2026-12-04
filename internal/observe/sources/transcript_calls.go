@@ -22,6 +22,9 @@ type PendingCall struct {
 	ID          string
 	Name        string
 	Interrupted bool
+	// Input is the call's input as the transcript holds it, a JSON value. It
+	// is read for pending calls only and never written anywhere.
+	Input json.RawMessage
 }
 
 // interruptedPrefixes are the starts of the text Claude Code writes as the
@@ -54,6 +57,7 @@ type callBlock struct {
 	Type      string          `json:"type"`
 	ID        string          `json:"id"`
 	Name      string          `json:"name"`
+	Input     json.RawMessage `json:"input"`
 	ToolUseID string          `json:"tool_use_id"`
 	IsError   bool            `json:"is_error"`
 	Content   json.RawMessage `json:"content"`
@@ -194,7 +198,7 @@ func toolCalls(blocks []callBlock) []PendingCall {
 	var calls []PendingCall
 	for _, b := range blocks {
 		if b.Type == "tool_use" && b.ID != "" {
-			calls = append(calls, PendingCall{ID: b.ID, Name: b.Name})
+			calls = append(calls, PendingCall{ID: b.ID, Name: b.Name, Input: b.Input})
 		}
 	}
 	return calls

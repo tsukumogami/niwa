@@ -79,7 +79,6 @@ var watchCoreDeferReasons = map[string]string{
 	retaskTranscriptGone:   "the review session's transcript is gone, so there is nothing to continue",
 	retaskJobEntryGone:     "the review session's job entry is gone; the record is discarded and a fresh review staged on a later pass",
 	retaskStateUnknown:     "the review session's state couldn't be read as idle",
-	retaskAwaitingInput:    "the review session is waiting for an answer",
 	retaskHeldForPerson:    "the review session set a hold to wait on a person",
 	retaskBusy:             "the review session is in the middle of a turn",
 	retaskPolicyTightened:  "the permission policy for the review session changed",
