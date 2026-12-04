@@ -162,7 +162,7 @@ Each kind carries its own version, so a change to one never moves another.
 
 Every document that describes a session carries it as `session`, and so does
 each row of the session listing. Each field is left out when niwa doesn't know
-it.
+it. `held_for_person` is the one member that is an object.
 
 | Field | Value |
 |---|---|
@@ -174,6 +174,7 @@ it.
 | `instance_path` | The instance's absolute path, derived from the workspace root and the instance name |
 | `workspace_root` | The workspace root's absolute path. Pass it back to `--workspace` to name the same workspace from anywhere |
 | `agent` | The coding agent, `claude` or `codex` |
+| `held_for_person` | Left out when the session has no hold. Otherwise the hold the session set with `niwa wait set`: `reason`, the text it gave, and `set_at`, when it set the hold (RFC 3339). A hold record that is there but can't be read has neither, and carries `unreadable` set to `true` instead. Only `niwa sessions`, `niwa stop` and `niwa resume` fill it. A stop and a resume leave the hold in place; reap and destroy remove it with the session |
 
 ### niwa.retask/v1
 

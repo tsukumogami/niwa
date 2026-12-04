@@ -82,6 +82,20 @@ type Session struct {
 	InstancePath  string `json:"instance_path,omitempty"`
 	WorkspaceRoot string `json:"workspace_root,omitempty"`
 	Agent         string `json:"agent,omitempty"`
+
+	// HeldForPerson is the session's hold, when it has one: it set itself
+	// aside until a person answers, and retask leaves it alone. Only the
+	// documents of niwa sessions, niwa stop and niwa resume fill it.
+	HeldForPerson *HeldForPerson `json:"held_for_person,omitempty"`
+}
+
+// HeldForPerson is a session's hold as a document shows it. Reason and SetAt
+// are left out when the hold's record can't be read, and Unreadable says so.
+// The reason is session-written text that passed Clean.
+type HeldForPerson struct {
+	Reason     string `json:"reason,omitempty"`
+	SetAt      string `json:"set_at,omitempty"`
+	Unreadable bool   `json:"unreadable,omitempty"`
 }
 
 // Refusal is the niwa.refusal/v1 document every command prints under --json

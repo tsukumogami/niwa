@@ -76,6 +76,19 @@ func TestSessionLeavesOutWhatItDoesntKnow(t *testing.T) {
 	}
 }
 
+func TestSessionCarriesAHoldOnlyWhenItHasOne(t *testing.T) {
+	held := Session{ShortID: "c", HeldForPerson: &HeldForPerson{Reason: "needs a person", SetAt: "2026-01-02T03:04:05Z"}}
+	want := `{"short_id":"c","held_for_person":{"reason":"needs a person","set_at":"2026-01-02T03:04:05Z"}}` + "\n"
+	if got := encodeString(t, held); got != want {
+		t.Errorf("held Session = %q, want %q", got, want)
+	}
+	unreadable := Session{ShortID: "c", HeldForPerson: &HeldForPerson{Unreadable: true}}
+	want = `{"short_id":"c","held_for_person":{"unreadable":true}}` + "\n"
+	if got := encodeString(t, unreadable); got != want {
+		t.Errorf("unreadable hold = %q, want %q", got, want)
+	}
+}
+
 func TestRefusalPutsSchemaFirst(t *testing.T) {
 	doc := Refusal{
 		Schema:  KindRefusal,
