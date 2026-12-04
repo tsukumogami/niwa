@@ -1,7 +1,14 @@
 ---
 schema: plan/v2
 status: Active
-execution_mode: single-pr
+execution_mode: multi-pr
+split_mode_source: judgment
+split_rationale: |
+  Hard Constraint. The design and this plan land in their own pull request,
+  and the implementation lands after it in a single pull request of its own,
+  so a docs pull request and a code pull request can't be one pull request.
+  Steps 1 to 4 are slices of one change and share that implementation pull
+  request.
 tracking_level: none
 upstream: docs/designs/DESIGN-root-apply-cascade.md
 milestone: "Root apply refreshes the root unless asked to cascade"
