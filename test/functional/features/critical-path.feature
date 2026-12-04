@@ -28,7 +28,7 @@ Feature: Critical path: init, create, and apply
     Then the exit code is 0
     And the instance "myws" exists
     And the repo "tools/myapp" exists in instance "myws"
-    When I run "niwa apply myws"
+    When I run "niwa apply --cascade myws"
     Then the exit code is 0
 
   # --- Regression: create -2 must not fail due to missing ConfigSourceURL ---
@@ -128,7 +128,7 @@ Feature: Critical path: init, create, and apply
     When I run "niwa create myws"
     Then the exit code is 0
     And I write "PORT=8080" to file ".env.example" in repo "tools/myapp" of instance "myws"
-    When I run "niwa apply myws"
+    When I run "niwa apply --cascade myws"
     Then the exit code is 0
     When I run "niwa status --verbose" from workspace "myws"
     Then the exit code is 0
@@ -151,9 +151,9 @@ Feature: Critical path: init, create, and apply
     Then the exit code is 0
     When I run "niwa create myws"
     Then the exit code is 0
-    When I run "niwa apply myws"
+    When I run "niwa apply --cascade myws"
     Then the exit code is 0
-    When I run "niwa apply myws"
+    When I run "niwa apply --cascade myws"
     Then the exit code is 0
 
   # --- Regression: personal overlay scope must use config name, not instance name ---
@@ -370,7 +370,7 @@ Feature: Critical path: init, create, and apply
       echo "cannot find the foo toolchain" >&2
       exit 1
       """
-    And I run "niwa apply myws"
+    And I run "niwa apply --cascade myws"
     Then the exit code is 0
     And the error output contains "running setup script myapp/01-deps.sh"
     And the error output contains "[myapp/01-deps.sh] installing dependencies"

@@ -69,7 +69,7 @@ Feature: Host-local env layer
     And the error output does not contain "host-secret"
     And the error output does not contain "overlay-secret"
     # A later apply keeps applying the layer.
-    When I run "niwa apply hostenv"
+    When I run "niwa apply --cascade hostenv"
     Then the exit code is 0
     And the repo "tools/app" settings document in instance "hostenv" sets no env "KOTO_SESSION_BACKEND"
     And the repo "tools/app" settings document in instance "hostenv" sets env "OVERLAY_FLAG" to "overlay-flag-on"

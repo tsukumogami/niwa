@@ -254,9 +254,9 @@ func TestApplyRendersServedWarning(t *testing.T) {
 		t.Fatal(err)
 	}
 	chdir(t, instanceDir)
-	saved := applyNoCascade
-	t.Cleanup(func() { applyNoCascade = saved })
-	applyNoCascade = false
+	savedCascade, savedNoCascade := applyCascade, applyNoCascade
+	t.Cleanup(func() { applyCascade, applyNoCascade = savedCascade, savedNoCascade })
+	applyCascade, applyNoCascade = false, false
 
 	var stderr bytes.Buffer
 	cmd := &cobra.Command{}

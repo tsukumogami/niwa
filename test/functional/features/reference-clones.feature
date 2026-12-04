@@ -373,7 +373,7 @@ Feature: new clones borrow git objects from the host mirror
       group = "tools"
       """
     And I add a branch "topic" with one commit to source repo "app"
-    And I run "niwa apply" from workspace root
+    And I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And no clone in instance "myws" borrows
     And every clone in instance "myws" reads its default branch and fsck is clean
@@ -396,7 +396,7 @@ Feature: new clones borrow git objects from the host mirror
     Then the exit code is 0
     And no clone in instance "myws" holds a pack a mirror store holds or a gc or maintenance key
     When I add a branch "topic" with one commit to source repo "app"
-    And I run "niwa apply" from workspace root
+    And I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And every clone in instance "myws" borrows from its mirror
     And no clone in instance "myws" holds a pack a mirror store holds or a gc or maintenance key

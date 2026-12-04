@@ -51,7 +51,7 @@ Feature: Plugin pre-warm registers a directory marketplace before installing fro
     And the instance "dirws" exists
     And the pre-warm made a call with "marketplace add /" before a call with "install demo@demo-market"
     And the stderr does not contain "pre-warming"
-    When I run "niwa apply dirws"
+    When I run "niwa apply --cascade dirws"
     Then the exit code is 0
     And the pre-warm made 1 call with "marketplace add /"
     And the pre-warm made 2 calls with "install demo@demo-market"

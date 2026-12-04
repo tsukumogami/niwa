@@ -1309,8 +1309,10 @@ removed copy's included, so they must not carry secrets.
 
 Hosting the session hooks, the permission posture, and a root `CLAUDE.md` makes
 the workspace root a managed-config surface. `niwa init` lands it; `niwa apply`
-refreshes it. Rather than a separate refresh verb, `apply` is context-aware: it
-converges the **subtree rooted at the current scope** and never climbs above it
+refreshes it. Rather than a separate refresh verb, `apply` is context-aware: at
+an instance or a worktree it converges the **subtree rooted at the current
+scope**; at the workspace root it refreshes the root itself and leaves the
+instances beneath it alone unless asked. It never climbs above the current scope
 or touches siblings.
 
 niwa classifies your cwd into one of three managed scopes and resolves the apply
@@ -1318,8 +1320,14 @@ scope from it (or from `--instance`, or a registry name argument):
 
 1. If cwd is inside a **worktree**, converge that worktree alone.
 2. If cwd is inside an **instance**, converge that instance and its worktrees.
-3. If cwd is at the **workspace root**, materialize the root-managed config,
-   then converge every instance and each instance's worktrees.
+3. If cwd is at the **workspace root**, materialize the root-managed config and
+   stop. With `--cascade`, also converge every instance and each instance's
+   worktrees.
+
+`niwa apply <workspace-name>` from anywhere resolves to scope 3 and takes the
+same default. The exception is a workspace whose root is itself the only
+instance (one `niwa init` created in place): there apply converges that instance,
+since there are no instances beneath the root to leave alone.
 
 The workspace root is **never** converged as an instance. `niwa init` persists
 an `.niwa/instance.json` at the root to carry init-time state that `niwa create`
@@ -1341,36 +1349,54 @@ converged the whole instance. A worktree is now its own scope. This is an
 intentional, pre-1.0 semantics change toward a uniform "converge my subtree"
 model.
 
+The root-only default at the workspace root is a second intentional, pre-1.0
+change: a root `apply` used to re-converge every instance beneath it. Each
+instance usually belongs to someone working in it, and a root apply run to pick
+up a hook or `CLAUDE.md` edit shouldn't rewrite their files mid-task. Scripts
+that relied on the old behavior should add `--cascade`.
+
 `apply` re-runs vault resolution at the root and instance scopes; at worktree
 scope the worktree inherits the instance's already-materialized environment
 instead of resolving secrets on the worktree path. It is drift-aware (a no-op
 where everything is already current, via content-materializer hashing), and
 destroys nothing — destruction is `niwa destroy` / `niwa reap`.
 
-### `--no-cascade`
+### `--cascade` and `--no-cascade`
 
-`niwa apply --no-cascade` at the workspace root refreshes only the root-managed
-config and does not re-converge the instances beneath it. Its primary use is
-picking up a hook, permission, or `CLAUDE.md` edit at the root without paying for
-a full reconvergence of every instance. The flag has no effect at an instance
-(its worktrees refresh with it under the inherit model — a worktree is a derived
-view of its instance, not an independently skippable scope) or at a worktree
-(a leaf scope with nothing below it).
+A plain `niwa apply` at the workspace root refreshes only the root-managed
+config and does not re-converge the instances beneath it. When it leaves
+instances alone it says so on stderr, once:
+
+```
+niwa: refreshed the workspace root only; 3 instances were not re-converged (pass --cascade to re-converge them)
+```
+
+`niwa apply --cascade` at the root also converges every instance and each
+instance's worktrees, which is what a root apply did before. `--no-cascade`
+states the root-only default explicitly and silences the line above; it's kept
+so scripts that already pass it keep working. The two flags can't be combined.
+Neither has any effect at an instance (its worktrees refresh with it under the
+inherit model — a worktree is a derived view of its instance, not an
+independently skippable scope) or at a worktree (a leaf scope with nothing below
+it).
 
 ```bash
-# At the workspace root: refresh root config only, no instance reconvergence.
-niwa apply --no-cascade
+# At the workspace root: refresh root config only.
+niwa apply
+
+# At the workspace root: refresh root config, then every instance.
+niwa apply --cascade
 ```
 
 ### Blast radius per scope
 
-What `apply` converges depends on where you run it and whether `--no-cascade` is
+What `apply` converges depends on where you run it and whether `--cascade` is
 set:
 
-| Scope (cwd) | `niwa apply` converges | `niwa apply --no-cascade` converges |
-|-------------|------------------------|-------------------------------------|
-| Workspace root | Root-managed config (`.claude/settings.json` + root `CLAUDE.md`) and vault, then every instance, then each instance's worktrees (refreshed via the inherit refresh as part of each instance apply) | Root-managed config and vault only — no instance reconvergence |
-| Instance | That instance, then its worktrees (refreshed as part of this apply via the inherit refresh, not a separate niwa cascade) | Same as without the flag — the worktrees refresh with the instance under the inherit model, so `--no-cascade` has no effect here |
+| Scope (cwd) | `niwa apply` converges | `niwa apply --cascade` converges |
+|-------------|------------------------|----------------------------------|
+| Workspace root | Root-managed config (`.claude/settings.json` + root `CLAUDE.md`) and vault only — no instance reconvergence | Root-managed config and vault, then every instance, then each instance's worktrees (refreshed via the inherit refresh as part of each instance apply) |
+| Instance | That instance, then its worktrees (refreshed as part of this apply via the inherit refresh, not a separate niwa cascade) | Same as without the flag — the worktrees already refresh with the instance, so `--cascade` has no effect here |
 | Worktree | That worktree alone (inherits the instance's materialized environment; no secret resolution on the worktree path) | That worktree alone (leaf scope, no children to descend into; the flag is a no-op) |
 
 At no scope does `apply` climb above the current node or touch a sibling.

@@ -65,7 +65,7 @@ Feature: niwa pre-approves the MCP servers a workspace declares
       [mcp.servers.example]
       url = "https://mcp.example.test/v1"
       """
-    And I run "niwa apply ws"
+    And I run "niwa apply --cascade ws"
     Then the exit code is 0
     And the file ".mcp.json" in instance "ws" does not contain "zeta-server"
     And the instance "ws" settings document approves MCP servers "example"
@@ -85,7 +85,7 @@ Feature: niwa pre-approves the MCP servers a workspace declares
       [claude.settings]
       permissions = "ask"
       """
-    And I run "niwa apply ws"
+    And I run "niwa apply --cascade ws"
     Then the exit code is 0
     And the instance "ws" settings document approves no MCP servers
     And the instance "ws" settings document has permissions.defaultMode "default"

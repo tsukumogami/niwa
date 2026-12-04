@@ -115,7 +115,7 @@ Feature: a dispatched worker is bound from its first command
     When I run the check "niwa authority check --json --session aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa -C {first-instance} --point merge-pr"
     Then the check reads "bound" with binding "mapping"
     And the check's grant holds "merge-pr"
-    When I run "niwa apply ws"
+    When I run "niwa apply --cascade ws"
     Then the exit code is 0
     When I run the check "niwa authority check --json --session aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa -C {first-instance} --point merge-pr"
     Then the check reads "bound" with binding "mapping"

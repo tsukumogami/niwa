@@ -39,7 +39,7 @@ Feature: niwa keeps an old mirror store until no clone on disk names it
     Then the exit code is 0
     Given the clones of "tools/app" in instances "myws" and "myws-2" were made borrowing by niwa create from the mirror of "app"
     And each borrower of "app" holds no pack a mirror store holds
-    When I run "niwa apply" from workspace root
+    When I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the mirror of "app" is a link into its store
     Given instance "myws-2" is moved under the sandbox home's kept/
@@ -68,22 +68,22 @@ Feature: niwa keeps an old mirror store until no clone on disk names it
     Then the exit code is 0
     Given the clones of "tools/app" in instances "myws" and "myws-2" were made borrowing by niwa create from the mirror of "app"
     And each borrower of "app" holds no pack a mirror store holds
-    When I run "niwa apply" from workspace root
+    When I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the mirror of "app" is a link into its store
     When I remember the mirror link of "app"
     And I damage the store of "app" by deleting its HEAD
-    And I run "niwa apply" from workspace root
+    And I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the store "app" replaced is kept and recorded as retired
     Given the kept directory cannot be read
     And I age the store record of "app" past an hour
     When I count the mirror log lines
     And I damage the store of "app" by deleting its HEAD
-    And I run "niwa apply" from workspace root
+    And I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the error output carries exactly the mirror warning "mirror app: fault repo-unreadable, result restored"
-    When I run "niwa apply" from workspace root
+    When I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And no store of "app" was removed and the record still lists the retired store
     And the mirror log gained a keep line for the retired store of "app" because the scan failed
@@ -100,12 +100,12 @@ Feature: niwa keeps an old mirror store until no clone on disk names it
     Then the exit code is 0
     Given the clones of "tools/app" in instances "myws" and "myws-2" were made borrowing by niwa create from the mirror of "app"
     And each borrower of "app" holds no pack a mirror store holds
-    When I run "niwa apply" from workspace root
+    When I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the mirror of "app" is a link into its store
     Given the borrower of "app" in instance "myws-2" names the linked store directly
     When I damage the store of "app" by deleting its HEAD
-    And I run "niwa apply" from workspace root
+    And I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the store the borrower names directly is still on disk
     Given a source repo "elsewhere" is a copy of source repo "app"
@@ -120,12 +120,12 @@ Feature: niwa keeps an old mirror store until no clone on disk names it
       url = "{repo:elsewhere}"
       group = "tools"
       """
-    And I run "niwa apply" from workspace root
+    And I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the error output carries exactly the mirror warning "mirror app: fault url-changed, result restored"
     And the store the borrower names directly is still on disk
     When I age the store record of "app" past an hour
-    And I run "niwa apply" from workspace root
+    And I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the store the borrower names directly is still on disk
     And nothing mirror-related exists outside the sandbox home
@@ -139,21 +139,21 @@ Feature: niwa keeps an old mirror store until no clone on disk names it
     Then the exit code is 0
     Given the clones of "tools/app" in instances "myws" and "myws-2" were made borrowing by niwa create from the mirror of "app"
     And each borrower of "app" holds no pack a mirror store holds
-    When I run "niwa apply" from workspace root
+    When I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the mirror of "app" is a link into its store
     When I remember the mirror link of "app"
     And I damage the store of "app" by deleting its HEAD
-    And I run "niwa apply" from workspace root
+    And I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the store "app" replaced is kept and recorded as retired
     When I count the mirror log lines
-    And I run "niwa apply" from workspace root
+    And I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And no store of "app" was removed and the record still lists the retired store
     When I age the store record of "app" past an hour
     And I count the mirror log lines
-    And I run "niwa apply" from workspace root
+    And I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the error output carries no mirror warning
     And the mirror log gained a remove line for the retired store of "app"
@@ -174,11 +174,11 @@ Feature: niwa keeps an old mirror store until no clone on disk names it
     Then the exit code is 0
     Given the clones of "tools/app" in instances "myws" and "myws-2" were made borrowing by niwa create from the mirror of "app"
     And each borrower of "app" holds no pack a mirror store holds
-    When I run "niwa apply" from workspace root
+    When I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the mirror of "app" is a link into its store
     When source repo "app" gains branch "a" with a small commit and branch "b" with a commit holding a 256 KiB random file
-    And I run "niwa apply" from workspace root
+    And I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the error output carries no mirror warning
     Given the borrower of "app" in instance "myws" has local branches "keep-a" on "a" and "keep-b" on "b"
@@ -206,7 +206,7 @@ Feature: niwa keeps an old mirror store until no clone on disk names it
     Then the exit code is 0
     Given the clones of "tools/app" in instances "myws" and "myws-2" were made borrowing by niwa create from the mirror of "app"
     And each borrower of "app" holds no pack a mirror store holds
-    When I run "niwa apply" from workspace root
+    When I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the mirror of "app" is a link into its store
     When I run "niwa destroy --workspace --confirm myws" from workspace root
@@ -221,7 +221,7 @@ Feature: niwa keeps an old mirror store until no clone on disk names it
     Then the exit code is 0
     Given the clones of "tools/app" in instances "myws" and "myws-2" were made borrowing by niwa create from the mirror of "app"
     And each borrower of "app" holds no pack a mirror store holds
-    When I run "niwa apply" from workspace root
+    When I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the mirror of "app" is a link into its store
     Given instance "myws-2" is moved under the sandbox home's kept/
@@ -238,7 +238,7 @@ Feature: niwa keeps an old mirror store until no clone on disk names it
     Then the exit code is 0
     Given the clones of "tools/app" in instances "myws" and "myws-2" were made borrowing by niwa create from the mirror of "app"
     And each borrower of "app" holds no pack a mirror store holds
-    When I run "niwa apply" from workspace root
+    When I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the mirror of "app" is a link into its store
     When I run "niwa destroy --workspace --confirm myws" from workspace root while the mirror lock of "app" is held
@@ -254,7 +254,7 @@ Feature: niwa keeps an old mirror store until no clone on disk names it
     Then the exit code is 0
     Given the clones of "tools/app" in instances "myws" and "myws-2" were made borrowing by niwa create from the mirror of "app"
     And each borrower of "app" holds no pack a mirror store holds
-    When I run "niwa apply" from workspace root
+    When I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the mirror of "app" is a link into its store
     Given the kept directory cannot be read

@@ -35,7 +35,7 @@ Feature: the workspace permissions posture is deprecated for dispatch
     Then the exit code is 0
     And the error output has exactly 1 line containing "permissions is deprecated for dispatch"
     And the error output has exactly 1 line containing "set [global] dispatch_permission_mode in ~/.config/niwa/config.toml instead"
-    When I run "niwa apply posture"
+    When I run "niwa apply --cascade posture"
     Then the exit code is 0
     And the error output has exactly 1 line containing "permissions is deprecated for dispatch"
     When I run "niwa reset posture" from workspace root
@@ -76,6 +76,6 @@ Feature: the workspace permissions posture is deprecated for dispatch
     When I run "niwa create posture"
     Then the exit code is 0
     And the error output does not contain "dispatch_permission_mode"
-    When I run "niwa apply posture"
+    When I run "niwa apply --cascade posture"
     Then the exit code is 0
     And the error output does not contain "dispatch_permission_mode"

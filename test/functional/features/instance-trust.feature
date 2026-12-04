@@ -55,7 +55,7 @@ Feature: niwa trusts the instances it creates in Claude Code
       [claude]
       trust_instances = true
       """
-    And I run "niwa apply trustws"
+    And I run "niwa apply --cascade trustws"
     Then the exit code is 0
     And the Claude config in HOME trusts instance "trustws"
     And instance "trustws" records Claude trust with mode "created"
@@ -109,7 +109,7 @@ Feature: niwa trusts the instances it creates in Claude Code
       [claude]
       trust_instances = false
       """
-    And I run "niwa apply trustws"
+    And I run "niwa apply --cascade trustws"
     Then the exit code is 0
     And the Claude config in HOME keeps an untrusted entry for instance "trustws"
     And instance "trustws" records no Claude trust
@@ -304,7 +304,7 @@ Feature: niwa trusts the instances it creates in Claude Code
       [mcp.servers.example]
       url = "https://mcp.example.test/v1"
       """
-    And I run "niwa apply trustws"
+    And I run "niwa apply --cascade trustws"
     Then the exit code is 0
     And the Claude config in HOME keeps an untrusted entry for repo "tools/app" of instance "trustws"
     And instance "trustws" records no Claude trust for repos

@@ -64,7 +64,7 @@ Feature: Authority policy: declare levels, grants and roles, then inspect them
     Then the exit code is 0
     When I run "niwa create ws"
     Then the exit code is 0
-    When I run "niwa apply ws"
+    When I run "niwa apply --cascade ws"
     Then the exit code is 0
     And the error output contains "invalid [authority] level"
     When I run "niwa authority policy" from the workspace root

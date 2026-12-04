@@ -64,10 +64,12 @@ the worktree path ever touching a secret source.
 
 ### Refreshing a worktree's environment
 
-`niwa apply` is the refresh. After materializing each clone, the same run fans
-out to every existing worktree and re-copies the clone's env into it. So when
-you rotate a secret or change config and run `niwa apply`, clones and worktrees
-update together — there is no separate worktree-only secret-refresh command.
+`niwa apply` in the instance is the refresh (at the workspace root, use
+`niwa apply --cascade`, since a plain root apply refreshes only the root's own
+config). After materializing each clone, the same run fans out to every
+existing worktree and re-copies the clone's env into it. So when you rotate a
+secret or change config and run `niwa apply`, clones and worktrees update
+together — there is no separate worktree-only secret-refresh command.
 `niwa worktree apply <id>` re-syncs a single worktree from its clone the same
 way, by inheritance, never by resolution.
 
@@ -232,8 +234,9 @@ picks up whichever niwa your `PATH` names.
 
 A workspace applied by an older niwa still carries the previous hook text, which
 names one exact binary, so it keeps invoking that binary until you apply it once
-more. Run `niwa apply` once per existing workspace to pick up the change; after
-that the hook maintains itself.
+more. Run `niwa apply --cascade` once at each existing workspace's root (or
+`niwa apply` in each instance) to pick up the change; after that the hook
+maintains itself.
 
 Two consequences worth knowing. If you install niwa somewhere your agent's
 environment can't see — a harness launched from a desktop environment inherits
@@ -865,8 +868,9 @@ worktree-context section rather than appending a second copy. Applying to an
 ended or abandoned worktree is refused.
 
 Like create, it re-syncs the worktree's environment by inheriting the clone's
-materialized output — no secret resolution. For a workspace-wide refresh that
-updates clones and every worktree in one pass, run `niwa apply` instead.
+materialized output — no secret resolution. For a refresh that updates clones
+and every worktree in one pass, run `niwa apply` in the instance instead, or
+`niwa apply --cascade` at the workspace root to cover every instance.
 
 ### `niwa worktree destroy <target> [--force]`
 

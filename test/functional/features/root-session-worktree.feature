@@ -338,7 +338,7 @@ Feature: worktrees from sessions launched at a root
     Given a root-session workspace "rs" exists with repos "niwa" in group "public"
     When I run "niwa create rs"
     Then the exit code is 0
-    When I run "niwa apply" from workspace "rs"
+    When I run "niwa apply --cascade" from workspace "rs"
     Then the exit code is 0
     And the error output contains "is untrusted in Claude Code"
     And the error output contains "trust_instances = true"
@@ -349,6 +349,6 @@ Feature: worktrees from sessions launched at a root
     When I run "niwa create rs"
     Then the exit code is 0
     And the error output does not contain "is untrusted in Claude Code"
-    When I run "niwa apply" from workspace "rs"
+    When I run "niwa apply --cascade" from workspace "rs"
     Then the exit code is 0
     And the error output does not contain "is untrusted in Claude Code"

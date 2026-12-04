@@ -37,7 +37,7 @@ Feature: configurable secret-output targets
     Then the exit code is 0
     When I run "niwa create ws"
     Then the exit code is 0
-    When I run "niwa apply ws"
+    When I run "niwa apply --cascade ws"
     Then the exit code is 0
     And the file "tools/app/.local.env" in instance "ws" contains "FOO=bar"
 
@@ -64,7 +64,7 @@ Feature: configurable secret-output targets
     Then the exit code is 0
     When I run "niwa create ws"
     Then the exit code is 0
-    When I run "niwa apply ws"
+    When I run "niwa apply --cascade ws"
     Then the exit code is 0
     And the file "tools/app/.env.local" in instance "ws" contains "FOO=bar"
     And the file "tools/app/secrets.json" in instance "ws" contains "bar"
@@ -95,7 +95,7 @@ Feature: configurable secret-output targets
     Then the exit code is 0
     When I run "niwa create ws"
     Then the exit code is 0
-    When I run "niwa apply ws"
+    When I run "niwa apply --cascade ws"
     Then the exit code is 0
     And the file "tools/app/env.sh" in instance "ws" contains "export FOO='bar'"
 
@@ -122,7 +122,7 @@ Feature: configurable secret-output targets
     Then the exit code is 0
     When I run "niwa create ws"
     Then the exit code is 0
-    When I run "niwa apply ws"
+    When I run "niwa apply --cascade ws"
     Then the exit code is 0
     And the file "tools/app/.env" in instance "ws" contains "bar"
     And the file "tools/app/.env" in instance "ws" does not contain "FOO=bar"
@@ -150,7 +150,7 @@ Feature: configurable secret-output targets
     Then the exit code is 0
     When I run "niwa create ws"
     Then the exit code is 0
-    When I run "niwa apply ws"
+    When I run "niwa apply --cascade ws"
     Then the exit code is 0
     And the git exclude file of repo "app" in instance "ws" contains ".env"
     And the git status of repo "app" in instance "ws" is clean

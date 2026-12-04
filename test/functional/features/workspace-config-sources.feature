@@ -252,7 +252,7 @@ Feature: workspace config sources (snapshot model)
     And the provenance marker exists
     When I run "niwa create envrecon"
     Then the exit code is 0
-    When I run "niwa apply envrecon"
+    When I run "niwa apply --cascade envrecon"
     Then the exit code is 0
     And the file "tools/app/.local.env" in instance "envrecon" contains "EXISTING_VAR=existing-var-value"
     # Upstream declares one new key of each kind.
@@ -275,7 +275,7 @@ Feature: workspace config sources (snapshot model)
       url = "{repo:app}"
       group = "tools"
       """
-    And I run "niwa apply envrecon"
+    And I run "niwa apply --cascade envrecon"
     Then the exit code is 0
     # One apply must be enough for both keys.
     And the file "tools/app/.local.env" in instance "envrecon" contains "ADDED_VAR=added-var-value"

@@ -109,7 +109,7 @@ Feature: niwa dispatch never grants a child more than its dispatcher holds, and 
     Given a fake claude for dispatch with session "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
     When I run "niwa dispatch hello-task --detach --grant merge-pr" from the workspace root
     Then the exit code is 0
-    When I run "niwa apply ws"
+    When I run "niwa apply --cascade ws"
     Then the exit code is 0
     And every Claude settings document niwa wrote carries NIWA_BIN naming the niwa that wrote it
     And a hook with no niwa on PATH runs "$NIWA_BIN" authority check for session "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" against the dispatch instance

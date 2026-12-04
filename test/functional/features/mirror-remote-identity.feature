@@ -40,12 +40,12 @@ Feature: the host mirror treats two spellings of one remote as one remote
     Then the exit code is 0
     Given the clones of "tools/app" in instances "myws" and "myws-2" were made borrowing by niwa create from the mirror of "app"
     And each borrower of "app" holds no pack a mirror store holds
-    When I run "niwa apply" from workspace root
+    When I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the mirror of "app" is a link into its store
     And the state file of "app" records the identity "mirror.test/o/app"
     When I add a branch "topic" with one commit to source repo "app"
-    And I run "niwa apply" from workspace root
+    And I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the error output carries no mirror warning
     And each borrower of "app" has the remote-tracking branch "origin/topic" at the added topic commit
@@ -68,7 +68,7 @@ Feature: the host mirror treats two spellings of one remote as one remote
     And I remember the mirror link of "app"
     And I damage the store of "app" by deleting its HEAD
     And I count the mirror log lines
-    And I run "niwa apply" from workspace root
+    And I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the error output carries exactly the mirror warning "mirror app: fault repo-unreadable, result restored"
     And the mirror log gained a check line and a restore line for "app" with fault "repo-unreadable" and result "restored"
@@ -93,7 +93,7 @@ Feature: the host mirror treats two spellings of one remote as one remote
     Then the exit code is 0
     Given the clones of "tools/app" in instances "myws" and "myws-2" were made borrowing by niwa create from the mirror of "app"
     And each borrower of "app" holds no pack a mirror store holds
-    When I run "niwa apply" from workspace root
+    When I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the mirror of "app" is a link into its store
     Given a source repo "elsewhere" is a copy of source repo "app"
@@ -110,7 +110,7 @@ Feature: the host mirror treats two spellings of one remote as one remote
       """
     And I remember the mirror link of "app"
     And I count the mirror log lines
-    And I run "niwa apply" from workspace root
+    And I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the error output carries exactly the mirror warning "mirror app: fault url-changed, result restored"
     And the mirror log gained a check line and a restore line for "app" with fault "url-changed" and result "restored"

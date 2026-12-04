@@ -17,5 +17,5 @@ old one.
   the binary on PATH reports the released version, which `niwa --version`
   prints as `niwa version X.Y.Z`.
 - `cd "${RELEASE_WORKSPACE_ROOT:?not in a niwa workspace}" && niwa apply`:
-  re-apply every instance of the workspace this repository is in with the new
-  niwa.
+  refresh the workspace root's managed config with the new niwa; instances are
+  left to whoever works in them.

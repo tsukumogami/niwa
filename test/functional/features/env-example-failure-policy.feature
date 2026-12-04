@@ -41,7 +41,7 @@ Feature: env-example failure policy
     When I run "niwa create myws"
     Then the exit code is 0
     And I write "API_TOKEN=aB3dE7gH1jK9mN2pQ5rT8wX0zC4vB6n" to file ".env.example" in repo "tools/myapp" of instance "myws"
-    When I run "niwa apply myws"
+    When I run "niwa apply --cascade myws"
     Then the exit code is 0
     And the error output contains "API_TOKEN"
     And the error output contains "category entropy"
@@ -67,7 +67,7 @@ Feature: env-example failure policy
     When I run "niwa create myws"
     Then the exit code is 0
     And I write "STRIPE_KEY=sk_live_aB3dE7gH1jK9mN2pQ5rT8wX" to file ".env.example" in repo "tools/myapp" of instance "myws"
-    When I run "niwa apply myws"
+    When I run "niwa apply --cascade myws"
     Then the exit code is 0
     And the error output contains "STRIPE_KEY"
     And the error output contains "category vendor-token"
@@ -100,7 +100,7 @@ Feature: env-example failure policy
     When I run "niwa create myws"
     Then the exit code is 0
     And I write "API_TOKEN=aB3dE7gH1jK9mN2pQ5rT8wX0zC4vB6n" to file ".env.example" in repo "tools/myapp" of instance "myws"
-    When I run "niwa apply myws"
+    When I run "niwa apply --cascade myws"
     Then the exit code is not 0
     And the error output contains "API_TOKEN"
     And the error output contains "category entropy"
@@ -132,7 +132,7 @@ Feature: env-example failure policy
     When I run "niwa create myws"
     Then the exit code is 0
     And I write "STRIPE_KEY=sk_live_aB3dE7gH1jK9mN2pQ5rT8wX" to file ".env.example" in repo "tools/myapp" of instance "myws"
-    When I run "niwa apply myws"
+    When I run "niwa apply --cascade myws"
     Then the exit code is 0
     And the error output contains "STRIPE_KEY"
     And the error output contains "category vendor-token"
@@ -168,7 +168,7 @@ Feature: env-example failure policy
     When I run "niwa create myws"
     Then the exit code is 0
     And I write "API_TOKEN=aB3dE7gH1jK9mN2pQ5rT8wX0zC4vB6n" to file ".env.example" in repo "tools/myapp" of instance "myws"
-    When I run "niwa apply myws"
+    When I run "niwa apply --cascade myws"
     Then the exit code is 0
     And the error output contains "API_TOKEN"
     And the error output contains "category entropy"
@@ -207,7 +207,7 @@ Feature: env-example failure policy
     When I run "niwa create myws"
     Then the exit code is 0
     And I write "API_TOKEN=aB3dE7gH1jK9mN2pQ5rT8wX0zC4vB6n" to file ".env.example" in repo "tools/safe" of instance "myws"
-    When I run "niwa apply myws"
+    When I run "niwa apply --cascade myws"
     Then the exit code is 0
     And the error output contains "API_TOKEN"
     And the error output contains "category entropy"
@@ -243,7 +243,7 @@ Feature: env-example failure policy
       KEEP_ME=aB3dE7gH1jK9mN2pQ5rT8wX0zC4vB6n # niwa: warn
       BLOCK_ME=Xq7Lm2Pv9Rt4Ks1Wn6Yb3Zc8Df5Gh0
       """
-    When I run "niwa apply myws"
+    When I run "niwa apply --cascade myws"
     Then the exit code is not 0
     And the error output contains "BLOCK_ME"
 
@@ -274,7 +274,7 @@ Feature: env-example failure policy
     When I run "niwa create myws"
     Then the exit code is 0
     And I write "API_TOKEN=aB3dE7gH1jK9mN2pQ5rT8wX0zC4vB6n # niwa: warn" to file ".env.example" in repo "tools/myapp" of instance "myws"
-    When I run "niwa apply myws"
+    When I run "niwa apply --cascade myws"
     Then the exit code is not 0
     And the error output contains "API_TOKEN"
 
@@ -303,7 +303,7 @@ Feature: env-example failure policy
     When I run "niwa create myws"
     Then the exit code is 0
     And I write "API_TOKEN=aB3dE7gH1jK9mN2pQ5rT8wX0zC4vB6n" to file ".env.example" in repo "tools/myapp" of instance "myws"
-    When I run "niwa apply myws --allow-plaintext-secrets"
+    When I run "niwa apply --cascade myws --allow-plaintext-secrets"
     Then the exit code is 0
     And the error output contains "downgraded fail to warn"
     And the error output contains "API_TOKEN"
@@ -333,7 +333,7 @@ Feature: env-example failure policy
     When I run "niwa create myws"
     Then the exit code is 0
     And I write "API_TOKEN=aB3dE7gH1jK9mN2pQ5rT8wX0zC4vB6n" to file ".env.example" in repo "tools/myapp" of instance "myws"
-    When I run "niwa apply myws"
+    When I run "niwa apply --cascade myws"
     Then the exit code is 0
     And the error output contains "category entropy"
 
@@ -361,7 +361,7 @@ Feature: env-example failure policy
     When I run "niwa create myws"
     Then the exit code is 0
     And I write "API_TOKEN=aB3dE7gH1jK9mN2pQ5rT8wX0zC4vB6n" to file ".env.example" in repo "tools/myapp" of instance "myws"
-    When I run "niwa apply myws"
+    When I run "niwa apply --cascade myws"
     Then the exit code is 0
     And the error output does not contain "API_TOKEN"
     And the error output does not contain "probable secret"
@@ -393,7 +393,7 @@ Feature: env-example failure policy
     When I run "niwa create myws"
     Then the exit code is 0
     And I write "API_TOKEN=aB3dE7gH1jK9mN2pQ5rT8wX0zC4vB6n" to file ".env.example" in repo "tools/myapp" of instance "myws"
-    When I run "niwa apply myws"
+    When I run "niwa apply --cascade myws"
     Then the exit code is not 0
     And the error output contains "API_TOKEN"
     And the error output contains "category entropy"
@@ -423,6 +423,6 @@ Feature: env-example failure policy
     When I run "niwa create myws"
     Then the exit code is 0
     And I write "API_TOKEN=sk_live_aB3dE7gH1jK9mN2pQ5rT8wX" to file ".env.example" in repo "tools/myapp" of instance "myws"
-    When I run "niwa apply myws"
+    When I run "niwa apply --cascade myws"
     Then the exit code is 0
     And the error output contains "category vendor-token"

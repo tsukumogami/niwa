@@ -37,7 +37,7 @@ Feature: niwa restores a deleted or damaged host mirror by itself
     Then the exit code is 0
     Given the clones of "tools/app" in instances "myws" and "myws-2" were made borrowing by niwa create from the mirror of "app"
     And each borrower of "app" holds no pack a mirror store holds
-    When I run "niwa apply" from workspace root
+    When I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the mirror of "app" is a link into its store
     When I repack the borrowers of "app" against the mirror
@@ -62,7 +62,7 @@ Feature: niwa restores a deleted or damaged host mirror by itself
     And nothing mirror-related exists outside the sandbox home
     When I remember the mirror link of "app"
     And I count the mirror log lines
-    And I run "niwa apply" from workspace root
+    And I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the error output carries no mirror warning
     And the mirror log gained a healthy check line and a refresh line for "app" from "apply"
@@ -118,7 +118,7 @@ Feature: niwa restores a deleted or damaged host mirror by itself
     Then the exit code is 0
     Given the clones of "tools/app" in instances "myws" and "myws-2" were made borrowing by niwa create from the mirror of "app"
     And each borrower of "app" holds no pack a mirror store holds
-    When I run "niwa apply" from workspace root
+    When I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the mirror of "app" is a link into its store
     And the state file of "app" records the linked store and its packs
@@ -129,7 +129,7 @@ Feature: niwa restores a deleted or damaged host mirror by itself
     And I remember the mirror link of "app"
     And I count the mirror log lines
     When I damage the store of "app" by <damage>
-    And I run "niwa apply" from workspace root
+    And I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the error output carries exactly the mirror warning "mirror app: fault <fault>, result restored"
     And the mirror log gained a check line and a restore line for "app" with fault "<fault>" and result "restored"
@@ -144,7 +144,7 @@ Feature: niwa restores a deleted or damaged host mirror by itself
     When I remember the mirror link of "app"
     And I remember the state file of "app"
     And I count the mirror log lines
-    And I run "niwa apply" from workspace root
+    And I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the error output carries no mirror warning
     And the mirror log gained a healthy check line and a refresh line for "app" from "apply"
@@ -173,7 +173,7 @@ Feature: niwa restores a deleted or damaged host mirror by itself
     Then the exit code is 0
     Given the clones of "tools/app" in instances "myws" and "myws-2" were made borrowing by niwa create from the mirror of "app"
     And each borrower of "app" holds no pack a mirror store holds
-    When I run "niwa apply" from workspace root
+    When I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the mirror of "app" is a link into its store
     When I repack the borrowers of "app" against the mirror
@@ -207,7 +207,7 @@ Feature: niwa restores a deleted or damaged host mirror by itself
     Then the exit code is 0
     Given the clones of "tools/app" in instances "myws" and "myws-2" were made borrowing by niwa create from the mirror of "app"
     And each borrower of "app" holds no pack a mirror store holds
-    When I run "niwa apply" from workspace root
+    When I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the mirror of "app" is a link into its store
     When I repack the borrowers of "app" against the mirror
@@ -232,7 +232,7 @@ Feature: niwa restores a deleted or damaged host mirror by itself
     And no restore leftovers remain under the mirrors
     And the borrowers of "app" are unchanged on disk
     When I put the source repo "app" back
-    And I run "niwa apply" from workspace root
+    And I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the error output carries exactly the mirror warning "mirror app: fault pack-changed, result restored"
     And the mirror link of "app" moved to a new store
@@ -252,7 +252,7 @@ Feature: niwa restores a deleted or damaged host mirror by itself
     Then the exit code is 0
     Given the clones of "tools/app" in instances "myws" and "myws-2" were made borrowing by niwa create from the mirror of "app"
     And each borrower of "app" holds no pack a mirror store holds
-    When I run "niwa apply" from workspace root
+    When I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the mirror of "app" is a link into its store
     When I repack the borrowers of "app" against the mirror
@@ -284,7 +284,7 @@ Feature: niwa restores a deleted or damaged host mirror by itself
     Then the exit code is 0
     Given the clones of "tools/app" in instances "myws" and "myws-2" were made borrowing by niwa create from the mirror of "app"
     And each borrower of "app" holds no pack a mirror store holds
-    When I run "niwa apply" from workspace root
+    When I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the mirror of "app" is a link into its store
     When I add a branch "topic" with one commit and one commit on main to source repo "app"
@@ -299,7 +299,7 @@ Feature: niwa restores a deleted or damaged host mirror by itself
     And the mirror log gained only healthy check lines for "app" from "worktree" and "from-hook"
     And the mirror of "app" has no branch "topic"
     When I count the mirror log lines
-    And I run "niwa apply" from workspace root
+    And I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the error output carries no mirror warning
     And the mirror log gained a healthy check line and a refresh line for "app" from "apply"
@@ -312,7 +312,7 @@ Feature: niwa restores a deleted or damaged host mirror by itself
     Then a fresh clone of source repo "app" holds neither added commit
     When I remember the mirror link of "app"
     And I count the mirror log lines
-    And I run "niwa apply" from workspace root
+    And I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the error output carries no mirror warning
     And the mirror log gained a healthy check line and a refresh line for "app" from "apply"
@@ -337,11 +337,11 @@ Feature: niwa restores a deleted or damaged host mirror by itself
     Then the exit code is 0
     Given the clones of "tools/app" in instances "myws" and "myws-2" were made borrowing by niwa create from the mirror of "app"
     And each borrower of "app" holds no pack a mirror store holds
-    When I run "niwa apply" from workspace root
+    When I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the mirror of "app" is a link into its store
     When I add a branch "topic" with one commit to source repo "app"
-    And I run "niwa apply" from workspace root
+    And I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the error output carries no mirror warning
     And each borrower of "app" has the remote-tracking branch "origin/topic" at the added topic commit
@@ -383,11 +383,11 @@ Feature: niwa restores a deleted or damaged host mirror by itself
     Then the exit code is 0
     Given the clones of "tools/app" in instances "myws" and "myws-2" were made borrowing by niwa create from the mirror of "app"
     And each borrower of "app" holds no pack a mirror store holds
-    When I run "niwa apply" from workspace root
+    When I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the mirror of "app" is a link into its store
     When I add a branch "topic" with one commit to source repo "app"
-    And I run "niwa apply" from workspace root
+    And I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the error output carries no mirror warning
     And each borrower of "app" has the remote-tracking branch "origin/topic" at the added topic commit
@@ -430,7 +430,7 @@ Feature: niwa restores a deleted or damaged host mirror by itself
     Then the exit code is 0
     Given the clones of "tools/app" in instances "myws" and "myws-2" were made borrowing by niwa create from the mirror of "app"
     And each borrower of "app" holds no pack a mirror store holds
-    When I run "niwa apply" from workspace root
+    When I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the mirror of "app" is a link into its store
     When I repack the borrowers of "app" against the mirror
@@ -465,13 +465,13 @@ Feature: niwa restores a deleted or damaged host mirror by itself
     Then the exit code is 0
     Given the clones of "tools/app" in instances "myws" and "myws-2" were made borrowing by niwa create from the mirror of "app"
     And each borrower of "app" holds no pack a mirror store holds
-    When I run "niwa apply" from workspace root
+    When I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the mirror of "app" is a link into its store
     When I plant a reference-transaction hook that writes a marker in the store of "app"
     And I add a branch "topic" with one commit and one commit on main to source repo "app"
     And I count the mirror log lines
-    And I run "niwa apply" from workspace root
+    And I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the error output carries no mirror warning
     And the mirror log gained a healthy check line and a refresh line for "app" from "apply"
@@ -481,7 +481,7 @@ Feature: niwa restores a deleted or damaged host mirror by itself
     And I write core.hooksPath naming the marker hook's directory and core.fsmonitor naming a marker script into the store config of "app"
     And I add one commit on main to source repo "app"
     And I count the mirror log lines
-    And I run "niwa apply" from workspace root
+    And I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the error output carries no mirror warning
     And the mirror log gained a healthy check line and a refresh line for "app" from "apply"

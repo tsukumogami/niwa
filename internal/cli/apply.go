@@ -27,8 +27,11 @@ func init() {
 		"force apply through a detected URL change against a legacy working tree (PRD R26-R27).")
 	applyCmd.Flags().BoolVar(&applyNoInstallPlugins, "no-install-plugins", false,
 		"skip auto-installing the embedded niwa Claude Code plugin (otherwise installed once when a rank-2 source is detected).")
+	applyCmd.Flags().BoolVar(&applyCascade, "cascade", false,
+		"at the workspace root, or with a workspace name, also re-converge every instance beneath the root and each instance's worktrees after refreshing the root-managed config. Without it a root apply refreshes the root only. Has no effect at an instance or a worktree.")
 	applyCmd.Flags().BoolVar(&applyNoCascade, "no-cascade", false,
-		"at the workspace root, refresh the root-managed config only and do not re-converge the instances beneath it. Has no effect at an instance (its worktrees refresh with it under the inherit model) or at a worktree (leaf scope).")
+		"at the workspace root, refresh the root-managed config only and do not re-converge the instances beneath it. This is already the default; the flag states it explicitly and silences the line saying instances were skipped. Has no effect at an instance (its worktrees refresh with it under the inherit model) or at a worktree (leaf scope).")
+	applyCmd.MarkFlagsMutuallyExclusive("cascade", "no-cascade")
 	applyCmd.Flags().IntVar(&applyParallel, "parallel", 0,
 		"maximum repos to clone concurrently (>=1). Lower this on slow or flaky networks; 1 clones serially. Overrides the [global] clone_workers config. 0 (the default) uses clone_workers, else niwa's built-in default.")
 	registerStrictSecretsFlag(applyCmd, &strictSecretsApply)
@@ -45,6 +48,7 @@ var (
 	applyAllowPlaintextSecrets bool
 	applyForce                 bool
 	applyNoInstallPlugins      bool
+	applyCascade               bool
 	applyNoCascade             bool
 	applyParallel              int
 )
@@ -54,7 +58,9 @@ var applyCmd = &cobra.Command{
 	Short: "Apply workspace configuration",
 	Long: `Apply converges the subtree rooted at the current scope. It discovers the
 workspace configuration and converges everything at or below where you run it,
-never climbing above the current scope or touching siblings. For each managed
+never climbing above the current scope or touching siblings. The workspace root
+is the exception: there apply refreshes the root-managed config only, unless
+--cascade asks it to re-converge the instances beneath too. For each managed
 repo, apply clones missing repos and pulls latest changes into existing repos
 that are clean and on their configured default branch. Repos with uncommitted
 changes or on non-default branches are skipped with a warning. Use --no-pull to
@@ -68,30 +74,41 @@ Scope resolution (when no workspace-name argument is given):
   2. If cwd is inside a worktree, converge that worktree only (never the parent
      instance or sibling worktrees).
   3. If cwd is inside an instance, converge that instance and its worktrees.
-  4. If cwd is at the workspace root, materialize the root-managed config, then
-     converge every instance and each instance's worktrees. The workspace root
-     itself is never converged as an instance: apply manages only its root-level
-     config and clones no repos into the root. The root's own .niwa/ counts as
-     the root.
+  4. If cwd is at the workspace root, materialize the root-managed config and
+     stop: the instances beneath the root are left as they are. With --cascade,
+     also converge every instance and each instance's worktrees. The workspace
+     root itself is never converged as an instance: apply manages only its
+     root-level config and clones no repos into the root. The root's own .niwa/
+     counts as the root.
 
 From any other directory under the workspace root (one that is not an instance,
 a worktree, or the root itself, such as a directory an interrupted create left
 behind), apply refuses, with or without --instance. It never falls back to the
 root's scope.
 
-Use --no-cascade at the workspace root to refresh only the root-managed config
-(hooks, permission posture, CLAUDE.md) without re-converging the instances
-beneath it. It has no effect at an instance or a worktree: an instance always
-converges together with its worktrees (the inherit model makes a worktree a
-derived view of its instance, not an independently skippable scope), and a
-worktree is a leaf with nothing below it. Apply destroys nothing and is a no-op
+At the workspace root, apply refreshes only the root-managed config (hooks,
+permission posture, CLAUDE.md) by default. When instances were left as they
+were, it says so in one line on stderr and names --cascade. Use --cascade to
+re-converge every instance beneath the root as well. --no-cascade states the
+root-only default explicitly and drops that line; the two flags can't be
+combined. Neither flag has any effect at an instance or a worktree: an instance
+always converges together with its worktrees (the inherit model makes a
+worktree a derived view of its instance, not an independently skippable
+scope), and a worktree is a leaf with nothing below it. This root-only default
+is an intentional pre-1.0 change: a root apply used to re-converge every
+instance.
+
+Apply destroys nothing and is a no-op
 where everything is current, apart from config files the source supplied: a
 refresh of .niwa/ replaces those and removes the ones the source dropped. Files
 under .niwa/ that the source does not supply are kept.
 
 If a workspace name is given as a positional argument, it is resolved through
 the global registry (~/.config/niwa/config.toml) to find the workspace root
-directory, then all instances are applied.`,
+directory, which is then applied as a root apply: the root-managed config only,
+or every instance as well with --cascade. When the workspace root is itself the
+only instance (a workspace created in place by niwa init), apply converges that
+instance; --no-cascade there converges nothing.`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: runApply,
 }
@@ -125,8 +142,8 @@ func runApply(cmd *cobra.Command, args []string) error {
 	// worktree is a derived view of its instance: it inherits the instance's
 	// already-materialized environment and does not resolve secrets on the
 	// worktree path itself, so it does not need the instance-level applier setup
-	// below. --no-cascade is a no-op here: a worktree is a leaf scope with no
-	// children to descend into.
+	// below. --cascade and --no-cascade are no-ops here: a worktree is a leaf
+	// scope with no children to descend into.
 	if scope.Mode == workspace.ApplyWorktree {
 		return runApplyWorktreeScope(cmd, scope)
 	}
@@ -232,10 +249,10 @@ func runApply(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	// Workspace-root scope: materialize the root-managed config before
-	// cascading into instances. This is the top of the subtree at the root
-	// scope; it runs whether or not --no-cascade is set (--no-cascade caps the
-	// operation HERE, skipping the instance loop below). MaterializeWorkspaceRoot
+	// Workspace-root scope: materialize the root-managed config. This is the
+	// top of the subtree at the root scope and runs on every root apply; the
+	// root-only default (no --cascade) stops the operation right after it,
+	// skipping the instance loop below. MaterializeWorkspaceRoot
 	// is content-idempotent — it produces the same bytes when the config is
 	// already current — but it does not skip the write: it rewrites the
 	// root-managed files via unconditional os.WriteFile on every apply.
@@ -264,11 +281,17 @@ func runApply(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	// --no-cascade at the workspace root caps the operation at the root scope:
-	// refresh root-managed config only, no instance reconvergence.
-	if applyNoCascade && scope.Mode == workspace.ApplyAll {
+	// At the workspace root the operation stops at the root scope unless
+	// --cascade asks for the instance loop. The single-instance layout (an
+	// empty WorkspaceRoot from resolveRegistryScope) is the exception: there
+	// the root is the instance, so a plain apply converges it, and only
+	// --no-cascade skips it.
+	if scope.Mode == workspace.ApplyAll && !runInstanceLoop(scope) {
 		if regErr := updateRegistry(configPath, configDir, effectiveName); regErr != nil {
 			fmt.Fprintf(os.Stderr, "warning: %v\n", regErr)
+		}
+		if scope.WorkspaceRoot != "" && len(scope.Instances) > 0 && !applyNoCascade {
+			fmt.Fprintln(cmd.ErrOrStderr(), rootOnlySkipLine(len(scope.Instances)))
 		}
 		return nil
 	}
@@ -363,6 +386,26 @@ func lookupWorktreeSession(instanceRoot, worktreePath string) (worktree.SessionL
 		}
 	}
 	return worktree.SessionLifecycleState{}, fmt.Errorf("no session lifecycle state found for worktree %s", worktreePath)
+}
+
+// runInstanceLoop reports whether an ApplyAll apply converges the instances in
+// scope. At a workspace root that takes --cascade. In the single-instance
+// layout (empty WorkspaceRoot, where the root is the instance) a plain apply
+// converges it, and --no-cascade skips it as it always has.
+func runInstanceLoop(scope *workspace.ApplyScope) bool {
+	if applyCascade {
+		return true
+	}
+	return scope.WorkspaceRoot == "" && !applyNoCascade
+}
+
+// rootOnlySkipLine is the stderr line a root apply prints when it left n
+// instances as they were.
+func rootOnlySkipLine(n int) string {
+	if n == 1 {
+		return "niwa: refreshed the workspace root only; 1 instance was not re-converged (pass --cascade to re-converge it)"
+	}
+	return fmt.Sprintf("niwa: refreshed the workspace root only; %d instances were not re-converged (pass --cascade to re-converge them)", n)
 }
 
 // resolveRegistryScope looks up a workspace name in the global registry and

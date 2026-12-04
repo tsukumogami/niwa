@@ -99,7 +99,7 @@ Feature: Parallel repo clones in niwa create and apply
     And the instance "myws" exists
     And the repo "tools/alpha" exists in instance "myws"
     And the repo "tools/beta" exists in instance "myws"
-    When I run "niwa apply myws"
+    When I run "niwa apply --cascade myws"
     Then the exit code is 0
     And the repo "tools/alpha" exists in instance "myws"
     And the repo "tools/beta" exists in instance "myws"
