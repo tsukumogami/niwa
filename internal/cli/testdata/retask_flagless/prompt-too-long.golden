@@ -1,4 +1,4 @@
 exit: 1
 -- stdout --
 -- stderr --
-niwa: error: cannot retask "rs+work-0123abcd": the prompt is longer than 131071 bytes, the most one argument can carry
+niwa: error: cannot retask "rs+work-0123abcd": the prompt is longer than 126975 bytes, the most retask takes: one argument carries 131071, and 4096 are kept for the block that names the calls retask declines

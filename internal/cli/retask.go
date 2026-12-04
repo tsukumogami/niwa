@@ -102,8 +102,8 @@ A worker that truly can't move until a person answers says so itself: run
 inside the session, "niwa wait set --reason <text>" records a hold, and retask
 refuses that worker with held-for-person, before any stop and again after a
 stop settles (leaving it stopped), quoting the reason, how long ago it was set,
-and both ways to lift it: "niwa wait clear" from the session, or "niwa wait
-clear --session <id>" from a terminal outside any session. A hold record that
+and both ways to lift it: "niwa wait clear" from the session, or
+"niwa wait clear --session <id>" from a terminal outside any session. A hold record that
 can't be read refuses the same way. A worker that other live sessions were
 dispatched by can't hold. niwa stop and niwa resume keep a hold; reap and
 destroy remove it with the session.

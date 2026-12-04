@@ -162,8 +162,14 @@ func TestRetaskAfterCopyStartedWakesTheWorker(t *testing.T) {
 	if sid, err := rf.stub.SessionID(retaskTestShort); err != nil || sid != resumeTestSessionID {
 		t.Errorf("short id %s names %q (%v) after the wake, want %s", retaskTestShort, sid, err, resumeTestSessionID)
 	}
-	if got := rf.transcriptPrompts(t, resumeTestSessionID); !slices.Contains(got, "SECOND") {
-		t.Errorf("the worker's transcript prompts %q, want SECOND among them", got)
+	// The woken session's prompt is the decline block naming the cut call,
+	// then the task, anchored at the end after "The task follows.".
+	wokenWithBlock := slices.ContainsFunc(rf.transcriptPrompts(t, resumeTestSessionID), func(p string) bool {
+		return strings.Contains(p, declineCutHeading+"\n"+declineFence+"\n1. Bash") &&
+			strings.HasSuffix(p, "\nThe task follows.\n\nSECOND")
+	})
+	if got := rf.transcriptPrompts(t, resumeTestSessionID); !wokenWithBlock {
+		t.Errorf("the worker's transcript prompts %q, want one that is the cut-call block, then SECOND", got)
 	}
 	if _, err := os.Stat(rf.stopNoteFile(resumeTestSessionID)); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("stop note after the confirmed wake: %v, want it removed", err)
