@@ -10,6 +10,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // The stopped-worker tests drive retask against a worker Claude Code lists
@@ -154,5 +155,51 @@ func TestRetaskWakesStoppedWorker(t *testing.T) {
 	}
 	if got := rf.transcriptPrompts(t, resumeTestSessionID); !slices.Contains(got, retaskTestPrompt) {
 		t.Errorf("transcript prompts %q, want %s among them", got, retaskTestPrompt)
+	}
+}
+
+// TestRetaskBusyNoProcessWithStopNoteWakes: a worker left stopped by an
+// earlier retask whose wake started a copy keeps a job state that reads busy
+// (working, active) while the listing shows no pid and no status. It carries
+// retask's own stop note, so it is a stopped worker with an entry: retask wakes
+// it in place, with or without --interrupt, and runs no stop.
+func TestRetaskBusyNoProcessWithStopNoteWakes(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		interrupt bool
+	}{
+		{"plain", false},
+		{"interrupt", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rf := newRetaskFixture(t, func(_ *retaskFixture, s *retaskSetup) {
+				s.Session.Alive = false
+				s.Session.Status = ""
+				s.Session.State = "working"
+				s.Session.Tempo = "active"
+			})
+			if err := workspace.WriteStopNote(rf.root, workspace.StopNote{
+				SessionID:  resumeTestSessionID,
+				PriorClass: "busy",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			run := rf.run
+			if tc.interrupt {
+				run = rf.runInterrupt
+			}
+			_, stderr, err := run(t, resumeTestInstance, retaskTestPrompt)
+			if err != nil {
+				t.Fatalf("retask of a busy-reading worker with no process and a stop note: %v\nstderr:\n%s", err, stderr)
+			}
+			calls := rf.stubCalls(t)
+			stops, _, wakes := actionCount(calls)
+			if stops != 0 || wakes != 1 {
+				t.Fatalf("stub log holds %d stop and %d wake calls, want 0 and 1:\n%s", stops, wakes, claudestub.Quote(calls))
+			}
+			if got := wakeCalls(calls)[0]; slices.Contains(got, "--interrupt") {
+				t.Errorf("wake argv %q carries a flag, want none", got)
+			}
+		})
 	}
 }
