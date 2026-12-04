@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   `niwa retask` refuses any dispatched session that looks like it is waiting
   on a person: a pending permission prompt, an open AskUserQuestion or
@@ -10,13 +10,37 @@ problem: |
   prompted command. Issue #664 asks for retask to apply to every session, to
   decline a pending prompt rather than answer it, and for a session that truly
   can't move without a person to say so itself.
+decision: |
+  Retask stops a session that is blocked on a person without `--interrupt`,
+  waits for the stop to settle, reads the transcript again, and wakes the
+  session with a fixed, size-capped block before the caller's prompt. The
+  block names each call left open, labels it declined while waiting (not run)
+  or cut while running (may have partly run), and fences the copied input as
+  data. With nothing declined the prompt goes through byte for byte. A
+  session that truly needs a person runs `niwa wait set --reason`, which
+  writes a hold record; retask refuses a held session with `held-for-person`.
+  The session clears its own hold, a person can clear it from outside a
+  session, and reap, destroy and resume remove it. A session with live
+  dependants can't hold. The stop note stays at v1 as label evidence only, and
+  inputs retask can't read cost names, never the wake.
+rationale: |
+  Claude Code records an unanswered call as interrupted on resume, so a
+  retask can only cancel a call, never run one, which makes always-applies
+  safe to give every session. Declining rather than answering keeps a person
+  the only one who approves anything, and naming the declined call guards
+  against the model repeating it as written. Letting the session set its own
+  hold puts the stuck-or-not decision where the knowledge is, while the
+  dependants rule keeps a session others rely on from parking itself. Reusing
+  the stop note, the instance lock and the existing refusal and state words
+  keeps the change inside stores niwa already guards, and labelling on
+  per-call evidence keeps "not run" from being said about a call that ran.
 ---
 
 # DESIGN: Retask always applies, and a session can wait on a person on purpose
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
