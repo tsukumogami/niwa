@@ -1,0 +1,203 @@
+package workspace
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+// HoldSchema is the schema a hold record carries.
+const HoldSchema = "niwa.held-for-person/v1"
+
+// HoldDirName is the directory under the launch store that holds the hold
+// records, one per session.
+const HoldDirName = "held"
+
+// MaxHoldBytes bounds a hold record read.
+const MaxHoldBytes = 64 << 10
+
+// MaxHoldReasonBytes is the longest reason a hold carries.
+const MaxHoldReasonBytes = 512
+
+// Hold is what a session records when it can't move until a person answers:
+// the session, why, and when it said so. A retask refuses a session that has
+// one. It lives in the launch store, outside every instance, so the session's
+// agent reaches it only through niwa wait.
+type Hold struct {
+	Schema    string    `json:"schema"`
+	SessionID string    `json:"session_id"`
+	Reason    string    `json:"reason"`
+	SetAt     time.Time `json:"set_at"`
+}
+
+// HoldDir is the hold directory under root.
+func HoldDir(root string) string {
+	return filepath.Join(LaunchDir(root), HoldDirName)
+}
+
+func holdPath(root, sessionID string) (string, error) {
+	if !ValidSessionID(sessionID) {
+		return "", errors.New("not a session id")
+	}
+	return filepath.Join(HoldDir(root), sessionID+".json"), nil
+}
+
+// ValidateHoldReason reports why reason can't be a hold's reason, or nil when
+// it can. A reason is shown to a person and to programs that read niwa's
+// output, so it is limited to printable text: non-empty, at most
+// MaxHoldReasonBytes bytes of valid UTF-8, with no control character (C0, DEL
+// or C1), no line break (U+2028 and U+2029 included) and no format character
+// (the bidirectional controls and the other Unicode Cf characters).
+func ValidateHoldReason(reason string) error {
+	if strings.TrimSpace(reason) == "" {
+		return errors.New("the reason is empty")
+	}
+	if len(reason) > MaxHoldReasonBytes {
+		return fmt.Errorf("the reason is longer than %d bytes", MaxHoldReasonBytes)
+	}
+	if !utf8.ValidString(reason) {
+		return errors.New("the reason isn't valid UTF-8")
+	}
+	for _, r := range reason {
+		switch {
+		case r == '\n' || r == '\r' || r == ' ' || r == ' ':
+			return errors.New("the reason holds a line break")
+		case unicode.IsControl(r):
+			return errors.New("the reason holds a control character")
+		case unicode.Is(unicode.Cf, r):
+			return errors.New("the reason holds a format character")
+		}
+	}
+	return nil
+}
+
+// WriteHold writes a hold for sessionID with reason, atomically, as a 0600
+// file in 0700 directories, replacing an earlier hold for the session. The
+// session id is validated before any path is built from it, and so is the
+// reason. SetAt is the current time, in UTC.
+func WriteHold(root, sessionID, reason string) (Hold, error) {
+	target, err := holdPath(root, sessionID)
+	if err != nil {
+		return Hold{}, err
+	}
+	if err := ValidateHoldReason(reason); err != nil {
+		return Hold{}, err
+	}
+	hold := Hold{
+		Schema:    HoldSchema,
+		SessionID: sessionID,
+		Reason:    reason,
+		SetAt:     time.Now().UTC().Truncate(time.Second),
+	}
+	for _, dir := range []string{LaunchDir(root), HoldDir(root)} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return Hold{}, fmt.Errorf("creating the hold store: %w", err)
+		}
+		if err := os.Chmod(dir, 0o700); err != nil {
+			return Hold{}, fmt.Errorf("securing the hold store: %w", err)
+		}
+	}
+	data, err := json.MarshalIndent(hold, "", "  ")
+	if err != nil {
+		return Hold{}, fmt.Errorf("encoding the hold: %w", err)
+	}
+	tmp, err := os.CreateTemp(HoldDir(root), sessionID+".*.tmp")
+	if err != nil {
+		return Hold{}, fmt.Errorf("writing the hold: %w", err)
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return Hold{}, fmt.Errorf("writing the hold: %w", err)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return Hold{}, fmt.Errorf("writing the hold: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return Hold{}, fmt.Errorf("writing the hold: %w", err)
+	}
+	if err := os.Rename(tmpName, target); err != nil {
+		return Hold{}, fmt.Errorf("finalizing the hold: %w", err)
+	}
+	return hold, nil
+}
+
+// ReadHold reads the hold for sessionID the way a reader about to act on it
+// must: opened without following a symlink, a regular file owned by the
+// current user with mode 0600, bounded in size, of the hold schema, naming
+// the session its file is named for, with a reason that passes
+// ValidateHoldReason and a set time. A session with no hold gets an error that
+// wraps fs.ErrNotExist; any other error means a hold record is there and
+// can't be trusted, which a caller must not read as no hold.
+func ReadHold(root, sessionID string) (Hold, error) {
+	path, err := holdPath(root, sessionID)
+	if err != nil {
+		return Hold{}, err
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return Hold{}, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return Hold{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return Hold{}, errors.New("the hold is not a regular file")
+	}
+	if err := checkOwnerMode(info, 0o600); err != nil {
+		return Hold{}, fmt.Errorf("the hold: %w", err)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, MaxHoldBytes+1))
+	if err != nil {
+		return Hold{}, err
+	}
+	if len(data) > MaxHoldBytes {
+		return Hold{}, fmt.Errorf("the hold is larger than %d bytes", MaxHoldBytes)
+	}
+	var hold Hold
+	if err := json.Unmarshal(data, &hold); err != nil {
+		return Hold{}, errors.New("the hold does not parse")
+	}
+	if hold.Schema != HoldSchema {
+		return Hold{}, fmt.Errorf("the hold's schema is not %s", HoldSchema)
+	}
+	if hold.SessionID != sessionID {
+		return Hold{}, errors.New("the hold names another session")
+	}
+	if err := ValidateHoldReason(hold.Reason); err != nil {
+		return Hold{}, fmt.Errorf("the hold's reason fails its check: %w", err)
+	}
+	if hold.SetAt.IsZero() {
+		return Hold{}, errors.New("the hold has no set_at")
+	}
+	return hold, nil
+}
+
+// RemoveHold removes the hold for sessionID and reports whether there was
+// one. A hold that is already gone is not an error.
+func RemoveHold(root, sessionID string) (bool, error) {
+	path, err := holdPath(root, sessionID)
+	if err != nil {
+		return false, err
+	}
+	if err := os.Remove(path); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}

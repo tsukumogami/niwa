@@ -31,6 +31,7 @@ const (
 	KindSessionList    = "niwa.session.list/v1"
 	KindWorkspaceCheck = "niwa.workspace.check/v1"
 	KindDispatch       = "niwa.dispatch/v1"
+	KindWait           = "niwa.wait/v1"
 	KindRefusal        = "niwa.refusal/v1"
 
 	// KindSessionFacts is reserved for a per-session facts read. No command
@@ -59,6 +60,7 @@ func Kinds() []string {
 		KindSessionList,
 		KindWorkspaceCheck,
 		KindDispatch,
+		KindWait,
 		KindRefusal,
 		KindSessionFacts,
 		KindCreateProgress,

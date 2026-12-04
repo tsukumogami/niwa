@@ -176,6 +176,12 @@ func retaskGoldenCases() []retaskGoldenCase {
 			},
 		},
 		{
+			name: "held-for-person", word: retaskHeldForPerson,
+			mod: func(t *testing.T, rf *retaskFixture, _ *retaskSetup) {
+				writeHoldRecord(t, rf.root, resumeTestSessionID, "need the API key", holdTestSetAt)
+			},
+		},
+		{
 			name: "busy", word: retaskBusy,
 			mod: func(_ *testing.T, _ *retaskFixture, s *retaskSetup) {
 				s.Session.Status, s.Session.State, s.Session.Tempo = "busy", "working", "active"
@@ -368,7 +374,9 @@ func retaskGoldenText(code int, stdout, stderr string) string {
 // home as $HOME.
 func (rf *retaskFixture) normalizeGolden(s string) string {
 	s = strings.ReplaceAll(s, rf.root, "$ROOT")
-	return strings.ReplaceAll(s, rf.home, "$HOME")
+	s = strings.ReplaceAll(s, rf.home, "$HOME")
+	// A hold's age grows with the clock.
+	return holdAgeText.ReplaceAllString(s, "(<age> ago)")
 }
 
 func TestRetaskFlaglessGolden(t *testing.T) {

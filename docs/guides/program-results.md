@@ -151,6 +151,7 @@ Each kind carries its own version, so a change to one never moves another.
 | `niwa.session.list/v1` | `niwa sessions --json` |
 | `niwa.workspace.check/v1` | `niwa workspace check --json` |
 | `niwa.dispatch/v1` | `niwa dispatch --detach --json` |
+| `niwa.wait/v1` | `niwa wait set --json` and `niwa wait clear --json` |
 | `niwa.create.progress/v1` | `niwa workspace make --json` and `niwa workspace retry --json`, one per progress line before the result |
 | `niwa.workspace.make/v1` | `niwa workspace make --json`, as the stream's last line |
 | `niwa.workspace.retry/v1` | `niwa workspace retry --json`, as the stream's last line |
@@ -232,6 +233,31 @@ launch, removes the restored instance again, and under `--json` its restore
 lines come on standard error ahead of the error line. Apart from where those
 lines go, standard error and the exit code are the same with or without
 `--json`.
+
+### niwa.wait/v1
+
+| Field | Value |
+|---|---|
+| `schema` | `niwa.wait/v1` |
+| `action` | `set` or `clear` |
+| `session_id` | The session whose hold was set or cleared |
+| `reason` | `set` only: the reason recorded, which passed the reason check |
+| `set_at` | `set` only: when the hold was recorded, RFC 3339 in UTC |
+| `cleared` | `clear` only: `true` when a hold was removed, `false` when there was none |
+
+`niwa wait set --reason "<why>"` is how a dispatched session records that it
+can't go on until a person answers. It writes a hold the session's retask
+refuses to override (see `held-for-person` under [Reason words](#reason-words)).
+`niwa wait clear` lifts the session's own hold, and `niwa wait clear --session
+<id>` lifts another session's from outside any session. Clearing a hold that
+isn't there succeeds with `cleared` false. The session is the one named by
+`CLAUDE_CODE_SESSION_ID`, and it must have a session mapping niwa dispatch
+wrote. A session whose dispatched children are still listed can't set a hold;
+it hands its question up instead.
+
+A refusal prints `niwa.refusal/v1`. A session id that isn't one, a missing
+`--workspace` or `--session` value and a flag error give `usage`; an error
+with no word of its own gives `failed`.
 
 ### niwa.dispatch/v1
 
@@ -647,7 +673,7 @@ stays empty.
 | Field | Value |
 |---|---|
 | `schema` | `niwa.refusal/v1` |
-| `command` | The command that refused: `retask`, `resume`, `stop`, `cleanup`, `workspace list`, `sessions`, `workspace check`, `dispatch`, `workspace make` or `workspace retry` |
+| `command` | The command that refused: `retask`, `resume`, `stop`, `cleanup`, `workspace list`, `sessions`, `workspace check`, `dispatch`, `workspace make`, `workspace retry`, `wait set` or `wait clear` |
 | `request` | What you asked for, as you gave it, with the keys listed below. Always an object; a value niwa can't print safely is left out |
 | `reason` | A word from the closed set below |
 | `detail` | Human text; not part of the contract |
@@ -668,6 +694,8 @@ The keys each command puts in `request`, every value a string:
 | `dispatch` | none; the prompt is never echoed |
 | `workspace make` | `name` and `folder`, the arguments; the repository list isn't echoed |
 | `workspace retry` | `instance` and `repo`, the arguments |
+| `wait set` | none; the reason is never echoed |
+| `wait clear` | `session`, the `--session` value, when the flag was given |
 
 A key is left out when its argument wasn't given, as in a usage refusal for a
 missing target. A flag error niwa reports before it reads the arguments (an
@@ -780,6 +808,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `job-entry-gone` | retask | Claude Code no longer lists the session |
 | `state-unknown` | retask, resume, stop, cleanup | niwa can't tell what state the session is in |
 | `awaiting-input` | retask | The worker is, or may be, waiting for a person's answer |
+| `held-for-person` | retask | The session set a hold with `niwa wait set`, or its hold record can't be read; retask leaves it alone until the hold is lifted |
 | `busy` | retask | The worker is in the middle of a turn |
 | `policy-tightened` | retask, resume | The recorded permission mode is looser than the one current policy gives a new dispatch, or the current policy's mode can't be ordered against it |
 | `options-drift` | retask | The options Claude Code saved for the job differ from the launch record |
@@ -803,6 +832,10 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `unpushed-work` | cleanup | The instance holds unpushed work; the refusal's `losses` lists it |
 | `cleanup-incomplete` | cleanup | A removal step failed partway through; the refusal's `records` says what happened to each record, and under `--discard-unpushed`, once the instance's removal has started, its `losses` names the work the scan found |
 | `workspace-unknown` | stop, cleanup, workspace retry | The workspace named with `--workspace` isn't in the registry, or its root isn't usable |
+| `unbound-session` | wait set, wait clear | `CLAUDE_CODE_SESSION_ID` is unset, malformed or names no session that niwa dispatch mapped |
+| `has-dependants` | wait set | Sessions this one dispatched are still listed, so it hands its question up instead of holding |
+| `reason-invalid` | wait set | The hold's reason is empty, over 512 bytes, or holds a control, line-break or format character |
+| `session-context` | wait clear | `niwa wait clear --session` was run inside a session; it is for a person outside one |
 | `detach-required` | dispatch | `--json` was given without `--detach`; dispatch created nothing |
 | `session-unknown` | dispatch | The worker was launched but niwa couldn't identify its session; the refusal's `session` names the dispatch id and the instance, which the rollback has already removed unless it said on standard error that it kept it |
 | `disk-floor` | dispatch | Free disk on the workspace's volume is under this machine's launch floor; dispatch created nothing |

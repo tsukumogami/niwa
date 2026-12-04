@@ -22,6 +22,14 @@ const (
 	ReasonEnvironmentUnusable = "environment-unusable"
 )
 
+// The reasons niwa wait gives.
+const (
+	ReasonUnboundSession = "unbound-session"
+	ReasonHasDependants  = "has-dependants"
+	ReasonReasonInvalid  = "reason-invalid"
+	ReasonSessionContext = "session-context"
+)
+
 // The reasons the host-wide listings and the folder check give. Retask,
 // resume, stop, cleanup and dispatch give ReasonNotInWorkspace too, for the
 // working directory.
@@ -87,6 +95,7 @@ var reasons = []Reason{
 	{"job-entry-gone", "Claude Code no longer lists the session."},
 	{"state-unknown", "niwa can't tell what state the session is in."},
 	{"awaiting-input", "The worker is, or may be, waiting for a person's answer."},
+	{"held-for-person", "The session set a hold with niwa wait set, or its hold record can't be read; retask leaves it alone until the hold is lifted."},
 	{"busy", "The worker is in the middle of a turn."},
 	{"policy-tightened", "The recorded permission mode is looser than the one current policy gives a new dispatch, or the current policy's mode can't be ordered against it."},
 	{"options-drift", "The options Claude Code saved for the job differ from the launch record."},
@@ -118,6 +127,12 @@ var reasons = []Reason{
 
 	// Stop and cleanup with --workspace.
 	{"workspace-unknown", "The workspace named with --workspace isn't in the registry, or its root isn't usable."},
+
+	// Wait.
+	{ReasonUnboundSession, "CLAUDE_CODE_SESSION_ID is unset, malformed or names no session that niwa dispatch mapped."},
+	{ReasonHasDependants, "Sessions this one dispatched are still listed, so it hands its question up instead of holding."},
+	{ReasonReasonInvalid, "The hold's reason is empty, over 512 bytes, or holds a control, line-break or format character."},
+	{ReasonSessionContext, "niwa wait clear --session was run inside a session; it is for a person outside one."},
 
 	// Dispatch.
 	{ReasonDetachRequired, "--json was given without --detach; dispatch created nothing."},

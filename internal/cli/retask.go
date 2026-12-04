@@ -202,6 +202,7 @@ const (
 	retaskJobEntryGone     = "job-entry-gone"
 	retaskStateUnknown     = "state-unknown"
 	retaskAwaitingInput    = "awaiting-input"
+	retaskHeldForPerson    = "held-for-person"
 	retaskBusy             = "busy"
 	retaskPolicyTightened  = "policy-tightened"
 	retaskOptionsDrift     = "options-drift"
@@ -233,6 +234,7 @@ var retaskStateWords = []string{
 	retaskJobEntryGone,
 	retaskStateUnknown,
 	retaskAwaitingInput,
+	retaskHeldForPerson,
 	retaskBusy,
 	retaskPolicyTightened,
 	retaskOptionsDrift,
@@ -629,6 +631,13 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 		return res, err
 	}
 
+	// (1b) A session that set a hold, or whose hold can't be read, is left
+	// alone: nothing is stopped or woken. It runs before the classification,
+	// which would otherwise refuse such a session as waiting for an answer.
+	if res, err := r.checkHold(false); err != nil {
+		return res, err
+	}
+
 	// (2) The build check, once, before any stop.
 	if res, err := r.checkBuild(); err != nil {
 		return res, err
@@ -685,6 +694,12 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 		default:
 			return r.refuse(retaskSettleTimeout, "session %s still showed a live process %s after claude stop, and a wake before the stop settles starts a copy, so retask didn't wake it. %s",
 				v.SessionID, retaskSettleBound, r.stoppedNote())
+		}
+		// (5a) The hold again: the session can set one between the first
+		// check and the stop. A refusal leaves the worker stopped and wakes
+		// nothing.
+		if res, err := r.checkHold(true); err != nil {
+			return res, err
 		}
 		// (5b) The guard again, now that the worker is stopped. Its first
 		// run read a live worker, which can put a person-prompt call or a
