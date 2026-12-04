@@ -44,19 +44,29 @@ re-converges every instance as a plain root apply does today.
 
 - [ ] At a root with two instances, `niwa apply` exits 0, rewrites the root
   settings file, leaves both instances' `LastApplied` and managed files as they
-  were, and prints one stderr line naming 2 instances and `--cascade`.
-- [ ] At the same root, `niwa apply --cascade` converges both instances.
-- [ ] `niwa apply <workspace-name>` from outside the root behaves the same way
-  as a plain root apply.
-- [ ] `TestRunApply_RootScopeCascadesIntoInstances`, the stray-directory
-  scenario in `root-scope-safety.feature`, and every functional scenario that
-  asserts instance state after a root apply pass `--cascade` and stay green.
-- [ ] A new `@critical` functional scenario pins the root-only default and the
-  skip line.
+  were, and prints one stderr line naming 2 instances and `--cascade`
+  (`TestRunApply_RootScopeDefaultSkipsInstances`).
+- [ ] At the same root, `niwa apply --cascade` converges both instances
+  (`TestRunApply_RootScopeCascadesIntoInstances`, now passing `--cascade`).
+- [ ] At a root with no instances, `niwa apply` exits 0, refreshes the root and
+  writes nothing to stderr (`TestRunApply_RootScopeNoInstancesPrintsNoSkipLine`).
+- [ ] From outside the root, `niwa apply <workspace-name>` exits 0, leaves both
+  instances' `LastApplied` unchanged and prints the skip line with the count 2
+  (`TestRunApply_PositionalDefaultSkipsInstances`); `niwa apply
+  <workspace-name> --cascade` converges both instances
+  (`TestRunApply_PositionalCascadeConvergesInstances`).
+- [ ] In the single-instance layout (empty `WorkspaceRoot`), a plain
+  `niwa apply <name>` converges the instance and prints no skip line
+  (`TestRunApply_SingleInstanceLayoutConverges`).
+- [ ] The stray-directory scenario in `root-scope-safety.feature` and every
+  functional scenario that asserts instance state after a root apply,
+  `@critical` or not, pass `--cascade` and stay green.
+- [ ] A new `@critical` functional scenario, "root apply refreshes the root and
+  skips instances", pins the root-only default and the skip line.
 
-**Check**: Run `go test ./internal/cli/ -run 'RootScope'` and see every test
-pass; run `make test-functional-critical` and see the new root-default
-scenario pass.
+**Check**: Run `go test ./internal/cli/` and see every test pass, the five
+named above included; run `make test-functional` under an outer scratch
+`HOME` and see every scenario pass, the new root-default scenario included.
 
 **Dependencies**: None
 
@@ -71,23 +81,26 @@ scenario pass.
 ### Step 2: the scope flags refuse a contradiction and keep today's meaning elsewhere
 
 **Goal**: `--cascade` and `--no-cascade` together are refused; `--no-cascade`
-keeps its current behavior everywhere; the single-instance layout still
-converges its instance on a plain apply.
+keeps its current behavior everywhere; `--cascade` changes nothing at an
+instance or a worktree.
 
 **Acceptance Criteria**:
 
 - [ ] `niwa apply --cascade --no-cascade` exits non-zero naming both flags,
-  before anything is written.
+  before anything is written (`TestApplyCmd_CascadeAndNoCascadeRefused`).
 - [ ] At a root, `niwa apply --no-cascade` refreshes the root and prints no
-  skip line.
-- [ ] In the single-instance layout (empty `WorkspaceRoot`), a plain
-  `niwa apply <name>` converges the instance and `--no-cascade` converges
-  nothing.
-- [ ] At an instance or a worktree, `--cascade` is accepted and changes
-  nothing.
+  skip line (`TestRunApply_RootScopeNoCascadePrintsNoSkipLine`).
+- [ ] In the single-instance layout (empty `WorkspaceRoot`),
+  `niwa apply <name> --no-cascade` converges nothing and prints no skip line
+  (`TestRunApply_SingleInstanceNoCascadeConvergesNothing`).
+- [ ] At an instance or a worktree, `niwa apply --cascade` exits 0 and leaves
+  the same state a plain apply there leaves: the same files written, no other
+  instance's `LastApplied` changed (`TestRunApply_CascadeAtInstanceIsNoOp`,
+  `TestRunApply_CascadeAtWorktreeIsNoOp`).
 
-**Check**: Run `go test ./internal/cli/ -run 'Cascade'` and see the
-mutual-exclusion, no-skip-line, single-instance and instance-scope tests pass.
+**Check**: Run `go test ./internal/cli/ -v -run
+'CascadeAndNoCascadeRefused|NoCascadePrintsNoSkipLine|NoCascadeConvergesNothing|CascadeAt'`
+and see the five tests named above listed as PASS.
 
 **Dependencies**: Step 1
 
