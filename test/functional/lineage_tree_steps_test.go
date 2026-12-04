@@ -112,11 +112,17 @@ func treeState(s *testState) *lineageTreeState {
 
 // noWorkflowEngineIsOnPath rebuilds the PATH niwa runs with so no directory
 // on it holds a koto: a directory that does is replaced by a copy of it made
-// of symlinks to everything else it holds.
+// of symlinks to everything else it holds. The stub koto every scenario's
+// shared bin directory carries (writeFakeKoto) is removed too.
 func noWorkflowEngineIsOnPath(ctx context.Context) (context.Context, error) {
 	s := getState(ctx)
 	if s == nil {
 		return ctx, fmt.Errorf("no test state")
+	}
+	if s.sharedBinDir != "" {
+		if err := os.Remove(filepath.Join(s.sharedBinDir, "koto")); err != nil && !os.IsNotExist(err) {
+			return ctx, err
+		}
 	}
 	var dirs []string
 	for i, dir := range filepath.SplitList(os.Getenv("PATH")) {
