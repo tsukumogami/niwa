@@ -12,17 +12,23 @@ on:
         required: true
         type: string
       ref:
-        description: "Branch or commit to release from"
+        description: "Branch to release from"
         required: true
         type: string
         default: main
+      commit:
+        description: "Full sha of the commit to release; must be on ref. Empty releases the tip of ref"
+        required: false
+        type: string
+        default: ""
 
 jobs:
   release:
-    uses: tsukumogami/shirabe/.github/workflows/release.yml@f5f71e581daaf88d0e45d620324d8247ce8231a2  # v0.21.0
+    uses: tsukumogami/shirabe/.github/workflows/release.yml@64158baa7141c4eb284f81e703969fde1cc2ebf8  # v0.66.0
     with:
       version: ${{ inputs.version }}
       tag: ${{ inputs.tag }}
       ref: ${{ inputs.ref }}
+      commit: ${{ inputs.commit }}
     secrets:
       token: ${{ secrets.RELEASE_PAT }}

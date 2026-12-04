@@ -35,7 +35,7 @@ jobs:
 
   finalize:
     needs: extract-tag
-    uses: tsukumogami/shirabe/.github/workflows/finalize-release.yml@f5f71e581daaf88d0e45d620324d8247ce8231a2  # v0.21.0
+    uses: tsukumogami/shirabe/.github/workflows/finalize-release.yml@64158baa7141c4eb284f81e703969fde1cc2ebf8  # v0.66.0
     with:
       tag: ${{ needs.extract-tag.outputs.tag }}
       expected-assets: 5
