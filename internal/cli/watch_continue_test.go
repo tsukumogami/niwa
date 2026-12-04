@@ -169,7 +169,7 @@ func newWatchContinueFixture(t *testing.T, sandbox bool, mod func(*watchContinue
 	}
 
 	if setup.Session.Respawn == nil {
-		setup.Session.Respawn = watchReviewLaunch(f.inst, watchContinueHandle, "p", sandbox, watchLaunchEnv(root, setup.Record.ReapKey)).Passthrough
+		setup.Session.Respawn = watchReviewLaunch(f.inst, watchContinueHandle, "p", "", sandbox, watchLaunchEnv(root, setup.Record.ReapKey)).Passthrough
 	}
 	if err := stub.AddSession(setup.Session); err != nil {
 		t.Fatal(err)

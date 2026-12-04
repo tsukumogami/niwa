@@ -998,8 +998,15 @@ func parseSettingsManifest(s string) (settingsManifest, error) {
 // review stage, never on a guess: an option on this list is re-applied by
 // every wake without anyone looking at it. --strict-mcp-config and --settings
 // are not on it; CheckReviewSavedOptions checks them.
+//
+// --model is the review's main-loop model, which the stage passes when the
+// machine's dispatch_model names one. Claude Code saves a launch's --model
+// with its job, as it does for a dispatched worker, and re-applying it keeps
+// a continued review on the model it started with; it widens nothing the
+// review may do.
 var harmlessSavedOptions = map[string]bool{
-	"--name": true,
+	"--name":  true,
+	"--model": true,
 }
 
 // savedOptionNamePattern is the shape of an option name the checker will

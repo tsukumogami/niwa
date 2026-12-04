@@ -532,7 +532,7 @@ func TestWatchLaunches_CarryNoPermissionMode(t *testing.T) {
 	requireRecordedPosture(t, instancePath, "bypass")
 
 	for _, sandbox := range []bool{false, true} {
-		fresh := watchReviewLaunch(instancePath, "watch-o-r-1", "review", sandbox, launchEnvShape{})
+		fresh := watchReviewLaunch(instancePath, "watch-o-r-1", "review", "", sandbox, launchEnvShape{})
 		if fresh.InstanceDir != instancePath {
 			t.Fatalf("fresh review: InstanceDir = %q, want %q", fresh.InstanceDir, instancePath)
 		}

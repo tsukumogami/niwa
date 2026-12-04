@@ -61,3 +61,32 @@ func TestWatchReviewLaunchModel(t *testing.T) {
 		})
 	}
 }
+
+// TestWatchContinueKeepsReviewModel: a review launched with a --model is still
+// continuable, and the continuation's wake runs on that saved model rather
+// than on the caller's ANTHROPIC_MODEL or the machine default.
+func TestWatchContinueKeepsReviewModel(t *testing.T) {
+	const model = "claude-opus-4-7"
+	p := newWatchPassFixture(t, false, func(f *watchContinueFixture, s *watchContinueSetup) {
+		launch := watchReviewLaunch(f.inst, watchContinueHandle, "p", model, false, watchLaunchEnv(f.root, s.Record.ReapKey))
+		if got := passthroughFlagValues(launch.Passthrough, "--model"); len(got) != 1 || got[0] != model {
+			t.Fatalf("review launch --model values = %q, want [%q]", got, model)
+		}
+		s.Session.Respawn = launch.Passthrough
+	})
+	t.Setenv("ANTHROPIC_MODEL", "caller-model")
+
+	before := p.loadRecord(t)
+	if !recordContinuable(defaultJobsDir(), before, timeNow(), p.plan.sandbox) {
+		t.Fatal("recordContinuable refused a review saved with --model")
+	}
+	out, err := p.pass(t)
+	p.assertDelivered(t, out, err, 1, watchCharHeadSHA)
+	got, err := p.stub.LastWakeModel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != model {
+		t.Errorf("continuation woke with ANTHROPIC_MODEL %q, want the saved model %q", got, model)
+	}
+}

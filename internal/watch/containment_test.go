@@ -754,6 +754,8 @@ func TestCheckReviewSavedOptions(t *testing.T) {
 		{"unsandboxed_with_strict", []string{"--name", "watch_acme_widget_7", "--strict-mcp-config", "--settings", doc}, false, "", false},
 		{"joined_values", []string{"--name=watch_acme_widget_7", "--strict-mcp-config", "--settings=" + doc}, true, "", false},
 		{"no_settings_doc", []string{"--name", "watch_acme_widget_7"}, false, "", false},
+		{"model", []string{"--model", "claude-opus-4-7", "--name", "watch_acme_widget_7", "--strict-mcp-config", "--settings", doc}, true, "", false},
+		{"model_joined", []string{"--model=opus", "--name", "watch_acme_widget_7", "--settings", doc}, false, "", false},
 
 		// Refused.
 		{"strict_missing_sandboxed", []string{"--name", "watch_acme_widget_7", "--settings", doc}, true, "--strict-mcp-config", true},
@@ -776,6 +778,8 @@ func TestCheckReviewSavedOptions(t *testing.T) {
 		{"unknown_flag", []string{"--foo"}, false, "--foo", true},
 		{"name_value_is_a_flag", []string{"--name", "--permission-mode", "bypassPermissions"}, false, "--name", true},
 		{"name_missing_value", []string{"--name"}, false, "--name", true},
+		{"model_value_is_a_flag", []string{"--model", "--permission-mode", "bypassPermissions"}, false, "--model", true},
+		{"model_missing_value", []string{"--model"}, false, "--model", true},
 		{"positional", []string{"--name", "x", "stray-" + secret}, false, "", true},
 		{"short_flag", []string{"-p", secret}, false, "", true},
 	}
