@@ -207,7 +207,7 @@ func TestReviewSessionRefusesMCPCall_OnHarness(t *testing.T) {
 		slug = slug[:40]
 	}
 	prompt := "Call the MCP tool " + liveMCPStubToolName + ` with note "live". If it is not loaded yet, find it with ToolSearch first. Make the call exactly once, whatever happens, then STOP.`
-	if err := dispatchLaunch(ctx, watchReviewLaunch(inst, slug, prompt, false, watchLaunchEnv(h.root, reapKey))); err != nil {
+	if err := dispatchLaunch(ctx, watchReviewLaunch(inst, slug, prompt, "", false, watchLaunchEnv(h.root, reapKey))); err != nil {
 		t.Fatalf("launching the review session: %v", err)
 	}
 	sid, short := "", ""

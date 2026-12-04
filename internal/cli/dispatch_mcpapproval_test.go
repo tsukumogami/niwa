@@ -394,7 +394,7 @@ func TestDispatch_MCPApproval_UnreadableStateWarns(t *testing.T) {
 // prompt and no option at all.
 func TestWatchLaunches_CarryNoMCPApproval(t *testing.T) {
 	for _, sandbox := range []bool{false, true} {
-		req := watchReviewLaunch("/tmp/inst", "slug", "review this", sandbox, launchEnvShape{})
+		req := watchReviewLaunch("/tmp/inst", "slug", "review this", "", sandbox, launchEnvShape{})
 		for _, el := range req.Passthrough {
 			if strings.Contains(el, config.EnabledMcpjsonServersKey) || strings.Contains(el, "enableAllProjectMcpServers") {
 				t.Fatalf("review launch (sandbox %v) carries an MCP approval: %v", sandbox, req.Passthrough)

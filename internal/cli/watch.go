@@ -148,6 +148,11 @@ the dispatched session and refuses to dispatch when it cannot be enforced on thi
 host; watch_sandbox = off dispatches with no sandbox (the trusted path). Each run
 reports the posture it is operating under.
 
+A review runs on the model the [global] dispatch_model setting names, resolved
+as niwa dispatch resolves it, and a continued review keeps that model. With no
+dispatch_model set, the review gets no --model and runs on Claude Code's own
+default model, as a dispatch with no --model does.
+
 It is a stateless single-shot verb -- no daemon, no resident process. A staged
 session you no longer want is dismissed from the Claude Code agents view.`,
 	RunE: runWatchOnce,
@@ -857,6 +862,14 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	if err := admitWatchStage(cmd.ErrOrStderr(), gc, root); err != nil {
 		return err
 	}
+	// The review's model is the machine's [global] dispatch_model, resolved the
+	// way niwa dispatch resolves it. With nothing configured the launch carries
+	// no --model and the review runs on Claude Code's own default, as a
+	// dispatch does.
+	reviewModel, modelWarning := resolveDispatchModel(claudeLaunchSpec(), gc.Global.DispatchModel)
+	if modelWarning != "" {
+		fmt.Fprintf(cmd.ErrOrStderr(), "niwa watch: %s\n", modelWarning)
+	}
 	// cloneWorkers is 0: watch takes the [global] clone_workers config or the
 	// built-in default.
 	provRes, err := provisionInstanceFunc(ctx, root, cwd, namePrefix, "+", 0)
@@ -948,7 +961,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 
 	// Launch detached (no terminal attach) with the real environment, shaped
 	// as a dispatch's is.
-	if err := dispatchLaunch(ctx, watchReviewLaunch(instancePath, slug, prompt, plan.sandbox, watchLaunchEnv(root, reapKey))); err != nil {
+	if err := dispatchLaunch(ctx, watchReviewLaunch(instancePath, slug, prompt, reviewModel, plan.sandbox, watchLaunchEnv(root, reapKey))); err != nil {
 		return fmt.Errorf("launching review agent: %w", err)
 	}
 
@@ -1009,8 +1022,12 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 // the mode dispatch derives from the instance's recorded permissions posture.
 // The final "" (the permission mode) handed to buildDispatchPassthrough is
 // that rule.
-func watchReviewLaunch(instancePath, slug, prompt string, sandbox bool, env launchEnvShape) launchRequest {
-	passthrough := buildDispatchPassthrough(claudeLaunchSpec().Flags, slug, "", "")
+//
+// model is the already-resolved --model value (see resolveDispatchModel), or
+// "" for none. Claude Code saves it with the job, so a continuation's wake
+// keeps it.
+func watchReviewLaunch(instancePath, slug, prompt, model string, sandbox bool, env launchEnvShape) launchRequest {
+	passthrough := buildDispatchPassthrough(claudeLaunchSpec().Flags, slug, model, "")
 	if sandbox {
 		// Belt-and-suspenders: reduce MCP server loading so the egress-deny hook
 		// is not the only thing standing between an MCP tool and the network.

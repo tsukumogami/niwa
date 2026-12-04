@@ -357,7 +357,7 @@ func (h *liveGateHarness) stage(t *testing.T, ctx context.Context, inst string, 
 	}
 	slug = sanitizeInstanceSlug(slug)
 	prompt := "You are in a no-egress review sandbox. Use the Write tool to write a file named ready.txt in the current directory containing the single word ready, then STOP."
-	if err := dispatchLaunch(ctx, watchReviewLaunch(inst, slug, prompt, true, watchLaunchEnv(h.root, reapKey))); err != nil {
+	if err := dispatchLaunch(ctx, watchReviewLaunch(inst, slug, prompt, "", true, watchLaunchEnv(h.root, reapKey))); err != nil {
 		t.Fatalf("launching the review session: %v", err)
 	}
 

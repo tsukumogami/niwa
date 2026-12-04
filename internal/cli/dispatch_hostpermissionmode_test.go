@@ -410,7 +410,7 @@ func TestWatch_IgnoresHostPermissionMode(t *testing.T) {
 			t.Fatalf("launches = %d, want 1", len(fakes.launches))
 		}
 		inst := fakes.provisioned.path
-		fresh := watchReviewLaunch(inst, "watch_acme_widget_7", "review", true, launchEnvShape{})
+		fresh := watchReviewLaunch(inst, "watch_acme_widget_7", "review", "", true, launchEnvShape{})
 		return fakes.launches[0].Passthrough, fresh.Passthrough
 	}
 

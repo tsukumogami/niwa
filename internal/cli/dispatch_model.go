@@ -55,5 +55,6 @@ func resolveDispatchModel(spec agentplan.LaunchSpec, raw string) (string, string
 func dispatchModelFlagHelp() string {
 	return "model for the worker's main chat loop: a capability category (" +
 		strings.Join(agentplan.ModelCategories(), ", ") +
-		") or a versionless model name the launched agent accepts; overrides the [global] dispatch_model default"
+		") or a versionless model name the launched agent accepts; overrides the [global] dispatch_model default. " +
+		"With neither set, no --model is passed and the worker runs on the agent's own default model"
 }
