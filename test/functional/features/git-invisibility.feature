@@ -28,7 +28,7 @@ Feature: niwa stays invisible to the git status of managed repos
     When I run "niwa create ws"
     Then the exit code is 0
     And the repo "tools/app" exists in instance "ws"
-    When I run "niwa apply ws"
+    When I run "niwa apply --cascade ws"
     Then the exit code is 0
 
   Scenario: apply records niwa ignore coverage in the repo git exclude
@@ -46,7 +46,7 @@ Feature: niwa stays invisible to the git status of managed repos
 
   Scenario: re-apply is idempotent and preserves user exclude content
     When I add line "user-keep.tmp" to the git exclude file of repo "app" in instance "ws"
-    And I run "niwa apply ws"
+    And I run "niwa apply --cascade ws"
     Then the exit code is 0
     And the git exclude file of repo "app" in instance "ws" contains "user-keep.tmp"
     And the git exclude file of repo "app" in instance "ws" contains "# >>> niwa managed >>>" exactly once

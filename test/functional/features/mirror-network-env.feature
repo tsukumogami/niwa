@@ -43,12 +43,12 @@ Feature: The mirror's network calls keep the user's remote-access settings
     Then the exit code is 0
     Given the clones of "tools/app" in instances "myws" and "myws-2" were made borrowing by niwa create from the mirror of "app"
     And each borrower of "app" holds no pack a mirror store holds
-    When I run "niwa apply" from workspace root
+    When I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the mirror of "app" is a link into its store
     When I add a branch "topic" with one commit to source repo "app"
     And I count the probe lines
-    And I run "niwa apply" from workspace root
+    And I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the error output carries no mirror warning
     And the probe gained a network "fetch" line
@@ -99,11 +99,11 @@ Feature: The mirror's network calls keep the user's remote-access settings
     Then the exit code is 0
     Given the clones of "tools/app" in instances "myws" and "myws-2" were made borrowing by niwa create from the mirror of "app"
     And each borrower of "app" holds no pack a mirror store holds
-    When I run "niwa apply" from workspace root
+    When I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the mirror of "app" is a link into its store
     When I add a branch "topic" with one commit to source repo "app"
-    And I run "niwa apply" from workspace root
+    And I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the error output carries no mirror warning
     And the probe gained a network "clone" line
@@ -142,7 +142,7 @@ Feature: The mirror's network calls keep the user's remote-access settings
     Then the exit code is 0
     Given the clones of "tools/app" in instances "myws" and "myws-2" were made borrowing by niwa create from the mirror of "app"
     And each borrower of "app" holds no pack a mirror store holds
-    When I run "niwa apply" from workspace root
+    When I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the mirror of "app" is a link into its store
     And the mirror of "app" has the remote URL of source repo "app-ssh"
@@ -178,7 +178,7 @@ Feature: The mirror's network calls keep the user's remote-access settings
     Then the exit code is 0
     Given the clones of "tools/app" in instances "myws" and "myws-2" were made borrowing by niwa create from the mirror of "app"
     And each borrower of "app" holds no pack a mirror store holds
-    When I run "niwa apply" from workspace root
+    When I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the mirror of "app" is a link into its store
     When I repack the borrowers of "app" against the mirror
@@ -226,13 +226,13 @@ Feature: The mirror's network calls keep the user's remote-access settings
     Then the exit code is 0
     Given the clones of "tools/app" in instances "myws" and "myws-2" were made borrowing by niwa create from the mirror of "app"
     And each borrower of "app" holds no pack a mirror store holds
-    When I run "niwa apply" from workspace root
+    When I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the mirror of "app" is a link into its store
     And every restore and refresh line the mirror log gained carries the network notes "ssl-no-verify,proxy-command"
     When I delete the mirror of "app" and its store
     And I count the mirror log lines
-    And I run "niwa apply" from workspace root
+    And I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the mirror log gained a check line and a restore line for "app" with fault "missing" and result "restored" from command "apply"
     And every restore and refresh line the mirror log gained carries the network notes "ssl-no-verify,proxy-command"

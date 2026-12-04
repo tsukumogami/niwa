@@ -14,16 +14,19 @@ type ApplyMode int
 const (
 	// ApplySingle targets the single instance the user is currently inside,
 	// plus that instance's worktrees. The worktrees refresh together with the
-	// instance under the inherit model; --no-cascade has no effect at this
-	// scope.
+	// instance under the inherit model; --cascade and --no-cascade have no
+	// effect at this scope.
 	ApplySingle ApplyMode = iota
-	// ApplyAll targets the workspace-root managed config plus every instance
-	// under the workspace root and each instance's worktrees. --no-cascade
-	// caps this to the root-managed config only, skipping the instance cascade.
+	// ApplyAll targets the workspace-root managed config. Instances lists
+	// every instance under the root, but the apply caller converges them (and
+	// each instance's worktrees) only when --cascade asks; by default it
+	// refreshes the root-managed config alone. In the single-instance layout,
+	// where WorkspaceRoot is empty and Instances holds the root itself, the
+	// caller converges that instance unless --no-cascade is given.
 	ApplyAll
 	// ApplyNamed targets a specific instance selected by name, plus its
 	// worktrees (which refresh together with the instance under the inherit
-	// model; --no-cascade has no effect at this scope).
+	// model; --cascade and --no-cascade have no effect at this scope).
 	ApplyNamed
 	// ApplyWorktree targets a single session worktree the user is currently
 	// inside, never the parent instance or sibling worktrees.
@@ -34,8 +37,8 @@ const (
 //
 // The subtree model (PRD R8, R13, R14): apply converges the subtree rooted at
 // the current scope and never climbs above it.
-//   - ApplyAll (workspace root): root-managed config + vault, then every
-//     instance and its worktrees.
+//   - ApplyAll (workspace root): root-managed config + vault; with --cascade,
+//     then every instance and its worktrees.
 //   - ApplySingle / ApplyNamed (instance): that instance and its worktrees.
 //   - ApplyWorktree: that worktree alone.
 //
@@ -48,7 +51,7 @@ type ApplyScope struct {
 
 	// WorkspaceRoot is the workspace-root directory (parent of .niwa).
 	// Populated for ApplyAll; used by apply to materialize root-managed
-	// config before cascading into instances.
+	// config, before cascading into instances when --cascade asks.
 	WorkspaceRoot string
 
 	// Worktree carries the single worktree target for ApplyWorktree. Empty
@@ -75,14 +78,17 @@ type WorktreeTarget struct {
 //  3. If cwd is inside an instance, return ApplySingle targeting that instance
 //     (its worktrees are cascaded by the apply caller).
 //  4. If cwd is the workspace root itself, enumerate all instances and return
-//     ApplyAll (the caller materializes root config and cascades).
+//     ApplyAll (the caller materializes root config, and cascades into the
+//     instances only with --cascade).
 //  5. Error if none of the above applies, including a cwd inside the root that
 //     is not an instance or a worktree (checked before step 1, so --instance
 //     does not bypass it).
 //
 // Note: this is an intentional pre-1.0 change. Previously apply from anywhere
 // inside an instance (including a worktree) converged the whole instance; now a
-// worktree cwd converges only that worktree.
+// worktree cwd converges only that worktree. The root-only default for ApplyAll
+// is a second intentional pre-1.0 change: a root apply used to converge every
+// instance without being asked.
 func ResolveApplyScope(cwd, instanceFlag string) (*ApplyScope, error) {
 	classification, err := ClassifyCwd(cwd)
 	if err != nil {

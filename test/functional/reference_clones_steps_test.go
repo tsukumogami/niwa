@@ -128,7 +128,7 @@ func aCommandProvisionsANewClone(ctx context.Context, command string) (context.C
 		if ctx, err = theConfigRepoIsForcePushedTo(ctx, "myws", body); err != nil {
 			return ctx, err
 		}
-		return ctx, runNiwa(s, s.workspaceRoot, "niwa apply")
+		return ctx, runNiwa(s, s.workspaceRoot, "niwa apply --cascade")
 	case "niwa dispatch":
 		return iRunNiwaDispatchForReferenceClones(ctx)
 	case "a SessionStart hook":

@@ -3,7 +3,6 @@
 package cli
 
 import (
-	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -11,53 +10,20 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// runApplyAtRootCapturing drives a cascading runApply with cwd at the given
-// workspace root, like runApplyAtRoot, and also returns what the command wrote
-// to its stderr.
+// runApplyAtRootCapturing drives a cascading runApply (--cascade) with cwd at
+// the given workspace root, like runApplyAtRoot, and also returns what the
+// command wrote to its stderr.
 func runApplyAtRootCapturing(t *testing.T, workspaceRoot string) (error, string) {
 	t.Helper()
 
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 
-	savedWD, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chdir(savedWD) })
-	if err := os.Chdir(workspaceRoot); err != nil {
-		t.Fatal(err)
-	}
-
-	savedCascade := applyNoCascade
-	t.Cleanup(func() { applyNoCascade = savedCascade })
-	applyNoCascade = false
-
-	var stderr bytes.Buffer
-	cmd := &cobra.Command{}
-	cmd.SetContext(t.Context())
-	cmd.SetErr(&stderr)
-	runErr := runApply(cmd, nil)
-	return runErr, stderr.String()
-}
-
-// addFixtureInstance adds another enumerable instance to a root fixture.
-func addFixtureInstance(t *testing.T, workspaceRoot, name string) string {
-	t.Helper()
-	dir := filepath.Join(workspaceRoot, name)
-	st := &workspace.InstanceState{
-		SchemaVersion: 1,
-		InstanceName:  name,
-		Root:          dir,
-	}
-	if err := workspace.SaveState(dir, st); err != nil {
-		t.Fatal(err)
-	}
-	return dir
+	stderr, runErr := runApplyIn(t, workspaceRoot, nil, withCascade)
+	return runErr, stderr
 }
 
 // TestRunApply_RootScopeSkipsInstanceRemovedMidRun covers an instance that is

@@ -4,8 +4,8 @@ Feature: niwa apply at the workspace root does not turn the root into an instanc
   `niwa create` reads). That file made `niwa apply` run from the root
   misclassify the root as instance-0 and clone the configured repos directly
   under the root. apply at the root must only manage the root-level
-  configuration and cascade to the instances within it -- never materialize
-  repos at the root.
+  configuration (and, with --cascade, the instances within it) -- never
+  materialize repos at the root.
 
   Runs offline against the localGitServer bare-repo fake; no GitHub access.
 

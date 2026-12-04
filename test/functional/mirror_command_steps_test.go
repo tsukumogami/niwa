@@ -53,7 +53,7 @@ func iRestoreTheMirrorByRunning(ctx context.Context, command string) (context.Co
 	case mirrorCmdCreate:
 		return ctx, runNiwa(s, s.homeDir, "niwa create myws")
 	case mirrorCmdApply:
-		return ctx, runNiwa(s, s.workspaceRoot, "niwa apply")
+		return ctx, runNiwa(s, s.workspaceRoot, "niwa apply --cascade")
 	case mirrorCmdDispatch:
 		if ctx, err = aFakeClaudeForDispatchWithSession(ctx, "cccccccc-cccc-4ccc-8ccc-cccccccccccc"); err != nil {
 			return ctx, err

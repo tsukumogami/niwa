@@ -117,7 +117,7 @@ func newRepairWorkspace(t *testing.T) repairWorkspace {
 	t.Cleanup(func() { applyNoPull = savedNoPull })
 	applyNoPull = true
 
-	if err := runApplyAtRoot(t, root, false); err != nil {
+	if err := runApplyAtRoot(t, root, withCascade); err != nil {
 		t.Fatalf("root apply: %v", err)
 	}
 	return repairWorkspace{root: root, instance: instance}
@@ -180,7 +180,7 @@ func TestRootApplyRepairsRetiredPermissionModes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := runApplyAtRoot(t, repaired.root, false); err != nil {
+	if err := runApplyAtRoot(t, repaired.root, withCascade); err != nil {
 		t.Fatalf("repair apply: %v", err)
 	}
 

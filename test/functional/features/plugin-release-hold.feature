@@ -370,7 +370,7 @@ Feature: niwa holds each plugin marketplace release once per host
     Then the exit code is 0
     Given the release "v1.0.0" of "acme/skills" is deleted from the plugin store of workspace root "."
     When the GitHub fake log is cleared
-    And I run "niwa apply" from workspace root
+    And I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the GitHub fake served 1 tarball request for the release "v1.0.0" of "acme/skills"
     And the GitHub fake served 1 tarball request in all
@@ -501,7 +501,7 @@ Feature: niwa holds each plugin marketplace release once per host
     Then the exit code is 0
     Given the release "v1.0.0" of "acme/skills" is tampered with in the plugin store of workspace root "." by adding a file
     When the GitHub fake log is cleared
-    And I run "niwa apply" from workspace root
+    And I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the GitHub fake served 1 tarball request for the release "v1.0.0" of "acme/skills"
     And the GitHub fake served 1 tarball request in all

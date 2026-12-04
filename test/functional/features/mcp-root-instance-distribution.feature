@@ -37,7 +37,7 @@ Feature: niwa distributes verbatim-named files to the instance root
     Then the exit code is 0
     When I run "niwa create ws"
     Then the exit code is 0
-    When I run "niwa apply ws"
+    When I run "niwa apply --cascade ws"
     Then the exit code is 0
     And the file ".mcp.json" in instance "ws" contains "mcpServers"
     And the file ".mcp.local.json" does not exist in instance "ws"

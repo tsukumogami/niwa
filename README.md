@@ -132,8 +132,10 @@ installs CLAUDE.md files. Run `niwa create` again to create parallel instances
 niwa apply
 ```
 
-From the workspace root, this applies config to all instances. From within an
-instance, it targets just that one. Apply is idempotent -- it clones missing
+From within an instance, this applies config to that instance. From the
+workspace root, it refreshes the root's own config (hooks, permissions,
+`CLAUDE.md`) and leaves the instances alone; `niwa apply --cascade` there applies
+config to every instance as well. Apply is idempotent -- it clones missing
 repos, regenerates content files, and cleans up repos removed from the config.
 
 ## Commands
@@ -148,7 +150,7 @@ repos, regenerates content files, and cleans up repos removed from the config.
 
 When `<name>` is already registered to a different directory, `niwa init` refuses by default. Pass `--rebind` to retarget the registry entry to the new directory; the previous directory at the old root is left intact.
 | `niwa create [--name <name>]` | Create a new workspace instance; on a TTY, shows a live status line ("cloning <repo>...") while each repo is processed |
-| `niwa apply [--instance <name>]` | Apply config to all instances (from root) or one (from instance); on a TTY, shows a live status line ("cloning <repo>...", "syncing <repo>...") while each repo is processed |
+| `niwa apply [--instance <name>] [--cascade]` | Apply config to one instance (from an instance), or refresh the root's own config (from the root; add `--cascade` to apply to every instance too); on a TTY, shows a live status line ("cloning <repo>...", "syncing <repo>...") while each repo is processed |
 | `niwa status [instance]` | Show workspace health: repos, drift, last applied |
 | `niwa reset [instance] [--force]` | Tear down and recreate an instance |
 | `niwa destroy [instance] [--force] [--keep-session]` | Permanently remove an instance; when `[channels.mesh]` is configured, SIGKILLs running workers first, then stops the mesh watch daemon with a grace window. Also removes the finished Claude Code background session that owns the instance (its transcript stays resumable with `claude --resume`); a running session is kept, and `--keep-session` keeps it -- see `docs/guides/ephemeral-session-instances.md` |

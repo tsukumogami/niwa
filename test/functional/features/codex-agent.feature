@@ -81,7 +81,7 @@ Feature: prepare every instance for both agents
     # assertion guards the repo's own committed file and must stay.
     And the file "tools/app/AGENTS.md" does not exist in instance "ws"
     # A config declaring the agent setting re-applies with no migration step.
-    When I run "niwa apply ws"
+    When I run "niwa apply --cascade ws"
     Then the exit code is 0
     And the file "CLAUDE.md" exists in instance "ws"
     And the Codex context at "ws/tools/app" selects "AGENTS.override.md"
@@ -223,7 +223,7 @@ Feature: prepare every instance for both agents
     # A config predating the agent setting re-applies unchanged, and still
     # serves both agents: an instance that serves both is what is asked for,
     # not merely one that exits zero, so the Codex side is asserted too.
-    When I run "niwa apply ws"
+    When I run "niwa apply --cascade ws"
     Then the exit code is 0
     And the file "CLAUDE.md" exists in instance "ws"
     And the Codex context at "ws/tools/app" selects "AGENTS.override.md"
@@ -549,9 +549,9 @@ Feature: prepare every instance for both agents
     And the file ".codex/skills/demo/scripts/run.sh" exists at "ws/tools/app"
     And "ws/tools/app" holds exactly 1 Codex skills tree
     # Reconciliation, not accumulation: the set is the same after re-applying.
-    When I run "niwa apply ws"
+    When I run "niwa apply --cascade ws"
     Then the exit code is 0
-    When I run "niwa apply ws"
+    When I run "niwa apply --cascade ws"
     Then the exit code is 0
     And "ws/tools/app" holds exactly 1 Codex skills tree
     And the Codex skills tree "demo" at "ws/tools/app" mirrors "ws/tools/mkt/plugins/demo"
@@ -629,9 +629,9 @@ Feature: prepare every instance for both agents
     # here would be niwa writing outside the instance it was asked to prepare.
     And "." holds exactly 0 Codex skills trees
     # Reconciliation, not accumulation, at the root as in a repository.
-    When I run "niwa apply ws"
+    When I run "niwa apply --cascade ws"
     Then the exit code is 0
-    When I run "niwa apply ws"
+    When I run "niwa apply --cascade ws"
     Then the exit code is 0
     And "ws" holds exactly 2 Codex skills trees
     And the Codex skills tree "demo" at "ws" mirrors "ws/tools/mkt/plugins/demo"
@@ -658,7 +658,7 @@ Feature: prepare every instance for both agents
       url = "{repo:app}"
       group = "tools"
       """
-    And I run "niwa apply ws"
+    And I run "niwa apply --cascade ws"
     Then the exit code is 0
     And the file ".codex/skills/demo" does not exist at "ws"
     And "ws" holds exactly 1 Codex skills tree
@@ -861,9 +861,9 @@ Feature: prepare every instance for both agents
     # The login state is never read or written.
     And the developer Codex credential file is unchanged
     # Three applies, same entries.
-    When I run "niwa apply ws"
+    When I run "niwa apply --cascade ws"
     Then the exit code is 0
-    When I run "niwa apply ws"
+    When I run "niwa apply --cascade ws"
     Then the exit code is 0
     And the developer Codex config has exactly 2 project entries
     And the developer Codex config trusts repo "app" in instance "ws"
@@ -896,7 +896,7 @@ Feature: prepare every instance for both agents
     Then the exit code is 0
     When I run "niwa create ws"
     Then the exit code is 0
-    When I run "niwa apply ws"
+    When I run "niwa apply --cascade ws"
     Then the exit code is 0
     And the developer Codex credential file is unchanged
     And the developer Codex config trusts repo "app" in instance "ws"
@@ -992,9 +992,9 @@ Feature: prepare every instance for both agents
     Then the exit code is 0
     When I run "niwa create ws"
     Then the exit code is 0
-    When I run "niwa apply ws"
+    When I run "niwa apply --cascade ws"
     Then the exit code is 0
-    When I run "niwa apply ws"
+    When I run "niwa apply --cascade ws"
     Then the exit code is 0
     And the git exclude of repo "app" in instance "ws" carries the Codex patterns
     And "ws/tools/app" holds exactly 1 Codex config file
@@ -1063,7 +1063,7 @@ Feature: prepare every instance for both agents
       url = "{repo:app}"
       group = "tools"
       """
-    And I run "niwa apply ws"
+    And I run "niwa apply --cascade ws"
     Then the exit code is 0
     And the Codex context at "ws/tools/app" contains "SENTINEL-AFTER"
     And the Codex context at "ws/tools/app" does not contain "SENTINEL-BEFORE"
@@ -1180,7 +1180,7 @@ Feature: prepare every instance for both agents
     Then the exit code is 0
     And the Codex payload at "ws/tools/app" is niwa's own
     Given the Codex payload directory of repo "app" in instance "ws" cannot be written
-    When I run "niwa apply ws"
+    When I run "niwa apply --cascade ws"
     Then the exit code is not 0
     And the error output contains "delivering mcp-servers"
     And the error output contains "permission denied"

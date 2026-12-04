@@ -77,7 +77,7 @@ Feature: provisioning falls back on stored secret values
     And I set env "INFISICAL_STUB_LOGIN_STATUS" to "none"
     When I run "niwa create myws"
     Then the exit code is 0
-    When I run "niwa apply myws"
+    When I run "niwa apply --cascade myws"
     Then the exit code is 0
     And the file "tools/app/.local.env" in instance "myws" contains "ROOT_KEY=stored-root-value"
     And the error output contains "may be stale for infisical project fb-proj (env dev, path /folder, https://app.infisical.com): the provider is logged out or expired; the oldest value is 2 hours old. Run `infisical login` to refresh them."
@@ -426,17 +426,17 @@ Feature: provisioning falls back on stored secret values
     And the infisical stub logged 1 "login status" invocation
     And the last run leaked none of "marker-fresh-root,marker-fresh-folder,marker-stored-root,marker-stored-folder" outside the store and instance "myws", nor the probe token "probe-token-marker"
     Given I set env "INFISICAL_STUB_EXPORT_FAIL" to ""
-    When I run "niwa apply myws"
+    When I run "niwa apply --cascade myws"
     Then the exit code is 0
     And the file "tools/app/.local.env" in instance "myws" contains "ROOT_KEY=marker-fresh-root"
     And the last run leaked none of "marker-fresh-root,marker-fresh-folder,marker-stored-root,marker-stored-folder" outside the store and instance "myws", nor the probe token "probe-token-marker"
     Given the secret store is empty
     And I set env "INFISICAL_STUB_EXPORT_FAIL" to "response-401"
-    When I run "niwa apply myws --strict-secrets"
+    When I run "niwa apply --cascade myws --strict-secrets"
     Then the exit code is not 0
     And the error output contains "no previously resolved value exists to fall back on"
     And the last run leaked none of "marker-fresh-root,marker-fresh-folder,marker-stored-root,marker-stored-folder" outside the store and instance "myws", nor the probe token "probe-token-marker"
     Given I set env "INFISICAL_STUB_EXPORT_FAIL" to "response-404"
-    When I run "niwa apply myws"
+    When I run "niwa apply --cascade myws"
     Then the exit code is not 0
     And the last run leaked none of "marker-fresh-root,marker-fresh-folder,marker-stored-root,marker-stored-folder" outside the store and instance "myws", nor the probe token "probe-token-marker"

@@ -351,7 +351,8 @@ it for that one repo. The host-local layer wins over both.
 The host-local layer is applied at materialization, so it is the last
 word for every source of a key, including env files and a repo's
 discovered `.env`, not just the config tables above it. It applies to
-every instance on that machine at its next `niwa apply` or `niwa
+every instance on that machine at its next `niwa apply` in the
+instance, a `niwa apply --cascade` at the workspace root, or a `niwa
 create`; an instance that's already running keeps its current env until
 then. Worktrees created afterwards inherit the instance's env files and
 apply the `[claude.env]` table themselves.

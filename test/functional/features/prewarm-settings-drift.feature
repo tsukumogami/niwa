@@ -39,6 +39,6 @@ Feature: Plugin pre-warm does not dirty niwa-managed settings.json
     # The pre-warm ran and used local scope, not project scope: the install
     # populates the plugin cache without rewriting the managed settings.json.
     And the recorded pre-warm install scope is "local"
-    When I run "niwa apply driftws"
+    When I run "niwa apply --cascade driftws"
     Then the exit code is 0
     And the stderr does not contain "settings.json has been modified outside niwa"

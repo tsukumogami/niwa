@@ -43,7 +43,7 @@ Feature: logged-out exports and the CLI call count of a successful run
     Given the secret store is empty
     And I set env "INFISICAL_STUB_EXPORT_FAIL" to "no-valid-session"
     And I set env "INFISICAL_STUB_LOGIN_STATUS" to "none"
-    When I run "niwa apply myws"
+    When I run "niwa apply --cascade myws"
     Then the exit code is 0
     And the error output does not contain "export exited 1"
     And the error output contains "the infisical provider could not be reached"
@@ -53,7 +53,7 @@ Feature: logged-out exports and the CLI call count of a successful run
   Scenario: a logged-out export after a successful create is served from the store
     Given I set env "INFISICAL_STUB_EXPORT_FAIL" to "no-valid-session"
     And I set env "INFISICAL_STUB_LOGIN_STATUS" to "none"
-    When I run "niwa apply myws"
+    When I run "niwa apply --cascade myws"
     Then the exit code is 0
     And the error output does not contain "export exited 1"
     And the error output does not contain "could not be reached"
@@ -62,7 +62,7 @@ Feature: logged-out exports and the CLI call count of a successful run
   # about its login session.
   Scenario: a successful apply makes one export per folder and no login status call
     Given the infisical stub logs its invocations
-    When I run "niwa apply myws"
+    When I run "niwa apply --cascade myws"
     Then the exit code is 0
     And the error output does not contain "no value"
     And the infisical stub logged 2 "export" invocations

@@ -261,7 +261,7 @@ Feature: niwa dissociate makes an instance independent of the host mirrors
       """
     And I delete the mirror of "app" and its store
     And I count the mirror log lines
-    And I run "niwa apply" from workspace root
+    And I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the mirror log gained a check line and a restore line for "app" with fault "missing" and result "restored" from command "apply"
     And the mirror of "app" is a link into its store
@@ -269,13 +269,13 @@ Feature: niwa dissociate makes an instance independent of the host mirrors
     Then the exit code is 0
     And the output contains "dissociated tools/app"
     When I count the mirror log lines
-    And I run "niwa apply" from workspace root
+    And I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the mirror log gained no line for "app"
     And the mirror of "app" is a link into its store
     When I remove every trace of the mirror of "app"
     And I count the mirror log lines
-    And I run "niwa apply" from workspace root
+    And I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the mirror log gained no line for "app"
     And no mirror of "app" exists

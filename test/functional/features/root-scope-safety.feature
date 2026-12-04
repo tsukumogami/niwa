@@ -1,10 +1,12 @@
 Feature: apply and destroy never take the whole workspace's scope by accident
-  apply and destroy act on every instance when run at the workspace root.
-  They used to get that scope from any directory under the root that isn't an
-  instance, such as the half-provisioned directory an interrupted create
-  leaves behind (issue #344), and a bare `destroy --force` at the root wiped
-  every instance when its instance name went missing (issue #342). Both now
-  refuse. An explicit `niwa apply` at the root still converges every instance.
+  destroy acts on every instance when run at the workspace root, and so does
+  apply when asked with --cascade. They used to get that scope from any
+  directory under the root that isn't an instance, such as the
+  half-provisioned directory an interrupted create leaves behind (issue #344),
+  and a bare `destroy --force` at the root wiped every instance when its
+  instance name went missing (issue #342). Both now refuse. At the root
+  itself, a plain `niwa apply` refreshes the root only (issue #655), and
+  `niwa apply --cascade` converges every instance.
 
   Runs offline against the localGitServer bare-repo fake; no GitHub access.
 
@@ -48,11 +50,36 @@ Feature: apply and destroy never take the whole workspace's scope by accident
     And the error output contains "is not an instance, a worktree, or the workspace root"
     And the file "team/tools/myapp" does not exist under workspace root "team"
     And the file "team-2/tools/myapp" does not exist under workspace root "team"
-    # The cascade from the root itself still converges every instance.
-    When I run "niwa apply" from directory "." under workspace "team"
+    # --cascade from the root itself converges every instance.
+    When I run "niwa apply --cascade" from directory "." under workspace "team"
     Then the exit code is 0
     And the file "team/tools/myapp" exists under workspace root "team"
     And the file "team-2/tools/myapp" exists under workspace root "team"
+
+  @critical
+  Scenario: root apply refreshes the root and skips instances
+    When I remove "team/tools/myapp" under workspace root "team"
+    And I remove "team-2/tools/myapp" under workspace root "team"
+    And I run "niwa apply" from directory "." under workspace "team"
+    Then the exit code is 0
+    And the file ".claude/settings.json" exists under workspace root "team"
+    And the file "team/tools/myapp" does not exist under workspace root "team"
+    And the file "team-2/tools/myapp" does not exist under workspace root "team"
+    And the error output contains "refreshed the workspace root only; 2 instances were not re-converged"
+    And the error output contains "--cascade"
+    When I run "niwa apply --no-cascade" from directory "." under workspace "team"
+    Then the exit code is 0
+    And the file "team/tools/myapp" does not exist under workspace root "team"
+    And the error output does not contain "not re-converged"
+    When I run "niwa apply --cascade --no-cascade" from directory "." under workspace "team"
+    Then the exit code is not 0
+    And the error output contains "cascade"
+    And the error output contains "no-cascade"
+    When I run "niwa apply --cascade" from directory "." under workspace "team"
+    Then the exit code is 0
+    And the file "team/tools/myapp" exists under workspace root "team"
+    And the file "team-2/tools/myapp" exists under workspace root "team"
+    And the error output does not contain "not re-converged"
 
   Scenario: a directory that was never an instance is refused without the interrupted-create hint
     Given a foreign directory "team/scratch/notes" exists in the workspace root

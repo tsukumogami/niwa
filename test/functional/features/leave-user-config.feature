@@ -79,7 +79,7 @@ Feature: [claude] leave_user_config leaves the Claude Code configuration alone
     And instance "lucws" records leave_user_config
     And no settings document in instance "lucws" names a plugin or a marketplace
     And the Claude Code configuration in HOME matches its snapshot
-    When I run "niwa apply lucws"
+    When I run "niwa apply --cascade lucws"
     Then the exit code is 0
     And the Claude Code configuration in HOME matches its snapshot
     When I run "niwa reset lucws" from workspace root
@@ -224,7 +224,7 @@ Feature: [claude] leave_user_config leaves the Claude Code configuration alone
       trust_instances = false
       """
     And I snapshot the Claude Code configuration in HOME
-    And I run "niwa apply lucws"
+    And I run "niwa apply --cascade lucws"
     Then the exit code is 0
     And the Claude config in HOME trusts instance "lucws"
     And instance "lucws" records leave_user_config
@@ -254,7 +254,7 @@ Feature: [claude] leave_user_config leaves the Claude Code configuration alone
       trust_instances = true
       """
     And I snapshot the Claude Code configuration in HOME
-    And I run "niwa apply lucws"
+    And I run "niwa apply --cascade lucws"
     Then the exit code is not 0
     And the error output contains "leave_user_config"
     And the error output contains "trust_instances"
