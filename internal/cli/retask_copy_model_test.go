@@ -1,0 +1,305 @@
+package cli
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
+)
+
+// The tests here cover what retask does so a wake that Claude Code turns into
+// a copy still runs on the worker's model, and how it reports a copy (issue
+// 668): the model pin, the settle gate on the job state, the refused slash
+// commands, the chmod line for a copy's job directory, a busy-reading worker
+// retask stopped, and the flags a copy lost.
+
+// TestRetaskWakeCarriesSavedModel: the wake's environment carries the saved
+// --model, in either spelling, over the caller's own ANTHROPIC_MODEL, and the
+// argv stays flagless.
+func TestRetaskWakeCarriesSavedModel(t *testing.T) {
+	for _, joined := range []bool{false, true} {
+		name := "separate value"
+		if joined {
+			name = "joined value"
+		}
+		t.Run(name, func(t *testing.T) {
+			rf := newRetaskFixture(t, func(_ *retaskFixture, s *retaskSetup) {
+				opts := recordRespawn(s.Record)
+				if joined {
+					i := slices.Index(opts, "--model")
+					opts = slices.Replace(opts, i, i+2, "--model="+s.Record.Model)
+				}
+				s.Session.Respawn = opts
+			})
+			t.Setenv("ANTHROPIC_MODEL", "caller-model")
+			if _, stderr, err := rf.run(t, resumeTestInstance, retaskTestPrompt); err != nil {
+				t.Fatalf("retask: %v\nstderr:\n%s", err, stderr)
+			}
+			got, err := rf.stub.LastWakeModel()
+			if err != nil || got != rf.rec.Model {
+				t.Errorf("the wake ran with ANTHROPIC_MODEL %q (%v), want the saved %q", got, err, rf.rec.Model)
+			}
+			wakes := wakeCalls(rf.stubCalls(t))
+			want := []string{"--bg", "--resume", resumeTestSessionID, "--", retaskTestPrompt}
+			if len(wakes) != 1 || !slices.Equal(wakes[0], want) {
+				t.Errorf("wake argv %q, want %q", wakes, want)
+			}
+		})
+	}
+}
+
+// TestRetaskCopyKeepsSavedModel: a copy the stub starts takes the model from
+// the wake's environment, so it records the worker's model and not the
+// machine default.
+func TestRetaskCopyKeepsSavedModel(t *testing.T) {
+	rf := newRetaskFixture(t, nil)
+	setKnob(t, rf, "ALWAYS_COPY", "1")
+	setKnob(t, rf, "RM_FAIL", "1")
+	_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
+	assertRefusal(t, err, resumeTestInstance, retaskCopyLeft)
+	opts := rf.savedOptions(t, "c0de0001")
+	if !slices.Contains(opts, "--model") || !slices.Contains(opts, rf.rec.Model) || slices.Contains(opts, "host-default") {
+		t.Errorf("the copy saved %q, want --model %s", opts, rf.rec.Model)
+	}
+}
+
+// TestRetaskNoSavedModelRefuses: a worker with no saved --model refuses before
+// any stop or wake.
+func TestRetaskNoSavedModelRefuses(t *testing.T) {
+	rf := newRetaskFixture(t, func(_ *retaskFixture, s *retaskSetup) {
+		s.Record.Model = ""
+		s.Session.Respawn = recordRespawn(s.Record)
+	})
+	_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
+	msg := assertRefusal(t, err, resumeTestInstance, retaskOptionsDrift)
+	if !strings.Contains(msg, "no usable --model") {
+		t.Errorf("refusal doesn't say the model is missing: %s", msg)
+	}
+	rf.assertNoAction(t)
+}
+
+// TestRetaskModelShapes pins which saved models ride the wake's environment.
+func TestRetaskModelShapes(t *testing.T) {
+	for _, c := range []struct {
+		opts []string
+		want string
+		ok   bool
+	}{
+		{[]string{"--model", "opus"}, "opus", true},
+		{[]string{"--model=claude-opus-5-5"}, "claude-opus-5-5", true},
+		{[]string{"--model", "sonnet[1m]"}, "sonnet[1m]", true},
+		{[]string{"--name", "x"}, "", false},
+		{[]string{"--model"}, "", false},
+		{[]string{"--model", "a b"}, "", false},
+		{[]string{"--model", "x;rm"}, "", false},
+		{[]string{"--model", "-x"}, "", false},
+		{[]string{"--model", "a", "--model", "b"}, "", false},
+	} {
+		got, ok := savedModel(c.opts)
+		if got != c.want || ok != c.ok {
+			t.Errorf("savedModel(%q) = %q, %v; want %q, %v", c.opts, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+// TestRetaskSettleGateOnJobState: after the stop the listing settles, but a
+// job state that never reads done or stopped refuses settle-timeout, with no
+// wake.
+func TestRetaskSettleGateOnJobState(t *testing.T) {
+	rf := newRetaskFixture(t, busyWorker)
+	setKnob(t, rf, "STOP_KEEPS_STATE", "1")
+	// The listing settles at once, so only the job state holds the wake back.
+	setKnob(t, rf, "SETTLE_LISTINGS", "0")
+	shortenRetaskBounds(t, 300*time.Millisecond, 5*time.Second)
+	_, _, err := rf.runInterrupt(t, resumeTestInstance, retaskTestPrompt)
+	msg := assertRefusal(t, err, resumeTestInstance, retaskSettleTimeout)
+	for _, w := range []string{"job state", `"working"`, "starts a copy", "left stopped"} {
+		if !strings.Contains(msg, w) {
+			t.Errorf("refusal lacks %q: %s", w, msg)
+		}
+	}
+	stops, _, wakes := actionCount(rf.stubCalls(t))
+	if stops != 1 || wakes != 0 {
+		t.Errorf("%d stops and %d wakes, want 1 and 0", stops, wakes)
+	}
+}
+
+// TestRetaskStubStopWritesStoppedState: the stub's stop moves a live session's
+// job state to stopped, as Claude Code does, unless the knob holds it.
+func TestRetaskStubStopWritesStoppedState(t *testing.T) {
+	for _, keep := range []bool{false, true} {
+		rf := newRetaskFixture(t, nil)
+		if keep {
+			setKnob(t, rf, "STOP_KEEPS_STATE", "1")
+		}
+		if err := exec.Command("claude", "stop", retaskTestShort).Run(); err != nil {
+			t.Fatal(err)
+		}
+		js, err := readJobStateChecked(filepath.Join(rf.home, ".claude", "jobs"), resumeTestSessionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "stopped"
+		if keep {
+			want = "done"
+		}
+		if js.State != want {
+			t.Errorf("keep=%v: job state reads %q after the stop, want %q", keep, js.State, want)
+		}
+	}
+}
+
+// TestRetaskRefusesSessionSlashCommands: /compact and /clear refuse before any
+// lock, stop or wake; other prompts that hold the words don't.
+func TestRetaskRefusesSessionSlashCommands(t *testing.T) {
+	rf := newRetaskFixture(t, nil)
+	for _, prompt := range []string{"/compact", "/clear", "  /compact keep the plan", "\n/clear now"} {
+		t.Run(strings.TrimSpace(prompt), func(t *testing.T) {
+			_, _, err := rf.run(t, resumeTestInstance, prompt)
+			if err == nil {
+				t.Fatal("retask accepted the prompt")
+			}
+			msg := err.Error()
+			if !strings.HasPrefix(msg, `niwa: error: cannot retask "`+resumeTestInstance+`":`) {
+				t.Errorf("error %q is not a retask refusal", err)
+			}
+			for _, w := range []string{"claude -p --resume <session id>", "niwa retask"} {
+				if !strings.Contains(msg, w) {
+					t.Errorf("refusal lacks %q: %s", w, msg)
+				}
+			}
+			if calls := rf.stubCalls(t); len(calls) != 0 {
+				t.Errorf("claude was invoked:\n%s", claudestub.Quote(calls))
+			}
+		})
+	}
+	for _, prompt := range []string{"please /compact later", "/compactor", "/clearing the way"} {
+		t.Run("allowed "+prompt, func(t *testing.T) {
+			if err := checkRetaskPrompt(resumeTestInstance, prompt); err != nil {
+				t.Errorf("checkRetaskPrompt refused %q: %v", prompt, err)
+			}
+		})
+	}
+}
+
+// TestRetaskCopyLeftChmodLine: a copy left behind whose job directory is
+// writable by group or others gets a chmod line before its stop and rm lines.
+func TestRetaskCopyLeftChmodLine(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		mode os.FileMode
+		want bool
+	}{
+		{"group writable", 0o775, true},
+		{"private", 0o700, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rf := newRetaskFixture(t, nil)
+			setKnob(t, rf, "ALWAYS_COPY", "1")
+			setKnob(t, rf, "RM_FAIL", "1")
+			dir := filepath.Join(rf.home, ".claude", "jobs", "c0de0001")
+			// The stub creates the copy's job directory during the wake, so
+			// the mode is set from the wake seam, once the wake has run.
+			prevWake := retaskWakeFunc
+			retaskWakeFunc = func(ctx context.Context, bin string, args []string, d string, env []string) error {
+				err := prevWake(ctx, bin, args, d, env)
+				if err == nil {
+					err = os.Chmod(dir, c.mode)
+				}
+				return err
+			}
+			t.Cleanup(func() { retaskWakeFunc = prevWake })
+			_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
+			msg := assertRefusal(t, err, resumeTestInstance, retaskCopyLeft)
+			real, rerr := filepath.EvalSymlinks(dir)
+			if rerr != nil {
+				t.Fatal(rerr)
+			}
+			chmodLine := "chmod 700 " + shellToken(dir) + " " + shellToken(filepath.Join(dir, "tmp"))
+			has := strings.Contains(msg, "chmod 700 ")
+			if has != c.want {
+				t.Fatalf("chmod line present = %v, want %v:\n%s", has, c.want, msg)
+			}
+			if !c.want {
+				return
+			}
+			if !strings.Contains(msg, chmodLine) && !strings.Contains(msg, "chmod 700 "+shellToken(real)) {
+				t.Errorf("message lacks %q:\n%s", chmodLine, msg)
+			}
+			if strings.Index(msg, "chmod 700 ") > strings.Index(msg, "claude stop c0de0001") {
+				t.Errorf("the chmod line comes after the stop line:\n%s", msg)
+			}
+			if !strings.Contains(msg, "writable by group or others") {
+				t.Errorf("message doesn't say why:\n%s", msg)
+			}
+		})
+	}
+}
+
+// TestRetaskBusyNoProcessWithoutNote: a busy-reading worker with no process
+// and no stop note is still refused, as before.
+func TestRetaskBusyNoProcessWithoutNote(t *testing.T) {
+	mod := func(_ *retaskFixture, s *retaskSetup) {
+		s.Session.Alive = false
+		s.Session.Status = ""
+		s.Session.State = "working"
+		s.Session.Tempo = "active"
+	}
+	t.Run("interrupt", func(t *testing.T) {
+		rf := newRetaskFixture(t, mod)
+		_, _, err := rf.runInterrupt(t, resumeTestInstance, retaskTestPrompt)
+		assertRefusal(t, err, resumeTestInstance, retaskStateUnknown)
+		rf.assertNoAction(t)
+	})
+	t.Run("plain", func(t *testing.T) {
+		rf := newRetaskFixture(t, mod)
+		_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
+		assertRefusal(t, err, resumeTestInstance, retaskBusy)
+		rf.assertNoAction(t)
+	})
+}
+
+// TestRetaskCopyNamesLostFlags: a copy that saved only its model is reported
+// with the flags it lacks, by name and never by value, in both copy outcomes.
+func TestRetaskCopyNamesLostFlags(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		rmFail bool
+		state  string
+	}{
+		{"copy removed", false, retaskCopyStarted},
+		{"copy left", true, retaskCopyLeft},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rf := newRetaskFixture(t, nil)
+			setKnob(t, rf, "ALWAYS_COPY", "1")
+			if c.rmFail {
+				setKnob(t, rf, "RM_FAIL", "1")
+			}
+			_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
+			msg := assertRefusal(t, err, resumeTestInstance, c.state)
+			if !strings.Contains(msg, "The copy saved its launch without ") {
+				t.Fatalf("message doesn't name the lost flags:\n%s", msg)
+			}
+			sentence := msg[strings.Index(msg, "The copy saved its launch without "):]
+			sentence = sentence[:strings.Index(sentence, "respawn of it")]
+			for _, f := range []string{"--permission-mode", "--name", "--settings"} {
+				if !strings.Contains(sentence, f) {
+					t.Errorf("lost flags lack %s: %s", f, sentence)
+				}
+			}
+			if strings.Contains(sentence, "--model") {
+				t.Errorf("the copy kept --model, but the text names it: %s", sentence)
+			}
+			if strings.Contains(msg, rf.rec.SessionName) && rf.rec.SessionName != "" && strings.Contains(sentence, rf.rec.SessionName) {
+				t.Errorf("the text carries a flag value: %s", sentence)
+			}
+		})
+	}
+}

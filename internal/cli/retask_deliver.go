@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strings"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
@@ -76,8 +78,52 @@ func (d resumeWakeDeliverer) Deliver(ctx context.Context, s workerSnapshot, prom
 	// The process environment is the caller's, less the names a dispatch
 	// keeps from a worker. The worker's own environment is the one Claude
 	// Code saved with the job.
-	env := resumeEnv(os.Environ(), s.View.Unset, wakeRecordedEnv(s.View))
+	recorded := wakeRecordedEnv(s.View)
+	if m, ok := savedModel(s.Options); ok {
+		// A wake that continues the session in place keeps its saved --model
+		// whatever this says, but one Claude Code turns into a copy takes the
+		// model from ANTHROPIC_MODEL ahead of the machine default. The saved
+		// value overrides any the caller's own environment holds.
+		if recorded == nil {
+			recorded = map[string]string{}
+		}
+		recorded[retaskModelEnv] = m
+	}
+	env := resumeEnv(os.Environ(), s.View.Unset, recorded)
 	return retaskWakeFunc(ctx, bin, argv, s.View.InstancePath, env)
+}
+
+// retaskModelEnv is the environment variable that decides the model of a
+// session Claude Code starts as a copy.
+const retaskModelEnv = "ANTHROPIC_MODEL"
+
+// retaskModelRe is the shape a saved model must have to ride the wake's
+// environment: letters, digits and . _ - : [ ].
+var retaskModelRe = regexp.MustCompile(`^[A-Za-z0-9._:\[\]-]+$`)
+
+// savedModel returns the value of the saved --model ("--model X" or
+// "--model=X") when there is exactly one and it has the shape retaskModelRe
+// allows.
+func savedModel(opts []string) (string, bool) {
+	found, value := 0, ""
+	for i := 0; i < len(opts); i++ {
+		switch {
+		case opts[i] == "--model":
+			found++
+			value = ""
+			if i+1 < len(opts) {
+				i++
+				value = opts[i]
+			}
+		case strings.HasPrefix(opts[i], "--model="):
+			found++
+			value = strings.TrimPrefix(opts[i], "--model=")
+		}
+	}
+	if found != 1 || !retaskModelRe.MatchString(value) || strings.HasPrefix(value, "-") {
+		return "", false
+	}
+	return value, true
 }
 
 // wakeRecordedEnv is what a wake puts back from the worker's launch record on

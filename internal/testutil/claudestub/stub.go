@@ -11,12 +11,18 @@
 //     and cwd, and pid and status while the session's process is alive.
 //   - `stop <short>` stops the session but keeps its pid and status in the
 //     next FAKE_CLAUDE_SETTLE_LISTINGS listings (2 by default) before
-//     dropping them, and leaves its job state alone, cwd included.
+//     dropping them. When the session had a live process it also writes the
+//     job state's state as "stopped" (tempo idle), as Claude Code does, unless
+//     STOP_KEEPS_STATE is 1; the cwd and saved options stay as they were.
 //   - `--bg --resume <id> [args]` starts a copy under a newly minted id (a new
 //     job entry rooted at the same cwd, with its own transcript) when the args
 //     hold anything other than "--" and one prompt element, when the
 //     session's row still shows a pid or a status, or when the build is older
-//     than 2.1.314. Otherwise it continues the same id: it appends the prompt
+//     than 2.1.314. A copy saves only the flags on its command line plus
+//     --model, whose value is the wake's ANTHROPIC_MODEL, else "host-default",
+//     the way Claude Code gives a copy the model from the environment. The
+//     wake's ANTHROPIC_MODEL, empty when unset, is kept for LastWakeModel.
+//     Otherwise it continues the same id: it appends the prompt
 //     as one line to that session's transcript and leaves the session live
 //     and idle (pid, status idle, job state done/idle, or working/idle for an
 //     armed worker). This copy rule is niwa's test model of the behavior
@@ -33,7 +39,8 @@
 //
 // Knobs, read on every invocation from the file <state>/knob-<NAME> when there
 // is one, else from FAKE_CLAUDE_<NAME>: VERSION, SETTLE_LISTINGS, ALWAYS_COPY
-// (1 copies every wake), STOP_FAIL and RM_FAIL (1 makes the verb exit 1),
+// (1 copies every wake), STOP_KEEPS_STATE (1 leaves the job state alone on a
+// stop), STOP_FAIL and RM_FAIL (1 makes the verb exit 1),
 // WAKE ("dead" leaves the woken row with no pid and no status, "vanish" drops
 // it from the listing), WAKE_RESPAWN (a JSON array of strings that replaces
 // the session's saved options when a wake continues it in place, the way
@@ -293,6 +300,13 @@ func (s *Stub) Cwd(short string) (string, error) {
 // LastWakeDir returns the working directory the last wake ran in.
 func (s *Stub) LastWakeDir() (string, error) {
 	data, err := os.ReadFile(filepath.Join(s.State, "last-wake-cwd"))
+	return string(data), err
+}
+
+// LastWakeModel returns the ANTHROPIC_MODEL the last wake ran with, empty when
+// it had none.
+func (s *Stub) LastWakeModel() (string, error) {
+	data, err := os.ReadFile(filepath.Join(s.State, "last-wake-model"))
 	return string(data), err
 }
 

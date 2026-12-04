@@ -1195,6 +1195,8 @@ func TestRetaskProfiledWorker(t *testing.T) {
 			rf := newRetaskFixture(t, func(rf *retaskFixture, s *retaskSetup) {
 				appendWorkspaceConfig(t, rf.root, c.decl)
 				s.Record = profiled
+				// A wake pins the saved model, so the worker needs one.
+				s.Record.Model = "opus"
 				s.Mapping.DispatchProfile = profiled.DispatchProfile
 			})
 			_, stderr, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
@@ -1822,9 +1824,9 @@ func TestRetaskCoreWatchCaller(t *testing.T) {
 		prev := readSavedOptionsFunc
 		readSavedOptionsFunc = func(string, string) ([]string, error) {
 			if claudestub.Count(rf.stubCalls(t), "stop") > 0 {
-				return []string{"--after-stop"}, nil
+				return []string{"--model", "opus", "--after-stop"}, nil
 			}
-			return []string{"--before-stop"}, nil
+			return []string{"--model", "opus", "--before-stop"}, nil
 		}
 		t.Cleanup(func() { readSavedOptionsFunc = prev })
 		var seen []string
@@ -1836,7 +1838,7 @@ func TestRetaskCoreWatchCaller(t *testing.T) {
 		if err != nil {
 			t.Fatalf("core: %v", err)
 		}
-		if !slices.Equal(seen, []string{"--after-stop"}) {
+		if !slices.Equal(seen, []string{"--model", "opus", "--after-stop"}) {
 			t.Errorf("PreWake saw %q, want the options read after the stop", seen)
 		}
 	})

@@ -177,6 +177,7 @@ wake() {
   shift
   printf '%s' "$(pwd -P)" > "$state/last-wake-cwd"
   wk_prompt=$(prompt_of "$@")
+  printf '%s' "${ANTHROPIC_MODEL-}" > "$state/last-wake-model"
   wk_short=''
   for wk_d in "$sessions"/*; do
     [ -d "$wk_d" ] || continue
@@ -206,7 +207,16 @@ wake() {
   if [ "$wk_copy" = 1 ]; then
     wk_nsid=$(mint)
     wk_nshort=$(printf '%s' "$wk_nsid" | cut -c1-8)
-    new_session "$wk_nshort" "$wk_nsid" "$wk_cwd" "$(cat "$wk_dir/respawn")"
+    # A copy keeps only the flags on its command line, and takes its model from
+    # ANTHROPIC_MODEL, else the machine default.
+    wk_flags=$(flags_json "$@")
+    wk_model="\"--model\",\"$(json_str "${ANTHROPIC_MODEL:-host-default}")\""
+    if [ "$wk_flags" = '[]' ]; then
+      wk_flags="[$wk_model]"
+    else
+      wk_flags="${wk_flags%]},$wk_model]"
+    fi
+    new_session "$wk_nshort" "$wk_nsid" "$wk_cwd" "$wk_flags"
     write_job "$wk_nshort"
     transcript "$wk_cwd" "$wk_nsid" "$wk_prompt"
     printf 'Session %s could not be continued; started a copy as %s\n' "$wk_short" "$wk_nshort"
@@ -263,6 +273,13 @@ case "${1:-}" in
       printf 0 > "$st_d/alive"
       st_n=$(knob SETTLE_LISTINGS)
       printf '%s' "${st_n:-2}" > "$st_d/settle"
+      # Claude Code writes the job state's state as stopped once the process is
+      # gone, unless STOP_KEEPS_STATE=1 holds it where it was.
+      if [ "$(knob STOP_KEEPS_STATE)" != 1 ]; then
+        printf stopped > "$st_d/state"
+        printf idle > "$st_d/tempo"
+        write_job "$2"
+      fi
     fi
     echo "stopped $2"
     ;;

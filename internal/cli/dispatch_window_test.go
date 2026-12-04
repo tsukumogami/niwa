@@ -518,6 +518,8 @@ func TestRetaskKeepsRecordedWindow(t *testing.T) {
 			rf := newRetaskFixture(t, func(rf *retaskFixture, s *retaskSetup) {
 				appendWorkspaceConfig(t, rf.root, c.decl)
 				s.Record = c.rec
+				// A wake pins the saved model, so the worker needs one.
+				s.Record.Model = "opus"
 				s.Mapping.DispatchProfile = c.rec.DispatchProfile
 			})
 			t.Setenv(windowEnv, inheritedWindow)
