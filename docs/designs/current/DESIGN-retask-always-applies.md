@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Planned
+status: Current
 problem: |
   `niwa retask` refuses any dispatched session that looks like it is waiting
   on a person: a pending permission prompt, an open AskUserQuestion or
@@ -40,7 +40,7 @@ rationale: |
 
 ## Status
 
-Planned
+Current
 
 ## Context and Problem Statement
 

@@ -315,6 +315,25 @@ func (s *onReapStep) deleteMapping(sessionID string) {
 	if err := workspace.DeleteSessionMapping(s.workspaceRoot, sessionID); err != nil {
 		fmt.Fprintf(s.out, "niwa: warning: deleting session mapping %s: %s\n",
 			scrubOnReapText(sessionID, 80), scrubOnReapText(err.Error(), 400))
+		return
+	}
+	s.removeLaunchNotes(sessionID)
+}
+
+// removeLaunchNotes removes the session's hold and its stop note, the two
+// per-session files niwa keeps in the launch store, once the session's mapping
+// is gone. Reap and destroy both end a session through deleteMapping, so both
+// clear them here; a session that is gone can't lift its own hold, and a stop
+// note left behind would outlive the stop it describes. A file that is already
+// gone is no error.
+func (s *onReapStep) removeLaunchNotes(sessionID string) {
+	if _, err := workspace.RemoveHold(s.workspaceRoot, sessionID); err != nil {
+		fmt.Fprintf(s.out, "niwa: warning: removing the hold of session %s: %s\n",
+			scrubOnReapText(sessionID, 80), scrubOnReapText(err.Error(), 400))
+	}
+	if err := workspace.RemoveStopNote(s.workspaceRoot, sessionID); err != nil {
+		fmt.Fprintf(s.out, "niwa: warning: removing the stop note of session %s: %s\n",
+			scrubOnReapText(sessionID, 80), scrubOnReapText(err.Error(), 400))
 	}
 }
 

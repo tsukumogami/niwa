@@ -49,6 +49,12 @@ a row: the session's identity, whether the session still exists, whether its
 instance is still on disk and when the record was written. A launch record
 only fills in identity the session record lacks.
 
+A session that set a hold with niwa wait set is marked held in the text
+listing, in a HELD column that shows only when some session holds. Its --json
+session object carries held_for_person, with the reason and when it was set,
+or unreadable: true when the hold's record is there but can't be read. The
+text listing never prints the reason.
+
 The listing reads the registry and the disk only. It writes nothing, takes no
 lock and repairs nothing. A workspace whose session records can't be read is
 listed with the state sessions-unreadable and a warning on standard error, and
@@ -176,6 +182,7 @@ func listWorkspaceSessions(root string, now time.Time) ([]sessionListRow, error)
 			Session: sessionIdentity(c),
 			Exists:  sessionExists(*c.Mapping, now),
 		}
+		row.Session.HeldForPerson = sessionHold(root, c.SessionID)
 		if c.InstancePath != "" {
 			if _, err := os.Lstat(c.InstancePath); err == nil {
 				row.HasInstance = true
@@ -270,16 +277,40 @@ func printSessions(out io.Writer, doc sessionListDoc) {
 		fmt.Fprintln(out, "No sessions.")
 		return
 	}
+	// The held column shows only when some session holds, so a listing with
+	// no hold reads as it always has.
+	anyHeld := false
+	for _, r := range doc.Sessions {
+		if r.Session.HeldForPerson != nil {
+			anyHeld = true
+		}
+	}
 	tw = tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "SESSION\tINSTANCE\tEXISTS\tON DISK\tCREATED\tNAME")
+	header := "SESSION\tINSTANCE\tEXISTS\tON DISK\tCREATED\tNAME"
+	if anyHeld {
+		header += "\tHELD"
+	}
+	fmt.Fprintln(tw, header)
 	for _, r := range doc.Sessions {
 		id := firstNonEmpty(r.Session.ShortID, r.Session.SessionID)
 		onDisk := "no"
 		if r.HasInstance {
 			onDisk = "yes"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n",
+		line := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s",
 			sessionsDash(id), sessionsDash(r.Session.InstanceName), r.Exists, onDisk, sessionsDash(r.Created), sessionsDash(r.Session.SessionName))
+		if anyHeld {
+			// The reason is never printed here; niwa stop and niwa retask quote it.
+			switch h := r.Session.HeldForPerson; {
+			case h == nil:
+				line += "\t-"
+			case h.Unreadable:
+				line += "\theld (hold record unreadable)"
+			default:
+				line += "\theld"
+			}
+		}
+		fmt.Fprintln(tw, line)
 	}
 	_ = tw.Flush()
 }

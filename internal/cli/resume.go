@@ -68,6 +68,11 @@ never more permissive than the one current policy gives a new dispatch: when
 the current one is stricter, resume launches with it and says so. An optional
 prompt is passed to the resumed session.
 
+A hold the session set with niwa wait set is kept and printed: another session
+can run resume, and starting a session again says nothing about whether its
+question was answered. The session lifts its own hold with niwa wait clear, and
+a person lifts it with niwa wait clear --session.
+
 Resume refuses, before it restores or launches anything, when no record or
 more than one matches, when the session's transcript is gone or the session is
 still running, when something other than the instance occupies its path, and
@@ -643,6 +648,17 @@ func runResume(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	// A resume keeps the hold. It can be run by another session, and starting
+	// a session again says nothing about whether its question was answered, so
+	// the hold ends only when the session or a person lifts it. It is read
+	// under the id the resumed session ended up with, or under the recorded id
+	// when the hold was set before Claude Code reported a new one.
+	hold := sessionHold(root, sessionID)
+	holdID := sessionID
+	if hold == nil && recordedID != sessionID {
+		hold = sessionHold(root, recordedID)
+		holdID = recordedID
+	}
 	if jsonOut {
 		doc := resumeDoc{
 			Schema: clidoc.KindResume,
@@ -661,6 +677,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 			Restored:       restored,
 			PermissionMode: mode,
 		}
+		doc.Session.HeldForPerson = hold
 		if sessionID != recordedID {
 			doc.ResumedFrom = recordedID
 		}
@@ -672,6 +689,10 @@ func runResume(cmd *cobra.Command, args []string) error {
 		fmt.Fprintf(out, "  session name: %s\n", rec.SessionName)
 	}
 	fmt.Fprintf(out, "  permission mode: %s\n", displayMode(mode))
+	if hold != nil {
+		fmt.Fprintf(out, "  held for a person: %s. Resume kept the hold. %s\n",
+			holdPhrase(root, holdID, hold, time.Now()), holdLiftText(holdID))
+	}
 	return nil
 }
 

@@ -521,6 +521,10 @@ var excusedAgentNamingFiles = map[string]string{
 	// Kept to its own file so the excusal covers the launch-record sweep and
 	// not the rest of the reap.
 	"launch_records.go": "removes a launch record (DispatchLaunch, row 22) only on positive evidence that its transcript is gone, and only one agent's harness keeps transcripts at a path niwa can derive; the other agent's records are kept rather than routed through a declaration, so the sweep removes none of them",
+
+	// niwa wait finds the session it acts on from the session-id variable
+	// one agent's launch declaration names (CLAUDE_CODE_SESSION_ID).
+	"wait.go": "binds niwa wait to the calling session through the session-id variable one agent's harness sets (CLAUDE_CODE_SESSION_ID), read from that agent's launch declaration (Lineage.ParentSessionEnv); the other agent's sessions don't set it, so they are refused unbound-session rather than routed through a declaration",
 }
 
 // TestNoUnreviewedAgentNamingInThisPackage is the completeness guard, and it is

@@ -136,13 +136,17 @@ func TestRetaskInterruptBusy(t *testing.T) {
 	}
 }
 
-func TestRetaskInterruptStillRefusesAwaitingInput(t *testing.T) {
+// A worker waiting on a person is declined, not refused, with or without
+// --interrupt: the flag changes nothing for it.
+func TestRetaskInterruptAppliesToAwaitingInput(t *testing.T) {
 	rf := newRetaskFixture(t, nil)
 	writeJob(t, rf, map[string]any{"sessionId": resumeTestSessionID, "state": "working", "tempo": "active", "needs": "an answer", "respawnFlags": recordRespawn(rf.rec)})
-	rf.before = rf.storeBytes(t)
-	_, _, err := rf.runInterrupt(t, resumeTestInstance, retaskTestPrompt)
-	assertRefusal(t, err, resumeTestInstance, retaskAwaitingInput)
-	rf.assertNoAction(t)
+	if _, stderr, err := rf.runInterrupt(t, resumeTestInstance, retaskTestPrompt); err != nil {
+		t.Fatalf("retask --interrupt of a waiting worker: %v\n%s", err, stderr)
+	}
+	if s, r, w := actionCount(rf.stubCalls(t)); s != 1 || r != 0 || w != 1 {
+		t.Errorf("%d stop, %d rm and %d wake calls, want 1, 0 and 1", s, r, w)
+	}
 }
 
 func TestRetaskInterruptStillChecksOptionsFirst(t *testing.T) {

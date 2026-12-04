@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -64,6 +65,9 @@ session stopped. A session that is already stopped is a success with no stop
 issued. A session whose agent isn't Claude, whose state can't be read, or
 whose short id Claude Code lists for another session is refused before any
 stop runs.
+
+A session that set a hold with niwa wait set keeps it: stop reports the hold
+and leaves it, since a stop answers nothing.
 
 --json prints one niwa.stop/v1 document on success and one niwa.refusal/v1
 document on a refusal.`,
@@ -148,6 +152,9 @@ func stopCommand(ctx context.Context, out io.Writer, jsonOut bool, args []string
 	}
 
 	session := sessionIdentity(c)
+	// A stop answers nothing, so a hold is reported and left where it is.
+	hold := sessionHold(c.WorkspaceRoot, c.SessionID)
+	session.HeldForPerson = hold
 	if jsonOut {
 		return clidoc.Encode(out, stopDoc{
 			Schema:     clidoc.KindStop,
@@ -160,6 +167,10 @@ func stopCommand(ctx context.Context, out io.Writer, jsonOut bool, args []string
 		fmt.Fprintf(out, "niwa: stopped session %s (short id %s); it was %s\n", session.SessionID, session.ShortID, res.PriorState)
 	} else {
 		fmt.Fprintf(out, "niwa: session %s (short id %s) was already stopped; no stop was issued\n", session.SessionID, session.ShortID)
+	}
+	if hold != nil {
+		fmt.Fprintf(out, "niwa: the session is held for a person: %s. The stop left the hold in place. %s\n",
+			holdPhrase(c.WorkspaceRoot, c.SessionID, hold, time.Now()), holdLiftText(c.SessionID))
 	}
 	return nil
 }

@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: cannot retask "rs+work-0123abcd": held-for-person: the session set a hold at 2026-01-02T03:04:05Z (<age> ago): "need the API key". The session lifts it with niwa wait clear; a person answers it with claude attach 11111111, or lifts it with niwa wait clear --session 11111111-2222-4333-8444-555555555555.

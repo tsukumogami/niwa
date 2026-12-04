@@ -246,7 +246,6 @@ func TestRetaskClassifyRefusals(t *testing.T) {
 	idle := observeJobBody(`"state":"done","tempo":"idle"`)
 	busy := observeJobBody(`"state":"working","tempo":"active"`)
 	needs := observeJobBody(`"state":"done","tempo":"idle","needs":"an answer"`)
-	blocked := observeJobBody(`"state":"blocked","tempo":"idle"`)
 	unknown := observeJobBody(`"state":"done"`)
 	listed := func(id string, pid int, status string) claudeSessionRow {
 		return claudeSessionRow{ID: id, SessionID: sid, PID: pid, Status: status}
@@ -300,41 +299,11 @@ func TestRetaskClassifyRefusals(t *testing.T) {
 			detail: fmt.Sprintf("Claude Code lists session %s under a short id other than the mapped %s", sid, short),
 		},
 		{
-			name:   "awaiting input before an unknown status",
-			rows:   []claudeSessionRow{listed(short, 42, "waiting")},
-			job:    needs,
-			state:  retaskAwaitingInput,
-			detail: fmt.Sprintf("session %s is waiting for an answer; attach to it with claude attach %s", sid, short),
-		},
-		{
-			name:   "attached",
-			rows:   []claudeSessionRow{listed(short, 42, "")},
-			job:    blocked,
-			state:  retaskAwaitingInput,
-			detail: fmt.Sprintf("session %s is waiting for an answer; attach to it with claude attach %s", sid, short),
-		},
-		{
 			name:   "unknown status before busy",
 			rows:   []claudeSessionRow{listed(short, 42, "compacting")},
 			job:    busy,
 			state:  retaskStateUnknown,
 			detail: fmt.Sprintf("Claude Code reports session %s as %s, which retask doesn't act on", sid, `"compacting"`),
-		},
-		{
-			// Claude Code lists a session waiting on a person's answer as
-			// waiting, whatever its job state says.
-			name:   "a waiting row is awaiting input",
-			rows:   []claudeSessionRow{listed(short, 42, "waiting")},
-			job:    busy,
-			state:  retaskAwaitingInput,
-			detail: fmt.Sprintf("session %s is waiting for an answer; attach to it with claude attach %s", sid, short),
-		},
-		{
-			name:   "a waiting row with an idle job state is awaiting input",
-			rows:   []claudeSessionRow{listed(short, 42, "waiting")},
-			job:    idle,
-			state:  retaskAwaitingInput,
-			detail: fmt.Sprintf("session %s is waiting for an answer; attach to it with claude attach %s", sid, short),
 		},
 		{
 			name:   "a job state that doesn't read as idle",
@@ -397,12 +366,15 @@ func TestRetaskClassifyRefusals(t *testing.T) {
 	}
 }
 
-// TestRetaskClassifyActedStates checks the three states retask acts on still
-// come out of classify.
+// TestRetaskClassifyActedStates checks the states retask acts on come out of
+// classify, a worker waiting on a person among them: it is declined, never
+// refused.
 func TestRetaskClassifyActedStates(t *testing.T) {
 	sid, short := observeTestSID, observeTestShort
 	idle := observeJobBody(`"state":"done","tempo":"idle"`)
 	busy := observeJobBody(`"state":"working","tempo":"active"`)
+	needs := observeJobBody(`"state":"done","tempo":"idle","needs":"an answer"`)
+	blocked := observeJobBody(`"state":"blocked","tempo":"idle"`)
 	cases := []struct {
 		name      string
 		row       claudeSessionRow
@@ -414,6 +386,11 @@ func TestRetaskClassifyActedStates(t *testing.T) {
 		{"busy by the listing status with --interrupt", claudeSessionRow{ID: short, SessionID: sid, Status: "busy"}, idle, true, liveBusy},
 		{"idle with a process", claudeSessionRow{ID: short, SessionID: sid, PID: 42, Status: "idle"}, idle, false, liveIdle},
 		{"stopped with an entry", claudeSessionRow{ID: short, SessionID: sid}, idle, false, stoppedWithEntry},
+		{"a job state with needs", claudeSessionRow{ID: short, SessionID: sid, PID: 42}, needs, false, liveWaiting},
+		{"a job state that reads blocked", claudeSessionRow{ID: short, SessionID: sid, PID: 42}, blocked, false, liveWaiting},
+		{"a waiting row with a busy job state", claudeSessionRow{ID: short, SessionID: sid, PID: 42, Status: "waiting"}, busy, false, liveWaiting},
+		{"a waiting row with an idle job state", claudeSessionRow{ID: short, SessionID: sid, PID: 42, Status: "waiting"}, idle, false, liveWaiting},
+		{"needs on a stopped worker", claudeSessionRow{ID: short, SessionID: sid}, needs, false, stoppedWithEntry},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -503,6 +480,11 @@ func TestWaitSessionStopped(t *testing.T) {
 		wantCalls int // 0 checks at least two calls
 	}{
 		{"settled", []listAnswer{running, settled}, time.Minute, waitSettled, 2},
+		// The stop command and the job state can read stopped while the
+		// listing still shows the session's pid. The settle reads only the
+		// listing, so it keeps waiting until the pid is gone: a wake sent in
+		// that gap would start a copy instead of waking the session.
+		{"pid still live after the stop reads stopped", []listAnswer{running, running, running, settled}, time.Minute, waitSettled, 4},
 		{"gone", []listAnswer{running, gone}, time.Minute, waitGone, 2},
 		{"short id changed", []listAnswer{running, moved}, time.Minute, waitGone, 2},
 		{"listing error then settled", []listAnswer{failed, settled}, time.Minute, waitSettled, 2},
