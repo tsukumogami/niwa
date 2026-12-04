@@ -756,6 +756,10 @@ func TestCheckReviewSavedOptions(t *testing.T) {
 		{"no_settings_doc", []string{"--name", "watch_acme_widget_7"}, false, "", false},
 		{"model", []string{"--model", "claude-opus-4-7", "--name", "watch_acme_widget_7", "--strict-mcp-config", "--settings", doc}, true, "", false},
 		{"model_joined", []string{"--model=opus", "--name", "watch_acme_widget_7", "--settings", doc}, false, "", false},
+		// The shape Claude Code saves for a background job launched with
+		// --model: the option and its value as two elements, after --name
+		// and --settings.
+		{"model_saved_pair", []string{"--name", "watch_acme_widget_7", "--settings", doc, "--model", "opus"}, false, "", false},
 
 		// Refused.
 		{"strict_missing_sandboxed", []string{"--name", "watch_acme_widget_7", "--settings", doc}, true, "--strict-mcp-config", true},
@@ -780,6 +784,7 @@ func TestCheckReviewSavedOptions(t *testing.T) {
 		{"name_missing_value", []string{"--name"}, false, "--name", true},
 		{"model_value_is_a_flag", []string{"--model", "--permission-mode", "bypassPermissions"}, false, "--model", true},
 		{"model_missing_value", []string{"--model"}, false, "--model", true},
+		{"unknown_after_model", []string{"--name", "watch_acme_widget_7", "--model", "opus", "--foo"}, false, "--foo", true},
 		{"positional", []string{"--name", "x", "stray-" + secret}, false, "", true},
 		{"short_flag", []string{"-p", secret}, false, "", true},
 	}

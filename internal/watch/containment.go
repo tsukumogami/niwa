@@ -1000,9 +1000,12 @@ func parseSettingsManifest(s string) (settingsManifest, error) {
 // are not on it; CheckReviewSavedOptions checks them.
 //
 // --model is the review's main-loop model, which the stage passes when the
-// machine's dispatch_model names one. Claude Code saves a launch's --model
-// with its job, as it does for a dispatched worker, and re-applying it keeps
-// a continued review on the model it started with; it widens nothing the
+// machine's dispatch_model names one. It takes a value, so the value is never
+// read as an option name. The record behind it is the one Claude Code keeps
+// for a background job launched with --model, which saves the option and its
+// value as two elements; a review stage is launched the same way. A recorded
+// review-stage launch with --model is still owed (#673). Re-applying it keeps
+// a continued review on the model it started with and widens nothing the
 // review may do.
 var harmlessSavedOptions = map[string]bool{
 	"--name":  true,
