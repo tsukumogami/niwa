@@ -73,18 +73,40 @@ and refused. A launch record with no model is checked against the model the
 transcript shows the session first ran on: the saved --model must be that id
 or its alias (opus for claude-opus-...).
 
-A person's prompt is never answered by retask. It refuses with
-awaiting-input, naming claude attach, before it wakes anything and under
-every flag, a worker whose transcript ends on an AskUserQuestion or
-ExitPlanMode call with no answer, or on any other unanswered call that no
-stop note of niwa's names (a permission prompt leaves only the call); one
-niwa stopped while it was waiting for an answer or attached; one whose job
-state or listing reads as waiting; and one whose koto workflows hold a
-question for a person, or whose questions can't be read. It checks before
-any stop and again once a live worker's stop settles, so a prompt raised in
-between refuses too and leaves the worker stopped. Don't resume such a
-worker by hand with claude --bg --resume: Claude Code records the prompt as
-interrupted and the worker carries on without the person's answer.
+A worker waiting on a person isn't refused. One blocked on a permission
+prompt, with an AskUserQuestion or ExitPlanMode call still open, or whose job
+state or listing reads as waiting, is stopped without --interrupt, settled and
+woken like any other. Retask never approves, denies or answers a call: nothing
+it does lets a call run, and Claude Code records each call still open as
+interrupted when the session resumes, so the worst a retask does is cancel one.
+
+Once the stop settles, retask reads the transcript again and puts a fixed
+block ahead of your prompt. It names each call that was open, under one of two
+headings. "Declined while waiting for approval (not run)" is a call that was
+waiting on a person and never ran. "Cut while running (may have partly run;
+check the state before any repeat)" is a call that was running when the stop
+landed, or one retask can't show was waiting. The block says the calls were
+declined and not answered, tells the worker not to run them again as written,
+and fences each call's input as data copied from the transcript. Your prompt
+follows the block unchanged; with nothing declined, the worker's task is your
+prompt byte for byte. The block takes up to 4096 bytes of the one argument the
+task travels in, so a prompt can be that much shorter. The result says how
+many calls were declined, by tool and label and never by input.
+
+What retask can't read costs names, not the wake. A transcript that can't be
+read after the stop gets the worker woken with a line in the block saying calls
+it declined may not be named, a stop note that can't be read only drops one
+reason to label a call waiting, and retask no longer reads koto questions.
+
+A worker that truly can't move until a person answers says so itself: run
+inside the session, "niwa wait set --reason <text>" records a hold, and retask
+refuses that worker with held-for-person, before any stop and again after a
+stop settles (leaving it stopped), quoting the reason, how long ago it was set,
+and both ways to lift it: "niwa wait clear" from the session, or "niwa wait
+clear --session <id>" from a terminal outside any session. A hold record that
+can't be read refuses the same way. A worker that other live sessions were
+dispatched by can't hold. niwa stop and niwa resume keep a hold; reap and
+destroy remove it with the session.
 
 A worker whose job entry or instance is gone is niwa resume's: retask refuses
 it and names niwa resume. Retask also refuses, before it stops anything, a
@@ -98,15 +120,15 @@ command acting on the instance. Every refusal names one stable state word.
 returns for example: retask stops the turn instead of refusing the worker as
 busy, then settles, wakes and checks it exactly as it does an idle worker.
 Whatever the stopped turn was doing is cut off; the stop note names the call
-it cut, so the next retask wakes the worker. A worker waiting for a person is
-still refused.
+it cut, so the next retask wakes the worker.
 
 --json prints one niwa.retask/v1 document on a delivered retask and one
 niwa.refusal/v1 document on a refusal, whose reason is the state word.
 Standard error and the exit code are the same with or without it.
 
 The prompt appears in the process table and in Claude Code's transcripts, so
-it must not carry secrets.`,
+it must not carry secrets. A declined call's input rides the same argument, up
+to 512 bytes of it per call, so the block can carry what the call held.`,
 	Args: usageRefusingArgs(verbRetask, retaskJSONFlag, cobra.ExactArgs(2)),
 	RunE: runRetask,
 }
@@ -1279,8 +1301,7 @@ func (r *retaskRun) stoppedNote() string {
 
 // copyStartedNote is what a removed copy leaves: the worker itself wasn't
 // continued, so it is stopped, and retask wakes a stopped worker in place.
-// Resuming it by hand with claude --bg --resume would skip the person-prompt
-// guard.
+// Resuming it with claude --bg --resume instead would skip retask's checks.
 func (r *retaskRun) copyStartedNote() string {
 	note := fmt.Sprintf("The worker itself is left stopped; niwa retask %s <prompt> wakes it in place.", shellToken(r.target))
 	if r.v.Mapping != nil && r.v.Mapping.KeepAlive {
