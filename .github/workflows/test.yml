@@ -13,6 +13,9 @@ on:
       - '.tsuku-recipes/**'
   pull_request:
     branches: [main]
+    # ready_for_review starts the macOS jobs below when a draft is marked
+    # ready; a draft's own runs stay Linux-only.
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - '**/*.go'
       - 'go.mod'
@@ -30,38 +33,41 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request cancels the run still going for the older
+# one, macOS shards included. Pushes to main group by run id, so nothing
+# cancels them.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
-    # The unit suite runs on both platforms. niwa reads process state and
-    # compares filesystem paths, and both differ enough between Linux and
-    # Darwin that a Linux-only matrix let macOS-specific breakage sit
-    # undetected: /var is a symlink to /private/var on macOS, so paths the
-    # code resolves stopped matching paths it did not, and the /proc-only
-    # start-time probe silently degraded to "assume alive", disabling
-    # PID-recycle detection. Both were invisible to CI and loud on every
-    # macOS developer's machine.
+    # The unit and functional suites run on both platforms: Linux in this
+    # job, macOS in the macos-unit and macos-functional jobs below. niwa
+    # reads process state and compares filesystem paths, and both differ
+    # enough between Linux and Darwin that a Linux-only matrix let
+    # macOS-specific breakage sit undetected: /var is a symlink to
+    # /private/var on macOS, so paths the code resolves stopped matching
+    # paths it did not, and the /proc-only start-time probe silently
+    # degraded to "assume alive", disabling PID-recycle detection. Both were
+    # invisible to CI and loud on every macOS developer's machine.
     #
-    # The functional suite also runs on both, inside the same sentinels,
-    # snapshot and checkout tripwire. The other steps below the unit suite
-    # stay Linux-only, each for its own reason -- see the comment on each.
-    # fail-fast is off so one platform's failure does not hide the other's
-    # result, which is the whole point of testing two platforms.
+    # The other steps below the unit suite stay Linux-only, each for its own
+    # reason -- see the comment on each. The matrix holds one entry so the
+    # check keeps its "Test (ubuntu-latest)" name.
     #
-    # Pull requests run only the Linux leg, draft or not. Hosted macOS
-    # runners are scarce, so macOS legs on pull requests queued behind each
-    # other and held up unrelated work. macOS is checked after merge instead:
-    # the push to main runs both legs on the same paths, which is what keeps
-    # the Darwin breakage above from going unnoticed.
+    # Every pull request runs this job, draft or not. A ready pull request
+    # and the push to main also run the macOS jobs. Run as one job, the
+    # macOS suites took about 35 minutes against about 14 for this one, so
+    # they are sliced into shards that each finish inside this job's time,
+    # and a ready pull request waits no longer than Linux makes it wait. A
+    # draft runs Linux only and spends no macOS time.
     name: Test
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
+        os: [ubuntu-latest]
 
     steps:
       - name: Checkout
@@ -106,18 +112,10 @@ jobs:
 
       # Worth running on both: vet type-checks the files selected by the
       # current GOOS, so the darwin build-tagged sources are only ever checked
-      # by the macOS job.
+      # by the macos-unit job.
       # Copied into .claude/shirabe-extensions/work-on.md (the /work-on verification map), with any deliberate differences noted there; change both together.
       - name: Vet
         run: go vet ./...
-
-      # -race on both platforms. The package-level state `niwa dispatch` used
-      # to mutate raced under concurrent dispatch and went unnoticed because
-      # nothing ran the detector; keeping it in the gate is what stops that
-      # recurring.
-      - name: Test
-        if: matrix.os != 'ubuntu-latest'
-        run: go test -race -timeout 20m ./...
 
       # The functional suite runs with HOME and XDG_STATE_HOME pointing at two
       # directories that don't exist, on both platforms, and on Linux the unit
@@ -130,8 +128,9 @@ jobs:
       # for Go's telemetry files; niwa's own config directory must not appear
       # there either. On Linux that keeps the toolchain out of HOME entirely.
       # On macOS Go keeps its telemetry under HOME whatever XDG_CONFIG_HOME
-      # says, so the macOS check allows that one directory (see the step).
-      # macOS's unit suite runs the plain step above. The Infisical CLI is
+      # says, so the macOS check allows that one directory (see the step in
+      # macos-functional). macOS's unit suite runs without the sentinels, in
+      # the macos-unit job. The Infisical CLI is
       # only installed further down, so no infisical binary is on PATH here;
       # the step checks that.
       - name: Point HOME and XDG_STATE_HOME at sentinels
@@ -149,6 +148,10 @@ jobs:
             echo "SENTINEL_CONFIG=$RUNNER_TEMP/scratch-config"
           } >> "$GITHUB_ENV"
 
+      # -race on both platforms. The package-level state `niwa dispatch` used
+      # to mutate raced under concurrent dispatch and went unnoticed because
+      # nothing ran the detector; keeping it in the gate is what stops that
+      # recurring.
       # Copied into .claude/shirabe-extensions/work-on.md (the /work-on verification map), with any deliberate differences noted there; change both together.
       - name: Test (sentinel HOME)
         if: matrix.os == 'ubuntu-latest'
@@ -165,7 +168,8 @@ jobs:
           echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           git status --porcelain > /tmp/repo-status-before.txt
 
-      # Both platforms, under the sentinels above. The suite drives real git,
+      # Both platforms, under the sentinels above (macOS in the
+      # macos-functional job, in shards). The suite drives real git,
       # BSD and GNU userland and the platform's path canonicalization, so a
       # regression on one platform is invisible from the other.
       # Copied into .claude/shirabe-extensions/work-on.md (the /work-on verification map), with any deliberate differences noted there; change both together.
@@ -183,40 +187,6 @@ jobs:
             fi
           done
           echo "OK: neither sentinel directory exists, and nothing wrote niwa config"
-
-      # The same check on macOS, with one allowance. Go keeps its telemetry
-      # under os.UserConfigDir, which on macOS is $HOME/Library/Application
-      # Support and ignores XDG_CONFIG_HOME, and GOTELEMETRY=off in the
-      # environment doesn't stop it: run with HOME at an empty directory,
-      # `go list` creates Library/Application Support/go/telemetry there and
-      # nothing else. So the sentinel HOME may hold that path and its parents,
-      # and anything else in it fails the step, as does the XDG_STATE_HOME
-      # sentinel or niwa's config directory appearing at all.
-      - name: Verify the suite left the sentinels alone (macOS)
-        if: always() && matrix.os == 'macos-latest' && env.SENTINEL_HOME != ''
-        run: |
-          for d in "$SENTINEL_STATE" "$SENTINEL_CONFIG/niwa"; do
-            if [ -e "$d" ]; then
-              find "$d" -maxdepth 4 | head -50
-              echo "::error::$d exists: something wrote under XDG_STATE_HOME or niwa's config directory instead of its own sandbox"
-              exit 1
-            fi
-          done
-          if [ -e "$SENTINEL_HOME" ]; then
-            go_dir="$SENTINEL_HOME/Library/Application Support/go"
-            stray=$(find "$SENTINEL_HOME" -mindepth 1 \
-              ! -path "$SENTINEL_HOME/Library" \
-              ! -path "$SENTINEL_HOME/Library/Application Support" \
-              ! -path "$go_dir" \
-              ! -path "$go_dir/telemetry" \
-              ! -path "$go_dir/telemetry/*")
-            if [ -n "$stray" ]; then
-              printf '%s\n' "$stray" | head -50
-              echo "::error::$SENTINEL_HOME holds more than Go's telemetry directory: something wrote under HOME instead of its own sandbox"
-              exit 1
-            fi
-          fi
-          echo "OK: the sentinel HOME holds nothing but Go's telemetry directory, the XDG_STATE_HOME sentinel doesn't exist, and nothing wrote niwa config"
 
       # The tripwire. The suite allocates its sandboxes outside the checkout, so
       # a run that moved HEAD or dirtied the working tree reached something it
@@ -365,3 +335,189 @@ jobs:
             fi
           done
           echo "OK: tsuku install/remove cycle completed successfully"
+
+  # The unit suite on macOS, in three shards. internal/cli takes most of the
+  # time (about 12 of the 13 minutes the whole suite took in one job), so its
+  # tests are split in two by name and every other package runs in the third
+  # shard. Membership is worked out at run time: `go test -list` gives
+  # internal/cli's tests, sorted, and a shard takes those whose index modulo
+  # 2 is its own, so a test added later lands in exactly one shard without
+  # touching this file. The third shard runs `go list ./...` minus
+  # internal/cli. Each shard prints what it ran out of the total.
+  macos-unit:
+    name: Test (macOS unit, ${{ matrix.part }})
+    if: github.event_name == 'push' || github.event.pull_request.draft == false
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: internal/cli 1 of 2
+            cli_index: '0'
+          - part: internal/cli 2 of 2
+            cli_index: '1'
+          - part: other packages
+            cli_index: ''
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5  # v6.2.0
+        with:
+          go-version-file: 'go.mod'
+          cache-dependency-path: go.sum
+
+      # vet checks the darwin build-tagged sources only here; one shard is
+      # enough.
+      - name: Vet
+        if: matrix.cli_index == ''
+        run: go vet ./...
+
+      - name: Test
+        env:
+          CLI_INDEX: ${{ matrix.cli_index }}
+        run: |
+          set -euo pipefail
+          cli_pkg=$(go list ./internal/cli)
+          if [ -n "$CLI_INDEX" ]; then
+            go test -race -list '.*' ./internal/cli > "$RUNNER_TEMP/cli-list.txt"
+            grep -E '^(Test|Example|Fuzz)' "$RUNNER_TEMP/cli-list.txt" | LC_ALL=C sort > "$RUNNER_TEMP/cli-all.txt"
+            awk -v k="$CLI_INDEX" '(NR - 1) % 2 == k' "$RUNNER_TEMP/cli-all.txt" > "$RUNNER_TEMP/cli-mine.txt"
+            total=$(wc -l < "$RUNNER_TEMP/cli-all.txt" | tr -d ' ')
+            count=$(wc -l < "$RUNNER_TEMP/cli-mine.txt" | tr -d ' ')
+            echo "$cli_pkg: this shard runs $count of $total top-level tests"
+            if [ "$count" -eq 0 ]; then
+              echo "::error::this shard picked no internal/cli tests"
+              exit 1
+            fi
+            go test -race -timeout 20m -run "^($(paste -s -d '|' "$RUNNER_TEMP/cli-mine.txt"))\$" ./internal/cli
+          else
+            go list ./... > "$RUNNER_TEMP/pkgs-all.txt"
+            grep -v -x -F "$cli_pkg" "$RUNNER_TEMP/pkgs-all.txt" > "$RUNNER_TEMP/pkgs-mine.txt"
+            total=$(wc -l < "$RUNNER_TEMP/pkgs-all.txt" | tr -d ' ')
+            count=$(wc -l < "$RUNNER_TEMP/pkgs-mine.txt" | tr -d ' ')
+            echo "this shard runs $count of $total packages (all but $cli_pkg)"
+            xargs go test -race -timeout 20m < "$RUNNER_TEMP/pkgs-mine.txt"
+          fi
+
+  # The functional suite on macOS, in four shards, under the same sentinels,
+  # snapshot and checkout tripwire as the Linux job. Membership is worked out
+  # at run time: the feature files under test/functional/features, sorted,
+  # and a shard takes those whose index modulo 4 is its own, passed to the
+  # suite through NIWA_TEST_PATHS. Every feature lands in exactly one shard,
+  # a feature added later included, and each shard prints what it ran out of
+  # the total. The package's plain Go tests run in every shard; they take
+  # seconds.
+  macos-functional:
+    name: Test (macOS functional, ${{ matrix.shard }} of 4)
+    if: github.event_name == 'push' || github.event.pull_request.draft == false
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5  # v6.2.0
+        with:
+          go-version-file: 'go.mod'
+          cache-dependency-path: go.sum
+
+      # The same sentinels as the Linux job; see the comment there.
+      - name: Point HOME and XDG_STATE_HOME at sentinels
+        run: |
+          {
+            echo "GOCACHE=$(go env GOCACHE)"
+            echo "GOMODCACHE=$(go env GOMODCACHE)"
+            echo "GOPATH=$(go env GOPATH)"
+            echo "SENTINEL_HOME=$RUNNER_TEMP/sentinel-home"
+            echo "SENTINEL_STATE=$RUNNER_TEMP/sentinel-state"
+            echo "SENTINEL_CONFIG=$RUNNER_TEMP/scratch-config"
+          } >> "$GITHUB_ENV"
+
+      - name: Pick this shard's features
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          find test/functional/features -name '*.feature' | LC_ALL=C sort > "$RUNNER_TEMP/features-all.txt"
+          awk -v k="$SHARD" '(NR - 1) % 4 == k - 1' "$RUNNER_TEMP/features-all.txt" | sed 's#^test/functional/##' > "$RUNNER_TEMP/features-mine.txt"
+          total=$(wc -l < "$RUNNER_TEMP/features-all.txt" | tr -d ' ')
+          count=$(wc -l < "$RUNNER_TEMP/features-mine.txt" | tr -d ' ')
+          echo "this shard runs $count of $total feature files:"
+          cat "$RUNNER_TEMP/features-mine.txt"
+          if [ "$count" -eq 0 ]; then
+            echo "::error::this shard picked no feature files"
+            exit 1
+          fi
+          echo "NIWA_TEST_PATHS=$(paste -s -d : "$RUNNER_TEMP/features-mine.txt")" >> "$GITHUB_ENV"
+
+      - name: Snapshot repository state
+        id: repo-before
+        run: |
+          echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          git status --porcelain > /tmp/repo-status-before.txt
+
+      - name: Functional tests
+        run: HOME="$SENTINEL_HOME" XDG_STATE_HOME="$SENTINEL_STATE" XDG_CONFIG_HOME="$SENTINEL_CONFIG" make test-functional
+
+      # The Linux job's sentinel check, with one allowance. Go keeps its
+      # telemetry under os.UserConfigDir, which on macOS is
+      # $HOME/Library/Application Support and ignores XDG_CONFIG_HOME, and
+      # GOTELEMETRY=off in the environment doesn't stop it: run with HOME at
+      # an empty directory, `go list` creates Library/Application
+      # Support/go/telemetry there and nothing else. So the sentinel HOME may
+      # hold that path and its parents, and anything else in it fails the
+      # step, as does the XDG_STATE_HOME sentinel or niwa's config directory
+      # appearing at all.
+      - name: Verify the suite left the sentinels alone (macOS)
+        if: always() && env.SENTINEL_HOME != ''
+        run: |
+          for d in "$SENTINEL_STATE" "$SENTINEL_CONFIG/niwa"; do
+            if [ -e "$d" ]; then
+              find "$d" -maxdepth 4 | head -50
+              echo "::error::$d exists: something wrote under XDG_STATE_HOME or niwa's config directory instead of its own sandbox"
+              exit 1
+            fi
+          done
+          if [ -e "$SENTINEL_HOME" ]; then
+            go_dir="$SENTINEL_HOME/Library/Application Support/go"
+            stray=$(find "$SENTINEL_HOME" -mindepth 1 \
+              ! -path "$SENTINEL_HOME/Library" \
+              ! -path "$SENTINEL_HOME/Library/Application Support" \
+              ! -path "$go_dir" \
+              ! -path "$go_dir/telemetry" \
+              ! -path "$go_dir/telemetry/*")
+            if [ -n "$stray" ]; then
+              printf '%s\n' "$stray" | head -50
+              echo "::error::$SENTINEL_HOME holds more than Go's telemetry directory: something wrote under HOME instead of its own sandbox"
+              exit 1
+            fi
+          fi
+          echo "OK: the sentinel HOME holds nothing but Go's telemetry directory, the XDG_STATE_HOME sentinel doesn't exist, and nothing wrote niwa config"
+
+      # The Linux job's tripwire; see the comment there.
+      - name: Verify the suite left the checkout alone
+        if: always() && steps.repo-before.outcome == 'success'
+        run: |
+          after_head=$(git rev-parse HEAD)
+          if [ "$after_head" != "${{ steps.repo-before.outputs.head }}" ]; then
+            echo "::error::The test run moved HEAD from ${{ steps.repo-before.outputs.head }} to $after_head. A test reached the real repository."
+            exit 1
+          fi
+          git status --porcelain > /tmp/repo-status-after.txt
+          if ! diff -u /tmp/repo-status-before.txt /tmp/repo-status-after.txt; then
+            echo "::error::The test run modified the checkout. A test wrote outside its sandbox."
+            exit 1
+          fi
+          echo "OK: HEAD unchanged and the working tree is as the suite found it"
