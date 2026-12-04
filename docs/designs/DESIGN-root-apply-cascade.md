@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Accepted
+status: Planned
 problem: |
   A plain `niwa apply` at a workspace root refreshes the root-managed config
   and then re-converges every instance beneath the root, including instances
@@ -41,7 +41,7 @@ rationale: |
 
 ## Status
 
-Accepted
+Planned
 
 ## Context and Problem Statement
 
