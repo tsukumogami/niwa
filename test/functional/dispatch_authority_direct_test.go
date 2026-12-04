@@ -45,6 +45,9 @@ func TestDispatchAuthorityRefusalExitsNonZeroDirect(t *testing.T) {
 	if err := writeFakeInfisical(sharedBinDir); err != nil {
 		t.Fatal(err)
 	}
+	if err := writeFakeKoto(sharedBinDir); err != nil {
+		t.Fatal(err)
+	}
 	gs, err := newLocalGitServer(filepath.Join(sandbox, "gitserver"))
 	if err != nil {
 		t.Fatal(err)

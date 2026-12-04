@@ -341,6 +341,9 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 		if err := writeFakeInfisical(sharedBinDir); err != nil {
 			return ctx, err
 		}
+		if err := writeFakeKoto(sharedBinDir); err != nil {
+			return ctx, err
+		}
 
 		// workspaceRoot must live outside any existing niwa instance tree so that
 		// niwa init's CheckInitConflicts check does not fire when the developer's

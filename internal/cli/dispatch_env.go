@@ -84,6 +84,17 @@ type launchEnvShape struct {
 	// environment and the settings env alike, after every other entry. Empty,
 	// it changes nothing.
 	PathPrefix []string
+	// KotoDispatcher makes KOTO_DISPATCHER_ANCHOR and KOTO_DISPATCHER_PREFIX
+	// niwa's own: an inherited value of either is removed, a passthrough
+	// declaration of either included, and DispatcherAnchor and
+	// DispatcherPrefix are set in both halves when they have koto's shape.
+	// Dispatch sets it with the dispatching session's values, and resume and
+	// a retask's wake set it with none, then put back what the launch record
+	// holds. A launch that leaves it false (a watch review) shapes the two
+	// names like any other.
+	KotoDispatcher   bool
+	DispatcherAnchor string
+	DispatcherPrefix string
 }
 
 // composeLaunchPath is the worker's PATH under an --environment: dirs joined
@@ -230,6 +241,10 @@ func shapeLaunchEnv(base []string, shape launchEnvShape) ([]string, launchEnv) {
 	for n := range shape.ProfileEnv {
 		drop[n] = true
 	}
+	if shape.KotoDispatcher {
+		drop[config.KotoDispatcherAnchorEnv] = true
+		drop[config.KotoDispatcherPrefixEnv] = true
+	}
 	// A caller's PATH directories replace the inherited PATH with the
 	// composed one, which is appended last. The base is read before PATH is
 	// dropped from the copy.
@@ -280,6 +295,15 @@ func shapeLaunchEnv(base []string, shape launchEnvShape) ([]string, launchEnv) {
 	if lineage.ValidPurpose(shape.Purpose) {
 		proc = append(proc, config.DispatchPurposeEnv+"="+shape.Purpose)
 		env.Set(config.DispatchPurposeEnv, shape.Purpose)
+	}
+	if shape.KotoDispatcher && config.ValidKotoSessionName(shape.DispatcherAnchor) {
+		proc = append(proc, config.KotoDispatcherAnchorEnv+"="+shape.DispatcherAnchor)
+		env.Set(config.KotoDispatcherAnchorEnv, shape.DispatcherAnchor)
+		// A prefix only means something beside the anchor it locates.
+		if config.ValidKotoWorkspacePrefix(shape.DispatcherPrefix) {
+			proc = append(proc, config.KotoDispatcherPrefixEnv+"="+shape.DispatcherPrefix)
+			env.Set(config.KotoDispatcherPrefixEnv, shape.DispatcherPrefix)
+		}
 	}
 	if config.ValidProfileName(shape.Profile) {
 		names := make([]string, 0, len(shape.ProfileEnv))
