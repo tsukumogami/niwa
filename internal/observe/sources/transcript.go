@@ -136,6 +136,40 @@ func turnEnd(tail []byte) TurnEnd {
 	return TurnEndNotClean
 }
 
+// cwdLine is the part of a transcript line ReadLastCwd decodes.
+type cwdLine struct {
+	IsSidechain bool   `json:"isSidechain"`
+	Cwd         string `json:"cwd"`
+}
+
+// ReadLastCwd reads the last TailBytes of the transcript at path and returns
+// the working directory its last line not written by a subagent records:
+// where the session was running when it last wrote. It returns "" when no
+// such line in the tail carries one. The file is opened as ReadTurnEnd opens
+// it. The value is the transcript's, so a caller checks it before using it.
+func ReadLastCwd(path string) (string, error) {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return "", errors.New("the transcript path is not absolute and clean")
+	}
+	tail, err := readTail(path, TailBytes, "the transcript")
+	if err != nil {
+		return "", err
+	}
+	lines := bytes.Split(tail, []byte("\n"))
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := bytes.TrimSpace(lines[i])
+		if len(line) == 0 {
+			continue
+		}
+		var l cwdLine
+		if json.Unmarshal(line, &l) != nil || l.IsSidechain || l.Cwd == "" {
+			continue
+		}
+		return l.Cwd, nil
+	}
+	return "", nil
+}
+
 // readTail returns the last max bytes of path, starting at a line boundary:
 // when the read starts mid-file, the partial line before the first newline is
 // dropped. what names the file in errors. An error opening a file that
