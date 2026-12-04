@@ -60,10 +60,16 @@ in place, with no stop: one niwa stop or an earlier retask left stopped, and
 one that stopped with a question it asked in its last turn, which the prompt
 then answers (--json reports open_ask, never the question). It writes a stop
 note under .niwa-launch/stop-notes/ naming the tool calls left unanswered,
-stops a live worker, waits until Claude Code shows the stop settled, and wakes
+stops a live worker, waits until Claude Code shows the stop settled (the
+listing shows no process and the job state reads done or stopped), and wakes
 the session with
 "claude --bg --resume <session id> -- <prompt>" from the instance, with no
 other argument, so Claude Code re-applies the options it saved with the job.
+The wake's environment carries ANTHROPIC_MODEL set to the saved --model, which
+a copy Claude Code might start takes its model from; a session saved with no
+--model is woken without the caller's own ANTHROPIC_MODEL, and one whose saved
+--model can't be carried is refused as options-drift before any stop. A worker retask
+stopped earlier that reads busy with no process is woken like a stopped one.
 It then checks from Claude Code's listing that the same session is running,
 removes a copy the wake started instead, checks the options Claude Code saved
 for the woken session against the launch record again (the model included),
@@ -121,6 +127,13 @@ returns for example: retask stops the turn instead of refusing the worker as
 busy, then settles, wakes and checks it exactly as it does an idle worker.
 Whatever the stopped turn was doing is cut off; the stop note names the call
 it cut, so the next retask wakes the worker.
+
+A prompt that begins with /compact or /clear is refused: a woken session takes
+it as its task, not as a command on its own conversation. To compact a worker,
+stop it, run claude -p --resume <session id> --model <its model> "/compact"
+from its instance, then wake it with niwa retask. A copy left behind in a job
+directory writable by group or others gets a chmod 700 line before its stop and
+rm lines, since Claude Code refuses to remove such a job.
 
 --json prints one niwa.retask/v1 document on a delivered retask and one
 niwa.refusal/v1 document on a refusal, whose reason is the state word.
@@ -532,7 +545,9 @@ const maxRetaskPromptBytes = maxArgStringBytes - declineBlockCap
 
 // checkRetaskPrompt refuses a prompt that can't travel as one argument:
 // empty or only whitespace, longer than maxRetaskPromptBytes, or holding a
-// NUL byte. It runs before anything else, so a bad prompt invokes nothing.
+// NUL byte, and one that opens with /compact or /clear, which a wake takes as
+// the task and not as a command on the worker's conversation. It runs before
+// anything else, so a bad prompt invokes nothing.
 // Unlike dispatch, retask never spills a long prompt to a file: the wake must
 // carry the caller's prompt, behind the decline block when one is needed, and
 // nothing else.
@@ -544,6 +559,9 @@ func checkRetaskPrompt(target, prompt string) error {
 		return resumeRefusal(verbRetask, target, "the prompt is longer than %d bytes, the most retask takes: one argument carries %d, and %d are kept for the block that names the calls retask declines", maxRetaskPromptBytes, maxArgStringBytes, declineBlockCap)
 	case strings.ContainsRune(prompt, 0):
 		return resumeRefusal(verbRetask, target, "the prompt holds a NUL byte, which no argument can carry")
+	}
+	if f := strings.Fields(prompt); len(f) > 0 && (f[0] == "/compact" || f[0] == "/clear") {
+		return resumeRefusal(verbRetask, target, "retask can't run %s in the worker: a woken background session takes it as its task, not as a command on its own conversation, and Claude Code may run it in a copy instead, so the worker's own transcript would not show it. To compact a worker, stop it, run claude -p --resume <session id> --model <its model> \"/compact\" from its instance, then wake it with niwa retask", f[0])
 	}
 	return nil
 }
@@ -628,6 +646,9 @@ type retaskRun struct {
 	// stops a live waiting worker: attached when the job state reads blocked
 	// on an attached person, awaiting-input otherwise.
 	waitingPrior string
+	// targetOpts are the options Claude Code saved for the worker, read before
+	// the stop.
+	targetOpts []string
 	// declined are the calls the post-stop read found open, labelled, and
 	// namesLost whether that read failed, so calls may be declined unnamed.
 	declined  []declinedCall
@@ -732,6 +753,22 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 		}
 	}
 
+	// (4b) The wake carries the saved --model in ANTHROPIC_MODEL, which is
+	// what a copy Claude Code might start takes its model from. A saved
+	// --model the wake can't carry would give a copy the machine's default,
+	// so it is refused before any stop.
+	if snap.Options == nil {
+		opts, err := readSavedOptionsFunc(r.jobsDir, v.SessionID)
+		if err != nil {
+			return r.refuse(retaskOptionsDrift, "the options Claude Code saved for session %s can't be read (%v), so retask can't tell which model a wake must carry", v.SessionID, err)
+		}
+		snap.Options = opts
+	}
+	if res, err := r.checkSavedModel(snap.Options); err != nil {
+		return res, err
+	}
+	r.targetOpts = snap.Options
+
 	// (5) Stop a live worker, idle, waiting on a person or (under
 	// --interrupt) mid-turn, and wait for the stop to settle: a wake before
 	// then starts a copy.
@@ -762,6 +799,13 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 			return r.refuse(retaskSettleTimeout, "session %s still showed a live process %s after claude stop, and a wake before the stop settles starts a copy, so retask didn't wake it. %s",
 				v.SessionID, retaskSettleBound, r.stoppedNote())
 		}
+		// The listing shows no process, but Claude Code releases the session
+		// only when its job state reads done or stopped; a wake before that
+		// starts a copy.
+		if last, ok := r.waitJobSettled(); !ok {
+			return r.refuse(retaskSettleTimeout, "Claude Code's job state for session %s still read %s after its process stopped, and a wake before Claude Code releases the session starts a copy, so retask didn't wake it. %s",
+				v.SessionID, last, r.stoppedNote())
+		}
 		// (5a) The hold again: the session can set one between the first
 		// check and the stop. A refusal leaves the worker stopped and wakes
 		// nothing.
@@ -784,6 +828,9 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 			return r.refuse(retaskOptionsDrift, "the options Claude Code saved for session %s can't be read again after the stop (%v)", v.SessionID, err)
 		}
 		snap.Options = opts
+		if res, err := r.checkSavedModel(opts); err != nil {
+			return res, err
+		}
 		if err := c.PreWake(ctx, snap); err != nil {
 			return r.hookFailed(err)
 		}
@@ -986,6 +1033,11 @@ func (r *retaskRun) classify(rows []claudeSessionRow) (workerSnapshot, retaskRes
 	switch {
 	case waiting && obs.LiveProcess:
 		snap.State = liveWaiting
+	case busy && !obs.LiveProcess && r.hasStopNote():
+		// A worker retask itself stopped, whose wake then started a copy, keeps
+		// a job state that reads busy with no process behind it. Its stop note
+		// says retask stopped it, so it is a stopped worker, woken in place.
+		snap.State = stoppedWithEntry
 	case busy && !r.c.Interrupt:
 		return fail(retaskBusy, "session %s is in the middle of a turn; retask hands a worker its next task once it is idle and doesn't queue one. If the turn is stuck, niwa retask --interrupt %s <prompt> stops it and wakes the session in place", v.SessionID, shellToken(r.target))
 	case busy && !obs.LiveProcess:
@@ -1007,6 +1059,23 @@ func (r *retaskRun) classify(rows []claudeSessionRow) (workerSnapshot, retaskRes
 	// prompt; it is reported, never its text.
 	r.res.OpenAsk = sources.ReadAsk(r.jobsDir, v.SessionID) == sources.AskAsked
 	return snap, r.res, nil
+}
+
+// checkSavedModel refuses a worker whose saved options carry a --model the
+// wake can't pin in ANTHROPIC_MODEL: one with an unusual value, or more than
+// one. A worker saved with no --model passes, since it runs on the machine's
+// default in place and the wake gives a copy the same.
+func (r *retaskRun) checkSavedModel(opts []string) (retaskResult, error) {
+	if _, present, ok := savedModel(opts); ok || !present {
+		return r.res, nil
+	}
+	return r.refuse(retaskOptionsDrift, "the --model Claude Code saved for session %s can't be carried into the wake, so a copy the wake might start would run on the machine's default model instead, and retask won't wake it%s", r.v.SessionID, r.stoppedSuffix())
+}
+
+// hasStopNote reports whether retask left a readable stop note for the worker.
+func (r *retaskRun) hasStopNote() bool {
+	_, err := workspace.ReadStopNote(r.v.Root, r.v.SessionID)
+	return err == nil
 }
 
 // decline is step 5b: the calls the wake declines. It reads the transcript
@@ -1069,6 +1138,26 @@ func (r *retaskRun) checkOptionsAndPolicy(snap *workerSnapshot) (retaskResult, e
 func (r *retaskRun) waitStopped(sessionID, short string) waitResult {
 	list := func(ctx context.Context) ([]claudeSessionRow, error) { return listClaudeSessionsFunc(ctx) }
 	return waitSessionStopped(r.ctx, list, sessionID, short, retaskSettleBound, retaskSettlePoll)
+}
+
+// waitJobSettled polls the job state until its state reads done or stopped,
+// within the settle bound. When the bound passes it returns the state it last
+// read, quoted, or a word for a read that failed.
+func (r *retaskRun) waitJobSettled() (string, bool) {
+	deadline := time.Now().Add(retaskSettleBound)
+	last := "unreadable"
+	for {
+		js, err := readJobStateChecked(r.jobsDir, r.v.SessionID)
+		if err == nil {
+			if js.State == "done" || js.State == "stopped" {
+				return js.State, true
+			}
+			last = strconv.Quote(sanitizeRemovalGateText(js.State, 40))
+		}
+		if !time.Now().Before(deadline) || retaskSleep(r.ctx, retaskSettlePoll) != nil {
+			return last, false
+		}
+	}
 }
 
 // finalReread is step 7: the worker is still listed and stopped, nothing else
@@ -1176,6 +1265,9 @@ func (r *retaskRun) checkAfterWake() (retaskResult, error) {
 // remove the rest by hand otherwise.
 func (r *retaskRun) handleCopies(copies []claudeSessionRow, before map[string]bool) (retaskResult, error) {
 	v := r.v
+	// A copy's saved options are read before any removal, which deletes its
+	// job entry.
+	lost := r.lostFlags(copies)
 	var left []claudeSessionRow
 	var reasons []string
 	for _, cp := range copies {
@@ -1185,20 +1277,118 @@ func (r *retaskRun) handleCopies(copies []claudeSessionRow, before map[string]bo
 		}
 	}
 	r.res.CopyID = copyHandle(copies[0])
+	lostNote := ""
+	if len(lost) > 0 {
+		lostNote = fmt.Sprintf(" The copy saved its launch without %s (or with another value), so it doesn't run as the worker does.", joinWords(lost))
+	}
 	if len(left) == 0 {
 		r.res.Outcome = retaskCopyRemoved
-		return r.refuse(retaskCopyStarted, "Claude Code started a copy of session %s, short id %s, instead of continuing it, and retask removed the copy. %s %s",
-			v.SessionID, copyHandle(copies[0]), r.copyStartedNote(), r.actedNote())
+		return r.refuse(retaskCopyStarted, "Claude Code started a copy of session %s, short id %s, instead of continuing it, and retask removed the copy. %s%s %s",
+			v.SessionID, copyHandle(copies[0]), r.copyStartedNote(), lostNote, r.actedNote())
 	}
 	r.res.Outcome = retaskUnconfirmed
-	var b strings.Builder
-	fmt.Fprintf(&b, "Claude Code started a copy of session %s instead of continuing it, and retask could not remove it (%s). Remove it yourself:", v.SessionID, strings.Join(reasons, "; "))
+	var lines strings.Builder
+	writable := false
 	for _, cp := range left {
 		h := copyHandle(cp)
-		fmt.Fprintf(&b, "\nclaude stop %s\nclaude rm %s", h, h)
+		if dir := r.writableJobDir(cp); dir != "" {
+			writable = true
+			fmt.Fprintf(&lines, "\nchmod 700 %s %s", shellToken(dir), shellToken(filepath.Join(dir, "tmp")))
+		}
+		fmt.Fprintf(&lines, "\nclaude stop %s\nclaude rm %s", h, h)
 	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Claude Code started a copy of session %s instead of continuing it, and retask could not remove it (%s).", v.SessionID, strings.Join(reasons, "; "))
+	if writable {
+		b.WriteString(" Claude Code refuses to remove a job whose directory is writable by group or others, so the chmod line comes first.")
+	}
+	b.WriteString(lostNote)
+	b.WriteString(" Remove it yourself:")
+	b.WriteString(lines.String())
 	fmt.Fprintf(&b, "\n%s %s", r.stoppedNote(), r.actedNote())
 	return r.refuse(retaskCopyLeft, "%s", b.String())
+}
+
+// writableJobDir returns the job directory of a copy left behind when it
+// exists and its mode has group or other write bits, else "".
+func (r *retaskRun) writableJobDir(cp claudeSessionRow) string {
+	if !workspace.ValidSessionID(cp.SessionID) {
+		return ""
+	}
+	dir := jobDirFor(r.jobsDir, cp.SessionID)
+	if dir == "" {
+		return ""
+	}
+	fi, err := os.Lstat(dir)
+	if err != nil || !fi.IsDir() || fi.Mode().Perm()&0o022 == 0 {
+		return ""
+	}
+	return dir
+}
+
+// lostFlags names the flags among --permission-mode, --name, --model and
+// --settings that the worker saved and a copy lacks or holds with another
+// value. A read that fails costs the names, quietly.
+func (r *retaskRun) lostFlags(copies []claudeSessionRow) []string {
+	target := savedFlagValues(r.targetOpts)
+	if len(target) == 0 {
+		return nil
+	}
+	lost := map[string]bool{}
+	for _, cp := range copies {
+		if !workspace.ValidSessionID(cp.SessionID) {
+			continue
+		}
+		opts, err := readSavedOptionsFunc(r.jobsDir, cp.SessionID)
+		if err != nil {
+			continue
+		}
+		got := savedFlagValues(opts)
+		for name, want := range target {
+			if have, ok := got[name]; !ok || have != want {
+				lost[name] = true
+			}
+		}
+	}
+	var names []string
+	for _, name := range retaskCheckedOptions {
+		if lost[name] {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// savedFlagValues reads the checked flags and their values from saved
+// options, "--flag value" and "--flag=value" alike.
+func savedFlagValues(opts []string) map[string]string {
+	out := map[string]string{}
+	for i := 0; i < len(opts); i++ {
+		name, value, joined := strings.Cut(opts[i], "=")
+		if !slices.Contains(retaskCheckedOptions, name) {
+			continue
+		}
+		if !joined {
+			if i+1 >= len(opts) {
+				break
+			}
+			i++
+			value = opts[i]
+		}
+		out[name] = value
+	}
+	return out
+}
+
+// joinWords renders names as "a", "a and b" or "a, b and c".
+func joinWords(names []string) string {
+	switch len(names) {
+	case 0:
+		return ""
+	case 1:
+		return names[0]
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
 // verify polls the listing after the wake. A new session rooted at the

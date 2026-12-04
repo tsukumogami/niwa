@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
@@ -76,8 +78,59 @@ func (d resumeWakeDeliverer) Deliver(ctx context.Context, s workerSnapshot, prom
 	// The process environment is the caller's, less the names a dispatch
 	// keeps from a worker. The worker's own environment is the one Claude
 	// Code saved with the job.
-	env := resumeEnv(os.Environ(), s.View.Unset, wakeRecordedEnv(s.View))
+	recorded := wakeRecordedEnv(s.View)
+	unset := s.View.Unset
+	switch m, present, ok := savedModel(s.Options); {
+	case ok:
+		// A wake that continues the session in place keeps its saved --model
+		// whatever this says, but one Claude Code turns into a copy takes the
+		// model from ANTHROPIC_MODEL ahead of the machine default (observed
+		// on Claude Code 2.1.336). The saved value overrides any the caller's
+		// own environment holds.
+		if recorded == nil {
+			recorded = map[string]string{}
+		}
+		recorded[retaskModelEnv] = m
+	case !present:
+		// A worker saved with no --model runs on the machine default in
+		// place, so a copy must too: the caller's own ANTHROPIC_MODEL is
+		// left out of the wake.
+		unset = append(slices.Clone(unset), retaskModelEnv)
+	}
+	env := resumeEnv(os.Environ(), unset, recorded)
 	return retaskWakeFunc(ctx, bin, argv, s.View.InstancePath, env)
+}
+
+// retaskModelEnv is the environment variable that decides the model of a
+// session Claude Code starts as a copy.
+const retaskModelEnv = "ANTHROPIC_MODEL"
+
+// savedModel reads the saved --model ("--model X" or "--model=X"). present
+// reports whether any --model is saved. ok reports whether the wake can pin
+// it: exactly one, with the shape a launch record's model may have
+// (resumeModelRe, at most maxResumeTokenLen bytes).
+// A saved --model the wake can't pin is refused, since a copy would then run
+// on another model; a worker saved with none has nothing to pin.
+func savedModel(opts []string) (value string, present, ok bool) {
+	found, value := 0, ""
+	for i := 0; i < len(opts); i++ {
+		switch {
+		case opts[i] == "--model":
+			found++
+			value = ""
+			if i+1 < len(opts) {
+				i++
+				value = opts[i]
+			}
+		case strings.HasPrefix(opts[i], "--model="):
+			found++
+			value = strings.TrimPrefix(opts[i], "--model=")
+		}
+	}
+	if found != 1 || len(value) > maxResumeTokenLen || !resumeModelRe.MatchString(value) {
+		return "", found > 0, false
+	}
+	return value, true, true
 }
 
 // wakeRecordedEnv is what a wake puts back from the worker's launch record on
