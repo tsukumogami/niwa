@@ -1132,7 +1132,11 @@ still refused. Under the instance's lock, it:
    environment carries `ANTHROPIC_MODEL` set to the saved `--model`, over any
    value in your own environment. The task is your
    prompt, with the block that names the declined calls in front of it when
-   there were any;
+   there were any. The woken session starts at the instance root, so when the
+   transcript's last line records a directory inside a niwa worktree of this
+   instance, one with an active record under `.niwa/sessions/`, a line in
+   front of the task names that worktree and says to run commands there with
+   `env -C <worktree>` (EnterWorktree refuses a niwa worktree);
 6. checks the listing (every 500 ms, for up to 20 seconds) until the same
    session is running, and removes a copy the wake started instead;
 7. reads the options Claude Code saved for the woken session and checks them
