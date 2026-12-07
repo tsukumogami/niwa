@@ -410,7 +410,7 @@ Key assumptions:
 - systemd monotonic timers don't elapse during suspend and fire at most once
   after wake, and launchd folds missed `StartInterval` firings into one. If
   not, an extra pass runs on wake, which is harmless behind the lock.
-- No command other than `watch --once` needs the new lock. `watch open`,
+- No command other than `watch --once` needs the new lock, apart from `schedule remove` taking it briefly to wait out a running pass. `watch open`,
   destroy, reap and the staged-record prune keep the per-instance lock they
   take today.
 
@@ -444,7 +444,7 @@ the case that most needs to stay visible. Exit 0 keeps a skipped scheduled
 pass from showing as a failed unit, and keeps a hand-run pass that skipped
 from looking like an error in a script; the line itself says what happened.
 
-When the holder has been running for more than two intervals (one hour in a
+When the holder has been running for longer than two intervals or one hour, whichever is longer (one hour in a
 workspace with no schedule), the skip goes to standard error as a warning
 instead, still with exit 0, so a hung pass
 doesn't quietly swallow every later interval:
@@ -488,7 +488,7 @@ any instance exists, costs a call or two, and the interval spaces the retries.
 
 Units set no kill timeout. watch installs no signal handler, so a kill skips
 the rollback a failed stage runs, which would leave a provisioned instance with
-no record. A hung pass shows in `status` as a holder older than two intervals, and the developer stops it by hand.
+no record. A hung pass shows in `status` as a holder past that threshold, and the developer stops it by hand.
 
 #### Alternatives Considered
 
@@ -510,8 +510,8 @@ launchd agent; on Linux a systemd user service and timer, or a crontab block
 where `systemctl --user` isn't usable. Each runs
 `<niwa> watch --once --scheduled` in the workspace root every five minutes by
 default, under a small non-secret environment captured from the developer's
-shell at install. Install proves the setup by running the first pass through
-the scheduler before it arms the timer, so a broken PATH or an unreachable
+shell at install. Install proves the setup by running a first real pass in the
+environment the unit gives it before the interval counts, so a broken PATH or an unreachable
 token fails at install instead of every interval afterwards. Between passes
 nothing niwa-owned runs except the observer, which the pass may restart like
 any niwa command and which never stages a review.
@@ -589,7 +589,7 @@ developer shell                    OS scheduler (between passes: no niwa process
    is reachable without an exported variable, naming `gh auth login` as the
    fix, and when `watch_sandbox` resolves to `off` unless
    `--allow-uncontained` is passed. It prints what it captured.
-5. Writes the unit and the record.
+5. Writes the record and, on launchd and systemd, the unit files. The crontab block is written only after the proof (step 6).
 6. Runs the proof pass, one mechanism per driver:
    - launchd: `launchctl bootstrap` with `RunAtLoad`, so launchd itself runs
      the first pass at load and the interval counts from it.
@@ -624,10 +624,17 @@ reads the install record, the scheduler's load state and `watch-status.json`.
 The `--json` form is one object of kind `niwa.watch.schedule.status/v1`,
 following `docs/guides/program-results.md`.
 
-**`niwa watch schedule remove [<id>]`** (new). Disarms first (timer
-`disable --now`, launchd `bootout`, or deleting the crontab block), then takes
-the pass lock without blocking. If a pass holds it, remove names the holder and
-waits up to 60 seconds for it to finish. It then deletes the unit files, runs
+**`niwa watch schedule remove [<id>]`** (new). It never kills a running pass,
+since a killed pass can leave a provisioned instance with no record (Decision
+4). On systemd and cron it disarms first in a way that leaves a running pass
+alone (`systemctl --user disable --now` on the timer only, or deleting the
+crontab block), so no new pass starts. Then it takes the pass lock, waiting up
+to 60 seconds when a pass holds it and naming the holder. On launchd, whose
+`bootout` would stop a running job, it takes the lock first and boots the agent
+out only while holding it. If the 60 seconds run out, remove stops, says which
+pass is still running and that the schedule is disarmed (systemd, cron) or
+still loaded (launchd), and exits non-zero; running it again finishes the job.
+With the lock held it deletes the unit files, runs
 `daemon-reload` on systemd, and deletes `watch-schedule.json`,
 `watch.log`, `watch.log.1` and `watch-status.json`, each only after `lstat` shows a regular file at the recorded path. It finds a schedule
 by id or recorded root after the workspace is gone, and falls back to the
@@ -641,7 +648,14 @@ one instance leaves the schedule alone.
 **The entry guard in `niwa watch --once`** (`internal/cli/watch.go`).
 `runWatchOnce` becomes a thin wrapper: classify the working directory, take the
 pass lock, run the preflight and daemon check when `--scheduled`, call the
-existing pass body, write the outcome record. The `--scheduled` flag is
+existing pass body, write the outcome record. Today the function loads config
+and resolves the sandbox before it classifies the directory; the wrapper moves
+the classification ahead of both, since the lock is keyed by the root. That
+reorders no read the pass body makes: config loading, the sandbox check and
+everything after them keep their order. With `--scheduled` on a cron schedule,
+the wrapper's first step, before classification, is to apply the captured
+values from the install record, rechecking each with the same checks install
+ran. The `--scheduled` flag is
 documented: it is what the unit runs, and a developer can type it to reproduce
 a scheduled pass.
 
@@ -698,9 +712,12 @@ write it.
 
 **`~/.niwa/w-<key>/watch.log`** (macOS and cron, 0600): at the start of each
 pass, when the file is over 1 MiB, the pass renames it to `watch.log.1`,
-replacing the previous one, so the log never holds more than about 2 MiB. The
-scheduler opens the path afresh for each run, so the next pass writes a new
-file. On systemd, journald's own limits apply.
+replacing the previous one. The scheduler opened the file before the pass
+started, so the rotating pass keeps writing into `watch.log.1` until it exits,
+and the next run opens a fresh `watch.log`; the two files stay a little over
+2 MiB together. Only scheduled passes rotate, and only while holding the pass
+lock: a hand-run pass writes to the terminal, and a skipped one doesn't touch
+the file. On systemd, journald's own limits apply.
 
 **Exit codes of `watch --once`**: 0 for ok, capped, floor-deferred or skipped
 (the hung-holder warning included); 1 for a failed pass, as today. With `--scheduled` only: 75 while
@@ -716,7 +733,7 @@ A scheduled pass, step by step:
    when a dispatch marker exists and no observer holds its lock, then prints the
    failure notice if the streak is three or more.
 3. The pass resolves the root and takes the pass lock. Held: print the holder,
-   print the skip line (a warning when the holder is older than two intervals), exit 0 without writing the record.
+   print the skip line (a warning when the holder is past the hung-holder threshold), exit 0 without writing the record.
 4. Preflight: binaries, token (20-second timeout on `gh auth token`),
    `CLAUDE_CONFIG_DIR`, the sandbox posture and check. On Linux it first sets
    `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` when unset and the socket
@@ -792,41 +809,57 @@ record.
 This phase lands as its own pull request, ahead of any timer work. It is the
 one that restructures `runWatchOnce` into the wrapper the later phases add to,
 and the lineage work for watch-started sessions (#465) also touches that
-function, so keeping it separate lets the two changes be read side by side. It contains nothing scheduling-specific: no `--scheduled`
-flag, no unit, no install.
+function, so keeping it separate lets the two changes be read side by side. It
+adds no `--scheduled` flag, no unit and no install. With no install record yet,
+the hung-holder threshold is its one-hour floor.
 
 Deliverables:
-- `internal/cli/watch.go`: the entry guard, the skip line and its hung-holder warning.
+- `internal/cli/watch.go`: the entry guard (classification hoisted ahead of
+  config loading), the skip line and its hung-holder warning.
 - `internal/watch`: the outcome record type, its atomic writer and reader.
 - Unit tests: two concurrent passes stage a pull request once; a held lock
-  skips with exit 0; a holder older than two intervals turns the skip into a warning and leaves the record alone; the streak counts.
+  skips with exit 0; a holder past the threshold turns the skip into a warning
+  and leaves the record alone; the streak counts.
 
-### Phase 2: The `--scheduled` preflight and daemon check
+### Phase 2: The install record and the `--scheduled` preflight
 
 Deliverables:
-- The `--scheduled` flag, the preflight (with the 20-second `gh auth token`
-  timeout and the Linux bus defaults), the daemon check as the preflight's last step,
-  and exit codes 75 and 78.
-- Tests with stub `claude` and `gh` binaries for each preflight failure and for
-  the waiting state.
+- `internal/watch`: the install record type, its atomic writer and its reader,
+  and the value checks install and the cron pass share (path ownership and
+  mode, endpoint URLs, control characters). Phase 4's install is the first
+  writer; tests write records directly.
+- The hung-holder threshold reading the interval from the record when one
+  exists.
+- The `--scheduled` flag, the cron-path step that applies and rechecks the
+  record's captured values, the preflight (with the 20-second
+  `gh auth token` timeout, the Linux bus defaults and their ownership check,
+  the binary owner and mode recheck, the sandbox posture check), the daemon
+  check as the preflight's last step, and exit codes 75 and 78.
+- Tests with stub `claude` and `gh` binaries and hand-written records for each
+  preflight failure and for the waiting state.
 
 ### Phase 3: The failure notice
 
 Deliverables:
-- The streak check in `rootPersistentPreRun`, skipped for `observe run`.
+- The streak check in `rootPersistentPreRun`, skipped for `observe run`,
+  printing only when an install record exists (Phase 2's reader).
 - A test that a third consecutive failure prints the line and a pass resets it.
 
 ### Phase 4: `niwa watch schedule` with the systemd and cron drivers
 
 Deliverables:
 - `internal/cli/watch_schedule.go`: install, status, remove, the driver probe,
-  the environment capture and its checks, the proof-and-arm sequence, and the
-  interval read from the install record that the hung-holder warning uses.
-- A small driver interface (`render`, `load`, `prove`, `arm`, `state`, `unload`),
-  where `prove` is the per-driver proof pass and `arm` is a no-op on launchd, with
-  systemd and cron implementations, and golden tests of the rendered units.
-- The install record and `niwa.watch.schedule.status/v1`, added to
-  `internal/clidoc` and `docs/guides/program-results.md`.
+  the environment capture (using Phase 2's checks), writing the install
+  record, and the proof-and-arm sequence.
+- A small driver interface (`render`, `load`, `prove`, `arm`, `state`,
+  `unload`), called by install in that order. `load` writes and loads the
+  unit files on launchd and systemd and does nothing on cron; `prove` runs
+  the proof pass (launchd's load already ran it, so `prove` only waits for
+  the verdict); `arm` enables the timer on systemd, writes the crontab block
+  on cron, and does nothing on launchd. systemd and cron implementations
+  here, with golden tests of the rendered units.
+- `niwa.watch.schedule.status/v1`, added to `internal/clidoc` and
+  `docs/guides/program-results.md`.
 - Removal from `niwa destroy`.
 - A functional test that installs with the cron driver against a fake crontab
   and checks status and remove.
