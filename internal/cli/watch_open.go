@@ -88,6 +88,17 @@ func realAttachSession(ctx context.Context, shortID string) error {
 	return c.Run()
 }
 
+// printOpenHint prints the command that opens a staged review, on its own line
+// after a line that reports the review, so watch open is the way a developer is
+// pointed to: an attach made straight through Claude Code skips the freshness
+// check. It is a line of its own, not a suffix, so the report lines before it
+// keep their shape.
+func printOpenHint(out io.Writer, handle string) {
+	if watch.IsSafeHandle(handle) {
+		fmt.Fprintf(out, "niwa watch: open it with niwa watch open %s\n", handle)
+	}
+}
+
 // safeShortID reports whether a recorded short id may become a claude argument:
 // the staged-record charset, and no leading dash that claude could read as a flag.
 func safeShortID(id string) bool {

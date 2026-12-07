@@ -196,6 +196,7 @@ func (wc *watchContinuation) report(out io.Writer, res retaskResult, err error) 
 	if err == nil {
 		fmt.Fprintf(out, "niwa watch: continued review for %s (handle %s)%s\n",
 			wc.prName(), wc.rec.Handle, reviewWritePosture(wc.sandbox, wc.ask))
+		printOpenHint(out, wc.rec.Handle)
 		return nil
 	}
 	var de *watchDeferError

@@ -1,17 +1,31 @@
 # Opening a staged review
 
+Open a staged review with `niwa watch open`, passing the review's handle:
+
+```
+niwa watch open watch_acme_api_7
+```
+
+That's the way to open or resume one. It checks that the review is still worth
+doing before it puts you in the session. Opening the session any other way,
+with `claude attach` or from the Claude Code agents view, skips that check, and
+you may find yourself working on a review whose pull request closed or was
+force-pushed since it was staged.
+
 `niwa watch --once` stages a review session for each pull request where you're
-the directly requested reviewer, and prints a handle for each one:
+the directly requested reviewer. The session drafts a review and waits. The
+pass prints the handle for each review it stages:
 
 ```
 niwa watch: staged review for acme/api#7 (handle watch_acme_api_7)
 ```
 
-The session drafts a review and waits. To read the draft and finish the
-review, open the session with that handle:
+When a later pass continues a review at the pull request's new head, it prints
+the open command after the line that reports it:
 
 ```
-niwa watch open watch_acme_api_7
+niwa watch: continued review for acme/api#7 (handle watch_acme_api_7)
+niwa watch: open it with niwa watch open watch_acme_api_7
 ```
 
 ## What open checks first
@@ -31,7 +45,9 @@ it attaches:
   review on doubt would throw away good work.
 
 When the review is fresh, open runs `claude attach` with the session's short id,
-and you're in the session as if you'd attached yourself.
+and you're in the session as if you'd attached yourself. If the pass couldn't
+capture the session's id when it staged the review, open says the review is
+fresh and points you at the agents view instead.
 
 When it's stale, open prints which check failed and how to dismiss the session,
 and attaches nothing. The review is kept, record and instance, because its

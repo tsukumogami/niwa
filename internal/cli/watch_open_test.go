@@ -297,6 +297,28 @@ func TestWatchOpenRefusals(t *testing.T) {
 	}
 }
 
+// TestWatchContinuedReviewNamesOpen pins that a pass's continued-review line is
+// followed by the watch open command, so the developer is pointed at the path
+// that checks freshness first; the continued line itself keeps its shape.
+func TestWatchContinuedReviewNamesOpen(t *testing.T) {
+	wc := &watchContinuation{
+		pr:  github.PRRef{Owner: "acme", Repo: "api", Number: 7},
+		rec: watch.StagedRecord{Handle: "watch_acme_api_7"},
+	}
+	var out bytes.Buffer
+	if err := wc.report(&out, retaskResult{}, nil); err != nil {
+		t.Fatalf("report: %v", err)
+	}
+	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+	want := []string{
+		"niwa watch: continued review for acme/api#7 (handle watch_acme_api_7)",
+		"niwa watch: open it with niwa watch open watch_acme_api_7",
+	}
+	if len(lines) != len(want) || lines[0] != want[0] || lines[1] != want[1] {
+		t.Errorf("report printed %q; want %q", lines, want)
+	}
+}
+
 // TestWatchCheckFreshnessRemoved pins that the session pre-flight a sandboxed
 // review session could never run is gone, and that open is a watch subcommand.
 func TestWatchCheckFreshnessRemoved(t *testing.T) {
