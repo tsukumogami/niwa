@@ -120,28 +120,28 @@ reaped or destroyed, all three go with it.
 
 ### In
 
-- Sessions started with `niwa dispatch`, by a person or by another session,
+- Dispatched sessions, whether a person or another session dispatched them,
   including a session with no parent.
 - A per-session mode, interactive or auto, that a person can switch in either
   direction and the session's agent can switch under the rule in the journeys,
   with each change recorded with who made it.
-- The wait record and its reason, built on `niwa wait set --reason` and
-  `niwa wait clear`, renamed in what niwa shows so that one record answers
+- The wait record and its reason, built on the existing way a session says
+  it waits for a person, renamed in what niwa shows so that one record serves
   both the retask guard and the watcher, not two records.
 - The time a person was last active in the session, which niwa's own messages
   never move.
 - One place that shows all three for a session, and the reading of a session
   dispatched before this change as interactive with that reason given.
-- Keeping the facts through stop, resume and instance restore, and removing
-  them on reap and destroy.
-- The docs and CLI guide for the new facts and commands.
+- Keeping the facts through stopping, resuming and restoring a session's
+  instance, and removing them when the unit is reaped or destroyed.
+- The docs and command guide for the new facts and the ways to change them.
 
 ### Out
 
 - Acting on a session: dismissing a dialog, waking it or stopping it. The
   observer stays observe-only here; acting is separate later work.
-- Review sessions that `niwa watch` starts. They are not dispatched and keep
-  their current behavior.
+- Review sessions that niwa's pull-request watcher starts. They are not
+  dispatched and keep their current behavior.
 - Mode facts inside koto, and shirabe skills that read the mode to change what
   they do.
 - Removal's rule for which sessions to keep, beyond making sure an unrecorded
