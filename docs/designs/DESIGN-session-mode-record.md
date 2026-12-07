@@ -432,7 +432,41 @@ Deliverables:
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+**Untrusted transcript content.** The activity reader parses Claude Code
+transcripts, which hold text from people, other sessions and tool output, and
+which any process running as the user can write. The reader opens only the
+transcript path niwa already resolves for the session, never a path taken
+from the transcript. It reads at most the last 8 MiB and caps one line's
+length, treating an over-long line as unreadable. It decodes each line into
+a struct that holds only labels and the timestamp, so `message` and
+`origin.body` are never decoded, and any parse failure reads as "not a
+person". A turn dated in the future also reads as not a person's, so a forged
+timestamp can't pin activity ahead. A test feeds a transcript with a known
+marker string and asserts the marker appears in no output, log line or
+record.
+
+**The new record.** The session-state file is per-user, 0600 in a 0700
+directory under the launch store, outside every instance. It is read with the
+hold's strict checks (no symlink, owned by the user, mode, size cap, schema,
+session id match) and written by temp file and rename under a per-session
+flock. A failed check reads as `unreadable` and never stops a listing. No
+privilege change, network access or new process is involved.
+
+**Same-user forgery is a stated limit.** The session's agent runs as the same
+user as niwa, so it can write the state file, the ledger, the checkpoint or
+the transcript, and so forge a person's turn or a mode. That is the limit
+`niwa wait` already has. The agent rule guards against niwa-started turns
+flipping the mode; it is not a boundary against a hostile agent, and the
+guides say so.
+
+**Data exposure.** The facts show the mode, who set it, the wait reason and
+an activity time to whoever can run niwa as that user, who already owns the
+transcript. The wait reason is already in `niwa sessions --json` and `niwa
+stop`; the text listing still leaves it out. No output carries transcript
+text.
+
+**Dependencies.** None are added; the reader uses the standard library's
+JSON decoder and existing niwa helpers.
 
 ## Consequences
 
