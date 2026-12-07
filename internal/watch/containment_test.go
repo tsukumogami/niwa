@@ -389,8 +389,9 @@ func TestPostGuardCommand_MergesAndCloses(t *testing.T) {
 		{"git commit -m 'close the gap'", 0},
 		{"go test ./internal/watch -run TestMerge", 0},
 	} {
-		// Encode as the harness does. Go's default encoder writes & < > as
-		// & < >, which would hide a && separator from the
+		// Encode as the harness does. Go's default encoder escapes the
+		// ampersand and angle brackets as backslash-u escape sequences
+		// (0026, 003c, 003e), which would hide a && separator from the
 		// command's [^...&;|] classes; the harness sends them literally.
 		var payload strings.Builder
 		enc := json.NewEncoder(&payload)
