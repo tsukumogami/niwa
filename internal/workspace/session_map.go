@@ -161,6 +161,14 @@ func sessionsDir(workspaceRoot string) string {
 	return filepath.Join(workspaceRoot, StateDir, sessionsDirName)
 }
 
+// SessionsDir returns the session mapping store under workspaceRoot, for a
+// reader that has to see each file itself (the session watcher's start-up
+// fill-in reports a mapping that doesn't parse, where ListSessionMappings
+// skips it).
+func SessionsDir(workspaceRoot string) string {
+	return sessionsDir(workspaceRoot)
+}
+
 // sessionMappingPath returns the on-disk path for a session mapping after
 // validating the session id. An invalid id yields an error and no path, so
 // no caller can construct a path from an unvalidated id.

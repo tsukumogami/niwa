@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -215,7 +216,7 @@ func Resolve(pathEnv string) (string, error) {
 		}
 		return resolved, nil
 	}
-	return "", errors.New("no claude on the PATH the session watcher was given")
+	return "", fmt.Errorf("no claude on the PATH the session watcher was given (%w)", exec.ErrNotFound)
 }
 
 // trusted refuses a runner binary someone other than the user or root could
@@ -243,3 +244,31 @@ type unavailable struct{ err error }
 
 func (u unavailable) List(context.Context) (Listing, error)   { return Listing{}, u.err }
 func (u unavailable) Version(context.Context) (string, error) { return "", u.err }
+
+// The kinds of fault a failed listing is logged under, the session listing
+// and the process listing alike: the watcher logs each kind once per
+// lifetime rather than once per pass.
+const (
+	// FaultMissing: the program that lists, or a file it reads (such as
+	// /proc/stat), can't be found.
+	FaultMissing = "missing"
+	// FaultDenied: the listing was refused permission.
+	FaultDenied = "denied"
+	// FaultFailed: any other failure.
+	FaultFailed = "failed"
+)
+
+// FaultKind is the kind of fault err is, or "" for no error. It reads the
+// error's chain only, never its text.
+func FaultKind(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, exec.ErrNotFound), errors.Is(err, fs.ErrNotExist):
+		return FaultMissing
+	case errors.Is(err, fs.ErrPermission):
+		return FaultDenied
+	default:
+		return FaultFailed
+	}
+}

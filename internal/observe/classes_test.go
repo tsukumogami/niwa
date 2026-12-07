@@ -129,7 +129,7 @@ func TestClassTableMatchesTheDesign(t *testing.T) {
 
 	// The class list: same names, same order.
 	want := designClasses(t, dec2)
-	if got := DispatchedClasses(); !slices.Equal(got, want) {
+	if got := Classes(); !slices.Equal(got, want) {
 		t.Fatalf("the class table and the design's class list differ:\n code:   %q\n design: %q", got, want)
 	}
 
@@ -203,42 +203,6 @@ func TestClassTableMatchesTheDesign(t *testing.T) {
 		if !slices.Contains(woulds, c.Would()) {
 			t.Errorf("%q has a would-have action outside the closed list: %q", c, c.Would())
 		}
-	}
-}
-
-// TestUnwatchedClassesMatchDecision5 holds the two classes of a session niwa
-// didn't dispatch to the design's Decision 5: each is named there in quotes
-// with its koto-derived state, and both are left alone.
-func TestUnwatchedClassesMatchDecision5(t *testing.T) {
-	data, err := os.ReadFile(designPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dec5 := strings.Join(section(t, string(data), "### Decision 5"), " ")
-	dec5 = strings.Join(strings.Fields(dec5), " ")
-	for c, state := range map[Class]string{
-		ClassWaitingOnPerson:    "stopped at a prompt for a person",
-		ClassNotWaitingOnPerson: "none",
-	} {
-		if !strings.Contains(dec5, `"`+string(c)+`" (koto-derived state: `+state) {
-			t.Errorf("Decision 5 doesn't name %q with the state %q", c, state)
-		}
-		want := State(state)
-		if state == "none" {
-			want = StateNone
-		}
-		if c.State() != want {
-			t.Errorf("%q: the code's state is %q, Decision 5's is %q", c, c.State(), state)
-		}
-		if c.Would() != WouldLeaveAlone {
-			t.Errorf("%q: the code's would-have action is %q, Decision 5 says leave alone", c, c.Would())
-		}
-	}
-	if !strings.Contains(dec5, `The would-have action is always "leave alone"`) {
-		t.Error("Decision 5 no longer says its classes are always left alone")
-	}
-	if got := len(Classes()) - len(DispatchedClasses()); got != 2 {
-		t.Errorf("%d classes outside Decision 2's list, want the 2 of Decision 5", got)
 	}
 }
 

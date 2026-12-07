@@ -5,49 +5,46 @@ package observe
 // record can see why. reasonTable below says what each means; the guide
 // prints it (RenderReasonTable).
 const (
-	ReasonListingUnreadable    = "listing-unreadable"
-	ReasonDuplicateRows        = "duplicate-rows"
-	ReasonUnusableField        = "unusable-field"
-	ReasonRemovalGone          = "removal-gone"
-	ReasonNoRowLive            = "no-row-live"
-	ReasonLivenessUnreadable   = "liveness-unreadable"
-	ReasonBusyLivePID          = "busy-live-pid"
-	ReasonWaitingPermission    = "waiting-permission"
-	ReasonWaitingQuestion      = "waiting-question"
-	ReasonUnknownWaitingFor    = "unknown-waiting-for"
-	ReasonIdleAsked            = "idle-asked"
-	ReasonIdleNotAsked         = "idle-not-asked"
-	ReasonIdleWaitingFor       = "idle-waiting-for"
-	ReasonNoJobEntry           = "no-job-entry"
-	ReasonJobStateUnreadable   = "job-state-unreadable"
-	ReasonUnknownStatus        = "unknown-status"
-	ReasonTreeBusy             = "tree-busy"
-	ReasonTreeUnreadable       = "tree-unreadable"
-	ReasonStatusNoPID          = "status-no-pid"
-	ReasonPIDLive              = "pid-live"
-	ReasonProcessUnreadable    = "process-unreadable"
-	ReasonDaemonLogUnreadable  = "daemon-log-unreadable"
-	ReasonDaemonRunning        = "daemon-running"
-	ReasonDaemonRetiring       = "daemon-retiring"
-	ReasonUnknownSettle        = "unknown-settle"
-	ReasonSettledCrashed       = "settled-crashed"
-	ReasonPIDGone              = "pid-gone"
-	ReasonRateLimitLine        = "rate-limit-line"
-	ReasonRequestErrorLine     = "request-error-line"
-	ReasonUnknownErrorLine     = "unknown-error-line"
-	ReasonRetiredThenDone      = "retired-then-done"
-	ReasonDoneQuietTree        = "done-quiet-tree"
-	ReasonNoCleanTurnEnd       = "no-clean-turn-end"
-	ReasonTranscriptUnreadable = "transcript-unreadable"
-	ReasonStoppedKilled        = "stopped-killed"
-	ReasonNoLiveProcess        = "no-live-process"
-
-	// The reasons a session niwa didn't dispatch gets.
-	ReasonPersonPermission = "permission-prompt"
-	ReasonPersonBlocked    = "job-blocked"
-	ReasonPersonNeeds      = "job-needs"
-	ReasonNotWaiting       = "not-waiting"
-	ReasonNotListed        = "not-listed"
+	ReasonListingUnreadable         = "listing-unreadable"
+	ReasonDuplicateRows             = "duplicate-rows"
+	ReasonUnusableField             = "unusable-field"
+	ReasonRemovalGone               = "removal-gone"
+	ReasonInstanceGone              = "instance-gone"
+	ReasonNoRowLive                 = "no-row-live"
+	ReasonLivenessUnreadable        = "liveness-unreadable"
+	ReasonBusyLivePID               = "busy-live-pid"
+	ReasonWaitingPermission         = "waiting-permission"
+	ReasonPromptCallRunning         = "prompt-call-running"
+	ReasonNoEarlierSize             = "no-earlier-transcript-size"
+	ReasonListingTranscriptDisagree = "listing-transcript-disagree"
+	ReasonWaitingQuestion           = "waiting-question"
+	ReasonUnknownWaitingFor         = "unknown-waiting-for"
+	ReasonIdleAsked                 = "idle-asked"
+	ReasonIdleNotAsked              = "idle-not-asked"
+	ReasonIdleWaitingFor            = "idle-waiting-for"
+	ReasonNoJobEntry                = "no-job-entry"
+	ReasonJobStateUnreadable        = "job-state-unreadable"
+	ReasonUnknownStatus             = "unknown-status"
+	ReasonTreeBusy                  = "tree-busy"
+	ReasonTreeUnreadable            = "tree-unreadable"
+	ReasonStatusNoPID               = "status-no-pid"
+	ReasonPIDLive                   = "pid-live"
+	ReasonProcessUnreadable         = "process-unreadable"
+	ReasonDaemonLogUnreadable       = "daemon-log-unreadable"
+	ReasonDaemonRunning             = "daemon-running"
+	ReasonDaemonRetiring            = "daemon-retiring"
+	ReasonUnknownSettle             = "unknown-settle"
+	ReasonSettledCrashed            = "settled-crashed"
+	ReasonPIDGone                   = "pid-gone"
+	ReasonRateLimitLine             = "rate-limit-line"
+	ReasonRequestErrorLine          = "request-error-line"
+	ReasonUnknownErrorLine          = "unknown-error-line"
+	ReasonRetiredThenDone           = "retired-then-done"
+	ReasonDoneQuietTree             = "done-quiet-tree"
+	ReasonNoCleanTurnEnd            = "no-clean-turn-end"
+	ReasonTranscriptUnreadable      = "transcript-unreadable"
+	ReasonStoppedKilled             = "stopped-killed"
+	ReasonNoLiveProcess             = "no-live-process"
 )
 
 // reasonRow is one reason, the class it gives and what it means.
@@ -65,10 +62,14 @@ var reasonTable = []reasonRow{
 	{ReasonDuplicateRows, ClassCantTell, "the listing holds more than one row for the session"},
 	{ReasonUnusableField, ClassCantTell, "the row carried a value too long or odd to be one the watcher knows"},
 	{ReasonRemovalGone, ClassGone, "no row, removal's verdict is gone (no job entry and nothing rooted in the instance), and the tree is quiet"},
+	{ReasonInstanceGone, ClassGone, "no row, removal's verdict is gone, and the process listing couldn't be read but the instance directory no longer exists, so no process can be working in it"},
 	{ReasonNoRowLive, ClassCantTell, "no row, but removal finds the session live: the sources disagree"},
 	{ReasonLivenessUnreadable, ClassCantTell, "no row, and removal reached no verdict on the session"},
 	{ReasonBusyLivePID, ClassWorking, "a live process the runner reports busy"},
-	{ReasonWaitingPermission, ClassPermissionPrompt, "a live process waiting on a permission prompt or a sandbox request"},
+	{ReasonWaitingPermission, ClassPermissionPrompt, "a live process waiting on a sandbox request, or on a permission prompt whose transcript hasn't grown since the last recorded pass"},
+	{ReasonPromptCallRunning, ClassWorking, "a live process the listing shows at a permission prompt whose transcript grew since the last recorded pass and holds a tool call with no result yet: it is running that call"},
+	{ReasonNoEarlierSize, ClassCantTell, "a live process at a permission prompt on the observer's first pass over it, with no earlier transcript size to compare with"},
+	{ReasonListingTranscriptDisagree, ClassCantTell, "a live process at a permission prompt whose transcript grew since the last recorded pass but holds no tool call waiting on a result: the listing and the transcript disagree"},
 	{ReasonWaitingQuestion, ClassQuestionDialog, "a live process waiting on input, an open dialog or a goal proposal"},
 	{ReasonUnknownWaitingFor, ClassCantTell, "a waiting row whose waitingFor is missing or a value the watcher doesn't know"},
 	{ReasonIdleAsked, ClassTurnEndedAsked, "a live idle process whose job state holds a question open (needsAsk)"},
@@ -91,15 +92,10 @@ var reasonTable = []reasonRow{
 	{ReasonRateLimitLine, ClassUsageLimit, "the transcript's last turn is the runner's usage-limit error line"},
 	{ReasonRequestErrorLine, ClassFailedRequest, "the transcript's last turn is the runner's error line for a failed request"},
 	{ReasonUnknownErrorLine, ClassCantTell, "the transcript's last turn is a runner error of a kind the watcher doesn't know"},
-	{ReasonTranscriptUnreadable, ClassCantTell, "the transcript couldn't be read, so whether it ends on an error line is unknown"},
+	{ReasonTranscriptUnreadable, ClassCantTell, "the transcript couldn't be read: for a session with no live process, whether it ends on an error line is unknown; for one at a permission prompt, whether it grew or holds a pending tool call is"},
 	{ReasonRetiredThenDone, ClassRetired, "the daemon log retired the job, then settled it done"},
 	{ReasonDoneQuietTree, ClassFinished, "the row is done and the transcript's last turn ended cleanly"},
 	{ReasonNoCleanTurnEnd, ClassCantTell, "the row is done, but the transcript's last turn didn't end cleanly"},
 	{ReasonStoppedKilled, ClassStoppedOnPurpose, "the row is stopped and the daemon log settled the job killed"},
 	{ReasonNoLiveProcess, ClassCantTell, "no live process, and nothing above settles which stop it was"},
-	{ReasonPersonPermission, ClassWaitingOnPerson, "a session niwa didn't dispatch whose live row waits on a permission prompt"},
-	{ReasonPersonBlocked, ClassWaitingOnPerson, "a session niwa didn't dispatch whose job state holds it blocked (a block object, or state or tempo blocked)"},
-	{ReasonPersonNeeds, ClassWaitingOnPerson, "a session niwa didn't dispatch whose job state says it needs a person's answer"},
-	{ReasonNotWaiting, ClassNotWaitingOnPerson, "a session niwa didn't dispatch, last recorded waiting, whose row and job state no longer say it waits on a person"},
-	{ReasonNotListed, ClassNotWaitingOnPerson, "a session niwa didn't dispatch, last recorded waiting, that the listing no longer holds"},
 }

@@ -226,8 +226,13 @@ func TestPassReadsTheJobStateOfAnIdleRow(t *testing.T) {
 func TestSessionLinesCarryTheTablesState(t *testing.T) {
 	home := testHome(t, sessA, sessB)
 	w, _ := classWatcher(t, home, []runner.Row{busy(sessA, "aaaaaaaa"), waitingRowFor(sessB, "permission prompt")}, nil, Config{})
-	if err := w.Pass(context.Background()); err != nil {
-		t.Fatal(err)
+	plantTranscript(t, w, map[string]string{sessB: transcriptWithCall})
+	// The prompt is read as real on the second pass, the first with an
+	// earlier transcript size to compare with.
+	for range 2 {
+		if err := w.Pass(context.Background()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, l := range recordLines(t, home) {
 		if l["kind"] != kindSession {

@@ -62,13 +62,14 @@ type PassLine struct {
 // of the class table (classes.go), written out so a reader of the record
 // needs no table: State is the koto-derived state, "unknown" for can't tell.
 //
-// Watched is true for a session niwa dispatched and false for one it didn't,
-// whose line names no workspace or instance. WaitingOnPerson is the
-// waiting-on-a-person rule at that pass, for either kind, so a reader that
-// wants every session waiting on a person selects
-// kind == "session" and waiting_on_person, with no class table. A line
-// written before either field existed is a dispatched session's, and reads
-// as watched.
+// The watcher records only sessions niwa dispatched, so every line it writes
+// has Watched true. A line an older watcher wrote for a session niwa didn't
+// dispatch has it false and names no workspace or instance; it still decodes,
+// and the summary passes over it. WaitingOnPerson is the waiting-on-a-person
+// rule at that pass, so a reader that wants every session waiting on a person
+// selects kind == "session" and waiting_on_person, with no class table. A
+// line written before either field existed is a dispatched session's, and
+// reads as watched.
 type SessionLine struct {
 	T               time.Time `json:"t"`
 	Kind            string    `json:"kind"`

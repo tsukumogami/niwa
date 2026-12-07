@@ -15,7 +15,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"sort"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/filelock"
@@ -33,6 +35,10 @@ const (
 	// DefaultLockWait is how long a starting watcher waits for the lifetime
 	// lock before deciding another watcher holds it and exiting.
 	DefaultLockWait = 5 * time.Second
+
+	// DefaultFillInTimeout bounds the start-up fill-in: its one listing and
+	// the workspace reads behind it.
+	DefaultFillInTimeout = 20 * time.Second
 )
 
 // Config is what a watcher runs with. Every field a test needs to replace is
@@ -82,6 +88,16 @@ type Config struct {
 	// RecordBound is the most the record directory may hold;
 	// DefaultRecordBound when zero.
 	RecordBound int64
+	// FillIn finds the live dispatched sessions that have no marker, such as
+	// those dispatched before the watcher took over, given one runner
+	// listing. Run calls it once, before its first pass, and writes a marker
+	// for each session it returns that has none yet; each error it returns
+	// is logged once. Package cli supplies it, since reading workspaces is
+	// not the watcher's to do. Nil fills in nothing and reads no listing.
+	FillIn func(ctx context.Context, listing runner.Listing) ([]Marker, []error)
+	// FillInTimeout bounds the start-up listing and FillIn's reads;
+	// DefaultFillInTimeout when zero.
+	FillInTimeout time.Duration
 }
 
 // TreeQuery names one session whose reading a pass needs, the instance it ran
@@ -108,19 +124,25 @@ func (c Config) withDefaults() Config {
 	if c.RecordBound <= 0 {
 		c.RecordBound = DefaultRecordBound
 	}
+	if c.FillInTimeout <= 0 {
+		c.FillInTimeout = DefaultFillInTimeout
+	}
 	return c
 }
 
 // Watcher runs passes. It remembers each watched session's last recorded
-// reading, so a pass writes a session line only when that changes, and the
-// last reading of each session niwa didn't dispatch whose last line said it
-// waited on a person (or, after an unreadable listing, couldn't tell).
+// reading, so a pass writes a session line only when that changes. It also
+// keeps each watched session's transcript size as of its last recorded
+// pass, which a permission-prompt row's growth is read against.
 type Watcher struct {
-	cfg       Config
-	version   string
-	last      map[string]Reading
-	others    map[string]Reading
-	reported  map[string]bool
+	cfg      Config
+	version  string
+	last     map[string]Reading
+	sizes    map[string]int64
+	reported map[string]bool
+	// faults holds each kind of listing fault already logged, keyed by the
+	// listing and the kind, so each is logged once per lifetime.
+	faults    map[string]bool
 	prunedDay string
 }
 
@@ -132,8 +154,9 @@ func NewWatcher(cfg Config, version string) *Watcher {
 		cfg:      cfg.withDefaults(),
 		version:  version,
 		last:     map[string]Reading{},
-		others:   map[string]Reading{},
+		sizes:    map[string]int64{},
 		reported: map[string]bool{},
+		faults:   map[string]bool{},
 	}
 }
 
@@ -152,30 +175,6 @@ func (w *Watcher) prune() {
 	}
 }
 
-// seedOthers takes from the record the sessions niwa didn't dispatch whose
-// last line says they wait on a person, or couldn't tell, so a watcher that
-// starts again still writes the line that says one stopped waiting. A record
-// that can't be read seeds nothing, and says why.
-func (w *Watcher) seedOthers() {
-	lines, err := readRecord(hostdir.ObserverRecordDir(w.cfg.Home))
-	if err != nil {
-		fmt.Fprintf(w.cfg.Log, "niwa observe: the record couldn't be read for the sessions last seen waiting on a person: %v\n", err)
-		return
-	}
-	lastLine := map[string]SessionLine{}
-	for _, l := range lines {
-		if l.session != nil {
-			lastLine[l.session.Session] = *l.session
-		}
-	}
-	for id, s := range lastLine {
-		if s.Watched || !(s.WaitingOnPerson || s.Class == ClassCantTell) {
-			continue
-		}
-		w.others[id] = Reading{Class: s.Class, Reason: s.Reason, Would: s.Would, Sources: s.Sources, WaitingOnPerson: s.WaitingOnPerson}
-	}
-}
-
 // Pass reads the markers, reads the listing once however many sessions are
 // watched, reads removal's reading for the sessions with no row or no live
 // process in one call, reads the transcripts of those with a row and a quiet
@@ -187,11 +186,14 @@ func (w *Watcher) seedOthers() {
 // used is skipped and reported to the log once. With no markers the listing
 // isn't read and the pass line records no sessions.
 //
-// The job state is read for every watched session with a live row, and each
-// reading carries the waiting-on-a-person flag. The listing's other sessions,
-// the ones niwa didn't dispatch, are read by readOthers and recorded only
-// while they wait on a person and once when they stop; they have no marker,
-// so they never keep the watcher running.
+// The job state and the transcript's size are read for every watched session
+// with a live row, and each reading carries the waiting-on-a-person flag. A
+// session with a live row at a permission prompt also has its transcript's
+// pending tool calls read, and Classify checks the prompt against them and
+// the size's growth since the last recorded pass. The sizes, like the
+// readings, move only once the pass is recorded. Only sessions with a marker
+// are read: the listing's rows for any other session, one niwa didn't
+// dispatch, are passed over and never recorded.
 func (w *Watcher) Pass(ctx context.Context) error {
 	markers, bad := ReadMarkers(hostdir.ObserverWatchedDir(w.cfg.Home))
 	for _, err := range bad {
@@ -206,7 +208,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	if len(markers) > 0 {
 		listing, listErr = w.cfg.Reader.List(ctx)
 		if listErr != nil {
-			fmt.Fprintf(w.cfg.Log, "niwa observe: the session listing couldn't be read: %v\n", listErr)
+			w.reportFault("session", runner.FaultKind(listErr), fmt.Sprintf("the session listing couldn't be read: %v", listErr))
 		}
 	}
 
@@ -223,6 +225,16 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	}
 	snaps := make([]Snapshot, len(markers))
 	var queries []TreeQuery
+	// The sizes the next pass compares with: each still-watched session's
+	// size from the last recorded pass, replaced by the size this pass read.
+	// A session whose marker is gone has none, so a marker written again
+	// starts with no earlier size.
+	nextSizes := make(map[string]int64, len(markers))
+	for _, m := range markers {
+		if size, ok := w.sizes[m.SessionID]; ok {
+			nextSizes[m.SessionID] = size
+		}
+	}
 	for i, m := range markers {
 		snaps[i] = Snapshot{Session: m.SessionID, ListingUnreadable: listErr != nil}
 		if listErr != nil {
@@ -238,10 +250,15 @@ func (w *Watcher) Pass(ctx context.Context) error {
 			}
 			queries = append(queries, q)
 		case NeedsJob(rows):
-			ask, job := w.readJob(m.SessionID)
-			snaps[i].Job = job
-			if NeedsAsk(rows) {
-				snaps[i].Ask = ask
+			// One read gives both the hold and the open question, and
+			// both are used for every live row.
+			snaps[i].Ask, snaps[i].Job = w.readJob(m.SessionID)
+			if NeedsSize(rows) {
+				path, err := w.transcriptPath(m)
+				snaps[i].Growth = w.readGrowth(m, path, err, nextSizes)
+				if NeedsPending(rows) {
+					snaps[i].Pending = w.readPending(m, path, err)
+				}
 			}
 		}
 	}
@@ -252,7 +269,10 @@ func (w *Watcher) Pass(ctx context.Context) error {
 			continue
 		}
 		snaps[i].Tree = answered(trees[m.SessionID], snaps[i].Rows)
-		if NeedsStopSources(snaps[i].Rows, snaps[i].Tree.Tree) {
+		if kind := snaps[i].Tree.ListFailure; kind != "" {
+			w.reportFault("process", kind, fmt.Sprintf("the process listing couldn't be read (%s)", kind))
+		}
+		if NeedsStopSources(snaps[i].Rows, snaps[i].Tree) {
 			snaps[i].TurnEnd = w.readTurnEnd(m)
 			if id := snaps[i].Rows[0].ID; id != "" {
 				jobs[id] = true
@@ -261,7 +281,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	}
 	events, daemonErr := w.readDaemonEvents(jobs)
 	for i := range markers {
-		if snaps[i].ListingUnreadable || !NeedsStopSources(snaps[i].Rows, snaps[i].Tree.Tree) {
+		if snaps[i].ListingUnreadable || !NeedsStopSources(snaps[i].Rows, snaps[i].Tree) {
 			continue
 		}
 		if daemonErr != nil {
@@ -285,34 +305,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 			pass.Unchanged = append(pass.Unchanged, shortID(m.SessionID))
 			continue
 		}
-		values = append(values, sessionLine(now, m.SessionID, m.WorkspaceRoot, m.Instance, true, r))
-	}
-
-	// The sessions niwa didn't dispatch: recorded while they wait on a
-	// person, and once more when they stop. A pass with no marker reads no
-	// listing, so it reads none of them and keeps what it last recorded.
-	var others map[string]Reading
-	nextOthers := w.others
-	if len(markers) > 0 {
-		others = w.readOthers(markers, listing, listErr != nil)
-		nextOthers = make(map[string]Reading, len(others))
-	}
-	ids := make([]string, 0, len(others))
-	for id := range others {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	for _, id := range ids {
-		r := others[id]
-		if r.WaitingOnPerson || r.Class == ClassCantTell {
-			nextOthers[id] = r
-		}
-		pass.Counts[string(r.Class)]++
-		if prev, ok := w.others[id]; ok && prev == r {
-			pass.Unchanged = append(pass.Unchanged, shortID(id))
-			continue
-		}
-		values = append(values, sessionLine(now, id, "", "", false, r))
+		values = append(values, sessionLine(now, m.SessionID, m.WorkspaceRoot, m.Instance, r))
 	}
 	values = append(values, pass)
 
@@ -328,7 +321,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	// Only a recorded pass moves the baseline: after a failed write the next
 	// pass writes these sessions' lines again.
 	w.last = next
-	w.others = nextOthers
+	w.sizes = nextSizes
 	// A finished or gone session's marker goes only once that line is on
 	// the record, so the record never loses a session it stopped watching.
 	// A marker that can't be removed is reported, and the next pass reads
@@ -339,19 +332,20 @@ func (w *Watcher) Pass(ctx context.Context) error {
 			continue
 		}
 		delete(w.last, id)
+		delete(w.sizes, id)
 	}
 	return nil
 }
 
-// sessionLine is the record line for one session's reading at now.
-func sessionLine(now time.Time, id, workspace, instance string, watched bool, r Reading) SessionLine {
+// sessionLine is the record line for one watched session's reading at now.
+func sessionLine(now time.Time, id, workspace, instance string, r Reading) SessionLine {
 	return SessionLine{
 		T:               now,
 		Kind:            kindSession,
 		Session:         id,
 		Workspace:       workspace,
 		Instance:        instance,
-		Watched:         watched,
+		Watched:         true,
 		WaitingOnPerson: r.WaitingOnPerson,
 		Sources:         r.Sources,
 		Class:           r.Class,
@@ -359,54 +353,6 @@ func sessionLine(now time.Time, id, workspace, instance string, watched bool, r 
 		Reason:          r.Reason,
 		Would:           r.Would,
 	}
-}
-
-// readOthers reads the sessions niwa didn't dispatch that the pass records:
-// every listing row with a session id and no marker, grouped by session, whose
-// reading says it waits on a person, and every session the watcher last
-// recorded waiting (or couldn't tell) whatever it reads now, so a session
-// that stopped waiting, or left the listing, gets the line that says so.
-// The job state is read for a session with a usable live row. With the
-// listing unreadable, only the sessions last recorded are read, and each is
-// can't tell.
-func (w *Watcher) readOthers(markers []Marker, listing runner.Listing, unreadable bool) map[string]Reading {
-	out := map[string]Reading{}
-	if unreadable {
-		for id := range w.others {
-			out[id] = Classify(Snapshot{Session: id, ListingUnreadable: true, Unwatched: true})
-		}
-		return out
-	}
-	watched := make(map[string]bool, len(markers))
-	for _, m := range markers {
-		watched[m.SessionID] = true
-	}
-	rows := map[string][]runner.Row{}
-	for _, row := range listing.Rows {
-		if row.SessionID == "" || watched[row.SessionID] {
-			continue
-		}
-		rows[row.SessionID] = append(rows[row.SessionID], row)
-	}
-	for id := range w.others {
-		if _, ok := rows[id]; !ok && !watched[id] {
-			rows[id] = nil
-		}
-	}
-	for id, rs := range rows {
-		snap := Snapshot{Session: id, Rows: rs, Unwatched: true}
-		for _, row := range rs {
-			if !row.Unusable && live(row) {
-				_, snap.Job = w.readJob(id)
-				break
-			}
-		}
-		r := Classify(snap)
-		if _, tracked := w.others[id]; r.WaitingOnPerson || tracked {
-			out[id] = r
-		}
-	}
-	return out
 }
 
 // readJob reads a session's job state: what it says about a question the
@@ -544,6 +490,109 @@ func (w *Watcher) readTurnEnd(m Marker) sources.TurnEnd {
 	return te
 }
 
+// transcriptPath is the path of m's session's transcript, refused when niwa
+// can name none or it lies inside the session's instance, the same refusal
+// readTurnEnd makes, so the watcher never opens a file inside an instance.
+func (w *Watcher) transcriptPath(m Marker) (string, error) {
+	path := ""
+	if w.cfg.Transcript != nil {
+		path = w.cfg.Transcript(m)
+	}
+	if path == "" {
+		return "", errors.New("niwa can name no transcript for it")
+	}
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return "", errors.New("the transcript path is not absolute and clean")
+	}
+	if inst := filepath.Clean(m.Instance); m.Instance != "" && (path == inst || strings.HasPrefix(path, inst+string(filepath.Separator))) {
+		return "", errors.New("the transcript path is inside the instance")
+	}
+	return path, nil
+}
+
+// readGrowth reads the size of m's session's transcript at path and compares
+// it with the size sizes holds for the session, the one from the last
+// recorded pass, then puts the new size in sizes. The file must be a regular
+// file the user owns, looked at without following a symlink; anything else,
+// or a path refused (pathErr), is unreadable and leaves sizes as it is.
+func (w *Watcher) readGrowth(m Marker, path string, pathErr error, sizes map[string]int64) Growth {
+	err := pathErr
+	var size int64
+	if err == nil {
+		size, err = transcriptSize(path)
+	}
+	if err != nil {
+		w.reportOnce(fmt.Sprintf("the transcript size of session %s couldn't be read: %v", m.SessionID, err))
+		return GrowthUnreadable
+	}
+	prev, had := sizes[m.SessionID]
+	sizes[m.SessionID] = size
+	switch {
+	case !had:
+		return GrowthFirst
+	case size > prev:
+		return GrowthGrew
+	default:
+		return GrowthSame
+	}
+}
+
+// transcriptSize is the size of the regular file at path, which the user must
+// own. A symlink is not followed.
+func transcriptSize(path string) (int64, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return 0, errors.New("the transcript is not a regular file")
+	}
+	if !hostdir.OwnedByUser(info) {
+		return 0, errors.New("the transcript is not owned by the current user")
+	}
+	return info.Size(), nil
+}
+
+// readPending reads whether the last turn of m's session's transcript at path
+// holds a tool call with no result yet. A path refused (pathErr), a
+// transcript that can't be read, and one whose last turn starts before the
+// part read are unreadable.
+func (w *Watcher) readPending(m Marker, path string, pathErr error) Pending {
+	if pathErr != nil {
+		return PendingUnreadable
+	}
+	calls, err := sources.ReadPendingCalls(path)
+	if err != nil {
+		w.reportOnce(fmt.Sprintf("the pending tool calls of session %s couldn't be read: %v", m.SessionID, err))
+		return PendingUnreadable
+	}
+	if len(calls) > 0 {
+		return PendingYes
+	}
+	return PendingNo
+}
+
+// reportFault writes msg to the log the first time the watcher sees a fault
+// of this kind on this listing ("session" or "process"), and never again for
+// the watcher's lifetime: a listing that fails every pass logs one line per
+// kind of fault, not one per pass.
+func (w *Watcher) reportFault(listing, kind, msg string) {
+	key := listing + "\x00" + kind
+	if w.faults[key] {
+		return
+	}
+	w.faults[key] = true
+	fmt.Fprintf(w.cfg.Log, "niwa observe: %s\n", msg)
+}
+
+// reportOnce writes msg to the log the first time the watcher sees it.
+func (w *Watcher) reportOnce(msg string) {
+	if !w.reported[msg] {
+		w.reported[msg] = true
+		fmt.Fprintf(w.cfg.Log, "niwa observe: %s\n", msg)
+	}
+}
+
 // Run is the watcher process. It makes the observer tree private, takes the
 // host's lifetime lock (waiting up to cfg.LockWait) and holds it until ctx
 // ends. When the wait ends with another watcher still holding the lock, it
@@ -556,8 +605,9 @@ func (w *Watcher) readTurnEnd(m Marker) sources.TurnEnd {
 // Once it holds the lock it removes the exiting flag and the spawned file a
 // command left (lifecycle.go): from here on it is the watcher a command finds.
 // It then prunes the record (retention.go), and again before the first pass
-// of each new UTC day, and takes from the record the sessions niwa didn't
-// dispatch that were last seen waiting on a person.
+// of each new UTC day, and fills in (fillIn) a marker for each live
+// dispatched session that has none, so a session dispatched before this
+// watcher started is read from its first pass.
 //
 // A pass removes the marker of a session it recorded finished or gone. After a
 // pass that leaves no marker, the watcher ends: it writes the exiting flag,
@@ -599,7 +649,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	w := NewWatcher(cfg, version)
 	w.prune()
-	w.seedOthers()
+	fillIn(ctx, cfg)
 	ticker := time.NewTicker(cfg.Interval)
 	defer ticker.Stop()
 	for {
@@ -614,6 +664,47 @@ func Run(ctx context.Context, cfg Config) error {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
+		}
+	}
+}
+
+// fillIn writes a marker for each live dispatched session cfg.FillIn finds
+// that has none. It reads one runner listing for that, under
+// cfg.FillInTimeout, and when the listing can't be read it fills in nothing
+// and says so once. A session that already has a marker keeps it untouched:
+// the one dispatch wrote is never replaced. Every error FillIn returns, and
+// every marker that can't be written, is logged once; none stops the watcher.
+func fillIn(ctx context.Context, cfg Config) {
+	if cfg.FillIn == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, cfg.FillInTimeout)
+	defer cancel()
+	listing, err := cfg.Reader.List(ctx)
+	if err != nil {
+		fmt.Fprintf(cfg.Log, "niwa observe: no session was filled in at start: the session listing couldn't be read: %v\n", err)
+		return
+	}
+	markers, errs := cfg.FillIn(ctx, listing)
+	seen := map[string]bool{}
+	for _, err := range errs {
+		if msg := err.Error(); !seen[msg] {
+			seen[msg] = true
+			fmt.Fprintf(cfg.Log, "niwa observe: filling in: %s\n", msg)
+		}
+	}
+	dir := hostdir.ObserverWatchedDir(cfg.Home)
+	for _, m := range markers {
+		if !runner.BareName(m.SessionID) {
+			fmt.Fprintf(cfg.Log, "niwa observe: not filling in session %q: its id is not a bare name\n", m.SessionID)
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(dir, m.SessionID+markerSuffix)); !errors.Is(err, os.ErrNotExist) {
+			// A marker is there already (or can't be checked): leave it.
+			continue
+		}
+		if err := WriteMarker(dir, m); err != nil {
+			fmt.Fprintf(cfg.Log, "niwa observe: %v\n", err)
 		}
 	}
 }

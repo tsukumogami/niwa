@@ -218,6 +218,52 @@ func TestPassWithAnUnreadableListing(t *testing.T) {
 	}
 }
 
+// TestListingFailuresAreLoggedOncePerKind fails the session listing on
+// several passes in a row, then the process listing on several more: each
+// logs one line per kind of fault for the watcher's lifetime, and a new kind
+// gets a line of its own.
+func TestListingFailuresAreLoggedOncePerKind(t *testing.T) {
+	home := testHome(t, sessA)
+	r := &fakeReader{listErr: errors.New("claude agents: exit status 1")}
+	kind := runner.FaultMissing
+	trees := func(_ context.Context, qs []TreeQuery) map[string]TreeReading {
+		out := map[string]TreeReading{}
+		for _, q := range qs {
+			out[q.Session] = TreeReading{Tree: TreeUnreadable, Liveness: LivenessGone, ListFailure: kind}
+		}
+		return out
+	}
+	var log bytes.Buffer
+	w := NewWatcher(Config{Home: home, Reader: r, Now: (&fakeClock{t: time.Now()}).now, Log: &log, Trees: trees}, "v")
+	pass := func(n int) {
+		t.Helper()
+		for range n {
+			if err := w.Pass(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	pass(3)
+	if n := strings.Count(log.String(), "the session listing couldn't be read"); n != 1 {
+		t.Fatalf("three failed session listings logged %d lines, want 1: %q", n, log.String())
+	}
+	r.set(runner.Listing{}, os.ErrPermission)
+	pass(2)
+	if n := strings.Count(log.String(), "the session listing couldn't be read"); n != 2 {
+		t.Fatalf("a new kind of session-listing fault logged %d lines in all, want 2: %q", n, log.String())
+	}
+	r.set(runner.Listing{}, nil)
+	pass(3)
+	if n := strings.Count(log.String(), "the process listing couldn't be read (missing)"); n != 1 {
+		t.Fatalf("three failed process listings logged %d lines, want 1: %q", n, log.String())
+	}
+	kind = runner.FaultDenied
+	pass(2)
+	if n := strings.Count(log.String(), "the process listing couldn't be read"); n != 2 {
+		t.Fatalf("a new kind of process-listing fault logged %d lines in all, want 2: %q", n, log.String())
+	}
+}
+
 func TestPassWithNoMarkersReadsNoListing(t *testing.T) {
 	home := testHome(t)
 	r := &fakeReader{}

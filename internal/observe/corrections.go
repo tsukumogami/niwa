@@ -63,11 +63,10 @@ func plantedPath(home string) string {
 	return filepath.Join(hostdir.ObserverRecordDir(home), plantedFile)
 }
 
-// knownClass refuses a class a dispatched session's stop can't have, naming
-// the ones it can: the class table less the two classes of sessions niwa
-// didn't dispatch, which have no stops.
+// knownClass refuses a class outside the class table, naming the ones a
+// stop can have.
 func knownClass(c Class) error {
-	classes := DispatchedClasses()
+	classes := Classes()
 	names := make([]string, 0, len(classes))
 	for _, k := range classes {
 		if k == c {
