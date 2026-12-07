@@ -76,10 +76,22 @@ Later work that acts on stuck sessions can't start until this record exists.
 
 **Coordinator triages a parked session.** As a coordinator session, when the
 watcher's record shows a worker I dispatched has sat at a permission prompt
-for twenty minutes, I want to read its mode, wait record and last person
-activity, so that I can tell "nobody is coming, it's stuck" (auto, no wait
-record, no activity since dispatch) from "a person is working with it"
-(interactive, active five minutes ago) and leave the second alone.
+for a while, I want to read its mode, wait record and last person activity,
+so that I can tell "nobody is coming, it's stuck" (auto, no wait record, no
+activity since dispatch) from "a person is working with it" (interactive,
+active a few minutes ago) and leave the second alone. The durations are
+examples; this work sets no threshold.
+
+**A watcher scans every session.** As the session watcher or a coordinator
+looking across a workspace, I want `niwa sessions` to show each dispatched
+session's mode and last person activity in one listing, so that I can pick
+out the sessions worth a closer look without reading each one's facts.
+
+**An older session isn't misread.** As a coordinator looking at a session
+dispatched before this change, I want it to read as interactive with the
+reason that its mode was never recorded, so that I don't treat a session a
+person may be using as unattended, while reap still removes it on the same
+terms as before.
 
 **Person takes over an unattended worker.** As a person who attaches to a
 worker dispatched auto and starts typing to it, I want to switch it to
@@ -108,6 +120,16 @@ session is reaped or destroyed, all three go with it.
 
 ## Requirements
 
+Terms used below. **Inside a session** means the call runs with
+`CLAUDE_CODE_SESSION_ID` set, the way `niwa wait` tells today; the session it
+names is the one acted on. A person running a niwa command from a session's
+own shell is therefore treated as that session's agent. **From outside**
+means the variable is unset and the call names the session. **The turn a call
+runs in** is the latest prompt-bearing turn in the session's transcript at the
+moment niwa receives the call. All times are RFC 3339 in UTC, to the second:
+a set time is niwa's clock when it wrote the change, and an activity time is
+the timestamp the transcript records for the turn.
+
 ### Functional
 
 **Which sessions**
@@ -115,181 +137,276 @@ session is reaped or destroyed, all three go with it.
 - **R1** The facts cover exactly the sessions started with `niwa dispatch`,
   whether a person or another session dispatched them, including a session
   with no parent. Review sessions started by `niwa watch` and sessions created
-  by the ephemeral-session hook have no facts: reading their facts reports
-  that the session wasn't dispatched, and changing their mode is refused. The
-  behaviour of `niwa watch` review sessions doesn't change.
+  by the ephemeral-session hook have no facts: reading their facts, or
+  changing their mode, is refused with `not-dispatched`. The behaviour of
+  `niwa watch` review sessions doesn't change.
+- **R2** A facts read or mode change naming no session the workspace knows is
+  refused with `unknown-target`, and one matching more than one session with
+  `ambiguous-target`. A mode value other than `interactive` or `auto`, or a
+  missing one, is refused with `usage`.
 
 **Mode**
 
-- **R2** Every dispatched session has a current mode, `interactive` or `auto`.
+- **R3** Every dispatched session has a current mode, `interactive` or `auto`.
   A session dispatched after this change starts in the mode it was dispatched
-  with, recorded as set by the dispatch.
-- **R3** A session dispatched before this change, with no recorded dispatch
-  mode, reads `interactive` with a reason stating that its mode was never
-  recorded. Nothing is written to such a session's records just to read it.
-- **R4** A person can switch a session's mode in either direction from outside
-  the session, naming the session. The change is recorded as a person's.
-- **R5** The session's agent can switch its own session to `auto` at any time.
-  The change is recorded as the agent's.
-- **R6** The session's agent can switch its own session to `interactive` only
-  in a turn a person typed (R12). The change is then recorded as a person's,
-  noting it came from inside the session in that person's turn. In any other
-  turn the switch is refused with a stable refusal word and nothing changes.
-- **R7** A mode change from inside another session that names this one is
-  refused, matching how `niwa wait clear --session` treats a call made inside
-  a session.
-- **R8** Switching the mode never changes the session's launch record, its
-  saved launch settings or `NIWA_DISPATCH_MODE`, and never relaunches or wakes
-  the session. `NIWA_DISPATCH_MODE` keeps meaning the mode the session was
-  dispatched in; resume and retask keep their existing checks against it.
-- **R9** The facts show the current mode, who set it (dispatch, person, agent,
-  or not recorded), how a person's change arrived (outside the session, or a
-  person-typed turn inside it), and when it was set.
+  with, recorded as set by `dispatch`.
+- **R4** A session dispatched before this change, with no recorded dispatch
+  mode, reads `interactive`, set by `not-recorded`, with the reason "mode
+  not recorded at dispatch". Reading it writes nothing. Its first mode change
+  writes a mode record like any other session's, after which it reads the new
+  mode and who set it, and the not-recorded reason is gone.
+- **R5** A person can switch a session's mode in either direction from
+  outside, whether the session is running or stopped. The change is recorded
+  as set by `person`, arriving `outside`.
+- **R6** The session's agent can switch its own session to `auto` in any turn.
+  The change is recorded as set by `agent`.
+- **R7** The session's agent can switch its own session to `interactive` only
+  when the turn the call runs in is person-typed (R13). The change is then
+  recorded as set by `person`, arriving `in-session-turn`. Otherwise it is
+  refused with `person-turn-required` and nothing changes; that includes the
+  case where niwa delivered a turn after the person's and before the call.
+- **R8** A call from inside one session that names a different session is
+  refused with `session-context` and changes nothing.
+- **R9** A switch to the mode the session already has succeeds, changes
+  nothing (who set it and when stay as they were) and says the mode was
+  unchanged. Two changes made at once leave one of them in force, whole; the
+  record is never left partly written.
+- **R10** Switching the mode never changes the session's launch record, its
+  saved launch settings or `NIWA_DISPATCH_MODE`, starts no process, appends
+  nothing to the transcript and never wakes the session.
+  `NIWA_DISPATCH_MODE` keeps meaning the mode the session was dispatched in;
+  resume and retask keep their existing checks against it.
+- **R11** The facts show the current mode, who set it (`dispatch`, `person`,
+  `agent` or `not-recorded`), for a person's change how it arrived (`outside`
+  or `in-session-turn`), and when it was set.
 
 **Wait record**
 
-- **R10** The wait record is the record `niwa wait set` already writes. There
-  is no second record. The facts show whether it is present, its reason and
-  when it was set; clearing it with `niwa wait clear` removes it from the
-  facts. Retask's refusal of a waiting session, the `held-for-person` refusal
-  word and the `held_for_person` member of existing documents keep working.
-- **R11** The facts present the record under wait naming, and the CLI guide
-  and program-results guide explain that it is the same record retask guards
-  on.
+- **R12** The wait record is the record `niwa wait set` already writes. There
+  is no second record. The facts show it under the name `wait`: whether it is
+  present, its reason and when it was set. Clearing it with `niwa wait clear`
+  removes it from the facts. Retask still refuses a waiting session with
+  `held-for-person`, and the `held_for_person` member of the `niwa sessions`,
+  `niwa stop` and `niwa resume` documents stays.
 
 **Person activity**
 
-- **R12** A turn counts as typed by a person only when the agent tool marks
-  it as coming from a person and niwa did not deliver it. These never count:
-  the dispatch prompt (including any instruction niwa prepends), retask and
-  watch-continuation prompts, a `niwa resume` prompt, scheduled self-wakes
-  (keep-alive), messages from other sessions, task notifications and other
-  turns the agent tool marks as its own. A turn whose origin can't be read
-  counts as not typed by a person.
-- **R13** The facts show the time of the latest person-typed turn, or that
-  no person has typed since dispatch. A session that has just been dispatched
-  shows no person activity.
-- **R14** When the activity time can't be determined (no readable transcript,
-  or an agent whose transcript niwa can't read for this), the facts say it is
-  unknown and why, rather than reporting no activity.
-- **R15** Reading activity never decodes, prints, logs or stores message text.
-  Only the origin and time of turns are read.
+- **R13** A turn is person-typed only when the agent tool marks it as coming
+  from a person and niwa did not deliver it. How niwa knows its own
+  deliveries is left to the design; it must hold whatever niwa recorded for
+  them. These never count: the dispatch prompt (including any instruction
+  niwa prepends), retask prompts, watch-continuation prompts, a `niwa resume`
+  prompt, scheduled self-wakes (keep-alive), messages from other sessions,
+  task notifications and any other turn the agent tool marks as not a
+  person's. A turn typed by a person through Remote Control counts. A turn
+  whose origin can't be read (the origin fields missing, an unknown origin
+  value, or a line that doesn't parse) counts as not person-typed.
+- **R14** The facts show one of: the time of the latest person-typed turn;
+  `none`, meaning niwa can tell no person has typed since dispatch; or
+  `unknown` with a reason. A session that has just been dispatched shows
+  `none`.
+- **R15** Activity reads `unknown` rather than `none` whenever niwa can't be
+  sure: reason `no-transcript` when the transcript is missing or can't be
+  read, `agent-unsupported` when niwa can't read origins for the session's
+  agent (Codex), and `beyond-read` when the latest person-typed turn isn't
+  within what niwa reads (R25) and niwa holds no earlier result for the
+  session. It never reports `none` or an older time in those cases.
+- **R16** Reading activity never prints, logs or stores message text from the
+  transcript. Recognising a niwa delivery may compare against what niwa
+  recorded at delivery, in memory only.
 
 **Showing the facts**
 
-- **R16** A one-session facts read prints the mode facts, the wait record and
-  the activity time together, as text and as the `niwa.session.facts/v1`
-  document (schema first, in the form of other niwa documents). It takes no
-  lock, writes nothing and repairs nothing.
-- **R17** `niwa sessions` shows each dispatched session's current mode and
+- **R17** A one-session facts read prints the mode facts, the wait record and
+  the activity together, as text and as a `niwa.session.facts/v1` document
+  with `schema` as its first member. The text form shows the wait reason; it
+  takes no lock, writes nothing and repairs nothing.
+- **R18** `niwa sessions` shows each dispatched session's current mode and
   last person activity, in its text listing and in its `niwa.session.list/v1`
-  rows. The text listing still never prints a session-written reason.
-- **R18** A facts record that can't be read safely (wrong owner, wrong mode
-  bits, a symlink, bad schema) reads as unreadable in the facts, the way an
-  unreadable hold reads today, and never stops the listing.
+  rows. In text, activity shows the time, `none` or `unknown`; in JSON it is
+  an object with the time, or the `none` or `unknown` state and the unknown
+  reason. Sessions without facts (R1) show no value. The text listing never
+  prints a wait reason.
+- **R19** A mode record that is a symlink, isn't owned by the user, has
+  permissions wider than owner read and write, is over its size limit, has a
+  bad schema or names a different session reads as `unreadable` in the facts
+  and the listing. The list is exhaustive. The listing goes on past it and
+  shows the other sessions as usual.
 
 **Lifecycle**
 
-- **R19** The mode facts and the wait record survive `niwa stop` followed by
-  `niwa resume`, and survive `niwa resume` rebuilding a session's instance
-  that is gone while the session itself was never reaped or destroyed.
-  Activity time reads the same after these as before.
-- **R20** When resume moves a session to a new session id, its mode facts and
-  wait record move with it and nothing is left under the old id.
-- **R21** Reaping or destroying a session removes its mode facts and wait
-  record with its mapping. If such a session is later resumed, it starts from
-  its dispatched mode with no wait record.
-- **R22** Neither the mode, the wait record nor the activity time is read by
-  reap or destroy. None of them, including the interactive default of R3, is
-  ever a reason to keep a session or instance.
+- **R20** The mode facts and the wait record, their set times included, are
+  unchanged by `niwa stop` followed by `niwa resume`, and by `niwa resume`
+  rebuilding a session's instance that is gone while the session itself was
+  never reaped or destroyed. Activity reads the same after these as before.
+- **R21** When resume moves a session to a new session id, its mode facts and
+  wait record move with it and nothing is left under the old id. A mode
+  change that arrives naming the old id after the move is refused with
+  `unknown-target`.
+- **R22** Reaping or destroying a session removes its mode facts and wait
+  record with its mapping. A mode change naming it afterwards is refused with
+  `unknown-target`. If such a session is later resumed, it starts from its
+  dispatched mode, set by `dispatch`, with no wait record.
+- **R23** Reap and destroy read neither the mode, the wait record nor the
+  activity. No value of any of them, including the default of R4, is a
+  reason to keep a session or instance.
 
 **Docs**
 
-- **R23** The CLI guide documents the facts read, the mode change, the agent
-  rule and the activity rule. `docs/guides/dispatch-interactive-mode.md` says
-  `NIWA_DISPATCH_MODE` is the mode at dispatch and points readers that need
-  the current mode to the facts. The program-results guide documents the
-  facts document, the new list members and any new refusal words.
+- **R24** The CLI guide documents the facts read, the mode change, the inside
+  and outside rule, the agent rule and the activity rule.
+  `docs/guides/dispatch-interactive-mode.md` states that
+  `NIWA_DISPATCH_MODE` is the mode at dispatch and names the facts read as
+  where the current mode is. `docs/guides/program-results.md` documents the
+  `niwa.session.facts/v1` document, the new `niwa.session.list/v1` members,
+  and the reason words `not-dispatched` and `person-turn-required`, and moves
+  the facts kind out of its reserved kinds.
 
 ### Non-functional
 
-- **R24** The facts read and `niwa sessions` stay read-only and lock-free
-  (R16). Reading activity for one session reads at most the transcript tail it
-  needs, not the whole transcript on every call, and finishes within one
-  second for a transcript of 50 MB on a local disk.
-- **R25** The mode record is reachable by the session's agent only through
-  niwa commands, the way the wait record is today (stored outside every
-  instance with owner-only permissions). The agent rule is a guard against
-  niwa-started turns flipping the mode, not a security boundary against an
-  agent running as the same user.
-- **R26** `go test ./...`, `go vet ./...` and the functional suite pass, and
+- **R25** The facts read and `niwa sessions` take no lock and write nothing.
+  Reading activity for one session reads at most 8 MiB of its transcript per
+  call.
+- **R26** The mode record lives outside every instance with owner-only
+  permissions (file 0600, directory 0700), so the session's agent reaches it
+  only through niwa commands, as with the wait record today. The agent rule
+  is a guard against niwa-started turns flipping the mode, not a security
+  boundary against an agent running as the same user.
+- **R27** `go test ./...`, `go vet ./...` and the functional suite pass, and
   no committed content references a `wip/` path.
 
 ## Acceptance Criteria
 
-- [ ] A session dispatched before this change (launch record with no dispatch
-      mode) reads `interactive` in its facts with the not-recorded reason, and
-      `niwa reap` removes it under the same conditions as before the change.
+Transcript cases below are checked against transcript fixtures carrying the
+origin labels Claude Code writes. For the keep-alive self-wake and Remote
+Control cases, the fixture uses the labels the design records from a live
+session.
+
+**Which sessions and errors**
+
+- [ ] A dispatched session with no parent session has facts like any other.
+- [ ] A facts read and a mode change for a `niwa watch` review session and for
+      an ephemeral-hook session are each refused with `not-dispatched`, and
+      `niwa watch`'s existing tests pass unchanged.
+- [ ] A facts read and a mode change naming an unknown session id are refused
+      with `unknown-target`; a mode change with value `manual` or no value is
+      refused with `usage`.
+
+**Mode**
+
 - [ ] A session dispatched with `--interactive` and one dispatched without it
-      each read their dispatched mode, set by dispatch, with no wait record and
-      no person activity, immediately after dispatch.
-- [ ] After a person-typed turn in a dispatched session, the activity time
-      equals that turn's time. After a `niwa retask` wake, a `niwa resume`
-      prompt or a keep-alive self-wake, the activity time is unchanged.
-- [ ] A message delivered from another session doesn't change the activity
-      time.
-- [ ] A turn with no readable origin doesn't change the activity time.
-- [ ] A person switches a session auto to interactive and back from outside;
-      after each switch the facts show the new mode, set by a person, from
-      outside the session, with the time.
-- [ ] The session's agent switches to auto in a turn nobody typed; the facts
-      show auto, set by the agent.
-- [ ] The session's agent switching to interactive in a turn niwa delivered is
-      refused with a stable refusal word, and the facts are unchanged.
-- [ ] The session's agent switching to interactive in a person-typed turn
-      succeeds; the facts show interactive, set by a person, from inside the
-      session.
-- [ ] A mode change naming a session, made from inside a different session, is
-      refused.
-- [ ] After a mode switch, the launch record and saved launch settings are
-      byte-for-byte unchanged, and a following `niwa retask` and `niwa stop` /
+      read `interactive` and `auto`, set by `dispatch`, with no wait record
+      and activity `none`, immediately after dispatch.
+- [ ] A session whose launch record has no dispatch mode reads `interactive`,
+      set by `not-recorded`, with the not-recorded reason, and reading it
+      leaves the launch store's file tree byte-for-byte unchanged.
+- [ ] After a person switches that older session to auto, it reads `auto`, set
+      by `person`, and the not-recorded reason is gone.
+- [ ] A person switches a running session auto to interactive and back from
+      outside, and switches a stopped session; after each switch the facts
+      show the new mode, set by `person`, arriving `outside`, with a time.
+- [ ] The agent switches to `auto` in a niwa-delivered turn and, separately,
+      in a person-typed turn; both read `auto`, set by `agent`.
+- [ ] The agent's switch to `interactive` in a niwa-delivered turn is refused
+      with `person-turn-required` and a nonzero exit, and the facts are
+      unchanged.
+- [ ] The agent's switch to `interactive` in a person-typed turn succeeds and
+      reads `interactive`, set by `person`, arriving `in-session-turn`.
+- [ ] With a person-typed turn followed by a niwa delivery in the transcript,
+      the agent's switch to `interactive` is refused with
+      `person-turn-required`.
+- [ ] A mode change run inside one session naming another is refused with
+      `session-context`.
+- [ ] A switch to the current mode reports it unchanged and leaves who set it
+      and the set time as they were.
+- [ ] Two mode changes run concurrently leave a record that parses and holds
+      one of the two values.
+- [ ] After a mode switch, the launch record and the saved launch settings are
+      byte-for-byte unchanged, the transcript has no new line, no new agent
+      process is running, and a following `niwa retask` and `niwa stop` then
       `niwa resume` succeed.
-- [ ] After `niwa wait set --reason R`, the facts show a wait record with
-      reason R and its time; after `niwa wait clear`, the facts show none, and
-      `niwa sessions --json` still carries `held_for_person` while the record
-      exists.
-- [ ] Only one wait record file exists per session; no second store is
-      written.
-- [ ] Mode, who set it, wait record and activity time read the same after
-      `niwa stop` then `niwa resume` as before.
+
+**Wait record**
+
+- [ ] After `niwa wait set --reason R`, the facts show `wait` with reason R and
+      its time, `niwa sessions --json` carries `held_for_person`, and `niwa
+      retask` on the session is refused with `held-for-person`; after `niwa
+      wait clear`, the facts show no wait record.
+- [ ] Only one wait record file exists for the session in the launch store.
+
+**Person activity**
+
+- [ ] After a person-typed turn, activity equals that turn's timestamp.
+- [ ] Activity is unchanged by each of: the dispatch prompt with the
+      keep-alive instruction prepended, a retask prompt, a watch-continuation
+      prompt, a `niwa resume` prompt, a keep-alive self-wake, a message from
+      another session, and a task notification.
+- [ ] A Remote Control typed turn moves activity to its timestamp.
+- [ ] A turn with no origin fields, one with an unknown origin value, and a
+      line that doesn't parse each leave activity unchanged.
+- [ ] A session with no transcript reads activity `unknown` with reason
+      `no-transcript`, not `none`.
+- [ ] A transcript whose only person-typed turn sits more than 8 MiB before
+      its end, read with no earlier result held, reads `unknown` with reason
+      `beyond-read`, not `none`.
+- [ ] A test reads a transcript fixture with a known marker string in its
+      message text; the marker appears in no output, log line or record niwa
+      writes.
+
+**Showing the facts**
+
+- [ ] The facts read's JSON output parses as a `niwa.session.facts/v1`
+      document with `schema` first; its text output shows the mode, who set
+      it, the wait record with its reason and the activity.
+- [ ] Running the facts read and `niwa sessions` leaves every file under the
+      workspace root and the launch store unchanged, and both complete while
+      another process holds the instance lock.
+- [ ] `niwa sessions` text and JSON show mode and activity (time, `none` or
+      `unknown`) for dispatched sessions and no value for others, and the text
+      output contains no wait reason.
+- [ ] A mode record that is a symlink, one owned by another user, one with
+      mode 0644, one over the size limit, one with a bad schema and one naming
+      another session each read `unreadable`, and a listing with one such
+      record among good ones shows the good ones normally.
+
+**Lifecycle**
+
+- [ ] Mode, who set it, its set time, the wait record with its set time, and
+      activity are identical before `niwa stop` and after `niwa resume`.
 - [ ] After the session's instance directory is removed without reaping or
-      destroying the session, `niwa resume` restores it and the mode facts and
-      wait record read as before.
-- [ ] When resume reports the session under a new id, the facts read under
-      the new id match the old ones and no facts or wait record remain under
-      the old id.
-- [ ] After `niwa reap` or `niwa destroy` ends a session, no mode facts or wait
-      record for it remain; resuming it afterwards shows its dispatched mode
-      and no wait record.
-- [ ] Reading the facts of a `niwa watch` review session reports it as not
-      dispatched, a mode change for it is refused, and `niwa watch` behaves
-      as before (its existing tests pass unchanged).
-- [ ] The facts read's JSON output is a `niwa.session.facts/v1` document with
-      `schema` first; running it creates, changes and locks no file.
-- [ ] `niwa sessions` text and JSON show mode and last activity for dispatched
-      sessions, and the text listing contains no wait reason.
-- [ ] A facts record with wrong permissions reads as unreadable and the
-      listing still completes.
-- [ ] For a Codex-dispatched session, a person's mode switch succeeds, the
-      agent's is refused, and activity reads unknown with a reason.
-- [ ] No code path that reads a transcript for activity prints or stores
-      message text (checked by a test feeding a transcript with known text and
-      asserting it appears in no output or record).
-- [ ] Activity for a 50 MB transcript is read in under one second on a local
-      disk.
-- [ ] The CLI guide, `docs/guides/dispatch-interactive-mode.md` and the
-      program-results guide describe the facts, the mode change, the agent
-      rule and the activity rule.
+      destroying the session, `niwa resume` restores it and the same fields are
+      identical.
+- [ ] When resume reports the session under a new id, the facts under the new
+      id equal the old ones, no mode record or wait record remains under the
+      old id, and a mode change naming the old id is refused with
+      `unknown-target`.
+- [ ] After `niwa reap` or `niwa destroy` ends a session, no mode record or
+      wait record for it remains, a mode change naming it is refused with
+      `unknown-target`, and resuming it afterwards shows its dispatched mode,
+      set by `dispatch`, and no wait record.
+- [ ] Reap and destroy remove an older session (no recorded mode), an
+      `interactive` session, a session with a wait record and a session with
+      person activity a minute old under the same conditions as before this
+      change.
+- [ ] A new mode record is created outside every instance directory with file
+      mode 0600 in a 0700 directory.
+
+**Codex**
+
+- [ ] A Codex-dispatched session reads `auto`, set by `dispatch`, activity
+      `unknown` with reason `agent-unsupported`, and a person's switch from
+      outside succeeds.
+
+**Docs and checks**
+
+- [ ] The CLI guide has entries for the facts read and the mode change that
+      state the inside and outside rule, the agent rule and the activity rule.
+- [ ] `docs/guides/dispatch-interactive-mode.md` says `NIWA_DISPATCH_MODE` is
+      the mode at dispatch and names the facts read for the current mode.
+- [ ] `docs/guides/program-results.md` lists `niwa.session.facts/v1` among the
+      document kinds (not under reserved kinds), its members, the new
+      `niwa.session.list/v1` members, and the words `not-dispatched` and
+      `person-turn-required`.
 - [ ] `go test ./...`, `go vet ./...` and the functional suite pass, and `git
       grep 'wip/'` finds no reference in committed content added by this work.
 
@@ -303,7 +420,7 @@ session is reaped or destroyed, all three go with it.
   their current behaviour (R1).
 - Mode facts inside koto, and shirabe skills that read the mode to change
   what they do.
-- Removal's rule for which sessions to keep, beyond R22.
+- Removal's rule for which sessions to keep, beyond R23.
 - Idle sessions with open work and nothing armed to wake them. They are a
   different problem.
 - A history of mode changes. The facts carry the latest change only.
@@ -313,19 +430,22 @@ session is reaped or destroyed, all three go with it.
 ## Known Limitations
 
 - Claude Code's turn-origin labels are undocumented. If a future build stops
-  writing them, R12 makes every turn count as not a person's, so activity
+  writing them, R13 makes every turn count as not a person's, so activity
   stops moving and the agent can't switch to interactive. A person can still
   switch from outside.
 - How Claude Code labels a keep-alive self-wake and a message typed through
   Remote Control hasn't been checked on a live session. The design has to
-  check both: a self-wake labelled as typed would break R12 for kept-alive
+  check both: a self-wake labelled as typed would break R13 for kept-alive
   sessions unless niwa can tell it apart, and Remote Control typing must
   count.
 - The transcript carries no per-person identity beyond the account that owns
   the session, so "recorded as a person's" can't say which person.
+- A person running a niwa command in a session's own shell is treated as the
+  agent, because niwa tells inside from outside only by
+  `CLAUDE_CODE_SESSION_ID`. Such a person switches from another terminal.
 - The agent runs as the same user as niwa and could forge files niwa reads;
-  R25 states the guard is not a security boundary.
-- A session's facts are gone once it is reaped or destroyed (R21), so a
+  R26 states the guard is not a security boundary.
+- A session's facts are gone once it is reaped or destroyed (R22), so a
   session brought back after that starts over from its dispatched mode.
 
 ## Decisions and Trade-offs
@@ -367,9 +487,22 @@ agents, not a person at the session, even though niwa didn't send them.
 through niwa, whoever ran the command; the person's next typed turn counts.
 
 **Codex sessions get the facts, with limits.** Codex can't take
-`--interactive` and has no in-session channel for niwa commands, so a person
-can switch its mode but the agent can't, and activity reads unknown. This is
-provisional and cheap to revisit.
+`--interactive`, sets no `CLAUDE_CODE_SESSION_ID`, and niwa can't read origins
+from its transcript. A person can switch its mode from outside, and activity
+reads `unknown`. A call its agent makes looks like one from outside, the same
+gap `niwa wait` has today, so the agent rule doesn't bind a Codex session.
+This is provisional and cheap to revisit.
+
+**Refusal words.** The new refusals reuse niwa's existing words where they
+fit (`unknown-target`, `ambiguous-target`, `session-context`, `usage`) and add
+two: `not-dispatched` and `person-turn-required`. Naming them here lets the
+criteria check exact strings.
+
+**Activity reads at most 8 MiB, and says `unknown` past it.** Reading the
+whole transcript on every listing would make `niwa sessions` slow on long
+sessions. A bounded read could miss an old person turn, so the requirement
+forbids reporting `none` or a stale time in that case; whether niwa keeps an
+earlier result to avoid `unknown` is the design's choice.
 
 **Facts follow a session to a new id.** Resume can move a session to a new id
 and today leaves the hold behind, orphaned. Since the wait record is one of
