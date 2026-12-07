@@ -76,7 +76,8 @@ session from the record instead of a person confirming each one first.
 - **Dispatched session**: a session whose mapping under a workspace's
   `.niwa/sessions/` directory records the origin `niwa dispatch` writes
   (`dispatch`), or that has a marker in the observer's `watched/` directory.
-  Only `niwa dispatch` writes either.
+  Only `niwa dispatch` writes either, so a session with a marker is
+  dispatched even if a mapping for it records another origin.
 - **Marker**: the file a dispatch writes in `~/.niwa/observer/watched/` to
   hand a session to the observer.
 - **Listing row**: the session's entry in the runner's agent listing
@@ -87,7 +88,9 @@ session from the record instead of a person confirming each one first.
 - **Pending tool call**: a tool call in the transcript's main chain with no
   result yet.
 - **Transcript growth**: the transcript's size is larger than at the
-  observer's previous read of the same session.
+  observer's previous pass. The observer records each dispatched session's
+  transcript size on every pass, whatever its listing row says, so the first
+  pass after a session reaches a prompt can compare against the pass before.
 - **Live** (for the start-up fill-in): a dispatched session whose instance
   directory exists and that the runner's agent listing holds a row for.
 - **Pass**: one round of reads and record lines; passes run every two minutes
@@ -140,8 +143,9 @@ session from the record instead of a person confirming each one first.
   | any | no earlier read of this session | can't tell, reason: no earlier transcript size | not set |
 
   The last two rows take precedence over the first three. The last row covers
-  the first read of a session after the observer starts; the next pass decides
-  it by the other rows. A row reporting anything other
+  only the observer's first pass over a session (right after the observer
+  starts, or the pass a newly dispatched session first appears); the next
+  pass decides it by the other rows. A row reporting anything other
   than a permission prompt is classed as today.
 - **R2. A blocked job state needs something pending.** A dispatched session's
   job state sets the waiting-on-a-person flag only when one of these holds: its
@@ -154,8 +158,9 @@ session from the record instead of a person confirming each one first.
 - **R3. Real waits are still caught.** A dispatched session holding an open
   question (`needsAsk` an object) is flagged as waiting on a person on the
   first pass that reads it. A session sitting on a permission prompt that is
-  not working is flagged on the first pass R1 can decide, at most one pass
-  after its first read. No other elapsed-time test applies; this matches the
+  not working is flagged on the first pass R1 can decide: the pass it reaches
+  the prompt, or the second pass the observer makes over it when the prompt
+  was already there at its first. No other elapsed-time test applies; this matches the
   session-watcher PRD's R8 for dispatched sessions.
 - **R4. Sessions dispatched before the observer are watched.** When the
   observer starts, whether for the first time on a host, after being killed,
@@ -167,7 +172,7 @@ session from the record instead of a person confirming each one first.
   not watched. A mapping that doesn't parse is skipped and named once in the
   log. A workspace no longer present at its registered root is skipped. A
   marker with no mapping is watched as today. Each session appears in the
-  record at most once per pass, keyed by its session id, whether it came from a
+  record exactly once per pass while it is live, keyed by its session id, whether it came from a
   marker, a mapping, or both; the observer's lifetime lock keeps two observers
   from filling in at once.
 - **R5. Only dispatched sessions.** The observer records only dispatched
@@ -187,7 +192,8 @@ session from the record instead of a person confirming each one first.
 - **R7. Exit without a process listing.** When the process listing can't be
   taken, a dispatched session whose instance directory no longer exists, and
   that the runner's listing holds no live row for, is recorded as gone on the
-  next pass, so the observer lets it go and exits after the pass that leaves no
+  first pass that finds its directory missing; the observer removes its marker
+  and lets it go, and exits after the pass that leaves no
   dispatched session. If the runner's listing can't be read either, the
   session reads can't tell. No process can be working inside a directory that
   doesn't exist, so this keeps the intent of the session-watcher PRD's R12.
@@ -261,8 +267,14 @@ Each criterion names the requirement it checks.
       removed, and one the runner's listing holds no row for, records neither.
       A mapping that doesn't parse is skipped and logged once.
 - [ ] (R5) A test dispatches a session with no parent session (as a person at
-      a shell would) and its first pass records it; a later pass that reads it
-      as can't tell still records it on the pass after.
+      a shell would): pass 1 records it; pass 2, with its transcript made
+      unreadable, records it as can't tell; pass 3, with the transcript
+      restored, still records it. A session dispatched while the observer is
+      running is recorded from the next pass.
+- [ ] (R1) A test runs a dispatched session working for two passes, then
+      plants a permission-prompt row with no transcript growth; that pass
+      flags it, with no can't-tell pass in between. A prompt row with no
+      pending tool call and no growth is also flagged.
 - [ ] (R5, R6) A test with a live listing row waiting on a permission prompt
       for a session with no mapping and no marker, one whose mapping records
       another origin, and one started by `niwa watch`, records no line for any
@@ -272,7 +284,8 @@ Each criterion names the requirement it checks.
 - [ ] (R7) A test with the process listing failing on every pass and two
       dispatched sessions, one whose instance directory was removed and that
       the runner's listing holds no row for, and one still live, records the
-      first gone and removes its marker on the next pass, and keeps the
+      first gone and removes its marker on the first pass after its directory
+      is removed, and keeps the
       observer running for the second; when the second's directory is also
       removed, the observer records a final pass and exits on that pass.
 - [ ] (R7) With the process listing failing and the session's instance
@@ -283,7 +296,8 @@ Each criterion names the requirement it checks.
       can't tell.
 - [ ] (R8) A test injects a missing listing program on three passes and the
       log names it exactly once; injecting permission denied afterwards adds
-      exactly one more line.
+      exactly one more line. A restarted observer meeting the missing program
+      again names it once more.
 - [ ] (R9) Each of the session-watcher PRD, design and guide carries a
       sentence that the observer records only sessions started with
       `niwa dispatch`, and passages describing the fill-in, R1, R2 and R7; the
