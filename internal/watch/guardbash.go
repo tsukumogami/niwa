@@ -60,15 +60,31 @@ func GuardBashDecision(stdin io.Reader, stderr io.Writer) int {
 }
 
 // namesSessionCommand reports whether a shell command line runs one of the session
-// commands in sessionCommandVerbs. It splits the line into simple commands at the
-// shell's separators and grouping characters (; & | newline ( ) ` { } < >), drops
-// quote and backslash characters, and splits each piece into words on whitespace. A
-// piece names a session command when a word whose last path element is a watched
-// program ("claude", "/usr/local/bin/claude", "~/.local/bin/niwa") is followed later
-// in the same piece by one of that program's verbs. Matching the program anywhere in
-// the piece, not only first, covers environment prefixes (FOO=1 claude stop) and
-// wrappers (env, nohup, sudo, bash -c "...").
+// commands in sessionCommandVerbs. It judges the line twice, once with lines
+// continued by a trailing backslash joined as the shell joins them (see
+// joinContinuations) and once as written, and reports a session command when
+// either reading names one. The joined reading sees a verb placed after a
+// continuation; the one as written keeps every newline a separator. A string match
+// can misjudge where the shell would join, so refusing on either reading means
+// adding the join never lets through a command the guard refused before.
 func namesSessionCommand(line string) bool {
+	return namesSessionCommandIn(joinContinuations(line)) || namesSessionCommandIn(line)
+}
+
+// namesSessionCommandIn is one reading of namesSessionCommand. It splits the line
+// into simple commands at the shell's separators and grouping characters (; & |
+// newline ( ) ` { } < >), drops quote and backslash characters, and splits each
+// piece into words on whitespace. A piece names a session command when a word whose
+// last path element is a watched program ("claude", "/usr/local/bin/claude",
+// "~/.local/bin/niwa") is followed later in the same piece by one of that program's
+// verbs. The program name is compared without regard to case on every platform: a
+// case-insensitive filesystem (the macOS default) runs "Claude" as claude, and on a
+// case-sensitive one a differently cased name is some other program, so folding it
+// there only refuses more. The verbs are compared as written, since niwa and claude
+// read them case-sensitively. Matching the program anywhere in the piece, not only
+// first, covers environment prefixes (FOO=1 claude stop) and wrappers (env, nohup,
+// sudo, bash -c "...").
+func namesSessionCommandIn(line string) bool {
 	pieces := strings.FieldsFunc(line, func(r rune) bool {
 		switch r {
 		case ';', '&', '|', '\n', '\r', '(', ')', '`', '{', '}', '<', '>':
@@ -80,7 +96,7 @@ func namesSessionCommand(line string) bool {
 		piece = strings.NewReplacer(`"`, "", `'`, "", `\`, "").Replace(piece)
 		words := strings.Fields(piece)
 		for i, w := range words {
-			verbs, ok := sessionCommandVerbs[path.Base(w)]
+			verbs, ok := sessionCommandVerbs[strings.ToLower(path.Base(w))]
 			if !ok {
 				continue
 			}
@@ -92,6 +108,36 @@ func namesSessionCommand(line string) bool {
 		}
 	}
 	return false
+}
+
+// joinContinuations removes each backslash-newline pair whose backslash is not
+// itself escaped, which is how the shell joins a line continued with a trailing
+// backslash: "claude \<newline>stop" runs as "claude stop", and
+// "cla\<newline>ude stop" does too. A newline after an even run of backslashes
+// follows an escaped backslash ("x\\<newline>claude stop"), so it ends the command
+// and is kept. Inside single quotes the shell keeps every pair, and a backslash
+// before CR LF escapes the CR, so neither is a continuation; this doesn't track
+// quotes, and namesSessionCommand also reads the line as written, so a wrong join
+// never hides a command.
+func joinContinuations(line string) string {
+	out := make([]byte, 0, len(line))
+	run := 0 // backslashes immediately before the current byte
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if c == '\n' && run%2 == 1 {
+			// Drop the unescaped backslash written just before this newline.
+			out = out[:len(out)-1]
+			run = 0
+			continue
+		}
+		out = append(out, c)
+		if c == '\\' {
+			run++
+		} else {
+			run = 0
+		}
+	}
+	return string(out)
 }
 
 // isSessionVerb reports whether arg is one of verbs, or starts with a verb that
