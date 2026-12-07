@@ -133,7 +133,25 @@ them; step 8 stays open.
 
 ### Step 5: The observer exits once its sessions' instances are gone, even with no process listing
 
-A gone instance's unreadable tree reads as quiet, listing failures are logged once per kind, the docs say so, and PLAN-session-watcher steps 4 to 7 are ticked where merged code meets them.
+**Goal**: A watched session whose instance directory no longer exists stops holding the observer up when the process listing can't be read (#660). Today `readTree` reads unreadable whenever the process listing failed, so finished and gone never read quiet and the observer never reaches the pass that leaves no marker. `TreeReading` gains `InstanceGone bool` and `ListFailure string`. The cli `Trees` supplier sets `InstanceGone` when `os.Lstat` on the marker's instance path reports it doesn't exist, and maps a process-listing error to a kind: `missing` (the program can't be found), `denied` (permission) or `failed` (anything else). In `Classify`, an unreadable tree is read as quiet when `InstanceGone` is set and the session has no live row (a row with a pid and a status, as `live()` defines it; a stopped row is not live); every later check (liveness, daemon log, transcript end) still runs. A live row for a session whose instance is gone stays can't tell. The watcher keeps a set of failure kinds it has logged and writes each new kind once per observer lifetime; the session-listing failure line, logged on every pass today, goes under the same rule. Markers step 4 fills in at start-up carry the instance path, so a pre-existing session's gone instance is seen the same way. The session-watcher DESIGN, PRD and guide describe both, calling `niwa observe run` the observer. The steps of `docs/plans/PLAN-session-watcher.md` from step 4 to step 7 have their acceptance boxes ticked wherever code on `main` plus this pull request's steps 1 to 5 meets them, and left unticked otherwise; step 8 (the per-host accuracy run) stays open.
+
+**Acceptance Criteria**:
+
+- [ ] A test runs a pass with the process listing failing. A marked session whose instance directory was removed and whose runner listing holds no live row reads its tree as quiet and is recorded finished or gone. Its marker is removed, and when it was the last marker the observer writes the exiting flag and ends.
+- [ ] The same pass with an instance directory that exists keeps that session's tree `unreadable` and its marker in place.
+- [ ] A session whose instance is gone but whose runner row is still live stays can't tell and keeps its marker.
+- [ ] A session filled in at start-up (step 4) whose instance is removed after the start ends the same way as one whose marker dispatch wrote.
+- [ ] A process listing failing with the program missing maps to kind `missing`, a permission error to `denied`, anything else to `failed`.
+- [ ] A session listing that fails on several passes in a row, and a process listing that fails on several passes in a row, each log one line per kind of fault for the observer's lifetime, not one per pass.
+- [ ] `docs/designs/DESIGN-session-watcher.md`, `docs/prds/PRD-session-watcher.md` and `docs/guides/session-watcher.md` say a gone instance with no live row reads as quiet and that listing failures are logged once per kind.
+- [ ] `docs/plans/PLAN-session-watcher.md` steps 4 to 7 have each acceptance box ticked whose criterion the code meets, and none ticked that it doesn't; step 8's boxes stay unticked.
+- [ ] `go test ./...` passes from the repo root, started under umask 022.
+
+**Check**: Run `go test ./internal/observe/... ./internal/cli/... -v -run 'Gone|Quiet|Unreadable|Observe|Kind'` and see the removed-instance session recorded and its marker removed with the process listing failing, the present-instance and live-row sessions kept, the three failure kinds mapped, and each repeated listing failure logged once. Then run `go test ./...` and the observe and session-watcher functional features under umask 022 and see them pass, and read `docs/plans/PLAN-session-watcher.md` to see steps 4 to 7 ticked only where met and step 8 open.
+
+**Dependencies**: Step 4
+
+**Files**: `internal/observe/classify.go`, `internal/observe/classify_test.go`, `internal/observe/watcher.go`, `internal/observe/watcher_test.go`, `internal/observe/lifecycle_test.go`, `internal/cli/observe.go`, `internal/cli/observe_test.go`, `test/functional/features/observe.feature`, `test/functional/observe_steps_test.go`, `docs/prds/PRD-session-watcher.md`, `docs/designs/DESIGN-session-watcher.md`, `docs/guides/session-watcher.md`, `docs/plans/PLAN-session-watcher.md`
 
 ## Implementation Sequence
 
