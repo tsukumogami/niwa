@@ -157,9 +157,10 @@ jobs:
       # nothing ran the detector; keeping it in the gate is what stops that
       # recurring.
       # The Linux unit suite runs under umask 0002 and macOS's under the
-      # runner's default, so a test whose files or directories take their
-      # modes from the umask fails here rather than only on a developer's
-      # host whose umask is 0002 (niwa#714).
+      # runner's default (niwa#714). internal/cli's TestMain sets umask 022
+      # itself, as the functional suite's does, so this reaches every other
+      # package: a test there whose files take their modes from the umask
+      # fails here rather than only on a developer's host whose umask is 0002.
       # Copied into .claude/shirabe-extensions/work-on.md (the /work-on verification map), with any deliberate differences noted there; change both together.
       - name: Test (sentinel HOME)
         if: matrix.os == 'ubuntu-latest'

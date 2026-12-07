@@ -32,7 +32,8 @@ exit 1
 
 // TestMain puts a stub first on PATH for every agent binary a dispatch can
 // launch, so a test that reaches the real launcher by mistake runs the stub
-// instead of starting a live session.
+// instead of starting a live session. It also sets the process umask to 022
+// (see the comment where it does).
 //
 // Without this, the mistake is silent on a developer machine: a background
 // `claude --bg` succeeds, registers in the developer's agent view with a
