@@ -129,8 +129,8 @@ func TestPruneStagedRecords(t *testing.T) {
 	}
 
 	for _, line := range []string{
-		"niwa watch: kept staged review for acme/api#3 (handle notreq003): PR no longer open or no longer requesting review, but its review session is still live; the record stays until the session's job entry is gone",
-		"niwa watch: kept staged review for acme/api#4 (handle diverg004): PR was force-pushed/rebased off the dispatched head, but its review session is still live; the record stays until the session's job entry is gone",
+		"niwa watch: kept staged review for acme/api#3 (handle notreq003): PR no longer open or no longer requesting review, but its review session is still live; dismiss the review session in claude agents and a later pass discards it",
+		"niwa watch: kept staged review for acme/api#4 (handle diverg004): PR was force-pushed/rebased off the dispatched head, but its review session is still live; dismiss the review session in claude agents and a later pass discards it",
 	} {
 		assertStdoutLine(t, out.String(), line)
 	}

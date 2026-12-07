@@ -686,12 +686,8 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 	}
 
 	if rec.ContinuationHalted != "" {
-		dismiss := "dismiss the review session in claude agents"
-		if watch.IsSafeHandle(rec.ShortID) {
-			dismiss = "dismiss the review session with claude rm " + rec.ShortID
-		}
 		fmt.Fprintf(out, "niwa watch: kept staged review for %s/%s#%d (handle %s): its continuation is halted; %s and a later pass stages a fresh review\n",
-			rec.Owner, rec.Repo, rec.Number, h, dismiss)
+			rec.Owner, rec.Repo, rec.Number, h, dismissReviewHint(rec))
 		return
 	}
 
@@ -702,10 +698,19 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 	// later pass stage a second review beside it. Once the entry is gone, the
 	// dead branch above discards the record and runs the on-reap command.
 	if ok, reason := evalRecordFreshness(ctx, client, requested, rec); !ok {
-		fmt.Fprintf(out, "niwa watch: kept staged review for %s/%s#%d (handle %s): %s, but its review session is still live; the record stays until the session's job entry is gone\n",
-			rec.Owner, rec.Repo, rec.Number, h, reason)
+		fmt.Fprintf(out, "niwa watch: kept staged review for %s/%s#%d (handle %s): %s, but its review session is still live; %s and a later pass discards it\n",
+			rec.Owner, rec.Repo, rec.Number, h, reason, dismissReviewHint(rec))
 	}
 	// live + fresh: keep the record and its session untouched.
+}
+
+// dismissReviewHint is how a kept-record line tells the user to dismiss the
+// review session: by its short id when the record holds a safe one.
+func dismissReviewHint(rec watch.StagedRecord) string {
+	if watch.IsSafeHandle(rec.ShortID) {
+		return "dismiss the review session with claude rm " + rec.ShortID
+	}
+	return "dismiss the review session in claude agents"
 }
 
 // reapDiscardedReview runs the workspace's on-reap command for a staged review
