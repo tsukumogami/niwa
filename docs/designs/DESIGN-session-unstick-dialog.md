@@ -73,8 +73,9 @@ First, a decision per session standing on a dialog, made in a fixed order: if
 any of the session's mode, wait record, attempt count, last person activity
 or dialog age can't be read, record `cant-tell` and do nothing; leave an
 `interactive` session (a readable launch record with no mode counts as
-interactive) with `interactive`; leave a question dialog on a session holding
-a wait record with `held`; leave a session with 3 attempts with
+interactive) with `interactive`; leave a question dialog, or a permission prompt with a question among its
+pending calls (read from the transcript tail the pass already classes), on a
+session holding a wait record with `held`; leave a session with 3 attempts with
 `attempts-used`; leave a session with person activity in the last 30 minutes
 with `person-active`; leave a dialog younger than 10 minutes with `too-soon`;
 otherwise `act`, or `would-act` when acting is off. Person activity means a
@@ -315,7 +316,11 @@ tool included: the safety comes from retask declining every open call and
 approving nothing, not from which tool was flagged. So a held session that
 hits an unrelated permission prompt is got moving, and only the held
 question's dialog is left standing. A question tool among the pending calls
-refuses `held-for-person`, as does an unreadable hold. The CLI and watch
+refuses `held-for-person`, as does an unreadable hold. The pass's table
+normally catches both first (`leave`, `held`; `cant-tell`,
+`hold-unreadable`); when retask's own check catches one the pass missed,
+cli's `Unstick` maps `held-for-person` to `Reason` `held`, and the line is `leave`,
+`held` as the PRD's table says, not a `cant-tell` with retask's word. The CLI and watch
 never set it, so the refusal is unchanged for them. When the CLI or `niwa watch` already holds the instance lock, the
 observer's retask refuses `concurrency` and the line is `cant-tell`.
 
@@ -589,7 +594,8 @@ every row of it including the two rate-limit rows, the state store with its
 `wakes` and `host.json` history, `Config.Facts` mapped from the
 session-facts document, the `decision` line kind, and the full reason-word
 list, including the words later phases first produce (`outcome-lost`,
-`wake-stale`, `disarmed`), in `docs/guides/session-watcher.md` with its test.
+`wake-stale`, `disarmed` and its `ledger-missing` condition), in
+`docs/guides/session-watcher.md` with its test.
 The limit rows are tested on seeded history, since nothing delivers a wake
 yet.
 `Config.Unstick` stays nil. Every decision is visible on the record; nothing
