@@ -166,7 +166,8 @@ then attaches to the review session; a stale review is reported and not opened.
 Attaching through Claude Code directly skips that check.
 
 It is a stateless single-shot verb -- no daemon, no resident process. A staged
-session you no longer want is dismissed from the Claude Code agents view.`,
+session you no longer want is dismissed from the Claude Code agents view.
+See docs/guides/watch-reviews.md.`,
 	RunE: runWatchOnce,
 }
 
