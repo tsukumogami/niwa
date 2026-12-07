@@ -406,11 +406,25 @@ func postGuardHook() map[string]any {
 	}
 }
 
-// postGuardCommand is the shell command postGuardHook runs. The payload is
-// JSON, so a double quote inside the command arrives as \". The `gh pr` and
-// `gh issue` forms stop at a quote or a shell separator, so a later JSON field
-// or a later command on the line that only mentions "close" doesn't match.
-const postGuardCommand = `grep -qE '"command":.*gh[[:space:]]+([^"&;|]*[[:space:]])?(pr[[:space:]]+([^"&;|]*[[:space:]])?(review|comment|merge|close)|issue[[:space:]]+([^"&;|]*[[:space:]])?close)([^A-Za-z0-9_-]|$)|"command":.*gh[[:space:]]+([^"&;|]*[[:space:]])?api[[:space:]][^&;|]*(state=(\\"|'"'"')?closed|closeIssue|closePullRequest|mergePullRequest|enablePullRequestAutoMerge|update(Issue|PullRequest)[^&;|]*CLOSED|pulls/[^/[:space:]]+/merge([^A-Za-z0-9_-]|$))' && { echo 'niwa watch: posting, merging and closing are human steps -- draft the review and stop' >&2; exit 2; } || exit 0`
+// postGuardCommand is the shell command postGuardHook runs: one grep -E over
+// the JSON payload with two alternatives.
+//
+// The first matches `gh [flags] pr [flags] review|comment|merge|close` and
+// `gh [flags] issue [flags] close`. Its flag spans, [^"'&;|\\]*, stop at a
+// quote, a backslash (a JSON escape such as \" or \n) or a shell separator,
+// so a word inside a quoted title (`gh pr create --title 'close it'`), a later
+// JSON field or a later command on the line doesn't count as the subcommand.
+//
+// The second matches `gh [flags] api` followed, before a separator, by a close
+// or merge: a state=closed field, one of the GraphQL close or merge mutations,
+// or the pulls/<n>/merge endpoint. Its span allows quotes, since GraphQL
+// queries are quoted. state= must follow a space, quote, backslash or = (as
+// in -f state=closed, -f 'state=closed', --raw-field=state=closed), so a
+// read-only list query (`gh api 'repos/o/r/issues?state=closed'`) passes.
+// "closed" may itself be quoted: \" through the JSON escape, '"'"' through
+// the shell's single quotes. A GET on pulls/<n>/merge, which only reads
+// whether a pull request merged, is blocked too; that's accepted.
+const postGuardCommand = `grep -qE '"command":.*gh[[:space:]]+([^"'"'"'&;|\\]*[[:space:]])?(pr[[:space:]]+([^"'"'"'&;|\\]*[[:space:]])?(review|comment|merge|close)|issue[[:space:]]+([^"'"'"'&;|\\]*[[:space:]])?close)([^A-Za-z0-9_-]|$)|"command":.*gh[[:space:]]+([^"'"'"'&;|\\]*[[:space:]])?api[[:space:]][^&;|]*([[:space:]'"'"'\\=]state=(\\"|'"'"')?closed|closeIssue|closePullRequest|mergePullRequest|enablePullRequestAutoMerge|update(Issue|PullRequest)[^&;|]*CLOSED|pulls/[^/[:space:]]+/merge([^A-Za-z0-9_-]|$))' && { echo 'niwa watch: posting, merging and closing are human steps -- draft the review and stop' >&2; exit 2; } || exit 0`
 
 // ApplyReviewSettings merges the review-session settings into a provisioned
 // instance's .claude/settings.json and re-verifies they survived the merge,
