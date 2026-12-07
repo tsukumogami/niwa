@@ -107,7 +107,9 @@ the retask as `invalid-record`.
 
 The mark is fixed at dispatch: `NIWA_DISPATCH_MODE` always means the mode the
 worker was dispatched with, and a continuation launched by `niwa watch`
-doesn't take its predecessor's.
+doesn't take its predecessor's. It is a label hooks read, not an authority
+grant: it changes nothing about what the worker may do (see
+[authority-grants.md](authority-grants.md) for that).
 
 The mode a session is in now is a separate record. `niwa mode set
 <interactive|auto> --session <target>`, run from outside any session, records
@@ -115,6 +117,4 @@ a new mode in the session's state record in the launch store. It leaves the
 variable, the launch record and the saved settings as they were, so retask and
 resume still accept the worker, and it doesn't wake the session. `niwa
 sessions <target>` shows the mode in force, who set it and how, beside the
-session's wait. Nothing in niwa acts on that record either. It is a label hooks read, not an authority grant: it changes
-nothing about what the worker may do (see
-[authority-grants.md](authority-grants.md) for that).
+session's wait. Like the mark, the record grants no authority.
