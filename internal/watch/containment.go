@@ -379,10 +379,20 @@ func autoAllowHook() map[string]any {
 }
 
 // postGuardHook returns the PreToolUse hook that refuses an accidental review or
-// comment post. It inspects the Bash tool's command payload and blocks a
-// `gh pr review`/`gh pr comment`. Applied in BOTH modes: the session runs with
-// the developer's real credentials, so this is accident prevention (posting is
-// always a human act), NOT a security boundary. The prompt already tells the
+// comment post, merge or close. It inspects the Bash tool's command payload and
+// blocks the action whatever command spells it:
+//
+//   - `gh pr review`, `gh pr comment`, `gh pr merge`, `gh pr close` and
+//     `gh issue close`, with flags such as `-R owner/repo` before or after the
+//     subcommand;
+//   - `gh api` calls that do the same: a `state=closed` field, a PUT to
+//     `pulls/<n>/merge`, or a GraphQL `closeIssue`, `closePullRequest`,
+//     `mergePullRequest`, `enablePullRequestAutoMerge` or
+//     `updateIssue`/`updatePullRequest` with `CLOSED`.
+//
+// Applied in BOTH modes: the session runs with the developer's real
+// credentials, so this is accident prevention (posting, merging and closing are
+// always human acts), NOT a security boundary. The prompt already tells the
 // agent not to post; this catches a stray prompt-following.
 func postGuardHook() map[string]any {
 	return map[string]any{
@@ -390,11 +400,31 @@ func postGuardHook() map[string]any {
 		"hooks": []any{
 			map[string]any{
 				"type":    "command",
-				"command": "grep -qE '\"command\":.*gh[[:space:]]+pr[[:space:]]+(review|comment)' && { echo 'niwa watch: posting is a human step -- draft the review and stop' >&2; exit 2; } || exit 0",
+				"command": postGuardCommand,
 			},
 		},
 	}
 }
+
+// postGuardCommand is the shell command postGuardHook runs: one grep -E over
+// the JSON payload with two alternatives.
+//
+// The first matches `gh [flags] pr [flags] review|comment|merge|close` and
+// `gh [flags] issue [flags] close`. Its flag spans, [^"'&;|\\]*, stop at a
+// quote, a backslash (a JSON escape such as \" or \n) or a shell separator,
+// so a word inside a quoted title (`gh pr create --title 'close it'`), a later
+// JSON field or a later command on the line doesn't count as the subcommand.
+//
+// The second matches `gh [flags] api` followed, before a separator, by a close
+// or merge: a state=closed field, one of the GraphQL close or merge mutations,
+// or the pulls/<n>/merge endpoint. Its span allows quotes, since GraphQL
+// queries are quoted. state= must follow a space, quote, backslash or = (as
+// in -f state=closed, -f 'state=closed', --raw-field=state=closed), so a
+// read-only list query (`gh api 'repos/o/r/issues?state=closed'`) passes.
+// "closed" may itself be quoted: \" through the JSON escape, '"'"' through
+// the shell's single quotes. A GET on pulls/<n>/merge, which only reads
+// whether a pull request merged, is blocked too; that's accepted.
+const postGuardCommand = `grep -qE '"command":.*gh[[:space:]]+([^"'"'"'&;|\\]*[[:space:]])?(pr[[:space:]]+([^"'"'"'&;|\\]*[[:space:]])?(review|comment|merge|close)|issue[[:space:]]+([^"'"'"'&;|\\]*[[:space:]])?close)([^A-Za-z0-9_-]|$)|"command":.*gh[[:space:]]+([^"'"'"'&;|\\]*[[:space:]])?api[[:space:]][^&;|]*([[:space:]'"'"'\\=]state=(\\"|'"'"')?closed|closeIssue|closePullRequest|mergePullRequest|enablePullRequestAutoMerge|update(Issue|PullRequest)[^&;|]*CLOSED|pulls/[^/[:space:]]+/merge([^A-Za-z0-9_-]|$))' && { echo 'niwa watch: posting, merging and closing are human steps -- draft the review and stop' >&2; exit 2; } || exit 0`
 
 // ApplyReviewSettings merges the review-session settings into a provisioned
 // instance's .claude/settings.json and re-verifies they survived the merge,

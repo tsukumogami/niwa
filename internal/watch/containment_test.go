@@ -340,6 +340,85 @@ func TestAskPosture_PostGuardStillBlocksPosting(t *testing.T) {
 	}
 }
 
+// TestPostGuardCommand_MergesAndCloses runs the post-guard command against
+// payloads for each command that posts, merges or closes (exit 2, blocked) and
+// for read-only calls and commands that only mention those words (exit 0,
+// allowed).
+func TestPostGuardCommand_MergesAndCloses(t *testing.T) {
+	for _, tc := range []struct {
+		cmd  string
+		want int
+	}{
+		{"gh pr merge 5", 2},
+		{"gh pr merge 5 --squash --delete-branch", 2},
+		{"gh pr close 5", 2},
+		{"gh pr -R o/r close 5", 2},
+		{"gh -R o/r pr merge 5", 2},
+		{"gh -R o/r pr comment 5 --body hi", 2},
+		{"gh issue close 34", 2},
+		{"gh issue -R o/r close 34", 2},
+		{"cd repo && gh pr close 5", 2},
+		{`bash -c "gh pr close 5"`, 2},
+		{"gh api -X PATCH repos/o/r/issues/34 -f state=closed", 2},
+		{"gh api -X PATCH repos/o/r/issues/34 -f 'state=closed'", 2},
+		{"gh api -X PATCH repos/o/r/issues/34 --raw-field=state=closed", 2},
+		{"gh api --method PATCH repos/o/r/pulls/12 -F state=closed", 2},
+		{`gh api -X PATCH repos/o/r/pulls/12 -f state="closed"`, 2},
+		{"gh api -X PATCH repos/o/r/pulls/12 -f state='closed'", 2},
+		{"gh api -X PUT repos/o/r/pulls/12/merge", 2},
+		{`gh api graphql -f query='mutation { closeIssue(input:{issueId:"x"}) { clientMutationId } }'`, 2},
+		{`gh api graphql -f query='mutation { closePullRequest(input:{pullRequestId:"x"}) { clientMutationId } }'`, 2},
+		{`gh api graphql -f query='mutation { mergePullRequest(input:{pullRequestId:"x"}) { clientMutationId } }'`, 2},
+		{`gh api graphql -f query='mutation { enablePullRequestAutoMerge(input:{pullRequestId:"x"}) { clientMutationId } }'`, 2},
+		{`gh api graphql -f query='mutation { updateIssue(input:{id:"x", state:CLOSED}) { clientMutationId } }'`, 2},
+		{`gh api graphql -f query='mutation { updatePullRequest(input:{pullRequestId:"x", state:CLOSED}) { clientMutationId } }'`, 2},
+		{"git status", 0},
+		{"gh pr view 5 --comments", 0},
+		{"gh pr view 5 --json comments", 0},
+		{"gh pr list --state closed", 0},
+		{"gh pr diff 5 | grep close", 0},
+		{"gh pr view 12 && git merge x", 0},
+		{"gh pr create --title 'close the gap' --body x", 0},
+		{`gh pr create --title "merge the lists" --body x`, 0},
+		{"gh issue view 34", 0},
+		{"gh api repos/o/r/pulls/12", 0},
+		{"gh api repos/o/r/pulls/12/files", 0},
+		{"gh api 'repos/o/r/issues?state=closed'", 0},
+		{"gh api repos/o/r/pulls?state=closed", 0},
+		{"gh api 'repos/o/r/issues?per_page=5&state=closed'", 0},
+		{"git commit -m 'close the gap'", 0},
+		{"go test ./internal/watch -run TestMerge", 0},
+	} {
+		// Encode as the harness does. Go's default encoder escapes the
+		// ampersand and angle brackets as backslash-u escape sequences
+		// (0026, 003c, 003e), which would hide a && separator from the
+		// command's [^...&;|] classes; the harness sends them literally.
+		var payload strings.Builder
+		enc := json.NewEncoder(&payload)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(map[string]any{
+			"tool_name":  "Bash",
+			"tool_input": map[string]any{"command": tc.cmd},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		c := exec.Command("sh", "-c", postGuardCommand)
+		c.Env = scratchHomeEnv(t)
+		c.Stdin = strings.NewReader(payload.String())
+		code := 0
+		if err := c.Run(); err != nil {
+			ee, ok := err.(*exec.ExitError)
+			if !ok {
+				t.Fatalf("running post-guard: %v", err)
+			}
+			code = ee.ExitCode()
+		}
+		if code != tc.want {
+			t.Errorf("post-guard on %q: exit %d, want %d (2 blocks, 0 allows)", tc.cmd, code, tc.want)
+		}
+	}
+}
+
 // TestApplyReviewSettings_DedupesHooks re-applying does not append duplicate
 // hooks. Hooks are counted by matcher and command, since the post-guard and the
 // session-command deny share the matcher Bash.
