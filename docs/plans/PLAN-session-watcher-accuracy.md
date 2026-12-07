@@ -89,7 +89,25 @@ them; step 8 stays open.
 
 ### Step 3: Sessions niwa didn't dispatch are no longer read into the record
 
-The undispatched-session path, its two classes and their reasons are removed, and the session-watcher PRD, DESIGN and guide say the observer records dispatched sessions only.
+**Goal**: The observer reads and records only sessions it holds a marker for. The undispatched path goes: `Snapshot.Unwatched`, `unwatched()`, `readOthers`, `seedOthers`, the `others` map and the pass loop that writes others' lines, the classes "waiting on a person" and "not waiting on a person", and the reasons `permission-prompt`, `job-blocked`, `job-needs`, `not-waiting` and `not-listed`. A dispatched session's waiting-on-a-person flag, as step 2 left it (open question, block record, stated need, question-dialog row, confirmed permission prompt; never a bare `state` or `tempo` of blocked), is unchanged. The session-watcher PRD, DESIGN and guide say the observer records dispatched sessions only, and call `niwa observe run` the observer in the prose they change.
+
+**Acceptance Criteria**:
+
+- [ ] A pass over a listing that holds, beside a dispatched session, a session with no marker waiting on a permission prompt and one whose job state carries a block record writes a line for the dispatched session only; no line has `watched: false`.
+- [ ] A watcher started over a record whose last lines show an undispatched session waiting on a person writes no line for that session on any later pass, and keeps no state for it.
+- [ ] The class table and reason table no longer list "waiting on a person", "not waiting on a person" or the five undispatched reasons, and `go test ./internal/observe/... -run TestEveryReasonIsReached` passes with them gone.
+- [ ] Step 2's dispatched cases still hold: a planted session at `state` or `tempo` `blocked` alone is working, unflagged, `job_block` `state-blocked`; block record, needs, busy-row `needsAsk` and question-dialog rows are flagged on the first pass.
+- [ ] Step 1's permission-prompt cases still give their R1 results.
+- [ ] Old record lines with `watched: false` still decode, and `niwa observe summary` and `niwa observe log` still read a record holding them without error.
+- [ ] `docs/prds/PRD-session-watcher.md`, `docs/designs/DESIGN-session-watcher.md`, `docs/guides/session-watcher.md` and the CLAUDE.md guide summary say the observer records dispatched sessions only, and sessions started by `niwa watch` are out of its scope; the prose they change calls `niwa observe run` the observer, never the watch; the guide's class and reason tables are regenerated and its test passes.
+- [ ] Functional scenarios in `test/functional/features/session-watcher-*.feature` and `observe.feature` that asserted undispatched lines are updated or removed, and the suite passes.
+- [ ] `go test ./...` passes from the repo root, started under umask 022.
+
+**Check**: Run `go test ./internal/observe/... -v -run 'Person|Undispatched|Reason|Class|JobBlock|Prompt'` and see a dispatched-plus-undispatched listing pass with one line, for the dispatched session, and step 1's and step 2's cases still passing. Then run `go test ./...` and the session-watcher and observe functional features under umask 022 and see them pass.
+
+**Dependencies**: Step 2
+
+**Files**: `internal/observe/watcher.go`, `internal/observe/classify.go`, `internal/observe/classes.go`, `internal/observe/reasons.go`, `internal/observe/record.go`, `internal/observe/watcher_person_test.go`, `internal/observe/classify_test.go`, `internal/observe/classes_test.go`, `internal/observe/summary_test.go`, `internal/observe/lifecycle_test.go`, `test/functional/features/session-watcher-*.feature`, `test/functional/features/observe.feature`, `docs/prds/PRD-session-watcher.md`, `docs/designs/DESIGN-session-watcher.md`, `docs/guides/session-watcher.md`, `CLAUDE.md`
 
 ### Step 4: Sessions dispatched before the observer started are watched from its first pass
 
