@@ -68,206 +68,311 @@ treat the next 30 minutes as a person being present.
 
 ## User Stories
 
-- As a person who dispatched an auto worker and left, I want a worker stopped
-  on a flagged command to be woken past it once nobody has answered for a
-  while, so that the task carries on another way and the command is never run
-  on my behalf.
+- As a person who dispatched an auto worker and left, I want a worker standing
+  on a permission prompt to be woken past it once the prompt has stood 10
+  minutes with nobody there, so that the task carries on another way and the
+  flagged command is never run on my behalf.
 - As the same person, I want a worker that asked a question nobody answered to
-  continue without the question being answered for anyone, and to be refused
-  if it tries to ask again in the turn niwa's wake started.
+  continue without the question being answered for anyone.
+- As a coordinator session that dispatched a worker and is waiting on its
+  result, I want a worker stuck on a dialog to be moved by the observer, and my
+  own `niwa retask` of that worker not to count as a person arriving, so that
+  my wait ends without me watching for dialogs.
 - As a person talking to an interactive session, or who typed in an auto
   session shortly before stepping away, I want the dialog left where it is, so
   that I can answer it when I'm back.
-- As a worker that set a hold for one question, I want that question dialog
-  left standing while an unrelated permission prompt I hit later is still
-  dealt with, so that my hold doesn't strand me on something it was never
-  about.
+- As a worker that set a hold with `niwa wait set` because it needs a person
+  for a question, I want my question dialog left standing while a permission
+  prompt I hit is still dealt with, so that my hold doesn't strand me on
+  something it was never about.
 - As a person running workers on a host whose observer record hasn't passed
   the accuracy check, I want the observer to record what it would have done
   and touch nothing, so that a wrong class can't stop a working session.
-- As a person reading the observer's record, I want every decision to name its
-  reason in a fixed word, so that I can tell why a dialog was acted on or left.
+- As a person reading the observer's record, I want every decision to carry
+  its reason as a fixed word, so that I can tell why a dialog was acted on or
+  left.
 
 ## Requirements
 
-### Functional
+### Terms
 
-**Which sessions and which dialogs**
+- **Mode**: the dispatch mode a session carries, `interactive` or `auto`, as
+  `docs/guides/dispatch-interactive-mode.md` describes it.
+- **Dialog**: the runner's permission prompt or question dialog, as the
+  observer classes it (class `permission prompt` or `question dialog` in
+  `docs/guides/session-watcher.md`). A session stands on a dialog for as long
+  as consecutive passes give it the same one of those two classes; any other
+  class, or the other dialog class, ends that dialog.
+- **Person activity**: a turn a person started in the session after its opening
+  task, or a person's answer to a dialog in it. The opening task given at
+  dispatch is not person activity, and neither is any turn niwa delivered
+  (R20).
+- **Attempt**: one act whose wake retask reports as delivered, meaning the
+  session is running again under its own session id (retask's `delivered`
+  outcome).
+- **Pass**: one run of the observer, every 120 seconds.
 
-- **R1.** The rule covers only sessions the observer already watches: those
+### Facts the rule reads
+
+- **R1.** The rule reads five facts per session: its mode, whether it holds a
+  wait record (the hold `niwa wait set` writes), the time of its last person
+  activity, how long its current dialog has stood, and its attempt count. Mode,
+  wait record and last person activity are recorded by separate work; this
+  feature reads them through a named interface and doesn't record them. Until
+  that interface returns a fact, the fact counts as unreadable (R9).
+- **R2.** A launch record that is readable and has no mode (a session
+  dispatched before modes were recorded) gives mode `interactive`. A launch
+  record that is missing, unreadable or malformed gives an unreadable mode.
+- **R3.** The dialog's age is counted from the first pass that classed the
+  session as standing on it. The observer keeps that time, and the attempt
+  count, across its own restarts. When it has no kept time for a dialog after a
+  restart, it counts from the first pass after the restart, so a restart can
+  lengthen the wait but never shorten it.
+
+### Which sessions and dialogs
+
+- **R4.** The rule covers only sessions the observer already watches: those
   started with `niwa dispatch`, by a person or by another session, with or
-  without a parent. Review sessions `niwa watch` starts are never covered.
-- **R2.** The observer considers acting only on a session it classes as
-  waiting on a permission prompt or waiting on a question dialog on the
-  current pass. Every other class, including a turn that ended idle (asked or
-  not), a session stopped for any other reason, and can't tell, is left alone:
-  nothing is stopped, woken or sent to it.
+  without a parent. Review sessions `niwa watch` starts are never stopped,
+  woken or sent anything by it.
+- **R5.** The observer decides only for a session its current pass classes as
+  standing on a dialog. A session in any other class (working, a turn that
+  ended idle whether it asked or not, stopped for another reason, can't tell)
+  gets no decision and is not stopped, woken or sent anything.
 
-**When the dialog is left standing**
+### The decision
 
-- **R3.** The dialog is left standing when the session's mode is interactive.
-  A session with no recorded mode (dispatched before modes were recorded) is
-  treated as interactive.
-- **R4.** The dialog is left standing when a person was active in the session
-  within the last 30 minutes (the person window). A message niwa sent into
-  the session is not a person's activity.
-- **R5.** The dialog is left standing until it has stood for at least 10
-  minutes (the dialog window), counted from the first pass that classed the
-  session as standing on that dialog. A restart of the observer may restart
-  the count but never shortens it.
-- **R6.** The dialog is left standing when the session has used up its
-  attempts. The limit is 3 attempts per session. The count goes back to zero
-  when a person is active in the session, or when the observer sees the
-  session's turn end with nothing waiting on a person after an attempt.
-- **R7.** When the session holds a wait record (the hold `niwa wait set`
-  writes), a question dialog is left standing. A permission prompt is not:
-  the session is moved past it as R10 says, because a wait record records a
-  question the session needs a person for, and a prompt for a flagged command
-  is not that question.
-- **R8.** When the observer can't read a fact the rule decides from (the
-  session's mode, its wait record, its last person activity, how long the
-  dialog has stood, or its attempt count), the dialog is left standing and the
-  decision is recorded as can't tell. The observer never acts when it can't
-  establish that nobody is there.
+- **R6.** For a session standing on a dialog, each pass makes exactly one
+  decision, checking these in order and stopping at the first that applies:
 
-**Acting**
+  | Order | Check | Decision | Reason word |
+  |-------|-------|----------|-------------|
+  | 1 | a fact (R1) is unreadable | `cant-tell` | `mode-unreadable`, `hold-unreadable`, `attempts-unreadable`, `activity-unreadable` or `age-unknown` |
+  | 2 | mode is `interactive` | `leave` | `interactive` |
+  | 3 | the dialog is a question dialog and the session holds a wait record | `leave` | `held` |
+  | 4 | the attempt count is 3 | `leave` | `attempts-used` |
+  | 5 | person activity within the last 30 minutes | `leave` | `person-active` |
+  | 6 | the dialog has stood less than 10 minutes | `leave` | `too-soon` |
+  | 7 | none of the above | `act` (acting on) or `would-act` (acting off) | `nobody-there` |
 
-- **R9.** When none of R3 to R8 applies, the observer acts: it takes
-  `niwa retask`'s existing path (stop the session, wake it in place, decline
-  every open call) with a fixed message telling the session that nobody was
-  there to answer, that nothing was approved or answered, and that it should
-  carry on its task another way. No other mechanism moves the session.
-- **R10.** Acting never approves, denies or answers anything. A call that was
-  waiting for approval is declined and not run; a question is declined and not
-  answered for anyone.
-- **R11.** A woken session continues as the same session, under the same
+  Unreadable facts are checked in the order mode, wait record, attempt count,
+  person activity, dialog age; the first unreadable one names the reason.
+- **R7.** A wait record leaves a question dialog standing (order 3) but not a
+  permission prompt: a prompt on a held session goes on through the table and
+  can be acted on. The hold stays in place after such an act and still leaves
+  a later question dialog standing.
+- **R8.** The attempt count goes back to zero when the session shows person
+  activity, or when a pass after its latest attempt classes it as working or as
+  a turn that ended with nothing waiting on a person.
+- **R9.** The observer never acts when a fact is unreadable. It records
+  `cant-tell` and decides again on the next pass.
+
+### Acting
+
+- **R10.** An `act` decision takes `niwa retask`'s existing path for the
+  session: stop it, wake it in place, and decline every open call, with a
+  fixed message. The message says that nobody was there to answer, that
+  nothing was approved and no question was answered, and that the session
+  should carry on its task another way or end its turn. No other mechanism
+  moves the session.
+- **R11.** Immediately before the stop, the observer reads the facts again and
+  goes ahead only if the table still gives `act`. After the stop and before the
+  wake, it reads mode, wait record and person activity again; if those now
+  forbid acting, it leaves the session stopped and records the decision.
+- **R12.** Acting never approves, denies or answers anything. Every call that
+  was open at the stop, including several open at once, is declined and not
+  run; a question is declined and answered for nobody.
+- **R13.** A woken session continues as the same session, under the same
   session id, with the options it was dispatched with. The observer never
-  starts a copy of a session, never resumes one with different options, and
-  never leaves a copy running: a copy the runner starts is removed as retask
-  removes it today.
-- **R12.** A wait record does not refuse the act R7 allows. When the observer
-  acts on a held session's permission prompt, the hold stays in place and
-  still keeps any later question dialog standing.
+  starts a copy of a session and never resumes one with different options. A
+  copy the runner starts anyway is removed as retask removes it today, and the
+  act is recorded as `cant-tell`.
+- **R14.** Any outcome other than `delivered` counts no attempt and is recorded
+  as `cant-tell` with retask's own state word as the reason. This covers
+  refusals before the stop (for example `concurrency` when the instance lock is
+  held), refusals after it (for example `settle-timeout`), a started copy, and
+  `wake-unconfirmed`.
+- **R15.** When an act stopped the session but no wake was delivered, a later
+  pass wakes it in place with the same message, through retask's path for a
+  stopped session. Before that wake it checks orders 1, 2, 3 (for any wait
+  record, whatever the dialog was) and 5 of the table; dialog age and attempt
+  count were satisfied when the stop was taken and aren't checked again. A
+  delivered wake there is the attempt. If a check forbids it, the session stays
+  stopped and the record gives the reason word.
+- **R16.** The observer sends nothing about a session to any other session.
 
-**Refusals, outcomes and attempts**
+### The per-host gate
 
-- **R13.** An attempt counts when, and only when, a wake is delivered to the
-  session. A refusal from any of niwa's own checks, before or after the stop
-  (for example the instance lock being held, a state niwa can't read, a
-  started copy, a wake it can't confirm), is recorded as can't tell, counts no
-  attempt, and is tried again on a later pass.
-- **R14.** When an act stops the session but no wake is delivered, the
-  observer finishes the wake on a later pass rather than leaving the session
-  stopped, and the finished wake is the attempt. It does so only while R3, R4
-  and R8 still let it act; otherwise the session stays stopped and the record
-  says why.
-- **R15.** The observer sends nothing about a session to any other session.
-  The runner's own notification for a dialog left standing is not affected.
+- **R17.** On a host where acting is off, the observer records `would-act`
+  where it would have acted and acts on nothing.
+- **R18.** A person turns acting on for a host with a niwa command run on that
+  host. The command refuses, exits non-zero and names each failing condition
+  unless the host's record passes all four accuracy conditions at that moment:
+  at least 200 stops, every planted case judged right, fewer than 1 in 100
+  stops corrected, and no more than 1 in 5 stops can't tell (`niwa observe
+  summary`). Acting stays on across observer restarts until a person turns it
+  off with a niwa command; the first pass after that records instead of
+  acting.
+- **R19.** The gate's documentation says that acting should not be turned on
+  before shirabe's question guard reads niwa's wake record (R22), and why.
 
-**The per-host gate**
+### The record
 
-- **R16.** On a host where acting is not turned on, the observer records the
-  decision it would have taken for every dialog, acting or leaving with its
-  reason, and acts on none.
-- **R17.** Acting is turned on for a host only by a person's explicit step on
-  that host, which niwa refuses unless that host's record passes the accuracy
-  check at that moment (the four conditions `niwa observe summary` reports).
-  It stays on until a person turns it off, and turning it off takes effect on
-  the next pass.
+- **R20.** Every decision is one line on the observer's record carrying the
+  session, its dialog class, the decision, the reason word, the attempt count
+  after the decision, and for an `act` retask's state word. A decision line is
+  written when the decision or its reason changes for a session, and for every
+  `act`.
+- **R21.** The decision words, reason words and their meanings are listed in
+  `docs/guides/session-watcher.md`, and a test fails when the list there and
+  the code disagree. Decision lines don't change the stop, can't-tell and
+  correction counts `niwa observe summary` reports.
 
-**The record**
+### niwa's wake is not a person's turn
 
-- **R18.** Every decision about a dialog is recorded on the observer's record:
-  the session, the dialog's class, whether the observer acted or would have
-  acted or left the dialog, the reason as one word from a closed list, the
-  attempt count, and for an act its outcome. The list of reason words and
-  outcomes is documented in `docs/guides/session-watcher.md`.
-- **R19.** Recording decisions doesn't change how stops are counted for the
-  accuracy check: the stop, can't-tell and correction counts `niwa observe
-  summary` reports are computed as they are today.
-
-**niwa's wake is not a person's turn**
-
-- **R20.** niwa records every wake it delivers into a session, from any
-  caller (the observer, `niwa retask` run by a person or a session, and
-  `niwa watch`), before the wake is sent, in a place the woken session can't
-  write. The record lets a reader tell, from the runner's structured turn
-  fields and without reading message text, which turn of a session niwa's
-  wake started.
-- **R21.** The wake record's location, format and how to match a turn to it
-  are documented as a stable contract, so that shirabe's question guard can
+- **R22.** niwa writes a wake record for every wake it delivers into a session,
+  from every caller (the observer, `niwa retask` run by a person or a session,
+  and `niwa watch`), before the wake is sent. The record lives outside the
+  session's instance, under niwa's own state, where the woken session isn't
+  given write access.
+- **R23.** The wake record lets a reader name the turn niwa's wake started
+  using only the runner's structured transcript fields (session id, turn time,
+  prompt id), never message text. Its location, fields and matching rule are a
+  stable contract documented in niwa, so that shirabe's question guard can
   treat a matched turn as a turn nobody typed, both for the question it guards
-  and for its "a person typed recently" window.
-- **R22.** The fact "last person activity" that R4 reads excludes every turn
-  the wake record matches.
+  and for its window of a person having typed recently.
+- **R24.** Last person activity (R1) excludes every turn a wake record matches.
 
 ### Non-functional
 
-- **R23.** Acting doesn't stop the observer from recording: a pass still
-  writes its lines on time while a retask is in progress, and the observer
-  runs at most one act per session at a time.
-- **R24.** A failure anywhere in the acting path (a refusal, a timeout, an
-  unreadable fact) leaves the dialog standing or the session as it was, never
-  a session approved, answered, copied or resumed with other options.
-- **R25.** The observer's own process still never keeps a unit from being
-  removed, and `niwa reap` removes the same units with acting on as with it
-  off.
+- **R25.** An act in progress doesn't delay any pass's record lines by more
+  than one pass interval (120 seconds). The observer runs at most one act per
+  session at a time.
+- **R26.** A failure anywhere in acting (a refusal, a timeout, an unreadable
+  fact) leaves the dialog standing or the session stopped, never a call
+  approved, a question answered, a copy left running, or a resume with other
+  options.
+- **R27.** Acting doesn't change which instances `niwa reap` removes.
 
 ## Acceptance Criteria
 
-- [ ] On a host where acting isn't turned on, an auto worker run into a
-  flagged command and left past the dialog window has its prompt still
-  standing, and the record shows the decision the observer would have taken
-  and no act.
-- [ ] Turning acting on is refused on a host whose record fails any of the
-  four accuracy conditions, and accepted once they all hold; after it, the
-  same case is acted on.
-- [ ] With acting on, an auto worker whose task runs a command the runner
-  flags, left longer than the dialog window with nobody typing, is later past
-  the prompt and working, the flagged command was not run, and the record
-  shows one attempt.
-- [ ] The same case, waiting the same time, with an interactive session, and
-  with an auto session a person typed in just before leaving, leaves the
-  prompt standing, and the record gives the reason (interactive, person
-  active).
-- [ ] An auto worker holding a wait record that asks its question with nobody
-  there, left the same time, still has that question dialog standing, and the
-  record names the wait record as the reason.
-- [ ] An auto worker that asks a question nobody answers, left the same time,
-  has the dialog gone, the question not answered for anyone, and the worker
-  continuing.
-- [ ] After the observer wakes an auto worker, the worker's attempt to ask a
-  question in the turn niwa's wake started is refused by the question guard as
-  in any turn nobody typed (needs shirabe's guard to read the wake record).
-- [ ] An auto worker holding a wait record that keeps working and runs a
-  flagged command has that permission prompt dismissed and continues; its
-  hold is still in place afterwards.
-- [ ] A worker whose task can only proceed through the flagged command is
-  acted on 3 times, then left standing with the record saying its attempts are
-  used up; the runner's own notification for the standing prompt arrives, and
-  nothing about it is sent to any other session.
-- [ ] Across every case above, the record and the runner's session list show
-  no copy of any session left running and no session resumed with options
-  other than its dispatched ones.
-- [ ] An auto worker that starts a long background task and ends its turn to
-  wait for it, left the same time, is not stopped, woken or sent anything.
-- [ ] When niwa's own check refuses to act on a stuck session (for example the
-  instance lock is held), the record says can't tell, no attempt is counted,
-  and the session is acted on in a later pass once the refusal is gone.
-- [ ] When the mode or the last person activity of an auto session standing on
-  a prompt can't be read, the prompt stays standing and the record says can't
-  tell.
-- [ ] `niwa observe summary` reports the same stop, can't-tell and correction
-  counts for a record with decision lines as for the same record without them.
-- [ ] A wake delivered by `niwa retask` run by hand writes a wake record before
-  the wake, and the last person activity of that session doesn't move.
+Unless a criterion says otherwise, each case uses an auto session started with
+`niwa dispatch`, with no person activity in the 30 minutes before the decision,
+no wait record, and acting on. "Decision pass" means the first pass at which
+the dialog has stood 10 minutes, which falls no later than 12 minutes after
+the first pass that classed it.
+
+**Acting and leaving**
+
+- [ ] A worker standing on a permission prompt gets a decision line `act`,
+  `nobody-there` on the decision pass; retask reports `delivered`; the
+  transcript shows a new turn after the wake under the same session id; the
+  flagged command was not run; the line's attempt count is 1.
+- [ ] A worker standing on a question dialog gets the same decision and
+  outcome, and the question has no answer in the transcript.
+- [ ] With two calls open at the stop, both are declined in the woken turn's
+  message and neither ran.
+- [ ] The woken turn's message contains the fixed text R10 describes.
+- [ ] The same prompt on an interactive session gives `leave`, `interactive`
+  on every pass; on a session whose readable launch record has no mode it
+  gives the same.
+- [ ] The same prompt on a session with a typed turn 5 minutes before the
+  dialog appeared gives `leave`, `person-active` until 30 minutes after that
+  turn, then `act`.
+- [ ] A prompt classed for 8 minutes gives `leave`, `too-soon` and no act.
+- [ ] A question dialog on a session holding a wait record gives `leave`,
+  `held` on every pass. A permission prompt on that session gives `act`,
+  `nobody-there`, and afterwards the wait record still exists and a new
+  question dialog in that session gives `leave`, `held`.
+- [ ] A worker that lands on the same prompt after every wake gets 3 lines
+  `act` with attempt counts 1, 2 and 3, then `leave`, `attempts-used`; no
+  fourth act happens.
+- [ ] After 2 attempts, a pass classing the session as working, then a new
+  prompt, gives `act` with attempt count 1. The same holds after person
+  activity in place of the working pass.
+- [ ] A worker in each of these classes gets no decision line and is not
+  stopped or woken: working, a turn that ended idle (asked and not asked),
+  stopped for a usage limit, can't tell.
+- [ ] A review session `niwa watch` started, standing on a prompt for 15
+  minutes, gets no decision line and is not stopped or woken.
+- [ ] A worker dispatched by another session, with a parent recorded, gets the
+  same `act` as one a person dispatched.
+
+**Can't tell and refusals**
+
+- [ ] With each of the five facts made unreadable in turn (launch record
+  removed, wait record unreadable, attempt store unreadable, activity
+  interface returning unreadable, kept first-seen time unreadable and no pass
+  since restart), the decision is `cant-tell` with the matching reason word,
+  and the dialog stays standing.
+- [ ] With the instance lock held by another process on the decision pass, the
+  line is `cant-tell`, `concurrency`, attempt count 0; on the first pass after
+  the lock is released the line is `act` with attempt count 1.
+- [ ] With the wake made to fail after the stop (a test double for the runner
+  returning `wake-unconfirmed`), the line is `cant-tell`, `wake-unconfirmed`,
+  attempt count 0; the next pass wakes the stopped session and records `act`,
+  `delivered`, attempt count 1.
+- [ ] The same failed wake, followed by a typed turn before the next pass,
+  leaves the session stopped with `leave`, `person-active`.
+- [ ] With a runner test double that starts a copy on wake, the copy is gone
+  afterwards, the line is `cant-tell`, `copy-started`, and the session list
+  shows only the original session id.
+- [ ] A typed turn written between the decision and the stop makes the
+  observer not stop the session, and the line is `leave`, `person-active`.
+- [ ] Across all cases above, no session is resumed with options other than
+  its launch record's, and the observer sends no message to any other
+  session.
+
+**The gate**
+
+- [ ] With acting off, the permission-prompt case gives `would-act`,
+  `nobody-there`, no stop, and the prompt still standing; the
+  question-dialog and held cases give the same `leave` lines as with acting on.
+- [ ] Turning acting on against a record with fewer than 200 stops exits
+  non-zero and names that condition; against a record passing all four it
+  succeeds, and the next pass acts.
+- [ ] Acting stays on after the observer restarts. After acting is turned off,
+  the next pass records `would-act` instead of acting.
+- [ ] `docs/guides/session-watcher.md` states the question-guard dependency
+  R19 names.
+
+**The record**
+
+- [ ] Every decision line carries session, class, decision, reason word and
+  attempt count, and an `act` line carries retask's state word.
+- [ ] A test fails when a decision or reason word in the code is missing from
+  `docs/guides/session-watcher.md` or the reverse.
+- [ ] `niwa observe summary` reports the same stops, can't tell and corrected
+  counts for a record with decision lines as for the same record with them
+  removed.
+
+**The wake record**
+
+- [ ] A wake from the observer, from `niwa retask` run by hand, and from
+  `niwa watch` each leaves a wake record whose write time precedes the wake's
+  send.
+- [ ] Given the transcript after each such wake, the documented matching rule
+  names exactly the turn the wake started, using only session id, turn time
+  and prompt id; a person's typed turn 5 minutes later is not matched.
+- [ ] The wake record's path is outside the woken session's instance.
+- [ ] After a wake by `niwa retask` run by hand, the session's last person
+  activity is unchanged.
+- [ ] The wake record's location, fields and matching rule are documented in
+  niwa's guides.
+
+**Non-functional**
+
+- [ ] With a retask held for its 110-second worst case, the passes during it
+  still write their lines no more than 120 seconds late, and no second act
+  starts on the same session.
+- [ ] `niwa reap` over the same set of sessions removes the same instances with
+  acting on as with acting off.
 
 ## Out of Scope
 
 - A session idle with no dialog, such as a worker waiting on a background task
   or on its coordinator. It is left alone. A session idle with open work and
-  nothing armed to wake it is parked for later exploration and not designed
-  for here.
+  nothing armed to wake it is not addressed here.
 - Sessions stopped by something other than a dialog (a usage limit, a failed
   request, a dead process).
 - A worker whose coordinator is gone.
@@ -275,14 +380,16 @@ treat the next 30 minutes as a person being present.
   dialog and records why; the alert is separate work.
 - Review sessions that `niwa watch` starts.
 - Recording each session's mode, wait record and last person activity, and
-  letting a person change the mode. Another unit builds those facts; this
-  feature reads them.
+  letting a person change the mode. Separate work builds those facts; this
+  feature reads them (R1).
 - The change inside shirabe's question guard that reads the wake record. This
-  feature provides the record and its contract (R20, R21); the guard change
+  feature provides the record and its contract (R22, R23); the guard change
   ships in shirabe.
 - Refusing a prompt from a hook inside the running turn.
 - Prompts raised inside a subagent's sidechain, which retask already leaves
   unnamed.
+
+The commands that turn acting on and off for a host (R18) are in scope.
 
 ## Decisions and Trade-offs
 
@@ -297,21 +404,24 @@ treat the next 30 minutes as a person being present.
 - **A 10-minute dialog window and a 30-minute person window.** The person
   window matches the 30 minutes shirabe's question guard already treats a
   person who typed as present, so the two never disagree about whether
-  someone is around. Ten minutes is long enough that a person who just
-  stepped away for a moment isn't overridden, and short enough that a worker
-  doesn't sit most of an hour. Both are constants the design may tune; the
-  evidence for them is the record once acting runs.
+  someone is around. Ten minutes is long enough that a person who stepped away
+  for a moment isn't overridden, and short enough that a worker doesn't sit
+  most of an hour. The evidence to tune them is the record once acting runs.
+- **The opening task isn't person activity.** Counting it would make every
+  worker that hits a dialog in its first half hour wait out the person window,
+  when the person who dispatched it has, by the nature of an auto dispatch,
+  gone.
 - **An attempt limit of 3, reset by progress.** One attempt can't tell a
   one-off prompt from a loop; unlimited attempts would wake a worker forever on
-  a command it can only run with approval. The reset on a clean turn end or a
-  person's activity means a long task that hits several unrelated prompts
-  isn't stranded by the count.
+  a command it can only run with approval. The reset on progress or a person's
+  activity means a long task that hits several unrelated prompts isn't
+  stranded by the count.
 - **A wait record keeps question dialogs, not prompts.** niwa's hold is
   recorded per session, not per question, so "the dialog asking its question"
   can't be matched exactly. Keeping every question dialog standing while a
-  hold exists errs toward leaving a dialog for a person, which the separate
-  alert covers; acting on permission prompts keeps the hold from stranding a
-  worker on a command it never meant to wait on.
+  hold exists errs toward leaving a dialog for a person; acting on permission
+  prompts keeps the hold from stranding a worker on a command it never meant
+  to wait on.
 - **An attempt is a delivered wake.** Counting refusals would let niwa's own
   transient checks (a held lock, a copy the runner started) use up a session's
   attempts without the session ever being woken.
@@ -329,14 +439,15 @@ treat the next 30 minutes as a person being present.
 
 - Until shirabe's question guard reads the wake record, a worker the observer
   wakes can still open a question in that turn, and the guard treats the
-  following 30 minutes as a person being present. The acting gate should not
-  be turned on before that guard change ships.
+  following 30 minutes as a person being present. R19 makes the documentation
+  say so; nothing in niwa enforces it.
 - A person who attaches and types within seconds of niwa's wake may have
   their turn matched to the wake and their question refused. That errs toward
   refusing, never toward allowing.
-- The dialog window is counted from the observer's passes, every two minutes,
-  so a dialog may stand up to one pass longer than the window before it's
-  acted on.
+- A dialog may stand up to one pass (two minutes) longer than the window
+  before it's decided on.
 - A session that stays held, keeps working and asks an unrelated question
   keeps that question standing too, because the hold doesn't say which
   question it's for.
+- Until the separate work recording mode, wait record and last person
+  activity lands, every decision is `cant-tell`, so nothing acts.
