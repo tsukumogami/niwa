@@ -282,17 +282,21 @@ treat the next 30 minutes as a person being present.
 
 ### niwa's wake is not a person's turn
 
-- **R22.** niwa writes a wake record for every wake it delivers into a session,
-  from every caller (the observer, `niwa retask` run by a person or a session,
-  and `niwa watch`), before the wake is sent. The record lives outside the
-  session's instance, under niwa's own state, where the woken session isn't
-  given write access.
+- **R22.** niwa records every wake it delivers into a session, from every
+  caller (the observer, `niwa retask` run by a person or a session, and
+  `niwa watch`), before the wake is sent. This wake record is one record
+  shared with the session-facts work: the delivery ledger in each session's
+  state file, which that work keeps for last person activity. It lives
+  outside the session's instance, under niwa's own launch store, where the
+  woken session isn't given write access.
 - **R23.** The wake record lets a reader name the turn niwa's wake started
-  using only the runner's structured transcript fields (session id, turn time,
-  prompt id), never message text. Its location, fields and matching rule are a
+  using only the runner's structured transcript fields (session id and turn
+  time), never message text. Its location, fields and matching rule are a
   stable contract documented in niwa, so that shirabe's question guard can
   treat a matched turn as a turn nobody typed, both for the question it guards
-  and for its window of a person having typed recently.
+  and for its window of a person having typed recently. An observer wake is
+  recorded with its own kind, so a reader can tell it from a person's
+  `niwa retask`.
 - **R24.** Last person activity (R1) excludes every turn a wake record matches.
 
 ### Non-functional
@@ -427,9 +431,12 @@ the first pass that classed it.
 - [ ] A wake from the observer, from `niwa retask` run by hand, and from
   `niwa watch` each leaves a wake record whose write time precedes the wake's
   send.
-- [ ] Given the transcript after each such wake, the documented matching rule
-  names exactly the turn the wake started, using only session id, turn time
-  and prompt id; a person's typed turn 5 minutes later is not matched.
+- [ ] Given the transcript after each such wake, with no person typing in
+  the matching window, the documented matching rule names exactly the turn
+  the wake started, using only session id and turn time; a person's typed
+  turn 5 minutes later is not matched.
+- [ ] An observer wake's record carries a kind distinct from `niwa retask`'s
+  and `niwa watch`'s.
 - [ ] The wake record's path is outside the woken session's instance.
 - [ ] After a wake by `niwa retask` run by hand, the session's last person
   activity is unchanged.
