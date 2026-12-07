@@ -111,7 +111,25 @@ them; step 8 stays open.
 
 ### Step 4: Sessions dispatched before the observer started are watched from its first pass
 
-At start the observer fills in markers for live dispatched sessions in every registered workspace that have none, and the docs describe the fill-in.
+**Goal**: When the observer starts, it fills in a marker for every live dispatched session, in every registered workspace, that has none, so the first pass records it. `observe.Config` gains `FillIn func(ctx context.Context, listing runner.Listing) ([]Marker, []error)`. `Run` calls it once, after it holds the lifetime lock and before its first pass, with one runner listing; when that listing can't be read, `Run` skips the fill-in and logs it once. `Run` writes each returned marker with `WriteMarker` unless a marker for that session id already exists, and logs each returned error once. Package `cli` supplies it as `observerFillIn(home)`: it lists the registered workspaces, skips a root that no longer exists, reads each root's `.niwa/sessions/` mappings, keeps those with origin `dispatch` whose instance directory exists, lies inside the workspace root and has a row in the listing, and returns each as a `Marker` (session id, instance path, registered root, the mapping's creation time as `DispatchedAt`, and the dispatch id from the workspace's lineage entry for the session via `workspace.ListLineageEntries`, or the fixed bare name `fill-in` when no entry names it). A mapping that doesn't parse comes back as an error naming the file and the kind of fault, never its content. The start-up reads run under a short context deadline. From the first pass on the pass is unchanged: step 3 left it reading markers only, so a filled-in session is watched the same way as one whose marker dispatch wrote. The session-watcher PRD, DESIGN (the backfill it promised now pointing at `FillIn`) and guide describe the fill-in.
+
+**Acceptance Criteria**:
+
+- [ ] A test starts the observer on a home with two registered workspaces, each holding a live dispatched mapping and no marker; the first pass records both sessions as watched.
+- [ ] The same set-up with a marker already present for one session shows that session exactly once in each pass's lines, and the existing marker is not rewritten.
+- [ ] A dispatched mapping whose instance directory was removed, one the listing holds no row for, one whose instance lies outside its workspace root, and a mapping with another origin (a review session `niwa watch` started, among them) each get no marker and no line.
+- [ ] A mapping that doesn't parse is skipped and logged once, naming the file and not its content; a registered root that no longer exists is skipped without failing the start.
+- [ ] A session with no lineage entry gets a marker whose dispatch id is `fill-in`, and that marker passes `WriteMarker`'s validation and is read back by the pass.
+- [ ] When the start-up listing can't be read, `Run` writes no filled-in marker, logs it once, and still runs its passes over the markers that exist.
+- [ ] A test runs the fill-in with program starts and network dials recorded and sees neither beyond the one runner listing; a niwa command other than `niwa observe run` (the restart check) reads no mapping.
+- [ ] `docs/prds/PRD-session-watcher.md`, `docs/designs/DESIGN-session-watcher.md` and `docs/guides/session-watcher.md` describe the start-up fill-in, calling `niwa observe run` the observer.
+- [ ] `go test ./...` passes from the repo root, started under umask 022.
+
+**Check**: Run `go test ./internal/observe/... ./internal/cli/... -v -run 'FillIn|Observe'` and see the two-workspace start record both sessions on the first pass, the already-marked session appear once, and the removed, unlisted, outside-root, other-origin and unparsable mappings left out. Then run `go test ./...` and the observe and session-watcher functional features under umask 022 and see them pass.
+
+**Dependencies**: Step 3
+
+**Files**: `internal/observe/watcher.go`, `internal/observe/watcher_test.go`, `internal/observe/lifecycle_test.go`, `internal/cli/observe.go`, `internal/cli/observe_test.go`, `internal/cli/observe_restart_test.go`, `test/functional/features/observe.feature`, `test/functional/observe_steps_test.go`, `docs/prds/PRD-session-watcher.md`, `docs/designs/DESIGN-session-watcher.md`, `docs/guides/session-watcher.md`
 
 ### Step 5: The observer exits once its sessions' instances are gone, even with no process listing
 
