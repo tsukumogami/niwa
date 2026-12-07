@@ -153,6 +153,12 @@ as niwa dispatch resolves it, and a continued review keeps that model. With no
 dispatch_model set, the review gets no --model and runs on Claude Code's own
 default model, as a dispatch with no --model does.
 
+To open or resume a staged review, run niwa watch open <handle> with the
+handle the pass printed. It checks on this host that the pull request still
+requests your review and wasn't force-pushed off the reviewed commit, and only
+then attaches to the review session; a stale review is reported and not opened.
+Attaching through Claude Code directly skips that check.
+
 It is a stateless single-shot verb -- no daemon, no resident process. A staged
 session you no longer want is dismissed from the Claude Code agents view.`,
 	RunE: runWatchOnce,
@@ -606,8 +612,9 @@ func recordAncestry(ctx context.Context, client prFreshnessClient, rec watch.Sta
 // evalRecordFreshness runs the freshness predicate for one staged record against
 // live GitHub state: stillRequested from the poll set, ancestry from the trusted
 // compare (only fetched when still requested, since a not-requested record is stale
-// regardless of ancestry). It is shared by the watcher-pass prune and the session
-// pre-flight subcommand so both apply the identical deterministic check.
+// regardless of ancestry). It is shared by the watcher-pass prune and niwa watch
+// open, which runs it host-side before attaching, so both apply the identical
+// deterministic check.
 func evalRecordFreshness(ctx context.Context, client prFreshnessClient, requested map[string]bool, rec watch.StagedRecord) (ok bool, reason string) {
 	id := watch.HandledIdentity(rec.Owner, rec.Repo, rec.Number)
 	stillRequested := requested[id]
@@ -1017,6 +1024,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	fmt.Fprintf(cmd.OutOrStdout(),
 		"niwa watch: staged review for %s/%s#%d (handle %s)%s\n",
 		pr.Owner, pr.Repo, pr.Number, slug, reviewWritePosture(plan.sandbox, askPosture))
+	printOpenHint(cmd.OutOrStdout(), slug)
 	return nil
 }
 
