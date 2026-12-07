@@ -33,7 +33,7 @@ var reviewToolNames = []string{
 // holding everything the given mode requires except the session-reach deny hook,
 // plus any extra PreToolUse entries.
 func reviewDocFor(sandbox, ask bool, extra ...any) map[string]any {
-	pre := []any{postGuardHook(), sessionCommandDenyHook(), mcpDenyHook()}
+	pre := []any{postGuardHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook()}
 	doc := map[string]any{}
 	if sandbox {
 		doc["sandbox"] = noEgressSandboxStanza()
@@ -402,7 +402,7 @@ func TestApplyReviewSettings_AddsSessionReachDenyToPreFeatureSettings(t *testing
 			if n := countPreToolUseMatcher(t, got, sessionReachDenyMatcher); n != 1 {
 				t.Errorf("re-apply must add the deny hook exactly once, got %d", n)
 			}
-			for _, h := range reviewHooks(inst, mode.sandbox, mode.ask) {
+			for _, h := range requiredHooks(t, inst, mode.sandbox, mode.ask) {
 				if n := countPreToolUseHook(got, h.matcher, h.command); n != 1 {
 					t.Errorf("%s: got %d entries, want 1", h.name, n)
 				}
@@ -435,7 +435,7 @@ func TestNoEgressSandboxStanza_NetworkAllowsNoUnixSockets(t *testing.T) {
 // session-reach deny hook.
 func TestExistingReviewMatchersUnchanged(t *testing.T) {
 	for _, c := range []struct{ name, got, want string }{
-		{"egressDenyMatcher", egressDenyMatcher, "WebFetch|WebSearch|mcp__"},
+		{"egressDenyMatcher", egressDenyMatcher, "WebFetch|WebSearch"},
 		{"fsGuardMatcher", fsGuardMatcher, "Write|Edit|MultiEdit|NotebookEdit"},
 		{"postGuardMatcher", postGuardMatcher, "Bash"},
 		{"autoAllowMatcher", autoAllowMatcher, "Bash|Read|Glob|Grep"},

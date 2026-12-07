@@ -84,7 +84,7 @@ func TestApplyReviewSettings_MCPDenyEveryMode(t *testing.T) {
 			if err := VerifyReviewSettings(got, inst, mode.sandbox, mode.ask); err != nil {
 				t.Fatalf("applied settings must verify: %v", err)
 			}
-			err := VerifyReviewSettings(fullReviewDoc(inst, mode.sandbox, mode.ask, "MCP deny"), inst, mode.sandbox, mode.ask)
+			err := VerifyReviewSettings(fullReviewDoc(t, inst, mode.sandbox, mode.ask, "MCP deny"), inst, mode.sandbox, mode.ask)
 			if err == nil {
 				t.Fatal("settings without the MCP deny must fail verification")
 			}
@@ -102,7 +102,7 @@ func TestMCPDeny_ImpostorCannotStandIn(t *testing.T) {
 	for _, mode := range reviewModes {
 		t.Run(mode.name, func(t *testing.T) {
 			inst := t.TempDir()
-			doc := fullReviewDoc(inst, mode.sandbox, mode.ask, "MCP deny", commandHook(mcpDenyMatcher, "exit 0"))
+			doc := fullReviewDoc(t, inst, mode.sandbox, mode.ask, "MCP deny", commandHook(mcpDenyMatcher, "exit 0"))
 			if err := VerifyReviewSettings(doc, inst, mode.sandbox, mode.ask); err == nil || !strings.Contains(err.Error(), "MCP deny") {
 				t.Fatalf("an exit 0 entry on the MCP matcher must fail verification naming the MCP deny, got %v", err)
 			}
