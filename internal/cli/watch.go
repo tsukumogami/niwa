@@ -222,11 +222,12 @@ func runWatchOnce(cmd *cobra.Command, _ []string) error {
 	}
 
 	// Staged-record GC (runs EACH PASS, before the decision): prune records whose
-	// session is dead, and discard records that fail freshness (PR closed/no longer
-	// requested, or force-pushed off the dispatched head). This is the record-layer
+	// session is dead; a record that fails freshness (PR closed/no longer
+	// requested, or force-pushed off the dispatched head) is kept while its session
+	// is live, so the PR is never staged twice. This is the record-layer
 	// counterpart to reapOpportunistically -- it bounds record-store growth and
 	// frees capacity on dismissal, and it runs before liveStagedSessions/Decide so a
-	// dead or stale record never inflates the live-count or suppresses a re-fire. A
+	// dead record never inflates the live-count or suppresses a re-fire. A
 	// per-record failure is skipped, not fatal: one bad record must not abort the
 	// pass (fail-safe), matching the shipped skip-malformed contract.
 	requested := requestedIdentities(prs)
@@ -267,7 +268,7 @@ func runWatchOnce(cmd *cobra.Command, _ []string) error {
 	}
 
 	// Cross-run staged-agent cap (Issue 4): count the live staged agents (the prune
-	// above has already removed dead/stale records, so this reflects real occupancy),
+	// above has already removed dead records, so this reflects real occupancy),
 	// then compose the cap with the per-run bound into a per-pass fresh budget. Only
 	// Fresh consumes the budget; Noop-adopt and Defer proceed regardless. A future
 	// Continue (Issue 5) reuses one of these already-counted live agents, so it is
@@ -618,10 +619,10 @@ func evalRecordFreshness(ctx context.Context, client prFreshnessClient, requeste
 }
 
 // pruneStagedRecords is the staged-record GC: for every staged record it either
-// prunes a dead record (no live job in its instance) or evaluates freshness on a
-// live one and discards it when stale. In both cases the record is deleted and the
-// instance is best-effort destroyed (a dead session's instance is already gone;
-// destroy is idempotent). A live+fresh record is kept untouched.
+// prunes a dead record (no live job in its instance), deleting the record and
+// best-effort destroying the instance (a dead session's instance is already
+// gone; destroy is idempotent), or keeps a live one. A live record that fails
+// freshness is kept too, and says so, until its session's job entry is gone.
 //
 // It never aborts the pass: a record that fails to load is skipped (a
 // malformed/partial record is not evidence of anything), and a delete/destroy error
@@ -648,7 +649,9 @@ func pruneStagedRecords(ctx context.Context, out io.Writer, root string, client 
 }
 
 // pruneStagedRecord decides one staged record: discard it when its session is
-// gone or its review is stale, keep it otherwise.
+// gone, keep it otherwise. A stale review whose session is still live is
+// kept, with one line naming why it is stale, until its job entry is gone, so
+// a later pass never stages a second review beside a listed session.
 //
 // A record that names its review's instance takes that instance's lock before
 // reading the session's liveness, and holds it through the freshness check,
@@ -692,14 +695,15 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 		return
 	}
 
-	// A stale review whose session is still live is discarded without the
-	// on-reap command: its session hasn't gone anywhere. So whether the gate
-	// kept it changes nothing here, and the result is not read. The removal
-	// rule is told the session is live, so its first keeping check is
-	// liveness: the record goes and the instance stays until its session
-	// stops.
+	// A stale review whose session is still live is kept, record and
+	// instance, until its job entry is gone. The removal rule would keep the
+	// instance anyway, since its first keeping check is liveness; deleting
+	// the record alone would make watch forget a listed session and let a
+	// later pass stage a second review beside it. Once the entry is gone, the
+	// dead branch above discards the record and runs the on-reap command.
 	if ok, reason := evalRecordFreshness(ctx, client, requested, rec); !ok {
-		discardStagedRecord(out, root, h, rec, reason, gate, true)
+		fmt.Fprintf(out, "niwa watch: kept staged review for %s/%s#%d (handle %s): %s, but its review session is still live; the record stays until the session's job entry is gone\n",
+			rec.Owner, rec.Repo, rec.Number, h, reason)
 	}
 	// live + fresh: keep the record and its session untouched.
 }

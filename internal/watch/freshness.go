@@ -8,7 +8,10 @@ import "github.com/tsukumogami/niwa/internal/github"
 // draft. It is pure and table-testable: it consumes only the record, whether the
 // PR is still requesting review (from the poll), and the ancestry of the
 // dispatched SHA versus the PR's current head (from the trusted compare API). No
-// model participates -- the discard is code-driven, never a judgment call.
+// model participates -- the verdict is code-driven, never a judgment call. A
+// stale verdict on a record whose review session is still live doesn't discard
+// it: the GC keeps the record until the session's job entry is gone, so watch
+// never loses track of a listed session.
 //
 // The rules, in order:
 //
