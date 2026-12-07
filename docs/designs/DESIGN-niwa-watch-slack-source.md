@@ -29,11 +29,18 @@ per-workspace pass lock in [DESIGN-watch-scheduling.md](DESIGN-watch-scheduling.
 and the environment gap in #732. What changed from #223 is listed in
 [Re-grounding against niwa main](#re-grounding-against-niwa-main).
 
-**Precondition.** Implementation starts only once two verdicts are recorded
-met: the PR-review skeleton's (ED1, including its adversarial containment run
-on a disposable host, the clause still unchecked) and repeated watching's
-(ED2). This source reuses both machines unchanged, so a gap in either is a gap
-here.
+**Dependencies.** Implementation starts only once all of these hold:
+
+- the PR-review skeleton's verdict (ED1) is recorded met, including its
+  adversarial containment run on a disposable host, the clause still unchecked;
+- repeated watching's verdict (ED2) is recorded met;
+- the scheduling design's per-workspace lock wrapper has merged;
+- #732 is fixed, so a staged session no longer inherits secret-named variables
+  from the pass. The token decision (Decision 7) depends on it whichever way the
+  open questions land.
+
+This source reuses the first three machines unchanged, so a gap in any of them
+is a gap here.
 
 **Open questions.** Four choices belong to the feature's owner and are not
 settled here: how many channels v1 binds, the latency floor, what happens when
