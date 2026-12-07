@@ -98,13 +98,13 @@ with, and the action acting work would have taken (WOULD):
 A session the sources don't settle is "can't tell", and its line's reason
 names the source that fell short.
 
-Every session line also says whether niwa dispatched the session (watched)
-and whether it waits on a person (waiting_on_person): its listing row waits
-on a permission prompt, or its job state is blocked or needs a person. A
-session niwa didn't dispatch is recorded only while it waits on a person,
-as "waiting on a person", and once more as "not waiting on a person" when
-it stops; it never keeps the watcher running. An alert reads lines where
-kind is "session" and waiting_on_person is true.`
+The watcher records dispatched sessions only; a session niwa didn't
+dispatch, a niwa watch review among them, gets no line and never keeps it
+running. Every session line also says whether the session waits on a person
+(waiting_on_person): a permission prompt its transcript confirms, a question
+dialog, an open question, or a job state that holds it for a person or says
+it needs one. An alert reads lines where kind is "session" and
+waiting_on_person is true.`
 }
 
 var observeLogCmd = &cobra.Command{
@@ -214,8 +214,8 @@ var observeSummaryCmd = &cobra.Command{
 
 summary counts the stops of dispatched sessions: a session leaving working,
 counted once under the class it first got. A pass whose listing couldn't be
-read neither starts nor ends a stop, and sessions niwa didn't dispatch
-count toward none. It prints the stops, the can't-tell and corrected counts
+read neither starts nor ends a stop, and the lines an older watcher wrote
+for sessions niwa didn't dispatch count toward none. It prints the stops, the can't-tell and corrected counts
 with their shares, each planted case with the class it should get and the
 class it got, and the four conditions, each pass or fail:
 

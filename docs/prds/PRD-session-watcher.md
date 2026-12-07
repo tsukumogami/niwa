@@ -181,14 +181,15 @@ that a person can check against what the session did next.
   starting.
 - **R8. What it watches.** Every session niwa dispatched on the host, from any
   workspace, is in every pass until it is recorded as finished or gone.
-- **R8a. Waiting on a person, any session.** Every runner session on the
-  host, dispatched by niwa or not, whose listing reads `waitingFor`
-  "permission prompt" or whose job state reads blocked or needs, is recorded
-  as waiting on a person on the first pass that reads it. That is decided
-  from that state alone, with no elapsed-time test. A session niwa didn't
-  dispatch is recorded for this and nothing else, counts toward no stop, and
-  never keeps the watcher running. (Added 2026-12-03 by the merge reviewer's
-  decision.)
+- **R8a. Dispatched sessions only.** The observer, `niwa observe run`,
+  records only sessions niwa dispatched, the ones it holds a marker for. A
+  runner session niwa didn't dispatch, a person's own interactive session or
+  a review session `niwa watch` starts among them, is out of its scope: the
+  observer reads nothing for it and writes no line for it. A dispatched
+  session's line carries whether it waits on a person, decided from its
+  state on the first pass that reads it, with no elapsed-time test. (Added
+  2026-12-03 to record every session waiting on a person, dispatched or not;
+  narrowed to dispatched sessions by PRD-session-watcher-accuracy.)
 - **R9. Classes.** Each watched session gets exactly one class per pass, from
   a closed set: working; finished; waiting on a permission prompt; waiting on a
   question dialog; turn ended waiting on someone; stopped by a usage limit;
@@ -438,9 +439,9 @@ that a person can check against what the session did next.
 
 ## Decisions and Trade-offs
 
-- **The lifetime counts only dispatched sessions.** The watcher records
-  sessions niwa didn't dispatch only while they wait on a person (R8a), and
-  such sessions never keep it running. Otherwise a person's own interactive
+- **The lifetime counts only dispatched sessions.** The observer records
+  dispatched sessions only (R8a), and a session niwa didn't dispatch never
+  keeps it running. Otherwise a person's own interactive
   sessions would keep a niwa process alive on a host where niwa dispatched
   nothing.
 - **Accuracy is measured from corrections, not from a second classifier.**

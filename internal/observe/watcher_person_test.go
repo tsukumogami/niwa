@@ -61,103 +61,76 @@ func personWatcher(home, jobs string, r runner.Reader) *Watcher {
 		Now: (&fakeClock{t: time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)}).now}, "v")
 }
 
-// TestPassRecordsEveryoneWaitingOnAPerson walks a session niwa didn't
-// dispatch through waiting on a permission prompt and back, beside a watched
-// one and an undispatched one that never waits: the waiting one gets its line
-// on the first pass that sees it, nothing while it keeps waiting, and one line
-// when it stops; the one that never waits gets none.
-func TestPassRecordsEveryoneWaitingOnAPerson(t *testing.T) {
+// TestPassReadsNoUndispatchedSession lists, beside a dispatched session, one
+// niwa didn't dispatch waiting on a permission prompt and one whose job state
+// carries a block record. Every pass writes a line for the dispatched session
+// alone: no line has watched false, the pass line counts only the dispatched
+// session, and the watcher keeps no state for the other two.
+func TestPassReadsNoUndispatchedSession(t *testing.T) {
 	home := testHome(t, sessA)
-	jobs := jobsWith(t, map[string]string{sessA: `,"state":"working"`, sessB: `,"state":"working"`, sessC: `,"state":"working"`})
+	jobs := jobsWith(t, map[string]string{
+		sessA: `,"state":"working"`,
+		sessB: `,"state":"working"`,
+		sessC: `,"state":"blocked","block":{"reason":"approve the deploy"}`,
+	})
 	r := &fakeReader{listing: runner.Listing{Rows: []runner.Row{
 		busy(sessA, "aaaaaaaa"), waitingOn(sessB, "bbbbbbbb", "permission prompt"), busy(sessC, "cccccccc"),
 	}}}
 	w := personWatcher(home, jobs, r)
 	ctx := context.Background()
-	if err := w.Pass(ctx); err != nil {
-		t.Fatal(err)
+	for range 2 {
+		if err := w.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
-	first := recordLines(t, home)
-	got := sessionLines(first, 0)
-	if len(got) != 2 {
-		t.Fatalf("first pass session lines = %v", got)
+	lines := recordLines(t, home)
+	got := sessionLines(lines, 0)
+	if len(got) != 1 {
+		t.Fatalf("session lines = %v, want the dispatched session's alone", got)
 	}
-	a, b := lineFor(got, sessA), lineFor(got, sessB)
-	if a["watched"] != true || a["waiting_on_person"] != false || a["class"] != string(ClassWorking) {
-		t.Fatalf("watched line = %v", a)
+	if a := got[0]; a["session"] != sessA || a["watched"] != true || a["waiting_on_person"] != false || a["class"] != string(ClassWorking) {
+		t.Fatalf("dispatched line = %v", a)
 	}
-	if b["watched"] != false || b["waiting_on_person"] != true || b["class"] != string(ClassWaitingOnPerson) ||
-		b["reason"] != ReasonPersonPermission || b["would"] != string(WouldLeaveAlone) || b["workspace"] != "" || b["instance"] != "" {
-		t.Fatalf("undispatched waiting line = %v", b)
+	for _, l := range lines {
+		if l["kind"] == kindSession && l["watched"] == false {
+			t.Fatalf("a line with watched false: %v", l)
+		}
+		if l["kind"] != kindPass {
+			continue
+		}
+		counts := l["counts"].(map[string]any)
+		if len(counts) != 1 || counts[string(ClassWorking)] != float64(1) {
+			t.Fatalf("pass line counts = %v, want the dispatched session alone", counts)
+		}
 	}
-	if lineFor(got, sessC) != nil {
-		t.Fatal("an undispatched session that waits on no one was recorded")
+	for id := range w.last {
+		if id != sessA {
+			t.Fatalf("the watcher keeps a reading for %s", id)
+		}
 	}
-
-	// Still waiting: no new line, and the pass line lists it unchanged.
-	if err := w.Pass(ctx); err != nil {
-		t.Fatal(err)
+	for id := range w.sizes {
+		if id != sessA {
+			t.Fatalf("the watcher keeps a transcript size for %s", id)
+		}
 	}
-	second := recordLines(t, home)
-	if got := sessionLines(second, len(first)); len(got) != 0 {
-		t.Fatalf("an unchanged pass wrote %v", got)
-	}
-	pass := second[len(second)-1]
-	if !containsString(pass["unchanged"], "bbbbbbbb") || pass["counts"].(map[string]any)[string(ClassWaitingOnPerson)] != float64(1) {
-		t.Fatalf("pass line = %v", pass)
-	}
-
-	// It stops waiting: one line saying so, then nothing more.
-	r.set(runner.Listing{Rows: []runner.Row{busy(sessA, "aaaaaaaa"), busy(sessB, "bbbbbbbb"), busy(sessC, "cccccccc")}}, nil)
-	if err := w.Pass(ctx); err != nil {
-		t.Fatal(err)
-	}
-	third := recordLines(t, home)
-	got = sessionLines(third, len(second))
-	if len(got) != 1 || got[0]["session"] != sessB || got[0]["class"] != string(ClassNotWaitingOnPerson) ||
-		got[0]["waiting_on_person"] != false || got[0]["watched"] != false || got[0]["reason"] != ReasonNotWaiting {
-		t.Fatalf("stopped waiting lines = %v", got)
-	}
-	if err := w.Pass(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if got := sessionLines(recordLines(t, home), len(third)); len(got) != 0 {
-		t.Fatalf("a session no longer waiting was recorded again: %v", got)
-	}
-
-	// Only the dispatched session has a marker: the others never keep the
-	// watcher running.
-	markers, _ := os.ReadDir(hostdir.ObserverWatchedDir(home))
-	if len(markers) != 1 {
+	if markers, _ := os.ReadDir(hostdir.ObserverWatchedDir(home)); len(markers) != 1 {
 		t.Fatalf("markers = %v", markers)
 	}
 }
 
 // TestPassReadsTheJobStateForEveryLiveRow sets waiting_on_person from the job
-// state, a block record or needs, for a watched session whose row says it works and
-// for one niwa didn't dispatch.
+// state's block record for a dispatched session whose row says it works.
 func TestPassReadsTheJobStateForEveryLiveRow(t *testing.T) {
 	home := testHome(t, sessA)
-	jobs := jobsWith(t, map[string]string{
-		sessA: `,"state":"blocked","block":{"reason":"approve the deploy"}`,
-		sessB: `,"state":"working","needs":"a decision"`,
-		sessC: `,"state":"working"`,
-	})
-	r := &fakeReader{listing: runner.Listing{Rows: []runner.Row{busy(sessA, "aaaaaaaa"), busy(sessB, "bbbbbbbb"), busy(sessC, "cccccccc")}}}
+	jobs := jobsWith(t, map[string]string{sessA: `,"state":"blocked","block":{"reason":"approve the deploy"}`})
+	r := &fakeReader{listing: runner.Listing{Rows: []runner.Row{busy(sessA, "aaaaaaaa")}}}
 	w := personWatcher(home, jobs, r)
 	if err := w.Pass(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	got := sessionLines(recordLines(t, home), 0)
-	a, b := lineFor(got, sessA), lineFor(got, sessB)
+	a := lineFor(sessionLines(recordLines(t, home), 0), sessA)
 	if a == nil || a["class"] != string(ClassWorking) || a["waiting_on_person"] != true || a["sources"].(map[string]any)["job_block"] != "block" {
 		t.Fatalf("watched blocked line = %v", a)
-	}
-	if b == nil || b["class"] != string(ClassWaitingOnPerson) || b["reason"] != ReasonPersonNeeds || b["waiting_on_person"] != true {
-		t.Fatalf("undispatched needs line = %v", b)
-	}
-	if lineFor(got, sessC) != nil {
-		t.Fatal("an undispatched working session was recorded")
 	}
 }
 
@@ -281,9 +254,10 @@ func TestDispatchedJobBlockAndAskOnFirstPass(t *testing.T) {
 	}
 }
 
-// TestPassWithAnUnreadableListingCantTellTheWaiting records every session
-// last seen waiting, dispatched or not, as can't tell when the listing can't
-// be read, and a session that left the listing once it can be read again.
+// TestPassWithAnUnreadableListingCantTellTheWaiting records the dispatched
+// session last seen waiting as can't tell when the listing can't be read. A
+// session niwa didn't dispatch, waiting beside it, gets no line before,
+// during or after.
 func TestPassWithAnUnreadableListingCantTellTheWaiting(t *testing.T) {
 	home := testHome(t, sessA)
 	jobs := jobsWith(t, map[string]string{sessA: `,"state":"working"`, sessB: `,"state":"working"`})
@@ -309,58 +283,61 @@ func TestPassWithAnUnreadableListingCantTellTheWaiting(t *testing.T) {
 	}
 	during := recordLines(t, home)
 	got := sessionLines(during, len(before))
-	if len(got) != 2 {
+	if len(got) != 1 {
 		t.Fatalf("unreadable pass lines = %v", got)
 	}
-	for _, l := range got {
-		if l["class"] != string(ClassCantTell) || l["reason"] != ReasonListingUnreadable || l["waiting_on_person"] != false {
-			t.Fatalf("line = %v", l)
-		}
-	}
-	if lineFor(got, sessB)["watched"] != false || lineFor(got, sessA)["watched"] != true {
-		t.Fatalf("watched flags = %v", got)
+	if l := got[0]; l["session"] != sessA || l["class"] != string(ClassCantTell) || l["reason"] != ReasonListingUnreadable || l["waiting_on_person"] != false || l["watched"] != true {
+		t.Fatalf("line = %v", l)
 	}
 
-	// Readable again, with B gone from the listing: B's line says it isn't
-	// listed, and it is dropped from then on.
 	r.set(runner.Listing{Rows: []runner.Row{busy(sessA, "aaaaaaaa")}}, nil)
 	if err := w.Pass(ctx); err != nil {
 		t.Fatal(err)
 	}
-	after := recordLines(t, home)
-	b := lineFor(sessionLines(after, len(during)), sessB)
-	if b == nil || b["class"] != string(ClassNotWaitingOnPerson) || b["reason"] != ReasonNotListed {
-		t.Fatalf("B after the listing came back = %v", b)
-	}
-	if err := w.Pass(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if lineFor(sessionLines(recordLines(t, home), len(after)), sessB) != nil {
-		t.Fatal("B was recorded again")
+	if lineFor(sessionLines(recordLines(t, home), 0), sessB) != nil {
+		t.Fatal("the undispatched session was recorded")
 	}
 }
 
-// TestWatcherTakesTheWaitingFromTheRecord holds a restarted watcher to the
-// record: a session niwa didn't dispatch, last recorded waiting, gets the
-// line that says it stopped, though this watcher never saw it wait.
-func TestWatcherTakesTheWaitingFromTheRecord(t *testing.T) {
+// TestRestartedWatcherIgnoresUndispatchedInTheRecord starts a watcher over a
+// record an older watcher left, whose last line for a session niwa didn't
+// dispatch says it waits on a person. The new watcher writes no line for that
+// session on any pass, whether it still waits, stops or leaves the listing,
+// and keeps no state for it.
+func TestRestartedWatcherIgnoresUndispatchedInTheRecord(t *testing.T) {
 	home := testHome(t, sessA)
 	jobs := jobsWith(t, map[string]string{sessA: `,"state":"working"`, sessB: `,"state":"working"`})
-	r := &fakeReader{listing: runner.Listing{Rows: []runner.Row{busy(sessA, "aaaaaaaa"), waitingOn(sessB, "bbbbbbbb", "permission prompt")}}}
-	if err := personWatcher(home, jobs, r).Pass(context.Background()); err != nil {
+	old := `{"t":"2026-12-02T09:00:00Z","kind":"session","session":"` + sessB + `","workspace":"","instance":"","watched":false,"waiting_on_person":true,` +
+		`"sources":{},"class":"waiting on a person","state":"stopped at a prompt for a person","reason":"permission-prompt","would":"leave-alone"}` + "\n" +
+		`{"t":"2026-12-02T09:00:00Z","kind":"pass","pid":5,"runner":"v","runner_path":"/bin/claude","counts":{"waiting on a person":1},"unchanged":[]}` + "\n"
+	if err := appendRecord(hostdir.ObserverRecordDir(home), time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC), []byte(old)); err != nil {
 		t.Fatal(err)
 	}
 	before := recordLines(t, home)
-
-	r.set(runner.Listing{Rows: []runner.Row{busy(sessA, "aaaaaaaa"), busy(sessB, "bbbbbbbb")}}, nil)
-	w := personWatcher(home, jobs, r)
-	w.seedOthers()
-	if err := w.Pass(context.Background()); err != nil {
-		t.Fatal(err)
+	if lastLineFor(before, sessB) == nil {
+		t.Fatalf("the old line wasn't read back: %v", before)
 	}
-	b := lineFor(sessionLines(recordLines(t, home), len(before)), sessB)
-	if b == nil || b["class"] != string(ClassNotWaitingOnPerson) {
-		t.Fatalf("a restarted watcher missed B's stop: %v", b)
+
+	r := &fakeReader{}
+	w := personWatcher(home, jobs, r)
+	ctx := context.Background()
+	for _, l := range []runner.Listing{
+		{Rows: []runner.Row{busy(sessA, "aaaaaaaa"), waitingOn(sessB, "bbbbbbbb", "permission prompt")}},
+		{Rows: []runner.Row{busy(sessA, "aaaaaaaa"), busy(sessB, "bbbbbbbb")}},
+		{Rows: []runner.Row{busy(sessA, "aaaaaaaa")}},
+	} {
+		r.set(l, nil)
+		if err := w.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, l := range recordLines(t, home)[len(before):] {
+		if l["session"] == sessB || (l["kind"] == kindPass && containsString(l["unchanged"], "bbbbbbbb")) {
+			t.Fatalf("a line for the undispatched session: %v", l)
+		}
+	}
+	if _, ok := w.last[sessB]; ok {
+		t.Fatal("the watcher keeps a reading for the undispatched session")
 	}
 }
 

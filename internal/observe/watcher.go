@@ -17,7 +17,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -115,17 +114,14 @@ func (c Config) withDefaults() Config {
 }
 
 // Watcher runs passes. It remembers each watched session's last recorded
-// reading, so a pass writes a session line only when that changes, and the
-// last reading of each session niwa didn't dispatch whose last line said it
-// waited on a person (or, after an unreadable listing, couldn't tell). It
-// also keeps each watched session's transcript size as of its last recorded
+// reading, so a pass writes a session line only when that changes. It also
+// keeps each watched session's transcript size as of its last recorded
 // pass, which a permission-prompt row's growth is read against.
 type Watcher struct {
 	cfg       Config
 	version   string
 	last      map[string]Reading
 	sizes     map[string]int64
-	others    map[string]Reading
 	reported  map[string]bool
 	prunedDay string
 }
@@ -139,7 +135,6 @@ func NewWatcher(cfg Config, version string) *Watcher {
 		version:  version,
 		last:     map[string]Reading{},
 		sizes:    map[string]int64{},
-		others:   map[string]Reading{},
 		reported: map[string]bool{},
 	}
 }
@@ -159,30 +154,6 @@ func (w *Watcher) prune() {
 	}
 }
 
-// seedOthers takes from the record the sessions niwa didn't dispatch whose
-// last line says they wait on a person, or couldn't tell, so a watcher that
-// starts again still writes the line that says one stopped waiting. A record
-// that can't be read seeds nothing, and says why.
-func (w *Watcher) seedOthers() {
-	lines, err := readRecord(hostdir.ObserverRecordDir(w.cfg.Home))
-	if err != nil {
-		fmt.Fprintf(w.cfg.Log, "niwa observe: the record couldn't be read for the sessions last seen waiting on a person: %v\n", err)
-		return
-	}
-	lastLine := map[string]SessionLine{}
-	for _, l := range lines {
-		if l.session != nil {
-			lastLine[l.session.Session] = *l.session
-		}
-	}
-	for id, s := range lastLine {
-		if s.Watched || !(s.WaitingOnPerson || s.Class == ClassCantTell) {
-			continue
-		}
-		w.others[id] = Reading{Class: s.Class, Reason: s.Reason, Would: s.Would, Sources: s.Sources, WaitingOnPerson: s.WaitingOnPerson}
-	}
-}
-
 // Pass reads the markers, reads the listing once however many sessions are
 // watched, reads removal's reading for the sessions with no row or no live
 // process in one call, reads the transcripts of those with a row and a quiet
@@ -199,10 +170,9 @@ func (w *Watcher) seedOthers() {
 // session with a live row at a permission prompt also has its transcript's
 // pending tool calls read, and Classify checks the prompt against them and
 // the size's growth since the last recorded pass. The sizes, like the
-// readings, move only once the pass is recorded. The listing's other sessions,
-// the ones niwa didn't dispatch, are read by readOthers and recorded only
-// while they wait on a person and once when they stop; they have no marker,
-// so they never keep the watcher running.
+// readings, move only once the pass is recorded. Only sessions with a marker
+// are read: the listing's rows for any other session, one niwa didn't
+// dispatch, are passed over and never recorded.
 func (w *Watcher) Pass(ctx context.Context) error {
 	markers, bad := ReadMarkers(hostdir.ObserverWatchedDir(w.cfg.Home))
 	for _, err := range bad {
@@ -311,34 +281,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 			pass.Unchanged = append(pass.Unchanged, shortID(m.SessionID))
 			continue
 		}
-		values = append(values, sessionLine(now, m.SessionID, m.WorkspaceRoot, m.Instance, true, r))
-	}
-
-	// The sessions niwa didn't dispatch: recorded while they wait on a
-	// person, and once more when they stop. A pass with no marker reads no
-	// listing, so it reads none of them and keeps what it last recorded.
-	var others map[string]Reading
-	nextOthers := w.others
-	if len(markers) > 0 {
-		others = w.readOthers(markers, listing, listErr != nil)
-		nextOthers = make(map[string]Reading, len(others))
-	}
-	ids := make([]string, 0, len(others))
-	for id := range others {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	for _, id := range ids {
-		r := others[id]
-		if r.WaitingOnPerson || r.Class == ClassCantTell {
-			nextOthers[id] = r
-		}
-		pass.Counts[string(r.Class)]++
-		if prev, ok := w.others[id]; ok && prev == r {
-			pass.Unchanged = append(pass.Unchanged, shortID(id))
-			continue
-		}
-		values = append(values, sessionLine(now, id, "", "", false, r))
+		values = append(values, sessionLine(now, m.SessionID, m.WorkspaceRoot, m.Instance, r))
 	}
 	values = append(values, pass)
 
@@ -355,7 +298,6 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	// pass writes these sessions' lines again.
 	w.last = next
 	w.sizes = nextSizes
-	w.others = nextOthers
 	// A finished or gone session's marker goes only once that line is on
 	// the record, so the record never loses a session it stopped watching.
 	// A marker that can't be removed is reported, and the next pass reads
@@ -371,15 +313,15 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	return nil
 }
 
-// sessionLine is the record line for one session's reading at now.
-func sessionLine(now time.Time, id, workspace, instance string, watched bool, r Reading) SessionLine {
+// sessionLine is the record line for one watched session's reading at now.
+func sessionLine(now time.Time, id, workspace, instance string, r Reading) SessionLine {
 	return SessionLine{
 		T:               now,
 		Kind:            kindSession,
 		Session:         id,
 		Workspace:       workspace,
 		Instance:        instance,
-		Watched:         watched,
+		Watched:         true,
 		WaitingOnPerson: r.WaitingOnPerson,
 		Sources:         r.Sources,
 		Class:           r.Class,
@@ -387,54 +329,6 @@ func sessionLine(now time.Time, id, workspace, instance string, watched bool, r 
 		Reason:          r.Reason,
 		Would:           r.Would,
 	}
-}
-
-// readOthers reads the sessions niwa didn't dispatch that the pass records:
-// every listing row with a session id and no marker, grouped by session, whose
-// reading says it waits on a person, and every session the watcher last
-// recorded waiting (or couldn't tell) whatever it reads now, so a session
-// that stopped waiting, or left the listing, gets the line that says so.
-// The job state is read for a session with a usable live row. With the
-// listing unreadable, only the sessions last recorded are read, and each is
-// can't tell.
-func (w *Watcher) readOthers(markers []Marker, listing runner.Listing, unreadable bool) map[string]Reading {
-	out := map[string]Reading{}
-	if unreadable {
-		for id := range w.others {
-			out[id] = Classify(Snapshot{Session: id, ListingUnreadable: true, Unwatched: true})
-		}
-		return out
-	}
-	watched := make(map[string]bool, len(markers))
-	for _, m := range markers {
-		watched[m.SessionID] = true
-	}
-	rows := map[string][]runner.Row{}
-	for _, row := range listing.Rows {
-		if row.SessionID == "" || watched[row.SessionID] {
-			continue
-		}
-		rows[row.SessionID] = append(rows[row.SessionID], row)
-	}
-	for id := range w.others {
-		if _, ok := rows[id]; !ok && !watched[id] {
-			rows[id] = nil
-		}
-	}
-	for id, rs := range rows {
-		snap := Snapshot{Session: id, Rows: rs, Unwatched: true}
-		for _, row := range rs {
-			if !row.Unusable && live(row) {
-				_, snap.Job = w.readJob(id)
-				break
-			}
-		}
-		r := Classify(snap)
-		if _, tracked := w.others[id]; r.WaitingOnPerson || tracked {
-			out[id] = r
-		}
-	}
-	return out
 }
 
 // readJob reads a session's job state: what it says about a question the
@@ -717,7 +611,6 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	w := NewWatcher(cfg, version)
 	w.prune()
-	w.seedOthers()
 	ticker := time.NewTicker(cfg.Interval)
 	defer ticker.Stop()
 	for {

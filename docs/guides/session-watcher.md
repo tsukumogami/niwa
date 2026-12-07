@@ -1,10 +1,12 @@
 # The session watcher
 
-`niwa dispatch` starts one session watcher per host. Every two minutes it
-reads the runner's session listing, classifies each session niwa dispatched,
-notes every session on the host that waits on a person, dispatched or not,
-and appends what it found to the day's file under `~/.niwa/observer/record/`.
-It acts on nothing: each line says what acting work would have done, and
+`niwa dispatch` starts one session watcher per host, the observer,
+`niwa observe run`. Every two minutes it reads the runner's session listing,
+classifies each session niwa dispatched, and appends what it found to the
+day's file under `~/.niwa/observer/record/`. The observer records dispatched
+sessions only: a session without a dispatch marker, such as a person's own
+interactive session or a review session `niwa watch` starts, is out of its
+scope, and no line is written for it. It acts on nothing: each line says what acting work would have done, and
 nothing reads that as an instruction. `niwa observe log` prints the record
 as JSON Lines, and `niwa observe summary` scores it against the accuracy
 bar.
@@ -78,25 +80,28 @@ pass. It holds:
   non-empty `needs`), `state-blocked` (only a `state` or `tempo` of blocked),
   `none`, `no-entry` or `unreadable`. `ask` is whether the job state holds a
   question open (`needsAsk`), recorded for every live row.
-- `watched`: true for a session niwa dispatched, false for one it didn't.
-  A line written before this field existed reads as true.
+- `watched`: always true, since the observer records only sessions niwa
+  dispatched. A line written before this field existed reads as true. A
+  record written by an older observer may hold lines with `watched: false`
+  for sessions niwa didn't dispatch; `niwa observe log` and
+  `niwa observe summary` still read them, and the summary counts no stop
+  from them.
 - `waiting_on_person`: whether the session waits on a person at this pass.
 
 ## Sessions waiting on a person
 
-Every pass that reads the listing also asks, of every session in it with a
-live process, dispatched or not, whether it waits on a person. It does when
-its row's `waitingFor` is "permission prompt", or when its job state carries
-a `block` object or says it `needs` a person. A dispatched session also
-waits when its job state holds a question open (`needsAsk`), whatever its
-row's status, or when its row names a question dialog ("input needed",
-"dialog open" or "goal proposal"). That's read from the state alone, on the
+Every pass that reads the listing also asks, of every dispatched session
+with a live process, whether it waits on a person. It does when its job
+state carries a `block` object, says it `needs` a person, or holds a
+question open (`needsAsk`), whatever its row's status; when its row names a
+question dialog ("input needed", "dialog open" or "goal proposal"); or when
+its row's `waitingFor` is "permission prompt" and the transcript confirms
+the prompt (below). That's read from the state alone, on the
 first pass that sees it; no time has to pass first. A `state` or `tempo` of
 blocked with nothing else held is what the runner leaves after a refused
 question, so it never says yes, and neither does an unreadable job state.
 
-A dispatched session's permission prompt is checked against its transcript
-first. The observer records every live session's transcript size each pass;
+A permission prompt is checked against the session's transcript first. The observer records every live session's transcript size each pass;
 a prompt whose transcript hasn't grown since the last recorded pass is
 "waiting on a permission prompt" and flagged, one that grew while a tool
 call is still pending is working and not flagged, and the rest (grew with
@@ -110,23 +115,15 @@ A session the listing holds more than one row for is still can't tell
 (`duplicate-rows`), and it gets the flag when any of its live rows waits on
 a person. A change in the flag writes a line.
 
-A session niwa didn't dispatch gets a line, with `watched: false` and no
-workspace or instance, only once it's seen waiting: class "waiting on a
-person". When it stops waiting, or leaves the listing, it gets one line of
-class "not waiting on a person", and nothing more until it waits again. Its
-sources are the row's `status`, `state` and `waitingFor` and the
-`job_block` value; no transcript, daemon log or process tree is read for
-it. A watcher that starts again takes the sessions last recorded waiting
-from the record, so it still writes the line that says one stopped. Such
-sessions have no marker and never keep the watcher running, and a pass
-with no marker reads no listing, so none of them is read then.
+The listing's rows for any session without a marker are passed over: the
+observer reads no job state or transcript for them and writes no line, and
+a restarted observer takes nothing about them from the record.
 
-When the listing can't be read, every session last recorded waiting,
-dispatched or not, is recorded as can't tell with reason
-`listing-unreadable`.
+When the listing can't be read, every dispatched session is recorded as
+can't tell with reason `listing-unreadable`.
 
-The watcher acts on none of this: it approves, answers and dismisses
-nothing, and both classes would leave the session alone. Something that
+The observer acts on none of this: it approves, answers and dismisses
+nothing. Something that
 wants to tell a person reads the record for lines where `kind` is
 `"session"` and `waiting_on_person` is true:
 
@@ -152,8 +149,6 @@ niwa observe log | jq -c 'select(.kind == "session" and .waiting_on_person)'
 | process died | stopped | `bring-back` |
 | gone | stopped | `forget` |
 | can't tell | unknown | `leave-alone` |
-| waiting on a person | stopped at a prompt for a person | `leave-alone` |
-| not waiting on a person | unknown | `leave-alone` |
 <!-- class-table:end -->
 
 `niwa observe --help` prints the same table. Both copies are rendered from
@@ -259,11 +254,6 @@ In the order the classifier checks them:
 | `no-clean-turn-end` | can't tell | the row is done, but the transcript's last turn didn't end cleanly |
 | `stopped-killed` | stopped on purpose | the row is stopped and the daemon log settled the job killed |
 | `no-live-process` | can't tell | no live process, and nothing above settles which stop it was |
-| `permission-prompt` | waiting on a person | a session niwa didn't dispatch whose live row waits on a permission prompt |
-| `job-blocked` | waiting on a person | a session niwa didn't dispatch whose job state carries a block object |
-| `job-needs` | waiting on a person | a session niwa didn't dispatch whose job state says it needs a person's answer |
-| `not-waiting` | not waiting on a person | a session niwa didn't dispatch, last recorded waiting, whose row and job state no longer say it waits on a person |
-| `not-listed` | not waiting on a person | a session niwa didn't dispatch, last recorded waiting, that the listing no longer holds |
 <!-- reason-table:end -->
 
 ## How long the record keeps
@@ -298,14 +288,15 @@ A stop is a dispatched session leaving working: its first line whose class
 isn't working, after a working line or with none before it. It is named by
 its session and the `t` of that line, and counted once, under that line's
 class, can't tell included. A `listing-unreadable` line neither starts nor
-ends a stop. Sessions niwa didn't dispatch count toward no stop.
+ends a stop. The `watched: false` lines an older observer wrote for
+sessions niwa didn't dispatch count toward no stop.
 
 - `niwa observe correct <session> --at <time> --class <class> [--note
   <text>]` marks one stop as wrongly classed. It appends one line to
   `corrections.jsonl` in the record directory naming the session, the
   stop's time, the class recorded, the class given and, with `--note`, the
   reason in the person's own words. It refuses a time that starts no stop
-  of that session, a class a dispatched session can't have, the class the
+  of that session, a class outside the class table, the class the
   stop already has, and a note over 1024 bytes or not UTF-8, and then
   writes nothing.
 - `niwa observe plant <session> --class <class>` registers a planted case:

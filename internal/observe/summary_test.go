@@ -18,6 +18,16 @@ import (
 	"github.com/tsukumogami/niwa/internal/observe/runner"
 )
 
+// The classes and reasons an older watcher gave a session niwa didn't
+// dispatch. The watcher no longer writes them, but a record may still hold
+// lines with them, and every reader has to take those lines.
+const (
+	oldClassWaiting     Class = "waiting on a person"
+	oldClassNotWaiting  Class = "not waiting on a person"
+	oldReasonPrompt           = "permission-prompt"
+	oldReasonNotWaiting       = "not-waiting"
+)
+
 func sline(session, t string, class Class, reason string, watched bool) recordLine {
 	ts, _ := time.Parse(time.RFC3339, t)
 	return recordLine{session: &SessionLine{T: ts, Kind: kindSession, Session: session, Class: class, Reason: reason, Watched: watched}}
@@ -34,8 +44,8 @@ func TestStopsCountEachLeavingOfWorking(t *testing.T) {
 		sline(sessA, "2026-12-01T10:12:00Z", ClassWorking, ReasonBusyLivePID, true),        // carries on working
 		sline(sessA, "2026-12-01T10:14:00Z", ClassCantTell, ReasonNoLiveProcess, true),     // stop 2, can't tell
 		sline(sessB, "2026-12-01T10:00:00Z", ClassFinished, "r", true),                     // first line not working: stop 3
-		sline(sessC, "2026-12-01T10:00:00Z", ClassWaitingOnPerson, ReasonPersonPermission, false),
-		sline(sessC, "2026-12-01T10:02:00Z", ClassNotWaitingOnPerson, ReasonNotWaiting, false),
+		sline(sessC, "2026-12-01T10:00:00Z", oldClassWaiting, oldReasonPrompt, false),
+		sline(sessC, "2026-12-01T10:02:00Z", oldClassNotWaiting, oldReasonNotWaiting, false),
 	}
 	got := stopsOf(lines)
 	want := []struct {
@@ -148,14 +158,15 @@ func TestSummaryConditionsAtTheirBoundaries(t *testing.T) {
 }
 
 // TestPlantedCaseOnAnUndispatchedSessionIsNotJudged plants a case on a
-// session niwa didn't dispatch, whose lines the record holds: stopsOf counts
-// none of its stops, so the case is never judged and the condition fails.
+// session niwa didn't dispatch, whose lines an older watcher left in the
+// record: stopsOf counts none of its stops, so the case is never judged and
+// the condition fails.
 func TestPlantedCaseOnAnUndispatchedSessionIsNotJudged(t *testing.T) {
 	lines := []recordLine{
-		{session: &SessionLine{T: time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC), Session: sessC, Watched: false, Class: ClassWaitingOnPerson}},
-		{session: &SessionLine{T: time.Date(2026, 12, 3, 10, 2, 0, 0, time.UTC), Session: sessC, Watched: false, Class: ClassNotWaitingOnPerson}},
+		{session: &SessionLine{T: time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC), Session: sessC, Watched: false, Class: oldClassWaiting}},
+		{session: &SessionLine{T: time.Date(2026, 12, 3, 10, 2, 0, 0, time.UTC), Session: sessC, Watched: false, Class: oldClassNotWaiting}},
 	}
-	s := summarize(stopsOf(lines), nil, []PlantedLine{{Kind: kindPlanted, Session: sessC, Class: ClassWaitingOnPerson}})
+	s := summarize(stopsOf(lines), nil, []PlantedLine{{Kind: kindPlanted, Session: sessC, Class: ClassFinished}})
 	if s.Stops != 0 || conditionHolds(t, s, condPlanted) || s.Planted[0].Judged {
 		t.Fatalf("a case on an undispatched session was judged or passed: %+v", s)
 	}
@@ -274,7 +285,7 @@ func TestPlantAppendsALineTheSummaryLists(t *testing.T) {
 	for _, bad := range []struct {
 		session string
 		class   Class
-	}{{sessA, "asleep"}, {sessA, ClassWaitingOnPerson}, {"../x", ClassFinished}, {"", ClassFinished}} {
+	}{{sessA, "asleep"}, {sessA, oldClassWaiting}, {"../x", ClassFinished}, {"", ClassFinished}} {
 		if _, err := Plant(home, bad.session, bad.class, now); err == nil {
 			t.Errorf("planted %q as %q", bad.session, bad.class)
 		}

@@ -28,8 +28,7 @@ type Snapshot struct {
 	Daemon sources.DaemonEvent
 	// Ask is whether the job state holds a question open, read for every
 	// session with a live row. It decides an idle row's class and, for any
-	// live row of a dispatched session, sets the waiting-on-a-person flag;
-	// unwatched doesn't read it.
+	// live row, sets the waiting-on-a-person flag.
 	Ask sources.Ask
 	// Job is whether the job state says the runner holds the session for a
 	// person, read for every session with a live row.
@@ -41,10 +40,6 @@ type Snapshot struct {
 	// no result yet, read for a session with a live row waiting on a
 	// permission prompt.
 	Pending Pending
-	// Unwatched marks a session niwa didn't dispatch: one with rows in the
-	// listing and no marker, or one the record last showed waiting on a
-	// person. It is asked only whether it waits on a person.
-	Unwatched bool
 }
 
 // Growth is how a session's transcript size compares with the size the
@@ -330,14 +325,10 @@ func NeedsPending(rows []runner.Row) bool {
 // state's hold and open question it was read from, and so does a session
 // with more than one row, from any of its usable live rows. The flag never
 // changes the class: a row the listing settled keeps its class whatever the
-// job state says, and an unreadable job state sets no flag. A session niwa
-// didn't dispatch is read by unwatched instead.
+// job state says, and an unreadable job state sets no flag.
 func Classify(s Snapshot) Reading {
 	if s.ListingUnreadable {
 		return cantTell(ReasonListingUnreadable, Sources{})
-	}
-	if s.Unwatched {
-		return unwatched(s)
 	}
 	switch len(s.Rows) {
 	case 0:
@@ -498,44 +489,6 @@ func stopped(row runner.Row, src Sources) Reading {
 		}
 	}
 	return cantTell(ReasonNoLiveProcess, src)
-}
-
-// unwatched reads a session niwa didn't dispatch: waiting on a person when a
-// usable live row waits on a permission prompt or the job state holds it for
-// a person, not waiting otherwise. Its sources are the row's status,
-// waitingFor and state and the job state's hold, nothing else: no id, pid,
-// transcript, daemon log or tree is read for it.
-func unwatched(s Snapshot) Reading {
-	if len(s.Rows) == 0 {
-		return reading(ClassNotWaitingOnPerson, ReasonNotListed, Sources{})
-	}
-	for _, row := range s.Rows {
-		if row.Unusable || !live(row) {
-			continue
-		}
-		src := Sources{Status: row.Status, State: row.State, WaitingFor: row.WaitingFor, JobBlock: s.Job}
-		var r Reading
-		switch {
-		case row.WaitingFor == waitingPermissionPrompt:
-			r = reading(ClassWaitingOnPerson, ReasonPersonPermission, src)
-		case s.Job == sources.JobBlockRecord:
-			r = reading(ClassWaitingOnPerson, ReasonPersonBlocked, src)
-		case s.Job == sources.JobBlockNeeds:
-			r = reading(ClassWaitingOnPerson, ReasonPersonNeeds, src)
-		default:
-			continue
-		}
-		r.WaitingOnPerson = true
-		return r
-	}
-	src := Sources{JobBlock: s.Job}
-	for _, row := range s.Rows {
-		if !row.Unusable {
-			src.Status, src.State, src.WaitingFor = row.Status, row.State, row.WaitingFor
-			break
-		}
-	}
-	return reading(ClassNotWaitingOnPerson, ReasonNotWaiting, src)
 }
 
 func reading(c Class, reason string, src Sources) Reading {

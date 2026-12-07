@@ -229,9 +229,9 @@ func TestRunEndsOnceTheLastSessionIsGone(t *testing.T) {
 
 // TestRunEndsWhileAnUndispatchedSessionStillWaits lists a session niwa
 // didn't dispatch, waiting on a permission prompt, beside the one dispatched
-// session, which is gone. The watcher records the waiting one, removes the
-// gone one's marker and ends with a final line: a waiting session it wasn't
-// asked to watch never keeps it running once the last marker is gone.
+// session, which is gone. The watcher records the gone one, removes its
+// marker and ends with a final line. It writes no line for the waiting one,
+// and a session it wasn't asked to watch never keeps it running.
 func TestRunEndsWhileAnUndispatchedSessionStillWaits(t *testing.T) {
 	home := testHome(t, sessA)
 	jobs := jobsWith(t, map[string]string{sessB: `,"state":"working"`})
@@ -247,17 +247,17 @@ func TestRunEndsWhileAnUndispatchedSessionStillWaits(t *testing.T) {
 		t.Fatal("the watcher kept running for a waiting session it wasn't asked to watch")
 	}
 	lines := recordLines(t, home)
-	var gone, waited bool
+	var gone, other bool
 	for _, l := range lines {
 		switch {
 		case l["kind"] == kindSession && l["session"] == sessA:
 			gone = l["class"] == string(ClassGone)
-		case l["kind"] == kindSession && l["session"] == sessB:
-			waited = l["class"] == string(ClassWaitingOnPerson) && l["watched"] == false && l["waiting_on_person"] == true
+		case l["kind"] == kindSession:
+			other = true
 		}
 	}
-	if !gone || !waited || finalLines(lines) != 1 || lines[len(lines)-1]["final"] != true {
-		t.Fatalf("record = %v, want the gone line, the waiting line and a final pass line last", lines)
+	if !gone || other || finalLines(lines) != 1 || lines[len(lines)-1]["final"] != true {
+		t.Fatalf("record = %v, want the gone line, no line for the undispatched session, and a final pass line last", lines)
 	}
 	if r.listCalls() != 1 {
 		t.Fatalf("the listing was read %d times, want once: the pass that saw the last session gone", r.listCalls())
