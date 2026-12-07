@@ -31,9 +31,9 @@ const dispatchBriefsDirName = "dispatch-briefs"
 // under the config dir: the handled set and the staged review records
 // (handledSetRelPath and stagedRecordsRelDir in internal/watch/state.go, which
 // imports this package and so can't be imported from it). The snapshot swap
-// carries both; see preserveWatchState. TestEnsureConfigSnapshot_PreservesWatchStateAcrossRefresh
-// writes them through internal/watch, so the two spellings can't drift apart
-// unnoticed.
+// carries both; see preserveWatchState.
+// TestEnsureConfigSnapshot_PreservesWatchStateAcrossRefresh writes them through
+// internal/watch, so the two spellings can't drift apart unnoticed.
 const (
 	watchHandledFileName = "watch-handled"
 	watchStateDirName    = "watch"

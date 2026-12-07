@@ -37,11 +37,11 @@ const SnapshotManifestFile = ".niwa-snapshot-manifest"
 // touches. The provenance marker and the manifest are rewritten for every
 // snapshot; instance.json, dispatch-briefs/, sessions/ and niwa watch's
 // watch-handled and watch/ each have their own preserve step with rules of its
-// own (local wins on a name clash, the session store keeps its 0700 mode). .git is a legacy working tree's metadata, which
-// the conversion to a snapshot exists to drop; copySubtree skips it for the
-// same reason. It is dropped at every refresh, not only a conversion, so a
-// repository someone creates directly in the config dir does not survive one;
-// the guide says so.
+// own (local wins on a name clash, the session store keeps its 0700 mode).
+// .git is a legacy working tree's metadata, which the conversion to a snapshot
+// exists to drop; copySubtree skips it for the same reason. It is dropped at
+// every refresh, not only a conversion, so a repository someone creates
+// directly in the config dir does not survive one; the guide says so.
 var carryOverReserved = map[string]bool{
 	ProvenanceFile:        true,
 	SnapshotManifestFile:  true,
