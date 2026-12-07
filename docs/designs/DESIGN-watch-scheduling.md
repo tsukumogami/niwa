@@ -69,7 +69,10 @@ In scope:
 Out of scope:
 
 - What a watch pass does: selection, staging, continuation, the freshness
-  check, the staged cap, and containment (`watch_sandbox`) are unchanged.
+  check, the staged cap, and containment (`watch_sandbox`) are unchanged. The
+  one change every `watch --once` sees is the entry guard in Decision 4 (a
+  per-workspace lock and an outcome record), which sits in front of the pass
+  and changes none of those.
 - The lineage, grant and level of the review launch.
 - Native Windows. The watch sandbox supports Linux, macOS and WSL2, and this
   design covers the schedulers of the first two. WSL2 is treated as Linux,
@@ -202,8 +205,10 @@ Key assumptions:
 `niwa watch schedule install [--every <duration>] [--dry-run] [--force] [--allow-uncontained]` runs
 inside a workspace. It writes the unit for the host's driver, records what it
 wrote in `~/.niwa/w-<key>/watch-schedule.json` (the workspace's existing host
-directory under `internal/hostdir`), and proves the setup by running the first
-real pass through the scheduler before it arms the timer. The unit runs
+directory under `internal/hostdir`; `w-<key>` throughout this document is the
+value `hostdir.WorkspaceKey` returns, which already starts with `w-`), and
+proves the setup by running a first real pass in the environment the unit
+gives it before the interval starts counting. The unit runs
 `<niwa> watch --once --scheduled` with the workspace root as its working
 directory: the same line a developer can type in the root, so scheduled and
 hand-run passes are the same pass and "run it yourself" is the obvious first
@@ -298,16 +303,19 @@ variables captured from the developer's shell:
   `LANG`.
 
 No variable whose name contains `TOKEN`, `KEY`, `SECRET`, `PASSWORD` or
-`CREDENTIAL` is captured, and no value is read from a credential store. The
-values go in the plist's `EnvironmentVariables`, in `Environment=` lines of the
-service unit, or, for cron, in a non-secret env file (mode 0600) beside the
-install record that the crontab line sources.
+`CREDENTIAL` is captured, and no value is read from a credential store. Every
+path-valued entry gets the same check as PATH's entries, and endpoint values
+are checked before capture (Security Considerations). Install prints the
+captured names and values before it writes anything. The values go in the
+plist's `EnvironmentVariables`, in `Environment=` lines of the service unit,
+or, for cron, in the install record, which the pass reads and applies itself
+at startup: no shell ever sources a captured value.
 
 `--scheduled` adds a preflight that runs before the GitHub poll and names the
 first thing missing on stderr: the captured binaries resolve (a probe of
 well-known directories is used only to say where a moved binary went), a token
 is reachable, with `gh`'s own reason when `gh auth token` fails, the effective
-`CLAUDE_CONFIG_DIR` matches the captured one, and the sandbox check passes as
+`CLAUDE_CONFIG_DIR` matches the captured one, the resolved binaries still have the owner and mode install recorded and aren't group- or world-writable, `watch_sandbox` isn't `off` unless the record carries the `--allow-uncontained` acknowledgement, and the sandbox check passes as
 it does today. The preflight runs after the pass lock (Decision 4) is taken,
 and its `gh auth token` call has a 20-second timeout, so a keyring prompt
 nobody can see fails with a named reason instead of hanging the pass. A
@@ -389,12 +397,12 @@ timer firing while the developer's own hand-run pass is still going, which is
 the normal way the two meet.
 
 Right after the workspace root is resolved and before the GitHub poll, the
-command takes `filelock.TryFileLock` on `~/.niwa/locks/w-<hex>.lock`, where
-the hex is the one `hostdir.WorkspaceKey` gives the root. It holds the lock
+command takes `filelock.TryFileLock` on `~/.niwa/locks/w-<key>.lock`, where
+`w-<key>` is what `hostdir.WorkspaceKey` returns for the root. It holds the lock
 until the command returns.
 
 A pass that finds the lock held doesn't wait. It prints one line on standard
-output and exits 0, recorded as `skipped`:
+output and exits 0 without touching the outcome record, since only the holder writes it:
 
 ```
 niwa watch: another pass is running in this workspace (niwa watch --once (pid 4121, started 2026-12-07T10:02:11Z)); skipped
@@ -412,7 +420,7 @@ from looking like an error in a script; the line itself says what happened.
 
 When the holder has been running for more than two intervals (one hour in a
 workspace with no schedule), the skip goes to standard error as a warning
-instead, still with exit 0, and is recorded as `blocked`, so a hung pass
+instead, still with exit 0, so a hung pass
 doesn't quietly swallow every later interval:
 
 ```
@@ -434,21 +442,27 @@ locks are taken at command level, never inside the seams that act. Its one
 observable effect is that two passes in a workspace no longer double-stage a
 pull request or overrun the cap, which was never intended behavior.
 
-After every pass the command writes `~/.niwa/w-<key>/watch-status.json`
-atomically under the lock: start and end times, the outcome (`ok`, `failed`,
-`skipped`, `blocked` or `waiting`), the error's first line, consecutive
-failures, when the streak began, and how many reviews were staged and deferred
-under the launch floor. Exit codes are unchanged: 1 for a failed pass, 0 for
-one that completed, was capped or floor-deferred, or was skipped; the
-scheduled-only 75 and 78 come from Decision 3. Once a workspace has failed
-three scheduled passes in a row, any niwa command run inside it prints one line
-on stderr from the root pre-run hook naming the streak and the error. It never
+After every pass that took the lock, the command writes
+`~/.niwa/w-<key>/watch-status.json` atomically while it still holds the lock:
+start and end times, the outcome (`ok`, `failed` or `waiting`), the error's
+first line, consecutive failures, when the streak began, and how many reviews
+were staged and deferred under the launch floor. A pass that skipped never
+held the lock, so it doesn't write the record; its line goes to the log, and
+`status` shows a hung holder by reading the lock file's holder line and start
+time. Every pass that writes the record counts toward the streak, hand-run or
+scheduled, because they fail for the same reasons in the same workspace:
+`failed` raises it, `ok` resets it, `waiting` leaves it alone. Exit codes are
+unchanged: 1 for a failed pass, 0 for one that completed, was capped or
+floor-deferred, or was skipped; the scheduled-only 75 and 78 come from
+Decision 3. Once a workspace with a schedule installed reaches three failed
+passes in a row, any niwa command run inside it prints one line on stderr from
+the root pre-run hook naming the streak and the error. It never
 fails the command. There's no backoff: every repeating failure happens before
 any instance exists, costs a call or two, and the interval spaces the retries.
 
 Units set no kill timeout. watch installs no signal handler, so a kill skips
 the rollback a failed stage runs, which would leave a provisioned instance with
-no record. A hung pass shows as `blocked` and the developer stops it by hand.
+no record. A hung pass shows in `status` as a holder older than two intervals, and the developer stops it by hand.
 
 #### Alternatives Considered
 
@@ -517,7 +531,7 @@ developer shell                    OS scheduler (between passes: no niwa process
         │ writes                          │ every interval, in the workspace root
         ▼                                 ▼
   ~/.niwa/w-<key>/watch-schedule.json   <niwa> watch --once --scheduled
-  (+ watch-schedule.env on cron)          │ root pre-run: observer restart check,
+  (captured environment inside it)        │ root pre-run: observer restart check,
                                           │   failure notice
                                           │ entry guard: pass lock ── held ─▶ skip
                                           │ preflight, daemon check (scheduled only)
@@ -543,14 +557,35 @@ developer shell                    OS scheduler (between passes: no niwa process
    valid values.
 4. Resolves `niwa`, `claude`, `gh` and `git` on the current PATH and captures
    the non-secret allowlist (Decision 3), dropping PATH entries others can
-   write and refusing a proxy URL that carries a password (Security
-   Considerations). It refuses when no token is reachable without an exported
-   variable, naming `gh auth login` as the fix, and when `watch_sandbox`
-   resolves to `off` unless `--allow-uncontained` is passed.
-5. Writes the unit, the cron env file when on cron, and the record.
-6. Runs the first pass through the scheduler with the timer not yet armed,
-   waits up to 90 seconds for its verdict, then arms the schedule or removes
-   everything it wrote (below).
+   write, checking every path-valued and endpoint value, and refusing a proxy
+   URL that carries a password (Security Considerations). It records the
+   resolved binaries' real paths, owners and modes. It refuses when no token
+   is reachable without an exported variable, naming `gh auth login` as the
+   fix, and when `watch_sandbox` resolves to `off` unless
+   `--allow-uncontained` is passed. It prints what it captured.
+5. Writes the unit and the record.
+6. Runs the proof pass, one mechanism per driver:
+   - launchd: `launchctl bootstrap` with `RunAtLoad`, so launchd itself runs
+     the first pass at load and the interval counts from it.
+   - systemd: `systemctl --user start` on the service while its timer is still
+     disabled, then `enable --now` on the timer only after the verdict.
+   - cron: install runs the crontab line's own command under `env -i` with
+     HOME, USER, LOGNAME and SHELL set as cron sets them, then writes the
+     block. Cron has no way to run a job on demand, so this is the closest it
+     gets to the scheduler's own environment.
+
+   Install waits up to 90 seconds for a new `watch-status.json` and acts on
+   its outcome:
+   - `ok`: arms (systemd, cron) or leaves armed (launchd), and reports what
+     the pass staged.
+   - `waiting` (exit 75, Claude Code not running): arms anyway and says that
+     reviews start once Claude Code is open. Waiting is the normal state of a
+     host where Claude Code is closed, not a setup fault.
+   - `failed` or a preflight exit 78: removes everything it wrote, prints the
+     pass's error, and exits non-zero.
+   - No new record within 90 seconds because a pass already held the lock
+     (the skip line names it) or the pass is still running: arms, and says the
+     first verdict will show in `status`.
 
 `--dry-run` prints every file and command and changes nothing. Re-running
 install replaces the schedule in place.
@@ -568,7 +603,7 @@ following `docs/guides/program-results.md`.
 the pass lock without blocking. If a pass holds it, remove names the holder and
 waits up to 60 seconds for it to finish. It then deletes the unit files, runs
 `daemon-reload` on systemd, and deletes `watch-schedule.json`,
-`watch-schedule.env`, `watch.log` and `watch-status.json`. It finds a schedule
+`watch.log`, `watch.log.1` and `watch-status.json`, each only after `lstat` shows a regular file at the recorded path. It finds a schedule
 by id or recorded root after the workspace is gone, and falls back to the
 niwa-named units when no record is left. It never touches staged reviews or
 their instances.
@@ -586,9 +621,9 @@ a scheduled pass.
 
 **The failure notice** in `rootPersistentPreRun` (`internal/cli/root.go`),
 beside the observer restart check. For a command run inside a workspace it
-reads `~/.niwa/w-<key>/watch-status.json` and, when `consecutive_failures` is 3
+reads `~/.niwa/w-<key>/watch-status.json` and, when a schedule is installed and `consecutive_failures` is 3
 or more, prints one line on stderr:
-`niwa: scheduled watch has failed 5 passes in a row since <time>: <first error line>`.
+`niwa: watch has failed 5 passes in a row since <time>: <first error line>`.
 The error line has its control characters stripped before it prints. With no
 record it costs one failed stat. It never fails the command, and
 `niwa observe run` skips it as it skips the restart check.
@@ -612,30 +647,37 @@ orphan can be identified without its record.
   `Unit=` the service, no `Persistent=`). Output goes to journald.
 - Linux, cron: a block in the user crontab between
   `# niwa watch schedule <id> begin` and `# niwa watch schedule <id> end`,
-  holding one line that changes into the root, sources
-  `~/.niwa/w-<key>/watch-schedule.env`, and runs the pass with output appended
+  holding one line that changes into the quoted root and runs
+  `<niwa> watch --once --scheduled` (which, seeing the cron driver in the install record, applies the captured values before anything else), with output appended
   to `~/.niwa/w-<key>/watch.log`. Install edits the crontab through
   `crontab -l` and `crontab -`, touching only its own block.
 
 **`~/.niwa/w-<key>/watch-schedule.json`** (install record, 0600, written
 atomically in a 0700 key directory): schema version, id, canonical root,
 registry name, driver, interval in seconds, resolved niwa path, every path
-install wrote, the names (never the values) of the captured variables, niwa
-version, install time. A pass reads `interval` from it for the blocked
+install wrote, the names of the captured variables (their values only on cron, where the pass applies them from here), the resolved binaries' real paths, owners and modes, whether `--allow-uncontained` was given, niwa
+version, install time. A pass reads `interval` from it for the hung-holder
 threshold.
 
-**`~/.niwa/w-<key>/watch-status.json`** (outcome record, written by every pass
-under the lock, by temp file and rename): `last_start`, `last_end`, `outcome`
-(`ok`, `failed`, `skipped`, `blocked`, `waiting`), `error` (first line),
+**`~/.niwa/w-<key>/watch-status.json`** (outcome record, written only by the
+pass holding the lock, by temp file and rename): `last_start`, `last_end`,
+`outcome` (`ok`, `failed`, `waiting`), `error` (first line, sanitized),
 `consecutive_failures`, `failing_since`, `staged`, `deferred`, `waiting_since`,
 and `scheduled` (whether the pass ran with `--scheduled`). `failed` raises the
-count, `ok` resets it, and `skipped`, `blocked` and `waiting` leave it alone.
+count, `ok` resets it, and `waiting` leaves it alone. Skipped passes don't
+write it.
 
-**`~/.niwa/locks/w-<hex>.lock`**: `filelock.TryFileLock`, holder line
+**`~/.niwa/locks/w-<key>.lock`**: `filelock.TryFileLock`, holder line
 `niwa watch --once (pid <pid>, started <RFC3339>)`.
 
-**Exit codes of `watch --once`**: 0 for ok, capped, floor-deferred, skipped or
-blocked; 1 for a failed pass, as today. With `--scheduled` only: 75 while
+**`~/.niwa/w-<key>/watch.log`** (macOS and cron, 0600): at the start of each
+pass, when the file is over 1 MiB, the pass renames it to `watch.log.1`,
+replacing the previous one, so the log never holds more than about 2 MiB. The
+scheduler opens the path afresh for each run, so the next pass writes a new
+file. On systemd, journald's own limits apply.
+
+**Exit codes of `watch --once`**: 0 for ok, capped, floor-deferred or skipped
+(the hung-holder warning included); 1 for a failed pass, as today. With `--scheduled` only: 75 while
 waiting for a Claude daemon, 78 for a preflight failure.
 
 ### Data Flow
@@ -648,9 +690,9 @@ A scheduled pass, step by step:
    when a dispatch marker exists and no observer holds its lock, then prints the
    failure notice if the streak is three or more.
 3. The pass resolves the root and takes the pass lock. Held: print the holder,
-   write `skipped` or `blocked`, exit 0.
+   print the skip line (a warning when the holder is older than two intervals), exit 0 without writing the record.
 4. Preflight: binaries, token (20-second timeout on `gh auth token`),
-   `CLAUDE_CONFIG_DIR`, the sandbox check. On Linux it first sets
+   `CLAUDE_CONFIG_DIR`, the sandbox posture and check. On Linux it first sets
    `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` when unset and the socket
    exists. A failure prints the reason, writes `failed`, exits 78.
 5. Daemon check: `claude daemon status`. With no daemon running, the pass
@@ -671,8 +713,8 @@ check.
 | Unit | LaunchAgent plist, `gui/<uid>` | user `.service` + `.timer` | marked crontab block |
 | Runs while | the developer is logged in | the user manager runs (logged in; linger not enabled) | the host is up |
 | Overlap | launchd won't start a running job; pass lock covers hand-run | timer won't start an active service; pass lock covers hand-run | pass lock only |
-| Sleep | missed firings fold into one on wake | monotonic timer resumes its countdown | missed minutes are skipped |
-| PATH | captured into `EnvironmentVariables` | captured into `Environment=` | captured into the env file |
+| Sleep | missed firings fold into one on wake | the monotonic countdown pauses during suspend and fires at most once after wake | missed minutes are skipped |
+| PATH | captured into `EnvironmentVariables` | captured into `Environment=` | kept in the install record and applied by the pass |
 | GitHub token | `gh auth token` from the login Keychain | `gh auth token` from the Secret Service keyring over the user bus, or `hosts.yml` | same as systemd, with the bus set by the pass; a locked or absent keyring needs `gh auth login --insecure-storage` |
 | Claude credentials | login Keychain, read by the developer's daemon | `~/.claude/.credentials.json` (or under `CLAUDE_CONFIG_DIR`) | same |
 | Logs | `~/.niwa/w-<key>/watch.log` | `journalctl --user -u niwa-watch-<id>.service` | `~/.niwa/w-<key>/watch.log` |
@@ -696,7 +738,7 @@ and that `claude agents` (or the agent view) lists the review. Run on one macOS
 and one Linux host, once each with systemd and with the cron fallback.
 
 **Between intervals no niwa process runs except the observer.** Check: between
-two passes, `pgrep -fl niwa` (or `ps -axo pid,command | grep '[n]iwa'`) lists
+two passes, `pgrep -lx niwa` (exact process name, so editors or shells with niwa in a path don't match), followed by `ps -o args= -p <pid>` for each pid, lists
 `niwa observe run` at most, and only when a dispatched session's marker exists.
 launchd, the systemd user manager and cron are OS processes. The unit is
 `Type=oneshot` and the plist sets no `KeepAlive`, so nothing niwa stays up after
@@ -728,10 +770,10 @@ function, so keeping it separate lets the two changes be read side by side. It c
 flag, no unit, no install.
 
 Deliverables:
-- `internal/cli/watch.go`: the entry guard, the skip and blocked lines.
+- `internal/cli/watch.go`: the entry guard, the skip line and its hung-holder warning.
 - `internal/watch`: the outcome record type, its atomic writer and reader.
 - Unit tests: two concurrent passes stage a pull request once; a held lock
-  skips with exit 0; a stale holder is recorded `blocked`; the streak counts.
+  skips with exit 0; a holder older than two intervals turns the skip into a warning and leaves the record alone; the streak counts.
 
 ### Phase 2: The `--scheduled` preflight and daemon check
 
@@ -752,8 +794,10 @@ Deliverables:
 
 Deliverables:
 - `internal/cli/watch_schedule.go`: install, status, remove, the driver probe,
-  the environment capture, the proof-and-arm sequence.
-- A small driver interface (`render`, `load`, `start`, `state`, `unload`) with
+  the environment capture and its checks, the proof-and-arm sequence, and the
+  interval read from the install record that the hung-holder warning uses.
+- A small driver interface (`render`, `load`, `prove`, `arm`, `state`, `unload`),
+  where `prove` is the per-driver proof pass and `arm` is a no-op on launchd, with
   systemd and cron implementations, and golden tests of the rendered units.
 - The install record and `niwa.watch.schedule.status/v1`, added to
   `internal/clidoc` and `docs/guides/program-results.md`.
@@ -784,61 +828,109 @@ here.
 ## Security Considerations
 
 Scheduling runs the existing pass unattended, as the developer, from units in
-the developer's own home. It adds no network surface, no new privilege and no
-stored credential. What changes is that a pass, and the review sessions it
-stages, now happen with nobody watching, and that a pass now starts from an
-environment niwa wrote down at install. The four areas below cover what that
-opens and what closes it.
+the developer's own home. It opens no listening port, needs no root and stores
+no credential. Three things are new, though, and each needs a guard: a pass
+and the review sessions it stages now happen with nobody watching; a pass now
+starts from an environment niwa froze at install and replays on every
+interval; and on Linux a cron pass reaches the developer's session bus and
+keyring, which cron jobs normally can't. The areas below cover what each opens
+and what closes it.
 
 **Unattended review of untrusted pull requests.** Anyone who can request the
-developer's review in a workspace repo can now cause a review session to be
-staged without the developer starting anything. With `watch_sandbox` set to
+developer's review in a workspace repo can now get a review session staged
+without the developer starting anything. With `watch_sandbox` set to
 `required` (the default) that is what a hand-run pass already does: the
-session has no network, only drafts, and `watch_max_staged` bounds how many
-exist. With `watch_sandbox = "off"` it would mean an uncontained session
-reading untrusted pull request content with nobody present. Install therefore
-refuses when the sandbox mode resolves to `off` unless `--allow-uncontained`
-is passed, and status shows the posture each pass ran under. The containment
-itself is unchanged; this only makes the unattended uncontained case a choice
-the developer states.
+session has no network and only drafts, and `watch_max_staged` bounds how many
+exist, so a flood of requests fills the cap and stops there. With
+`watch_sandbox = "off"` it would mean an uncontained session reading untrusted
+pull request content with nobody present. Install refuses that mode unless
+`--allow-uncontained` is passed, and because config can change after install,
+the scheduled preflight checks again on every pass: a pass that finds the mode
+`off` without the acknowledgement in the install record exits 78 and stages
+nothing. A pull request can still try to steer what a contained session writes
+into its draft (prompt injection). The sandbox stops it reaching the network,
+not from writing a misleading draft, which is why drafts stay drafts until the
+developer reads them; that holds for hand-run passes today and scheduling
+doesn't change it.
+
+**The frozen environment.** Every captured value is replayed each interval, so
+install checks values, not just names:
+
+- Endpoint values (`NIWA_GITHUB_API_URL`, `GH_HOST`, the proxy variables) send
+  the token or its traffic somewhere. API URLs must be `https`, proxy URLs
+  must not carry a user or password, and install names any non-default GitHub
+  host or any proxy in its output, so the developer sees where scheduled
+  passes will talk before anything is armed.
+- Path-valued variables (`PATH`'s entries, `CLAUDE_CONFIG_DIR`,
+  `CLAUDE_CODE_TMPDIR`, `GH_CONFIG_DIR`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`,
+  `SSL_CERT_FILE`, `SSL_CERT_DIR`) get one check: after resolving symlinks,
+  the path must be absolute, outside the workspace (whose contents come from
+  cloned repos), owned by the developer or root, and not group- or
+  world-writable. A `PATH` entry that fails is dropped; any other variable
+  that fails makes install refuse, naming it, since a planted CA file or `gh`
+  config would be worse than a missing one.
+- Values are encoded for the place they're written. The plist is produced by
+  an XML encoder. systemd `Environment=` values are quoted per `systemd.exec`,
+  with `%` written as `%%` and `$` as `$$`. Nothing is sourced on cron: the
+  pass reads the values from the install record and sets them itself, and the
+  crontab line holds only the quoted root and the niwa path, where install
+  refuses any `%` (which cron treats as a newline). Install refuses any value
+  holding a newline, a NUL or another control character.
 
 **What the timer runs.** The unit runs whatever is at the recorded niwa path,
-and the pass runs the `claude`, `gh` and `git` the captured PATH finds. A
-captured PATH entry that someone else can write would let them plant a binary
-the timer runs as the developer. Install drops relative entries, entries
-inside the workspace (whose contents come from cloned repos), and entries that
-are group- or world-writable or owned by anyone other than the developer or
-root. Unit files are written 0644 in directories the developer owns (launchd
-refuses a plist that is group- or world-writable), and the record and the cron
-env file 0600 in the 0700 key directory. Anything that can already write the
-developer's home can replace these binaries for interactive use too, so
-scheduling adds no new trust root.
+and the pass runs the `claude`, `gh` and `git` the captured PATH finds.
+Install records each binary's real path, owner and mode, and the scheduled
+preflight checks them again before every pass: a binary that is now group- or
+world-writable, or owned by someone other than the developer or root, fails
+the pass with exit 78. It doesn't pin a content hash, because the binaries are
+supposed to change on upgrade. Unit files are written 0644 in directories the
+developer owns (launchd refuses a plist that is group- or world-writable), and
+the records 0600 in the 0700 key directory. Remove deletes only regular files
+at the recorded paths, checked with `lstat`, so a symlink planted in place of
+a unit can't redirect the delete. In the crontab it deletes only the lines
+between its own begin and end markers, and refuses when it finds a begin
+marker without its end. Anything that can already write the developer's home
+can replace these binaries for interactive use too; scheduling makes such a
+replacement run on a clock, not with more rights.
 
-**Credentials.** No token is written anywhere. The captured allowlist excludes
-every name containing `TOKEN`, `KEY`, `SECRET`, `PASSWORD` or `CREDENTIAL`, and
-install refuses to capture a proxy variable whose URL carries a user and
-password, naming the fix. The pass reads its GitHub token at pass time from
+**Credentials and the session bus.** No token is written anywhere. The
+captured set excludes every name containing `TOKEN`, `KEY`, `SECRET`,
+`PASSWORD` or `CREDENTIAL`. The pass reads its GitHub token at pass time from
 `gh`'s own store (the macOS Keychain, the Linux Secret Service, or `gh`'s
 config file), and the Claude daemon keeps reading its own credentials as it
-does today. A scheduled pass never starts a Claude daemon, so the timer's
-narrower environment can't become the environment of the developer's
-interactive sessions. Secret-named variables that a pass's own environment
-carries can still reach a review session through the launch, for hand-run and
-scheduled passes alike; that predates scheduling, and #732 tracks it. This
-design doesn't change the launch.
+does today. On Linux, for a keyring-backed `gh` to work from cron, the pass
+points `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` at the developer's
+runtime directory and bus, only after checking that `/run/user/<uid>` and its
+`bus` socket belong to the developer's uid. That gives a cron pass the same
+reach into the keyring that a `gh` run in the developer's terminal has while
+the keyring is unlocked, and no more. The pass doesn't touch Claude Code's
+daemon socket itself: the daemon check is `claude daemon status`, so Claude
+Code's own checks on its socket apply. A scheduled pass never starts a Claude
+daemon, so the timer's narrower environment can't become the environment of
+the developer's interactive sessions. Secret-named variables that a pass's own
+environment carries can still reach a review session through the launch, for
+hand-run and scheduled passes alike; that predates scheduling, and #732 tracks
+it. This design doesn't change the launch.
 
-**What gets logged.** `watch.log` (0600) and the user journal hold repo names,
-pull request numbers, review handles and error lines; no secret goes there. On
-some Linux distributions members of the `adm` or `systemd-journal` group can
-read every user's journal, so those names are visible to them. Error text from
-GitHub reaches `watch-status.json` and the failure notice, so control
-characters are stripped before either prints it, and an API error body can't
-inject terminal escapes into the developer's next command.
+**What gets logged.** `watch.log` (0600, capped at about 2 MiB) and the user
+journal hold repo names, pull request numbers, review handles and error lines;
+no secret goes there. On some Linux distributions members of the `adm` or
+`systemd-journal` group can read every user's journal, so those names are
+visible to them. Text that came from outside (GitHub error bodies, pull request
+titles, branch names) goes through one sanitizer, which strips control
+characters before it reaches `watch.log`, `watch-status.json`, the failure
+notice or `status`; the `--json` form escapes it as JSON does. An API error
+body can't inject terminal escapes into the developer's next command.
 
 Residual risk: a developer who passes `--allow-uncontained` accepts unattended
-uncontained reviews; a crontab edited by hand while install rewrites it can
-lose the hand edit; and a moved binary makes every pass fail until install is
-re-run, which the failure notice surfaces.
+uncontained reviews; a contained review can still be steered into a misleading
+draft, as a hand-run one can; a non-default GitHub host or proxy captured at
+install keeps being used until install runs again, which `status` shows; a
+crontab edited by hand while install rewrites it can lose the hand edit; and a
+moved binary makes every pass fail until install is re-run, which the failure
+notice surfaces. None of these needs escalating beyond this design: each is
+either the developer's stated choice or already true of a hand-run pass.
+
 
 ## Consequences
 
