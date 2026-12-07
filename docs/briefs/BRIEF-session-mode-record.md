@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   Whoever watches sessions started with niwa dispatch can't tell one waiting
   on purpose from one stuck on a prompt nobody will answer. The mode is a mark
@@ -22,7 +22,7 @@ motivating_context: |
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
