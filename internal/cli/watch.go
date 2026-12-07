@@ -1024,6 +1024,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	fmt.Fprintf(cmd.OutOrStdout(),
 		"niwa watch: staged review for %s/%s#%d (handle %s)%s\n",
 		pr.Owner, pr.Repo, pr.Number, slug, reviewWritePosture(plan.sandbox, askPosture))
+	printOpenHint(cmd.OutOrStdout(), slug)
 	return nil
 }
 

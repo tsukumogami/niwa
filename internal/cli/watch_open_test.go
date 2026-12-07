@@ -297,6 +297,34 @@ func TestWatchOpenRefusals(t *testing.T) {
 	}
 }
 
+// TestWatchStagedReviewNamesOpen pins that a newly staged review's line is
+// followed by the watch open command, so the developer is pointed at the path
+// that checks freshness first; the staged line itself keeps its shape.
+func TestWatchStagedReviewNamesOpen(t *testing.T) {
+	root, home := setupWatchCharEnv(t)
+	installWatchCharFakes(t)
+	stubWatchTrust(t, home, false)
+	client := newPullHeadServer(t)
+	cmd, stdout, _ := newWatchCharCmd()
+	stubDispatchRand(t, constByteReader(0xab))
+
+	if err := stageReview(cmd, root, root, "", client, watchCharPR, reviewPlan{}); err != nil {
+		t.Fatalf("stageReview: %v", err)
+	}
+	lines := strings.Split(stdout.String(), "\n")
+	staged := "niwa watch: staged review for acme/widget#7 (handle watch_acme_widget_7)"
+	hint := "niwa watch: open it with niwa watch open watch_acme_widget_7"
+	for i, line := range lines {
+		if line == staged {
+			if i+1 >= len(lines) || lines[i+1] != hint {
+				t.Errorf("line after the staged line is not %q; stdout:\n%s", hint, stdout.String())
+			}
+			return
+		}
+	}
+	t.Errorf("stdout has no line equal to %q; stdout:\n%s", staged, stdout.String())
+}
+
 // TestWatchContinuedReviewNamesOpen pins that a pass's continued-review line is
 // followed by the watch open command, so the developer is pointed at the path
 // that checks freshness first; the continued line itself keeps its shape.

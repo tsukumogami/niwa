@@ -13,15 +13,17 @@ you may find yourself working on a review whose pull request closed or was
 force-pushed since it was staged.
 
 `niwa watch --once` stages a review session for each pull request where you're
-the directly requested reviewer. The session drafts a review and waits. The
-pass prints the handle for each review it stages:
+the directly requested reviewer. The session drafts a review and waits. For
+each review it stages, the pass prints the handle and the command that opens
+it:
 
 ```
 niwa watch: staged review for acme/api#7 (handle watch_acme_api_7)
+niwa watch: open it with niwa watch open watch_acme_api_7
 ```
 
-When a later pass continues a review at the pull request's new head, it prints
-the open command after the line that reports it:
+A later pass that continues the review at the pull request's new head prints
+the same command after its line:
 
 ```
 niwa watch: continued review for acme/api#7 (handle watch_acme_api_7)
