@@ -27,6 +27,18 @@ import (
 // same way it carries instance.json. See preserveDispatchBriefs.
 const dispatchBriefsDirName = "dispatch-briefs"
 
+// watchHandledFileName and watchStateDirName are niwa watch's durable state
+// under the config dir: the handled set and the staged review records
+// (handledSetRelPath and stagedRecordsRelDir in internal/watch/state.go, which
+// imports this package and so can't be imported from it). The snapshot swap
+// carries both; see preserveWatchState. TestEnsureConfigSnapshot_PreservesWatchStateAcrossRefresh
+// writes them through internal/watch, so the two spellings can't drift apart
+// unnoticed.
+const (
+	watchHandledFileName = "watch-handled"
+	watchStateDirName    = "watch"
+)
+
 // driftCheckBackoff is the wait schedule used by headCommitWithRetry.
 // Its length determines the number of retries (e.g., len()==3 means
 // up to 3 retries on top of the initial attempt for 4 attempts total).
@@ -597,7 +609,16 @@ func materializeAndSwap(ctx context.Context, configDir string, src source.Source
 		return rank, fmt.Errorf("EnsureConfigSnapshot: preserve session mappings: %w", err)
 	}
 
-	// Carry everything else upstream did not supply. The three steps above
+	// Preserve niwa watch's handled set and staged review records. Without
+	// them the next watch pass treats every open pull request as never
+	// reviewed and stages a second review of one it already reviewed at the
+	// same head.
+	if err := preserveWatchState(configDir, staging); err != nil {
+		_ = safeRemoveAll(staging)
+		return rank, fmt.Errorf("EnsureConfigSnapshot: preserve watch state: %w", err)
+	}
+
+	// Carry everything else upstream did not supply. The four steps above
 	// name the state niwa itself writes; this one covers what anyone else
 	// keeps under the config dir, such as notes and scripts a session at the
 	// workspace root keeps next to dispatch-briefs/. Without it the swap
@@ -743,6 +764,67 @@ func preserveSessionMappings(configDir, staging string) error {
 	// umask. A carry-over must not quietly widen what the store asked for, so
 	// the mode is set explicitly. The files keep their own modes through the
 	// copy.
+	if err := os.Chmod(dst, info.Mode().Perm()); err != nil {
+		return fmt.Errorf("chmod %s: %w", dst, err)
+	}
+	return nil
+}
+
+// preserveWatchState copies niwa watch's state into staging: the handled set
+// <configDir>/watch-handled and the staged review records under
+// <configDir>/watch/. It is the fourth member of the carry-over set.
+//
+// The generic carry (carryLocalPaths) would also keep both, but by the rules
+// it has for files someone else put there: the first refresh of a snapshot
+// without a manifest names them in a warning that invites deleting them, and
+// once a manifest exists a source that starts supplying either name stops
+// every refresh as a conflict. Both names are reserved instead, and the local
+// copy wins over a source file of the same name, as for dispatch-briefs/.
+//
+// Each piece keeps its mode and is left alone when absent or of the wrong
+// kind, as preserveSessionMappings does.
+func preserveWatchState(configDir, staging string) error {
+	src := filepath.Join(configDir, watchHandledFileName)
+	if info, err := os.Lstat(src); err == nil && info.Mode().IsRegular() {
+		dst := filepath.Join(staging, watchHandledFileName)
+		if err := os.RemoveAll(dst); err != nil {
+			return fmt.Errorf("clear %s: %w", dst, err)
+		}
+		if err := copyRegularFile(src, dst, info.Mode().Perm()); err != nil {
+			return fmt.Errorf("copy %s: %w", src, err)
+		}
+		// The create above is subject to the umask; the copy keeps the mode
+		// the handled set's writer chose.
+		if err := os.Chmod(dst, info.Mode().Perm()); err != nil {
+			return fmt.Errorf("chmod %s: %w", dst, err)
+		}
+	} else if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("stat %s: %w", src, err)
+	}
+
+	src = filepath.Join(configDir, watchStateDirName)
+	info, err := os.Lstat(src)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("stat %s: %w", src, err)
+	}
+	if !info.IsDir() {
+		return nil
+	}
+	dst := filepath.Join(staging, watchStateDirName)
+	if dstInfo, err := os.Lstat(dst); err == nil && !dstInfo.IsDir() {
+		if err := os.Remove(dst); err != nil {
+			return fmt.Errorf("clear %s: %w", dst, err)
+		}
+	}
+	if err := os.MkdirAll(dst, info.Mode().Perm()); err != nil {
+		return fmt.Errorf("mkdir %s: %w", dst, err)
+	}
+	if err := copySubtree(src, dst); err != nil {
+		return fmt.Errorf("copy %s: %w", src, err)
+	}
 	if err := os.Chmod(dst, info.Mode().Perm()); err != nil {
 		return fmt.Errorf("chmod %s: %w", dst, err)
 	}

@@ -137,7 +137,8 @@ The materialized `<workspace>/.niwa/` directory contains:
    in item 1.
 4. Anything else that was already there and that the source didn't
    supply: niwa's own local state (`instance.json`, `dispatch-briefs/`,
-   `sessions/`) and whatever else you or a session keep there.
+   `sessions/`, and `niwa watch`'s `watch-handled` and `watch/`) and
+   whatever else you or a session keep there.
 
 No `.git/` directory exists. `git status` inside the snapshot
 returns "not a git repository." Manual edits to files the source
