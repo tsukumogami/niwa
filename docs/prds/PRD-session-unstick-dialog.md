@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   A worker started with `niwa dispatch` in auto mode can stop on a permission
   prompt or a question dialog that nobody is there to see. It sits until a
@@ -23,7 +23,7 @@ upstream: docs/briefs/BRIEF-session-unstick-dialog.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
