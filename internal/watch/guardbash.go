@@ -60,15 +60,21 @@ func GuardBashDecision(stdin io.Reader, stderr io.Writer) int {
 }
 
 // namesSessionCommand reports whether a shell command line runs one of the session
-// commands in sessionCommandVerbs. It splits the line into simple commands at the
-// shell's separators and grouping characters (; & | newline ( ) ` { } < >), drops
-// quote and backslash characters, and splits each piece into words on whitespace. A
-// piece names a session command when a word whose last path element is a watched
-// program ("claude", "/usr/local/bin/claude", "~/.local/bin/niwa") is followed later
-// in the same piece by one of that program's verbs. Matching the program anywhere in
-// the piece, not only first, covers environment prefixes (FOO=1 claude stop) and
-// wrappers (env, nohup, sudo, bash -c "...").
+// commands in sessionCommandVerbs. It first joins lines continued with a trailing
+// backslash, as the shell does, so a continued line is judged as the shell runs it.
+// It then splits the line into simple commands at the shell's separators and
+// grouping characters (; & | newline ( ) ` { } < >), drops quote and backslash
+// characters, and splits each piece into words on whitespace. A piece names a
+// session command when a word whose last path element is a watched program
+// ("claude", "/usr/local/bin/claude", "~/.local/bin/niwa") is followed later in the
+// same piece by one of that program's verbs. The program name is compared without
+// regard to case, since a case-insensitive filesystem (the macOS default) runs
+// "Claude" as claude; the verbs are compared as written, since niwa and claude
+// read them case-sensitively. Matching the program anywhere in the piece, not only
+// first, covers environment prefixes (FOO=1 claude stop) and wrappers (env, nohup,
+// sudo, bash -c "...").
 func namesSessionCommand(line string) bool {
+	line = joinContinuations(line)
 	pieces := strings.FieldsFunc(line, func(r rune) bool {
 		switch r {
 		case ';', '&', '|', '\n', '\r', '(', ')', '`', '{', '}', '<', '>':
@@ -80,7 +86,7 @@ func namesSessionCommand(line string) bool {
 		piece = strings.NewReplacer(`"`, "", `'`, "", `\`, "").Replace(piece)
 		words := strings.Fields(piece)
 		for i, w := range words {
-			verbs, ok := sessionCommandVerbs[path.Base(w)]
+			verbs, ok := sessionCommandVerbs[strings.ToLower(path.Base(w))]
 			if !ok {
 				continue
 			}
@@ -92,6 +98,15 @@ func namesSessionCommand(line string) bool {
 		}
 	}
 	return false
+}
+
+// joinContinuations removes every backslash-newline pair from line, which is how
+// the shell joins a line continued with a trailing backslash: "claude \<newline>stop"
+// runs as "claude stop", and "cla\<newline>ude stop" does too. Inside single quotes
+// the shell keeps the pair, so this can join text the shell wouldn't; that only
+// makes the deny refuse more, never less.
+func joinContinuations(line string) string {
+	return strings.ReplaceAll(line, "\\\n", "")
 }
 
 // isSessionVerb reports whether arg is one of verbs, or starts with a verb that
