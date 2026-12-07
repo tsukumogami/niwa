@@ -644,6 +644,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// it. A capture that fails leaves the session mapped under the recorded
 	// id, since the worker was started either way.
 	recordedID := rec.SessionID
+	stateMoveFailed := false
 	sessionID := rec.SessionID
 	// shortID is the short id this resume's capture returned. A capture that
 	// fails leaves it empty, so the document leaves short_id out rather than
@@ -674,6 +675,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 			}
 			if err := workspace.MoveSessionState(ctx, root, rec.SessionID, id, "niwa resume"); err != nil {
 				fmt.Fprintf(stderr, "niwa: warning: could not move session %s's state to %s: %v\n", rec.SessionID, id, err)
+				stateMoveFailed = true
 			}
 			if _, err := workspace.MoveHold(root, rec.SessionID, id); err != nil {
 				fmt.Fprintf(stderr, "niwa: warning: could not move session %s's hold to %s: %v\n", rec.SessionID, id, err)
@@ -697,11 +699,17 @@ func runResume(cmd *cobra.Command, args []string) error {
 		hold = sessionHold(root, recordedID)
 		holdID = recordedID
 	}
-	refreshCtx := cmd.Context()
-	if refreshCtx == nil {
-		refreshCtx = context.Background()
+	// The checkpoint is saved only where the ledger is: when the state move
+	// failed, the ledger is still under the old id, and a refresh under the
+	// new one would read none and could save niwa's own resume prompt as a
+	// person's turn.
+	if !stateMoveFailed {
+		refreshCtx := cmd.Context()
+		if refreshCtx == nil {
+			refreshCtx = context.Background()
+		}
+		refreshActivityCheckpointByID(refreshCtx, root, sessionID, "resume", stderr)
 	}
-	refreshActivityCheckpointByID(refreshCtx, root, sessionID, "resume", stderr)
 	if jsonOut {
 		doc := resumeDoc{
 			Schema: clidoc.KindResume,

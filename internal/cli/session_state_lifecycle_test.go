@@ -137,6 +137,7 @@ func TestResumeRekeyNeverOverwritesState(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	f.writeTranscript(t, lifecycleNewID)
 	captureAs(t, lifecycleNewID)
 
 	_, stderr, err := runResumeJSON(t, resumeTestInstance)
@@ -151,6 +152,11 @@ func TestResumeRekeyNeverOverwritesState(t *testing.T) {
 	}
 	if other, err := workspace.ReadSessionState(f.root, lifecycleNewID); err != nil || other.Mode.Value != "interactive" {
 		t.Errorf("the existing state changed: %+v, %v", other, err)
+	} else if other.Checkpoint != nil {
+		// The ledger stayed under the old id, so no checkpoint is saved
+		// under the new one, where niwa's resume prompt would read as a
+		// person's.
+		t.Errorf("a resume whose state move failed saved a checkpoint: %+v", other.Checkpoint)
 	}
 }
 

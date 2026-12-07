@@ -1003,7 +1003,8 @@ change, each of `niwa mode set`, `niwa wait set`, `niwa wait clear`,
 state lock, resolves the activity with the ledger and the checkpoint already
 saved, and saves the result as the checkpoint when it is a time or `none`; an
 `unknown` result leaves the saved one. Only a Claude session that
-`niwa dispatch` started gets one. Saving it never fails the command: a busy
+`niwa dispatch` started gets one, and a resume whose state move failed saves
+none, since the ledger is still under the old id. Saving it never fails the command: a busy
 lock, an unreadable state file or a failed write is one warning line on
 standard error, and an unreadable file is left as it is rather than set aside,
 since reading past it would count niwa's own prompts as a person's. A

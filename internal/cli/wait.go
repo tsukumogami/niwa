@@ -296,6 +296,8 @@ func waitClear(out io.Writer, jsonOut, wsSet bool, wsValue string, targetSet boo
 	if err != nil {
 		return waitRefuse(waitClearCommand, "", "the hold of session %s couldn't be removed: %v", sessionID, err)
 	}
+	// waitClear takes no context; the refresh's wait for the state lock is
+	// bounded by its own timeout.
 	refreshActivityCheckpointByID(context.Background(), root, sessionID, waitClearCommand, os.Stderr)
 	if jsonOut {
 		return clidoc.Encode(out, waitDoc{
