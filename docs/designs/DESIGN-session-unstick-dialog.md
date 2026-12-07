@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   The observer (`internal/observe`) classes a dispatched session standing on a
   permission prompt or question dialog but is built to act on nothing: its
@@ -9,14 +9,36 @@ problem: |
   kept per-dialog state and retask's stop-and-wake core, all of which live
   outside it, plus a way to keep niwa's own wake from reading as a typed turn
   to shirabe's question guard.
+decision: |
+  The observer decides per pass and acts only through a function cli
+  supplies: a pure decision table over facts read through a `Config.Facts`
+  interface, a per-session state store the pass alone writes, and a `decision`
+  line kind. On a host armed by `niwa observe arm` (accuracy check plus an
+  explicit guard acknowledgement, re-checked daily), a background actor runs
+  retask's core as a third caller kind `observe`, with the CLI's option
+  checks, re-reads before the stop and before delivery, a narrow admission
+  for a held session's permission prompt, and per-session and host rate
+  limits. Every wake from any caller writes a `niwa.wake/v1` entry to a
+  per-session file in the launch store before sending, and pins the woken
+  turn's prompt id after it's confirmed.
+rationale: |
+  Reusing retask keeps one trusted path to stop and wake, with its lock,
+  option drift check and copy removal, and keeps the observer free of
+  process code by construction. Acting off the pass keeps record lines on
+  their cadence. A strict per-session wake file in the launch store gives
+  the guard and niwa's activity fact the same evidence with opposite safe
+  readings, at the cost of trusting the worker sandbox as holds already do.
+  Record-only phases ship first, and nothing acts until the parallel facts
+  exist and a person arms the host.
 upstream: docs/prds/PRD-session-unstick-dialog.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: session-unstick-dialog
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
@@ -121,7 +143,7 @@ shirabe guard change that is out of this repository.
 
 ### Decision 1: The wake record
 
-Delegated to /decision (its report is kept in the design run; the substance is carried here in full).
+Delegated to /decision. Its report stays with the design run; the substance is carried here in full.
 
 Every wake niwa delivers passes through one point, `retaskCore`'s step 8,
 where `resumeWakeDeliverer.Deliver` runs `claude --bg --resume <sid> -- <task>`.
