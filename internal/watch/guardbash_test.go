@@ -171,6 +171,10 @@ func TestSessionCommandDenyHook_CaseAndContinuations(t *testing.T) {
 		"verb split by join":       "claude --res\\\nume 5f0c2d1e",
 		"continued path":           "/usr/local/bin/\\\nclaude attach abc",
 		"continuation after chain": "git status && \\\nclaude stop abc",
+		// An escaped backslash before the newline: the newline ends the command,
+		// so claude stop runs on its own line.
+		"escaped backslash then newline": "x\\\\\nclaude stop abc123",
+		"three backslashes then newline": "x\\\\\\\nclaude stop abc123",
 	}
 	for name, command := range refused {
 		payload := bashPayload(t, command)
@@ -193,6 +197,25 @@ func TestSessionCommandDenyHook_CaseAndContinuations(t *testing.T) {
 		payload := bashPayload(t, command)
 		if code := GuardBashDecision(strings.NewReader(payload), io.Discard); code != 0 {
 			t.Errorf("%s: decision %q: exit %d, want 0", name, command, code)
+		}
+	}
+}
+
+// TestJoinContinuations: only a newline after an odd run of backslashes is a
+// continuation; the escaping backslash goes with it, and the rest stay.
+func TestJoinContinuations(t *testing.T) {
+	for in, want := range map[string]string{
+		"claude \\\nstop":        "claude stop",
+		"cla\\\nude":             "claude",
+		"x\\\\\nclaude stop":     "x\\\\\nclaude stop",
+		"x\\\\\\\nclaude stop":   "x\\\\claude stop",
+		"a \\\n\\\nb":            "a b",
+		"no continuation\nhere":  "no continuation\nhere",
+		"trailing backslash \\":  "trailing backslash \\",
+		"crlf \\\r\nclaude stop": "crlf \\\r\nclaude stop",
+	} {
+		if got := joinContinuations(in); got != want {
+			t.Errorf("joinContinuations(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
