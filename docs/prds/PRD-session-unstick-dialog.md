@@ -106,7 +106,7 @@ treat the next 30 minutes as a person being present.
 - **Person activity**: a turn a person started in the session after its opening
   task, or a person's answer to a dialog in it. The opening task given at
   dispatch is not person activity, and neither is any turn niwa delivered
-  (R20).
+  (R22 to R24).
 - **Attempt**: one act whose wake retask reports as delivered, meaning the
   session is running again under its own session id (retask's `delivered`
   outcome).
@@ -124,10 +124,12 @@ treat the next 30 minutes as a person being present.
   dispatched before modes were recorded) gives mode `interactive`. A launch
   record that is missing, unreadable or malformed gives an unreadable mode.
 - **R3.** The dialog's age is counted from the first pass that classed the
-  session as standing on it. The observer keeps that time, and the attempt
-  count, across its own restarts. When it has no kept time for a dialog after a
-  restart, it counts from the first pass after the restart, so a restart can
-  lengthen the wait but never shorten it.
+  session as standing on it. The observer keeps that time, the attempt count,
+  the time of the latest attempt and any pending wake (R15) in a store that
+  survives its own restarts. When the store has no time for a dialog, the age
+  counts from the first pass that sees it, so a restart can lengthen the wait
+  but never shorten it. The age is unknown (`age-unknown`) only when the store
+  can't be read.
 
 ### Which sessions and dialogs
 
@@ -136,7 +138,8 @@ treat the next 30 minutes as a person being present.
   without a parent. Review sessions `niwa watch` starts are never stopped,
   woken or sent anything by it.
 - **R5.** The observer decides only for a session its current pass classes as
-  standing on a dialog. A session in any other class (working, a turn that
+  standing on a dialog, or one with a pending wake (R15). Any other session in
+  any other class (working, a turn that
   ended idle whether it asked or not, stopped for another reason, can't tell)
   gets no decision and is not stopped, woken or sent anything.
 
@@ -162,23 +165,28 @@ treat the next 30 minutes as a person being present.
   can be acted on. The hold stays in place after such an act and still leaves
   a later question dialog standing.
 - **R8.** The attempt count goes back to zero when the session shows person
-  activity, or when a pass after its latest attempt classes it as working or as
-  a turn that ended with nothing waiting on a person.
+  activity, when a pass after its latest attempt classes it as a turn that
+  ended with nothing waiting on a person, or when 30 minutes have passed since
+  its latest attempt with no pass classing it as standing on a dialog. Being
+  classed as working right after a wake doesn't reset the count, so a worker
+  that returns to the same prompt after every wake reaches the limit.
 - **R9.** The observer never acts when a fact is unreadable. It records
   `cant-tell` and decides again on the next pass.
 
 ### Acting
 
 - **R10.** An `act` decision takes `niwa retask`'s existing path for the
-  session: stop it, wake it in place, and decline every open call, with a
-  fixed message. The message says that nobody was there to answer, that
-  nothing was approved and no question was answered, and that the session
-  should carry on its task another way or end its turn. No other mechanism
-  moves the session.
+  session: stop it, wake it in place, and decline every open call, with this
+  fixed message after retask's decline block: "niwa's observer stopped this
+  session because a dialog stood with nobody there to answer it. Nothing was
+  approved and no question was answered. Carry on your task another way, or
+  end your turn if you can't." No other mechanism moves the session.
 - **R11.** Immediately before the stop, the observer reads the facts again and
   goes ahead only if the table still gives `act`. After the stop and before the
   wake, it reads mode, wait record and person activity again; if those now
-  forbid acting, it leaves the session stopped and records the decision.
+  forbid acting, it leaves the session stopped with a pending wake (R15) and
+  records `leave` with the table's reason word (`interactive`, `held` or
+  `person-active`), or `cant-tell` with the unreadable fact's word.
 - **R12.** Acting never approves, denies or answers anything. Every call that
   was open at the stop, including several open at once, is declined and not
   run; a question is declined and answered for nobody.
@@ -187,18 +195,25 @@ treat the next 30 minutes as a person being present.
   starts a copy of a session and never resumes one with different options. A
   copy the runner starts anyway is removed as retask removes it today, and the
   act is recorded as `cant-tell`.
-- **R14.** Any outcome other than `delivered` counts no attempt and is recorded
-  as `cant-tell` with retask's own state word as the reason. This covers
+- **R14.** An act whose retask outcome is `delivered` is recorded as one `act`
+  line with outcome `delivered`. Any other outcome counts no attempt and is
+  recorded as one `cant-tell` line with retask's own state word as the reason
+  (no `act` line). This covers
   refusals before the stop (for example `concurrency` when the instance lock is
   held), refusals after it (for example `settle-timeout`), a started copy, and
   `wake-unconfirmed`.
-- **R15.** When an act stopped the session but no wake was delivered, a later
-  pass wakes it in place with the same message, through retask's path for a
-  stopped session. Before that wake it checks orders 1, 2, 3 (for any wait
-  record, whatever the dialog was) and 5 of the table; dialog age and attempt
-  count were satisfied when the stop was taken and aren't checked again. A
-  delivered wake there is the attempt. If a check forbids it, the session stays
-  stopped and the record gives the reason word.
+- **R15.** When an act stopped the session but no wake was delivered, the
+  observer keeps a pending wake for it. Each later pass wakes it in place with
+  the same message, through retask's path for a stopped session, after
+  checking: mode, wait record and person activity readable (order 1, for those
+  three facts), mode not `interactive` (order 2), no wait record of any kind
+  (order 3, whatever the dialog was), and no person activity within 30 minutes
+  (order 5). Dialog age and attempt count were satisfied when the stop was
+  taken and aren't checked again. A delivered wake there is the attempt and
+  clears the pending wake. If a check forbids it, the session stays stopped
+  and the line gives that check's reason word. A pending wake is cleared
+  without a wake when the session is no longer stopped (a person resumed it)
+  or its instance is gone.
 - **R16.** The observer sends nothing about a session to any other session.
 
 ### The per-host gate
@@ -218,11 +233,9 @@ treat the next 30 minutes as a person being present.
 
 ### The record
 
-- **R20.** Every decision is one line on the observer's record carrying the
-  session, its dialog class, the decision, the reason word, the attempt count
-  after the decision, and for an `act` retask's state word. A decision line is
-  written when the decision or its reason changes for a session, and for every
-  `act`.
+- **R20.** Every pass writes one decision line for each session it decides for
+  (R5), carrying the session, its dialog class, the decision, the reason word,
+  the attempt count after the decision, and for an `act` its outcome.
 - **R21.** The decision words, reason words and their meanings are listed in
   `docs/guides/session-watcher.md`, and a test fails when the list there and
   the code disagree. Decision lines don't change the stop, can't-tell and
@@ -245,8 +258,10 @@ treat the next 30 minutes as a person being present.
 
 ### Non-functional
 
-- **R25.** An act in progress doesn't delay any pass's record lines by more
-  than one pass interval (120 seconds). The observer runs at most one act per
+- **R25.** An act in progress, including one that takes retask's longest run
+  without a copy (about 110 seconds: up to 30 seconds settling the stop, 60
+  for the wake and 20 confirming it), doesn't delay any pass's record lines by
+  more than one pass interval (120 seconds). The observer runs at most one act per
   session at a time.
 - **R26.** A failure anywhere in acting (a refusal, a timeout, an unreadable
   fact) leaves the dialog standing or the session stopped, never a call
@@ -272,24 +287,34 @@ the first pass that classed it.
   outcome, and the question has no answer in the transcript.
 - [ ] With two calls open at the stop, both are declined in the woken turn's
   message and neither ran.
-- [ ] The woken turn's message contains the fixed text R10 describes.
-- [ ] The same prompt on an interactive session gives `leave`, `interactive`
-  on every pass; on a session whose readable launch record has no mode it
+- [ ] The woken turn's message contains, verbatim, the fixed message quoted in
+  R10.
+- [ ] The same prompt on an interactive session gives a `leave`, `interactive`
+  line on every pass; on a session whose readable launch record has no mode it
   gives the same.
 - [ ] The same prompt on a session with a typed turn 5 minutes before the
   dialog appeared gives `leave`, `person-active` until 30 minutes after that
-  turn, then `act`.
+  turn, then `act`. The same holds when that activity is a person's answer to
+  an earlier dialog instead of a typed turn.
+- [ ] A worker that stands on a prompt 10 minutes after dispatch, with no turn
+  but its opening task, gets `act` on the decision pass (the opening task is
+  not person activity).
 - [ ] A prompt classed for 8 minutes gives `leave`, `too-soon` and no act.
 - [ ] A question dialog on a session holding a wait record gives `leave`,
   `held` on every pass. A permission prompt on that session gives `act`,
   `nobody-there`, and afterwards the wait record still exists and a new
   question dialog in that session gives `leave`, `held`.
-- [ ] A worker that lands on the same prompt after every wake gets 3 lines
-  `act` with attempt counts 1, 2 and 3, then `leave`, `attempts-used`; no
-  fourth act happens.
-- [ ] After 2 attempts, a pass classing the session as working, then a new
-  prompt, gives `act` with attempt count 1. The same holds after person
-  activity in place of the working pass.
+- [ ] A worker that lands on the same prompt after every wake, classed as
+  working on a pass between, gets 3 `act` lines with attempt counts 1, 2 and
+  3, then `leave`, `attempts-used`; no fourth act happens.
+- [ ] After 2 attempts, a pass classing the session as a turn that ended with
+  nothing waiting, then a new prompt, gives `act` with attempt count 1. The
+  same holds with person activity, or with 30 minutes since the latest attempt
+  and no dialog pass, in place of the ended turn.
+- [ ] After the observer restarts while a prompt has stood 6 minutes, the
+  prompt is decided `act` at 10 minutes from its first classing, not earlier;
+  a session with 2 attempts before the restart gets attempt count 3 on its
+  next act.
 - [ ] A worker in each of these classes gets no decision line and is not
   stopped or woken: working, a turn that ended idle (asked and not asked),
   stopped for a usage limit, can't tell.
@@ -301,10 +326,10 @@ the first pass that classed it.
 **Can't tell and refusals**
 
 - [ ] With each of the five facts made unreadable in turn (launch record
-  removed, wait record unreadable, attempt store unreadable, activity
-  interface returning unreadable, kept first-seen time unreadable and no pass
-  since restart), the decision is `cant-tell` with the matching reason word,
-  and the dialog stays standing.
+  removed, wait record unreadable, the observer's store unreadable for the
+  attempt count, activity interface returning unreadable, the observer's store
+  unreadable for the dialog's first-seen time), the decision is `cant-tell`
+  with the matching reason word, and the dialog stays standing.
 - [ ] With the instance lock held by another process on the decision pass, the
   line is `cant-tell`, `concurrency`, attempt count 0; on the first pass after
   the lock is released the line is `act` with attempt count 1.
@@ -312,8 +337,17 @@ the first pass that classed it.
   returning `wake-unconfirmed`), the line is `cant-tell`, `wake-unconfirmed`,
   attempt count 0; the next pass wakes the stopped session and records `act`,
   `delivered`, attempt count 1.
-- [ ] The same failed wake, followed by a typed turn before the next pass,
-  leaves the session stopped with `leave`, `person-active`.
+- [ ] With a runner test double that leaves the process running past the
+  settle bound, the line is `cant-tell`, `settle-timeout`, attempt count 0,
+  and the next pass finishes the wake as for `wake-unconfirmed`.
+- [ ] After a failed wake, each of these before the next pass leaves the
+  session stopped with the named line: a typed turn (`leave`,
+  `person-active`), the mode changed to interactive (`leave`, `interactive`),
+  a wait record set (`leave`, `held`), the launch record removed (`cant-tell`,
+  `mode-unreadable`).
+- [ ] A wait record set after the stop and before the wake (a test hook between
+  the two) leaves the session stopped with a `leave`, `held` line and a pending
+  wake.
 - [ ] With a runner test double that starts a copy on wake, the copy is gone
   afterwards, the line is `cant-tell`, `copy-started`, and the session list
   shows only the original session id.
@@ -328,9 +362,10 @@ the first pass that classed it.
 - [ ] With acting off, the permission-prompt case gives `would-act`,
   `nobody-there`, no stop, and the prompt still standing; the
   question-dialog and held cases give the same `leave` lines as with acting on.
-- [ ] Turning acting on against a record with fewer than 200 stops exits
-  non-zero and names that condition; against a record passing all four it
-  succeeds, and the next pass acts.
+- [ ] Turning acting on exits non-zero and names the failing condition against
+  each of: a record with 199 stops, one with a planted case judged wrong, one
+  with 1 correction per 100 stops, and one with more than 1 in 5 stops can't
+  tell. Against a record passing all four it succeeds, and the next pass acts.
 - [ ] Acting stays on after the observer restarts. After acting is turned off,
   the next pass records `would-act` instead of acting.
 - [ ] `docs/guides/session-watcher.md` states the question-guard dependency
@@ -338,8 +373,10 @@ the first pass that classed it.
 
 **The record**
 
-- [ ] Every decision line carries session, class, decision, reason word and
-  attempt count, and an `act` line carries retask's state word.
+- [ ] A prompt standing for 20 minutes on an interactive session has one
+  decision line per pass. Every decision line carries session, class,
+  decision, reason word and attempt count, and an `act` line carries outcome
+  `delivered`.
 - [ ] A test fails when a decision or reason word in the code is missing from
   `docs/guides/session-watcher.md` or the reverse.
 - [ ] `niwa observe summary` reports the same stops, can't tell and corrected
@@ -362,7 +399,7 @@ the first pass that classed it.
 
 **Non-functional**
 
-- [ ] With a retask held for its 110-second worst case, the passes during it
+- [ ] With a retask made to take 110 seconds (R25), the passes during it
   still write their lines no more than 120 seconds late, and no second act
   starts on the same session.
 - [ ] `niwa reap` over the same set of sessions removes the same instances with
