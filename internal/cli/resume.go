@@ -155,7 +155,9 @@ type workerRefusal struct {
 }
 
 func (e *workerRefusal) Error() string {
-	if e.Verb == verbRetask && e.State != "" {
+	// Retask, and the two commands that read or set a session's facts, name
+	// the word in the line too, so a person sees the same word a program does.
+	if (e.Verb == verbRetask || e.Verb == verbSessions || e.Verb == modeSetCommand) && e.State != "" {
 		return fmt.Sprintf("niwa: error: cannot %s %q: %s: %s", e.Verb, e.Target, e.State, e.Detail)
 	}
 	return fmt.Sprintf("niwa: error: cannot %s %q: %s", e.Verb, e.Target, e.Detail)

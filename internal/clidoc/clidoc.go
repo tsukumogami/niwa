@@ -34,9 +34,12 @@ const (
 	KindWait           = "niwa.wait/v1"
 	KindRefusal        = "niwa.refusal/v1"
 
-	// KindSessionFacts is reserved for a per-session facts read. No command
-	// prints it yet.
+	// KindSessionFacts is the facts of one dispatched session, printed by
+	// niwa sessions <target>.
 	KindSessionFacts = "niwa.session.facts/v1"
+
+	// KindMode is the result of niwa mode set.
+	KindMode = "niwa.mode/v1"
 
 	// KindCreateProgress is one line of the progress stream niwa workspace
 	// make and niwa workspace retry print under --json before their result.
@@ -63,6 +66,7 @@ func Kinds() []string {
 		KindWait,
 		KindRefusal,
 		KindSessionFacts,
+		KindMode,
 		KindCreateProgress,
 		KindWorkspaceMake,
 		KindWorkspaceRetry,
@@ -96,6 +100,62 @@ type HeldForPerson struct {
 	Reason     string `json:"reason,omitempty"`
 	SetAt      string `json:"set_at,omitempty"`
 	Unreadable bool   `json:"unreadable,omitempty"`
+}
+
+// The words a session's mode fact takes. SetBy is who set the current mode:
+// dispatch when it is still the mode the session was dispatched with,
+// not-recorded when the launch record holds none, and person or agent after a
+// change. Via is how a person's change arrived.
+const (
+	ModeSetByDispatch    = "dispatch"
+	ModeSetByPerson      = "person"
+	ModeSetByAgent       = "agent"
+	ModeSetByNotRecorded = "not-recorded"
+
+	ModeViaOutside       = "outside"
+	ModeViaInSessionTurn = "in-session-turn"
+)
+
+// The words a session's activity takes: at, with the time a person last
+// typed; none, when no person has; unknown, with a reason, when niwa can't
+// tell.
+const (
+	ActivityAt      = "at"
+	ActivityNone    = "none"
+	ActivityUnknown = "unknown"
+
+	ActivityReasonNoTranscript     = "no-transcript"
+	ActivityReasonAgentUnsupported = "agent-unsupported"
+	ActivityReasonBeyondRead       = "beyond-read"
+)
+
+// ModeFact is a session's current mode as a document shows it. When the
+// session's state record can't be read, only Unreadable is set.
+type ModeFact struct {
+	Value      string `json:"value,omitempty"`
+	SetBy      string `json:"set_by,omitempty"`
+	Via        string `json:"via,omitempty"`
+	SetAt      string `json:"set_at,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+	Unreadable bool   `json:"unreadable,omitempty"`
+}
+
+// Activity is when a person last typed in a session. At is set with State
+// at, Reason with State unknown.
+type Activity struct {
+	State  string `json:"state"`
+	At     string `json:"at,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// SessionFacts is the niwa.session.facts/v1 document. Wait is the session's
+// hold, null when it has none; the member is always present.
+type SessionFacts struct {
+	Schema   string         `json:"schema"`
+	Session  Session        `json:"session"`
+	Mode     ModeFact       `json:"mode"`
+	Wait     *HeldForPerson `json:"wait"`
+	Activity Activity       `json:"activity"`
 }
 
 // Refusal is the niwa.refusal/v1 document every command prints under --json

@@ -19,12 +19,13 @@ func TestKindConstants(t *testing.T) {
 		KindWait:           "niwa.wait/v1",
 		KindRefusal:        "niwa.refusal/v1",
 		KindSessionFacts:   "niwa.session.facts/v1",
+		KindMode:           "niwa.mode/v1",
 		KindCreateProgress: "niwa.create.progress/v1",
 		KindWorkspaceMake:  "niwa.workspace.make/v1",
 		KindWorkspaceRetry: "niwa.workspace.retry/v1",
 	}
-	if len(cases) != 14 {
-		t.Fatalf("want 14 distinct kinds, got %d", len(cases))
+	if len(cases) != 15 {
+		t.Fatalf("want 15 distinct kinds, got %d", len(cases))
 	}
 	for got, want := range cases {
 		if got != want {

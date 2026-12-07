@@ -30,6 +30,10 @@ const (
 	ReasonSessionContext = "session-context"
 )
 
+// ReasonNotDispatched is the reason niwa sessions <target> and niwa mode set
+// give for a session niwa dispatch didn't start.
+const ReasonNotDispatched = "not-dispatched"
+
 // The reasons the host-wide listings and the folder check give. Retask,
 // resume, stop, cleanup and dispatch give ReasonNotInWorkspace too, for the
 // working directory.
@@ -86,6 +90,7 @@ var reasons = []Reason{
 	// Shared by the commands that take a session target.
 	{"unknown-target", "No session in the workspace in scope matches the target exactly."},
 	{"ambiguous-target", "More than one session matches the target."},
+	{ReasonNotDispatched, "The session wasn't started by niwa dispatch, such as a niwa watch review session, so it has no recorded mode or facts."},
 
 	// Retask's other published state words.
 	{"invalid-record", "The launch record or the session record fails a check, or holds an id niwa won't pass to a command."},
@@ -99,7 +104,7 @@ var reasons = []Reason{
 	{"policy-tightened", "The recorded permission mode is looser than the one current policy gives a new dispatch, or the current policy's mode can't be ordered against it."},
 	{"options-drift", "The options Claude Code saved for the job differ from the launch record, or hold a --model retask can't carry into the wake."},
 	{"stray-session", "Another session is rooted in the instance."},
-	{"concurrency", "Another niwa command holds the instance's lock, or the platform has no file locking."},
+	{"concurrency", "Another niwa command holds the instance's lock or the session's state lock, or the platform has no file locking."},
 	{"agent-unsupported", "The session's agent declares no way to do what was asked, or isn't one niwa knows."},
 	{"build-forks", "The Claude Code build is too old to continue a session in place, or can't be read."},
 	{"stop-failed", "claude stop failed."},
@@ -131,7 +136,7 @@ var reasons = []Reason{
 	{ReasonUnboundSession, "CLAUDE_CODE_SESSION_ID is unset, malformed or names no session that niwa dispatch mapped."},
 	{ReasonHasDependants, "Sessions this one dispatched are still listed, so it hands its question up instead of holding."},
 	{ReasonReasonInvalid, "The hold's reason is empty, over 512 bytes, or holds a control, line-break or format character."},
-	{ReasonSessionContext, "niwa wait clear --session was run inside a session; it is for a person outside one."},
+	{ReasonSessionContext, "niwa wait clear --session or niwa mode set was run inside a session; each is for a person outside one."},
 
 	// Dispatch.
 	{ReasonDetachRequired, "--json was given without --detach; dispatch created nothing."},

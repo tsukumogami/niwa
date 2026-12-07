@@ -21,7 +21,8 @@ const (
 	// verbSessions names niwa sessions in its refusals.
 	verbSessions = "sessions"
 
-	sessionsJSONFlag = "json"
+	sessionsJSONFlag      = "json"
+	sessionsWorkspaceFlag = "workspace"
 )
 
 // The words a niwa.session.list/v1 row's exists member takes.
@@ -39,8 +40,8 @@ func init() {
 // package variable so each test gets its own flags.
 func newSessionsCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "sessions [--json]",
-		Short: "List the sessions of every registered workspace",
+		Use:   "sessions [<target> [--workspace <root-or-name>]] [--json]",
+		Short: "List the sessions of every registered workspace, or show one session's facts",
 		Long: `List every session record across the workspaces in niwa's registry.
 
 Each registered root is listed once with every name bound to it and the state
@@ -60,12 +61,24 @@ lock and repairs nothing. A workspace whose session records can't be read is
 listed with the state sessions-unreadable and a warning on standard error, and
 the other workspaces are still listed.
 
---json prints one niwa.session.list/v1 document, or a niwa.refusal/v1
-document on a refusal.`,
+With a target, it shows the facts of that one session instead: its current
+mode (interactive or auto), who set it and how, its wait (the hold niwa wait
+set records) and when a person last typed in it. The target names a session
+in the workspace --workspace names, or the working directory's, the way niwa
+stop takes one. Only a session niwa dispatch started has facts; any other is
+refused with not-dispatched. The mode reads from the session's state record
+once niwa mode set has changed it, and from the launch record until then.
+Activity reads unknown for now.
+
+Either form reads only. It writes nothing, takes no lock and repairs nothing.
+
+--json prints one niwa.session.list/v1 document, or with a target one
+niwa.session.facts/v1 document, or a niwa.refusal/v1 document on a refusal.`,
 		Args: cobra.ArbitraryArgs,
 		RunE: runSessions,
 	}
-	cmd.Flags().Bool(sessionsJSONFlag, false, "print a niwa.session.list/v1 document, or a niwa.refusal/v1 document on a refusal")
+	cmd.Flags().StringP(sessionsWorkspaceFlag, "w", "", "with a target, the workspace, by its root path or its registry name")
+	cmd.Flags().Bool(sessionsJSONFlag, false, "print a niwa.session.list/v1 or niwa.session.facts/v1 document, or a niwa.refusal/v1 document on a refusal")
 	cmd.SetFlagErrorFunc(usageFlagError(verbSessions, sessionsJSONFlag))
 	return cmd
 }
@@ -94,17 +107,32 @@ type sessionListRow struct {
 
 func runSessions(cmd *cobra.Command, args []string) error {
 	jsonOut, _ := cmd.Flags().GetBool(sessionsJSONFlag)
+	wsValue, _ := cmd.Flags().GetString(sessionsWorkspaceFlag)
+	wsSet := cmd.Flags().Changed(sessionsWorkspaceFlag)
 	out := cmd.OutOrStdout()
-	err := sessionsCommand(out, cmd.ErrOrStderr(), jsonOut, args)
-	return emitRefusalIfJSON(jsonOut, out, verbSessions, map[string]string{}, err)
+
+	request := map[string]string{}
+	if len(args) > 0 {
+		request["target"] = args[0]
+	}
+	if wsSet {
+		request["workspace"] = wsValue
+	}
+	err := sessionsCommand(out, cmd.ErrOrStderr(), jsonOut, args, wsSet, wsValue)
+	return emitRefusalIfJSON(jsonOut, out, verbSessions, request, err)
 }
 
-// sessionsCommand checks the command line, reads the registry and prints the
-// listing, warnings going to errOut. Every error it returns is the refusal
-// runSessions reports.
-func sessionsCommand(out, errOut io.Writer, jsonOut bool, args []string) error {
-	if len(args) > 0 {
-		return &usageRefusal{err: usageError("niwa: error: %s takes no arguments, got %d", verbSessions, len(args))}
+// sessionsCommand checks the command line and prints either the listing,
+// warnings going to errOut, or with a target that session's facts. Every
+// error it returns is the refusal runSessions reports.
+func sessionsCommand(out, errOut io.Writer, jsonOut bool, args []string, wsSet bool, wsValue string) error {
+	switch {
+	case len(args) > 1:
+		return &usageRefusal{err: usageError("niwa: error: %s takes at most one target, got %d arguments", verbSessions, len(args))}
+	case len(args) == 1:
+		return sessionFactsCommand(out, jsonOut, wsSet, wsValue, args[0])
+	case wsSet:
+		return &usageRefusal{err: usageError("niwa: error: --%s applies only with a target; the listing covers every registered workspace", sessionsWorkspaceFlag)}
 	}
 	gc, err := loadRegistry()
 	if err != nil {
