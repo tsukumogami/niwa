@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -1390,7 +1391,7 @@ type testDeliverer struct {
 
 func (d testDeliverer) Accepts(s workerState, kind string) bool { return d.accepts(s, kind) }
 
-func (d testDeliverer) Deliver(context.Context, workerSnapshot, string) error {
+func (d testDeliverer) Deliver(context.Context, workerSnapshot, string, io.Writer) error {
 	*d.delivered++
 	return nil
 }

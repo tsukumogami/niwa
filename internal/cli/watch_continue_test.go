@@ -226,12 +226,12 @@ func (f *watchContinueFixture) installSeams(t *testing.T) {
 		f.event("stop:" + short)
 		return realStopSession(ctx, short)
 	}
-	retaskWakeFunc = func(ctx context.Context, bin string, args []string, dir string, env []string) error {
+	retaskWakeFunc = func(ctx context.Context, bin string, args []string, dir string, env []string, stderr io.Writer) error {
 		f.event("wake")
 		f.mu.Lock()
 		f.wakeEnvs = append(f.wakeEnvs, slices.Clone(env))
 		f.mu.Unlock()
-		return realRetaskWake(ctx, bin, args, dir, env)
+		return realRetaskWake(ctx, bin, args, dir, env, stderr)
 	}
 	fetchPRHeadFunc = func(_ context.Context, remoteURL, sha, checkoutDir, token string) error {
 		f.event("fetch")
