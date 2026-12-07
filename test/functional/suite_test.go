@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -29,6 +30,13 @@ var processSandboxRoot string
 // tears it down afterwards. A fresh MkdirTemp per process is what makes two
 // concurrent runs safe: neither can see, let alone delete, the other's files.
 func TestMain(m *testing.M) {
+	// Every scenario runs under umask 022, whatever the shell's is. The
+	// fake agents and fixtures take their modes from it, and niwa's check
+	// before claude rm refuses a group-writable job directory, so under
+	// umask 002 the destroy, resume, reap and retask scenarios would fail
+	// with the host (niwa#714). A scenario about another umask sets it with
+	// "the process umask is".
+	syscall.Umask(0o022)
 	root, err := os.MkdirTemp("", "niwa-func-")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "allocating functional test sandbox: %v\n", err)
