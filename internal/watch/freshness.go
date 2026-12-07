@@ -4,8 +4,8 @@ import "github.com/tsukumogami/niwa/internal/github"
 
 // Freshness is the deterministic predicate that decides whether a staged review
 // is still worth presenting, run both by the watcher-pass GC (over live staged
-// records) and by the session pre-flight subcommand before a session presents its
-// draft. It is pure and table-testable: it consumes only the record, whether the
+// records) and by niwa watch open, on the host, before the developer attaches to
+// a review session. It is pure and table-testable: it consumes only the record, whether the
 // PR is still requesting review (from the poll), and the ancestry of the
 // dispatched SHA versus the PR's current head (from the trusted compare API). No
 // model participates -- the verdict is code-driven, never a judgment call. A
