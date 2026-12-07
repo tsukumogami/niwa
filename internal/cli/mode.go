@@ -140,7 +140,10 @@ func modeSet(ctx context.Context, out io.Writer, jsonOut, wsSet bool, wsValue st
 	if !targetSet || target == "" {
 		return &usageRefusal{err: usageError("niwa: error: %s needs --%s <target> outside a session", modeSetCommand, modeSessionFlag)}
 	}
-	if len(target) > 0 && target[0] == '-' {
+	// A target that reads as a flag is refused before any workspace is
+	// resolved. resolveSessionTarget makes that refusal from the name alone,
+	// so it needs no root here.
+	if target[0] == '-' {
 		_, err := resolveSessionTarget("", modeSetCommand, target)
 		return err
 	}
@@ -153,6 +156,10 @@ func modeSet(ctx context.Context, out io.Writer, jsonOut, wsSet bool, wsValue st
 		return err
 	}
 
+	// fallback is the launch record's mode, kept for the one case the
+	// returned state can't describe: a no-change switch on a session with no
+	// recorded mode, where UpdateSessionState writes nothing and returns a
+	// state whose Mode is nil.
 	changed := false
 	var fallback clidoc.ModeFact
 	st, err := workspace.UpdateSessionState(ctx, root, c.SessionID, "niwa mode set", func(st *workspace.SessionState) error {

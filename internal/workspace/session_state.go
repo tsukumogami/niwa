@@ -190,7 +190,7 @@ func ReadSessionState(root, sessionID string) (SessionState, error) {
 // back, except that an unreadable file is still set aside and replaced with
 // that state; any other error from fn is returned as it is.
 //
-// The lock is waited for up to five seconds; an error wrapping
+// The lock is waited for up to sessionStateLockTimeout; an error wrapping
 // ErrSessionStateBusy says it wasn't taken. Readers never lock.
 func UpdateSessionState(ctx context.Context, root, sessionID, holder string, fn func(*SessionState) error) (SessionState, error) {
 	path, err := SessionStatePath(root, sessionID)
