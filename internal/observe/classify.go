@@ -28,7 +28,8 @@ type Snapshot struct {
 	Daemon sources.DaemonEvent
 	// Ask is whether the job state holds a question open, read for every
 	// session with a live row. It decides an idle row's class and, for any
-	// live row, sets the waiting-on-a-person flag.
+	// live row of a dispatched session, sets the waiting-on-a-person flag;
+	// unwatched doesn't read it.
 	Ask sources.Ask
 	// Job is whether the job state says the runner holds the session for a
 	// person, read for every session with a live row.
@@ -326,11 +327,11 @@ func NeedsPending(rows []runner.Row) bool {
 // stopped gives.
 //
 // A live row's reading also carries the waiting-on-a-person flag and the job
-// state's hold and open question it was read from, and so does a session with more than one row, from
-// any of its usable live rows. The flag never changes the class: a row the listing
-// settled keeps its class whatever the job state says, and an unreadable job
-// state sets no flag. A session niwa didn't dispatch is read by unwatched
-// instead.
+// state's hold and open question it was read from, and so does a session
+// with more than one row, from any of its usable live rows. The flag never
+// changes the class: a row the listing settled keeps its class whatever the
+// job state says, and an unreadable job state sets no flag. A session niwa
+// didn't dispatch is read by unwatched instead.
 func Classify(s Snapshot) Reading {
 	if s.ListingUnreadable {
 		return cantTell(ReasonListingUnreadable, Sources{})

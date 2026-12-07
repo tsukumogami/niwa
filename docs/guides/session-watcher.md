@@ -169,10 +169,11 @@ The watcher reads, for each watched session:
   decide between working, a prompt or dialog, and a turn that ended. The
   listing's `state` is the one the job's `state.json` holds.
 - **The job's `state.json`**, for every row with a live process. Its
-  `block`, `state`, `tempo` and `needs` say whether a person holds the
-  session up (see Sessions waiting on a person), and, for an idle row, its
-  `needsAsk` splits a turn that ended waiting on someone into asked and
-  idle. Read
+  `block`, `needs` and `needsAsk` say whether a person holds the session
+  up, while a `state` or `tempo` of blocked alone doesn't (see Sessions
+  waiting on a person). `needsAsk` is read for every live row, and for an
+  idle row it also splits a turn that ended waiting on someone into asked
+  and idle. Read
   through the same checks the reap uses: no symlink, a regular file the
   user owns, a size cap, and the session id inside it must match.
 - **Removal's liveness reading** (`removal.ReadLiveness`), for a session

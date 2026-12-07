@@ -200,14 +200,17 @@ func TestWaitingOnPersonFromStateAlone(t *testing.T) {
 						if got.WaitingOnPerson != want {
 							t.Fatalf("unwatched %v status %q waitingFor %q job %q ask %q: waiting_on_person %v, want %v", unwatched, status, waiting, job, ask, got.WaitingOnPerson, want)
 						}
+						if got.Sources.JobBlock != job {
+							t.Fatalf("unwatched %v: job state %q not recorded: %q", unwatched, job, got.Sources.JobBlock)
+						}
 						if unwatched {
 							if (got.Class == ClassWaitingOnPerson) != want {
 								t.Fatalf("unwatched status %q waitingFor %q job %q: class %q", status, waiting, job, got.Class)
 							}
 							continue
 						}
-						if got.Sources.JobBlock != job || got.Sources.Ask != ask {
-							t.Fatalf("job state %q / %q not recorded: %q / %q", job, ask, got.Sources.JobBlock, got.Sources.Ask)
+						if got.Sources.Ask != ask {
+							t.Fatalf("open question %q not recorded: %q", ask, got.Sources.Ask)
 						}
 						// The job state's hold changes no dispatched session's
 						// class; an unreadable one turns nothing into can't
