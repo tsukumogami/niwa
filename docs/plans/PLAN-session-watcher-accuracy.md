@@ -78,10 +78,10 @@ them; step 8 stays open.
 - [ ] A planted session whose listing row's waiting-for text names a question dialog (`input needed`) is flagged on the first pass, with no job-state hold at all.
 - [ ] Reading a job state with a block object, a `needs` string and a blocked state word in one entry gives `block`, so the state word never hides a real hold; one with a `needs` string and a blocked state word gives `needs`.
 - [ ] A job state that can't be read still gives `job_block` `unreadable` and sets no flag, as before.
-- [ ] Step 1's permission-prompt cases still give their R1 results: working when a call is pending and the transcript grew, flagged when the transcript didn't grow, and can't tell with the disagree, unreadable and no-earlier-size reasons.
-- [ ] `go test ./...` passes from the repo root.
+- [ ] Step 1's permission-prompt cases still give their R1 results: working with reason `prompt-call-running` when a call is pending and the transcript grew, flagged when the transcript didn't grow, and can't tell with the `listing-transcript-disagree`, `transcript-unreadable` and `no-earlier-transcript-size` reasons.
+- [ ] `go test ./...` passes from the repo root, started under umask 022 (on a host whose umask is 0002, unrelated retask and destroy tests refuse a group-writable job directory).
 
-**Check**: Run `go test ./internal/observe/... -run 'JobBlock|Blocked|Waits|Ask' -v` and see the planted `state`-blocked and `tempo`-blocked sessions pass with class working, unflagged and `job_block` `state-blocked`, and the block-record, needs, busy-row ask and question-dialog sessions pass flagged with `job_block` `block` and `needs` where they apply. Then run `go test ./...` and see every package report `ok`, step 1's permission-prompt tests among them.
+**Check**: Run `go test ./internal/observe/... -run 'JobBlock|Blocked|Waits|Ask' -v` and see the planted `state`-blocked and `tempo`-blocked sessions pass with class working, unflagged and `job_block` `state-blocked`, and the block-record, needs, busy-row ask and question-dialog sessions pass flagged with `job_block` `block` and `needs` where they apply. Then run `go test ./...` under umask 022 and see every package report `ok`, step 1's permission-prompt tests among them.
 
 **Dependencies**: Step 1
 
