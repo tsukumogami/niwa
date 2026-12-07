@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Planned
+status: Current
 problem: |
   The observer's pass (`internal/observe`) classifies each marked session from
   the runner's listing row alone when that row says permission prompt, treats
@@ -40,7 +40,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Planned
+Current
 
 ## Context and Problem Statement
 

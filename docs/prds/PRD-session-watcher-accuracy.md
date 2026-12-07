@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: In Progress
+status: Done
 problem: |
   The observer (`niwa observe run`) is meant to show which sessions started
   with `niwa dispatch` are stuck, but its record is wrong in four ways: it
@@ -27,7 +27,7 @@ absorbed: docs/briefs/BRIEF-session-watcher-accuracy.md
 
 ## Status
 
-In Progress
+Done
 
 Absorbed [BRIEF](docs/briefs/BRIEF-session-watcher-accuracy.md); carried in Absorbed Brief.
 
