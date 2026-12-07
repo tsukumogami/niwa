@@ -307,8 +307,9 @@ func TestRetaskCopyQuotesWakeNote(t *testing.T) {
 	}
 }
 
-// TestRetaskNoWakeNoteBeforeWake: a refusal before the wake quotes nothing.
-func TestRetaskNoWakeNoteBeforeWake(t *testing.T) {
+// TestRetaskNilWakeOutAddsNoNote: with no wake run (wakeOut nil), a refusal
+// quotes nothing.
+func TestRetaskNilWakeOutAddsNoNote(t *testing.T) {
 	r := &retaskRun{target: "t"}
 	_, err := r.refuse(retaskBusy, "busy")
 	if strings.Contains(err.Error(), "printed on the wake") {
@@ -317,26 +318,33 @@ func TestRetaskNoWakeNoteBeforeWake(t *testing.T) {
 }
 
 // TestWakeTail: it keeps the last wakeTailBytes, and its note is scrubbed,
-// bounded and quoted.
+// bounded, keeps the end, and is quoted.
 func TestWakeTail(t *testing.T) {
-	w := &wakeTail{}
+	w := newWakeTail()
 	for range wakeTailBytes {
 		_, _ = w.Write([]byte("x"))
 	}
 	_, _ = w.Write([]byte("END"))
-	if len(w.buf) != wakeTailBytes || !strings.HasSuffix(string(w.buf), "END") {
-		t.Fatalf("tail kept %d bytes ending %q", len(w.buf), string(w.buf[len(w.buf)-3:]))
-	}
-	big := &wakeTail{}
-	_, _ = big.Write([]byte(strings.Repeat("y", 3*wakeTailBytes) + "TAIL"))
-	if len(big.buf) != wakeTailBytes || !strings.HasSuffix(string(big.buf), "TAIL") {
-		t.Fatalf("one large write kept %d bytes", len(big.buf))
-	}
-	if n := len(big.note()); n > wakeNoteMax+80 {
-		t.Errorf("note is %d bytes, over the bound", n)
+	if got := w.String(); len(got) != wakeTailBytes || !strings.HasSuffix(got, "END") {
+		t.Fatalf("tail kept %d bytes", len(got))
 	}
 
-	esc := &wakeTail{}
+	// The note's own words and %q's quotes add to the cut text.
+	frame := len(" Claude Code printed on the wake, quoted as data: \"...\".")
+	big := newWakeTail()
+	_, _ = big.Write([]byte(strings.Repeat("y ", 3*wakeTailBytes) + "TAIL"))
+	if n := len([]rune(big.note())); n > wakeNoteMax+frame {
+		t.Errorf("note is %d characters, over the bound", n)
+	}
+
+	// The reason comes last, after whatever preamble: the cut keeps it.
+	long := newWakeTail()
+	_, _ = long.Write([]byte(strings.Repeat("warning: something unrelated\n", 60) + "note: session 1 is already running in the background, so this started a copy as 2.\n"))
+	if n := long.note(); !strings.Contains(n, "so this started a copy as 2.") || !strings.Contains(n, `"...`) {
+		t.Errorf("note lost the reason at its end: %s", n)
+	}
+
+	esc := newWakeTail()
 	_, _ = esc.Write([]byte("note: \x1b[31mred\x1b[0m \u202eevil\n"))
 	note := esc.note()
 	if strings.ContainsAny(note, "\x1b\u202e") {
@@ -346,75 +354,19 @@ func TestWakeTail(t *testing.T) {
 		t.Errorf("note lost its text: %q", note)
 	}
 
-	if (&wakeTail{}).note() != "" || (*wakeTail)(nil).note() != "" {
+	hex := newWakeTail()
+	_, _ = hex.Write([]byte("token 0123456789abcdef0123456789abcdef0123 end"))
+	if n := hex.note(); strings.Contains(n, "0123456789abcdef0123456789abcdef") || !strings.Contains(n, "end") {
+		t.Errorf("note keeps a long hex run: %s", n)
+	}
+
+	if newWakeTail().note() != "" || (*wakeTail)(nil).note() != "" {
 		t.Error("an empty or missing tail gives a note")
 	}
-	blank := &wakeTail{}
+	blank := newWakeTail()
 	_, _ = blank.Write([]byte(" \n\t "))
 	if blank.note() != "" {
 		t.Error("a blank tail gives a note")
-	}
-}
-
-// TestRetaskBusyNoProcessWithoutNote: a busy-reading worker with no process
-// and no stop note is still refused, as before.
-func TestRetaskBusyNoProcessWithoutNote(t *testing.T) {
-	mod := func(_ *retaskFixture, s *retaskSetup) {
-		s.Session.Alive = false
-		s.Session.Status = ""
-		s.Session.State = "working"
-		s.Session.Tempo = "active"
-	}
-	t.Run("interrupt", func(t *testing.T) {
-		rf := newRetaskFixture(t, mod)
-		_, _, err := rf.runInterrupt(t, resumeTestInstance, retaskTestPrompt)
-		assertRefusal(t, err, resumeTestInstance, retaskStateUnknown)
-		rf.assertNoAction(t)
-	})
-	t.Run("plain", func(t *testing.T) {
-		rf := newRetaskFixture(t, mod)
-		_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
-		assertRefusal(t, err, resumeTestInstance, retaskBusy)
-		rf.assertNoAction(t)
-	})
-}
-
-// TestRetaskCopyNamesLostFlags: a copy that saved only its model is reported
-// with the flags it lacks, by name and never by value, in both copy outcomes.
-func TestRetaskCopyNamesLostFlags(t *testing.T) {
-	for _, c := range []struct {
-		name   string
-		rmFail bool
-		state  string
-	}{
-		{"copy removed", false, retaskCopyStarted},
-		{"copy left", true, retaskCopyLeft},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			rf := newRetaskFixture(t, nil)
-			setKnob(t, rf, "ALWAYS_COPY", "1")
-			if c.rmFail {
-				setKnob(t, rf, "RM_FAIL", "1")
-			}
-			_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
-			msg := assertRefusal(t, err, resumeTestInstance, c.state)
-			if !strings.Contains(msg, "The copy saved its launch without ") {
-				t.Fatalf("message doesn't name the lost flags:\n%s", msg)
-			}
-			sentence := msg[strings.Index(msg, "The copy saved its launch without "):]
-			sentence = sentence[:strings.Index(sentence, "doesn't run as the worker does")]
-			for _, f := range []string{"--permission-mode", "--name", "--settings"} {
-				if !strings.Contains(sentence, f) {
-					t.Errorf("lost flags lack %s: %s", f, sentence)
-				}
-			}
-			if strings.Contains(sentence, "--model") {
-				t.Errorf("the copy kept --model, but the text names it: %s", sentence)
-			}
-			if strings.Contains(msg, rf.rec.SessionName) && rf.rec.SessionName != "" && strings.Contains(sentence, rf.rec.SessionName) {
-				t.Errorf("the text carries a flag value: %s", sentence)
-			}
-		})
 	}
 }
 

@@ -1195,7 +1195,7 @@ Claude Code says why it started a copy on the wake's standard error, as in
 "note: session ... is already running in the background, so this started a
 copy as ...". Every refusal after the wake ends with what the wake printed
 there, quoted as data: the last 4 KiB of it, with escape sequences, control
-and bidirectional characters and credentials taken out, cut to 600
+and bidirectional characters and credentials taken out, cut to its last 600
 characters. The wake's standard output, which only names the new session, is
 dropped.
 

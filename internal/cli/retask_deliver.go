@@ -8,8 +8,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
@@ -22,8 +24,7 @@ import (
 // wake a worker the core refused.
 type deliverer interface {
 	Accepts(state workerState, callerKind string) bool
-	// Deliver writes what the agent prints on standard error to stderr, which
-	// may be nil.
+	// Deliver sends the agent's standard error to stderr (nil discards it).
 	Deliver(ctx context.Context, s workerSnapshot, prompt string, stderr io.Writer) error
 }
 
@@ -196,7 +197,11 @@ func realRetaskWake(ctx context.Context, bin string, args []string, dir string, 
 	cmd.Dir = dir
 	cmd.Env = env
 	cmd.Stderr = stderr
+	cmd.WaitDelay = wakeStderrWaitDelay
 	if err := cmd.Run(); err != nil {
+		if errors.Is(err, exec.ErrWaitDelay) {
+			return nil
+		}
 		return fmt.Errorf("%s exited: %w", filepath.Base(bin), err)
 	}
 	return nil
@@ -209,37 +214,51 @@ const (
 	wakeNoteMax   = 600
 )
 
-// wakeTail keeps the last wakeTailBytes written to it: the wake's standard
-// error, where Claude Code explains a copy ("session ... is already running in
-// the background, so this started a copy as ...").
+// wakeStderrWaitDelay bounds how long the wake's standard error is read after
+// the wake exits, so a backgrounded session that kept the stream open can't
+// hold retask until the timeout.
+const wakeStderrWaitDelay = 2 * time.Second
+
+// wakeTail keeps the last wakeTailBytes of the wake's standard error, where
+// Claude Code explains a copy ("session ... is already running in the
+// background, so this started a copy as ..."). Writes are locked, since one
+// can still arrive after a WaitDelay expiry.
 type wakeTail struct {
-	buf []byte
+	tailBuffer
 }
 
-func (w *wakeTail) Write(p []byte) (int, error) {
-	n := len(p)
-	if len(p) >= wakeTailBytes {
-		p = p[len(p)-wakeTailBytes:]
-		w.buf = w.buf[:0]
-	} else if over := len(w.buf) + len(p) - wakeTailBytes; over > 0 {
-		w.buf = w.buf[over:]
-	}
-	w.buf = append(w.buf, p...)
-	return n, nil
+func newWakeTail() *wakeTail {
+	return &wakeTail{tailBuffer{max: wakeTailBytes}}
 }
 
-// note is what a refusal after the wake prints of it: scrubbed of escape
-// sequences, control and bidirectional characters and credentials, as the
-// removal gate scrubs a unit's output, cut to wakeNoteMax, and quoted, so it
-// reads as data and can't pass for niwa's own text. "" when nothing was
-// written or nothing is left once scrubbed.
+// longHexRun is a run of 32 or more hex digits, a token shape ScrubEvidence
+// leaves alone when it has no upper case.
+var longHexRun = regexp.MustCompile(`[0-9a-fA-F]{32,}`)
+
+// note is what a refusal after the wake prints of it: a first line the tail
+// cut into dropped, scrubbed of escape sequences, control and bidirectional
+// characters and credentials, as the removal gate scrubs a unit's output,
+// long hex runs redacted, cut to its last wakeNoteMax characters (Claude
+// Code's reason comes last), and quoted, so it reads as data and can't pass
+// for niwa's own text. "" on a nil tail (no wake has run), and when nothing
+// was written or nothing is left once scrubbed.
 func (w *wakeTail) note() string {
 	if w == nil {
 		return ""
 	}
-	text := strings.TrimSpace(scrubGateText(string(w.buf), wakeNoteMax))
+	raw := w.String()
+	if len(raw) >= wakeTailBytes {
+		if i := strings.IndexByte(raw, '\n'); i >= 0 {
+			raw = raw[i+1:]
+		}
+	}
+	text := strings.TrimSpace(scrubGateText(raw, wakeTailBytes))
+	text = longHexRun.ReplaceAllString(text, "[redacted]")
 	if text == "" {
 		return ""
+	}
+	if r := []rune(text); len(r) > wakeNoteMax {
+		text = "..." + string(r[len(r)-wakeNoteMax:])
 	}
 	return fmt.Sprintf(" Claude Code printed on the wake, quoted as data: %q.", text)
 }

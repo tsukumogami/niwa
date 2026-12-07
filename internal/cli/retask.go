@@ -867,7 +867,7 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 	if wt := workerWorktree(v.InstancePath, r.transcript); wt != "" {
 		task = worktreeNote(wt) + task
 	}
-	r.wakeOut = &wakeTail{}
+	r.wakeOut = newWakeTail()
 	deliverErr := d.Deliver(ctx, snap, task, r.wakeOut)
 
 	// (9) Verify, remove a copy, and tell PostCommit.
@@ -881,7 +881,10 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 }
 
 // refuse ends the run in state with a refusal. A refusal after the wake ends
-// with what Claude Code printed on it (wakeTail.note).
+// with what Claude Code printed on it (wakeTail.note); r.wakeOut is set just
+// before the wake, so one before it gets none. The note goes in Detail, which
+// the --json document carries too when DocDetail is unset, so a refusal
+// after the wake must not set DocDetail.
 func (r *retaskRun) refuse(state, format string, args ...any) (retaskResult, error) {
 	r.res.State = state
 	if r.res.Outcome == retaskDelivered {
@@ -898,6 +901,8 @@ func (r *retaskRun) refuse(state, format string, args ...any) (retaskResult, err
 }
 
 // fail ends the run with a refusal another function built, taking its state.
+// It adds no wake note, so it is for refusals before the wake; one after the
+// wake goes through refuse.
 func (r *retaskRun) fail(err error) (retaskResult, error) {
 	var wr *workerRefusal
 	if errors.As(err, &wr) {
