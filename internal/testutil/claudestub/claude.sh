@@ -252,10 +252,11 @@ wake() {
   wk_ver=$(knob VERSION)
   ver_lt "${wk_ver:-2.1.314}" 2.1.314 && wk_copy=1
   [ "$(knob ALWAYS_COPY)" = 1 ] && wk_copy=1
-  shows_process "$wk_dir" && wk_copy=1
+  wk_why="could not be continued"
+  shows_process "$wk_dir" && wk_copy=1 && wk_why="is already running in the background"
   # Claude Code's daemon counts the session as running until the worker's
   # process exits, whatever the listing shows.
-  proc_running "$wk_dir" && wk_copy=1
+  proc_running "$wk_dir" && wk_copy=1 && wk_why="is already running in the background"
   wk_cwd=$(cat "$wk_dir/cwd")
 
   if [ "$wk_copy" = 1 ]; then
@@ -273,7 +274,10 @@ wake() {
     new_session "$wk_nshort" "$wk_nsid" "$wk_cwd" "$wk_flags"
     write_job "$wk_nshort"
     transcript "$wk_cwd" "$wk_nsid" "$wk_prompt"
-    printf 'Session %s could not be continued; started a copy as %s\n' "$wk_short" "$wk_nshort"
+    # Claude Code 2.1.337 prints the new handle on standard output and its
+    # note on why it started a copy on standard error.
+    printf 'backgrounded · %s\n' "$wk_nshort"
+    printf 'note: session %s %s, so this started a copy as %s. `claude attach %s` opens the original.\n' "$wk_short" "$wk_why" "$wk_nshort" "$wk_short" >&2
     return 0
   fi
 

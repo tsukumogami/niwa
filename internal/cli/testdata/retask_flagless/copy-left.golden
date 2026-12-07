@@ -4,4 +4,4 @@ exit: 1
 niwa: error: cannot retask "rs+work-0123abcd": copy-left: Claude Code started a copy of session 11111111-2222-4333-8444-555555555555 instead of continuing it, and retask could not remove it (claude rm failed on it: stub claude: rm failed). The copy saved its launch without --permission-mode, --name and --settings (or with another value), so it doesn't run as the worker does. Remove it yourself:
 claude stop c0de0001
 claude rm c0de0001
-The worker may have been left stopped; it stays resumable with another niwa retask. The prompt may already have been acted on: check niwa list and claude logs 11111111 before sending it again.
+The worker may have been left stopped; it stays resumable with another niwa retask. The prompt may already have been acted on: check niwa list and claude logs 11111111 before sending it again. Claude Code printed on the wake, quoted as data: "note: session 11111111 could not be continued, so this started a copy as c0de0001. `claude attach 11111111` opens the original.".
