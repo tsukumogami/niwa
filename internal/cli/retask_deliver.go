@@ -165,6 +165,13 @@ func wakeRecordedEnv(v workerView) map[string]string {
 	for k, val := range recordedKotoDispatcher(v.Record.Env) {
 		env[k] = val
 	}
+	// The session-state directory, as resume sets it: the recorded value, or
+	// the workspace's directory for a record that predates the name. Only
+	// the process environment carries it for such a record; the saved
+	// settings stay as they were, so the wake finds no drift.
+	if dir, ok := resumeRecordedEnv(v.Root, v.Record.Env)[config.SessionStateDirEnv]; ok {
+		env[config.SessionStateDirEnv] = dir
+	}
 	if len(env) == 0 {
 		return nil
 	}

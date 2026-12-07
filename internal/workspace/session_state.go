@@ -9,6 +9,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"syscall"
 	"time"
 
@@ -17,9 +19,11 @@ import (
 )
 
 // The session-state store keeps what niwa records about a dispatched session
-// after its launch: the session's current mode, once someone changes it. It
-// lives in the launch store beside the holds, outside every instance, so the
-// session's agent reaches it only through niwa. The launch record and the
+// after its launch: the session's current mode, once someone changes it, and
+// the ledger of prompts niwa itself put into its transcript. It lives in the
+// launch store beside the holds, outside every instance; a program inside the
+// session finds its own file through NIWA_SESSION_STATE_DIR, which dispatch
+// and resume set, and reads it without a lock. The launch record and the
 // settings Claude Code saved with the job are never touched by it: resume and
 // retask compare those against what they relaunch with, and a mode switch
 // must not look like drift to them.
@@ -72,12 +76,48 @@ type ModeFact struct {
 	SetAt time.Time `json:"set_at"`
 }
 
+// The kinds of prompt a ledger entry records. niwa writes the first three:
+// a retask, a watch continuation (both through the shared retask core) and a
+// resume with a prompt. LedgerKindObserve is for a session observer outside
+// niwa that puts prompts of its own into a session; niwa never writes it, and
+// reads and claims it like the others.
+const (
+	LedgerKindRetask        = "retask"
+	LedgerKindWatchContinue = "watch-continue"
+	LedgerKindResume        = "resume"
+	LedgerKindObserve       = "observe"
+)
+
+// MaxLedgerEntries is how many ledger entries niwa keeps: the newest ones.
+// A file another writer left longer still reads; niwa's next append trims it.
+const MaxLedgerEntries = 32
+
+// LedgerEntry records that a program put a prompt into the session's
+// transcript at At. It never holds the prompt's text.
+type LedgerEntry struct {
+	At   time.Time `json:"at"`
+	Kind string    `json:"kind"`
+}
+
+// ValidLedgerKind reports whether kind is one of the four ledger kinds.
+func ValidLedgerKind(kind string) bool {
+	switch kind {
+	case LedgerKindRetask, LedgerKindWatchContinue, LedgerKindResume, LedgerKindObserve:
+		return true
+	}
+	return false
+}
+
 // SessionState is the session-state file. Mode is nil until someone changes
-// the session's mode.
+// the session's mode. Ledger records the prompts programs put into the
+// session's transcript, oldest first, so the activity read never counts one
+// of them as a person's turn; a file written before the ledger existed has
+// none, and a mode switch leaves it as it is.
 type SessionState struct {
-	Schema    string    `json:"schema"`
-	SessionID string    `json:"session_id"`
-	Mode      *ModeFact `json:"mode,omitempty"`
+	Schema    string        `json:"schema"`
+	SessionID string        `json:"session_id"`
+	Mode      *ModeFact     `json:"mode,omitempty"`
+	Ledger    []LedgerEntry `json:"ledger,omitempty"`
 }
 
 // SessionStateDir is the session-state directory under root.
@@ -128,6 +168,14 @@ func checkSessionState(st SessionState, sessionID string) error {
 		}
 		if m.SetAt.IsZero() {
 			return errors.New("the session state's mode has no set_at")
+		}
+	}
+	for _, e := range st.Ledger {
+		if !ValidLedgerKind(e.Kind) {
+			return errors.New("the session state's ledger holds an entry of no known kind")
+		}
+		if e.At.IsZero() {
+			return errors.New("the session state's ledger holds an entry with no at")
 		}
 	}
 	return nil
@@ -260,6 +308,27 @@ func UpdateSessionState(ctx context.Context, root, sessionID, holder string, fn 
 		return SessionState{}, err
 	}
 	return st, nil
+}
+
+// AppendSessionLedger records, under sessionID's state lock, that a prompt of
+// kind is about to go into the session's transcript, dated at. It keeps the
+// newest MaxLedgerEntries entries and leaves the mode as it was. A caller
+// appends before it delivers and doesn't deliver when the append fails, so
+// no prompt of niwa's reaches a transcript unrecorded; an error wrapping
+// ErrSessionStateBusy says the lock wasn't taken within the timeout.
+func AppendSessionLedger(ctx context.Context, root, sessionID, holder, kind string, at time.Time) error {
+	if !ValidLedgerKind(kind) {
+		return fmt.Errorf("%q is not a ledger kind", kind)
+	}
+	_, err := UpdateSessionState(ctx, root, sessionID, holder, func(st *SessionState) error {
+		st.Ledger = append(st.Ledger, LedgerEntry{At: at.UTC(), Kind: kind})
+		sort.SliceStable(st.Ledger, func(i, j int) bool { return st.Ledger[i].At.Before(st.Ledger[j].At) })
+		if n := len(st.Ledger); n > MaxLedgerEntries {
+			st.Ledger = slices.Clone(st.Ledger[n-MaxLedgerEntries:])
+		}
+		return nil
+	})
+	return err
 }
 
 // writeSessionStateFile writes st to path by temp file and rename.

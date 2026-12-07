@@ -127,6 +127,7 @@ const (
 	ActivityReasonNoTranscript     = "no-transcript"
 	ActivityReasonAgentUnsupported = "agent-unsupported"
 	ActivityReasonBeyondRead       = "beyond-read"
+	ActivityReasonAmbiguousClaim   = "ambiguous-claim"
 )
 
 // ModeFact is a session's current mode as a document shows it. When the

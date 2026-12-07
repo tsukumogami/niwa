@@ -1,12 +1,15 @@
 package cli
 
 import (
+	"errors"
+	"io/fs"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/activity"
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // Kept apart from session_facts.go so the agent naming excusal covers only
@@ -19,6 +22,12 @@ import (
 // there, or that the scan refuses (a symlink, a FIFO, a directory) or can't
 // read, reads unknown with no-transcript, never none: none says niwa read the
 // whole transcript and found no person's turn.
+//
+// The session-state ledger says when niwa (or an outside observer) put a
+// prompt of its own into the transcript, and the turns it claims aren't a
+// person's. A session with no state file has no ledger. A state file that's
+// there but can't be read hides which turns were niwa's, so any turn that
+// would have read as a person's reads unknown with ambiguous-claim instead.
 func sessionActivity(c sessionCandidate, now time.Time) clidoc.Activity {
 	if a, err := agent.ParseAgent(c.Agent); err != nil || a != agent.AgentClaude {
 		return clidoc.Activity{State: clidoc.ActivityUnknown, Reason: clidoc.ActivityReasonAgentUnsupported}
@@ -31,7 +40,11 @@ func sessionActivity(c sessionCandidate, now time.Time) clidoc.Activity {
 	if err != nil {
 		return noTranscript
 	}
-	a := activity.Resolve(res, now)
+	ledger, ledgerKnown := sessionLedger(c.WorkspaceRoot, c.SessionID)
+	a := activity.Resolve(res, now, ledger...)
+	if a.State == activity.StateAt && !ledgerKnown {
+		a = activity.Activity{State: activity.StateUnknown, Reason: activity.ReasonAmbiguousClaim}
+	}
 	switch a.State {
 	case activity.StateAt:
 		return clidoc.Activity{State: clidoc.ActivityAt, At: a.At.UTC().Format(time.RFC3339)}
@@ -39,4 +52,20 @@ func sessionActivity(c sessionCandidate, now time.Time) clidoc.Activity {
 		return clidoc.Activity{State: clidoc.ActivityNone}
 	}
 	return clidoc.Activity{State: clidoc.ActivityUnknown, Reason: a.Reason}
+}
+
+// sessionLedger is the times of the session's ledger entries. known is false
+// when the state file is there and fails its strict read.
+func sessionLedger(root, sessionID string) (times []time.Time, known bool) {
+	st, err := workspace.ReadSessionState(root, sessionID)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, true
+	case err != nil:
+		return nil, false
+	}
+	for _, e := range st.Ledger {
+		times = append(times, e.At)
+	}
+	return times, true
 }

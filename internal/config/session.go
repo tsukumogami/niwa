@@ -573,7 +573,16 @@ func ValidKotoWorkspacePrefix(prefix string) bool {
 // fight niwa for the slot. The NIWA_ prefix already covers the reap key and
 // the identity names; they are listed so this stays the one place that says
 // what niwa sets.
-var LaunchSettingsEnvNames = []string{"OTEL_RESOURCE_ATTRIBUTES", ReapKeyEnv, DispatchIDEnv, WorkspaceEnv, DispatchProfileEnv, DispatchModeEnv, DispatchPurposeEnv}
+var LaunchSettingsEnvNames = []string{"OTEL_RESOURCE_ATTRIBUTES", ReapKeyEnv, DispatchIDEnv, WorkspaceEnv, DispatchProfileEnv, DispatchModeEnv, DispatchPurposeEnv, SessionStateDirEnv}
+
+// SessionStateDirEnv is the absolute path of the workspace's session-state
+// directory, set on every session niwa dispatch launches and niwa resume
+// relaunches. A program inside the session finds its own state file as
+// $NIWA_SESSION_STATE_DIR/<its session id>.json: the session's mode and the
+// ledger of prompts niwa put into its transcript. Every launch removes an
+// inherited value, so it only ever names the launching workspace's
+// directory. It is a contract other programs read, so the name is fixed.
+const SessionStateDirEnv = "NIWA_SESSION_STATE_DIR"
 
 // credentialSuffixes and credentialPrefixes are the shapes of a variable name
 // that usually holds a credential, matched against the upper-cased name.

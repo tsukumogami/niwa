@@ -145,6 +145,36 @@ wants to tell a person reads the record for lines where `kind` is
 niwa observe log | jq -c 'select(.kind == "session" and .waiting_on_person)'
 ```
 
+## Telling niwa's prompts from a person's
+
+Claude Code labels a prompt a program delivers into a session exactly like a
+person's typing. niwa records each prompt it delivers itself, a retask, a
+`niwa watch` continuation or a resume with a prompt, in the session's state
+file before sending it, and that ledger is the one record of niwa's own sends
+that programs outside niwa read. The file is
+`<workspace root>/.niwa-launch/session-state/<session id>.json`; a session
+`niwa dispatch` launched or `niwa resume` relaunched finds it as
+`$NIWA_SESSION_STATE_DIR/<its session id>.json`. Its schema is
+`niwa.session-state/v1`, and its `ledger` member holds up to 32 `{"at",
+"kind"}` entries, oldest first, whose `kind` is `retask`, `watch-continue`,
+`resume` or `observe`.
+
+A watcher that puts prompts of its own into a session records them as
+`observe` entries the same way: it takes the `flock` lock on
+`<session id>.lock` beside the file, appends its entry, keeps the newest 32
+and writes the file back by temp file and rename as a 0600 file. niwa never
+writes `observe`, and reads and claims it like its own kinds. Reading takes
+no lock.
+
+The claiming rule: taking the entries oldest first, each claims the first
+human-labelled turn dated at or after its `at` and at most 120 seconds after
+it that no earlier entry claimed, one turn per entry, and a claimed turn
+isn't a person's. When one entry's window holds two or more human-labelled
+turns, which one was the program's can't be told, and `niwa sessions` reads
+the activity as `unknown` with `ambiguous-claim` whenever the latest
+unclaimed turn is among them. The full contract, writing included, is in
+`docs/guides/program-results.md` under "The session-state file".
+
 ## The classes
 
 <!-- class-table:begin -->

@@ -437,8 +437,8 @@ type retaskCaller struct {
 	// saved options read again after the stop.
 	PreWake func(ctx context.Context, s workerSnapshot) error
 	// PostCommit runs after verify and copy removal, and also, with a
-	// refused result, when the final re-read refuses after PreWake returned
-	// nil, so the caller can undo what PreWake wrote.
+	// refused result, when the final re-read or the ledger entry refuses
+	// after PreWake returned nil, so the caller can undo what PreWake wrote.
 	PostCommit func(ctx context.Context, s workerSnapshot, r retaskResult) error
 }
 
@@ -675,7 +675,9 @@ type retaskRun struct {
 //     task ahead of the caller's prompt;
 //  6. run PreWake;
 //  7. re-read the listing and the job state, and snapshot the sessions
-//     rooted at the instance;
+//     rooted at the instance, then append the wake's entry to the
+//     session-state ledger (retask or watch-continue), refusing with
+//     concurrency when the state lock isn't taken in time;
 //  8. deliver the composed task: the commit point;
 //  9. verify from the listing, remove a copy the wake started, run
 //     PostCommit, and release the lock.
@@ -839,6 +841,13 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 	// (7) The final re-read. A refusal from here on tells PostCommit, so a
 	// caller can undo what PreWake wrote.
 	before, res, err := r.finalReread()
+	if err == nil {
+		// (7b) The ledger entry, the last thing before the wake: Claude Code
+		// labels the wake's prompt like a person's typing, and the entry is
+		// how the activity read tells it apart. A wake refused before this
+		// point leaves no entry; one that can't be recorded isn't sent.
+		res, err = r.recordWake()
+	}
 	if err != nil {
 		if c.PostCommit != nil {
 			_ = c.PostCommit(ctx, snap, res)
@@ -864,6 +873,33 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 		}
 	}
 	return res, err
+}
+
+// retaskLedgerKind is the ledger kind of a wake for caller kind: a watch
+// continuation, or a retask.
+func retaskLedgerKind(callerKind string) string {
+	if callerKind == retaskCallerWatch {
+		return workspace.LedgerKindWatchContinue
+	}
+	return workspace.LedgerKindRetask
+}
+
+// recordWake appends the wake's entry to the session-state ledger, dated now,
+// under the session's state lock. A lock another writer holds past its
+// timeout refuses with concurrency, any other failure with state-unknown;
+// either way nothing is delivered. The entry stays once written, whatever the
+// delivery does: a wake that ran and failed may still have reached the
+// transcript.
+func (r *retaskRun) recordWake() (retaskResult, error) {
+	v := r.v
+	err := workspace.AppendSessionLedger(r.ctx, v.Root, v.SessionID, "niwa "+retaskLockCommand(r.c.Kind), retaskLedgerKind(r.c.Kind), time.Now())
+	switch {
+	case err == nil:
+		return r.res, nil
+	case errors.Is(err, workspace.ErrSessionStateBusy):
+		return r.refuse(retaskConcurrency, "another niwa command held session %s's state lock, so the wake couldn't be recorded and wasn't sent%s", v.SessionID, r.stoppedSuffix())
+	}
+	return r.refuse(retaskStateUnknown, "the wake couldn't be recorded in session %s's state (%v), so it wasn't sent%s", v.SessionID, err, r.stoppedSuffix())
 }
 
 // refuse ends the run in state with a refusal.

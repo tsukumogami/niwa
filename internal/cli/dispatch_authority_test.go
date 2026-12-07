@@ -1176,7 +1176,7 @@ func TestDispatchAuthority_SettingsEnvCarriesAuthorityPassthroughAndReapKey(t *t
 	if !ok {
 		t.Fatal("no settings document in the launch")
 	}
-	wantKeys := []string{"OTEL_RESOURCE_ATTRIBUTES", "PASS_MARK", config.ReapKeyEnv, config.DispatchIDEnv, config.WorkspaceEnv, config.DispatchModeEnv}
+	wantKeys := []string{"OTEL_RESOURCE_ATTRIBUTES", "PASS_MARK", config.ReapKeyEnv, config.DispatchIDEnv, config.WorkspaceEnv, config.DispatchModeEnv, config.SessionStateDirEnv}
 	if keys := settingsEnvKeys(t, req.Passthrough); !reflect.DeepEqual(keys, wantKeys) {
 		t.Errorf("settings env keys = %v, want %v", keys, wantKeys)
 	}
@@ -1252,7 +1252,7 @@ func TestDispatchAuthority_CodexGetsNoAuthorityAttributes(t *testing.T) {
 func stripAuthorityAttributes(pass []string) []string {
 	re := regexp.MustCompile(`,?niwa\.authority\.(level|grant)=[^,"]*`)
 	id := regexp.MustCompile(`niwa\.dispatch\.id=[0-9a-f-]{36}`)
-	envIDs := regexp.MustCompile(`"(` + config.ReapKeyEnv + `|` + config.DispatchIDEnv + `)":"[^"]*"`)
+	envIDs := regexp.MustCompile(`"(` + config.ReapKeyEnv + `|` + config.DispatchIDEnv + `|` + config.SessionStateDirEnv + `)":"[^"]*"`)
 	out := make([]string, len(pass))
 	for i, p := range pass {
 		p = id.ReplaceAllString(re.ReplaceAllString(p, ""), "niwa.dispatch.id=<id>")

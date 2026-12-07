@@ -26,6 +26,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
+	"sort"
 	"syscall"
 	"time"
 )
@@ -224,8 +226,15 @@ const (
 	StateNone    = "none"
 	StateUnknown = "unknown"
 
-	ReasonBeyondRead = "beyond-read"
+	ReasonBeyondRead     = "beyond-read"
+	ReasonAmbiguousClaim = "ambiguous-claim"
 )
+
+// ClaimWindow is how long after a ledger entry the human-labelled turn it
+// recorded may be dated. The turn a launch writes lands 0.6 to 6 seconds
+// after it (testdata/README.md); the window leaves room for a slow start
+// without reaching far into a person's own typing.
+const ClaimWindow = 120 * time.Second
 
 // Activity is when a person last typed: At with StateAt, Reason with
 // StateUnknown.
@@ -241,12 +250,25 @@ type Activity struct {
 // human-labelled turn of a transcript read from its start: in a session niwa
 // dispatched it is the dispatch prompt, which Claude Code labels exactly like
 // typing. Its line is never unreadable for length: a command-line argument is
-// capped well under MaxLine. With no person's turn in reach, the activity is none when the whole
+// capped well under MaxLine.
+//
+// ledger is when programs put prompts of their own into the transcript (the
+// session-state ledger's entries: niwa's retasks, watch continuations and
+// resumes, and an outside observer's). Claude Code labels those prompts like
+// typing too, so each entry, oldest first, claims the first unclaimed
+// candidate turn dated at or after it and no later than ClaimWindow after it,
+// one turn per entry, and a claimed turn isn't a person's. An entry whose
+// window passed with nothing in it claims nothing later. When one entry's
+// window holds two or more candidate turns the read can't tell which is the
+// program's, so if the latest unclaimed turn is one of them the activity is
+// unknown (ambiguous-claim) rather than a guess.
+//
+// With no person's turn in reach, the activity is none when the whole
 // transcript was read, and unknown (beyond-read) when the turn could sit in
 // the part the read didn't reach.
-func Resolve(res Result, now time.Time) Activity {
+func Resolve(res Result, now time.Time, ledger ...time.Time) Activity {
 	limit := now.Add(FutureSlack)
-	var last time.Time
+	var turns []time.Time
 	opening := res.Whole
 	for _, t := range res.Turns {
 		if !t.Readable || !t.Human {
@@ -259,14 +281,45 @@ func Resolve(res Result, now time.Time) Activity {
 		if t.At.After(limit) {
 			continue
 		}
-		if t.At.After(last) {
-			last = t.At
+		turns = append(turns, t.At)
+	}
+	sort.SliceStable(turns, func(i, j int) bool { return turns[i].Before(turns[j]) })
+	sends := slices.Clone(ledger)
+	slices.SortFunc(sends, func(a, b time.Time) int { return a.Compare(b) })
+
+	claimed := make([]bool, len(turns))
+	ambiguous := make([]bool, len(turns))
+	for _, s := range sends {
+		end := s.Add(ClaimWindow)
+		var in []int
+		for i, at := range turns {
+			if !at.Before(s) && !at.After(end) {
+				in = append(in, i)
+			}
+		}
+		for _, i := range in {
+			if !claimed[i] {
+				claimed[i] = true
+				break
+			}
+		}
+		if len(in) >= 2 {
+			for _, i := range in {
+				ambiguous[i] = true
+			}
 		}
 	}
-	switch {
-	case !last.IsZero():
-		return Activity{State: StateAt, At: last}
-	case res.Whole:
+
+	for i := len(turns) - 1; i >= 0; i-- {
+		if claimed[i] {
+			continue
+		}
+		if ambiguous[i] {
+			return Activity{State: StateUnknown, Reason: ReasonAmbiguousClaim}
+		}
+		return Activity{State: StateAt, At: turns[i]}
+	}
+	if res.Whole {
 		return Activity{State: StateNone}
 	}
 	return Activity{State: StateUnknown, Reason: ReasonBeyondRead}

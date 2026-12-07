@@ -341,6 +341,9 @@ func resolveWorkerAt(root string, wsConfig *config.WorkspaceConfig, verb, arg st
 		}
 		return workerTarget{}, launchRecordRefusal(verb, arg, rec.DispatchID, field, err)
 	}
+	if err := checkRecordedSessionStateDir(rec); err != nil {
+		return workerTarget{}, launchRecordRefusal(verb, arg, rec.DispatchID, "session-state directory", err)
+	}
 	if err := checkRecordedEnvironmentDirs(verb, arg, rec); err != nil {
 		return workerTarget{}, err
 	}
@@ -605,7 +608,26 @@ func runResume(cmd *cobra.Command, args []string) error {
 		return refuse(resumeRefusal(verbResume, arg, "writing the session mapping: %v", err))
 	}
 
-	env := resumeEnv(os.Environ(), unset, rec.Env)
+	// A prompt goes into the transcript labelled like a person's typing, so
+	// it is recorded in the session-state ledger first, and a prompt that
+	// can't be recorded isn't sent. A resume with no prompt adds no turn and
+	// no entry.
+	if prompt != "" {
+		ctx := cmd.Context()
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		if err := workspace.AppendSessionLedger(ctx, root, rec.SessionID, "niwa resume", workspace.LedgerKindResume, time.Now()); err != nil {
+			unmap()
+			rollback()
+			if errors.Is(err, workspace.ErrSessionStateBusy) {
+				return refuse(workerRefuse(verbResume, arg, retaskConcurrency, "another niwa command held session %s's state lock, so the prompt couldn't be recorded and nothing was launched", rec.SessionID))
+			}
+			return refuse(resumeRefusal(verbResume, arg, "the prompt couldn't be recorded in session %s's state (%v), so nothing was launched", rec.SessionID, err))
+		}
+	}
+
+	env := resumeEnv(os.Environ(), unset, resumeRecordedEnv(root, rec.Env))
 	if err := resumeLaunchFunc(cmd.Context(), bin, argv, instancePath, env); err != nil {
 		unmap()
 		rollback()
