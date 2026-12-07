@@ -103,7 +103,7 @@ and reason word, held to the code by a test.
   doesn't count.
 - [ ] `docs/guides/session-watcher.md` lists every decision and reason word,
   including `outcome-lost`, `wake-stale`, `daily-limit`, `host-limit` and
-  `disarmed`, and the test comparing that list with the code's constants
+  `disarmed` with its `ledger-missing` condition, and the test comparing that list with the code's constants
   passes.
 
 **Check**: Run `go test ./internal/observe/...` under umask 022 and see the

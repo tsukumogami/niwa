@@ -303,8 +303,7 @@ into the result `Unstick` returns. One hook is new, `PreDeliver`. Its order in t
 core is `PreWake` (step 6), the final re-read (step 7), `PreDeliver`, the
 ledger append, `Deliver`, then `PostCommit`; so the observer's last re-read
 of the facts falls between the stop and the wake, and a `PreDeliver` refusal
-leaves no ledger entry. `PostCommit` is unchanged and runs only after a
-delivered wake. A refusal from `PreStop` or `PreDeliver` comes back in
+leaves no ledger entry. `PostCommit` is unchanged; the observer sets none. A refusal from `PreStop` or `PreDeliver` comes back in
 `UnstickResult.Reason` and is recorded as `leave` or `cant-tell` with that
 word.
 
@@ -523,7 +522,10 @@ unreadable. `activity.state` `at` gives the time, `none` gives none, and
 is built after the session-facts work lands.
 
 `Unstick` runs retask as the `observe` caller. For an act (`Finish` false)
-the result carries `StoppedAt` and `TurnID` whenever the stop happened; the
+the result carries `StoppedAt` and `TurnID` when the stop reached `PreWake`
+(a stop refused earlier, by a settle timeout or the hold re-check, carries
+`Stopped` alone, and the pass builds the pending wake as the restart path
+does); the
 actor sends the result on its one outcome channel, and the next pass drains
 it and, when the session was stopped but no wake delivered, writes them as
 `pending_wake`. A restart before that drain finds only `in_flight`, and
