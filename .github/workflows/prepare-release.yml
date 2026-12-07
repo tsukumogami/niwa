@@ -24,11 +24,35 @@ on:
 
 jobs:
   release:
+    # github.token is used only by the release's required-checks step: it
+    # reads the release commit's check runs and statuses, and re-runs or
+    # dispatches a required check the commit lacks (actions: write). The
+    # tag and push use RELEASE_PAT.
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+      statuses: read
     uses: tsukumogami/shirabe/.github/workflows/release.yml@64158baa7141c4eb284f81e703969fde1cc2ebf8  # v0.66.0
     with:
       version: ${{ inputs.version }}
       tag: ${{ inputs.tag }}
       ref: ${{ inputs.ref }}
       commit: ${{ inputs.commit }}
+      # Each must be green on the release commit. One already green there is
+      # reused; a missing one (test.yml is path-filtered, so a push that
+      # changed no Go code ran nothing) is run by dispatching test.yml on
+      # ref, and a failed one by re-running its failed jobs.
+      # scripts/check-release-required-checks.sh holds each line to a job
+      # of the workflow it names.
+      required-checks: |
+        test.yml: Test (ubuntu-latest)
+        test.yml: Test (macOS unit, internal/cli 1 of 2)
+        test.yml: Test (macOS unit, internal/cli 2 of 2)
+        test.yml: Test (macOS unit, other packages)
+        test.yml: Test (macOS functional, 1 of 4)
+        test.yml: Test (macOS functional, 2 of 4)
+        test.yml: Test (macOS functional, 3 of 4)
+        test.yml: Test (macOS functional, 4 of 4)
     secrets:
       token: ${{ secrets.RELEASE_PAT }}
