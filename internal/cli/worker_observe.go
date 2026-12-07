@@ -8,6 +8,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
+	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
 // jobStateRead is one read of a session's job state: what
@@ -180,6 +181,56 @@ func waitSessionStopped(ctx context.Context, list func(context.Context) ([]claud
 		}
 		if !time.Now().Before(deadline) || retaskSleep(ctx, poll) != nil {
 			return waitTimedOut
+		}
+	}
+}
+
+// workerProcess is a worker's own process, as the listing showed it before a
+// stop: its pid and, when it could be read, its start time, so a pid the
+// system hands to another process later doesn't read as the worker.
+type workerProcess struct {
+	pid   int
+	start int64
+}
+
+// observeWorkerProcess records the process behind a listed pid. A pid of 0
+// or less records none.
+func observeWorkerProcess(pid int) workerProcess {
+	if pid <= 0 {
+		return workerProcess{}
+	}
+	start, err := worktree.PIDStartTime(pid)
+	if err != nil {
+		start = 0
+	}
+	return workerProcess{pid: pid, start: start}
+}
+
+// workerProcessAlive reports whether the process with pid, started at start
+// (0 when unknown), still runs. Tests replace it.
+var workerProcessAlive = worktree.IsPIDAlive
+
+// waitWorkerExited polls until the worker's own process has exited, or bound
+// passes or ctx ends, and reports whether it exited. A worker with no
+// recorded process counts as exited.
+//
+// Claude Code drops a stopped session's pid from the listing, and its job
+// state reads done or stopped, while the worker's process is still writing
+// its exit hand-off (adopt.json, for a worker with background shells): seen
+// taking close to 3 seconds on Claude Code 2.1.337. Its daemon counts the
+// session as running until that process exits, and a wake before then starts
+// a copy ("session ... is already running in the background").
+func waitWorkerExited(ctx context.Context, p workerProcess, bound, poll time.Duration) bool {
+	if p.pid <= 0 {
+		return true
+	}
+	deadline := time.Now().Add(bound)
+	for {
+		if !workerProcessAlive(p.pid, p.start) {
+			return true
+		}
+		if !time.Now().Before(deadline) || retaskSleep(ctx, poll) != nil {
+			return false
 		}
 	}
 }

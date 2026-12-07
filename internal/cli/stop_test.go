@@ -59,11 +59,14 @@ func newStopFixture(t *testing.T) *stopFixture {
 	}
 
 	savedHome, savedList, savedStop, savedLock := userHomeDir, listClaudeSessionsFunc, stopSessionFunc, tryInstanceLockFunc
-	savedBound, savedPoll := retaskSettleBound, retaskSettlePoll
+	savedBound, savedPoll, savedAlive := retaskSettleBound, retaskSettlePoll, workerProcessAlive
 	t.Cleanup(func() {
 		userHomeDir, listClaudeSessionsFunc, stopSessionFunc, tryInstanceLockFunc = savedHome, savedList, savedStop, savedLock
-		retaskSettleBound, retaskSettlePoll = savedBound, savedPoll
+		retaskSettleBound, retaskSettlePoll, workerProcessAlive = savedBound, savedPoll, savedAlive
 	})
+	// The listed pids are made up; whatever runs under them on the host is
+	// not the worker.
+	workerProcessAlive = func(int, int64) bool { return false }
 	userHomeDir = func() string { return home }
 	listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) {
 		if f.listErr != nil {
