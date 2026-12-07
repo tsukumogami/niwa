@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   niwa can't say whether a person is expected in a dispatched session, shows
   the session's own reason to wait only as a retask guard, and has no record
@@ -8,14 +8,33 @@ problem: |
   Claude Code re-applies on every wake, so it can't change, and Claude Code
   labels niwa's own command-line prompts as typed, so the transcript alone
   can't separate a person from niwa.
+decision: |
+  A lazily created per-session state file in the launch store holds the
+  current mode, a ledger of niwa's own prompt deliveries and an activity
+  checkpoint; until it exists the mode reads from the launch record. Activity
+  comes from a scan of the transcript tail that decodes only origin labels
+  and timestamps and subtracts niwa's deliveries by time. `niwa sessions
+  <target>` prints the mode, the existing hold as `wait`, and activity;
+  `niwa mode set` changes the mode under `niwa wait`'s inside and outside
+  rule, and the agent may switch to interactive only in a person's turn.
+rationale: |
+  The launch record and saved settings can't change, so the mode needs its
+  own record, and the launch store already has the strict-read pattern and
+  the removal path the hold uses. Claude Code labels niwa prompts like
+  typing, so only niwa's own commands can mark what they sent, and matching
+  by time keeps message text out of memory. Reading at read time covers
+  sessions already running, which no hook installed at dispatch could, and
+  extending `niwa sessions` keeps the read lock-free and where people already
+  look.
 upstream: docs/prds/PRD-session-mode-record.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: Session mode record
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
