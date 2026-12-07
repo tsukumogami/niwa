@@ -236,7 +236,9 @@ drains into the state store and a decision line. The pass is the state
 store's only writer: before it enqueues, it writes `in_flight` (the act's
 start time) to the session's state file, and when it drains the outcome it
 writes the attempt or the pending wake. A restart that finds `in_flight` with
-no outcome reads the session: stopped means a pending wake, running means the
+no outcome reads the session: stopped means a pending wake (the one
+`OnStopped` already wrote, or, if the restart came first, one built from
+`in_flight`'s time and the transcript's last turn id), running means the
 outcome was lost and the line is `cant-tell`, `outcome-lost`, with no attempt
 counted. The queue itself isn't kept; on shutdown the context is cancelled,
 retask returns early with the worker stopped, and the next start finds
@@ -280,18 +282,24 @@ Key assumptions:
 #### Chosen: a third caller kind with the CLI's checks and a narrow hold admission
 
 `retaskCallerObserve` joins `resumeWakeDeliverer.Accepts`
-(`internal/cli/retask_deliver.go`), runs `checkOptionsAndPolicy` and
+(`internal/cli/retask_deliver.go`) for a live idle, live waiting or
+`stoppedWithEntry` worker (the last is how a pending wake is finished), never
+`liveBusy`, and runs `checkOptionsAndPolicy` and
 `checkAfterWake` like the CLI (so a woken session can never carry other
 options), and names the lock holder `observe`. The host-mode step of
 `resolveWorkerTarget` moves into a helper both paths call. The fixed message
 from the PRD is a constant checked once by `checkRetaskPrompt` in a test.
 
-Two hooks join `retaskCaller`. `PreStop` runs after classification and before
-the stop (the CLI's option check moves into it for the `cli` kind, unchanged
-in effect). `PreDeliver` runs after step 7's final re-read and immediately
-before the ledger entry is appended, so the observer's last re-read of the facts
-falls between the stop and the wake. A refusal from either is a `cant-tell`
-or `leave` with the reason word the hook returns.
+`retaskCaller` already has `PreStop`, `PreWake` and `PostCommit`
+(`internal/cli/retask.go`). The observer sets `PreStop` to re-read the facts
+just before the stop, and adds one new hook, `PreDeliver`. Its order in the
+core is `PreWake` (step 6), the final re-read (step 7), `PreDeliver`, the
+ledger append, `Deliver`, then `PostCommit`; so the observer's last re-read
+of the facts falls between the stop and the wake, and a `PreDeliver` refusal
+leaves no ledger entry. `PostCommit` is unchanged and runs only after a
+delivered wake. A refusal from `PreStop` or `PreDeliver` comes back in
+`UnstickResult.Reason` and is recorded as `leave` or `cant-tell` with that
+word.
 
 A new caller field, `AdmitHeldPrompt`, set only by the observer for a
 permission prompt, lets a readable hold pass both hold checks when no
@@ -338,8 +346,8 @@ turn the stop recorded. Its wait-record check is the one `AdmitHeldPrompt`
 makes, so a held session whose first wake failed can still be finished: a
 readable hold passes when no pending call is a question tool, and an
 unreadable hold or a pending question tool leaves it stopped with `held` or
-`hold-unreadable`. A session that moved on clears it with a `cant-tell` line naming
-`wake-stale`. A pending wake older than 24 hours is dropped the
+`hold-unreadable`. A session that moved on, or whose instance is gone,
+clears it with a `cant-tell` line naming `wake-stale`. A pending wake older than 24 hours is dropped the
 same way, leaving the session stopped for a person.
 
 The gate is `~/.niwa/observer/armed` (schema `niwa.observe.armed/v1`:
@@ -359,7 +367,8 @@ Two limits sit above the table. A session gets at most 6 delivered wakes in
 any 24 hours, however often its count resets (reason word `daily-limit`), and
 the host gets at most 12 acts an hour across all sessions (`host-limit`),
 which bounds a host at 288 acts a day. Both are `leave` rows checked after the
-attempt limit, read from `wakes` and `acts`; an unreadable `host.json` is
+attempt limit, read from `wakes` and `acts`, with an act still `in_flight`
+counted toward the daily limit; an unreadable `host.json` is
 `cant-tell` with `attempts-unreadable`, like an unreadable session file.
 
 Decision lines are a new record kind, `decision`. The record's reader already
@@ -473,8 +482,18 @@ type SessionFacts struct {
 }
 type Fact[T any] struct { Value T; OK bool } // OK false = unreadable
 
-type UnstickRequest struct { Class Class; Finish bool } // Finish = pending wake
-type UnstickResult  struct { State string; Stopped bool } // retask's state word
+type UnstickRequest struct {
+    Class     Class
+    Finish    bool      // true = finish a pending wake; retask skips the stop
+    StoppedAt time.Time // set when Finish: pending_wake's stop time
+    TurnID    string    // set when Finish: the turn the stop recorded
+    OnStopped func(at time.Time, turnID string) // act only: called once the stop is confirmed
+}
+type UnstickResult struct {
+    State   string // retask's state word
+    Reason  string // the reason word a hook refusal named; empty otherwise
+    Stopped bool
+}
 ```
 
 `Config.Facts` maps the session-facts document (`niwa.session.facts/v1`)
@@ -482,8 +501,21 @@ like this. `mode.value` gives `Mode`; `set_by: not-recorded` reads
 `interactive`, as the PRD says, and `unreadable: true` reads unreadable.
 `wait: null` is not held, an object is held, and `{"unreadable": true}` is
 unreadable. `activity.state` `at` gives the time, `none` gives none, and
-`unknown` (any reason) reads unreadable. Until that work lands, cli fills
-mode from the launch record, wait from the hold and activity as unreadable.
+`unknown` (any reason) reads unreadable. There's no other source: the work
+is built after the session-facts work lands.
+
+`Unstick` runs retask as the `observe` caller. For an act (`Finish` false) it
+stops the session and returns, as soon as the stop is confirmed and before
+the wake, through `OnStopped`, the stop's time and the transcript's last turn
+id; the actor sends that back to the pass, which writes it as `pending_wake`
+before the outcome arrives, so a restart mid-act finds both. For a pending
+wake (`Finish` true) the request carries `pending_wake`'s stop time and turn
+id, retask skips the stop (the worker is already `stoppedWithEntry`), and the
+hook checks the transcript still ends on that turn. `Reason` carries the
+reason word a hook refusal names (`person-active`, `held`, `hold-unreadable`,
+`interactive`, an unreadable fact's word, or `wake-stale`); the hooks return
+it as a typed error retask passes back unchanged. With `Reason` empty, `State`
+is retask's own state word.
 
 What this design needs from the session-facts work that its draft doesn't
 yet state, sent to its coordinator as asks rather than assumed:
@@ -636,7 +668,9 @@ for themselves.
 lacking the guard acknowledgement is unarmed. The accuracy condition is
 re-checked daily and acting turns itself off when it stops holding. The
 record and marker live under `~/.niwa/observer/` with private modes, in the
-same place the observer already writes and the same deny list covers.
+same place the observer already writes and the same deny list covers. The
+unstick state files and `host.json` sit there too, and need it: deleting them
+would reset the limits' history and drop a pending wake.
 
 **Acting before shirabe's guard reads the ledger** is the largest remaining
 risk: a woken worker could open a question and the guard would let it

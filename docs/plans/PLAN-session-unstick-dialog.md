@@ -123,7 +123,7 @@ docs/guides/session-watcher.md
 
 ### Step 4: niwa retask accepts the observer as a caller
 
-retask runs as caller kind `observe` with the CLI's option checks, `PreStop` and `PreDeliver` re-reads, ledger kind `observe`, and a held session's permission prompt admitted unless a question tool is pending, each refusal shown by a retask test.
+retask runs as caller kind `observe` on a live idle, live waiting or stopped-with-entry worker (a pending wake skips the stop), with the CLI's option checks, `PreStop` and the new `PreDeliver` re-reads returning their reason word, ledger kind `observe`, and a held session's permission prompt admitted unless a question tool is pending, each refusal shown by a retask test.
 
 ### Step 5: on an armed host the observer gets a stuck auto session moving
 

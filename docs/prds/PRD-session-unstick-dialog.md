@@ -553,9 +553,13 @@ The commands that turn acting on and off for a host (R18) are in scope.
   wakes can still open a question in that turn, and the guard treats the
   following 30 minutes as a person being present. R19 makes the documentation
   say so; nothing in niwa enforces it.
-- A person who attaches and types within seconds of niwa's wake may have
-  their turn matched to the wake and their question refused. That errs toward
-  refusing, never toward allowing.
+- The wake record is matched to a turn by time, so it can err both ways. A
+  person who types just after niwa's wake may have their turn matched to the
+  wake and their question refused. A person who types in the two minutes just
+  before niwa's wake lands may have their turn matched instead, so niwa's own
+  turn reads as typed and the question guard would allow a question in it.
+  The second needs a person typing into a session the observer judged
+  unattended for 30 minutes, and the design records it as an accepted risk.
 - A dialog may stand up to one pass (two minutes) longer than the window
   before it's decided on.
 - A session that stays held, keeps working and asks an unrelated question
