@@ -563,8 +563,9 @@ already states, because the observer calls it every pass.
    store records `first_seen`. The decision line reads `leave`, `too-soon`.
 2. Ten minutes on, with S in auto mode, no hold, no person activity in 30
    minutes and fewer than 3 attempts, the table gives `act`. Unarmed, the line
-   reads `would-act`. Armed, S is enqueued and the line reads `act` with the
-   outcome filled when the actor reports.
+   reads `would-act`. Armed, S is enqueued and no line is written yet; the pass that drains the
+   outcome writes one line, `act` with outcome `delivered` or `cant-tell` with
+   retask's state word.
 3. The actor's `Unstick` re-reads the facts in `PreStop`; retask stops S,
    re-reads pending calls, re-reads the facts in `PreDeliver`, appends a
    ledger entry with kind `observe`, delivers the wake and verifies S running
@@ -612,7 +613,7 @@ retask tests for each refusal path. No observer code calls it yet.
 ### Phase 4: Acting
 
 The actor goroutine, `Config.Unstick` from cli, `in_flight` and pending wakes
-with their restart handling, and acting only on armed hosts. The import guard
+with their restart handling, acting only on armed hosts, and `Config.WakeLedgered` with the `ledger-missing` disarm. The import guard
 gains a test that the only path to retask is the `Unstick` value.
 
 ## Security Considerations
@@ -662,7 +663,11 @@ prevent that for the turn in which it happens. It can notice it: when the pass
 drains a delivered wake, it calls `Config.WakeLedgered` for the window from
 the act's `in_flight` time to the drain, and if no `observe` entry falls in
 it, or the ledger can't be read, it disarms the host with a `disarmed` line
-naming `ledger-missing`, so one tampered session turns
+naming `ledger-missing`. Each pass drains the actor's outcomes before it
+decides anything, so the host's next act always comes after this check;
+the one woken turn is the whole gap. The check catches deletion only: a
+worker that deletes the ledger and writes a forged `observe` entry in the
+window passes it, so it is a tripwire for the crude case, not a control; when it fires, one tampered session turns
 acting off rather than being acted on again. The ledger holds times and
 kinds, never message text or credentials.
 
@@ -687,7 +692,10 @@ been there for 30, and it's escalated with the ledger risk above.
 again would reset its count each cycle, and a niwa turn misread as a
 person's resets it too. The per-session limit of 6 wakes in 24 hours and the
 host limit of 12 acts an hour cap the stops, wakes and model turns the
-observer can cause, whatever the resets: at most 288 acts a day on one host.
+observer can cause, whatever the count resets: at most 288 acts a day on one
+host. The cap rests on `wakes` and `host.json`, so like the ledger it holds
+only while the sandbox keeps workers out of `~/.niwa/`; a worker that could
+write there could clear its history and the cap with it.
 
 **A person at the dialog.** The observer can't see someone looking at a
 dialog they haven't answered yet; only person activity the session-facts
@@ -732,7 +740,12 @@ shirabe code or the reverse.
 
 `AdmitHeldPrompt` narrows a refusal: only the observer sets it, only for a
 permission prompt, only when no pending call is a question tool, and an
-unreadable hold still refuses. It never approves the flagged call; retask
+unreadable hold still refuses. On a held session a question tool is never
+declined by the observer: a pending set that mixes a question with a flagged
+command refuses `held-for-person` before the stop, so nothing is declined
+and the dialog stays for the person. On a session with no hold, a declined
+question is answered for nobody, as for any retask, and the agent is told
+so. It never approves the flagged call; retask
 declines it like every other open call, and the fixed message tells the
 agent not to retry it or reach its result another way.
 

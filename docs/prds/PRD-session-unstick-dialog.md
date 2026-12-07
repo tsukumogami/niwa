@@ -192,7 +192,7 @@ treat the next 30 minutes as a person being present.
   | 2 | mode is `interactive` | `leave` | `interactive` |
   | 3 | the session holds a wait record and the dialog is a question dialog, or a permission prompt with a question among its pending calls | `leave` | `held` |
   | 4 | the attempt count is 3 | `leave` | `attempts-used` |
-  | 5 | the session had 6 delivered wakes in the last 24 hours | `leave` | `daily-limit` |
+  | 5 | the session had 6 delivered wakes in the last 24 hours, an act still in flight counting as one | `leave` | `daily-limit` |
   | 6 | the host began 12 acts in the last hour | `leave` | `host-limit` |
   | 7 | person activity within the last 30 minutes | `leave` | `person-active` |
   | 8 | the dialog has stood less than 10 minutes | `leave` | `too-soon` |
@@ -298,7 +298,9 @@ treat the next 30 minutes as a person being present.
 
 - **R20.** Every pass writes one decision line for each session it decides for
   (R5), carrying the session, its dialog class, the decision, the reason word,
-  the attempt count after the decision, and for an `act` its outcome.
+  the attempt count after the decision, and for an `act` its outcome. An
+  `act` decision's line is written by the pass that drains its outcome, not by
+  the pass that began it, and is `act` or `cant-tell` as R14 says.
 - **R21.** The decision words, reason words and their meanings are listed in
   `docs/guides/session-watcher.md`, and a test fails when the list there and
   the code disagree. Decision lines don't change the stop, can't-tell and
@@ -561,7 +563,10 @@ The commands that turn acting on and off for a host (R18) are in scope.
   delete its own record would make niwa's woken turn read as typed, so the
   question guard would allow a question in it. niwa can't stop that turn; the
   observer notices a missing entry for a wake it delivered and turns acting
-  off for the host. Hosts whose dispatched workers run without sandbox write
+  off for the host before its next act. A worker that deletes the record and
+  writes a forged entry in its place isn't noticed. The spend limits rest on
+  the observer's own files under `~/.niwa/`, which the same deny list
+  protects, so they too hold only while workers are sandboxed. Hosts whose dispatched workers run without sandbox write
   restrictions shouldn't turn acting on.
 - The wake record is matched to a turn by time, so it can err both ways. A
   person who types just after niwa's wake may have their turn matched to the
