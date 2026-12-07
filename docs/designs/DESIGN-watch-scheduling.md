@@ -199,7 +199,7 @@ Key assumptions:
 
 #### Chosen: A `niwa watch schedule` command group; the unit runs the ordinary scheduled pass
 
-`niwa watch schedule install [--every <duration>] [--dry-run] [--force]` runs
+`niwa watch schedule install [--every <duration>] [--dry-run] [--force] [--allow-uncontained]` runs
 inside a workspace. It writes the unit for the host's driver, records what it
 wrote in `~/.niwa/w-<key>/watch-schedule.json` (the workspace's existing host
 directory under `internal/hostdir`), and proves the setup by running the first
@@ -498,7 +498,7 @@ developer shell                    OS scheduler (between passes: no niwa process
 
 ### Components
 
-**`niwa watch schedule install [--every <duration>] [--dry-run] [--force]`**
+**`niwa watch schedule install [--every <duration>] [--dry-run] [--force] [--allow-uncontained]`**
 (new, `internal/cli/watch_schedule.go`). Run inside a workspace. It:
 
 1. Resolves the workspace root, its key (`hostdir.WorkspaceKey`) and the
@@ -511,8 +511,11 @@ developer shell                    OS scheduler (between passes: no niwa process
    minutes dividing 60 or whole hours dividing 24, refusing with the nearest
    valid values.
 4. Resolves `niwa`, `claude`, `gh` and `git` on the current PATH and captures
-   the non-secret allowlist (Decision 3). It refuses when no token is reachable
-   without an exported variable, naming `gh auth login` as the fix.
+   the non-secret allowlist (Decision 3), dropping PATH entries others can
+   write and refusing a proxy URL that carries a password (Security
+   Considerations). It refuses when no token is reachable without an exported
+   variable, naming `gh auth login` as the fix, and when `watch_sandbox`
+   resolves to `off` unless `--allow-uncontained` is passed.
 5. Writes the unit, the cron env file when on cron, and the record.
 6. Runs the first pass through the scheduler with the timer not yet armed,
    waits up to 90 seconds for its verdict, then arms the schedule or removes
@@ -555,7 +558,8 @@ beside the observer restart check. For a command run inside a workspace it
 reads `~/.niwa/w-<key>/watch-status.json` and, when `consecutive_failures` is 3
 or more, prints one line on stderr:
 `niwa: scheduled watch has failed 5 passes in a row since <time>: <first error line>`.
-With no record it costs one failed stat. It never fails the command, and
+The error line has its control characters stripped before it prints. With no
+record it costs one failed stat. It never fails the command, and
 `niwa observe run` skips it as it skips the restart check.
 
 ### Key Interfaces
@@ -742,7 +746,59 @@ here.
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+Scheduling runs the existing pass unattended, as the developer, from units in
+the developer's own home. It adds no network surface, no new privilege and no
+stored credential. What changes is that a pass, and the review sessions it
+stages, now happen with nobody watching, and that a pass now starts from an
+environment niwa wrote down at install. The four areas below cover what that
+opens and what closes it.
+
+**Unattended review of untrusted pull requests.** Anyone who can request the
+developer's review in a workspace repo can now cause a review session to be
+staged without the developer starting anything. With `watch_sandbox` set to
+`required` (the default) that is what a hand-run pass already does: the
+session has no network, only drafts, and `watch_max_staged` bounds how many
+exist. With `watch_sandbox = "off"` it would mean an uncontained session
+reading untrusted pull request content with nobody present. Install therefore
+refuses when the sandbox mode resolves to `off` unless `--allow-uncontained`
+is passed, and status shows the posture each pass ran under. The containment
+itself is unchanged; this only makes the unattended uncontained case a choice
+the developer states.
+
+**What the timer runs.** The unit runs whatever is at the recorded niwa path,
+and the pass runs the `claude`, `gh` and `git` the captured PATH finds. A
+captured PATH entry that someone else can write would let them plant a binary
+the timer runs as the developer. Install drops relative entries, entries
+inside the workspace (whose contents come from cloned repos), and entries that
+are group- or world-writable or owned by anyone other than the developer or
+root. Unit files are written 0644 in directories the developer owns (launchd
+refuses a plist that is group- or world-writable), and the record and the cron
+env file 0600 in the 0700 key directory. Anything that can already write the
+developer's home can replace these binaries for interactive use too, so
+scheduling adds no new trust root.
+
+**Credentials.** No token is written anywhere. The captured allowlist excludes
+every name containing `TOKEN`, `KEY`, `SECRET`, `PASSWORD` or `CREDENTIAL`, and
+install refuses to capture a proxy variable whose URL carries a user and
+password, naming the fix. The pass reads its GitHub token at pass time from
+`gh`'s own store (the macOS Keychain, the Linux Secret Service, or `gh`'s
+config file), and the Claude daemon keeps reading its own credentials as it
+does today. A scheduled pass never starts a Claude daemon, so the timer's
+narrower environment can't become the environment of the developer's
+interactive sessions.
+
+**What gets logged.** `watch.log` (0600) and the user journal hold repo names,
+pull request numbers, review handles and error lines; no secret goes there. On
+some Linux distributions members of the `adm` or `systemd-journal` group can
+read every user's journal, so those names are visible to them. Error text from
+GitHub reaches `watch-status.json` and the failure notice, so control
+characters are stripped before either prints it, and an API error body can't
+inject terminal escapes into the developer's next command.
+
+Residual risk: a developer who passes `--allow-uncontained` accepts unattended
+uncontained reviews; a crontab edited by hand while install rewrites it can
+lose the hand edit; and a moved binary makes every pass fail until install is
+re-run, which the failure notice surfaces.
 
 ## Consequences
 
