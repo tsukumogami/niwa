@@ -1,0 +1,273 @@
+// Package activity works out when a person last typed in a Claude Code
+// session, from the origin labels Claude Code writes on each transcript
+// entry.
+//
+// The scan decodes each line into a struct that holds only the labels and the
+// timestamp, so message text (`message`, `origin.body`) is never decoded and
+// can't reach any output. It reads at most the last MaxRead bytes of a
+// transcript, opens it without following a symlink and without blocking on a
+// FIFO, and refuses anything but a regular file: the scan runs inside
+// lock-free reads like niwa sessions, which must neither hang nor follow a
+// path some other process planted.
+//
+// What the labels say, as captured from live sessions (testdata/README.md has
+// the fixtures): a person's typing, whether at a terminal or through Remote
+// Control, is turnOrigin "human" with origin.kind "human"; a keep-alive
+// self-wake is turnOrigin "scheduled"; messages from other sessions are
+// "peer", task notifications "task_notification", and the harness's own
+// prompts "system" or "sdk". Tool results carry no labels.
+package activity
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"syscall"
+	"time"
+)
+
+const (
+	// MaxRead is the most of a transcript one read looks at: its tail.
+	MaxRead int64 = 8 << 20
+	// MaxLine is the longest line the scan decodes. A longer one is
+	// unreadable, and an unreadable line is never a person's turn.
+	MaxLine = 1 << 20
+	// FutureSlack is how far past the time of the read a turn may be dated
+	// and still count. A turn dated later is ignored, so a forged timestamp
+	// can't pin the activity ahead.
+	FutureSlack = time.Minute
+)
+
+// ErrNotRegular is returned for a transcript path that is a symlink, a FIFO,
+// a directory or anything else but a regular file.
+var ErrNotRegular = errors.New("transcript is not a regular file")
+
+// The labels a person's turn carries.
+const labelHuman = "human"
+
+// Turn is one prompt-bearing main-chain user entry. Readable is false for a
+// line that couldn't be decoded or was over MaxLine; such a line carries no
+// time and is never a person's.
+type Turn struct {
+	At       time.Time
+	Human    bool
+	Readable bool
+}
+
+// Result is what one scan found.
+type Result struct {
+	Turns []Turn
+	// Size is the transcript's size when it was opened.
+	Size int64
+	// Whole is true when the scan read the transcript from its first byte,
+	// so the first human-labelled turn in Turns is the transcript's opening
+	// turn and an empty result means no turn exists at all.
+	Whole bool
+}
+
+// entry is the projection a transcript line is decoded into. It holds the
+// labels and the timestamp and nothing else.
+type entry struct {
+	Type         string `json:"type"`
+	IsSidechain  bool   `json:"isSidechain"`
+	TurnOrigin   string `json:"turnOrigin"`
+	PromptSource string `json:"promptSource"`
+	Origin       struct {
+		Kind string `json:"kind"`
+	} `json:"origin"`
+	Timestamp string `json:"timestamp"`
+}
+
+// Scan reads the transcript at path and returns its prompt-bearing
+// main-chain user turns, in file order. It reads at most the last maxBytes;
+// a tail that starts mid-line drops the partial first line.
+func Scan(path string, maxBytes int64) (Result, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return Result{}, ErrNotRegular
+		}
+		return Result{}, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return Result{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return Result{}, ErrNotRegular
+	}
+	size := info.Size()
+	res := Result{Size: size, Whole: size <= maxBytes}
+
+	start := int64(0)
+	if !res.Whole {
+		start = size - maxBytes
+	}
+	r := bufio.NewReaderSize(io.NewSectionReader(f, start, size-start), 64<<10)
+	if start > 0 {
+		// The tail starts mid-file. Its first line is whole only when the
+		// byte before it ends a line; otherwise it's the end of a line the
+		// read can't see, and it's dropped.
+		var prev [1]byte
+		if _, err := f.ReadAt(prev[:], start-1); err != nil {
+			return Result{}, fmt.Errorf("reading transcript: %w", err)
+		}
+		if prev[0] != '\n' {
+			if err := skipLine(r); err != nil {
+				if errors.Is(err, io.EOF) {
+					return res, nil
+				}
+				return Result{}, fmt.Errorf("reading transcript: %w", err)
+			}
+		}
+	}
+
+	for {
+		line, tooLong, err := readLine(r)
+		if len(line) > 0 || tooLong {
+			if t, ok := turnOf(line, tooLong); ok {
+				res.Turns = append(res.Turns, t)
+			}
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return res, nil
+			}
+			return Result{}, fmt.Errorf("reading transcript: %w", err)
+		}
+	}
+}
+
+// skipLine discards everything up to and including the next newline.
+func skipLine(r *bufio.Reader) error {
+	for {
+		_, err := r.ReadSlice('\n')
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return err
+		}
+	}
+}
+
+// readLine returns the next line without its newline. A line over MaxLine is
+// consumed but not returned: tooLong is set and line is nil.
+func readLine(r *bufio.Reader) (line []byte, tooLong bool, err error) {
+	var buf []byte
+	for {
+		chunk, err := r.ReadSlice('\n')
+		if !tooLong {
+			if len(buf)+len(chunk) > MaxLine+1 {
+				tooLong, buf = true, nil
+			} else {
+				buf = append(buf, chunk...)
+			}
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if tooLong {
+			return nil, true, err
+		}
+		return bytes.TrimSuffix(buf, []byte("\n")), false, err
+	}
+}
+
+// turnOf reads one line. ok is false for a line that isn't a prompt-bearing
+// main-chain user entry. A line that can't be decoded, or was too long to
+// try, is kept as an unreadable turn: it might have been a prompt, and
+// whatever it was it isn't counted as a person's.
+func turnOf(line []byte, tooLong bool) (Turn, bool) {
+	if tooLong {
+		return Turn{}, true
+	}
+	line = bytes.TrimSpace(line)
+	if len(line) == 0 {
+		return Turn{}, false
+	}
+	var e entry
+	if err := json.Unmarshal(line, &e); err != nil {
+		return Turn{}, true
+	}
+	if e.Type != "user" || e.IsSidechain {
+		return Turn{}, false
+	}
+	// A prompt carries at least one origin label; a tool result carries none.
+	if e.TurnOrigin == "" && e.PromptSource == "" && e.Origin.Kind == "" {
+		return Turn{}, false
+	}
+	at, err := time.Parse(time.RFC3339Nano, e.Timestamp)
+	if err != nil {
+		return Turn{}, true
+	}
+	return Turn{At: at, Human: isHuman(e), Readable: true}, true
+}
+
+// isHuman reports whether an entry's labels say a person typed it: its
+// turnOrigin, or origin.kind on builds that write no turnOrigin.
+func isHuman(e entry) bool {
+	if e.TurnOrigin != "" {
+		return e.TurnOrigin == labelHuman
+	}
+	return e.Origin.Kind == labelHuman
+}
+
+// The states Resolve returns, matching the facts document's words.
+const (
+	StateAt      = "at"
+	StateNone    = "none"
+	StateUnknown = "unknown"
+
+	ReasonBeyondRead = "beyond-read"
+)
+
+// Activity is when a person last typed: At with StateAt, Reason with
+// StateUnknown.
+type Activity struct {
+	State  string
+	At     time.Time
+	Reason string
+}
+
+// Resolve works out the activity a scan shows at time now. A person's turn is
+// a readable human-labelled turn that isn't the transcript's opening turn and
+// isn't dated more than FutureSlack after now. The opening turn is the first
+// human-labelled turn of a transcript read from its start: in a session niwa
+// dispatched it is the dispatch prompt, which Claude Code labels exactly like
+// typing. Its line is never unreadable for length: a command-line argument is
+// capped well under MaxLine. With no person's turn in reach, the activity is none when the whole
+// transcript was read, and unknown (beyond-read) when the turn could sit in
+// the part the read didn't reach.
+func Resolve(res Result, now time.Time) Activity {
+	limit := now.Add(FutureSlack)
+	var last time.Time
+	opening := res.Whole
+	for _, t := range res.Turns {
+		if !t.Readable || !t.Human {
+			continue
+		}
+		if opening {
+			opening = false
+			continue
+		}
+		if t.At.After(limit) {
+			continue
+		}
+		if t.At.After(last) {
+			last = t.At
+		}
+	}
+	switch {
+	case !last.IsZero():
+		return Activity{State: StateAt, At: last}
+	case res.Whole:
+		return Activity{State: StateNone}
+	}
+	return Activity{State: StateUnknown, Reason: ReasonBeyondRead}
+}

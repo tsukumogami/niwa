@@ -9,6 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/activity"
+	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -117,22 +120,45 @@ func sessionModeFact(root string, c sessionCandidate) clidoc.ModeFact {
 	return stateModeFact(st.Mode)
 }
 
-// sessionActivity is when a person last typed in the session. Reading it
-// from the transcript comes later; until then it always reads unknown, with
-// the reason a read that found no transcript gives.
-func sessionActivity(sessionCandidate) clidoc.Activity {
-	return clidoc.Activity{State: clidoc.ActivityUnknown, Reason: clidoc.ActivityReasonNoTranscript}
+// sessionActivity is when a person last typed in the session, read from the
+// origin labels of its Claude Code transcript at the path stop and retask
+// use. Only Claude sessions have labels to read: Codex, or an agent niwa
+// doesn't know, reads unknown with agent-unsupported. A transcript that isn't
+// there, or that the scan refuses (a symlink, a FIFO, a directory) or can't
+// read, reads unknown with no-transcript, never none: none says niwa read the
+// whole transcript and found no person's turn.
+func sessionActivity(c sessionCandidate, now time.Time) clidoc.Activity {
+	if a, err := agent.ParseAgent(c.Agent); err != nil || a != agent.AgentClaude {
+		return clidoc.Activity{State: clidoc.ActivityUnknown, Reason: clidoc.ActivityReasonAgentUnsupported}
+	}
+	noTranscript := clidoc.Activity{State: clidoc.ActivityUnknown, Reason: clidoc.ActivityReasonNoTranscript}
+	if c.InstancePath == "" {
+		return noTranscript
+	}
+	res, err := activity.Scan(sessionattach.TranscriptPath(userHomeDir(), c.InstancePath, c.SessionID), activity.MaxRead)
+	if err != nil {
+		return noTranscript
+	}
+	a := activity.Resolve(res, now)
+	switch a.State {
+	case activity.StateAt:
+		return clidoc.Activity{State: clidoc.ActivityAt, At: a.At.UTC().Format(time.RFC3339)}
+	case activity.StateNone:
+		return clidoc.Activity{State: clidoc.ActivityNone}
+	}
+	return clidoc.Activity{State: clidoc.ActivityUnknown, Reason: a.Reason}
 }
 
-// buildSessionFacts builds the niwa.session.facts/v1 document for c. The hold
-// is the document's wait, so the session object carries none.
-func buildSessionFacts(c sessionCandidate) clidoc.SessionFacts {
+// buildSessionFacts builds the niwa.session.facts/v1 document for c as it
+// reads at now. The hold is the document's wait, so the session object
+// carries none.
+func buildSessionFacts(c sessionCandidate, now time.Time) clidoc.SessionFacts {
 	return clidoc.SessionFacts{
 		Schema:   clidoc.KindSessionFacts,
 		Session:  sessionIdentity(c),
 		Mode:     sessionModeFact(c.WorkspaceRoot, c),
 		Wait:     sessionHold(c.WorkspaceRoot, c.SessionID),
-		Activity: sessionActivity(c),
+		Activity: sessionActivity(c, now),
 	}
 }
 
@@ -156,11 +182,12 @@ func sessionFactsCommand(out io.Writer, jsonOut, wsSet bool, wsValue, target str
 	if err != nil {
 		return err
 	}
-	facts := buildSessionFacts(c)
+	now := time.Now()
+	facts := buildSessionFacts(c, now)
 	if jsonOut {
 		return clidoc.Encode(out, facts)
 	}
-	printSessionFacts(out, c, facts, time.Now())
+	printSessionFacts(out, c, facts, now)
 	return nil
 }
 
