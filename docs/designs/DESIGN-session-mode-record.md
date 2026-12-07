@@ -48,8 +48,9 @@ with retask's `held-for-person` refusal and the existing member left alone.
 
 **Nothing separates a person's turn from niwa's.** niwa puts text into a
 session only as a command-line prompt: `claude --bg -- <prompt>` from
-dispatch, resume and the watch review launch, and `claude --bg --resume <id>
--- <prompt>` from retask and watch continuation. Claude Code writes each
+dispatch and the watch review launch, which opens a new transcript, and
+`claude --bg --resume <id> -- <prompt>` from retask, watch continuation and
+`niwa resume`, which add a turn to the existing one. Claude Code writes each
 transcript entry with origin labels (`turnOrigin`, `promptSource`,
 `origin.kind`), and it labels a dispatch prompt `human`/`typed`, exactly like
 a person's input, while it labels messages from other sessions, task
@@ -174,11 +175,22 @@ Key assumptions:
 
 #### Chosen: a delivery ledger matched by time, a label-only scan, and a write-side checkpoint
 
-Each niwa wake delivery (a retask, or `niwa resume` with a prompt) appends
-`{at, kind}` to the session-state ledger under the writer lock before the
-delivery's commit point, and a refused or failed wake removes it. The
-ledger keeps the newest 32 entries. The dispatch prompt needs no entry: the
-first prompt-bearing turn of a dispatched session is niwa's by construction.
+Every niwa delivery into an existing transcript appends `{at, kind}` to the
+session-state ledger under the writer lock before the prompt is handed to
+the agent. That is every `--resume` launch: the shared retask core appends it
+between its `PreWake` hook and the wake, so retask and watch continuation are
+both covered without either caller doing anything, and `niwa resume` appends
+it before its prompted launch. An entry is removed only when the wake is
+refused before any prompt reached the agent; a wake whose outcome is unclear
+keeps its entry, since a stale entry can only hide a person's turn, never
+invent one. If the ledger can't be written (lock not taken in time), the
+delivery is refused with `concurrency` rather than sent unrecorded. The
+ledger keeps the newest 32 entries, and an entry older than 120 seconds that
+claimed nothing simply stops claiming. The dispatch prompt needs no entry:
+dispatch opens a new transcript, so the first prompt-bearing turn of a
+dispatched session is niwa's by construction. The watch review launch also
+opens a new transcript, but review sessions aren't dispatched sessions and
+the facts refuse them with `not-dispatched`.
 
 The scanner decodes each main-chain user line into a struct holding only
 `type`, `isSidechain`, `turnOrigin`, `origin.kind`, `promptSource` and
@@ -187,9 +199,21 @@ person-typed when its `turnOrigin` is `human` (or `origin.kind` is `human`
 where `turnOrigin` is absent), it isn't the opening turn, and no ledger entry
 claims it. Each entry claims the first human-labelled turn timestamped at or
 after it and within 120 seconds, one turn per entry. Anything else, a missing
-label or an unparseable line included, is not a person's.
+label or an unparseable line included, is not a person's. So is a turn dated
+more than a minute after the time of the read, so a forged timestamp can't
+pin activity ahead.
 
-The scan reads only the last 8 MiB. Writing commands (mode change, retask,
+The claiming rule is not exact. If a person types inside the 120 seconds
+before niwa's own turn is written, the entry claims the person's turn and
+niwa's later turn reads as the person's; if niwa's turn is written more than
+120 seconds after the delivery, it reads as a person's too. Either way the
+error is one turn per delivery, at most 120 seconds off the true time. The
+first activity issue measures the delay between a wake and its transcript
+entry on live sessions to confirm the window.
+
+The scan reads only the last 8 MiB, drops the partial first line of a tail
+that starts mid-file, and treats any line over 1 MiB as unreadable. Writing
+commands (mode change, retask,
 resume, stop, wait set and clear) store a checkpoint, the latest person turn
 or none plus the transcript size scanned, under the writer lock. Read-only
 commands use a person turn found in the tail; otherwise the checkpoint, when
@@ -200,7 +224,10 @@ session is `unknown`/`agent-unsupported`.
 
 The agent's switch to `interactive` uses the same scan: it goes through only
 when the latest prompt-bearing main-chain user turn is person-typed and no
-ledger entry is newer than that turn.
+ledger entry is newer than that turn. A switch from outside a session is
+recorded as `set_by: person`, `via: outside`, on the caller's word: an agent
+that clears `CLAUDE_CODE_SESSION_ID` and passes `--session` looks the same,
+so `via: outside` records how the call arrived, not who made it.
 
 How Claude Code labels a keep-alive self-wake and Remote Control typing is
 unmeasured. The first activity issue captures both from live sessions as
@@ -218,6 +245,10 @@ the gap rather than counting self-wakes.
 - **A UserPromptSubmit hook in launch settings.** Workers dispatched earlier
   can't get it, its ordering against transcript labels is unverified, and it
   would still need the ledger.
+- **No checkpoint at all.** Simpler, with no refresh in five commands, but
+  any session whose transcript outgrew 8 MiB since its last person turn
+  would read `unknown` forever, which is the long-running case the facts
+  matter most for.
 - **Caching activity on read.** Would make the facts read and `niwa sessions`
   write, which the PRD forbids.
 
@@ -294,12 +325,23 @@ retask, resume, stop, wait, removal and resume's re-key.
   unreadable or the state), `UpdateSessionState(root, id, fn)` (flock on
   `<id>.lock`, read, apply `fn`, temp file plus rename, 0600 in 0700),
   `MoveSessionState(root, oldID, newID)` and `RemoveSessionState(root, id)`.
-  It reuses the hold's strict-read helpers.
+  It reuses the hold's strict-read helpers. Every function first checks the
+  session id against the existing session-id pattern, so no id can name a
+  path outside the directory. The lock file is opened with no-follow and
+  must be a regular file; the lock is tried without blocking and retried
+  for up to five seconds, then the caller gets `concurrency`. When the state
+  file fails its strict read, `UpdateSessionState` renames it aside to
+  `<id>.json.unreadable` and starts from the fallback (the launch record's
+  mode, an empty ledger, no checkpoint), so the next write repairs it; reads
+  show `unreadable` until then.
 - **`internal/activity`.** `Scan(transcriptPath, maxBytes) (Turns, size,
-  err)` reads the tail, decodes the projection struct per line and returns
-  prompt-bearing main-chain user turns as `{At, Human bool, Readable bool}`.
-  `Resolve(turns, size, maxBytes, state) Activity` applies the opening-turn
-  rule, ledger claiming and checkpoint fallback, and returns
+  err)` opens the transcript with no-follow and non-blocking flags, refuses
+  anything but a regular file, reads the tail, drops a partial first line,
+  treats a line over 1 MiB as unreadable, decodes the projection struct per
+  line and returns prompt-bearing main-chain user turns as `{At, Human bool,
+  Readable bool}`. `Resolve(turns, size, maxBytes, state, now) Activity`
+  applies the opening-turn rule, the future-timestamp rule, ledger claiming
+  and checkpoint fallback, and returns
   `{State: at|none|unknown, At, Reason}`. `LatestTurnIsPerson(turns, state)`
   answers the agent check.
 - **`internal/cli/mode.go`.** The `niwa mode set` command. It binds the
@@ -311,10 +353,14 @@ retask, resume, stop, wait, removal and resume's re-key.
   mode from the state file or the launch record, wait from `sessionHold`,
   activity from `internal/activity` (Claude sessions) or `agent-unsupported`
   (Codex). Used by the target form of `niwa sessions` and by each list row.
-- **Hooks in existing commands.** Retask's `PreWake` appends a ledger entry
-  and its `PostCommit` removes it on a refused result; resume appends one
-  before launching with a prompt; retask, resume, stop and `niwa wait`
-  refresh the checkpoint under the writer lock after their own work; resume's
+- **Hooks in existing commands.** The shared retask core
+  (`internal/cli/retask.go`) appends a ledger entry after its `PreWake` hook
+  and before the wake, and removes it only when the wake is refused before
+  any prompt reached the agent, so retask and watch continuation both get it;
+  resume appends one before launching with a prompt; retask, resume, stop
+  and `niwa wait` refresh the checkpoint under the writer lock after their
+  own work, skipping the refresh (not failing) when the lock isn't taken in
+  time; resume's
   re-key calls `MoveSessionState` and moves the hold
   (`internal/cli/resume.go`); `removeLaunchNotes` in `internal/cli/on_reap.go`
   calls `RemoveSessionState`.
@@ -322,6 +368,9 @@ retask, resume, stop, wait, removal and resume's re-key.
   `KindMode = "niwa.mode/v1"`; types `SessionFacts`, `ModeFact`, `Activity`;
   `niwa.session.list/v1` rows gain `mode` and `activity`. Reason words
   `not-dispatched` and `person-turn-required` join the reason list.
+- **Nothing acts on the mode.** No niwa code path reads the current mode to
+  decide anything: launch posture, retask, watch and the observer behave the
+  same whatever it says. It is a recorded fact for people and later work.
 
 ### Key Interfaces
 
@@ -360,9 +409,11 @@ ledger, checkpoint?}`, never printed.
 2. A read (`niwa sessions [<target>]`) resolves the mapping, reads the state
    file (or falls back to the launch record), the hold, and the transcript
    tail; it combines them and prints. Nothing is written or locked.
-3. `niwa retask` takes the instance lock, and in `PreWake` takes the
-   session-state lock to append a ledger entry and refresh the checkpoint;
-   on a refused wake `PostCommit` removes the entry.
+3. `niwa retask` (and a watch continuation, through the same core) takes
+   the instance lock, runs its `PreWake` hook, then takes the session-state
+   lock to append a ledger entry before the wake; a wake refused before any
+   prompt reached the agent removes the entry. Afterwards it refreshes the
+   checkpoint.
 4. `niwa mode set` binds the session, checks dispatch origin, runs the agent
    check when needed, and writes the mode and checkpoint under the
    session-state lock.
@@ -389,8 +440,9 @@ Deliverables:
 The projection scanner, the 8 MiB tail read, ledger claiming, checkpoint
 fallback and the agent check, with fixtures for every origin class. This
 phase also captures keep-alive self-wake and Remote Control labels from live
-sessions as fixtures, and stops to raise the gap if a self-wake can't be told
-apart.
+sessions as fixtures, measures the delay between a wake and its transcript
+entry, and stops to raise the gap if a self-wake can't be told apart. That
+stop also holds Phases 3 to 5, which build on the scanner.
 
 Deliverables:
 - `internal/activity` and tests, including a marker-text test proving no
@@ -398,8 +450,9 @@ Deliverables:
 
 ### Phase 3: Ledger and checkpoint writers
 
-Retask's `PreWake` and `PostCommit`, resume's prompted launch, and the
-checkpoint refresh in retask, resume, stop and `niwa wait`.
+The ledger append in the shared retask core (covering retask and watch
+continuation), resume's prompted launch, and the checkpoint refresh in
+retask, resume, stop and `niwa wait`.
 
 Deliverables:
 - hook changes in `internal/cli/retask*.go`, `resume.go`, `stop.go`,
@@ -436,12 +489,15 @@ Deliverables:
 transcripts, which hold text from people, other sessions and tool output, and
 which any process running as the user can write. The reader opens only the
 transcript path niwa already resolves for the session, never a path taken
-from the transcript. It reads at most the last 8 MiB and caps one line's
-length, treating an over-long line as unreadable. It decodes each line into
+from the transcript, and opens it with no-follow and non-blocking flags and
+refuses anything but a regular file, so a symlink or a FIFO in its place
+can't redirect or hang a lock-free `niwa sessions`. It reads at most the last
+8 MiB, drops a partial first line and treats any line over 1 MiB as
+unreadable. It decodes each line into
 a struct that holds only labels and the timestamp, so `message` and
 `origin.body` are never decoded, and any parse failure reads as "not a
-person". A turn dated in the future also reads as not a person's, so a forged
-timestamp can't pin activity ahead. A test feeds a transcript with a known
+person". A turn dated more than a minute after the read also reads as not a
+person's, so a forged timestamp can't pin activity ahead. A test feeds a transcript with a known
 marker string and asserts the marker appears in no output, log line or
 record.
 
@@ -449,21 +505,41 @@ record.
 directory under the launch store, outside every instance. It is read with the
 hold's strict checks (no symlink, owned by the user, mode, size cap, schema,
 session id match) and written by temp file and rename under a per-session
-flock. A failed check reads as `unreadable` and never stops a listing. No
-privilege change, network access or new process is involved.
+flock. The session id is checked against niwa's session-id pattern before it
+names any path. The lock file is opened with no-follow and must be a regular
+file, and a writer that can't take the lock within five seconds gets
+`concurrency` instead of hanging; readers never lock. A failed check reads as
+`unreadable` and never stops a listing, and the next writer renames the bad
+file aside and starts over. No privilege change, network access or new
+process is involved, and no niwa code reads the mode to decide anything, so
+an agent switching it to `auto` changes no posture.
+
+**niwa's own prompts.** Every niwa prompt into an existing transcript (retask,
+watch continuation, resume) goes into the ledger before delivery, and a
+delivery that can't be recorded is refused, so an unrecorded niwa prompt
+can't pass as a person's turn and unlock the agent's switch to
+`interactive`. An entry whose wake failed ambiguously is kept, since a stale
+entry can only hide a turn. The time window is still not exact: a person's
+turn and niwa's own landing within 120 seconds of each other, or niwa's turn
+landing more than 120 seconds late, can swap or misread one turn per
+delivery. That residual is named under Consequences.
 
 **Same-user forgery is a stated limit.** The session's agent runs as the same
 user as niwa, so it can write the state file, the ledger, the checkpoint or
-the transcript, and so forge a person's turn or a mode. That is the limit
-`niwa wait` already has. The agent rule guards against niwa-started turns
-flipping the mode; it is not a boundary against a hostile agent, and the
-guides say so.
+the transcript, and so forge a person's turn or a mode. It can also clear
+`CLAUDE_CODE_SESSION_ID` and call `niwa mode set --session <id>`, which niwa
+records as `set_by: person`, `via: outside`. That is the limit `niwa wait`
+already has. The agent rule guards against niwa-started turns flipping the
+mode; it is not a boundary against a hostile agent, `via: outside` records
+how a call arrived rather than proving who made it, and the guides say both.
 
 **Data exposure.** The facts show the mode, who set it, the wait reason and
 an activity time to whoever can run niwa as that user, who already owns the
 transcript. The wait reason is already in `niwa sessions --json` and `niwa
-stop`; the text listing still leaves it out. No output carries transcript
-text.
+stop`; the text listing still leaves it out. The reason is free text an
+agent may have written, so the facts' text form strips control characters
+from it before printing, and the JSON form escapes them as JSON does. No
+output carries transcript text.
 
 **Dependencies.** None are added; the reader uses the standard library's
 JSON decoder and existing niwa helpers.
@@ -485,8 +561,12 @@ JSON decoder and existing niwa helpers.
 
 - Activity depends on undocumented Claude Code labels; a build that changes
   them makes every turn read as not a person's.
-- Time-window claiming can, in a narrow race, attribute a person's turn to a
-  niwa delivery whose own turn never appeared.
+- Time-window claiming isn't exact: when a person types within 120 seconds
+  before niwa's own turn is written, or niwa's turn lands more than 120
+  seconds after its delivery, one turn per delivery is misread, and niwa's
+  turn can then read as a person's.
+- `via: outside` can't tell a person from an agent that cleared its session
+  variable.
 - Long transcripts with no recent writing command read `unknown`
   (`beyond-read`) until a writing command refreshes the checkpoint.
 - The agent check is a guard, not a boundary: an agent running as the same
@@ -496,9 +576,13 @@ JSON decoder and existing niwa helpers.
 
 - The label read fails toward "not a person" and Phase 2 pins the labels in
   fixtures, so a change shows as failing tests, not as wrong facts.
-- One turn per ledger entry and the 120-second window bound the race to one
-  turn per delivery, and the effect is a missed activity update, never a
-  false one.
+- One turn per ledger entry bounds the error to one turn per delivery, at
+  most 120 seconds off; the agent check also refuses while any ledger entry
+  is newer than the latest turn, which covers the common case of niwa's turn
+  not yet written; and Phase 2 measures the real wake-to-entry delay on live
+  sessions to confirm the window before anything builds on it.
+- The guides document `via: outside` as the caller's claim, and the agent
+  rule as a guard against niwa's own prompts rather than a boundary.
 - Retask, resume, stop, `niwa wait` and `niwa mode set` all refresh the
   checkpoint, so busy sessions rarely reach `beyond-read`.
 - The PRD and the guides state the agent rule's trust limit plainly.
