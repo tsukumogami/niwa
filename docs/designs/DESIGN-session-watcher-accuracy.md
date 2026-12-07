@@ -136,19 +136,359 @@ only where they asserted the undispatched-session record.
 
 ## Considered Options
 
-Not written yet: a later /design phase replaces this line.
+### Decision 1: Telling a working session from a real permission prompt
+
+Resolved inline.
+
+The runner's listing sometimes reports a session at a permission prompt while
+it is running a tool call, and the observer flags it. The PRD's R1 decides
+such a row from two transcript facts, a pending tool call and transcript
+growth since the previous pass, and its table gives each combination a class.
+R3 rules out any elapsed-time test, and the first pass after a session reaches
+a prompt has to be decidable.
+
+Key assumptions:
+
+- `Config.Transcript` names the transcript of every marked session (it does
+  today, through `sessionattach.TranscriptPath`).
+- A session waiting at a permission prompt doesn't append to its transcript.
+
+#### Chosen: Size every pass, pending calls on prompt rows, decided in `Classify`
+
+The watcher keeps a map of each watched session's last transcript size. Every
+pass stats the transcript of every marked session whose row is live and
+compares it with the map, giving a growth value: grew, same, first (no earlier
+size) or unreadable. For a row whose waiting-for text is "permission prompt",
+the pass also calls `sources.ReadPendingCalls` on the same path, giving a
+pending value: yes, no or unreadable. Both go on the `Snapshot`, and
+`running()` applies R1's table. The size map moves only when the pass is
+recorded, as `last` does, so a failed write doesn't eat a comparison.
+
+#### Alternatives Considered
+
+**The job state's `inFlight` or `updatedAt` as the working signal.** The job
+state lags the transcript, and the PRD defines working in terms of the
+transcript. Rejected.
+
+**Transcript modification time against a freshness window.** Needs a threshold,
+which is the elapsed-time test R3 forbids. Rejected.
+
+**Reading the transcript only on prompt rows.** The first prompt pass after a
+session has been working would have no earlier size and read can't tell, one
+pass later than the PRD allows. Rejected.
+
+### Decision 2: Splitting the job state's hold
+
+Resolved inline.
+
+`sources.blockValue` folds a `block` object, a `state` of `blocked` and a
+`tempo` of `blocked` into one value, `JobBlockBlocked`, and `Waits()` treats
+it as a hold for a person. R2 keeps the flag for a `needsAsk` object, a
+`block` object, a non-empty `needs`, and a question-dialog or real
+permission-prompt row, and drops it for a `blocked` state or tempo alone. R3
+wants a `needsAsk` object flagged on the first pass, whatever the row's
+status.
+
+Key assumptions:
+
+- The record's `job_block` value is read by people and by the guide's
+  generated table, so adding a value breaks no consumer.
+
+#### Chosen: Two values where there was one, and `Ask` read for every live row
+
+`JobBlockBlocked` becomes `JobBlockRecord` (a `block` object) and
+`JobBlockStateBlocked` (`state` or `tempo` reads `blocked`, with no block
+object and empty `needs`). `blockValue` checks the block object first, then
+`needs`, then the state words, so a real hold is never hidden behind the state
+word. `Waits()` returns true for `JobBlockRecord` and `JobBlockNeeds` only. The
+pass sets `Snapshot.Ask` for every live row from the same state.json read it
+already makes, and the flag becomes: `Ask` is asked, or `Job.Waits()`, or the
+row names a question dialog, or the row names a permission prompt and R1
+classes it waiting on a permission prompt.
+
+#### Alternatives Considered
+
+**Filter in `waitsOnPerson` by re-reading state.json.** Two readers of one file
+can disagree between reads. Rejected.
+
+**Drop `state` and `tempo` from `blockValue` entirely.** The record would stop
+showing why a blocked-looking session wasn't flagged. Rejected.
+
+### Decision 3: Filling in dispatched sessions at start
+
+Resolved inline.
+
+R4 asks the observer, when it starts, to watch every live dispatched session
+in every registered workspace. The import guard keeps the workspace and config
+packages out of `internal/observe`, and R12 keeps the work out of the
+per-command restart check.
+
+Key assumptions:
+
+- A mapping carries the session id, instance path and creation time. The
+  dispatch id comes from the workspace's lineage entry for the session
+  (`workspace.ListLineageEntries`); when no entry names the session the marker
+  carries the fixed bare name `fill-in`, since the watcher reads the dispatch
+  id only to validate it.
+- The registry read is a local file read.
+
+#### Chosen: A `Config.FillIn` reader from `cli` that returns markers, written once at start
+
+`observe.Config` gains
+`FillIn func(ctx context.Context, listing runner.Listing) ([]Marker, []error)`.
+`Run` calls it once, after it holds the lifetime lock and before its first
+pass, with one runner listing. Package `cli` supplies it: it lists the
+registered workspaces, skips a root that no longer exists, reads each root's
+`.niwa/sessions/` mappings, keeps those with origin `dispatch` whose instance
+directory exists and whose session the listing holds a row for, and returns
+each as a `Marker`. A mapping that doesn't parse comes back as an error. `Run`
+writes each returned marker with `WriteMarker` unless a marker for that
+session id already exists, and logs each error once. From the first pass on,
+the pass is unchanged: everything it watches is a marker.
+
+#### Alternatives Considered
+
+**Hold filled-in sessions in memory and merge them into each pass.** Two
+sources to dedupe on every pass, marker removal no longer covers them, and the
+per-command restart check can't see them after the observer is killed.
+Rejected.
+
+**Fill in during the per-command restart check.** Scanning every registered
+workspace on every niwa command breaks the 50 ms budget R12 keeps. Rejected.
+
+**Scan only the workspace the observer was started from.** Misses hosts with
+more than one registered workspace (R4). Rejected.
+
+### Decision 4: Letting a session go without a process listing
+
+Resolved inline.
+
+Finished and gone need removal's tree verdict to read quiet, and `readTree`
+reads unreadable whenever the process listing failed, so on a host where
+`lsof` can't be found (#660) nothing is ever let go. R7 allows a session to go
+when its instance directory no longer exists and the runner's listing holds no
+live row for it. R8 wants one log line per failure kind per observer lifetime.
+
+Key assumptions:
+
+- Removal's liveness verdict is file-based and reads gone for a destroyed
+  instance the runner no longer lists live.
+- A live row for a session whose instance is gone stays can't tell, as the
+  PRD's known limitations accept.
+
+#### Chosen: An instance-gone fact on the tree reading, read as quiet
+
+`TreeReading` gains `InstanceGone bool` and `ListFailure string`. The cli
+`Trees` supplier sets `InstanceGone` when `os.Lstat` on the instance path
+reports it doesn't exist, and maps a process-listing error to a kind:
+`missing` (the program can't be found), `denied` (permission) or `failed`
+(anything else). In `Classify`, an unreadable tree is read as quiet when
+`InstanceGone` is set and the session has no live row; every check after that
+(liveness, daemon log, transcript end) still runs. The watcher keeps a set of
+kinds it has logged and writes each new kind once; the session-listing failure
+line, logged on every pass today, goes under the same rule.
+
+#### Alternatives Considered
+
+**Class gone directly on a missing directory.** Skips the liveness check and
+would let go of a session the runner still lists live, against R7. Rejected.
+
+**Run `lsof` from a fixed path such as `/usr/sbin/lsof`.** Adds a path to the
+exec allowlist and still fails where the program isn't installed; it treats
+#660's cause on one kind of host rather than its effect on all. It can be a
+separate change. Rejected here.
+
+### Decision 5: Removing the undispatched-session path
+
+Resolved inline.
+
+R5 and R6 stop the observer recording sessions niwa didn't dispatch. The code
+that records them (`readOthers`, `seedOthers`, `Watcher.others`,
+`Snapshot.Unwatched`, `unwatched()`, the two classes and their reasons) could
+be switched off or removed.
+
+#### Chosen: Remove it whole
+
+The path, its two classes ("waiting on a person", "not waiting on a person"),
+their reasons and their tests are deleted, and the guide's generated tables
+are regenerated. A line in the record always means a marked, dispatched
+session.
+
+#### Alternatives Considered
+
+**Keep the code behind a switch that defaults off.** Leaves dead code, two
+classes in the table that never appear, and a way back to reading a person's
+own sessions. Rejected.
 
 ## Decision Outcome
 
-Not written yet: a later /design phase replaces this line.
+The five decisions change four places, and the pass keeps its shape. At start,
+`Run` takes the lock, asks `cli` for the live dispatched sessions it has no
+marker for, and writes markers for them (Decision 3), so the rest of the
+observer still works from markers alone and the restart check that every
+command runs needs no change. Each pass then reads, beside what it reads
+today, each marked session's transcript size and, for a permission-prompt row,
+its pending tool calls (Decision 1), and the job state's split hold and open
+question for every live row (Decision 2). `Classify` decides with those facts:
+a working session at a reported prompt reads working, a blocked state alone
+flags nobody, and real prompts and questions are still flagged on the first
+pass that can decide them. When the process listing fails, a session whose
+instance directory is gone and that the runner no longer lists live reads a
+quiet tree, so it can be classed gone and its marker removed, and the observer
+exits after the last one, each failure kind logged once (Decision 4). The
+undispatched path is gone (Decision 5), so every record line is a dispatched
+session.
+
+The parts are independent enough to land in one pull request in a few
+commits: none changes another's inputs, and each has its own planted tests.
 
 ## Solution Architecture
 
-Not written yet: a later /design phase replaces this line.
+### Overview
+
+The observer stays a loop of passes over marked sessions. Three new inputs
+reach the pass (transcript size, pending calls, instance-gone with a listing
+failure kind), one input changes meaning (the job state's hold), one start-up
+step writes markers for sessions that lack them, and one path is removed.
+
+### Components
+
+- `internal/observe/watcher.go`
+  - `Config.FillIn` (new): start-up reader supplied by `cli`.
+  - `Run`: after the lock, takes one listing, calls `FillIn`, writes missing
+    markers with `WriteMarker`, logs errors once. Drops `seedOthers`.
+  - `Watcher`: adds `sizes map[string]int64` and `loggedKinds map[string]bool`;
+    drops `others`.
+  - `Pass`: for every marker with a live row, stats the transcript into a
+    growth value; for a permission-prompt row, reads pending calls; reads
+    `Ask` for every live row; logs a tree reading's `ListFailure` and the
+    session-listing failure once per kind; moves `sizes` with `last` after a
+    recorded pass. Drops `readOthers` and the others loop.
+- `internal/observe/classify.go`
+  - `Snapshot`: adds `Growth` and `Pending`; drops `Unwatched`.
+  - `TreeReading`: adds `InstanceGone` and `ListFailure`.
+  - `running()`: the R1 table for a "permission prompt" row.
+  - `waitsOnPerson`: the R2 rule.
+  - `noRow()` and `stopped()`: an unreadable tree with `InstanceGone` and no
+    live row reads as quiet.
+  - `unwatched()`: removed.
+- `internal/observe/classes.go`, `reasons.go`: remove the two undispatched
+  classes and their reasons; add reasons for "listing and transcript
+  disagree" and "no earlier transcript size", reuse
+  `ReasonTranscriptUnreadable` for an unreadable prompt-row transcript, and
+  add a reason for a gone instance read without a listing.
+- `internal/observe/sources/jobstate.go`: `JobBlockRecord` and
+  `JobBlockStateBlocked` replace `JobBlockBlocked`; `blockValue` order;
+  `Waits()`.
+- `internal/cli/observe.go`
+  - `observerFillIn(home)` (new): registry, mappings, lineage entries,
+    instance check, listing match.
+  - `observerTrees`: sets `InstanceGone` and `ListFailure`.
+- Documents: `docs/prds/PRD-session-watcher.md` (R8a rewritten to dispatched
+  sessions only, fill-in, the R1 and R2 rules, exit without a listing),
+  `docs/designs/DESIGN-session-watcher.md` (the same, and the backfill it
+  promised now pointing at `FillIn`), `docs/guides/session-watcher.md` (the
+  same, regenerated tables), and `docs/plans/PLAN-session-watcher.md` (step 7
+  restated, steps 4 to 7 ticked with named tests, step 8 open).
+
+### Key Interfaces
+
+```go
+// observe.Config
+FillIn func(ctx context.Context, listing runner.Listing) ([]Marker, []error)
+
+// observe.TreeReading
+InstanceGone bool   // the instance directory does not exist
+ListFailure  string // "", "missing", "denied" or "failed"
+
+// observe.Snapshot
+Growth  Growth  // "", grew, same, first, unreadable
+Pending Pending // "", yes, no, unreadable
+
+// sources.JobBlock
+JobBlockRecord       JobBlock = "block"
+JobBlockStateBlocked JobBlock = "state-blocked"
+```
+
+The record's session line keeps its fields; `job_block` can carry the two new
+values, and the line's `watched` field is always true now.
+
+### Data Flow
+
+1. A niwa command or dispatch starts the observer when a marker exists (the
+   restart check, unchanged).
+2. `Run` takes the lifetime lock, lists the runner once, calls `FillIn`, and
+   writes a marker for each returned session that has none.
+3. Each pass reads markers, lists the runner, and per marker: a live row means
+   job state (hold and `Ask`), transcript size, and pending calls on a prompt
+   row; no live row means a tree query, which `cli` answers with removal's
+   reading plus `InstanceGone` and `ListFailure`.
+4. `Classify` returns class, reason and flag per session; the pass writes
+   changed lines and the pass line, then moves `last` and `sizes`.
+5. Finished and gone markers are removed; with none left, the observer writes
+   its final pass and exits.
 
 ## Implementation Approach
 
-Not written yet: a later /design phase replaces this line.
+### Phase 1: The false-wait rules
+
+Split the job state's hold, read `Ask` for every live row, add transcript size
+and pending calls to the snapshot, and apply R1 and R2 in `Classify`. Planted
+tests for every R1 row, the working-then-prompt case, each R2 trigger and the
+blocked-alone case.
+
+Deliverables:
+
+- `internal/observe/sources/jobstate.go` and its tests
+- `internal/observe/classify.go`, `watcher.go`, `reasons.go` and their tests
+
+### Phase 2: Only dispatched sessions
+
+Remove the undispatched path and its classes, update the tests and functional
+scenarios that asserted it, and regenerate the guide's tables.
+
+Deliverables:
+
+- `internal/observe/watcher.go`, `classify.go`, `classes.go`, `reasons.go`
+- `internal/observe/watcher_person_test.go`, `classes_test.go`,
+  `summary_test.go`, `lifecycle_test.go`
+- `test/functional/features/session-watcher-*.feature` where they assert it
+
+### Phase 3: Fill-in at start
+
+Add `Config.FillIn`, call it from `Run`, and implement `observerFillIn` in
+`cli`. Tests: two registered workspaces with live dispatched mappings and no
+markers; one with a marker already; a removed instance; a session the listing
+doesn't hold; an unparsable mapping; a missing workspace root; another origin;
+and a check that no program is started and no other niwa command reads a
+mapping.
+
+Deliverables:
+
+- `internal/observe/watcher.go` and tests
+- `internal/cli/observe.go` and tests
+
+### Phase 4: Exit without a process listing
+
+Add `InstanceGone` and `ListFailure`, read a gone instance's unreadable tree
+as quiet, and log failure kinds once. Tests for the two-session exit, a
+present directory, a directory gone with the runner still listing the session,
+both listings failing, and the once-per-kind log lines including a restart.
+
+Deliverables:
+
+- `internal/observe/classify.go`, `watcher.go` and tests
+- `internal/cli/observe.go` and tests
+
+### Phase 5: Documents and the plan checklist
+
+Update the session-watcher PRD, design and guide; restate step 7 of the plan
+and tick steps 4 to 7 with named tests.
+
+Deliverables:
+
+- `docs/prds/PRD-session-watcher.md`, `docs/designs/DESIGN-session-watcher.md`,
+  `docs/guides/session-watcher.md`, `docs/plans/PLAN-session-watcher.md`
 
 ## Security Considerations
 
@@ -156,4 +496,38 @@ Not written yet: a later /design phase replaces this line.
 
 ## Consequences
 
-Not written yet: a later /design phase replaces this line.
+### Positive
+
+- A flagged dispatched session is one a person needs to answer, so later work
+  can act on the flag.
+- Sessions dispatched before the observer started, or by an older niwa, are in
+  the record from the observer's first pass.
+- The record holds only dispatched work; a person's own sessions are never
+  read into it.
+- The observer exits on hosts without a usable process listing, and says once
+  why it couldn't list processes.
+
+### Negative
+
+- A session at a permission prompt when the observer starts reads can't tell
+  for one pass, and a real prompt in that case is flagged one pass (two
+  minutes by default) later than today.
+- Every pass stats every live session's transcript, one more file read per
+  session.
+- Filled-in markers for sessions with no lineage entry carry a stand-in
+  dispatch id.
+- A destroyed instance the runner still lists live keeps the observer running
+  while the process listing is unavailable.
+- Anyone who read the undispatched lines loses them.
+
+### Mitigations
+
+- The first-pass can't-tell carries its own reason, so a reader can tell it
+  from a real disagreement.
+- The stat is a single metadata call; no listing is added.
+- The watcher reads the dispatch id only to validate it; the stand-in is a
+  fixed, documented bare name.
+- The runner clears its own stale rows; the session reads can't tell with a
+  reason until it does.
+- Covering only dispatched sessions was decided before this work; the guide
+  and the session-watcher PRD say so.
