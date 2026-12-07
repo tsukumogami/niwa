@@ -135,11 +135,14 @@ func (c Config) withDefaults() Config {
 // keeps each watched session's transcript size as of its last recorded
 // pass, which a permission-prompt row's growth is read against.
 type Watcher struct {
-	cfg       Config
-	version   string
-	last      map[string]Reading
-	sizes     map[string]int64
-	reported  map[string]bool
+	cfg      Config
+	version  string
+	last     map[string]Reading
+	sizes    map[string]int64
+	reported map[string]bool
+	// faults holds each kind of listing fault already logged, keyed by the
+	// listing and the kind, so each is logged once per lifetime.
+	faults    map[string]bool
 	prunedDay string
 }
 
@@ -153,6 +156,7 @@ func NewWatcher(cfg Config, version string) *Watcher {
 		last:     map[string]Reading{},
 		sizes:    map[string]int64{},
 		reported: map[string]bool{},
+		faults:   map[string]bool{},
 	}
 }
 
@@ -204,7 +208,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	if len(markers) > 0 {
 		listing, listErr = w.cfg.Reader.List(ctx)
 		if listErr != nil {
-			fmt.Fprintf(w.cfg.Log, "niwa observe: the session listing couldn't be read: %v\n", listErr)
+			w.reportFault("session", runner.FaultKind(listErr), fmt.Sprintf("the session listing couldn't be read: %v", listErr))
 		}
 	}
 
@@ -265,7 +269,10 @@ func (w *Watcher) Pass(ctx context.Context) error {
 			continue
 		}
 		snaps[i].Tree = answered(trees[m.SessionID], snaps[i].Rows)
-		if NeedsStopSources(snaps[i].Rows, snaps[i].Tree.Tree) {
+		if kind := snaps[i].Tree.ListFailure; kind != "" {
+			w.reportFault("process", kind, fmt.Sprintf("the process listing couldn't be read (%s)", kind))
+		}
+		if NeedsStopSources(snaps[i].Rows, snaps[i].Tree) {
 			snaps[i].TurnEnd = w.readTurnEnd(m)
 			if id := snaps[i].Rows[0].ID; id != "" {
 				jobs[id] = true
@@ -274,7 +281,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	}
 	events, daemonErr := w.readDaemonEvents(jobs)
 	for i := range markers {
-		if snaps[i].ListingUnreadable || !NeedsStopSources(snaps[i].Rows, snaps[i].Tree.Tree) {
+		if snaps[i].ListingUnreadable || !NeedsStopSources(snaps[i].Rows, snaps[i].Tree) {
 			continue
 		}
 		if daemonErr != nil {
@@ -563,6 +570,19 @@ func (w *Watcher) readPending(m Marker, path string, pathErr error) Pending {
 		return PendingYes
 	}
 	return PendingNo
+}
+
+// reportFault writes msg to the log the first time the watcher sees a fault
+// of this kind on this listing ("session" or "process"), and never again for
+// the watcher's lifetime: a listing that fails every pass logs one line per
+// kind of fault, not one per pass.
+func (w *Watcher) reportFault(listing, kind, msg string) {
+	key := listing + "\x00" + kind
+	if w.faults[key] {
+		return
+	}
+	w.faults[key] = true
+	fmt.Fprintf(w.cfg.Log, "niwa observe: %s\n", msg)
 }
 
 // reportOnce writes msg to the log the first time the watcher sees it.

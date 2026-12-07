@@ -221,6 +221,17 @@ that a person can check against what the session did next.
   including the check that no process is still working in the unit's tree.
   The watcher reaches that test through the same niwa code removal runs, not
   through a copy of it and not by calling the tools underneath it directly.
+  When the process listing behind that check can't be read, a session whose
+  instance directory no longer exists and which the runner's listing holds
+  no live row for counts as having no process in its tree, since none can
+  work in a directory that is gone; every other part of the test still
+  applies. So the observer still lets go of such a session, removes its
+  marker and exits once none is left. A session whose instance still exists,
+  or that has a live row, isn't let go without a listing.
+- **R12a. Listing failures logged once.** A session listing or process
+  listing that fails is logged once per kind of fault for the observer's
+  lifetime, not once per pass. The kinds are missing (the program that lists
+  can't be found), denied (a permission error) and failed (anything else).
 - **R13. Would-have action.** For each session in each pass the record names
   the action the watcher would have taken if it acted, from a closed list the
   design fixes, with "leave alone" for can't tell and for every session

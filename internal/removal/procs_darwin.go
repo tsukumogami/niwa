@@ -46,7 +46,7 @@ var processStartTime = func(pid int) (time.Time, error) {
 // group so the context's end kills it and anything it started.
 func (e *Env) readProcesses(ctx context.Context) ([]Process, error) {
 	if e == nil || e.Lsof == "" {
-		return nil, errors.New("no lsof on the filtered PATH")
+		return nil, fmt.Errorf("no lsof on the filtered PATH (%w)", exec.ErrNotFound)
 	}
 	cmd := exec.CommandContext(ctx, e.Lsof, "-n", "-P", "-w", "-F", "0pRn")
 	cmd.Env = []string{"PATH=" + e.PATH, "LANG=C"}

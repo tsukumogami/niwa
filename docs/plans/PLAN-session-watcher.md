@@ -306,39 +306,39 @@ check. The watcher still acts on no session.
 
 **Acceptance Criteria**:
 
-- [ ] After the watcher is killed, the next niwa command of any kind (`niwa
+- [x] After the watcher is killed, the next niwa command of any kind (`niwa
   list` in the check) that finds a watched-session marker and no lock holder
   prints one line saying it started the session watcher again, and exactly
   one `niwa observe run` process then holds the lock.
-- [ ] While a live process holds the lifetime lock, a niwa command starts no
+- [x] While a live process holds the lifetime lock, a niwa command starts no
   watcher and prints nothing about one. With no marker under
   `~/.niwa/observer/watched/` it starts none, prints nothing and doesn't open
   the lock file, so the check costs a command one directory read; a benchmark
   of the check with no marker and with a live watcher reports its time per
   command.
-- [ ] A command that starts a watcher writes `~/.niwa/observer/spawned`, and
+- [x] A command that starts a watcher writes `~/.niwa/observer/spawned`, and
   while that file is under 60 seconds old and the lock is free no command
   starts another. A file older than that, or one whose time can't be read, is
   ignored. A watcher deletes it, and any `exiting` flag, once it holds the
   lock.
-- [ ] A watcher whose pass leaves no marker writes `~/.niwa/observer/exiting`,
+- [x] A watcher whose pass leaves no marker writes `~/.niwa/observer/exiting`,
   reads the watched directory once more, records a final pass (a pass line
   with `"final": true`) and exits 0, which releases the lock. When that rescan
   finds a marker it removes the flag, records no final pass and keeps
   watching, so a final pass line is always the record's last. A marker file the
   watcher can't use still counts as a marker, for the watcher and for the
   check alike, so the two never disagree about whether a watcher is needed.
-- [ ] A command or dispatch that finds the lock held with the `exiting` flag
+- [x] A command or dispatch that finds the lock held with the `exiting` flag
   set starts a watcher, which waits for the lock and takes over once the
   exiting one is gone. A dispatch after a watcher exited starts a new one.
-- [ ] The restarted watcher runs with `~/.niwa/observer` as its working
+- [x] The restarted watcher runs with `~/.niwa/observer` as its working
   directory and holds nothing open in the workspace, the instance or the jobs
   directory, even when the command that started it ran inside an instance, so
   reap's tree guard (a live process whose working directory or an open file
   lies in the instance) never matches it. Reap's unit tests and
   `reap-*.feature` scenarios pass with no test file changed, and step 1's
   import test and the runner's exec allowlist pass with no edit.
-- [ ] `niwa observe run` never runs the check, since a watcher waiting for
+- [x] `niwa observe run` never runs the check, since a watcher waiting for
   the lock would otherwise start a copy of itself.
 
 **Check**: Run `go test ./internal/observe/... ./internal/cli/...` and see
@@ -386,16 +386,16 @@ filter.
 
 **Acceptance Criteria**:
 
-- [ ] A day file older than thirty days is deleted at the next prune, and a
+- [x] A day file older than thirty days is deleted at the next prune, and a
   file inside the window is kept.
-- [ ] With the record over 64 MiB, a prune compacts the oldest day files
+- [x] With the record over 64 MiB, a prune compacts the oldest day files
   until the total is under the bound. A compacted file holds every session
   line it held before, in order, and no pass line, so the stops the summary
   counts from it are unchanged (a test counts them before and after).
-- [ ] A torn last line is never rewritten by compaction: the compacted file
+- [x] A torn last line is never rewritten by compaction: the compacted file
   holds only the valid lines, and a file whose temporary copy can't be
   written is left as it was, with the reason in the watcher's own log.
-- [ ] `niwa observe log --since <time> --until <time>` prints only the pass
+- [x] `niwa observe log --since <time> --until <time>` prints only the pass
   entries in that span, and combines with `--session`. A time that doesn't
   parse is refused with a message naming the accepted forms (RFC 3339, or
   a date).
@@ -438,33 +438,33 @@ unseen (PRD R26).
 
 **Acceptance Criteria**:
 
-- [ ] `niwa observe correct` on a recorded stop appends one correction line
+- [x] `niwa observe correct` on a recorded stop appends one correction line
   naming the session, the stop's time, the recorded class, the corrected
   class and the note when one is given. The same command on a time that
   isn't a stop of that session, with an unknown class, or with a note over
   1024 bytes, is refused, and nothing is written.
-- [ ] `niwa observe plant` appends one planted line; the summary lists the
+- [x] `niwa observe plant` appends one planted line; the summary lists the
   case with the class it should get and the class it got.
-- [ ] A planted case with no stop recorded (its stop not yet happened, a
+- [x] A planted case with no stop recorded (its stop not yet happened, a
   mistyped id, or a session niwa didn't dispatch) is listed as not judged
   and fails the planted condition; it is never counted as right.
-- [ ] A functional scenario plants the known cases on a test host (the
+- [x] A functional scenario plants the known cases on a test host (the
   design's Phase 5): dispatched sessions with the fake `claude` are driven
   into a permission prompt, a question dialog, a usage-limit stop, a
   deliberate stop and a clean finish, each is planted with the class it
   should get, and the summary scores every one right and the planted
   condition passing; a case planted on a session with no stop then shows as
   not judged and the condition fails.
-- [ ] The summary counts a stop once per leaving of working, under the class
+- [x] The summary counts a stop once per leaving of working, under the class
   of its first line, can't tell included. A `listing-unreadable` line
   neither starts nor ends a stop, and sessions niwa didn't dispatch count
   toward none.
-- [ ] The summary's four conditions read: at least 200 stops; every planted
+- [x] The summary's four conditions read: at least 200 stops; every planted
   case classed as planted; fewer than 1 in 100 stops corrected; no more
   than 1 in 5 stops can't tell. Each prints pass or fail, and the record
   passes only when all four do. A test builds records on each side of each
   boundary.
-- [ ] No code under `internal/observe` that the watcher's pass runs opens
+- [x] No code under `internal/observe` that the watcher's pass runs opens
   `corrections.jsonl` or `planted.jsonl` for writing (the import test's
   allowlist stays as it is).
 
@@ -511,15 +511,15 @@ nothing, and a session without a marker never keeps it running.
   a permission prompt" and carries `waiting_on_person: true`. An idle
   dispatched row whose job state reads blocked or needs keeps its turn-ended
   class and carries the flag; the flag's flip alone writes a line.
-- [ ] A dispatched session the listing holds more than one row for stays
+- [x] A dispatched session the listing holds more than one row for stays
   can't tell with reason `duplicate-rows`, and carries the flag when any of
   its live rows waits on a person.
-- [ ] An unreadable job state sets no flag and turns no class the listing
+- [x] An unreadable job state sets no flag and turns no class the listing
   settled into can't tell.
 - [ ] With the listing unreadable, a pass records every session whose last
   line said it waited on a person as can't tell with reason
   `listing-unreadable`, beside the watched sessions.
-- [ ] A watcher whose only listed sessions have no marker exits as before,
+- [x] A watcher whose only listed sessions have no marker exits as before,
   and a pass records nothing for a session without a marker that doesn't
   wait. A session without a marker that still waits on a person doesn't
   keep the watcher running once the last dispatched session's marker is

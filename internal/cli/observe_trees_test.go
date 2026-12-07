@@ -2,10 +2,14 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -248,6 +252,101 @@ func TestObserverChecksARowsPIDAgainstTheListing(t *testing.T) {
 	}
 	if r := got[markers[1].SessionID]; r.Class != observe.ClassProcessDied || r.Reason != observe.ReasonPIDGone {
 		t.Fatalf("missing pid reading %+v, want process died", r)
+	}
+}
+
+// TestObserverLetsGoOfAGoneInstanceWithNoProcessListing runs a pass through
+// the real hook with the process listing failing because its program can't
+// be found. A session with no row whose instance was removed is recorded
+// gone, and a done row whose instance was removed is recorded finished, both
+// losing their markers. A done row whose instance still exists keeps its
+// tree unreadable, and a session with no row that removal still finds live
+// stays can't tell; both keep their markers.
+func TestObserverLetsGoOfAGoneInstanceWithNoProcessListing(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	markers, listing := stoppedSessions(t, home, 4)
+	// Sessions 0 and 3 have no row; 3 still has a live job entry.
+	listing.Rows = []runner.Row{listing.Rows[1], listing.Rows[2]}
+	writeJobStateFile(t, jobsDirUnder(home), markers[3].SessionID[:8], markers[3].SessionID, markers[3].Instance, nil)
+	for _, i := range []int{0, 1, 3} {
+		if err := os.RemoveAll(markers[i].Instance); err != nil {
+			t.Fatal(err)
+		}
+	}
+	countListings(t, func() *removal.Listing {
+		return &removal.Listing{Err: fmt.Errorf("no lsof on the filtered PATH (%w)", exec.ErrNotFound)}
+	})
+	var log strings.Builder
+	cfg := observerConfig(home, "", &log)
+	cfg.Reader = listingRunner{listing}
+	w := observe.NewWatcher(cfg, "2.1.332 (Claude Code)")
+	for range 3 {
+		if err := w.Pass(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := readingsOf(t, home)
+	if r := got[markers[0].SessionID]; r.Class != observe.ClassGone || r.Reason != observe.ReasonInstanceGone || !r.Sources.InstanceGone {
+		t.Fatalf("no-row session with its instance gone: %+v, want gone, instance-gone", r)
+	}
+	if r := got[markers[1].SessionID]; r.Class != observe.ClassFinished || r.Reason != observe.ReasonDoneQuietTree {
+		t.Fatalf("done session with its instance gone: %+v, want finished", r)
+	}
+	if r := got[markers[2].SessionID]; r.Class != observe.ClassCantTell || r.Reason != observe.ReasonTreeUnreadable || r.Sources.InstanceGone {
+		t.Fatalf("done session with its instance present: %+v, want can't tell, tree-unreadable", r)
+	}
+	if r := got[markers[3].SessionID]; r.Class != observe.ClassCantTell || r.Reason != observe.ReasonNoRowLive {
+		t.Fatalf("live session with its instance gone: %+v, want can't tell, no-row-live", r)
+	}
+	left, _ := observe.ReadMarkers(hostdir.ObserverWatchedDir(home))
+	if len(left) != 2 || left[0].SessionID != markers[2].SessionID || left[1].SessionID != markers[3].SessionID {
+		t.Fatalf("markers = %+v, want the present-instance and live sessions'", left)
+	}
+	if n := strings.Count(log.String(), "the process listing couldn't be read (missing)"); n != 1 {
+		t.Fatalf("three passes with a missing lister logged %d lines, want 1: %q", n, log.String())
+	}
+}
+
+func TestObserveListFailureKinds(t *testing.T) {
+	for name, tc := range map[string]struct {
+		procs *removal.Listing
+		want  string
+	}{
+		"read":                {&removal.Listing{}, ""},
+		"no listing":          {nil, runner.FaultFailed},
+		"lsof not on PATH":    {&removal.Listing{Err: fmt.Errorf("no lsof on the filtered PATH (%w)", exec.ErrNotFound)}, runner.FaultMissing},
+		"exec not found":      {&removal.Listing{Err: &exec.Error{Name: "lsof", Err: exec.ErrNotFound}}, runner.FaultMissing},
+		"file missing":        {&removal.Listing{Err: fmt.Errorf("reading the system statistics: %w", &fs.PathError{Op: "open", Path: "/proc/stat", Err: fs.ErrNotExist})}, runner.FaultMissing},
+		"permission":          {&removal.Listing{Err: fmt.Errorf("reading the system statistics: %w", &fs.PathError{Op: "open", Path: "/proc/stat", Err: fs.ErrPermission})}, runner.FaultDenied},
+		"anything else":       {&removal.Listing{Err: io.ErrUnexpectedEOF}, runner.FaultFailed},
+		"a timeout":           {&removal.Listing{Err: context.DeadlineExceeded}, runner.FaultFailed},
+		"text says not found": {&removal.Listing{Err: errors.New("executable file not found in $PATH")}, runner.FaultFailed},
+	} {
+		if got := observeListFailure(tc.procs); got != tc.want {
+			t.Errorf("%s: observeListFailure = %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+func TestInstanceGone(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(filepath.Join(dir, "nowhere"), link); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		path string
+		want bool
+	}{
+		"present":                    {dir, false},
+		"removed":                    {filepath.Join(dir, "removed"), true},
+		"empty path":                 {"", false},
+		"a link to nothing is there": {link, false},
+	} {
+		if got := instanceGone(tc.path); got != tc.want {
+			t.Errorf("%s: instanceGone = %v, want %v", name, got, tc.want)
+		}
 	}
 }
 

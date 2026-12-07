@@ -49,6 +49,19 @@ var classifyCases = map[string]classifyCase{
 	"no row, gone, tree unread": {Snapshot{Session: sessA, Tree: TreeReading{Liveness: LivenessGone}}, ClassCantTell, ReasonTreeUnreadable},
 	"no row, nothing read":      {Snapshot{Session: sessA}, ClassCantTell, ReasonLivenessUnreadable},
 
+	// No process listing, but the instance directory is gone: the tree
+	// reads quiet for a session with no live row.
+	"no row, gone, unreadable tree, instance gone": {Snapshot{Session: sessA, Tree: TreeReading{Tree: TreeUnreadable, Liveness: LivenessGone, InstanceGone: true, ListFailure: "missing"}},
+		ClassGone, ReasonInstanceGone},
+	"no row, live, unreadable tree, instance gone": {Snapshot{Session: sessA, Tree: TreeReading{Tree: TreeUnreadable, Liveness: LivenessLive, InstanceGone: true}},
+		ClassCantTell, ReasonNoRowLive},
+	"no row, gone, busy tree, instance gone": {Snapshot{Session: sessA, Tree: TreeReading{Tree: TreeBusy, Liveness: LivenessGone, InstanceGone: true}},
+		ClassCantTell, ReasonTreeBusy},
+	"done, unreadable tree, instance gone": {Snapshot{Session: sessA, Rows: one(row(0, "", "done")), Tree: TreeReading{Tree: TreeUnreadable, InstanceGone: true, ListFailure: "failed"}, TurnEnd: sources.TurnEndClean},
+		ClassFinished, ReasonDoneQuietTree},
+	"done with a pid, unreadable tree, instance gone": {Snapshot{Session: sessA, Rows: one(row(4242, "", "done")), Tree: TreeReading{Tree: TreeUnreadable, Process: ProcessUnreadable, InstanceGone: true}, TurnEnd: sources.TurnEndClean},
+		ClassCantTell, ReasonProcessUnreadable},
+
 	// A live process.
 	"busy live row":                {Snapshot{Session: sessA, Rows: one(row(4242, "busy", "working"))}, ClassWorking, ReasonBusyLivePID},
 	"busy, any state":              {Snapshot{Session: sessA, Rows: one(row(4242, "busy", "done"))}, ClassWorking, ReasonBusyLivePID},

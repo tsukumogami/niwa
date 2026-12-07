@@ -9,6 +9,7 @@ const (
 	ReasonDuplicateRows             = "duplicate-rows"
 	ReasonUnusableField             = "unusable-field"
 	ReasonRemovalGone               = "removal-gone"
+	ReasonInstanceGone              = "instance-gone"
 	ReasonNoRowLive                 = "no-row-live"
 	ReasonLivenessUnreadable        = "liveness-unreadable"
 	ReasonBusyLivePID               = "busy-live-pid"
@@ -61,6 +62,7 @@ var reasonTable = []reasonRow{
 	{ReasonDuplicateRows, ClassCantTell, "the listing holds more than one row for the session"},
 	{ReasonUnusableField, ClassCantTell, "the row carried a value too long or odd to be one the watcher knows"},
 	{ReasonRemovalGone, ClassGone, "no row, removal's verdict is gone (no job entry and nothing rooted in the instance), and the tree is quiet"},
+	{ReasonInstanceGone, ClassGone, "no row, removal's verdict is gone, and the process listing couldn't be read but the instance directory no longer exists, so no process can be working in it"},
 	{ReasonNoRowLive, ClassCantTell, "no row, but removal finds the session live: the sources disagree"},
 	{ReasonLivenessUnreadable, ClassCantTell, "no row, and removal reached no verdict on the session"},
 	{ReasonBusyLivePID, ClassWorking, "a live process the runner reports busy"},

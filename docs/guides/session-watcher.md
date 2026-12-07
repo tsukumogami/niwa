@@ -190,6 +190,18 @@ The watcher reads, for each watched session:
   process listing per pass) and, for a session with no row at all, the same
   gone or live verdict the reap acts on. A row's pid is looked up in that
   same listing. The watcher never asks removal twice for one session.
+  Beside it, the watcher looks at whether the session's instance directory
+  still exists, without following a symlink or opening anything inside it.
+- **No process listing.** When the process listing can't be read (on a
+  host whose `PATH` hides `lsof`, say), the tree is unreadable. A session
+  whose instance directory is gone and which has no live row still reads
+  its tree as quiet, since no process can work in a directory that doesn't
+  exist, and every other check still runs: with no row and removal's gone
+  verdict it is recorded gone (`instance-gone`), and a done row with a clean
+  turn end is recorded finished. Its marker goes, and when it was the last
+  one the observer exits. A session whose instance still exists keeps its
+  tree unreadable (`tree-unreadable`) and its marker, and so does one
+  removal still finds live.
 - **The transcript tail**, for a stopped row with a quiet tree. The last
   64 KiB is read for how the last turn ended: cleanly, or on the runner's
   `rate_limit`, `server_error`, `invalid_request` or
@@ -222,6 +234,13 @@ that pass, and the pass line says `unreadable: true`.
 A can't tell session keeps its marker and is read again next pass. Finished
 and gone sessions lose their marker once their line is on the record.
 
+A listing that fails is logged once per kind of fault for the observer's
+lifetime, not once per pass. The kinds are `missing` (the program that
+lists can't be found), `denied` (a permission error) and `failed`
+(anything else), counted apart for the session listing and the process
+listing. A session listing that fails every pass for the same reason logs
+one line, and so does a process listing.
+
 ## The reasons
 
 In the order the classifier checks them:
@@ -233,6 +252,7 @@ In the order the classifier checks them:
 | `duplicate-rows` | can't tell | the listing holds more than one row for the session |
 | `unusable-field` | can't tell | the row carried a value too long or odd to be one the watcher knows |
 | `removal-gone` | gone | no row, removal's verdict is gone (no job entry and nothing rooted in the instance), and the tree is quiet |
+| `instance-gone` | gone | no row, removal's verdict is gone, and the process listing couldn't be read but the instance directory no longer exists, so no process can be working in it |
 | `no-row-live` | can't tell | no row, but removal finds the session live: the sources disagree |
 | `liveness-unreadable` | can't tell | no row, and removal reached no verdict on the session |
 | `busy-live-pid` | working | a live process the runner reports busy |

@@ -127,10 +127,18 @@ const (
 
 // TreeReading is the one reading per session the Trees hook returns, all of
 // it from one removal.ReadLiveness call and the pass's one process listing.
+//
+// InstanceGone is set when the session's instance directory doesn't exist,
+// read apart from the process listing, so it holds when the listing failed.
+// ListFailure is the kind of fault that made the process listing unreadable
+// (runner.FaultMissing, runner.FaultDenied or runner.FaultFailed), empty
+// when the listing was read.
 type TreeReading struct {
-	Tree     Tree
-	Liveness Liveness
-	Process  Process
+	Tree         Tree
+	Liveness     Liveness
+	Process      Process
+	InstanceGone bool
+	ListFailure  string
 }
 
 // Sources are the source values that decided a reading, kept in the record so
@@ -153,6 +161,10 @@ type Sources struct {
 	TurnEnd    sources.TurnEnd     `json:"turnEnd,omitempty"`
 	Ask        sources.Ask         `json:"ask,omitempty"`
 	JobBlock   sources.JobBlock    `json:"job_block,omitempty"`
+	// InstanceGone is set when the tree was unreadable but the instance
+	// directory doesn't exist and the session has no live row, so the tree
+	// was read as quiet (readsQuiet).
+	InstanceGone bool `json:"instanceGone,omitempty"`
 }
 
 // Reading is one session's class at one pass, with why and what acting work
@@ -269,10 +281,38 @@ func NeedsTree(rows []runner.Row) bool {
 }
 
 // NeedsStopSources reports whether a pass has to read the transcript and the
-// daemon log for a session, given its rows and tree: one row with no live
-// process and a quiet tree, the row Classify reads them for.
-func NeedsStopSources(rows []runner.Row, tree Tree) bool {
-	return len(rows) == 1 && NeedsTree(rows) && tree == TreeQuiet
+// daemon log for a session, given its rows and removal's reading: one row
+// with no live process and a tree that reads quiet, the row Classify reads
+// them for.
+func NeedsStopSources(rows []runner.Row, tree TreeReading) bool {
+	return len(rows) == 1 && NeedsTree(rows) && readsQuiet(rows, tree)
+}
+
+// readsQuiet reports whether a session's tree reads quiet: the listing found
+// no process in the instance, or the listing couldn't be read while the
+// instance directory doesn't exist and the session has no live row. No
+// process can have its working directory in a directory that is gone, so a
+// gone instance needs no listing to be quiet. A live row still says the
+// session runs, and keeps an unreadable tree unreadable.
+func readsQuiet(rows []runner.Row, tree TreeReading) bool {
+	switch {
+	case tree.Tree == TreeQuiet:
+		return true
+	case tree.Tree != TreeUnreadable || !tree.InstanceGone:
+		return false
+	}
+	for _, row := range rows {
+		if live(row) {
+			return false
+		}
+	}
+	return true
+}
+
+// treeQuiet is readsQuiet over the sources a reading recorded: Classify sets
+// InstanceGone in them only where readsQuiet held for a gone instance.
+func treeQuiet(src Sources) bool {
+	return src.Tree == TreeQuiet || (src.Tree == TreeUnreadable && src.InstanceGone)
 }
 
 // NeedsJob reports whether a pass has to read the job state for a watched
@@ -319,7 +359,9 @@ func NeedsPending(rows []runner.Row) bool {
 // permission prompt is checked against the transcript (promptVerdict). A
 // row with no live process needs a quiet tree and is read from the daemon
 // log, the transcript's last turn and the row's state, in the order
-// stopped gives.
+// stopped gives. A tree is quiet when the process listing found no process
+// in the instance, or when the listing couldn't be read but the instance
+// directory is gone and the session has no live row (readsQuiet).
 //
 // A live row's reading also carries the waiting-on-a-person flag and the job
 // state's hold and open question it was read from, and so does a session
@@ -353,7 +395,8 @@ func Classify(s Snapshot) Reading {
 		return r
 	default:
 		src.Tree, src.Process = s.Tree.Tree, s.Tree.Process
-		if src.Tree == TreeQuiet {
+		src.InstanceGone = src.Tree == TreeUnreadable && readsQuiet(s.Rows, s.Tree)
+		if treeQuiet(src) {
 			src.Daemon, src.TurnEnd = s.Daemon, s.TurnEnd
 		}
 		return stopped(row, src)
@@ -364,6 +407,7 @@ func Classify(s Snapshot) Reading {
 // verdict and tree.
 func noRow(s Snapshot) Reading {
 	src := Sources{Liveness: s.Tree.Liveness, Tree: s.Tree.Tree}
+	src.InstanceGone = src.Tree == TreeUnreadable && readsQuiet(nil, s.Tree)
 	switch {
 	case src.Liveness == LivenessLive:
 		return cantTell(ReasonNoRowLive, src)
@@ -371,8 +415,10 @@ func noRow(s Snapshot) Reading {
 		return cantTell(ReasonLivenessUnreadable, src)
 	case src.Tree == TreeBusy:
 		return cantTell(ReasonTreeBusy, src)
-	case src.Tree != TreeQuiet:
+	case !treeQuiet(src):
 		return cantTell(ReasonTreeUnreadable, src)
+	case src.InstanceGone:
+		return reading(ClassGone, ReasonInstanceGone, src)
 	default:
 		return reading(ClassGone, ReasonRemovalGone, src)
 	}
@@ -432,7 +478,7 @@ func stopped(row runner.Row, src Sources) Reading {
 	switch {
 	case src.Tree == TreeBusy:
 		return cantTell(ReasonTreeBusy, src)
-	case src.Tree != TreeQuiet:
+	case !treeQuiet(src):
 		return cantTell(ReasonTreeUnreadable, src)
 	case row.Status != "":
 		return cantTell(ReasonStatusNoPID, src)

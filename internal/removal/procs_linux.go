@@ -15,7 +15,7 @@ const linuxTicksPerSec = 100
 func (e *Env) readProcesses(ctx context.Context) ([]Process, error) {
 	stat, err := os.ReadFile("/proc/stat")
 	if err != nil {
-		return nil, fmt.Errorf("reading the system statistics: %v", err)
+		return nil, fmt.Errorf("reading the system statistics: %w", err)
 	}
 	boot, err := parseBootTime(stat)
 	if err != nil {

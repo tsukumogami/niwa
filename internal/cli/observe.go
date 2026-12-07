@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -522,6 +523,12 @@ func lineageDispatchIDs(root string) map[string]string {
 // its tree. Whether a row's pid lives is read from the same listing, so the
 // pass still takes one listing and calls removal once per session.
 //
+// Each reading also says whether the session's instance directory is gone,
+// from an Lstat of its path that never follows a symlink and opens nothing
+// inside it, and, when the listing failed, which kind of fault it was
+// (observeListFailure), so the watcher can let go of a gone instance's
+// session without a listing and log each kind of fault once.
+//
 // The listing's environment resolves PATH and lsof only, filtered against
 // the watcher's own directory as the runner's binary is. Every watched
 // session is one niwa dispatched to Claude Code, since dispatch hands no
@@ -533,6 +540,7 @@ func observerTrees(home, pathEnv string) func(context.Context, []observe.TreeQue
 		}
 		procs := listProcessesFunc(ctx, removal.NewProcessEnv(pathEnv, hostdir.ObserverDir(home)))
 		env := livenessEnv(jobsDirUnder(home), time.Now())
+		failure := observeListFailure(procs)
 		out := make(map[string]observe.TreeReading, len(queries))
 		for _, q := range queries {
 			r := removal.ReadLiveness(ctx, env, removal.LivenessUnit{
@@ -541,12 +549,40 @@ func observerTrees(home, pathEnv string) func(context.Context, []observe.TreeQue
 				InstancePath: q.Instance,
 			}, procs)
 			out[q.Session] = observe.TreeReading{
-				Tree:     observeTree(r.Tree),
-				Liveness: observeLiveness(r.Liveness),
-				Process:  observeProcess(procs, q.PID),
+				Tree:         observeTree(r.Tree),
+				Liveness:     observeLiveness(r.Liveness),
+				Process:      observeProcess(procs, q.PID),
+				InstanceGone: instanceGone(q.Instance),
+				ListFailure:  failure,
 			}
 		}
 		return out
+	}
+}
+
+// instanceGone reports whether the instance directory at path doesn't exist.
+// An empty path, or an Lstat that fails any other way, is not gone: only a
+// missing directory lets the watcher read a tree without a listing.
+func instanceGone(path string) bool {
+	if path == "" {
+		return false
+	}
+	_, err := os.Lstat(path)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// observeListFailure is the kind of fault behind a failed process listing:
+// missing when the program can't be found, denied on a permission error,
+// failed otherwise, and "" when the listing was read. No listing at all is
+// failed.
+func observeListFailure(procs *removal.Listing) string {
+	switch {
+	case procs == nil:
+		return runner.FaultFailed
+	case procs.Err == nil:
+		return ""
+	default:
+		return runner.FaultKind(procs.Err)
 	}
 }
 

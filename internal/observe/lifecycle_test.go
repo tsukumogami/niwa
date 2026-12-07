@@ -396,6 +396,174 @@ func TestRunStaysForAMarkerItCantUse(t *testing.T) {
 	}
 }
 
+// noListingTrees answers every query the way the cli supplier does when the
+// process listing fails: an unreadable tree, a listing failure of kind
+// missing, the given verdict, and InstanceGone from an Lstat of the
+// instance path.
+func noListingTrees(verdict Liveness) func(context.Context, []TreeQuery) map[string]TreeReading {
+	return func(_ context.Context, qs []TreeQuery) map[string]TreeReading {
+		out := map[string]TreeReading{}
+		for _, q := range qs {
+			_, err := os.Lstat(q.Instance)
+			out[q.Session] = TreeReading{
+				Tree:         TreeUnreadable,
+				Liveness:     verdict,
+				InstanceGone: errors.Is(err, os.ErrNotExist),
+				ListFailure:  runner.FaultMissing,
+			}
+		}
+		return out
+	}
+}
+
+// watchedWithInstance is a home watching session, whose marker names
+// instance as the session's instance directory.
+func watchedWithInstance(t *testing.T, session, instance string) string {
+	t.Helper()
+	home := testHome(t)
+	m := testMarker(session)
+	m.Instance = instance
+	if err := WriteMarker(hostdir.ObserverWatchedDir(home), m); err != nil {
+		t.Fatal(err)
+	}
+	return home
+}
+
+func waitDone(t *testing.T, done <-chan error) {
+	t.Helper()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the watcher didn't end once its last session's instance was gone")
+	}
+}
+
+// TestRunEndsWithNoProcessListingOnceTheInstanceIsGone runs the watcher with
+// the process listing failing every pass. The one marked session's instance
+// directory was removed and the runner lists no row for it, so its tree
+// reads quiet: it is recorded gone, its marker goes, and the watcher writes
+// the exiting flag and ends with a final line.
+func TestRunEndsWithNoProcessListingOnceTheInstanceIsGone(t *testing.T) {
+	inst := filepath.Join(t.TempDir(), "inst-1")
+	if err := os.Mkdir(inst, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	home := watchedWithInstance(t, sessA, inst)
+	if err := os.Remove(inst); err != nil {
+		t.Fatal(err)
+	}
+	done, _ := runUntil(t, Config{Home: home, Reader: &fakeReader{}, PID: 9, Trees: noListingTrees(LivenessGone), Interval: time.Hour, LockWait: 100 * time.Millisecond})
+	waitDone(t, done)
+	lines := recordLines(t, home)
+	if len(lines) != 3 || lines[0]["class"] != string(ClassGone) || lines[0]["reason"] != ReasonInstanceGone || lines[2]["final"] != true {
+		t.Fatalf("record = %v, want the gone line, its pass line and a final pass line", lines)
+	}
+	src := lines[0]["sources"].(map[string]any)
+	if src["tree"] != string(TreeUnreadable) || src["instanceGone"] != true {
+		t.Fatalf("sources = %v, want the unreadable tree and the gone instance it was read quiet from", src)
+	}
+	if has, _ := HasMarkers(hostdir.ObserverWatchedDir(home)); has {
+		t.Fatal("the gone session's marker is still there")
+	}
+	if _, err := os.Lstat(hostdir.ObserverExitingPath(home)); err != nil {
+		t.Fatalf("no exiting flag after the watcher ended: %v", err)
+	}
+}
+
+// TestPassWithNoProcessListingKeepsWhatItCantLetGo runs one pass with the
+// process listing failing over three sessions it can't let go of: one whose
+// instance still exists keeps its tree unreadable, one removal still finds
+// live and one with a live row stay as they were, and every marker stays.
+func TestPassWithNoProcessListingKeepsWhatItCantLetGo(t *testing.T) {
+	present := t.TempDir()
+	cases := []struct {
+		name     string
+		instance string
+		verdict  Liveness
+		rows     []runner.Row
+		reason   string
+	}{
+		{"instance present", present, LivenessGone, nil, ReasonTreeUnreadable},
+		{"removal live, instance gone", "/ws/gone-inst", LivenessLive, nil, ReasonNoRowLive},
+		{"live row, instance gone", "/ws/gone-inst", LivenessGone, []runner.Row{busy(sessA, "aaaaaaaa")}, ReasonBusyLivePID},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			home := watchedWithInstance(t, sessA, tc.instance)
+			w := NewWatcher(Config{Home: home, Reader: &fakeReader{listing: runner.Listing{Rows: tc.rows}}, PID: 9,
+				Now: (&fakeClock{t: time.Now()}).now, Trees: noListingTrees(tc.verdict)}, "v")
+			if err := w.Pass(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			lines := recordLines(t, home)
+			if len(lines) != 2 || lines[0]["reason"] != tc.reason {
+				t.Fatalf("record = %v, want one line with reason %s", lines, tc.reason)
+			}
+			if c := lines[0]["class"]; c == string(ClassGone) || c == string(ClassFinished) {
+				t.Fatalf("class = %v, want the session kept", c)
+			}
+			if has, _ := HasMarkers(hostdir.ObserverWatchedDir(home)); !has {
+				t.Fatal("the marker went")
+			}
+		})
+	}
+}
+
+// TestRunLetsGoOfAFilledInSessionWhoseInstanceGoes fills in a session at
+// start-up whose instance exists, with the process listing failing: it is
+// kept while the instance is there and, once the instance is removed, is
+// recorded gone, its marker removed, and the watcher ends, as for a session
+// whose marker dispatch wrote.
+func TestRunLetsGoOfAFilledInSessionWhoseInstanceGoes(t *testing.T) {
+	inst := filepath.Join(t.TempDir(), "inst-2")
+	if err := os.Mkdir(inst, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	home := testHome(t)
+	r := &fakeReader{listing: runner.Listing{Rows: []runner.Row{busy(sessB, "bbbbbbbb")}}}
+	m := testMarker(sessB)
+	m.DispatchID, m.Instance = "fill-in", inst
+	f := &fakeFillIn{reader: r, markers: []Marker{m}}
+	done, _ := runUntil(t, Config{Home: home, Reader: r, PID: 9, FillIn: f.fill, Trees: noListingTrees(LivenessGone), Interval: 20 * time.Millisecond, LockWait: 100 * time.Millisecond})
+	waitPasses(t, home, 1)
+	// The session's process ends and the listing drops its row: its tree
+	// is unreadable while the instance exists.
+	r.set(runner.Listing{}, nil)
+	deadline := time.Now().Add(10 * time.Second)
+	for !hasReason(recordLines(t, home), ReasonTreeUnreadable) {
+		if time.Now().After(deadline) {
+			t.Fatalf("no tree-unreadable line while the instance exists: %v", recordLines(t, home))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if has, _ := HasMarkers(hostdir.ObserverWatchedDir(home)); !has {
+		t.Fatal("the filled-in marker went while its instance existed")
+	}
+	if err := os.Remove(inst); err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, done)
+	lines := recordLines(t, home)
+	if !hasReason(lines, ReasonInstanceGone) || finalLines(lines) != 1 {
+		t.Fatalf("record = %v, want an instance-gone line and a final line", lines)
+	}
+	if has, _ := HasMarkers(hostdir.ObserverWatchedDir(home)); has {
+		t.Fatal("the filled-in session's marker is still there")
+	}
+}
+
+func hasReason(lines []map[string]any, reason string) bool {
+	for _, l := range lines {
+		if l["kind"] == kindSession && l["reason"] == reason {
+			return true
+		}
+	}
+	return false
+}
+
 // BenchmarkWatcherNeededWithNoMarker is the cost every niwa command pays on a
 // host with nothing watched.
 func BenchmarkWatcherNeededWithNoMarker(b *testing.B) {

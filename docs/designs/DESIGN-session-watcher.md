@@ -240,7 +240,7 @@ one `state.json` holds (every row of a 97-row capture matched), so
 | stopped on purpose | no live pid, `state` stopped, the daemon log settles the job killed, no error line ends the transcript, quiet tree |
 | retired by the runner | no live pid, the daemon log retires the job (for a reason other than its having settled) and then settles it done, quiet tree |
 | process died | the row's pid is no longer a live process, or the daemon log settles the job as crashed, quiet tree |
-| gone | no row, no job entry, and removal's verdict is gone, quiet tree |
+| gone | no row, no job entry, and removal's verdict is gone, quiet tree (or, with no process listing, an instance directory that no longer exists) |
 | can't tell | anything else, including sources that disagree, an unknown value, an unreadable source, or a busy tree |
 
 The daemon log's own words don't map one to one onto these stops, which is
@@ -263,7 +263,33 @@ reading gives is listed with the class table in the session watcher guide.
 
 Every class that says the session's process is gone needs removal's quiet
 tree verdict (Decision 4). A worker stopped with its test run still going is
-recorded as can't tell with reason `tree-busy`, never as finished. An
+recorded as can't tell with reason `tree-busy`, never as finished.
+
+A process listing that can't be read (#660: `lsof` hidden by a `PATH`
+without `/usr/sbin`) leaves the tree unreadable, which on its own would keep
+every session from being let go and the observer from ever exiting. So the
+tree reading also says whether the instance directory exists: package
+`cli`'s `Trees` supplier sets `TreeReading.InstanceGone` from an `os.Lstat`
+of the marker's instance path that reports it doesn't exist, and
+`ListFailure` to the kind of fault behind the failed listing (`missing`,
+`denied` or `failed`). `Classify` reads an unreadable tree as quiet when
+`InstanceGone` is set and the session has no live row, since no process can
+work in a directory that is gone; every check after the tree (removal's
+verdict, the pid, the daemon log, the transcript's end) still runs. A
+session with no row and removal's gone verdict is then recorded gone with
+reason `instance-gone`, its sources carrying `instanceGone: true` beside the
+unreadable tree, and a done row with a clean turn end is recorded finished.
+A session whose instance exists keeps `tree-unreadable`, and a live row, or
+removal's live verdict, keeps the session as it reads without the tree. A
+marker the start-up fill-in wrote carries the instance path too, so a
+session dispatched before the observer started is let go the same way.
+
+The watcher logs each kind of listing fault once for its lifetime, the
+session listing's and the process listing's counted apart, where the
+session-listing failure used to be logged on every pass. The kind is read
+from the error's chain (`runner.FaultKind`), never its text.
+
+An
 unreadable or unparseable listing makes every session can't tell for that
 pass: the pass line carries `unreadable: true`, its session lines carry
 reason `listing-unreadable`, and the summary skips that pass when it finds
