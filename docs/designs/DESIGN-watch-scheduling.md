@@ -36,6 +36,7 @@ rationale: |
   normal case, and exiting rather than waiting is right for a level-triggered
   pass. Capturing a checked environment, reading the token at pass time and
   leaving the daemon to the developer keep credentials out of unit files.
+upstream: docs/prds/PRD-niwa-watch-once-pr-review.md
 ---
 
 # DESIGN: Watch scheduling
