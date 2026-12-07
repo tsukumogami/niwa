@@ -14,7 +14,8 @@ goals: |
   was last active in it, never counting niwa's own messages. All three read
   in one place, follow the session through stop, resume and restore, and go
   away when the session is reaped or destroyed.
-upstream: docs/briefs/BRIEF-session-mode-record.md
+absorbed:
+  - docs/briefs/BRIEF-session-mode-record.md
 ---
 
 # PRD: Session mode record
@@ -22,6 +23,41 @@ upstream: docs/briefs/BRIEF-session-mode-record.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-session-mode-record](docs/briefs/BRIEF-session-mode-record.md); carried in Absorbed Brief.
+
+The brief was folded into this PRD and has no separate file; the link above is
+the absorption record the document format requires, and the brief's content is
+the Absorbed Brief section below.
+
+## Absorbed Brief
+
+The brief framed the gap from the watcher's side. Sessions started with
+`niwa dispatch` sometimes park on a permission prompt or a question, and
+whoever watches them, a person, a coordinator session or the session watcher,
+can't tell a session waiting for a person on purpose from one stuck on a
+prompt nobody will answer. Three facts would settle it: whether a person is
+expected in the session, whether the session said it is waiting and why, and
+when a person last typed in it. niwa has none of them in a usable form, and
+niwa#691 shows coordinators stopping sessions people were actively using
+because nothing showed recent activity.
+
+The outcome it set: one view of a dispatched session shows its mode and who
+last changed it, its wait record and reason, and when a person last typed,
+with niwa's own wakes never moving that time. Older sessions read as
+interactive with the reason given, and that default never keeps a session
+from cleanup. The person and the agent can change the mode, each change says
+who made it, an agent can't talk its way into "a person is here", and the
+facts follow the session through stop, resume and restore and go with it on
+reap or destroy.
+
+Its five journeys (a coordinator triaging a parked session, a person taking
+over an unattended worker, a worker agent changing its own mode, a session
+recording a reason to wait, and the facts outliving a stop and a restore) are
+the user stories below. Its boundary is carried by the requirements and Out
+of Scope. It drew on `docs/designs/current/DESIGN-session-watcher-accuracy.md`,
+`docs/guides/session-watcher.md`, `docs/guides/dispatch-interactive-mode.md`
+and `docs/guides/ephemeral-session-instances.md`.
 
 ## Problem Statement
 
