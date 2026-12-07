@@ -78,8 +78,9 @@ internal/observe/record.go, internal/cli/observe.go, test/functional/features/
 **Goal**: The decision table runs every row in the PRD's order (unreadable
 facts, interactive mode, held question, attempts used, daily and host limits,
 person active, too soon, then `would-act` with `nobody-there`), the 10-minute
-dialog window and 30-minute person window are measured from the kept state,
-and that state survives an observer restart. The guide lists every decision
+dialog window is measured from the kept `first_seen` and the 30-minute
+person window from the facts' last person activity, and the kept state
+survives an observer restart. The guide lists every decision
 and reason word, held to the code by a test.
 
 **Acceptance Criteria**:
@@ -119,17 +120,18 @@ docs/guides/session-watcher.md
 
 ### Step 3: niwa observe arm and disarm turn acting on and off per host
 
-`niwa observe arm` refuses naming each failing accuracy condition or a missing `--guard-reads-wake-record`, `disarm` removes the marker, and a daily re-check disarms on regression with a `disarmed` line, while the build still has no acting function.
+`niwa observe arm` refuses naming each failing accuracy condition or a missing `--guard-reads-wake-record`, `disarm` removes the marker, a daily re-check disarms on regression with a `disarmed` line, and the gate's documentation adds `.niwa-launch/session-state/` to the deny list by name, while the build still has no acting function.
 
 ### Step 4: niwa retask accepts the observer as a caller
 
-retask runs as caller kind `observe` on a live idle, live waiting or stopped-with-entry worker (a pending wake skips the stop), with the CLI's option checks, `PreStop` and the new `PreDeliver` re-reads returning their reason word, ledger kind `observe`, and a held session's permission prompt admitted unless a question tool is pending, each refusal shown by a retask test.
+retask runs as caller kind `observe` on a live idle, live waiting or stopped-with-entry worker (a pending wake skips the stop), running both the CLI's option checks and `PreStop`, with the new `OnStopped` and `PreDeliver` fields and hook refusals returning their reason word, ledger kind `observe`, and a held session's permission prompt admitted unless a question tool is pending, each refusal shown by a retask test.
 
 ### Step 5: on an armed host the observer gets a stuck auto session moving
 
-An armed host's observer stops and wakes a session that stood 10 minutes on a dialog with nobody there, recording `act` with retask's state word, finishing pending wakes and recovering `in_flight` after a restart, with the import guard proving `Config.Unstick` is the only route to retask.
+An armed host's observer stops and wakes a session that stood 10 minutes on a dialog with nobody there, recording `act` with retask's state word, finishing pending wakes, recovering `in_flight` after a restart, disarming with `ledger-missing` when a delivered wake has no ledger entry, with the import guard proving `Config.Unstick` is the only route to retask.
 
 ## Implementation Sequence
 
-The steps run in order, in one pull request. Step 4 needs only step 1 and can
-be built beside steps 2 and 3; step 5 needs both step 3 and step 4.
+The steps run in order, in one pull request. Step 4 uses the reason-word
+constants step 2 completes, so it follows step 2, and can be built beside
+step 3; step 5 needs both step 3 and step 4.

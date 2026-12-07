@@ -291,8 +291,15 @@ options), and names the lock holder `observe`. The host-mode step of
 from the PRD is a constant checked once by `checkRetaskPrompt` in a test.
 
 `retaskCaller` already has `PreStop`, `PreWake` and `PostCommit`
-(`internal/cli/retask.go`). The observer sets `PreStop` to re-read the facts
-just before the stop, and adds one new hook, `PreDeliver`. Its order in the
+(`internal/cli/retask.go`). In the core's step 4 the CLI runs
+`checkOptionsAndPolicy` and watch runs `PreStop`, as exclusive arms; for
+`observe` that step runs both, the option check first. The observer's
+`PreStop` re-reads the facts just before the stop, and for a pending wake
+(where no stop follows) it is also where the check that the transcript still
+ends on the recorded turn runs. Two caller fields are new: `OnStopped`, fired
+once after the stop is confirmed (after the settle wait and the hold
+re-check) to hand back the stop's time and turn id, and the hook
+`PreDeliver`. Its order in the
 core is `PreWake` (step 6), the final re-read (step 7), `PreDeliver`, the
 ledger append, `Deliver`, then `PostCommit`; so the observer's last re-read
 of the facts falls between the stop and the wake, and a `PreDeliver` refusal
@@ -634,11 +641,25 @@ person activity. Since the session-facts work creates the file lazily, a
 deleted file reads the same as one that never had entries. The only
 protection is the worker's sandbox denying writes to the workspace root's
 launch store, which already protects the hold and launch records. File modes
-don't help against the same user. This residual risk is accepted and
-escalated: the design relies on the sandbox for the ledger exactly as niwa
-does today for holds, and the ephemeral-instance guide's deny list already
-covers the root's `.niwa-launch/`. The ledger holds times and kinds, never
-message text or credentials.
+don't help against the same user. The ephemeral-instance guide's deny list
+reaches the ledger only through its entry for the workspace root directory
+itself (`.niwa-launch/` is under the root and is no instance), so the gate's
+documentation adds `.niwa-launch/session-state/` to that list by name, and
+the observer's own `~/.niwa/observer/` is already on it through `~/.niwa/`.
+
+Deletion is the case that matters: a deleted ledger reads like one that never
+had entries, so the guard would treat niwa's woken turn as typed. niwa can't
+prevent that for the turn in which it happens. It can notice it: on the pass
+after a delivered wake, the observer checks that the ledger holds an
+`observe` entry at that wake's time, and if it doesn't, it disarms the host
+with a `disarmed` line naming `ledger-missing`, so one tampered session turns
+acting off rather than being acted on again. The ledger holds times and
+kinds, never message text or credentials.
+
+This residual risk, forging or deleting the ledger from inside an
+unsandboxed or misconfigured worker, is accepted, not mitigated by niwa: it's
+stated in the PRD's Known Limitations, and the gate's documentation tells the
+person arming a host that the deny list is what it rests on.
 
 **The time match.** The ledger claims the first human-labelled turn within
 120 seconds of a wake. A person typing in that window can have their turn
@@ -675,11 +696,12 @@ would reset the limits' history and drop a pending wake.
 **Acting before shirabe's guard reads the ledger** is the largest remaining
 risk: a woken worker could open a question and the guard would let it
 through as a typed turn. `niwa observe arm` refuses without
-`--guard-reads-wake-record`, so arming is an explicit statement about the
-guard, not a missed line of documentation. `guard_ack` is that statement and
-nothing more: niwa doesn't verify it, and it can go stale if the guard
-regresses or the host's shirabe changes. The gate's documentation says to
-disarm when that happens.
+`--guard-reads-wake-record`. That flag is a documentation gate, not a
+control: it makes the person state, when arming, that the guard reads the
+ledger, and niwa verifies nothing about it. It can go stale if the guard
+regresses or the host's shirabe changes, and the daily re-check covers only
+the accuracy conditions, not the guard. The gate's documentation says to
+disarm when the guard changes.
 
 **Sandboxed workers are an assumption.** Every protection above that rests
 on the deny list holds only for a worker running under sandbox write

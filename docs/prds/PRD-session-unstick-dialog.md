@@ -190,7 +190,7 @@ treat the next 30 minutes as a person being present.
   |-------|-------|----------|-------------|
   | 1 | a fact (R1) is unreadable | `cant-tell` | `mode-unreadable`, `hold-unreadable`, `attempts-unreadable`, `activity-unreadable` or `age-unknown` |
   | 2 | mode is `interactive` | `leave` | `interactive` |
-  | 3 | the dialog is a question dialog and the session holds a wait record | `leave` | `held` |
+  | 3 | the session holds a wait record and the dialog is a question dialog, or a permission prompt with a question among its pending calls | `leave` | `held` |
   | 4 | the attempt count is 3 | `leave` | `attempts-used` |
   | 5 | the session had 6 delivered wakes in the last 24 hours | `leave` | `daily-limit` |
   | 6 | the host began 12 acts in the last hour | `leave` | `host-limit` |
@@ -209,8 +209,11 @@ treat the next 30 minutes as a person being present.
   host at 288 acts a day.
 - **R7.** A wait record leaves a question dialog standing (order 3) but not a
   permission prompt: a prompt on a held session goes on through the table and
-  can be acted on. The hold stays in place after such an act and still leaves
-  a later question dialog standing.
+  can be acted on, unless one of the calls pending with it is a question, in
+  which case it's left standing with `held` like a question dialog. An
+  unreadable wait record gives `cant-tell`, `hold-unreadable`. The hold stays
+  in place after such an act and still leaves a later question dialog
+  standing.
 - **R8.** The attempt count goes back to zero when the session shows person
   activity, when a pass after its latest attempt classes it as a turn that
   ended with nothing waiting on a person, or when 30 minutes have passed since
@@ -553,6 +556,13 @@ The commands that turn acting on and off for a host (R18) are in scope.
   wakes can still open a question in that turn, and the guard treats the
   following 30 minutes as a person being present. R19 makes the documentation
   say so; nothing in niwa enforces it.
+- The wake record lives in the launch store, and only the worker sandbox's
+  deny list keeps a worker from forging or deleting it. A worker that could
+  delete its own record would make niwa's woken turn read as typed, so the
+  question guard would allow a question in it. niwa can't stop that turn; the
+  observer notices a missing entry for a wake it delivered and turns acting
+  off for the host. Hosts whose dispatched workers run without sandbox write
+  restrictions shouldn't turn acting on.
 - The wake record is matched to a turn by time, so it can err both ways. A
   person who types just after niwa's wake may have their turn matched to the
   wake and their question refused. A person who types in the two minutes just
