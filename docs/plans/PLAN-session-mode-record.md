@@ -105,7 +105,26 @@ keep long transcripts readable through a checkpoint.
 
 ### Step 4: the agent can switch its own session to interactive only in a turn a person typed
 
-Inside a session, niwa mode set acts on that session, refuses another session with session-context, and refuses a switch to interactive outside a person-typed turn with person-turn-required.
+**Goal**: Inside a dispatched session (`CLAUDE_CODE_SESSION_ID` set), `niwa mode set` acts on that session instead of refusing every call with `session-context`. The agent can switch its own session to `auto` in any turn. It can switch to `interactive` only when the turn the call runs in was typed by a person, and the switch is then recorded as the person's, arriving `in-session-turn`. A call inside one session that names another session is refused with `session-context`, and a switch to `interactive` outside a person-typed turn is refused with `person-turn-required`. The person-turn test reuses Step 2's transcript scan and Step 3's ledger and claiming rule, so a turn niwa delivered through retask, a watch continuation or resume never counts as a person's.
+
+**Acceptance Criteria**:
+
+- [ ] With `CLAUDE_CODE_SESSION_ID` naming a session niwa dispatched, `niwa mode set auto` with no `--session` switches that session's recorded mode to `auto`, recorded `set_by: agent` with no `via`, in any turn.
+- [ ] Inside a session, `--session` naming the same session, by any form `niwa stop` accepts, acts the same as no `--session`. `--session` naming any other session is refused with `session-context` and leaves both sessions' state files as they were.
+- [ ] `niwa mode set interactive` inside a session goes through only when the latest prompt-bearing main-chain user turn in the session's transcript is human-labelled and not claimed by the session-state ledger under Step 3's rule (an entry claims the first unclaimed human-labelled turn in its 120-second window, one turn per entry). The switch is recorded `set_by: person`, `via: in-session-turn`, and the `niwa.mode/v1` document says so.
+- [ ] A switch to `interactive` inside a session is refused with `person-turn-required`, and the mode stays as it was, when the latest such turn is claimed by a ledger entry (a retask, watch-continue, resume or observe entry), when it falls in an ambiguous window, when it is the opening dispatch prompt, when the transcript is missing, unreadable, beyond the 8 MiB read or from Codex, or when the state file can't be read. A tool result or a permission-prompt answer is not a typed turn, and a self-wake (`turnOrigin: scheduled`), a task notification or a message from another session is not a person's turn. When niwa can't be sure, the switch is refused, never let through.
+- [ ] A switch inside a session to the mode already in force reports `changed: false` and keeps the earlier `set_by`, `via` and `set_at`, under the same person-turn check.
+- [ ] The read and the write happen under the state lock. A lock not taken within five seconds is refused with `concurrency` and nothing is written. The command never prints, logs or stores message text.
+- [ ] A session whose `CLAUDE_CODE_SESSION_ID` names no session niwa dispatched is refused with `not-dispatched` (or the existing unbound-session reason), as from outside.
+- [ ] `niwa mode set --help`, `docs/guides/program-results.md` and the clidoc reason list describe the in-session rules and add `person-turn-required`. The help text stops saying that every in-session call is refused. The published claiming rule also says that an unreadable ledger reads activity as `unknown` with `ambiguous-claim`, as Step 3 built it.
+
+**Check**: In Go tests, set `CLAUDE_CODE_SESSION_ID` to a dispatched fixture session whose transcript's latest prompt-bearing user turn is human-labelled and unclaimed, and see `niwa mode set interactive --json` print `set_by` person and `via` in-session-turn. Append a ledger entry, through `workspace.AppendSessionLedger` with kind `retask`, dated 3 seconds before that turn, and see the same call refused with `person-turn-required` and the state file unchanged. Repeat with an `observe` entry. Put a second human turn inside the entry's window and see `person-turn-required`. Make the opening dispatch prompt the only turn and see `person-turn-required`. Run `niwa mode set auto` in each of those transcripts and see it succeed, recorded `set_by` agent. Name another dispatched session with `--session` and see `session-context`. Hold the state lock and see `concurrency`. Run `go test ./...` and `go vet ./...` under `umask 022`.
+
+**Dependencies**: Step 3
+
+**Files**: `internal/cli/mode.go`, `internal/cli/session_activity.go`, `internal/activity/activity.go`, `internal/workspace/session_state.go`, `internal/clidoc`, `docs/guides/program-results.md`
+
+**Notes from Step 3**: `activity.Resolve(res, now, ledger...)` returns only the verdict on the latest unclaimed turn. To decide whether the latest prompt-bearing turn itself is claimed or ambiguous, the step needs the claim pass to report each turn's status, or a small exported helper that runs the same rule; the claiming rule must not be duplicated. Read the state file through the store at the current root, not through `$NIWA_SESSION_STATE_DIR`: after a workspace move, a resumed session keeps the old path in that variable.
 
 ### Step 5: niwa sessions lists mode and activity for every dispatched session
 
