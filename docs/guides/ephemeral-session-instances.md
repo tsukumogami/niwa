@@ -1187,7 +1187,9 @@ a retry a little later continues the session in place. The modes of the job
 directory and its files don't enter into it: on a host whose umask is 002
 they are writable by group, and such a session continues in place once its
 process is gone. `niwa stop` waits for the process the same way, so a retask
-right after it finds the worker released.
+right after it finds the worker released. Neither can wait on a worker that
+something else stopped, such as a bare `claude stop`, since the listing no
+longer shows its pid: give such a worker a few seconds before a retask.
 
 Retask refuses a prompt that begins with `/compact` or `/clear`. A woken
 session takes the prompt as its task and not as a command on its own

@@ -158,7 +158,8 @@ type Session struct {
 	// Respawn is the job's saved options (respawnFlags).
 	Respawn []string
 	// Process gives the session a real worker process, as the PROCESS knob
-	// does for sessions the stub starts.
+	// does for sessions the stub starts. It applies when the session is
+	// added; SetAlive(true) later starts none.
 	Process bool
 }
 
@@ -240,7 +241,8 @@ func (s *Stub) WriteJobState(short string, doc map[string]any) error {
 }
 
 // SetAlive gives a session's row a process (pid and status) or takes it away,
-// as a worker starting or stopping on its own would.
+// as a worker starting or stopping on its own would. Taking it away also ends
+// a real worker process at once, without LINGER.
 func (s *Stub) SetAlive(short string, alive bool, status string) error {
 	d := filepath.Join(s.State, "sessions", short)
 	v := "0"
@@ -262,8 +264,8 @@ func (s *Stub) SetAlive(short string, alive bool, status string) error {
 }
 
 // holdLoop is the real worker process: it runs while the file named by its
-// first argument exists, for at most a minute. claude.sh's start_proc runs
-// the same loop.
+// first argument exists, for at most a minute (1200 polls of 50 ms).
+// claude.sh's start_proc runs the same loop; keep the two in step.
 const holdLoop = `i=0; while [ -e "$1" ] && [ "$i" -lt 1200 ]; do sleep 0.05; i=$((i + 1)); done`
 
 // startProcess gives the session in d a real worker process and records its
@@ -282,7 +284,12 @@ func startProcess(d string) error {
 	// Wait reaps it once it exits, so it doesn't linger as a zombie that a
 	// liveness check would still find.
 	go func() { _ = cmd.Wait() }()
-	return os.WriteFile(filepath.Join(d, "pid"), []byte(strconv.Itoa(cmd.Process.Pid)), 0o644)
+	pid := []byte(strconv.Itoa(cmd.Process.Pid))
+	// The hold file names its process, as start_proc's does.
+	if err := os.WriteFile(hold, pid, 0o644); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(d, "pid"), pid, 0o644)
 }
 
 // Calls returns every logged invocation's argv, in order.

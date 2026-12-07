@@ -136,6 +136,8 @@ shows_process() {
 
 # start_proc DIR gives the session a real worker process: one that runs while
 # DIR/hold exists (for at most a minute), whose pid the listing shows.
+# start_proc DIR starts the session's real worker process. It runs the same
+# loop as stub.go's holdLoop; keep the two in step.
 start_proc() {
   : > "$1/hold"
   : > "$1/real"
@@ -147,11 +149,20 @@ start_proc() {
     done
   ) < /dev/null > /dev/null 2>&1 &
   printf '%s' "$!" > "$1/pid"
+  # The hold file names the process it holds, so an end_proc timer left from
+  # an earlier process can't end this one.
+  printf '%s' "$!" > "$1/hold"
 }
 
-# proc_running DIR succeeds while the session's real worker process runs.
+# proc_running DIR succeeds while the session's real worker process runs. Like
+# niwa's own liveness check, it counts a zombie as running: the loop is
+# orphaned when this script exits, so these tests need an init that reaps
+# orphans (any host or CI runner does; a container needs --init).
 proc_running() {
-  [ -f "$1/real" ] && kill -0 "$(cat "$1/pid")" 2> /dev/null
+  [ -f "$1/real" ] || return 1
+  pr_pid=$(cat "$1/pid")
+  case $pr_pid in '' | *[!0-9]*) return 1 ;; esac
+  kill -0 "$pr_pid" 2> /dev/null
 }
 
 # end_proc DIR ends the session's real worker process after LINGER seconds
@@ -164,9 +175,10 @@ end_proc() {
     rm -f "$1/hold"
     return 0
   fi
+  ep_token=$(cat "$1/hold" 2> /dev/null || true)
   (
     sleep "$ep_linger"
-    rm -f "$1/hold"
+    [ "$(cat "$1/hold" 2> /dev/null || true)" = "$ep_token" ] && rm -f "$1/hold"
   ) < /dev/null > /dev/null 2>&1 &
 }
 

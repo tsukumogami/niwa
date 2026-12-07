@@ -19,6 +19,8 @@ import (
 // a real process, and LINGER keeps it running after the stop.
 
 // underUmask runs the rest of the test with the process umask set to mask.
+// The umask is process-wide, so a test that calls it must not run in
+// parallel with others.
 func underUmask(t *testing.T, mask int) {
 	t.Helper()
 	prev := syscall.Umask(mask)

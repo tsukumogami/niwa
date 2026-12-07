@@ -787,6 +787,7 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 		if err := noteStopSeen(v.Root, r.transcript, v.SessionID, prior, r.pending); err != nil {
 			return r.refuse(retaskStateUnknown, "the stop note for session %s couldn't be written (%v), and a later retask needs it to tell a call that waited on approval from one cut mid-run, so retask didn't stop it", v.SessionID, err)
 		}
+		// Read before the stop: the stopped row no longer shows the pid.
 		proc := observeWorkerProcess(row.PID)
 		if err := stopSessionFunc(ctx, v.ShortID); err != nil {
 			r.res.Stopped = true
