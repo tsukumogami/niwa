@@ -132,8 +132,9 @@ shirabe guard change that is out of this repository.
   that records every other session.
 - **The record-only path ships first and is useful alone.** Decisions,
   reasons and the gate must work and be readable before any acting code runs.
-- **The parallel facts are an interface, not an assumption.** Until mode,
-  wait record and last person activity exist, the rule decides `cant-tell`.
+- **The parallel facts are an interface, not an assumption.** The observer
+  reads mode, wait record and last person activity only through the
+  session-facts document, and a fact that document can't give is unreadable.
 - **One record of niwa's wakes.** The guard, the activity fact and the
   observer read the same ledger; shirabe's guard reads it under a 4-second
   watchdog, so it must be cheap to find and stable to parse.
@@ -320,15 +321,25 @@ Resolved inline.
 
 Per-session state lives in `~/.niwa/observer/unstick/<sid>.json` (schema
 `niwa.observe.unstick/v1`: dialog class, `first_seen`, `attempts`,
-`last_attempt`, `in_flight`, `pending_wake` with the stop's time and the
-transcript's last turn id, `updated`), written with private modes and atomic
-rename. An unreadable file is the unreadable-fact path; a missing one means no
+`last_attempt`, `wakes` (the times of its delivered wakes in the last 24
+hours, which no count reset clears), `in_flight`, `pending_wake` with the
+stop's time and the transcript's last turn id, `updated`), written with
+private modes and atomic rename. The host's acts live beside them in
+`~/.niwa/observer/unstick/host.json` (schema `niwa.observe.unstick-host/v1`:
+`acts`, the times of acts begun in the last hour). The pass writes both, as
+the only writer: it appends to `acts` when it enqueues an act and to `wakes`
+when it drains a delivered outcome, and drops entries past their window on
+every write. An unreadable file is the unreadable-fact path; a missing one means no
 history. Files go when the session's marker or instance does, and with the
 record's 30-day bound.
 
 A pending wake is finished only while the session is still stopped on the
-turn the stop recorded; a session that moved on clears it with a `cant-tell`
-line naming `wake-stale`. A pending wake older than 24 hours is dropped the
+turn the stop recorded. Its wait-record check is the one `AdmitHeldPrompt`
+makes, so a held session whose first wake failed can still be finished: a
+readable hold passes when no pending call is a question tool, and an
+unreadable hold or a pending question tool leaves it stopped with `held` or
+`hold-unreadable`. A session that moved on clears it with a `cant-tell` line naming
+`wake-stale`. A pending wake older than 24 hours is dropped the
 same way, leaving the session stopped for a person.
 
 The gate is `~/.niwa/observer/armed` (schema `niwa.observe.armed/v1`:
@@ -346,8 +357,10 @@ acting off without a person.
 
 Two limits sit above the table. A session gets at most 6 delivered wakes in
 any 24 hours, however often its count resets (reason word `daily-limit`), and
-the host gets at most 12 acts an hour across all sessions (`host-limit`).
-Both are `leave` rows checked after the attempt limit.
+the host gets at most 12 acts an hour across all sessions (`host-limit`),
+which bounds a host at 288 acts a day. Both are `leave` rows checked after the
+attempt limit, read from `wakes` and `acts`; an unreadable `host.json` is
+`cant-tell` with `attempts-unreadable`, like an unreadable session file.
 
 Decision lines are a new record kind, `decision`. The record's reader already
 skips kinds it doesn't know, so `log`, `summary` and the stop count are
@@ -369,11 +382,10 @@ Resolved inline.
 
 `Config.Facts(Marker) SessionFacts` returns `Mode` (`interactive`, `auto`,
 unreadable), `Wait` (none, held, unreadable) and `LastPersonActivity` (a
-time, none, unreadable). cli fills it today from what exists: mode from the
-launch record (a readable record with no mode is `interactive`), the wait
-record from `workspace.ReadHold`, and last person activity always unreadable.
-When the parallel work lands its records, only cli's implementation changes.
-What the observer needs from that work is the contract in Solution
+time, none, unreadable). cli fills it from the session-facts document alone,
+as Key Interfaces maps it; there's no stand-in built from older records,
+because the work is built after the session-facts work lands. What the
+observer needs from that work is the contract in Solution
 Architecture.
 
 #### Alternatives Considered
@@ -397,10 +409,10 @@ session's delivery ledger before it's sent, the observer's with kind
 `observe`, so shirabe's guard can refuse a question in that turn and the
 last-person-activity fact leaves it out.
 
-Until the parallel work supplies last person activity, every decision is
-`cant-tell` with `activity-unreadable`, so the observer records the rest of
-its reasoning and acts on nothing, which is also the record-only behavior the
-plan ships first. Acting needs three things on a host: the parallel facts, the
+The work is built after the session-facts work lands, so there's no interim
+facts source: from the first step, `Config.Facts` maps the session-facts
+document, and a session whose activity reads `unknown` gets `cant-tell` with
+`activity-unreadable`. Acting needs three things on a host: the parallel facts, the
 host's record passing the accuracy check and a person arming it, and, by the
 person's acknowledgement at arming, shirabe's guard reading the ledger.
 
@@ -523,19 +535,22 @@ session-facts work lands, and reads that work's facts and ledger.
 
 ### Phase 1: Decision record (record-only)
 
-The decision table with its `canAct` input (always false in this phase), the
-state store, `Config.Facts` mapped from the session-facts document, the
-`decision` line kind, and the full reason-word list, including the words
-later phases first produce (`outcome-lost`, `wake-stale`, `daily-limit`,
-`host-limit`, `disarmed`), in `docs/guides/session-watcher.md` with its test.
+The decision table with its `canAct` input (always false in this phase),
+every row of it including the two rate-limit rows, the state store with its
+`wakes` and `host.json` history, `Config.Facts` mapped from the
+session-facts document, the `decision` line kind, and the full reason-word
+list, including the words later phases first produce (`outcome-lost`,
+`wake-stale`, `disarmed`), in `docs/guides/session-watcher.md` with its test.
+The limit rows are tested on seeded history, since nothing delivers a wake
+yet.
 `Config.Unstick` stays nil. Every decision is visible on the record; nothing
 acts.
 
 ### Phase 2: The gate (record-only)
 
 `niwa observe arm` (with `--guard-reads-wake-record`) and `disarm`, the armed
-marker's strict reader, the daily re-check and automatic disarm, the two rate
-limits, and the gate's documentation, which points at the session-facts
+marker's strict reader, the daily re-check and automatic disarm, and the
+gate's documentation, which points at the session-facts
 work's ledger contract and names the shirabe dependency. `canAct` still can't
 be true: no acting function exists.
 
@@ -597,13 +612,19 @@ message text or credentials.
 120 seconds of a wake. A person typing in that window can have their turn
 claimed and niwa's read as theirs. For acting, that reads as `person-active`
 and the observer leaves the session; the ask for an `unknown` reading when a
-window holds two such turns turns it into `cant-tell`.
+window holds two such turns turns it into `cant-tell`. The guard's side is
+the unsafe one: if a person types within the window just before niwa's wake
+lands, the entry claims the person's turn, niwa's turn reads as typed, and
+the guard would let a question through in it. The `unknown` reading narrows
+this only once both turns have landed. The residual case needs a person
+typing into a session in the same two minutes the observer decided nobody had
+been there for 30, and it's escalated with the ledger risk above.
 
 **Unattended spend.** A worker that stalls, ends a turn cleanly and stalls
 again would reset its count each cycle, and a niwa turn misread as a
 person's resets it too. The per-session limit of 6 wakes in 24 hours and the
 host limit of 12 acts an hour cap the stops, wakes and model turns the
-observer can cause, whatever the resets.
+observer can cause, whatever the resets: at most 288 acts a day on one host.
 
 **A person at the dialog.** The observer can't see someone looking at a
 dialog they haven't answered yet; only person activity the session-facts
@@ -621,7 +642,21 @@ same place the observer already writes and the same deny list covers.
 risk: a woken worker could open a question and the guard would let it
 through as a typed turn. `niwa observe arm` refuses without
 `--guard-reads-wake-record`, so arming is an explicit statement about the
-guard, not a missed line of documentation.
+guard, not a missed line of documentation. `guard_ack` is that statement and
+nothing more: niwa doesn't verify it, and it can go stale if the guard
+regresses or the host's shirabe changes. The gate's documentation says to
+disarm when that happens.
+
+**Sandboxed workers are an assumption.** Every protection above that rests
+on the deny list holds only for a worker running under sandbox write
+restrictions, as dispatched workers do under the ephemeral-instance guide.
+The gate's documentation says acting shouldn't be armed on a host whose
+dispatched workers run without them.
+
+**Decision lines carry session-derived text** (session names, retask's state
+words). They follow the untrusted display text rule in
+`docs/guides/program-results.md`: a reader shows them and acts on none of
+them.
 
 **Not applicable.** Nothing is downloaded or run beyond the existing
 `claude --bg --resume` wake, and no new dependency is added. The shirabe

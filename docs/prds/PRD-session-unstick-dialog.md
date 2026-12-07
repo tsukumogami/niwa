@@ -192,12 +192,21 @@ treat the next 30 minutes as a person being present.
   | 2 | mode is `interactive` | `leave` | `interactive` |
   | 3 | the dialog is a question dialog and the session holds a wait record | `leave` | `held` |
   | 4 | the attempt count is 3 | `leave` | `attempts-used` |
-  | 5 | person activity within the last 30 minutes | `leave` | `person-active` |
-  | 6 | the dialog has stood less than 10 minutes | `leave` | `too-soon` |
-  | 7 | none of the above | `act` (acting on) or `would-act` (acting off) | `nobody-there` |
+  | 5 | the session had 6 delivered wakes in the last 24 hours | `leave` | `daily-limit` |
+  | 6 | the host began 12 acts in the last hour | `leave` | `host-limit` |
+  | 7 | person activity within the last 30 minutes | `leave` | `person-active` |
+  | 8 | the dialog has stood less than 10 minutes | `leave` | `too-soon` |
+  | 9 | none of the above | `act` (acting on) or `would-act` (acting off) | `nobody-there` |
 
   Unreadable facts are checked in the order mode, wait record, attempt count,
-  person activity, dialog age; the first unreadable one names the reason.
+  person activity, dialog age; the first unreadable one names the reason. The
+  attempt count's fact includes the session's wake history and the host's act
+  history, so either being unreadable gives `attempts-unreadable`. Because the
+  attempt count is checked before dialog age, an unreadable session state
+  file gives `attempts-unreadable`, never `age-unknown`.
+  The two limits hold whatever the attempt count resets to (R8): the daily
+  limit counts every delivered wake in 24 hours, and the host limit bounds a
+  host at 288 acts a day.
 - **R7.** A wait record leaves a question dialog standing (order 3) but not a
   permission prompt: a prompt on a held session goes on through the table and
   can be acted on. The hold stays in place after such an act and still leaves
@@ -240,19 +249,25 @@ treat the next 30 minutes as a person being present.
   (no `act` line). This covers
   refusals before the stop (for example `concurrency` when the instance lock is
   held), refusals after it (for example `settle-timeout`), a started copy, and
-  `wake-unconfirmed`.
+  `wake-unconfirmed`. An act the observer began but whose outcome it never
+  recorded, because it restarted mid-act, is read at the next start: a
+  stopped session gets a pending wake (R15), and a running one is recorded as
+  `cant-tell` with `outcome-lost` and counts no attempt.
 - **R15.** When an act stopped the session but no wake was delivered, the
   observer keeps a pending wake for it. Each later pass wakes it in place with
   the same message, through retask's path for a stopped session, after
   checking: mode, wait record and person activity readable (order 1, for those
-  three facts), mode not `interactive` (order 2), no wait record of any kind
-  (order 3, whatever the dialog was), and no person activity within 30 minutes
-  (order 5). Dialog age and attempt count were satisfied when the stop was
-  taken and aren't checked again. A delivered wake there is the attempt and
-  clears the pending wake. If a check forbids it, the session stays stopped
-  and the line gives that check's reason word. A pending wake is cleared
-  without a wake when the session is no longer stopped (a person resumed it)
-  or its instance is gone.
+  three facts), mode not `interactive` (order 2), the wait record judged as
+  for a permission prompt (R7: a readable wait record passes unless a call
+  pending at the stop was a question; one that was gives `held`), and no
+  person activity within 30 minutes (order 7). Dialog age, attempt count and
+  the limits were satisfied when the stop was taken and aren't checked again.
+  A delivered wake there is the attempt and clears the pending wake. If a
+  check forbids it, the session stays stopped and the line gives that check's
+  reason word. A pending wake is cleared without a wake, with a `cant-tell`
+  line naming `wake-stale`, when the session is no longer stopped on the turn
+  the stop recorded (a person resumed it) or its instance is gone, and when
+  it's 24 hours old, which leaves the session stopped for a person.
 - **R16.** The observer sends nothing about a session to any other session.
 
 ### The per-host gate
@@ -264,11 +279,17 @@ treat the next 30 minutes as a person being present.
   unless the host's record passes all four accuracy conditions at that moment:
   at least 200 stops, every planted case judged right, fewer than 1 in 100
   stops corrected, and no more than 1 in 5 stops can't tell (`niwa observe
-  summary`). Acting stays on across observer restarts until a person turns it
-  off with a niwa command; the first pass after that records instead of
-  acting.
+  summary`). It also refuses unless the person passes a flag stating that
+  shirabe's question guard on this host reads niwa's wake record (R19).
+  Acting stays on across observer restarts until a person turns it off with a
+  niwa command, or until the observer's daily re-check of the same four
+  conditions finds one no longer holding, when the observer turns it off
+  itself and writes a decision line with reason `disarmed` naming the
+  condition. The first pass after either records instead of acting.
 - **R19.** The gate's documentation says that acting should not be turned on
-  before shirabe's question guard reads niwa's wake record (R22), and why.
+  before shirabe's question guard reads niwa's wake record (R22), and why;
+  that the turn-on flag stating so isn't verified by niwa; and that acting
+  should be turned off if the guard stops reading it.
 
 ### The record
 
@@ -408,9 +429,17 @@ the first pass that classed it.
 - [ ] Turning acting on exits non-zero and names the failing condition against
   each of: a record with 199 stops, one with a planted case judged wrong, one
   with 1 correction per 100 stops, and one with more than 1 in 5 stops can't
-  tell. Against a record passing all four it succeeds, and the next pass acts.
+  tell. Against a record passing all four it still refuses without the
+  question-guard flag, and with it succeeds, and the next pass acts.
 - [ ] Acting stays on after the observer restarts. After acting is turned off,
   the next pass records `would-act` instead of acting.
+- [ ] When the daily re-check finds a condition no longer holding, the
+  observer writes a `disarmed` line naming it and the next pass records
+  `would-act` instead of acting.
+- [ ] A session with 6 delivered wakes in the last 24 hours gets `leave`,
+  `daily-limit` even after its attempt count resets; with 12 acts begun on the
+  host in the last hour, a session that would otherwise be acted on gets
+  `leave`, `host-limit`.
 - [ ] `docs/guides/session-watcher.md` states the question-guard dependency
   R19 names.
 

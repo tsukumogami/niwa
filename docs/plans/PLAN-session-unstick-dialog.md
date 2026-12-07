@@ -43,7 +43,9 @@ auto session whose transcript ends standing on a permission prompt: the pass
 classes it, cli's `Config.Facts` reads its mode, wait record and last person
 activity from the session-facts document, the decision table decides, the
 unstick state store records `first_seen`, and the pass writes a `decision`
-line. `Config.Unstick` is nil, so nothing can act.
+line. `Config.Unstick` is nil, so nothing can act. The step needs the
+session-facts work's real facts document; there's no stand-in facts source,
+and the functional scenario writes that document for its fake session.
 
 **Acceptance Criteria**:
 
@@ -93,6 +95,11 @@ and reason word, held to the code by a test.
   the restart, not from the restart.
 - [ ] An unreadable unstick state file gives `cant-tell` with
   `attempts-unreadable`, and the file's bytes are unchanged afterwards.
+- [ ] With seeded history, a session holding 6 delivered wakes in the last 24
+  hours and an attempt count of 0 gets `leave`, `daily-limit`, and with 12
+  acts in `host.json` in the last hour a session that would otherwise get
+  `would-act` gets `leave`, `host-limit`; an entry 25 hours or 61 minutes old
+  doesn't count.
 - [ ] `docs/guides/session-watcher.md` lists every decision and reason word,
   including `outcome-lost`, `wake-stale`, `daily-limit`, `host-limit` and
   `disarmed`, and the test comparing that list with the code's constants
@@ -107,11 +114,12 @@ injected clock have passed since the first.
 **Dependencies**: Step 1
 
 **Files**: internal/observe/decide.go, internal/observe/decide_test.go,
-internal/observe/unstick_store.go, docs/guides/session-watcher.md
+internal/observe/unstick_store.go, internal/observe/unstick_host.go,
+docs/guides/session-watcher.md
 
 ### Step 3: niwa observe arm and disarm turn acting on and off per host
 
-`niwa observe arm` refuses naming each failing accuracy condition or a missing `--guard-reads-wake-record`, `disarm` removes the marker, a daily re-check disarms on regression, and the rate limits show as `daily-limit` and `host-limit` lines, while the build still has no acting function.
+`niwa observe arm` refuses naming each failing accuracy condition or a missing `--guard-reads-wake-record`, `disarm` removes the marker, and a daily re-check disarms on regression with a `disarmed` line, while the build still has no acting function.
 
 ### Step 4: niwa retask accepts the observer as a caller
 
