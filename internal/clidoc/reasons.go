@@ -92,9 +92,9 @@ type Reason struct {
 // is a change to both.
 var reasons = []Reason{
 	// Shared by the commands that take a session target.
-	{"unknown-target", "No session in the workspace in scope matches the target exactly."},
+	{"unknown-target", "No session in the workspace in scope matches the target exactly. This includes a session's old id after niwa resume re-keyed it, since the re-key leaves nothing under the old id."},
 	{"ambiguous-target", "More than one session matches the target."},
-	{ReasonNotDispatched, "The session wasn't started by niwa dispatch, such as a niwa watch review session, so it has no recorded mode or facts."},
+	{ReasonNotDispatched, "The session wasn't started by niwa dispatch, such as a niwa watch review session, so it has no recorded mode or facts. A reaped or destroyed session gets this too: its launch record is kept for resume, but no session record written by dispatch is left."},
 
 	// Retask's other published state words.
 	{"invalid-record", "The launch record or the session record fails a check, or holds an id niwa won't pass to a command."},

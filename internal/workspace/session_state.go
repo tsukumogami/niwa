@@ -108,16 +108,29 @@ func ValidLedgerKind(kind string) bool {
 	return false
 }
 
+// Checkpoint is the activity a writing command resolved from the session's
+// transcript, saved so a later read whose 8 MiB tail no longer reaches the
+// person's last turn still knows it. LastPersonAt is nil when the command
+// found no person's activity at all; ScannedSize is the transcript's size
+// when it was scanned, and At is when the checkpoint was saved.
+type Checkpoint struct {
+	LastPersonAt *time.Time `json:"last_person_at,omitempty"`
+	ScannedSize  int64      `json:"scanned_size"`
+	At           time.Time  `json:"at"`
+}
+
 // SessionState is the session-state file. Mode is nil until someone changes
 // the session's mode. Ledger records the prompts programs put into the
 // session's transcript, oldest first, so the activity read never counts one
 // of them as a person's turn; a file written before the ledger existed has
-// none, and a mode switch leaves it as it is.
+// none, and a mode switch leaves it as it is. Checkpoint is nil until a
+// writing command saves one.
 type SessionState struct {
-	Schema    string        `json:"schema"`
-	SessionID string        `json:"session_id"`
-	Mode      *ModeFact     `json:"mode,omitempty"`
-	Ledger    []LedgerEntry `json:"ledger,omitempty"`
+	Schema     string        `json:"schema"`
+	SessionID  string        `json:"session_id"`
+	Mode       *ModeFact     `json:"mode,omitempty"`
+	Ledger     []LedgerEntry `json:"ledger,omitempty"`
+	Checkpoint *Checkpoint   `json:"checkpoint,omitempty"`
 }
 
 // SessionStateDir is the session-state directory under root.
@@ -176,6 +189,17 @@ func checkSessionState(st SessionState, sessionID string) error {
 		}
 		if e.At.IsZero() {
 			return errors.New("the session state's ledger holds an entry with no at")
+		}
+	}
+	if cp := st.Checkpoint; cp != nil {
+		if cp.ScannedSize < 0 {
+			return errors.New("the session state's checkpoint has a negative scanned_size")
+		}
+		if cp.At.IsZero() {
+			return errors.New("the session state's checkpoint has no at")
+		}
+		if cp.LastPersonAt != nil && cp.LastPersonAt.IsZero() {
+			return errors.New("the session state's checkpoint has an empty last_person_at")
 		}
 	}
 	return nil
@@ -292,6 +316,65 @@ func UpdateSessionState(ctx context.Context, root, sessionID, holder string, fn 
 		return SessionState{}, err
 	}
 	return st, nil
+}
+
+// RefreshCheckpoint saves an activity checkpoint under sessionID's state lock.
+// fn gets the state as it stands (an empty one when there's no file) and
+// returns the checkpoint to save, or false to leave the state untouched. One
+// that matches the saved checkpoint's scanned_size and last_person_at writes
+// nothing, so a repeat command over an unchanged transcript leaves the file
+// byte for byte. Unlike
+// UpdateSessionState it never sets an unreadable file aside: a file it can't
+// read is left as it is and the error is returned, since an empty state would
+// hide the ledger and let fn count niwa's own prompts as a person's. The lock
+// is waited for as UpdateSessionState waits for it.
+func RefreshCheckpoint(ctx context.Context, root, sessionID, holder string, fn func(SessionState) (Checkpoint, bool)) error {
+	path, err := SessionStatePath(root, sessionID)
+	if err != nil {
+		return err
+	}
+	release, err := lockSessionState(ctx, root, sessionID, holder)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	st, err := ReadSessionState(root, sessionID)
+	switch {
+	case err == nil:
+	case errors.Is(err, fs.ErrNotExist):
+		st = SessionState{Schema: SessionStateSchema, SessionID: sessionID}
+	default:
+		return err
+	}
+	cp, ok := fn(st)
+	if !ok {
+		return nil
+	}
+	cp.At = cp.At.UTC()
+	if cp.LastPersonAt != nil {
+		at := cp.LastPersonAt.UTC()
+		cp.LastPersonAt = &at
+	}
+	// A checkpoint that says what the saved one says, over the same bytes,
+	// adds nothing; the file is left as it was rather than rewritten for a
+	// newer at.
+	if old := st.Checkpoint; old != nil && old.ScannedSize == cp.ScannedSize && sameTimePtr(old.LastPersonAt, cp.LastPersonAt) {
+		return nil
+	}
+	st.Checkpoint = &cp
+	if err := checkSessionState(st, sessionID); err != nil {
+		return err
+	}
+	return writeSessionStateFile(path, st)
+}
+
+// sameTimePtr reports whether a and b are both nil or name the same instant.
+func sameTimePtr(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Equal(*b)
 }
 
 // AppendSessionLedger records, under sessionID's state lock, that a prompt of

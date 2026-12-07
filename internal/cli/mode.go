@@ -286,6 +286,7 @@ func recordMode(ctx context.Context, out io.Writer, jsonOut bool, root string, c
 	if st.Mode != nil {
 		fact = stateModeFact(st.Mode)
 	}
+	refreshActivityCheckpoint(ctx, c, os.Stderr)
 
 	session := sessionIdentity(c)
 	if jsonOut {

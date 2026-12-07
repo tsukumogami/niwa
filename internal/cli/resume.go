@@ -697,6 +697,11 @@ func runResume(cmd *cobra.Command, args []string) error {
 		hold = sessionHold(root, recordedID)
 		holdID = recordedID
 	}
+	refreshCtx := cmd.Context()
+	if refreshCtx == nil {
+		refreshCtx = context.Background()
+	}
+	refreshActivityCheckpointByID(refreshCtx, root, sessionID, "resume", stderr)
 	if jsonOut {
 		doc := resumeDoc{
 			Schema: clidoc.KindResume,

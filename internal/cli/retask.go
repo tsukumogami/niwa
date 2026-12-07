@@ -509,6 +509,7 @@ func runRetask(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return emitRefusalIfJSON(jsonOut, cmd.OutOrStdout(), verbRetask, request, err)
 	}
+	refreshActivityCheckpointByID(ctx, v.Root, v.SessionID, verbRetask, cmd.ErrOrStderr())
 	out := cmd.OutOrStdout()
 	if jsonOut {
 		return clidoc.Encode(out, retaskDoc{

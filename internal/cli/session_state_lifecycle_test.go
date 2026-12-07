@@ -117,8 +117,10 @@ func TestResumeRekeyMovesStateAndHold(t *testing.T) {
 		t.Errorf("a mode change naming the old id went through: %s", out)
 	} else {
 		doc := decodeRefusal(t, []byte(out))
-		if doc.Reason != retaskUnknownTarget && doc.Reason != clidoc.ReasonNotDispatched {
-			t.Errorf("refusal reason %q, want unknown-target or not-dispatched", doc.Reason)
+		// The re-key rewrote the launch record and dropped the old mapping,
+		// so nothing resolves the old id any more.
+		if doc.Reason != retaskUnknownTarget {
+			t.Errorf("refusal reason %q, want unknown-target", doc.Reason)
 		}
 	}
 	nothingUnder(t, f.root, resumeTestSessionID)

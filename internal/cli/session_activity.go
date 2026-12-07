@@ -1,7 +1,10 @@
 package cli
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"time"
 
@@ -29,32 +32,23 @@ import (
 // there but can't be read hides which turns were niwa's, so any turn that
 // would have read as a person's reads unknown with ambiguous-claim instead,
 // unless a person's permission answer is the latest activity.
+//
+// A transcript longer than the read whose tail holds no person's turn or
+// answer reads the activity checkpoint a writing command saved, when the tail
+// reaches back to it (activity.ApplyCheckpoint), and unknown with beyond-read
+// otherwise.
 func sessionActivity(c sessionCandidate, now time.Time) clidoc.Activity {
 	if a, err := agent.ParseAgent(c.Agent); err != nil || a != agent.AgentClaude {
 		return clidoc.Activity{State: clidoc.ActivityUnknown, Reason: clidoc.ActivityReasonAgentUnsupported}
 	}
 	noTranscript := clidoc.Activity{State: clidoc.ActivityUnknown, Reason: clidoc.ActivityReasonNoTranscript}
-	if c.InstancePath == "" {
+	res, ok := scanSessionTranscript(c)
+	if !ok {
 		return noTranscript
 	}
-	res, err := activity.Scan(sessionattach.TranscriptPath(userHomeDir(), c.InstancePath, c.SessionID), activity.MaxRead)
-	if err != nil {
-		return noTranscript
-	}
-	ledger, ledgerKnown := sessionLedger(c.WorkspaceRoot, c.SessionID)
-	a := activity.Resolve(res, now, ledger...)
-	if a.State == activity.StateAt && !ledgerKnown {
-		// Without the ledger no human-labelled turn can be told from niwa's,
-		// but a person's answer to a permission prompt is never niwa's: it
-		// stands unless such a turn is later.
-		typed := activity.Resolve(activity.Result{Turns: res.Turns, Whole: res.Whole}, now)
-		answered := activity.Resolve(activity.Result{Answers: res.Answers, Whole: true}, now)
-		if answered.State == activity.StateAt && (typed.State != activity.StateAt || !typed.At.After(answered.At)) {
-			a = answered
-		} else {
-			a = activity.Activity{State: activity.StateUnknown, Reason: activity.ReasonAmbiguousClaim}
-		}
-	}
+	st, err := workspace.ReadSessionState(c.WorkspaceRoot, c.SessionID)
+	known := err == nil || errors.Is(err, fs.ErrNotExist)
+	a := resolveActivity(res, now, st, known)
 	switch a.State {
 	case activity.StateAt:
 		return clidoc.Activity{State: clidoc.ActivityAt, At: a.At.UTC().Format(time.RFC3339)}
@@ -62,6 +56,103 @@ func sessionActivity(c sessionCandidate, now time.Time) clidoc.Activity {
 		return clidoc.Activity{State: clidoc.ActivityNone}
 	}
 	return clidoc.Activity{State: clidoc.ActivityUnknown, Reason: a.Reason}
+}
+
+// scanSessionTranscript scans c's Claude Code transcript, at the path stop and
+// retask use. ok is false when c has no instance or the transcript isn't
+// there or can't be read.
+func scanSessionTranscript(c sessionCandidate) (activity.Result, bool) {
+	if c.InstancePath == "" {
+		return activity.Result{}, false
+	}
+	res, err := activity.Scan(sessionattach.TranscriptPath(userHomeDir(), c.InstancePath, c.SessionID), activity.MaxRead)
+	if err != nil {
+		return activity.Result{}, false
+	}
+	return res, true
+}
+
+// resolveActivity is the activity a scan shows at now, given the session's
+// state st (its ledger and checkpoint). known is false when the state file is
+// there and fails its strict read: st is then empty, no turn can be told from
+// niwa's, and only a person's permission answer that no human-labelled turn
+// follows stands.
+func resolveActivity(res activity.Result, now time.Time, st workspace.SessionState, known bool) activity.Activity {
+	if !known {
+		typed := activity.Resolve(activity.Result{Turns: res.Turns, Whole: res.Whole, Start: res.Start, Size: res.Size}, now)
+		answered := activity.Resolve(activity.Result{Answers: res.Answers, Whole: true}, now)
+		if answered.State == activity.StateAt && (typed.State != activity.StateAt || !typed.At.After(answered.At)) {
+			return answered
+		}
+		if typed.State == activity.StateAt {
+			return activity.Activity{State: activity.StateUnknown, Reason: activity.ReasonAmbiguousClaim}
+		}
+		return typed
+	}
+	ledger := make([]time.Time, 0, len(st.Ledger))
+	for _, e := range st.Ledger {
+		ledger = append(ledger, e.At)
+	}
+	a := activity.Resolve(res, now, ledger...)
+	if cp := st.Checkpoint; cp != nil {
+		a = activity.ApplyCheckpoint(a, res, &activity.Checkpoint{LastPersonAt: cp.LastPersonAt, ScannedSize: cp.ScannedSize})
+	}
+	return a
+}
+
+// refreshActivityCheckpoint saves c's activity checkpoint after a writing
+// command's own change: under the session's state lock it scans the
+// transcript, resolves the activity with the ledger and the checkpoint already
+// saved, and saves the result when it is a time or none. An unknown result
+// leaves the old checkpoint. It never fails the command: a session that isn't
+// a Claude session or has no transcript is skipped, and a busy lock, an
+// unreadable state file or a failed write is one warning line on stderr.
+func refreshActivityCheckpoint(ctx context.Context, c sessionCandidate, stderr io.Writer) {
+	if a, err := agent.ParseAgent(c.Agent); err != nil || a != agent.AgentClaude {
+		return
+	}
+	// Only a session niwa dispatch started has a state file; a watch review
+	// session, or one niwa only resumed from a launch record whose mapping is
+	// gone, is left untouched.
+	if c.Mapping == nil || c.Mapping.Origin != workspace.MappingOriginDispatch {
+		return
+	}
+	if c.WorkspaceRoot == "" || !workspace.ValidSessionID(c.SessionID) {
+		return
+	}
+	err := workspace.RefreshCheckpoint(ctx, c.WorkspaceRoot, c.SessionID, "niwa activity checkpoint", func(st workspace.SessionState) (workspace.Checkpoint, bool) {
+		res, ok := scanSessionTranscript(c)
+		if !ok {
+			return workspace.Checkpoint{}, false
+		}
+		now := time.Now()
+		a := resolveActivity(res, now, st, true)
+		cp := workspace.Checkpoint{ScannedSize: res.Size, At: now}
+		switch a.State {
+		case activity.StateAt:
+			at := a.At
+			cp.LastPersonAt = &at
+		case activity.StateNone:
+		default:
+			return workspace.Checkpoint{}, false
+		}
+		return cp, true
+	})
+	if err != nil && stderr != nil {
+		fmt.Fprintf(stderr, "niwa: warning: could not save the activity checkpoint of session %s: %v\n", c.SessionID, err)
+	}
+}
+
+// refreshActivityCheckpointByID is refreshActivityCheckpoint for a command
+// that knows the session only by its id, as niwa wait does. A session id the
+// workspace's records don't resolve gets no checkpoint, silently: the
+// command's own result has already been decided.
+func refreshActivityCheckpointByID(ctx context.Context, root, sessionID, verb string, stderr io.Writer) {
+	c, err := resolveSessionTarget(root, verb, sessionID)
+	if err != nil {
+		return
+	}
+	refreshActivityCheckpoint(ctx, c, stderr)
 }
 
 // sessionLedger is the times of the session's ledger entries. known is false

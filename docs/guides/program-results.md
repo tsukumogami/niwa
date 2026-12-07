@@ -291,7 +291,7 @@ with no word of its own gives `failed`.
 | `session` | The session object, without `held_for_person`: the hold is `wait` here |
 | `mode` | The session's current mode. `value` is `interactive` or `auto`. `set_by` is `dispatch` while the mode is still the one the session was dispatched with, `person` or `agent` after a change, and `not-recorded` when the launch record holds no dispatch mode, which reads as `interactive` with a `reason`. `via` is there for a person's change: `outside` for `niwa mode set --session` run outside any session, `in-session-turn` for a switch to `interactive` the session made in a turn a person typed. `set_at` is when the mode was set (RFC 3339). When the session's state record is there but can't be read, `mode` is `{"unreadable": true}` and nothing else |
 | `wait` | `null` when the session has no hold. Otherwise the hold it set with `niwa wait set`, as `held_for_person` shows it: `reason` and `set_at`, or `unreadable` set to `true`. The wait record and the hold are one record under two names: it is `wait` here and `held_for_person` on the session object `niwa sessions`, `niwa stop`, `niwa retask` and `niwa resume` print, and `niwa wait clear` removes it from all of them |
-| `activity` | When a person was last active in the session: the latest prompt a person typed, or permission prompt a person answered. `state` is `at` (with `at`), `none`, or `unknown` with a `reason`: `no-transcript`, `agent-unsupported`, `beyond-read` or `ambiguous-claim`. niwa reads it from the labels Claude Code writes on each transcript entry, never the message text, and looks at no more than the transcript's last 8 MiB. The session's opening turn (the dispatch prompt), messages from other sessions, task notifications, keep-alive self-wakes and turns dated more than a minute ahead don't count. A permission answer counts when its `permissionDecision.source` begins with `user_` (`user_temporary` for an approval, `user_reject` for a refusal; Claude Code 2.1.312 to 2.1.337 write these); one decided by a setting, the permission mode, the classifier or a hook (`config`, `hook`) doesn't, nor does a subagent's. No ledger entry claims an answer, since niwa never answers a prompt, and an answer is never a turn a person typed for `niwa mode set`. `none` means niwa read the whole transcript and found no person's turn or answer; `beyond-read` means the transcript is longer than the read and no person's turn sits in its tail. A Codex session reads `agent-unsupported`, and a missing transcript, or one that isn't a regular file, reads `no-transcript`. The prompts niwa itself puts into the transcript (a retask, a watch continuation, a resume with a prompt) are recorded in the session's state ledger and never count; when one delivery's window holds more than one human-labelled turn and the latest uncounted turn is among them, the read can't tell niwa's from a person's and gives `ambiguous-claim`, as it does for any person's turn while the state file can't be read. [The session-state file](#the-session-state-file) has the claiming rule |
+| `activity` | When a person was last active in the session: the latest prompt a person typed, or permission prompt a person answered. `state` is `at` (with `at`), `none`, or `unknown` with a `reason`: `no-transcript`, `agent-unsupported`, `beyond-read` or `ambiguous-claim`. niwa reads it from the labels Claude Code writes on each transcript entry, never the message text, and looks at no more than the transcript's last 8 MiB. The session's opening turn (the dispatch prompt), messages from other sessions, task notifications, keep-alive self-wakes and turns dated more than a minute ahead don't count. A permission answer counts when its `permissionDecision.source` begins with `user_` (`user_temporary` for an approval, `user_reject` for a refusal; Claude Code 2.1.312 to 2.1.337 write these); one decided by a setting, the permission mode, the classifier or a hook (`config`, `hook`) doesn't, nor does a subagent's. No ledger entry claims an answer, since niwa never answers a prompt, and an answer is never a turn a person typed for `niwa mode set`. `none` means niwa read the whole transcript and found no person's turn or answer, or that the activity checkpoint found none; `beyond-read` means the transcript is longer than the read, no person's turn sits in its tail, and no checkpoint saved inside the tail answers it ([the activity checkpoint](#the-session-state-file) carries a time past the read). A Codex session reads `agent-unsupported`, and a missing transcript, or one that isn't a regular file, reads `no-transcript`. The prompts niwa itself puts into the transcript (a retask, a watch continuation, a resume with a prompt) are recorded in the session's state ledger and never count; when one delivery's window holds more than one human-labelled turn and the latest uncounted turn is among them, the read can't tell niwa's from a person's and gives `ambiguous-claim`, as it does for any person's turn while the state file can't be read. [The session-state file](#the-session-state-file) has the claiming rule |
 
 `niwa sessions <target>` prints one session's facts; `--workspace` names the
 workspace, and without it the target is looked up in the workspace the
@@ -934,14 +934,21 @@ resumed.
 under the same session id, a resume that rebuilds a destroyed instance
 included, reads it as it was. When Claude Code reports a resumed session under
 a new id, `niwa resume` moves the file, and the session's hold with it, to the
-new id: the mode, its set time and the ledger are unchanged, the prompted
-resume's own entry included, and nothing is left under the old id. The move
-never overwrites a file already under the new id; then, and when the lock
-isn't taken or the old file can't be read, resume warns on standard error and
-leaves both where they were. Reap and destroy remove the file and its lock
-file with the session's hold and stop note, so a later resume of the same
-launch record reads the dispatched mode, with no hold and an empty ledger.
-Neither reads the mode, the hold or the activity to decide what to keep.
+new id: the mode, its set time, the ledger and the activity checkpoint are
+unchanged, the prompted resume's own entry included, and nothing is left under
+the old id. The two moves are separate. Neither overwrites a file already
+under the new id; then, and when the state lock isn't taken or the old state
+file can't be read, resume warns on standard error and leaves that file where
+it was, and the other move still goes ahead. Afterwards nothing resolves the
+old id: the re-key rewrote the launch record and dropped the old session
+record, so a command naming it refuses with `unknown-target`. Reap and destroy
+remove the file and its lock file with the session's hold and stop note, so a
+later resume of the same launch record reads the dispatched mode, with no
+hold, an empty ledger and no checkpoint. Neither reads the mode, the hold or
+the activity to decide what to keep. The launch record outlives both so that
+resume can find the session, and a command other than resume that names a
+reaped or destroyed session finds its launch record but no session record
+written by dispatch, so it refuses with `not-dispatched`.
 
 **Schema.** A JSON object:
 
@@ -951,6 +958,7 @@ Neither reads the mode, the hold or the activity to decide what to keep.
 | `session_id` | The session the file is named for |
 | `mode` | Left out until someone switches the session's mode. Otherwise `value` (`interactive` or `auto`), `set_by` (`person` or `agent`), `via` (for a person's switch: `outside` or `in-session-turn`) and `set_at` (RFC 3339) |
 | `ledger` | Left out until a program records a prompt. Otherwise a list of `{"at", "kind"}` entries, oldest first: `at` is when the prompt was about to be put into the session's transcript (RFC 3339), and `kind` is `retask`, `watch-continue`, `resume` or `observe`. niwa keeps the newest 32 |
+| `checkpoint` | Left out until a niwa command saves one. Otherwise `last_person_at` (RFC 3339, left out when no person had been active), `scanned_size` (the transcript's size in bytes when it was read) and `at` (when it was saved, RFC 3339) |
 
 niwa writes `retask` for `niwa retask`, `watch-continue` for a `niwa watch`
 continuation and `resume` for `niwa resume` with a prompt. It never writes
@@ -987,6 +995,30 @@ claims it, and it counts as activity even while the file can't be read; only
 a human-labelled turn later than the latest answer reads `ambiguous-claim`
 then.
 
+**The activity checkpoint.** niwa reads no more than a transcript's last
+8 MiB, so a person's turn that a long session pushes out of that tail would
+read `beyond-read`. The checkpoint carries it past the read. After its own
+change, each of `niwa mode set`, `niwa wait set`, `niwa wait clear`,
+`niwa stop`, `niwa retask` and `niwa resume` reads the transcript under the
+state lock, resolves the activity with the ledger and the checkpoint already
+saved, and saves the result as the checkpoint when it is a time or `none`; an
+`unknown` result leaves the saved one. Only a Claude session that
+`niwa dispatch` started gets one. Saving it never fails the command: a busy
+lock, an unreadable state file or a failed write is one warning line on
+standard error, and an unreadable file is left as it is rather than set aside,
+since reading past it would count niwa's own prompts as a person's. A
+checkpoint matching the saved one's `scanned_size` and `last_person_at`
+writes nothing.
+
+`niwa sessions` takes the activity in this order: a person's turn or answer
+in the tail it read, under the claiming rule, wins; otherwise, when the tail
+gives `beyond-read`, a checkpoint whose `scanned_size` lies inside the tail
+(at or after where the read began, at or before the transcript's size) gives
+its `last_person_at`, or `none` when it has none; otherwise the activity
+stays `beyond-read`. A checkpoint from before the tail, or one larger than
+the transcript, is ignored. `ambiguous-claim` is never replaced by a
+checkpoint.
+
 ## Reason words
 
 A refusal's `reason` is always one of these words. An error that has no word
@@ -995,9 +1027,9 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 
 | Word | Printed by | Meaning |
 |---|---|---|
-| `unknown-target` | retask, resume, stop, cleanup, sessions, mode set | No session in the workspace in scope matches the target exactly |
+| `unknown-target` | retask, resume, stop, cleanup, sessions, mode set | No session in the workspace in scope matches the target exactly. This includes a session's old id after `niwa resume` re-keyed it, since the re-key leaves nothing under the old id |
 | `ambiguous-target` | retask, resume, stop, cleanup, sessions, mode set | More than one session matches the target |
-| `not-dispatched` | sessions, mode set | The session wasn't started by `niwa dispatch`, such as a `niwa watch` review session, so it has no recorded mode or facts |
+| `not-dispatched` | sessions, mode set | The session wasn't started by `niwa dispatch`, such as a `niwa watch` review session, so it has no recorded mode or facts. A reaped or destroyed session gets this too: its launch record is kept for resume, but no session record written by dispatch is left |
 | `invalid-record` | retask, resume, stop, cleanup, sessions, mode set | The launch record or the session record fails a check, or holds an id niwa won't pass to a command |
 | `instance-gone` | retask | The instance directory is gone |
 | `instance-occupied` | retask, resume | Something other than the instance occupies its path |

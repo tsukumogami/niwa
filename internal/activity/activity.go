@@ -78,6 +78,9 @@ type Result struct {
 	Answers []time.Time
 	// Size is the transcript's size when it was opened.
 	Size int64
+	// Start is the offset the read began at: 0 for a whole read, Size minus
+	// the read's limit otherwise. Every byte from Start to Size was read.
+	Start int64
 	// Whole is true when the scan read the transcript from its first byte,
 	// so the first human-labelled turn in Turns is the transcript's opening
 	// turn and an empty result means no turn exists at all.
@@ -126,6 +129,7 @@ func Scan(path string, maxBytes int64) (Result, error) {
 	if !res.Whole {
 		start = size - maxBytes
 	}
+	res.Start = start
 	r := bufio.NewReaderSize(io.NewSectionReader(f, start, size-start), 64<<10)
 	if start > 0 {
 		// The tail starts mid-file. Its first line is whole only when the
@@ -335,6 +339,36 @@ func Resolve(res Result, now time.Time, ledger ...time.Time) Activity {
 		return Activity{State: StateNone}
 	}
 	return Activity{State: StateUnknown, Reason: ReasonBeyondRead}
+}
+
+// Checkpoint is an activity a writing command resolved earlier: the latest
+// person's activity it found (nil for none) and the transcript's size when it
+// scanned it.
+type Checkpoint struct {
+	LastPersonAt *time.Time
+	ScannedSize  int64
+}
+
+// ApplyCheckpoint settles a beyond-read activity from a checkpoint. It
+// applies only when a is unknown with beyond-read (no person's turn or answer
+// in the tail) and the tail reaches back to the checkpoint's size: everything
+// the checkpoint didn't see was read now, and nothing in it was a person's,
+// so the person's latest activity is the checkpoint's. A checkpoint past the
+// transcript's size (the transcript was replaced or cut) or before the tail
+// (the transcript grew past it by more than the read) leaves a as it is, as
+// does any other activity: a person found in the tail is newer than the
+// checkpoint, and an ambiguous claim stays ambiguous.
+func ApplyCheckpoint(a Activity, res Result, cp *Checkpoint) Activity {
+	if cp == nil || a.State != StateUnknown || a.Reason != ReasonBeyondRead {
+		return a
+	}
+	if cp.ScannedSize < res.Start || cp.ScannedSize > res.Size {
+		return a
+	}
+	if cp.LastPersonAt == nil {
+		return Activity{State: StateNone}
+	}
+	return Activity{State: StateAt, At: *cp.LastPersonAt}
 }
 
 // latestAnswer is the latest time a person answered a permission prompt that
