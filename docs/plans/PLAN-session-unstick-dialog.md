@@ -124,11 +124,11 @@ docs/guides/session-watcher.md
 
 ### Step 4: niwa retask accepts the observer as a caller
 
-retask runs as caller kind `observe` on a live idle, live waiting or stopped-with-entry worker (a pending wake skips the stop), running both the CLI's option checks and `PreStop`, with the new `OnStopped` and `PreDeliver` fields and hook refusals returning their reason word, ledger kind `observe`, and a held session's permission prompt admitted unless a question tool is pending, each refusal shown by a retask test.
+retask runs as caller kind `observe` on a live idle, live waiting or stopped-with-entry worker (a pending wake skips the stop), running both the CLI's option checks and `PreStop` (a change to the core's exclusive step-4 arms), the stop's time and turn id returned in the result, the new `PreDeliver` hook, hook refusals returning their reason word, ledger kind `observe`, and a held session's permission prompt admitted unless a question tool is pending, each refusal shown by a retask test.
 
 ### Step 5: on an armed host the observer gets a stuck auto session moving
 
-An armed host's observer stops and wakes a session that stood 10 minutes on a dialog with nobody there, recording `act` with retask's state word, finishing pending wakes, recovering `in_flight` after a restart, disarming with `ledger-missing` when a delivered wake has no ledger entry, with the import guard proving `Config.Unstick` is the only route to retask.
+An armed host's observer stops and wakes a session that stood 10 minutes on a dialog with nobody there, recording `act` with retask's state word, finishing pending wakes, recovering `in_flight` after a restart, disarming with `ledger-missing` when `Config.WakeLedgered` finds no entry for a delivered wake, with the import guard proving `Config.Unstick` is the only route to retask.
 
 ## Implementation Sequence
 

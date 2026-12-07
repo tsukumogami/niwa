@@ -237,8 +237,8 @@ store's only writer: before it enqueues, it writes `in_flight` (the act's
 start time) to the session's state file, and when it drains the outcome it
 writes the attempt or the pending wake. A restart that finds `in_flight` with
 no outcome reads the session: stopped means a pending wake (the one
-`OnStopped` already wrote, or, if the restart came first, one built from
-`in_flight`'s time and the transcript's last turn id), running means the
+pass already wrote from the drained result, or, if the restart came first,
+one built from `in_flight`'s time and the transcript's last turn id), running means the
 outcome was lost and the line is `cant-tell`, `outcome-lost`, with no attempt
 counted. The queue itself isn't kept; on shutdown the context is cancelled,
 retask returns early with the worker stopped, and the next start finds
@@ -296,10 +296,9 @@ from the PRD is a constant checked once by `checkRetaskPrompt` in a test.
 `observe` that step runs both, the option check first. The observer's
 `PreStop` re-reads the facts just before the stop, and for a pending wake
 (where no stop follows) it is also where the check that the transcript still
-ends on the recorded turn runs. Two caller fields are new: `OnStopped`, fired
-once after the stop is confirmed (after the settle wait and the hold
-re-check) to hand back the stop's time and turn id, and the hook
-`PreDeliver`. Its order in the
+ends on the recorded turn runs. The observer's `PreWake`, which runs once the
+stop is confirmed, notes the stop's time and the transcript's last turn id
+into the result `Unstick` returns. One hook is new, `PreDeliver`. Its order in the
 core is `PreWake` (step 6), the final re-read (step 7), `PreDeliver`, the
 ledger append, `Deliver`, then `PostCommit`; so the observer's last re-read
 of the facts falls between the stop and the wake, and a `PreDeliver` refusal
@@ -494,13 +493,20 @@ type UnstickRequest struct {
     Finish    bool      // true = finish a pending wake; retask skips the stop
     StoppedAt time.Time // set when Finish: pending_wake's stop time
     TurnID    string    // set when Finish: the turn the stop recorded
-    OnStopped func(at time.Time, turnID string) // act only: called once the stop is confirmed
 }
 type UnstickResult struct {
-    State   string // retask's state word
-    Reason  string // the reason word a hook refusal named; empty otherwise
-    Stopped bool
+    State     string    // retask's state word
+    Reason    string    // the reason word a hook refusal named; empty otherwise
+    Stopped   bool
+    StoppedAt time.Time // when Stopped: the confirmed stop's time
+    TurnID    string    // when Stopped: the transcript's last turn id
 }
+
+// WakeLedgered reports whether the session's delivery ledger holds an
+// `observe` entry with at in [from, to]: from is the act's in_flight time,
+// to the time the outcome was drained. ok is false when the ledger can't be
+// read. cli implements it over the session-facts work's state file.
+WakeLedgered func(m Marker, from, to time.Time) (found, ok bool)
 ```
 
 `Config.Facts` maps the session-facts document (`niwa.session.facts/v1`)
@@ -511,11 +517,14 @@ unreadable. `activity.state` `at` gives the time, `none` gives none, and
 `unknown` (any reason) reads unreadable. There's no other source: the work
 is built after the session-facts work lands.
 
-`Unstick` runs retask as the `observe` caller. For an act (`Finish` false) it
-stops the session and returns, as soon as the stop is confirmed and before
-the wake, through `OnStopped`, the stop's time and the transcript's last turn
-id; the actor sends that back to the pass, which writes it as `pending_wake`
-before the outcome arrives, so a restart mid-act finds both. For a pending
+`Unstick` runs retask as the `observe` caller. For an act (`Finish` false)
+the result carries `StoppedAt` and `TurnID` whenever the stop happened; the
+actor sends the result on its one outcome channel, and the next pass drains
+it and, when the session was stopped but no wake delivered, writes them as
+`pending_wake`. A restart before that drain finds only `in_flight`, and
+builds the pending wake from `in_flight`'s time and the transcript's last
+turn id: the turn id is what the finish check matches on, and the earlier
+time only makes the 24-hour drop come sooner. For a pending
 wake (`Finish` true) the request carries `pending_wake`'s stop time and turn
 id, retask skips the stop (the worker is already `stoppedWithEntry`), and the
 hook checks the transcript still ends on that turn. `Reason` carries the
@@ -649,10 +658,11 @@ the observer's own `~/.niwa/observer/` is already on it through `~/.niwa/`.
 
 Deletion is the case that matters: a deleted ledger reads like one that never
 had entries, so the guard would treat niwa's woken turn as typed. niwa can't
-prevent that for the turn in which it happens. It can notice it: on the pass
-after a delivered wake, the observer checks that the ledger holds an
-`observe` entry at that wake's time, and if it doesn't, it disarms the host
-with a `disarmed` line naming `ledger-missing`, so one tampered session turns
+prevent that for the turn in which it happens. It can notice it: when the pass
+drains a delivered wake, it calls `Config.WakeLedgered` for the window from
+the act's `in_flight` time to the drain, and if no `observe` entry falls in
+it, or the ledger can't be read, it disarms the host with a `disarmed` line
+naming `ledger-missing`, so one tampered session turns
 acting off rather than being acted on again. The ledger holds times and
 kinds, never message text or credentials.
 
