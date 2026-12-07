@@ -148,6 +148,12 @@ the dispatched session and refuses to dispatch when it cannot be enforced on thi
 host; watch_sandbox = off dispatches with no sandbox (the trusted path). Each run
 reports the posture it is operating under.
 
+watch_max_staged, a second global setting, caps how many staged review sessions may
+be live at once, across runs; a dismissed session frees its place on the next
+pass. 0 (the default) means a cap of ` + fmt.Sprint(watch.DefaultMaxStaged) + `, and a negative value is refused.
+Whatever the cap, one pass stages at most ` + fmt.Sprint(watch.DefaultPerRunBound) + ` new reviews. Set it with
+niwa config set watch-max-staged <n>.
+
 A review runs on the model the [global] dispatch_model setting names, resolved
 as niwa dispatch resolves it, and a continued review keeps that model. With no
 dispatch_model set, the review gets no --model and runs on Claude Code's own
