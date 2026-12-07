@@ -8,18 +8,25 @@
 //   - `--version` prints "<FAKE_CLAUDE_VERSION> (Claude Code)", 2.1.314 by
 //     default.
 //   - `agents --json --all` lists one row per job entry, with id, sessionId
-//     and cwd, and pid and status while the session's process is alive.
+//     and cwd, and pid and status while the session's process is alive. The
+//     pid is one no system assigns, so nothing runs behind it, unless the
+//     session has a real worker process (PROCESS below).
 //   - `stop <short>` stops the session but keeps its pid and status in the
 //     next FAKE_CLAUDE_SETTLE_LISTINGS listings (2 by default) before
 //     dropping them. A job whose turn had ended ("done") keeps its job state.
 //     One stopped mid-turn, with a live process, has its state written as
 //     "stopped" (tempo idle), unless STOP_KEEPS_STATE is 1; the cwd and saved
 //     options stay as they were.
+//     A real worker process ends LINGER seconds after the stop (at once when
+//     unset), after the listing and the job state have settled, the way
+//     Claude Code's worker outlives a stop while it writes its exit hand-off.
 //   - `--bg --resume <id> [args]` starts a copy under a newly minted id (a new
 //     job entry rooted at the same cwd, with its own transcript) when the args
 //     hold anything other than "--" and one prompt element, when the
-//     session's row still shows a pid or a status, or when the build is older
-//     than 2.1.314. A copy saves only the flags on its command line plus
+//     session's row still shows a pid or a status, when its real worker
+//     process still runs (Claude Code's daemon counts the session as running
+//     until it exits), or when the build is older than 2.1.314. A copy saves
+//     only the flags on its command line plus
 //     --model, whose value is the wake's ANTHROPIC_MODEL, else "host-default",
 //     the way Claude Code gives a copy the model from the environment. The
 //     wake's ANTHROPIC_MODEL, empty when unset, is kept for LastWakeModel.
@@ -46,8 +53,11 @@
 // it from the listing), WAKE_RESPAWN (a JSON array of strings that replaces
 // the session's saved options when a wake continues it in place, the way
 // Claude Code writes the model a session resolved at startup into its own
-// respawnFlags) and ARMED (1 makes a new session an armed keep-alive worker:
-// state working, one session_cron task in flight).
+// respawnFlags), ARMED (1 makes a new session an armed keep-alive worker:
+// state working, one session_cron task in flight), PROCESS ("real" gives each
+// new session, and each session a wake continues in place, a real worker
+// process whose pid the listing shows; it runs for at most a minute) and
+// LINGER (the seconds a real worker process outlives its stop).
 //
 // Beside it the stub installs `koto` (koto.sh), which answers the open-question
 // read niwa retask makes before a wake: `session list` names an anchor,
@@ -64,6 +74,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -146,6 +157,10 @@ type Session struct {
 	InFlight []string
 	// Respawn is the job's saved options (respawnFlags).
 	Respawn []string
+	// Process gives the session a real worker process, as the PROCESS knob
+	// does for sessions the stub starts. It applies when the session is
+	// added; SetAlive(true) later starts none.
+	Process bool
 }
 
 // AddSession starts the stub with a session and writes its job state.
@@ -180,7 +195,7 @@ func (s *Stub) AddSession(sess Session) error {
 		"sid":     sess.SessionID,
 		"cwd":     sess.Cwd,
 		"alive":   alive,
-		"pid":     "4242",
+		"pid":     "2000004242",
 		"status":  sess.Status,
 		"settle":  "0",
 		"state":   sess.State,
@@ -190,6 +205,11 @@ func (s *Stub) AddSession(sess Session) error {
 	}
 	for name, body := range files {
 		if err := os.WriteFile(filepath.Join(d, name), []byte(body), 0o644); err != nil {
+			return err
+		}
+	}
+	if sess.Process {
+		if err := startProcess(d); err != nil {
 			return err
 		}
 	}
@@ -221,7 +241,8 @@ func (s *Stub) WriteJobState(short string, doc map[string]any) error {
 }
 
 // SetAlive gives a session's row a process (pid and status) or takes it away,
-// as a worker starting or stopping on its own would.
+// as a worker starting or stopping on its own would. Taking it away also ends
+// a real worker process at once, without LINGER.
 func (s *Stub) SetAlive(short string, alive bool, status string) error {
 	d := filepath.Join(s.State, "sessions", short)
 	v := "0"
@@ -234,7 +255,41 @@ func (s *Stub) SetAlive(short string, alive bool, status string) error {
 	if err := os.WriteFile(filepath.Join(d, "settle"), []byte("0"), 0o644); err != nil {
 		return err
 	}
+	if !alive {
+		if err := os.Remove(filepath.Join(d, "hold")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
 	return os.WriteFile(filepath.Join(d, "status"), []byte(status), 0o644)
+}
+
+// holdLoop is the real worker process: it runs while the file named by its
+// first argument exists, for at most a minute (1200 polls of 50 ms).
+// claude.sh's start_proc runs the same loop; keep the two in step.
+const holdLoop = `i=0; while [ -e "$1" ] && [ "$i" -lt 1200 ]; do sleep 0.05; i=$((i + 1)); done`
+
+// startProcess gives the session in d a real worker process and records its
+// pid, as claude.sh's start_proc does.
+func startProcess(d string) error {
+	hold := filepath.Join(d, "hold")
+	for _, name := range []string{hold, filepath.Join(d, "real")} {
+		if err := os.WriteFile(name, nil, 0o644); err != nil {
+			return err
+		}
+	}
+	cmd := exec.Command("sh", "-c", holdLoop, "sh", hold)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	// Wait reaps it once it exits, so it doesn't linger as a zombie that a
+	// liveness check would still find.
+	go func() { _ = cmd.Wait() }()
+	pid := []byte(strconv.Itoa(cmd.Process.Pid))
+	// The hold file names its process, as start_proc's does.
+	if err := os.WriteFile(hold, pid, 0o644); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(d, "pid"), pid, 0o644)
 }
 
 // Calls returns every logged invocation's argv, in order.

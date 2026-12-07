@@ -89,7 +89,10 @@ new_session() {
   printf '%s' "$2" > "$ns_d/sid"
   printf '%s' "$3" > "$ns_d/cwd"
   printf 1 > "$ns_d/alive"
-  printf '%s' "$((40000 + $(cat "$state/counter" 2>/dev/null || echo 0)))" > "$ns_d/pid"
+  # A pid no system assigns (above any pid_max), so a check of the process
+  # behind it finds none; PROCESS=real gives the session a real one instead.
+  printf '%s' "$((2000000000 + $(cat "$state/counter" 2>/dev/null || echo 0)))" > "$ns_d/pid"
+  [ "$(knob PROCESS)" = real ] && start_proc "$ns_d"
   printf idle > "$ns_d/status"
   printf 0 > "$ns_d/settle"
   printf done > "$ns_d/state"
@@ -129,6 +132,54 @@ transcript() {
 shows_process() {
   sp_settle=$(cat "$1/settle" 2>/dev/null)
   [ "$(cat "$1/alive")" = 1 ] || [ "${sp_settle:-0}" -gt 0 ]
+}
+
+# start_proc DIR gives the session a real worker process: one that runs while
+# DIR/hold exists (for at most a minute), whose pid the listing shows.
+# start_proc DIR starts the session's real worker process. It runs the same
+# loop as stub.go's holdLoop; keep the two in step.
+start_proc() {
+  : > "$1/hold"
+  : > "$1/real"
+  (
+    sp_i=0
+    while [ -e "$1/hold" ] && [ "$sp_i" -lt 1200 ]; do
+      sleep 0.05
+      sp_i=$((sp_i + 1))
+    done
+  ) < /dev/null > /dev/null 2>&1 &
+  printf '%s' "$!" > "$1/pid"
+  # The hold file names the process it holds, so an end_proc timer left from
+  # an earlier process can't end this one.
+  printf '%s' "$!" > "$1/hold"
+}
+
+# proc_running DIR succeeds while the session's real worker process runs. Like
+# niwa's own liveness check, it counts a zombie as running: the loop is
+# orphaned when this script exits, so these tests need an init that reaps
+# orphans (any host or CI runner does; a container needs --init).
+proc_running() {
+  [ -f "$1/real" ] || return 1
+  pr_pid=$(cat "$1/pid")
+  case $pr_pid in '' | *[!0-9]*) return 1 ;; esac
+  kill -0 "$pr_pid" 2> /dev/null
+}
+
+# end_proc DIR ends the session's real worker process after LINGER seconds
+# (at once when unset), the way Claude Code's worker outlives a stop while it
+# writes its exit hand-off.
+end_proc() {
+  [ -f "$1/real" ] || return 0
+  ep_linger=$(knob LINGER)
+  if [ -z "$ep_linger" ] || [ "$ep_linger" = 0 ]; then
+    rm -f "$1/hold"
+    return 0
+  fi
+  ep_token=$(cat "$1/hold" 2> /dev/null || true)
+  (
+    sleep "$ep_linger"
+    [ "$(cat "$1/hold" 2> /dev/null || true)" = "$ep_token" ] && rm -f "$1/hold"
+  ) < /dev/null > /dev/null 2>&1 &
 }
 
 list() {
@@ -202,6 +253,9 @@ wake() {
   ver_lt "${wk_ver:-2.1.314}" 2.1.314 && wk_copy=1
   [ "$(knob ALWAYS_COPY)" = 1 ] && wk_copy=1
   shows_process "$wk_dir" && wk_copy=1
+  # Claude Code's daemon counts the session as running until the worker's
+  # process exits, whatever the listing shows.
+  proc_running "$wk_dir" && wk_copy=1
   wk_cwd=$(cat "$wk_dir/cwd")
 
   if [ "$wk_copy" = 1 ]; then
@@ -230,6 +284,7 @@ wake() {
     *)
       printf 1 > "$wk_dir/alive"
       printf idle > "$wk_dir/status"
+      [ -f "$wk_dir/real" ] && start_proc "$wk_dir"
       ;;
   esac
   printf idle > "$wk_dir/tempo"
@@ -271,6 +326,7 @@ case "${1:-}" in
     fi
     if [ "$(cat "$st_d/alive")" = 1 ]; then
       printf 0 > "$st_d/alive"
+      end_proc "$st_d"
       st_n=$(knob SETTLE_LISTINGS)
       printf '%s' "${st_n:-2}" > "$st_d/settle"
       # A job whose turn had ended (done) keeps its state: claude stop leaves

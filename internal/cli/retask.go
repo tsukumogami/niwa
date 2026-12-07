@@ -773,7 +773,8 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 	// --interrupt) mid-turn, and wait for the stop to settle: a wake before
 	// then starts a copy.
 	if snap.State.stopsFirst() {
-		if row, ok := findSessionRow(rows, v.SessionID); !ok || row.SessionID != v.SessionID || row.ID != v.ShortID {
+		row, ok := findSessionRow(rows, v.SessionID)
+		if !ok || row.SessionID != v.SessionID || row.ID != v.ShortID {
 			return r.refuse(retaskStateUnknown, "the listing no longer matches session %s to short id %s", v.SessionID, v.ShortID)
 		}
 		prior := stopPriorIdle
@@ -786,6 +787,8 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 		if err := noteStopSeen(v.Root, r.transcript, v.SessionID, prior, r.pending); err != nil {
 			return r.refuse(retaskStateUnknown, "the stop note for session %s couldn't be written (%v), and a later retask needs it to tell a call that waited on approval from one cut mid-run, so retask didn't stop it", v.SessionID, err)
 		}
+		// Read before the stop: the stopped row no longer shows the pid.
+		proc := observeWorkerProcess(row.PID)
 		if err := stopSessionFunc(ctx, v.ShortID); err != nil {
 			r.res.Stopped = true
 			return r.refuse(retaskStopFailed, "claude stop %s failed (%v). %s", v.ShortID, err, r.stoppedNote())
@@ -805,6 +808,13 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 		if last, ok := r.waitJobSettled(); !ok {
 			return r.refuse(retaskSettleTimeout, "Claude Code's job state for session %s still read %s after its process stopped, and a wake before Claude Code releases the session starts a copy, so retask didn't wake it. %s",
 				v.SessionID, last, r.stoppedNote())
+		}
+		// Both can read settled while the worker's own process is still
+		// writing its exit hand-off, and Claude Code counts the session as
+		// running until that process exits; a wake before then starts a copy.
+		if !waitWorkerExited(r.ctx, proc, retaskSettleBound, retaskSettlePoll) {
+			return r.refuse(retaskSettleTimeout, "the process of session %s (pid %d) was still running %s after claude stop, and a wake before it exits starts a copy, so retask didn't wake it. %s",
+				v.SessionID, proc.pid, retaskSettleBound, r.stoppedNote())
 		}
 		// (5a) The hold again: the session can set one between the first
 		// check and the stop. A refusal leaves the worker stopped and wakes

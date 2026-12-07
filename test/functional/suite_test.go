@@ -631,6 +631,7 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	registerLaunchEnvironmentSteps(ctx)
 	registerLaunchPluginsSteps(ctx)
 	registerRetaskSteps(ctx)
+	registerRetaskUmaskSteps(ctx)
 	registerWaitHoldSteps(ctx)
 	registerSessionVetSteps(ctx)
 	registerDispatchAuthoritySteps(ctx)
