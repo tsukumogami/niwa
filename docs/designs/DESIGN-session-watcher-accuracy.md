@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   The observer's pass (`internal/observe`) classifies each marked session from
   the runner's listing row alone when that row says permission prompt, treats
@@ -9,14 +9,38 @@ problem: |
   and needs a process listing to let any session go. Each of those has to
   change inside the observe package's import and exec guards, without making
   the restart check that every niwa command runs any slower.
+decision: |
+  At start the observer asks package `cli`, through a new `Config.FillIn`
+  reader, for every live dispatched session in every registered workspace and
+  writes a marker for each that has none, so the pass still works from
+  markers alone. Each pass also records every live session's transcript size
+  and, for a permission-prompt row, its pending tool calls, and reads the job
+  state's hold split into a block record, a stated need and a blocked state
+  word; `Classify` uses them so a working session isn't flagged, a blocked
+  word alone flags nobody, and real prompts and questions still are. A tree
+  reading gains an instance-gone fact and a listing-failure kind, so a session
+  whose instance directory is gone can be let go without a process listing,
+  and each failure kind is logged once. The undispatched-session path and its
+  two classes are removed.
+rationale: |
+  Every change rides on structures the observer already has: function fields
+  on `Config` keep the import and exec guards intact, markers stay the one
+  source of what is watched (so dedupe, removal and the restart check need no
+  change), and `Classify` stays a pure function of the snapshot, testable by
+  planting inputs. Transcript facts were chosen over job-state timestamps or
+  freshness windows because they need no elapsed-time threshold; reading a gone
+  instance's tree as quiet keeps every other check in force rather than adding
+  a shortcut to gone; and removing the undispatched path whole leaves no dead
+  classes or way back to reading a person's own sessions.
 upstream: docs/prds/PRD-session-watcher-accuracy.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: session-watcher-accuracy
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
