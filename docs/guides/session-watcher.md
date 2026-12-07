@@ -159,6 +159,12 @@ that programs outside niwa read. The file is
 "kind"}` entries, oldest first, whose `kind` is `retask`, `watch-continue`,
 `resume` or `observe`.
 
+The file is created the first time something is written to it, not at
+dispatch. A missing file reads as the mode the session was dispatched with
+and an empty ledger, and a missing directory, `.niwa-launch` included, isn't a
+sign the path is stale: the variable is stale only when the directory two
+levels above it no longer holds `.niwa/workspace.toml`.
+
 A watcher that puts prompts of its own into a session records them as
 `observe` entries the same way: it takes the `flock` lock on
 `<session id>.lock` beside the file, appends its entry, keeps the newest 32
@@ -172,7 +178,11 @@ it that no earlier entry claimed, one turn per entry, and a claimed turn
 isn't a person's. When one entry's window holds two or more human-labelled
 turns, which one was the program's can't be told, and `niwa sessions` reads
 the activity as `unknown` with `ambiguous-claim` whenever the latest
-unclaimed turn is among them. The full contract, writing included, is in
+unclaimed turn is among them. A person's answer to a permission prompt
+(`permissionDecision.source` beginning with `user_`) isn't a turn and is
+never claimed: it counts as activity as it stands. A watcher that answers
+prompts in a way Claude Code records with a `user_` source would read as a
+person. The full contract, writing included, is in
 `docs/guides/program-results.md` under "The session-state file".
 
 ## The classes

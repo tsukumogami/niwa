@@ -15,9 +15,9 @@ import (
 // Kept apart from session_facts.go so the agent naming excusal covers only
 // the transcript read: one agent's harness writes the origin labels it reads.
 
-// sessionActivity is when a person last typed in the session, read from the
-// origin labels of its Claude Code transcript at the path stop and retask
-// use. Only Claude sessions have labels to read: Codex, or an agent niwa
+// sessionActivity is when a person was last active in the session (typed a
+// prompt or answered a permission prompt), read from the labels of its Claude
+// Code transcript at the path stop and retask use. Only Claude sessions have labels to read: Codex, or an agent niwa
 // doesn't know, reads unknown with agent-unsupported. A transcript that isn't
 // there, or that the scan refuses (a symlink, a FIFO, a directory) or can't
 // read, reads unknown with no-transcript, never none: none says niwa read the
@@ -27,7 +27,8 @@ import (
 // prompt of its own into the transcript, and the turns it claims aren't a
 // person's. A session with no state file has no ledger. A state file that's
 // there but can't be read hides which turns were niwa's, so any turn that
-// would have read as a person's reads unknown with ambiguous-claim instead.
+// would have read as a person's reads unknown with ambiguous-claim instead,
+// unless a person's permission answer is the latest activity.
 func sessionActivity(c sessionCandidate, now time.Time) clidoc.Activity {
 	if a, err := agent.ParseAgent(c.Agent); err != nil || a != agent.AgentClaude {
 		return clidoc.Activity{State: clidoc.ActivityUnknown, Reason: clidoc.ActivityReasonAgentUnsupported}
@@ -43,7 +44,16 @@ func sessionActivity(c sessionCandidate, now time.Time) clidoc.Activity {
 	ledger, ledgerKnown := sessionLedger(c.WorkspaceRoot, c.SessionID)
 	a := activity.Resolve(res, now, ledger...)
 	if a.State == activity.StateAt && !ledgerKnown {
-		a = activity.Activity{State: activity.StateUnknown, Reason: activity.ReasonAmbiguousClaim}
+		// Without the ledger no human-labelled turn can be told from niwa's,
+		// but a person's answer to a permission prompt is never niwa's: it
+		// stands unless such a turn is later.
+		typed := activity.Resolve(activity.Result{Turns: res.Turns, Whole: res.Whole}, now)
+		answered := activity.Resolve(activity.Result{Answers: res.Answers, Whole: true}, now)
+		if answered.State == activity.StateAt && (typed.State != activity.StateAt || !typed.At.After(answered.At)) {
+			a = answered
+		} else {
+			a = activity.Activity{State: activity.StateUnknown, Reason: activity.ReasonAmbiguousClaim}
+		}
 	}
 	switch a.State {
 	case activity.StateAt:

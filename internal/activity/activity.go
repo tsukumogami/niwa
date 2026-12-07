@@ -1,6 +1,6 @@
-// Package activity works out when a person last typed in a Claude Code
-// session, from the origin labels Claude Code writes on each transcript
-// entry.
+// Package activity works out when a person was last active in a Claude Code
+// session (typed a prompt or answered a permission prompt), from the labels
+// Claude Code writes on each transcript entry.
 //
 // The scan decodes each line into a struct that holds only the labels and the
 // timestamp, so message text (`message`, `origin.body`) is never decoded and
@@ -15,7 +15,10 @@
 // Control, is turnOrigin "human" with origin.kind "human"; a keep-alive
 // self-wake is turnOrigin "scheduled"; messages from other sessions are
 // "peer", task notifications "task_notification", and the harness's own
-// prompts "system" or "sdk". Tool results carry no labels.
+// prompts "system" or "sdk". Tool results carry no labels, but the one that
+// follows a permission prompt carries permissionDecision.source, which is
+// "user_temporary" or "user_reject" when a person answered the prompt and
+// "config" or "hook" when a setting, the permission mode or a hook did.
 package activity
 
 import (
@@ -28,6 +31,7 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -51,6 +55,11 @@ var ErrNotRegular = errors.New("transcript is not a regular file")
 // The labels a person's turn carries.
 const labelHuman = "human"
 
+// personDecisionPrefix begins every permissionDecision.source a person's
+// answer to a permission prompt carries: user_temporary for an approval,
+// user_reject for a refusal.
+const personDecisionPrefix = "user_"
+
 // Turn is one prompt-bearing main-chain user entry. Readable is false for a
 // line that couldn't be decoded or was over MaxLine; such a line carries no
 // time and is never a person's.
@@ -63,6 +72,10 @@ type Turn struct {
 // Result is what one scan found.
 type Result struct {
 	Turns []Turn
+	// Answers are the times of main-chain entries that record a person
+	// answering a permission prompt, in file order. They aren't prompts: no
+	// ledger entry claims one, and PersonTyped never reads them.
+	Answers []time.Time
 	// Size is the transcript's size when it was opened.
 	Size int64
 	// Whole is true when the scan read the transcript from its first byte,
@@ -81,6 +94,9 @@ type entry struct {
 	Origin       struct {
 		Kind string `json:"kind"`
 	} `json:"origin"`
+	PermissionDecision struct {
+		Source string `json:"source"`
+	} `json:"permissionDecision"`
 	Timestamp string `json:"timestamp"`
 }
 
@@ -132,8 +148,11 @@ func Scan(path string, maxBytes int64) (Result, error) {
 	for {
 		line, tooLong, err := readLine(r)
 		if len(line) > 0 || tooLong {
-			if t, ok := turnOf(line, tooLong); ok {
+			switch t, kind := turnOf(line, tooLong); kind {
+			case lineTurn:
 				res.Turns = append(res.Turns, t)
+			case lineAnswer:
+				res.Answers = append(res.Answers, t.At)
 			}
 		}
 		if err != nil {
@@ -181,34 +200,53 @@ func readLine(r *bufio.Reader) (line []byte, tooLong bool, err error) {
 	}
 }
 
-// turnOf reads one line. ok is false for a line that isn't a prompt-bearing
-// main-chain user entry. A line that can't be decoded, or was too long to
-// try, is kept as an unreadable turn: it might have been a prompt, and
-// whatever it was it isn't counted as a person's.
-func turnOf(line []byte, tooLong bool) (Turn, bool) {
+// What turnOf found on a line.
+const (
+	// lineOther is anything that is neither a prompt nor a person's answer.
+	lineOther = iota
+	// lineTurn is a prompt-bearing main-chain user entry, or a line that
+	// couldn't be read and might have been one.
+	lineTurn
+	// lineAnswer is a main-chain entry recording a person's answer to a
+	// permission prompt; the Turn carries only its time.
+	lineAnswer
+)
+
+// turnOf reads one line and says what it is. A line that can't be decoded,
+// or was too long to try, is kept as an unreadable turn: it might have been a
+// prompt, and whatever it was it isn't counted as a person's.
+func turnOf(line []byte, tooLong bool) (Turn, int) {
 	if tooLong {
-		return Turn{}, true
+		return Turn{}, lineTurn
 	}
 	line = bytes.TrimSpace(line)
 	if len(line) == 0 {
-		return Turn{}, false
+		return Turn{}, lineOther
 	}
 	var e entry
 	if err := json.Unmarshal(line, &e); err != nil {
-		return Turn{}, true
+		return Turn{}, lineTurn
 	}
 	if e.Type != "user" || e.IsSidechain {
-		return Turn{}, false
+		return Turn{}, lineOther
 	}
-	// A prompt carries at least one origin label; a tool result carries none.
+	// A prompt carries at least one origin label; a tool result carries none,
+	// though one that follows a permission prompt says who answered it.
 	if e.TurnOrigin == "" && e.PromptSource == "" && e.Origin.Kind == "" {
-		return Turn{}, false
+		if !strings.HasPrefix(e.PermissionDecision.Source, personDecisionPrefix) {
+			return Turn{}, lineOther
+		}
+		at, err := time.Parse(time.RFC3339Nano, e.Timestamp)
+		if err != nil {
+			return Turn{}, lineOther
+		}
+		return Turn{At: at, Readable: true}, lineAnswer
 	}
 	at, err := time.Parse(time.RFC3339Nano, e.Timestamp)
 	if err != nil {
-		return Turn{}, true
+		return Turn{}, lineTurn
 	}
-	return Turn{At: at, Human: isHuman(e), Readable: true}, true
+	return Turn{At: at, Human: isHuman(e), Readable: true}, lineTurn
 }
 
 // isHuman reports whether an entry's labels say a person typed it: its
@@ -236,7 +274,7 @@ const (
 // without reaching far into a person's own typing.
 const ClaimWindow = 120 * time.Second
 
-// Activity is when a person last typed: At with StateAt, Reason with
+// Activity is when a person was last active: At with StateAt, Reason with
 // StateUnknown.
 type Activity struct {
 	State  string
@@ -263,25 +301,57 @@ type Activity struct {
 // program's, so if the latest unclaimed turn is one of them the activity is
 // unknown (ambiguous-claim) rather than a guess.
 //
-// With no person's turn in reach, the activity is none when the whole
-// transcript was read, and unknown (beyond-read) when the turn could sit in
-// the part the read didn't reach.
+// A person answering a permission prompt is active too. Those answers aren't
+// prompts, so no ledger entry claims one: the latest answer not dated more
+// than FutureSlack after now counts as it stands, and the activity is the
+// later of it and the latest person's turn. An answer newer than an
+// ambiguous turn settles the read, since a person was active after it.
+//
+// With no person's turn or answer in reach, the activity is none when the
+// whole transcript was read, and unknown (beyond-read) when the turn could
+// sit in the part the read didn't reach. An answer in the tail is newer than
+// anything outside it, so it gives the activity even then.
 func Resolve(res Result, now time.Time, ledger ...time.Time) Activity {
+	answer, answered := latestAnswer(res, now)
 	turns := candidates(res, now)
 	claimed, ambiguous := claim(turns, ledger)
 	for i := len(turns) - 1; i >= 0; i-- {
 		if claimed[i] {
 			continue
 		}
+		at := turns[i].at
+		if answered && answer.After(at) {
+			return Activity{State: StateAt, At: answer}
+		}
 		if ambiguous[i] {
 			return Activity{State: StateUnknown, Reason: ReasonAmbiguousClaim}
 		}
-		return Activity{State: StateAt, At: turns[i].at}
+		return Activity{State: StateAt, At: at}
+	}
+	if answered {
+		return Activity{State: StateAt, At: answer}
 	}
 	if res.Whole {
 		return Activity{State: StateNone}
 	}
 	return Activity{State: StateUnknown, Reason: ReasonBeyondRead}
+}
+
+// latestAnswer is the latest time a person answered a permission prompt that
+// isn't dated more than FutureSlack after now.
+func latestAnswer(res Result, now time.Time) (time.Time, bool) {
+	limit := now.Add(FutureSlack)
+	var latest time.Time
+	found := false
+	for _, at := range res.Answers {
+		if at.After(limit) {
+			continue
+		}
+		if !found || at.After(latest) {
+			latest, found = at, true
+		}
+	}
+	return latest, found
 }
 
 // PersonTyped reports whether the latest prompt-bearing main-chain user turn
@@ -293,7 +363,8 @@ func Resolve(res Result, now time.Time, ledger ...time.Time) Activity {
 // turns it didn't see), a scan with no turn, and a latest turn that is
 // something else (a self-wake, a message from another session, a task
 // notification, an unreadable line). Tool results and answers to permission
-// prompts carry no origin labels, so they are never the latest turn.
+// prompts carry no origin labels, so they are never the latest turn, and
+// Result.Answers isn't read: answering a prompt isn't typing one.
 func PersonTyped(res Result, now time.Time, ledger ...time.Time) bool {
 	if !res.Whole || len(res.Turns) == 0 {
 		return false

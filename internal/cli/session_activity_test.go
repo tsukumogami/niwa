@@ -63,7 +63,7 @@ func TestSessionFactsActivityFromTranscript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "activity: a person last typed at "+want.At) {
+	if !strings.Contains(out, "activity: a person was last active at "+want.At) {
 		t.Errorf("text form doesn't show %s:\n%s", want.At, out)
 	}
 }

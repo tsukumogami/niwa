@@ -211,9 +211,9 @@ func modeLine(c sessionCandidate, m clidoc.ModeFact) string {
 func activityLine(a clidoc.Activity) string {
 	switch a.State {
 	case clidoc.ActivityAt:
-		return "a person last typed at " + a.At
+		return "a person was last active at " + a.At
 	case clidoc.ActivityNone:
-		return "no person has typed in the session"
+		return "no person has been active in the session"
 	}
 	return fmt.Sprintf("unknown (%s)", a.Reason)
 }

@@ -56,6 +56,14 @@ session object carries held_for_person, with the reason and when it was set,
 or unreadable: true when the hold's record is there but can't be read. The
 text listing never prints the reason.
 
+A row for a session niwa dispatch started also carries its mode and activity,
+the same values niwa sessions <target> --json reports, as mode and activity in
+its --json row. The text listing shows them in MODE and ACTIVE columns, only
+when some row has them: MODE is the mode, marked (not recorded) when dispatch
+didn't record one, or unreadable; ACTIVE is when a person was last active,
+none or unknown. Other rows, niwa watch reviews among them, show a dash. A row
+whose files can't be read affects only that row.
+
 The listing reads the registry and the disk only. It writes nothing, takes no
 lock and repairs nothing. A workspace whose session records can't be read is
 listed with the state sessions-unreadable and a warning on standard error, and
@@ -63,12 +71,14 @@ the other workspaces are still listed.
 
 With a target, it shows the facts of that one session instead: its current
 mode (interactive or auto), who set it and how, its wait (the hold niwa wait
-set records) and when a person last typed in it. The target names a session
-in the workspace --workspace names, or the working directory's, the way niwa
-stop takes one. Only a session niwa dispatch started has facts; any other is
-refused with not-dispatched. The mode reads from the session's state record
-once niwa mode set has changed it, and from the launch record until then.
-Activity reads unknown for now.
+set records) and when a person was last active in it. The target names a
+session in the workspace --workspace names, or the working directory's, the
+way niwa stop takes one. Only a session niwa dispatch started has facts; any
+other is refused with not-dispatched. The mode reads from the session's state
+record once niwa mode set has changed it, and from the launch record until
+then. Activity is the latest prompt a person typed, or permission prompt a
+person answered, read from the labels on the session's transcript; the
+prompts niwa itself delivers never count.
 
 Either form reads only. It writes nothing, takes no lock and repairs nothing.
 
@@ -103,6 +113,10 @@ type sessionListRow struct {
 	Exists      string         `json:"exists"`
 	HasInstance bool           `json:"has_instance"`
 	Created     string         `json:"created,omitempty"`
+	// Mode and Activity are a dispatched session's, the values niwa sessions
+	// <target> --json reports for it. Every other row has neither.
+	Mode     *clidoc.ModeFact `json:"mode,omitempty"`
+	Activity *clidoc.Activity `json:"activity,omitempty"`
 }
 
 func runSessions(cmd *cobra.Command, args []string) error {
@@ -211,6 +225,13 @@ func listWorkspaceSessions(root string, now time.Time) ([]sessionListRow, error)
 			Exists:  sessionExists(*c.Mapping, now),
 		}
 		row.Session.HeldForPerson = sessionHold(root, c.SessionID)
+		if c.Mapping.Origin == workspace.MappingOriginDispatch && workspace.ValidSessionID(c.SessionID) {
+			// The same reads niwa sessions <target> makes, so the two agree.
+			// Each reads only this row's files, and a failure is this row's.
+			mode := sessionModeFact(c.WorkspaceRoot, c)
+			act := sessionActivity(c, now)
+			row.Mode, row.Activity = &mode, &act
+		}
 		if c.InstancePath != "" {
 			if _, err := os.Lstat(c.InstancePath); err == nil {
 				row.HasInstance = true
@@ -307,14 +328,22 @@ func printSessions(out io.Writer, doc sessionListDoc) {
 	}
 	// The held column shows only when some session holds, so a listing with
 	// no hold reads as it always has.
-	anyHeld := false
+	// Likewise MODE and ACTIVE show only when some row is a dispatched
+	// session's.
+	anyHeld, anyFacts := false, false
 	for _, r := range doc.Sessions {
 		if r.Session.HeldForPerson != nil {
 			anyHeld = true
 		}
+		if r.Mode != nil || r.Activity != nil {
+			anyFacts = true
+		}
 	}
 	tw = tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	header := "SESSION\tINSTANCE\tEXISTS\tON DISK\tCREATED\tNAME"
+	if anyFacts {
+		header += "\tMODE\tACTIVE"
+	}
 	if anyHeld {
 		header += "\tHELD"
 	}
@@ -327,6 +356,9 @@ func printSessions(out io.Writer, doc sessionListDoc) {
 		}
 		line := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s",
 			sessionsDash(id), sessionsDash(r.Session.InstanceName), r.Exists, onDisk, sessionsDash(r.Created), sessionsDash(r.Session.SessionName))
+		if anyFacts {
+			line += "\t" + listModeCell(r.Mode) + "\t" + listActivityCell(r.Activity)
+		}
 		if anyHeld {
 			// The reason is never printed here; niwa stop and niwa retask quote it.
 			switch h := r.Session.HeldForPerson; {
@@ -341,6 +373,36 @@ func printSessions(out io.Writer, doc sessionListDoc) {
 		fmt.Fprintln(tw, line)
 	}
 	_ = tw.Flush()
+}
+
+// listModeCell is the MODE cell: the mode, marked when dispatch didn't record
+// it, unreadable when the state record fails its read, a dash for a row with
+// no mode. Who set it and the reason are left to niwa sessions <target>.
+func listModeCell(m *clidoc.ModeFact) string {
+	switch {
+	case m == nil:
+		return "-"
+	case m.Unreadable:
+		return "unreadable"
+	case m.SetBy == clidoc.ModeSetByNotRecorded:
+		return m.Value + " (not recorded)"
+	}
+	return sessionsDash(m.Value)
+}
+
+// listActivityCell is the ACTIVE cell: when a person was last active, none,
+// unknown, or a dash for a row with no activity. The reason is left to niwa
+// sessions <target>.
+func listActivityCell(a *clidoc.Activity) string {
+	switch {
+	case a == nil:
+		return "-"
+	case a.State == clidoc.ActivityAt:
+		return sessionsDash(a.At)
+	case a.State == clidoc.ActivityNone:
+		return clidoc.ActivityNone
+	}
+	return clidoc.ActivityUnknown
 }
 
 // sessionsDash is s, or a dash when s is empty.

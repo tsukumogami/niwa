@@ -9,6 +9,7 @@ How they were captured: the label fields (`type`, `isSidechain`,
 `turnOrigin`, `promptSource`, `origin.kind`, `isMeta`, `wakeupSource`,
 `sessionKind`) of every user entry in about 2,000 local transcripts were
 projected with `jq` and tallied, without reading any message text.
+`permission.jsonl` was captured the same way in December 2026 (below).
 
 ## What the labels show
 
@@ -19,11 +20,20 @@ projected with `jq` and tallied, without reading any message text.
 | `remote-control.jsonl` | typing through Remote Control, in a session with `bridge-session` entries | `turnOrigin: human`, `promptSource: typed`, `origin.kind: human` | yes |
 | `self-wake.jsonl` | a keep-alive self-wake | `turnOrigin: scheduled`, with `wakeupSource` `schedule_wakeup` or `loop_wakeup` on older builds and no other label on 2.1.332 | no |
 | `origins.jsonl` | another session, a task notification, the harness, the SDK, a sidechain, a tool result | `peer`, `task_notification` (or only `origin.kind: task-notification`), `system`, `sdk`, `isSidechain: true`, no labels | no |
+| `permission.jsonl` | the tool result that follows a permission prompt | no origin labels; `permissionDecision.source` is `user_temporary` (a person approved, `grantScope: once`) or `user_reject` (a person refused) when a person answered, and `config` (a setting, the permission mode or the classifier) or `hook` (a PreToolUse hook) otherwise | yes for a `user_` source, as activity, never as a typed turn |
 
 A self-wake never carries `turnOrigin: human`, so `turnOrigin` alone tells it
 from typing. Remote Control typing carries exactly the labels local typing
 does: every human-labelled turn found right after a bridge sequence advance
 read `human`/`typed`/`human`, so it counts as a person's.
+
+`permission.jsonl` came from a second tally, of the `permissionDecision`
+member's `source`, `decision`, `grantScope` and `reasonType` on every entry
+that carries one, across about 30 days of local transcripts (Claude Code
+2.1.312 to 2.1.337). Every entry with a `user_` source was a main-chain or
+sidechain tool result with no origin label. Of roughly 103,000 decisions, 127
+were `user_temporary` and 13 `user_reject`; the rest were `config` or `hook`.
+No `user_` source was seen on any other kind of entry.
 
 ## Delay between a wake and its transcript entry
 

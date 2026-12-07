@@ -48,6 +48,9 @@ func TestFixtures(t *testing.T) {
 		{"typed.jsonl", Activity{State: StateAt, At: mustTime(t, "2026-12-07T10:05:00.250Z")}},
 		// Remote Control typing is a person's.
 		{"remote-control.jsonl", Activity{State: StateAt, At: mustTime(t, "2026-12-07T10:07:30.500Z")}},
+		// A person's approval and refusal count, the later one winning; a
+		// setting's, the mode's, the classifier's and a hook's answers don't.
+		{"permission.jsonl", Activity{State: StateAt, At: mustTime(t, "2026-12-07T10:04:40.250Z")}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.file, func(t *testing.T) {

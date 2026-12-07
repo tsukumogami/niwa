@@ -290,8 +290,8 @@ with no word of its own gives `failed`.
 | `schema` | `niwa.session.facts/v1` |
 | `session` | The session object, without `held_for_person`: the hold is `wait` here |
 | `mode` | The session's current mode. `value` is `interactive` or `auto`. `set_by` is `dispatch` while the mode is still the one the session was dispatched with, `person` or `agent` after a change, and `not-recorded` when the launch record holds no dispatch mode, which reads as `interactive` with a `reason`. `via` is there for a person's change: `outside` for `niwa mode set --session` run outside any session, `in-session-turn` for a switch to `interactive` the session made in a turn a person typed. `set_at` is when the mode was set (RFC 3339). When the session's state record is there but can't be read, `mode` is `{"unreadable": true}` and nothing else |
-| `wait` | `null` when the session has no hold. Otherwise the hold it set with `niwa wait set`, as `held_for_person` shows it: `reason` and `set_at`, or `unreadable` set to `true` |
-| `activity` | When a person last typed in the session. `state` is `at` (with `at`), `none`, or `unknown` with a `reason`: `no-transcript`, `agent-unsupported`, `beyond-read` or `ambiguous-claim`. niwa reads it from the origin labels Claude Code writes on each transcript entry, never the message text, and looks at no more than the transcript's last 8 MiB. The session's opening turn (the dispatch prompt), messages from other sessions, task notifications, keep-alive self-wakes and turns dated more than a minute ahead don't count. `none` means niwa read the whole transcript and found no person's turn; `beyond-read` means the transcript is longer than the read and no person's turn sits in its tail. A Codex session reads `agent-unsupported`, and a missing transcript, or one that isn't a regular file, reads `no-transcript`. The prompts niwa itself puts into the transcript (a retask, a watch continuation, a resume with a prompt) are recorded in the session's state ledger and never count; when one delivery's window holds more than one human-labelled turn and the latest uncounted turn is among them, the read can't tell niwa's from a person's and gives `ambiguous-claim`, as it does for any person's turn while the state file can't be read. [The session-state file](#the-session-state-file) has the claiming rule |
+| `wait` | `null` when the session has no hold. Otherwise the hold it set with `niwa wait set`, as `held_for_person` shows it: `reason` and `set_at`, or `unreadable` set to `true`. The wait record and the hold are one record under two names: it is `wait` here and `held_for_person` on the session object `niwa sessions`, `niwa stop`, `niwa retask` and `niwa resume` print, and `niwa wait clear` removes it from all of them |
+| `activity` | When a person was last active in the session: the latest prompt a person typed, or permission prompt a person answered. `state` is `at` (with `at`), `none`, or `unknown` with a `reason`: `no-transcript`, `agent-unsupported`, `beyond-read` or `ambiguous-claim`. niwa reads it from the labels Claude Code writes on each transcript entry, never the message text, and looks at no more than the transcript's last 8 MiB. The session's opening turn (the dispatch prompt), messages from other sessions, task notifications, keep-alive self-wakes and turns dated more than a minute ahead don't count. A permission answer counts when its `permissionDecision.source` begins with `user_` (`user_temporary` for an approval, `user_reject` for a refusal; Claude Code 2.1.312 to 2.1.337 write these); one decided by a setting, the permission mode, the classifier or a hook (`config`, `hook`) doesn't, nor does a subagent's. No ledger entry claims an answer, since niwa never answers a prompt, and an answer is never a turn a person typed for `niwa mode set`. `none` means niwa read the whole transcript and found no person's turn or answer; `beyond-read` means the transcript is longer than the read and no person's turn sits in its tail. A Codex session reads `agent-unsupported`, and a missing transcript, or one that isn't a regular file, reads `no-transcript`. The prompts niwa itself puts into the transcript (a retask, a watch continuation, a resume with a prompt) are recorded in the session's state ledger and never count; when one delivery's window holds more than one human-labelled turn and the latest uncounted turn is among them, the read can't tell niwa's from a person's and gives `ambiguous-claim`, as it does for any person's turn while the state file can't be read. [The session-state file](#the-session-state-file) has the claiming rule |
 
 `niwa sessions <target>` prints one session's facts; `--workspace` names the
 workspace, and without it the target is looked up in the workspace the
@@ -585,6 +585,8 @@ Each `sessions` row:
 | `exists` | Whether the session exists: `yes`, `no` or `unknown` |
 | `has_instance` | Whether the instance is still on disk. A session whose instance is gone is still listed, since resume can bring it back |
 | `created` | When the session record was written, RFC 3339 |
+| `mode` | Only on a row for a session `niwa dispatch` started: the same object as `mode` in [niwa.session.facts/v1](#niwasessionfactsv1) |
+| `activity` | Only on a row for a session `niwa dispatch` started: the same object as `activity` in niwa.session.facts/v1 |
 
 Rows come from session records. A launch record joined to one, by session id
 and then by dispatch id, only fills in identity the session record lacks, and
@@ -599,6 +601,16 @@ job entry that can't be read, is `unknown`, never `no`. A workspace whose
 session records can't be read is listed with the state `sessions-unreadable`,
 a warning goes to standard error, and the other workspaces are still listed
 with exit code 0.
+
+`mode` and `activity` are read exactly as `niwa sessions <target>` reads
+them, so for a dispatched session the row and the facts document agree. Every
+other row, a `niwa watch` review's included, has neither member. A state file
+that can't be read makes that row's `mode` unreadable and nothing else, and
+the listing still takes no lock. The text listing shows them in MODE and
+ACTIVE columns only when some row has them: MODE is the mode, `interactive
+(not recorded)` when dispatch recorded none, or `unreadable`; ACTIVE is the
+RFC 3339 time, `none` or `unknown`; a row without them shows a dash. Neither
+column prints a reason.
 
 ### niwa.workspace.check/v1
 
@@ -907,6 +919,17 @@ document), so a program inside the session finds its own file as
 the variable existed gets it in its environment when it's resumed. An
 inherited value never reaches a launch: niwa removes it and sets its own.
 
+**A missing file or directory.** Nothing is created at dispatch, so a session
+nobody has switched and no program has prompted has no file, and often no
+`session-state` directory either. Read a missing file as the mode the session
+was dispatched with and an empty ledger. A missing directory, even a missing
+`.niwa-launch` above it, doesn't mean the value is stale: dispatch writes its
+launch record after the worker starts, and a failed write there is only a
+warning. A `NIWA_SESSION_STATE_DIR` is stale only when the directory two
+levels above it, the workspace root, no longer holds `.niwa/workspace.toml`;
+a session in a workspace that was moved keeps the old value until it's
+resumed.
+
 **Schema.** A JSON object:
 
 | Field | Value |
@@ -946,7 +969,10 @@ a turn that would have been a person's reads `unknown` with `ambiguous-claim`
 too, and `niwa mode set interactive` inside the session refuses with
 `person-turn-required`. A person's turn after every window, or before the delivery, is
 unaffected. The session's opening turn (the dispatch prompt) is never claimed
-or counted.
+or counted. A person's answer to a permission prompt isn't a turn, so no entry
+claims it, and it counts as activity even while the file can't be read; only
+a human-labelled turn later than the latest answer reads `ambiguous-claim`
+then.
 
 ## Reason words
 

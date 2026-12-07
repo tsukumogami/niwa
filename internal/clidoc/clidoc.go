@@ -141,7 +141,7 @@ type ModeFact struct {
 	Unreadable bool   `json:"unreadable,omitempty"`
 }
 
-// Activity is when a person last typed in a session. At is set with State
+// Activity is when a person was last active in a session. At is set with State
 // at, Reason with State unknown.
 type Activity struct {
 	State  string `json:"state"`
