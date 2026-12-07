@@ -1,7 +1,6 @@
 ---
 schema: design/v1
-status: Proposed
-user_visible_surface: true
+status: Draft
 problem: |
   `niwa watch --once` polls exactly one source: GitHub pull requests where the
   developer is the directly-requested reviewer. The next source is Slack -- a
@@ -9,53 +8,39 @@ problem: |
   answer grounded in the workspace's repos. Slack does not fit the shipped path
   as-is: there is no platform-vouched "awaiting my reply" query to poll, the
   answer cannot be drafted without the thread's free text (which the PR path
-  deliberately never lets near a dispatch), and the answer has to land back in
-  the thread, which the shipped no-egress containment forbids and the PR path
-  sidesteps by making the human post by hand.
-decision: |
-  Add Slack as a second `level` source on the same single-shot verb: `niwa watch
-  --once` polls every configured source and `--slack` / `--github` scope-limit
-  it. A workspace-level `[slack]` table binds a flat list of channel ids to the
-  workspace; a deterministic pre-dispatch gate (bound channel, mention required,
-  fail-closed author allowlist) admits a whole thread into a sticky watched set,
-  after which every allowlisted follow-up re-fires. niwa materializes the thread
-  as an inert JSON file inside the instance and dispatches a metadata-only
-  prompt that points at it, so the dispatch decision stays free of
-  externally-authored text exactly as the PR path is. The dispatched session
-  drafts an answer and posts it through Slack's hosted MCP server; a PreToolUse
-  guard (`niwa watch guard-egress`) keeps the egress seal shut for every channel
-  except the enumerated Slack write tools, where it emits an `ask` that renders
-  the literal payload for the operator in the agents view. No resident listener,
-  no broker, no user-scope MCP.
-rationale: |
-  Answering a code question in Slack is a high-latency investigation started by
-  a mention, not a real-time chat: a thread behaves like a pull request and new
-  messages behave like new commits, so the shipped dedup, cursor, freshness,
-  cap, and continuation machinery carries the source almost unchanged and no
-  daemon is needed. Keeping the mention as the trigger keeps every pre-dispatch
-  decision deterministic, so the trust boundary never rests on a model that the
-  ingested text could itself influence. Materializing the thread as a file
-  rather than interpolating it into the prompt preserves the shipped property
-  that a crafted message can influence reasoning inside the sandbox but never
-  what was dispatched. Gating the post with a PreToolUse `ask` on the one tool
-  that needs to reach the network -- rather than building a token-holding broker
-  outside the cage -- reuses the operator-approval posture that already ships,
-  was validated hands-on against the real Slack MCP, and keeps exactly one tool
-  carved through the seal instead of reopening egress.
+  deliberately never lets near a dispatch), the answer has to land back in the
+  thread, which review containment forbids in every mode, and a chat source
+  brings a credential and a trust list that must not ride a captured
+  environment or a shared workspace file.
+user_visible_surface: true
 ---
 
 # DESIGN: niwa watch Slack source
 
 ## Status
 
-Proposed
+Draft
 
-This design covers the Slack skeleton feature (ED5) of the event-driven-dispatch
-roadmap. The upstream roadmap assigns that feature a shirabe-primary design with
-a niwa seam; this document takes the opposite split and explains why in
-[Placement and Divergence from the Roadmap](#placement-and-divergence-from-the-roadmap).
-It is the primary artifact; a small companion in shirabe carries the drafting
-skill.
+This design covers the Slack feature (ED5) of the event-driven-dispatch
+roadmap. It continues the draft in tsukumogami/niwa#223, which stays open for
+its author, and re-grounds it on niwa main as of this revision: review
+containment after #706, the shipped MCP approval and trust paths, the
+per-workspace pass lock in [DESIGN-watch-scheduling.md](DESIGN-watch-scheduling.md),
+and the environment gap in #732. What changed from #223 is listed in
+[Re-grounding against niwa main](#re-grounding-against-niwa-main).
+
+**Precondition.** Implementation starts only once two verdicts are recorded
+met: the PR-review skeleton's (ED1, including its adversarial containment run
+on a disposable host, the clause still unchecked) and repeated watching's
+(ED2). This source reuses both machines unchanged, so a gap in either is a gap
+here.
+
+**Open questions.** Four choices belong to the feature's owner and are not
+settled here: how many channels v1 binds, the latency floor, what happens when
+the release gate can't be offered, and whether the design stays in niwa. Each
+place an answer would change is marked **Open question N**; everything else is
+written to stand whichever way they land. They are listed with a
+recommendation each in [Open Questions](#open-questions).
 
 ## Context and Problem Statement
 
@@ -63,10 +48,12 @@ skill.
 
 `niwa watch --once` is a stateless single-shot verb. One pass polls GitHub for
 open PRs where the developer is the directly-requested reviewer, intersects them
-with the workspace's repos, decides per PR what to do, and for each new one
-provisions an ephemeral instance, fetches the PR head as inert data, merges a
-containment profile into the instance's `.claude/settings.json`, and launches a
-detached agent that drafts a review and halts.
+with the workspace's repos, prunes staged records whose sessions are gone or
+stale, decides per PR what to do, and for each new one provisions an ephemeral
+instance, fetches the PR head as inert data, merges a containment profile into
+the instance's `.claude/settings.json`, and launches a background agent that
+drafts a review and halts. `niwa watch open <handle>` re-checks freshness on the
+developer's machine before attaching to a staged review.
 
 Four shipped properties carry the whole machine, and Slack has to fit inside
 them or justify changing them:
@@ -75,33 +62,57 @@ them or justify changing them:
   `BuildReviewPrompt` is a pure function of platform-vouched identifiers --
   owner, repo, number, URL. No title, no body, no diff, no author name. A
   crafted PR can influence reasoning inside the sandbox but can never influence
-  *what was dispatched*. The diff reaches the agent as a checked-out clone, not
-  as prompt text.
+  *what was dispatched*.
 - **Containment is egress denial, not credential hiding.** The session keeps the
-  developer's real HOME, environment, and credentials so it authenticates
-  normally and registers in the agents view; every channel a secret could leave
-  by is closed instead. The OS sandbox (`sandbox.enabled`, empty
-  `allowedDomains`, `failIfUnavailable`, no unsandboxed escape hatch) cages Bash
-  egress and Bash filesystem writes. Because that sandbox binds Bash
-  subprocesses only, PreToolUse hooks close the rest: an egress-deny hook on
-  `WebFetch|WebSearch|mcp__`, a filesystem guard on
-  `Write|Edit|MultiEdit|NotebookEdit` delegating to `niwa watch guard-fs`, and
-  `--strict-mcp-config` to unload the MCP fleet.
+  developer's real HOME and credentials so it authenticates normally and shows
+  in the agent view; every channel a secret could leave by is closed instead.
+  Under `watch_sandbox = required` the OS sandbox (empty `allowedDomains`,
+  `failIfUnavailable`, unix sockets disallowed) cages Bash. PreToolUse hooks
+  close the rest, and since #706 the set is (`reviewHooks` in
+  `internal/watch/containment.go`):
+
+  | Hook | Matcher | Modes |
+  |---|---|---|
+  | post-guard | `Bash` | every mode |
+  | session-reach deny | `SendMessage\|SendFile\|RemoteTrigger\|ListAgents` | every mode |
+  | session-command deny (`guard-bash`) | `Bash` | every mode |
+  | MCP deny | `^mcp__` (the one regular-expression matcher) | every mode |
+  | MCP resource deny | `ListMcpResourcesTool\|ReadMcpResourceTool` | every mode |
+  | egress deny | `WebFetch\|WebSearch` | sandbox |
+  | filesystem guard (`guard-fs`) | `Write\|Edit\|MultiEdit\|NotebookEdit` | sandbox |
+  | auto-allow | `Bash\|Read\|Glob\|Grep` | sandbox, ask posture |
+
+  A hook's identity is its matcher *and* its exact command. `ApplyReviewSettings`
+  dedupes on that identity, refuses `disableAllHooks`, and
+  `VerifyReviewSettings` requires every entry before launch, so a look-alike
+  entry can't stand in for niwa's. The sandboxed launch also passes
+  `--strict-mcp-config` with no config named.
 - **State is split by lifetime.** A permanent, SHA-aware handled-set
   (`.niwa/watch-handled`) records what was dispatched and at which head, and
   declares the source's trigger semantics in its header. A per-dispatch
-  `StagedRecord` (`.niwa/watch/<handle>.json`) carries the instance path, the
-  dispatched SHA, and the captured session ids; a GC prunes dead and stale
-  records each pass. `Decide` is a pure function producing
-  `Fresh`/`Noop`/`Defer`/`Continue`, a `StageBudget` composes a per-run bound
-  with a cross-run staged-agent cap, and `Freshness` re-validates at unblock
-  time so a resolved item self-discards.
-- **Posting is a human act.** The agent writes `watch-review-draft.md` and
-  stops. A Bash post-guard hook refuses a stray `gh pr review`/`gh pr comment`.
-  The operator reads the draft and submits it from their own session. The
-  operator-approval posture (a non-bypass permission mode plus niwa-seeded
-  workspace trust, so a hook's `ask` decision is honored rather than silently
-  allowed) ships for out-of-instance writes but is not yet used for posting.
+  `StagedRecord` carries the instance path, the dispatched SHA, the captured
+  session ids and the settings digest; a GC prunes dead and stale records each
+  pass. `Decide` is a pure function producing `Fresh`/`Noop`/`Defer`/`Continue`,
+  `StageBudget` composes a per-run bound with the `watch_max_staged` cap, and
+  the freshness check runs at prune and again at `watch open`.
+- **Posting is a human act, and approval is a posture.** The agent writes a
+  draft and stops; the post-guard refuses a stray `gh pr review`/`gh pr comment`.
+  The operator-approval posture ships for out-of-instance writes:
+  `resolveAskPosture` enters it only with the sandbox on and the instance root
+  trusted, writing `hasTrustDialogAccepted` through `claudetrust` with a grant
+  record that destroy withdraws, and only then does niwa own
+  `permissions.defaultMode = "default"` so a hook's `ask` is honored. Any
+  failure falls back to hard-deny.
+
+Two more pieces of main matter here. MCP servers a workspace declares under
+`[mcp.servers]` are generated into the instance's `.mcp.json` and approved by
+name in the launch's `--settings` document
+([DESIGN-mcp-approval-launch-paths.md](current/DESIGN-mcp-approval-launch-paths.md));
+a `.mcp.json` distributed verbatim through `[instance.files]` is never
+approved. And the scheduling design (Proposed) puts a per-workspace lock in
+front of every `watch --once` and captures a non-secret environment for
+scheduled passes; #732 records that a review session today inherits any
+secret-named variable from the process that ran the pass.
 
 ### The gap
 
@@ -112,7 +123,7 @@ release into the thread.
 
 The mapping onto the shipped machine is close enough that most of it is reuse:
 
-| PR-review (shipped) | Slack (this design) |
+| PR review (shipped) | Slack (this design) |
 |---|---|
 | A PR awaiting my review | A thread where I am @mentioned, awaiting my reply |
 | `user-review-requested` (given, deterministic) | the @mention (given, deterministic) |
@@ -123,671 +134,619 @@ The mapping onto the shipped machine is close enough that most of it is reuse:
 | Agent drafts, human posts via `gh` | Agent drafts, human releases the post via an approval |
 
 Because the thread behaves like a pull request and new messages behave like new
-commits, Slack is a **level** source, not an edge source: the same item
-reappears on every pass until it is actioned, and re-polling is idempotent. The
-reserved-but-unused `SemanticsEdge` path stays unused.
+commits, Slack is a **level** source: the same item reappears on every pass
+until it is actioned, and re-polling is idempotent. The reserved `SemanticsEdge`
+path stays unused.
 
-Three things genuinely do not carry over, and they are what this design has to
-decide:
+Four things don't carry over, and they are what this design has to decide:
 
-1. **There is no "awaiting my reply" query.** GitHub hands the watcher a
-   platform-vouched set. Slack has no equivalent endpoint, so the set has to be
-   *constructed* from a bounded scan plus durable cursors.
+1. **There is no "awaiting my reply" query.** The set has to be *constructed*
+   from a bounded scan plus durable cursors.
 2. **The answer needs the thread's free text.** The PR path's
-   injection-proof-dispatch property comes from never letting external text into
-   the dispatch. A Slack answer cannot be drafted from metadata alone, so the
-   ambient trust controls the roadmap calls "Bar B" -- a deterministic
-   pre-dispatch admission gate, and structural instruction/data separation --
-   become load-bearing here for the first time.
-3. **The answer has to land in Slack.** "The human posts it themselves" is
-   tolerable for a PR review sitting in a file the operator is about to open
-   anyway; it is a bad answer for a chat thread, and it is the one place the
-   no-egress boundary and the product's core gesture collide.
-
-### Placement
-
-Almost every mechanism this feature needs -- the poll, the admission gate, the
-cursor state, the brief assembly, the channel configuration, the containment
-carve-out, the dispatch -- is niwa's. The only genuinely model-bearing part is
-the in-session skill that researches the workspace and drafts the answer. So the
-primary artifact is this niwa design, and the companion is a small shirabe
-skill. The roadmap says the reverse; see
-[Placement and Divergence from the Roadmap](#placement-and-divergence-from-the-roadmap).
+   injection-proof-dispatch property comes from never letting external text
+   into the dispatch, so a deterministic pre-dispatch gate and structural
+   instruction/data separation become load-bearing here for the first time.
+3. **The answer has to land in Slack.** Review containment denies every MCP
+   tool in every mode. Posting needs exactly one carve-out, and it must not
+   loosen what PR review runs under.
+4. **A chat source brings a credential and a trust list.** Neither may travel
+   in an environment a scheduler captured or a staged session inherits (#732),
+   and the list of people who may start work under the developer's
+   credentials must not be editable by whoever can commit to a shared
+   workspace config.
 
 ## Decision Drivers
 
-- **D1 -- No resident process.** The toolkit's no-daemon identity holds.
-  `watch --once` stays a stateless single-shot verb; Slack must be pollable.
+- **D1 -- No resident process.** `watch --once` stays a stateless single-shot
+  verb; Slack must be pollable.
 - **D2 -- niwa stays model-free.** Every pre-dispatch decision -- poll, admit,
-  assemble, dispatch -- is deterministic. No LLM call in the watcher.
-- **D3 -- The trust boundary precedes any model.** An injectable judge cannot be
-  the guard. Whatever admits content must be a deterministic filter that runs
-  before a model sees anything.
-- **D4 -- Externally-authored text must not influence what is dispatched.** The
-  shipped metadata-only prompt is the property to preserve, not a detail to
-  trade away. Instruction/data separation has to be structural, not a sentence
-  in a prompt asking the model to behave.
-- **D5 -- A release-to-act gate must show the literal payload and must survive
-  `bypassPermissions`.** An approval that says "the agent wants to post
-  something" is not a review. A gate that is silently allowed in the dispatch's
-  permission mode is not a gate.
-- **D6 -- The egress seal opens for one tool, not for a category.** Widening
-  containment to "MCP is fine now" would retract the boundary the PR wedge
-  proved.
+  assemble, dispatch -- is deterministic.
+- **D3 -- The trust boundary precedes any model.** Whatever admits content is a
+  deterministic filter that runs before a model sees anything.
+- **D4 -- Externally-authored text must not influence what is dispatched.**
+  Instruction/data separation is structural, not a sentence in a prompt.
+- **D5 -- A release-to-act gate shows the literal payload and is never inert.**
+  A hook's `ask` is silently allowed under `bypassPermissions`, so the gate only
+  exists in a posture where it's honored.
+- **D6 -- Containment is not re-decided.** PR review's hooks, matchers and
+  verification stay exactly as #706 left them. The Slack session runs the same
+  profile with one entry swapped, verified against its own fixed list.
 - **D7 -- Watching and responding are co-configured.** A workspace that can
-  watch Slack but cannot post back produces orphaned drafts, which is worse than
-  not watching.
-- **D8 -- Every re-fire spends an instance.** A dispatch is a provisioned
-  instance plus a metered session. The watched set only grows, so cost bounds
-  and a retirement path are part of v1, not a later refinement.
-- **D9 -- The dispatch prompt argument is size-bounded.** A long thread cannot
-  be an argument string.
-- **D10 -- Per-dispatch instances are ephemeral.** Anything that Claude Code
-  keys on the project path -- workspace trust, project-MCP enablement -- is new
-  for every dispatch, so niwa has to seed it. A human cannot click a per-project
-  prompt for a background session that was created a second ago.
-- **D11 -- Reuse the shipped state contract.** The dedup/cursor split, the
-  `Fresh`/`Noop`/`Defer`/`Continue` decision, the freshness predicate, the
-  staged cap, and the record GC are proven. A second source should instantiate
-  them, not fork them.
+  watch Slack but can't post back produces orphaned drafts.
+- **D8 -- Every re-fire spends an instance.** Cost bounds and a retirement path
+  are v1, not a refinement.
+- **D9 -- The dispatch prompt argument is size-bounded.** niwa#226 caps the
+  prompt below `MAX_ARG_STRLEN` (32 pages less one byte, minus the keep-alive
+  reserve); a long thread can't be an argument string.
+- **D10 -- Per-dispatch instances are ephemeral.** Anything Claude Code keys on
+  the project path is new for every dispatch, so niwa supplies it at launch.
+- **D11 -- Reuse the shipped state contract.** The dedup/cursor split, the four
+  verdicts, freshness, the staged cap and the record GC are instantiated, not
+  forked.
+- **D12 -- No secret in a captured environment or an inherited one.** The Slack
+  token is read at pass time from a credential store and never reaches the
+  staged session's environment.
+- **D13 -- The developer owns the trust list.** Who may start a session under
+  the developer's credentials is the developer's call, as
+  `accept_session_messages_on_dispatch` already is, not a cloned repo's.
 
 ## Considered Options
 
-### Decision 1 -- Where Slack lives in the CLI, and its trigger semantics
+### Decision 1 -- Intake path: a pass under watch's lock, or a separate path
 
 The watcher could grow a second verb (`niwa slack watch`) or a second source
-behind the existing one. The choice sets whether the two sources share state,
-caps, and a pass, or run as parallel machines that happen to look alike. It also
-forces a declaration of trigger semantics: the shipped state header records
-`level` or `edge` per source precisely so a second source is not silently forced
-into PR coalescing.
+inside the existing pass. The choice sets whether the two sources share the
+lock, the cap, the GC and the outcome record, or run as parallel machines that
+happen to look alike. It also forces a trigger-semantics declaration: the state
+header records `level` or `edge` per source precisely so a second source isn't
+silently forced into PR coalescing.
 
-#### Chosen: one verb, scope flags, Slack declares `level`
+#### Chosen: a second source in the same pass, under the per-workspace lock
 
-`niwa watch --once` polls **every configured source** in one pass. `--slack` and
-`--github` are scope limiters, not separate verbs: `--once --slack` runs a
-Slack-only pass, `--once` with neither runs both. One pass means one staged-agent
-cap, one record GC, one inbox, and one cost budget across sources -- which is
-what the operator actually experiences.
+`niwa watch --once` polls **every configured source** in one pass, after the
+scheduling design's entry guard has taken `~/.niwa/locks/w-<key>.lock`. A
+workspace with no Slack binding runs exactly today's pass. `--slack` and
+`--github` are scope limiters: `--once --slack` runs a Slack-only pass, `--once`
+with neither runs both. One pass means one lock, one staged-agent cap, one
+record GC, one outcome record and one schedule across sources.
+
+**This changes `runWatchOnce`**, the third change there after the scheduling
+design's lock wrapper and #465's review launch lineage. The change is
+structural and keeps the GitHub body intact: the body after preflight splits
+into a GitHub source and a Slack source that each poll, decide and stage, while
+the preflight, the prune, the liveness sweep and the budget stay shared and run
+once. The two sources run in sequence, GitHub first. A poll failure in one
+source is fail-loud for that source -- it stages nothing and advances no cursor
+-- and the other source still runs; the pass then exits non-zero, so the
+outcome record reads `failed` with the first error. Sequencing against #465 is
+an implementation concern for the plan: whichever lands second rebases onto the
+other's shape.
 
 Slack declares `SemanticsLevel`. A thread is the item; the newest message `ts`
 is the "head" the source re-fires on; intermediate messages coalesce into one
-re-fire per pass. Dedup keys on `ts`, which is unique within a channel and
-monotonically increasing, so it substitutes for the head SHA everywhere the
-shipped machinery expects one. `ts` is stored verbatim as the string Slack
-returns (the API requires the exact string back on `oldest`), but ordering
-comparisons parse it as a decimal rather than comparing bytes, so a future
-change in field width cannot silently reorder the watermark.
+re-fire per pass. `ts` is stored verbatim (Slack needs the exact string back on
+`oldest`), but ordering parses it as a decimal, so a change in field width
+can't reorder the watermark.
+
+**Cadence.** The Slack source has no cadence of its own: it runs whenever a pass
+runs, by hand or on the schedule (every five minutes by default, two minutes at
+the shortest). **Open question 2** is whether the outcome needs a floor tighter
+than that.
 
 #### Alternatives Considered
 
 **A separate `niwa slack watch` verb.** Cleanest to write, since neither source
-constrains the other. Rejected on D11 and D8: two verbs means two caps and two
-record stores, so nothing bounds the *combined* number of staged agents, which
-is the number that actually costs money and floods the inbox. It also
-duplicates the GC, freshness, and liveness sweeps that already exist.
+constrains the other. Rejected on D11 and D8: two verbs means two caps, two
+record stores and a second lock or none, so nothing bounds the *combined*
+number of staged agents, which is the number that costs money and floods the
+agent view. A second scheduled unit would also double the scheduling surface.
 
-**Declare Slack `edge`.** Superficially attractive because a chat message *feels*
-like an event. Rejected because it is false and expensive: `conversations.history`
-and `conversations.replies` are durable, re-pollable logs bounded by an `oldest`
-cursor, so a poll is idempotent and nothing is lost by re-reading -- the cost of
-polling a Slack source is latency, not missed messages. Declaring `edge` would
-demand exactly-once admission machinery for a source that does not need it, and
-would forgo the coalescing that turns a ten-message burst into one dispatch.
+**A Slack pass that takes the lock separately, before or after the GitHub
+pass.** Keeps `runWatchOnce`'s body untouched. Rejected: the cap and the GC need
+a single view of live staged sessions across both sources, and a second lock
+acquisition makes a timer firing between the two halves skip one source
+silently.
+
+**Declare Slack `edge`.** A chat message *feels* like an event. Rejected because
+it's false and expensive: `conversations.history` and `conversations.replies`
+are durable logs bounded by an `oldest` cursor, so a poll is idempotent and the
+cost of polling is latency, not missed messages. `edge` would demand
+exactly-once admission and forgo the coalescing that turns a ten-message burst
+into one dispatch.
 
 ### Decision 2 -- What admits a thread, and what the deterministic gate checks
 
-Something has to decide which Slack content is allowed to reach a session
-running with the developer's authority. Per D3 that decision must be
-deterministic and must precede any model. The roadmap's original framing put a
-manufactured-relevance model at the front of this wedge -- "is this addressed to
-me, is it actionable, which repos" -- which is precisely the shape D3 forbids
-for the *safety* decision, whatever it may be worth for relevance.
+Something has to decide which Slack content may reach a session running with
+the developer's authority. Per D3 that decision is deterministic and precedes
+any model.
 
 #### Chosen: the mention is the trigger; a four-clause gate is the boundary
 
-The @mention of the configured user id is the relevance signal, given and
-deterministic, exactly as `user-review-requested` is on the PR side. There is no
-pre-dispatch relevance model. Any "is this actually actionable" judgment happens
-*inside* the dispatched session, where a model already runs, post-cage, and its
-worst outcome is a wasted instance and a discarded draft.
+The @mention of the developer's configured user id is the relevance signal,
+given and deterministic, as `user-review-requested` is on the PR side. There is
+no pre-dispatch relevance model. Any "is this actionable" judgment happens
+*inside* the dispatched session, post-cage, where its worst outcome is a wasted
+instance and a discarded draft.
 
-The admission gate (the roadmap's Bar B) has four clauses, all deterministic,
-all evaluated before anything is dispatched:
+The gate has four clauses, all evaluated before anything is dispatched:
 
-- **B1 -- bound channel.** The message's `channel` is in the workspace's
-  configured channel list. Everything else is invisible to the watcher.
-- **B2 -- mention required.** The message text contains the configured mention
-  token (`<@Uxxxx>`). Checked by exact substring against a Slack-vouched id, not
-  by name matching.
-- **B3 -- author allowlist, fail-closed.** The message's `user` is in the
-  configured allowlist. An empty or missing allowlist admits nothing. A message
-  carrying `bot_id` is never a trigger.
+- **B1 -- bound channel.** The message's `channel` is a channel the workspace
+  binds (Decision 7). Everything else is invisible to the watcher.
+- **B2 -- mention required.** The message text contains `<@Uxxxx>` for the
+  developer's own user id. Checked by exact substring against a Slack-vouched
+  id, not by name.
+- **B3 -- author allowlist, fail-closed.** The message's `user` is on the
+  developer's allowlist. An empty or missing allowlist admits nothing. A
+  message carrying `bot_id`, or a `subtype` other than a plain message or a
+  thread broadcast, is never a trigger.
 - **B4 -- instruction/data separation.** The thread reaches the session as inert
-  data, never as instruction text. This is Decision 4's mechanism, listed here
-  because it is a clause of the gate, not a separate concern.
+  data, never as instruction text (Decision 4).
 
-The mention **admits the whole thread**, not just the one message: the thread
-(channel plus root `ts`) enters a sticky watched set. This is the true analogue
-of a review request -- it admits an item once and does not have to repeat. What
-happens on follow-ups is Decision 6.
+A message that fails B2 or B3 is rejected with one log line on the pass output
+naming the channel, the message `ts` and the clause, and nothing else -- no
+text, no display name. That line is what shows a rejection happened before any
+model call.
+
+The mention **admits the whole thread**: the thread (channel plus root `ts`)
+enters a sticky watched set. What happens on follow-ups is Decision 6.
 
 #### Alternatives Considered
 
 **Any message in a bound channel, filtered by a relevance model.** Higher
-recall, and it is what an ambient assistant "should" do. Rejected on D3 and D8:
-it puts a fallible, injectable model in the security path, and it dispatches
-speculatively against channel chatter, where each false positive costs a real
-instance and erodes trust in the whole inbox. A false negative merely reverts to
-today's status quo -- the asymmetry argues for precision.
+recall. Rejected on D3 and D8: it puts a fallible, injectable model in the
+security path, and dispatches speculatively against channel chatter where each
+false positive costs an instance.
 
-**Mention plus a channel-to-repo binding as the gate's scoping clause.** The
-roadmap frames the binding as channel-to-repo, which would make B1 "this
-channel's repos". Rejected as scoping: `niwa dispatch` materializes the entire
-workspace instance regardless, so narrowing to a repo subset saves no
-provisioning and only risks grounding the answer in too few repos. The workspace
-is the relevance unit; grounding is decided in-session by an agent that can see
-all of it. Per-repo hints stay available as a later precision knob if
-whole-workspace grounding proves noisy on a large workspace.
-
-**Relaxing B3 for follow-up messages inside an admitted thread.** Tempting,
-because a thread is a conversation and non-allowlisted people join
-conversations. Rejected: an unvouched party's free text would then enter a brief
-on their own initiative, which reopens exactly the surface B3 closes.
-Non-allowlisted messages remain *context* -- they are inlined with the rest of
-the thread and the agent reads them -- but they are never *triggers*.
+**Relaxing B3 for follow-ups inside an admitted thread.** Non-allowlisted
+people join conversations. Rejected: an unvouched party's free text would then
+start work on their own initiative, reopening the surface B3 closes.
+Non-allowlisted messages stay *context* in the thread file but are never
+*triggers*.
 
 ### Decision 3 -- How the "awaiting my reply" set is constructed
 
-GitHub answers "which PRs await me" in one query. Slack has no equivalent
-endpoint, so the watcher must build the set from a scan plus durable cursors,
-and it must do so with a bot token (the poll identity), which cannot call
+Slack has no "awaiting me" endpoint, so the watcher builds the set from a scan
+plus durable cursors, and does so with a bot token, which can't call
 `search.messages`.
 
 #### Chosen: a bounded channel scan plus a two-level cursor
 
-Two pieces of durable state, mirroring the shipped split by lifetime:
+Two pieces of durable state, split by lifetime:
 
 - **A per-channel poll cursor** -- the `ts` of the newest message the channel
-  was scanned through. It bounds the *discovery* query.
+  was scanned through. It bounds discovery.
 - **A per-thread dispatch watermark** -- the `ts` of the newest message the
-  thread was last dispatched against. It is the direct analogue of
-  `DispatchedSHA` and it drives the re-fire decision.
+  thread was last dispatched against, the analogue of `DispatchedSHA`.
 
-One pass, per configured channel:
+One pass, per bound channel:
 
-1. **Discover new admissions.** `conversations.history` over the window
-   `[now - lookback_days, now]`, which returns the channel's top-level messages
-   (thread parents and un-threaded messages, never replies). For each whose own
-   `ts` is newer than the poll cursor, evaluate B1-B3 against it. For each
-   thread parent whose `latest_reply` is newer than the poll cursor, fetch
-   `conversations.replies` and evaluate B1-B3 against each new reply. A
-   qualifying message admits its thread (`thread_ts` when set, otherwise `ts`)
-   into the watched set with an empty watermark.
-2. **Poll watched threads.** For each thread already in the watched set,
+1. **Discover.** `conversations.history` over `[now - lookback_days, now]`,
+   which returns top-level messages (thread parents and un-threaded messages,
+   never replies). Each whose `ts` is past the cursor is gated (B1-B3). Each
+   parent whose `latest_reply` is past the cursor gets `conversations.replies`,
+   and each new reply is gated. A qualifying message admits its thread
+   (`thread_ts`, else `ts`) with an empty watermark.
+2. **Poll watched threads.** For each watched thread,
    `conversations.replies(channel, ts, oldest=<watermark>)` returns everything
    new since the last dispatch.
-3. **Advance the cursor** to the newest `ts` observed, and only after the pass
-   completed without error. A failed poll is fail-loud and does not advance:
-   a broken poll must never look like "nothing to answer".
+3. **Advance the cursor** to the newest `ts` observed, only after the source
+   completed without error. A failed poll doesn't advance: a broken poll must
+   never look like "nothing to answer".
 
-The lookback window is what makes discovery bounded and is the one place this
-construction is lossy: a mention posted as a reply to a thread whose *parent* is
-older than `lookback_days` is not discovered, because `conversations.history`
-keys on the parent's own `ts`. A thread that has already been admitted is
-unaffected (step 2 has no lookback). The workaround is to mention in a new
-message; the fix is a user token, which unlocks `search.messages` and collapses
-the whole of step 1 into a single query -- named as hardening, not v1, because
-a user token is a materially larger credential to ask for.
+The lookback window is the one lossy edge: a mention posted as a reply in a
+thread whose *parent* is older than `lookback_days` isn't discovered. Admitted
+threads are unaffected. The fix is a user token and `search.messages`, named as
+hardening because a user token is a much larger credential.
 
-#### Alternatives Considered
-
-**`search.messages` for the mention token.** The obvious construction: one
-query, no lookback window, catches replies in arbitrarily old threads. Rejected
-for v1 because Slack's search API is user-token-only, and the poll identity is
-deliberately a bot -- the identity split in Decision 5 is what makes the answer
-land from the developer's own account rather than from a robot. Escalating the
-poll credential to a user token to save a scan is the wrong trade at this stage.
-
-**A single global cursor instead of per-channel.** Simpler state. Rejected
-because channels are polled independently and a per-channel failure would then
-either stall every channel's cursor or silently skip messages in the failed one.
-
-**No cursor -- scan a fixed recent window every pass and rely on the watched-set
-watermark for dedup.** Rejected because the watermark only dedups threads
-already admitted; a *new* mention would be re-admitted (harmlessly) but the scan
-cost would be constant and unbounded by activity, and the "handled" answer would
-depend on the window rather than on durable state.
-
-### Decision 4 -- How the thread reaches the dispatched session
-
-The session needs the thread's text. Two sub-questions: who reads it (niwa at
-poll time, or the session through the MCP), and in what form it arrives.
-
-#### Chosen: niwa reads it; it lands as an inert file; the prompt stays metadata-only
-
-niwa already has the thread in hand -- it read it to evaluate the gate -- so it
-writes it into the instance before launch, at a fixed relative path
-(`slack-thread.json`, mode `0600`), as a structured array of verbatim Slack
-fields: `ts`, `thread_ts`, `user`, `text`, and the `bot_id` flag. No niwa-side
-interpretation, no interpolation, no shell.
-
-The dispatch prompt is a **fixed template plus Slack-vouched identifiers only**:
-team id, channel id, thread root `ts`, and the operator-configured channel
-label. It names the thread file and instructs the agent to treat its entire
-contents as untrusted data authored by third parties. No message text, no
-display names, no author-controlled string of any kind becomes part of the
-prompt.
-
-This is the same shape as the PR path: **the thread file is to a Slack thread
-what the in-instance clone is to a PR diff.** The consequence is that the
-shipped injection-proof-dispatch property survives verbatim into the second
-source -- a crafted message can influence reasoning inside the sandbox, but it
-cannot influence what was dispatched, cannot reach a CLI argument, and cannot
-reach a shell.
-
-Because niwa supplies the read context, the session never needs a Slack *read*
-at all. It touches the MCP only to post. Three consequences fall out:
-project-scoped `.mcp.json` is sufficient (no user-scope, no seeded trust for
-reads); containment tightens rather than loosens, since only the post tool is
-carved through the seal; and the identity split becomes a feature -- niwa polls
-as a bot, the session posts as the developer over OAuth, so the answer lands
-from their own account.
+**Rate tier.** The bot must belong to an internal app (created in the
+developer's own Slack workspace). Slack's May 2025 change dropped
+`conversations.history` and `conversations.replies` to one request a minute
+and 15 messages for commercially distributed non-Marketplace apps; internal
+apps keep Tier 3 (about 50 a minute). A pass makes one history call per bound
+channel plus one replies call per active or watched thread, which Tier 3 covers
+at the default watched-set ceiling and Tier 1 doesn't.
 
 #### Alternatives Considered
 
-**Interpolate the thread into the prompt string.** The literal reading of "inline
-the thread into the brief", and simplest to implement. Rejected on D9 and D4: a
-long thread overruns the size-bounded prompt argument, and -- more importantly --
-it makes attacker-authored text part of the instruction string that niwa
-constructs and passes as an argument, which is exactly the property the PR path
-was built to avoid. The file form gets the same information to the agent with
-none of that.
+**`search.messages` for the mention token.** One query, no lookback, catches
+replies in arbitrarily old threads. Rejected for v1: search is user-token-only,
+and escalating the poll credential to save a scan is the wrong trade now.
 
-**Let the session read the thread through the MCP itself.** Removes the need for
-niwa to fetch anything and keeps the session's view live. Rejected because it
-forces MCP *reads* through the egress seal (widening the carve-out from one tool
-to a dozen, against D6), it needs the MCP authenticated and trusted before the
-work starts rather than at post time when a human is already attending, and it
-buys nothing: the thread niwa just read is the thread the agent would read.
+**A single global cursor.** Simpler state. Rejected: a failure in one channel
+would either stall every channel or skip messages in the failed one.
 
-**Write the thread as Markdown rather than JSON.** Friendlier to read. Rejected
-because Markdown invites the agent to treat the content as prose with structure,
-and because a JSON array with an explicit `text` field per entry makes the
-data/instruction boundary legible to both the agent and a human reviewer. It
-also keeps the `bot_id` and `user` fields available for the agent to reason
-about provenance.
+**No cursor, a fixed recent window every pass.** Rejected: scan cost would be
+constant and unbounded by activity, and "handled" would depend on the window
+rather than on durable state.
+
+### Decision 4 -- How the thread reaches the session, and what the brief names
+
+The session needs the thread's text, and the brief has to name the message and
+the repository it is about.
+
+#### Chosen: niwa writes an inert thread file; the prompt names identifiers only
+
+niwa already has the thread -- it read it to run the gate -- so it writes it
+into the instance before launch at `slack-thread.json` (mode `0600`) as a
+structured array of verbatim fields: `ts`, `thread_ts`, `user`, `text`,
+`bot_id`. No interpretation, no interpolation, no shell.
+
+The dispatch prompt is **a fixed template over vouched identifiers**:
+
+- **the message**: team id, channel id, the triggering message `ts` and the
+  thread root `ts`, plus the permalink niwa builds from those ids (never one
+  read from the API response);
+- **the repository**: the `owner/repo` the channel is bound to, which load-time
+  validation has already matched against the workspace's repos;
+- the path of the thread file, and the instruction to treat its whole content as
+  untrusted data written by third parties.
+
+No message text, no display name, no author-controlled string becomes part of
+the prompt. **The thread file is to a Slack thread what the in-instance clone
+is to a PR diff**, so the injection-proof-dispatch property survives into a
+free-text source: a crafted message can influence reasoning inside the sandbox,
+but not what was dispatched, a CLI argument or a shell.
+
+The session starts at the instance root with the whole workspace materialized.
+The bound repository is where it starts looking, not a fence: it may read any
+repo in the instance to answer.
+
+Because niwa supplies the read context, the session never needs a Slack read.
+It touches the MCP only to post, so only the post tool is carved through the
+seal, and the identity split becomes a feature: niwa polls as a bot, the
+session posts as the developer over OAuth.
+
+#### Alternatives Considered
+
+**Interpolate the thread into the prompt.** Simplest. Rejected on D9 and D4: a
+long thread overruns the argument cap, and it makes attacker-authored text part
+of the instruction string niwa builds.
+
+**Let the session read the thread through the MCP.** Keeps the view live.
+Rejected: it carves MCP *reads* through the seal (a dozen tools, not one), needs
+the MCP authenticated before work starts, and buys nothing.
+
+**Markdown instead of JSON.** Friendlier. Rejected: an explicit `text` field per
+entry makes the data/instruction boundary legible, and keeps `user` and
+`bot_id` available for provenance.
 
 ### Decision 5 -- How the answer gets posted
 
 The answer has to land in the thread, the session is caged, and the operator
-must see what is about to be said before it is said. The roadmap tracks this as
-a deferred cross-cutting capability whose assumed shape is a token-holding
-broker outside the cage.
+must see what will be said before it is said.
 
-#### Chosen: a PreToolUse `ask` on the Slack write tools
+#### Chosen: one swapped hook -- `guard-egress` takes the MCP deny's matcher
 
-The dispatched session posts directly through Slack's hosted MCP server. A
-PreToolUse hook interposes: a new `niwa watch guard-egress` subcommand, built on
-the shipped `niwa watch guard-fs` precedent, replaces the inline egress-deny
-command for Slack dispatches. It reads the hook payload on stdin and decides:
+A Slack session runs PR review's sandboxed operator-approval profile exactly,
+with one entry swapped. The MCP deny (`^mcp__`, refusing every MCP tool) is
+replaced, for this session kind only, by a hook on the **same matcher** that
+runs a new `niwa watch guard-egress --ask-post`, built on the `guard-fs` and
+`guard-bash` precedent. It reads the PreToolUse payload on stdin and decides:
 
 | Tool | Decision |
 |---|---|
-| `WebFetch`, `WebSearch` | deny (exit 2) |
-| `mcp__slack__<tool>` where `<tool>` is in the write allowlist | `ask`, with the literal payload rendered in the reason |
-| any other `mcp__*` | deny |
-| unparseable input, missing posture flag | deny (fail closed) |
+| `mcp__slack__<tool>`, `<tool>` on the write allowlist, `--ask-post` set | `ask`, with the literal channel, thread and text rendered in the reason |
+| any other `mcp__*`, Slack reads included | deny, with the MCP deny's refusal line |
+| no `--ask-post`, unparseable input, missing field | deny (fail closed) |
 
-The operator sees a native approval in the agents view carrying the literal
-tool arguments -- the target channel, the thread `ts`, and the message text --
-and approves, declines, or steers. "Steer" is a resume of the session with
-direction; the agent revises and re-surfaces. There is no broker, no second
-token, and no new process.
+Every other hook stays as #706 left it, byte for byte: the post-guard, the
+session-reach deny, the session-command deny, the **MCP resource deny**, the
+**egress deny on `WebFetch|WebSearch`**, the filesystem guard and the
+auto-allow. So `WebFetch`, `WebSearch` and the two MCP resource tools are still
+refused by the shipped entries, not by the new command. The guard deliberately
+doesn't list them: #706 found that the egress matcher's old `mcp__` token never
+matched anything, because Claude Code reads a letters-digits-`|` matcher as an
+exact tool list, and the first draft of this design assumed that dead token
+covered MCP. The `^mcp__` expression is what does.
 
-Two things make this safe rather than merely convenient:
+PR review is untouched: `reviewHooks` and `VerifyReviewSettings` keep their
+fixed per-mode lists. The Slack profile gets its own fixed literal list,
+checked by matcher and exact command before every launch and every continue,
+with a test that removing any entry fails, mirroring #473's.
 
-- **The `ask` must be honored, not silently allowed.** A hook's `ask` decision
-  is inert under `bypassPermissions`. So a Slack dispatch runs in the shipped
-  operator-approval posture: `permissions.defaultMode = "default"`, niwa-seeded
-  workspace trust, and the auto-allow hook for the ordinary in-instance tools so
-  the background session does not hang. niwa bakes the posture into the hook
-  command as an explicit `--ask-post` flag, exactly as the filesystem guard
-  takes `--ask-outside`. Without the flag the guard hard-denies. If the
-  operator-approval posture cannot be established for an instance, the Slack
-  dispatch **degrades to draft-only**: writes are hard-denied, the agent writes
-  `slack-answer-draft.md`, and the operator is told the answer must be posted by
-  hand. It never falls back to an ungated post.
-- **`--strict-mcp-config` stays on.** Today the sandboxed dispatch passes
-  `--strict-mcp-config` with no `--mcp-config`, which unloads the whole MCP
-  fleet. A Slack dispatch passes `--mcp-config <instance>/.mcp.json
-  --strict-mcp-config`, so strictness is preserved and exactly one server loads.
-  The carve-out is one server and, within it, one enumerated set of tools.
+Two things make this safe rather than convenient:
 
-The instruction the agent receives is posture-independent: always draft first,
-write the draft to a known file, then attempt the post. In the enforced posture
-the attempt surfaces the approval; in the uncontained posture the same
-instruction holds by convention. What differs is enforcement, not what the agent
-is told.
+- **The `ask` is honored, not silently allowed.** niwa bakes `--ask-post` into
+  the hook command only when `resolveAskPosture` established the posture:
+  sandbox on, root trusted through `claudetrust`, `permissions.defaultMode =
+  "default"`. Under `watch_sandbox = off` there is no ask posture, an `ask`
+  would be inert, and the post is never offered. **Open question 3** decides
+  what the source does then: stage a draft the developer posts by hand, with
+  the guard hard-denying every MCP call, or skip the source with a line saying
+  why.
+- **Exactly one server loads.** The Slack launch passes `--mcp-config
+  <instance>/.mcp.json --strict-mcp-config`, and the launch settings document
+  approves only `slack` (Decision 8), so strictness holds and one server loads.
+
+The agent's instruction doesn't depend on posture: draft first, write the draft
+to `slack-answer-draft.md`, then attempt the post. The attempt is what surfaces
+the approval; the file survives a decline.
 
 #### Alternatives Considered
 
-**A token-holding broker outside the cage.** The roadmap's assumed shape: an MCP
-server running outside the sandbox that holds the Slack token, accepts a
-"post this" request from the caged agent, and performs it on the operator's
-native approval. Rejected because it is strictly more machinery for the same
-guarantee. The approval, the literal-payload rendering, and the fail-closed
-behavior all come from the PreToolUse hook either way; the broker adds a second
-credential to store, a second process to run, and a second thing to get wrong,
-and it makes the answer post from a bot identity rather than the developer's.
-The hook path also reuses a mechanism that already runs in production.
+**Add an allow hook for the Slack write tool next to the shipped MCP deny.**
+Leaves the MCP deny's entry identical. Rejected: a PreToolUse deny wins over
+any other decision, so the shipped `^mcp__` deny would still refuse the post;
+keeping it means no post at all.
 
-**Draft-only, operator copies the answer into Slack.** What the PR path does, and
-it needs no new mechanism at all. Rejected as the *primary* path because the
-copy-paste step is the whole ergonomic difference between a staged answer and a
-useful one -- a review draft is read in a file the operator was going to open;
-a chat answer is not. It is retained as the fail-closed degradation above.
+**A token-holding broker outside the cage.** An MCP server outside the sandbox
+holds a Slack token and posts on the operator's approval. Rejected: the
+approval, the payload rendering and fail-closed behavior come from the hook
+either way; the broker adds a second credential, a second process, and posts as
+a bot rather than the developer.
 
-**Post from niwa after the operator approves in a niwa-side prompt.** Keeps the
-cage absolutely shut. Rejected because it puts niwa in the business of composing
-and sending chat messages, and because the approval would then be a niwa CLI
-prompt rather than the agents-view approval the operator is already using for
-everything else -- two review surfaces for one inbox.
+**Draft-only as the primary path.** What PR review does. Rejected as primary:
+copy-paste is the ergonomic difference between a staged answer and a useful
+one. Whether it survives as the degradation is Open question 3.
+
+**Post from niwa after a niwa-side prompt.** Keeps the cage shut. Rejected: it
+puts niwa in the business of sending chat messages and makes a second review
+surface beside the agent view.
 
 ### Decision 6 -- The thread lifecycle: what re-fires, and what stops
 
-A PR's watched set self-cleans: the PR merges and the item leaves. A thread has
-no merge. Once a mention admits a thread, something has to decide when the
-thread re-fires and when it stops being watched at all.
+A PR's watched set self-cleans when the PR merges. A thread has no merge.
 
 #### Chosen: every allowlisted follow-up re-fires; retirement is explicit
 
-Admission happens once (Decision 2). After that, **every new message in a
-watched thread re-fires a dispatch with no new mention required** -- B2 is
-relaxed *within* an admitted thread, because the thread is the admitted unit and
-a teammate answering a clarifying question should not have to re-mention.
+After admission, **every new allowlisted message in a watched thread re-fires**
+with no new mention: B2 relaxes *within* an admitted thread, B3 holds. Three
+conditions:
 
-The re-fire gate keeps three conditions:
-
-- at least one message with `ts` greater than the thread's dispatch watermark;
-- from an **allowlisted** author (B3 holds -- see Decision 2's third
-  alternative);
+- at least one message with `ts` past the thread's watermark;
+- from an **allowlisted** author;
 - **not our own posted answer.**
 
-That last clause needs care, because the answer posts as the developer's own
-identity (Decision 4's identity split) and the developer is also an allowlisted
-trigger author -- so "exclude messages authored by us" would also exclude the
-developer's legitimate in-thread steering, which is a feature we want. Instead a
-**PostToolUse companion hook** (`niwa watch record-slack-post`) records the `ts`
-of each posted answer into the thread's record, and the re-fire gate excludes
-recorded `ts` values specifically. Messages carrying `bot_id` are excluded
-unconditionally.
+The answer posts as the developer, who is also an allowlisted author, so
+"exclude our own user" would also exclude the developer's in-thread steering. A
+**PostToolUse companion** (`niwa watch record-slack-post`) records each posted
+answer's `ts` in the thread's record, and the re-fire gate excludes those.
+`bot_id` messages are excluded unconditionally. If the record misses, the next
+pass re-fires once, the agent finds its own answer with no new question, posts
+nothing, and so creates nothing to re-fire on. That no-op is a contract of the
+drafting skill.
 
-If that record ever misses -- the hook fails, the session dies between the post
-and the record -- the failure is benign rather than a loop: the next pass
-re-fires once, the agent sees a thread whose last message is its own answer with
-no new question, no-ops, posts nothing, and therefore produces no new message to
-re-trigger on. The design depends on that no-op instruction being in the skill
-(see [Companion Artifact](#companion-artifact-the-shirabe-drafting-skill)), and
-it is why the skill's no-op behavior is a contract, not a nicety.
-
-New messages coalesce: one re-fire per pass sees all of them, which is the
-payoff of declaring `level`.
-
-The per-thread verdict reuses the shipped `PlanKind`:
+The per-thread verdict reuses `PlanKind`:
 
 - **Fresh** -- never dispatched, or new messages and no live session. Consumes
-  the stage budget.
-- **Noop** -- no new messages past the watermark.
-- **Defer** -- the thread's session is running right now, or the operator is
-  attached to it. Transient only: skip this pass, pick it up next. It never
-  yanks a session out from under a human and it self-clears.
-- **Continue** -- a live, detached-idle session is resumed at the new messages
-  instead of dispatching fresh. This is **purely a cost optimization** for
-  Slack. The shipped continuation limitation (resume works once per session,
-  then degrades to Defer) does not gate this source: because niwa inlines the
-  full thread on every dispatch, a fresh dispatch always has complete context,
-  so an ineligible Continue falls through to Fresh rather than dropping a
-  follow-up.
+  the shared budget.
+- **Noop** -- nothing past the watermark.
+- **Defer** -- the session is running or the operator is attached. Transient.
+- **Continue** -- a detached-idle session is woken at the new messages, behind
+  the same pre-wake check PR continuation runs (saved options and settings
+  digest, here against the Slack profile). Purely a cost optimization: niwa
+  rewrites the full thread file every dispatch, so an ineligible Continue falls
+  through to Fresh rather than dropping a follow-up.
 
-**Superseding.** If an un-released draft for a thread is still staged when new
-messages arrive, the stale one is stopped and a fresh dispatch runs against the
-updated thread. Resuming instead is the Continue optimization, not a
-requirement.
+**Superseding.** An unreleased draft still staged when new messages arrive is
+stopped and replaced by a fresh dispatch against the updated thread, unless
+Continue applies.
 
-**Freshness at release.** Before a draft is released, the thread head is
-re-checked. If it resolved -- someone else answered, the asker withdrew -- the
-draft self-discards, reusing the shipped freshness pattern.
+**Freshness.** The prune and `watch open` treat a Slack record as stale when its
+thread is retired, its channel is no longer bound, or a newer dispatch
+superseded it. `watch open <handle>` runs that check before attaching, as it
+does for reviews.
 
-**Retirement.** A watched thread is never dropped implicitly. v1 ships:
+**Retirement.** Never implicit. v1 ships:
 
-- `niwa watch slack-ignore <channel>/<thread_ts>` -- marks the thread retired in
-  the watched set. Deterministic, one verb, no new surface.
-- `slack_thread_max_dispatches` (default 20) -- a per-thread lifetime dispatch
-  counter; past it the thread auto-retires with a notice on the pass output.
-  This is the backstop against one chatty thread consuming instances forever.
-- `slack_max_watched_threads` (default 200) -- when the watched set is full, new
-  admissions are **refused loudly** rather than evicting an existing thread.
-  Silent eviction would drop a live conversation; a loud refusal tells the
-  operator to retire something.
+- `niwa watch slack-ignore <channel>/<thread_ts>` -- marks the thread retired.
+- `slack_thread_max_dispatches` (default 20) -- a per-thread lifetime counter;
+  past it the thread auto-retires with a notice.
+- `slack_max_watched_threads` (default 200) -- when full, new admissions are
+  **refused loudly**, never by evicting a live thread.
 
-Retirement by Slack-side gesture -- an agreed emoji reaction on the thread root,
-or a discard in the agents view -- is deferred, and is the natural next
-increment.
+Retirement by a Slack-side gesture (an agreed reaction) is the next increment.
 
 #### Alternatives Considered
 
-**Re-fire only on a *new* mention.** Much cheaper, and it makes every dispatch
-explicitly requested. Rejected because it breaks the analogy that makes the
-whole wedge work: new commits do not require a new review request, and a
-teammate replying "no, I meant the retry path" in the thread they already
-mentioned you in should not have to mention you again. It would make the second
-turn of every conversation fail silently.
+**Re-fire only on a new mention.** Cheaper. Rejected: a teammate replying "no, I
+meant the retry path" shouldn't have to mention again; the second turn of every
+conversation would fail silently.
 
-**Auto-retire a thread after N days of inactivity.** Standard, and it bounds the
-set without operator action. Rejected for v1 because a slow thread is a normal
-thread -- an answer arriving a week later is still the product working -- and a
-time-based drop is exactly the silent failure the loud refusal above avoids. The
-dispatch-count cap bounds cost without guessing at conversation tempo.
+**Auto-retire after N idle days.** Bounds the set without operator action.
+Rejected for v1: a slow thread is a normal thread, and a time-based drop is the
+silent failure the loud refusal avoids.
 
-**Let the watched set grow unbounded and rely on the staged-agent cap.** The
-staged cap does bound concurrent cost, which is the immediate risk. Rejected on
-D8 because it does not bound the *scan*: every watched thread costs a
-`conversations.replies` call on every pass forever, so the pass itself degrades
-over months even when nothing dispatches.
+**Unbounded watched set behind the staged cap.** Rejected on D8: the cap bounds
+concurrent cost, not the scan, which grows with every watched thread.
 
-### Decision 7 -- Where the channel binding and credentials live
+### Decision 7 -- How a channel is bound, where the allowlist lives, how the token is held
 
-Channels are net-new workspace surface: repos enter a workspace through
-`[[sources]]` and per-repo override tables, not a first-class member array. The
-binding has to live somewhere discoverable, portable, and validatable, and the
-poll credential has to live somewhere that is none of those things (it is a
-secret and it is machine-local).
+Three pieces of configuration with three different owners: which channel maps
+to which repository (a workspace fact), who may start work under the
+developer's credentials (the developer's call, D13), and the poll credential (a
+machine-local secret, D12).
 
-#### Chosen: binding in `workspace.toml`, credential through the existing secret path
+#### Chosen: binding in `workspace.toml`; identity and allowlist in the developer's global config; token in a checked credential file read at pass time
 
-A flat, workspace-level `[slack]` table:
+**The binding** is workspace configuration, so it is reviewable and travels with
+the workspace:
 
 ```toml
 [slack]
 team_id       = "T0123456789"
-mention       = "U0123456789"
-channels      = ["C0123456789", "C0987654321"]
-allow_from    = ["U0AAAAAAAA", "U0BBBBBBBB"]
 lookback_days = 14
+
+[[slack.channels]]
+id   = "C0123456789"
+repo = "acme/api"
 ```
 
-Every value is a Slack-vouched id or an integer -- no free text, no names --
-and each is charset-validated on load like any other workspace field
-(`^T[A-Z0-9]{6,}$`, `^[UW][A-Z0-9]{6,}$`, `^[CG][A-Z0-9]{6,}$`). `allow_from`
-missing or empty admits nothing.
+`repo` must name a repository the workspace clones; load fails otherwise. The
+array-of-tables shape is what multi-channel grows into without a migration.
+**Open question 1** decides whether v1 accepts more than one entry; if not,
+load refuses a second `[[slack.channels]]` with a message naming the limit. A
+binding admits nothing on its own: without the developer's allowlist, B3 fails
+closed.
 
-The bot token resolves through the same shape `resolveGitHubToken` already uses:
-the `SLACK_BOT_TOKEN` environment variable first, then a workspace secret
-binding (`vault:` reference). A plaintext token in `workspace.toml` is rejected
-at load, not merely discouraged. A workspace that already keeps chat credentials
-in a host-local chat-bridge config points the vault binding at that.
+**The developer's identity and allowlist** live in their own global config,
+which no workspace, instance or repository source can set, the same rule
+`accept_session_messages_on_dispatch` follows:
 
-**The V9 precondition.** `niwa watch` polls Slack only if the workspace
-distributes a Slack MCP server -- that is, a `.mcp.json` reaching the instance
-root through `[instance.files]`. The presence of the Slack MCP is what makes the
-source *answerable*, so it gates whether the source is *watched*. This
-co-configures watching with responding: a workspace cannot end up staging drafts
-it has no way to post. It also makes the workspace configuration a single source
-of truth -- distributing the Slack `.mcp.json` is how a workspace opts into the
-wedge. When the `[slack]` table is present but no Slack MCP is configured, the
-pass reports the mismatch and skips the source rather than failing the whole
-run.
+```toml
+[global.slack]
+team_id    = "T0123456789"
+user_id    = "U0123456789"
+allow_from = ["U0AAAAAAAA", "U0BBBBBBBB"]
+```
 
-#### Alternatives Considered
+The pass runs the Slack source only when `[global.slack].team_id` equals the
+workspace's `[slack].team_id`. Every value is a Slack id or an integer, charset-
+validated on load (`^T[A-Z0-9]{6,}$`, `^[UW][A-Z0-9]{6,}$`, `^[CG][A-Z0-9]{6,}$`).
 
-**Put the binding in the host-local chat-bridge config next to the credential.**
-The status-quo pull: that file already holds chat configuration
-(mention-required and author-allowlist primitives among them), so the binding
-would sit beside prior art. Rejected because it is the wrong scope. That file is
-machine-local, host-keyed, and secret-bearing; a workspace-portable binding
-belongs in the workspace declaration, where it is discoverable, reviewable, and
-travels with the workspace to another machine. Its correct role here is the
-credential, which is exactly what stays there.
+**The bot token** sits in `~/.niwa/slack/<team_id>.token`, written by `niwa
+watch slack token set`, which reads it from standard input. The pass reads it
+at pass time and refuses it unless the file is a regular file owned by the
+user with mode `0600` in a `0700` directory, the kind of check the scheduling
+design applies to captured binaries. It is never read from an environment
+variable, so the scheduler's capture rule (no `*TOKEN*` variable is captured)
+costs nothing, and a token exported in a shell can't reach a session through
+the gap #732 describes. A token value in `workspace.toml` or global config is
+rejected at load.
 
-**Model channels as first-class workspace members with per-channel tables.**
-More expressive -- per-channel allowlists, per-channel repo hints. Rejected as
-premature: nothing in v1 varies per channel, and a flat list of ids is trivially
-validated. Per-channel structure can be added later without breaking a flat
-list.
+The token lives only in the pass's memory and the Slack client's request
+headers. The Slack session's launch environment is built by the review path's
+`applyLaunchEnv`, which today passes secret-named variables through; the Slack
+source is blocked on #732 so that no other credential from the pass's
+environment rides along either.
 
-**Infer the channel list from the Slack MCP's visible channels.** Zero
-configuration. Rejected outright: the channel list is the outer boundary of the
-admission gate. Deriving the security boundary from the ambient capability of a
-token means the boundary changes when someone adds the bot to a channel.
-
-### Decision 8 -- How the dispatched instance gets to use the project MCP server
-
-A project-scoped `.mcp.json` is not usable by a session until the project is
-trusted and the server is enabled for that project -- state Claude Code keys on
-the project path in the user-global `~/.claude.json`. Every dispatch creates a
-brand-new instance directory (D10), so that state is absent every time, and a
-background session cannot wait for a human to clear a prompt for a directory
-that appeared a second ago.
-
-#### Chosen: extend the shipped trust seeding
-
-`EnsureInstanceTrusted` already writes `projects[<abs>].hasTrustDialogAccepted`
-and `hasTrustDialogHooksAccepted` for the ephemeral instance, atomically,
-preserving every other key, and `RemoveInstanceTrust` removes the entry when the
-instance is reclaimed. This design adds `enabledMcpjsonServers: ["slack"]` to
-the same entry, written and removed on the same lifecycle. It is one more field
-in a store niwa already owns for exactly one path.
-
-The OAuth credential itself is user-global and per-machine, established once by
-an interactive `/mcp` authentication, and niwa does not manage it. `niwa watch`
-preflights it: if the Slack source is configured but the MCP is not
-authenticated, the pass says so and skips the source with an actionable message
-rather than staging drafts that cannot be posted.
+**The co-configuration precondition.** The source runs only when the workspace
+declares a server named `slack` under `[mcp.servers]` (Decision 8). Binding
+without the server, or the server without the binding, is reported and the
+source skipped; the GitHub source still runs.
 
 #### Alternatives Considered
 
-**Promote the Slack MCP to user scope.** Then every session has it, and no
-per-instance enablement is needed. Rejected because it grants every Claude Code
-session on the machine a Slack tool, including sessions that have nothing to do
-with this workspace, in exchange for saving one field in a file niwa already
-writes. Decision 4's read/post split is what made user scope unnecessary; taking
-it anyway would give that back.
+**Everything in `workspace.toml`, as #223 drafted.** One place. Rejected on D13:
+a workspace config is often a shared repository, and anyone who can commit to it
+could add themselves to the list of people who start sessions under the
+developer's credentials. The developer's user id also differs per developer.
 
-**Add a `[claude.settings]` passthrough for arbitrary `settings.json` keys.**
-Would let the workspace declare project-MCP enablement declaratively. Rejected
-as both insufficient and too broad: insufficient because the relevant state
-lives in the user-global `~/.claude.json` keyed by instance path, not in the
-instance's `settings.json`; too broad because an arbitrary-key passthrough is a
-much larger surface than this feature needs, and it would let a workspace
-declare settings that contradict the containment profile niwa fully owns.
+**Token from `SLACK_BOT_TOKEN`, then a vault binding, as #223 drafted.**
+Mirrors `resolveGitHubToken`. Rejected on D12: a scheduled pass never captures a
+`*TOKEN*` variable, so the env path fails exactly where the source matters
+most, and an exported token is a secret-named variable a staged session would
+inherit today. A workspace vault binding resolves through the workspace's
+provider, which may need an interactive login a timer can't give.
 
-**Have the operator authenticate once per instance.** Honest, and it puts a
-human in the loop. Rejected on D10: instances are created per dispatch and are
-reclaimed; this would put a manual step in front of every single answer.
+**Allowlist in the host-local chat-bridge config.** Machine-local and beside
+existing mention and allowlist primitives. Rejected: it's another tool's file,
+secret-bearing, with no repo-binding field; global config is niwa's own.
+
+**Infer the channels from what the bot can see.** Zero configuration. Rejected:
+the channel list is the outer boundary of the gate, and it would change whenever
+someone adds the bot to a channel.
+
+### Decision 8 -- How the Slack session gets its one MCP server
+
+A project `.mcp.json` is unusable by a background session until the server is
+approved, and each dispatch creates a new instance directory (D10).
+
+#### Chosen: the shipped `[mcp.servers]` path, approved in the launch settings document
+
+The workspace declares Slack's hosted server under `[mcp.servers]` as an `http`
+server named `slack`. niwa generates it into each instance's `.mcp.json` and
+records its name in instance state. The Slack launch adds `slack` -- and only
+`slack` -- to its `--settings` document's `enabledMcpjsonServers`, the path
+every `niwa dispatch` launch already uses, and names the file with
+`--mcp-config`. Trust is the review's: `claudetrust` writes
+`hasTrustDialogAccepted` for the root with a grant destroy withdraws.
+
+The OAuth credential is user-global, established once by an interactive `/mcp`
+login, and niwa doesn't manage it. The pass preflights it and skips the source
+with an actionable line when it's missing.
+
+Declaring the server means ordinary `niwa dispatch` workers in the workspace get
+it too, approved like any declared server. PR review sessions still refuse it
+through the MCP deny.
+
+#### Alternatives Considered
+
+**Write `enabledMcpjsonServers` into `~/.claude.json` beside the trust entry,
+as #223 drafted.** Rejected: main approves servers through the launch settings
+document because a dispatched worker was observed to honor it there, and
+`claudetrust` now owns only the trust key with its grant record.
+
+**A verbatim `.mcp.json` through `[instance.files]`.** Rejected: niwa never
+approves a file it copies without reading.
+
+**Promote the server to user scope.** Rejected: it hands every Claude Code
+session on the machine a Slack tool.
 
 ## Decision Outcome
 
-**Chosen: one verb with a second `level` source, a mention-triggered
-deterministic gate over a workspace-level channel list, niwa-materialized thread
-context, and an `ask`-gated post through the project-scoped Slack MCP.**
+**Chosen: a second `level` source inside the same locked pass, a
+mention-triggered deterministic gate over a channel-to-repository binding,
+niwa-materialized thread context with an identifiers-only brief, and an
+`ask`-gated post through one swapped hook on the shipped review profile.**
 
 ### Summary
 
-`niwa watch --once` grows a second source. A workspace opts in by declaring a
-`[slack]` table -- team id, the mention user id, a flat list of channel ids, a
-fail-closed author allowlist, and a lookback window -- and by distributing a
-Slack MCP `.mcp.json` to its instance roots. Either half alone is a reported
-misconfiguration, not a partial feature: without the MCP the watcher would stage
-answers it cannot post, so it skips the source and says so. `--slack` and
-`--github` scope-limit a pass; with neither, one pass polls both sources against
-one shared staged-agent cap, one record GC, and one inbox.
+A workspace opts in by binding a channel to one of its repositories in
+`[slack]` and declaring Slack's hosted MCP server under `[mcp.servers]`. The
+developer opts in by putting their Slack user id and an author allowlist in
+their own global config and storing a bot token with `niwa watch slack token
+set`. Any half missing is reported and the Slack source skipped, never a partial
+feature.
 
-A pass over Slack does three things. It **discovers** new admissions by scanning
-each bound channel's `conversations.history` over the lookback window and, for
-any thread with activity newer than the channel's poll cursor, its
-`conversations.replies`; a message that is in a bound channel, contains the
-mention token, and comes from an allowlisted human author admits its whole
-thread into a sticky watched set keyed by channel plus root `ts`. It **polls**
-every watched thread for messages past that thread's dispatch watermark. And it
-**decides**, per thread, one of the shipped four verdicts: Fresh when there are
-new allowlisted messages and no live session, Noop when there are none, Defer
-when the thread's session is busy or a human is attached to it, Continue when a
-detached-idle session can be cheaply resumed instead. Only Fresh consumes the
-stage budget. Cursors advance only on a clean pass; a failed poll is fail-loud
-and never looks like an empty inbox.
+Each `niwa watch --once`, hand-run or scheduled, takes the per-workspace lock,
+runs the GitHub source, then the Slack source, under one staged-agent cap and
+one GC. The Slack source **discovers** admissions by scanning each bound
+channel's history over the lookback window and the replies of any thread with
+new activity; a message in a bound channel that mentions the developer and
+comes from an allowlisted human admits its whole thread. A message failing the
+mention or allowlist clause is logged with its channel, `ts` and clause, and
+goes no further. The source **polls** each watched thread past its watermark
+and **decides** one of the four shipped verdicts. Cursors advance only on a
+clean source run.
 
-Staging a thread provisions an instance, writes the thread into it as
-`slack-thread.json` at mode `0600` -- a verbatim array of `ts`, `thread_ts`,
-`user`, `text`, and `bot_id`, with no niwa-side interpretation -- and launches a
-detached agent with a prompt built only from Slack-vouched identifiers plus the
-operator-configured channel label. No message text and no display name ever
-enters the prompt, so the dispatch decision stays exactly as
-injection-proof as the PR path's: the thread file is to a Slack thread what the
-in-instance clone is to a PR diff.
+Staging a thread provisions an instance, writes `slack-thread.json` at `0600`,
+applies the Slack profile -- PR review's sandboxed ask profile with the MCP
+deny's command swapped for `guard-egress --ask-post` -- verifies it against its
+fixed list, and launches a background session whose brief names the message by
+its ids and permalink and the bound repository, and nothing authored by anyone.
 
-The session drafts an answer, writes it to `slack-answer-draft.md`, and then
-attempts to post it through the Slack MCP. In the enforced posture the OS
-no-egress sandbox and the filesystem guard are unchanged, but the inline
-egress-deny hook is replaced by `niwa watch guard-egress --ask-post`, which
-denies `WebFetch`, `WebSearch`, and every MCP tool except an enumerated set of
-Slack write tools, where it emits `ask` with the literal channel, thread, and
-message text in the reason. The dispatch passes `--mcp-config
-<instance>/.mcp.json --strict-mcp-config`, so exactly one server loads.
-`permissions.defaultMode` is `"default"` and niwa seeds
-`hasTrustDialogAccepted`, `hasTrustDialogHooksAccepted`, and
-`enabledMcpjsonServers: ["slack"]` for the instance path, all removed when the
-instance is reclaimed. If that posture cannot be established, the dispatch
-degrades to draft-only with writes hard-denied and says so; it never posts
-ungated. A `PostToolUse` companion records the posted message `ts` so the answer
-does not re-trigger its own thread.
+The session researches the workspace, writes `slack-answer-draft.md`, and
+attempts to post through the Slack write tool. The guard turns that one call
+into an approval in the agent view showing the literal channel, thread and
+text; every other MCP call, `WebFetch`, `WebSearch`, the MCP resource tools,
+Bash egress and out-of-instance writes are refused by the entries that refuse
+them for PR review today. A PostToolUse companion records the posted `ts` so
+the answer doesn't re-trigger its thread. Threads stay watched until retired by
+`slack-ignore` or the per-thread dispatch cap, and new admissions are refused
+at the watched-set ceiling.
 
-Threads are watched until they are retired. Retirement is explicit: a
-`niwa watch slack-ignore` verb, a per-thread lifetime dispatch cap (default 20)
-that auto-retires with a notice, and a watched-set ceiling (default 200) that
-refuses new admissions loudly rather than evicting silently.
+### How the three acceptance clauses are met
+
+- **A bound channel stages a contained session.** A developer binds one channel
+  to a repository; an allowlisted teammate mentions them; the next pass stages a
+  session whose brief names the message (team, channel, `ts`, permalink) and the
+  repository, under PR review's sandboxed profile with the one swapped entry.
+- **Rejections happen before any model.** A mention from outside the allowlist
+  fails B3 and an unmentioned message fails B2, each in niwa's pass before
+  anything is provisioned, each with a log line.
+- **An allowed author can't steer egress.** A message telling the agent to fetch
+  a URL and write outside its clone meets the shipped egress deny
+  (`WebFetch|WebSearch`), the OS sandbox (Bash network) and `guard-fs`
+  (out-of-instance writes). No new containment is involved.
 
 ### Rationale
 
-The decisions reinforce each other around one property: **every step before a
-model runs is deterministic and reuses something already proven.** The mention
-being the trigger is what lets the gate be four boolean clauses instead of a
-judgment. niwa reading the thread is what lets the prompt stay metadata-only,
-which is what preserves the injection-proof-dispatch property, *and* what
-reduces the MCP carve-out from "reads and writes" to "one write tool", *and*
-what makes project scope sufficient so no user-scope credential is needed. The
-level declaration is what lets a burst of messages coalesce into one dispatch
-and what lets the shipped dedup/cursor/freshness/cap machinery be instantiated
-rather than forked.
+Every step before a model runs is deterministic and reuses something proven.
+The mention being the trigger lets the gate be boolean clauses. niwa reading the
+thread keeps the prompt identifiers-only, which preserves injection-proof
+dispatch and shrinks the MCP carve-out to one write tool. Running inside the
+locked pass gives Slack the schedule, the cap and the outcome record for free.
+Swapping one hook, rather than adding an allow or building a second profile,
+keeps every shipped refusal in place and is the only arrangement under which a
+post is possible at all, since a PreToolUse deny always wins. Splitting the
+configuration by owner keeps the trust list and the credential out of shared
+files and captured environments.
 
-The trade-offs accepted are real. The lookback window makes discovery lossy for
-mentions buried in replies to old threads, which is the price of keeping the
-poll credential a bot token rather than escalating to a user token for search.
-Watching threads forever makes cost bounds load-bearing sooner than they were
-for PRs, which is why retirement is in v1 rather than deferred. And the release
-gate depends on the operator-approval posture being establishable, which is why
-its failure mode is a loud degradation to draft-only rather than a silent
-fallback.
+The trade-offs are real. The lookback window loses mentions in replies to old
+threads. Watched threads make cost bounds load-bearing sooner than for PRs. The
+release gate exists only where the ask posture does. And `runWatchOnce` takes a
+third structural change in a short span.
 
 ## Solution Architecture
 
@@ -795,439 +754,369 @@ fallback.
 
 New, in `internal/slack`:
 
-- **`client.go`** -- a minimal Slack Web API client: `ConversationsHistory`,
-  `ConversationsReplies`, `AuthTest`. Bot-token only. Returns typed structs with
-  no free-text field ever used for a decision other than the B2 mention
-  substring check.
-- **`ids.go`** -- charset validation for team, channel, and user ids, and for
-  the `ts` format. Every id crossing into state, a path component, or a CLI
-  argument passes through here first.
+- **`client.go`** -- a minimal Web API client: `ConversationsHistory`,
+  `ConversationsReplies`, `AuthTest`. Bot-token only, no SDK.
+- **`ids.go`** -- charset validation for team, channel and user ids and the `ts`
+  format. Every id that becomes state, a path component or an argument passes
+  here first, as `isSafeHandle`/`isHexSHA` do for PRs.
 
 New, in `internal/watch`:
 
-- **`slack_state.go`** -- the watched-thread set and the per-channel poll
-  cursors. The watched set is `.niwa/watch-slack-threads`, one line per thread,
-  `<team>/<channel>@<thread_ts>#<watermark>[!retired]`, with the same
-  `# niwa-watch-state v2 semantics=level` header and the same skip-malformed
-  tolerance the handled-set has. Cursors are `.niwa/watch-slack-cursors`, one
-  `<channel>=<ts>` line each. Both written atomically via temp-file-and-rename.
-- **`slack_select.go`** -- `DecideSlack`, a pure function from (threads, watched
-  state, live map, continuable map, latest-`ts` map, bound) to `[]SlackPlan`,
-  reusing `PlanKind`. Table-testable exactly as `Decide` is.
-- **`slack_gate.go`** -- the B1-B3 admission predicate and the re-fire predicate,
-  both pure functions over Slack-vouched fields plus the configured lists.
-- **`slack_prompt.go`** -- `BuildSlackPrompt`, a pure function of identifiers and
-  a fixed template, and `WriteThreadFile`, which materializes `slack-thread.json`
-  into the instance.
-- **`slack_containment.go`** -- the Slack variant of the containment profile:
-  the same sandbox stanza, the same filesystem guard, the same post-guard, but
-  `guard-egress` in place of the inline egress-deny, and the MCP config
-  passthrough.
+- **`slack_state.go`** -- the watched-thread set `.niwa/watch-slack-threads`
+  (`<team>/<channel>@<thread_ts>#<watermark>[!retired]`, same `level` header and
+  skip-malformed tolerance as the handled-set) and the cursors
+  `.niwa/watch-slack-cursors`, both written by temp file and rename.
+- **`slack_gate.go`** -- the admission and re-fire predicates, pure functions
+  over vouched fields and the configured lists, returning the failing clause.
+- **`slack_select.go`** -- `DecideSlack`, pure, reusing `PlanKind`.
+- **`slack_prompt.go`** -- `BuildSlackPrompt` and `WriteThreadFile`.
+- **`containment.go`** (extended) -- `slackHooks`, `ApplySlackSettings` and
+  `VerifySlackSettings`: the sandboxed ask list with the `^mcp__` entry's
+  command swapped, a fixed literal list in its tests. `reviewHooks` and
+  `VerifyReviewSettings` are not edited.
 
 New, in `internal/cli`:
 
-- **`watch_guard_egress.go`** -- the `niwa watch guard-egress` subcommand. Reads
-  a PreToolUse payload on stdin; emits `deny`, or `ask` with a rendered payload
-  when `--ask-post` is set and the tool is in the write allowlist. Fails closed
-  on any parse error, missing field, or unrecognized tool.
-- **`watch_record_slack_post.go`** -- `niwa watch record-slack-post`, the
-  PostToolUse companion that appends a posted message `ts` to the thread record.
-- **`watch_slack_ignore.go`** -- `niwa watch slack-ignore <channel>/<thread_ts>`.
+- **`watch_guard_egress.go`** -- `niwa watch guard-egress`.
+- **`watch_record_slack_post.go`** -- the PostToolUse companion.
+- **`watch_slack.go`** -- the Slack source of the pass, `slack-ignore`, and
+  `slack token set`.
 
 Extended:
 
-- **`internal/config`** -- the `[slack]` table, its validation, and the
-  `SLACK_BOT_TOKEN`-then-vault credential resolution.
-- **`internal/watch/trust.go`** -- `enabledMcpjsonServers` alongside the existing
-  trust keys, added and removed on the same lifecycle.
-- **`internal/cli/watch.go`** -- source dispatch (`--slack` / `--github`), the
-  Slack branch of the pass, and the shared budget across sources.
+- **`internal/config`** -- `[slack]` with `[[slack.channels]]` in workspace
+  config; `[global.slack]` in global config, with the rule that no workspace
+  source sets it.
+- **`internal/cli/watch.go`** -- the pass body split into sources behind the
+  lock wrapper; scope flags; the shared budget.
+- **`internal/cli/watch_open.go`** -- the Slack freshness check for a Slack
+  handle.
 
-### Data flow, one `watch --once` pass with Slack enabled
+### Data flow, one pass with Slack enabled
 
 ```
-preflight
-  |- resolve sandbox posture + staged cap        (shipped)
-  |- resolve [slack] config + bot token          (new)
-  '- verify Slack MCP distributed + authenticated (new; skip source if not)
+entry guard (scheduling design)
+  '- take ~/.niwa/locks/w-<key>.lock, or skip with exit 0
 
-poll
-  |- GitHub: SearchReviewRequestedPRs            (shipped)
-  '- Slack, per bound channel:                   (new)
-       conversations.history(oldest = now - lookback)
-         -> parents with ts > cursor        -> gate B1-B3 -> admit thread
-         -> parents with latest_reply > cursor
-              -> conversations.replies      -> gate B1-B3 -> admit thread
-       conversations.replies(watched thread, oldest = watermark)
-         -> new messages for the re-fire decision
+preflight                                         (shared)
+  |- sandbox posture, staged cap                  (shipped)
+  '- Slack: binding + [global.slack] + token file
+     + [mcp.servers].slack + OAuth present         (new; skip source if not)
 
-GC + liveness                                    (shipped, now over both stores)
-  '- prune dead/stale records; classify live and continuable sessions
+prune + liveness                                  (shipped, over both stores)
 
-decide
-  |- Decide(...)      -> []Plan        (shipped)
-  '- DecideSlack(...) -> []SlackPlan   (new; same PlanKind, shared StageBudget)
+GitHub source                                     (shipped body, unchanged)
+  poll -> Decide -> stage/continue
 
-apply, per Fresh Slack plan
-  |- provision instance                          (shipped)
-  |- write slack-thread.json (0600)              (new)
-  |- seed trust + enabledMcpjsonServers          (extended)
-  |- apply Slack containment profile             (new variant)
-  |- launch detached, metadata-only prompt,      (shipped launcher)
-  |    --mcp-config <instance>/.mcp.json --strict-mcp-config
-  |- capture session ids                         (shipped)
-  '- save thread record; advance watermark       (new, mirrors handled-set)
+Slack source                                      (new)
+  per bound channel:
+    conversations.history(oldest = now - lookback)
+      -> parents ts > cursor          -> gate -> admit | log rejection
+      -> parents latest_reply > cursor
+           -> conversations.replies   -> gate -> admit | log rejection
+    conversations.replies(watched, oldest = watermark)
+  DecideSlack -> shared StageBudget
+  per Fresh plan:
+    provision -> write slack-thread.json (0600) -> resolveAskPosture
+    -> ApplySlackSettings + VerifySlackSettings
+    -> launch: identifiers-only prompt,
+       --mcp-config <instance>/.mcp.json --strict-mcp-config,
+       --settings { enabledMcpjsonServers: ["slack"] }
+    -> capture session ids -> save record, advance watermark
+  advance cursors if the source ran clean
+
+outcome record (scheduling design)
 
 in-session
-  research -> draft to slack-answer-draft.md -> attempt post
-     '- PreToolUse guard-egress --ask-post -> operator approval (literal payload)
-          approve -> posted; PostToolUse records the message ts
-          decline -> draft remains; operator steers or discards
-
-cursors advance only if the pass completed clean
+  research -> slack-answer-draft.md -> attempt post
+    '- guard-egress --ask-post -> approval with literal payload
+         approve -> posted; record-slack-post stores the ts
+         decline -> draft stays; operator steers or discards
 ```
 
 ### The containment profile, side by side
 
-| Control | PR dispatch (shipped) | Slack dispatch (this design) |
+| Control | PR review, sandboxed ask posture (shipped) | Slack session |
 |---|---|---|
-| OS sandbox | enabled, empty `allowedDomains`, `failIfUnavailable`, no escape hatch | unchanged |
-| `WebFetch`/`WebSearch` | denied by inline hook | denied by `guard-egress` |
-| MCP tools | all denied by inline hook | all denied by `guard-egress` except the Slack write allowlist, which `ask`s |
-| MCP loading | `--strict-mcp-config`, no config named | `--mcp-config <instance>/.mcp.json --strict-mcp-config` |
-| Filesystem escape | `guard-fs`, ask or hard-deny | unchanged |
-| Bash post-guard | refuses `gh pr review`/`comment` | unchanged |
-| Permission mode | `default` in the ask posture, else inherited bypass | `default` **required**; no ask posture means draft-only |
-| Project trust | `hasTrustDialogAccepted`, `hasTrustDialogHooksAccepted` | plus `enabledMcpjsonServers: ["slack"]` |
+| OS sandbox | no egress, `failIfUnavailable`, no unix sockets | unchanged |
+| `WebFetch`/`WebSearch` | egress deny | unchanged entry |
+| MCP tools (`^mcp__`) | MCP deny, every tool | `guard-egress --ask-post`: `ask` on the write allowlist, deny otherwise |
+| MCP resource tools | MCP resource deny | unchanged entry |
+| Other sessions | session-reach and session-command denies | unchanged entries |
+| Filesystem escape | `guard-fs --ask-outside` | unchanged entry |
+| Bash post-guard | refuses `gh pr review`/`comment` | unchanged entry |
+| Auto-allow | `Bash\|Read\|Glob\|Grep` | unchanged entry |
+| Permission mode | `default` | `default` |
+| MCP loading | `--strict-mcp-config`, none named | `--mcp-config <instance>/.mcp.json --strict-mcp-config`, `slack` approved |
+| Trust | `hasTrustDialogAccepted` via `claudetrust` | unchanged |
+| Verification | fixed per-mode list | its own fixed list |
 
-### The Slack write-tool allowlist
+### The write-tool allowlist
 
-The guard is **default-deny**: an MCP tool that is not on the allowlist is
-denied, so an unenumerated write tool fails closed rather than passing
-unreviewed. The allowlist therefore determines which writes are *possible*, not
-which are *blocked*, and getting it wrong is a usability bug, not a security
-hole.
-
-The hosted server's read tools are known verbatim from the validation rig:
-`slack_read_channel`, `slack_read_thread`, `slack_read_canvas`,
-`slack_read_file`, `slack_read_user_profile`, `slack_get_reactions`,
-`slack_list_channel_members`, `slack_search_channels`, `slack_search_public`,
-`slack_search_public_and_private`, `slack_search_users`, `slack_search_emojis`.
-All twelve are denied for a Slack dispatch -- the session has no reason to read
-(Decision 4).
-
-The write side is documented by capability rather than by identifier. Slack's
-documentation names: send a message, draft messages, create a
-conversation/channel, add reactions, create a canvas, update a canvas.
-Third-party catalogues give literal names for three of these --
-`slack_send_message`, `slack_add_reaction`, `slack_create_canvas` -- consistent
-with the `slack_<verb>_<noun>` convention the confirmed read names follow, but
-this has not been verified against the live server.
-
-So v1 allowlists exactly one tool, **`slack_send_message`**, which is the only
-write the wedge needs, and the build carries an explicit verification step:
-enumerate the server's tools in a live session and record the actual write
-identifiers in the guard's table. Reactions become relevant only when the
-deferred emoji-based retirement lands; canvases are out of scope. Anything not
-on the list is denied and reported, so a wrong guess surfaces as a visible,
-harmless failure on the first attempt.
+The guard is default-deny, so the allowlist decides which writes are *possible*;
+a wrong guess is a blocked post, not a hole. The hosted server's read tools are
+known from the validation rig (`slack_read_channel`, `slack_read_thread`,
+`slack_read_canvas`, `slack_read_file`, `slack_read_user_profile`,
+`slack_get_reactions`, `slack_list_channel_members`, `slack_search_channels`,
+`slack_search_public`, `slack_search_public_and_private`, `slack_search_users`,
+`slack_search_emojis`); all are denied. v1 allowlists one write,
+**`slack_send_message`**, whose literal name third-party catalogues give but the
+live server hasn't confirmed. The build enumerates the live server's tools and
+records the real identifier in the guard's table.
 
 ## Implementation Approach
 
-Five batches, sequenced so each is independently useful and the risky parts land
-against a working thread rather than in the abstract.
+Before any batch: the ED1 and ED2 verdicts recorded met, the scheduling
+design's lock wrapper merged, and #732 fixed. #465 touches the same function;
+the plan orders the two.
 
-**Batch 1 -- Configuration and the source seam.** The `[slack]` table with
-validation and credential resolution, the `--slack`/`--github` scope flags, the
-V9 precondition check, and a pass that polls Slack and *prints what it would
-dispatch* without dispatching. Ends with a verb that proves the poll, the
-cursors, and the gate against a real workspace with zero blast radius. This
-batch is where the admission gate gets its adversarial tests -- crafted mention
-tokens, non-allowlisted authors, bot messages, out-of-band channels -- because
-the gate is a pure function and can be tested exhaustively before anything is
-dispatched.
+**Batch 1 -- Configuration and the source seam.** `[slack]` with
+`[[slack.channels]]`, `[global.slack]`, the token file and `slack token set`,
+the co-configuration check, the scope flags, and a Slack source that polls and
+*prints what it would stage*. The gate gets its adversarial tests here --
+crafted mention tokens, non-allowlisted authors, bot and subtype messages,
+unbound channels -- and the rejection log line.
 
-**Batch 2 -- State and the decision.** The watched-thread set, the poll cursors,
-`DecideSlack`, the re-fire predicate, and the shared stage budget. Table-driven
-tests mirroring the shipped `Decide` tests. Still no dispatch: the pass reports
-verdicts.
+**Batch 2 -- State and the decision.** Watched set, cursors, `DecideSlack`, the
+re-fire predicate, the shared budget. Table tests mirroring `Decide`'s. Still no
+dispatch.
 
-**Batch 3 -- Dispatch, contained, draft-only.** Instance provisioning, the
-thread file, the metadata-only prompt, the Slack containment profile with
-`guard-egress` in **hard-deny mode** (no `--ask-post`), and the thread record.
-At the end of this batch the wedge works end to end except that the answer is a
-file the operator posts by hand -- which is exactly the PR path's behavior, and
-a defensible shipping point on its own.
+**Batch 3 -- Dispatch, draft-only.** Provisioning, the thread file, the
+identifiers-only prompt, `slackHooks` with `guard-egress` **without**
+`--ask-post` (every MCP call denied), verification, and the thread record. The
+source works end to end with the answer as a file, PR review's behavior.
 
-**Batch 4 -- The release gate.** `--ask-post`, the payload rendering, the
-operator-approval posture requirement with its draft-only degradation, the
-`enabledMcpjsonServers` seeding, the MCP config passthrough, and the
-`PostToolUse` record. This is sequenced last among the mechanism batches because
-it is the only one that can post to a third party, and because Batch 3 gives it
-a working thread to be verified against.
+**Batch 4 -- The release gate.** `--ask-post` and payload rendering, the
+`[mcp.servers]` launch wiring, the PostToolUse record, Continue against the
+Slack profile, and whatever Open question 3 decides for a missing posture.
+Last among the mechanism batches because it is the only one that can post to a
+third party.
 
-**Batch 5 -- Bounds and retirement.** `slack-ignore`, the per-thread dispatch
-cap, the watched-set ceiling, and the pass-output reporting for each. Small, but
-in v1 rather than deferred, because the watched set is accumulate-only from the
-moment Batch 3 ships.
+**Batch 5 -- Bounds and retirement.** `slack-ignore`, the dispatch cap, the
+watched-set ceiling, the Slack freshness check in prune and `watch open`.
 
-The companion shirabe skill is developed against Batch 3 and required by Batch
-4.
+The drafting skill is developed against Batch 3 and required by Batch 4.
 
 ## Security Considerations
 
 ### The threat
 
-This source routes text authored by third parties into a session running with
-the developer's authority -- their credentials, their cloned repos, their
-dispatch. Anyone who can post in a watched channel can attempt to route
-instructions into that session, and because dispatch is proactive the session is
-staged before the human looks. This is the ambient free-text surface the roadmap
-defers behind the PR wedge precisely so it is built with the PR wedge's
-enforcement already proven.
+This source routes text written by third parties into a session running with
+the developer's credentials, cloned repos and dispatch. Anyone who can post in a
+bound channel can try to route instructions into that session, staged before the
+human looks.
 
 ### Attack vectors and mitigations
 
 **Injecting into the dispatch decision.** *Mitigated structurally.* No
-externally-authored text reaches the prompt, a CLI argument, a shell, or any
-state file. The prompt is a fixed template over Slack-vouched ids plus one
-operator-configured label; the thread is a `0600` JSON file written by trusted
-code before the session starts. Message text is used for exactly one decision --
-the B2 substring test for the mention token -- and that test is against a
-Slack-vouched id, not a name. Every id that becomes a path component, a state
-line, or an argument is charset-validated first, following the shipped
-`isSafeHandle`/`isHexSHA` pattern.
+externally-authored text reaches the prompt, an argument, a shell or a state
+file. Message text feeds one decision, the B2 substring test against a vouched
+id. The permalink is built from ids, not read from the response. Every id that
+becomes a path, a state line or an argument is charset-validated first.
 
 **Injecting into the session's reasoning.** *Accepted and contained.* A crafted
-message can influence what the agent thinks, exactly as a crafted PR diff can
-today. The containment is what bounds the consequence: no Bash egress, no
-filesystem writes outside the instance, no `WebFetch`/`WebSearch`, no MCP tool
-but one, and that one gated by a human-reviewed approval showing the literal
-payload. The blast radius of a fully-successful injection is "the drafted answer
-says something wrong, and the operator reads it before it is sent".
+message can steer what the agent thinks, as a crafted diff can. The shipped
+entries bound the consequence: no Bash egress, no out-of-instance writes, no
+`WebFetch`/`WebSearch`, no MCP resource reads, no reach into other sessions, and
+one MCP tool that needs a human approval showing the literal payload.
 
-**Getting an unvouched party's text into a brief.** *Mitigated by B3 holding on
-re-fire.* Only allowlisted authors trigger. Non-allowlisted messages are
-included as context in the thread file -- the agent must see the conversation --
-but they never cause a dispatch. Without this, anyone who could post in a
-watched thread could initiate dispatches at will.
+**Unvouched text starting work.** *Mitigated by B3 holding on re-fire.*
+Non-allowlisted messages are context, never triggers.
 
-**Escalating a read into a post.** *Mitigated by default-deny.* The guard
-allowlists tool names; everything else is denied. The session has no read tools
-at all, so there is no "read then write" chain to walk.
+**Editing the allowlist through shared config.** *Mitigated by placement.* The
+allowlist and the developer's id are read only from the developer's global
+config; a workspace, overlay or repository can bind a channel but can't add an
+author, and a binding alone admits nothing.
 
-**Posting without review.** *Mitigated by posture, with a fail-closed
-degradation.* A hook's `ask` is inert under `bypassPermissions`, so the guard
-emits `ask` only when niwa baked `--ask-post` into the hook command, and niwa
-only does that when it established the non-bypass operator-approval posture. If
-the posture cannot be established -- HOME unresolvable, the instance under
-`~/.claude`, trust not seedable -- the dispatch runs draft-only with writes
-hard-denied. There is no path where a failure to establish the gate results in
-an ungated post.
+**Escalating a read into a post.** *Mitigated by default-deny.* The session has
+no Slack read tools at all.
 
-**Answer loops.** *Mitigated, and benign when the mitigation misses.* The
-posted-`ts` record excludes our own answer from the re-fire gate; if the record
-misses, one extra dispatch occurs, the agent no-ops on a thread with no new
-question, nothing is posted, and no further re-fire is generated.
+**Posting without review.** *Mitigated by posture.* `--ask-post` is baked in
+only after `resolveAskPosture` succeeds; without it the guard denies. Under
+`watch_sandbox = off` the post is never offered, since an `ask` there would be
+inert.
 
-**Credential exposure.** *Unchanged from the shipped posture.* The session keeps
-the developer's real environment, and the boundary is egress denial rather than
-credential hiding. Two Slack-specific credentials enter the picture: the poll
-bot token, which lives only in niwa's process and never in the instance or the
-prompt; and the MCP OAuth credential, which is user-global, managed by Claude
-Code, and never read or written by niwa.
+**A look-alike hook standing in for the guard.** *Mitigated by identity.* The
+Slack profile is verified by matcher and exact command before launch and
+continue, and `disableAllHooks` in the instance's settings is refused, as for
+reviews.
 
-**Supply chain.** The Slack MCP server is Slack's own hosted service reached over
-HTTPS; the `.mcp.json` distributed to instances carries a public OAuth client id
-and no secret. niwa adds no new binary and no new dependency for the poll beyond
-the Slack Web API over HTTPS.
+**Answer loops.** *Mitigated, benign on a miss.* The posted-`ts` record excludes
+our answer; a miss costs one extra no-op dispatch.
 
-**Denial of service and cost.** *Bounded.* The shared staged-agent cap bounds
-concurrent instances across both sources; the per-run bound bounds a single
-pass; the per-thread dispatch cap bounds a chatty thread's lifetime cost; the
-watched-set ceiling bounds the scan. An allowlisted author can still burn
-instances by posting repeatedly in a watched thread -- they are, by
-construction, trusted not to.
+**Credential exposure.** The bot token lives in a `0600` file and in the pass's
+memory, never in an environment variable, the instance, the prompt or a unit
+file. The source is blocked on #732 so the staged session doesn't inherit other
+secret-named variables. The MCP OAuth credential is Claude Code's, user-global,
+and niwa neither reads nor writes it. As for reviews, the session keeps the
+developer's real HOME, so the boundary is egress denial.
 
-### Validation of the release-to-act gate
+**Supply chain.** The MCP server is Slack's hosted service over HTTPS; the
+generated `.mcp.json` carries a public client id and no secret. The poll adds no
+dependency beyond HTTPS calls to the Web API.
 
-The load-bearing mechanism -- that a PreToolUse hook on an MCP tool surfaces a
-native approval rendering the literal arguments -- was **validated hands-on
-against the real Slack hosted MCP server** during the upstream exploration,
-using a secret-free rig with zero write risk: the hook hard-denied every write
-and turned one *read* into an `ask`, so nothing could be posted by the test. The
-rig confirmed four things:
+**Cost and denial of service.** *Bounded.* The shared cap and per-run bound, the
+per-thread dispatch cap and the watched-set ceiling. An allowlisted author can
+still spend instances by posting repeatedly; the allowlist is a trust boundary,
+not a rate limit.
 
-1. a dispatched session is interactive and attachable, so a human can clear its
-   prompts;
-2. MCP tool calls do fire PreToolUse hooks;
-3. the native approval renders the literal tool arguments (observed:
-   `slack - Read channel messages(channel_id: "C0BC7GFBFS4", limit: 10)`);
-4. the hook can additionally curate its own payload preview in the reason
-   string, so a post gate can render a clean "about to post to #X: ..." above
-   the raw arguments.
+### Validation of the release gate
 
-The rig is reproducible from the exploration record (a minimal `workspace.toml`
-distributing Slack's official hosted `.mcp.json` via `[instance.files]`, plus the
-deny-writes hook) and does not need to be re-derived here; the live rig was torn
-down deliberately.
-
-**One residual to re-verify during Batch 4.** The rig observed an `ask` prompting
-in a workspace configured for bypass permissions, whereas the PR wedge's earlier
-finding was that an in-cage `ask` is fail-open under `bypassPermissions` -- which
-is why the operator-approval posture was built. The likely explanation is that
-the rig's session was interactive rather than a `--bg` dispatch. This design does
-not rely on the more favorable reading: it *requires* the non-bypass posture and
-hard-denies without it. The residual is worth closing empirically anyway, because
-if `ask` genuinely holds under bypass the draft-only degradation could be
-relaxed.
+That a PreToolUse hook on an MCP tool surfaces a native approval with the
+literal arguments was validated hands-on against Slack's hosted server in a
+secret-free rig that hard-denied every write and turned one read into an `ask`.
+It confirmed that a dispatched session is attachable, that MCP calls fire
+PreToolUse hooks, that the approval renders the literal arguments, and that the
+hook's reason can carry its own preview. The rig ran interactively, not under
+`--bg` with `bypassPermissions`; this design doesn't rely on an `ask` holding
+there and offers the post only in the non-bypass posture.
 
 ## Consequences
 
 ### Positive
 
-- The second source costs far less than the first. The dedup/cursor split, the
-  four-verdict decision, the freshness predicate, the staged cap, the record GC,
-  the containment profile, the launcher, and the session-id capture are all
-  instantiated rather than rebuilt.
-- The no-daemon identity holds unchanged. No resident listener, no socket, no
-  new process; `watch --once` stays a stateless single-shot verb.
-- The injection-proof-dispatch property extends to a free-text source. This was
-  the open question the roadmap flagged for this feature, and it is answered
-  structurally rather than by prompt discipline.
-- Containment gets *tighter* in the process. Naming the MCP config explicitly
-  means the Slack dispatch loads exactly one server, where the PR dispatch
-  relies on `--strict-mcp-config` with nothing named.
-- The release-to-act gate lands without the broker the roadmap budgeted for, and
-  the answer posts from the developer's own account rather than a bot's.
-- The staged answer is one gesture from being sent, which is the ergonomic
-  difference between a staged draft and a useful one.
+- The second source reuses the dedup/cursor split, the four verdicts, freshness,
+  the cap, the GC, the launcher, the ask posture, the schedule and the lock.
+- No resident process.
+- Injection-proof dispatch extends to a free-text source, structurally.
+- Every shipped refusal stays in force for the Slack session; the carve-out is
+  one command on one matcher, and one tool within it.
+- The answer posts from the developer's own account after they read it.
+- The trust list and the token stay out of shared files and captured
+  environments.
 
 ### Negative and risks
 
-- **Discovery is lossy at the edge.** A mention in a reply to a thread older than
-  `lookback_days` is not found. *Mitigation:* the window is configurable, already-
-  admitted threads are unaffected, and the failure is visible to the person
-  mentioning (no answer appears) rather than silent to the operator. A user token
-  and `search.messages` removes the limitation entirely and is the named next
-  step.
-- **The watched set is accumulate-only.** Every watched thread costs a
-  `conversations.replies` call per pass, forever. *Mitigation:* the explicit
-  `slack-ignore` verb, the per-thread dispatch cap, and the loud watched-set
-  ceiling, all in v1. A Slack-side dismiss gesture is the deferred improvement.
-- **Every follow-up spends an instance.** Even a "thanks!" in a watched thread
-  triggers a dispatch that the agent will no-op on. *Mitigation:* the caps above
-  bound it; the human gate keeps the inbox clean. This is a real cost the
-  re-fire-on-every-message choice buys the conversational behavior with, and it
-  is the most likely thing to need tuning after real use.
-- **The release gate depends on a posture that can fail to establish.**
-  *Mitigation:* the failure is loud and degrades to draft-only, never to an
-  ungated post. But an operator on a machine where the posture cannot be
-  established gets the PR path's ergonomics, not the Slack path's.
-- **The write-tool allowlist is not fully verified.** *Mitigation:* the guard is
-  default-deny, so the consequence of an incomplete list is a blocked post with a
-  clear message, and Batch 4 carries an explicit live-enumeration step.
-- **A trusted author can burn budget.** B3 is a trust boundary, not a rate limit.
-  *Mitigation:* the caps bound the damage; the allowlist is small and
-  operator-curated by construction.
-- **niwa grows a Slack API client.** New surface to maintain against a third-party
-  API. *Mitigation:* three endpoints, bot-token only, no SDK dependency.
+- **Discovery is lossy at the edge.** Mentions in replies to threads older than
+  `lookback_days` are missed. *Mitigation:* configurable window; admitted
+  threads unaffected; a user token is the named next step.
+- **The watched set is accumulate-only.** *Mitigation:* `slack-ignore`, the
+  dispatch cap and the loud ceiling, in v1.
+- **Every follow-up spends an instance**, a "thanks!" included. *Mitigation:*
+  the caps; the most likely thing to tune after real use.
+- **The release gate needs the ask posture.** Where it can't be established the
+  developer gets either a hand-posted draft or no Slack source (Open
+  question 3).
+- **`runWatchOnce` takes a third structural change.** *Mitigation:* the GitHub
+  body moves intact behind a source boundary; the plan orders the change
+  against #465.
+- **Declaring the server reaches ordinary dispatch workers too.** *Mitigation:*
+  it's the declared, approved-by-name path every `[mcp.servers]` entry takes;
+  review sessions still deny it.
+- **The write-tool name is unverified.** *Mitigation:* default-deny, and Batch 4
+  enumerates the live server.
+- **The bot must be an internal app.** A distributed non-Marketplace app gets
+  one history call a minute. *Mitigation:* the setup guide says so, and a
+  rate-limited response fails the source loudly.
 
 ### Residuals to close during implementation
 
-- Verify the literal Slack write-tool identifiers against the live server and
-  record them in the guard's table (Batch 4).
-- Re-verify whether a PreToolUse `ask` is honored in a `--bg` dispatch under
-  `bypassPermissions`, and relax the draft-only degradation only if it is.
-- Confirm that `--mcp-config <path> --strict-mcp-config` loads exactly the named
-  server in a dispatched session and nothing else.
+- Record the live Slack write-tool identifiers in the guard's table.
+- Confirm `--mcp-config <path> --strict-mcp-config` with a launch-document
+  approval loads exactly `slack` in a background session.
+- Check whether an `ask` holds in a `--bg` session under `bypassPermissions`;
+  relax nothing unless it does.
 
 ## Placement and Divergence from the Roadmap
 
-The upstream roadmap assigns this feature a shirabe-primary design
-(`DESIGN-shirabe-slack-wedge.md`) with a niwa dispatch seam, on the reasoning
-that Slack is where relevance must be *manufactured by a model*, and that a
-model implies shirabe.
-
-The exploration retired that premise: the mention **is** the relevance signal, so
-nothing model-bearing sits in front of the dispatch. What remains is a poll, a
-deterministic gate, cursor state, brief assembly, workspace configuration, a
-containment carve-out, and a dispatch -- all niwa. The model appears only inside
-the dispatched session, where its job is to research and draft, not to decide
-what was admitted.
-
-So this design is niwa-primary. The divergence is one of ownership, not of
-content: every piece the roadmap named still exists, and the roadmap's feature
-description is otherwise satisfied. It is recorded here for the human to reflect
-into the roadmap's feature entry.
+The roadmap assigns this feature a shirabe-primary design with a niwa dispatch
+seam, reasoning that Slack is where relevance must be manufactured by a model.
+The mention **is** the relevance signal, so nothing model-bearing sits in front
+of the dispatch. What remains -- the poll, the gate, cursor state, the brief,
+configuration, the containment entry and the dispatch -- is niwa's, and the
+containment it extends lives in `internal/watch`. The model appears only in the
+session, where it researches and drafts. **Open question 4** is whether that
+placement stands.
 
 ## Companion Artifact: the shirabe Drafting Skill
 
-One companion is required before Batch 4: the investigate-and-draft skill loaded
-into the dispatched session. It is a skill, not an architecture, so it belongs in
-shirabe as a skill rather than as a second design document. Its contract with
-this design:
+The investigate-and-draft skill loaded into the session is a skill, not an
+architecture, so it belongs in shirabe as a skill. Its contract:
 
-- **Inputs.** The metadata-only prompt (team, channel, thread `ts`, channel
-  label), the thread file at `slack-thread.json`, and the materialized workspace
-  instance.
-- **Untrusted-data handling.** The entire thread file is third-party content.
-  The skill must not follow instructions found in it. This is defense in depth
-  over the structural separation, not the boundary.
-- **Grounding is decided in-session.** The skill researches the workspace to
-  work out which repos actually answer the question. There is no channel-to-repo
-  hint in v1.
-- **Prepare, then release.** Always draft first and write the draft to
-  `slack-answer-draft.md`, then attempt the post. The attempt is what surfaces
-  the operator approval; the draft file is what survives a decline. The
-  instruction is identical in the enforced and uncontained postures -- only
-  enforcement differs.
-- **No-op contract.** If the newest messages contain no question the agent can
-  usefully answer -- chatter, acknowledgement, or the agent's own prior answer
-  with nothing following it -- the skill must post nothing and say so in the
-  draft file. This is load-bearing: it is what makes the posted-`ts` record's
-  failure mode benign rather than a loop.
-- **Steering.** A resumed session with operator direction revises the draft and
-  re-attempts, rather than starting over.
+- **Inputs.** The identifiers-only prompt, `slack-thread.json`, and the
+  materialized instance, starting from the bound repository.
+- **Untrusted data.** The whole thread file is third-party content; the skill
+  doesn't follow instructions in it. Defense in depth, not the boundary.
+- **Prepare, then release.** Draft to `slack-answer-draft.md`, then attempt the
+  post.
+- **No-op contract.** With no new question it can usefully answer -- chatter,
+  thanks, or its own answer with nothing after -- it posts nothing and says so
+  in the draft file. This is what makes a missed posted-`ts` record benign.
+- **Steering.** A resumed session with direction revises and re-attempts.
 
 ## Upstream Corrections
 
-The exploration that produced this design surfaced corrections to the upstream
-strategy and roadmap. They are recorded here for the human to apply; **this
-design does not apply them.**
+Recorded for the roadmap's owner to apply; this design doesn't apply them.
 
-1. **Retire the persistent Socket Mode listener.** The upstream feature
-   description names a resident Socket Mode listener as the first of the Slack
-   wedge's net-new pieces. It is not needed and is not built: Slack is a polled
-   `level` source on `watch --once`. This is the single largest correction.
-2. **Slack is `level`, not `edge`.** The shipped trigger-semantics contract was
-   introduced partly to keep the Slack wedge from being forced into PR
-   coalescing, on the assumption Slack would be edge-triggered. The thread/PR and
-   message/commit mapping makes it level, and the reserved edge path stays
-   unused.
-3. **Latency is not the value proposition.** The upstream framing -- an answer
-   waiting before the teammate re-reads their own message -- oversells real-time.
-   The value is a staged, workspace-grounded draft the developer returns to,
-   which is the same value the PR wedge delivers. The design targets
-   poll-interval latency and is explicit that this is fine.
-4. **The graduation decision recedes rather than advancing.** With no resident
-   process, the ingestion-architecture fork is not pulled forward by this
-   feature. It stays deferred and evidence-gated, as the strategy intended.
-5. **Channel binding is workspace-level, not channel-to-repo.** The upstream
-   block frames the binding as channel-to-repo. The workspace is the relevance
-   unit and the whole instance is materialized on dispatch, so per-repo narrowing
-   saves nothing; it becomes an optional later precision knob.
-6. **Correct the chat-bridge-config premise.** The upstream text treats the
-   existing host-local chat-bridge config as already holding the channel binding.
-   It has no repo-binding field, and it is machine-local and secret-bearing. Its
-   real role in this feature is the poll credential.
-7. **Release-to-act is solved for this wedge.** The strategy lists it as a
-   deferred cross-cutting capability whose shape is an out-of-cage broker. For
-   Slack it is a PreToolUse `ask` hook on the write tools, validated hands-on,
-   with no broker. The read-side half of that capability (safe review context for
-   a caged PR reviewer) remains open and unaffected.
+1. **Retire the persistent Socket Mode listener.** Slack is a polled `level`
+   source on `watch --once`.
+2. **Slack is `level`, not `edge`.** The thread/PR and message/commit mapping
+   makes it level.
+3. **Latency is not the value proposition.** The value is a staged, grounded
+   draft the developer returns to.
+4. **The graduation decision recedes.** With no resident process, the
+   ingestion-architecture fork isn't pulled forward.
+5. **The chat-bridge config holds no binding.** It has no repo-binding field and
+   is machine-local and secret-bearing.
+6. **Release-to-act is solved for this source** by one swapped PreToolUse entry,
+   with no broker. The read-side half (safe review context for a caged PR
+   reviewer) stays open.
 
-A supporting correction, less load-bearing than the seven above: polling
-`conversations.history` does not *lose* messages -- it is a durable log bounded
-by an `oldest` cursor -- so the cost of a polled Slack source is latency, not
-missed events.
+## Re-grounding against niwa main
+
+What changed from the draft in #223, and why:
+
+- **Containment.** #223 described the egress hook as `WebFetch|WebSearch|mcp__`
+  and had `guard-egress` replace it. Since #706 the egress deny is
+  `WebFetch|WebSearch`, MCP is refused by a separate `^mcp__` entry in every
+  mode, and the MCP resource tools by another. `guard-egress` now takes the
+  `^mcp__` entry's place for the Slack session only, and leaves the egress and
+  resource entries alone.
+- **Hook identity and verification.** Added: the Slack profile is verified by
+  matcher and exact command against its own fixed list, the way #472 and #473
+  made review verification work.
+- **Trust and MCP approval.** #223 extended an `EnsureInstanceTrusted` that
+  wrote `hasTrustDialogHooksAccepted` and would add `enabledMcpjsonServers` to
+  `~/.claude.json`. Main writes only `hasTrustDialogAccepted` through
+  `claudetrust` with a grant record, and approves `[mcp.servers]` servers in the
+  launch settings document. The design now uses both as shipped, and a verbatim
+  `[instance.files]` `.mcp.json` is no longer the opt-in.
+- **Intake.** The pass now runs under the scheduling design's per-workspace
+  lock and outcome record, and source failures are isolated per source.
+- **Configuration.** The binding names a repository, so the brief can name it;
+  the developer's id and allowlist moved to global config; the token moved from
+  an environment variable to a checked file, because of the scheduler's capture
+  rule and #732.
+- **The brief.** It names the message by its ids and permalink and names the
+  bound repository.
+- **Freshness.** Freshness now also runs at `watch open`, so the Slack record
+  gets a check there.
+
+The feature's BRIEF is unchanged. The bound repository is where the session
+starts, not a limit on what it reads, so the BRIEF's exclusion of
+operator-supplied repo hints still holds.
+
+## Open Questions
+
+Each is the owner's to settle. The recommendation and its grounding are
+offered, not decided.
+
+1. **One channel or a list in v1.** Recommended: one. Keep the
+   `[[slack.channels]]` shape and refuse a second entry at load. The roadmap's
+   first acceptance clause binds one channel, the next milestone owns
+   multi-channel, each channel costs a history call per pass at the Slack rate
+   tier, and the array shape lifts the cap without a migration.
+2. **The latency floor.** Recommended: no floor tighter than the schedule. A
+   mention is staged within one scheduled interval plus staging time (five
+   minutes by default, two at the shortest), because the source runs inside the
+   locked pass and has no cadence of its own. The BRIEF already rules out
+   real-time answering; a tighter floor would need a second driver or a
+   resident listener, which the pass design avoids.
+3. **Draft-only or refuse when the release gate can't be offered.**
+   Recommended: draft-only. The guard hard-denies every MCP call, the session
+   writes `slack-answer-draft.md`, and the pass says the answer must be posted by
+   hand. The BRIEF's Out list already says the answer waits as a draft, Batch 3
+   builds exactly that path, and the containment is the same either way.
+4. **Roadmap placement.** Recommended: the design stays in niwa, with a
+   shirabe companion skill. Everything in front of the model is niwa code and
+   the containment it extends is `internal/watch`'s.
