@@ -139,13 +139,13 @@ acting on, the same case is acted on.
 
 **IN:**
 
-- Sessions started with `niwa dispatch`, by a person or by another session,
+- Sessions started through niwa's dispatch, by a person or by another session,
   with or without a parent, as the observer already defines them.
 - The rule that decides, per dialog, whether the observer acts or leaves it
   standing: mode, recent human activity, wait record, how long the dialog has
   stood, how many attempts were made, and whether the facts could be read.
-- Acting through `niwa retask`'s existing stop, wake-in-place and decline
-  path, never a new way of moving a session.
+- Acting through the existing retask path (stop, wake in place, decline the
+  open call), never a new way of moving a session.
 - How a wait record meets the rule: it keeps standing only the dialog asking
   its question.
 - Treating a refusal from niwa's own checks as "can't tell", retried later
@@ -165,7 +165,7 @@ acting on, the same case is acted on.
 - A worker whose coordinator is gone.
 - Telling a person about a dialog left standing. The alert is separate work;
   this feature only leaves the dialog and records why.
-- Review sessions that `niwa watch` starts.
+- Review sessions that niwa's pull request watcher starts.
 - Recording each session's mode, wait record and last human activity. That is
   being built in parallel; this feature reads those facts.
 - Refusing a prompt from a hook inside the running turn.
