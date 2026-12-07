@@ -14,7 +14,13 @@ goals: |
   waiting on a person is really waiting on one; and the observer ends once no
   dispatched session is left, on every host niwa supports. The record is then
   sound enough for later work to act on stuck sessions from it.
-upstream: docs/briefs/BRIEF-session-watcher-accuracy.md
+motivating_context: |
+  The observer (`niwa observe run`) was built to show which dispatched
+  sessions are stuck, so niwa can one day act on them. Running it on real
+  hosts turned up false waits, missed sessions and an observer that never
+  exits (issues #620, #660, #652, #616). Acting on a record with those faults
+  would wake or retask sessions that were fine and miss the ones that weren't.
+absorbed: docs/briefs/BRIEF-session-watcher-accuracy.md
 ---
 
 # PRD: session-watcher-accuracy
@@ -22,6 +28,38 @@ upstream: docs/briefs/BRIEF-session-watcher-accuracy.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF](docs/briefs/BRIEF-session-watcher-accuracy.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+**Why this exists.** The observer's record of sessions started with
+`niwa dispatch` can't be trusted yet: busy sessions read as waiting on a
+person, sessions dispatched before the observer started go unwatched, sessions
+niwa never started are recorded, and the observer can outlive every
+dispatched session. Acting on a record with those faults would wake or retask
+sessions that were fine and miss the ones that weren't. This work extends the
+session watcher described in `docs/prds/PRD-session-watcher.md` and
+`docs/designs/DESIGN-session-watcher.md`, and has to land before anything acts
+on the record.
+
+**The outcome.** A person reading the record, and later niwa itself, can take
+what it says about dispatched sessions at face value: a session flagged as
+waiting on a person really is, every live dispatched session is covered,
+nothing else is recorded, and the observer ends when its work does.
+
+**Who it serves.** A developer with several dispatched workers looking for the
+one that needs an answer; one coming back after the observer was killed or the
+host rebooted; one running their own sessions beside dispatched workers; one
+tearing down on a macOS host with no process listing; and a maintainer
+checking which session-watcher plan steps have landed.
+
+**The boundary.** In: the two false-wait cases, watching sessions dispatched
+before the observer started, recording only dispatched sessions, exiting with
+no process listing, and the session-watcher documents and plan checklist. Out:
+acting on any session, starting the observer at boot, sessions niwa didn't
+dispatch, any change to `niwa watch`, idle sessions with open work, the
+per-host accuracy run, cross-host viewing, and the other #620 follow-ups.
 
 ## Problem Statement
 
