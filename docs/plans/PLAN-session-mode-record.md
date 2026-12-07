@@ -83,7 +83,25 @@ keep long transcripts readable through a checkpoint.
 
 ### Step 3: niwa prompts from retask, watch continuation and resume never count as a person
 
-A delivery ledger written by the shared retask core and by resume, claimed by time, keeps niwa-sent prompts out of activity, and a delivery it cannot record is refused with concurrency.
+**Goal**: Every prompt niwa puts into an existing transcript (`niwa retask`, a watch continuation through the shared retask core, and `niwa resume` with a prompt) is recorded in the session-state ledger before it is delivered, and the activity read claims the matching human-labelled turn so it never reads as a person's. A delivery the ledger can't record is refused with `concurrency` rather than sent unrecorded. The ledger is also the one record of niwa's own sends that other programs read (a session observer, a question guard inside the session), so its format, its location and the claiming rule are published as a stable contract.
+
+**Acceptance Criteria**:
+
+- [ ] `workspace.SessionState` gains `ledger`, the newest 32 `{at, kind}` entries, under schema `niwa.session-state/v1`. `kind` is one of `retask`, `watch-continue`, `resume` and `observe`; niwa itself never writes `observe`, but a state file holding an `observe` entry reads and is claimed like any other. A state file Step 1 wrote without the member still reads, and a mode-only switch keeps the ledger as it was.
+- [ ] The shared retask core appends its entry under the state lock after the final re-read has passed and immediately before the deliverer's `Deliver` call, so `niwa retask` and a watch continuation both write one without either caller doing it. A wake refused or aborted at any point before `Deliver` (in `PreWake`, in the final re-read, or between them) leaves no entry. An entry is kept when `Deliver` was called, whatever its outcome.
+- [ ] `niwa resume <id>` with a prompt appends an entry before its prompted launch; a resume with no prompt appends none.
+- [ ] When the state lock isn't taken within five seconds, retask, watch continuation and resume refuse with reason `concurrency`, deliver nothing, and leave the ledger as it was.
+- [ ] `activity.Resolve` takes the ledger: each entry claims the first human-labelled turn dated at or after it and within 120 seconds, one turn per entry, and a claimed turn is not a person's. An entry older than 120 seconds that claimed nothing claims nothing later. After a retask into a session whose only typed turn is the dispatch prompt, `niwa sessions <id> --json` still prints `activity.state` `none`.
+- [ ] When one entry's 120-second window holds two or more human-labelled turns, the read can't tell niwa's turn from a person's, so activity reads `unknown` with reason `ambiguous-claim` whenever the latest unclaimed candidate turn is one of them; it never guesses. A person's turn typed after a delivery's window still reads as `at`, and a person's turn typed before the delivery is unaffected by it.
+- [ ] A session launched by `niwa dispatch` or relaunched by `niwa resume` gets `NIWA_SESSION_STATE_DIR`, the absolute path of the session-state directory, in its environment (and its settings env where the agent takes one), so a program inside the session finds its own state file as `$NIWA_SESSION_STATE_DIR/<its session id>.json`. A session dispatched before this change, whose saved settings lack the name, still resumes and retasks without an options-drift refusal.
+- [ ] No ledger entry and no output of `niwa sessions` holds the prompt's text.
+- [ ] `docs/guides/session-watcher.md` (or the guide that documents the facts) and `docs/guides/program-results.md` describe, as a stable contract for outside readers: the state file's location and `NIWA_SESSION_STATE_DIR`, its schema with the `ledger` member and the four kinds, that a writer takes the lock beside the file, and the claiming rule (window, one turn per entry, `ambiguous-claim`). The `clidoc` reason list gains `ambiguous-claim`.
+
+**Check**: In Go tests, run the retask core against a fake deliverer with a transcript fixture that gains a human-labelled turn 3 seconds after the wake, and see `niwa sessions <id> --json` print `none`; add a second human turn 5 minutes later and see `at` with its time; put a second human turn 20 seconds after the first and see `unknown` with `ambiguous-claim`. Make `PreWake` fail, then make the final re-read refuse, and see no ledger entry either time; let `Deliver` fail and see the entry kept. Hold the state lock from the test and run retask, then resume with a prompt, and see each refused with `concurrency`, nothing delivered and the ledger unchanged. Run the watch continuation path through the same core and see its entry with kind `watch-continue`. Write a state file holding an `observe` entry and see it claim a turn. Build a dispatch launch spec and see `NIWA_SESSION_STATE_DIR` in its environment; resume a session whose saved settings predate the name and see no refusal. Run `go test ./...` and `go vet ./...` under `umask 022`.
+
+**Dependencies**: Step 2
+
+**Files**: `internal/workspace/session_state.go`, `internal/activity/activity.go`, `internal/cli/retask.go`, `internal/cli/watch_continue.go`, `internal/cli/resume.go`, `internal/cli/dispatch_env.go`, `internal/cli/session_activity.go`, `internal/clidoc`, `docs/guides/program-results.md`, `docs/guides/session-watcher.md`
 
 ### Step 4: the agent can switch its own session to interactive only in a turn a person typed
 
@@ -91,7 +109,7 @@ Inside a session, niwa mode set acts on that session, refuses another session wi
 
 ### Step 5: niwa sessions lists mode and activity for every dispatched session
 
-Each dispatched row of the session list carries mode and activity, and the text listing shows MODE and ACTIVE columns when any row has a value.
+Each dispatched row of the session list carries mode and activity, and the text listing shows MODE and ACTIVE columns when any row has a value. Activity also counts a person answering a permission prompt, when a transcript label (not message text) shows a person decided it; if no label tells a person's approval from a hook's or a setting's allow, approvals stay out and the guide says so.
 
 ### Step 6: the mode survives stop, resume and re-key and goes away on reap and destroy
 
