@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   `niwa watch --once` stages a review session for each pull request where the
   developer is the directly requested reviewer, but only when someone runs it.
@@ -10,13 +10,39 @@ problem: |
   schedule, and nothing says what a pass started by a timer finds in its
   environment (PATH, HOME, GitHub and Claude credentials) or what happens when
   passes are missed, overlap or fail.
+decision: |
+  A local OS timer is the default driver: a launchd agent on macOS, a systemd
+  user service and timer on Linux and WSL2, and a marked crontab block where
+  `systemctl --user` isn't usable. A new `niwa watch schedule install|status|remove`
+  group writes, inspects and removes one unit per workspace, every five
+  minutes by default (`--every`, 2 minutes to 24 hours), proving the setup
+  with a first real pass before the interval counts. The unit runs the
+  ordinary `niwa watch --once --scheduled` in the workspace root under a
+  checked, non-secret environment captured at install; `--scheduled` adds a
+  preflight and never starts a Claude daemon. Every `watch --once`, hand-run
+  or scheduled, takes a per-workspace lock and skips with exit 0 when another
+  pass holds it, and writes an outcome record that drives `status` and a
+  failure notice. A shirabe routine arming an in-session recurring task is
+  named as a convenience, left to a later shirabe change.
+rationale: |
+  The OS timer runs with no niwa process between passes, survives the
+  terminal and the agent session, and handles missed intervals, sleep and
+  overlap with mechanisms the OS already has, which a harness routine can't:
+  it stops with its session. A command group rather than documented steps or
+  config keeps the launchd and systemd knowledge out of the developer's hands
+  and gives one place to inspect and clean up. Running the ordinary pass keeps
+  containment, the cap and the freshness check exactly as they are. The lock
+  sits in every pass because a timer firing during a hand-run pass is the
+  normal case, and exiting rather than waiting is right for a level-triggered
+  pass. Capturing a checked environment, reading the token at pass time and
+  leaving the daemon to the developer keep credentials out of unit files.
 ---
 
 # DESIGN: Watch scheduling
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
