@@ -1,0 +1,105 @@
+---
+schema: plan/v2
+status: Active
+execution_mode: single-pr
+split_mode_source: none
+tracking_level: none
+upstream: docs/designs/DESIGN-session-watcher-accuracy.md
+milestone: "Session Watcher Accuracy"
+step_count: 5
+---
+
+# PLAN: Session Watcher Accuracy
+
+## Status
+
+Active
+
+## Scope Summary
+
+Make the record `niwa observe run` writes correct for sessions started with
+`niwa dispatch`, so niwa could later act on a stuck session from it. A session
+the runner lists at a permission prompt while it's still working isn't
+recorded as waiting on a person, and neither is one whose job state only says
+blocked. Sessions dispatched before the observer started are filled in and
+watched, sessions niwa didn't dispatch are no longer read, and the observer
+exits once its sessions' instances are gone even when no process listing is
+available.
+
+## Decomposition Strategy
+
+Walking skeleton. Step 1 takes one planted session at a permission prompt
+through a full observer pass: the runner listing row, the transcript size and
+pending tool calls the pass now reads, the R1 table in `Classify`, and the
+session line written to the record. Each later step adds one behaviour on
+that pass: the blocked-word rule, the dispatched-only scope, the fill-in at
+start, and the exit without a process listing. Each step updates the
+session-watcher PRD, design and guide for the behaviour it adds, and the last
+one ticks steps 4 to 7 of the session-watcher plan where merged code meets
+them; step 8 stays open.
+
+## Steps
+
+### Step 1: A session at a permission prompt whose transcript is still growing is recorded working, not waiting on a person
+
+**Goal**: The observer no longer flags a dispatched session as waiting on a person just because the runner's listing says "permission prompt" while the session is mid-tool-call. Each pass records every live session's transcript size and, for a permission-prompt row, reads its pending tool calls, and the classification applies the R1 table. This is the walking skeleton: it crosses the runner listing row, the transcript size and pending-call reads in the pass, the classification, and the session line written to the record, on one planted session.
+
+**Acceptance Criteria**:
+
+- [ ] A planted dispatched session whose listing row reads "permission prompt", with a pending tool call and a transcript larger than at the previous pass, gets a session line with class `working` and `waiting_on_person` false.
+- [ ] A planted permission-prompt row with a pending tool call and a transcript the same size as at the previous pass gets class `waiting on a permission prompt` with `waiting_on_person` true.
+- [ ] A planted permission-prompt row with no pending tool call and a transcript the same size as at the previous pass also gets class `waiting on a permission prompt` with `waiting_on_person` true.
+- [ ] A planted permission-prompt row whose transcript grew but holds no pending tool call gets class `can't tell` with the reason for "listing and transcript disagree", and `waiting_on_person` false.
+- [ ] A planted permission-prompt row whose transcript can't be read gets class `can't tell` with reason `transcript-unreadable` and `waiting_on_person` false, even when the previous pass recorded a size for it.
+- [ ] On the observer's first pass over a planted permission-prompt row, the line reads class `can't tell` with the reason for "no earlier transcript size" and `waiting_on_person` false; the next pass, with the transcript unchanged, reads `waiting on a permission prompt` with `waiting_on_person` true.
+- [ ] A planted session recorded `working` (listing row not at a prompt) for two passes, then switched to a permission-prompt row with an unchanged transcript, is flagged `waiting on a permission prompt` on that third pass, with no `can't tell` line in between.
+- [ ] A session whose marker is removed and later re-added reads `can't tell` with the "no earlier transcript size" reason on its first pass after re-adding, showing its earlier size was dropped.
+- [ ] A pass whose record write fails doesn't consume the comparison: the next successful pass still compares against the size from the last recorded pass and classifies by the growth since then.
+- [ ] A listing row that reports anything other than a permission prompt (working, question dialog, idle) gets the same class, reason and flag as before this step.
+- [ ] `go test ./internal/observe/... -run TestEveryReasonIsReached` passes with the two new reasons in place, and `go test ./...` passes.
+
+**Check**: Run `go test ./internal/observe/... -run 'Prompt' -v` and see a PASS for each planted case, with test output showing record lines that read `working` and unflagged for a growing transcript with a pending call; `waiting on a permission prompt` and flagged for an unchanged transcript (with and without a pending call, and on the third pass of the working-then-prompt case); and `can't tell` with the named reason for the first pass ("no earlier transcript size", also on a re-added marker), an unreadable transcript (`transcript-unreadable`), and growth with nothing pending ("listing and transcript disagree"). Then run `go test ./...` and see it exit 0.
+
+**Dependencies**: None
+
+**Files**: `internal/observe/watcher.go`, `internal/observe/classify.go`, `internal/observe/reasons.go`, `internal/observe/classify_test.go`, `internal/observe/watcher_person_test.go`
+
+### Step 2: A session whose job state only says blocked is not recorded waiting on a person
+
+**Goal**: The job state's hold splits into a block record, a stated need and a blocked state word, and the open question (`needsAsk`) is read for every live row, not only idle ones. A dispatched session left at `state` or `tempo` `blocked` with nothing pending keeps its row's class and isn't flagged, while a block record, a stated need, an open question or a question-dialog row still flags it on the first pass.
+
+**Acceptance Criteria**:
+
+- [ ] A planted dispatched session whose job state reads `"state":"blocked"`, with no `block`, no `needsAsk`, empty `needs` and a busy listing row, gets a record line with class working, `waiting_on_person` false and `job_block` `state-blocked`.
+- [ ] The same planted session with `"tempo":"blocked"` in place of the state word gets the same record line: class working, not flagged, `job_block` `state-blocked`.
+- [ ] A planted session whose job state carries a `block` object, including one whose `state` also reads `blocked`, is flagged waiting on a person on the first pass, and its record line shows `job_block` `block`.
+- [ ] A planted session whose job state has a non-empty `needs` string, including one whose `tempo` also reads `blocked`, is flagged on the first pass, and its record line shows `job_block` `needs`.
+- [ ] A planted session with a `needsAsk` object and a busy, non-idle listing row with no waiting-for text is flagged on the first pass that reads it; its record line shows `ask` `asked` and keeps the class its row gives (working).
+- [ ] A planted session whose listing row's waiting-for text names a question dialog (`input needed`) is flagged on the first pass, with no job-state hold at all.
+- [ ] Reading a job state with a block object, a `needs` string and a blocked state word in one entry gives `block`, so the state word never hides a real hold; one with a `needs` string and a blocked state word gives `needs`.
+- [ ] A job state that can't be read still gives `job_block` `unreadable` and sets no flag, as before.
+- [ ] Step 1's permission-prompt cases still give their R1 results: working when a call is pending and the transcript grew, flagged when the transcript didn't grow, and can't tell with the disagree, unreadable and no-earlier-size reasons.
+- [ ] `go test ./...` passes from the repo root.
+
+**Check**: Run `go test ./internal/observe/... -run 'JobBlock|Blocked|Waits|Ask' -v` and see the planted `state`-blocked and `tempo`-blocked sessions pass with class working, unflagged and `job_block` `state-blocked`, and the block-record, needs, busy-row ask and question-dialog sessions pass flagged with `job_block` `block` and `needs` where they apply. Then run `go test ./...` and see every package report `ok`, step 1's permission-prompt tests among them.
+
+**Dependencies**: Step 1
+
+**Files**: `internal/observe/sources/jobstate.go`, `internal/observe/sources/jobstate_test.go`, `internal/observe/classify.go`, `internal/observe/classify_test.go`, `internal/observe/watcher.go`, `internal/observe/watcher_person_test.go`
+
+### Step 3: Sessions niwa didn't dispatch are no longer read into the record
+
+The undispatched-session path, its two classes and their reasons are removed, and the session-watcher PRD, DESIGN and guide say the observer records dispatched sessions only.
+
+### Step 4: Sessions dispatched before the observer started are watched from its first pass
+
+At start the observer fills in markers for live dispatched sessions in every registered workspace that have none, and the docs describe the fill-in.
+
+### Step 5: The observer exits once its sessions' instances are gone, even with no process listing
+
+A gone instance's unreadable tree reads as quiet, listing failures are logged once per kind, the docs say so, and PLAN-session-watcher steps 4 to 7 are ticked where merged code meets them.
+
+## Implementation Sequence
+
+The steps run in order in one pull request. Each one touches `classify.go`
+and `watcher.go`, so none runs beside another.
