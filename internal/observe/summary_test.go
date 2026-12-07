@@ -168,6 +168,9 @@ func writeStops(t *testing.T) (string, []Stop) {
 	home := testHome(t, sessA, sessB)
 	r := &fakeReader{listing: runner.Listing{Rows: []runner.Row{busy(sessA, "aaaaaaaa"), busy(sessB, "bbbbbbbb")}}}
 	w := newTestWatcher(home, r, &fakeClock{t: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)})
+	// Unchanged transcripts: the working pass records A's size, so its
+	// prompt on the next pass is read as real.
+	plantTranscript(t, w, map[string]string{sessA: transcriptWithCall, sessB: transcriptWithCall})
 	ctx := context.Background()
 	for _, l := range []runner.Listing{
 		{Rows: []runner.Row{busy(sessA, "aaaaaaaa"), busy(sessB, "bbbbbbbb")}},

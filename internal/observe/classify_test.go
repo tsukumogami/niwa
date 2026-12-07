@@ -53,15 +53,25 @@ var classifyCases = map[string]classifyCase{
 	"busy live row":                {Snapshot{Session: sessA, Rows: one(row(4242, "busy", "working"))}, ClassWorking, ReasonBusyLivePID},
 	"busy, any state":              {Snapshot{Session: sessA, Rows: one(row(4242, "busy", "done"))}, ClassWorking, ReasonBusyLivePID},
 	"busy live row ignores a tree": {Snapshot{Session: sessA, Rows: one(row(4242, "busy", "working")), Tree: TreeReading{Tree: TreeBusy}}, ClassWorking, ReasonBusyLivePID},
-	"permission prompt":            {Snapshot{Session: sessA, Rows: one(waitingRow("permission prompt"))}, ClassPermissionPrompt, ReasonWaitingPermission},
-	"sandbox request":              {Snapshot{Session: sessA, Rows: one(waitingRow("sandbox request"))}, ClassPermissionPrompt, ReasonWaitingPermission},
-	"input needed":                 {Snapshot{Session: sessA, Rows: one(waitingRow("input needed"))}, ClassQuestionDialog, ReasonWaitingQuestion},
-	"dialog open":                  {Snapshot{Session: sessA, Rows: one(waitingRow("dialog open"))}, ClassQuestionDialog, ReasonWaitingQuestion},
-	"goal proposal":                {Snapshot{Session: sessA, Rows: one(waitingRow("goal proposal"))}, ClassQuestionDialog, ReasonWaitingQuestion},
-	"waiting on something unknown": {Snapshot{Session: sessA, Rows: one(waitingRow("weird"))}, ClassCantTell, ReasonUnknownWaitingFor},
-	"waiting on nothing":           {Snapshot{Session: sessA, Rows: one(waitingRow(""))}, ClassCantTell, ReasonUnknownWaitingFor},
-	"idle, asked":                  {Snapshot{Session: sessA, Rows: one(row(4242, "idle", "working")), Ask: sources.AskAsked}, ClassTurnEndedAsked, ReasonIdleAsked},
-	"idle, not asked":              {Snapshot{Session: sessA, Rows: one(row(4242, "idle", "working")), Ask: sources.AskNone}, ClassTurnEndedIdle, ReasonIdleNotAsked},
+	"permission prompt":            {Snapshot{Session: sessA, Rows: one(waitingRow("permission prompt")), Growth: GrowthSame, Pending: PendingYes}, ClassPermissionPrompt, ReasonWaitingPermission},
+
+	// A permission prompt checked against the transcript (the R1 table).
+	"prompt, transcript grew, call pending":    {Snapshot{Session: sessA, Rows: one(waitingRow("permission prompt")), Growth: GrowthGrew, Pending: PendingYes}, ClassWorking, ReasonPromptCallRunning},
+	"prompt, transcript same, nothing pending": {Snapshot{Session: sessA, Rows: one(waitingRow("permission prompt")), Growth: GrowthSame, Pending: PendingNo}, ClassPermissionPrompt, ReasonWaitingPermission},
+	"prompt, transcript grew, nothing pending": {Snapshot{Session: sessA, Rows: one(waitingRow("permission prompt")), Growth: GrowthGrew, Pending: PendingNo}, ClassCantTell, ReasonListingTranscriptDisagree},
+	"prompt, size unreadable":                  {Snapshot{Session: sessA, Rows: one(waitingRow("permission prompt")), Growth: GrowthUnreadable, Pending: PendingYes}, ClassCantTell, ReasonTranscriptUnreadable},
+	"prompt, pending unreadable":               {Snapshot{Session: sessA, Rows: one(waitingRow("permission prompt")), Growth: GrowthSame, Pending: PendingUnreadable}, ClassCantTell, ReasonTranscriptUnreadable},
+	"prompt, transcript unread":                {Snapshot{Session: sessA, Rows: one(waitingRow("permission prompt"))}, ClassCantTell, ReasonTranscriptUnreadable},
+	"prompt, no earlier size":                  {Snapshot{Session: sessA, Rows: one(waitingRow("permission prompt")), Growth: GrowthFirst, Pending: PendingYes}, ClassCantTell, ReasonNoEarlierSize},
+	"prompt, no earlier size, none pending":    {Snapshot{Session: sessA, Rows: one(waitingRow("permission prompt")), Growth: GrowthFirst, Pending: PendingNo}, ClassCantTell, ReasonNoEarlierSize},
+	"sandbox request":                          {Snapshot{Session: sessA, Rows: one(waitingRow("sandbox request"))}, ClassPermissionPrompt, ReasonWaitingPermission},
+	"input needed":                             {Snapshot{Session: sessA, Rows: one(waitingRow("input needed"))}, ClassQuestionDialog, ReasonWaitingQuestion},
+	"dialog open":                              {Snapshot{Session: sessA, Rows: one(waitingRow("dialog open"))}, ClassQuestionDialog, ReasonWaitingQuestion},
+	"goal proposal":                            {Snapshot{Session: sessA, Rows: one(waitingRow("goal proposal"))}, ClassQuestionDialog, ReasonWaitingQuestion},
+	"waiting on something unknown":             {Snapshot{Session: sessA, Rows: one(waitingRow("weird"))}, ClassCantTell, ReasonUnknownWaitingFor},
+	"waiting on nothing":                       {Snapshot{Session: sessA, Rows: one(waitingRow(""))}, ClassCantTell, ReasonUnknownWaitingFor},
+	"idle, asked":                              {Snapshot{Session: sessA, Rows: one(row(4242, "idle", "working")), Ask: sources.AskAsked}, ClassTurnEndedAsked, ReasonIdleAsked},
+	"idle, not asked":                          {Snapshot{Session: sessA, Rows: one(row(4242, "idle", "working")), Ask: sources.AskNone}, ClassTurnEndedIdle, ReasonIdleNotAsked},
 	"idle with a waitingFor": {Snapshot{Session: sessA, Rows: one(runner.Row{SessionID: sessA, PID: 4242, Status: "idle", WaitingFor: "input needed"}), Ask: sources.AskNone},
 		ClassCantTell, ReasonIdleWaitingFor},
 	"idle, no job entry":         {Snapshot{Session: sessA, Rows: one(row(4242, "idle", "working")), Ask: sources.AskNoEntry}, ClassCantTell, ReasonNoJobEntry},
@@ -176,7 +186,9 @@ func TestWaitingOnPersonFromStateAlone(t *testing.T) {
 			for _, waiting := range []string{"", "permission prompt", "input needed", "sandbox request"} {
 				for _, job := range jobs {
 					r := runner.Row{ID: "aaaaaaaa", SessionID: sessA, PID: 4242, Status: status, State: "working", WaitingFor: waiting}
-					got := Classify(Snapshot{Session: sessA, Rows: one(r), Job: job, Unwatched: unwatched})
+					// The transcript confirms the prompt here; the prompt
+					// rows it doesn't confirm are TestPromptRowFlag's.
+					got := Classify(Snapshot{Session: sessA, Rows: one(r), Job: job, Unwatched: unwatched, Growth: GrowthSame, Pending: PendingYes})
 					want := waiting == "permission prompt" || job == sources.JobBlockBlocked || job == sources.JobBlockNeeds
 					if got.WaitingOnPerson != want {
 						t.Fatalf("unwatched %v status %q waitingFor %q job %q: waiting_on_person %v, want %v", unwatched, status, waiting, job, got.WaitingOnPerson, want)
@@ -189,7 +201,7 @@ func TestWaitingOnPersonFromStateAlone(t *testing.T) {
 					}
 					// The job state's hold changes no dispatched session's
 					// class; an unreadable one turns nothing into can't tell.
-					if base := Classify(Snapshot{Session: sessA, Rows: one(r)}); !unwatched && got.Class != base.Class {
+					if base := Classify(Snapshot{Session: sessA, Rows: one(r), Growth: GrowthSame, Pending: PendingYes}); !unwatched && got.Class != base.Class {
 						t.Fatalf("status %q waitingFor %q job %q: class %q, %q without the job state", status, waiting, job, got.Class, base.Class)
 					}
 				}
@@ -201,6 +213,46 @@ func TestWaitingOnPersonFromStateAlone(t *testing.T) {
 		got := Classify(Snapshot{Session: sessA, Rows: one(row(0, "", "blocked")), Job: sources.JobBlockBlocked, Unwatched: unwatched, Tree: quiet})
 		if got.WaitingOnPerson {
 			t.Fatalf("unwatched %v: a row with no live process waits on a person", unwatched)
+		}
+	}
+}
+
+// TestPromptRowFlag holds a dispatched permission-prompt row to the R1 table
+// for every growth and pending value: the class and reason the table gives,
+// and the waiting-on-a-person flag only where the table reads a real prompt.
+// A job state that holds the session for a person still sets the flag
+// whatever the transcript says, and other rows don't read the transcript.
+func TestPromptRowFlag(t *testing.T) {
+	growths := []Growth{GrowthUnread, GrowthGrew, GrowthSame, GrowthFirst, GrowthUnreadable}
+	pendings := []Pending{PendingUnread, PendingYes, PendingNo, PendingUnreadable}
+	for _, g := range growths {
+		for _, p := range pendings {
+			want, reason := ClassCantTell, ReasonTranscriptUnreadable
+			switch {
+			case g == GrowthUnread || g == GrowthUnreadable || p == PendingUnread || p == PendingUnreadable:
+			case g == GrowthFirst:
+				reason = ReasonNoEarlierSize
+			case g == GrowthSame:
+				want, reason = ClassPermissionPrompt, ReasonWaitingPermission
+			case p == PendingYes:
+				want, reason = ClassWorking, ReasonPromptCallRunning
+			default:
+				reason = ReasonListingTranscriptDisagree
+			}
+			got := Classify(Snapshot{Session: sessA, Rows: one(waitingRow("permission prompt")), Job: sources.JobBlockNone, Growth: g, Pending: p})
+			t.Logf("growth %q pending %q: class %q reason %q waiting_on_person %v", g, p, got.Class, got.Reason, got.WaitingOnPerson)
+			if got.Class != want || got.Reason != reason || got.WaitingOnPerson != (want == ClassPermissionPrompt) {
+				t.Fatalf("growth %q pending %q: %q / %q flag %v, want %q / %q", g, p, got.Class, got.Reason, got.WaitingOnPerson, want, reason)
+			}
+			if held := Classify(Snapshot{Session: sessA, Rows: one(waitingRow("permission prompt")), Job: sources.JobBlockNeeds, Growth: g, Pending: p}); !held.WaitingOnPerson || held.Class != want {
+				t.Fatalf("growth %q pending %q with a job state needing a person: %q flag %v", g, p, held.Class, held.WaitingOnPerson)
+			}
+			for _, other := range []runner.Row{row(4242, "busy", "working"), waitingRow("input needed"), waitingRow("sandbox request"), row(4242, "idle", "working")} {
+				base := Classify(Snapshot{Session: sessA, Rows: one(other), Ask: sources.AskNone})
+				if r := Classify(Snapshot{Session: sessA, Rows: one(other), Ask: sources.AskNone, Growth: g, Pending: p}); r != base {
+					t.Fatalf("status %q waitingFor %q read the transcript: %+v, want %+v", other.Status, other.WaitingFor, r, base)
+				}
+			}
 		}
 	}
 }
@@ -274,7 +326,7 @@ func TestClassifyGivesNoStopClassFromTheListing(t *testing.T) {
 		for _, status := range []string{"", "busy", "idle", "waiting", "stopped", "done", "BUSY"} {
 			for _, state := range []string{"", "done", "stopped", "working", "blocked", "crashed"} {
 				for _, waiting := range []string{"", "permission prompt", "input needed", "weird"} {
-					r := Classify(Snapshot{Session: sessA, Rows: one(runner.Row{SessionID: sessA, PID: pid, Status: status, State: state, WaitingFor: waiting})})
+					r := Classify(Snapshot{Session: sessA, Rows: one(runner.Row{SessionID: sessA, PID: pid, Status: status, State: state, WaitingFor: waiting}), Growth: GrowthSame, Pending: PendingYes})
 					if stopClasses[r.Class] {
 						t.Fatalf("pid %d status %q state %q waitingFor %q: %q from the listing alone", pid, status, state, waiting, r.Class)
 					}

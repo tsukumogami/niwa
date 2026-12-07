@@ -181,10 +181,15 @@ func TestDispatchedSessionWithTwoRowsGetsTheFlagFromEither(t *testing.T) {
 			home := testHome(t, sessA)
 			jobs := jobsWith(t, map[string]string{sessA: tc.state})
 			w := personWatcher(home, jobs, &fakeReader{listing: runner.Listing{Rows: tc.rows}})
-			if err := w.Pass(context.Background()); err != nil {
-				t.Fatal(err)
+			plantTranscript(t, w, map[string]string{sessA: transcriptWithCall})
+			// The second pass has an earlier transcript size, unchanged,
+			// so a prompt row is a real prompt.
+			for range 2 {
+				if err := w.Pass(context.Background()); err != nil {
+					t.Fatal(err)
+				}
 			}
-			a := lineFor(sessionLines(recordLines(t, home), 0), sessA)
+			a := lastLineFor(recordLines(t, home), sessA)
 			if a == nil || a["class"] != string(ClassCantTell) || a["reason"] != ReasonDuplicateRows || a["watched"] != true || a["waiting_on_person"] != tc.want {
 				t.Fatalf("two-row line = %v, want waiting_on_person %v", a, tc.want)
 			}
@@ -230,12 +235,17 @@ func TestPassWithAnUnreadableListingCantTellTheWaiting(t *testing.T) {
 	jobs := jobsWith(t, map[string]string{sessA: `,"state":"working"`, sessB: `,"state":"working"`})
 	r := &fakeReader{listing: runner.Listing{Rows: []runner.Row{waitingOn(sessA, "aaaaaaaa", "permission prompt"), waitingOn(sessB, "bbbbbbbb", "permission prompt")}}}
 	w := personWatcher(home, jobs, r)
+	plantTranscript(t, w, map[string]string{sessA: transcriptWithCall})
 	ctx := context.Background()
-	if err := w.Pass(ctx); err != nil {
-		t.Fatal(err)
+	// The first pass has no earlier transcript size for A; the second finds
+	// it unchanged and reads the prompt as real.
+	for range 2 {
+		if err := w.Pass(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
 	before := recordLines(t, home)
-	if a := lineFor(sessionLines(before, 0), sessA); a["class"] != string(ClassPermissionPrompt) || a["waiting_on_person"] != true {
+	if a := lastLineFor(before, sessA); a["class"] != string(ClassPermissionPrompt) || a["waiting_on_person"] != true {
 		t.Fatalf("watched waiting line = %v", a)
 	}
 
@@ -321,4 +331,240 @@ func containsString(v any, s string) bool {
 		}
 	}
 	return false
+}
+
+// lastLineFor is the last session line the record holds for session.
+func lastLineFor(lines []map[string]any, session string) map[string]any {
+	var out map[string]any
+	for _, l := range lines {
+		if l["kind"] == "session" && l["session"] == session {
+			out = l
+		}
+	}
+	return out
+}
+
+// The transcripts the prompt tests plant: a turn that ends on a tool call
+// with no result yet, and the lines that grow it with or without leaving a
+// call pending.
+const (
+	transcriptWithCall = `{"type":"user","message":{"role":"user","content":"run the tests"}}` + "\n" +
+		`{"type":"assistant","message":{"model":"claude-opus-5-5","stop_reason":"tool_use","content":[{"type":"tool_use","id":"call-1","name":"Bash","input":{}}]}}` + "\n"
+	// growAnswered answers call-1: the transcript grows and nothing is
+	// pending.
+	growAnswered = `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-1","content":"ok"}]}}` + "\n"
+	// growNextCall answers call-1 and makes call-2: the transcript grows
+	// and a call is pending.
+	growNextCall = growAnswered +
+		`{"type":"assistant","message":{"model":"claude-opus-5-5","stop_reason":"tool_use","content":[{"type":"tool_use","id":"call-2","name":"Bash","input":{}}]}}` + "\n"
+)
+
+// plantTranscript gives each session a transcript outside its instance with
+// the given body, and points w's Transcript at it. It returns the paths.
+func plantTranscript(t *testing.T, w *Watcher, bodies map[string]string) map[string]string {
+	t.Helper()
+	dir := t.TempDir()
+	paths := map[string]string{}
+	for session, body := range bodies {
+		p := filepath.Join(dir, session+".jsonl")
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		paths[session] = p
+	}
+	w.cfg.Transcript = func(m Marker) string { return paths[m.SessionID] }
+	return paths
+}
+
+func appendTo(t *testing.T, path, text string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString(text); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// promptPass runs one pass and returns A's reading as the record now holds
+// it: the line this pass wrote, or the last line before it when the reading
+// didn't change. It logs the line the pass wrote.
+func promptPass(t *testing.T, w *Watcher, home string) map[string]any {
+	t.Helper()
+	before := len(recordLines(t, home))
+	if err := w.Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	lines := recordLines(t, home)
+	if l := lastLineFor(lines[before:], sessA); l != nil {
+		t.Logf("record line: class %q reason %q waiting_on_person %v", l["class"], l["reason"], l["waiting_on_person"])
+		return l
+	}
+	t.Logf("no new line: the reading is unchanged")
+	return lastLineFor(lines, sessA)
+}
+
+func wantReading(t *testing.T, l map[string]any, class Class, reason string, flag bool) {
+	t.Helper()
+	if l == nil || l["class"] != string(class) || l["reason"] != reason || l["waiting_on_person"] != flag {
+		t.Fatalf("line = %v, want class %q reason %q waiting_on_person %v", l, class, reason, flag)
+	}
+}
+
+func promptRow() runner.Row { return waitingOn(sessA, "aaaaaaaa", "permission prompt") }
+
+// TestPromptRowAgainstTheTranscript walks a dispatched session at a
+// permission prompt through two passes for each row of the R1 table: the
+// first pass has no earlier transcript size and can't tell, and the second
+// is decided by how the transcript changed in between.
+func TestPromptRowAgainstTheTranscript(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body   string
+		grow   string
+		class  Class
+		reason string
+		flag   bool
+	}{
+		"grew with a call pending":  {transcriptWithCall, growNextCall, ClassWorking, ReasonPromptCallRunning, false},
+		"same with a call pending":  {transcriptWithCall, "", ClassPermissionPrompt, ReasonWaitingPermission, true},
+		"grew with nothing pending": {transcriptWithCall, growAnswered, ClassCantTell, ReasonListingTranscriptDisagree, false},
+		"same with nothing pending": {transcriptWithCall + growAnswered, "", ClassPermissionPrompt, ReasonWaitingPermission, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := testHome(t, sessA)
+			jobs := jobsWith(t, map[string]string{sessA: `,"state":"working"`})
+			w := personWatcher(home, jobs, &fakeReader{listing: runner.Listing{Rows: []runner.Row{promptRow()}}})
+			paths := plantTranscript(t, w, map[string]string{sessA: tc.body})
+			wantReading(t, promptPass(t, w, home), ClassCantTell, ReasonNoEarlierSize, false)
+			if tc.grow != "" {
+				appendTo(t, paths[sessA], tc.grow)
+			}
+			wantReading(t, promptPass(t, w, home), tc.class, tc.reason, tc.flag)
+		})
+	}
+}
+
+// TestPromptUnreadableTranscriptAfterARecordedSize reads a prompt row whose
+// transcript can't be read as can't tell, transcript unreadable, though the
+// pass before recorded a size for it.
+func TestPromptUnreadableTranscriptAfterARecordedSize(t *testing.T) {
+	home := testHome(t, sessA)
+	jobs := jobsWith(t, map[string]string{sessA: `,"state":"working"`})
+	w := personWatcher(home, jobs, &fakeReader{listing: runner.Listing{Rows: []runner.Row{promptRow()}}})
+	paths := plantTranscript(t, w, map[string]string{sessA: transcriptWithCall})
+	wantReading(t, promptPass(t, w, home), ClassCantTell, ReasonNoEarlierSize, false)
+	wantReading(t, promptPass(t, w, home), ClassPermissionPrompt, ReasonWaitingPermission, true)
+	if err := os.Remove(paths[sessA]); err != nil {
+		t.Fatal(err)
+	}
+	wantReading(t, promptPass(t, w, home), ClassCantTell, ReasonTranscriptUnreadable, false)
+	// A transcript that isn't a regular file is no more readable.
+	if err := os.Symlink(filepath.Join(t.TempDir(), "elsewhere"), paths[sessA]); err != nil {
+		t.Fatal(err)
+	}
+	wantReading(t, promptPass(t, w, home), ClassCantTell, ReasonTranscriptUnreadable, false)
+}
+
+// TestPromptAfterWorkingPasses flags a session recorded working for two
+// passes on the first pass it shows a permission prompt with its transcript
+// unchanged, with no can't tell line in between: the working passes recorded
+// its size.
+func TestPromptAfterWorkingPasses(t *testing.T) {
+	home := testHome(t, sessA)
+	jobs := jobsWith(t, map[string]string{sessA: `,"state":"working"`})
+	r := &fakeReader{listing: runner.Listing{Rows: []runner.Row{busy(sessA, "aaaaaaaa")}}}
+	w := personWatcher(home, jobs, r)
+	paths := plantTranscript(t, w, map[string]string{sessA: `{"type":"user","message":{"role":"user","content":"go"}}` + "\n"})
+	wantReading(t, promptPass(t, w, home), ClassWorking, ReasonBusyLivePID, false)
+	appendTo(t, paths[sessA], transcriptWithCall)
+	wantReading(t, promptPass(t, w, home), ClassWorking, ReasonBusyLivePID, false)
+	r.set(runner.Listing{Rows: []runner.Row{promptRow()}}, nil)
+	wantReading(t, promptPass(t, w, home), ClassPermissionPrompt, ReasonWaitingPermission, true)
+	for _, l := range sessionLines(recordLines(t, home), 0) {
+		if l["class"] == string(ClassCantTell) {
+			t.Fatalf("a can't tell line between working and the prompt: %v", l)
+		}
+	}
+}
+
+// TestPromptSizeDroppedWithTheMarker drops a session's transcript size when
+// its marker goes: written again, its first prompt pass has no earlier size.
+func TestPromptSizeDroppedWithTheMarker(t *testing.T) {
+	home := testHome(t, sessA)
+	jobs := jobsWith(t, map[string]string{sessA: `,"state":"working"`})
+	w := personWatcher(home, jobs, &fakeReader{listing: runner.Listing{Rows: []runner.Row{promptRow()}}})
+	plantTranscript(t, w, map[string]string{sessA: transcriptWithCall})
+	wantReading(t, promptPass(t, w, home), ClassCantTell, ReasonNoEarlierSize, false)
+	wantReading(t, promptPass(t, w, home), ClassPermissionPrompt, ReasonWaitingPermission, true)
+	if err := RemoveMarker(hostdir.ObserverWatchedDir(home), sessA); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteMarker(hostdir.ObserverWatchedDir(home), testMarker(sessA)); err != nil {
+		t.Fatal(err)
+	}
+	wantReading(t, promptPass(t, w, home), ClassCantTell, ReasonNoEarlierSize, false)
+}
+
+// TestPromptFailedWriteKeepsTheComparison holds the size baseline to recorded
+// passes: a pass whose record write fails doesn't move it, so the next pass
+// compares with the size of the last recorded one.
+func TestPromptFailedWriteKeepsTheComparison(t *testing.T) {
+	home := testHome(t, sessA)
+	jobs := jobsWith(t, map[string]string{sessA: `,"state":"working"`})
+	w := personWatcher(home, jobs, &fakeReader{listing: runner.Listing{Rows: []runner.Row{promptRow()}}})
+	paths := plantTranscript(t, w, map[string]string{sessA: transcriptWithCall})
+	wantReading(t, promptPass(t, w, home), ClassCantTell, ReasonNoEarlierSize, false)
+
+	// The transcript grows, and the pass that would see it can't write.
+	appendTo(t, paths[sessA], growNextCall)
+	day := dayFile(hostdir.ObserverRecordDir(home), time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC))
+	if err := os.Chmod(day, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Pass(context.Background()); err == nil {
+		t.Fatal("a pass appended to a world-readable record")
+	}
+	if err := os.Chmod(day, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Unchanged since the failed pass, grown since the recorded one.
+	wantReading(t, promptPass(t, w, home), ClassWorking, ReasonPromptCallRunning, false)
+}
+
+// TestPromptOtherRowsKeepTheirReading holds a row that isn't at a permission
+// prompt to the class, reason and flag it got before the transcript was read
+// for prompts: a watcher with a transcript gives what one without gives.
+func TestPromptOtherRowsKeepTheirReading(t *testing.T) {
+	idle := runner.Row{ID: "aaaaaaaa", SessionID: sessA, PID: 4242, Status: "idle", State: "working"}
+	for name, row := range map[string]runner.Row{
+		"working":         busy(sessA, "aaaaaaaa"),
+		"question dialog": waitingOn(sessA, "aaaaaaaa", "input needed"),
+		"sandbox request": waitingOn(sessA, "aaaaaaaa", "sandbox request"),
+		"idle":            idle,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got [2]map[string]any
+			for i, transcript := range []bool{false, true} {
+				home := testHome(t, sessA)
+				jobs := jobsWith(t, map[string]string{sessA: `,"state":"working"`})
+				w := personWatcher(home, jobs, &fakeReader{listing: runner.Listing{Rows: []runner.Row{row}}})
+				if transcript {
+					plantTranscript(t, w, map[string]string{sessA: transcriptWithCall})
+				}
+				for range 2 {
+					got[i] = promptPass(t, w, home)
+				}
+			}
+			for _, k := range []string{"class", "reason", "waiting_on_person"} {
+				if got[0][k] != got[1][k] {
+					t.Fatalf("%s: %v with a transcript, %v without", k, got[1][k], got[0][k])
+				}
+			}
+		})
+	}
 }

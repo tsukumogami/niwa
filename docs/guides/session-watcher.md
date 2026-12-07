@@ -90,8 +90,16 @@ it `needs` a person. That's read from the state alone, on the first pass
 that sees it; no time has to pass first. An unreadable job state never says
 yes on its own.
 
-A dispatched session keeps its own class and gets the flag: a permission
-prompt is still "waiting on a permission prompt", and a working or idle row
+A dispatched session's permission prompt is checked against its transcript
+first. The observer records every live session's transcript size each pass;
+a prompt whose transcript hasn't grown since the last recorded pass is
+"waiting on a permission prompt" and flagged, one that grew while a tool
+call is still pending is working and not flagged, and the rest (grew with
+nothing pending, an unreadable transcript, or no earlier size on the
+observer's first pass over the session) are can't tell, not flagged.
+
+A dispatched session otherwise keeps its own class and gets the flag: a
+working or idle row
 whose job state reads blocked keeps its class with `waiting_on_person: true`.
 A session the listing holds more than one row for is still can't tell
 (`duplicate-rows`), and it gets the flag when any of its live rows waits on
@@ -213,7 +221,10 @@ In the order the classifier checks them:
 | `no-row-live` | can't tell | no row, but removal finds the session live: the sources disagree |
 | `liveness-unreadable` | can't tell | no row, and removal reached no verdict on the session |
 | `busy-live-pid` | working | a live process the runner reports busy |
-| `waiting-permission` | waiting on a permission prompt | a live process waiting on a permission prompt or a sandbox request |
+| `waiting-permission` | waiting on a permission prompt | a live process waiting on a sandbox request, or on a permission prompt whose transcript hasn't grown since the last recorded pass |
+| `prompt-call-running` | working | a live process the listing shows at a permission prompt whose transcript grew since the last recorded pass and holds a tool call with no result yet: it is running that call |
+| `no-earlier-transcript-size` | can't tell | a live process at a permission prompt on the observer's first pass over it, with no earlier transcript size to compare with |
+| `listing-transcript-disagree` | can't tell | a live process at a permission prompt whose transcript grew since the last recorded pass but holds no tool call waiting on a result: the listing and the transcript disagree |
 | `waiting-question` | waiting on a question dialog | a live process waiting on input, an open dialog or a goal proposal |
 | `unknown-waiting-for` | can't tell | a waiting row whose waitingFor is missing or a value the watcher doesn't know |
 | `idle-asked` | turn ended waiting on someone, asked | a live idle process whose job state holds a question open (needsAsk) |
@@ -236,7 +247,7 @@ In the order the classifier checks them:
 | `rate-limit-line` | stopped by a usage limit | the transcript's last turn is the runner's usage-limit error line |
 | `request-error-line` | stopped by a failed request | the transcript's last turn is the runner's error line for a failed request |
 | `unknown-error-line` | can't tell | the transcript's last turn is a runner error of a kind the watcher doesn't know |
-| `transcript-unreadable` | can't tell | the transcript couldn't be read, so whether it ends on an error line is unknown |
+| `transcript-unreadable` | can't tell | the transcript couldn't be read: for a session with no live process, whether it ends on an error line is unknown; for one at a permission prompt, whether it grew or holds a pending tool call is |
 | `retired-then-done` | retired by the runner | the daemon log retired the job, then settled it done |
 | `done-quiet-tree` | finished | the row is done and the transcript's last turn ended cleanly |
 | `no-clean-turn-end` | can't tell | the row is done, but the transcript's last turn didn't end cleanly |

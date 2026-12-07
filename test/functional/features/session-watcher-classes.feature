@@ -27,16 +27,31 @@ Feature: the session watcher records every stop class, and can't tell for what i
     When I run niwa init from config repo "myws"
     Then the exit code is 0
 
+  # A sandbox request is read from the listing alone. A permission prompt is
+  # checked against the transcript's growth since the observer's last pass,
+  # which a restarted observer doesn't have: its first pass over one can't
+  # tell, the scenario after this one.
   @critical
   Scenario: a session waiting on a permission prompt would have its dialog unstuck
     Given a fake claude for dispatch with session "f2f2f2f2-0000-4000-8000-000000000001"
     When I run "niwa dispatch ask-first --detach" from the workspace root
     Then the exit code is 0
-    When the runner lists session "f2f2f2f2-0000-4000-8000-000000000001" as waiting on "permission prompt"
+    When the runner lists session "f2f2f2f2-0000-4000-8000-000000000001" as waiting on "sandbox request"
     And the session watcher is restarted
     Then the session watcher's next pass records session "f2f2f2f2-0000-4000-8000-000000000001" as "waiting on a permission prompt" with reason "waiting-permission"
     And the session watcher's last reading of session "f2f2f2f2-0000-4000-8000-000000000001" is state "stopped at a prompt for a person" and would have done "unstick-dialog"
     And the session watcher has a marker for session "f2f2f2f2-0000-4000-8000-000000000001"
+
+  @critical
+  Scenario: a permission prompt on the observer's first pass over a session can't be told
+    Given a fake claude for dispatch with session "f2f2f2f2-0000-4000-8000-000000000011"
+    When I run "niwa dispatch ask-later --detach" from the workspace root
+    Then the exit code is 0
+    When the runner lists session "f2f2f2f2-0000-4000-8000-000000000011" as waiting on "permission prompt"
+    And session "f2f2f2f2-0000-4000-8000-000000000011" left a transcript whose last turn ended on a tool call
+    And the session watcher is restarted
+    Then the session watcher's next pass records session "f2f2f2f2-0000-4000-8000-000000000011" as "can't tell" with reason "no-earlier-transcript-size"
+    And the session watcher has a marker for session "f2f2f2f2-0000-4000-8000-000000000011"
 
   @critical
   Scenario: a stopped session the daemon settled killed is stopped on purpose
@@ -106,7 +121,7 @@ Feature: the session watcher records every stop class, and can't tell for what i
     Given the next dispatch's session is "a5a5a5a5-0000-4000-8000-000000000005"
     When I run "niwa dispatch plant-finish --detach" from the workspace root
     Then the exit code is 0
-    When the runner lists session "a1a1a1a1-0000-4000-8000-000000000001" as waiting on "permission prompt"
+    When the runner lists session "a1a1a1a1-0000-4000-8000-000000000001" as waiting on "sandbox request"
     And the runner lists session "a2a2a2a2-0000-4000-8000-000000000002" as waiting on "input needed"
     And the dispatch session "a3a3a3a3-0000-4000-8000-000000000003" has exited
     And session "a3a3a3a3-0000-4000-8000-000000000003" left a transcript whose last turn is the runner's "rate_limit" error line

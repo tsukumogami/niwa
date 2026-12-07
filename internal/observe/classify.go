@@ -32,11 +32,54 @@ type Snapshot struct {
 	// Job is whether the job state says the runner holds the session for a
 	// person, read for every session with a live row.
 	Job sources.JobBlock
+	// Growth is whether the session's transcript grew since the last
+	// recorded pass, read for every session with a live row.
+	Growth Growth
+	// Pending is whether the transcript's last turn holds a tool call with
+	// no result yet, read for a session with a live row waiting on a
+	// permission prompt.
+	Pending Pending
 	// Unwatched marks a session niwa didn't dispatch: one with rows in the
 	// listing and no marker, or one the record last showed waiting on a
 	// person. It is asked only whether it waits on a person.
 	Unwatched bool
 }
+
+// Growth is how a session's transcript size compares with the size the
+// watcher holds for it from its last recorded pass.
+type Growth string
+
+const (
+	// GrowthUnread is the zero value: nobody read the size.
+	GrowthUnread Growth = ""
+	// GrowthGrew: the transcript is larger than at the last recorded pass.
+	GrowthGrew Growth = "grew"
+	// GrowthSame: the transcript is no larger than at the last recorded
+	// pass.
+	GrowthSame Growth = "same"
+	// GrowthFirst: the size was read, but the watcher holds no earlier size
+	// for the session to compare it with.
+	GrowthFirst Growth = "first"
+	// GrowthUnreadable: the transcript's size couldn't be read.
+	GrowthUnreadable Growth = "unreadable"
+)
+
+// Pending is whether the transcript's last main-chain turn holds a tool call
+// no result has answered yet (sources.ReadPendingCalls).
+type Pending string
+
+const (
+	// PendingUnread is the zero value: nobody read the transcript's calls.
+	PendingUnread Pending = ""
+	// PendingYes: at least one call of the last turn has no result.
+	PendingYes Pending = "yes"
+	// PendingNo: every call of the last turn has its result, or it made
+	// none.
+	PendingNo Pending = "no"
+	// PendingUnreadable: the transcript couldn't be read, or the part read
+	// doesn't reach back far enough to tell.
+	PendingUnreadable Pending = "unreadable"
+)
 
 // Tree is removal's verdict on whether any live process has its working
 // directory in a session's instance.
@@ -117,8 +160,9 @@ type Sources struct {
 
 // Reading is one session's class at one pass, with why and what acting work
 // would have done about it. WaitingOnPerson is the design's Decision 5 rule,
-// decided from the row and the job state alone: the row waits on a
-// permission prompt, or the job state holds the session blocked or needing a
+// decided from the row, the job state and, for a permission prompt, the
+// transcript: the row waits on a permission prompt the transcript confirms
+// (promptVerdict), or the job state holds the session blocked or needing a
 // person's answer.
 type Reading struct {
 	Class           Class
@@ -153,21 +197,54 @@ var (
 const waitingPermissionPrompt = "permission prompt"
 
 // waitsOnPerson is the waiting-on-a-person rule for one live row and its
-// session's job state.
-func waitsOnPerson(row runner.Row, job sources.JobBlock) bool {
-	return row.WaitingFor == waitingPermissionPrompt || job.Waits()
+// session's snapshot: the row waits on a permission prompt the transcript
+// confirms, or the job state holds the session for a person. A permission
+// prompt row sets the flag only when promptVerdict reads it waiting on the
+// prompt, so a session working through a tool call, or one the transcript
+// can't decide, isn't flagged on the listing's word alone.
+func waitsOnPerson(row runner.Row, s Snapshot) bool {
+	if row.WaitingFor == waitingPermissionPrompt {
+		if class, _ := promptVerdict(s); class == ClassPermissionPrompt {
+			return true
+		}
+	}
+	return s.Job.Waits()
 }
 
 // anyWaitsOnPerson is the rule over all of a session's rows: any usable row
 // with a live process that waits on a person sets the flag, however many
 // rows the session has.
-func anyWaitsOnPerson(rows []runner.Row, job sources.JobBlock) bool {
+func anyWaitsOnPerson(rows []runner.Row, s Snapshot) bool {
 	for _, row := range rows {
-		if !row.Unusable && live(row) && waitsOnPerson(row, job) {
+		if !row.Unusable && live(row) && waitsOnPerson(row, s) {
 			return true
 		}
 	}
 	return false
+}
+
+// promptVerdict is the PRD's R1 table for a live row whose waitingFor is a
+// permission prompt, read from the transcript's growth since the last
+// recorded pass and its pending tool calls. A transcript that couldn't be
+// read, then a session with no earlier size to compare with, are can't tell
+// whatever else holds. Past those, a transcript that didn't grow is a real
+// prompt, pending call or not; one that grew with a call pending is the
+// session working through that call; and one that grew with nothing pending
+// disagrees with the listing.
+func promptVerdict(s Snapshot) (Class, string) {
+	switch {
+	case s.Growth == GrowthUnreadable || s.Growth == GrowthUnread,
+		s.Pending == PendingUnreadable || s.Pending == PendingUnread:
+		return ClassCantTell, ReasonTranscriptUnreadable
+	case s.Growth == GrowthFirst:
+		return ClassCantTell, ReasonNoEarlierSize
+	case s.Growth == GrowthSame:
+		return ClassPermissionPrompt, ReasonWaitingPermission
+	case s.Pending == PendingYes:
+		return ClassWorking, ReasonPromptCallRunning
+	default:
+		return ClassCantTell, ReasonListingTranscriptDisagree
+	}
 }
 
 // live reports whether row has a live process: a pid and a status.
@@ -207,6 +284,26 @@ func NeedsJob(rows []runner.Row) bool {
 	return false
 }
 
+// NeedsSize reports whether a pass has to read a watched session's
+// transcript size: any usable row with a live process, whatever it waits
+// for, so the first pass after a session reaches a permission prompt has an
+// earlier size to compare with.
+func NeedsSize(rows []runner.Row) bool {
+	return NeedsJob(rows)
+}
+
+// NeedsPending reports whether a pass has to read the transcript's pending
+// tool calls for a watched session: any usable row with a live process that
+// waits on a permission prompt.
+func NeedsPending(rows []runner.Row) bool {
+	for _, row := range rows {
+		if !row.Unusable && live(row) && row.WaitingFor == waitingPermissionPrompt {
+			return true
+		}
+	}
+	return false
+}
+
 // NeedsAsk reports whether a pass uses the job state's needsAsk for a
 // session: one usable idle row with a live process and no waitingFor.
 func NeedsAsk(rows []runner.Row) bool {
@@ -225,7 +322,8 @@ func NeedsAsk(rows []runner.Row) bool {
 // An unreadable listing, more than one row, or a row the decoder dropped a
 // field from decide alone. A session with no row is gone only on removal's
 // gone verdict and a quiet tree. A row with a live process is read from its
-// status and waitingFor, and an idle one from the job state's needsAsk. A
+// status and waitingFor, an idle one from the job state's needsAsk, and a
+// permission prompt is checked against the transcript (promptVerdict). A
 // row with no live process needs a quiet tree and is read from the daemon
 // log, the transcript's last turn and the row's state, in the order
 // stopped gives.
@@ -251,7 +349,7 @@ func Classify(s Snapshot) Reading {
 		// More than one row decides the class alone, but not the flag:
 		// any of the rows waiting on a person sets it.
 		r := cantTell(ReasonDuplicateRows, Sources{JobBlock: s.Job})
-		r.WaitingOnPerson = anyWaitsOnPerson(s.Rows, s.Job)
+		r.WaitingOnPerson = anyWaitsOnPerson(s.Rows, s)
 		return r
 	}
 	row := s.Rows[0]
@@ -262,7 +360,7 @@ func Classify(s Snapshot) Reading {
 	case live(row):
 		src.JobBlock = s.Job
 		r := running(row, s, src)
-		r.WaitingOnPerson = waitsOnPerson(row, s.Job)
+		r.WaitingOnPerson = waitsOnPerson(row, s)
 		return r
 	default:
 		src.Tree, src.Process = s.Tree.Tree, s.Tree.Process
@@ -298,6 +396,9 @@ func running(row runner.Row, s Snapshot, src Sources) Reading {
 		return reading(ClassWorking, ReasonBusyLivePID, src)
 	case statusWaiting:
 		switch {
+		case row.WaitingFor == waitingPermissionPrompt:
+			class, reason := promptVerdict(s)
+			return reading(class, reason, src)
 		case permissionWaits[row.WaitingFor]:
 			return reading(ClassPermissionPrompt, ReasonWaitingPermission, src)
 		case questionWaits[row.WaitingFor]:

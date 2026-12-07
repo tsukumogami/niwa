@@ -15,7 +15,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/filelock"
@@ -114,11 +117,14 @@ func (c Config) withDefaults() Config {
 // Watcher runs passes. It remembers each watched session's last recorded
 // reading, so a pass writes a session line only when that changes, and the
 // last reading of each session niwa didn't dispatch whose last line said it
-// waited on a person (or, after an unreadable listing, couldn't tell).
+// waited on a person (or, after an unreadable listing, couldn't tell). It
+// also keeps each watched session's transcript size as of its last recorded
+// pass, which a permission-prompt row's growth is read against.
 type Watcher struct {
 	cfg       Config
 	version   string
 	last      map[string]Reading
+	sizes     map[string]int64
 	others    map[string]Reading
 	reported  map[string]bool
 	prunedDay string
@@ -132,6 +138,7 @@ func NewWatcher(cfg Config, version string) *Watcher {
 		cfg:      cfg.withDefaults(),
 		version:  version,
 		last:     map[string]Reading{},
+		sizes:    map[string]int64{},
 		others:   map[string]Reading{},
 		reported: map[string]bool{},
 	}
@@ -187,8 +194,12 @@ func (w *Watcher) seedOthers() {
 // used is skipped and reported to the log once. With no markers the listing
 // isn't read and the pass line records no sessions.
 //
-// The job state is read for every watched session with a live row, and each
-// reading carries the waiting-on-a-person flag. The listing's other sessions,
+// The job state and the transcript's size are read for every watched session
+// with a live row, and each reading carries the waiting-on-a-person flag. A
+// session with a live row at a permission prompt also has its transcript's
+// pending tool calls read, and Classify checks the prompt against them and
+// the size's growth since the last recorded pass. The sizes, like the
+// readings, move only once the pass is recorded. The listing's other sessions,
 // the ones niwa didn't dispatch, are read by readOthers and recorded only
 // while they wait on a person and once when they stop; they have no marker,
 // so they never keep the watcher running.
@@ -223,6 +234,16 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	}
 	snaps := make([]Snapshot, len(markers))
 	var queries []TreeQuery
+	// The sizes the next pass compares with: each still-watched session's
+	// size from the last recorded pass, replaced by the size this pass read.
+	// A session whose marker is gone has none, so a marker written again
+	// starts with no earlier size.
+	nextSizes := make(map[string]int64, len(markers))
+	for _, m := range markers {
+		if size, ok := w.sizes[m.SessionID]; ok {
+			nextSizes[m.SessionID] = size
+		}
+	}
 	for i, m := range markers {
 		snaps[i] = Snapshot{Session: m.SessionID, ListingUnreadable: listErr != nil}
 		if listErr != nil {
@@ -242,6 +263,13 @@ func (w *Watcher) Pass(ctx context.Context) error {
 			snaps[i].Job = job
 			if NeedsAsk(rows) {
 				snaps[i].Ask = ask
+			}
+			if NeedsSize(rows) {
+				path, err := w.transcriptPath(m)
+				snaps[i].Growth = w.readGrowth(m, path, err, nextSizes)
+				if NeedsPending(rows) {
+					snaps[i].Pending = w.readPending(m, path, err)
+				}
 			}
 		}
 	}
@@ -328,6 +356,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	// Only a recorded pass moves the baseline: after a failed write the next
 	// pass writes these sessions' lines again.
 	w.last = next
+	w.sizes = nextSizes
 	w.others = nextOthers
 	// A finished or gone session's marker goes only once that line is on
 	// the record, so the record never loses a session it stopped watching.
@@ -339,6 +368,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 			continue
 		}
 		delete(w.last, id)
+		delete(w.sizes, id)
 	}
 	return nil
 }
@@ -542,6 +572,96 @@ func (w *Watcher) readTurnEnd(m Marker) sources.TurnEnd {
 		}
 	}
 	return te
+}
+
+// transcriptPath is the path of m's session's transcript, refused when niwa
+// can name none or it lies inside the session's instance, the same refusal
+// readTurnEnd makes, so the watcher never opens a file inside an instance.
+func (w *Watcher) transcriptPath(m Marker) (string, error) {
+	path := ""
+	if w.cfg.Transcript != nil {
+		path = w.cfg.Transcript(m)
+	}
+	if path == "" {
+		return "", errors.New("niwa can name no transcript for it")
+	}
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return "", errors.New("the transcript path is not absolute and clean")
+	}
+	if inst := filepath.Clean(m.Instance); m.Instance != "" && (path == inst || strings.HasPrefix(path, inst+string(filepath.Separator))) {
+		return "", errors.New("the transcript path is inside the instance")
+	}
+	return path, nil
+}
+
+// readGrowth reads the size of m's session's transcript at path and compares
+// it with the size sizes holds for the session, the one from the last
+// recorded pass, then puts the new size in sizes. The file must be a regular
+// file the user owns, looked at without following a symlink; anything else,
+// or a path refused (pathErr), is unreadable and leaves sizes as it is.
+func (w *Watcher) readGrowth(m Marker, path string, pathErr error, sizes map[string]int64) Growth {
+	err := pathErr
+	var size int64
+	if err == nil {
+		size, err = transcriptSize(path)
+	}
+	if err != nil {
+		w.reportOnce(fmt.Sprintf("the transcript size of session %s couldn't be read: %v", m.SessionID, err))
+		return GrowthUnreadable
+	}
+	prev, had := sizes[m.SessionID]
+	sizes[m.SessionID] = size
+	switch {
+	case !had:
+		return GrowthFirst
+	case size > prev:
+		return GrowthGrew
+	default:
+		return GrowthSame
+	}
+}
+
+// transcriptSize is the size of the regular file at path, which the user must
+// own. A symlink is not followed.
+func transcriptSize(path string) (int64, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return 0, errors.New("the transcript is not a regular file")
+	}
+	if !hostdir.OwnedByUser(info) {
+		return 0, errors.New("the transcript is not owned by the current user")
+	}
+	return info.Size(), nil
+}
+
+// readPending reads whether the last turn of m's session's transcript at path
+// holds a tool call with no result yet. A path refused (pathErr), a
+// transcript that can't be read, and one whose last turn starts before the
+// part read are unreadable.
+func (w *Watcher) readPending(m Marker, path string, pathErr error) Pending {
+	if pathErr != nil {
+		return PendingUnreadable
+	}
+	calls, err := sources.ReadPendingCalls(path)
+	if err != nil {
+		w.reportOnce(fmt.Sprintf("the pending tool calls of session %s couldn't be read: %v", m.SessionID, err))
+		return PendingUnreadable
+	}
+	if len(calls) > 0 {
+		return PendingYes
+	}
+	return PendingNo
+}
+
+// reportOnce writes msg to the log the first time the watcher sees it.
+func (w *Watcher) reportOnce(msg string) {
+	if !w.reported[msg] {
+		w.reported[msg] = true
+		fmt.Fprintf(w.cfg.Log, "niwa observe: %s\n", msg)
+	}
 }
 
 // Run is the watcher process. It makes the observer tree private, takes the
