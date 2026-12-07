@@ -272,8 +272,9 @@ acted on and its question dialog left.
 
 Key assumptions:
 
-- The runner's built-in tools that never ask a person are a fixed, known set
-  niwa can list.
+- The question tools are the ones the observer's question-dialog class
+  already recognizes, so "is a question pending" has one answer across the
+  observer and retask.
 
 #### Chosen: a third caller kind with the CLI's checks and a narrow hold admission
 
@@ -292,13 +293,15 @@ falls between the stop and the wake. A refusal from either is a `cant-tell`
 or `leave` with the reason word the hook returns.
 
 A new caller field, `AdmitHeldPrompt`, set only by the observer for a
-permission prompt, lets a readable hold pass both hold checks when every
-pending call read before the stop, and again after it, names a tool on an
-allow-list of built-in tools that never ask a person (shell, file edit and
-write, file read and search, web fetch). A question tool, a tool from an MCP
-server, or any name not on the list refuses `held-for-person`, as does an
-unreadable hold. The CLI and watch never set it, so the refusal is unchanged
-for them. When the CLI or `niwa watch` already holds the instance lock, the
+permission prompt, lets a readable hold pass both hold checks when no
+pending call read before the stop, nor again after it, is a question tool.
+The pending calls can be anything else, a flagged shell command or an MCP
+tool included: the safety comes from retask declining every open call and
+approving nothing, not from which tool was flagged. So a held session that
+hits an unrelated permission prompt is got moving, and only the held
+question's dialog is left standing. A question tool among the pending calls
+refuses `held-for-person`, as does an unreadable hold. The CLI and watch
+never set it, so the refusal is unchanged for them. When the CLI or `niwa watch` already holds the instance lock, the
 observer's retask refuses `concurrency` and the line is `cant-tell`.
 
 #### Alternatives Considered
@@ -540,7 +543,7 @@ be true: no acting function exists.
 
 `retaskCallerObserve` in the deliverer's `Accepts`, the shared host-mode
 helper, the `PreStop` and `PreDeliver` hooks, the ledger kind `observe`, the
-fixed message constant, and `AdmitHeldPrompt` with its allow-list, with
+fixed message constant, and `AdmitHeldPrompt` with its question-tool check, with
 retask tests for each refusal path. No observer code calls it yet.
 
 ### Phase 4: Acting
@@ -627,8 +630,10 @@ nothing in it beyond times and kinds, so it adds no path for niwa to run
 shirabe code or the reverse.
 
 `AdmitHeldPrompt` narrows a refusal: only the observer sets it, only for a
-permission prompt, only when every pending call names a tool on the
-allow-list, and an unreadable hold still refuses.
+permission prompt, only when no pending call is a question tool, and an
+unreadable hold still refuses. It never approves the flagged call; retask
+declines it like every other open call, and the fixed message tells the
+agent not to retry it or reach its result another way.
 
 ## Consequences
 
