@@ -35,6 +35,10 @@ const (
 	// DefaultLockWait is how long a starting watcher waits for the lifetime
 	// lock before deciding another watcher holds it and exiting.
 	DefaultLockWait = 5 * time.Second
+
+	// DefaultFillInTimeout bounds the start-up fill-in: its one listing and
+	// the workspace reads behind it.
+	DefaultFillInTimeout = 20 * time.Second
 )
 
 // Config is what a watcher runs with. Every field a test needs to replace is
@@ -84,6 +88,16 @@ type Config struct {
 	// RecordBound is the most the record directory may hold;
 	// DefaultRecordBound when zero.
 	RecordBound int64
+	// FillIn finds the live dispatched sessions that have no marker, such as
+	// those dispatched before the watcher took over, given one runner
+	// listing. Run calls it once, before its first pass, and writes a marker
+	// for each session it returns that has none yet; each error it returns
+	// is logged once. Package cli supplies it, since reading workspaces is
+	// not the watcher's to do. Nil fills in nothing and reads no listing.
+	FillIn func(ctx context.Context, listing runner.Listing) ([]Marker, []error)
+	// FillInTimeout bounds the start-up listing and FillIn's reads;
+	// DefaultFillInTimeout when zero.
+	FillInTimeout time.Duration
 }
 
 // TreeQuery names one session whose reading a pass needs, the instance it ran
@@ -109,6 +123,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.RecordBound <= 0 {
 		c.RecordBound = DefaultRecordBound
+	}
+	if c.FillInTimeout <= 0 {
+		c.FillInTimeout = DefaultFillInTimeout
 	}
 	return c
 }
@@ -568,8 +585,9 @@ func (w *Watcher) reportOnce(msg string) {
 // Once it holds the lock it removes the exiting flag and the spawned file a
 // command left (lifecycle.go): from here on it is the watcher a command finds.
 // It then prunes the record (retention.go), and again before the first pass
-// of each new UTC day, and takes from the record the sessions niwa didn't
-// dispatch that were last seen waiting on a person.
+// of each new UTC day, and fills in (fillIn) a marker for each live
+// dispatched session that has none, so a session dispatched before this
+// watcher started is read from its first pass.
 //
 // A pass removes the marker of a session it recorded finished or gone. After a
 // pass that leaves no marker, the watcher ends: it writes the exiting flag,
@@ -611,6 +629,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	w := NewWatcher(cfg, version)
 	w.prune()
+	fillIn(ctx, cfg)
 	ticker := time.NewTicker(cfg.Interval)
 	defer ticker.Stop()
 	for {
@@ -625,6 +644,47 @@ func Run(ctx context.Context, cfg Config) error {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
+		}
+	}
+}
+
+// fillIn writes a marker for each live dispatched session cfg.FillIn finds
+// that has none. It reads one runner listing for that, under
+// cfg.FillInTimeout, and when the listing can't be read it fills in nothing
+// and says so once. A session that already has a marker keeps it untouched:
+// the one dispatch wrote is never replaced. Every error FillIn returns, and
+// every marker that can't be written, is logged once; none stops the watcher.
+func fillIn(ctx context.Context, cfg Config) {
+	if cfg.FillIn == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, cfg.FillInTimeout)
+	defer cancel()
+	listing, err := cfg.Reader.List(ctx)
+	if err != nil {
+		fmt.Fprintf(cfg.Log, "niwa observe: no session was filled in at start: the session listing couldn't be read: %v\n", err)
+		return
+	}
+	markers, errs := cfg.FillIn(ctx, listing)
+	seen := map[string]bool{}
+	for _, err := range errs {
+		if msg := err.Error(); !seen[msg] {
+			seen[msg] = true
+			fmt.Fprintf(cfg.Log, "niwa observe: filling in: %s\n", msg)
+		}
+	}
+	dir := hostdir.ObserverWatchedDir(cfg.Home)
+	for _, m := range markers {
+		if !runner.BareName(m.SessionID) {
+			fmt.Fprintf(cfg.Log, "niwa observe: not filling in session %q: its id is not a bare name\n", m.SessionID)
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(dir, m.SessionID+markerSuffix)); !errors.Is(err, os.ErrNotExist) {
+			// A marker is there already (or can't be checked): leave it.
+			continue
+		}
+		if err := WriteMarker(dir, m); err != nil {
+			fmt.Fprintf(cfg.Log, "niwa observe: %v\n", err)
 		}
 	}
 }

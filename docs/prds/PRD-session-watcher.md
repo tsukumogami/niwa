@@ -180,7 +180,10 @@ that a person can check against what the session did next.
   every five minutes while running, and records a pass within five minutes of
   starting.
 - **R8. What it watches.** Every session niwa dispatched on the host, from any
-  workspace, is in every pass until it is recorded as finished or gone.
+  workspace, is in every pass until it is recorded as finished or gone. A
+  session dispatched before the observer, `niwa observe run`, started is in
+  its first pass too: on start the observer fills in a marker for each live
+  dispatched session in a registered workspace that has none.
 - **R8a. Dispatched sessions only.** The observer, `niwa observe run`,
   records only sessions niwa dispatched, the ones it holds a marker for. A
   runner session niwa didn't dispatch, a person's own interactive session or

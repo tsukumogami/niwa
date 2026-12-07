@@ -32,6 +32,20 @@ When a start fails, the command prints one line, `niwa: the session watcher
 isn't running and couldn't be restarted:` and the reason, and goes on with
 its own work. Dispatch's own start of a watcher prints nothing.
 
+When the observer starts, once it holds the lock and before its first pass,
+it fills in the sessions dispatched before it was running. It reads the
+runner's listing once and every registered workspace's
+`.niwa/sessions/` mappings, and writes a marker for each mapping whose
+origin is dispatch, whose instance directory still exists inside its
+workspace, and whose session the listing still shows (a done job with no
+process left doesn't count). A session that already has a marker keeps it.
+A filled-in marker carries the dispatch id from the workspace's lineage
+entry for the session, or `fill-in` when there is none. When the listing
+can't be read the observer fills in nothing and says so once on its log; a
+mapping that doesn't parse is skipped and logged once by its file name; a
+registered workspace whose root is gone is passed over. Only the observer
+fills in: the check other commands make reads the watched directory alone.
+
 A command that starts a watcher writes the time to `~/.niwa/observer/spawned`.
 For 60 seconds after that, no other command starts one while the lock is
 free, so a watcher that dies before it takes the lock isn't started again by

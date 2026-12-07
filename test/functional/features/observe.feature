@@ -51,6 +51,27 @@ Feature: niwa observe: the session watcher a dispatch starts
     And the session watcher's log has no line for session "0f0f0f0f-0000-4000-8000-000000000005" and none with watched false
 
   @critical
+  Scenario: a session dispatched before the watcher started is watched from its first pass
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given a fake claude for dispatch with session "0b5e0b5e-0000-4000-8000-000000000006"
+    When I run "niwa dispatch hello-task --detach" from the workspace root
+    Then the exit code is 0
+    When the session watcher is stopped and its markers removed
+    Then the session watcher has no marker for session "0b5e0b5e-0000-4000-8000-000000000006"
+    When the session watcher is started by hand
+    Then the session watcher's next pass records session "0b5e0b5e-0000-4000-8000-000000000006" as "working" with reason "busy-live-pid"
+    And the session watcher has a marker for session "0b5e0b5e-0000-4000-8000-000000000006"
+    And exactly 1 session watcher is running
+
+  @critical
   Scenario: dispatches and watcher starts racing each other leave one watcher
     Given a clean niwa environment
     And a local git server is set up

@@ -69,6 +69,49 @@ func registerObserveSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the session watcher read the listing once per recorded pass$`, theSessionWatcherReadTheListingOncePerPass)
 	ctx.Step(`^a session niwa didn't dispatch, "([^"]*)", waits on a permission prompt$`, aSessionNiwaDidntDispatchWaits)
 	ctx.Step(`^the session watcher's log has no line for session "([^"]*)" and none with watched false$`, theSessionWatchersLogHasNoLineFor)
+	ctx.Step(`^the session watcher is started by hand$`, theSessionWatcherIsStartedByHand)
+}
+
+// theSessionWatcherIsStartedByHand starts `niwa observe run` detached, the
+// way a command starts it: in the observer directory, in its own session,
+// with standard input on /dev/null and its output in a file there. No
+// command would start one on a host with no marker, so this is how a
+// scenario starts a watcher over sessions dispatched before it. It records
+// how many passes the record held, so the next-pass steps read only the
+// passes this watcher writes.
+func theSessionWatcherIsStartedByHand(ctx context.Context) error {
+	s, o, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	passes, err := passesOnDisk(s)
+	if err != nil {
+		return err
+	}
+	o.passesBefore = passes
+	dir := filepath.Join(s.homeDir, ".niwa", "observer")
+	devNull, err := os.Open(os.DevNull)
+	if err != nil {
+		return err
+	}
+	defer devNull.Close()
+	out, err := os.OpenFile(filepath.Join(dir, "by-hand.log"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	cmd := exec.Command(s.binPath, "observe", "run")
+	cmd.Dir = dir
+	cmd.Env = s.buildEnv()
+	cmd.Stdin = devNull
+	cmd.Stdout = out
+	cmd.Stderr = out
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
 }
 
 // aSessionNiwaDidntDispatchWaits writes a job entry the fake claude lists as
@@ -130,8 +173,8 @@ func theSessionWatchersLogHasNoLineFor(ctx context.Context, sessionID string) er
 
 // theSessionWatcherReadTheListingOncePerPass compares the fake claude's call
 // log with the record: every `agents` call made from the observer directory
-// is the watcher's, and there is one per recorded pass, never one per watched
-// session (the unit tests pin that down for a pass over two sessions; here
+// is the watcher's, and there is one per recorded pass, plus one for each
+// watcher's start-up fill-in, never one per watched session (the unit tests pin that down for a pass over two sessions; here
 // how many markers the first pass saw depends on the race). A dispatch's own
 // reap reads the listing too, from elsewhere, so
 // those calls are left out. A pass can be caught between its listing and its
@@ -165,12 +208,24 @@ func theSessionWatcherReadTheListingOncePerPass(ctx context.Context) error {
 		if err := runNiwa(s, s.workspaceRoot, "niwa observe log"); err != nil {
 			return err
 		}
-		passes := strings.Count(s.stdout, `"kind":"pass"`)
-		if passes > 0 && calls == passes {
+		passes, watchers := 0, map[float64]bool{}
+		for _, l := range strings.Split(s.stdout, "\n") {
+			var line map[string]any
+			if json.Unmarshal([]byte(l), &line) != nil || line["kind"] != "pass" {
+				continue
+			}
+			passes++
+			if pid, ok := line["pid"].(float64); ok {
+				watchers[pid] = true
+			}
+		}
+		// Each watcher that took the lock read the listing once more, at
+		// its start, for the fill-in.
+		if passes > 0 && calls == passes+len(watchers) {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("the watcher read the listing %d times for %d recorded passes:\n%s", calls, passes, s.stdout)
+			return fmt.Errorf("the watcher read the listing %d times for %d recorded passes by %d watchers:\n%s", calls, passes, len(watchers), s.stdout)
 		}
 		time.Sleep(300 * time.Millisecond)
 	}

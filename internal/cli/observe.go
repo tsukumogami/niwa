@@ -2,20 +2,25 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 func init() {
@@ -302,7 +307,211 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		},
 		JobsDir:   jobsDirUnder(home),
 		DaemonLog: runner.DaemonLog(home),
+		FillIn:    observerFillIn(home),
 	}
+}
+
+// fillInDispatchID is the dispatch id a filled-in marker carries when no
+// lineage entry in its workspace names the session.
+const fillInDispatchID = "fill-in"
+
+// fillInMappingMax bounds a session mapping read at start-up. A real one is
+// well under a kilobyte.
+const fillInMappingMax = 64 << 10
+
+// observerFillIn finds, for the watcher's start, every live dispatched
+// session in every registered workspace. It reads the global config's
+// registry, skips a root that no longer exists, and reads each root's
+// .niwa/sessions mappings. A mapping is kept when its origin is dispatch,
+// its instance directory exists inside the workspace root, and the listing
+// holds a row for its session other than a done job with no process; each
+// kept one becomes a marker carrying the
+// mapping's creation time and the dispatch id from the workspace's lineage
+// entry for the session, or fillInDispatchID when no entry names it.
+//
+// A mapping that can't be read or doesn't parse comes back as an error naming
+// its file and the kind of fault, never what the file holds. It starts no
+// program and opens no connection: everything it reads is a local file.
+func observerFillIn(home string) func(context.Context, runner.Listing) ([]observe.Marker, []error) {
+	return func(ctx context.Context, listing runner.Listing) ([]observe.Marker, []error) {
+		gc, err := config.LoadGlobalConfigFrom(globalConfigPathUnder(home))
+		if err != nil {
+			return nil, []error{errors.New("the workspace registry couldn't be read")}
+		}
+		// A row whose job is done with no process left is a session that
+		// already ended: the watcher that saw it finish removed its marker,
+		// and filling it in again would record the same stop at every start.
+		listed := map[string]bool{}
+		for _, r := range listing.Rows {
+			if r.State == "done" && (r.PID <= 0 || r.Status == "") {
+				continue
+			}
+			listed[r.SessionID] = true
+		}
+		var markers []observe.Marker
+		var errs []error
+		seen := map[string]bool{}
+		for _, name := range gc.RegisteredNames() {
+			if err := ctx.Err(); err != nil {
+				errs = append(errs, fmt.Errorf("stopped before every workspace was read: %w", err))
+				break
+			}
+			ms, es := fillInWorkspace(ctx, gc.Registry[name].Root, listed)
+			errs = append(errs, es...)
+			for _, m := range ms {
+				if !seen[m.SessionID] {
+					seen[m.SessionID] = true
+					markers = append(markers, m)
+				}
+			}
+		}
+		return markers, errs
+	}
+}
+
+// globalConfigPathUnder is where the global config lives for home: under
+// XDG_CONFIG_HOME when that is set, as config.GlobalConfigPath reads it, and
+// under home's .config otherwise.
+func globalConfigPathUnder(home string) string {
+	if x := os.Getenv("XDG_CONFIG_HOME"); x != "" {
+		return filepath.Join(x, "niwa", "config.toml")
+	}
+	return filepath.Join(home, ".config", "niwa", "config.toml")
+}
+
+// fillInWorkspace returns the markers for one registered root's live
+// dispatched sessions. A root that isn't an absolute path or no longer exists
+// gives none, and no error.
+func fillInWorkspace(ctx context.Context, root string, listed map[string]bool) ([]observe.Marker, []error) {
+	if !filepath.IsAbs(root) {
+		return nil, nil
+	}
+	root = filepath.Clean(root)
+	if info, err := os.Stat(root); err != nil || !info.IsDir() {
+		return nil, nil
+	}
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, nil
+	}
+	dir := workspace.SessionsDir(root)
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, []error{fmt.Errorf("the session mappings in %s couldn't be listed", dir)}
+	}
+	var lineage map[string]string
+	var markers []observe.Marker
+	var errs []error
+	for _, e := range entries {
+		if err := ctx.Err(); err != nil {
+			errs = append(errs, fmt.Errorf("stopped before every session mapping in %s was read: %w", dir, err))
+			break
+		}
+		stem, ok := strings.CutSuffix(e.Name(), ".json")
+		if !ok || !workspace.ValidSessionID(stem) {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		m, err := readFillInMapping(path)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("skipping the session mapping %s: %w", path, err))
+			continue
+		}
+		if m.SessionID != stem {
+			errs = append(errs, fmt.Errorf("skipping the session mapping %s: it names another session than its file name", path))
+			continue
+		}
+		if m.Origin != workspace.MappingOriginDispatch || !listed[m.SessionID] || !instanceInside(m.InstancePath, realRoot) {
+			continue
+		}
+		if lineage == nil {
+			lineage = lineageDispatchIDs(root)
+		}
+		id := lineage[m.SessionID]
+		if id == "" {
+			id = fillInDispatchID
+		}
+		markers = append(markers, observe.Marker{
+			SessionID:     m.SessionID,
+			DispatchID:    id,
+			WorkspaceRoot: root,
+			Instance:      filepath.Clean(m.InstancePath),
+			DispatchedAt:  m.Created.UTC(),
+		})
+	}
+	return markers, errs
+}
+
+// readFillInMapping reads one session mapping without following a symlink or
+// blocking on a FIFO, within fillInMappingMax. Its errors name the kind of
+// fault only, never what the file holds.
+func readFillInMapping(path string) (workspace.SessionMapping, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return workspace.SessionMapping{}, errors.New("it can't be opened (only a regular file is read, never through a symlink)")
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return workspace.SessionMapping{}, errors.New("it is not a regular file")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, fillInMappingMax+1))
+	if err != nil {
+		return workspace.SessionMapping{}, errors.New("it can't be read")
+	}
+	if len(data) > fillInMappingMax {
+		return workspace.SessionMapping{}, fmt.Errorf("it is larger than %d bytes", fillInMappingMax)
+	}
+	var m workspace.SessionMapping
+	if err := json.Unmarshal(data, &m); err != nil {
+		return workspace.SessionMapping{}, errors.New("it doesn't parse as a session mapping")
+	}
+	return m, nil
+}
+
+// instanceInside reports whether instance is an absolute path to an existing
+// directory that lies inside realRoot once symlinks are resolved, and isn't
+// the root itself.
+func instanceInside(instance, realRoot string) bool {
+	if !filepath.IsAbs(instance) {
+		return false
+	}
+	real, err := filepath.EvalSymlinks(filepath.Clean(instance))
+	if err != nil {
+		return false
+	}
+	if info, err := os.Stat(real); err != nil || !info.IsDir() {
+		return false
+	}
+	rel, err := filepath.Rel(realRoot, real)
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// lineageDispatchIDs maps each session id the root's lineage entries name to
+// the dispatch id of the first such entry, in file-name order. An entry that
+// can't be read, or is of a later version, names nothing.
+func lineageDispatchIDs(root string) map[string]string {
+	out := map[string]string{}
+	results, err := workspace.ListLineageEntries(root)
+	if err != nil {
+		return out
+	}
+	for _, r := range results {
+		if r.Err != nil || r.Entry.Parsed.LaterVersion {
+			continue
+		}
+		sid := r.Entry.Parsed.Entry.SessionID
+		if sid == "" || !runner.BareName(r.DispatchID) {
+			continue
+		}
+		if _, ok := out[sid]; !ok {
+			out[sid] = r.DispatchID
+		}
+	}
+	return out
 }
 
 // observerTrees reads removal's reading of every session a pass asks about.

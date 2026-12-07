@@ -204,8 +204,19 @@ Key assumptions:
 #### Chosen: Runner sources in a fixed order, removal's quiet tree for every gone-process class, one mapping to the koto states
 
 The watcher observes only sessions niwa dispatched: the watched markers,
-backfilled on start from each registered workspace's session mappings whose
-origin is dispatch. Other sessions on the host, `niwa watch` reviews among
+filled in on start from each registered workspace's session mappings whose
+origin is dispatch. That fill-in is `observe.Config.FillIn`, which package
+`cli` supplies as `observerFillIn`: `Run` calls it once, after it holds the
+lifetime lock and before its first pass, with one runner listing read under
+a short deadline. It returns a marker for each mapping with origin dispatch
+whose instance directory exists inside its workspace root and whose session
+has a row in that listing (a done job with no process left excepted), with
+the mapping's creation time and the dispatch id from the workspace's lineage
+entry for the session, or `fill-in` when none names it. `Run` writes each
+one that has no marker yet and leaves an existing marker alone. A listing it
+can't read skips the fill-in, and a mapping that doesn't parse is logged by
+its file and the kind of fault. No other command fills in: the restart check
+reads markers only. Other sessions on the host, `niwa watch` reviews among
 them, are out of its scope: nothing is read or recorded for them
 (Decision 5).
 
@@ -596,8 +607,9 @@ people read and annotate its record.
    the lock. If it's free it spawns `niwa observe run` and prints nothing
    more; if the spawn fails it prints one line and the dispatch still
    succeeds.
-2. The watcher takes the lock, backfills markers from registered workspaces'
-   dispatch mappings, reads the runner version, and runs a pass at once.
+2. The watcher takes the lock, reads the runner version, fills in markers
+   from registered workspaces' dispatch mappings (`FillIn`, one listing),
+   and runs a pass at once.
 3. Each pass: one listing read; one process listing when any session needs a
    tree verdict; per session, the readings from Decision 2; full session
    lines for changes and one pass line; markers removed for finished or gone.
