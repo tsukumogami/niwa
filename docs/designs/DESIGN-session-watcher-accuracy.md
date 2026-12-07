@@ -492,7 +492,32 @@ Deliverables:
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+**Permissions.** The observer stays observe-only and gains no permission. It
+reads local files the user owns, writes markers only in its own private
+directory (`~/.niwa/observer/watched/`, checked as today), starts no new
+program and makes no network call. The import guard and the runner's exec
+allowlist are unchanged, and their tests pin that. Nothing is written to a
+session's instance, no input is sent to a session, and no process is
+signalled.
+
+**Inputs from other code.** The new reads (session mappings, lineage entries,
+the workspace registry, transcript sizes and pending tool calls) come from
+files other niwa and runner code write. A filled-in marker passes the same
+validation a dispatch's marker does (bare-name ids, absolute and clean paths)
+before it is written. The transcript path is derived as today, through
+`sessionattach.TranscriptPath`, not taken from the mapping. Pending calls come
+from a bounded tail read. A mapping that doesn't parse is skipped and logged
+once. No dependency is added and nothing is downloaded.
+
+**Data exposure.** The record carries less than before: sessions niwa didn't
+dispatch, including a person's own interactive sessions, are no longer read
+into it. The new reads keep only a size and a pending yes or no; no
+transcript, question or need text reaches the record or the log, and log lines
+name a failure kind, not file contents.
+
+**Residual risk.** A corrupted or hand-edited mapping can at worst add a
+marker for a session, which is then classed and let go like any other. It
+cannot make the observer act on a session.
 
 ## Consequences
 
