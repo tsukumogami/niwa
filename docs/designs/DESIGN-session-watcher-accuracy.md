@@ -45,8 +45,9 @@ transcript larger than at the previous pass). Both present means the session
 is working and is not flagged; no growth means a real prompt, flagged; growth
 with no pending call, an unreadable transcript, or no earlier size to compare
 against means can't tell, each with its own reason. To make the first pass
-after a session reaches a prompt decidable, the observer has to record every
-watched session's transcript size on every pass, not only on prompt rows. The
+after a session reaches a prompt decidable, the observer has to record the
+transcript size of every watched session with a live row on every pass, not
+only on prompt rows. The
 transcript is read today only for stopped sessions, through
 `Config.Transcript`; `sources.ReadPendingCalls` already finds pending calls
 but only the retask guard calls it.
@@ -161,8 +162,14 @@ compares it with the map, giving a growth value: grew, same, first (no earlier
 size) or unreadable. For a row whose waiting-for text is "permission prompt",
 the pass also calls `sources.ReadPendingCalls` on the same path, giving a
 pending value: yes, no or unreadable. Both go on the `Snapshot`, and
-`running()` applies R1's table. The size map moves only when the pass is
-recorded, as `last` does, so a failed write doesn't eat a comparison.
+`running()` applies R1's table, which this design takes as written from the
+PRD: pending yes and growth grew is working, unflagged; growth same is waiting
+on a permission prompt, flagged; growth grew with pending no is can't tell
+(listing and transcript disagree); pending or growth unreadable is can't tell
+(transcript unreadable); growth first is can't tell (no earlier transcript
+size). The last two take precedence. The size map moves only when the pass is
+recorded, as `last` does, so a failed write doesn't eat a comparison, and a
+session's entry is dropped when its marker is removed.
 
 #### Alternatives Considered
 
@@ -237,11 +244,20 @@ Key assumptions:
 `observe.Config` gains
 `FillIn func(ctx context.Context, listing runner.Listing) ([]Marker, []error)`.
 `Run` calls it once, after it holds the lifetime lock and before its first
-pass, with one runner listing. Package `cli` supplies it: it lists the
+pass, with one runner listing; when that listing can't be read, `Run` skips
+the fill-in, logs it once, and the restarted observer's next start tries
+again. Package `cli` supplies it: it lists the
 registered workspaces, skips a root that no longer exists, reads each root's
 `.niwa/sessions/` mappings, keeps those with origin `dispatch` whose instance
 directory exists and whose session the listing holds a row for, and returns
-each as a `Marker`. A mapping that doesn't parse comes back as an error. `Run`
+each as a `Marker`: `SessionID` from the mapping's session id, `Instance`
+from its instance path, `WorkspaceRoot` from the registered root,
+`DispatchedAt` from its creation time, and `DispatchID` from the lineage
+entry (or `fill-in`). An instance path outside its workspace root is
+skipped. A mapping that doesn't parse comes back as an error naming the file
+and the kind of fault, never its content. The start-up reads run under a
+short context deadline, so a registered root on a hung mount can't stall the
+observer. `Run`
 writes each returned marker with `WriteMarker` unless a marker for that
 session id already exists, and logs each error once. From the first pass on,
 the pass is unchanged: everything it watches is a marker.
@@ -283,7 +299,9 @@ Key assumptions:
 reports it doesn't exist, and maps a process-listing error to a kind:
 `missing` (the program can't be found), `denied` (permission) or `failed`
 (anything else). In `Classify`, an unreadable tree is read as quiet when
-`InstanceGone` is set and the session has no live row; every check after that
+`InstanceGone` is set and the session has no live row (a row with a pid and
+a status, as `live()` defines it; a stopped row is not live); every check
+after that
 (liveness, daemon log, transcript end) still runs. The watcher keeps a set of
 kinds it has logged and writes each new kind once; the session-listing failure
 line, logged on every pass today, goes under the same rule.
@@ -323,8 +341,8 @@ own sessions. Rejected.
 ## Decision Outcome
 
 The five decisions change four places, and the pass keeps its shape. At start,
-`Run` takes the lock, asks `cli` for the live dispatched sessions it has no
-marker for, and writes markers for them (Decision 3), so the rest of the
+`Run` takes the lock, asks `cli` for the live dispatched sessions, and writes
+a marker for each one that has none (Decision 3), so the rest of the
 observer still works from markers alone and the restart check that every
 command runs needs no change. Each pass then reads, beside what it reads
 today, each marked session's transcript size and, for a permission-prompt row,
@@ -363,7 +381,8 @@ step writes markers for sessions that lack them, and one path is removed.
     growth value; for a permission-prompt row, reads pending calls; reads
     `Ask` for every live row; logs a tree reading's `ListFailure` and the
     session-listing failure once per kind; moves `sizes` with `last` after a
-    recorded pass. Drops `readOthers` and the others loop.
+    recorded pass, dropping a session's size when its marker is removed.
+    Drops `readOthers` and the others loop.
 - `internal/observe/classify.go`
   - `Snapshot`: adds `Growth` and `Pending`; drops `Unwatched`.
   - `TreeReading`: adds `InstanceGone` and `ListFailure`.
@@ -506,8 +525,11 @@ files other niwa and runner code write. A filled-in marker passes the same
 validation a dispatch's marker does (bare-name ids, absolute and clean paths)
 before it is written. The transcript path is derived as today, through
 `sessionattach.TranscriptPath`, not taken from the mapping. Pending calls come
-from a bounded tail read. A mapping that doesn't parse is skipped and logged
-once. No dependency is added and nothing is downloaded.
+from a tail read bounded at 64 KiB (`sources.TailBytes`). A filled-in
+marker's instance path must sit under its registered workspace root, or it is
+skipped. A mapping that doesn't parse is skipped and logged once, naming the
+file and the fault's kind, never its content. Start-up reads run under a
+short deadline, so a hung mount can't stall the observer. No dependency is added and nothing is downloaded.
 
 **Data exposure.** The record carries less than before: sessions niwa didn't
 dispatch, including a person's own interactive sessions, are no longer read
@@ -517,7 +539,10 @@ name a failure kind, not file contents.
 
 **Residual risk.** A corrupted or hand-edited mapping can at worst add a
 marker for a session, which is then classed and let go like any other. It
-cannot make the observer act on a session.
+cannot make the observer act on a session. An instance directory that is
+missing only for a while (an unmounted volume) with no live runner row is
+recorded gone and its marker removed, so the record loses that session; no
+session is affected.
 
 ## Consequences
 
