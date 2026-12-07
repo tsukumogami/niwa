@@ -885,6 +885,25 @@ Deliverables:
 The shirabe routine is a separate later change in shirabe and isn't a phase
 here.
 
+### Open items for implementation
+
+Three details were left for the implementing change to settle. None of them
+changes a decision above.
+
+- **The systemd proof must not block.** `systemctl --user start` on a oneshot
+  service waits until the pass ends, and the unit sets no timeout, so install
+  can't hold to its 90-second wait or take the "still running, arm anyway"
+  branch. The proof should use `systemctl --user start --no-block` and then
+  wait on the outcome record, or bound the wait some other way. Phase 4.
+- **Which step writes the unit files.** Install step 5 says it writes them,
+  and the driver interface says `load` writes and loads them. Pick one owner:
+  either step 5 writes the record only and `load` writes the units, or `load`
+  only loads what step 5 wrote. Phase 4.
+- **How install spots a fresh outcome record.** A re-install can find a
+  `watch-status.json` left by an earlier pass. Install should note the time
+  just before the proof starts and accept only a record whose `last_start` is
+  at or after it. Phase 4.
+
 ## Security Considerations
 
 Scheduling runs the existing pass unattended, as the developer, from units in
