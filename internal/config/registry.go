@@ -494,8 +494,9 @@ func SaveGlobalConfig(cfg *GlobalConfig) error {
 // a key written by a newer niwa, or one of the [global] settings that has no
 // setter at all (dispatch_model, remote_control_on_dispatch,
 // keep_alive_on_dispatch, accept_session_messages_on_dispatch), whose
-// documented way to use them is to hand-edit this file. A developer who hand-edits with a comment explaining why loses it to an
-// unrelated `niwa config set`.
+// documented way to use them is to hand-edit this file. A developer who
+// hand-edits with a comment explaining why loses it to an unrelated
+// `niwa config set`.
 //
 // It predates any one caller and affects all of them, and fixing it means
 // editing the TOML tree in place rather than round-tripping a struct -- a

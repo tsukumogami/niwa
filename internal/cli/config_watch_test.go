@@ -27,7 +27,7 @@ func runConfigWatch(t *testing.T, run func(*cobra.Command, []string) error, args
 	return out.String(), err
 }
 
-// writeHostConfig seeds ~/.config/niwa/config.toml under a fresh
+// seedWatchHostConfig seeds ~/.config/niwa/config.toml under a fresh
 // XDG_CONFIG_HOME and returns its path.
 func seedWatchHostConfig(t *testing.T, body string) string {
 	t.Helper()
@@ -57,7 +57,7 @@ func loadWatchHostConfig(t *testing.T) *config.GlobalConfig {
 	return gc
 }
 
-// readOrEmpty reads a file, returning "" when it doesn't exist, so a test can
+// readWatchHostConfig reads a file, returning "" when it doesn't exist, so a test can
 // compare the before and after of a refused write.
 func readWatchHostConfig(t *testing.T, path string) string {
 	t.Helper()

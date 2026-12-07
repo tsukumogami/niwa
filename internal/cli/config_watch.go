@@ -135,6 +135,9 @@ var configUnsetWatchMaxStagedCmd = &cobra.Command{
 	Long:    fmt.Sprintf(`Remove [global].watch_max_staged from your personal niwa config. A pass then uses the default cap of %d.`, watch.DefaultMaxStaged),
 	Args:    cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		// The TOML encoder writes an int's zero value whatever omitempty
+		// says, so the file keeps watch_max_staged = 0 after this. A pass
+		// reads 0 as the default, which is what unset means.
 		return unsetGlobalWatchKey(cmd, "watch_max_staged", fmt.Sprintf("the default of %d", watch.DefaultMaxStaged),
 			func(g *config.GlobalSettings) bool { return g.WatchMaxStaged != 0 },
 			func(g *config.GlobalSettings) { g.WatchMaxStaged = 0 })
