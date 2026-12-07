@@ -121,7 +121,7 @@ shirabe guard change that is out of this repository.
 
 ### Decision 1: The wake record
 
-Delegated to /decision.
+Delegated to /decision (its report is kept in the design run; the substance is carried here in full).
 
 Every wake niwa delivers passes through one point, `retaskCore`'s step 8,
 where `resumeWakeDeliverer.Deliver` runs `claude --bg --resume <sid> -- <task>`.
@@ -156,25 +156,33 @@ final re-read and before `Deliver`; a failed write refuses the retask and
 leaves the worker stopped, as a failed stop note does today. In step 9, after
 the wake is confirmed, niwa reads the transcript tail for up to 3 seconds for
 the first user line with the session's id and a timestamp in the window, and
-pins its prompt id; with none it marks the entry `unpinned`, and the observer
-may pin it on a later pass while the window is open. Dispatch writes an empty
+pins its prompt id; with none it marks the entry `unpinned`. Only retask writes
+the file, always under the instance lock; nothing pins an entry later.
+Session ids are checked against the runner's id grammar before they form a
+path. Dispatch writes an empty
 file (`wakes: []`) for every session it starts, so a missing file means
 "refuse", never "never woken".
 
 The location reaches readers through `NIWA_WAKE_DIR`, set in the dispatch
 settings env and launch env exactly as `NIWA_DISPATCH_MODE` is, recorded in
 the launch record, and set again on every wake's process environment from the
-record. Variable unset means the contract doesn't apply to that session.
+record. Because every wake builds its environment from the launch record, a
+session dispatched with the variable keeps it on every wake. Variable unset
+means the session predates the contract, which the observer treats as a
+reason not to act (`no-wake-record`).
 Variable set and the file missing, unreadable, over 64 KiB or of the wrong
 schema means a reader refuses.
 
 The two readers apply opposite safe directions. The guard treats a turn as
 niwa's, and refuses a question in it, if its prompt id matches an entry or its
-turn-start time falls in any entry's window `[sent_at - 2s, sent_at + 27s]`
-(20 seconds of verify, 3 of pinning, 2 of slack each side), pinned or not.
-Last person activity counts a turn as niwa's only on an exact prompt-id match;
-a turn inside the window of a not-yet-pinned entry is unreadable; once that
-window closes without a pin, the turn counts as a person's. The file keeps at
+turn-start time falls in any entry's window `[sent_at - 2s, sent_at + 25s]`
+(2 seconds of slack before; 20 of verify, 3 of pinning and 2 of slack after),
+pinned or not. Last person activity counts a turn as niwa's on an exact
+prompt-id match. A turn inside the window of an `unpinned` entry is read
+toward safety for each use: it counts as person activity for the
+`person-active` check (the dialog is left), and it never resets the attempt
+count, so a wake that failed to pin can't open the person window for a worker
+nor lift its attempt cap. The file keeps at
 most 16 entries and drops entries older than 14 days, pruned only by a writer
 under the lock; `niwa reap` removes it next to the hold.
 
@@ -216,10 +224,24 @@ The watcher starts one actor goroutine when `Config.Unstick` is set. A pass
 that decides `act` puts the session on the actor's queue (one slot per
 session, so a session is never acted on twice at once) and returns; the actor
 calls `Config.Unstick`, and its outcome comes back on a channel the next pass
-drains into the state store and a decision line. The only acting code is the
-function value `internal/cli/observe.go` puts in `Config.Unstick`; `observe`
-imports nothing new. With `Unstick` nil, as in every record-only build and in
-the observer's own tests, no actor starts and `act` is never reachable.
+drains into the state store and a decision line. The pass is the state
+store's only writer: before it enqueues, it writes `in_flight` (the act's
+start time) to the session's state file, and when it drains the outcome it
+writes the attempt or the pending wake. A restart that finds `in_flight` with
+no outcome reads the session: stopped means a pending wake, running means the
+outcome was lost and the line is `cant-tell`, `outcome-lost`, with no attempt
+counted. The queue itself isn't kept; on shutdown the context is cancelled,
+retask returns early with the worker stopped, and the next start finds
+`in_flight`. Acts run in queue order, each bounded by retask's own timeouts,
+and a host-wide rate limit (below) keeps one stalling session from taking
+every slot.
+
+The only acting code is the function value `internal/cli/observe.go` puts in
+`Config.Unstick`; `observe` imports nothing new. The decision table takes a
+`canAct` input, true only when `Config.Unstick` is set and the host is armed;
+with it false, the table's last row is `would-act`, never `act`. With
+`Unstick` nil, as in every record-only build and in the observer's own tests,
+no actor starts and `act` is never reachable.
 
 #### Alternatives Considered
 
@@ -243,22 +265,34 @@ acted on and its question dialog left.
 
 Key assumptions:
 
-- The set of question tools is the one the observer's question-dialog class
-  already recognizes.
+- The runner's built-in tools that never ask a person are a fixed, known set
+  niwa can list.
 
 #### Chosen: a third caller kind with the CLI's checks and a narrow hold admission
 
-`retaskCallerObserve` joins `Accepts`, runs `checkOptionsAndPolicy` and
+`retaskCallerObserve` joins `resumeWakeDeliverer.Accepts`
+(`internal/cli/retask_deliver.go`), runs `checkOptionsAndPolicy` and
 `checkAfterWake` like the CLI (so a woken session can never carry other
 options), and names the lock holder `observe`. The host-mode step of
 `resolveWorkerTarget` moves into a helper both paths call. The fixed message
-from the PRD is a constant checked once by `checkRetaskPrompt` in a test. A new
-caller field, `AdmitHeldPrompt`, set only by the observer for a permission
-prompt, lets a readable hold pass both hold checks when every pending call
-read before the stop, and again after it, is a non-question tool. An
-unreadable hold, or any question tool among the pending calls, still refuses
-`held-for-person`. The CLI and watch never set it, so the refusal is
-unchanged for them.
+from the PRD is a constant checked once by `checkRetaskPrompt` in a test.
+
+Two hooks join `retaskCaller`. `PreStop` runs after classification and before
+the stop (the CLI's option check moves into it for the `cli` kind, unchanged
+in effect). `PreDeliver` runs after step 7's final re-read and immediately
+before the wake entry is written, so the observer's last re-read of the facts
+falls between the stop and the wake. A refusal from either is a `cant-tell`
+or `leave` with the reason word the hook returns.
+
+A new caller field, `AdmitHeldPrompt`, set only by the observer for a
+permission prompt, lets a readable hold pass both hold checks when every
+pending call read before the stop, and again after it, names a tool on an
+allow-list of built-in tools that never ask a person (shell, file edit and
+write, file read and search, web fetch). A question tool, a tool from an MCP
+server, or any name not on the list refuses `held-for-person`, as does an
+unreadable hold. The CLI and watch never set it, so the refusal is unchanged
+for them. When the CLI or `niwa watch` already holds the instance lock, the
+observer's retask refuses `concurrency` and the line is `cant-tell`.
 
 #### Alternatives Considered
 
@@ -276,16 +310,34 @@ Resolved inline.
 
 Per-session state lives in `~/.niwa/observer/unstick/<sid>.json` (schema
 `niwa.observe.unstick/v1`: dialog class, `first_seen`, `attempts`,
-`last_attempt`, `pending_wake`, `updated`), written with private modes and
-atomic rename. An unreadable file is the unreadable-fact path; a missing one
-means no history. Files go when the session's marker or instance does, and
-with the record's 30-day bound.
+`last_attempt`, `in_flight`, `pending_wake` with the stop's time and the
+transcript's last turn id, `updated`), written with private modes and atomic
+rename. An unreadable file is the unreadable-fact path; a missing one means no
+history. Files go when the session's marker or instance does, and with the
+record's 30-day bound.
+
+A pending wake is finished only while the session is still stopped on the
+turn the stop recorded; a session that moved on clears it with a `cant-tell`
+line naming `wake-stale`. A pending wake older than 24 hours is dropped the
+same way, leaving the session stopped for a person.
 
 The gate is `~/.niwa/observer/armed` (schema `niwa.observe.armed/v1`:
-`armed_at` and the summary it passed), written by `niwa observe arm`, which
-runs `observe.ReadSummary` once and refuses with each failing condition named,
-and removed by `niwa observe disarm`. Every pass stats it, so either command
-takes effect on the next pass and survives restarts.
+`armed_at`, the summary it passed, and `guard_ack`), written by `niwa observe
+arm`, which runs `observe.ReadSummary` once and refuses with each failing
+condition named. `arm` also refuses unless given
+`--guard-reads-wake-record`, the person's statement that the shirabe guard on
+this host reads the wake record; that's recorded as `guard_ack`.
+`niwa observe disarm` removes the marker. Every pass reads and parses it: a
+marker that doesn't parse, has another schema, or lacks `guard_ack` is
+unarmed. Once a day the pass runs `ReadSummary` again; if a condition has
+stopped holding, it removes the marker itself and writes a `decision` line
+with `disarmed` and the failing condition, so a regressing record turns
+acting off without a person.
+
+Two limits sit above the table. A session gets at most 6 delivered wakes in
+any 24 hours, however often its count resets (reason word `daily-limit`), and
+the host gets at most 12 acts an hour across all sessions (`host-limit`).
+Both are `leave` rows checked after the attempt limit.
 
 Decision lines are a new record kind, `decision`. The record's reader already
 skips kinds it doesn't know, so `log`, `summary` and the stop count are
@@ -351,7 +403,7 @@ pass (internal/observe)                         actor goroutine
   classify -> standing on a dialog?               Config.Unstick (cli)
   Config.Facts (cli) + unstick store + armed  ->    retaskCore, kind observe
   decision table -> decision line                    PreStop: re-read facts
-  act? enqueue -------------------------------->     PreWake: re-read facts
+  act? enqueue -------------------------------->     PreDeliver: re-read facts
   drain outcomes <------------------------------     step 8: wake entry, Deliver
                                                      step 9: verify, pin prompt id
 ```
@@ -367,7 +419,8 @@ pass (internal/observe)                         actor goroutine
   (restarted when the class changes), the attempt count and its reset rules,
   and the pending wake.
 - **`internal/observe/actor.go`**: the queue, the single actor and the outcome
-  channel; started only when `Config.Unstick` is set.
+  channel; started only when `Config.Unstick` is set. The pass alone writes
+  the state store, marking `in_flight` before it enqueues.
 - **`internal/observe/record.go`**: the `decision` line kind
   `{t, kind: "decision", session, class, decision, reason, attempts, outcome}`.
 - **`internal/cli/observe.go`**: fills `Config.Facts` and `Config.Unstick`,
@@ -375,7 +428,7 @@ pass (internal/observe)                         actor goroutine
 - **`internal/cli/observe_unstick.go`**: the `Unstick` implementation: builds
   the worker view, resolves host mode through the shared helper, and calls
   `retaskCore` with kind `observe`, the fixed message, `AdmitHeldPrompt` for a
-  permission prompt, and `PreStop`/`PreWake` hooks that re-read the facts and
+  permission prompt, and `PreStop`/`PreDeliver` hooks that re-read the facts and
   refuse with the table's reason word.
 - **`internal/workspace/wake.go`**: the wake file's schema, strict reader,
   locked writer, pruning and removal; `internal/cli/retask.go` writes in step
@@ -392,7 +445,7 @@ Unstick func(ctx context.Context, m Marker, req UnstickRequest) UnstickResult
 type SessionFacts struct {
     Mode         Fact[string]    // "interactive" | "auto"
     Wait         Fact[bool]      // held or not
-    LastActivity Fact[time.Time] // zero with OK = none
+    LastPersonActivity Fact[time.Time] // zero with OK = none
 }
 type Fact[T any] struct { Value T; OK bool } // OK false = unreadable
 
@@ -420,13 +473,14 @@ rules and the window) is documented in a new section of
    reads `would-act`. Armed, S is enqueued and the line reads `act` with the
    outcome filled when the actor reports.
 3. The actor's `Unstick` re-reads the facts in `PreStop`; retask stops S,
-   re-reads pending calls, re-reads the facts in `PreWake`, writes the wake
+   re-reads pending calls, re-reads the facts in `PreDeliver`, writes the wake
    entry, delivers the wake, verifies S running under its own id, and pins the
    prompt id.
 4. The next pass drains the outcome: `delivered` increments the attempt
    count; anything else is a `cant-tell` line with retask's state word, and a
    stopped S gets a pending wake that later passes finish after re-checking
-   mode, hold and person activity.
+   mode, hold and person activity and that S is still stopped on the same
+   turn.
 
 ## Implementation Approach
 
@@ -435,74 +489,116 @@ leaves a build that records and never acts.
 
 ### Phase 1: Decision record (record-only)
 
-The decision table, the state store, `Config.Facts` with cli's current
-implementation, the `decision` line kind, and the reason-word list in
-`docs/guides/session-watcher.md` with its test. `Config.Unstick` stays nil.
-Every decision is visible on the record; nothing acts.
+The decision table with its `canAct` input (always false in this phase), the
+state store, `Config.Facts` with cli's current implementation, the `decision`
+line kind, and the full reason-word list, including the words later phases
+first produce (`no-wake-record`, `outcome-lost`, `wake-stale`, `daily-limit`,
+`host-limit`, `disarmed`), in `docs/guides/session-watcher.md` with its test.
+`Config.Unstick` stays nil. Every decision is visible on the record; nothing
+acts.
 
-### Phase 2: The gate (record-only)
-
-`niwa observe arm` and `disarm`, the armed marker, `would-act` versus `act`
-in the table, and the gate's documentation including the shirabe guard
-dependency. Still no acting function.
-
-### Phase 3: The wake record
+### Phase 2: The wake record
 
 `internal/workspace/wake.go`, the step 8 write and step 9 pin in
 `retaskCore` for every caller, the empty file and `NIWA_WAKE_DIR` at
 dispatch, removal at reap, and the contract section in the guide. This changes
 `niwa retask` and `niwa watch` wakes too, and ships before any observer act.
 
+### Phase 3: The gate (record-only)
+
+`niwa observe arm` (with `--guard-reads-wake-record`) and `disarm`, the armed
+marker's strict reader, the daily re-check and automatic disarm, the two rate
+limits, and the gate's documentation, which points at the contract section
+from Phase 2 and names the shirabe dependency. `canAct` still can't be true:
+no acting function exists.
+
 ### Phase 4: The observer caller in retask
 
-`retaskCallerObserve`, the shared host-mode helper, the fixed message
-constant, and `AdmitHeldPrompt`, with retask tests for each refusal path. No
-observer code calls it yet.
+`retaskCallerObserve` in the deliverer's `Accepts`, the shared host-mode
+helper, the `PreStop` and `PreDeliver` hooks, the fixed message constant, and
+`AdmitHeldPrompt` with its allow-list, with retask tests for each refusal
+path. No observer code calls it yet.
 
 ### Phase 5: Acting
 
-The actor goroutine, `Config.Unstick` from cli, the `PreStop`/`PreWake`
-re-reads, pending wakes, and acting only on armed hosts for sessions whose
-launch record carries `NIWA_WAKE_DIR` (a session dispatched before the wake
-record existed gets `cant-tell` with the added reason word `no-wake-record`,
-checked with the unreadable facts). The import guard gains a test that the
-only path to retask is the `Unstick` value.
+The actor goroutine, `Config.Unstick` from cli, `in_flight` and pending wakes
+with their restart handling, and acting only on armed hosts for sessions
+whose launch record carries `NIWA_WAKE_DIR` (a session without it gets
+`cant-tell`, `no-wake-record`, checked with the unreadable facts). The import
+guard gains a test that the only path to retask is the `Unstick` value.
 
 ## Security Considerations
 
-The feature stops and wakes sessions without a person asking, so the risks are
-acting on the wrong session, approving or answering something, starting a
-session with different options, and a worker forging the record that tells
-niwa's turns from a person's.
+The feature stops and wakes sessions without a person asking. Treating the
+worker as a possible adversary, the risks are acting on the wrong session,
+approving or answering something, starting a session with different options,
+a worker forging the record that tells niwa's turns from a person's, a worker
+that keeps stalling to burn unattended turns, and acting before shirabe's
+guard can tell niwa's wake from a person.
 
-Acting on the wrong session is bounded by the gate and the table: nothing
+**Acting on the wrong session** is bounded by the gate and the table: nothing
 acts until a person arms the host against a record that passed the accuracy
 check, every unreadable fact lands on `cant-tell`, and the facts are read
 again just before the stop and between the stop and the wake. Retask's own
 checks (the instance lock, the job entry, the stray-session and busy checks,
 the saved options and host policy) still run, since the observer is a caller
-of the same core with the CLI's checks.
+of the same core with the CLI's checks. Session ids are checked against the
+runner's grammar before they form a file path.
 
-Nothing is approved or answered: retask declines every open call and the
-observer passes no approval to the runner. A woken session keeps its options
-because the wake carries no flags and the drift check after the wake stops a
-session that came back different. A copy the runner starts is removed.
+**Nothing is approved or answered.** Retask declines every open call and the
+observer passes no approval to the runner. The fixed message (a constant; no
+session-written text reaches the wake) tells the agent nothing was approved
+and not to retry the declined call or reach the same result another way.
+A woken session keeps its options because the wake carries no flags and the
+drift check after the wake stops a session that came back different. A copy
+the runner starts is removed.
 
-The wake file is a trust boundary. A worker that could write it could mark
-its own turns as niwa's (making the guard refuse more, which is safe) or
-delete it (making readers refuse, also safe), but it couldn't make a turn
-count as a person's, because readers refuse on a missing or malformed file. It
-lives in the workspace root's launch store, which a worker's sandbox doesn't
-let it write; file modes don't protect it against the same user, so the
-protection is the sandbox's, as it already is for the hold. The file holds
-session ids, times and prompt ids, never message text or credentials. The
-state store and armed marker live under `~/.niwa/observer/` with the record's
-private modes.
+**The wake file is a trust boundary.** A worker that could write it could add
+entries (making the guard refuse more, which is safe) or delete or corrupt it
+(readers refuse, also safe). But a worker that could write a valid file with
+an entry removed would make niwa's woken turn look typed, so the guard would
+allow a question and niwa would count the turn as person activity. The only
+protection against that is the worker's sandbox denying writes to the
+workspace root's launch store, which already protects the hold. File modes
+don't help against the same user. This residual risk is accepted and
+escalated: the design relies on the sandbox for the wake file exactly as niwa
+does today for holds and launch records, and the ephemeral-instance guide's
+deny list already covers the root's `.niwa-launch/`. The file holds session
+ids, times and prompt ids, never message text or credentials.
+
+**Unattended spend.** A worker that stalls, ends a turn cleanly and stalls
+again would reset its count each cycle. The per-session limit of 6 wakes in
+24 hours and the host limit of 12 acts an hour cap the stops, wakes and model
+turns the observer can cause, whatever the resets. An `unpinned` wake never
+resets the count, so a failed pin can't lift the cap either.
+
+**A person at the dialog.** The observer can't see someone looking at a
+dialog they haven't answered yet; only person activity the parallel work
+reports holds it back. The 10-minute dialog window and 30-minute person
+window narrow this, and the hold remains the way a person keeps a question
+for themselves.
+
+**The gate's integrity.** The armed marker is parsed, not stat'ed; a marker
+lacking the guard acknowledgement is unarmed. The accuracy condition is
+re-checked daily and acting turns itself off when it stops holding. The
+record and marker live under `~/.niwa/observer/` with private modes, in the
+same place the observer already writes and the same deny list covers.
+
+**Acting before shirabe's guard reads the wake record** is the largest
+remaining risk: a woken worker could open a question and the guard would let
+it through as a typed turn. `niwa observe arm` refuses without
+`--guard-reads-wake-record`, so arming is an explicit statement about the
+guard, not a missed line of documentation.
+
+**Not applicable.** Nothing is downloaded or run beyond the existing
+`claude --bg --resume` wake, and no new dependency is added. The shirabe
+change is a consumer of a file niwa writes; it reads niwa's file and trusts
+nothing in it beyond ids and times, so it adds no path for niwa to run
+shirabe code or the reverse.
 
 `AdmitHeldPrompt` narrows a refusal: only the observer sets it, only for a
-permission prompt, only when every pending call is a non-question tool, and an
-unreadable hold still refuses. The fixed message is a constant; no
-session-written text reaches the wake prompt.
+permission prompt, only when every pending call names a tool on the
+allow-list, and an unreadable hold still refuses.
 
 ## Consequences
 
@@ -533,8 +629,9 @@ session-written text reaches the wake prompt.
 - The import guard keeps proving the observer starts no process and signals
   nothing; a new test proves `Config.Unstick` is the only route to retask.
 - The pin waits at most 3 seconds and never fails a delivered wake.
-- The gate's documentation tells a person not to arm a host before the guard
-  change ships.
+- `niwa observe arm` refuses without `--guard-reads-wake-record`, so a host
+  isn't armed before the guard change ships without someone saying it has.
+- The per-session and host limits cap what a stalling worker can cost.
 
 ### Dependency on shirabe
 

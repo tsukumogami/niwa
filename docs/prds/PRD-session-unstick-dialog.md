@@ -108,7 +108,7 @@ treat the next 30 minutes as a person being present.
 
 - As a person who dispatched an auto worker and left, I want a worker standing
   on a permission prompt to be woken past it once the prompt has stood 10
-  minutes with nobody there, so that the task carries on another way and the
+  minutes with nobody there, so that the task carries on without it and the
   flagged command is never run on my behalf.
 - As the same person, I want a worker that asked a question nobody answered to
   continue without the question being answered for anyone.
@@ -217,7 +217,8 @@ treat the next 30 minutes as a person being present.
   session: stop it, wake it in place, and decline every open call, with this
   fixed message after retask's decline block: "niwa's observer stopped this
   session because a dialog stood with nobody there to answer it. Nothing was
-  approved and no question was answered. Carry on your task another way, or
+  approved and no question was answered. Don't retry the declined call or
+  reach its result another way; carry on with work that doesn't need it, or
   end your turn if you can't." No other mechanism moves the session.
 - **R11.** Immediately before the stop, the observer reads the facts again and
   goes ahead only if the table still gives `act`. After the stop and before the
