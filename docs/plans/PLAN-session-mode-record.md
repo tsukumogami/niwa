@@ -1,0 +1,106 @@
+---
+schema: plan/v2
+status: Active
+execution_mode: single-pr
+split_mode_source: none
+tracking_level: none
+upstream: docs/designs/DESIGN-session-mode-record.md
+milestone: "Session mode record"
+step_count: 7
+---
+
+# PLAN: session-mode-record
+
+## Status
+
+Active
+
+## Scope Summary
+
+For every session started with `niwa dispatch`, niwa records the current mode
+(interactive or auto), which a person can switch from outside and the agent
+can switch to interactive only in a turn a person typed. It shows the
+session's existing wait hold, and works out when a person last typed in the
+session without ever counting niwa's own prompts. `niwa sessions <target>`
+shows all three in one place, and the session list carries the mode and the
+activity for every dispatched session.
+
+## Decomposition Strategy
+
+Walking skeleton. Step 1 crosses the new `niwa mode set` command, the
+session-state file in the launch store and the facts read `niwa sessions
+<target>`, on one real dispatched session, so the store and the facts
+document are proven before anything reads a transcript. Step 2 adds the
+label-only transcript scan behind the facts' activity, and captures the
+live labels the rest of the plan depends on. Later steps keep niwa's own
+prompts out of activity, let the agent switch in a person's turn, add the
+list members, carry the record through stop, resume, reap and destroy, and
+keep long transcripts readable through a checkpoint.
+
+## Steps
+
+### Step 1: a person switches a dispatched session's mode from outside and niwa sessions <target> shows it
+
+**Goal**: A person can run `niwa mode set <interactive|auto> --session <id>` against a real dispatched session and then read `niwa sessions <id> [--json]` to see the recorded mode, who set it and how, the session's wait, and an activity that reads unknown. This crosses the new `niwa mode set` command, the session-state file in the launch store, and the facts read, on one dispatched session.
+
+**Acceptance Criteria**:
+
+- [ ] Right after `niwa dispatch`, `niwa sessions <id> --json` prints a document with `"schema": "niwa.session.facts/v1"`, `mode.value` equal to the launch record's dispatch mode and `mode.set_by` equal to `dispatch`, and exits 0.
+- [ ] `niwa mode set interactive --session <id>` exits 0 and prints a `niwa.mode/v1` document with `mode` `interactive`, `set_by` `person`, `via` `outside`, a `set_at` time and `changed` true. A following `niwa sessions <id> --json` shows `mode.set_by` `person` and `mode.via` `outside`; the plain `niwa sessions <id>` text shows the same mode, who set it and how.
+- [ ] Repeating the same switch exits 0 and prints `changed` false, and the mode's `set_at` in `niwa sessions <id> --json` is the same as before the repeat. `niwa mode set auto --session <id>` afterwards prints `changed` true.
+- [ ] The state file the switch created sits in the launch store with mode 0600 (`ls -l` shows `-rw-------`) in a directory with mode 0700, and nothing in the `niwa mode set` or `niwa sessions` output prints its contents.
+- [ ] `niwa mode set interactive --session <id>` on a session that was not dispatched (for example a watch review session) is refused with reason `not-dispatched`, and `niwa mode set interactive --session no-such-id` is refused with reason `unknown-target`. Both exit non-zero and neither creates a state file.
+- [ ] `niwa sessions <id> --json` for a session dispatched before any switch and with no state file shows `wait` as `null` or the hold's reason and `set_at` when the session holds, and `activity` as `{"state": "unknown", "reason": "no-transcript"}`. A session whose launch record carries no dispatch mode shows `mode.value` `interactive` with `set_by` `not-recorded` and a `reason`.
+- [ ] After the state file is overwritten with invalid content, `niwa sessions <id> --json` still exits 0 and shows `"mode": {"unreadable": true}`, and `niwa sessions` (the listing) still prints every other row. The next `niwa mode set` succeeds, leaves the bad file beside the new one as `<id>.json.unreadable`, and the facts read shows the new mode.
+- [ ] After a switch, the session's launch record and saved settings are byte-for-byte what they were before it (`cmp` against copies taken beforehand shows no difference), and `niwa resume <id>` and `niwa retask <id>` still accept the session rather than refusing it as changed.
+
+**Check**: In a scratch workspace, run `niwa dispatch "say hi" --name mode-check --detach`, note the session id and copy the launch record and saved settings aside. Run `niwa sessions <id> --json` and see `set_by` `dispatch`. Run `niwa mode set interactive --session <id>` and see `changed` true, then `niwa sessions <id> --json` and see `set_by` `person`, `via` `outside` and `activity.reason` `no-transcript`. Run the same switch again and see `changed` false. Run `ls -l` on the state file and see `-rw-------`, and `cmp` the launch record and settings against the copies. Corrupt the state file, run `niwa sessions <id> --json` and `niwa sessions`, and see `unreadable` with exit 0 and the listing intact. Then run `niwa mode set interactive --session <id-of-a-review-session>` and see `not-dispatched`, and `niwa mode set auto --session nope` and see `unknown-target`. Add Go tests for the same flow under `internal/cli` and `internal/workspace`, and run `go test ./internal/...`.
+
+**Dependencies**: None
+
+**Files**: `internal/workspace/session_state.go`, `internal/cli/mode.go`, `internal/cli/session_facts.go`, `internal/cli/sessions_cmd.go`, `internal/clidoc`
+
+### Step 2: niwa sessions <target> shows when a person last typed in the session
+
+**Goal**: `niwa sessions <target>` and its `--json` form report when a person last typed in a dispatched Claude session, read from the transcript's origin labels alone, instead of the unknown/no-transcript stub Step 1 left. The step also captures, from live sessions, the labels Claude Code writes for a keep-alive self-wake and for Remote Control typing, and measures the delay between a wake and its transcript entry. If a self-wake cannot be told apart from typing, the step stops and raises the gap instead of shipping.
+
+**Acceptance Criteria**:
+
+- [ ] After a person types a prompt into a dispatched Claude session, `niwa sessions <id> --json` prints `activity.state` as `at` with `activity.at` equal to that turn's timestamp, and the text form shows the same time.
+- [ ] A session whose transcript holds only the dispatch prompt (the opening turn) prints `activity.state` as `none`, and turns labelled as anything other than human (messages from other sessions, task notifications, the agent's own turns, sidechain turns) do not move it off `none`.
+- [ ] A typed prompt containing a known marker string leaves that marker out of stdout, stderr and every file niwa writes during the read, in both text and `--json` output.
+- [ ] A Codex session prints `activity` as `unknown` with reason `agent-unsupported`, and a session with no transcript file prints `unknown` with reason `no-transcript`.
+- [ ] A transcript longer than 8 MiB whose last person turn lies outside the tail prints `unknown` with reason `beyond-read`, while one with a person turn inside the tail still prints `at`. No more than the last 8 MiB is read, and a partial first line of the tail is dropped without error.
+- [ ] A line over 1 MiB is treated as unreadable and never counted as a person's turn. A transcript path that is a symlink, a FIFO or a directory is refused without blocking and prints `unknown`, never `none`.
+- [ ] A human-labelled turn dated more than a minute after the time of the read is ignored, so a transcript with a forged far-future timestamp does not pin `activity.at` ahead.
+- [ ] The fixtures captured from live sessions show the labels for a keep-alive self-wake and for Remote Control typing. A self-wake fixture reads as not a person's, Remote Control typing reads as a person's, and a recorded note gives the measured delay between a wake and its transcript entry. If no field tells a self-wake from typing, the step stops with the gap written up and nothing ships.
+
+**Check**: Start a dispatched session with `niwa dispatch "say hello" --name act-check --detach` and, before typing anything, run `niwa sessions <id> --json`. It must show `activity.state` "none". Type a prompt into the session, for example `reply with the word ok`, run the same command again, and see `activity.state` "at" with `activity.at` equal to that turn's time. Then type a prompt containing the string `MARKER-7f3a91`, run `niwa sessions <id>` and `niwa sessions <id> --json` with output captured, and confirm `grep -c MARKER-7f3a91` over the captured output finds nothing. Run the same read against a Codex session and see `unknown` with `agent-unsupported`, and against a session whose transcript file has been moved away and see `unknown` with `no-transcript`. Run `go test ./internal/activity/... ./internal/cli/...` and see the fixture cases pass: every origin class, the 8 MiB tail, the 1 MiB line, the non-regular files and the future timestamp. Finally open the captured self-wake and Remote Control fixtures and confirm the self-wake reads as not a person's.
+
+**Dependencies**: Step 1
+
+**Files**: `internal/activity/`, `internal/cli/session_facts.go`, `internal/activity/testdata/`
+
+### Step 3: niwa prompts from retask, watch continuation and resume never count as a person
+
+A delivery ledger written by the shared retask core and by resume, claimed by time, keeps niwa-sent prompts out of activity, and a delivery it cannot record is refused with concurrency.
+
+### Step 4: the agent can switch its own session to interactive only in a turn a person typed
+
+Inside a session, niwa mode set acts on that session, refuses another session with session-context, and refuses a switch to interactive outside a person-typed turn with person-turn-required.
+
+### Step 5: niwa sessions lists mode and activity for every dispatched session
+
+Each dispatched row of the session list carries mode and activity, and the text listing shows MODE and ACTIVE columns when any row has a value.
+
+### Step 6: the mode survives stop, resume and re-key and goes away on reap and destroy
+
+A switched mode reads the same after stop, resume and a resume that re-keys the session, the hold moves with it, and reap or destroy removes the record so a later resume reads the dispatched mode.
+
+### Step 7: long transcripts keep a known activity after a writing command
+
+Retask, resume, stop, wait and mode set save an activity checkpoint, so a transcript past 8 MiB reads its last person turn or none instead of unknown beyond-read.
+
+## Implementation Sequence
+
+The steps run in order. Step 6 needs only step 1 and can run beside steps 2 to 5; step 5 needs only step 2 and can run beside steps 3 and 4; step 7 needs step 3. Step 2 stops the plan if a keep-alive self-wake cannot be told apart from typing, which holds steps 3 to 5 and 7.
