@@ -63,14 +63,13 @@ doing the same on their behalf, opens one view of the session and sees whether
 it is interactive or auto and who last changed that, whether it recorded a
 reason to wait and what the reason is, and when a person last typed in it.
 niwa's own wakes never move that last time. A session dispatched before this
-existed reads as interactive with that reason stated, so nothing older is
-misread as unattended, and that default alone doesn't keep the session from
-being cleaned up.
+existed reads as interactive, with the stated reason that its mode was never
+recorded, so nothing older is misread as unattended, and that default alone
+doesn't keep the session from being cleaned up.
 
 The person and the session's own agent can change the mode as the work
-changes, and each change says who made it. An agent can always hand itself
-to auto, but it can only claim a person is present in a turn a person
-actually typed. The facts follow the session through `niwa stop`,
+changes, and each change says who made it. An agent can't talk its way into
+"a person is here" on its own. The facts follow the session through `niwa stop`,
 `niwa resume` and an instance being restored, and they go away with it when
 it is reaped or destroyed.
 
