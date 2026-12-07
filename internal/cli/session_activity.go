@@ -69,3 +69,28 @@ func sessionLedger(root, sessionID string) (times []time.Time, known bool) {
 	}
 	return times, true
 }
+
+// sessionPersonTyped reports whether the turn a command run inside c at now
+// runs in was typed by a person: activity.PersonTyped on c's Claude Code
+// transcript, with the turns the session-state ledger claims taken out. A
+// caller that acts on the answer holds the session's state lock, so the
+// ledger can't change between this read and its write. Anything niwa can't be
+// sure of is false: an agent other than Claude, a transcript that isn't there
+// or can't be read, and a state file that is there but fails its strict read.
+func sessionPersonTyped(c sessionCandidate, now time.Time) bool {
+	if a, err := agent.ParseAgent(c.Agent); err != nil || a != agent.AgentClaude {
+		return false
+	}
+	if c.InstancePath == "" {
+		return false
+	}
+	res, err := activity.Scan(sessionattach.TranscriptPath(userHomeDir(), c.InstancePath, c.SessionID), activity.MaxRead)
+	if err != nil {
+		return false
+	}
+	ledger, known := sessionLedger(c.WorkspaceRoot, c.SessionID)
+	if !known {
+		return false
+	}
+	return activity.PersonTyped(res, now, ledger...)
+}

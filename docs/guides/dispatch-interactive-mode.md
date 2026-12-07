@@ -117,4 +117,7 @@ a new mode in the session's state record in the launch store. It leaves the
 variable, the launch record and the saved settings as they were, so retask and
 resume still accept the worker, and it doesn't wake the session. `niwa
 sessions <target>` shows the mode in force, who set it and how, beside the
-session's wait. Like the mark, the record grants no authority.
+session's wait. Inside a session, `niwa mode set` switches that session's own
+mode: the agent can set `auto` in any turn, and `interactive` only in a turn a
+person typed, which niwa records as the person's change. Like the mark, the
+record grants no authority.

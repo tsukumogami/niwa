@@ -267,10 +267,76 @@ type Activity struct {
 // transcript was read, and unknown (beyond-read) when the turn could sit in
 // the part the read didn't reach.
 func Resolve(res Result, now time.Time, ledger ...time.Time) Activity {
+	turns := candidates(res, now)
+	claimed, ambiguous := claim(turns, ledger)
+	for i := len(turns) - 1; i >= 0; i-- {
+		if claimed[i] {
+			continue
+		}
+		if ambiguous[i] {
+			return Activity{State: StateUnknown, Reason: ReasonAmbiguousClaim}
+		}
+		return Activity{State: StateAt, At: turns[i].at}
+	}
+	if res.Whole {
+		return Activity{State: StateNone}
+	}
+	return Activity{State: StateUnknown, Reason: ReasonBeyondRead}
+}
+
+// PersonTyped reports whether the latest prompt-bearing main-chain user turn
+// a scan found, the turn a command run now is running in, is a person's by
+// the same rule Resolve applies: human-labelled and readable, not the opening
+// turn, not dated past FutureSlack after now, and neither claimed by a ledger
+// entry nor in an ambiguous window. Anything less certain is false: a scan
+// that didn't read the transcript from its start (the claims could reach
+// turns it didn't see), a scan with no turn, and a latest turn that is
+// something else (a self-wake, a message from another session, a task
+// notification, an unreadable line). Tool results and answers to permission
+// prompts carry no origin labels, so they are never the latest turn.
+func PersonTyped(res Result, now time.Time, ledger ...time.Time) bool {
+	if !res.Whole || len(res.Turns) == 0 {
+		return false
+	}
+	last := len(res.Turns) - 1
+	latest := res.Turns[last]
+	if !latest.Readable || !latest.Human {
+		return false
+	}
+	// A turn written later but dated after the latest one leaves which turn
+	// is the latest in doubt.
+	for _, t := range res.Turns[:last] {
+		if t.Readable && t.At.After(latest.At) {
+			return false
+		}
+	}
+	turns := candidates(res, now)
+	claimed, ambiguous := claim(turns, ledger)
+	for i, t := range turns {
+		if t.index == last {
+			return !claimed[i] && !ambiguous[i]
+		}
+	}
+	// The latest turn isn't a candidate: it is the opening turn or dated too
+	// far ahead.
+	return false
+}
+
+// candidate is a turn that would be a person's unless a ledger entry claims
+// it: its time and its index in Result.Turns.
+type candidate struct {
+	at    time.Time
+	index int
+}
+
+// candidates are the scan's readable human-labelled turns, less the opening
+// turn of a whole read and any dated more than FutureSlack after now, in time
+// order.
+func candidates(res Result, now time.Time) []candidate {
 	limit := now.Add(FutureSlack)
-	var turns []time.Time
+	var turns []candidate
 	opening := res.Whole
-	for _, t := range res.Turns {
+	for i, t := range res.Turns {
 		if !t.Readable || !t.Human {
 			continue
 		}
@@ -281,19 +347,27 @@ func Resolve(res Result, now time.Time, ledger ...time.Time) Activity {
 		if t.At.After(limit) {
 			continue
 		}
-		turns = append(turns, t.At)
+		turns = append(turns, candidate{at: t.At, index: i})
 	}
-	sort.SliceStable(turns, func(i, j int) bool { return turns[i].Before(turns[j]) })
+	sort.SliceStable(turns, func(i, j int) bool { return turns[i].at.Before(turns[j].at) })
+	return turns
+}
+
+// claim applies the claiming rule to turns, in time order: each ledger
+// entry, oldest first, claims the first unclaimed turn dated at or after it
+// and no later than ClaimWindow after it, and every turn in a window holding
+// two or more turns is ambiguous.
+func claim(turns []candidate, ledger []time.Time) (claimed, ambiguous []bool) {
 	sends := slices.Clone(ledger)
 	slices.SortFunc(sends, func(a, b time.Time) int { return a.Compare(b) })
 
-	claimed := make([]bool, len(turns))
-	ambiguous := make([]bool, len(turns))
+	claimed = make([]bool, len(turns))
+	ambiguous = make([]bool, len(turns))
 	for _, s := range sends {
 		end := s.Add(ClaimWindow)
 		var in []int
-		for i, at := range turns {
-			if !at.Before(s) && !at.After(end) {
+		for i, t := range turns {
+			if !t.at.Before(s) && !t.at.After(end) {
 				in = append(in, i)
 			}
 		}
@@ -309,18 +383,5 @@ func Resolve(res Result, now time.Time, ledger ...time.Time) Activity {
 			}
 		}
 	}
-
-	for i := len(turns) - 1; i >= 0; i-- {
-		if claimed[i] {
-			continue
-		}
-		if ambiguous[i] {
-			return Activity{State: StateUnknown, Reason: ReasonAmbiguousClaim}
-		}
-		return Activity{State: StateAt, At: turns[i]}
-	}
-	if res.Whole {
-		return Activity{State: StateNone}
-	}
-	return Activity{State: StateUnknown, Reason: ReasonBeyondRead}
+	return claimed, ambiguous
 }

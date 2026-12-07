@@ -289,13 +289,25 @@ func TestModeSetRefusesAWatchReviewSession(t *testing.T) {
 	}
 }
 
-func TestModeSetInsideASessionIsSessionContext(t *testing.T) {
+// Inside a session, --session naming another dispatched session is refused
+// with session-context, for either mode, and neither session's state file is
+// written. The in-session switch of the calling session itself is covered in
+// mode_in_session_test.go.
+func TestModeSetInsideASessionNamingAnotherIsSessionContext(t *testing.T) {
 	f := newModeFixture(t, "auto")
+	f.addOtherDispatched(t)
 	t.Setenv(waitSessionEnv(), modeTestSession)
-	out, err := f.set(t, "interactive", "--session", modeTestSession, "--json")
-	assertModeRefused(t, err, out, clidoc.ReasonSessionContext)
-	if _, err := os.Stat(f.statePath()); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("a refused switch wrote the state file: %v", err)
+	for _, value := range []string{"interactive", "auto"} {
+		for _, target := range []string{modeTestOther, "inst-other"} {
+			out, err := f.set(t, value, "--session", target, "--json")
+			assertModeRefused(t, err, out, clidoc.ReasonSessionContext)
+		}
+	}
+	for _, id := range []string{modeTestSession, modeTestOther} {
+		p := filepath.Join(workspace.SessionStateDir(f.root), id+".json")
+		if _, err := os.Stat(p); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("a refused switch wrote %s: %v", p, err)
+		}
 	}
 }
 

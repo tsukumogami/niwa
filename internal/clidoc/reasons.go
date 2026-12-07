@@ -34,6 +34,10 @@ const (
 // give for a session niwa dispatch didn't start.
 const ReasonNotDispatched = "not-dispatched"
 
+// ReasonPersonTurnRequired is the reason niwa mode set gives inside a session
+// for a switch to interactive in a turn niwa can't tell a person typed.
+const ReasonPersonTurnRequired = "person-turn-required"
+
 // The reasons the host-wide listings and the folder check give. Retask,
 // resume, stop, cleanup and dispatch give ReasonNotInWorkspace too, for the
 // working directory.
@@ -136,7 +140,8 @@ var reasons = []Reason{
 	{ReasonUnboundSession, "CLAUDE_CODE_SESSION_ID is unset, malformed or names no session that niwa dispatch mapped."},
 	{ReasonHasDependants, "Sessions this one dispatched are still listed, so it hands its question up instead of holding."},
 	{ReasonReasonInvalid, "The hold's reason is empty, over 512 bytes, or holds a control, line-break or format character."},
-	{ReasonSessionContext, "niwa wait clear --session or niwa mode set was run inside a session; each is for a person outside one."},
+	{ReasonSessionContext, "niwa wait clear --session was run inside a session, which only a person outside one may do, or niwa mode set inside a session named another session with --session."},
+	{ReasonPersonTurnRequired, "niwa mode set interactive was run inside a session in a turn niwa can't tell a person typed: the latest prompt is niwa's or an observer's, the dispatch prompt, a self-wake, a task notification or a message from another session, sits in an ambiguous window, or the transcript or the state record can't be read in full."},
 
 	// Dispatch.
 	{ReasonDetachRequired, "--json was given without --detach; dispatch created nothing."},
