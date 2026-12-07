@@ -312,7 +312,8 @@ it does today. The preflight runs after the pass lock (Decision 4) is taken,
 and its `gh auth token` call has a 20-second timeout, so a keyring prompt
 nobody can see fails with a named reason instead of hanging the pass. A
 misconfiguration exits 78. The preflight reports `gh`'s error itself; the
-token resolution a hand-run pass uses is unchanged. On Linux, the pass sets
+token resolution a hand-run pass uses is unchanged here, and its habit of
+dropping `gh`'s error is tracked separately in #733. On Linux, the pass sets
 `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` to the user's runtime
 directory and bus when they're unset and the socket exists, so a
 keyring-backed `gh` works from cron while the keyring is unlocked.
@@ -381,14 +382,44 @@ Key assumptions:
 
 #### Chosen: A per-workspace pass lock taken by every `watch --once`, an outcome record, and a failure notice
 
-Right after the workspace root is resolved and before the GitHub poll, every
-`niwa watch --once`, scheduled or hand-run, takes `filelock.TryFileLock` on
-`~/.niwa/locks/w-<hex>.lock`, where the hex is the one `hostdir.WorkspaceKey`
-gives the root. It holds the lock until the command returns. When the lock is
-held, the pass prints one line naming the holder, does nothing else, and exits
-0 as `skipped`. When the holder has run for more than two intervals (one hour
-with no schedule), the line is a warning on stderr and the skip is recorded as
-`blocked`. The lock sits in `~/.niwa/locks`, outside the workspace's `.niwa/`,
+The lock applies to every `niwa watch --once`, whether a timer started it or
+the developer typed it, with or without `--scheduled`. A lock that only
+scheduled passes took would leave the case that matters most uncovered: a
+timer firing while the developer's own hand-run pass is still going, which is
+the normal way the two meet.
+
+Right after the workspace root is resolved and before the GitHub poll, the
+command takes `filelock.TryFileLock` on `~/.niwa/locks/w-<hex>.lock`, where
+the hex is the one `hostdir.WorkspaceKey` gives the root. It holds the lock
+until the command returns.
+
+A pass that finds the lock held doesn't wait. It prints one line on standard
+output and exits 0, recorded as `skipped`:
+
+```
+niwa watch: another pass is running in this workspace (niwa watch --once (pid 4121, started 2026-12-07T10:02:11Z)); skipped
+```
+
+The parenthesized part is the holder line the lock file carries. Exiting
+rather than waiting is the right choice because a pass is level-triggered: the
+holder is already reading the same review requests and staging what they need,
+so a second pass that waited would poll again only to find the work done, and
+anything that arrives after the holder's poll is picked up by the next
+interval. Waiting would also let passes stack up behind a hung one, which is
+the case that most needs to stay visible. Exit 0 keeps a skipped scheduled
+pass from showing as a failed unit, and keeps a hand-run pass that skipped
+from looking like an error in a script; the line itself says what happened.
+
+When the holder has been running for more than two intervals (one hour in a
+workspace with no schedule), the skip goes to standard error as a warning
+instead, still with exit 0, and is recorded as `blocked`, so a hung pass
+doesn't quietly swallow every later interval:
+
+```
+niwa watch: warning: a pass has held this workspace for 3h12m (niwa watch --once (pid 4121, started 2026-12-07T07:02:11Z)); skipped
+```
+
+The lock sits in `~/.niwa/locks`, outside the workspace's `.niwa/`,
 for the reason the instance lock does: a config refresh replaces `.niwa/` and
 would give a held lock a new inode. The primitive closes the descriptor on
 exec, so neither the review session nor an observer the pass restarts inherits
@@ -690,6 +721,12 @@ every pass. This is useful without any scheduling, since it fixes the existing
 race between concurrent hand-run passes, and every later phase depends on the
 record.
 
+This phase lands as its own pull request, ahead of any timer work. It is the
+one that restructures `runWatchOnce` into the wrapper the later phases add to,
+and the lineage work for watch-started sessions (#465) also touches that
+function, so keeping it separate lets the two changes be read side by side. It contains nothing scheduling-specific: no `--scheduled`
+flag, no unit, no install.
+
 Deliverables:
 - `internal/cli/watch.go`: the entry guard, the skip and blocked lines.
 - `internal/watch`: the outcome record type, its atomic writer and reader.
@@ -785,7 +822,10 @@ password, naming the fix. The pass reads its GitHub token at pass time from
 config file), and the Claude daemon keeps reading its own credentials as it
 does today. A scheduled pass never starts a Claude daemon, so the timer's
 narrower environment can't become the environment of the developer's
-interactive sessions.
+interactive sessions. Secret-named variables that a pass's own environment
+carries can still reach a review session through the launch, for hand-run and
+scheduled passes alike; that predates scheduling, and #732 tracks it. This
+design doesn't change the launch.
 
 **What gets logged.** `watch.log` (0600) and the user journal hold repo names,
 pull request numbers, review handles and error lines; no secret goes there. On
