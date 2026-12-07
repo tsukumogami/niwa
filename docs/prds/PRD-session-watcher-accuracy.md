@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   The observer (`niwa observe run`) is meant to show which sessions started
   with `niwa dispatch` are stuck, but its record is wrong in four ways: it
@@ -21,7 +21,7 @@ upstream: docs/briefs/BRIEF-session-watcher-accuracy.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
