@@ -26,8 +26,9 @@ type Snapshot struct {
 	// Daemon is the daemon log's last word on the row's job, read for a row
 	// with no live process and a quiet tree.
 	Daemon sources.DaemonEvent
-	// Ask is whether the job state holds a question open, read for an idle
-	// row with a live process.
+	// Ask is whether the job state holds a question open, read for every
+	// session with a live row. It decides an idle row's class and, for any
+	// live row, sets the waiting-on-a-person flag.
 	Ask sources.Ask
 	// Job is whether the job state says the runner holds the session for a
 	// person, read for every session with a live row.
@@ -197,18 +198,24 @@ var (
 const waitingPermissionPrompt = "permission prompt"
 
 // waitsOnPerson is the waiting-on-a-person rule for one live row and its
-// session's snapshot: the row waits on a permission prompt the transcript
-// confirms, or the job state holds the session for a person. A permission
-// prompt row sets the flag only when promptVerdict reads it waiting on the
-// prompt, so a session working through a tool call, or one the transcript
-// can't decide, isn't flagged on the listing's word alone.
+// session's snapshot: the job state holds a question open (needsAsk), a block
+// record or a stated need, or the row waits on a question dialog, or on a
+// permission prompt the transcript confirms. A permission prompt row sets the
+// flag only when promptVerdict reads it waiting on the prompt, so a session
+// working through a tool call, or one the transcript can't decide, isn't
+// flagged on the listing's word alone. A job state whose state or tempo only
+// reads blocked sets nothing.
 func waitsOnPerson(row runner.Row, s Snapshot) bool {
-	if row.WaitingFor == waitingPermissionPrompt {
-		if class, _ := promptVerdict(s); class == ClassPermissionPrompt {
-			return true
-		}
+	switch {
+	case s.Ask == sources.AskAsked, s.Job.Waits():
+		return true
+	case questionWaits[row.WaitingFor]:
+		return true
+	case row.WaitingFor == waitingPermissionPrompt:
+		class, _ := promptVerdict(s)
+		return class == ClassPermissionPrompt
 	}
-	return s.Job.Waits()
+	return false
 }
 
 // anyWaitsOnPerson is the rule over all of a session's rows: any usable row
@@ -304,16 +311,6 @@ func NeedsPending(rows []runner.Row) bool {
 	return false
 }
 
-// NeedsAsk reports whether a pass uses the job state's needsAsk for a
-// session: one usable idle row with a live process and no waitingFor.
-func NeedsAsk(rows []runner.Row) bool {
-	if len(rows) != 1 {
-		return false
-	}
-	row := rows[0]
-	return !row.Unusable && live(row) && row.Status == statusIdle && row.WaitingFor == ""
-}
-
 // Classify reads one session's snapshot. It is pure: the same snapshot gives
 // the same reading, and it reads nothing else.
 //
@@ -329,7 +326,7 @@ func NeedsAsk(rows []runner.Row) bool {
 // stopped gives.
 //
 // A live row's reading also carries the waiting-on-a-person flag and the job
-// state it was read from, and so does a session with more than one row, from
+// state's hold and open question it was read from, and so does a session with more than one row, from
 // any of its usable live rows. The flag never changes the class: a row the listing
 // settled keeps its class whatever the job state says, and an unreadable job
 // state sets no flag. A session niwa didn't dispatch is read by unwatched
@@ -348,7 +345,7 @@ func Classify(s Snapshot) Reading {
 	default:
 		// More than one row decides the class alone, but not the flag:
 		// any of the rows waiting on a person sets it.
-		r := cantTell(ReasonDuplicateRows, Sources{JobBlock: s.Job})
+		r := cantTell(ReasonDuplicateRows, Sources{JobBlock: s.Job, Ask: s.Ask})
 		r.WaitingOnPerson = anyWaitsOnPerson(s.Rows, s)
 		return r
 	}
@@ -358,7 +355,7 @@ func Classify(s Snapshot) Reading {
 	case row.Unusable:
 		return cantTell(ReasonUnusableField, src)
 	case live(row):
-		src.JobBlock = s.Job
+		src.JobBlock, src.Ask = s.Job, s.Ask
 		r := running(row, s, src)
 		r.WaitingOnPerson = waitsOnPerson(row, s)
 		return r
@@ -410,7 +407,6 @@ func running(row runner.Row, s Snapshot, src Sources) Reading {
 		if row.WaitingFor != "" {
 			return cantTell(ReasonIdleWaitingFor, src)
 		}
-		src.Ask = s.Ask
 		switch s.Ask {
 		case sources.AskAsked:
 			return reading(ClassTurnEndedAsked, ReasonIdleAsked, src)
@@ -521,7 +517,7 @@ func unwatched(s Snapshot) Reading {
 		switch {
 		case row.WaitingFor == waitingPermissionPrompt:
 			r = reading(ClassWaitingOnPerson, ReasonPersonPermission, src)
-		case s.Job == sources.JobBlockBlocked:
+		case s.Job == sources.JobBlockRecord:
 			r = reading(ClassWaitingOnPerson, ReasonPersonBlocked, src)
 		case s.Job == sources.JobBlockNeeds:
 			r = reading(ClassWaitingOnPerson, ReasonPersonNeeds, src)

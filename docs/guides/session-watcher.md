@@ -74,8 +74,10 @@ pass. It holds:
   it.
 - `sources`: the source values the classifier read for this session, and
   only those. A source left out wasn't needed to decide. `job_block` is the
-  job state's hold on the session: `blocked`, `needs`, `none`, `no-entry`
-  or `unreadable`.
+  job state's hold on the session: `block` (a `block` object), `needs` (a
+  non-empty `needs`), `state-blocked` (only a `state` or `tempo` of blocked),
+  `none`, `no-entry` or `unreadable`. `ask` is whether the job state holds a
+  question open (`needsAsk`), recorded for every live row.
 - `watched`: true for a session niwa dispatched, false for one it didn't.
   A line written before this field existed reads as true.
 - `waiting_on_person`: whether the session waits on a person at this pass.
@@ -84,11 +86,14 @@ pass. It holds:
 
 Every pass that reads the listing also asks, of every session in it with a
 live process, dispatched or not, whether it waits on a person. It does when
-its row's `waitingFor` is "permission prompt", or when its job state holds
-it blocked (a `block` object, or a `state` or `tempo` of blocked) or says
-it `needs` a person. That's read from the state alone, on the first pass
-that sees it; no time has to pass first. An unreadable job state never says
-yes on its own.
+its row's `waitingFor` is "permission prompt", or when its job state carries
+a `block` object or says it `needs` a person. A dispatched session also
+waits when its job state holds a question open (`needsAsk`), whatever its
+row's status, or when its row names a question dialog ("input needed",
+"dialog open" or "goal proposal"). That's read from the state alone, on the
+first pass that sees it; no time has to pass first. A `state` or `tempo` of
+blocked with nothing else held is what the runner leaves after a refused
+question, so it never says yes, and neither does an unreadable job state.
 
 A dispatched session's permission prompt is checked against its transcript
 first. The observer records every live session's transcript size each pass;
@@ -99,8 +104,8 @@ nothing pending, an unreadable transcript, or no earlier size on the
 observer's first pass over the session) are can't tell, not flagged.
 
 A dispatched session otherwise keeps its own class and gets the flag: a
-working or idle row
-whose job state reads blocked keeps its class with `waiting_on_person: true`.
+working or idle row whose job state carries a `block` object keeps its
+class with `waiting_on_person: true`.
 A session the listing holds more than one row for is still can't tell
 (`duplicate-rows`), and it gets the flag when any of its live rows waits on
 a person. A change in the flag writes a line.
@@ -254,7 +259,7 @@ In the order the classifier checks them:
 | `stopped-killed` | stopped on purpose | the row is stopped and the daemon log settled the job killed |
 | `no-live-process` | can't tell | no live process, and nothing above settles which stop it was |
 | `permission-prompt` | waiting on a person | a session niwa didn't dispatch whose live row waits on a permission prompt |
-| `job-blocked` | waiting on a person | a session niwa didn't dispatch whose job state holds it blocked (a block object, or state or tempo blocked) |
+| `job-blocked` | waiting on a person | a session niwa didn't dispatch whose job state carries a block object |
 | `job-needs` | waiting on a person | a session niwa didn't dispatch whose job state says it needs a person's answer |
 | `not-waiting` | not waiting on a person | a session niwa didn't dispatch, last recorded waiting, whose row and job state no longer say it waits on a person |
 | `not-listed` | not waiting on a person | a session niwa didn't dispatch, last recorded waiting, that the listing no longer holds |

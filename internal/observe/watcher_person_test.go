@@ -134,7 +134,7 @@ func TestPassRecordsEveryoneWaitingOnAPerson(t *testing.T) {
 }
 
 // TestPassReadsTheJobStateForEveryLiveRow sets waiting_on_person from the job
-// state, blocked or needs, for a watched session whose row says it works and
+// state, a block record or needs, for a watched session whose row says it works and
 // for one niwa didn't dispatch.
 func TestPassReadsTheJobStateForEveryLiveRow(t *testing.T) {
 	home := testHome(t, sessA)
@@ -150,7 +150,7 @@ func TestPassReadsTheJobStateForEveryLiveRow(t *testing.T) {
 	}
 	got := sessionLines(recordLines(t, home), 0)
 	a, b := lineFor(got, sessA), lineFor(got, sessB)
-	if a == nil || a["class"] != string(ClassWorking) || a["waiting_on_person"] != true || a["sources"].(map[string]any)["job_block"] != "blocked" {
+	if a == nil || a["class"] != string(ClassWorking) || a["waiting_on_person"] != true || a["sources"].(map[string]any)["job_block"] != "block" {
 		t.Fatalf("watched blocked line = %v", a)
 	}
 	if b == nil || b["class"] != string(ClassWaitingOnPerson) || b["reason"] != ReasonPersonNeeds || b["waiting_on_person"] != true {
@@ -174,7 +174,8 @@ func TestDispatchedSessionWithTwoRowsGetsTheFlagFromEither(t *testing.T) {
 	}{
 		"prompt on the second row": {[]runner.Row{busy(sessA, "aaaaaaaa"), prompt}, `,"state":"working"`, true},
 		"prompt on the first row":  {[]runner.Row{prompt, busy(sessA, "aaaaaaaa")}, `,"state":"working"`, true},
-		"job state blocked":        {[]runner.Row{busy(sessA, "aaaaaaaa"), busy(sessA, "aaaaaaaa")}, `,"state":"blocked"`, true},
+		"job state block record":   {[]runner.Row{busy(sessA, "aaaaaaaa"), busy(sessA, "aaaaaaaa")}, `,"state":"blocked","block":{"reason":"r"}`, true},
+		"state blocked alone":      {[]runner.Row{busy(sessA, "aaaaaaaa"), busy(sessA, "aaaaaaaa")}, `,"state":"blocked"`, false},
 		"neither":                  {[]runner.Row{busy(sessA, "aaaaaaaa"), busy(sessA, "aaaaaaaa")}, `,"state":"working"`, false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -198,7 +199,7 @@ func TestDispatchedSessionWithTwoRowsGetsTheFlagFromEither(t *testing.T) {
 }
 
 // TestIdleDispatchedSessionKeepsItsClassWithTheFlag keeps an idle dispatched
-// session's turn-ended class when its job state turns blocked, and writes a
+// session's turn-ended class when its job state gains a block record, and writes a
 // line for the flag's flip alone.
 func TestIdleDispatchedSessionKeepsItsClassWithTheFlag(t *testing.T) {
 	home := testHome(t, sessA)
@@ -215,7 +216,7 @@ func TestIdleDispatchedSessionKeepsItsClassWithTheFlag(t *testing.T) {
 	if a := lineFor(sessionLines(before, 0), sessA); a["class"] != string(ClassTurnEndedIdle) || a["waiting_on_person"] != false {
 		t.Fatalf("idle line = %v", a)
 	}
-	if err := os.WriteFile(statePath, []byte(`{"sessionId":"`+sessA+`","state":"blocked"}`), 0o600); err != nil {
+	if err := os.WriteFile(statePath, []byte(`{"sessionId":"`+sessA+`","state":"blocked","block":{"reason":"approve"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := w.Pass(ctx); err != nil {
@@ -223,7 +224,60 @@ func TestIdleDispatchedSessionKeepsItsClassWithTheFlag(t *testing.T) {
 	}
 	got := sessionLines(recordLines(t, home), len(before))
 	if len(got) != 1 || got[0]["class"] != string(ClassTurnEndedIdle) || got[0]["waiting_on_person"] != true {
-		t.Fatalf("after the job state turned blocked: %v", got)
+		t.Fatalf("after the job state gained a block record: %v", got)
+	}
+}
+
+// TestDispatchedJobBlockAndAskOnFirstPass plants one dispatched session per
+// case and reads its line from the observer's first pass. A job state whose
+// state or tempo only reads blocked keeps the row's class with no flag and
+// job_block state-blocked; a block record, a non-empty needs, a needsAsk on a
+// busy row and a question-dialog row are each flagged on that first pass, and
+// a job state that can't be read sets nothing.
+func TestDispatchedJobBlockAndAskOnFirstPass(t *testing.T) {
+	question := waitingOn(sessA, "aaaaaaaa", "input needed")
+	for name, tc := range map[string]struct {
+		state string // the job state's fields; "-" plants an unreadable one
+		row   runner.Row
+		class Class
+		flag  bool
+		block string
+		ask   string
+	}{
+		"state blocked alone":         {`,"state":"blocked"`, busy(sessA, "aaaaaaaa"), ClassWorking, false, "state-blocked", "none"},
+		"tempo blocked alone":         {`,"state":"working","tempo":"blocked"`, busy(sessA, "aaaaaaaa"), ClassWorking, false, "state-blocked", "none"},
+		"empty needs, state blocked":  {`,"state":"blocked","needs":""`, busy(sessA, "aaaaaaaa"), ClassWorking, false, "state-blocked", "none"},
+		"block record":                {`,"state":"working","block":{"reason":"approve"}`, busy(sessA, "aaaaaaaa"), ClassWorking, true, "block", "none"},
+		"block record, state blocked": {`,"state":"blocked","block":{"reason":"approve"}`, busy(sessA, "aaaaaaaa"), ClassWorking, true, "block", "none"},
+		"needs":                       {`,"state":"working","needs":"a decision"`, busy(sessA, "aaaaaaaa"), ClassWorking, true, "needs", "none"},
+		"needs, tempo blocked":        {`,"state":"working","tempo":"blocked","needs":"a decision"`, busy(sessA, "aaaaaaaa"), ClassWorking, true, "needs", "none"},
+		"ask on a busy row":           {`,"state":"working","needsAsk":{"id":"q1"}`, busy(sessA, "aaaaaaaa"), ClassWorking, true, "none", "asked"},
+		"question dialog row":         {`,"state":"working"`, question, ClassQuestionDialog, true, "none", "none"},
+		"unreadable job state":        {"-", busy(sessA, "aaaaaaaa"), ClassWorking, false, "unreadable", "unreadable"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := testHome(t, sessA)
+			jobs := jobsWith(t, map[string]string{sessA: tc.state})
+			if tc.state == "-" {
+				path := filepath.Join(jobs, sessA[:8], "state.json")
+				if err := os.WriteFile(path, []byte(`{"sessionId":`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w := personWatcher(home, jobs, &fakeReader{listing: runner.Listing{Rows: []runner.Row{tc.row}}})
+			if err := w.Pass(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			a := lineFor(sessionLines(recordLines(t, home), 0), sessA)
+			t.Logf("record line: %v", a)
+			if a == nil {
+				t.Fatal("no line on the first pass")
+			}
+			src, _ := a["sources"].(map[string]any)
+			if a["class"] != string(tc.class) || a["waiting_on_person"] != tc.flag || src["job_block"] != tc.block || src["ask"] != tc.ask {
+				t.Fatalf("line = %v, want class %q waiting_on_person %v job_block %q ask %q", a, tc.class, tc.flag, tc.block, tc.ask)
+			}
+		})
 	}
 }
 

@@ -259,11 +259,9 @@ func (w *Watcher) Pass(ctx context.Context) error {
 			}
 			queries = append(queries, q)
 		case NeedsJob(rows):
-			ask, job := w.readJob(m.SessionID)
-			snaps[i].Job = job
-			if NeedsAsk(rows) {
-				snaps[i].Ask = ask
-			}
+			// One read gives both the hold and the open question, and
+			// both are used for every live row.
+			snaps[i].Ask, snaps[i].Job = w.readJob(m.SessionID)
 			if NeedsSize(rows) {
 				path, err := w.transcriptPath(m)
 				snaps[i].Growth = w.readGrowth(m, path, err, nextSizes)

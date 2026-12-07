@@ -49,24 +49,30 @@ func TestReadJobBlock(t *testing.T) {
 		body string
 		want JobBlock
 	}{
-		"a block object":      {head + `"state":"working","block":{"reason":"approve this"}}`, JobBlockBlocked},
-		"state blocked":       {head + `"state":"blocked"}`, JobBlockBlocked},
-		"tempo blocked":       {head + `"state":"working","tempo":"blocked"}`, JobBlockBlocked},
-		"needs a person":      {head + `"state":"working","needs":"a decision on the schema"}`, JobBlockNeeds},
-		"nothing held":        {head + `"state":"working","tempo":"active"}`, JobBlockNone},
-		"null fields":         {head + `"state":"working","block":null,"needs":null,"tempo":null}`, JobBlockNone},
-		"empty needs":         {head + `"state":"working","needs":""}`, JobBlockNone},
-		"block not an object": {head + `"block":"yes"}`, JobBlockUnreadable},
-		"state not a string":  {head + `"state":7}`, JobBlockUnreadable},
-		"needs not a string":  {head + `"needs":["a"]}`, JobBlockUnreadable},
-		"another session's":   {`{"sessionId":"bbbbbbbb-2222-4222-8222-222222222222","state":"blocked"}`, JobBlockUnreadable},
-		"doesn't decode":      {`{"sessionId":`, JobBlockUnreadable},
+		"a block object":              {head + `"state":"working","block":{"reason":"approve this"}}`, JobBlockRecord},
+		"block, state blocked":        {head + `"state":"blocked","block":{"reason":"approve this"}}`, JobBlockRecord},
+		"block, needs, state blocked": {head + `"state":"blocked","tempo":"blocked","needs":"an answer","block":{"reason":"approve this"}}`, JobBlockRecord},
+		"state blocked":               {head + `"state":"blocked"}`, JobBlockStateBlocked},
+		"tempo blocked":               {head + `"state":"working","tempo":"blocked"}`, JobBlockStateBlocked},
+		"state blocked, empty needs":  {head + `"state":"blocked","needs":"","block":null}`, JobBlockStateBlocked},
+		"needs a person":              {head + `"state":"working","needs":"a decision on the schema"}`, JobBlockNeeds},
+		"needs, tempo blocked":        {head + `"state":"working","tempo":"blocked","needs":"a decision on the schema"}`, JobBlockNeeds},
+		"needs, state blocked":        {head + `"state":"blocked","needs":"a decision on the schema"}`, JobBlockNeeds},
+		"tempo not a string":          {head + `"state":"blocked","tempo":3}`, JobBlockUnreadable},
+		"nothing held":                {head + `"state":"working","tempo":"active"}`, JobBlockNone},
+		"null fields":                 {head + `"state":"working","block":null,"needs":null,"tempo":null}`, JobBlockNone},
+		"empty needs":                 {head + `"state":"working","needs":""}`, JobBlockNone},
+		"block not an object":         {head + `"block":"yes"}`, JobBlockUnreadable},
+		"state not a string":          {head + `"state":7}`, JobBlockUnreadable},
+		"needs not a string":          {head + `"needs":["a"]}`, JobBlockUnreadable},
+		"another session's":           {`{"sessionId":"bbbbbbbb-2222-4222-8222-222222222222","state":"blocked"}`, JobBlockUnreadable},
+		"doesn't decode":              {`{"sessionId":`, JobBlockUnreadable},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, got := ReadJob(writeJobState(t, tc.body), askSession); got != tc.want {
 				t.Fatalf("ReadJob block = %q, want %q", got, tc.want)
 			}
-			if got := tc.want.Waits(); got != (tc.want == JobBlockBlocked || tc.want == JobBlockNeeds) {
+			if got := tc.want.Waits(); got != (tc.want == JobBlockRecord || tc.want == JobBlockNeeds) {
 				t.Fatalf("%q.Waits() = %v", tc.want, got)
 			}
 		})

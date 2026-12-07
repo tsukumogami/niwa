@@ -30,19 +30,25 @@ const (
 )
 
 // JobBlock is what a session's job state says about the runner holding the
-// session for a person: blocked on a pending question, or needing a person's
-// answer. It is recorded in a session line's sources as job_block.
+// session: a block record, a stated need for a person's answer, or only a
+// state or tempo word of blocked. It is recorded in a session line's sources
+// as job_block.
 type JobBlock string
 
 const (
 	// JobBlockUnread is the zero value: nobody read the job state.
 	JobBlockUnread JobBlock = ""
-	// JobBlockBlocked: the job state carries a block object, or its state or
-	// tempo reads blocked.
-	JobBlockBlocked JobBlock = "blocked"
-	// JobBlockNeeds: the job state's needs is a non-empty string.
+	// JobBlockRecord: the job state carries a block object.
+	JobBlockRecord JobBlock = "block"
+	// JobBlockNeeds: the job state carries no block object and its needs is
+	// a non-empty string.
 	JobBlockNeeds JobBlock = "needs"
-	// JobBlockNone: the job state was read and says neither.
+	// JobBlockStateBlocked: the job state's state or tempo reads blocked,
+	// with no block object and an empty needs. The runner leaves this behind
+	// after a refused in-turn question with nothing pending, so it is not a
+	// hold for a person.
+	JobBlockStateBlocked JobBlock = "state-blocked"
+	// JobBlockNone: the job state was read and says none of these.
 	JobBlockNone JobBlock = "none"
 	// JobBlockNoEntry: the session has no job entry.
 	JobBlockNoEntry JobBlock = "no-entry"
@@ -51,9 +57,10 @@ const (
 	JobBlockUnreadable JobBlock = "unreadable"
 )
 
-// Waits reports whether b says the runner holds the session for a person.
+// Waits reports whether b says the runner holds the session for a person: a
+// block record or a stated need. A blocked state or tempo alone doesn't.
 func (b JobBlock) Waits() bool {
-	return b == JobBlockBlocked || b == JobBlockNeeds
+	return b == JobBlockRecord || b == JobBlockNeeds
 }
 
 // jobFields are the fields of state.json this reader decodes. The question's
@@ -120,25 +127,18 @@ func askValue(raw json.RawMessage) Ask {
 	}
 }
 
-// blockValue reads the job state's hold on the session: a block object or a
-// state or tempo of blocked is blocked, a non-empty needs is needs.
+// blockValue reads the job state's hold on the session: a block object is a
+// block record, then a non-empty needs is needs, then a state or tempo of
+// blocked is state-blocked. The order keeps the state word from hiding a real
+// hold. A field of the wrong type is unreadable.
 func blockValue(s jobFields) JobBlock {
 	block := bytes.TrimSpace(s.Block)
 	switch {
 	case absent(block):
 	case block[0] == '{':
-		return JobBlockBlocked
+		return JobBlockRecord
 	default:
 		return JobBlockUnreadable
-	}
-	for _, raw := range []json.RawMessage{s.State, s.Tempo} {
-		word, ok := stringValue(raw)
-		if !ok {
-			return JobBlockUnreadable
-		}
-		if word == "blocked" {
-			return JobBlockBlocked
-		}
 	}
 	needs, ok := stringValue(s.Needs)
 	switch {
@@ -146,6 +146,17 @@ func blockValue(s jobFields) JobBlock {
 		return JobBlockUnreadable
 	case needs != "":
 		return JobBlockNeeds
+	}
+	blocked := false
+	for _, raw := range []json.RawMessage{s.State, s.Tempo} {
+		word, ok := stringValue(raw)
+		if !ok {
+			return JobBlockUnreadable
+		}
+		blocked = blocked || word == "blocked"
+	}
+	if blocked {
+		return JobBlockStateBlocked
 	}
 	return JobBlockNone
 }
