@@ -34,7 +34,9 @@ func init() {
 // manual run. A required-sandbox review session has no egress and cannot run it;
 // for those, the watcher-pass prune in runWatchOnce (which executes in the trusted
 // watcher process, not the caged session) is the sole freshness mechanism. That
-// is why the prune, not this pre-flight, is the deterministic backstop.
+// is why the prune, not this pre-flight, is the deterministic backstop. The prune
+// discards a stale record only once its review session's job entry is gone; while
+// the session is listed it keeps the record and says so.
 var watchCheckFreshnessCmd = &cobra.Command{
 	Use:    "watch-check-freshness",
 	Short:  "Re-validate a staged review's freshness (session pre-flight)",

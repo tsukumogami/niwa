@@ -28,10 +28,10 @@ import "github.com/tsukumogami/niwa/internal/github"
 //     inconclusive ancestry check (a transient compare-API hiccup) is not
 //     evidence of divergence. Discarding is the destructive action, so it is
 //     taken only on a confirmed stale signal -- never on doubt. The next pass
-//     re-checks and prunes if the divergence is real.
+//     re-checks, and finds the record stale if the divergence is real.
 //
 // ok reports freshness; reason names the failed condition (empty when fresh) so
-// the caller can print or return which check discarded the review.
+// the caller can print or return which check found the review stale.
 func Freshness(rec StagedRecord, stillRequested bool, ancestry github.Ancestry) (ok bool, reason string) {
 	if !stillRequested {
 		return false, "PR no longer open or no longer requesting review"

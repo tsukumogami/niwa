@@ -742,9 +742,11 @@ func reapDiscardedReview(onReap *onReapStep, root string, rec watch.StagedRecord
 }
 
 // discardStagedRecord tears down one staged review: it destroys the
-// instance when the removal rule passes it (so a stale session does not
-// linger), then deletes the record. The reason is printed so the operator
-// sees which condition retired the review.
+// instance when the removal rule passes it, then deletes the record. The
+// reason is printed so the operator sees which condition retired the review.
+// The watcher-pass GC calls it only once the review session's job entry is
+// gone: a stale record whose session is live is kept, never discarded, so a
+// pass can't stage a second review beside a listed session.
 //
 // The workspace's pre-removal command is asked first. When it keeps the
 // instance, nothing is torn down: the instance and its record stay as they
@@ -753,8 +755,9 @@ func reapDiscardedReview(onReap *onReapStep, root string, rec watch.StagedRecord
 // Then the removal rule is asked about the instance, told whether the review
 // session is live. live is that reading when the caller has made it:
 // pruneStagedRecord has read it with stagedInstanceLiveFunc already and passes
-// it, so a discard reads liveness once. A caller that passes nothing has it
-// read here, before anything else. When the rule keeps it, its first
+// it (always false, since it keeps a live record), so a discard reads liveness
+// once. A caller that passes nothing has it read here, before anything else,
+// and may find the session live. When the rule keeps it, its first
 // keeping check is printed, the instance stays where it is (a unit the normal
 // lifecycle reaps later), its Claude trust grants are withdrawn as a destroy
 // would have withdrawn them, the record is still deleted, and it returns
