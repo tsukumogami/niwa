@@ -338,6 +338,55 @@ func TestAskPosture_PostGuardStillBlocksPosting(t *testing.T) {
 	if code := runHook(`{"tool_name":"Bash","tool_input":{"command":"git status"}}`); code != 0 {
 		t.Errorf("post-guard must not block a benign Bash command (exit 0), got %d", code)
 	}
+
+	// Merging and closing are human steps too, whichever command does them.
+	for _, tc := range []struct {
+		cmd  string
+		want int
+	}{
+		{"gh pr merge 5", 2},
+		{"gh pr merge 5 --squash --delete-branch", 2},
+		{"gh pr close 5", 2},
+		{"gh pr -R o/r close 5", 2},
+		{"gh -R o/r pr merge 5", 2},
+		{"gh issue close 34", 2},
+		{"gh issue -R o/r close 34", 2},
+		{"cd repo && gh pr close 5", 2},
+		{"gh api -X PATCH repos/o/r/issues/34 -f state=closed", 2},
+		{"gh api --method PATCH repos/o/r/pulls/12 -F state=closed", 2},
+		{`gh api -X PATCH repos/o/r/pulls/12 -f state="closed"`, 2},
+		{"gh api -X PATCH repos/o/r/pulls/12 -f state='closed'", 2},
+		{"gh api -X PUT repos/o/r/pulls/12/merge", 2},
+		{`gh api graphql -f query='mutation { closeIssue(input:{issueId:"x"}) { clientMutationId } }'`, 2},
+		{`gh api graphql -f query='mutation { closePullRequest(input:{pullRequestId:"x"}) { clientMutationId } }'`, 2},
+		{`gh api graphql -f query='mutation { mergePullRequest(input:{pullRequestId:"x"}) { clientMutationId } }'`, 2},
+		{`gh api graphql -f query='mutation { enablePullRequestAutoMerge(input:{pullRequestId:"x"}) { clientMutationId } }'`, 2},
+		{`gh api graphql -f query='mutation { updateIssue(input:{id:"x", state:CLOSED}) { clientMutationId } }'`, 2},
+		{"gh pr view 5 --comments", 0},
+		{"gh pr view 5 --json comments", 0},
+		{"gh pr list --state closed", 0},
+		{"gh pr diff 5 | grep close", 0},
+		{"gh pr view 12 && git merge x", 0},
+		{"gh issue view 34", 0},
+		{"gh api repos/o/r/pulls/12", 0},
+		{"gh api repos/o/r/pulls/12/files", 0},
+		{"git commit -m 'close the gap'", 0},
+		{"go test ./internal/watch -run TestMerge", 0},
+	} {
+		// Encode as the harness does: & < > stay literal, not &.
+		var payload strings.Builder
+		enc := json.NewEncoder(&payload)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(map[string]any{
+			"tool_name":  "Bash",
+			"tool_input": map[string]any{"command": tc.cmd},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if code := runHook(payload.String()); code != tc.want {
+			t.Errorf("post-guard on %q: exit %d, want %d", tc.cmd, code, tc.want)
+		}
+	}
 }
 
 // TestApplyReviewSettings_DedupesHooks re-applying does not append duplicate

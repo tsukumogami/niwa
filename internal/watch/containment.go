@@ -379,10 +379,20 @@ func autoAllowHook() map[string]any {
 }
 
 // postGuardHook returns the PreToolUse hook that refuses an accidental review or
-// comment post. It inspects the Bash tool's command payload and blocks a
-// `gh pr review`/`gh pr comment`. Applied in BOTH modes: the session runs with
-// the developer's real credentials, so this is accident prevention (posting is
-// always a human act), NOT a security boundary. The prompt already tells the
+// comment post, merge or close. It inspects the Bash tool's command payload and
+// blocks the action whatever command spells it:
+//
+//   - `gh pr review`, `gh pr comment`, `gh pr merge`, `gh pr close` and
+//     `gh issue close`, with flags such as `-R owner/repo` before or after the
+//     subcommand;
+//   - `gh api` calls that do the same: a `state=closed` field, a PUT to
+//     `pulls/<n>/merge`, or a GraphQL `closeIssue`, `closePullRequest`,
+//     `mergePullRequest`, `enablePullRequestAutoMerge` or
+//     `updateIssue`/`updatePullRequest` with `CLOSED`.
+//
+// Applied in BOTH modes: the session runs with the developer's real
+// credentials, so this is accident prevention (posting, merging and closing are
+// always human acts), NOT a security boundary. The prompt already tells the
 // agent not to post; this catches a stray prompt-following.
 func postGuardHook() map[string]any {
 	return map[string]any{
@@ -390,11 +400,17 @@ func postGuardHook() map[string]any {
 		"hooks": []any{
 			map[string]any{
 				"type":    "command",
-				"command": "grep -qE '\"command\":.*gh[[:space:]]+pr[[:space:]]+(review|comment)' && { echo 'niwa watch: posting is a human step -- draft the review and stop' >&2; exit 2; } || exit 0",
+				"command": postGuardCommand,
 			},
 		},
 	}
 }
+
+// postGuardCommand is the shell command postGuardHook runs. The payload is
+// JSON, so a double quote inside the command arrives as \". The `gh pr` and
+// `gh issue` forms stop at a quote or a shell separator, so a later JSON field
+// or a later command on the line that only mentions "close" doesn't match.
+const postGuardCommand = `grep -qE '"command":.*gh[[:space:]]+([^"&;|]*[[:space:]])?(pr[[:space:]]+([^"&;|]*[[:space:]])?(review|comment|merge|close)|issue[[:space:]]+([^"&;|]*[[:space:]])?close)([^A-Za-z0-9_-]|$)|"command":.*gh[[:space:]]+([^"&;|]*[[:space:]])?api[[:space:]][^&;|]*(state=(\\"|'"'"')?closed|closeIssue|closePullRequest|mergePullRequest|enablePullRequestAutoMerge|update(Issue|PullRequest)[^&;|]*CLOSED|pulls/[^/[:space:]]+/merge([^A-Za-z0-9_-]|$))' && { echo 'niwa watch: posting, merging and closing are human steps -- draft the review and stop' >&2; exit 2; } || exit 0`
 
 // ApplyReviewSettings merges the review-session settings into a provisioned
 // instance's .claude/settings.json and re-verifies they survived the merge,
