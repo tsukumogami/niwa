@@ -16,7 +16,8 @@ goals: |
   waiting on purpose, records every decision and its reason, acts on a host
   only after that host's record has passed the accuracy check, and niwa's
   wake never counts as a turn a person typed.
-upstream: docs/briefs/BRIEF-session-unstick-dialog.md
+absorbed:
+  - docs/briefs/BRIEF-session-unstick-dialog.md
 ---
 
 # PRD: session-unstick-dialog
@@ -24,6 +25,43 @@ upstream: docs/briefs/BRIEF-session-unstick-dialog.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-session-unstick-dialog](docs/briefs/BRIEF-session-unstick-dialog.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+**Why this exists.** A worker started with `niwa dispatch` in auto mode can
+stop on a permission prompt or a question nobody is there to see, and sit for
+hours while the observer records it as waiting on a person and does nothing.
+niwa already has the parts: `niwa retask` stops a session waiting on a person
+and wakes it in place, declining the open call (#666, #642, #679), and the
+observer tells a real prompt or question from a working session (#695).
+Nothing decides, on its own, when to take that path, and the decision can't
+be "dismiss every dialog": some dialogs are meant to stand, the observer's
+classes aren't yet proved accurate on every host, and niwa's own wake must not
+pass for a person arriving.
+
+**The outcome a user should get.** A person who dispatches an auto worker and
+leaves comes back to find it past the dialog and working, with nothing
+approved or answered for them, as the same session with its dispatched
+options, and the record saying what was done and why. A person talking to a
+session, who typed in it recently, or whose session waits on purpose finds
+the dialog where they left it, with the reason recorded. On a host whose
+record hasn't passed the accuracy check, the observer only records.
+
+**Who it serves.** The person who dispatched and left; a coordinator session
+waiting on a worker; a person who is with a session or about to come back to
+it; a worker that set a hold for a question it needs a person for; and a
+person reading the record to see why a dialog was acted on or left.
+
+**Where it ends.** In: the per-dialog rule, acting through retask's existing
+path, how a wait record meets the rule, refusals from niwa's own checks
+treated as can't tell, the per-host gate, and niwa's side of telling its wake
+from a person's turn. Out: idle sessions with no dialog, stops not caused by a
+dialog, workers whose coordinator is gone, the alert to a person, `niwa watch`
+review sessions, recording mode, wait record and person activity, refusing a
+prompt from a hook in the running turn, and any session copy or resume with
+other options.
 
 ## Problem Statement
 
