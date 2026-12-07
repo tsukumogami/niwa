@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   The observer's record of sessions started with `niwa dispatch` can't be
   trusted: busy sessions read as waiting on a person, sessions dispatched
@@ -23,7 +23,7 @@ motivating_context: |
 
 ## Status
 
-Draft
+Accepted
 
 This brief extends the session watcher feature described in
 `docs/prds/PRD-session-watcher.md` and `docs/designs/DESIGN-session-watcher.md`.
