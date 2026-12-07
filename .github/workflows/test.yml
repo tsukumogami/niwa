@@ -24,6 +24,10 @@ on:
       - 'test/functional/**'
       - '.github/workflows/test.yml'
       - '.tsuku-recipes/**'
+  # The release dispatches this workflow on the release commit when a
+  # required Test check is missing there (a push that changed no path above
+  # ran nothing), so every job below runs on a dispatch, macOS included.
+  workflow_dispatch:
 
 # Nothing in this workflow writes to the repository, so it gets no token that
 # could. The functional suite drives real git against its own sandboxes, and a
@@ -56,8 +60,8 @@ jobs:
     # reason -- see the comment on each. The matrix holds one entry so the
     # check keeps its "Test (ubuntu-latest)" name.
     #
-    # Every pull request runs this job, draft or not. A ready pull request
-    # and the push to main also run the macOS jobs. Run as one job, the
+    # Every pull request runs this job, draft or not. A ready pull request,
+    # the push to main and a dispatch also run the macOS jobs. Run as one job, the
     # macOS suites took about 35 minutes against about 14 for this one, so
     # they are sliced into shards that each finish inside this job's time,
     # and a ready pull request waits no longer than Linux makes it wait. A
@@ -346,7 +350,7 @@ jobs:
   # internal/cli. Each shard prints what it ran out of the total.
   macos-unit:
     name: Test (macOS unit, ${{ matrix.part }})
-    if: github.event_name == 'push' || github.event.pull_request.draft == false
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
     runs-on: macos-latest
     strategy:
       fail-fast: false
@@ -414,7 +418,7 @@ jobs:
   # seconds.
   macos-functional:
     name: Test (macOS functional, ${{ matrix.shard }} of 4)
-    if: github.event_name == 'push' || github.event.pull_request.draft == false
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
     runs-on: macos-latest
     strategy:
       fail-fast: false
