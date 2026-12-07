@@ -263,7 +263,12 @@ reading gives is listed with the class table in the session watcher guide.
 
 Every class that says the session's process is gone needs removal's quiet
 tree verdict (Decision 4). A worker stopped with its test run still going is
-recorded as can't tell with reason `tree-busy`, never as finished.
+recorded as can't tell with reason `tree-busy`, never as finished. An
+unreadable or unparseable listing makes every session can't tell for that
+pass: the pass line carries `unreadable: true`, its session lines carry
+reason `listing-unreadable`, and the summary skips that pass when it finds
+stops, so it neither starts nor ends one (PRD R9). The next readable pass is
+compared with the pass before the unreadable one.
 
 A process listing that can't be read (#660: `lsof` hidden by a `PATH`
 without `/usr/sbin`) leaves the tree unreadable, which on its own would keep
@@ -288,13 +293,6 @@ The watcher logs each kind of listing fault once for its lifetime, the
 session listing's and the process listing's counted apart, where the
 session-listing failure used to be logged on every pass. The kind is read
 from the error's chain (`runner.FaultKind`), never its text.
-
-An
-unreadable or unparseable listing makes every session can't tell for that
-pass: the pass line carries `unreadable: true`, its session lines carry
-reason `listing-unreadable`, and the summary skips that pass when it finds
-stops, so it neither starts nor ends one (PRD R9). The next readable pass is
-compared with the pass before the unreadable one.
 
 The watcher reads no koto record in this milestone. The koto liveness record
 isn't designed yet, so reading it would tie the watcher to a format that

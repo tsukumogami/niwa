@@ -249,7 +249,8 @@ func (u unavailable) Version(context.Context) (string, error) { return "", u.err
 // and the process listing alike: the watcher logs each kind once per
 // lifetime rather than once per pass.
 const (
-	// FaultMissing: the program that lists can't be found.
+	// FaultMissing: the program that lists, or a file it reads (such as
+	// /proc/stat), can't be found.
 	FaultMissing = "missing"
 	// FaultDenied: the listing was refused permission.
 	FaultDenied = "denied"

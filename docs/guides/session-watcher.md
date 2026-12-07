@@ -236,8 +236,8 @@ and gone sessions lose their marker once their line is on the record.
 
 A listing that fails is logged once per kind of fault for the observer's
 lifetime, not once per pass. The kinds are `missing` (the program that
-lists can't be found), `denied` (a permission error) and `failed`
-(anything else), counted apart for the session listing and the process
+lists, or a file it reads, can't be found), `denied` (a permission error)
+and `failed` (anything else), counted apart for the session listing and the process
 listing. A session listing that fails every pass for the same reason logs
 one line, and so does a process listing.
 

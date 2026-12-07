@@ -230,8 +230,9 @@ that a person can check against what the session did next.
   or that has a live row, isn't let go without a listing.
 - **R12a. Listing failures logged once.** A session listing or process
   listing that fails is logged once per kind of fault for the observer's
-  lifetime, not once per pass. The kinds are missing (the program that lists
-  can't be found), denied (a permission error) and failed (anything else).
+  lifetime, not once per pass. The kinds are missing (the program that lists,
+  or a file it reads, can't be found), denied (a permission error) and failed
+  (anything else).
 - **R13. Would-have action.** For each session in each pass the record names
   the action the watcher would have taken if it acted, from a closed list the
   design fixes, with "leave alone" for can't tell and for every session
