@@ -473,11 +473,12 @@ func TestRunEndsWithNoProcessListingOnceTheInstanceIsGone(t *testing.T) {
 	}
 }
 
-// TestPassWithNoProcessListingKeepsWhatItCantLetGo runs one pass with the
-// process listing failing over three sessions it can't let go of: one whose
-// instance still exists keeps its tree unreadable, one removal still finds
-// live and one with a live row stay as they were, and every marker stays.
-func TestPassWithNoProcessListingKeepsWhatItCantLetGo(t *testing.T) {
+// TestPassWithNoProcessListingKeepsSessionsItCantReadAsGone runs one pass
+// with the process listing failing over three sessions it can't let go of:
+// one whose instance still exists keeps its tree unreadable, one removal
+// still finds live and one with a live row stay as they were, and every
+// marker stays.
+func TestPassWithNoProcessListingKeepsSessionsItCantReadAsGone(t *testing.T) {
 	present := t.TempDir()
 	cases := []struct {
 		name     string
@@ -512,12 +513,12 @@ func TestPassWithNoProcessListingKeepsWhatItCantLetGo(t *testing.T) {
 	}
 }
 
-// TestRunLetsGoOfAFilledInSessionWhoseInstanceGoes fills in a session at
+// TestRunLetsGoOfAFilledInSessionWhoseInstanceIsGone fills in a session at
 // start-up whose instance exists, with the process listing failing: it is
 // kept while the instance is there and, once the instance is removed, is
 // recorded gone, its marker removed, and the watcher ends, as for a session
 // whose marker dispatch wrote.
-func TestRunLetsGoOfAFilledInSessionWhoseInstanceGoes(t *testing.T) {
+func TestRunLetsGoOfAFilledInSessionWhoseInstanceIsGone(t *testing.T) {
 	inst := filepath.Join(t.TempDir(), "inst-2")
 	if err := os.Mkdir(inst, 0o700); err != nil {
 		t.Fatal(err)
