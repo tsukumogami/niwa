@@ -930,6 +930,19 @@ levels above it, the workspace root, no longer holds `.niwa/workspace.toml`;
 a session in a workspace that was moved keeps the old value until it's
 resumed.
 
+**Over the session's life.** `niwa stop` leaves the file alone, and a resume
+under the same session id, a resume that rebuilds a destroyed instance
+included, reads it as it was. When Claude Code reports a resumed session under
+a new id, `niwa resume` moves the file, and the session's hold with it, to the
+new id: the mode, its set time and the ledger are unchanged, the prompted
+resume's own entry included, and nothing is left under the old id. The move
+never overwrites a file already under the new id; then, and when the lock
+isn't taken or the old file can't be read, resume warns on standard error and
+leaves both where they were. Reap and destroy remove the file and its lock
+file with the session's hold and stop note, so a later resume of the same
+launch record reads the dispatched mode, with no hold and an empty ledger.
+Neither reads the mode, the hold or the activity to decide what to keep.
+
 **Schema.** A JSON object:
 
 | Field | Value |

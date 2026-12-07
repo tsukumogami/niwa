@@ -664,6 +664,20 @@ func runResume(cmd *cobra.Command, args []string) error {
 			fmt.Fprintf(stderr, "niwa: warning: could not update the session mapping for %s: %v\n", id, err)
 		} else if id != rec.SessionID {
 			_ = workspace.DeleteSessionMapping(root, rec.SessionID)
+			// The session's state file and hold follow it to the new id, so
+			// its mode, ledger and wait read the same under the id it now
+			// has and nothing is left under the old one. The worker is
+			// running either way, so a move that fails only warns.
+			ctx := cmd.Context()
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			if err := workspace.MoveSessionState(ctx, root, rec.SessionID, id, "niwa resume"); err != nil {
+				fmt.Fprintf(stderr, "niwa: warning: could not move session %s's state to %s: %v\n", rec.SessionID, id, err)
+			}
+			if _, err := workspace.MoveHold(root, rec.SessionID, id); err != nil {
+				fmt.Fprintf(stderr, "niwa: warning: could not move session %s's hold to %s: %v\n", rec.SessionID, id, err)
+			}
 			rec.SessionID = id
 			if err := writeLaunchRecordFunc(root, rec); err != nil {
 				fmt.Fprintf(stderr, "niwa: warning: could not update the launch record %s: %v\n",
@@ -675,8 +689,8 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// A resume keeps the hold. It can be run by another session, and starting
 	// a session again says nothing about whether its question was answered, so
 	// the hold ends only when the session or a person lifts it. It is read
-	// under the id the resumed session ended up with, or under the recorded id
-	// when the hold was set before Claude Code reported a new one.
+	// under the id the resumed session ended up with, where a re-key moved
+	// it, or under the recorded id when that move failed.
 	hold := sessionHold(root, sessionID)
 	holdID := sessionID
 	if hold == nil && recordedID != sessionID {

@@ -245,24 +245,8 @@ func UpdateSessionState(ctx context.Context, root, sessionID, holder string, fn 
 	if err != nil {
 		return SessionState{}, err
 	}
-	lockPath, err := sessionStateLockPath(root, sessionID)
+	release, err := lockSessionState(ctx, root, sessionID, holder)
 	if err != nil {
-		return SessionState{}, err
-	}
-	for _, dir := range []string{LaunchDir(root), SessionStateDir(root)} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return SessionState{}, fmt.Errorf("creating the session-state store: %w", err)
-		}
-		if err := os.Chmod(dir, 0o700); err != nil {
-			return SessionState{}, fmt.Errorf("securing the session-state store: %w", err)
-		}
-	}
-	release, err := filelock.WaitFileLock(ctx, lockPath, holder, sessionStateLockTimeout)
-	if err != nil {
-		if errors.Is(err, filelock.ErrLockHeld) || errors.Is(err, filelock.ErrLockUnsupported) ||
-			errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return SessionState{}, fmt.Errorf("%w: %v", ErrSessionStateBusy, err)
-		}
 		return SessionState{}, err
 	}
 	defer release()
@@ -329,6 +313,122 @@ func AppendSessionLedger(ctx context.Context, root, sessionID, holder, kind stri
 		return nil
 	})
 	return err
+}
+
+// lockSessionState makes the session-state store's directories, 0700, and
+// takes sessionID's lock, waiting up to sessionStateLockTimeout. An error
+// wrapping ErrSessionStateBusy says the lock wasn't taken.
+func lockSessionState(ctx context.Context, root, sessionID, holder string) (func(), error) {
+	lockPath, err := sessionStateLockPath(root, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	for _, dir := range []string{LaunchDir(root), SessionStateDir(root)} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, fmt.Errorf("creating the session-state store: %w", err)
+		}
+		if err := os.Chmod(dir, 0o700); err != nil {
+			return nil, fmt.Errorf("securing the session-state store: %w", err)
+		}
+	}
+	release, err := filelock.WaitFileLock(ctx, lockPath, holder, sessionStateLockTimeout)
+	if err != nil {
+		if errors.Is(err, filelock.ErrLockHeld) || errors.Is(err, filelock.ErrLockUnsupported) ||
+			errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, fmt.Errorf("%w: %v", ErrSessionStateBusy, err)
+		}
+		return nil, err
+	}
+	return release, nil
+}
+
+// MoveSessionState moves fromID's state file to toID, for a resume that
+// Claude Code reported under a new session id: the mode, its set_by, via and
+// set_at, and the ledger move unchanged, and only the file's session id
+// changes. It takes the old id's lock and then the new id's, so a writer of
+// either waits for it. A session with no state file has nothing to move and
+// gets nil. A file under fromID that fails its strict read is left where it
+// is, with an error, and so is everything when anything already sits at
+// toID's path: the move never overwrites. After a move the old file and its
+// lock file are gone. holder names the mover in the lock files.
+func MoveSessionState(ctx context.Context, root, fromID, toID, holder string) error {
+	from, err := SessionStatePath(root, fromID)
+	if err != nil {
+		return err
+	}
+	to, err := SessionStatePath(root, toID)
+	if err != nil {
+		return err
+	}
+	if fromID == toID {
+		return nil
+	}
+	if _, err := os.Lstat(from); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	releaseFrom, err := lockSessionState(ctx, root, fromID, holder)
+	if err != nil {
+		return err
+	}
+	moved := false
+	defer func() {
+		releaseFrom()
+		if moved {
+			if lockPath, err := sessionStateLockPath(root, fromID); err == nil {
+				_ = os.Remove(lockPath)
+			}
+		}
+	}()
+	releaseTo, err := lockSessionState(ctx, root, toID, holder)
+	if err != nil {
+		return err
+	}
+	defer releaseTo()
+
+	st, err := ReadSessionState(root, fromID)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("session %s's state can't be read, so it wasn't moved: %w", fromID, err)
+	}
+	if _, err := os.Lstat(to); err == nil {
+		return fmt.Errorf("session %s already has a state file, so session %s's wasn't moved onto it", toID, fromID)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	st.SessionID = toID
+	if err := checkSessionState(st, toID); err != nil {
+		return err
+	}
+	if err := writeSessionStateFile(to, st); err != nil {
+		return err
+	}
+	if err := os.Remove(from); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("removing session %s's state after moving it: %w", fromID, err)
+	}
+	moved = true
+	return nil
+}
+
+// RemoveSessionState removes sessionID's state file and its lock file, for a
+// session that was reaped or destroyed. A file that is already gone is no
+// error, and a symlink in either place is removed, never followed.
+func RemoveSessionState(root, sessionID string) error {
+	path, err := SessionStatePath(root, sessionID)
+	if err != nil {
+		return err
+	}
+	lockPath, err := sessionStateLockPath(root, sessionID)
+	if err != nil {
+		return err
+	}
+	for _, p := range []string{path, lockPath} {
+		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 // writeSessionStateFile writes st to path by temp file and rename.
