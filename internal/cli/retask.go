@@ -131,9 +131,9 @@ it cut, so the next retask wakes the worker.
 A prompt that begins with /compact or /clear is refused: a woken session takes
 it as its task, not as a command on its own conversation. To compact a worker,
 stop it, run claude -p --resume <session id> --model <its model> "/compact"
-from its instance, then wake it with niwa retask. A copy left behind in a job
-directory writable by group or others gets a chmod 700 line before its stop and
-rm lines, since Claude Code refuses to remove such a job.
+from its instance, then wake it with niwa retask. A refusal after the wake quotes, as data, what
+Claude Code printed on standard error, which is where it says why it started a
+copy.
 
 --json prints one niwa.retask/v1 document on a delivered retask and one
 niwa.refusal/v1 document on a refusal, whose reason is the state word.
@@ -636,6 +636,9 @@ type retaskRun struct {
 	c       retaskCaller
 	target  string
 	jobsDir string
+	// wakeOut holds the wake's standard error once the wake has run, and is
+	// nil before it.
+	wakeOut *wakeTail
 	// transcript is the worker's transcript path.
 	transcript string
 	// pending are the calls the transcript's last turn left unanswered when
@@ -864,7 +867,8 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 	if wt := workerWorktree(v.InstancePath, r.transcript); wt != "" {
 		task = worktreeNote(wt) + task
 	}
-	deliverErr := d.Deliver(ctx, snap, task)
+	r.wakeOut = newWakeTail()
+	deliverErr := d.Deliver(ctx, snap, task, r.wakeOut)
 
 	// (9) Verify, remove a copy, and tell PostCommit.
 	res, err = r.settleOutcome(before, deliverErr)
@@ -876,16 +880,29 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 	return res, err
 }
 
-// refuse ends the run in state with a refusal.
+// refuse ends the run in state with a refusal. A refusal after the wake ends
+// with what Claude Code printed on it (wakeTail.note); r.wakeOut is set just
+// before the wake, so one before it gets none. The note goes in Detail, which
+// the --json document carries too when DocDetail is unset, so a refusal
+// after the wake must not set DocDetail.
 func (r *retaskRun) refuse(state, format string, args ...any) (retaskResult, error) {
 	r.res.State = state
 	if r.res.Outcome == retaskDelivered {
 		r.res.Outcome = retaskRefused
 	}
-	return r.res, workerRefuse(verbRetask, r.target, state, format, args...)
+	err := workerRefuse(verbRetask, r.target, state, format, args...)
+	if note := r.wakeOut.note(); note != "" {
+		var wr *workerRefusal
+		if errors.As(err, &wr) {
+			wr.Detail += note
+		}
+	}
+	return r.res, err
 }
 
 // fail ends the run with a refusal another function built, taking its state.
+// It adds no wake note, so it is for refusals before the wake; one after the
+// wake goes through refuse.
 func (r *retaskRun) fail(err error) (retaskResult, error) {
 	var wr *workerRefusal
 	if errors.As(err, &wr) {
@@ -1304,42 +1321,17 @@ func (r *retaskRun) handleCopies(copies []claudeSessionRow, before map[string]bo
 	}
 	r.res.Outcome = retaskUnconfirmed
 	var lines strings.Builder
-	writable := false
 	for _, cp := range left {
 		h := copyHandle(cp)
-		if dir := r.writableJobDir(cp); dir != "" {
-			writable = true
-			fmt.Fprintf(&lines, "\nchmod 700 %s %s", shellToken(dir), shellToken(filepath.Join(dir, "tmp")))
-		}
 		fmt.Fprintf(&lines, "\nclaude stop %s\nclaude rm %s", h, h)
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Claude Code started a copy of session %s instead of continuing it, and retask could not remove it (%s).", v.SessionID, strings.Join(reasons, "; "))
-	if writable {
-		b.WriteString(" Claude Code refuses to remove a job whose directory is writable by group or others, so the chmod line comes first.")
-	}
 	b.WriteString(lostNote)
 	b.WriteString(" Remove it yourself:")
 	b.WriteString(lines.String())
 	fmt.Fprintf(&b, "\n%s %s", r.stoppedNote(), r.actedNote())
 	return r.refuse(retaskCopyLeft, "%s", b.String())
-}
-
-// writableJobDir returns the job directory of a copy left behind when it
-// exists and its mode has group or other write bits, else "".
-func (r *retaskRun) writableJobDir(cp claudeSessionRow) string {
-	if !workspace.ValidSessionID(cp.SessionID) {
-		return ""
-	}
-	dir := jobDirFor(r.jobsDir, cp.SessionID)
-	if dir == "" {
-		return ""
-	}
-	fi, err := os.Lstat(dir)
-	if err != nil || !fi.IsDir() || fi.Mode().Perm()&0o022 == 0 {
-		return ""
-	}
-	return dir
 }
 
 // lostFlags names the flags among --permission-mode, --name, --model and
@@ -1483,6 +1475,10 @@ func (r *retaskRun) removeCopy(cp claudeSessionRow, before map[string]bool) (boo
 		if out, err := removeClaudeSessionFunc(withRemovalSession(r.ctx, cp.SessionID), cp.ID); err != nil {
 			// The vet's failure, which made no call, names the path; a call
 			// that failed gives Claude Code's message.
+			var vet *removal.VetError
+			if errors.As(err, &vet) {
+				return false, "niwa's check before claude rm refused it, since niwa removes only a job no one else could have written into: " + removal.ScrubEvidence(firstLine(out, err), 400)
+			}
 			return false, "claude rm failed on it: " + removal.ScrubEvidence(firstLine(out, err), 400)
 		}
 	}

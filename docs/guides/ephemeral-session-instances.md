@@ -1191,6 +1191,23 @@ right after it finds the worker released. Neither can wait on a worker that
 something else stopped, such as a bare `claude stop`, since the listing no
 longer shows its pid: give such a worker a few seconds before a retask.
 
+Claude Code says why it started a copy on the wake's standard error, as in
+"note: session ... is already running in the background, so this started a
+copy as ...". Every refusal after the wake ends with what the wake printed
+there, quoted as data: the last 4 KiB of it, with escape sequences, control
+and bidirectional characters and credentials taken out, cut to its last 600
+characters. The wake's standard output, which only names the new session, is
+dropped.
+
+Retask removes a copy only after the same check every niwa removal makes of a
+Claude Code job: the jobs directory and the copy's job directory must be
+yours, real directories, and not writable by group or others, so niwa never
+recursively removes a directory someone else could have written into. On a
+host whose umask is 002 they are writable by group, and retask leaves the
+copy. That check is niwa's: `claude rm` itself removes such a job, so the
+`claude stop` and `claude rm` lines the `copy-left` error prints work as
+they are.
+
 Retask refuses a prompt that begins with `/compact` or `/clear`. A woken
 session takes the prompt as its task and not as a command on its own
 conversation, and Claude Code may run it in a copy. To compact a worker, stop
@@ -1444,7 +1461,7 @@ so a script can act on them.
 | `stop-failed` | `claude stop` failed. | Retry `niwa retask`. |
 | `settle-timeout` | The listing still showed a process, the job state didn't read `done` or `stopped`, or the worker's own process hadn't exited, within the bound, so retask didn't wake the worker. | Retry `niwa retask`. |
 | `copy-started` | Claude Code started a copy instead of continuing the session; retask removed the copy, and the worker itself is left stopped. | `niwa retask <target> <prompt>` wakes it in place; if copies keep starting, use the escape below. |
-| `copy-left` | A copy started and retask couldn't remove it; the error prints the `claude stop` and `claude rm` lines that do, with a `chmod 700 <job dir> <job dir>/tmp` line first when the copy's job directory is writable by group or others, which Claude Code refuses to remove. | Run them, then retry. |
+| `copy-left` | A copy started and retask couldn't remove it; the error says why and prints the `claude stop` and `claude rm` lines that do. | Run them, then retry. |
 | `wake-unconfirmed` | The wake ran but the listing never showed the same session running. | Check `niwa list` and `claude logs <short id>`. |
 | `woke-with-drift` | The wake continued the same session, but the options Claude Code saved for it afterwards differ from the launch record (the model, most often); retask stopped it again. | Dispatch again. |
 
