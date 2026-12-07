@@ -54,7 +54,8 @@ Claude integration), the tsuku network install and the macOS leg are left out on
   (unlike CI's Linux "Test (sentinel HOME)" step, which runs this with `HOME` and
   `XDG_STATE_HOME` at two sentinel directories that must not exist afterwards: here they keep
   the developer's values, and the cli and workspace `TestMain`s keep those packages' tests out
-  of them)
+  of them. CI also runs it under `umask 0002`; here it runs under the shell's umask, and the
+  suite passes under either)
 - `H=$(git rev-parse HEAD) && S=$(git status --porcelain) && NIWA_TEST_TAGS='~@codex-discovery && ~@codex-live && ~@claude-integration' make test-functional && [ "$(git rev-parse HEAD)" = "$H" ] && [ "$(git status --porcelain)" = "$S" ]`
   (CI's checkout tripwire around the functional suite; CI also runs the suite under the
   sentinel `HOME` and `XDG_STATE_HOME` and checks them afterwards, which this line doesn't; "another functional test run holds" the

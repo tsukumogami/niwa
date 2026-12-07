@@ -156,10 +156,14 @@ jobs:
       # to mutate raced under concurrent dispatch and went unnoticed because
       # nothing ran the detector; keeping it in the gate is what stops that
       # recurring.
+      # The Linux unit suite runs under umask 0002 and macOS's under the
+      # runner's default, so a test whose files or directories take their
+      # modes from the umask fails here rather than only on a developer's
+      # host whose umask is 0002 (niwa#714).
       # Copied into .claude/shirabe-extensions/work-on.md (the /work-on verification map), with any deliberate differences noted there; change both together.
       - name: Test (sentinel HOME)
         if: matrix.os == 'ubuntu-latest'
-        run: HOME="$SENTINEL_HOME" XDG_STATE_HOME="$SENTINEL_STATE" XDG_CONFIG_HOME="$SENTINEL_CONFIG" go test -race -timeout 20m ./...
+        run: umask 0002 && HOME="$SENTINEL_HOME" XDG_STATE_HOME="$SENTINEL_STATE" XDG_CONFIG_HOME="$SENTINEL_CONFIG" go test -race -timeout 20m ./...
 
       # Record what the checkout looks like before the functional suite runs, so
       # the check after it can prove the suite left it alone. rev-parse rather

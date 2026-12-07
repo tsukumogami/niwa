@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/agent"
@@ -53,6 +54,13 @@ func TestMain(m *testing.M) {
 	for _, name := range []string{"KOTO_ANCHOR", "KOTO_DISPATCHER_ANCHOR", "KOTO_DISPATCHER_PREFIX"} {
 		os.Unsetenv(name)
 	}
+	// The suite's files and directories take their modes from the umask,
+	// and niwa's check before claude rm refuses a group-writable job
+	// directory, so under the umask 002 some hosts run with, tests that
+	// remove a session would fail with the host (niwa#714). The suite runs
+	// under 022 whatever the shell's is; a test about another umask sets it
+	// itself (underUmask).
+	syscall.Umask(0o022)
 	os.Exit(runWithAgentStubs(m))
 }
 
