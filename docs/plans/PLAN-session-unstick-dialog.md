@@ -195,7 +195,75 @@ docs/guides/ephemeral-session-instances.md
 
 ### Step 4: niwa retask accepts the observer as a caller
 
-retask runs as caller kind `observe` on a live idle, live waiting or stopped-with-entry worker (a pending wake skips the stop), running both the CLI's option checks and `PreStop` (a change to the core's exclusive step-4 arms), the stop's time and turn id returned in the result, the new `PreDeliver` hook, hook refusals returning their reason word, ledger kind `observe`, and a held session's permission prompt admitted unless a question tool is pending, each refusal shown by a retask test.
+**Goal**: Add a third caller kind, `retaskCallerObserve = "observe"`, to the
+retask core in `internal/cli/retask.go`, beside `cli` and `watch`. The
+resume-wake deliverer (`resumeWakeDeliverer.Accepts` in
+`internal/cli/retask_deliver.go`) accepts it for a live idle, live waiting or
+`stoppedWithEntry` worker, never `liveBusy`; a `stoppedWithEntry` worker is
+how a pending wake is finished, so no stop runs first. In the core's step 4,
+where the CLI runs `checkOptionsAndPolicy` and watch runs `PreStop` as
+exclusive arms, `observe` runs both, the option check first. `observe` also
+runs `checkAfterWake` like the CLI, so a woken session never carries other
+options. The host-mode step of `resolveWorkerTarget` moves into a helper
+both the cobra path and `resolveRetaskTarget` call, so a view built without
+cobra still has the host's `dispatch_permission_mode` for the
+`policy-tightened` check. `retaskLockCommand` names the lock holder
+`observe`, and `retaskLedgerKind` gives the wake ledger kind `observe` (a
+new `workspace.LedgerKind` constant). A new hook, `PreDeliver`, runs after
+the final re-read and before the ledger append, so a `PreDeliver` refusal
+leaves no ledger entry; the order is `PreWake`, final re-read,
+`PreDeliver`, ledger append, `Deliver`, `PostCommit`. The result carries the
+stop's time and the transcript's last turn id. A refusal from `PreStop` or
+`PreDeliver` returns its reason word instead of a generic hook failure. A
+new caller field, `AdmitHeldPrompt`, set only by the observer, lets a
+readable hold pass both hold checks when no pending call read before the
+stop, nor after it, is a question tool (the same tool set the observer's
+question-dialog class recognizes, from one shared list). A question tool
+among the pending calls, or an unreadable hold, still refuses
+`held-for-person`. The fixed observer message is a constant checked once by
+`checkRetaskPrompt` in a test. The CLI and watch paths behave as before.
+Nothing in `internal/observe` changes in this step beyond sharing the
+question-tool list: `Config.Unstick`, added in step 3 and still set by no
+build, is wired to this caller in step 5, which may reshape its return into
+a result with a reason word.
+
+**Acceptance Criteria**:
+
+- [ ] A retask with caller kind `observe` on a live idle, live waiting or
+  stopped-with-entry worker reaches delivery; on a `liveBusy` worker it
+  refuses with the unsupported-agent reason word. A stopped-with-entry
+  worker is woken without a stop.
+- [ ] For `observe`, step 4 runs `checkOptionsAndPolicy` and then
+  `PreStop`; an options or policy refusal stops before `PreStop` runs. The
+  CLI still runs only the option check and watch only `PreStop`.
+- [ ] A view resolved without cobra gets the host's dispatch permission
+  mode from the shared helper, and a tightened policy refuses
+  `policy-tightened` for `observe`.
+- [ ] `PreDeliver` runs after the final re-read and before the ledger
+  append. A `PreDeliver` refusal returns its reason word and leaves no
+  ledger entry; a `PreStop` refusal returns its reason word and stops
+  nothing.
+- [ ] The result of a delivered `observe` retask carries the stop's time
+  and the transcript's last turn id.
+- [ ] The ledger entry for an `observe` wake has kind `observe`, and the
+  instance lock names `observe` as its holder.
+- [ ] With `AdmitHeldPrompt`, a readable hold whose pending calls hold no
+  question tool before and after the stop is retasked; a question tool
+  among them, or an unreadable hold, refuses `held-for-person`. Without the
+  field (CLI, watch) a hold refuses as before.
+- [ ] Each refusal above is shown by a retask test, and the existing
+  retask, watch-continue and golden tests pass unchanged.
+
+**Check**: Run `go test ./internal/cli/ ./internal/workspace/
+./internal/observe/...` under umask 022 and see the new observe-caller
+tests pass beside the unchanged retask and watch tests. `go vet ./...`
+stays clean.
+
+**Dependencies**: Step 2
+
+**Files**: internal/cli/retask.go, internal/cli/retask_deliver.go,
+internal/cli/retask_hold.go, internal/cli/retask_observe_test.go,
+internal/workspace/session_state.go, internal/observe/watcher.go
 
 ### Step 5: on an armed host the observer gets a stuck auto session moving
 
