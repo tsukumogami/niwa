@@ -545,6 +545,16 @@ Bash gets past it.
   `<root>/.niwa-tombstone-<instance>-<8 hex>`, checks it again there and only
   then deletes it. A later pass recovers a tombstone an interrupted pass left.
   An agent that can create or swap one controls what that recovery finds.
+- **The workspace root's `.niwa-launch/session-state/`.** It holds one state
+  file per dispatched session: its mode and the ledger of turns niwa itself
+  put into its transcript ([The session-state
+  file](program-results.md#the-session-state-file)). The session watcher's
+  decisions read both, through the session-facts document: an agent that can
+  write its own file can turn itself from interactive to auto, or claim a
+  person's turn as niwa's so the person's activity no longer holds the
+  watcher back. Deny it by name even where a rule covers the root's other
+  entries, since the directory sits beside the instances rather than inside
+  `.niwa/`.
 - **`~/.gitconfig` and `~/.config/git/config`.** niwa reads the person's
   `credential.helper` from these two files once per pass, and that helper is
   the program its proof-remote network calls run. The read is

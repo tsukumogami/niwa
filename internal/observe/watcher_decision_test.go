@@ -448,3 +448,122 @@ func TestStoreWritesDropEntriesPastTheirWindow(t *testing.T) {
 		t.Fatal("a session named host overwrote the host file")
 	}
 }
+
+// disarmedLines are the record's disarmed lines, which name no session.
+func disarmedLines(t *testing.T, home string) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for _, l := range recordLines(t, home) {
+		if l["kind"] == kindDecision && l["reason"] == string(WhyDisarmed) {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// restartAt is the observer started again on home, its first pass reading at.
+func restartAt(home string, r *fakeReader, at time.Time) *Watcher {
+	clock := &fakeClock{t: at.Add(-time.Minute)}
+	facts := func(Marker, time.Time) SessionFacts { return readFacts() }
+	return NewWatcher(Config{Home: home, Reader: r, PID: 78, Now: clock.now, Facts: facts}, "v")
+}
+
+func pass(t *testing.T, w *Watcher) {
+	t.Helper()
+	if err := w.Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func isArmed(home string) bool {
+	_, err := ReadArmed(home)
+	return err == nil
+}
+
+func TestTheDailyRecheckDisarmsARegressedRecord(t *testing.T) {
+	home, w, r := promptWatcher(t, func(Marker, time.Time) SessionFacts { return readFacts() })
+	seedRecord(t, home, armAt, 0)
+	if _, err := Arm(home, true, armAt); err != nil {
+		t.Fatal(err)
+	}
+	regress(t, home, armAt)
+	pass(t, w)
+	// A restart a minute short of the day doesn't check: the marker stands.
+	pass(t, restartAt(home, r, armAt.Add(ArmCheckInterval-time.Minute)))
+	if got := disarmedLines(t, home); len(got) != 0 || !isArmed(home) {
+		t.Fatalf("disarmed before the day was up: %v", got)
+	}
+
+	again := restartAt(home, r, armAt.Add(ArmCheckInterval))
+	pass(t, again)
+	pass(t, again)
+	got := disarmedLines(t, home)
+	if len(got) != 1 {
+		t.Fatalf("disarmed lines = %v, want one", got)
+	}
+	d := got[0]
+	if d["decision"] != string(DecisionLeave) || d["condition"] != condPlanted {
+		t.Fatalf("disarmed line = %v", d)
+	}
+	if _, ok := d["session"]; ok {
+		t.Fatalf("a disarmed line names a session: %v", d)
+	}
+	if isArmed(home) {
+		t.Fatal("the marker outlived the re-check")
+	}
+	entries, err := ReadLog(home, LogFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	logged := 0
+	for _, e := range entries {
+		for _, l := range e.Decisions {
+			if l.Reason == WhyDisarmed && l.Condition == condPlanted {
+				logged++
+			}
+		}
+	}
+	if logged != 1 {
+		t.Fatalf("the log prints %d disarmed lines, want 1", logged)
+	}
+}
+
+func TestAPassedRecheckIsKeptAcrossARestart(t *testing.T) {
+	home, _, r := promptWatcher(t, func(Marker, time.Time) SessionFacts { return readFacts() })
+	seedRecord(t, home, armAt, 0)
+	if _, err := Arm(home, true, armAt); err != nil {
+		t.Fatal(err)
+	}
+	checked := armAt.Add(25 * time.Hour)
+	pass(t, restartAt(home, r, checked))
+	if !isArmed(home) {
+		t.Fatal("a passing re-check disarmed the host")
+	}
+	regress(t, home, checked)
+	pass(t, restartAt(home, r, checked.Add(ArmCheckInterval-time.Minute)))
+	if got := disarmedLines(t, home); len(got) != 0 || !isArmed(home) {
+		t.Fatalf("re-checked within a day of the last check: %v", got)
+	}
+	pass(t, restartAt(home, r, checked.Add(ArmCheckInterval)))
+	if got := disarmedLines(t, home); len(got) != 1 || isArmed(home) {
+		t.Fatalf("a day after the last check: disarmed lines %v, armed %v", got, isArmed(home))
+	}
+}
+
+func TestAnArmedHostStillRecordsWouldAct(t *testing.T) {
+	home, w, _ := promptWatcher(t, func(Marker, time.Time) SessionFacts { return readFacts() })
+	seedRecord(t, home, armAt, 0)
+	if _, err := Arm(home, true, armAt); err != nil {
+		t.Fatal(err)
+	}
+	for range 11 {
+		pass(t, w)
+	}
+	lines := decisionLines(t, home, sessA)
+	if l := lines[len(lines)-1]; l["decision"] != string(DecisionWouldAct) || l["reason"] != string(WhyNobodyThere) {
+		t.Fatalf("armed, after ten minutes: %v", l)
+	}
+	if !isArmed(home) {
+		t.Fatal("the host was disarmed")
+	}
+}

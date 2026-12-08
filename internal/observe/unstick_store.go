@@ -121,7 +121,13 @@ func WriteUnstickState(home, sessionID string, st UnstickState) error {
 // store directory 0700 and the file 0600, written beside its final name and
 // renamed into place so a reader never sees half a file.
 func writeUnstickFile(home, path string, data []byte) error {
-	dir := UnstickDir(home)
+	return writePrivateFile(UnstickDir(home), path, data)
+}
+
+// writePrivateFile writes data to path, a file in dir, made private first:
+// dir 0700 and the file 0600, written beside its final name and renamed into
+// place so a reader never sees half a file.
+func writePrivateFile(dir, path string, data []byte) error {
 	if err := hostdir.EnsurePrivateDir(dir); err != nil {
 		return err
 	}

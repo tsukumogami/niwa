@@ -32,6 +32,10 @@ func init() {
 	observeCmd.AddCommand(observeCorrectCmd)
 	observeCmd.AddCommand(observePlantCmd)
 	observeCmd.AddCommand(observeSummaryCmd)
+	observeCmd.AddCommand(observeArmCmd)
+	observeCmd.AddCommand(observeDisarmCmd)
+	observeArmCmd.Flags().BoolVar(&observeArmGuard, "guard-reads-wake-record", false,
+		"state that shirabe's question guard on this host reads niwa's wake record (niwa doesn't verify it)")
 	observeLogCmd.Flags().StringVar(&observeLogSession, "session", "",
 		"show only this session (its full id or a leading part of it)")
 	observeLogCmd.Flags().StringVar(&observeLogSince, "since", "",
@@ -63,6 +67,7 @@ var (
 	observeCorrectNote  string
 	observePlantClass   string
 	observeSummaryJSON  bool
+	observeArmGuard     bool
 )
 
 // observeHome is the home directory the record lives under, or an error
@@ -250,6 +255,63 @@ JSON object.`,
 			return observe.WriteSummaryJSON(cmd.OutOrStdout(), s)
 		}
 		return observe.WriteSummary(cmd.OutOrStdout(), s)
+	},
+}
+
+var observeArmCmd = &cobra.Command{
+	Use:   "arm --guard-reads-wake-record",
+	Short: "Turn the session watcher's acting on for this host",
+	Long: `Turn the session watcher's acting on for this host.
+
+arm scores the record once, as niwa observe summary does, and refuses
+unless all four accuracy conditions hold, naming each one that fails. It
+also refuses without --guard-reads-wake-record, your statement that
+shirabe's question guard on this host reads niwa's wake record. niwa
+doesn't verify that statement. Don't arm before the guard reads the wake
+record, and disarm if it stops reading it: a woken worker could otherwise
+open a question the guard lets through as a typed turn. Don't arm a host
+whose dispatched workers run without sandbox write restrictions either.
+
+On success arm writes ~/.niwa/observer/armed, readable by you only. Every
+pass reads it, and once a day the watcher scores the record again: when a
+condition no longer holds it removes the marker itself and records a
+decision line with reason "disarmed" naming the condition.
+
+This build has no acting function, so an armed host still records
+would-act where the decision table ends in acting.`,
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		home, err := observeHome()
+		if err != nil {
+			return err
+		}
+		a, err := observe.Arm(home, observeArmGuard, time.Now())
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "armed at %s on a record of %d stops\n", a.ArmedAt.Format(time.RFC3339), a.Summary.Stops)
+		return nil
+	},
+}
+
+var observeDisarmCmd = &cobra.Command{
+	Use:   "disarm",
+	Short: "Turn the session watcher's acting off for this host",
+	Long: `Turn the session watcher's acting off for this host.
+
+disarm removes ~/.niwa/observer/armed. The next pass records would-act
+where it would have acted. A host that isn't armed is left as it is.`,
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		home, err := observeHome()
+		if err != nil {
+			return err
+		}
+		if err := observe.Disarm(home); err != nil {
+			return err
+		}
+		fmt.Fprintln(cmd.OutOrStdout(), "disarmed: acting is off on this host")
+		return nil
 	},
 }
 

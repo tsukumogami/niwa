@@ -104,6 +104,11 @@ type Config struct {
 	// supplies it, since those records aren't the watcher's to read. Nil
 	// reads every fact as unreadable, so every decision is cant-tell.
 	Facts func(m Marker, now time.Time) SessionFacts
+	// Unstick is the acting function: it gets m's session moving and
+	// returns retask's outcome. A decision can be act only when it is set
+	// and the host is armed. No build sets it yet, so on an armed host too
+	// the table's last row reads would-act.
+	Unstick func(ctx context.Context, m Marker) string
 }
 
 // TreeQuery names one session whose reading a pass needs, the instance it ran
@@ -314,6 +319,12 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		}
 		values = append(values, sessionLine(now, m.SessionID, m.WorkspaceRoot, m.Instance, r))
 	}
+	// Whether the host is armed is read once a pass, before any decision,
+	// and the line of a daily re-check that turns acting off comes first.
+	armed, disarmed := w.readArmed(now)
+	if disarmed != nil {
+		values = append(values, *disarmed)
+	}
 	// The host's act history is read once a pass, and only when a session
 	// stands on a dialog.
 	var host *hostHistory
@@ -322,7 +333,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		if host == nil && standingOnDialog(class) {
 			host = w.readHost()
 		}
-		if d, ok := w.decide(m, class, questions[i], host, now); ok {
+		if d, ok := w.decide(m, class, questions[i], host, armed, now); ok {
 			values = append(values, d)
 		}
 	}
@@ -366,8 +377,9 @@ func (w *Watcher) Pass(ctx context.Context) error {
 // leaves the state as it is, since it doesn't say the dialog is gone. A state
 // file that can't be read is left untouched and the decision is cant-tell;
 // one that can't be written is reported, and the decision still stands on the
-// time this pass read.
-func (w *Watcher) decide(m Marker, class Class, question bool, host *hostHistory, now time.Time) (DecisionLine, bool) {
+// time this pass read. armed says the host is armed; only together with an
+// acting function does it let the table's last row be act.
+func (w *Watcher) decide(m Marker, class Class, question bool, host *hostHistory, armed bool, now time.Time) (DecisionLine, bool) {
 	if !standingOnDialog(class) {
 		if class == ClassCantTell {
 			return DecisionLine{}, false
@@ -385,7 +397,11 @@ func (w *Watcher) decide(m Marker, class Class, question bool, host *hostHistory
 	if w.cfg.Facts != nil {
 		facts = w.cfg.Facts(m, now)
 	}
-	in := DecideInput{Class: class, Facts: facts, QuestionPending: question, Now: now, HostOK: host.ok, HostActs: host.acts}
+	in := DecideInput{
+		Class: class, Facts: facts, QuestionPending: question, Now: now,
+		HostOK: host.ok, HostActs: host.acts,
+		CanAct: armed && w.cfg.Unstick != nil,
+	}
 	st, err := ReadUnstickState(w.cfg.Home, m.SessionID)
 	if err != nil {
 		w.reportOnce(fmt.Sprintf("the unstick state of session %s couldn't be read: %v", m.SessionID, err))
@@ -407,6 +423,45 @@ func (w *Watcher) decide(m Marker, class Class, question bool, host *hostHistory
 		Reason:   reason,
 		Attempts: st.Attempts,
 	}, true
+}
+
+// readArmed reads whether the host is armed as of the pass at now. A marker
+// that is missing or can't be used leaves the host unarmed; one that can't be
+// used is reported. When a day has passed since the marker was last checked,
+// or the clock went back past that check, the record is scored again: if a
+// condition no longer holds, the marker is removed and the returned line says
+// so, naming the first condition that fails in the summary's order. A record
+// that can't be scored, or a marker that can't be removed, leaves the host
+// unarmed for this pass and is checked again on the next.
+func (w *Watcher) readArmed(now time.Time) (bool, *DecisionLine) {
+	home := w.cfg.Home
+	a, err := ReadArmed(home)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			w.reportOnce(fmt.Sprintf("%v; acting stays off", err))
+		}
+		return false, nil
+	}
+	if since := now.Sub(lastArmCheck(home, a)); since >= 0 && since < ArmCheckInterval {
+		return true, nil
+	}
+	s, err := ReadSummary(home)
+	if err != nil {
+		w.reportOnce(fmt.Sprintf("the armed host's record couldn't be scored, so acting is off until it can be: %v", err))
+		return false, nil
+	}
+	failing := FailingConditions(s)
+	if len(failing) == 0 {
+		if err := writeArmCheck(home, a, now); err != nil {
+			w.reportOnce(err.Error())
+		}
+		return true, nil
+	}
+	if err := Disarm(home); err != nil {
+		w.reportOnce(fmt.Sprintf("the record fails %q, but acting couldn't be turned off: %v", failing[0], err))
+		return false, nil
+	}
+	return false, &DecisionLine{T: now, Kind: kindDecision, Decision: DecisionLeave, Reason: WhyDisarmed, Condition: failing[0]}
 }
 
 // hostHistory is the host's act history as a pass read it; ok is false when

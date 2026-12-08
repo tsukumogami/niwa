@@ -90,19 +90,22 @@ type SessionLine struct {
 // dialog (decide.go), written by every pass that decides for it, before the
 // pass line. Class is the dialog's class, Attempts the session's attempt
 // count after the decision, and Outcome, for an act, retask's state word. A
+// disarmed line is about the host rather than a session: it has no Session
+// or Class, and Condition names the condition that turned acting off. A
 // reader that doesn't know the kind skips it, so the summary's counts and the
 // session lines' change-only writing are unchanged by it. Session is the
 // session's id, which the runner wrote; like every record value it is shown,
 // never acted on.
 type DecisionLine struct {
-	T        time.Time      `json:"t"`
-	Kind     string         `json:"kind"`
-	Session  string         `json:"session"`
-	Class    Class          `json:"class"`
-	Decision Decision       `json:"decision"`
-	Reason   DecisionReason `json:"reason"`
-	Attempts int            `json:"attempts"`
-	Outcome  string         `json:"outcome,omitempty"`
+	T         time.Time      `json:"t"`
+	Kind      string         `json:"kind"`
+	Session   string         `json:"session,omitempty"`
+	Class     Class          `json:"class,omitempty"`
+	Decision  Decision       `json:"decision"`
+	Reason    DecisionReason `json:"reason"`
+	Attempts  int            `json:"attempts"`
+	Outcome   string         `json:"outcome,omitempty"`
+	Condition string         `json:"condition,omitempty"`
 }
 
 // shortID is the part of a session id the pass line keeps.
@@ -314,7 +317,11 @@ func parseRecordLine(raw []byte) (recordLine, bool) {
 		return recordLine{session: &s}, true
 	case kindDecision:
 		var d DecisionLine
-		if err := json.Unmarshal(raw, &d); err != nil || d.T.IsZero() || !runner.BareName(d.Session) || d.Decision == "" {
+		if err := json.Unmarshal(raw, &d); err != nil || d.T.IsZero() || d.Decision == "" {
+			return recordLine{}, false
+		}
+		// Only a disarmed line, which is about the host, has no session.
+		if hostLine := d.Session == "" && d.Reason == WhyDisarmed; !hostLine && !runner.BareName(d.Session) {
 			return recordLine{}, false
 		}
 		return recordLine{decision: &d}, true

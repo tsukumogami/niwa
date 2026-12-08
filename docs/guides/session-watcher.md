@@ -339,12 +339,15 @@ and writes a `decision` line after the session lines. Nothing acts on a
 decision in this build: where the table ends in acting, the line reads
 `would-act`. A decision line holds:
 
-- `session`: the session's id.
-- `class`: the dialog it stands on.
+- `session`: the session's id. A `disarmed` line, which is about the host,
+  has none.
+- `class`: the dialog it stands on, absent on a `disarmed` line.
 - `decision` and `reason`: what the pass decided and why, from the tables
   below.
 - `attempts`: the session's attempt count after the decision.
 - `outcome`: on an `act` line only, retask's outcome.
+- `condition`: on a `disarmed` line only, the condition that turned acting
+  off (see [Turning acting on and off](#turning-acting-on-and-off)).
 
 `niwa observe log` prints decision lines after their pass's readings.
 `niwa observe summary` and the record's compaction read session lines only,
@@ -408,6 +411,54 @@ whatever the attempt count resets to. `host.json` beside them (schema
 in the last hour. A file that can't be read gives `cant-tell` with
 `attempts-unreadable` and is left exactly as it is. A session's file goes
 when the session is recorded finished or gone.
+
+## Turning acting on and off
+
+Acting is off on every host until a person turns it on there:
+
+```
+niwa observe arm --guard-reads-wake-record
+```
+
+`arm` scores the record once, as `niwa observe summary` does, and refuses
+unless all four accuracy conditions hold (see [Correcting the record and
+scoring it](#correcting-the-record-and-scoring-it)). It exits non-zero,
+names each condition that fails, and writes nothing. It also refuses
+without `--guard-reads-wake-record`. On success it writes
+`~/.niwa/observer/armed`, 0600 in the 0700 observer directory and renamed
+into place, with schema `niwa.observe.armed/v1`: `armed_at`, the summary
+that passed and `guard_ack`. `niwa observe disarm` removes it, and succeeds
+on a host that isn't armed.
+
+**The guard flag isn't checked.** `--guard-reads-wake-record` is your
+statement that shirabe's question guard on this host reads niwa's wake
+record, the ledger in [the session-state
+file](program-results.md#the-session-state-file). Don't arm before it does:
+a worker the observer wakes could open a question, and a guard that doesn't
+read the ledger lets it through as a turn a person typed. niwa doesn't
+verify the statement, and the daily re-check below doesn't cover it. If the
+guard stops reading the wake record, because it regressed or the host's
+shirabe changed, run `niwa observe disarm`. Don't arm a host whose
+dispatched workers run without sandbox write restrictions either: the
+limits and the marker rest on workers being unable to write `~/.niwa/` and
+the workspace root's `.niwa-launch/session-state/` (see the
+[deny list](ephemeral-session-instances.md#what-to-deny-the-agent-writes-to)).
+
+**Every pass reads the marker strictly.** A marker that doesn't parse, has
+another schema, lacks `guard_ack` or isn't a private file of yours reads as
+unarmed, and the pass says so once in the observer's log.
+
+**The daily re-check.** Once a day the pass scores the record again. If a
+condition no longer holds, it removes the marker and writes one decision
+line with reason `disarmed` that names the first failing condition, in the
+summary's order, in `condition`. When the record still passes, the check's
+time goes into `~/.niwa/observer/armed-check.json`, so an observer that
+restarts doesn't check again before the day is up. A clock set back past the
+last check brings the check forward. A record that can't be scored leaves
+acting off for that pass, and the next pass tries again.
+
+This build has no acting function. An armed host records `would-act` where
+the decision table ends in acting, the same as a host that isn't armed.
 
 ## How long the record keeps
 
