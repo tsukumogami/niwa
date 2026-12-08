@@ -45,15 +45,20 @@ const (
 	// the OS sandbox and the filesystem guard, so mcpDenyHook refuses them in every
 	// mode, sandbox on or off.
 	mcpDenyMatcher = "^mcp__"
+	// mcpResourceDenyMatcher matches Claude Code's two built-in tools that talk to
+	// MCP servers: ListMcpResourcesTool and ReadMcpResourceTool. Their names don't
+	// start with mcp__, so mcpDenyMatcher doesn't cover them, yet a resource read is
+	// a request to the server's own process, outside the OS sandbox and the
+	// filesystem guard. The matcher uses only letters and "|", so Claude Code
+	// compares it as an exact list of tool names.
+	mcpResourceDenyMatcher = "ListMcpResourcesTool|ReadMcpResourceTool"
 	// egressDenyMatcher matches the out-of-sandbox egress channels WebFetch and
-	// WebSearch, plus the "mcp__" token written to cover every MCP tool. These make
-	// network calls OUTSIDE the OS sandbox (which cages only Bash subprocesses), so
-	// in sandbox mode they must be denied by a hook that fires even under
-	// bypassPermissions. Under the exact-list comparison above, "mcp__" names only a
-	// tool literally called mcp__, so on current Claude Code this hook does not
-	// cover MCP tools (named mcp__<server>__<tool>). The matcher is deliberately
-	// left unchanged here; widening it is a separate review-containment change.
-	egressDenyMatcher = "WebFetch|WebSearch|mcp__"
+	// WebSearch. These make network calls OUTSIDE the OS sandbox (which cages only
+	// Bash subprocesses), so in sandbox mode they must be denied by a hook that
+	// fires even under bypassPermissions. MCP tools aren't listed here: the MCP
+	// deny (mcpDenyMatcher) and the MCP resource deny (mcpResourceDenyMatcher)
+	// refuse them in every mode.
+	egressDenyMatcher = "WebFetch|WebSearch"
 	// fsGuardMatcher matches the built-in file-writing tools. Like the egress
 	// channels these run OUTSIDE the OS sandbox (through the permission system,
 	// which a dispatched session's bypassPermissions skips), so in sandbox mode a
@@ -182,11 +187,15 @@ func noEgressSandboxStanza() map[string]any {
 }
 
 // egressDenyHook returns the PreToolUse hook that denies the out-of-sandbox
-// egress channels WebFetch and WebSearch; its "mcp__" token was meant to cover MCP
-// tools but does not on current Claude Code (see egressDenyMatcher). Its refusal
-// text still names MCP and is left unchanged. It is applied in sandbox mode only. The hook fires even under bypassPermissions -- unlike
-// permissions.ask/deny -- which is why it, not a permission rule, is the closure
-// for these channels. Exit 2 blocks the tool call.
+// egress channels WebFetch and WebSearch (see egressDenyMatcher). Its refusal
+// text still names MCP; it is left unchanged, since the text is part of the
+// hook's identity. It is applied in sandbox mode only. The hook fires even under
+// bypassPermissions -- unlike permissions.ask/deny -- which is why it, not a
+// permission rule, is the closure for these channels. Exit 2 blocks the tool call.
+//
+// A review staged while the matcher still carried a dead "mcp__" token holds
+// that older entry. The re-apply before a continuation adds this one beside it,
+// and the older entry stays, harmless, since it refuses too.
 func egressDenyHook() map[string]any {
 	return map[string]any{
 		"matcher": egressDenyMatcher,
@@ -258,6 +267,23 @@ func mcpDenyCommand() string {
 func mcpDenyHook() map[string]any {
 	return map[string]any{
 		"matcher": mcpDenyMatcher,
+		"hooks": []any{
+			map[string]any{
+				"type":    "command",
+				"command": mcpDenyCommand(),
+			},
+		},
+	}
+}
+
+// mcpResourceDenyHook returns the PreToolUse hook that refuses the built-in MCP
+// resource tools (see mcpResourceDenyMatcher). It runs the MCP deny's command and
+// is applied and required beside it in every containment mode. The two are
+// separate entries because mcpDenyMatcher is a regular expression and this
+// matcher is an exact list; their matchers tell them apart.
+func mcpResourceDenyHook() map[string]any {
+	return map[string]any{
+		"matcher": mcpResourceDenyMatcher,
 		"hooks": []any{
 			map[string]any{
 				"type":    "command",
@@ -379,10 +405,20 @@ func autoAllowHook() map[string]any {
 }
 
 // postGuardHook returns the PreToolUse hook that refuses an accidental review or
-// comment post. It inspects the Bash tool's command payload and blocks a
-// `gh pr review`/`gh pr comment`. Applied in BOTH modes: the session runs with
-// the developer's real credentials, so this is accident prevention (posting is
-// always a human act), NOT a security boundary. The prompt already tells the
+// comment post, merge or close. It inspects the Bash tool's command payload and
+// blocks the action whatever command spells it:
+//
+//   - `gh pr review`, `gh pr comment`, `gh pr merge`, `gh pr close` and
+//     `gh issue close`, with flags such as `-R owner/repo` before or after the
+//     subcommand;
+//   - `gh api` calls that do the same: a `state=closed` field, a PUT to
+//     `pulls/<n>/merge`, or a GraphQL `closeIssue`, `closePullRequest`,
+//     `mergePullRequest`, `enablePullRequestAutoMerge` or
+//     `updateIssue`/`updatePullRequest` with `CLOSED`.
+//
+// Applied in BOTH modes: the session runs with the developer's real
+// credentials, so this is accident prevention (posting, merging and closing are
+// always human acts), NOT a security boundary. The prompt already tells the
 // agent not to post; this catches a stray prompt-following.
 func postGuardHook() map[string]any {
 	return map[string]any{
@@ -390,19 +426,40 @@ func postGuardHook() map[string]any {
 		"hooks": []any{
 			map[string]any{
 				"type":    "command",
-				"command": "grep -qE '\"command\":.*gh[[:space:]]+pr[[:space:]]+(review|comment)' && { echo 'niwa watch: posting is a human step -- draft the review and stop' >&2; exit 2; } || exit 0",
+				"command": postGuardCommand,
 			},
 		},
 	}
 }
 
+// postGuardCommand is the shell command postGuardHook runs: one grep -E over
+// the JSON payload with two alternatives.
+//
+// The first matches `gh [flags] pr [flags] review|comment|merge|close` and
+// `gh [flags] issue [flags] close`. Its flag spans, [^"'&;|\\]*, stop at a
+// quote, a backslash (a JSON escape such as \" or \n) or a shell separator,
+// so a word inside a quoted title (`gh pr create --title 'close it'`), a later
+// JSON field or a later command on the line doesn't count as the subcommand.
+//
+// The second matches `gh [flags] api` followed, before a separator, by a close
+// or merge: a state=closed field, one of the GraphQL close or merge mutations,
+// or the pulls/<n>/merge endpoint. Its span allows quotes, since GraphQL
+// queries are quoted. state= must follow a space, quote, backslash or = (as
+// in -f state=closed, -f 'state=closed', --raw-field=state=closed), so a
+// read-only list query (`gh api 'repos/o/r/issues?state=closed'`) passes.
+// "closed" may itself be quoted: \" through the JSON escape, '"'"' through
+// the shell's single quotes. A GET on pulls/<n>/merge, which only reads
+// whether a pull request merged, is blocked too; that's accepted.
+const postGuardCommand = `grep -qE '"command":.*gh[[:space:]]+([^"'"'"'&;|\\]*[[:space:]])?(pr[[:space:]]+([^"'"'"'&;|\\]*[[:space:]])?(review|comment|merge|close)|issue[[:space:]]+([^"'"'"'&;|\\]*[[:space:]])?close)([^A-Za-z0-9_-]|$)|"command":.*gh[[:space:]]+([^"'"'"'&;|\\]*[[:space:]])?api[[:space:]][^&;|]*([[:space:]'"'"'\\=]state=(\\"|'"'"')?closed|closeIssue|closePullRequest|mergePullRequest|enablePullRequestAutoMerge|update(Issue|PullRequest)[^&;|]*CLOSED|pulls/[^/[:space:]]+/merge([^A-Za-z0-9_-]|$))' && { echo 'niwa watch: posting, merging and closing are human steps -- draft the review and stop' >&2; exit 2; } || exit 0`
+
 // ApplyReviewSettings merges the review-session settings into a provisioned
 // instance's .claude/settings.json and re-verifies they survived the merge,
-// preserving any existing hooks and other keys. Four PreToolUse hooks are added in
+// preserving any existing hooks and other keys. Five PreToolUse hooks are added in
 // every mode: the post-guard, the session-reach deny (which refuses SendMessage,
 // SendFile, RemoteTrigger and ListAgents), the session-command deny (which
-// refuses review Bash commands that run niwa's or Claude Code's session commands)
-// and the MCP deny (which refuses every mcp__ tool).
+// refuses review Bash commands that run niwa's or Claude Code's session commands),
+// the MCP deny (which refuses every mcp__ tool) and the MCP resource deny (which
+// refuses ListMcpResourcesTool and ReadMcpResourceTool).
 // When sandbox is true the no-egress sandbox stanza is written (fully owned, so no
 // pre-existing sandbox config can relax the posture) and the egress-deny and
 // filesystem-guard PreToolUse hooks are added -- the two channels the OS sandbox does
@@ -610,14 +667,16 @@ type reviewHook struct {
 
 // reviewHooks lists the PreToolUse hooks a review in this mode needs, in the order
 // ApplyReviewSettings adds them. The post-guard, the session-reach deny, the
-// session-command deny and the MCP deny apply in every mode; the egress deny and the filesystem guard
-// in sandbox mode; the auto-allow in the sandboxed operator-approval posture.
+// session-command deny, the MCP deny and the MCP resource deny apply in every
+// mode; the egress deny and the filesystem guard in sandbox mode; the auto-allow
+// in the sandboxed operator-approval posture.
 func reviewHooks(instancePath string, sandbox, ask bool) []reviewHook {
 	hooks := []reviewHook{
 		{"post-guard", postGuardMatcher, hookCommand(postGuardHook()), postGuardHook},
 		{"session-reach deny", sessionReachDenyMatcher, sessionReachDenyCommand(), sessionReachDenyHook},
 		{"session-command deny", sessionCommandDenyMatcher, sessionCommandDenyCommand(), sessionCommandDenyHook},
 		{"MCP deny", mcpDenyMatcher, mcpDenyCommand(), mcpDenyHook},
+		{"MCP resource deny", mcpResourceDenyMatcher, mcpDenyCommand(), mcpResourceDenyHook},
 	}
 	if sandbox {
 		hooks = append(hooks, reviewHook{"egress-deny", egressDenyMatcher, hookCommand(egressDenyHook()), egressDenyHook})
@@ -659,7 +718,8 @@ func refuseDisableAllHooks(doc map[string]any) error {
 // in this mode needs. Every review hook ApplyReviewSettings installs must be
 // present under PreToolUse by its identity, matcher AND exact command with a
 // handler holding only "type" and "command" (see preToolUseHasHook): the
-// post-guard, the session-reach deny, the session-command deny and the MCP deny in every mode;
+// post-guard, the session-reach deny, the session-command deny, the MCP deny and
+// the MCP resource deny in every mode;
 // in sandbox mode the egress deny and the filesystem guard, whose command names
 // instancePath and the posture; and in the operator-approval posture the
 // auto-allow. A disableAllHooks set to anything but false fails, as does, in

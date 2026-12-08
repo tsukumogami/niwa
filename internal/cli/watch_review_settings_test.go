@@ -80,7 +80,8 @@ func assertReviewSettingsCarryDenies(t *testing.T, inst string, sandbox bool) ma
 	if !containsWith(bash, "watch guard-bash") {
 		t.Errorf("review settings carry no session-command deny; Bash hooks: %q", bash)
 	}
-	if !containsWith(bash, "gh[[:space:]]+pr") {
+	// The guard is found by its refusal message, not a fragment of its pattern.
+	if !containsWith(bash, "draft the review and stop") {
 		t.Errorf("review settings carry no post-guard; Bash hooks: %q", bash)
 	}
 	fs := preToolUseCommands(doc, "Write|Edit|MultiEdit|NotebookEdit")

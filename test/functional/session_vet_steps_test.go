@@ -97,10 +97,12 @@ case "$1" in
     exit "$st"
     ;;
   --bg)
-    out=$("$real" "$@")
+    # Claude Code names a copy in its note on standard error.
+    out=$("$real" "$@" 2> "$HOME/wrapped-wake-err")
     st=$?
     printf '%%s\n' "$out"
-    copy=$(printf '%%s' "$out" | sed -n 's/.*started a copy as \([0-9a-f]*\).*/\1/p')
+    cat "$HOME/wrapped-wake-err" >&2
+    copy=$(sed -n 's/.*started a copy as \([0-9a-f]*\).*/\1/p' "$HOME/wrapped-wake-err")
     if [ -n "$copy" ] && [ -f "$HOME/plant-copy-link" ]; then
       mkdir -p "$HOME/.claude/jobs/$copy/scratch"
       ln -s "$(cat "$HOME/plant-copy-link")" "$HOME/.claude/jobs/$copy/scratch/out"

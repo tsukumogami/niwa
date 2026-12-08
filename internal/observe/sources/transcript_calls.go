@@ -1,6 +1,7 @@
 package sources
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -283,73 +284,94 @@ func isInterruptedMarker(raw json.RawMessage) bool {
 	return false
 }
 
-// HeadBytes is how much of a transcript's start ReadFirstModel reads. The
-// first reply comes after the first prompt and the runner's opening lines,
-// well inside it.
-const HeadBytes = 256 << 10
+// FirstModelScanBytes bounds how far into a transcript ReadFirstModel looks
+// for the first reply. The scan stops at that reply, so the bound only
+// matters for a file that has none: it keeps a pathological transcript from
+// being read whole. The first reply's place varies with what Claude Code
+// writes before it (hook output, attachments, the opening prompt). Across
+// 2,038 transcripts on one host in December 2026 it sat a median of about
+// 200 KiB in and at most about 525 KiB, with nearly 3 in 10 past 256 KiB.
+// 32 MiB leaves room for sixty times that.
+const FirstModelScanBytes = 32 << 20
 
-// ErrNoModel is returned by ReadFirstModel when the transcript's head holds
-// no model reply.
+// ErrNoModel is returned by ReadFirstModel when the transcript holds no
+// model reply within FirstModelScanBytes.
 var ErrNoModel = errors.New("the transcript's start names no model")
 
+// assistantMark is a byte string every assistant line holds; a line without
+// it is skipped without decoding.
+var assistantMark = []byte(`"assistant"`)
+
 // ReadFirstModel returns the model of the first main-chain assistant reply in
-// the transcript at path, read from its first HeadBytes: the model the
-// session first ran on. Lines Claude Code wrote itself (model
-// "<synthetic>") are passed over. The file must be a regular file the user
-// owns, opened without following a symlink.
+// the transcript at path, scanning line by line from the start and stopping
+// at that reply or after FirstModelScanBytes: the model the session first ran
+// on. Lines Claude Code wrote itself (model "<synthetic>") are passed over. A
+// line the bound cuts is incomplete and is not read. The file must be a
+// regular file the user owns, opened without following a symlink.
 func ReadFirstModel(path string) (string, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return "", errors.New("the transcript path is not absolute and clean")
 	}
-	head, err := readHead(path, HeadBytes, "the transcript")
+	f, err := openOwnedRegular(path, "the transcript")
 	if err != nil {
 		return "", err
 	}
-	for _, line := range bytes.Split(head, []byte("\n")) {
-		line = bytes.TrimSpace(line)
-		if len(line) == 0 {
-			continue
+	defer f.Close()
+	r := bufio.NewReader(io.LimitReader(f, FirstModelScanBytes))
+	for {
+		line, readErr := r.ReadBytes('\n')
+		if readErr != nil && readErr != io.EOF {
+			return "", fmt.Errorf("reading the transcript: %w", readErr)
 		}
-		var l callLine
-		if json.Unmarshal(line, &l) != nil {
-			continue
-		}
-		if l.IsSidechain || l.Type != "assistant" {
-			continue
-		}
-		if m := l.Message.Model; m != "" && m != syntheticModel {
+		if m, ok := firstModelOf(line); ok {
 			return m, nil
 		}
+		if readErr == io.EOF {
+			return "", ErrNoModel
+		}
 	}
-	return "", ErrNoModel
 }
 
-// readHead returns the first max bytes of path, cut at the last line
-// boundary when the file is longer. what names the file in errors.
-func readHead(path string, max int64, what string) ([]byte, error) {
+// firstModelOf returns the model of line when it is a main-chain assistant
+// reply naming a real model.
+func firstModelOf(line []byte) (string, bool) {
+	line = bytes.TrimSpace(line)
+	if len(line) == 0 || !bytes.Contains(line, assistantMark) {
+		return "", false
+	}
+	var l callLine
+	if json.Unmarshal(line, &l) != nil {
+		return "", false
+	}
+	if l.IsSidechain || l.Type != "assistant" {
+		return "", false
+	}
+	if m := l.Message.Model; m != "" && m != syntheticModel {
+		return m, true
+	}
+	return "", false
+}
+
+// openOwnedRegular opens path read-only without following a symlink, and
+// returns it only when it is a regular file the current user owns. what
+// names the file in errors.
+func openOwnedRegular(path, what string) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, fmt.Errorf("opening %s (only a regular file is read, never through a symlink): %w", what, err)
 	}
-	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
+		f.Close()
 		return nil, fmt.Errorf("inspecting %s: %w", what, err)
 	}
 	if !info.Mode().IsRegular() {
+		f.Close()
 		return nil, fmt.Errorf("%s is not a regular file", what)
 	}
 	if !hostdir.OwnedByUser(info) {
+		f.Close()
 		return nil, fmt.Errorf("%s is not owned by the current user", what)
 	}
-	data, err := io.ReadAll(io.LimitReader(f, max))
-	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", what, err)
-	}
-	if info.Size() > max {
-		if i := bytes.LastIndexByte(data, '\n'); i >= 0 {
-			data = data[:i+1]
-		}
-	}
-	return data, nil
+	return f, nil
 }

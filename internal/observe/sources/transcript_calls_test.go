@@ -236,4 +236,76 @@ func TestReadFirstModel(t *testing.T) {
 	if _, err := ReadFirstModel(writeLines(t, cPrompt("go"))); !errors.Is(err, ErrNoModel) {
 		t.Errorf("a transcript with no reply: %v, want ErrNoModel", err)
 	}
+	// A last line with no newline is still read.
+	unterminated := filepath.Join(t.TempDir(), "t.jsonl")
+	if err := os.WriteFile(unterminated, []byte(cPrompt("go")+"\n"+cEnd("claude-opus-5-5")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := ReadFirstModel(unterminated); err != nil || m != "claude-opus-5-5" {
+		t.Errorf("an unterminated last line: %q, %v; want claude-opus-5-5", m, err)
+	}
+}
+
+// opening returns lines of hook output, attachments and the opening prompt
+// that fill at least n bytes before the first reply, as current Claude Code
+// writes them; one names "assistant" in its text without being a reply.
+func opening(n int) []string {
+	pad := strings.Repeat("x", 8<<10)
+	lines := []string{cl(map[string]any{"type": "attachment", "content": "an \"assistant\" mention, not a reply"})}
+	for size := 0; size < n; {
+		l := cl(map[string]any{"type": "attachment", "attachment": map[string]any{"type": "hook_additional_context", "content": pad}})
+		lines = append(lines, l)
+		size += len(l) + 1
+	}
+	return append(lines, cPrompt("go"))
+}
+
+func TestReadFirstModelPastTheOldHead(t *testing.T) {
+	// Current Claude Code writes the first reply about 300 KiB in; a read
+	// of the first 256 KiB found no model there.
+	lines := append(opening(320<<10), cEnd("claude-opus-5-5"), cEnd("claude-sonnet-5-5"))
+	p := writeLines(t, lines...)
+	if info, err := os.Stat(p); err != nil || info.Size() <= 256<<10 {
+		t.Fatalf("the opening is too short to test past 256 KiB: %v", err)
+	}
+	if m, err := ReadFirstModel(p); err != nil || m != "claude-opus-5-5" {
+		t.Errorf("first model past 256 KiB = %q, %v; want claude-opus-5-5", m, err)
+	}
+	// One line larger than the old head is read whole.
+	big := cl(map[string]any{"type": "attachment", "content": strings.Repeat("y", 1<<20)})
+	if m, err := ReadFirstModel(writeLines(t, big, cEnd("claude-opus-5-5"))); err != nil || m != "claude-opus-5-5" {
+		t.Errorf("first model after a 1 MiB line = %q, %v; want claude-opus-5-5", m, err)
+	}
+}
+
+func TestReadFirstModelStopsAtTheBound(t *testing.T) {
+	if testing.Short() {
+		t.Skip("writes a transcript larger than FirstModelScanBytes")
+	}
+	// A reply that only starts past the bound isn't found, and a reply the
+	// bound cuts is an incomplete line, not a model.
+	reply := cEnd("claude-opus-5-5")
+	// filler is one line of exactly n bytes, newline included.
+	filler := func(n int) string {
+		frame := cl(map[string]any{"type": "attachment", "content": ""})
+		return cl(map[string]any{"type": "attachment", "content": strings.Repeat("z", n-len(frame)-1)})
+	}
+	cases := []struct {
+		name   string
+		before int // bytes before the reply's line
+	}{
+		{"a reply the bound cuts", FirstModelScanBytes - len(reply)/2},
+		{"a reply past the bound", FirstModelScanBytes},
+	}
+	for _, c := range cases {
+		p := writeLines(t, filler(c.before), reply)
+		if _, err := ReadFirstModel(p); !errors.Is(err, ErrNoModel) {
+			t.Errorf("%s: %v, want ErrNoModel", c.name, err)
+		}
+	}
+	// The same reply ending just inside the bound is found.
+	p := writeLines(t, filler(FirstModelScanBytes-len(reply)-1), reply)
+	if m, err := ReadFirstModel(p); err != nil || m != "claude-opus-5-5" {
+		t.Errorf("a reply ending at the bound = %q, %v; want claude-opus-5-5", m, err)
+	}
 }

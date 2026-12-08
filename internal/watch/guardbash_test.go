@@ -151,6 +151,75 @@ func TestSessionCommandDenyHook_Refuses(t *testing.T) {
 	}
 }
 
+// TestSessionCommandDenyHook_CaseAndContinuations: a program name spelled in
+// another case, which a case-insensitive filesystem runs as the same binary, and
+// a session verb placed after a backslash-newline continuation, which the shell
+// joins onto the line before it, are both refused, through the decision function
+// and through the installed hook. A continuation that ends a command and is
+// followed by an ordinary one still runs.
+func TestSessionCommandDenyHook_CaseAndContinuations(t *testing.T) {
+	useGuardBin(t, buildTestNiwa(t))
+	hook := sessionCommandDenyCommand()
+	refused := map[string]string{
+		"upper-case program":       "CLAUDE stop abc123",
+		"mixed-case program":       "Niwa retask w1 \"hi\"",
+		"mixed-case path":          "/usr/local/bin/Claude --resume 5f0c2d1e",
+		"verb after continuation":  "claude \\\nstop abc123",
+		"indented continuation":    "niwa \\\n    retask w1 \"hi\"",
+		"program split by join":    "cla\\\nude rm abc123",
+		"continuation and case":    "env FOO=1 \\\n  CLAUDE \\\n  --resume=5f0c2d1e",
+		"verb split by join":       "claude --res\\\nume 5f0c2d1e",
+		"continued path":           "/usr/local/bin/\\\nclaude attach abc",
+		"continuation after chain": "git status && \\\nclaude stop abc",
+		// An escaped backslash before the newline: the newline ends the command,
+		// so claude stop runs on its own line.
+		"escaped backslash then newline": "x\\\\\nclaude stop abc123",
+		"three backslashes then newline": "x\\\\\\\nclaude stop abc123",
+	}
+	for name, command := range refused {
+		payload := bashPayload(t, command)
+		var stderr strings.Builder
+		if code := GuardBashDecision(strings.NewReader(payload), &stderr); code != 2 {
+			t.Errorf("%s: decision %q: exit %d, want 2", name, command, code)
+		}
+		if stderr.String() != sessionCommandDenyMessage+"\n" {
+			t.Errorf("%s: decision %q: stderr = %q, want the refusal line", name, command, stderr.String())
+		}
+		if code, _, hookStderr := runHookCommand(t, hook, payload); code != 2 || hookStderr != sessionCommandDenyMessage+"\n" {
+			t.Errorf("%s: hook %q: exit %d, stderr %q; want 2 and the refusal line", name, command, code, hookStderr)
+		}
+	}
+	for name, command := range map[string]string{
+		"continued ordinary command": "go test \\\n  ./internal/watch/",
+		"upper-case non-verb":        "CLAUDE --version",
+		"verb in another case":       "claude STOP abc",
+	} {
+		payload := bashPayload(t, command)
+		if code := GuardBashDecision(strings.NewReader(payload), io.Discard); code != 0 {
+			t.Errorf("%s: decision %q: exit %d, want 0", name, command, code)
+		}
+	}
+}
+
+// TestJoinContinuations: only a newline after an odd run of backslashes is a
+// continuation; the escaping backslash goes with it, and the rest stay.
+func TestJoinContinuations(t *testing.T) {
+	for in, want := range map[string]string{
+		"claude \\\nstop":        "claude stop",
+		"cla\\\nude":             "claude",
+		"x\\\\\nclaude stop":     "x\\\\\nclaude stop",
+		"x\\\\\\\nclaude stop":   "x\\\\claude stop",
+		"a \\\n\\\nb":            "a b",
+		"no continuation\nhere":  "no continuation\nhere",
+		"trailing backslash \\":  "trailing backslash \\",
+		"crlf \\\r\nclaude stop": "crlf \\\r\nclaude stop",
+	} {
+		if got := joinContinuations(in); got != want {
+			t.Errorf("joinContinuations(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 // TestSessionCommandDenyHook_AllowsOrdinaryCommands: ordinary review commands,
 // including ones that mention the verbs or programs in other positions, run.
 func TestSessionCommandDenyHook_AllowsOrdinaryCommands(t *testing.T) {
@@ -260,14 +329,14 @@ func TestApplyReviewSettings_SessionCommandDenyEveryMode(t *testing.T) {
 			if err := VerifyReviewSettings(got, inst, mode.sandbox, mode.ask); err != nil {
 				t.Fatalf("applied settings must verify: %v", err)
 			}
-			without := fullReviewDoc(inst, mode.sandbox, mode.ask, "session-command deny")
+			without := fullReviewDoc(t, inst, mode.sandbox, mode.ask, "session-command deny")
 			err := VerifyReviewSettings(without, inst, mode.sandbox, mode.ask)
 			if err == nil || !strings.Contains(err.Error(), `session-command deny PreToolUse hook (matcher "Bash") missing`) {
 				t.Errorf("settings without the deny: error = %v", err)
 			}
 
 			pre := t.TempDir()
-			writeSettingsDoc(t, pre, fullReviewDoc(pre, mode.sandbox, mode.ask, "session-command deny"))
+			writeSettingsDoc(t, pre, fullReviewDoc(t, pre, mode.sandbox, mode.ask, "session-command deny"))
 			if err := ApplyReviewSettings(pre, mode.sandbox, mode.ask); err != nil {
 				t.Fatalf("ApplyReviewSettings on pre-hook settings: %v", err)
 			}

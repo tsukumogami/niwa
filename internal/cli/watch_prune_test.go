@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/github"
@@ -55,10 +56,10 @@ func (f *fakeFreshnessClient) CompareCommits(_ context.Context, _, _, base, head
 }
 
 // TestPruneStagedRecords covers the full GC matrix in one pass: a dead record is
-// pruned, a live+fresh record is kept, a live+not-requested and a live+diverged
-// record are discarded, and a live record with an inconclusive ancestry check is
-// kept (conservative). Discarded/dead records get their instance best-effort
-// destroyed.
+// pruned and its instance best-effort destroyed; a live+fresh record is kept; a
+// live+not-requested and a live+diverged record read stale but are kept, record
+// and instance, while their sessions are live, each with a line naming why; and
+// a live record with an inconclusive ancestry check is kept (conservative).
 func TestPruneStagedRecords(t *testing.T) {
 	root := t.TempDir()
 
@@ -109,28 +110,39 @@ func TestPruneStagedRecords(t *testing.T) {
 		},
 	}
 
-	pruneStagedRecords(context.Background(), io.Discard, root, client, requested)
+	var out bytes.Buffer
+	pruneStagedRecords(context.Background(), &out, root, client, requested)
 
 	gotHandles, err := watch.ListStagedHandles(root)
 	if err != nil {
 		t.Fatalf("ListStagedHandles: %v", err)
 	}
-	wantHandles := []string{"fresh0002", "unknwn005"}
+	wantHandles := []string{"diverg004", "fresh0002", "notreq003", "unknwn005"}
 	if !equalStrings(gotHandles, wantHandles) {
 		t.Errorf("surviving handles = %v, want %v", gotHandles, wantHandles)
 	}
 
 	sort.Strings(destroyed)
-	wantDestroyed := []string{"/inst/dead", "/inst/div", "/inst/notreq"}
+	wantDestroyed := []string{"/inst/dead"}
 	if !equalStrings(destroyed, wantDestroyed) {
 		t.Errorf("destroyed instances = %v, want %v", destroyed, wantDestroyed)
+	}
+
+	for _, line := range []string{
+		"niwa watch: kept staged review for acme/api#3 (handle notreq003): PR no longer open or no longer requesting review, but its review session is still live; dismiss the review session in claude agents and a later pass discards it",
+		"niwa watch: kept staged review for acme/api#4 (handle diverg004): PR was force-pushed/rebased off the dispatched head, but its review session is still live; dismiss the review session in claude agents and a later pass discards it",
+	} {
+		assertStdoutLine(t, out.String(), line)
+	}
+	if strings.Contains(out.String(), "discarding staged review for acme/api#3") || strings.Contains(out.String(), "discarding staged review for acme/api#4") {
+		t.Errorf("a live stale review was discarded:\n%s", out.String())
 	}
 }
 
 // TestPruneStagedRecords_OnReap: discarding a staged review whose session is
 // gone runs the on-reap command once, with the reap key the review was
-// launched with; a stale review whose session is still live runs nothing; a
-// failing command prints one warning line and the pass goes on.
+// launched with; a stale review whose session is still live is kept and runs
+// nothing; a failing command prints one warning line and the pass goes on.
 func TestPruneStagedRecords_OnReap(t *testing.T) {
 	for _, failing := range []bool{false, true} {
 		t.Run(map[bool]string{false: "succeeds", true: "fails"}[failing], func(t *testing.T) {
@@ -156,7 +168,8 @@ func TestPruneStagedRecords_OnReap(t *testing.T) {
 			stubDestroyAll(t)
 
 			var out bytes.Buffer
-			// PR #2 is no longer requested, so its live review is discarded as stale.
+			// PR #2 is no longer requested, so its review reads stale, but its
+			// session is live, so it is kept.
 			pruneStagedRecords(context.Background(), &out, root, &fakeFreshnessClient{}, map[string]bool{})
 
 			runs := onReapRuns(t, logPath)
@@ -170,8 +183,8 @@ func TestPruneStagedRecords_OnReap(t *testing.T) {
 			if !failing && len(warnings) != 0 {
 				t.Errorf("warnings = %q, want none", warnings)
 			}
-			if handles, _ := watch.ListStagedHandles(root); len(handles) != 0 {
-				t.Errorf("records left = %v, want every one discarded", handles)
+			if handles, _ := watch.ListStagedHandles(root); len(handles) != 1 || handles[0] != "stale002" {
+				t.Errorf("records left = %v, want only the live stale review stale002", handles)
 			}
 		})
 	}

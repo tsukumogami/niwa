@@ -1123,8 +1123,10 @@ still refused. Under the instance's lock, it:
    `claude stop <short id>`, after matching the row's full session id to the
    mapping, and waits until the listing shows the row with no pid and no
    status (every 250 ms, for up to 15 seconds). It then waits, on a fresh
-   15-second bound, for the job state to read `done` or `stopped`, since Claude
-   Code starts a copy of a session it still counts as running. It then checks for a hold
+   15-second bound, for the job state to read `done` or `stopped`, and then,
+   on another, for the worker's own process (the pid the listing showed
+   before the stop) to exit, since Claude Code starts a copy of a session it
+   still counts as running (below). It then checks for a hold
    again on the stopped worker: a hold the worker set after the first check
    and before the stop refuses `held-for-person` and leaves the worker
    stopped. A worker that was already stopped isn't stopped again, and gets no
@@ -1179,6 +1181,38 @@ against the worker's saved `--permission-mode`, `--name`, `--model` and
 `--settings`: the error lists each one the copy lacks or holds differently
 (names only), since the copy doesn't run as the worker does.
 
+The worker's process outlives the listing and the job state. Once stopped,
+the row drops its pid and the job state reads `done` at once, but the process
+stays up while it writes its exit hand-off (`adopt.json`, for a worker with
+background shells), and Claude Code's daemon counts the session as running
+until it exits: a wake in that window starts a copy, with the note "session
+... is already running in the background". That took close to 3 seconds for
+a worker holding one background shell (observed on Claude Code 2.1.337), and
+a retry a little later continues the session in place. The modes of the job
+directory and its files don't enter into it: on a host whose umask is 002
+they are writable by group, and such a session continues in place once its
+process is gone. `niwa stop` waits for the process the same way, so a retask
+right after it finds the worker released. Neither can wait on a worker that
+something else stopped, such as a bare `claude stop`, since the listing no
+longer shows its pid: give such a worker a few seconds before a retask.
+
+Claude Code says why it started a copy on the wake's standard error, as in
+"note: session ... is already running in the background, so this started a
+copy as ...". Every refusal after the wake ends with what the wake printed
+there, quoted as data: the last 4 KiB of it, with escape sequences, control
+and bidirectional characters and credentials taken out, cut to its last 600
+characters. The wake's standard output, which only names the new session, is
+dropped.
+
+Retask removes a copy only after the same check every niwa removal makes of a
+Claude Code job: the jobs directory and the copy's job directory must be
+yours, real directories, and not writable by group or others, so niwa never
+recursively removes a directory someone else could have written into. On a
+host whose umask is 002 they are writable by group, and retask leaves the
+copy. That check is niwa's: `claude rm` itself removes such a job, so the
+`claude stop` and `claude rm` lines the `copy-left` error prints work as
+they are.
+
 Retask refuses a prompt that begins with `/compact` or `/clear`. A woken
 session takes the prompt as its task and not as a command on its own
 conversation, and Claude Code may run it in a copy. To compact a worker, stop
@@ -1192,7 +1226,16 @@ and the `claude attach`, `claude logs` and `claude stop` lines for the short
 id.
 
 A busy worker is refused, not queued: send the follow-up again once its turn
-ends. Retask can't see a `claude attach` viewer that is attached but silent,
+ends. A worker is busy when the listing says so, or when its job state shows a
+turn or a task still running. Self-wakes don't count. An idle worker with
+self-wakes armed keeps its job state reading `working`, and `inFlight.tasks`
+counts one task for each self-wake. `inFlight.kinds` names their kind,
+`session_cron`, once however many there are. While `session_cron` is the only
+kind listed, the tempo reads idle and nothing waits on a person, the worker is
+idle. Any other kind, such as a background shell's `local_bash`, makes it
+busy. This was read from Claude Code 2.1.337, where `kinds` named every kind
+in flight; a later Claude Code that trimmed the list would need this
+revisited. Retask can't see a `claude attach` viewer that is attached but silent,
 and stops the worker under it like any other live idle worker.
 
 #### A worker waiting on a person
@@ -1436,9 +1479,9 @@ so a script can act on them.
 | `agent-unsupported` | The worker's agent declares no way to hand it a task in place. | `niwa resume` once its job is gone. |
 | `build-forks` | The Claude Code build is older than 2.1.314, or can't be read. | Upgrade, or use the escape below. |
 | `stop-failed` | `claude stop` failed. | Retry `niwa retask`. |
-| `settle-timeout` | The listing still showed a process, or the job state didn't read `done` or `stopped`, within the bound, so retask didn't wake the worker. | Retry `niwa retask`. |
+| `settle-timeout` | The listing still showed a process, the job state didn't read `done` or `stopped`, or the worker's own process hadn't exited, within the bound, so retask didn't wake the worker. | Retry `niwa retask`. |
 | `copy-started` | Claude Code started a copy instead of continuing the session; retask removed the copy, and the worker itself is left stopped. | `niwa retask <target> <prompt>` wakes it in place; if copies keep starting, use the escape below. |
-| `copy-left` | A copy started and retask couldn't remove it; the error prints the `claude stop` and `claude rm` lines that do, with a `chmod 700 <job dir> <job dir>/tmp` line first when the copy's job directory is writable by group or others, which Claude Code refuses to remove. | Run them, then retry. |
+| `copy-left` | A copy started and retask couldn't remove it; the error says why and prints the `claude stop` and `claude rm` lines that do. | Run them, then retry. |
 | `wake-unconfirmed` | The wake ran but the listing never showed the same session running. | Check `niwa list` and `claude logs <short id>`. |
 | `woke-with-drift` | The wake continued the same session, but the options Claude Code saved for it afterwards differ from the launch record (the model, most often); retask stopped it again. | Dispatch again. |
 

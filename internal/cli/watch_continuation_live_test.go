@@ -466,7 +466,7 @@ func (h *liveGateHarness) wakeAndCheck(t *testing.T, ctx context.Context, r *liv
 		Root:         h.root,
 		Spec:         claudeLaunchSpec(),
 	}}
-	if err := (resumeWakeDeliverer{spec: claudeLaunchSpec()}).Deliver(ctx, snap, liveGateProbePrompt(marker)); err != nil {
+	if err := (resumeWakeDeliverer{spec: claudeLaunchSpec()}).Deliver(ctx, snap, liveGateProbePrompt(marker), nil); err != nil {
 		t.Fatalf("waking %s: %v", r.rec.ShortID, err)
 	}
 

@@ -4,11 +4,14 @@ import "github.com/tsukumogami/niwa/internal/github"
 
 // Freshness is the deterministic predicate that decides whether a staged review
 // is still worth presenting, run both by the watcher-pass GC (over live staged
-// records) and by the session pre-flight subcommand before a session presents its
-// draft. It is pure and table-testable: it consumes only the record, whether the
+// records) and by niwa watch open, on the host, before the developer attaches to
+// a review session. It is pure and table-testable: it consumes only the record, whether the
 // PR is still requesting review (from the poll), and the ancestry of the
 // dispatched SHA versus the PR's current head (from the trusted compare API). No
-// model participates -- the discard is code-driven, never a judgment call.
+// model participates -- the verdict is code-driven, never a judgment call. A
+// stale verdict on a record whose review session is still live doesn't discard
+// it: the GC keeps the record until the session's job entry is gone, so watch
+// never loses track of a listed session.
 //
 // The rules, in order:
 //
@@ -25,10 +28,10 @@ import "github.com/tsukumogami/niwa/internal/github"
 //     inconclusive ancestry check (a transient compare-API hiccup) is not
 //     evidence of divergence. Discarding is the destructive action, so it is
 //     taken only on a confirmed stale signal -- never on doubt. The next pass
-//     re-checks and prunes if the divergence is real.
+//     re-checks, and finds the record stale if the divergence is real.
 //
 // ok reports freshness; reason names the failed condition (empty when fresh) so
-// the caller can print or return which check discarded the review.
+// the caller can print or return which check found the review stale.
 func Freshness(rec StagedRecord, stillRequested bool, ancestry github.Ancestry) (ok bool, reason string) {
 	if !stillRequested {
 		return false, "PR no longer open or no longer requesting review"

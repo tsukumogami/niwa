@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -42,7 +43,7 @@ type ledgerDeliverer struct {
 
 func (d ledgerDeliverer) Accepts(s workerState, kind string) bool { return d.real.Accepts(s, kind) }
 
-func (d ledgerDeliverer) Deliver(ctx context.Context, s workerSnapshot, prompt string) error {
+func (d ledgerDeliverer) Deliver(ctx context.Context, s workerSnapshot, prompt string, out io.Writer) error {
 	*d.calls++
 	if st, err := workspace.ReadSessionState(d.root, d.sessionID); err == nil {
 		*d.seen = st.Ledger
@@ -50,7 +51,7 @@ func (d ledgerDeliverer) Deliver(ctx context.Context, s workerSnapshot, prompt s
 	if d.fail != nil {
 		return d.fail
 	}
-	return d.real.Deliver(ctx, s, prompt)
+	return d.real.Deliver(ctx, s, prompt, out)
 }
 
 // installLedgerDeliverer puts a ledgerDeliverer in place of the agent's.

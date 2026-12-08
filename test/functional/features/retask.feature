@@ -71,3 +71,36 @@ Feature: niwa retask hands a dispatched worker its next task in the same session
     And the worker's transcript ends with "FOLLOW-UP-TWO"
     And the worker is still one session under its dispatch handle
     And the worker's session_cron task is still listed
+
+  # On a host whose umask is 002, Claude Code leaves a worker's job directory
+  # and its tmp writable by group. Its worker process also outlives a stop
+  # while it writes its exit hand-off, after the listing and the job state
+  # have settled, and a wake before that process exits starts a copy. Retask
+  # waits for it, so the worker is continued in place both times, and the
+  # modes, which don't decide a copy, are left alone.
+  @retask-umask
+  Scenario: niwa retask waits for a stopped worker's process before the wake
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given the copy-rule claude stub is on PATH
+    And the copy-rule claude stub runs workers that outlive a stop by 1 second
+    And the process umask is 002
+    When I dispatch the retask worker with "niwa dispatch --detach TASK-ONE"
+    And the retask worker's job directory holds a tmp directory
+    Then the retask worker's job directory and its tmp are mode 775
+    When I retask the worker by instance name with "FOLLOW-UP-ONE"
+    Then the exit code is 0
+    And the worker's transcript holds "TASK-ONE" then "FOLLOW-UP-ONE"
+    And the worker is still one session under its dispatch handle
+    And the retask worker's job directory and its tmp are mode 775
+    When I retask the worker by instance name with "FOLLOW-UP-TWO"
+    Then the exit code is 0
+    And the worker's transcript ends with "FOLLOW-UP-TWO"
+    And the worker is still one session under its dispatch handle

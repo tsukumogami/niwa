@@ -722,11 +722,12 @@ func TestPruneStagedRecords_InstanceLockHeld_KeepsRecord(t *testing.T) {
 		t.Errorf("kept lines = %q, want one per record", kept)
 	}
 
-	// With the lock free, the next pass discards both.
+	// With the lock free, the next pass discards the dead review and keeps the
+	// live stale one, record and instance, while its session is live.
 	lock.errFor = nil
 	pruneStagedRecords(context.Background(), &out, root, &fakeFreshnessClient{}, map[string]bool{})
-	if handles, _ := watch.ListStagedHandles(root); len(handles) != 0 {
-		t.Errorf("records left after a free pass: %v", handles)
+	if handles, _ := watch.ListStagedHandles(root); len(handles) != 1 || handles[0] != recs[1].Handle {
+		t.Errorf("records left after a free pass: %v, want only the live stale review %s", handles, recs[1].Handle)
 	}
 	if len(*destroyed) != 1 || (*destroyed)[0] != recs[0].InstancePath {
 		t.Errorf("destroyed %v after a free pass, want only %s; the live stale review's instance is kept by liveness", *destroyed, recs[0].InstancePath)

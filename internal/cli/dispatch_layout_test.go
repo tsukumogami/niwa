@@ -517,6 +517,9 @@ var excusedAgentNamingFiles = map[string]string{
 	// Split out of watch.go with the continuation it holds, so it carries
 	// the same reason.
 	"watch_continue.go": "the review continuation's pre-wake gate re-reads and verifies the project settings file that agent's harness loads from the review instance, under the same RemoteControl (row 20) declaration as watch.go",
+	// niwa watch open attaches to the review session watch.go staged, so it
+	// carries the same reason.
+	"watch_open.go": "opens a staged review by attaching to the session watch.go launched through that agent's own attach verb, under the same RemoteControl (row 20) declaration as watch.go; the other agent's harness stages no review session to attach to",
 
 	// Kept to its own file so the excusal covers the launch-record sweep and
 	// not the rest of the reap.

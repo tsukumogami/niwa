@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -502,9 +503,9 @@ func captureWakeEnv(t *testing.T) *[]string {
 	t.Helper()
 	var got []string
 	prev := retaskWakeFunc
-	retaskWakeFunc = func(ctx context.Context, bin string, args []string, dir string, env []string) error {
+	retaskWakeFunc = func(ctx context.Context, bin string, args []string, dir string, env []string, stderr io.Writer) error {
 		got = env
-		return prev(ctx, bin, args, dir, env)
+		return prev(ctx, bin, args, dir, env, stderr)
 	}
 	t.Cleanup(func() { retaskWakeFunc = prev })
 	return &got
