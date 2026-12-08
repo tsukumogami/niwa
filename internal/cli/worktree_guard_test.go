@@ -78,6 +78,56 @@ func TestRunWorktreeGuard(t *testing.T) {
 	}
 }
 
+// TestRunWorktreeGuard_Clone checks a new clone of an instance repo is
+// refused by its directory and by the remote its .git/config names, while a
+// clone of anything else passes.
+func TestRunWorktreeGuard_Clone(t *testing.T) {
+	root := guardInstance(t)
+	cfg := "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = https://github.com/tsukumogami/niwa.git\n"
+	if err := os.WriteFile(filepath.Join(root, "public", "niwa", ".git", "config"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_PROJECT_DIR", root)
+	scratch := t.TempDir()
+
+	for _, cmd := range []string{
+		"git clone public/niwa " + scratch + "/x",
+		"git clone " + filepath.Join(root, "public", "koto") + " " + scratch + "/x",
+		"git clone https://github.com/tsukumogami/niwa " + scratch + "/x",
+		"git clone git@github.com:tsukumogami/niwa.git " + scratch + "/x",
+		"gh repo clone tsukumogami/niwa " + scratch + "/x",
+	} {
+		code, stderr := runGuard(t, map[string]any{
+			"tool_name":  "Bash",
+			"tool_input": map[string]string{"command": cmd},
+			"cwd":        root,
+		})
+		if code != guardBlockExit {
+			t.Errorf("%q: exit %d, want %d", cmd, code, guardBlockExit)
+			continue
+		}
+		for _, want := range []string{"checkout niwa doesn't track", "report this refusal to whoever dispatched you"} {
+			if !strings.Contains(stderr, want) {
+				t.Errorf("%q: stderr %q lacks %q", cmd, stderr, want)
+			}
+		}
+	}
+
+	for _, cmd := range []string{
+		"git clone https://github.com/tsukumogami/other " + scratch + "/x",
+		"git clone " + scratch + "/elsewhere " + scratch + "/x",
+		"gh repo clone tsukumogami/other",
+	} {
+		if code, stderr := runGuard(t, map[string]any{
+			"tool_name":  "Bash",
+			"tool_input": map[string]string{"command": cmd},
+			"cwd":        root,
+		}); code != 0 {
+			t.Errorf("%q: exit %d (%s), want 0", cmd, code, stderr)
+		}
+	}
+}
+
 // TestRunWorktreeGuard_MissingCwdUsesAnchor checks a payload without cwd is
 // judged from the launch directory rather than waved through.
 func TestRunWorktreeGuard_MissingCwdUsesAnchor(t *testing.T) {

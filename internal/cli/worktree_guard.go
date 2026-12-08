@@ -27,10 +27,11 @@ const guardBlockExit = 2
 
 // worktreeGuardCmd is the PreToolUse hook niwa writes into the instance
 // root's and workspace root's settings, matched on EnterWorktree and Bash. It
-// refuses the two ways of building a worktree that can't work from a root --
-// EnterWorktree with a model-supplied path, and a hand-run
-// `git worktree add` -- and its stderr tells the agent to use EnterWorktree
-// with a `<repo>/<slug>` name instead. See internal/worktreeguard.
+// refuses the ways of building a checkout niwa doesn't track from a root --
+// EnterWorktree with a model-supplied path, a hand-run `git worktree add`,
+// and a new clone of one of the instance's repos -- and its stderr tells the
+// agent to use EnterWorktree with a `<repo>/<slug>` name instead, or report
+// the refusal to whoever dispatched it. See internal/worktreeguard.
 //
 // It fails open: anything it can't read, parse or resolve lets the call
 // through, because it runs on every Bash call in a root session and a broken
@@ -94,6 +95,7 @@ func runWorktreeGuard(stdin io.Reader, stderr io.Writer) (code int) {
 		InstanceRoot: hs.InstanceRoot,
 		WorktreesDir: hs.WorktreesDir,
 		Repos:        hs.Repos,
+		Guarded:      guardedRepos(payload, hs.InstanceRoot, hs.Repos),
 		Instances:    hs.Instances,
 		OptedOut:     hs.OptedOut,
 	}, filepath.EvalSymlinks)
@@ -105,16 +107,53 @@ func runWorktreeGuard(stdin io.Reader, stderr io.Writer) (code int) {
 }
 
 // guardMayRefuse is a cheap prefilter run before any filesystem work: only an
-// EnterWorktree call, or a Bash command that mentions "worktree", can be
-// refused, so every other call returns at once. A command that builds the word
-// at run time (a variable, command substitution) passes here, as it would pass
-// the tokenizer: the guard steers, it doesn't enforce.
+// EnterWorktree call, or a Bash command that mentions "worktree" or "clone",
+// can be refused, so every other call returns at once. A command that builds
+// the word at run time (a variable, command substitution) passes here, as it
+// would pass the tokenizer: the guard steers, it doesn't enforce.
 func guardMayRefuse(p worktreeguard.Payload) bool {
 	switch p.ToolName {
 	case "EnterWorktree":
 		return true
 	case "Bash":
-		return strings.Contains(string(p.ToolInput), "worktree")
+		in := string(p.ToolInput)
+		return strings.Contains(in, "worktree") || strings.Contains(in, "clone")
 	}
 	return false
+}
+
+// guardedRepos lists the instance's repo clones for the clone check: each
+// repo's directory (<instance>/<group>/<repo> holding a .git), symlink-resolved,
+// with the remote URLs its .git/config names. It runs only for a Bash
+// command that mentions "clone", and reads files without starting git, so
+// the guard stays cheap. A repo it can't read is left out.
+func guardedRepos(p worktreeguard.Payload, instanceRoot string, repos []string) []worktreeguard.GuardedRepo {
+	if instanceRoot == "" || p.ToolName != "Bash" || !strings.Contains(string(p.ToolInput), "clone") {
+		return nil
+	}
+	var out []worktreeguard.GuardedRepo
+	for _, name := range repos {
+		matches, err := filepath.Glob(filepath.Join(instanceRoot, "*", name))
+		if err != nil {
+			continue
+		}
+		for _, dir := range matches {
+			if filepath.Base(filepath.Dir(dir)) == workspace.StateDir {
+				continue
+			}
+			if _, err := os.Lstat(filepath.Join(dir, ".git")); err != nil {
+				continue
+			}
+			resolved, err := filepath.EvalSymlinks(dir)
+			if err != nil {
+				continue
+			}
+			r := worktreeguard.GuardedRepo{Name: name, Dir: resolved}
+			if cfg, err := os.ReadFile(filepath.Join(dir, ".git", "config")); err == nil {
+				r.Remotes = worktreeguard.ParseRemoteURLs(string(cfg))
+			}
+			out = append(out, r)
+		}
+	}
+	return out
 }

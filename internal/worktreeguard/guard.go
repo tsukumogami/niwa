@@ -1,8 +1,11 @@
 // Package worktreeguard decides whether a tool call from a session launched
 // at a niwa instance root or workspace root should be refused because it
-// tries to build a worktree a way that can't work there: EnterWorktree with a
-// model-supplied path, or a hand-run `git worktree add`. The refusal tells
-// the agent the form that works instead.
+// tries to build a checkout of a guarded repo a way niwa doesn't track:
+// EnterWorktree with a model-supplied path, a hand-run `git worktree add`, or
+// a new clone of one of the instance's repos (`git clone` of its directory
+// or remote, `gh repo clone` of its remote). The refusal tells the agent the
+// form that works instead, and to report the refusal to whoever dispatched it
+// rather than look for another route.
 //
 // The guard steers agents; it is not a security boundary. It reads simple
 // commands only (see splitSimpleCommands), and the WorktreeCreate hook stays
@@ -42,6 +45,9 @@ type Scope struct {
 	WorktreesDir string
 	// Repos names the instance's repos, for the refusal text.
 	Repos []string
+	// Guarded holds the instance's repo clones with their remotes, for the
+	// clone check. Empty when no instance resolved.
+	Guarded []GuardedRepo
 	// Instances names the workspace's instances, for the refusal text when no
 	// instance resolved.
 	Instances []string
@@ -75,6 +81,13 @@ func Decide(p Payload, s Scope, resolve PathResolver) Decision {
 		}
 		if commandAddsWorktree(in.Command) {
 			return Decision{Reason: refusal(s, "a worktree built with git worktree add isn't one niwa manages")}
+		}
+		if r, ok := commandClonesGuarded(in.Command, p.Cwd, s, resolve); ok {
+			what := "one of this instance's repos"
+			if r.Name != "" {
+				what = "the " + r.Name + " repo"
+			}
+			return Decision{Reason: refusal(s, "a new clone of "+what+" is a checkout niwa doesn't track")}
 		}
 	case toolEnterWorktree:
 		var in struct {
@@ -113,9 +126,15 @@ func underWorktrees(cwd, path, worktreesDir string, resolve PathResolver) bool {
 // maxListedInstances caps how many instance names a refusal lists.
 const maxListedInstances = 20
 
-// refusal builds the reason text: what went wrong, the form that works, and
-// the repos (or instances) available. The example repo is the first in
-// s.Repos, which callers sort, so the text is stable across calls.
+// reportLine closes every refusal: the guard's purpose is a single tracked
+// checkout per repo, so a refused agent stops and reports rather than trying
+// another command that gets the same checkout.
+const reportLine = " If that form doesn't fit what you were asked to do, report this refusal to whoever dispatched you; don't look for another way to get the checkout."
+
+// refusal builds the reason text: what went wrong, the form that works, the
+// repos (or instances) available, and the instruction to report the refusal.
+// The example repo is the first in s.Repos, which callers sort, so the text
+// is stable across calls.
 func refusal(s Scope, why string) string {
 	if s.InstanceRoot == "" {
 		where := "this workspace has no instances"
@@ -127,12 +146,12 @@ func refusal(s Scope, why string) string {
 			}
 			where = "cd into one of: " + strings.Join(names, ", ") + more
 		}
-		return fmt.Sprintf("niwa: %s. This session is at a workspace root; %s, then use EnterWorktree with name <repo>/<slug>.", why, where)
+		return fmt.Sprintf("niwa: %s. This session is at a workspace root; %s, then use EnterWorktree with name <repo>/<slug>.%s", why, where, reportLine)
 	}
 	example := "<repo>"
 	if len(s.Repos) > 0 {
 		example = s.Repos[0]
 	}
-	return fmt.Sprintf("niwa: %s. Instead, use EnterWorktree with name %s/<slug> (or <group>/<repo>/<slug>); niwa creates and tracks the worktree. Repos in this instance: %s.",
-		why, example, strings.Join(s.Repos, ", "))
+	return fmt.Sprintf("niwa: %s. Instead, use EnterWorktree with name %s/<slug> (or <group>/<repo>/<slug>); niwa creates and tracks the worktree. Repos in this instance: %s.%s",
+		why, example, strings.Join(s.Repos, ", "), reportLine)
 }

@@ -552,9 +552,10 @@ worktree is removed, one with uncommitted work is kept and logged (see
 Two routes look reasonable from a root and don't work there. A worktree built
 with `git worktree add` isn't one niwa tracks, and entering it with
 `EnterWorktree(path: ...)` raises Claude Code's relocation prompt, which no
-permission rule can approve ahead of time outside bypass mode. The guard is a
-`PreToolUse` hook that refuses both at the call, before anything happens, and
-tells the agent the form that works:
+permission rule can approve ahead of time outside bypass mode. A fresh clone of
+one of the instance's repos gets the same untracked second checkout by another
+command. The guard is a `PreToolUse` hook that refuses all three at the call,
+before anything happens, and tells the agent the form that works:
 
 - **`git worktree add`.** A Bash command is refused when any simple command in
   it runs `git`, optionally followed by global options (`-C <dir>`,
@@ -568,15 +569,28 @@ tells the agent the form that works:
   under the instance's `.niwa/worktrees/`. Entering a niwa worktree that
   already exists by path is allowed. A path that doesn't exist is refused,
   since every allowed target exists.
+- **A clone of an instance repo.** A simple command running `git clone` (after
+  the same prefixes and global options, `-C` included) or `gh repo clone` is
+  refused when its source is one of the instance's repos, wherever the clone
+  would land. The source matches by directory: a local path or `file://` URL,
+  resolved from `cwd` (moved by a plain `cd` earlier in the line and by
+  `git -C`) through symlinks, that is a repo's clone, anything under it, or a
+  niwa worktree. It also matches by remote: a URL that names the same
+  repository as a `url` in a repo's `.git/config`, compared without scheme,
+  user, port, case, trailing slash or `.git`, so the https, ssh and scp-like
+  spellings all count. For `gh repo clone`, an `OWNER/REPO` or bare `REPO`
+  matches the end of a repo's remote. A clone of any other repository passes.
 
 Everything else passes: `EnterWorktree` with a `name` or with neither field,
 the other `git worktree` subcommands (`list`, `move`, `remove`, `lock`,
 `unlock`, `prune`, `repair`), and text that only mentions the words, like
 `grep "git worktree add"`. A refusal is a tool error the agent reads, not a
-permission prompt:
+permission prompt. It ends by telling the agent to report the refusal to
+whoever dispatched it rather than look for another route to the same
+checkout:
 
 ```text
-niwa: a worktree built with git worktree add isn't one niwa manages. Instead, use EnterWorktree with name koto/<slug> (or <group>/<repo>/<slug>); niwa creates and tracks the worktree. Repos in this instance: koto, niwa.
+niwa: a worktree built with git worktree add isn't one niwa manages. Instead, use EnterWorktree with name koto/<slug> (or <group>/<repo>/<slug>); niwa creates and tracks the worktree. Repos in this instance: koto, niwa. If that form doesn't fit what you were asked to do, report this refusal to whoever dispatched you; don't look for another way to get the checkout.
 ```
 
 At the workspace root, with no instance resolved, the same two forms are
@@ -594,14 +608,17 @@ doesn't inspect:
 - commands run through a wrapper such as `exec`, `command`, `time`, `nice` or
   `nohup`
 - a command line it can't tokenize, such as one with an unclosed quote
+- other ways to copy a repo's files out, such as `git archive` piped to `tar`
+  or `cp -r` of a clone
 
 Any of those goes through. For the `EnterWorktree` route, the `WorktreeCreate`
 hook is still what makes the worktree a niwa one.
 
 The guard runs on every Bash call in a root session, so it's built to stay out
 of the way. It only looks further at an `EnterWorktree` call or a Bash command
-containing the word `worktree`; everything else returns at once. Its decision
-starts no process and makes no network call. It has a 5-second timeout instead
+containing the word `worktree` or `clone`; everything else returns at once.
+For a command with `clone` it reads each repo's `.git/config` from disk. Its
+decision starts no process and makes no network call. It has a 5-second timeout instead
 of Claude Code's 600-second default, and it fails open: input it can't read or
 parse, an internal error, a timeout, or a niwa too old to have the subcommand
 all let the call proceed, with any error on stderr. It blocks only by exiting 2,
