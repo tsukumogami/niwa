@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   The observer classes a stopped dispatched session from the listing, the
   job record, the transcript tail and the daemon log, and records whether
@@ -10,14 +10,40 @@ problem: |
   session back means choosing between retask's wake in place and resume's
   relaunch, keeping the session's options and id, and sharing the
   dialog-unstick work's gate, limits and record.
+decision: |
+  Widen the observer's structured readers to keep the transcript's error
+  kind and reset time, the job record's queued count and the host's boot
+  time, and give `niwa stop`'s note a `by` field. A pure cause function
+  turns those and the observer's per-session store into one cause word,
+  checking a deliberate `niwa stop` before anything else, and a pure
+  decision function runs the ordered table, recording on every host and
+  build. On a host the shared marker arms, the dialog work's actor calls
+  `Config.BringBack`, which wakes the session in place through retask's
+  core or, when its entry is gone, relaunches it through a resume core
+  extracted from `niwa resume`, always with the recorded options. State
+  rides the dialog work's store under a per-session lock, start-at-login
+  is a user service or launch agent written by `niwa observe at-login`,
+  and recorded stops are captured from the observer's own record and
+  replayed through the production code.
+rationale: |
+  Each reader already exists and stays structured, so no text is read and
+  an unreadable value simply leaves the session alone. Letting retask
+  refuse before resume runs keeps one owner for the "is the entry still
+  listed" question and rules out copies. Sharing the dialog work's store,
+  actor, gate and decision line keeps one switch and one count for both
+  features. Writing login items as files avoids exec and works headless.
+  Capturing from `Sources` gives fixtures that hold no text by
+  construction. The cost is a dependency on the dialog work and on the
+  unit-lifecycle over mark before any host can act.
 upstream: docs/prds/PRD-session-resume-stopped.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: session-resume-stopped
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
