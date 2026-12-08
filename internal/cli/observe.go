@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe"
@@ -119,7 +120,10 @@ var observeLogCmd = &cobra.Command{
 	Long: `Print the session watcher's record as JSON Lines.
 
 Each pass prints its pass line followed by the reading of every session it
-watched, rebuilt from the record. With --session, only the passes that
+watched, rebuilt from the record, then a decision line (kind "decision")
+for each session it found standing on a permission prompt or question
+dialog: the decision, its reason word and the attempt count. Nothing acts
+on a decision. With --session, only the passes that
 watched that session are printed, each with that session's reading alone.
 --since and --until keep only the passes inside that span, each end
 included; each takes an RFC 3339 time or a date, which is a UTC day.
@@ -309,7 +313,53 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		JobsDir:   jobsDirUnder(home),
 		DaemonLog: runner.DaemonLog(home),
 		FillIn:    observerFillIn(home),
+		Facts:     observerFacts,
 	}
+}
+
+// observerFacts reads the facts of a watched session from its
+// niwa.session.facts/v1 document, the one niwa sessions prints, built from
+// the marker's workspace the same way. It takes no lock and writes nothing.
+// A session the workspace's records don't resolve as a dispatched session
+// reads every fact as unreadable.
+func observerFacts(m observe.Marker) observe.SessionFacts {
+	c, err := resolveDispatchedSession(m.WorkspaceRoot, verbObserve, m.SessionID)
+	if err != nil || c.SessionID != m.SessionID {
+		return observe.SessionFacts{}
+	}
+	return factsFromDocument(buildSessionFacts(c, time.Now()))
+}
+
+// verbObserve names the observer in the refusals a facts read can build; none
+// of them is shown.
+const verbObserve = "observe"
+
+// factsFromDocument maps a session-facts document onto the observer's facts.
+// The mode is the document's value, so a session whose launch record holds no
+// mode (set_by not-recorded) reads interactive, and an unreadable mode reads
+// unreadable. A wait of null is no hold, an object a hold, and an unreadable
+// one unreadable. Activity at a time gives that time, none gives the zero
+// time, and unknown, for any reason, reads unreadable.
+func factsFromDocument(d clidoc.SessionFacts) observe.SessionFacts {
+	var f observe.SessionFacts
+	if !d.Mode.Unreadable && d.Mode.Value != "" {
+		f.Mode = observe.Fact[string]{Value: d.Mode.Value, OK: true}
+	}
+	switch {
+	case d.Wait == nil:
+		f.Wait = observe.Fact[bool]{OK: true}
+	case !d.Wait.Unreadable:
+		f.Wait = observe.Fact[bool]{Value: true, OK: true}
+	}
+	switch d.Activity.State {
+	case clidoc.ActivityNone:
+		f.LastPersonActivity = observe.Fact[time.Time]{OK: true}
+	case clidoc.ActivityAt:
+		if at, err := time.Parse(time.RFC3339, d.Activity.At); err == nil {
+			f.LastPersonActivity = observe.Fact[time.Time]{Value: at, OK: true}
+		}
+	}
+	return f
 }
 
 // fillInDispatchID is the dispatch id a filled-in marker carries when no

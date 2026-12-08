@@ -25,8 +25,9 @@ import (
 // short ids on the pass line, and every pass can still be rebuilt.
 
 const (
-	kindPass    = "pass"
-	kindSession = "session"
+	kindPass     = "pass"
+	kindSession  = "session"
+	kindDecision = "decision"
 
 	// shortIDLen is how much of a session id the pass line keeps for a
 	// session whose reading didn't change.
@@ -83,6 +84,25 @@ type SessionLine struct {
 	State           string    `json:"state"`
 	Reason          string    `json:"reason"`
 	Would           Would     `json:"would"`
+}
+
+// DecisionLine is the observer's decision about one session standing on a
+// dialog (decide.go), written by every pass that decides for it, before the
+// pass line. Class is the dialog's class, Attempts the session's attempt
+// count after the decision, and Outcome, for an act, retask's state word. A
+// reader that doesn't know the kind skips it, so the summary's counts and the
+// session lines' change-only writing are unchanged by it. Session is the
+// session's id, which the runner wrote; like every record value it is shown,
+// never acted on.
+type DecisionLine struct {
+	T        time.Time      `json:"t"`
+	Kind     string         `json:"kind"`
+	Session  string         `json:"session"`
+	Class    Class          `json:"class"`
+	Decision Decision       `json:"decision"`
+	Reason   DecisionReason `json:"reason"`
+	Attempts int            `json:"attempts"`
+	Outcome  string         `json:"outcome,omitempty"`
 }
 
 // shortID is the part of a session id the pass line keeps.
@@ -154,13 +174,15 @@ func appendPrivate(recordDir, path string, data []byte) error {
 	return nil
 }
 
-// recordLine is one valid line of the record: a pass line or a session line.
+// recordLine is one valid line of the record: a pass line, a session line or
+// a decision line.
 // day is the day file it was read from: a pass writes all its lines to one day
 // file, so a session line never belongs to a pass in another file.
 type recordLine struct {
-	pass    *PassLine
-	session *SessionLine
-	day     string
+	pass     *PassLine
+	session  *SessionLine
+	decision *DecisionLine
+	day      string
 }
 
 // readRecord reads every valid line of every day file under recordDir, day
@@ -268,8 +290,8 @@ func readBoundedLine(r *bufio.Reader) ([]byte, error) {
 	}
 }
 
-// parseRecordLine decodes one line and keeps it only when it is a pass line
-// or a session line with the fields a rebuild needs.
+// parseRecordLine decodes one line and keeps it only when it is a pass line,
+// a session line or a decision line with the fields a rebuild needs.
 func parseRecordLine(raw []byte) (recordLine, bool) {
 	var head struct {
 		Kind string `json:"kind"`
@@ -290,6 +312,12 @@ func parseRecordLine(raw []byte) (recordLine, bool) {
 			return recordLine{}, false
 		}
 		return recordLine{session: &s}, true
+	case kindDecision:
+		var d DecisionLine
+		if err := json.Unmarshal(raw, &d); err != nil || d.T.IsZero() || !runner.BareName(d.Session) || d.Decision == "" {
+			return recordLine{}, false
+		}
+		return recordLine{decision: &d}, true
 	}
 	return recordLine{}, false
 }

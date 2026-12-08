@@ -98,6 +98,12 @@ type Config struct {
 	// FillInTimeout bounds the start-up listing and FillIn's reads;
 	// DefaultFillInTimeout when zero.
 	FillInTimeout time.Duration
+	// Facts reads a session's facts (its mode, wait record and last person
+	// activity) from the session-facts document, for a session a pass
+	// classes as standing on a dialog. Package cli supplies it, since those
+	// records aren't the watcher's to read. Nil reads every fact as
+	// unreadable, so every decision is cant-tell.
+	Facts func(m Marker) SessionFacts
 }
 
 // TreeQuery names one session whose reading a pass needs, the instance it ran
@@ -224,6 +230,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		Unreadable: listErr != nil,
 	}
 	snaps := make([]Snapshot, len(markers))
+	questions := make([]bool, len(markers))
 	var queries []TreeQuery
 	// The sizes the next pass compares with: each still-watched session's
 	// size from the last recorded pass, replaced by the size this pass read.
@@ -257,7 +264,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 				path, err := w.transcriptPath(m)
 				snaps[i].Growth = w.readGrowth(m, path, err, nextSizes)
 				if NeedsPending(rows) {
-					snaps[i].Pending = w.readPending(m, path, err)
+					snaps[i].Pending, questions[i] = w.readPending(m, path, err)
 				}
 			}
 		}
@@ -307,6 +314,11 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		}
 		values = append(values, sessionLine(now, m.SessionID, m.WorkspaceRoot, m.Instance, r))
 	}
+	for i, m := range markers {
+		if d, ok := w.decide(m, next[m.SessionID].Class, questions[i], now); ok {
+			values = append(values, d)
+		}
+	}
 	values = append(values, pass)
 
 	data, err := encodeLines(values...)
@@ -333,8 +345,60 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		}
 		delete(w.last, id)
 		delete(w.sizes, id)
+		if err := RemoveUnstickState(w.cfg.Home, id); err != nil {
+			w.reportOnce(err.Error())
+		}
 	}
 	return nil
+}
+
+// decide makes the pass's decision for m's session when class stands on a
+// dialog, and returns its decision line. It reads the session's facts and
+// its kept state, and keeps the dialog's first-seen time: the first pass on
+// a dialog writes it, and a pass on no dialog drops it. A can't tell pass
+// leaves the state as it is, since it doesn't say the dialog is gone. A state
+// file that can't be read is left untouched and the decision is cant-tell;
+// one that can't be written is reported, and the decision still stands on the
+// time this pass read.
+func (w *Watcher) decide(m Marker, class Class, question bool, now time.Time) (DecisionLine, bool) {
+	if !standingOnDialog(class) {
+		if class == ClassCantTell {
+			return DecisionLine{}, false
+		}
+		if st, err := ReadUnstickState(w.cfg.Home, m.SessionID); err == nil {
+			if st, changed := st.offDialog(now); changed {
+				if err := WriteUnstickState(w.cfg.Home, m.SessionID, st); err != nil {
+					w.reportOnce(err.Error())
+				}
+			}
+		}
+		return DecisionLine{}, false
+	}
+	var facts SessionFacts
+	if w.cfg.Facts != nil {
+		facts = w.cfg.Facts(m)
+	}
+	in := DecideInput{Class: class, Facts: facts, QuestionPending: question, Now: now}
+	st, err := ReadUnstickState(w.cfg.Home, m.SessionID)
+	if err != nil {
+		w.reportOnce(fmt.Sprintf("the unstick state of session %s couldn't be read: %v", m.SessionID, err))
+	} else {
+		st = st.onDialog(class, now)
+		if err := WriteUnstickState(w.cfg.Home, m.SessionID, st); err != nil {
+			w.reportOnce(err.Error())
+		}
+		in.StateOK, in.FirstSeen = true, st.FirstSeen
+	}
+	decision, reason := Decide(in)
+	return DecisionLine{
+		T:        now,
+		Kind:     kindDecision,
+		Session:  m.SessionID,
+		Class:    class,
+		Decision: decision,
+		Reason:   reason,
+		Attempts: st.Attempts,
+	}, true
 }
 
 // sessionLine is the record line for one watched session's reading at now.
@@ -553,23 +617,33 @@ func transcriptSize(path string) (int64, error) {
 	return info.Size(), nil
 }
 
+// questionTools are the tool calls that put a question to a person, the same
+// two retask treats as one.
+var questionTools = map[string]bool{"AskUserQuestion": true, "ExitPlanMode": true}
+
 // readPending reads whether the last turn of m's session's transcript at path
-// holds a tool call with no result yet. A path refused (pathErr), a
-// transcript that can't be read, and one whose last turn starts before the
-// part read are unreadable.
-func (w *Watcher) readPending(m Marker, path string, pathErr error) Pending {
+// holds a tool call with no result yet, and whether one of those calls is a
+// question tool. A path refused (pathErr), a transcript that can't be read,
+// and one whose last turn starts before the part read are unreadable.
+func (w *Watcher) readPending(m Marker, path string, pathErr error) (Pending, bool) {
 	if pathErr != nil {
-		return PendingUnreadable
+		return PendingUnreadable, false
 	}
 	calls, err := sources.ReadPendingCalls(path)
 	if err != nil {
 		w.reportOnce(fmt.Sprintf("the pending tool calls of session %s couldn't be read: %v", m.SessionID, err))
-		return PendingUnreadable
+		return PendingUnreadable, false
+	}
+	question := false
+	for _, c := range calls {
+		if questionTools[c.Name] {
+			question = true
+		}
 	}
 	if len(calls) > 0 {
-		return PendingYes
+		return PendingYes, question
 	}
-	return PendingNo
+	return PendingNo, false
 }
 
 // reportFault writes msg to the log the first time the watcher sees a fault
