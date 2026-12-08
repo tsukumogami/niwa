@@ -50,8 +50,8 @@ was dispatched with. Several pieces of that are missing today:
   back 2 minutes after it, and only when it lies after first seen and no
   more than 8 days out. It needs a host restart told from a crash: a stop
   whose boot time is later than the last pass that saw the session
-  working. And it needs a session retired while standing on a dialog kept
-  as waiting on a person, though the classifier sets the dialog flag only
+  live, with that pass's class deciding the cause. And it needs a session
+  retired while standing on a dialog kept as waiting on a person, though the classifier sets the dialog flag only
   for live rows.
 - **Who acts and how.** Two existing paths bring a session back, and each
   refuses the other's case. A session whose job entry the runner still
@@ -174,7 +174,10 @@ one more structured value, or from state the observer keeps itself:
   (`niwa.stop-note/v1`), but so does retask before its own stop, so the
   note alone means only "niwa stopped it at some point". The note gains a
   `by` field, `stop` or `retask`. A note by `stop` written at or after
-  the session's last live class's start time marks the stop deliberate.
+  the session's last live class's start time marks the stop deliberate,
+  whatever class the stop has, and is checked before every other cause.
+  A note written before the field existed has no `by` and reads as `stop`,
+  so an old note never lets a session come back.
 - **Handover.** Read through an interface the unit-lifecycle work fills.
   Until it does, the answer is "no handoff record", never "unreadable".
 - **Queued work.** The job record's `inFlight.queued`, which the observer
@@ -266,11 +269,19 @@ Key assumptions:
 The per-session file gains a `stop` object: `cause`, `first_seen`,
 `passes_seen`, `reset_at`, `attempts` (a count per cause word),
 `last_attempt`, `last_decision`, `last_reason`, `in_flight`, and
-`last_live` (`class`, `since`). `host.json` gains `boot_time`. Wakes this
-feature delivers are appended to the same `wakes` list, and acts it begins
-to the same `acts` list, so both limits count both features without a
-second reader. The actor, its one-act-per-session rule, the arm marker
-and the `decision` line kind are used unchanged.
+`last_live` (`class`, `since`, `seen`). `host.json` gains `boot_time`.
+Wakes this feature delivers are appended to the same `wakes` list, and
+acts it begins to the same `acts` list, so both limits count both features
+without a second reader. The actor, its one-act-per-session rule, the arm
+marker and the `decision` line kind are used unchanged.
+
+The pass stays the only writer of a session's fields. The one other change
+to the store is the move a resume makes when it re-keys a session, and
+that runs under a per-session lock, `unstick/<session>.lock` (an advisory
+`flock`), which the pass takes for each write, the actor holds for a whole
+`BringBack` call, and a hand-run `niwa resume` or `niwa retask` holds for
+its whole run. So a move never lands between a pass's read and its
+rename, and two resumes of one gone entry can't both start a session.
 
 #### Alternatives Considered
 
@@ -303,10 +314,15 @@ item is `~/.config/systemd/user/niwa-observer.service` plus its link in
 `~/Library/LaunchAgents/dev.tsuku.niwa.observer.plist` with `RunAtLoad`.
 Each runs the absolute path of the niwa binary that wrote it, with
 `observe run`. Writing the files needs no `systemctl` or `launchctl`
-call, and both take effect at the next login. Every niwa command's
-restart check already reads the global config. It compares the key with
-the item (one stat) and rewrites or removes the item when they disagree
-or the binary path has changed.
+call, and both take effect at the next login. The files are written to
+a temporary name and renamed into place, refusing a symlink at the
+target, with the binary path quoted for the unit or escaped for the plist.
+Every niwa command's restart check already reads the global config. It
+compares the key with the item (one stat): with the key off it removes an
+item niwa wrote; with the key on and the item missing, or naming a binary
+that no longer exists, it prints one notice naming `niwa observe at-login
+on`. Only that command writes the item, so running a development build
+never repoints it.
 
 #### Alternatives Considered
 
@@ -403,13 +419,19 @@ import it is forbidden today.
 ### The cause table
 
 The cause is decided in this order, first match wins. `last_live` is the
-stored last live class and its start time, and `boot` is the host's boot
-time.
+stored last live class with two times: `since`, the first pass that saw
+the session in that class, and `seen`, the last pass that saw it live at
+all, updated on every live pass. A session that kept running across a
+reboot has a `seen` after the boot time, so it never reads as stopped by
+it. `boot` is the host's boot time. The `Reading` the table takes is the
+classifier's existing per-session result: class, reason and `Sources`.
 
 | Check | Cause | Brought back | When |
 |-------|-------|--------------|------|
-| boot readable, `last_live` readable, `last_live.since` < `boot` < this stop's `first_seen`, and the class is process died, retired or can't tell | from `last_live.class`: working gives `host-restarted`; a dialog class gives `waiting-on-person`; a turn-ended class gives `idle-retired` | `host-restarted` yes | first pass that sees it |
-| class usage limit, `resets_at` readable, after first seen, within 8 days | `usage-limit` | yes | `resets_at` + 2 minutes (`before-reset` until then) |
+| stop note unreadable | `cause-unknown` | no (`cant-tell`) | |
+| a stop note `by: stop` written at or after `last_live.since`, whatever the class | `stopped-on-purpose` | no | |
+| boot readable, `last_live` readable, `last_live.seen` < `boot` < this stop's `first_seen`, and the class is process died, retired or can't tell | from `last_live.class`: working gives `host-restarted`; a dialog class gives `waiting-on-person`; a turn-ended class gives `idle-retired` (brought back only once `queued` > 0, as below) | `host-restarted` yes | first pass that sees it |
+| class usage limit, `resets_at` readable, after first seen, no later than 8 days after it | `usage-limit` | yes | `resets_at` + 2 minutes (`before-reset` until then) |
 | class usage limit, otherwise | `reset-unknown` | no (`cant-tell`) | |
 | class failed request, `error_kind` `server_error` | `request-failed` | yes | first seen + 5, 15 or 45 minutes by attempt count (`backing-off`) |
 | class failed request, `error_kind` `authentication_failed`, `invalid_request` or `other` | `needs-person` | no | |
@@ -418,7 +440,6 @@ time.
 | class retired, `last_live.class` a dialog class | `waiting-on-person` | no | |
 | class retired, otherwise | `idle-retired` | when `queued` > 0 (`no-work`; `queue-unreadable` when unreadable) | |
 | class stopped on purpose, handover fact true | `handover` | no | |
-| class stopped on purpose, stop note `by: stop` written at or after `last_live.since` | `stopped-on-purpose` | no | |
 | class stopped on purpose, otherwise | `cause-unknown` | no (`cant-tell`) | |
 | class can't tell | `cause-unknown` | no (`cant-tell`) | |
 
@@ -450,11 +471,17 @@ gives.
   wakes, 12 acts, 30 minutes, the backoffs, 2 minutes, 8 days) are held
   against the guide by a test.
 - **`internal/observe/unstick_store.go`** (the dialog work's). Gains the
-  `stop` block and `boot_time`, plus `MoveSession(old, new)`.
+  `stop` block and `boot_time`, the per-session lock, and
+  `MoveSession(old, new)`, which refuses a new id that doesn't match the
+  session-id grammar the marker store already checks.
+- **`internal/observe/recover.go`.** At observer start, before the first
+  pass decides anything, reads every `stop.in_flight` left by an act whose
+  outcome was never drained and settles it as the data flow's step 0 says.
 - **`internal/observe/marker.go`.** Gains `MoveMarker(home, old, new)`.
 - **`internal/observe/replay.go`.** Loads a `niwa.observe.recorded-stop/v1`
   file and runs it through the stopped classifier and `decide_stop` at
-  each listed clock time, into a record directory the caller names.
+  each listed clock time, into a record directory the caller names. It
+  refuses a directory under the host's `~/.niwa/observer/`.
 - **`internal/cli/observe_bringback.go`.** `BringBack`: retask's core with
   the `observe` caller, falling back to `resumeCore` on `job-entry-gone`
   or `instance-gone`.
@@ -464,10 +491,15 @@ gives.
   `held-for-person` and writes ledger kind `observe`. The re-key step calls
   `observe.MoveMarker` and the store move.
 - **`internal/cli/stop.go` and `retask.go`.** Write the stop note's `by`.
-- **`internal/cli/observe_capture.go`.** `niwa observe capture`.
+- **`internal/cli/observe_capture.go`.** `niwa observe capture`. It
+  copies fields by an allowlist of the recorded-stop schema, never by
+  copying a decoded object whole.
 - **`internal/cli/observe_login.go`.** `niwa observe at-login [on|off]`
   and the restart check's reconcile step, with the two item writers
   build-tagged per OS.
+- **`docs/guides/ephemeral-session-instances.md`.** Its list of places to
+  deny an agent writes to gains `~/.config/systemd/user/` and
+  `~/Library/LaunchAgents/`.
 
 ### Key Interfaces
 
@@ -506,10 +538,17 @@ prompt check retask applies to any task.
 
 ### Data Flow
 
+0. At observer start, for each session with a `stop.in_flight` entry:
+   a session still stopped has the entry cleared and is decided again on
+   the first pass with no attempt counted; a running one (under its old
+   id, or the new id its launch record names after a resume) is recorded
+   as `cant-tell` with `outcome-lost`, counting no attempt. Either way the
+   act stays in `acts`, so the host limit still counts it.
 1. The pass classifies each session as today and builds its `Sources`,
    now with the error kind, reset time and queued count where they apply.
-2. For a live class, it updates `stop.last_live` when the class changed,
-   and resets attempt counts on a turn-ended class.
+2. For a live class, it sets `stop.last_live.seen` to this pass, sets
+   `class` and `since` when the class changed, and resets attempt counts
+   on a turn-ended class.
 3. For a stopped class (not finished or gone), it loads `StopState`,
    reads `StopFacts` and the dialog work's `SessionFacts`, works out the
    cause, and runs `decide_stop`. A decision or reason that differs from
@@ -576,18 +615,35 @@ reset time or a queued count. Anything that can write those files already
 runs as the user, so the risk is low. The readers decode only named
 numeric fields and closed words. Any other shape is unreadable, and an
 unreadable value never leads to an act. A reset time more than 8 days out
-is ignored, and no free text is decoded. Recorded-stop files are read only
-by `niwa observe capture` and the replay tests, never by the live pass.
+is ignored, and no free text is decoded. `niwa observe capture` writes
+recorded-stop files and the replay tests read them; the live pass never
+reads one, and replay refuses to write under the host's observer
+directory. A boot time misread near a stop (a clock step, or `btime`
+moving by a second) can only turn a crash into a restart, both of which
+come back; it can't turn a deliberate stop into either, because the stop
+note is checked first.
 
 **Putting a turn into an unwatched session.** Acting wakes or relaunches a
 session that may run with `bypassPermissions`, and gives it a turn nobody
 watches. Nothing acts on an unarmed host, in a record-only build, or for a
-session that is interactive, held, in a unit marked over, or stopped on
-purpose according to niwa's record. A session never comes back with
+session that is interactive, held, or in a unit marked over. A `niwa stop`
+note newer than the session's last live class is checked before every
+cause, so a session a person stopped never comes back whatever its stop
+looks like afterwards, and a note that can't be read stops every act for
+that session. A session never comes back with
 options that differ from its launch record: where a hand-run resume would
 downgrade to a stricter permission mode, the observer refuses instead.
 The wake message approves and answers nothing, and the 3-attempt,
-6-wakes-a-day and 12-acts-an-hour limits bound a loop. The remaining risk
+6-wakes-a-day and 12-acts-an-hour limits bound a loop. Attempt counts
+reset when a session ends a turn, so a wake-then-crash loop that gets one
+turn done each time is bounded by the daily and hourly limits alone.
+After a reboot every working session reads `host-restarted` on the same
+pass; the 12-acts-an-hour limit spreads those wakes, and the rest are
+recorded as `host-limit` and taken in later hours. The per-session lock
+held by the actor and by hand-run `niwa resume` and `niwa retask` means
+two resumes of one gone entry can't both start a session, and a new
+session id is checked against the session-id grammar before it names a
+marker or store file. The remaining risk
 is a wrong cause. A session a person stopped with the runner's own stop
 command, rather than with `niwa stop`, is `cause-unknown` and left alone,
 so a wrong cause can bring back only a stop the observer read as a limit,
@@ -596,14 +652,20 @@ a failed request, a crash or a restart.
 **The login item.** Start-at-login writes a user service file on Linux or
 a launch agent on macOS. It needs no root and no `systemctl` or
 `launchctl` call. The item runs the absolute niwa path recorded when it
-was written; every niwa command rewrites it when the path changes, and
-`niwa observe at-login off` removes it. The remaining risk is that a
-different binary placed at that path runs at login, the same exposure as
-a command in a shell profile. The setting is off by default.
+was written. Only `niwa observe at-login on` writes it, atomically,
+refusing a symlink at the target, with the path quoted or escaped; the
+restart check only removes it or prints a notice, so a development build
+never repoints it. `niwa observe at-login off` removes it. A dispatched
+agent that could write the systemd user or LaunchAgents directory would
+get a command run at the next login, so both join the guide's list of
+places to deny an agent writes to. The remaining risk is that a different
+binary placed at the recorded path runs at login, the same exposure as a
+command in a shell profile. The setting is off by default.
 
 **Data in the record.** Decision lines and recorded stops hold only closed
-words, numbers and times. `niwa observe capture` replaces session and
-instance ids with stand-ins. A test puts a marker string in every text
+words, numbers and times. `niwa observe capture` copies fields by an
+allowlist of its schema, since captured stops are committed to a public
+repo as fixtures, and replaces session and instance ids with stand-ins. A test puts a marker string in every text
 field of a recorded stop and checks that no line written for it contains
 the marker. The login item holds no secret and no environment beyond the
 binary path.
