@@ -6,8 +6,8 @@ import "time"
 // standing on a dialog, whether the dialog should be got moving, and records
 // the decision with its reason word on a decision line. The decision is a
 // pure function of the session's facts, its kept state and the clock; it
-// changes nothing. No acting function exists in this build, so the table's
-// last row is always would-act, never act.
+// changes nothing. Its last row is act only on a host that is armed and has
+// an acting function (DecideInput.CanAct), and would-act everywhere else.
 
 // Decision is what the observer decided for a session standing on a dialog.
 type Decision string
@@ -20,7 +20,7 @@ const (
 	// read; the observer decides again on the next pass.
 	DecisionCantTell Decision = "cant-tell"
 	// DecisionAct gets the session moving. Only a host that can act reaches
-	// it; this build can't.
+	// it.
 	DecisionAct Decision = "act"
 	// DecisionWouldAct is where the observer would have acted, on a host
 	// where acting is off.
@@ -51,11 +51,11 @@ const (
 	WhyNobodyThere        DecisionReason = "nobody-there"
 )
 
-// The reason words a decision line carries from outside the table. Later
-// steps write them: an act whose outcome a restart lost, a pending wake
-// cleared without a wake, and the host's acting turned off by the observer's
-// own re-check. A cant-tell line after a failed act carries retask's own
-// state word instead, which isn't listed here.
+// The reason words a decision line carries from outside the table: an act
+// whose outcome a restart lost, a pending wake cleared without a wake, and
+// the host's acting turned off by the observer itself. A cant-tell line after
+// a failed act carries retask's own state word instead, which isn't listed
+// here.
 const (
 	WhyOutcomeLost DecisionReason = "outcome-lost"
 	WhyWakeStale   DecisionReason = "wake-stale"
@@ -116,8 +116,8 @@ type SessionFacts struct {
 // are the times of the acts the host began, from the host's kept state;
 // HostOK false means that couldn't be read. QuestionPending says a question
 // tool is among the calls pending with a permission prompt. Now is the pass's
-// clock. CanAct is true only on a host that can act; nothing in this build
-// sets it.
+// clock. CanAct is true only on a host that is armed and has an acting
+// function.
 type DecideInput struct {
 	Class           Class
 	Facts           SessionFacts
@@ -222,7 +222,7 @@ type decisionReasonRow struct {
 
 // decisionReasons is every reason word a decision line carries other than
 // retask's own state words: the table's rows in the order Decide checks them,
-// then the words later steps write. The guide prints it
+// then the words the acting path writes. The guide prints it
 // (RenderDecisionReasonMarkdown), and TestDecisionTablesNameEveryConstant
 // fails when a DecisionReason constant is missing here.
 var decisionReasons = []decisionReasonRow{

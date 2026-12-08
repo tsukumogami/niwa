@@ -961,9 +961,10 @@ written by dispatch, so it refuses with `not-dispatched`.
 | `checkpoint` | Left out until a niwa command saves one. Otherwise `last_person_at` (RFC 3339, left out when no person had been active), `scanned_size` (the transcript's size in bytes when it was read) and `at` (when it was saved, RFC 3339) |
 
 niwa writes `retask` for `niwa retask`, `watch-continue` for a `niwa watch`
-continuation and `resume` for `niwa resume` with a prompt. It never writes
-`observe`; that kind is for a program outside niwa that puts prompts of its own
-into a session, and niwa reads and claims it like the others. No entry holds
+continuation, `resume` for `niwa resume` with a prompt, and `observe` for the
+session observer's wake on an armed host. A program outside niwa that puts
+prompts of its own into a session writes `observe` too, and niwa reads and
+claims it like the others. No entry holds
 the prompt's text. A file written before the ledger existed has no `ledger`
 member and still reads, and a mode switch leaves the ledger as it was.
 

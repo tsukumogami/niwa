@@ -2,8 +2,9 @@ Feature: the session watcher decides, and records, whether a dialog should be go
   For every dispatched session a pass classes as standing on a dialog, the
   watcher reads the session's facts (its mode, wait record and last person
   activity) from the session-facts document, keeps when it first saw the
-  dialog, and writes a decision line with a decision and a reason word. It
-  acts on none of them: there is no acting function in this build.
+  dialog, and writes a decision line with a decision and a reason word. None
+  of these hosts is armed, so it acts on none of them
+  (session-watcher-act.feature covers an armed host).
 
   A pass runs when the watcher starts, so these scenarios restart the
   watcher to get the next pass. Every dispatch without --interactive is an

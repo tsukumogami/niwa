@@ -94,8 +94,11 @@ func observeHelp() string {
 
 niwa dispatch starts one session watcher per host. It reads the runner's
 session listing every two minutes, classifies each session niwa dispatched,
-and records the result under ~/.niwa/observer/record/. It changes nothing:
-the record says what it would have done, and nothing acts on that.
+and records the result under ~/.niwa/observer/record/. It changes nothing,
+with one exception: on a host a person armed (niwa observe arm), it gets an
+auto session standing on a dialog with nobody there moving again through
+niwa retask's stop and wake, with a fixed message, and records what came
+of it. Everywhere else the record says what it would have done.
 
 Any niwa command that finds a watched session and no watcher starts one and
 says so in one line, so a watcher that was killed comes back with the next
@@ -127,8 +130,8 @@ var observeLogCmd = &cobra.Command{
 Each pass prints its pass line followed by the reading of every session it
 watched, rebuilt from the record, then a decision line (kind "decision")
 for each session it found standing on a permission prompt or question
-dialog: the decision, its reason word and the attempt count. Nothing acts
-on a decision. With --session, only the passes that
+dialog: the decision, its reason word and the attempt count. On an armed
+host an act's line also carries retask's outcome. With --session, only the passes that
 watched that session are printed, each with that session's reading alone.
 --since and --until keep only the passes inside that span, each end
 included; each takes an RFC 3339 time or a date, which is a UTC day.
@@ -277,8 +280,12 @@ pass reads it, and once a day the watcher scores the record again: when a
 condition no longer holds it removes the marker itself and records a
 decision line with reason "disarmed" naming the condition.
 
-This build has no acting function, so an armed host still records
-would-act where the decision table ends in acting.`,
+Once armed, where the decision table ends in acting the watcher stops the
+session and wakes it in place through niwa retask's path, as the observer:
+every open call is declined, nothing is approved or answered, and the wake
+carries a fixed message. Its wake is recorded in the session's delivery
+ledger as kind observe; a delivered wake the ledger doesn't show turns
+acting off again, with a disarmed line naming "ledger-missing".`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		home, err := observeHome()
@@ -362,7 +369,8 @@ func runObserver(ctx context.Context, home, pathEnv string, log io.Writer) error
 // readers package observe may not reach itself, supplied from here. Trees is
 // removal's reading through removal.ReadLiveness, the reading reap uses;
 // Transcript names a session's transcript the way attach names it; JobsDir
-// and DaemonLog are the runner's files under the home directory.
+// and DaemonLog are the runner's files under the home directory. Unstick is
+// the watcher's one route to retask.
 func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 	return observe.Config{
 		Home:  home,
@@ -376,6 +384,11 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		DaemonLog: runner.DaemonLog(home),
 		FillIn:    observerFillIn(home),
 		Facts:     observerFacts,
+		// The acting function and the ledger read behind it
+		// (observe_unstick.go). The watcher calls Unstick only on an armed
+		// host.
+		Unstick:      observerUnstick,
+		WakeLedgered: observerWakeLedgered,
 	}
 }
 

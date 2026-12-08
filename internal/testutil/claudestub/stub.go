@@ -8,7 +8,9 @@
 //   - `--version` prints "<FAKE_CLAUDE_VERSION> (Claude Code)", 2.1.314 by
 //     default.
 //   - `agents --json --all` lists one row per job entry, with id, sessionId
-//     and cwd, and pid and status while the session's process is alive. The
+//     and cwd, and pid and status while the session's process is alive, and
+//     waitingFor while it stands on a dialog (SetWaitingOn) until a stop or
+//     a wake in place. The
 //     pid is one no system assigns, so nothing runs behind it, unless the
 //     session has a real worker process (PROCESS below).
 //   - `stop <short>` stops the session but keeps its pid and status in the
@@ -270,6 +272,33 @@ func (s *Stub) SetAlive(short string, alive bool, status string) error {
 		}
 	}
 	return os.WriteFile(filepath.Join(d, "status"), []byte(status), 0o644)
+}
+
+// SetWaitingOn makes a live session stand on a dialog: its row reads status
+// waiting with waitingFor, and its job state working and blocked, the way
+// Claude Code lists a worker waiting on a permission prompt. A stop or a wake
+// in place clears waitingFor.
+func (s *Stub) SetWaitingOn(short, waitingFor string) error {
+	d := filepath.Join(s.State, "sessions", short)
+	for name, body := range map[string]string{
+		"alive": "1", "settle": "0", "status": "waiting", "waiting_for": waitingFor,
+		"state": "working", "tempo": "blocked",
+	} {
+		if err := os.WriteFile(filepath.Join(d, name), []byte(body), 0o644); err != nil {
+			return err
+		}
+	}
+	path := filepath.Join(s.Home, ".claude", "jobs", short, "state.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return err
+	}
+	doc["state"], doc["tempo"] = "working", "blocked"
+	return s.WriteJobState(short, doc)
 }
 
 // holdLoop is the real worker process: it runs while the file named by its

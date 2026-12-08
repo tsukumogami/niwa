@@ -33,17 +33,35 @@ const unstickMax = 64 << 10
 // count against the session, and LastAttempt the time of the latest. Wakes
 // are the times of its delivered wakes in the last DailyWindow, which no
 // reset of the count clears. InFlight is the start of an act whose outcome
-// isn't drained yet, zero when none is.
+// isn't drained yet, zero when none is. PendingWake is set while the session
+// is stopped by an act whose wake wasn't delivered.
 type UnstickState struct {
-	Schema      string      `json:"schema"`
-	Class       Class       `json:"class,omitempty"`
-	FirstSeen   time.Time   `json:"first_seen,omitzero"`
-	Attempts    int         `json:"attempts"`
-	LastAttempt time.Time   `json:"last_attempt,omitzero"`
-	Wakes       []time.Time `json:"wakes,omitempty"`
-	InFlight    time.Time   `json:"in_flight,omitzero"`
-	Updated     time.Time   `json:"updated"`
+	Schema      string       `json:"schema"`
+	Class       Class        `json:"class,omitempty"`
+	FirstSeen   time.Time    `json:"first_seen,omitzero"`
+	Attempts    int          `json:"attempts"`
+	LastAttempt time.Time    `json:"last_attempt,omitzero"`
+	Wakes       []time.Time  `json:"wakes,omitempty"`
+	InFlight    time.Time    `json:"in_flight,omitzero"`
+	PendingWake *PendingWake `json:"pending_wake,omitempty"`
+	Updated     time.Time    `json:"updated"`
 }
+
+// PendingWake is the wake still owed to a session an act stopped without
+// delivering one: when the stop settled, the uuid of the transcript's last
+// turn then (empty when it couldn't be read, which no later pass can match),
+// and the dialog the act was for. A later pass finishes it only while the
+// session is still stopped on that turn, and drops it once it is
+// PendingWakeMaxAge old.
+type PendingWake struct {
+	StoppedAt time.Time `json:"stopped_at"`
+	TurnID    string    `json:"turn_id"`
+	Class     Class     `json:"class,omitempty"`
+}
+
+// PendingWakeMaxAge is how long a pending wake is kept before it is dropped
+// and the session left stopped for a person.
+const PendingWakeMaxAge = 24 * time.Hour
 
 // UnstickDir is the store's directory for home.
 func UnstickDir(home string) string {
@@ -105,6 +123,11 @@ func WriteUnstickState(home, sessionID string, st UnstickState) error {
 	st.FirstSeen = st.FirstSeen.UTC()
 	st.LastAttempt = st.LastAttempt.UTC()
 	st.InFlight = st.InFlight.UTC()
+	if st.PendingWake != nil {
+		pw := *st.PendingWake
+		pw.StoppedAt = pw.StoppedAt.UTC()
+		st.PendingWake = &pw
+	}
 	st.Updated = st.Updated.UTC()
 	st.Wakes = keepWithin(st.Wakes, st.Updated, DailyWindow)
 	data, err := json.Marshal(st)

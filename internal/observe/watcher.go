@@ -1,13 +1,15 @@
 // Package observe is the session watcher: the pass loop, the classifier and
 // the record. It observes the sessions niwa dispatched and records what it
-// sees, and it acts on none of them.
+// sees. On a host a person armed, it also gets a session standing on a dialog
+// with nobody there moving again, and on no other.
 //
 // That holds by construction rather than by care. The package imports no
 // code that launches, stops, resumes, retasks, destroys or attaches to a
 // session (import_test.go fails the build otherwise); its only access to the
 // runner is runner.Reader, whose exec wrapper runs nothing but the listing and
-// the version query; and its would-have actions are values with no code
-// behind them.
+// the version query; its would-have actions are values with no code behind
+// them; and its one route to acting is the Config.Unstick function package cli
+// supplies, which the actor (actor.go) calls only on an armed host.
 package observe
 
 import (
@@ -104,11 +106,19 @@ type Config struct {
 	// supplies it, since those records aren't the watcher's to read. Nil
 	// reads every fact as unreadable, so every decision is cant-tell.
 	Facts func(m Marker, now time.Time) SessionFacts
-	// Unstick is the acting function: it gets m's session moving and
-	// returns retask's outcome. A decision can be act only when it is set
-	// and the host is armed. No build sets it yet, so on an armed host too
-	// the table's last row reads would-act.
-	Unstick func(ctx context.Context, m Marker) string
+	// Unstick is the acting function: it gets m's session moving through
+	// retask, as the observer, and reports what came of it. It is the
+	// watcher's only route to retask. A decision can be act only when it is
+	// set and the host is armed, and the actor that calls it starts only
+	// then. Package cli supplies it. Nil, as in the observer's own tests,
+	// leaves the table's last row at would-act and starts no actor.
+	Unstick func(ctx context.Context, m Marker, req UnstickRequest) UnstickResult
+	// WakeLedgered reports whether m's session's delivery ledger holds an
+	// observe entry dated from from to to; ok is false when the ledger can't
+	// be read. The pass asks it about every delivered wake, and turns acting
+	// off on the host when no entry is found. Package cli supplies it. Nil
+	// reads as a ledger that can't be read.
+	WakeLedgered func(m Marker, from, to time.Time) (found, ok bool)
 }
 
 // TreeQuery names one session whose reading a pass needs, the instance it ran
@@ -155,6 +165,9 @@ type Watcher struct {
 	// listing and the kind, so each is logged once per lifetime.
 	faults    map[string]bool
 	prunedDay string
+	// actor is the acting goroutine, nil until a pass on an armed host with
+	// an acting function starts it.
+	actor *actor
 }
 
 // NewWatcher returns a watcher that has recorded nothing yet, so its first
@@ -319,21 +332,33 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		}
 		values = append(values, sessionLine(now, m.SessionID, m.WorkspaceRoot, m.Instance, r))
 	}
+	// The acts that ended since the last pass are drained before anything is
+	// decided, so every decision reads the state they left. A delivered wake
+	// the ledger doesn't show turns acting off on the host.
+	settled, ledgerMissing := w.settleActs(now)
+	values = append(values, settled...)
+	if ledgerMissing {
+		if err := Disarm(w.cfg.Home); err != nil {
+			w.reportOnce(fmt.Sprintf("a delivered wake has no observe entry in its ledger, but acting couldn't be turned off: %v", err))
+		} else {
+			values = append(values, DecisionLine{T: now, Kind: kindDecision, Decision: DecisionLeave, Reason: WhyDisarmed, Condition: ConditionLedgerMissing})
+		}
+	}
 	// Whether the host is armed is read once a pass, before any decision,
 	// and the line of a daily re-check that turns acting off comes first.
 	armed, disarmed := w.readArmed(now)
 	if disarmed != nil {
 		values = append(values, *disarmed)
 	}
+	canAct := armed && !ledgerMissing && w.cfg.Unstick != nil
+	if canAct && w.actor == nil {
+		w.actor = startActor(ctx, w.cfg.Unstick, w.cfg.Now)
+	}
 	// The host's act history is read once a pass, and only when a session
-	// stands on a dialog.
+	// stands on a dialog or is owed a wake.
 	var host *hostHistory
 	for i, m := range markers {
-		class := next[m.SessionID].Class
-		if host == nil && standingOnDialog(class) {
-			host = w.readHost()
-		}
-		if d, ok := w.decide(m, class, questions[i], host, armed, now); ok {
+		for _, d := range w.decide(m, next[m.SessionID].Class, questions[i], &host, canAct, now) {
 			values = append(values, d)
 		}
 	}
@@ -370,51 +395,73 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	return nil
 }
 
-// decide makes the pass's decision for m's session when class stands on a
-// dialog, and returns its decision line. It reads the session's facts and
-// its kept state, and keeps the dialog's first-seen time: the first pass on
-// a dialog writes it, and a pass on no dialog drops it. A can't tell pass
-// leaves the state as it is, since it doesn't say the dialog is gone. A state
-// file that can't be read is left untouched and the decision is cant-tell;
-// one that can't be written is reported, and the decision still stands on the
-// time this pass read. armed says the host is armed; only together with an
-// acting function does it let the table's last row be act.
-func (w *Watcher) decide(m Marker, class Class, question bool, host *hostHistory, armed bool, now time.Time) (DecisionLine, bool) {
-	if !standingOnDialog(class) {
-		if class == ClassCantTell {
-			return DecisionLine{}, false
-		}
-		if st, err := ReadUnstickState(w.cfg.Home, m.SessionID); err == nil {
-			if st, changed := st.offDialog(now); changed {
-				if err := WriteUnstickState(w.cfg.Home, m.SessionID, st); err != nil {
-					w.reportOnce(err.Error())
-				}
-			}
-		}
-		return DecisionLine{}, false
-	}
-	var facts SessionFacts
-	if w.cfg.Facts != nil {
-		facts = w.cfg.Facts(m, now)
-	}
-	in := DecideInput{
-		Class: class, Facts: facts, QuestionPending: question, Now: now,
-		HostOK: host.ok, HostActs: host.acts,
-		CanAct: armed && w.cfg.Unstick != nil,
+// decide makes the pass's decision for m's session and returns its decision
+// lines. It reads the session's kept state once and writes it at most once.
+//
+// A session whose act is queued, running or not drained yet is left to that
+// act's outcome. An in_flight with no act behind it is an act a restart lost:
+// a stopped session gets a pending wake built from in_flight's time and the
+// transcript's last turn, and a running one a cant-tell line, outcome-lost,
+// with no attempt counted. A pending wake is finished while the session is
+// still stopped (finishPending). A session standing on a dialog goes through
+// the decision table; the first pass on a dialog keeps its first-seen time,
+// and a pass on no dialog drops it. A can't tell pass leaves the state as it
+// is, since it doesn't say the dialog is gone. A state file that can't be
+// read is left untouched and a dialog's decision is cant-tell; one that can't
+// be written is reported, and the decision still stands on the time this
+// pass read. canAct says the host is armed and has an acting function; only
+// then is the table's last row act, which starts the act and writes no line
+// until its outcome is drained.
+func (w *Watcher) decide(m Marker, class Class, question bool, host **hostHistory, canAct bool, now time.Time) []DecisionLine {
+	if w.actor.holds(m.SessionID) || class == ClassCantTell {
+		return nil
 	}
 	st, err := ReadUnstickState(w.cfg.Home, m.SessionID)
 	if err != nil {
-		w.reportOnce(fmt.Sprintf("the unstick state of session %s couldn't be read: %v", m.SessionID, err))
-	} else {
-		st = st.onDialog(class, now)
-		if err := WriteUnstickState(w.cfg.Home, m.SessionID, st); err != nil {
-			w.reportOnce(err.Error())
+		if !standingOnDialog(class) {
+			return nil
 		}
-		in.StateOK, in.FirstSeen = true, st.FirstSeen
-		in.Attempts, in.Wakes, in.InFlight = st.Attempts, st.Wakes, st.InFlight
+		w.reportOnce(fmt.Sprintf("the unstick state of session %s couldn't be read: %v", m.SessionID, err))
+		in := w.decideInput(m, class, question, w.hostFor(host), canAct, now)
+		decision, reason := Decide(in)
+		return []DecisionLine{{T: now, Kind: kindDecision, Session: m.SessionID, Class: class, Decision: decision, Reason: reason}}
 	}
+	var lines []DecisionLine
+	changed := false
+	if !st.InFlight.IsZero() {
+		lines = append(lines, w.recoverLostAct(m, class, &st, now)...)
+		changed = true
+	}
+	if st.PendingWake != nil {
+		l, wrote := w.finishPending(m, class, &st, host, canAct, now)
+		lines = append(lines, l...)
+		if wrote {
+			return lines
+		}
+		changed = true
+	}
+	if !standingOnDialog(class) {
+		if next, dropped := st.offDialog(now); dropped || changed {
+			next.Updated = now
+			w.writeState(m, next)
+		}
+		return lines
+	}
+	st = st.onDialog(class, now)
+	in := w.decideInput(m, class, question, w.hostFor(host), canAct, now)
+	in.StateOK, in.FirstSeen = true, st.FirstSeen
+	in.Attempts, in.Wakes, in.InFlight = st.Attempts, st.Wakes, st.InFlight
 	decision, reason := Decide(in)
-	return DecisionLine{
+	if decision == DecisionAct {
+		if w.startAct(m, UnstickRequest{Class: class}, &st, *host, now) {
+			return lines
+		}
+		// The act couldn't be recorded as begun, so it doesn't start.
+		decision, reason = DecisionCantTell, WhyAttemptsUnreadable
+	} else {
+		w.writeState(m, st)
+	}
+	return append(lines, DecisionLine{
 		T:        now,
 		Kind:     kindDecision,
 		Session:  m.SessionID,
@@ -422,7 +469,38 @@ func (w *Watcher) decide(m Marker, class Class, question bool, host *hostHistory
 		Decision: decision,
 		Reason:   reason,
 		Attempts: st.Attempts,
-	}, true
+	})
+}
+
+// decideInput is the table's input for m's session from everything but its
+// kept state: its facts, as of now, and the host's act history.
+func (w *Watcher) decideInput(m Marker, class Class, question bool, host *hostHistory, canAct bool, now time.Time) DecideInput {
+	var facts SessionFacts
+	if w.cfg.Facts != nil {
+		facts = w.cfg.Facts(m, now)
+	}
+	return DecideInput{
+		Class: class, Facts: facts, QuestionPending: question, Now: now,
+		HostOK: host.ok, HostActs: host.acts, CanAct: canAct,
+	}
+}
+
+// hostFor reads the host's act history once a pass, the first time a
+// decision needs it.
+func (w *Watcher) hostFor(host **hostHistory) *hostHistory {
+	if *host == nil {
+		*host = w.readHost()
+	}
+	return *host
+}
+
+// writeState writes m's session's kept state, reporting a write that fails.
+func (w *Watcher) writeState(m Marker, st UnstickState) bool {
+	if err := WriteUnstickState(w.cfg.Home, m.SessionID, st); err != nil {
+		w.reportOnce(err.Error())
+		return false
+	}
+	return true
 }
 
 // readArmed reads whether the host is armed as of the pass at now. A marker
@@ -820,10 +898,13 @@ func Run(ctx context.Context, cfg Config) error {
 		if w.leave() {
 			return nil
 		}
+		// An act's outcome brings the next pass forward, so the act's line
+		// lands as soon as it ended rather than a whole interval later.
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
+		case <-w.actor.readyChan():
 		}
 	}
 }

@@ -6,8 +6,11 @@ classifies each session niwa dispatched, and appends what it found to the
 day's file under `~/.niwa/observer/record/`. The observer records dispatched
 sessions only: a session without a dispatch marker, such as a person's own
 interactive session or a review session `niwa watch` starts, is out of its
-scope, and no line is written for it. It acts on nothing: each line says what acting work would have done, and
-nothing reads that as an instruction. `niwa observe log` prints the record
+scope, and no line is written for it. It changes nothing, with one exception:
+on a host a person armed, it gets an auto session that stands on a dialog
+with nobody there moving again (see [Acting on an armed
+host](#acting-on-an-armed-host)). Everywhere else each line says what acting
+work would have done, and nothing reads that as an instruction. `niwa observe log` prints the record
 as JSON Lines, and `niwa observe summary` scores it against the accuracy
 bar.
 
@@ -137,8 +140,9 @@ a restarted observer takes nothing about them from the record.
 When the listing can't be read, every dispatched session is recorded as
 can't tell with reason `listing-unreadable`.
 
-The observer acts on none of this: it approves, answers and dismisses
-nothing. Something that
+The observer approves, answers and dismisses nothing; on an armed host it
+can stop a session standing on a dialog and wake it with a fixed message,
+which declines the open call. Something that
 wants to tell a person reads the record for lines where `kind` is
 `"session"` and `waiting_on_person` is true:
 
@@ -166,12 +170,13 @@ and an empty ledger, and a missing directory, `.niwa-launch` included, isn't a
 sign the path is stale: the variable is stale only when the directory two
 levels above it no longer holds `.niwa/workspace.toml`.
 
-A watcher that puts prompts of its own into a session records them as
-`observe` entries the same way: it takes the `flock` lock on
-`<session id>.lock` beside the file, appends its entry, keeps the newest 32
-and writes the file back by temp file and rename as a 0600 file. niwa never
-writes `observe`, and reads and claims it like its own kinds. Reading takes
-no lock.
+niwa's own observer records its wakes as `observe` entries, through the same
+retask path. A watcher outside niwa that puts prompts of its own into a
+session records them as `observe` entries the same way: it takes the `flock`
+lock on `<session id>.lock` beside the file, appends its entry, keeps the
+newest 32 and writes the file back by temp file and rename as a 0600 file.
+niwa reads and claims `observe` like its other kinds. Reading takes no
+lock.
 
 The claiming rule: taking the entries oldest first, each claims the first
 human-labelled turn dated at or after its `at` and at most 120 seconds after
@@ -335,9 +340,10 @@ In the order the classifier checks them:
 
 For every session a pass classes as waiting on a permission prompt or a
 question dialog, the pass decides whether the dialog should be got moving
-and writes a `decision` line after the session lines. Nothing acts on a
-decision in this build: where the table ends in acting, the line reads
-`would-act`. A decision line holds:
+and writes a `decision` line after the session lines. Where the table ends
+in acting, a host that isn't armed writes `would-act`; an armed host acts,
+and writes the line once the act has an outcome (see [Acting on an armed
+host](#acting-on-an-armed-host)). A decision line holds:
 
 - `session`: the session's id. A `disarmed` line, which is about the host,
   has none.
@@ -345,7 +351,8 @@ decision in this build: where the table ends in acting, the line reads
 - `decision` and `reason`: what the pass decided and why, from the tables
   below.
 - `attempts`: the session's attempt count after the decision.
-- `outcome`: on an `act` line only, retask's outcome.
+- `outcome`: on the line an act ends with, retask's outcome: `delivered`,
+  the reason word of a refusal, `held-for-person` or retask's state word.
 - `condition`: on a `disarmed` line only, the condition that turned acting
   off (see [Turning acting on and off](#turning-acting-on-and-off)).
 
@@ -370,9 +377,9 @@ read as of the pass's time: the session's mode, whether it holds a wait
 record, and when a person was last active in it. An unreadable fact names
 the first one that couldn't be read, in the order mode, wait record,
 attempt count, person activity, dialog age. The rows after the table's last
-one, `nobody-there`, are written outside it, by acting work this build
-doesn't have yet; a `cant-tell` line after an act that didn't deliver its
-wake carries retask's own state word instead of a word listed here.
+one, `nobody-there`, are written outside it, by the acting path; a
+`cant-tell` line after an act that didn't deliver its wake carries retask's
+own state word instead of a word listed here.
 
 <!-- decision-reason-table:begin -->
 | Reason | Decision | Meaning |
@@ -457,8 +464,70 @@ restarts doesn't check again before the day is up. A clock set back past the
 last check brings the check forward. A record that can't be scored leaves
 acting off for that pass, and the next pass tries again.
 
-This build has no acting function. An armed host records `would-act` where
-the decision table ends in acting, the same as a host that isn't armed.
+## Acting on an armed host
+
+On an armed host, where the decision table ends in acting, the observer gets
+the session moving through `niwa retask`'s path, as its own caller: it stops
+the session, which declines every open call, and wakes it in place under the
+same session id with one fixed message. The message says the observer
+stopped the session because a dialog stood with nobody there, that nothing
+was approved and no question was answered, and that the worker shouldn't
+retry the declined call. Nothing in this path approves a call, answers a
+question or writes a permission decision.
+
+The act runs beside the pass loop, so a pass is never held up by it, and a
+session has at most one act at a time. Before it starts, the act is recorded
+in the session's unstick state as `in_flight` and counted in the host's act
+history, so the limits count it even while it runs. Retask's own checks
+apply as they do to `niwa retask`: the saved options, the host's dispatch
+permission mode, the stop and settle, and the wake check. A session on a
+permission prompt that holds a wait record is still acted on when every
+open call is a permission prompt; a held session with an open question is
+refused `held-for-person`, which the decision line records as `leave` with
+`held`.
+
+Just before the stop and again just before the wake, the act reads the
+session's facts once more and refuses with the table's own word when one no
+longer allows it: an unreadable mode, wait record or person activity, a
+session no longer in auto mode, a held session on a question dialog, or a
+person active within the last 30 minutes. The decision line records the
+refusal with that word.
+
+When the act has an outcome, the next pass, which comes early once it does,
+writes the act's decision line:
+
+- **Delivered.** `act` with `nobody-there` and outcome `delivered`. The
+  attempt count goes up by one, and the wake counts against the session's
+  daily limit. The observer then looks for the wake's `observe` entry in the
+  session's ledger, dated within the act. When it isn't there, or the ledger
+  can't be read, the observer turns acting off on the host, as the daily
+  re-check does, with a `disarmed` line whose `condition` is
+  `ledger-missing`.
+- **Refused or failed.** `leave` or `cant-tell` with the hook's word, or
+  `cant-tell` with retask's state word. No attempt is counted. A wake that
+  was sent but couldn't be confirmed (`copy-started`, `copy-left`,
+  `wake-unconfirmed`, `woke-with-drift`) counts against the daily limit and
+  is never sent again.
+- **Stopped without a wake.** The session is owed one, a pending wake that
+  notes when the stop settled and the transcript's last turn. A later pass
+  finishes it with no second stop, once the decision table allows it again,
+  and only while the session is still stopped on that same turn with its
+  job entry. A session that went on, finished, is gone, or whose wake is a
+  day old has its pending wake dropped with a `cant-tell` line, reason
+  `wake-stale`, and is left for a person.
+
+After a stop, the dialog the act was for is forgotten: a dialog the session
+stands on later waits its own ten minutes.
+
+**An observer that restarts mid-act.** An `in_flight` with no act behind it
+is an act a restart lost. When the session reads as stopped, it is owed a
+wake built from `in_flight` and its transcript's last turn; when it is
+running, the line is `cant-tell` with `outcome-lost`, and no attempt is
+counted.
+
+The unstick state lives in `~/.niwa/observer/unstick/<session id>.json` and
+the host's act history in `host.json` beside it, both 0600 in a 0700
+directory.
 
 ## How long the record keeps
 

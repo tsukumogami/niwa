@@ -1,0 +1,390 @@
+package observe
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/observe/sources"
+)
+
+// The actor gets sessions moving beside the pass, so a retask that takes most
+// of a pass interval never delays a pass's lines. It is one goroutine with a
+// queue of one slot per session, started only on a host that is armed and
+// has an acting function (Config.Unstick). The actor calls Config.Unstick and
+// nothing else: it reads and writes no state. The pass is the unstick store's
+// only writer: it writes a session's in_flight and the host's act before it
+// enqueues, and it drains the actor's outcomes, before it decides anything,
+// into the store and a decision line.
+
+// UnstickRequest is what an act asks of Config.Unstick. Class is the dialog
+// the act is for. Finish is set to finish a pending wake: the session is
+// already stopped, so nothing stops it again, and StoppedAt and TurnID are the
+// pending wake's stop time and turn, which the session must still be stopped
+// on.
+type UnstickRequest struct {
+	Class     Class
+	Finish    bool
+	StoppedAt time.Time
+	TurnID    string
+}
+
+// UnstickResult is what Config.Unstick reports. State is retask's state word,
+// OutcomeDelivered for a delivered wake, or the reason word a hook refusal
+// named, which Reason then also carries (empty otherwise). Stopped says the
+// act stopped the session; StoppedAt and TurnID are the confirmed stop's time
+// and the transcript's last turn id then, when retask got that far (an empty
+// TurnID reads as unknown). Sent says the wake was sent, whatever retask
+// confirmed of it after: a session that was sent a wake is owed none.
+type UnstickResult struct {
+	State     string
+	Reason    string
+	Stopped   bool
+	StoppedAt time.Time
+	TurnID    string
+	Sent      bool
+}
+
+// OutcomeDelivered is the outcome of an act whose wake the same session took.
+const OutcomeDelivered = "delivered"
+
+// OutcomeHeldForPerson is retask's state word for a session left alone
+// because it holds a wait record for a person. The pass records it as leave,
+// with reason held.
+const OutcomeHeldForPerson = "held-for-person"
+
+// actJob is one act on the actor's queue.
+type actJob struct {
+	m   Marker
+	req UnstickRequest
+	// started is the pass time the act began at, its in_flight.
+	started time.Time
+}
+
+// actOutcome is one act's outcome, as the actor hands it back to the pass.
+type actOutcome struct {
+	m       Marker
+	req     UnstickRequest
+	started time.Time
+	res     UnstickResult
+	// at is when Unstick returned.
+	at time.Time
+}
+
+// actor is the queue, the goroutine and the outcomes waiting for a pass.
+type actor struct {
+	unstick func(context.Context, Marker, UnstickRequest) UnstickResult
+	now     func() time.Time
+
+	mu    sync.Mutex
+	queue []actJob
+	// held are the sessions with an act queued, running, or done and not
+	// drained yet: a session is acted on once at a time, and a pass never
+	// takes one of them for an act a restart lost.
+	held     map[string]bool
+	outcomes []actOutcome
+	// kick wakes the goroutine when a job is queued; ready tells the watcher
+	// an outcome is waiting. Both hold at most one signal.
+	kick  chan struct{}
+	ready chan struct{}
+}
+
+// startActor starts the actor's goroutine, which runs until ctx ends. Jobs
+// still queued then are dropped: their sessions' in_flight is what the next
+// watcher finds.
+func startActor(ctx context.Context, unstick func(context.Context, Marker, UnstickRequest) UnstickResult, now func() time.Time) *actor {
+	a := &actor{
+		unstick: unstick,
+		now:     now,
+		held:    map[string]bool{},
+		kick:    make(chan struct{}, 1),
+		ready:   make(chan struct{}, 1),
+	}
+	go a.run(ctx)
+	return a
+}
+
+func (a *actor) run(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-a.kick:
+		}
+		for {
+			job, ok := a.next()
+			if !ok {
+				break
+			}
+			res := a.unstick(ctx, job.m, job.req)
+			a.mu.Lock()
+			a.outcomes = append(a.outcomes, actOutcome{m: job.m, req: job.req, started: job.started, res: res, at: a.now().UTC()})
+			a.mu.Unlock()
+			signal(a.ready)
+			if ctx.Err() != nil {
+				return
+			}
+		}
+	}
+}
+
+// next takes the queue's first job.
+func (a *actor) next() (actJob, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.queue) == 0 {
+		return actJob{}, false
+	}
+	job := a.queue[0]
+	a.queue = a.queue[1:]
+	return job, true
+}
+
+// enqueue puts an act on the queue, unless the session already holds a slot.
+func (a *actor) enqueue(m Marker, req UnstickRequest, started time.Time) bool {
+	a.mu.Lock()
+	if a.held[m.SessionID] {
+		a.mu.Unlock()
+		return false
+	}
+	a.held[m.SessionID] = true
+	a.queue = append(a.queue, actJob{m: m, req: req, started: started})
+	a.mu.Unlock()
+	signal(a.kick)
+	return true
+}
+
+// holds reports whether the session has an act queued, running or not
+// drained yet.
+func (a *actor) holds(session string) bool {
+	if a == nil {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.held[session]
+}
+
+// drain takes every outcome waiting and frees its session's slot.
+func (a *actor) drain() []actOutcome {
+	if a == nil {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := a.outcomes
+	a.outcomes = nil
+	for _, o := range out {
+		delete(a.held, o.m.SessionID)
+	}
+	return out
+}
+
+// readyChan is the channel that signals a waiting outcome; nil, which never
+// signals, without an actor.
+func (a *actor) readyChan() <-chan struct{} {
+	if a == nil {
+		return nil
+	}
+	return a.ready
+}
+
+// signal puts one signal on ch unless one is waiting already.
+func signal(ch chan struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+
+// startAct begins an act for m's session: it writes the session's in_flight
+// and appends the act to the host's history, both as of now, and then puts
+// the act on the actor's queue. A state that can't be written starts no act
+// and returns false; a host history that can't be written is reported, and
+// the act still starts.
+func (w *Watcher) startAct(m Marker, req UnstickRequest, st *UnstickState, host *hostHistory, now time.Time) bool {
+	st.InFlight, st.Updated = now, now
+	if !w.writeState(m, *st) {
+		st.InFlight = time.Time{}
+		return false
+	}
+	host.acts = append(host.acts, now)
+	if err := WriteUnstickHost(w.cfg.Home, UnstickHost{Acts: host.acts}, now); err != nil {
+		w.reportOnce(err.Error())
+	}
+	w.actor.enqueue(m, req, now)
+	return true
+}
+
+// recoverLostAct handles an in_flight no act of this watcher's stands behind:
+// an act a restart lost before its outcome was drained. A session the pass
+// classes as stopped is owed a wake, built from in_flight's time and the
+// transcript's last turn id unless it already holds one. A running one went
+// on without it, so the act's outcome is lost: a cant-tell line, outcome-lost,
+// and no attempt counted.
+func (w *Watcher) recoverLostAct(m Marker, class Class, st *UnstickState, now time.Time) []DecisionLine {
+	started := st.InFlight
+	st.InFlight = time.Time{}
+	if class.State() == StateStopped {
+		if st.PendingWake == nil {
+			dialog := st.Class
+			if !standingOnDialog(dialog) {
+				dialog = ClassPermissionPrompt
+			}
+			st.PendingWake = &PendingWake{StoppedAt: started, TurnID: w.lastTurnID(m), Class: dialog}
+		}
+		return nil
+	}
+	return []DecisionLine{{T: now, Kind: kindDecision, Session: m.SessionID, Class: class, Decision: DecisionCantTell, Reason: WhyOutcomeLost, Attempts: st.Attempts}}
+}
+
+// finishPending decides about the wake m's session is owed. It is stale, and
+// dropped with a cant-tell line naming wake-stale, when its turn id is
+// unknown, it is PendingWakeMaxAge old, or the session is no longer stopped
+// or its instance is gone; the session is left as it is for a person. Else
+// the decision table runs again for the dialog the stop was for, with its
+// wait already stood, so mode, wait record, limits and person activity are
+// checked again. An act finishes the wake without a second stop and writes
+// the state itself, which started reports; any other decision is a line.
+func (w *Watcher) finishPending(m Marker, class Class, st *UnstickState, host **hostHistory, canAct bool, now time.Time) (lines []DecisionLine, started bool) {
+	pw := *st.PendingWake
+	dialog := pw.Class
+	if !standingOnDialog(dialog) {
+		dialog = ClassPermissionPrompt
+	}
+	line := DecisionLine{T: now, Kind: kindDecision, Session: m.SessionID, Class: dialog, Attempts: st.Attempts}
+	if pw.TurnID == "" || now.Sub(pw.StoppedAt) >= PendingWakeMaxAge ||
+		class.State() != StateStopped || class == ClassFinished || class == ClassGone {
+		st.PendingWake = nil
+		line.Decision, line.Reason = DecisionCantTell, WhyWakeStale
+		return []DecisionLine{line}, false
+	}
+	in := w.decideInput(m, dialog, false, w.hostFor(host), canAct, now)
+	in.StateOK = true
+	in.FirstSeen = pw.StoppedAt.Add(-DialogWait)
+	in.Attempts, in.Wakes = st.Attempts, st.Wakes
+	line.Decision, line.Reason = Decide(in)
+	if line.Decision == DecisionAct {
+		req := UnstickRequest{Class: dialog, Finish: true, StoppedAt: pw.StoppedAt, TurnID: pw.TurnID}
+		if w.startAct(m, req, st, *host, now) {
+			return nil, true
+		}
+		line.Decision, line.Reason = DecisionCantTell, WhyAttemptsUnreadable
+	}
+	return []DecisionLine{line}, false
+}
+
+// settleActs drains the acts that ended since the last pass, writes what each
+// left into its session's state, and returns a decision line for each. ledger
+// missing is true when a delivered wake found no observe entry in its
+// session's ledger, or the ledger couldn't be read.
+func (w *Watcher) settleActs(now time.Time) (lines []any, ledgerMissing bool) {
+	for _, o := range w.actor.drain() {
+		line, ledgered := w.settleAct(o, now)
+		lines = append(lines, line)
+		if !ledgered {
+			ledgerMissing = true
+		}
+	}
+	return lines, ledgerMissing
+}
+
+// settleAct writes one act's outcome into its session's state and returns its
+// decision line, whose outcome is retask's state word. A delivered wake is an
+// attempt: act, nobody-there, the count and the last attempt moved on, and
+// the wake's time added to the session's wakes; its ledger entry is looked
+// for in the window from the act's start to now. A hook's refusal is recorded
+// with its own reason word, leave or cant-tell as the decision table gives
+// that word; held-for-person is leave with held; any other word is cant-tell
+// with that word. A wake sent but not confirmed is counted among the wakes
+// and owes nothing more. A session the act stopped without sending a wake is
+// owed one: a pending wake with the stop's time and turn id, or, when retask
+// stopped before it noted them, the act's start and the transcript's last
+// turn id. A wake-stale refusal drops the pending wake. Once the session was
+// stopped, the dialog and its first-seen time are dropped.
+func (w *Watcher) settleAct(o actOutcome, now time.Time) (DecisionLine, bool) {
+	m, res := o.m, o.res
+	line := DecisionLine{T: now, Kind: kindDecision, Session: m.SessionID, Class: o.req.Class, Outcome: res.State}
+	st, err := ReadUnstickState(w.cfg.Home, m.SessionID)
+	stateOK := err == nil
+	if !stateOK {
+		w.reportOnce(fmt.Sprintf("the unstick state of session %s couldn't be read to record an act's outcome: %v", m.SessionID, err))
+	}
+	st.InFlight = time.Time{}
+	delivered := res.State == OutcomeDelivered
+	ledgered := true
+	switch {
+	case delivered:
+		line.Decision, line.Reason = DecisionAct, WhyNobodyThere
+		st.Attempts++
+		st.LastAttempt = o.at
+		ledgered = w.wakeLedgered(m, o.started, now)
+	case res.Reason != "":
+		line.Reason = DecisionReason(res.Reason)
+		line.Decision = refusalDecision(line.Reason)
+	case res.State == OutcomeHeldForPerson:
+		line.Decision, line.Reason = DecisionLeave, WhyHeld
+	default:
+		line.Decision, line.Reason = DecisionCantTell, DecisionReason(res.State)
+	}
+	if delivered || res.Sent || res.Stopped || o.req.Finish {
+		// The dialog the act was for went with the stop: a dialog the session
+		// stands on later is a new one and waits its own time.
+		st.Class, st.FirstSeen = "", time.Time{}
+	}
+	switch {
+	case delivered || res.Sent:
+		st.Wakes = append(st.Wakes, o.at)
+		st.PendingWake = nil
+	case line.Reason == WhyWakeStale:
+		st.PendingWake = nil
+	case res.Stopped && !o.req.Finish:
+		pw := &PendingWake{StoppedAt: res.StoppedAt, TurnID: res.TurnID, Class: o.req.Class}
+		if pw.StoppedAt.IsZero() {
+			pw.StoppedAt, pw.TurnID = o.started, w.lastTurnID(m)
+		}
+		st.PendingWake = pw
+	}
+	line.Attempts = st.Attempts
+	if stateOK {
+		st.Updated = now
+		w.writeState(m, st)
+	}
+	return line, ledgered
+}
+
+// refusalDecision is the decision a hook's reason word comes with in the
+// decision table: leave for a leave row's word, cant-tell for every other.
+func refusalDecision(reason DecisionReason) Decision {
+	for _, r := range decisionReasons {
+		if r.reason == reason && r.decision == DecisionLeave {
+			return DecisionLeave
+		}
+	}
+	return DecisionCantTell
+}
+
+// wakeLedgered reports whether m's session's ledger holds an observe entry
+// from from to to. A ledger that can't be read, or no way to read it, is no.
+func (w *Watcher) wakeLedgered(m Marker, from, to time.Time) bool {
+	if w.cfg.WakeLedgered == nil {
+		return false
+	}
+	found, ok := w.cfg.WakeLedgered(m, from, to)
+	return found && ok
+}
+
+// lastTurnID is the uuid of the last turn of m's session's transcript, "" when
+// it can't be read.
+func (w *Watcher) lastTurnID(m Marker) string {
+	path, err := w.transcriptPath(m)
+	if err == nil {
+		var id string
+		if id, err = sources.ReadLastTurnID(path); err == nil {
+			return id
+		}
+	}
+	w.reportOnce(fmt.Sprintf("the last turn of session %s couldn't be read: %v", m.SessionID, err))
+	return ""
+}
