@@ -1,6 +1,7 @@
 package worktreeguard
 
 import (
+	"os"
 	"path"
 	"path/filepath"
 	"strings"
@@ -30,7 +31,23 @@ var gitCloneValueOptions = map[string]bool{
 	"--separate-git-dir": true,
 	"--depth":            true, "--shallow-since": true, "--shallow-exclude": true,
 	"--server-option": true, "--template": true, "--filter": true,
-	"--bundle-uri": true, "--ref-format": true,
+	"--bundle-uri": true, "--ref-format": true, "--revision": true,
+}
+
+// expandHome replaces a leading ~, $HOME or ${HOME} with the home
+// directory. p is returned unchanged when there is none or it can't be
+// found, and the guard then can't place it.
+func expandHome(p string) string {
+	for _, pre := range []string{"~", "$HOME", "${HOME}"} {
+		if p == pre || strings.HasPrefix(p, pre+"/") {
+			home, err := os.UserHomeDir()
+			if err != nil || home == "" {
+				return p
+			}
+			return home + p[len(pre):]
+		}
+	}
+	return p
 }
 
 // clonedSource returns the source a simple command clones from and the
@@ -49,9 +66,16 @@ func clonedSource(words []string, dir string) (source, from string, isGH, ok boo
 	case "gh":
 		i++
 		if i+2 < len(words) && words[i] == "repo" && words[i+1] == "clone" {
-			for _, w := range words[i+2:] {
+			rest := words[i+2:]
+			for k := 0; k < len(rest); k++ {
+				w := rest[k]
 				if w == "--" {
 					break
+				}
+				// -u/--upstream-remote-name takes a value, which isn't the repo.
+				if w == "-u" || w == "--upstream-remote-name" {
+					k++
+					continue
 				}
 				if !strings.HasPrefix(w, "-") {
 					return w, dir, true, true
@@ -62,6 +86,8 @@ func clonedSource(words []string, dir string) (source, from string, isGH, ok boo
 	case "git":
 		from = dir
 		i++
+		// git's global options, as isWorktreeAdd skips them; this loop also
+		// follows -C, so a change to one belongs in the other.
 		for i < len(words) && strings.HasPrefix(words[i], "-") {
 			switch words[i] {
 			case "-C":
@@ -115,8 +141,10 @@ func skipPrefixes(words []string) int {
 }
 
 // joinDir moves dir by p the way cd and git -C do. An empty dir stays empty
-// for a relative p: the guard then can't place a relative path.
+// for a relative p: the guard then can't place a relative path. A leading
+// ~, $HOME or ${HOME} is the home directory, as the shell would expand it.
 func joinDir(dir, p string) string {
+	p = expandHome(p)
 	if filepath.IsAbs(p) {
 		return filepath.Clean(p)
 	}
@@ -210,9 +238,6 @@ func localPath(src string) (string, bool) {
 // guarded repo too; it is reported with the repo name left empty. A path the
 // guard can't resolve matches nothing: git couldn't clone it either.
 func matchPath(p, from string, s Scope, resolve PathResolver) (GuardedRepo, bool) {
-	if p == "~" || strings.HasPrefix(p, "~/") {
-		return GuardedRepo{}, false
-	}
 	p = joinDir(from, p)
 	if p == "" {
 		return GuardedRepo{}, false

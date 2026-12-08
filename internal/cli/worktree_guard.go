@@ -126,7 +126,9 @@ func guardMayRefuse(p worktreeguard.Payload) bool {
 // repo's directory (<instance>/<group>/<repo> holding a .git), symlink-resolved,
 // with the remote URLs its .git/config names. It runs only for a Bash
 // command that mentions "clone", and reads files without starting git, so
-// the guard stays cheap. A repo it can't read is left out.
+// the guard stays cheap. A repo with no .git or an unresolvable symlink is
+// left out; one whose .git/config can't be read is kept by directory, with
+// no remotes.
 func guardedRepos(p worktreeguard.Payload, instanceRoot string, repos []string) []worktreeguard.GuardedRepo {
 	if instanceRoot == "" || p.ToolName != "Bash" || !strings.Contains(string(p.ToolInput), "clone") {
 		return nil

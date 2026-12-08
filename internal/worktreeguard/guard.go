@@ -46,7 +46,8 @@ type Scope struct {
 	// Repos names the instance's repos, for the refusal text.
 	Repos []string
 	// Guarded holds the instance's repo clones with their remotes, for the
-	// clone check. Empty when no instance resolved.
+	// clone check. Empty when no instance resolved, and for any call that
+	// isn't a Bash command mentioning "clone" (the CLI only reads it then).
 	Guarded []GuardedRepo
 	// Instances names the workspace's instances, for the refusal text when no
 	// instance resolved.

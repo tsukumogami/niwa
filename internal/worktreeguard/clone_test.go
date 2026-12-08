@@ -40,7 +40,14 @@ func cloneScope(t *testing.T) (Scope, string) {
 
 func TestDecide_CloneOfGuardedRepo(t *testing.T) {
 	scope, instance := cloneScope(t)
+	// The home directory holds the instance, so ~/alpha/... reaches it.
+	t.Setenv("HOME", filepath.Dir(instance))
 	refused := map[string]string{
+		"path, from ~":                  "git clone ~/alpha/public/niwa /tmp/x",
+		"path, from $HOME":              "git clone $HOME/alpha/public/niwa /tmp/x",
+		"path, from ${HOME}":            "git clone ${HOME}/alpha/public/niwa /tmp/x",
+		"path, after cd ~":              "cd ~/alpha/public && git clone niwa /tmp/x",
+		"path, after --revision":        "git clone --revision abc123 public/niwa /tmp/x",
 		"path, relative":                "git clone public/niwa /tmp/x",
 		"path, absolute":                "git clone " + filepath.Join(instance, "public", "niwa") + " /tmp/x",
 		"path, subdirectory":            "git clone public/niwa/internal /tmp/x",
@@ -63,6 +70,8 @@ func TestDecide_CloneOfGuardedRepo(t *testing.T) {
 		"gh, bare repo":                 "gh repo clone niwa",
 		"gh, URL":                       "gh repo clone https://github.com/tsukumogami/niwa /tmp/x",
 		"gh, with git flags":            "gh repo clone tsukumogami/niwa /tmp/x -- --depth 1",
+		"gh, upstream remote name":      "gh repo clone -u up tsukumogami/niwa /tmp/x",
+		"gh, long upstream remote name": "gh repo clone --upstream-remote-name up tsukumogami/niwa",
 	}
 	for name, cmd := range refused {
 		t.Run(name, func(t *testing.T) {
