@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: In Progress
+status: Done
 problem: |
   Whoever watches sessions started with niwa dispatch can't tell one waiting
   on purpose from one stuck on a prompt nobody will answer. The mode is a mark
@@ -22,7 +22,7 @@ absorbed:
 
 ## Status
 
-In Progress
+Done
 
 Absorbed [BRIEF-session-mode-record](docs/briefs/BRIEF-session-mode-record.md); carried in Absorbed Brief.
 
