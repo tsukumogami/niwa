@@ -267,7 +267,98 @@ internal/workspace/session_state.go, internal/observe/watcher.go
 
 ### Step 5: on an armed host the observer gets a stuck auto session moving
 
-An armed host's observer stops and wakes a session that stood 10 minutes on a dialog with nobody there, recording `act` with retask's state word, finishing pending wakes, recovering `in_flight` after a restart, disarming with `ledger-missing` when `Config.WakeLedgered` finds no entry for a delivered wake, with the import guard proving `Config.Unstick` is the only route to retask.
+**Goal**: Wire the observer's act to the retask caller step 4 added. A new
+`internal/cli/observe_unstick.go` implements `Config.Unstick`: it builds the
+worker view through `resolveRetaskTarget` (which already applies the host's
+dispatch permission mode) and calls `retaskCore` with kind `observe`, the
+`observeUnstickPrompt` constant as the task, `AdmitHeldPrompt` for a
+permission prompt only, and `PreStop` and `PreDeliver` hooks that re-read
+the session's facts and refuse with the decision table's reason word as a
+`retaskHookRefusal`. `Config.Unstick`'s signature changes from returning a
+string to `func(ctx, Marker, UnstickRequest) UnstickResult`, as the design
+gives: `UnstickRequest` carries the class and, for `Finish`, the pending
+wake's `StoppedAt` and `TurnID`; `UnstickResult` carries retask's state
+word, the refusal reason word, whether a stop ran, and the `StoppedAt` and
+`TurnID` step 4's result carries (an empty `TurnID` reads as unknown, so a
+pending wake without one is never finished and clears as `wake-stale`). A
+`held-for-person` refusal is recorded as `leave` with reason `held`. A new
+`internal/observe/actor.go` runs one actor goroutine, started only when
+`Config.Unstick` is set and the host is armed, with a one-slot-per-session
+queue and an outcome channel. The pass stays the unstick store's only
+writer: it writes `in_flight` and appends to the host's `acts` before it
+enqueues, and when it drains an outcome it writes the attempt, appends a
+delivered wake's time to the session's `wakes`, or writes the pending wake
+when the session was stopped without a delivered wake. Each pass drains
+outcomes before it decides anything. A pending wake is finished (`Finish`
+set, no second stop) only while the session is still stopped on the turn
+the stop recorded, which the `PreStop` hook checks; a session that moved on,
+whose instance is gone, or whose pending wake is 24 hours old clears it with
+a `cant-tell` line naming `wake-stale` and stays stopped for a person. A
+restart that finds `in_flight` with no outcome reads the session: stopped
+means a pending wake built from `in_flight`'s time and the transcript's last
+turn id, and running means `cant-tell` with `outcome-lost` and no attempt
+counted. A delivered wake is checked through `Config.WakeLedgered`, which
+cli supplies over the session-state ledger for the window from `in_flight`
+to the drain; when it finds no `observe` entry, or the ledger can't be read,
+the observer disarms the host with a `disarmed` line naming
+`ledger-missing`. Every act writes a `decision` line `act` with retask's
+state word as its outcome. The guides `docs/guides/session-watcher.md` and
+`docs/guides/program-results.md` stop saying niwa never writes the
+`observe` ledger kind, and describe acting on an armed host.
+
+**Acceptance Criteria**:
+
+- [ ] On an armed host, a fake auto session that stands on a permission
+  prompt for 10 minutes with nobody active is stopped and woken through
+  `retaskCore` with kind `observe` and the fixed message. The pass records
+  a `decision` line `act` whose outcome is retask's state word, appends the
+  act to host `acts` and the delivered wake to the session's `wakes`, and
+  the session-state ledger holds an `observe` entry.
+- [ ] A disarmed host, or a build whose `Config.Unstick` is nil, records
+  `would-act` and starts no actor.
+- [ ] A `PreStop` or `PreDeliver` refusal comes back as the table's reason
+  word and is recorded as `leave` or `cant-tell` with that word. A
+  `held-for-person` refusal is recorded as `leave` with reason `held`.
+- [ ] A session stopped without a delivered wake keeps a pending wake with
+  the stop's time and turn id, and a later pass finishes it with `Finish`
+  set and no second stop.
+- [ ] A pending wake whose session moved past the recorded turn, whose turn
+  id is empty, or which is 24 hours old is cleared with `cant-tell`,
+  `wake-stale`, and no wake is sent.
+- [ ] A restart that finds `in_flight` with no outcome writes a pending wake
+  for a stopped session and records `cant-tell` with `outcome-lost` and no
+  attempt for a running one.
+- [ ] A delivered wake with no `observe` entry in the ledger window, or with
+  a ledger that can't be read, disarms the host with condition
+  `ledger-missing`, and the next pass records `would-act`.
+- [ ] The import guard (`internal/observe/import_test.go`) still proves
+  `internal/observe` imports nothing new, and gains a test that
+  `Config.Unstick` is the only route to retask.
+- [ ] No decision the observer's unstick path produces carries a
+  `permissionDecision.source` starting with `user_`.
+- [ ] The two guides no longer say niwa never writes `observe`, and the
+  guide-versus-code table tests still pass.
+
+**Check**: Run `go test ./internal/cli/ ./internal/observe/...
+./internal/workspace/` under umask 022 and see the new actor, unstick,
+pending-wake and restart tests pass beside the existing observer and retask
+tests; `go vet ./...` and `gofmt -l` stay clean. Then run the functional
+scenario that arms a host on a seeded passing record, starts a stub auto
+session standing on a permission prompt with its first-seen time moved back
+10 minutes, and runs an observer pass: the record should hold a decision
+line `act`, the ledger an `observe` entry, and the stub should have been
+woken with the fixed message.
+
+**Dependencies**: Step 3, Step 4
+
+**Files**: internal/cli/observe.go, internal/cli/observe_unstick.go,
+internal/cli/observe_unstick_test.go, internal/observe/watcher.go,
+internal/observe/actor.go, internal/observe/actor_test.go,
+internal/observe/unstick_store.go, internal/observe/record.go,
+internal/observe/import_test.go,
+test/functional/features/session-watcher-act.feature,
+test/functional/observe_act_steps_test.go,
+docs/guides/session-watcher.md, docs/guides/program-results.md
 
 ## Implementation Sequence
 
