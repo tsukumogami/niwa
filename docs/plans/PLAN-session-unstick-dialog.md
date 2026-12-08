@@ -75,13 +75,18 @@ internal/observe/record.go, internal/cli/observe.go, test/functional/features/
 
 ### Step 2: decision lines give every reason the table can reach, across restarts
 
-**Goal**: The decision table runs every row in the PRD's order (unreadable
-facts, interactive mode, held question, attempts used, daily and host limits,
-person active, too soon, then `would-act` with `nobody-there`), the 10-minute
-dialog window is measured from the kept `first_seen` and the 30-minute
-person window from the facts' last person activity, and the kept state
-survives an observer restart. The guide lists every decision
-and reason word, held to the code by a test.
+**Goal**: Step 1's `Decide` in `internal/observe/decide.go` runs the
+unreadable-facts, interactive, held, person-active and too-soon rows; this
+step adds the attempts-used, daily-limit and host-limit rows in the PRD's
+order (unreadable facts, interactive mode, held question, attempts used,
+daily and host limits, person active, too soon, then `would-act` with
+`nobody-there`), with their reason words beside step 1's `Why*` constants.
+The 10-minute dialog window is measured from the kept `first_seen` and the
+30-minute person window from the facts' last person activity, both against
+the pass's clock: `observerFacts` in `internal/cli/observe.go` takes the
+pass time instead of calling `time.Now()`. The kept state survives an
+observer restart. The guide lists every decision and reason word, held to
+the code by a test.
 
 **Acceptance Criteria**:
 
@@ -116,6 +121,8 @@ injected clock have passed since the first.
 
 **Files**: internal/observe/decide.go, internal/observe/decide_test.go,
 internal/observe/unstick_store.go, internal/observe/unstick_host.go,
+internal/observe/watcher.go, internal/cli/observe.go,
+test/functional/features/session-watcher-decision.feature,
 docs/guides/session-watcher.md
 
 ### Step 3: niwa observe arm and disarm turn acting on and off per host
