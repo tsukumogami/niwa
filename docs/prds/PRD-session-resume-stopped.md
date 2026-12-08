@@ -16,7 +16,8 @@ goals: |
   stop it must not undo, or can't explain, with the cause recorded, acts on
   a host only after that host's record has passed the accuracy check, and
   offers starting the observer at login as a setting that is off by default.
-upstream: docs/briefs/BRIEF-session-resume-stopped.md
+absorbed:
+  - docs/briefs/BRIEF-session-resume-stopped.md
 ---
 
 # PRD: session-resume-stopped
@@ -24,6 +25,44 @@ upstream: docs/briefs/BRIEF-session-resume-stopped.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-session-resume-stopped](docs/briefs/BRIEF-session-resume-stopped.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+**Why this exists.** A session started with `niwa dispatch` in auto mode can
+stop for a reason that has nothing to do with its work: a usage limit, a
+failed request, a dead process, idle retirement, a host restart. It stays
+stopped until a person notices and brings it back by hand. The observer
+already classes these stops and records that acting work would bring some of
+them back, but it acts on nothing, and some stops (a deliberate stop, a
+handover, a unit marked over, a full context, a cause nobody can establish)
+must never be undone.
+
+**The outcome a user should get.** A person who dispatches auto sessions and
+leaves, or the coordinator reading their results, comes back to find that
+sessions stopped by an accident of the environment are running again as the
+same sessions with the options they were dispatched with, each brought back
+no earlier than its cause allows. Every session that must stay stopped is
+still stopped, with its cause in the record, and a session that was waiting
+on a person when the runner retired it still shows as waiting on a person.
+Nothing acts on a host until that host's record has passed the accuracy
+check; until then the record shows what would have been done.
+
+**Who it serves.** The person who dispatched and left; a coordinator session
+whose worker died; a person whose host restarted overnight; a coordinator
+that stopped a predecessor at a handover and needs it to stay stopped; a
+person reviewing a host's record before letting the observer act.
+
+**Where it ends.** In: the decision for each stopped dispatched session, by
+cause; bringing sessions back through `niwa retask`'s and `niwa resume`'s
+existing paths with their recorded options; the shared per-host switch and
+record-only path; recording causes; reading the over mark and handoff record
+the unit-lifecycle work writes; start-at-login as a setting off by default;
+recorded stops for acceptance. Out: sessions standing on a dialog, review
+sessions `niwa watch` starts, idle sessions with open work and nothing set to
+wake them, alerting a person, a worker whose coordinator is gone, and writing
+the over mark or handoff record.
 
 ## Problem Statement
 
