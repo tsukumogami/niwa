@@ -127,7 +127,71 @@ docs/guides/session-watcher.md
 
 ### Step 3: niwa observe arm and disarm turn acting on and off per host
 
-`niwa observe arm` refuses naming each failing accuracy condition or a missing `--guard-reads-wake-record`, `disarm` removes the marker, a daily re-check disarms on regression with a `disarmed` line, and the gate's documentation adds `.niwa-launch/session-state/` to the deny list by name, while the build still has no acting function.
+**Goal**: Add `niwa observe arm` and `niwa observe disarm`, which turn
+acting on and off for a host. The build still has no acting function. `arm`
+runs `observe.ReadSummary` once. It refuses, exiting non-zero, and names each
+of the four accuracy conditions that fails (the summary's condition names).
+It also refuses without `--guard-reads-wake-record`. Otherwise it writes
+`~/.niwa/observer/armed` with schema `niwa.observe.armed/v1`, holding
+`armed_at`, the summary it passed and `guard_ack`. The file is private and
+written by atomic rename, like the unstick store (`writeUnstickFile` in
+`internal/observe/unstick_store.go`). `disarm` removes the marker. Every pass
+reads the marker strictly. A marker that doesn't parse, has another schema
+or lacks `guard_ack` counts as unarmed. The pass feeds the result into
+`DecideInput.CanAct` only together with a non-nil acting function; there is
+none yet, so CanAct stays false and lines still read `would-act`. Once a day
+the pass runs `ReadSummary` again. If a condition no longer holds, the pass
+removes the marker and writes a decision line with reason `disarmed`
+(`WhyDisarmed`, already a constant in `internal/observe/decide.go` and listed
+in the guide's reason table) and names the failing condition. This needs a
+new field on `DecisionLine` for the condition, documented in the guide's
+"Decision lines" field list. The day's check time is kept so a restart
+doesn't re-check early. The gate's documentation says acting shouldn't be
+armed before shirabe's question guard reads niwa's wake record, that niwa
+doesn't verify the flag, and that acting should be disarmed if the guard
+stops reading it. The documentation also adds `.niwa-launch/session-state/`
+by name to the ephemeral-instance guide's deny list.
+
+**Acceptance Criteria**:
+
+- [ ] On a record failing any accuracy condition, `niwa observe arm
+  --guard-reads-wake-record` exits non-zero, names each failing condition,
+  and writes no marker.
+- [ ] On a passing record, `niwa observe arm` without
+  `--guard-reads-wake-record` exits non-zero, names the flag, and writes no
+  marker. With the flag it writes a private marker carrying schema
+  `niwa.observe.armed/v1`, `armed_at`, the summary it passed and `guard_ack`.
+- [ ] `niwa observe disarm` removes the marker. Run when no marker exists, it
+  succeeds.
+- [ ] A marker that doesn't parse, has another schema or lacks `guard_ack`
+  reads as unarmed.
+- [ ] With a marker in place and the record regressed, the first pass on or
+  after a day since the last check removes the marker. That pass writes one
+  decision line with reason `disarmed`, naming the failing condition in its
+  new field. A restart before the day is up doesn't re-check.
+- [ ] With the host armed, a session that reaches the table's last row still
+  gets `would-act`, because the build has no acting function.
+- [ ] `docs/guides/session-watcher.md` documents arm, disarm, the guard
+  caveat and the daily re-check. The ephemeral-instance guide's deny list
+  names `.niwa-launch/session-state/`. The guide-versus-code table tests
+  (`TestGuideTablesMatchTheCode`, `TestDecisionTablesNameEveryConstant`)
+  still pass.
+
+**Check**: Run `go test ./internal/observe/... ./internal/cli/` under umask
+022 and see the arm, disarm, strict-marker and daily re-check tests pass.
+Then run the functional scenario that arms on a seeded passing record,
+regresses it, and restarts the observer with the last check moved back a
+day. Its next pass's record should hold a decision line reading `disarmed`
+with the failing condition, and the marker should be gone.
+
+**Dependencies**: Step 2
+
+**Files**: internal/observe/armed.go, internal/observe/armed_test.go,
+internal/observe/watcher.go, internal/observe/record.go,
+internal/observe/watcher_decision_test.go, internal/cli/observe.go,
+internal/cli/observe_test.go, test/functional/features/session-watcher-arm.feature,
+test/functional/observe_arm_steps_test.go, docs/guides/session-watcher.md,
+docs/guides/ephemeral-session-instances.md
 
 ### Step 4: niwa retask accepts the observer as a caller
 
