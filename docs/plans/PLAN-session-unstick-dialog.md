@@ -304,7 +304,16 @@ the observer disarms the host with a `disarmed` line naming
 `ledger-missing`. Every act writes a `decision` line `act` with retask's
 state word as its outcome. The guides `docs/guides/session-watcher.md` and
 `docs/guides/program-results.md` stop saying niwa never writes the
-`observe` ledger kind, and describe acting on an armed host.
+`observe` ledger kind, and describe acting on an armed host. The attempt
+count goes back to zero, as the PRD's R8 says, when the session shows person
+activity, when a pass after its latest attempt classes it as a turn that
+ended with nothing waiting on a person, or when 30 minutes have passed since
+its latest attempt with no pass classing it as standing on a dialog; a pass
+classing it as working right after a wake does not reset it. The reset
+clears `attempts` only: `wakes` and host `acts` keep counting, so the daily
+and host limits hold. When the pass can't read the session's store while it
+settles an outcome, it leaves the outcome to be settled on a later pass
+rather than leaving `in_flight` to be misread as `outcome-lost`.
 
 **Acceptance Criteria**:
 
@@ -336,6 +345,17 @@ state word as its outcome. The guides `docs/guides/session-watcher.md` and
   `Config.Unstick` is the only route to retask.
 - [ ] No decision the observer's unstick path produces carries a
   `permissionDecision.source` starting with `user_`.
+- [ ] A session that keeps returning to the same prompt, classed as working
+  on a pass between each wake, gets `act` lines with attempt counts 1, 2
+  and 3, then `leave`, `attempts-used`, and no fourth act.
+- [ ] After 2 attempts, a pass classing the session as a turn that ended
+  with nothing waiting, then a new prompt, gives `act` with attempt count 1.
+  The same holds after person activity, and after 30 minutes since the
+  latest attempt with no pass classing it as standing on a dialog. A session
+  whose count reset still gets `daily-limit` once 6 wakes fall in 24 hours.
+- [ ] An outcome drained while the session's store can't be read leaves no
+  `outcome-lost` line on a later pass; the outcome is settled once the store
+  reads again.
 - [ ] The two guides no longer say niwa never writes `observe`, and the
   guide-versus-code table tests still pass.
 
