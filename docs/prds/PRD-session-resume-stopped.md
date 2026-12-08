@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   A session dispatched through niwa in auto mode that stops for a reason
   unrelated to its work (a usage limit, a failed request, a dead process,
@@ -24,7 +24,7 @@ absorbed:
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-session-resume-stopped](docs/briefs/BRIEF-session-resume-stopped.md); carried in Absorbed Brief.
 
