@@ -492,15 +492,18 @@ func recordJobActivity(jobsDir string, rec watch.StagedRecord) watch.JobActivity
 }
 
 // jobActivityFromState projects a decoded job state onto the classifier's
-// input. A cron-only in-flight set is recognized only when inFlight.kinds
-// accounts for every in-flight task (one kind per task); then NonCronInFlight
-// counts the tasks whose kind isn't session_cron and CronOnly is true when
-// there are none. In every other case each task counts as non-cron, so a
-// shortfall in kinds fails closed to busy.
+// input. inFlight.kinds names each kind of task in flight once, not once per
+// task: on Claude Code 2.1.337 a worker with five tasks in flight read
+// ["session_cron"], and one with three read ["local_bash","session_cron"]
+// (niwa#734). So when kinds lists any kind, NonCronInFlight counts the kinds
+// other than session_cron, a lower bound on those tasks, and CronOnly is true
+// when there are none: every task in flight is an armed self-wake. With no
+// kinds listed, each task counts as non-cron, so a missing or unreadable kinds
+// fails closed to busy.
 func jobActivityFromState(js jobState) watch.JobActivity {
 	tasks := js.InFlight.Tasks
 	nonCron, cronOnly := tasks, false
-	if tasks > 0 && len(js.InFlight.Kinds) == tasks {
+	if tasks > 0 && len(js.InFlight.Kinds) > 0 {
 		nonCron = 0
 		for _, kind := range js.InFlight.Kinds {
 			if kind != "session_cron" {

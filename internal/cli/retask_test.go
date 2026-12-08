@@ -918,6 +918,33 @@ func TestRetaskKeepAliveArmedIdle(t *testing.T) {
 	rf.assertNoAction(t)
 }
 
+// TestRetaskIdleWithSeveralSelfWakes: a worker the listing shows idle whose
+// job state reads working, tempo idle and three tasks in flight, all of them
+// self-wakes, which Claude Code lists as the one kind session_cron (niwa#734).
+// It is idle and takes its task without --interrupt. With a local_bash task
+// among them it is in the middle of something and is refused as busy.
+func TestRetaskIdleWithSeveralSelfWakes(t *testing.T) {
+	selfWakes := func(kinds ...string) func(*retaskFixture, *retaskSetup) {
+		return func(_ *retaskFixture, s *retaskSetup) {
+			s.Session.State, s.Session.Tempo = "working", "idle"
+			s.Session.InFlight, s.Session.Tasks = kinds, 3
+		}
+	}
+	rf := newRetaskFixture(t, selfWakes("session_cron"))
+	if _, stderr, err := rf.run(t, resumeTestInstance, retaskTestPrompt); err != nil {
+		t.Fatalf("an idle worker with three self-wakes armed was refused: %v\nstderr:\n%s", err, stderr)
+	}
+	calls := rf.stubCalls(t)
+	if stops, _, wakes := actionCount(calls); stops != 1 || wakes != 1 {
+		t.Errorf("stub log holds %d stop and %d wake calls, want 1 and 1:\n%s", stops, wakes, claudestub.Quote(calls))
+	}
+
+	rf = newRetaskFixture(t, selfWakes("local_bash", "session_cron"))
+	_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
+	assertRefusal(t, err, resumeTestInstance, retaskBusy)
+	rf.assertNoAction(t)
+}
+
 func TestRetaskStopMatchesFullID(t *testing.T) {
 	rf := newRetaskFixture(t, func(_ *retaskFixture, s *retaskSetup) {
 		s.Session.SessionID = retaskTestOtherSID

@@ -155,12 +155,21 @@ type Session struct {
 	Tempo string
 	// InFlight lists the kinds of the job's in-flight tasks.
 	InFlight []string
+	// Tasks is inFlight.tasks when it is more than len(InFlight). Claude Code
+	// names each kind once however many tasks of it are in flight, so a worker
+	// with three self-wakes armed reads tasks 3 and kinds ["session_cron"].
+	Tasks int
 	// Respawn is the job's saved options (respawnFlags).
 	Respawn []string
 	// Process gives the session a real worker process, as the PROCESS knob
 	// does for sessions the stub starts. It applies when the session is
 	// added; SetAlive(true) later starts none.
 	Process bool
+}
+
+// taskCount is the inFlight.tasks the job state reads.
+func (sess Session) taskCount() int {
+	return max(sess.Tasks, len(sess.InFlight))
 }
 
 // AddSession starts the stub with a session and writes its job state.
@@ -185,7 +194,7 @@ func (s *Stub) AddSession(sess Session) error {
 	extra := ""
 	if len(sess.InFlight) > 0 {
 		kinds, _ := json.Marshal(sess.InFlight)
-		extra = fmt.Sprintf(`"inFlight":{"tasks":%d,"kinds":%s}`, len(sess.InFlight), kinds)
+		extra = fmt.Sprintf(`"inFlight":{"tasks":%d,"kinds":%s}`, sess.taskCount(), kinds)
 	}
 	alive := "0"
 	if sess.Alive {
@@ -222,7 +231,7 @@ func (s *Stub) AddSession(sess Session) error {
 		"respawnFlags": json.RawMessage(respawn),
 	}
 	if len(sess.InFlight) > 0 {
-		doc["inFlight"] = map[string]any{"tasks": len(sess.InFlight), "kinds": sess.InFlight}
+		doc["inFlight"] = map[string]any{"tasks": sess.taskCount(), "kinds": sess.InFlight}
 	}
 	return s.WriteJobState(sess.Short, doc)
 }

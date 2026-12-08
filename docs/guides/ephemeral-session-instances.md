@@ -1221,7 +1221,16 @@ and the `claude attach`, `claude logs` and `claude stop` lines for the short
 id.
 
 A busy worker is refused, not queued: send the follow-up again once its turn
-ends. Retask can't see a `claude attach` viewer that is attached but silent,
+ends. A worker is busy when the listing says so, or when its job state shows a
+turn or a task still running. Self-wakes don't count. An idle worker with
+self-wakes armed keeps its job state reading `working`, and `inFlight.tasks`
+counts one task for each self-wake. `inFlight.kinds` names their kind,
+`session_cron`, once however many there are. While `session_cron` is the only
+kind listed, the tempo reads idle and nothing waits on a person, the worker is
+idle. Any other kind, such as a background shell's `local_bash`, makes it
+busy. This was read from Claude Code 2.1.337, where `kinds` named every kind
+in flight; a later Claude Code that trimmed the list would need this
+revisited. Retask can't see a `claude attach` viewer that is attached but silent,
 and stops the worker under it like any other live idle worker.
 
 #### A worker waiting on a person

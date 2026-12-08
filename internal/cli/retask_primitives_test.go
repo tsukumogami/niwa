@@ -387,7 +387,10 @@ func TestJobActivityProjection(t *testing.T) {
 	}{
 		{"one cron task", `{"tasks":1,"kinds":["session_cron"]}`, true, 0},
 		{"cron and bash", `{"tasks":2,"kinds":["session_cron","bash"]}`, false, 1},
-		{"kinds short of tasks", `{"tasks":2,"kinds":["session_cron"]}`, false, 2},
+		// Claude Code names each kind once (niwa#734): these two are the
+		// shapes read from real workers on Claude Code 2.1.337.
+		{"five self-wakes, one kind", `{"tasks":5,"kinds":["session_cron"]}`, true, 0},
+		{"three tasks, two kinds", `{"tasks":3,"kinds":["local_bash","session_cron"]}`, false, 1},
 		{"no kinds", `{"tasks":1}`, false, 1},
 		{"nothing in flight", `{"tasks":0,"kinds":[]}`, false, 0},
 		{"object kinds", `{"tasks":1,"kinds":{"x":1}}`, false, 1},
