@@ -1,0 +1,492 @@
+// Package activity works out when a person was last active in a Claude Code
+// session (typed a prompt or answered a permission prompt), from the labels
+// Claude Code writes on each transcript entry.
+//
+// The scan decodes each line into a struct that holds only the labels and the
+// timestamp, so message text (`message`, `origin.body`) is never decoded and
+// can't reach any output. It reads at most the last MaxRead bytes of a
+// transcript, opens it without following a symlink and without blocking on a
+// FIFO, and refuses anything but a regular file: the scan runs inside
+// lock-free reads like niwa sessions, which must neither hang nor follow a
+// path some other process planted.
+//
+// What the labels say, as captured from live sessions (testdata/README.md has
+// the fixtures): a person's typing, whether at a terminal or through Remote
+// Control, is turnOrigin "human" with origin.kind "human"; a keep-alive
+// self-wake is turnOrigin "scheduled"; messages from other sessions are
+// "peer", task notifications "task_notification", and the harness's own
+// prompts "system" or "sdk". Tool results carry no labels, but the one that
+// follows a permission prompt carries permissionDecision.source, which is
+// "user_temporary" or "user_reject" when a person answered the prompt and
+// "config" or "hook" when a setting, the permission mode or a hook did.
+package activity
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"sort"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const (
+	// MaxRead is the most of a transcript one read looks at: its tail.
+	MaxRead int64 = 8 << 20
+	// MaxLine is the longest line the scan decodes. A longer one is
+	// unreadable, and an unreadable line is never a person's turn.
+	MaxLine = 1 << 20
+	// FutureSlack is how far past the time of the read a turn may be dated
+	// and still count. A turn dated later is ignored, so a forged timestamp
+	// can't pin the activity ahead.
+	FutureSlack = time.Minute
+)
+
+// ErrNotRegular is returned for a transcript path that is a symlink, a FIFO,
+// a directory or anything else but a regular file.
+var ErrNotRegular = errors.New("transcript is not a regular file")
+
+// The labels a person's turn carries.
+const labelHuman = "human"
+
+// personDecisionPrefix begins every permissionDecision.source a person's
+// answer to a permission prompt carries: user_temporary for an approval,
+// user_reject for a refusal.
+const personDecisionPrefix = "user_"
+
+// Turn is one prompt-bearing main-chain user entry. Readable is false for a
+// line that couldn't be decoded or was over MaxLine; such a line carries no
+// time and is never a person's.
+type Turn struct {
+	At       time.Time
+	Human    bool
+	Readable bool
+}
+
+// Result is what one scan found.
+type Result struct {
+	Turns []Turn
+	// Answers are the times of main-chain entries that record a person
+	// answering a permission prompt, in file order. They aren't prompts: no
+	// ledger entry claims one, and PersonTyped never reads them.
+	Answers []time.Time
+	// Size is the transcript's size when it was opened.
+	Size int64
+	// Start is the offset the read began at: 0 for a whole read, Size minus
+	// the read's limit otherwise. Every byte from Start to Size was read.
+	Start int64
+	// Whole is true when the scan read the transcript from its first byte,
+	// so the first human-labelled turn in Turns is the transcript's opening
+	// turn and an empty result means no turn exists at all.
+	Whole bool
+}
+
+// entry is the projection a transcript line is decoded into. It holds the
+// labels and the timestamp and nothing else.
+type entry struct {
+	Type         string `json:"type"`
+	IsSidechain  bool   `json:"isSidechain"`
+	TurnOrigin   string `json:"turnOrigin"`
+	PromptSource string `json:"promptSource"`
+	Origin       struct {
+		Kind string `json:"kind"`
+	} `json:"origin"`
+	PermissionDecision struct {
+		Source string `json:"source"`
+	} `json:"permissionDecision"`
+	Timestamp string `json:"timestamp"`
+}
+
+// Scan reads the transcript at path and returns its prompt-bearing
+// main-chain user turns, in file order. It reads at most the last maxBytes;
+// a tail that starts mid-line drops the partial first line.
+func Scan(path string, maxBytes int64) (Result, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return Result{}, ErrNotRegular
+		}
+		return Result{}, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return Result{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return Result{}, ErrNotRegular
+	}
+	size := info.Size()
+	res := Result{Size: size, Whole: size <= maxBytes}
+
+	start := int64(0)
+	if !res.Whole {
+		start = size - maxBytes
+	}
+	res.Start = start
+	r := bufio.NewReaderSize(io.NewSectionReader(f, start, size-start), 64<<10)
+	if start > 0 {
+		// The tail starts mid-file. Its first line is whole only when the
+		// byte before it ends a line; otherwise it's the end of a line the
+		// read can't see, and it's dropped.
+		var prev [1]byte
+		if _, err := f.ReadAt(prev[:], start-1); err != nil {
+			return Result{}, fmt.Errorf("reading transcript: %w", err)
+		}
+		if prev[0] != '\n' {
+			if err := skipLine(r); err != nil {
+				if errors.Is(err, io.EOF) {
+					return res, nil
+				}
+				return Result{}, fmt.Errorf("reading transcript: %w", err)
+			}
+		}
+	}
+
+	for {
+		line, tooLong, err := readLine(r)
+		if len(line) > 0 || tooLong {
+			switch t, kind := turnOf(line, tooLong); kind {
+			case lineTurn:
+				res.Turns = append(res.Turns, t)
+			case lineAnswer:
+				res.Answers = append(res.Answers, t.At)
+			}
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return res, nil
+			}
+			return Result{}, fmt.Errorf("reading transcript: %w", err)
+		}
+	}
+}
+
+// skipLine discards everything up to and including the next newline.
+func skipLine(r *bufio.Reader) error {
+	for {
+		_, err := r.ReadSlice('\n')
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return err
+		}
+	}
+}
+
+// readLine returns the next line without its newline. A line over MaxLine is
+// consumed but not returned: tooLong is set and line is nil.
+func readLine(r *bufio.Reader) (line []byte, tooLong bool, err error) {
+	var buf []byte
+	for {
+		chunk, err := r.ReadSlice('\n')
+		if !tooLong {
+			if len(buf)+len(chunk) > MaxLine+1 {
+				tooLong, buf = true, nil
+			} else {
+				buf = append(buf, chunk...)
+			}
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if tooLong {
+			return nil, true, err
+		}
+		return bytes.TrimSuffix(buf, []byte("\n")), false, err
+	}
+}
+
+// What turnOf found on a line.
+const (
+	// lineOther is anything that is neither a prompt nor a person's answer.
+	lineOther = iota
+	// lineTurn is a prompt-bearing main-chain user entry, or a line that
+	// couldn't be read and might have been one.
+	lineTurn
+	// lineAnswer is a main-chain entry recording a person's answer to a
+	// permission prompt; the Turn carries only its time.
+	lineAnswer
+)
+
+// turnOf reads one line and says what it is. A line that can't be decoded,
+// or was too long to try, is kept as an unreadable turn: it might have been a
+// prompt, and whatever it was it isn't counted as a person's.
+func turnOf(line []byte, tooLong bool) (Turn, int) {
+	if tooLong {
+		return Turn{}, lineTurn
+	}
+	line = bytes.TrimSpace(line)
+	if len(line) == 0 {
+		return Turn{}, lineOther
+	}
+	var e entry
+	if err := json.Unmarshal(line, &e); err != nil {
+		return Turn{}, lineTurn
+	}
+	if e.Type != "user" || e.IsSidechain {
+		return Turn{}, lineOther
+	}
+	// A prompt carries at least one origin label; a tool result carries none,
+	// though one that follows a permission prompt says who answered it.
+	if e.TurnOrigin == "" && e.PromptSource == "" && e.Origin.Kind == "" {
+		if !strings.HasPrefix(e.PermissionDecision.Source, personDecisionPrefix) {
+			return Turn{}, lineOther
+		}
+		at, err := time.Parse(time.RFC3339Nano, e.Timestamp)
+		if err != nil {
+			return Turn{}, lineOther
+		}
+		return Turn{At: at, Readable: true}, lineAnswer
+	}
+	at, err := time.Parse(time.RFC3339Nano, e.Timestamp)
+	if err != nil {
+		return Turn{}, lineTurn
+	}
+	return Turn{At: at, Human: isHuman(e), Readable: true}, lineTurn
+}
+
+// isHuman reports whether an entry's labels say a person typed it: its
+// turnOrigin, or origin.kind on builds that write no turnOrigin.
+func isHuman(e entry) bool {
+	if e.TurnOrigin != "" {
+		return e.TurnOrigin == labelHuman
+	}
+	return e.Origin.Kind == labelHuman
+}
+
+// The states Resolve returns, matching the facts document's words.
+const (
+	StateAt      = "at"
+	StateNone    = "none"
+	StateUnknown = "unknown"
+
+	ReasonBeyondRead     = "beyond-read"
+	ReasonAmbiguousClaim = "ambiguous-claim"
+)
+
+// ClaimWindow is how long after a ledger entry the human-labelled turn it
+// recorded may be dated. The turn a launch writes lands 0.6 to 6 seconds
+// after it (testdata/README.md); the window leaves room for a slow start
+// without reaching far into a person's own typing.
+const ClaimWindow = 120 * time.Second
+
+// Activity is when a person was last active: At with StateAt, Reason with
+// StateUnknown.
+type Activity struct {
+	State  string
+	At     time.Time
+	Reason string
+}
+
+// Resolve works out the activity a scan shows at time now. A person's turn is
+// a readable human-labelled turn that isn't the transcript's opening turn and
+// isn't dated more than FutureSlack after now. The opening turn is the first
+// human-labelled turn of a transcript read from its start: in a session niwa
+// dispatched it is the dispatch prompt, which Claude Code labels exactly like
+// typing. Its line is never unreadable for length: a command-line argument is
+// capped well under MaxLine.
+//
+// ledger is when programs put prompts of their own into the transcript (the
+// session-state ledger's entries: niwa's retasks, watch continuations and
+// resumes, and an outside observer's). Claude Code labels those prompts like
+// typing too, so each entry, oldest first, claims the first unclaimed
+// candidate turn dated at or after it and no later than ClaimWindow after it,
+// one turn per entry, and a claimed turn isn't a person's. An entry whose
+// window passed with nothing in it claims nothing later. When one entry's
+// window holds two or more candidate turns the read can't tell which is the
+// program's, so if the latest unclaimed turn is one of them the activity is
+// unknown (ambiguous-claim) rather than a guess.
+//
+// A person answering a permission prompt is active too. Those answers aren't
+// prompts, so no ledger entry claims one: the latest answer not dated more
+// than FutureSlack after now counts as it stands, and the activity is the
+// later of it and the latest person's turn. An answer newer than an
+// ambiguous turn settles the read, since a person was active after it.
+//
+// With no person's turn or answer in reach, the activity is none when the
+// whole transcript was read, and unknown (beyond-read) when the turn could
+// sit in the part the read didn't reach. An answer in the tail is newer than
+// anything outside it, so it gives the activity even then.
+func Resolve(res Result, now time.Time, ledger ...time.Time) Activity {
+	answer, answered := latestAnswer(res, now)
+	turns := candidates(res, now)
+	claimed, ambiguous := claim(turns, ledger)
+	for i := len(turns) - 1; i >= 0; i-- {
+		if claimed[i] {
+			continue
+		}
+		at := turns[i].at
+		if answered && answer.After(at) {
+			return Activity{State: StateAt, At: answer}
+		}
+		if ambiguous[i] {
+			return Activity{State: StateUnknown, Reason: ReasonAmbiguousClaim}
+		}
+		return Activity{State: StateAt, At: at}
+	}
+	if answered {
+		return Activity{State: StateAt, At: answer}
+	}
+	if res.Whole {
+		return Activity{State: StateNone}
+	}
+	return Activity{State: StateUnknown, Reason: ReasonBeyondRead}
+}
+
+// Checkpoint is an activity a writing command resolved earlier: the latest
+// person's activity it found (nil for none) and the transcript's size when it
+// scanned it.
+type Checkpoint struct {
+	LastPersonAt *time.Time
+	ScannedSize  int64
+}
+
+// ApplyCheckpoint settles a beyond-read activity from a checkpoint. It
+// applies only when a is unknown with beyond-read (no person's turn or answer
+// in the tail) and the tail reaches back to the checkpoint's size: everything
+// the checkpoint didn't see was read now, and nothing in it was a person's,
+// so the person's latest activity is the checkpoint's. A checkpoint past the
+// transcript's size (the transcript was replaced or cut) or before the tail
+// (the transcript grew past it by more than the read) leaves a as it is, as
+// does any other activity: a person found in the tail is newer than the
+// checkpoint, and an ambiguous claim stays ambiguous.
+func ApplyCheckpoint(a Activity, res Result, cp *Checkpoint) Activity {
+	if cp == nil || a.State != StateUnknown || a.Reason != ReasonBeyondRead {
+		return a
+	}
+	if cp.ScannedSize < res.Start || cp.ScannedSize > res.Size {
+		return a
+	}
+	if cp.LastPersonAt == nil {
+		return Activity{State: StateNone}
+	}
+	return Activity{State: StateAt, At: *cp.LastPersonAt}
+}
+
+// latestAnswer is the latest time a person answered a permission prompt that
+// isn't dated more than FutureSlack after now.
+func latestAnswer(res Result, now time.Time) (time.Time, bool) {
+	limit := now.Add(FutureSlack)
+	var latest time.Time
+	found := false
+	for _, at := range res.Answers {
+		if at.After(limit) {
+			continue
+		}
+		if !found || at.After(latest) {
+			latest, found = at, true
+		}
+	}
+	return latest, found
+}
+
+// PersonTyped reports whether the latest prompt-bearing main-chain user turn
+// a scan found, the turn a command run now is running in, is a person's by
+// the same rule Resolve applies: human-labelled and readable, not the opening
+// turn, not dated past FutureSlack after now, and neither claimed by a ledger
+// entry nor in an ambiguous window. Anything less certain is false: a scan
+// that didn't read the transcript from its start (the claims could reach
+// turns it didn't see), a scan with no turn, and a latest turn that is
+// something else (a self-wake, a message from another session, a task
+// notification, an unreadable line). Tool results and answers to permission
+// prompts carry no origin labels, so they are never the latest turn, and
+// Result.Answers isn't read: answering a prompt isn't typing one.
+func PersonTyped(res Result, now time.Time, ledger ...time.Time) bool {
+	if !res.Whole || len(res.Turns) == 0 {
+		return false
+	}
+	last := len(res.Turns) - 1
+	latest := res.Turns[last]
+	if !latest.Readable || !latest.Human {
+		return false
+	}
+	// A turn written later but dated after the latest one leaves which turn
+	// is the latest in doubt.
+	for _, t := range res.Turns[:last] {
+		if t.Readable && t.At.After(latest.At) {
+			return false
+		}
+	}
+	turns := candidates(res, now)
+	claimed, ambiguous := claim(turns, ledger)
+	for i, t := range turns {
+		if t.index == last {
+			return !claimed[i] && !ambiguous[i]
+		}
+	}
+	// The latest turn isn't a candidate: it is the opening turn or dated too
+	// far ahead.
+	return false
+}
+
+// candidate is a turn that would be a person's unless a ledger entry claims
+// it: its time and its index in Result.Turns.
+type candidate struct {
+	at    time.Time
+	index int
+}
+
+// candidates are the scan's readable human-labelled turns, less the opening
+// turn of a whole read and any dated more than FutureSlack after now, in time
+// order.
+func candidates(res Result, now time.Time) []candidate {
+	limit := now.Add(FutureSlack)
+	var turns []candidate
+	opening := res.Whole
+	for i, t := range res.Turns {
+		if !t.Readable || !t.Human {
+			continue
+		}
+		if opening {
+			opening = false
+			continue
+		}
+		if t.At.After(limit) {
+			continue
+		}
+		turns = append(turns, candidate{at: t.At, index: i})
+	}
+	sort.SliceStable(turns, func(i, j int) bool { return turns[i].at.Before(turns[j].at) })
+	return turns
+}
+
+// claim applies the claiming rule to turns, in time order: each ledger
+// entry, oldest first, claims the first unclaimed turn dated at or after it
+// and no later than ClaimWindow after it, and every turn in a window holding
+// two or more turns is ambiguous.
+func claim(turns []candidate, ledger []time.Time) (claimed, ambiguous []bool) {
+	sends := slices.Clone(ledger)
+	slices.SortFunc(sends, func(a, b time.Time) int { return a.Compare(b) })
+
+	claimed = make([]bool, len(turns))
+	ambiguous = make([]bool, len(turns))
+	for _, s := range sends {
+		end := s.Add(ClaimWindow)
+		var in []int
+		for i, t := range turns {
+			if !t.at.Before(s) && !t.at.After(end) {
+				in = append(in, i)
+			}
+		}
+		for _, i := range in {
+			if !claimed[i] {
+				claimed[i] = true
+				break
+			}
+		}
+		if len(in) >= 2 {
+			for _, i := range in {
+				ambiguous[i] = true
+			}
+		}
+	}
+	return claimed, ambiguous
+}

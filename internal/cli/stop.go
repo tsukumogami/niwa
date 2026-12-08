@@ -150,6 +150,7 @@ func stopCommand(ctx context.Context, out io.Writer, jsonOut bool, args []string
 	if err != nil {
 		return err
 	}
+	refreshActivityCheckpoint(ctx, c, os.Stderr)
 
 	session := sessionIdentity(c)
 	// A stop answers nothing, so a hold is reported and left where it is.
@@ -270,6 +271,12 @@ func stopSession(ctx context.Context, c sessionCandidate, target string) (stopOu
 	// session it stopped is the one now listed, so stop refuses with
 	// state-unknown rather than report success. A row that is gone counts as
 	// stopped.
+	//
+	// The worker's own process can outlive both while it writes its exit
+	// hand-off, and Claude Code counts the session as running until it exits,
+	// so a retask that woke it then would start a copy: settle waits for that
+	// process too (waitWorkerExited).
+	proc := observeWorkerProcess(obs.Row.PID)
 	settle := func() error {
 		var last []claudeSessionRow
 		list := func(ctx context.Context) ([]claudeSessionRow, error) {
@@ -288,6 +295,10 @@ func stopSession(ctx context.Context, c sessionCandidate, target string) (stopOu
 				_, err := refuse(retaskStateUnknown, "after the stop, Claude Code lists session %s under another short id, not %s, so niwa can't tell the stop took effect", c.SessionID, c.ShortID)
 				return err
 			}
+		}
+		if !waitWorkerExited(ctx, proc, retaskSettleBound, retaskSettlePoll) {
+			_, err := refuse(retaskSettleTimeout, "the process of session %s (pid %d) was still running %s after the stop", c.SessionID, proc.pid, retaskSettleBound)
+			return err
 		}
 		return nil
 	}

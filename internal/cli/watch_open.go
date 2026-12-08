@@ -1,0 +1,188 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+
+	"github.com/spf13/cobra"
+
+	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/watch"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+func init() {
+	watchCmd.AddCommand(watchOpenCmd)
+}
+
+// watchOpenCmd is the host-side way to open or resume a staged review. Before it
+// attaches to the review session it runs the same freshness check the watcher
+// pass's prune runs, here in the developer's own niwa process, so a review that
+// went stale since the last pass is caught before the developer acts on it.
+//
+// The check runs here, never inside the review session: a required-sandbox
+// session has no egress to reach GitHub, and nothing the session runs is part
+// of it. niwa had no host-side open path before this one (a staged review has
+// no launch record, so niwa resume can't name it, and the developer attached
+// through Claude Code directly), which is why it is its own subcommand. An
+// attach made straight through Claude Code still skips the check.
+var watchOpenCmd = &cobra.Command{
+	Use:   "open <handle>",
+	Short: "Check a staged review is still fresh, then attach to its session",
+	Long: `Open or resume a staged review: check on this host that it is still
+worth reviewing, then attach to its review session with claude attach.
+
+The handle is the one niwa watch printed when it staged the review. The
+check is the one the watcher pass's prune runs: the pull request must still
+be open and requesting your review, and its head must not have been
+force-pushed off the commit the review was staged against.
+
+A stale review is not opened. Its session is still live, so it is kept, as
+the prune keeps it, and the reason is printed with how to dismiss the
+session. A review whose session is gone is discarded the way the prune
+discards it. Either way open exits non-zero and attaches nothing. A review
+whose continuation halted is refused too, as the prune keeps it.
+
+open refuses while another niwa command (a watcher pass, a resume, a destroy
+or a reap) holds the review instance, and when GitHub can't be read: it
+never opens a review it could not check.`,
+	Args: cobra.ExactArgs(1),
+	RunE: runWatchOpen,
+}
+
+// watchOpenClient is the GitHub client the open path needs: the poll inputs
+// (who is logged in, which pull requests still request their review) and the
+// freshness inputs. *github.APIClient satisfies it.
+type watchOpenClient interface {
+	prFreshnessClient
+	CurrentLogin(ctx context.Context) (string, error)
+	SearchReviewRequestedPRs(ctx context.Context, login string) ([]github.PRRef, error)
+}
+
+// newWatchOpenClientFunc builds the open path's GitHub client, a seam so a test
+// drives the check without a server.
+var newWatchOpenClientFunc = func(token string) watchOpenClient { return github.NewAPIClient(token) }
+
+// watchOpenAttachFunc attaches the terminal to a review session by its short
+// id, a seam so a test sees the attach without a claude binary.
+var watchOpenAttachFunc = realAttachSession
+
+// realAttachSession runs claude attach <shortID> with the terminal's stdio and
+// returns when the developer detaches. The short id is checked again before it
+// becomes an argument.
+func realAttachSession(ctx context.Context, shortID string) error {
+	if !safeShortID(shortID) {
+		return fmt.Errorf("refusing to attach: unsafe short id %q", shortID)
+	}
+	bin, err := exec.LookPath("claude")
+	if err != nil {
+		return fmt.Errorf("claude binary not found in PATH")
+	}
+	c := exec.CommandContext(ctx, bin, "attach", shortID)
+	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+	return c.Run()
+}
+
+// printOpenHint prints the command that opens a staged review, on its own line
+// after a line that reports the review, so watch open is the way a developer is
+// pointed to: an attach made straight through Claude Code skips the freshness
+// check. It is a line of its own, not a suffix, so the report lines before it
+// keep their shape.
+func printOpenHint(out io.Writer, handle string) {
+	if watch.IsSafeHandle(handle) {
+		fmt.Fprintf(out, "niwa watch: open it with niwa watch open %s\n", handle)
+	}
+}
+
+// safeShortID reports whether a recorded short id may become a claude argument:
+// the staged-record charset, and no leading dash that claude could read as a flag.
+func safeShortID(id string) bool {
+	return watch.IsSafeHandle(id) && !strings.HasPrefix(id, "-")
+}
+
+func runWatchOpen(cmd *cobra.Command, args []string) error {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("watch open: getting working directory: %w", err)
+	}
+	class, err := workspace.ClassifyCwd(cwd)
+	if err != nil {
+		return fmt.Errorf("watch open: classifying working directory: %w", err)
+	}
+	if class.WorkspaceRoot == "" {
+		return fmt.Errorf("watch open: not inside a niwa workspace")
+	}
+	return openStagedReview(cmd.Context(), cmd.OutOrStdout(), class.WorkspaceRoot, args[0],
+		newWatchOpenClientFunc(resolveGitHubToken()))
+}
+
+// openStagedReview is watch open's decision for one staged review. It mirrors
+// pruneStagedRecord's order, so open and the prune never disagree about a
+// record: lock, liveness, halted, freshness. It differs in what a keep means:
+// the prune keeps a record and moves on, open keeps it and refuses to attach.
+//
+// The lock is held through the check and released before the attach, which
+// lasts as long as the developer stays attached and must not block a watcher
+// pass meanwhile.
+func openStagedReview(ctx context.Context, out io.Writer, root, handle string, client watchOpenClient) error {
+	rec, err := watch.LoadStagedRecord(root, handle)
+	if err != nil {
+		return fmt.Errorf("watch open: loading staged record: %w", err)
+	}
+	pr := fmt.Sprintf("%s/%s#%d", rec.Owner, rec.Repo, rec.Number)
+
+	// The lock's release is safe to call once, and open releases early on the
+	// fresh path, so every return goes through this one guarded release.
+	release := func() {}
+	if rec.InstancePath != "" {
+		unlock, err := takeInstanceLock(rec.InstancePath, "watch open")
+		if err != nil {
+			return fmt.Errorf("watch open: not opening the staged review for %s (handle %s): %s", pr, handle, instanceLockReason(err))
+		}
+		var once sync.Once
+		release = func() { once.Do(unlock) }
+	}
+	defer release()
+
+	if !stagedInstanceLiveFunc(defaultJobsDir(), rec.InstancePath) {
+		gate := newRemovalGate(root, removeStepWatchDiscard, out)
+		if discardStagedRecord(out, root, handle, rec, "session no longer live", gate, false) {
+			reapDiscardedReview(newOnReapStep(root, out), root, rec)
+		}
+		return fmt.Errorf("watch open: the review session for %s is gone; nothing to open", pr)
+	}
+
+	if rec.ContinuationHalted != "" {
+		return fmt.Errorf("watch open: not opening the staged review for %s (handle %s): its continuation is halted; %s and a later pass stages a fresh review",
+			pr, handle, dismissReviewHint(rec))
+	}
+
+	login, err := client.CurrentLogin(ctx)
+	if err != nil {
+		return fmt.Errorf("watch open: resolving GitHub login (check auth): %w", err)
+	}
+	prs, err := client.SearchReviewRequestedPRs(ctx, login)
+	if err != nil {
+		return fmt.Errorf("watch open: searching review-requested PRs: %w", err)
+	}
+	if ok, reason := evalRecordFreshness(ctx, client, requestedIdentities(prs), rec); !ok {
+		// Stale, and the session is live (the branch above handled a gone
+		// one): kept, record and instance, exactly as the prune keeps it, so
+		// a later pass never stages a second review beside a listed session.
+		return fmt.Errorf("watch open: the staged review for %s (handle %s) is stale: %s; %s and a later pass discards it",
+			pr, handle, reason, dismissReviewHint(rec))
+	}
+
+	release()
+	if !safeShortID(rec.ShortID) {
+		fmt.Fprintf(out, "niwa watch: the staged review for %s is fresh; its session id wasn't captured, so open it from claude agents\n", pr)
+		return nil
+	}
+	fmt.Fprintf(out, "niwa watch: the staged review for %s is fresh; attaching to %s\n", pr, rec.ShortID)
+	return watchOpenAttachFunc(ctx, rec.ShortID)
+}

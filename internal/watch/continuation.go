@@ -53,14 +53,19 @@ type JobActivity struct {
 	// idle (stale teammate counts can persist after a turn ends), so
 	// ActivityDetachedIdle also requires State/Tempo agreement.
 	InFlightTasks int
-	// NonCronInFlight counts the in-flight tasks that aren't a session-scoped
-	// self-wake (kind "session_cron"). It is computed only when the job state's
-	// inFlight.kinds accounts for every in-flight task; otherwise it equals
+	// NonCronInFlight is nonzero when some in-flight task isn't a
+	// session-scoped self-wake (kind "session_cron"). inFlight.kinds names each
+	// kind once, so when it lists any kind this counts the kinds other than
+	// session_cron, a lower bound on those tasks; when it lists none it equals
 	// InFlightTasks, so every task counts.
 	NonCronInFlight int
 	// CronOnly is true when every in-flight task is a session_cron self-wake,
-	// as a keep-alive-armed worker's job state reads while it sits idle. It is
-	// never true unless inFlight.kinds accounts for every task.
+	// as an armed worker's job state reads while it sits idle, however many
+	// self-wakes it has armed. It is never true with nothing in flight or when
+	// inFlight.kinds is missing or empty. It rests on kinds naming every kind
+	// in flight, which held on Claude Code 2.1.337 (a worker running a
+	// background shell beside its self-wakes listed local_bash too); a Claude
+	// Code that capped or trimmed kinds would make a busy worker read idle.
 	CronOnly bool
 	// AwaitingInput is true when the session has a pending block or needs an
 	// answer (the `block` / `needs` fields) -- a human is being awaited.
@@ -78,10 +83,12 @@ type JobActivity struct {
 // either alone) guards against a partially-written state.json being misread as
 // idle.
 //
-// A keep-alive-armed worker keeps one session_cron task in flight and its job
-// state reads "working" while it waits, so without the CronOnly discount it
-// could never be woken in place. The discount applies only when the job
-// state's kinds account for every in-flight task (see JobActivity.CronOnly).
+// An armed worker keeps a session_cron task in flight for each self-wake and
+// its job state reads "working" while it waits, so without the CronOnly
+// discount it could never be woken in place. The discount applies only when
+// the job state's kinds name session_cron and nothing else (see
+// JobActivity.CronOnly).
+//
 // Watch review sessions are never armed, so no watch decision changes.
 //
 // Claude Code 2.1.314's state.json reads tempo "active" for a session in the

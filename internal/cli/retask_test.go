@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -172,10 +173,14 @@ func (rf *retaskFixture) storeBytes(t *testing.T) map[string][]byte {
 	// The stop notes are left out: a run that stops a worker writes one
 	// before the stop, which is the record of that stop, not a change to
 	// the session or launch records. Tests of the note read it directly.
+	// The session-state store is left out for the same reason: a wake
+	// appends its ledger entry there before it is sent, which is the record
+	// of that wake. retask_ledger_test.go reads it directly.
 	notes := workspace.StopNoteDir(rf.root)
+	state := workspace.SessionStateDir(rf.root)
 	for _, dir := range []string{filepath.Join(rf.root, workspace.StateDir, "sessions"), workspace.LaunchDir(rf.root)} {
 		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-			if err == nil && d.IsDir() && p == notes {
+			if err == nil && d.IsDir() && (p == notes || p == state) {
 				return filepath.SkipDir
 			}
 			if err != nil || d.IsDir() {
@@ -917,6 +922,33 @@ func TestRetaskKeepAliveArmedIdle(t *testing.T) {
 	rf.assertNoAction(t)
 }
 
+// TestRetaskIdleWithSeveralSelfWakes: a worker the listing shows idle whose
+// job state reads working, tempo idle and three tasks in flight, all of them
+// self-wakes, which Claude Code lists as the one kind session_cron (niwa#734).
+// It is idle and takes its task without --interrupt. With a local_bash task
+// among them it is in the middle of something and is refused as busy.
+func TestRetaskIdleWithSeveralSelfWakes(t *testing.T) {
+	selfWakes := func(kinds ...string) func(*retaskFixture, *retaskSetup) {
+		return func(_ *retaskFixture, s *retaskSetup) {
+			s.Session.State, s.Session.Tempo = "working", "idle"
+			s.Session.InFlight, s.Session.Tasks = kinds, 3
+		}
+	}
+	rf := newRetaskFixture(t, selfWakes("session_cron"))
+	if _, stderr, err := rf.run(t, resumeTestInstance, retaskTestPrompt); err != nil {
+		t.Fatalf("an idle worker with three self-wakes armed was refused: %v\nstderr:\n%s", err, stderr)
+	}
+	calls := rf.stubCalls(t)
+	if stops, _, wakes := actionCount(calls); stops != 1 || wakes != 1 {
+		t.Errorf("stub log holds %d stop and %d wake calls, want 1 and 1:\n%s", stops, wakes, claudestub.Quote(calls))
+	}
+
+	rf = newRetaskFixture(t, selfWakes("local_bash", "session_cron"))
+	_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
+	assertRefusal(t, err, resumeTestInstance, retaskBusy)
+	rf.assertNoAction(t)
+}
+
 func TestRetaskStopMatchesFullID(t *testing.T) {
 	rf := newRetaskFixture(t, func(_ *retaskFixture, s *retaskSetup) {
 		s.Session.SessionID = retaskTestOtherSID
@@ -1390,7 +1422,7 @@ type testDeliverer struct {
 
 func (d testDeliverer) Accepts(s workerState, kind string) bool { return d.accepts(s, kind) }
 
-func (d testDeliverer) Deliver(context.Context, workerSnapshot, string) error {
+func (d testDeliverer) Deliver(context.Context, workerSnapshot, string, io.Writer) error {
 	*d.delivered++
 	return nil
 }

@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -523,9 +524,9 @@ func TestRetaskKeepsRecordedWindow(t *testing.T) {
 			t.Setenv(windowEnv, inheritedWindow)
 			var wakeEnv []string
 			prevWake := retaskWakeFunc
-			retaskWakeFunc = func(ctx context.Context, bin string, args []string, dir string, env []string) error {
+			retaskWakeFunc = func(ctx context.Context, bin string, args []string, dir string, env []string, stderr io.Writer) error {
 				wakeEnv = env
-				return prevWake(ctx, bin, args, dir, env)
+				return prevWake(ctx, bin, args, dir, env, stderr)
 			}
 			t.Cleanup(func() { retaskWakeFunc = prevWake })
 

@@ -196,6 +196,7 @@ func (wc *watchContinuation) report(out io.Writer, res retaskResult, err error) 
 	if err == nil {
 		fmt.Fprintf(out, "niwa watch: continued review for %s (handle %s)%s\n",
 			wc.prName(), wc.rec.Handle, reviewWritePosture(wc.sandbox, wc.ask))
+		printOpenHint(out, wc.rec.Handle)
 		return nil
 	}
 	var de *watchDeferError
@@ -383,8 +384,9 @@ func (wc *watchContinuation) postCommit(_ context.Context, _ workerSnapshot, r r
 		}
 		wc.rec = nr
 	case retaskRefused:
-		// Reached only when the final re-read refused after preWake wrote the
-		// marker: nothing was sent, so the marker alone is cleared. The
+		// Reached only when the final re-read, or the ledger entry after it,
+		// refused after preWake wrote the marker: nothing was sent, so the
+		// marker alone is cleared. The
 		// post-apply digest stays, since it matches the instance on disk.
 		if !wc.marked {
 			return nil

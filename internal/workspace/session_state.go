@@ -1,0 +1,544 @@
+package workspace
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"syscall"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/filelock"
+)
+
+// The session-state store keeps what niwa records about a dispatched session
+// after its launch: the session's current mode, once someone changes it, and
+// the ledger of prompts niwa itself put into its transcript. It lives in the
+// launch store beside the holds, outside every instance; a program inside the
+// session finds its own file through NIWA_SESSION_STATE_DIR, which dispatch
+// and resume set, and reads it without a lock. The launch record and the
+// settings Claude Code saved with the job are never touched by it: resume and
+// retask compare those against what they relaunch with, and a mode switch
+// must not look like drift to them.
+//
+// The file is created lazily, by the first change. Until it exists a reader
+// takes the mode from the launch record, so a session dispatched before this
+// store existed reads without anything being written for it.
+
+// SessionStateSchema is the schema a session-state file carries.
+const SessionStateSchema = "niwa.session-state/v1"
+
+// SessionStateDirName is the directory under the launch store that holds the
+// session-state files, one per session, and their lock files.
+const SessionStateDirName = "session-state"
+
+// MaxSessionStateBytes bounds a session-state read.
+const MaxSessionStateBytes = 64 << 10
+
+// Who set a session's mode, as the state file records it. The dispatch-time
+// mode is never written here: it is read from the launch record.
+const (
+	ModeSetByPerson = "person"
+	ModeSetByAgent  = "agent"
+)
+
+// How a person's mode change arrived.
+const (
+	ModeViaOutside       = "outside"
+	ModeViaInSessionTurn = "in-session-turn"
+)
+
+// sessionStateLockTimeout is how long a writer waits for a session's lock
+// before giving up. A package variable so tests can shorten it.
+var sessionStateLockTimeout = 5 * time.Second
+
+// ErrSessionStateNoChange is what an UpdateSessionState callback returns to
+// say there is nothing to write. The update then leaves the file as it is.
+var ErrSessionStateNoChange = errors.New("no change to the session state")
+
+// ErrSessionStateBusy wraps a failure to take a session's state lock: another
+// writer held it past the timeout, or the platform has no file locking.
+var ErrSessionStateBusy = errors.New("the session state is locked by another writer")
+
+// ModeFact is a session's current mode as a change recorded it.
+type ModeFact struct {
+	Value string `json:"value"`
+	SetBy string `json:"set_by"`
+	// Via is how a person's change arrived; empty for an agent's.
+	Via   string    `json:"via,omitempty"`
+	SetAt time.Time `json:"set_at"`
+}
+
+// The kinds of prompt a ledger entry records. niwa writes the first three:
+// a retask, a watch continuation (both through the shared retask core) and a
+// resume with a prompt. LedgerKindObserve is for a session observer outside
+// niwa that puts prompts of its own into a session; niwa never writes it, and
+// reads and claims it like the others.
+const (
+	LedgerKindRetask        = "retask"
+	LedgerKindWatchContinue = "watch-continue"
+	LedgerKindResume        = "resume"
+	LedgerKindObserve       = "observe"
+)
+
+// MaxLedgerEntries is how many ledger entries niwa keeps: the newest ones.
+// A file another writer left longer still reads; niwa's next append trims it.
+const MaxLedgerEntries = 32
+
+// LedgerEntry records that a program put a prompt into the session's
+// transcript at At. It never holds the prompt's text.
+type LedgerEntry struct {
+	At   time.Time `json:"at"`
+	Kind string    `json:"kind"`
+}
+
+// ValidLedgerKind reports whether kind is one of the four ledger kinds.
+func ValidLedgerKind(kind string) bool {
+	switch kind {
+	case LedgerKindRetask, LedgerKindWatchContinue, LedgerKindResume, LedgerKindObserve:
+		return true
+	}
+	return false
+}
+
+// Checkpoint is the activity a writing command resolved from the session's
+// transcript, saved so a later read whose 8 MiB tail no longer reaches the
+// person's last turn still knows it. LastPersonAt is nil when the command
+// found no person's activity at all; ScannedSize is the transcript's size
+// when it was scanned, and At is when the checkpoint was saved.
+type Checkpoint struct {
+	LastPersonAt *time.Time `json:"last_person_at,omitempty"`
+	ScannedSize  int64      `json:"scanned_size"`
+	At           time.Time  `json:"at"`
+}
+
+// SessionState is the session-state file. Mode is nil until someone changes
+// the session's mode. Ledger records the prompts programs put into the
+// session's transcript, oldest first, so the activity read never counts one
+// of them as a person's turn; a file written before the ledger existed has
+// none, and a mode switch leaves it as it is. Checkpoint is nil until a
+// writing command saves one.
+type SessionState struct {
+	Schema     string        `json:"schema"`
+	SessionID  string        `json:"session_id"`
+	Mode       *ModeFact     `json:"mode,omitempty"`
+	Ledger     []LedgerEntry `json:"ledger,omitempty"`
+	Checkpoint *Checkpoint   `json:"checkpoint,omitempty"`
+}
+
+// SessionStateDir is the session-state directory under root.
+func SessionStateDir(root string) string {
+	return filepath.Join(LaunchDir(root), SessionStateDirName)
+}
+
+// SessionStatePath is the path of sessionID's state file under root. The
+// session id is validated before any path is built from it, so no id can name
+// a path outside the directory.
+func SessionStatePath(root, sessionID string) (string, error) {
+	if !ValidSessionID(sessionID) {
+		return "", errors.New("not a session id")
+	}
+	return filepath.Join(SessionStateDir(root), sessionID+".json"), nil
+}
+
+func sessionStateLockPath(root, sessionID string) (string, error) {
+	if !ValidSessionID(sessionID) {
+		return "", errors.New("not a session id")
+	}
+	return filepath.Join(SessionStateDir(root), sessionID+".lock"), nil
+}
+
+// checkSessionState reports why st can't be sessionID's state, or nil.
+func checkSessionState(st SessionState, sessionID string) error {
+	if st.Schema != SessionStateSchema {
+		return fmt.Errorf("the session state's schema is not %s", SessionStateSchema)
+	}
+	if st.SessionID != sessionID {
+		return errors.New("the session state names another session")
+	}
+	if m := st.Mode; m != nil {
+		if m.Value != config.DispatchModeInteractive && m.Value != config.DispatchModeAuto {
+			return errors.New("the session state's mode is not interactive or auto")
+		}
+		switch m.SetBy {
+		case ModeSetByPerson:
+			if m.Via != ModeViaOutside && m.Via != ModeViaInSessionTurn {
+				return errors.New("the session state's mode has no valid via for a person's change")
+			}
+		case ModeSetByAgent:
+			if m.Via != "" {
+				return errors.New("the session state's mode has a via for an agent's change")
+			}
+		default:
+			return errors.New("the session state's mode has no valid set_by")
+		}
+		if m.SetAt.IsZero() {
+			return errors.New("the session state's mode has no set_at")
+		}
+	}
+	for _, e := range st.Ledger {
+		if !ValidLedgerKind(e.Kind) {
+			return errors.New("the session state's ledger holds an entry of no known kind")
+		}
+		if e.At.IsZero() {
+			return errors.New("the session state's ledger holds an entry with no at")
+		}
+	}
+	if cp := st.Checkpoint; cp != nil {
+		if cp.ScannedSize < 0 {
+			return errors.New("the session state's checkpoint has a negative scanned_size")
+		}
+		if cp.At.IsZero() {
+			return errors.New("the session state's checkpoint has no at")
+		}
+		if cp.LastPersonAt != nil && cp.LastPersonAt.IsZero() {
+			return errors.New("the session state's checkpoint has an empty last_person_at")
+		}
+	}
+	return nil
+}
+
+// ReadSessionState reads sessionID's state the way the hold is read: opened
+// without following a symlink or blocking on a FIFO, a regular file owned by
+// the current user with mode 0600, bounded in size, of the schema, naming the
+// session its file is named for, with a well-formed mode. It takes no lock. A
+// session with no state file gets an error that wraps fs.ErrNotExist; any
+// other error means a file is there and can't be trusted, which a caller
+// shows as unreadable and never reads as no state.
+func ReadSessionState(root, sessionID string) (SessionState, error) {
+	path, err := SessionStatePath(root, sessionID)
+	if err != nil {
+		return SessionState{}, err
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return SessionState{}, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return SessionState{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return SessionState{}, errors.New("the session state is not a regular file")
+	}
+	if err := checkOwnerMode(info, 0o600); err != nil {
+		return SessionState{}, fmt.Errorf("the session state: %w", err)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, MaxSessionStateBytes+1))
+	if err != nil {
+		return SessionState{}, err
+	}
+	if len(data) > MaxSessionStateBytes {
+		return SessionState{}, fmt.Errorf("the session state is larger than %d bytes", MaxSessionStateBytes)
+	}
+	var st SessionState
+	if err := json.Unmarshal(data, &st); err != nil {
+		return SessionState{}, errors.New("the session state does not parse")
+	}
+	if err := checkSessionState(st, sessionID); err != nil {
+		return SessionState{}, err
+	}
+	return st, nil
+}
+
+// UpdateSessionState changes sessionID's state under the session's lock: it
+// reads the current state, hands it to fn and writes what fn leaves, by temp
+// file and rename, as a 0600 file in 0700 directories. holder names the
+// writer in the lock file.
+//
+// A missing file starts from an empty state. A file that fails its strict read
+// is renamed aside to <id>.json.unreadable and the update starts from an empty
+// state too, so the next write repairs a damaged record instead of being stuck
+// behind it, and the bad bytes stay for a person to look at. When fn returns
+// ErrSessionStateNoChange nothing is written and the current state comes
+// back, except that an unreadable file is still set aside and replaced with
+// that state; any other error from fn is returned as it is.
+//
+// The lock is waited for up to sessionStateLockTimeout; an error wrapping
+// ErrSessionStateBusy says it wasn't taken. Readers never lock.
+func UpdateSessionState(ctx context.Context, root, sessionID, holder string, fn func(*SessionState) error) (SessionState, error) {
+	path, err := SessionStatePath(root, sessionID)
+	if err != nil {
+		return SessionState{}, err
+	}
+	release, err := lockSessionState(ctx, root, sessionID, holder)
+	if err != nil {
+		return SessionState{}, err
+	}
+	defer release()
+
+	unreadable := false
+	st, err := ReadSessionState(root, sessionID)
+	switch {
+	case err == nil:
+	case errors.Is(err, fs.ErrNotExist):
+		st = SessionState{}
+	default:
+		unreadable = true
+		st = SessionState{}
+	}
+	st.Schema = SessionStateSchema
+	st.SessionID = sessionID
+	current := st
+	if fn != nil {
+		if err := fn(&st); err != nil {
+			if !errors.Is(err, ErrSessionStateNoChange) {
+				return SessionState{}, err
+			}
+			if !unreadable {
+				return current, nil
+			}
+			// Nothing to change, but the record on disk can't be read:
+			// repair it with the empty state, so readers stop seeing it
+			// unreadable.
+			st = current
+		}
+	}
+	st.Schema = SessionStateSchema
+	st.SessionID = sessionID
+	if err := checkSessionState(st, sessionID); err != nil {
+		return SessionState{}, err
+	}
+	if unreadable {
+		if err := os.Rename(path, path+".unreadable"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return SessionState{}, fmt.Errorf("setting the unreadable session state aside: %w", err)
+		}
+	}
+	if err := writeSessionStateFile(path, st); err != nil {
+		return SessionState{}, err
+	}
+	return st, nil
+}
+
+// RefreshCheckpoint saves an activity checkpoint under sessionID's state lock.
+// fn gets the state as it stands (an empty one when there's no file) and
+// returns the checkpoint to save, or false to leave the state untouched. One
+// that matches the saved checkpoint's scanned_size and last_person_at writes
+// nothing, so a repeat command over an unchanged transcript leaves the file
+// byte for byte. Unlike
+// UpdateSessionState it never sets an unreadable file aside: a file it can't
+// read is left as it is and the error is returned, since an empty state would
+// hide the ledger and let fn count niwa's own prompts as a person's. The lock
+// is waited for as UpdateSessionState waits for it.
+func RefreshCheckpoint(ctx context.Context, root, sessionID, holder string, fn func(SessionState) (Checkpoint, bool)) error {
+	path, err := SessionStatePath(root, sessionID)
+	if err != nil {
+		return err
+	}
+	release, err := lockSessionState(ctx, root, sessionID, holder)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	st, err := ReadSessionState(root, sessionID)
+	switch {
+	case err == nil:
+	case errors.Is(err, fs.ErrNotExist):
+		st = SessionState{Schema: SessionStateSchema, SessionID: sessionID}
+	default:
+		return err
+	}
+	cp, ok := fn(st)
+	if !ok {
+		return nil
+	}
+	cp.At = cp.At.UTC()
+	if cp.LastPersonAt != nil {
+		at := cp.LastPersonAt.UTC()
+		cp.LastPersonAt = &at
+	}
+	// A checkpoint that says what the saved one says, over the same bytes,
+	// adds nothing; the file is left as it was rather than rewritten for a
+	// newer at.
+	if old := st.Checkpoint; old != nil && old.ScannedSize == cp.ScannedSize && sameTimePtr(old.LastPersonAt, cp.LastPersonAt) {
+		return nil
+	}
+	st.Checkpoint = &cp
+	if err := checkSessionState(st, sessionID); err != nil {
+		return err
+	}
+	return writeSessionStateFile(path, st)
+}
+
+// sameTimePtr reports whether a and b are both nil or name the same instant.
+func sameTimePtr(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Equal(*b)
+}
+
+// AppendSessionLedger records, under sessionID's state lock, that a prompt of
+// kind is about to go into the session's transcript, dated at. It keeps the
+// newest MaxLedgerEntries entries and leaves the mode as it was. A caller
+// appends before it delivers and doesn't deliver when the append fails, so
+// no prompt of niwa's reaches a transcript unrecorded; an error wrapping
+// ErrSessionStateBusy says the lock wasn't taken within the timeout.
+func AppendSessionLedger(ctx context.Context, root, sessionID, holder, kind string, at time.Time) error {
+	if !ValidLedgerKind(kind) {
+		return fmt.Errorf("%q is not a ledger kind", kind)
+	}
+	_, err := UpdateSessionState(ctx, root, sessionID, holder, func(st *SessionState) error {
+		st.Ledger = append(st.Ledger, LedgerEntry{At: at.UTC(), Kind: kind})
+		sort.SliceStable(st.Ledger, func(i, j int) bool { return st.Ledger[i].At.Before(st.Ledger[j].At) })
+		if n := len(st.Ledger); n > MaxLedgerEntries {
+			st.Ledger = slices.Clone(st.Ledger[n-MaxLedgerEntries:])
+		}
+		return nil
+	})
+	return err
+}
+
+// lockSessionState makes the session-state store's directories, 0700, and
+// takes sessionID's lock, waiting up to sessionStateLockTimeout. An error
+// wrapping ErrSessionStateBusy says the lock wasn't taken.
+func lockSessionState(ctx context.Context, root, sessionID, holder string) (func(), error) {
+	lockPath, err := sessionStateLockPath(root, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	for _, dir := range []string{LaunchDir(root), SessionStateDir(root)} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, fmt.Errorf("creating the session-state store: %w", err)
+		}
+		if err := os.Chmod(dir, 0o700); err != nil {
+			return nil, fmt.Errorf("securing the session-state store: %w", err)
+		}
+	}
+	release, err := filelock.WaitFileLock(ctx, lockPath, holder, sessionStateLockTimeout)
+	if err != nil {
+		if errors.Is(err, filelock.ErrLockHeld) || errors.Is(err, filelock.ErrLockUnsupported) ||
+			errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, fmt.Errorf("%w: %v", ErrSessionStateBusy, err)
+		}
+		return nil, err
+	}
+	return release, nil
+}
+
+// MoveSessionState moves fromID's state file to toID, for a resume that
+// Claude Code reported under a new session id: the mode, its set_by, via and
+// set_at, and the ledger move unchanged, and only the file's session id
+// changes. It takes the old id's lock and then the new id's, so a writer of
+// either waits for it. A session with no state file has nothing to move and
+// gets nil. A file under fromID that fails its strict read is left where it
+// is, with an error, and so is everything when anything already sits at
+// toID's path: the move never overwrites. After a move the old file and its
+// lock file are gone. holder names the mover in the lock files.
+func MoveSessionState(ctx context.Context, root, fromID, toID, holder string) error {
+	from, err := SessionStatePath(root, fromID)
+	if err != nil {
+		return err
+	}
+	to, err := SessionStatePath(root, toID)
+	if err != nil {
+		return err
+	}
+	if fromID == toID {
+		return nil
+	}
+	if _, err := os.Lstat(from); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	releaseFrom, err := lockSessionState(ctx, root, fromID, holder)
+	if err != nil {
+		return err
+	}
+	moved := false
+	defer func() {
+		releaseFrom()
+		if moved {
+			if lockPath, err := sessionStateLockPath(root, fromID); err == nil {
+				_ = os.Remove(lockPath)
+			}
+		}
+	}()
+	releaseTo, err := lockSessionState(ctx, root, toID, holder)
+	if err != nil {
+		return err
+	}
+	defer releaseTo()
+
+	st, err := ReadSessionState(root, fromID)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("session %s's state can't be read, so it wasn't moved: %w", fromID, err)
+	}
+	if _, err := os.Lstat(to); err == nil {
+		return fmt.Errorf("session %s already has a state file, so session %s's wasn't moved onto it", toID, fromID)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	st.SessionID = toID
+	if err := checkSessionState(st, toID); err != nil {
+		return err
+	}
+	if err := writeSessionStateFile(to, st); err != nil {
+		return err
+	}
+	if err := os.Remove(from); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("removing session %s's state after moving it: %w", fromID, err)
+	}
+	moved = true
+	return nil
+}
+
+// RemoveSessionState removes sessionID's state file and its lock file, for a
+// session that was reaped or destroyed. A file that is already gone is no
+// error, and a symlink in either place is removed, never followed.
+func RemoveSessionState(root, sessionID string) error {
+	path, err := SessionStatePath(root, sessionID)
+	if err != nil {
+		return err
+	}
+	lockPath, err := sessionStateLockPath(root, sessionID)
+	if err != nil {
+		return err
+	}
+	for _, p := range []string{path, lockPath} {
+		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+// writeSessionStateFile writes st to path by temp file and rename.
+func writeSessionStateFile(path string, st SessionState) error {
+	data, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encoding the session state: %w", err)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), st.SessionID+".*.tmp")
+	if err != nil {
+		return fmt.Errorf("writing the session state: %w", err)
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return fmt.Errorf("writing the session state: %w", err)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return fmt.Errorf("writing the session state: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("writing the session state: %w", err)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return fmt.Errorf("finalizing the session state: %w", err)
+	}
+	return nil
+}

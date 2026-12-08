@@ -1139,6 +1139,8 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		// only. The shape must hold them before applyLaunchEnv consumes it.
 		Profile:    profile.Name,
 		ProfileEnv: profile.Env,
+		// Where the session finds its own state file, in both halves.
+		SessionStateDir: workspace.SessionStateDir(workspaceRoot),
 	}
 	// A caller's --environment PATH directories go first on the worker's
 	// PATH, in both halves. They are the worker's alone: niwa's own lookups,

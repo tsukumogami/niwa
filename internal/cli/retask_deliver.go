@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
@@ -21,12 +24,14 @@ import (
 // wake a worker the core refused.
 type deliverer interface {
 	Accepts(state workerState, callerKind string) bool
-	Deliver(ctx context.Context, s workerSnapshot, prompt string) error
+	// Deliver sends the agent's standard error to stderr (nil discards it).
+	Deliver(ctx context.Context, s workerSnapshot, prompt string, stderr io.Writer) error
 }
 
-// retaskWakeFunc runs the wake: bin with args, from dir, with env. A seam so a
-// test can see the wake without a binary; the retask tests use the real one
-// against the copy-rule stub on PATH.
+// retaskWakeFunc runs the wake: bin with args, from dir, with env, its
+// standard error going to stderr (nil discards it). A seam so a test can see
+// the wake without a binary; the retask tests use the real one against the
+// copy-rule stub on PATH.
 var retaskWakeFunc = realRetaskWake
 
 // defaultRetaskDeliverer returns the deliverer an agent declares, or nil.
@@ -67,7 +72,7 @@ func (d resumeWakeDeliverer) Accepts(state workerState, callerKind string) bool 
 // declined, and behind the worktree note (worktreeNote) when the worker's
 // last turns ran in a niwa worktree. The wake is the only command it runs:
 // nothing approves, denies or answers a call the session left open.
-func (d resumeWakeDeliverer) Deliver(ctx context.Context, s workerSnapshot, prompt string) error {
+func (d resumeWakeDeliverer) Deliver(ctx context.Context, s workerSnapshot, prompt string, stderr io.Writer) error {
 	argv := resumeWakeArgs(d.spec, s.View.SessionID, s.View.InstancePath, prompt)
 	if argv == nil {
 		return errors.New("the agent declares no way to wake a session")
@@ -99,7 +104,7 @@ func (d resumeWakeDeliverer) Deliver(ctx context.Context, s workerSnapshot, prom
 		unset = append(slices.Clone(unset), retaskModelEnv)
 	}
 	env := resumeEnv(os.Environ(), unset, recorded)
-	return retaskWakeFunc(ctx, bin, argv, s.View.InstancePath, env)
+	return retaskWakeFunc(ctx, bin, argv, s.View.InstancePath, env, stderr)
 }
 
 // retaskModelEnv is the environment variable that decides the model of a
@@ -165,6 +170,13 @@ func wakeRecordedEnv(v workerView) map[string]string {
 	for k, val := range recordedKotoDispatcher(v.Record.Env) {
 		env[k] = val
 	}
+	// The session-state directory, as resume sets it: the recorded value, or
+	// the workspace's directory for a record that predates the name. Only
+	// the process environment carries it for such a record; the saved
+	// settings stay as they were, so the wake finds no drift.
+	if dir, ok := resumeRecordedEnv(v.Root, v.Record.Env)[config.SessionStateDirEnv]; ok {
+		env[config.SessionStateDirEnv] = dir
+	}
 	if len(env) == 0 {
 		return nil
 	}
@@ -181,16 +193,79 @@ func resumeWakeArgs(spec agentplan.LaunchSpec, sessionID, workdir, prompt string
 }
 
 // realRetaskWake runs the agent's binary, which backgrounds the session and
-// exits, and reads its exit status. Its output is not passed on: the outcome
-// is read from the listing, and the output could echo the saved options.
-func realRetaskWake(ctx context.Context, bin string, args []string, dir string, env []string) error {
+// exits, and reads its exit status. The outcome is read from the listing, not
+// the output. Standard output is dropped; standard error goes to stderr, since
+// that is where Claude Code says why it started a copy. The output could echo
+// the saved options, so whatever shows it scrubs it first (wakeTail).
+func realRetaskWake(ctx context.Context, bin string, args []string, dir string, env []string, stderr io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, claudeRemoveTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
 	cmd.Env = env
+	cmd.Stderr = stderr
+	cmd.WaitDelay = wakeStderrWaitDelay
 	if err := cmd.Run(); err != nil {
+		if errors.Is(err, exec.ErrWaitDelay) {
+			return nil
+		}
 		return fmt.Errorf("%s exited: %w", filepath.Base(bin), err)
 	}
 	return nil
+}
+
+// wakeTailBytes bounds what wakeTail keeps of the wake's standard error, and
+// wakeNoteMax what a refusal prints of it.
+const (
+	wakeTailBytes = 4096
+	wakeNoteMax   = 600
+)
+
+// wakeStderrWaitDelay bounds how long the wake's standard error is read after
+// the wake exits, so a backgrounded session that kept the stream open can't
+// hold retask until the timeout.
+const wakeStderrWaitDelay = 2 * time.Second
+
+// wakeTail keeps the last wakeTailBytes of the wake's standard error, where
+// Claude Code explains a copy ("session ... is already running in the
+// background, so this started a copy as ..."). Writes are locked, since one
+// can still arrive after a WaitDelay expiry.
+type wakeTail struct {
+	tailBuffer
+}
+
+func newWakeTail() *wakeTail {
+	return &wakeTail{tailBuffer{max: wakeTailBytes}}
+}
+
+// longHexRun is a run of 32 or more hex digits, a token shape ScrubEvidence
+// leaves alone when it has no upper case.
+var longHexRun = regexp.MustCompile(`[0-9a-fA-F]{32,}`)
+
+// note is what a refusal after the wake prints of it: a first line the tail
+// cut into dropped, scrubbed of escape sequences, control and bidirectional
+// characters and credentials, as the removal gate scrubs a unit's output,
+// long hex runs redacted, cut to its last wakeNoteMax characters (Claude
+// Code's reason comes last), and quoted, so it reads as data and can't pass
+// for niwa's own text. "" on a nil tail (no wake has run), and when nothing
+// was written or nothing is left once scrubbed.
+func (w *wakeTail) note() string {
+	if w == nil {
+		return ""
+	}
+	raw := w.String()
+	if len(raw) >= wakeTailBytes {
+		if i := strings.IndexByte(raw, '\n'); i >= 0 {
+			raw = raw[i+1:]
+		}
+	}
+	text := strings.TrimSpace(scrubGateText(raw, wakeTailBytes))
+	text = longHexRun.ReplaceAllString(text, "[redacted]")
+	if text == "" {
+		return ""
+	}
+	if r := []rune(text); len(r) > wakeNoteMax {
+		text = "..." + string(r[len(r)-wakeNoteMax:])
+	}
+	return fmt.Sprintf(" Claude Code printed on the wake, quoted as data: %q.", text)
 }

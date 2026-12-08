@@ -95,7 +95,7 @@ func TestClassifySessionActivity(t *testing.T) {
 			want: ActivityBusy,
 		},
 		{
-			name: "kinds short of the task count count every task",
+			name: "tasks counted as non-cron are busy",
 			in:   JobActivity{Readable: true, State: "working", Tempo: "idle", InFlightTasks: 2, NonCronInFlight: 2},
 			want: ActivityBusy,
 		},

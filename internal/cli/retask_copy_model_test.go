@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,7 +20,7 @@ import (
 // The tests here cover what retask does so a wake that Claude Code turns into
 // a copy still runs on the worker's model, and how it reports a copy (issue
 // 668): the model pin, the settle gate on the job state, the refused slash
-// commands, the chmod line for a copy's job directory, a busy-reading worker
+// commands, the copy-left lines and the wake's quoted note, a busy-reading worker
 // retask stopped, and the flags a copy lost.
 
 // TestRetaskWakeCarriesSavedModel: the wake's environment carries the saved
@@ -238,16 +239,17 @@ func TestRetaskRefusesSessionSlashCommands(t *testing.T) {
 	}
 }
 
-// TestRetaskCopyLeftChmodLine: a copy left behind whose job directory is
-// writable by group or others gets a chmod line before its stop and rm lines.
-func TestRetaskCopyLeftChmodLine(t *testing.T) {
+// TestRetaskCopyLeftNoChmodLine: a copy left behind gets its stop and rm
+// lines and no chmod line, whatever its job directory's mode. Claude Code's
+// claude rm removes a job whose directory is writable by group or others
+// (measured on 2.1.337), so the lines a person runs by hand need none.
+func TestRetaskCopyLeftNoChmodLine(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		mode os.FileMode
-		want bool
 	}{
-		{"group writable", 0o775, true},
-		{"private", 0o700, false},
+		{"group writable", 0o775},
+		{"private", 0o700},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			rf := newRetaskFixture(t, nil)
@@ -257,8 +259,8 @@ func TestRetaskCopyLeftChmodLine(t *testing.T) {
 			// The stub creates the copy's job directory during the wake, so
 			// the mode is set from the wake seam, once the wake has run.
 			prevWake := retaskWakeFunc
-			retaskWakeFunc = func(ctx context.Context, bin string, args []string, d string, env []string) error {
-				err := prevWake(ctx, bin, args, d, env)
+			retaskWakeFunc = func(ctx context.Context, bin string, args []string, d string, env []string, stderr io.Writer) error {
+				err := prevWake(ctx, bin, args, d, env, stderr)
 				if err == nil {
 					err = os.Chmod(dir, c.mode)
 				}
@@ -267,89 +269,129 @@ func TestRetaskCopyLeftChmodLine(t *testing.T) {
 			t.Cleanup(func() { retaskWakeFunc = prevWake })
 			_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
 			msg := assertRefusal(t, err, resumeTestInstance, retaskCopyLeft)
-			real, rerr := filepath.EvalSymlinks(dir)
-			if rerr != nil {
-				t.Fatal(rerr)
+			if strings.Contains(msg, "chmod") {
+				t.Errorf("message carries a chmod line:\n%s", msg)
 			}
-			chmodLine := "chmod 700 " + shellToken(dir) + " " + shellToken(filepath.Join(dir, "tmp"))
-			has := strings.Contains(msg, "chmod 700 ")
-			if has != c.want {
-				t.Fatalf("chmod line present = %v, want %v:\n%s", has, c.want, msg)
-			}
-			if !c.want {
-				return
-			}
-			if !strings.Contains(msg, chmodLine) && !strings.Contains(msg, "chmod 700 "+shellToken(real)) {
-				t.Errorf("message lacks %q:\n%s", chmodLine, msg)
-			}
-			if strings.Index(msg, "chmod 700 ") > strings.Index(msg, "claude stop c0de0001") {
-				t.Errorf("the chmod line comes after the stop line:\n%s", msg)
-			}
-			if !strings.Contains(msg, "writable by group or others") {
-				t.Errorf("message doesn't say why:\n%s", msg)
+			if !strings.Contains(msg, "\nclaude stop c0de0001\nclaude rm c0de0001") {
+				t.Errorf("message lacks the stop and rm lines:\n%s", msg)
 			}
 		})
 	}
 }
 
-// TestRetaskBusyNoProcessWithoutNote: a busy-reading worker with no process
-// and no stop note is still refused, as before.
-func TestRetaskBusyNoProcessWithoutNote(t *testing.T) {
-	mod := func(_ *retaskFixture, s *retaskSetup) {
-		s.Session.Alive = false
-		s.Session.Status = ""
-		s.Session.State = "working"
-		s.Session.Tempo = "active"
-	}
-	t.Run("interrupt", func(t *testing.T) {
-		rf := newRetaskFixture(t, mod)
-		_, _, err := rf.runInterrupt(t, resumeTestInstance, retaskTestPrompt)
-		assertRefusal(t, err, resumeTestInstance, retaskStateUnknown)
-		rf.assertNoAction(t)
-	})
-	t.Run("plain", func(t *testing.T) {
-		rf := newRetaskFixture(t, mod)
-		_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
-		assertRefusal(t, err, resumeTestInstance, retaskBusy)
-		rf.assertNoAction(t)
-	})
-}
-
-// TestRetaskCopyNamesLostFlags: a copy that saved only its model is reported
-// with the flags it lacks, by name and never by value, in both copy outcomes.
-func TestRetaskCopyNamesLostFlags(t *testing.T) {
+// TestRetaskCopyQuotesWakeNote: a refusal after a wake that started a copy
+// quotes Claude Code's note from the wake's standard error, whether retask
+// removed the copy or not.
+func TestRetaskCopyQuotesWakeNote(t *testing.T) {
 	for _, c := range []struct {
-		name   string
-		rmFail bool
-		state  string
+		name  string
+		rm    bool
+		state string
 	}{
-		{"copy removed", false, retaskCopyStarted},
-		{"copy left", true, retaskCopyLeft},
+		{"copy removed", true, retaskCopyStarted},
+		{"copy left", false, retaskCopyLeft},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			rf := newRetaskFixture(t, nil)
 			setKnob(t, rf, "ALWAYS_COPY", "1")
-			if c.rmFail {
+			if !c.rm {
 				setKnob(t, rf, "RM_FAIL", "1")
 			}
 			_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
 			msg := assertRefusal(t, err, resumeTestInstance, c.state)
-			if !strings.Contains(msg, "The copy saved its launch without ") {
-				t.Fatalf("message doesn't name the lost flags:\n%s", msg)
-			}
-			sentence := msg[strings.Index(msg, "The copy saved its launch without "):]
-			sentence = sentence[:strings.Index(sentence, "doesn't run as the worker does")]
-			for _, f := range []string{"--permission-mode", "--name", "--settings"} {
-				if !strings.Contains(sentence, f) {
-					t.Errorf("lost flags lack %s: %s", f, sentence)
-				}
-			}
-			if strings.Contains(sentence, "--model") {
-				t.Errorf("the copy kept --model, but the text names it: %s", sentence)
-			}
-			if strings.Contains(msg, rf.rec.SessionName) && rf.rec.SessionName != "" && strings.Contains(sentence, rf.rec.SessionName) {
-				t.Errorf("the text carries a flag value: %s", sentence)
+			want := `Claude Code printed on the wake, quoted as data: "note: session `
+			if !strings.Contains(msg, want) || !strings.Contains(msg, "so this started a copy as c0de0001") {
+				t.Errorf("message lacks the wake's note:\n%s", msg)
 			}
 		})
+	}
+}
+
+// TestRetaskNilWakeOutAddsNoNote: with no wake run (wakeOut nil), a refusal
+// quotes nothing.
+func TestRetaskNilWakeOutAddsNoNote(t *testing.T) {
+	r := &retaskRun{target: "t"}
+	_, err := r.refuse(retaskBusy, "busy")
+	if strings.Contains(err.Error(), "printed on the wake") {
+		t.Errorf("refusal before the wake quotes a note: %v", err)
+	}
+}
+
+// TestWakeTail: it keeps the last wakeTailBytes, and its note is scrubbed,
+// bounded, keeps the end, and is quoted.
+func TestWakeTail(t *testing.T) {
+	w := newWakeTail()
+	for range wakeTailBytes {
+		_, _ = w.Write([]byte("x"))
+	}
+	_, _ = w.Write([]byte("END"))
+	if got := w.String(); len(got) != wakeTailBytes || !strings.HasSuffix(got, "END") {
+		t.Fatalf("tail kept %d bytes", len(got))
+	}
+
+	// The note's own words and %q's quotes add to the cut text.
+	frame := len(" Claude Code printed on the wake, quoted as data: \"...\".")
+	big := newWakeTail()
+	_, _ = big.Write([]byte(strings.Repeat("y ", 3*wakeTailBytes) + "TAIL"))
+	if n := len([]rune(big.note())); n > wakeNoteMax+frame {
+		t.Errorf("note is %d characters, over the bound", n)
+	}
+
+	// The reason comes last, after whatever preamble: the cut keeps it.
+	long := newWakeTail()
+	_, _ = long.Write([]byte(strings.Repeat("warning: something unrelated\n", 60) + "note: session 1 is already running in the background, so this started a copy as 2.\n"))
+	if n := long.note(); !strings.Contains(n, "so this started a copy as 2.") || !strings.Contains(n, `"...`) {
+		t.Errorf("note lost the reason at its end: %s", n)
+	}
+
+	esc := newWakeTail()
+	_, _ = esc.Write([]byte("note: \x1b[31mred\x1b[0m \u202eevil\n"))
+	note := esc.note()
+	if strings.ContainsAny(note, "\x1b\u202e") {
+		t.Errorf("note keeps a control character: %q", note)
+	}
+	if !strings.Contains(note, "red") {
+		t.Errorf("note lost its text: %q", note)
+	}
+
+	hex := newWakeTail()
+	_, _ = hex.Write([]byte("token 0123456789abcdef0123456789abcdef0123 end"))
+	if n := hex.note(); strings.Contains(n, "0123456789abcdef0123456789abcdef") || !strings.Contains(n, "end") {
+		t.Errorf("note keeps a long hex run: %s", n)
+	}
+
+	if newWakeTail().note() != "" || (*wakeTail)(nil).note() != "" {
+		t.Error("an empty or missing tail gives a note")
+	}
+	blank := newWakeTail()
+	_, _ = blank.Write([]byte(" \n\t "))
+	if blank.note() != "" {
+		t.Error("a blank tail gives a note")
+	}
+}
+
+// TestRetaskCopyLeftNamesNiwasCheck: a copy whose job directory is writable
+// by group or others is left by niwa's own check before claude rm, and the
+// reason says it is niwa's, not Claude Code's.
+func TestRetaskCopyLeftNamesNiwasCheck(t *testing.T) {
+	rf := newRetaskFixture(t, nil)
+	setKnob(t, rf, "ALWAYS_COPY", "1")
+	dir := filepath.Join(rf.home, ".claude", "jobs", "c0de0001")
+	prevWake := retaskWakeFunc
+	retaskWakeFunc = func(ctx context.Context, bin string, args []string, d string, env []string, stderr io.Writer) error {
+		err := prevWake(ctx, bin, args, d, env, stderr)
+		if err == nil {
+			err = os.Chmod(dir, 0o775)
+		}
+		return err
+	}
+	t.Cleanup(func() { retaskWakeFunc = prevWake })
+	_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
+	msg := assertRefusal(t, err, resumeTestInstance, retaskCopyLeft)
+	if !strings.Contains(msg, "niwa's check before claude rm refused it") || !strings.Contains(msg, "writable by group or others") {
+		t.Errorf("reason doesn't name niwa's check:\n%s", msg)
+	}
+	if strings.Contains(msg, "claude rm failed on it") {
+		t.Errorf("reason blames claude rm:\n%s", msg)
 	}
 }

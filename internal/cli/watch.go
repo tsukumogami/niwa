@@ -153,6 +153,12 @@ as niwa dispatch resolves it, and a continued review keeps that model. With no
 dispatch_model set, the review gets no --model and runs on Claude Code's own
 default model, as a dispatch with no --model does.
 
+To open or resume a staged review, run niwa watch open <handle> with the
+handle the pass printed. It checks on this host that the pull request still
+requests your review and wasn't force-pushed off the reviewed commit, and only
+then attaches to the review session; a stale review is reported and not opened.
+Attaching through Claude Code directly skips that check.
+
 It is a stateless single-shot verb -- no daemon, no resident process. A staged
 session you no longer want is dismissed from the Claude Code agents view.`,
 	RunE: runWatchOnce,
@@ -222,11 +228,12 @@ func runWatchOnce(cmd *cobra.Command, _ []string) error {
 	}
 
 	// Staged-record GC (runs EACH PASS, before the decision): prune records whose
-	// session is dead, and discard records that fail freshness (PR closed/no longer
-	// requested, or force-pushed off the dispatched head). This is the record-layer
+	// session is dead; a record that fails freshness (PR closed/no longer
+	// requested, or force-pushed off the dispatched head) is kept while its session
+	// is live, so the PR is never staged twice. This is the record-layer
 	// counterpart to reapOpportunistically -- it bounds record-store growth and
 	// frees capacity on dismissal, and it runs before liveStagedSessions/Decide so a
-	// dead or stale record never inflates the live-count or suppresses a re-fire. A
+	// dead record never inflates the live-count or suppresses a re-fire. A
 	// per-record failure is skipped, not fatal: one bad record must not abort the
 	// pass (fail-safe), matching the shipped skip-malformed contract.
 	requested := requestedIdentities(prs)
@@ -267,7 +274,7 @@ func runWatchOnce(cmd *cobra.Command, _ []string) error {
 	}
 
 	// Cross-run staged-agent cap (Issue 4): count the live staged agents (the prune
-	// above has already removed dead/stale records, so this reflects real occupancy),
+	// above has already removed dead records, so this reflects real occupancy),
 	// then compose the cap with the per-run bound into a per-pass fresh budget. Only
 	// Fresh consumes the budget; Noop-adopt and Defer proceed regardless. A future
 	// Continue (Issue 5) reuses one of these already-counted live agents, so it is
@@ -485,15 +492,18 @@ func recordJobActivity(jobsDir string, rec watch.StagedRecord) watch.JobActivity
 }
 
 // jobActivityFromState projects a decoded job state onto the classifier's
-// input. A cron-only in-flight set is recognized only when inFlight.kinds
-// accounts for every in-flight task (one kind per task); then NonCronInFlight
-// counts the tasks whose kind isn't session_cron and CronOnly is true when
-// there are none. In every other case each task counts as non-cron, so a
-// shortfall in kinds fails closed to busy.
+// input. inFlight.kinds names each kind of task in flight once, not once per
+// task: on Claude Code 2.1.337 a worker with five tasks in flight read
+// ["session_cron"], and one with three read ["local_bash","session_cron"]
+// (niwa#734). So when kinds lists any kind, NonCronInFlight counts the kinds
+// other than session_cron, a lower bound on those tasks, and CronOnly is true
+// when there are none: every task in flight is an armed self-wake. With no
+// kinds listed, each task counts as non-cron, so a missing or unreadable kinds
+// fails closed to busy.
 func jobActivityFromState(js jobState) watch.JobActivity {
 	tasks := js.InFlight.Tasks
 	nonCron, cronOnly := tasks, false
-	if tasks > 0 && len(js.InFlight.Kinds) == tasks {
+	if tasks > 0 && len(js.InFlight.Kinds) > 0 {
 		nonCron = 0
 		for _, kind := range js.InFlight.Kinds {
 			if kind != "session_cron" {
@@ -605,8 +615,9 @@ func recordAncestry(ctx context.Context, client prFreshnessClient, rec watch.Sta
 // evalRecordFreshness runs the freshness predicate for one staged record against
 // live GitHub state: stillRequested from the poll set, ancestry from the trusted
 // compare (only fetched when still requested, since a not-requested record is stale
-// regardless of ancestry). It is shared by the watcher-pass prune and the session
-// pre-flight subcommand so both apply the identical deterministic check.
+// regardless of ancestry). It is shared by the watcher-pass prune and niwa watch
+// open, which runs it host-side before attaching, so both apply the identical
+// deterministic check.
 func evalRecordFreshness(ctx context.Context, client prFreshnessClient, requested map[string]bool, rec watch.StagedRecord) (ok bool, reason string) {
 	id := watch.HandledIdentity(rec.Owner, rec.Repo, rec.Number)
 	stillRequested := requested[id]
@@ -618,10 +629,10 @@ func evalRecordFreshness(ctx context.Context, client prFreshnessClient, requeste
 }
 
 // pruneStagedRecords is the staged-record GC: for every staged record it either
-// prunes a dead record (no live job in its instance) or evaluates freshness on a
-// live one and discards it when stale. In both cases the record is deleted and the
-// instance is best-effort destroyed (a dead session's instance is already gone;
-// destroy is idempotent). A live+fresh record is kept untouched.
+// prunes a dead record (no live job in its instance), deleting the record and
+// best-effort destroying the instance (a dead session's instance is already
+// gone; destroy is idempotent), or keeps a live one. A live record that fails
+// freshness is kept too, and says so, until its session's job entry is gone.
 //
 // It never aborts the pass: a record that fails to load is skipped (a
 // malformed/partial record is not evidence of anything), and a delete/destroy error
@@ -648,7 +659,9 @@ func pruneStagedRecords(ctx context.Context, out io.Writer, root string, client 
 }
 
 // pruneStagedRecord decides one staged record: discard it when its session is
-// gone or its review is stale, keep it otherwise.
+// gone, keep it otherwise. A stale review whose session is still live is
+// kept, with one line naming why it is stale, until its job entry is gone, so
+// a later pass never stages a second review beside a listed session.
 //
 // A record that names its review's instance takes that instance's lock before
 // reading the session's liveness, and holds it through the freshness check,
@@ -683,25 +696,31 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 	}
 
 	if rec.ContinuationHalted != "" {
-		dismiss := "dismiss the review session in claude agents"
-		if watch.IsSafeHandle(rec.ShortID) {
-			dismiss = "dismiss the review session with claude rm " + rec.ShortID
-		}
 		fmt.Fprintf(out, "niwa watch: kept staged review for %s/%s#%d (handle %s): its continuation is halted; %s and a later pass stages a fresh review\n",
-			rec.Owner, rec.Repo, rec.Number, h, dismiss)
+			rec.Owner, rec.Repo, rec.Number, h, dismissReviewHint(rec))
 		return
 	}
 
-	// A stale review whose session is still live is discarded without the
-	// on-reap command: its session hasn't gone anywhere. So whether the gate
-	// kept it changes nothing here, and the result is not read. The removal
-	// rule is told the session is live, so its first keeping check is
-	// liveness: the record goes and the instance stays until its session
-	// stops.
+	// A stale review whose session is still live is kept, record and
+	// instance, until its job entry is gone. The removal rule would keep the
+	// instance anyway, since its first keeping check is liveness; deleting
+	// the record alone would make watch forget a listed session and let a
+	// later pass stage a second review beside it. Once the entry is gone, the
+	// dead branch above discards the record and runs the on-reap command.
 	if ok, reason := evalRecordFreshness(ctx, client, requested, rec); !ok {
-		discardStagedRecord(out, root, h, rec, reason, gate, true)
+		fmt.Fprintf(out, "niwa watch: kept staged review for %s/%s#%d (handle %s): %s, but its review session is still live; %s and a later pass discards it\n",
+			rec.Owner, rec.Repo, rec.Number, h, reason, dismissReviewHint(rec))
 	}
 	// live + fresh: keep the record and its session untouched.
+}
+
+// dismissReviewHint is how a kept-record line tells the user to dismiss the
+// review session: by its short id when the record holds a safe one.
+func dismissReviewHint(rec watch.StagedRecord) string {
+	if watch.IsSafeHandle(rec.ShortID) {
+		return "dismiss the review session with claude rm " + rec.ShortID
+	}
+	return "dismiss the review session in claude agents"
 }
 
 // reapDiscardedReview runs the workspace's on-reap command for a staged review
@@ -733,9 +752,11 @@ func reapDiscardedReview(onReap *onReapStep, root string, rec watch.StagedRecord
 }
 
 // discardStagedRecord tears down one staged review: it destroys the
-// instance when the removal rule passes it (so a stale session does not
-// linger), then deletes the record. The reason is printed so the operator
-// sees which condition retired the review.
+// instance when the removal rule passes it, then deletes the record. The
+// reason is printed so the operator sees which condition retired the review.
+// The watcher-pass GC calls it only once the review session's job entry is
+// gone: a stale record whose session is live is kept, never discarded, so a
+// pass can't stage a second review beside a listed session.
 //
 // The workspace's pre-removal command is asked first. When it keeps the
 // instance, nothing is torn down: the instance and its record stay as they
@@ -744,8 +765,9 @@ func reapDiscardedReview(onReap *onReapStep, root string, rec watch.StagedRecord
 // Then the removal rule is asked about the instance, told whether the review
 // session is live. live is that reading when the caller has made it:
 // pruneStagedRecord has read it with stagedInstanceLiveFunc already and passes
-// it, so a discard reads liveness once. A caller that passes nothing has it
-// read here, before anything else. When the rule keeps it, its first
+// it (always false, since it keeps a live record), so a discard reads liveness
+// once. A caller that passes nothing has it read here, before anything else,
+// and may find the session live. When the rule keeps it, its first
 // keeping check is printed, the instance stays where it is (a unit the normal
 // lifecycle reaps later), its Claude trust grants are withdrawn as a destroy
 // would have withdrawn them, the record is still deleted, and it returns
@@ -1005,6 +1027,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	fmt.Fprintf(cmd.OutOrStdout(),
 		"niwa watch: staged review for %s/%s#%d (handle %s)%s\n",
 		pr.Owner, pr.Repo, pr.Number, slug, reviewWritePosture(plan.sandbox, askPosture))
+	printOpenHint(cmd.OutOrStdout(), slug)
 	return nil
 }
 

@@ -24,6 +24,10 @@ on:
       - 'test/functional/**'
       - '.github/workflows/test.yml'
       - '.tsuku-recipes/**'
+  # The release dispatches this workflow on the release commit when a
+  # required Test check is missing there (a push that changed no path above
+  # ran nothing), so every job below runs on a dispatch, macOS included.
+  workflow_dispatch:
 
 # Nothing in this workflow writes to the repository, so it gets no token that
 # could. The functional suite drives real git against its own sandboxes, and a
@@ -56,8 +60,8 @@ jobs:
     # reason -- see the comment on each. The matrix holds one entry so the
     # check keeps its "Test (ubuntu-latest)" name.
     #
-    # Every pull request runs this job, draft or not. A ready pull request
-    # and the push to main also run the macOS jobs. Run as one job, the
+    # Every pull request runs this job, draft or not. A ready pull request,
+    # the push to main and a dispatch also run the macOS jobs. Run as one job, the
     # macOS suites took about 35 minutes against about 14 for this one, so
     # they are sliced into shards that each finish inside this job's time,
     # and a ready pull request waits no longer than Linux makes it wait. A
@@ -152,10 +156,15 @@ jobs:
       # to mutate raced under concurrent dispatch and went unnoticed because
       # nothing ran the detector; keeping it in the gate is what stops that
       # recurring.
+      # The Linux unit suite runs under umask 0002 and macOS's under the
+      # runner's default (niwa#714). internal/cli's TestMain sets umask 022
+      # itself, as the functional suite's does, so this reaches every other
+      # package: a test there whose files take their modes from the umask
+      # fails here rather than only on a developer's host whose umask is 0002.
       # Copied into .claude/shirabe-extensions/work-on.md (the /work-on verification map), with any deliberate differences noted there; change both together.
       - name: Test (sentinel HOME)
         if: matrix.os == 'ubuntu-latest'
-        run: HOME="$SENTINEL_HOME" XDG_STATE_HOME="$SENTINEL_STATE" XDG_CONFIG_HOME="$SENTINEL_CONFIG" go test -race -timeout 20m ./...
+        run: umask 0002 && HOME="$SENTINEL_HOME" XDG_STATE_HOME="$SENTINEL_STATE" XDG_CONFIG_HOME="$SENTINEL_CONFIG" go test -race -timeout 20m ./...
 
       # Record what the checkout looks like before the functional suite runs, so
       # the check after it can prove the suite left it alone. rev-parse rather
@@ -346,7 +355,7 @@ jobs:
   # internal/cli. Each shard prints what it ran out of the total.
   macos-unit:
     name: Test (macOS unit, ${{ matrix.part }})
-    if: github.event_name == 'push' || github.event.pull_request.draft == false
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
     runs-on: macos-latest
     strategy:
       fail-fast: false
@@ -414,7 +423,7 @@ jobs:
   # seconds.
   macos-functional:
     name: Test (macOS functional, ${{ matrix.shard }} of 4)
-    if: github.event_name == 'push' || github.event.pull_request.draft == false
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
     runs-on: macos-latest
     strategy:
       fail-fast: false
