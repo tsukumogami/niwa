@@ -241,7 +241,10 @@ func TestRetaskObserveHookRefusals(t *testing.T) {
 			ledgerAtPreDeliver = len(ledgerOf(t, rf.root, resumeTestSessionID))
 			return nil
 		}
-		c.PostCommit = func(context.Context, workerSnapshot, retaskResult) error { order = append(order, "PostCommit"); return nil }
+		c.PostCommit = func(context.Context, workerSnapshot, retaskResult) error {
+			order = append(order, "PostCommit")
+			return nil
+		}
 		if _, err := retaskCore(context.Background(), observeView(t, rf), c); err != nil {
 			t.Fatalf("core: %v", err)
 		}
