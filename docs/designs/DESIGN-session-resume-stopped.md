@@ -569,7 +569,48 @@ reconcile step, with per-OS tests of the files written and removed.
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+**Files other programs write.** The observer reads transcript error lines,
+the runner's job record, the daemon log, `/proc/stat`, and niwa's own stop
+notes. A value in any of them could steer a decision, such as a crafted
+reset time or a queued count. Anything that can write those files already
+runs as the user, so the risk is low. The readers decode only named
+numeric fields and closed words. Any other shape is unreadable, and an
+unreadable value never leads to an act. A reset time more than 8 days out
+is ignored, and no free text is decoded. Recorded-stop files are read only
+by `niwa observe capture` and the replay tests, never by the live pass.
+
+**Putting a turn into an unwatched session.** Acting wakes or relaunches a
+session that may run with `bypassPermissions`, and gives it a turn nobody
+watches. Nothing acts on an unarmed host, in a record-only build, or for a
+session that is interactive, held, in a unit marked over, or stopped on
+purpose according to niwa's record. A session never comes back with
+options that differ from its launch record: where a hand-run resume would
+downgrade to a stricter permission mode, the observer refuses instead.
+The wake message approves and answers nothing, and the 3-attempt,
+6-wakes-a-day and 12-acts-an-hour limits bound a loop. The remaining risk
+is a wrong cause. A session a person stopped with the runner's own stop
+command, rather than with `niwa stop`, is `cause-unknown` and left alone,
+so a wrong cause can bring back only a stop the observer read as a limit,
+a failed request, a crash or a restart.
+
+**The login item.** Start-at-login writes a user service file on Linux or
+a launch agent on macOS. It needs no root and no `systemctl` or
+`launchctl` call. The item runs the absolute niwa path recorded when it
+was written; every niwa command rewrites it when the path changes, and
+`niwa observe at-login off` removes it. The remaining risk is that a
+different binary placed at that path runs at login, the same exposure as
+a command in a shell profile. The setting is off by default.
+
+**Data in the record.** Decision lines and recorded stops hold only closed
+words, numbers and times. `niwa observe capture` replaces session and
+instance ids with stand-ins. A test puts a marker string in every text
+field of a recorded stop and checks that no line written for it contains
+the marker. The login item holds no secret and no environment beyond the
+binary path.
+
+**Dependencies.** None are added: `golang.org/x/sys` is already a
+dependency, and nothing is downloaded or run beyond the runner commands
+niwa already runs.
 
 ## Consequences
 
