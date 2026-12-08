@@ -406,7 +406,8 @@ The observer keeps what it has to remember across its own restarts under
 `~/.niwa/observer/unstick/`, a directory only its owner can reach. Each
 session it decides for has a file named for its id (schema
 `niwa.observe.unstick/v1`): the dialog it stands on and `first_seen`, the
-time of the first pass that saw it there, with the attempt count, the latest
+time of the first pass that saw it there, `last_dialog`, the time of the
+latest pass that saw it on any dialog, with the attempt count, the latest
 attempt's time, the times of its delivered wakes in the last 24 hours and
 the start of an act still in flight. The dialog's wait is measured from
 `first_seen` against the pass's clock, so an observer stopped and started
@@ -518,6 +519,21 @@ writes the act's decision line:
 
 After a stop, the dialog the act was for is forgotten: a dialog the session
 stands on later waits its own ten minutes.
+
+**When the attempt count goes back to zero.** A session's count returns to
+zero when a person was active in it after its latest attempt, when a pass
+after that attempt records it as a turn that ended with nothing waiting on a
+person, or when 30 minutes have passed since that attempt with no pass
+recording it on a dialog. A pass that records it as working right after a
+wake changes nothing, so a worker that comes back to the same prompt after
+every wake still reaches 3 attempts and is left alone. Only the count goes
+back: the delivered wakes and the host's acts stay, so the daily and host
+limits hold whatever the count is.
+
+**A state that can't be read when the outcome comes.** The outcome waits:
+no decision line is written, the session keeps its act's place, and the
+first pass that can read the state settles it. The act's `in_flight` is
+never left behind to be read as an outcome a restart lost.
 
 **An observer that restarts mid-act.** An `in_flight` with no act behind it
 is an act a restart lost. When the session reads as stopped, it is owed a

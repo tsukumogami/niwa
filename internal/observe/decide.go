@@ -82,6 +82,10 @@ const (
 	PersonWindow = 30 * time.Minute
 	// MaxAttempts is the attempt count at which a session is left alone.
 	MaxAttempts = 3
+	// AttemptLapse is how long after its latest attempt, with no pass
+	// classing it as standing on a dialog, a session's attempt count goes
+	// back to zero.
+	AttemptLapse = 30 * time.Minute
 	// DailyWakes is the most delivered wakes a session gets in DailyWindow,
 	// whatever its attempt count resets to.
 	DailyWakes  = 6

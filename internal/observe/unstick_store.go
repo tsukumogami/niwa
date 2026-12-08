@@ -29,8 +29,11 @@ const unstickMax = 64 << 10
 
 // UnstickState is one session's kept state. Class is the dialog the session
 // stands on and FirstSeen the time of the first pass that classed it there;
-// both are empty when it stands on none. Attempts is how many delivered wakes
-// count against the session, and LastAttempt the time of the latest. Wakes
+// both are empty when it stands on none. LastDialog is the time of the latest
+// pass that classed it as standing on a dialog, which no dialog's end clears.
+// Attempts is how many delivered wakes count against the session, and
+// LastAttempt the time of the latest; the count goes back to zero as
+// resetAttempts says, and LastAttempt stays. Wakes
 // are the times of its delivered wakes in the last DailyWindow, which no
 // reset of the count clears. InFlight is the start of an act whose outcome
 // isn't drained yet, zero when none is. PendingWake is set while the session
@@ -39,6 +42,7 @@ type UnstickState struct {
 	Schema      string       `json:"schema"`
 	Class       Class        `json:"class,omitempty"`
 	FirstSeen   time.Time    `json:"first_seen,omitzero"`
+	LastDialog  time.Time    `json:"last_dialog,omitzero"`
 	Attempts    int          `json:"attempts"`
 	LastAttempt time.Time    `json:"last_attempt,omitzero"`
 	Wakes       []time.Time  `json:"wakes,omitempty"`
@@ -121,6 +125,7 @@ func WriteUnstickState(home, sessionID string, st UnstickState) error {
 	}
 	st.Schema = UnstickSchema
 	st.FirstSeen = st.FirstSeen.UTC()
+	st.LastDialog = st.LastDialog.UTC()
 	st.LastAttempt = st.LastAttempt.UTC()
 	st.InFlight = st.InFlight.UTC()
 	if st.PendingWake != nil {
@@ -201,14 +206,46 @@ func RemoveUnstickState(home, sessionID string) error {
 
 // onDialog is the state after a pass classes the session as standing on
 // class at now: the same dialog keeps its first-seen time, and a new one, or
-// one the state has no time for, starts it at now.
+// one the state has no time for, starts it at now. Either way now is the
+// latest dialog pass.
 func (st UnstickState) onDialog(class Class, now time.Time) UnstickState {
 	if st.Class != class || st.FirstSeen.IsZero() {
 		st.Class = class
 		st.FirstSeen = now
 	}
+	st.LastDialog = now
 	st.Updated = now
 	return st
+}
+
+// resetAttempts puts the attempt count back at zero, as the PRD's R8 says,
+// for a pass at now after the latest attempt: one that classes the session
+// as a turn that ended with nothing waiting on a person (endedFree), or one
+// AttemptLapse or more after the latest attempt with no pass since classing
+// the session as standing on a dialog. It runs before the pass's own dialog
+// is noted, so that pass doesn't count. A pass classing the session as
+// working resets nothing, so a worker that returns to the same prompt after
+// every wake reaches the limit. Only the count goes: the wakes and the
+// host's acts keep counting toward their limits. It reports whether the
+// count changed.
+func (st *UnstickState) resetAttempts(endedFree bool, now time.Time) bool {
+	if st.Attempts == 0 || !now.After(st.LastAttempt) {
+		return false
+	}
+	if !endedFree && (now.Sub(st.LastAttempt) < AttemptLapse || st.LastDialog.After(st.LastAttempt)) {
+		return false
+	}
+	st.Attempts = 0
+	return true
+}
+
+// resetAttemptsOnActivity puts the attempt count back at zero when a person
+// was active in the session after its latest attempt (R8). An activity time
+// that couldn't be read resets nothing.
+func (st *UnstickState) resetAttemptsOnActivity(activity Fact[time.Time]) {
+	if st.Attempts > 0 && activity.OK && activity.Value.After(st.LastAttempt) {
+		st.Attempts = 0
+	}
 }
 
 // offDialog is the state after a pass classes the session as standing on no

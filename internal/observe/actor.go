@@ -181,6 +181,17 @@ func (a *actor) drain() []actOutcome {
 	return out
 }
 
+// retain puts back an outcome the pass couldn't settle, holding its
+// session's slot again, so a later pass drains it and no pass reads the
+// session's in_flight as an act a restart lost. It signals nothing: the next
+// pass takes it in its own time.
+func (a *actor) retain(o actOutcome) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.held[o.m.SessionID] = true
+	a.outcomes = append(a.outcomes, o)
+}
+
 // readyChan is the channel that signals a waiting outcome; nil, which never
 // signals, without an actor.
 func (a *actor) readyChan() <-chan struct{} {
@@ -276,12 +287,18 @@ func (w *Watcher) finishPending(m Marker, class Class, st *UnstickState, host **
 }
 
 // settleActs drains the acts that ended since the last pass, writes what each
-// left into its session's state, and returns a decision line for each. ledger
-// missing is true when a delivered wake found no observe entry in its
-// session's ledger, or the ledger couldn't be read.
+// left into its session's state, and returns a decision line for each. An
+// outcome whose session's state can't be read is put back on the actor,
+// with no line, to be settled on a later pass. ledgerMissing is true when a
+// delivered wake found no observe entry in its session's ledger, or the
+// ledger couldn't be read.
 func (w *Watcher) settleActs(now time.Time) (lines []any, ledgerMissing bool) {
 	for _, o := range w.actor.drain() {
-		line, ledgered := w.settleAct(o, now)
+		line, ledgered, ok := w.settleAct(o, now)
+		if !ok {
+			w.actor.retain(o)
+			continue
+		}
 		lines = append(lines, line)
 		if !ledgered {
 			ledgerMissing = true
@@ -302,18 +319,21 @@ func (w *Watcher) settleActs(now time.Time) (lines []any, ledgerMissing bool) {
 // owed one: a pending wake with the stop's time and turn id, or, when retask
 // stopped before it noted them, the act's start and the transcript's last
 // turn id. A wake-stale refusal drops the pending wake. Once the session was
-// stopped, the dialog and its first-seen time are dropped.
-func (w *Watcher) settleAct(o actOutcome, now time.Time) (DecisionLine, bool) {
+// stopped, the dialog and its first-seen time are dropped. A state that
+// can't be read settles nothing: ok is false, and the outcome waits for a
+// pass that can read it, since writing no state would leave in_flight set
+// with nothing behind it.
+func (w *Watcher) settleAct(o actOutcome, now time.Time) (line DecisionLine, ledgered, ok bool) {
 	m, res := o.m, o.res
-	line := DecisionLine{T: now, Kind: kindDecision, Session: m.SessionID, Class: o.req.Class, Outcome: res.State}
+	line = DecisionLine{T: now, Kind: kindDecision, Session: m.SessionID, Class: o.req.Class, Outcome: res.State}
 	st, err := ReadUnstickState(w.cfg.Home, m.SessionID)
-	stateOK := err == nil
-	if !stateOK {
-		w.reportOnce(fmt.Sprintf("the unstick state of session %s couldn't be read to record an act's outcome: %v", m.SessionID, err))
+	if err != nil {
+		w.reportOnce(fmt.Sprintf("the unstick state of session %s couldn't be read to record an act's outcome, which waits for a later pass: %v", m.SessionID, err))
+		return line, true, false
 	}
 	st.InFlight = time.Time{}
 	delivered := res.State == OutcomeDelivered
-	ledgered := true
+	ledgered = true
 	switch {
 	case delivered:
 		line.Decision, line.Reason = DecisionAct, WhyNobodyThere
@@ -347,11 +367,9 @@ func (w *Watcher) settleAct(o actOutcome, now time.Time) (DecisionLine, bool) {
 		st.PendingWake = pw
 	}
 	line.Attempts = st.Attempts
-	if stateOK {
-		st.Updated = now
-		w.writeState(m, st)
-	}
-	return line, ledgered
+	st.Updated = now
+	w.writeState(m, st)
+	return line, ledgered, true
 }
 
 // refusalDecision is the decision a hook's reason word comes with in the

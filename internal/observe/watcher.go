@@ -358,7 +358,9 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	// stands on a dialog or is owed a wake.
 	var host *hostHistory
 	for i, m := range markers {
-		for _, d := range w.decide(m, next[m.SessionID].Class, questions[i], &host, canAct, now) {
+		r := next[m.SessionID]
+		endedFree := r.Class.State() == StateIdle && !r.WaitingOnPerson
+		for _, d := range w.decide(m, r.Class, endedFree, questions[i], &host, canAct, now) {
 			values = append(values, d)
 		}
 	}
@@ -406,13 +408,17 @@ func (w *Watcher) Pass(ctx context.Context) error {
 // still stopped (finishPending). A session standing on a dialog goes through
 // the decision table; the first pass on a dialog keeps its first-seen time,
 // and a pass on no dialog drops it. A can't tell pass leaves the state as it
-// is, since it doesn't say the dialog is gone. A state file that can't be
+// is, since it doesn't say the dialog is gone. The attempt count goes back
+// to zero first when the pass says so (resetAttempts; endedFree says the pass
+// classes the session as a turn that ended with nothing waiting on a
+// person), and for a dialog when a person was active since the latest
+// attempt. A state file that can't be
 // read is left untouched and a dialog's decision is cant-tell; one that can't
 // be written is reported, and the decision still stands on the time this
 // pass read. canAct says the host is armed and has an acting function; only
 // then is the table's last row act, which starts the act and writes no line
 // until its outcome is drained.
-func (w *Watcher) decide(m Marker, class Class, question bool, host **hostHistory, canAct bool, now time.Time) []DecisionLine {
+func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, host **hostHistory, canAct bool, now time.Time) []DecisionLine {
 	if w.actor.holds(m.SessionID) || class == ClassCantTell {
 		return nil
 	}
@@ -427,7 +433,7 @@ func (w *Watcher) decide(m Marker, class Class, question bool, host **hostHistor
 		return []DecisionLine{{T: now, Kind: kindDecision, Session: m.SessionID, Class: class, Decision: decision, Reason: reason}}
 	}
 	var lines []DecisionLine
-	changed := false
+	changed := st.resetAttempts(endedFree, now)
 	if !st.InFlight.IsZero() {
 		lines = append(lines, w.recoverLostAct(m, class, &st, now)...)
 		changed = true
@@ -449,6 +455,7 @@ func (w *Watcher) decide(m Marker, class Class, question bool, host **hostHistor
 	}
 	st = st.onDialog(class, now)
 	in := w.decideInput(m, class, question, w.hostFor(host), canAct, now)
+	st.resetAttemptsOnActivity(in.Facts.LastPersonActivity)
 	in.StateOK, in.FirstSeen = true, st.FirstSeen
 	in.Attempts, in.Wakes, in.InFlight = st.Attempts, st.Wakes, st.InFlight
 	decision, reason := Decide(in)
