@@ -155,7 +155,9 @@ type workerRefusal struct {
 }
 
 func (e *workerRefusal) Error() string {
-	if e.Verb == verbRetask && e.State != "" {
+	// Retask, and the two commands that read or set a session's facts, name
+	// the word in the line too, so a person sees the same word a program does.
+	if (e.Verb == verbRetask || e.Verb == verbSessions || e.Verb == modeSetCommand) && e.State != "" {
 		return fmt.Sprintf("niwa: error: cannot %s %q: %s: %s", e.Verb, e.Target, e.State, e.Detail)
 	}
 	return fmt.Sprintf("niwa: error: cannot %s %q: %s", e.Verb, e.Target, e.Detail)
@@ -338,6 +340,9 @@ func resolveWorkerAt(root string, wsConfig *config.WorkspaceConfig, verb, arg st
 			field = fe.field
 		}
 		return workerTarget{}, launchRecordRefusal(verb, arg, rec.DispatchID, field, err)
+	}
+	if err := checkRecordedSessionStateDir(rec); err != nil {
+		return workerTarget{}, launchRecordRefusal(verb, arg, rec.DispatchID, "session-state directory", err)
 	}
 	if err := checkRecordedEnvironmentDirs(verb, arg, rec); err != nil {
 		return workerTarget{}, err
@@ -603,7 +608,26 @@ func runResume(cmd *cobra.Command, args []string) error {
 		return refuse(resumeRefusal(verbResume, arg, "writing the session mapping: %v", err))
 	}
 
-	env := resumeEnv(os.Environ(), unset, rec.Env)
+	// A prompt goes into the transcript labelled like a person's typing, so
+	// it is recorded in the session-state ledger first, and a prompt that
+	// can't be recorded isn't sent. A resume with no prompt adds no turn and
+	// no entry.
+	if prompt != "" {
+		ctx := cmd.Context()
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		if err := workspace.AppendSessionLedger(ctx, root, rec.SessionID, "niwa resume", workspace.LedgerKindResume, time.Now()); err != nil {
+			unmap()
+			rollback()
+			if errors.Is(err, workspace.ErrSessionStateBusy) {
+				return refuse(workerRefuse(verbResume, arg, retaskConcurrency, "another niwa command held session %s's state lock, so the prompt couldn't be recorded and nothing was launched", rec.SessionID))
+			}
+			return refuse(resumeRefusal(verbResume, arg, "the prompt couldn't be recorded in session %s's state (%v), so nothing was launched", rec.SessionID, err))
+		}
+	}
+
+	env := resumeEnv(os.Environ(), unset, resumeRecordedEnv(root, rec.Env))
 	if err := resumeLaunchFunc(cmd.Context(), bin, argv, instancePath, env); err != nil {
 		unmap()
 		rollback()
@@ -620,6 +644,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// it. A capture that fails leaves the session mapped under the recorded
 	// id, since the worker was started either way.
 	recordedID := rec.SessionID
+	stateMoveFailed := false
 	sessionID := rec.SessionID
 	// shortID is the short id this resume's capture returned. A capture that
 	// fails leaves it empty, so the document leaves short_id out rather than
@@ -640,6 +665,21 @@ func runResume(cmd *cobra.Command, args []string) error {
 			fmt.Fprintf(stderr, "niwa: warning: could not update the session mapping for %s: %v\n", id, err)
 		} else if id != rec.SessionID {
 			_ = workspace.DeleteSessionMapping(root, rec.SessionID)
+			// The session's state file and hold follow it to the new id, so
+			// its mode, ledger and wait read the same under the id it now
+			// has and nothing is left under the old one. The worker is
+			// running either way, so a move that fails only warns.
+			ctx := cmd.Context()
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			if err := workspace.MoveSessionState(ctx, root, rec.SessionID, id, "niwa resume"); err != nil {
+				fmt.Fprintf(stderr, "niwa: warning: could not move session %s's state to %s: %v\n", rec.SessionID, id, err)
+				stateMoveFailed = true
+			}
+			if _, err := workspace.MoveHold(root, rec.SessionID, id); err != nil {
+				fmt.Fprintf(stderr, "niwa: warning: could not move session %s's hold to %s: %v\n", rec.SessionID, id, err)
+			}
 			rec.SessionID = id
 			if err := writeLaunchRecordFunc(root, rec); err != nil {
 				fmt.Fprintf(stderr, "niwa: warning: could not update the launch record %s: %v\n",
@@ -651,13 +691,24 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// A resume keeps the hold. It can be run by another session, and starting
 	// a session again says nothing about whether its question was answered, so
 	// the hold ends only when the session or a person lifts it. It is read
-	// under the id the resumed session ended up with, or under the recorded id
-	// when the hold was set before Claude Code reported a new one.
+	// under the id the resumed session ended up with, where a re-key moved
+	// it, or under the recorded id when that move failed.
 	hold := sessionHold(root, sessionID)
 	holdID := sessionID
 	if hold == nil && recordedID != sessionID {
 		hold = sessionHold(root, recordedID)
 		holdID = recordedID
+	}
+	// The checkpoint is saved only where the ledger is: when the state move
+	// failed, the ledger is still under the old id, and a refresh under the
+	// new one would read none and could save niwa's own resume prompt as a
+	// person's turn.
+	if !stateMoveFailed {
+		refreshCtx := cmd.Context()
+		if refreshCtx == nil {
+			refreshCtx = context.Background()
+		}
+		refreshActivityCheckpointByID(refreshCtx, root, sessionID, "resume", stderr)
 	}
 	if jsonOut {
 		doc := resumeDoc{

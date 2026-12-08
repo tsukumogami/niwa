@@ -98,39 +98,87 @@ func WriteHold(root, sessionID, reason string) (Hold, error) {
 		Reason:    reason,
 		SetAt:     time.Now().UTC().Truncate(time.Second),
 	}
+	if err := writeHoldFile(root, target, hold); err != nil {
+		return Hold{}, err
+	}
+	return hold, nil
+}
+
+// writeHoldFile writes hold to target, atomically, as a 0600 file in 0700
+// directories.
+func writeHoldFile(root, target string, hold Hold) error {
 	for _, dir := range []string{LaunchDir(root), HoldDir(root)} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return Hold{}, fmt.Errorf("creating the hold store: %w", err)
+			return fmt.Errorf("creating the hold store: %w", err)
 		}
 		if err := os.Chmod(dir, 0o700); err != nil {
-			return Hold{}, fmt.Errorf("securing the hold store: %w", err)
+			return fmt.Errorf("securing the hold store: %w", err)
 		}
 	}
 	data, err := json.MarshalIndent(hold, "", "  ")
 	if err != nil {
-		return Hold{}, fmt.Errorf("encoding the hold: %w", err)
+		return fmt.Errorf("encoding the hold: %w", err)
 	}
-	tmp, err := os.CreateTemp(HoldDir(root), sessionID+".*.tmp")
+	tmp, err := os.CreateTemp(HoldDir(root), hold.SessionID+".*.tmp")
 	if err != nil {
-		return Hold{}, fmt.Errorf("writing the hold: %w", err)
+		return fmt.Errorf("writing the hold: %w", err)
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
 	if err := tmp.Chmod(0o600); err != nil {
 		tmp.Close()
-		return Hold{}, fmt.Errorf("writing the hold: %w", err)
+		return fmt.Errorf("writing the hold: %w", err)
 	}
 	if _, err := tmp.Write(data); err != nil {
 		tmp.Close()
-		return Hold{}, fmt.Errorf("writing the hold: %w", err)
+		return fmt.Errorf("writing the hold: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
-		return Hold{}, fmt.Errorf("writing the hold: %w", err)
+		return fmt.Errorf("writing the hold: %w", err)
 	}
 	if err := os.Rename(tmpName, target); err != nil {
-		return Hold{}, fmt.Errorf("finalizing the hold: %w", err)
+		return fmt.Errorf("finalizing the hold: %w", err)
 	}
-	return hold, nil
+	return nil
+}
+
+// MoveHold moves fromID's hold to toID, for a resume that Claude Code
+// reported under a new session id, keeping its reason and set time, and
+// reports whether there was one to move. A session with no hold gets false
+// and nil. A hold under fromID that fails its strict read is left where it
+// is, with an error, and so is everything when anything already sits at
+// toID's path: the move never overwrites.
+func MoveHold(root, fromID, toID string) (bool, error) {
+	if _, err := holdPath(root, fromID); err != nil {
+		return false, err
+	}
+	target, err := holdPath(root, toID)
+	if err != nil {
+		return false, err
+	}
+	if fromID == toID {
+		return false, nil
+	}
+	hold, err := ReadHold(root, fromID)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("session %s's hold can't be read, so it wasn't moved: %w", fromID, err)
+	}
+	if _, err := os.Lstat(target); err == nil {
+		return false, fmt.Errorf("session %s already has a hold, so session %s's wasn't moved onto it", toID, fromID)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+	hold.SessionID = toID
+	if err := writeHoldFile(root, target, hold); err != nil {
+		return false, err
+	}
+	if _, err := RemoveHold(root, fromID); err != nil {
+		return false, fmt.Errorf("removing session %s's hold after moving it: %w", fromID, err)
+	}
+	return true, nil
 }
 
 // ReadHold reads the hold for sessionID the way a reader about to act on it

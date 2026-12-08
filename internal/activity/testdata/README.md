@@ -1,0 +1,44 @@
+# Transcript label fixtures
+
+These fixtures carry the origin labels Claude Code writes on transcript
+entries, copied from live sessions in December 2026 (Claude Code 2.1.300 to
+2.1.332). Only the label fields and the shape of each entry were kept; every
+message body, peer name and path was replaced with a placeholder.
+
+How they were captured: the label fields (`type`, `isSidechain`,
+`turnOrigin`, `promptSource`, `origin.kind`, `isMeta`, `wakeupSource`,
+`sessionKind`) of every user entry in about 2,000 local transcripts were
+projected with `jq` and tallied, without reading any message text.
+`permission.jsonl` was captured the same way in December 2026 (below).
+
+## What the labels show
+
+| Fixture | Source of the turn | Labels | A person's? |
+|---------|--------------------|--------|-------------|
+| all | the dispatch prompt (`claude --bg -- <prompt>`) | `turnOrigin: human`, `promptSource: typed`, `origin.kind: human` | no: it's the opening turn |
+| `typed.jsonl` | a person typing, including an accepted suggestion and a queued prompt | `turnOrigin: human`, `promptSource` `typed`, `suggestion_accepted` or `queued` | yes |
+| `remote-control.jsonl` | typing through Remote Control, in a session with `bridge-session` entries | `turnOrigin: human`, `promptSource: typed`, `origin.kind: human` | yes |
+| `self-wake.jsonl` | a keep-alive self-wake | `turnOrigin: scheduled`, with `wakeupSource` `schedule_wakeup` or `loop_wakeup` on older builds and no other label on 2.1.332 | no |
+| `origins.jsonl` | another session, a task notification, the harness, the SDK, a sidechain, a tool result | `peer`, `task_notification` (or only `origin.kind: task-notification`), `system`, `sdk`, `isSidechain: true`, no labels | no |
+| `permission.jsonl` | the tool result that follows a permission prompt | no origin labels; `permissionDecision.source` is `user_temporary` (a person approved, `grantScope: once`) or `user_reject` (a person refused) when a person answered, and `config` (a setting, the permission mode or the classifier) or `hook` (a PreToolUse hook) otherwise | yes for a `user_` source, as activity, never as a typed turn |
+
+A self-wake never carries `turnOrigin: human`, so `turnOrigin` alone tells it
+from typing. Remote Control typing carries exactly the labels local typing
+does: every human-labelled turn found right after a bridge sequence advance
+read `human`/`typed`/`human`, so it counts as a person's.
+
+`permission.jsonl` came from a second tally, of the `permissionDecision`
+member's `source`, `decision`, `grantScope` and `reasonType` on every entry
+that carries one, across about 30 days of local transcripts (Claude Code
+2.1.312 to 2.1.337). Every entry with a `user_` source was a main-chain or
+sidechain tool result with no origin label. Of roughly 103,000 decisions, 127
+were `user_temporary` and 13 `user_reject`; the rest were `config` or `hook`.
+No `user_` source was seen on any other kind of entry.
+
+## Delay between a wake and its transcript entry
+
+Across 32 sessions started with `niwa dispatch`, the opening turn's
+`timestamp` landed between 0.6 and 6.0 seconds after the launch record's
+`written_at` (most between 5.1 and 6.0 seconds). The ledger's 120-second
+claiming window covers that with a wide margin. `--resume` wakes weren't
+timed separately: no record holds the time of a past retask or resume.

@@ -1032,7 +1032,12 @@ instance with the recorded `--permission-mode`, `--name=`, `--model=` and
 `--settings`, the recorded environment, and `--` before the prompt when one is
 given. It prints the session id and the permission mode it launched with. If
 Claude Code reports the conversation under a new id, the mapping and the
-launch record follow it.
+launch record follow it, and so do the session's state file (its mode and
+prompt ledger) and its hold, so `niwa mode set` and `niwa wait clear` work on
+the new id and nothing is left under the old one. A move that can't be made
+(a file already under the new id, a lock another writer holds, an old file
+that can't be read) only warns on standard error; the resume itself still
+succeeds. `niwa stop` leaves the state file and the hold alone.
 
 The permission mode is never more permissive than current policy. Resume
 works out the mode a new dispatch into the instance would get with no flag
@@ -1370,7 +1375,13 @@ The hold ends when one of these happens:
   This form refuses when `CLAUDE_CODE_SESSION_ID` is set, so a session doesn't
   clear another's hold by mistake. Run it from outside any session. It also
   removes a hold record niwa can't read;
-- reaping or destroying the session removes the session and its hold.
+- reaping or destroying the session removes the session and its hold, along
+  with its state file, so a later `niwa mode set` naming it is refused with
+  `not-dispatched` and a resume of its launch record starts from the
+  dispatched mode.
+
+A resume that brings the session back under a new id moves the hold to that
+id rather than ending it.
 
 Both forms take `--json` and print a `niwa.wait/v1` document. They refuse with
 these words, stable for scripts:

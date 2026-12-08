@@ -173,10 +173,14 @@ func (rf *retaskFixture) storeBytes(t *testing.T) map[string][]byte {
 	// The stop notes are left out: a run that stops a worker writes one
 	// before the stop, which is the record of that stop, not a change to
 	// the session or launch records. Tests of the note read it directly.
+	// The session-state store is left out for the same reason: a wake
+	// appends its ledger entry there before it is sent, which is the record
+	// of that wake. retask_ledger_test.go reads it directly.
 	notes := workspace.StopNoteDir(rf.root)
+	state := workspace.SessionStateDir(rf.root)
 	for _, dir := range []string{filepath.Join(rf.root, workspace.StateDir, "sessions"), workspace.LaunchDir(rf.root)} {
 		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-			if err == nil && d.IsDir() && p == notes {
+			if err == nil && d.IsDir() && (p == notes || p == state) {
 				return filepath.SkipDir
 			}
 			if err != nil || d.IsDir() {

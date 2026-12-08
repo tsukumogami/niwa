@@ -103,7 +103,8 @@ The exit code is the same either way.
 
 ## Naming a session and a workspace
 
-`niwa stop` and `niwa cleanup` take one target. It names a session in the
+`niwa stop` and `niwa cleanup` take one target, and so do `niwa sessions
+<target>` and `niwa mode set --session <target>`. It names a session in the
 workspace by any of six identifiers, matched exactly and never by prefix: the
 instance name, the instance's full path, the session id, the session name, the
 short id or the dispatch id. A target that names nothing refuses with
@@ -123,7 +124,7 @@ and for a root in another row state the refusal's `detail` names the
 registered root, with symlinks resolved, and the row state. A root
 `--workspace` names that was left mid-refresh is reported, not restored.
 
-Without `--workspace`, both commands act on the workspace the working
+Without `--workspace`, these commands act on the workspace the working
 directory is in. Run from a folder that isn't in any workspace, they refuse
 with `not-in-workspace`, the word `niwa workspace check` gives for such a
 folder, and the human line says to run the command from within a workspace or
@@ -149,14 +150,15 @@ Each kind carries its own version, so a change to one never moves another.
 | `niwa.cleanup/v1` | `niwa cleanup --json` |
 | `niwa.workspace.list/v1` | `niwa workspace list --json` |
 | `niwa.session.list/v1` | `niwa sessions --json` |
+| `niwa.session.facts/v1` | `niwa sessions <target> --json` |
 | `niwa.workspace.check/v1` | `niwa workspace check --json` |
 | `niwa.dispatch/v1` | `niwa dispatch --detach --json` |
 | `niwa.wait/v1` | `niwa wait set --json` and `niwa wait clear --json` |
+| `niwa.mode/v1` | `niwa mode set --json` |
 | `niwa.create.progress/v1` | `niwa workspace make --json` and `niwa workspace retry --json`, one per progress line before the result |
 | `niwa.workspace.make/v1` | `niwa workspace make --json`, as the stream's last line |
 | `niwa.workspace.retry/v1` | `niwa workspace retry --json`, as the stream's last line |
 | `niwa.refusal/v1` | Every command above, when it refuses |
-| `niwa.session.facts/v1` | Nothing yet; reserved (see below) |
 
 ### The session object
 
@@ -194,6 +196,13 @@ naming each call it declined, and the caller's prompt follows it unchanged. A
 retask that declines nothing sends the prompt byte for byte. The block takes at
 most 4096 bytes of the one argument the task travels in, so a prompt longer
 than 126975 bytes gives `usage`.
+
+Just before the wake, once every check has passed, a retask records it in the
+session's state ledger (see [The session-state
+file](#the-session-state-file)), so the turn the wake adds never reads as a
+person's in `niwa sessions`. A refusal before that point records nothing. When
+another writer holds the session's state lock for more than five seconds the
+retask refuses with `concurrency` and wakes nothing.
 
 Only a delivered retask prints it, in place of the `Retasked session` line,
 the `instance:` line and the re-entry hints. A refusal prints
@@ -235,7 +244,11 @@ that no longer passes the checks `niwa dispatch --environment` makes gives
 `environment-unusable`, before anything is restored or launched.
 An empty prompt, a prompt too long for one argument, a prompt holding a NUL
 byte and a wrong argument count give `usage`; run outside a workspace, resume
-gives `not-in-workspace`. Every other refusal, a held
+gives `not-in-workspace`. A resume with a prompt records it in the session's
+state ledger before the launch (see [The session-state
+file](#the-session-state-file)); when another writer holds the session's
+state lock for more than five seconds it gives `concurrency` and launches
+nothing. Every other refusal, a held
 instance lock, a running session and a failed restore or launch among them,
 gives `failed` with the message in `detail`, except that a failed launch's
 `detail` leaves out what the agent printed, which standard error still
@@ -269,6 +282,81 @@ it hands its question up instead.
 A refusal prints `niwa.refusal/v1`. A session id that isn't one, a missing
 `--workspace` or `--session` value and a flag error give `usage`; an error
 with no word of its own gives `failed`.
+
+### niwa.session.facts/v1
+
+| Field | Value |
+|---|---|
+| `schema` | `niwa.session.facts/v1` |
+| `session` | The session object, without `held_for_person`: the hold is `wait` here |
+| `mode` | The session's current mode. `value` is `interactive` or `auto`. `set_by` is `dispatch` while the mode is still the one the session was dispatched with, `person` or `agent` after a change, and `not-recorded` when the launch record holds no dispatch mode, which reads as `interactive` with a `reason`. `via` is there for a person's change: `outside` for `niwa mode set --session` run outside any session, `in-session-turn` for a switch to `interactive` the session made in a turn a person typed. `set_at` is when the mode was set (RFC 3339). When the session's state record is there but can't be read, `mode` is `{"unreadable": true}` and nothing else |
+| `wait` | `null` when the session has no hold. Otherwise the hold it set with `niwa wait set`, as `held_for_person` shows it: `reason` and `set_at`, or `unreadable` set to `true`. The wait record and the hold are one record under two names: it is `wait` here and `held_for_person` on the session object `niwa sessions`, `niwa stop`, `niwa retask` and `niwa resume` print, and `niwa wait clear` removes it from all of them |
+| `activity` | When a person was last active in the session: the latest prompt a person typed, or permission prompt a person answered. `state` is `at` (with `at`), `none`, or `unknown` with a `reason`: `no-transcript`, `agent-unsupported`, `beyond-read` or `ambiguous-claim`. niwa reads it from the labels Claude Code writes on each transcript entry, never the message text, and looks at no more than the transcript's last 8 MiB. The session's opening turn (the dispatch prompt), messages from other sessions, task notifications, keep-alive self-wakes and turns dated more than a minute ahead don't count. A permission answer counts when its `permissionDecision.source` begins with `user_` (`user_temporary` for an approval, `user_reject` for a refusal; Claude Code 2.1.312 to 2.1.337 write these); one decided by a setting, the permission mode, the classifier or a hook (`config`, `hook`) doesn't, nor does a subagent's. No ledger entry claims an answer, since niwa never answers a prompt, and an answer is never a turn a person typed for `niwa mode set`. `none` means niwa read the whole transcript and found no person's turn or answer, or that the activity checkpoint found none; `beyond-read` means the transcript is longer than the read, no person's turn sits in its tail, and no checkpoint saved inside the tail answers it ([the activity checkpoint](#the-session-state-file) carries a time past the read). A Codex session reads `agent-unsupported`, and a missing transcript, or one that isn't a regular file, reads `no-transcript`. The prompts niwa itself puts into the transcript (a retask, a watch continuation, a resume with a prompt) are recorded in the session's state ledger and never count; when one delivery's window holds more than one human-labelled turn and the latest uncounted turn is among them, the read can't tell niwa's from a person's and gives `ambiguous-claim`, as it does for any person's turn while the state file can't be read. [The session-state file](#the-session-state-file) has the claiming rule |
+
+`niwa sessions <target>` prints one session's facts; `--workspace` names the
+workspace, and without it the target is looked up in the workspace the
+working directory is in. The target takes the same six identifiers as
+`niwa stop`. Only a session `niwa dispatch` started has facts: any other, a
+`niwa watch` review session included, refuses with `not-dispatched`. The read
+takes no lock and writes nothing, and a state record it can't read never stops
+it. The text form shows the same facts and never prints the state record.
+
+A refusal prints `niwa.refusal/v1`, and `request` holds the target as you gave
+it. An unknown or ambiguous target gives `unknown-target` or
+`ambiguous-target`, and records that fail their checks give `invalid-record`.
+More than one target, and `--workspace` without a target, give `usage`.
+
+### niwa.mode/v1
+
+| Field | Value |
+|---|---|
+| `schema` | `niwa.mode/v1` |
+| `session` | The session whose mode was set |
+| `mode` | The mode now, `interactive` or `auto` |
+| `set_by` | Who set the mode now in force: `person` after a switch from outside or one to `interactive` in a turn a person typed, `agent` after a session switched itself to `auto`, or the earlier setter when nothing changed |
+| `via` | How a person's change arrived: `outside`, or `in-session-turn`; left out for the agent's |
+| `set_at` | When the mode now in force was set, RFC 3339 in UTC |
+| `changed` | `true` when the mode changed, `false` when the session was already in that mode, in which case `set_by` and `set_at` are the earlier ones |
+
+`niwa mode set <interactive|auto> --session <target>` switches a dispatched
+session's mode from outside any session; run inside a session, it switches
+that session's own mode (below). It writes only the session's state
+record, `.niwa-launch/session-state/<session-id>.json`, 0600 in a 0700
+directory: the launch record, the settings Claude Code saved with the job and
+`NIWA_DISPATCH_MODE` keep the mode the session was dispatched with, so
+`niwa retask` and `niwa resume` still accept it. The session isn't woken and
+nothing is added to its transcript. Nothing in niwa acts on the mode; it is a
+recorded fact. `via: outside` records how the call arrived, not who made it: a
+process that clears the session variable looks the same.
+
+Run inside a session (`CLAUDE_CODE_SESSION_ID` set), `niwa mode set
+<interactive|auto>` acts on that session, which `niwa dispatch` must have
+mapped, or it refuses with `unbound-session`. `--session` may name the same
+session by any form `niwa stop` accepts; naming another session refuses with
+`session-context` and changes neither. A switch to `auto` goes through in any
+turn and records `set_by: agent` with no `via`. A switch to `interactive` goes
+through only when the turn the call runs in was typed by a person: the latest
+prompt-bearing main-chain user turn in the session's transcript is
+human-labelled, isn't the opening turn (the dispatch prompt) and isn't claimed
+by the state ledger under [the claiming rule](#the-session-state-file). It
+then records `set_by: person` and `via: in-session-turn`. Otherwise it refuses
+with `person-turn-required` and the mode stays as it was: when a ledger entry
+(a retask, a watch continuation, a resume or an observe entry) claims the
+turn, when it sits in an ambiguous window, when it is the dispatch prompt, a
+keep-alive self-wake, a task notification or a message from another session,
+when the transcript is missing, can't be read, is longer than the 8 MiB read
+or is a Codex session's, or when the state record can't be read. A tool result
+or an answer to a permission prompt isn't a turn. A switch to the mode already
+in force answers `changed: false` under the same check. niwa reads the
+transcript's origin labels and times, never its message text, and reads the
+ledger and writes the mode under the state lock.
+
+A session `niwa dispatch` didn't start refuses with `not-dispatched`, and an
+unknown target with `unknown-target`; neither writes anything. A state record
+niwa can't read is set aside as `<session-id>.json.unreadable` and replaced.
+Another writer holding the session's state lock for more than five seconds
+gives `concurrency`. A mode other than `interactive` or `auto`, a missing
+`--session` outside a session and a flag error give `usage`.
 
 ### niwa.dispatch/v1
 
@@ -497,6 +585,8 @@ Each `sessions` row:
 | `exists` | Whether the session exists: `yes`, `no` or `unknown` |
 | `has_instance` | Whether the instance is still on disk. A session whose instance is gone is still listed, since resume can bring it back |
 | `created` | When the session record was written, RFC 3339 |
+| `mode` | Only on a row for a session `niwa dispatch` started: the same object as `mode` in [niwa.session.facts/v1](#niwasessionfactsv1) |
+| `activity` | Only on a row for a session `niwa dispatch` started: the same object as `activity` in niwa.session.facts/v1 |
 
 Rows come from session records. A launch record joined to one, by session id
 and then by dispatch id, only fills in identity the session record lacks, and
@@ -511,6 +601,16 @@ job entry that can't be read, is `unknown`, never `no`. A workspace whose
 session records can't be read is listed with the state `sessions-unreadable`,
 a warning goes to standard error, and the other workspaces are still listed
 with exit code 0.
+
+`mode` and `activity` are read exactly as `niwa sessions <target>` reads
+them, so for a dispatched session the row and the facts document agree. Every
+other row, a `niwa watch` review's included, has neither member. A state file
+that can't be read makes that row's `mode` unreadable and nothing else, and
+the listing still takes no lock. The text listing shows them in MODE and
+ACTIVE columns only when some row has them: MODE is the mode, `interactive
+(not recorded)` when dispatch recorded none, or `unreadable`; ACTIVE is the
+RFC 3339 time, `none` or `unknown`; a row without them shows a dash. Neither
+column prints a reason.
 
 ### niwa.workspace.check/v1
 
@@ -802,6 +902,124 @@ retask and stop leave out one that fails it. Ids niwa checks before it uses
 them (a dispatch id, a session id, a short id, an instance name) appear in
 `detail` as they do on standard error.
 
+## The session-state file
+
+niwa keeps one state file per dispatched session, and the format, the
+location and the claiming rule below are a stable contract for programs
+outside niwa: a session observer, or a question guard running inside the
+session.
+
+**Location.** `<workspace root>/.niwa-launch/session-state/<session id>.json`,
+a 0600 file in a 0700 directory, created the first time niwa has something to
+write. Every session `niwa dispatch` launches, and every session `niwa resume`
+relaunches, gets `NIWA_SESSION_STATE_DIR`, the directory's absolute path, in
+its environment (and in its settings env, for an agent that takes a settings
+document), so a program inside the session finds its own file as
+`$NIWA_SESSION_STATE_DIR/<its session id>.json`. A session dispatched before
+the variable existed gets it in its environment when it's resumed. An
+inherited value never reaches a launch: niwa removes it and sets its own.
+
+**A missing file or directory.** Nothing is created at dispatch, so a session
+nobody has switched and no program has prompted has no file, and often no
+`session-state` directory either. Read a missing file as the mode the session
+was dispatched with and an empty ledger. A missing directory, even a missing
+`.niwa-launch` above it, doesn't mean the value is stale: dispatch writes its
+launch record after the worker starts, and a failed write there is only a
+warning. A `NIWA_SESSION_STATE_DIR` is stale only when the directory two
+levels above it, the workspace root, no longer holds `.niwa/workspace.toml`;
+a session in a workspace that was moved keeps the old value until it's
+resumed.
+
+**Over the session's life.** `niwa stop` leaves the file alone, and a resume
+under the same session id, a resume that rebuilds a destroyed instance
+included, reads it as it was. When Claude Code reports a resumed session under
+a new id, `niwa resume` moves the file, and the session's hold with it, to the
+new id: the mode, its set time, the ledger and the activity checkpoint are
+unchanged, the prompted resume's own entry included, and nothing is left under
+the old id. The two moves are separate. Neither overwrites a file already
+under the new id; then, and when the state lock isn't taken or the old state
+file can't be read, resume warns on standard error and leaves that file where
+it was, and the other move still goes ahead. Afterwards nothing resolves the
+old id: the re-key rewrote the launch record and dropped the old session
+record, so a command naming it refuses with `unknown-target`. Reap and destroy
+remove the file and its lock file with the session's hold and stop note, so a
+later resume of the same launch record reads the dispatched mode, with no
+hold, an empty ledger and no checkpoint. Neither reads the mode, the hold or
+the activity to decide what to keep. The launch record outlives both so that
+resume can find the session, and a command other than resume that names a
+reaped or destroyed session finds its launch record but no session record
+written by dispatch, so it refuses with `not-dispatched`.
+
+**Schema.** A JSON object:
+
+| Field | Value |
+|---|---|
+| `schema` | `niwa.session-state/v1` |
+| `session_id` | The session the file is named for |
+| `mode` | Left out until someone switches the session's mode. Otherwise `value` (`interactive` or `auto`), `set_by` (`person` or `agent`), `via` (for a person's switch: `outside` or `in-session-turn`) and `set_at` (RFC 3339) |
+| `ledger` | Left out until a program records a prompt. Otherwise a list of `{"at", "kind"}` entries, oldest first: `at` is when the prompt was about to be put into the session's transcript (RFC 3339), and `kind` is `retask`, `watch-continue`, `resume` or `observe`. niwa keeps the newest 32 |
+| `checkpoint` | Left out until a niwa command saves one. Otherwise `last_person_at` (RFC 3339, left out when no person had been active), `scanned_size` (the transcript's size in bytes when it was read) and `at` (when it was saved, RFC 3339) |
+
+niwa writes `retask` for `niwa retask`, `watch-continue` for a `niwa watch`
+continuation and `resume` for `niwa resume` with a prompt. It never writes
+`observe`; that kind is for a program outside niwa that puts prompts of its own
+into a session, and niwa reads and claims it like the others. No entry holds
+the prompt's text. A file written before the ledger existed has no `ledger`
+member and still reads, and a mode switch leaves the ledger as it was.
+
+**Writing.** A writer takes the lock file beside the state file,
+`<session id>.lock`, with `flock`, reads the file, changes it and writes it
+back by temp file and rename, as a 0600 file. niwa waits at most five seconds
+for the lock, and a niwa command that can't take it refuses with
+`concurrency`. niwa records its entry before it sends the prompt, so a prompt
+it can't record is never sent. Readers take no lock. A file niwa can't read
+(wrong owner or mode, not a regular file, bad JSON, an unknown schema or
+`kind`) is set aside as `<session id>.json.unreadable` by the next niwa write.
+
+**Claiming.** Claude Code labels a prompt a program delivers exactly like a
+person's typing, so the ledger is how a reader tells them apart. Taking the
+entries oldest first, each one claims the first human-labelled turn dated at
+or after its `at` and no more than 120 seconds after it that no earlier entry
+claimed, one turn per entry, and a claimed turn isn't a person's. An entry
+whose window passed with no such turn claims nothing later. When one entry's
+window holds two or more human-labelled turns the reader can't tell which one
+was the program's, so `niwa sessions` reads the activity as `unknown` with
+`ambiguous-claim` whenever the latest unclaimed turn is one of them, rather
+than guess. A state file that is there but can't be read hides the ledger, so
+a turn that would have been a person's reads `unknown` with `ambiguous-claim`
+too, and `niwa mode set interactive` inside the session refuses with
+`person-turn-required`. A person's turn after every window, or before the delivery, is
+unaffected. The session's opening turn (the dispatch prompt) is never claimed
+or counted. A person's answer to a permission prompt isn't a turn, so no entry
+claims it, and it counts as activity even while the file can't be read; only
+a human-labelled turn later than the latest answer reads `ambiguous-claim`
+then.
+
+**The activity checkpoint.** niwa reads no more than a transcript's last
+8 MiB, so a person's turn that a long session pushes out of that tail would
+read `beyond-read`. The checkpoint carries it past the read. After its own
+change, each of `niwa mode set`, `niwa wait set`, `niwa wait clear`,
+`niwa stop`, `niwa retask` and `niwa resume` reads the transcript under the
+state lock, resolves the activity with the ledger and the checkpoint already
+saved, and saves the result as the checkpoint when it is a time or `none`; an
+`unknown` result leaves the saved one. Only a Claude session that
+`niwa dispatch` started gets one, and a resume whose state move failed saves
+none, since the ledger is still under the old id. Saving it never fails the command: a busy
+lock, an unreadable state file or a failed write is one warning line on
+standard error, and an unreadable file is left as it is rather than set aside,
+since reading past it would count niwa's own prompts as a person's. A
+checkpoint matching the saved one's `scanned_size` and `last_person_at`
+writes nothing.
+
+`niwa sessions` takes the activity in this order: a person's turn or answer
+in the tail it read, under the claiming rule, wins; otherwise, when the tail
+gives `beyond-read`, a checkpoint whose `scanned_size` lies inside the tail
+(at or after where the read began, at or before the transcript's size) gives
+its `last_person_at`, or `none` when it has none; otherwise the activity
+stays `beyond-read`. A checkpoint from before the tail, or one larger than
+the transcript, is ignored. `ambiguous-claim` is never replaced by a
+checkpoint.
+
 ## Reason words
 
 A refusal's `reason` is always one of these words. An error that has no word
@@ -810,9 +1028,10 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 
 | Word | Printed by | Meaning |
 |---|---|---|
-| `unknown-target` | retask, resume, stop, cleanup | No session in the workspace in scope matches the target exactly |
-| `ambiguous-target` | retask, resume, stop, cleanup | More than one session matches the target |
-| `invalid-record` | retask, resume, stop, cleanup | The launch record or the session record fails a check, or holds an id niwa won't pass to a command |
+| `unknown-target` | retask, resume, stop, cleanup, sessions, mode set | No session in the workspace in scope matches the target exactly. This includes a session's old id after `niwa resume` re-keyed it, since the re-key leaves nothing under the old id |
+| `ambiguous-target` | retask, resume, stop, cleanup, sessions, mode set | More than one session matches the target |
+| `not-dispatched` | sessions, mode set | The session wasn't started by `niwa dispatch`, such as a `niwa watch` review session, so it has no recorded mode or facts. A reaped or destroyed session gets this too: its launch record is kept for resume, but no session record written by dispatch is left |
+| `invalid-record` | retask, resume, stop, cleanup, sessions, mode set | The launch record or the session record fails a check, or holds an id niwa won't pass to a command |
 | `instance-gone` | retask | The instance directory is gone |
 | `instance-occupied` | retask, resume | Something other than the instance occupies its path |
 | `transcript-gone` | retask, resume | The session's transcript is gone |
@@ -823,7 +1042,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `policy-tightened` | retask, resume | The recorded permission mode is looser than the one current policy gives a new dispatch, or the current policy's mode can't be ordered against it |
 | `options-drift` | retask | The options Claude Code saved for the job differ from the launch record, or hold a --model retask can't carry into the wake |
 | `stray-session` | retask | Another session is rooted in the instance |
-| `concurrency` | retask, stop, cleanup | Another niwa command holds the instance's lock, or the platform has no file locking |
+| `concurrency` | retask, resume, stop, cleanup, mode set | Another niwa command holds the instance's lock or the session's state lock, or the platform has no file locking |
 | `agent-unsupported` | retask, resume, stop, cleanup | The session's agent declares no way to do what was asked, or isn't one niwa knows |
 | `build-forks` | retask | The Claude Code build is too old to continue a session in place, or can't be read |
 | `stop-failed` | retask, stop | `claude stop` failed |
@@ -841,11 +1060,12 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `removal-gate` | cleanup | The workspace's before-removal gate refused, or its setting couldn't be read |
 | `unpushed-work` | cleanup | The instance holds unpushed work; the refusal's `losses` lists it |
 | `cleanup-incomplete` | cleanup | A removal step failed partway through; the refusal's `records` says what happened to each record, and under `--discard-unpushed`, once the instance's removal has started, its `losses` names the work the scan found |
-| `workspace-unknown` | stop, cleanup, workspace retry | The workspace named with `--workspace` isn't in the registry, or its root isn't usable |
-| `unbound-session` | wait set, wait clear | `CLAUDE_CODE_SESSION_ID` is unset, malformed or names no session that niwa dispatch mapped |
+| `workspace-unknown` | stop, cleanup, workspace retry, sessions, mode set | The workspace named with `--workspace` isn't in the registry, or its root isn't usable |
+| `unbound-session` | wait set, wait clear, mode set | `CLAUDE_CODE_SESSION_ID` is unset, malformed or names no session that niwa dispatch mapped |
 | `has-dependants` | wait set | Sessions this one dispatched are still listed, so it hands its question up instead of holding |
 | `reason-invalid` | wait set | The hold's reason is empty, over 512 bytes, or holds a control, line-break or format character |
-| `session-context` | wait clear | `niwa wait clear --session` was run inside a session; it is for a person outside one |
+| `session-context` | wait clear, mode set | `niwa wait clear --session` was run inside a session, which only a person outside one may do, or `niwa mode set` inside a session named another session with `--session` |
+| `person-turn-required` | mode set | `niwa mode set interactive` was run inside a session in a turn niwa can't tell a person typed: the latest prompt is niwa's or an observer's, the dispatch prompt, a self-wake, a task notification or a message from another session, sits in an ambiguous window, or the transcript or the state record can't be read in full |
 | `detach-required` | dispatch | `--json` was given without `--detach`; dispatch created nothing |
 | `session-unknown` | dispatch | The worker was launched but niwa couldn't identify its session; the refusal's `session` names the dispatch id and the instance, which the rollback has already removed unless it said on standard error that it kept it |
 | `disk-floor` | dispatch | Free disk on the workspace's volume is under this machine's launch floor; dispatch created nothing |
@@ -955,11 +1175,3 @@ program must not parse it or branch on it. It's the last error line git
 printed, with the user information cut from every URL in it, escape sequences
 and format characters removed, and cut to 300 bytes. It's left out when that
 leaves nothing, or leaves a line that still holds a control character.
-
-## Reserved kinds
-
-One kind is named now so a later feature fits the same form. No command prints
-it yet.
-
-- `niwa.session.facts/v1` is reserved for a read of one session's facts. It
-  will be another document kind in the same form, `schema` first.

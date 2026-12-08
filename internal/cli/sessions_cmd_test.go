@@ -719,7 +719,8 @@ func TestSessionsUsage(t *testing.T) {
 	sessionsHome(t)
 	probeRegistry(t, "")
 	for _, args := range [][]string{
-		{"--json", "extra"},
+		{"--json", "one", "two"},
+		{"--json", "--workspace", "ws"},
 		{"--json", "--bogus"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
@@ -738,7 +739,7 @@ func TestSessionsUsage(t *testing.T) {
 	}
 
 	// Without --json nothing reaches standard output.
-	out, _, err := runSessionsCommand(t, "extra")
+	out, _, err := runSessionsCommand(t, "one", "two")
 	if wsExitCode(err) != 2 || out != "" {
 		t.Fatalf("exit %d, output %q", wsExitCode(err), out)
 	}

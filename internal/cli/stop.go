@@ -150,6 +150,7 @@ func stopCommand(ctx context.Context, out io.Writer, jsonOut bool, args []string
 	if err != nil {
 		return err
 	}
+	refreshActivityCheckpoint(ctx, c, os.Stderr)
 
 	session := sessionIdentity(c)
 	// A stop answers nothing, so a hold is reported and left where it is.

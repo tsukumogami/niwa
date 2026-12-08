@@ -384,8 +384,9 @@ func (wc *watchContinuation) postCommit(_ context.Context, _ workerSnapshot, r r
 		}
 		wc.rec = nr
 	case retaskRefused:
-		// Reached only when the final re-read refused after preWake wrote the
-		// marker: nothing was sent, so the marker alone is cleared. The
+		// Reached only when the final re-read, or the ledger entry after it,
+		// refused after preWake wrote the marker: nothing was sent, so the
+		// marker alone is cleared. The
 		// post-apply digest stays, since it matches the instance on disk.
 		if !wc.marked {
 			return nil
