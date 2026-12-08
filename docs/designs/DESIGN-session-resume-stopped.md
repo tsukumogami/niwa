@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Proposed
+status: Accepted
 problem: |
   The observer classes a stopped dispatched session from the listing, the
   job record, the transcript tail and the daemon log, and records whether
@@ -43,7 +43,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context and Problem Statement
 
