@@ -130,11 +130,12 @@ start-at-login; everyone else gets them back at their next niwa command.
   session with the launch options it was dispatched with (R13).
 - **Attempt**: one bring-back whose outcome is `delivered` (R16).
 - **Attempt count**: the number of attempts for one session and one
-  cause since that session last ended a turn or was last decided for a
-  different cause. A pass that classes the session's turn as ended resets
-  every count for that session to 0, and so does a stop with a different
-  cause for the counts of other causes. A stop that follows a bring-back
-  with no turn ending in between keeps the count.
+  cause. A pass that classes the session's turn as ended sets every count
+  for that session to 0. A stop whose cause differs from the cause of the
+  session's previous stop sets the counts of every cause except the new
+  one to 0, and keeps the new cause's count. A stop that follows a
+  bring-back with no turn ending in between, and has the same cause,
+  keeps the count.
 - **Pass**: one run of the observer, every 120 seconds.
 - **Acting on / off**: the per-host switch shared with the dialog-unstick
   work (niwa#696). On a host where acting is off, the observer records
@@ -174,9 +175,10 @@ start-at-login; everyone else gets them back at their next niwa command.
   classes as stopped for a reason other than finishing or being gone: the
   classes for a usage limit, a failed request, a dead process, retirement
   by the runner, a stop on purpose, and a stopped session it can't tell
-  about, plus the cause this feature adds for a host restart. A session
-  standing on a dialog belongs to the dialog-unstick work and gets no
-  decision here. A finished or gone session gets none, and neither does a
+  about, whichever of these the session's stop is attributed to by R10. A
+  session the current pass classes as standing on a dialog belongs to the
+  dialog-unstick work and gets no decision here; a stopped session that
+  last stood on a dialog does get one (`waiting-on-person`, R6). A finished or gone session gets none, and neither does a
   session that isn't a dispatched session.
 
 ### The decision
@@ -213,7 +215,7 @@ start-at-login; everyone else gets them back at their next niwa command.
   | Failed request a retry can fix (the runner's server or connection error kind) | `request-failed` | yes | at or after 5 minutes past first seen when the attempt count is 0, 15 minutes when it is 1, 45 minutes when it is 2 (`backing-off`) |
   | Failed request only a person can fix (an authentication failure, a request the model refused or the API rejected, an unknown error kind) | `needs-person` | no | |
   | Process died | `process-died` | yes | on the second consecutive pass that classes the stop, the first-seen pass being the first (`too-soon`) |
-  | Host restart (R10) | `host-restarted` | yes | on the first pass after the observer starts following the restart |
+  | Host restart (R10) | `host-restarted` | yes | on the first pass the observer makes after the boot time, with no wait |
   | Retired by the runner while idle, or idle at a host restart | `idle-retired` | yes, once work arrives (R9) | until work is queued for it (`no-work`) |
   | Retired by the runner, or stopped by a host restart, while standing on a dialog | `waiting-on-person` | no | |
   | Full context (R11) | `context-full` | no | |
@@ -333,9 +335,11 @@ start-at-login; everyone else gets them back at their next niwa command.
 ### Start at login
 
 - **R24.** niwa offers a setting that starts the observer when the person
-  logs in to the host. It is off by default. Turning it on installs a
-  per-user login item that starts the observer (a user service on Linux,
-  a user launch agent on macOS); turning it off removes that item; with it
+  logs in to the host. It is off by default. The setting is the
+  `[global] start_observer_at_login` key, `false` unless set; the design
+  names the command that sets it. Turning it on installs a per-user login
+  item that starts the observer (a user service on Linux, a user launch
+  agent on macOS); turning it off removes that item; with it
   off, niwa has no login item installed.
 - **R25.** With start-at-login off, after a host restart the observer
   starts at the next niwa command run on the host, through the restart
@@ -408,8 +412,10 @@ Bringing back:
       `request-failed` at 5; after one delivered attempt and a new stop
       with no turn ended, `backing-off` at 14 minutes and `act` at 15;
       after two, `backing-off` at 44 and `act` at 45.
-- [ ] Replay: an authentication failure stop and a refused-request stop
-      each give `leave` `needs-person` on every pass.
+- [ ] Replay: an authentication failure stop, a refused-request stop and
+      a stop with an error kind the rule doesn't know each give `leave`
+      `needs-person` on every pass; a failed-request stop whose error kind
+      can't be read gives `cant-tell` `cause-unknown`.
 - [ ] Fake: an idle-retired session whose job record shows a queued count
       of 0 gives `leave` `no-work`; when the fake sets the count to 1, the
       next pass gives `act` `idle-retired` and the fake logs one wake for
@@ -429,7 +435,10 @@ Host restart and start at login:
       recorded `idle-retired`, and one last seen on a dialog
       `waiting-on-person`.
 - [ ] The same boot time change with the observer's store kept across an
-      observer restart gives the same decisions.
+      observer restart gives the same decisions. With the boot time made
+      unreadable, or for a session first seen after the boot time, no
+      `host-restarted` cause is recorded and the cause comes from the
+      class.
 - [ ] On Linux, turning start-at-login on installs niwa's user service and
       enables it; turning it off removes it; a host that never turned it
       on has none. On macOS, the same holds for niwa's user launch agent.
