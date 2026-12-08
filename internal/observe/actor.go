@@ -22,12 +22,22 @@ import (
 // the act is for. Finish is set to finish a pending wake: the session is
 // already stopped, so nothing stops it again, and StoppedAt and TurnID are the
 // pending wake's stop time and turn, which the session must still be stopped
-// on.
+// on. StillArmed reports whether acting is still on for the host; the actor
+// checks it before the act starts, and the acting function must check it
+// again just before the stop and just before the wake, refusing with
+// WhyDisarmed when it says no. A nil StillArmed is never armed.
 type UnstickRequest struct {
-	Class     Class
-	Finish    bool
-	StoppedAt time.Time
-	TurnID    string
+	Class      Class
+	Finish     bool
+	StoppedAt  time.Time
+	TurnID     string
+	StillArmed func() bool `json:"-"`
+}
+
+// Armed reports whether r's StillArmed says acting is still on; with none
+// it isn't.
+func (r UnstickRequest) Armed() bool {
+	return r.StillArmed != nil && r.StillArmed()
 }
 
 // UnstickResult is what Config.Unstick reports. State is retask's state word,
@@ -117,7 +127,12 @@ func (a *actor) run(ctx context.Context) {
 			if !ok {
 				break
 			}
-			res := a.unstick(ctx, job.m, job.req)
+			// An act queued before acting was turned off on the host is
+			// dropped unrun, as a refusal naming disarmed.
+			res := UnstickResult{State: string(WhyDisarmed), Reason: string(WhyDisarmed)}
+			if job.req.Armed() {
+				res = a.unstick(ctx, job.m, job.req)
+			}
 			a.mu.Lock()
 			a.outcomes = append(a.outcomes, actOutcome{m: job.m, req: job.req, started: job.started, res: res, at: a.now().UTC()})
 			a.mu.Unlock()
@@ -209,21 +224,25 @@ func signal(ch chan struct{}) {
 	}
 }
 
-// startAct begins an act for m's session: it writes the session's in_flight
-// and appends the act to the host's history, both as of now, and then puts
-// the act on the actor's queue. A state that can't be written starts no act
-// and returns false; a host history that can't be written is reported, and
-// the act still starts.
+// startAct begins an act for m's session: it appends the act to the host's
+// history and writes the session's in_flight, both as of now, and then puts
+// the act on the actor's queue. A host history or a state that can't be
+// written starts no act and returns false. The history goes first, so a
+// failure between the two counts an act that never ran, never misses one
+// that did, and the hourly limit errs low.
 func (w *Watcher) startAct(m Marker, req UnstickRequest, st *UnstickState, host *hostHistory, now time.Time) bool {
+	acts := append(append([]time.Time(nil), host.acts...), now)
+	if err := WriteUnstickHost(w.cfg.Home, UnstickHost{Acts: acts}, now); err != nil {
+		w.reportOnce(err.Error())
+		return false
+	}
+	host.acts = acts
 	st.InFlight, st.Updated = now, now
 	if !w.writeState(m, *st) {
 		st.InFlight = time.Time{}
 		return false
 	}
-	host.acts = append(host.acts, now)
-	if err := WriteUnstickHost(w.cfg.Home, UnstickHost{Acts: host.acts}, now); err != nil {
-		w.reportOnce(err.Error())
-	}
+	req.StillArmed = w.stillArmed
 	w.actor.enqueue(m, req, now)
 	return true
 }
@@ -339,7 +358,13 @@ func (w *Watcher) settleAct(o actOutcome, now time.Time) (line DecisionLine, led
 		line.Decision, line.Reason = DecisionAct, WhyNobodyThere
 		st.Attempts++
 		st.LastAttempt = o.at
-		ledgered = w.wakeLedgered(m, o.started, now)
+		// The window runs to the act's end when that came after the pass
+		// began, so a wake that ended between the two still finds its entry.
+		end := now
+		if o.at.After(end) {
+			end = o.at
+		}
+		ledgered = w.wakeLedgered(m, o.started, end)
 	case res.Reason != "":
 		line.Reason = DecisionReason(res.Reason)
 		line.Decision = refusalDecision(line.Reason)

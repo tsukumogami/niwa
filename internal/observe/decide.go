@@ -245,5 +245,5 @@ var decisionReasons = []decisionReasonRow{
 	{WhyNobodyThere, DecisionWouldAct, "nothing above applies: `act` where acting is on, `would-act` where it's off"},
 	{WhyOutcomeLost, DecisionCantTell, "the observer restarted during an act and found the session running again, so the act's outcome is lost; no attempt is counted"},
 	{WhyWakeStale, DecisionCantTell, "a pending wake was cleared without a wake: the session is no longer stopped on the turn the stop recorded, its instance is gone, or the wake is 24 hours old"},
-	{WhyDisarmed, DecisionLeave, "the observer turned acting off on this host itself; the line names the condition that failed: one of the summary's four accuracy conditions, or `" + ConditionLedgerMissing + "` when a delivered wake found no observe entry in the delivery ledger or the ledger couldn't be read"},
+	{WhyDisarmed, DecisionLeave, "the observer turned acting off on this host itself; the line names the condition that failed: one of the summary's four accuracy conditions, or `" + ConditionLedgerMissing + "` when a delivered wake found no observe entry in the delivery ledger or the ledger couldn't be read; acting stays off until the marker is removed. On a session's line it is an act that acting being turned off (by the observer or by `niwa observe disarm`) refused before it stopped or woke the session"},
 }

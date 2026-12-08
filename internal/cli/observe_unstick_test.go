@@ -46,7 +46,7 @@ func TestObserverUnstickWakesAsTheObserver(t *testing.T) {
 	withFacts(t, autoFacts)
 	m := unstickMarker(rf)
 	before := time.Now()
-	res := observerUnstick(context.Background(), m, observe.UnstickRequest{Class: observe.ClassPermissionPrompt})
+	res := observerUnstick(context.Background(), m, observe.UnstickRequest{Class: observe.ClassPermissionPrompt, StillArmed: armedNow})
 	if res.State != observe.OutcomeDelivered || !res.Sent || !res.Stopped || res.Reason != "" {
 		t.Fatalf("result = %+v, want delivered after a stop", res)
 	}
@@ -97,7 +97,7 @@ func TestObserverUnstickRefusesOnTheFactsItReadsAgain(t *testing.T) {
 			rf := newRetaskFixture(t, permissionPrompt)
 			rf.writeTranscriptLines(t, promptLines()...)
 			withFacts(t, func() observe.SessionFacts { f := autoFacts(); tc.facts(&f); return f })
-			res := observerUnstick(context.Background(), unstickMarker(rf), observe.UnstickRequest{Class: tc.class})
+			res := observerUnstick(context.Background(), unstickMarker(rf), observe.UnstickRequest{Class: tc.class, StillArmed: armedNow})
 			if res.Reason != string(tc.want) || res.State != string(tc.want) || res.Sent || res.Stopped {
 				t.Fatalf("result = %+v, want a refusal with %s and no stop", res, tc.want)
 			}
@@ -125,9 +125,49 @@ func TestObserverUnstickRefusesAWakeAPersonTurnedUpFor(t *testing.T) {
 		}
 		return f
 	})
-	res := observerUnstick(context.Background(), unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt})
+	res := observerUnstick(context.Background(), unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, StillArmed: armedNow})
 	if res.Reason != string(observe.WhyPersonActive) || !res.Stopped || res.Sent || res.TurnID != "turn-2" {
 		t.Fatalf("result = %+v, want person-active after a stop, with its turn id", res)
+	}
+}
+
+// armedNow is a host that stays armed.
+func armedNow() bool { return true }
+
+// A host disarmed before the stop refuses the act with no stop and no wake;
+// one disarmed between the stop and the wake stops the session and doesn't
+// wake it. A request with no armed check is never armed.
+func TestObserverUnstickRefusesOnADisarmedHost(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		armed       func(reads int) bool
+		noCheck     bool
+		wantStopped bool
+	}{
+		{"before the stop", func(int) bool { return false }, false, false},
+		{"between the stop and the wake", func(reads int) bool { return reads == 1 }, false, true},
+		{"no armed check", nil, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rf := newRetaskFixture(t, permissionPrompt)
+			rf.writeTranscriptLines(t, promptLines()...)
+			withFacts(t, autoFacts)
+			req := observe.UnstickRequest{Class: observe.ClassPermissionPrompt}
+			if !tc.noCheck {
+				reads := 0
+				req.StillArmed = func() bool { reads++; return tc.armed(reads) }
+			}
+			res := observerUnstick(context.Background(), unstickMarker(rf), req)
+			if res.Reason != string(observe.WhyDisarmed) || res.Sent || res.Stopped != tc.wantStopped {
+				t.Fatalf("result = %+v, want disarmed with stopped=%v and no wake", res, tc.wantStopped)
+			}
+			if _, _, wakes := actionCount(rf.stubCalls(t)); wakes != 0 {
+				t.Errorf("a disarmed act made %d wake calls", wakes)
+			}
+			if got := ledgerOf(t, rf.root, resumeTestSessionID); len(got) != 0 {
+				t.Errorf("a disarmed act wrote the ledger: %+v", got)
+			}
+		})
 	}
 }
 
@@ -136,7 +176,7 @@ func TestObserverUnstickFinishesOnlyTheWakeItOwes(t *testing.T) {
 		rf := newRetaskFixture(t, stoppedWorker)
 		withFacts(t, autoFacts)
 		id := lastTurn(t, rf)
-		res := observerUnstick(context.Background(), unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, Finish: true, StoppedAt: time.Now(), TurnID: id})
+		res := observerUnstick(context.Background(), unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, StillArmed: armedNow, Finish: true, StoppedAt: time.Now(), TurnID: id})
 		if res.State != observe.OutcomeDelivered {
 			t.Fatalf("result = %+v, want delivered", res)
 		}
@@ -144,7 +184,7 @@ func TestObserverUnstickFinishesOnlyTheWakeItOwes(t *testing.T) {
 	t.Run("on a later turn", func(t *testing.T) {
 		rf := newRetaskFixture(t, stoppedWorker)
 		withFacts(t, autoFacts)
-		res := observerUnstick(context.Background(), unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, Finish: true, StoppedAt: time.Now(), TurnID: "an-older-turn"})
+		res := observerUnstick(context.Background(), unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, StillArmed: armedNow, Finish: true, StoppedAt: time.Now(), TurnID: "an-older-turn"})
 		if res.Reason != string(observe.WhyWakeStale) {
 			t.Fatalf("result = %+v, want wake-stale", res)
 		}
@@ -155,14 +195,14 @@ func TestObserverUnstickFinishesOnlyTheWakeItOwes(t *testing.T) {
 	t.Run("on a running session", func(t *testing.T) {
 		rf := newRetaskFixture(t, nil)
 		withFacts(t, autoFacts)
-		res := observerUnstick(context.Background(), unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, Finish: true, StoppedAt: time.Now(), TurnID: lastTurn(t, rf)})
+		res := observerUnstick(context.Background(), unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, StillArmed: armedNow, Finish: true, StoppedAt: time.Now(), TurnID: lastTurn(t, rf)})
 		if res.Reason != string(observe.WhyWakeStale) || res.Stopped {
 			t.Fatalf("result = %+v, want wake-stale with no stop", res)
 		}
 	})
 	t.Run("on a gone instance", func(t *testing.T) {
 		m := observe.Marker{SessionID: resumeTestSessionID, WorkspaceRoot: t.TempDir(), Instance: filepath.Join(t.TempDir(), "gone")}
-		res := observerUnstick(context.Background(), m, observe.UnstickRequest{Finish: true, TurnID: "x"})
+		res := observerUnstick(context.Background(), m, observe.UnstickRequest{Finish: true, TurnID: "x", StillArmed: armedNow})
 		if res.Reason != string(observe.WhyWakeStale) {
 			t.Fatalf("result = %+v, want wake-stale", res)
 		}

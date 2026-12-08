@@ -60,6 +60,11 @@ func observerUnstick(ctx context.Context, m observe.Marker, req observe.UnstickR
 		return observe.UnstickResult{State: retaskStateUnknown}
 	}
 	check := func(ctx context.Context, s workerSnapshot) error {
+		// Acting turned off on the host while this act waited or ran
+		// refuses it before the stop and before the wake.
+		if !req.Armed() {
+			return &retaskHookRefusal{Reason: string(observe.WhyDisarmed), Detail: "acting is off on this host"}
+		}
 		return observeFactsRefusal(observeFactsNow(m), req.Class, time.Now())
 	}
 	c := retaskCaller{

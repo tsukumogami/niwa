@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/filelock"
@@ -168,6 +169,24 @@ type Watcher struct {
 	// actor is the acting goroutine, nil until a pass on an armed host with
 	// an acting function starts it.
 	actor *actor
+	// ledgerLatch is set when a delivered wake found no observe entry in its
+	// ledger and stays set until the armed marker is removed: a pass that
+	// can't remove it keeps acting off and tries again on the next pass.
+	ledgerLatch bool
+	// canActNow is the last pass's canAct. An act checks it, with the armed
+	// marker, before it starts, before its stop and before its wake, so an
+	// act queued before acting was turned off never stops or wakes anyone.
+	canActNow atomic.Bool
+}
+
+// stillArmed reports whether an act may still go ahead: the last pass could
+// act and the armed marker still reads as armed.
+func (w *Watcher) stillArmed() bool {
+	if !w.canActNow.Load() {
+		return false
+	}
+	_, err := ReadArmed(w.cfg.Home)
+	return err == nil
 }
 
 // NewWatcher returns a watcher that has recorded nothing yet, so its first
@@ -334,13 +353,19 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	}
 	// The acts that ended since the last pass are drained before anything is
 	// decided, so every decision reads the state they left. A delivered wake
-	// the ledger doesn't show turns acting off on the host.
+	// the ledger doesn't show turns acting off on the host, and acting stays
+	// off, pass after pass, until the marker is gone.
 	settled, ledgerMissing := w.settleActs(now)
 	values = append(values, settled...)
 	if ledgerMissing {
+		w.ledgerLatch = true
+	}
+	latched := w.ledgerLatch
+	if latched {
 		if err := Disarm(w.cfg.Home); err != nil {
-			w.reportOnce(fmt.Sprintf("a delivered wake has no observe entry in its ledger, but acting couldn't be turned off: %v", err))
+			w.reportOnce(fmt.Sprintf("a delivered wake has no observe entry in its ledger, but acting couldn't be turned off: %v; acting stays off", err))
 		} else {
+			w.ledgerLatch = false
 			values = append(values, DecisionLine{T: now, Kind: kindDecision, Decision: DecisionLeave, Reason: WhyDisarmed, Condition: ConditionLedgerMissing})
 		}
 	}
@@ -350,7 +375,8 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	if disarmed != nil {
 		values = append(values, *disarmed)
 	}
-	canAct := armed && !ledgerMissing && w.cfg.Unstick != nil
+	canAct := armed && !latched && w.cfg.Unstick != nil
+	w.canActNow.Store(canAct)
 	if canAct && w.actor == nil {
 		w.actor = startActor(ctx, w.cfg.Unstick, w.cfg.Now)
 	}

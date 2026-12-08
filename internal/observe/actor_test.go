@@ -351,3 +351,94 @@ func TestADisarmedHostNeverCallsTheActingFunction(t *testing.T) {
 		t.Fatalf("decision lines = %v", l)
 	}
 }
+
+// A ledger-missing disarm that can't remove the marker keeps acting off,
+// pass after pass, and removes the marker once it can.
+func TestALedgerMissingDisarmThatFailsKeepsActingOff(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root removes the marker whatever the directory's mode")
+	}
+	h := newActHarness(t, delivered, func(Marker, time.Time, time.Time) (bool, bool) { return false, true })
+	pass(t, h.w)
+	h.waitAct(t)
+	dir := filepath.Dir(ArmedPath(h.home))
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	pass(t, h.w)
+	if !isArmed(h.home) || len(disarmedLines(t, h.home)) != 0 {
+		t.Fatal("the marker was removed through a read-only directory")
+	}
+	if h.w.stillArmed() {
+		t.Fatal("an act may go ahead after a ledger-missing wake")
+	}
+	// A new dialog on the still-armed marker isn't acted on.
+	if err := RemoveUnstickState(h.home, sessA); err != nil {
+		t.Fatal(err)
+	}
+	seedDialog(t, h.home, armAt, nil)
+	pass(t, h.w)
+	lines := decisionLines(t, h.home, sessA)
+	if l := lines[len(lines)-1]; l["decision"] != string(DecisionWouldAct) {
+		t.Fatalf("while the disarm is owed: %v", l)
+	}
+	if reqs := h.f.requests(); len(reqs) != 1 {
+		t.Fatalf("requests = %+v, want no act while the disarm is owed", reqs)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	pass(t, h.w)
+	if got := disarmedLines(t, h.home); isArmed(h.home) || len(got) != 1 || got[0]["condition"] != ConditionLedgerMissing {
+		t.Fatalf("after the directory is writable again: armed=%v, disarmed lines %v", isArmed(h.home), got)
+	}
+}
+
+// An act queued while the host was armed and taken after it was disarmed
+// never reaches the acting function: it ends as a disarmed refusal.
+func TestAQueuedActOnADisarmedHostNeverRuns(t *testing.T) {
+	called := false
+	a := startActor(context.Background(), func(context.Context, Marker, UnstickRequest) UnstickResult {
+		called = true
+		return UnstickResult{State: OutcomeDelivered, Sent: true}
+	}, time.Now)
+	for _, req := range []UnstickRequest{
+		{Class: ClassPermissionPrompt, StillArmed: func() bool { return false }},
+		{Class: ClassPermissionPrompt},
+	} {
+		a.enqueue(Marker{SessionID: sessA}, req, armAt)
+		select {
+		case <-a.readyChan():
+		case <-time.After(5 * time.Second):
+			t.Fatal("the act never finished")
+		}
+		out := a.drain()
+		if called || len(out) != 1 || out[0].res.Reason != string(WhyDisarmed) || out[0].res.Stopped || out[0].res.Sent {
+			t.Fatalf("called=%v outcomes=%+v, want one disarmed refusal and no call", called, out)
+		}
+	}
+}
+
+// The check an act carries follows the host: on while the last pass could
+// act and the marker reads armed, off once the marker is gone.
+func TestStillArmedFollowsTheMarker(t *testing.T) {
+	h := newActHarness(t, delivered, nil)
+	if h.w.stillArmed() {
+		t.Fatal("armed before any pass decided the host could act")
+	}
+	pass(t, h.w)
+	h.waitAct(t)
+	if !h.w.stillArmed() {
+		t.Fatal("not armed on an armed host")
+	}
+	if reqs := h.f.requests(); len(reqs) != 1 || !reqs[0].Armed() {
+		t.Fatalf("the act's request carries no armed check: %+v", reqs)
+	}
+	if err := Disarm(h.home); err != nil {
+		t.Fatal(err)
+	}
+	if h.w.stillArmed() {
+		t.Fatal("still armed after niwa observe disarm")
+	}
+}

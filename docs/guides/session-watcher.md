@@ -345,15 +345,16 @@ in acting, a host that isn't armed writes `would-act`; an armed host acts,
 and writes the line once the act has an outcome (see [Acting on an armed
 host](#acting-on-an-armed-host)). A decision line holds:
 
-- `session`: the session's id. A `disarmed` line, which is about the host,
-  has none.
-- `class`: the dialog it stands on, absent on a `disarmed` line.
+- `session`: the session's id. A `disarmed` line about the host has none;
+  one about an act that acting being turned off refused has the session's.
+- `class`: the dialog it stands on, absent on a `disarmed` line about the
+  host.
 - `decision` and `reason`: what the pass decided and why, from the tables
   below.
 - `attempts`: the session's attempt count after the decision.
 - `outcome`: on the line an act ends with, retask's outcome: `delivered`,
   the reason word of a refusal, `held-for-person` or retask's state word.
-- `condition`: on a `disarmed` line only, the condition that turned acting
+- `condition`: on a `disarmed` line about the host only, the condition that turned acting
   off (see [Turning acting on and off](#turning-acting-on-and-off)).
 
 `niwa observe log` prints decision lines after their pass's readings.
@@ -399,7 +400,7 @@ own state word instead of a word listed here.
 | `nobody-there` | `would-act` | nothing above applies: `act` where acting is on, `would-act` where it's off |
 | `outcome-lost` | `cant-tell` | the observer restarted during an act and found the session running again, so the act's outcome is lost; no attempt is counted |
 | `wake-stale` | `cant-tell` | a pending wake was cleared without a wake: the session is no longer stopped on the turn the stop recorded, its instance is gone, or the wake is 24 hours old |
-| `disarmed` | `leave` | the observer turned acting off on this host itself; the line names the condition that failed: one of the summary's four accuracy conditions, or `ledger-missing` when a delivered wake found no observe entry in the delivery ledger or the ledger couldn't be read |
+| `disarmed` | `leave` | the observer turned acting off on this host itself; the line names the condition that failed: one of the summary's four accuracy conditions, or `ledger-missing` when a delivered wake found no observe entry in the delivery ledger or the ledger couldn't be read; acting stays off until the marker is removed. On a session's line it is an act that acting being turned off (by the observer or by `niwa observe disarm`) refused before it stopped or woke the session |
 <!-- decision-reason-table:end -->
 
 The observer keeps what it has to remember across its own restarts under
@@ -492,7 +493,10 @@ session's facts once more and refuses with the table's own word when one no
 longer allows it: an unreadable mode, wait record or person activity, a
 session no longer in auto mode, a held session on a question dialog, or a
 person active within the last 30 minutes. The decision line records the
-refusal with that word.
+refusal with that word. The act also checks that acting is still on: when
+the host was disarmed after the act was queued, by the observer or by
+`niwa observe disarm`, the act is refused `disarmed` before it starts,
+before the stop or before the wake, whichever it reaches first.
 
 When the act has an outcome, the next pass, which comes early once it does,
 writes the act's decision line:
@@ -503,7 +507,8 @@ writes the act's decision line:
   session's ledger, dated within the act. When it isn't there, or the ledger
   can't be read, the observer turns acting off on the host, as the daily
   re-check does, with a `disarmed` line whose `condition` is
-  `ledger-missing`.
+  `ledger-missing`. When the marker can't be removed, acting stays off in
+  that observer all the same, and each pass tries again until it is gone.
 - **Refused or failed.** `leave` or `cant-tell` with the hook's word, or
   `cant-tell` with retask's state word. No attempt is counted. A wake that
   was sent but couldn't be confirmed (`copy-started`, `copy-left`,
