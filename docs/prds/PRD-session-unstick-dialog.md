@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: In Progress
+status: Done
 problem: |
   A worker started with `niwa dispatch` in auto mode can stop on a permission
   prompt or a question dialog that nobody is there to see. It sits until a
@@ -24,7 +24,7 @@ absorbed:
 
 ## Status
 
-In Progress
+Done
 
 Absorbed [BRIEF-session-unstick-dialog](docs/briefs/BRIEF-session-unstick-dialog.md); carried in Absorbed Brief.
 
