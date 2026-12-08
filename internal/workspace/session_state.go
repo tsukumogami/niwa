@@ -76,11 +76,11 @@ type ModeFact struct {
 	SetAt time.Time `json:"set_at"`
 }
 
-// The kinds of prompt a ledger entry records. niwa writes the first three:
-// a retask, a watch continuation (both through the shared retask core) and a
-// resume with a prompt. LedgerKindObserve is for a session observer outside
-// niwa that puts prompts of its own into a session; niwa never writes it, and
-// reads and claims it like the others.
+// The kinds of prompt a ledger entry records: a retask, a watch continuation
+// and the session observer's wake (all three through the shared retask core),
+// and a resume with a prompt. A session observer outside niwa that puts
+// prompts of its own into a session writes LedgerKindObserve too; niwa reads
+// and claims every kind alike.
 const (
 	LedgerKindRetask        = "retask"
 	LedgerKindWatchContinue = "watch-continue"

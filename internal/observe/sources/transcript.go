@@ -170,6 +170,44 @@ func ReadLastCwd(path string) (string, error) {
 	return "", nil
 }
 
+// turnIDLine is the part of a transcript line ReadLastTurnID decodes.
+type turnIDLine struct {
+	Type        string `json:"type"`
+	IsSidechain bool   `json:"isSidechain"`
+	UUID        string `json:"uuid"`
+}
+
+// ReadLastTurnID reads the last TailBytes of the transcript at path and
+// returns the uuid of its last main-chain turn line: the last line whose type
+// is "user" or "assistant", that isn't a subagent's, and that carries a uuid.
+// It returns "" when the tail holds no such line. The file is opened as
+// ReadTurnEnd opens it. The value is an identifier to compare, never shown.
+func ReadLastTurnID(path string) (string, error) {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return "", errors.New("the transcript path is not absolute and clean")
+	}
+	tail, err := readTail(path, TailBytes, "the transcript")
+	if err != nil {
+		return "", err
+	}
+	lines := bytes.Split(tail, []byte("\n"))
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := bytes.TrimSpace(lines[i])
+		if len(line) == 0 {
+			continue
+		}
+		var l turnIDLine
+		if json.Unmarshal(line, &l) != nil || l.IsSidechain || l.UUID == "" {
+			continue
+		}
+		if l.Type != "user" && l.Type != "assistant" {
+			continue
+		}
+		return l.UUID, nil
+	}
+	return "", nil
+}
+
 // readTail returns the last max bytes of path, starting at a line boundary:
 // when the read starts mid-file, the partial line before the first newline is
 // dropped. what names the file in errors. An error opening a file that

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/observe/sources"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -53,9 +54,31 @@ func holdAge(setAt, now time.Time) string {
 	}
 }
 
+// heldPromptAdmissible reports whether a held session may be retasked under
+// AdmitHeldPrompt: the calls its transcript leaves open now, and those the
+// read before the stop found (none yet at the first check), hold no question
+// tool. Open calls that can't be read are not admitted, since a question may
+// be among them.
+func (r *retaskRun) heldPromptAdmissible() bool {
+	now, err := readPendingCallsFunc(r.transcript)
+	if err != nil {
+		return false
+	}
+	for _, calls := range [][]sources.PendingCall{now, r.pending} {
+		for _, c := range calls {
+			if isPersonPromptTool(c.Name) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // checkHold refuses held-for-person when the session has a hold, or has a
 // hold record that can't be read. after is true for the check that follows
 // the stop, whose refusal says the session was stopped and is left stopped.
+// A caller that sets AdmitHeldPrompt passes a readable hold when
+// heldPromptAdmissible says no question is open.
 func (r *retaskRun) checkHold(after bool) (retaskResult, error) {
 	v := r.v
 	hold, err := readHoldFunc(v.Root, v.SessionID)
@@ -65,6 +88,9 @@ func (r *retaskRun) checkHold(after bool) (retaskResult, error) {
 	left := ""
 	if after {
 		left = fmt.Sprintf("; retask stopped the session and left it stopped, and niwa retask %s <prompt> wakes it once the hold is lifted", shellToken(r.target))
+	}
+	if err == nil && r.c.AdmitHeldPrompt && r.heldPromptAdmissible() {
+		return r.res, nil
 	}
 	if err != nil {
 		path := filepath.Join(workspace.HoldDir(v.Root), v.SessionID+".json")

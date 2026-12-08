@@ -54,10 +54,14 @@ type resumeWakeDeliverer struct {
 }
 
 // Accepts takes a live idle or live waiting worker (which the core stops and
-// settles first) or a stopped worker whose job entry is listed, for either
-// caller.
+// settles first) or a stopped worker whose job entry is listed, for any of
+// the three callers. For the observer a stopped worker is how a wake whose
+// stop already happened is finished, so no stop runs first. A live busy
+// worker is the CLI's alone.
 func (d resumeWakeDeliverer) Accepts(state workerState, callerKind string) bool {
-	if callerKind != retaskCallerCLI && callerKind != retaskCallerWatch {
+	switch callerKind {
+	case retaskCallerCLI, retaskCallerWatch, retaskCallerObserve:
+	default:
 		return false
 	}
 	if state == liveBusy {

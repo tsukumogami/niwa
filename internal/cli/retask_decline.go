@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -130,7 +129,7 @@ func labelDeclined(post []sources.PendingCall, ev labelEvidence) []declinedCall 
 	noteWaits := ev.NotePrior == stopPriorAwaitingInput || ev.NotePrior == stopPriorAttached
 	var out []declinedCall
 	for _, c := range post {
-		waiting := slices.Contains(personPromptTools, c.Name) ||
+		waiting := isPersonPromptTool(c.Name) ||
 			(ev.PreStopWaiting && len(ev.PreStopIDs) == 1 && ev.PreStopIDs[0] == c.ID) ||
 			(noteWaits && len(ev.NoteIDs) == 1 && ev.NoteIDs[0] == c.ID)
 		label := declineLabelCut

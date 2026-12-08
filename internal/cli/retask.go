@@ -316,18 +316,49 @@ var retaskMinClaudeVersion = [3]int{2, 1, 314}
 const (
 	retaskCallerCLI   = "cli"
 	retaskCallerWatch = "watch"
+	// retaskCallerObserve is the session observer getting a session that
+	// stands on a dialog with nobody there moving again. It runs the CLI's
+	// checks and the caller's hooks, and is never given --interrupt.
+	retaskCallerObserve = "observe"
 )
+
+// observeUnstickPrompt is the observer's whole task for the session it wakes,
+// set after retask's decline block. It is fixed: no session-written text
+// reaches a wake the observer sends.
+const observeUnstickPrompt = "niwa's observer stopped this session because a dialog stood with nobody there to answer it. Nothing was approved and no question was answered. Don't retry the declined call or reach its result another way; carry on with work that doesn't need it, or end your turn if you can't."
 
 // retaskLockCommand is the command the core names as the instance lock's
 // holder. A destroy, reap, resume or watch prune that finds the lock held
 // reports the holder, and a user who never ran `niwa retask` should be told
-// it is `niwa watch` continuing a review.
+// it is `niwa watch` continuing a review, or the observer getting a stuck
+// session moving.
 func retaskLockCommand(kind string) string {
-	if kind == retaskCallerWatch {
+	switch kind {
+	case retaskCallerWatch:
 		return "watch"
+	case retaskCallerObserve:
+		return "observe"
 	}
 	return verbRetask
 }
+
+// retaskHookRefusal is how a caller's hook refuses with a reason word of its
+// own. The core passes it back unchanged and puts the word in the result's
+// State, so the caller reads its own word rather than a generic failure.
+type retaskHookRefusal struct {
+	Reason string // the caller's reason word
+	Detail string
+}
+
+func (e *retaskHookRefusal) Error() string {
+	if e.Detail == "" {
+		return e.Reason
+	}
+	return e.Reason + ": " + e.Detail
+}
+
+// RefusalReason is the reason word, as a refusal document names it.
+func (e *retaskHookRefusal) RefusalReason() string { return e.Reason }
 
 // Seams over what the core reads and runs, so a test can answer them.
 var (
@@ -419,27 +450,48 @@ type workerSnapshot struct {
 }
 
 // retaskCaller is who asked for the retask and what it adds. The CLI sets no
-// hook; watch sets all three. Each hook runs under the instance's lock.
+// hook; watch sets PreStop, PreWake and PostCommit, and the observer PreStop
+// and PreDeliver. Each hook runs under the instance's lock. A hook that
+// refuses with a *retaskHookRefusal ends the run with its reason word.
 type retaskCaller struct {
-	Kind   string // "cli" or "watch"
+	Kind   string // "cli", "watch" or "observe"
 	Prompt string
 	// Target is what the caller named the worker by, for messages. Empty
 	// names it by its session id.
 	Target string
 	// Interrupt lets a CLI caller retask a worker in the middle of a turn:
 	// the turn is stopped and the worker woken in place. Without it a busy
-	// worker refuses. Watch never sets it.
+	// worker refuses. Watch and the observer never set it.
 	Interrupt bool
-	// PreStop runs after classification and before the stop, in place of
-	// the CLI's saved-options and policy checks.
+	// AdmitHeldPrompt lets a session that set a readable hold be retasked
+	// when no call left open, read before the stop and again after it, puts
+	// a question to a person: the hold is for a question, and a permission
+	// prompt beside it can be declined. A question tool among the open
+	// calls, open calls that can't be read, or a hold that can't be read
+	// still refuse held-for-person. Only the observer sets it.
+	AdmitHeldPrompt bool
+	// PreStop runs after classification and before the stop. For watch it
+	// runs in place of the CLI's saved-options and policy checks; for the
+	// observer it runs after them.
 	PreStop func(ctx context.Context, s workerSnapshot) error
 	// PreWake runs after the settle and before the final re-read, with the
 	// saved options read again after the stop.
 	PreWake func(ctx context.Context, s workerSnapshot) error
+	// PreDeliver runs after the final re-read and before the wake's ledger
+	// entry, so a refusal there leaves no entry and wakes nothing.
+	PreDeliver func(ctx context.Context, s workerSnapshot) error
 	// PostCommit runs after verify and copy removal, and also, with a
-	// refused result, when the final re-read or the ledger entry refuses
-	// after PreWake returned nil, so the caller can undo what PreWake wrote.
+	// refused result, when the final re-read, PreDeliver or the ledger entry
+	// refuses after PreWake returned nil, so the caller can undo what PreWake
+	// wrote.
 	PostCommit func(ctx context.Context, s workerSnapshot, r retaskResult) error
+}
+
+// runsOptionChecks reports whether the caller kind runs the saved-options and
+// policy checks before the stop and the drift check after the wake: the CLI
+// and the observer, which act on a launch record's worker.
+func runsOptionChecks(kind string) bool {
+	return kind == retaskCallerCLI || kind == retaskCallerObserve
 }
 
 // retaskOutcome is how a retask ended.
@@ -472,6 +524,12 @@ type retaskResult struct {
 	// transcript couldn't be read, so calls it holds may be declined unnamed.
 	Declined  []declinedSummary
 	NamesLost bool
+	// StoppedAt is when the stop this run made settled, and TurnID the uuid
+	// of the transcript's last turn as it read then. Both are set only once a
+	// stop settled and the hold re-check after it passed; a worker woken
+	// without a stop carries neither.
+	StoppedAt time.Time
+	TurnID    string
 }
 
 // safeRetaskHandle reports whether a short id may become an argument of a
@@ -568,14 +626,23 @@ func checkRetaskPrompt(target, prompt string) error {
 }
 
 // resolveRetaskTarget resolves target, under the workspace at root, to the
-// worker retask acts on.
+// worker retask acts on, without a cobra command. It reads the machine's
+// dispatch permission mode as the cobra path does (machineHostMode and
+// applyHostMode), so the policy check sees the host's mode.
 func resolveRetaskTarget(root, target string) (workerView, error) {
+	hostMode, err := machineHostMode()
+	if err != nil {
+		return workerView{}, err
+	}
 	wsConfig, err := loadWorkerWorkspaceConfig(root, verbRetask, target)
 	if err != nil {
 		return workerView{}, err
 	}
 	t, err := resolveWorkerAt(root, wsConfig, verbRetask, target)
 	if err != nil {
+		return workerView{}, err
+	}
+	if err := applyHostMode(&t, verbRetask, target, hostMode); err != nil {
 		return workerView{}, err
 	}
 	return retaskViewFor(t, target)
@@ -670,18 +737,19 @@ type retaskRun struct {
 //     worker as live idle, live waiting on a person, live busy (under
 //     --interrupt), stopped with its job entry, or a refusal; refuse a stray
 //     session, then ask the deliverer whether it accepts the state;
-//  4. check the saved options and the permission policy (the CLI), or run
-//     PreStop (watch);
+//  4. check the saved options and the permission policy (the CLI), run
+//     PreStop (watch), or both in that order (the observer);
 //  5. for a live worker, stop it by its short id after matching the row's
-//     full session id, and wait for the stop to settle;
+//     full session id, and wait for the stop to settle, noting its time and
+//     the transcript's last turn id;
 //     then, for every worker, read the transcript again: the calls it still
 //     holds open are what the wake declines, labelled and composed into the
 //     task ahead of the caller's prompt;
 //  6. run PreWake;
 //  7. re-read the listing and the job state, and snapshot the sessions
-//     rooted at the instance, then append the wake's entry to the
-//     session-state ledger (retask or watch-continue), refusing with
-//     concurrency when the state lock isn't taken in time;
+//     rooted at the instance, run PreDeliver, then append the wake's entry
+//     to the session-state ledger (retask, watch-continue or observe),
+//     refusing with concurrency when the state lock isn't taken in time;
 //  8. deliver the composed task: the commit point;
 //  9. verify from the listing, remove a copy the wake started, run
 //     PostCommit, and release the lock.
@@ -747,13 +815,15 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 		return r.refuse(retaskAgentUnsupported, "the %s agent's delivery can't hand a %s worker its next task", agentNameOf(v), snap.State)
 	}
 
-	// (4) The saved options and the permission policy, or watch's PreStop.
-	switch {
-	case c.Kind == retaskCallerCLI:
+	// (4) The saved options and the permission policy (the CLI and the
+	// observer), then PreStop (watch and the observer). The CLI sets no
+	// PreStop; watch checks no launch record.
+	if runsOptionChecks(c.Kind) {
 		if res, err := r.checkOptionsAndPolicy(&snap); err != nil {
 			return res, err
 		}
-	case c.PreStop != nil:
+	}
+	if c.Kind != retaskCallerCLI && c.PreStop != nil {
 		if err := c.PreStop(ctx, snap); err != nil {
 			return r.hookFailed(err)
 		}
@@ -828,6 +898,11 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 		if res, err := r.checkHold(true); err != nil {
 			return res, err
 		}
+		// (5c) The stop's time and the turn it left the transcript on, for a
+		// caller that finishes the wake later. A transcript that can't be
+		// read leaves the turn id empty.
+		r.res.StoppedAt = time.Now()
+		r.res.TurnID, _ = sources.ReadLastTurnID(r.transcript)
 	}
 
 	// (5b) The calls the wake declines, from a read of the transcript now that
@@ -855,6 +930,13 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 	// (7) The final re-read. A refusal from here on tells PostCommit, so a
 	// caller can undo what PreWake wrote.
 	before, res, err := r.finalReread()
+	if err == nil && c.PreDeliver != nil {
+		// (7a) PreDeliver, after the final re-read and before the ledger
+		// entry, so its refusal leaves no entry.
+		if herr := c.PreDeliver(ctx, snap); herr != nil {
+			res, err = r.hookFailed(herr)
+		}
+	}
 	if err == nil {
 		// (7b) The ledger entry, the last thing before the wake: Claude Code
 		// labels the wake's prompt like a person's typing, and the entry is
@@ -891,10 +973,13 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 }
 
 // retaskLedgerKind is the ledger kind of a wake for caller kind: a watch
-// continuation, or a retask.
+// continuation, the observer's wake, or a retask.
 func retaskLedgerKind(callerKind string) string {
-	if callerKind == retaskCallerWatch {
+	switch callerKind {
+	case retaskCallerWatch:
 		return workspace.LedgerKindWatchContinue
+	case retaskCallerObserve:
+		return workspace.LedgerKindObserve
 	}
 	return workspace.LedgerKindRetask
 }
@@ -948,9 +1033,15 @@ func (r *retaskRun) fail(err error) (retaskResult, error) {
 	return r.res, err
 }
 
-// hookFailed ends the run with the error a caller's hook returned, refused.
+// hookFailed ends the run with the error a caller's hook returned, refused. A
+// *retaskHookRefusal puts its reason word in the result's State.
 func (r *retaskRun) hookFailed(err error) (retaskResult, error) {
 	r.res.Outcome = retaskRefused
+	var hr *retaskHookRefusal
+	if errors.As(err, &hr) {
+		r.res.State = hr.Reason
+		return r.res, err
+	}
 	return r.fail(err)
 }
 
@@ -1083,7 +1174,7 @@ func (r *retaskRun) classify(rows []claudeSessionRow) (workerSnapshot, retaskRes
 		r.waitingPrior = stopPriorAttached
 	}
 	for _, c := range r.pending {
-		if slices.Contains(personPromptTools, c.Name) {
+		if isPersonPromptTool(c.Name) {
 			waiting = true
 		}
 	}
@@ -1304,7 +1395,7 @@ func (r *retaskRun) settleOutcome(before map[string]bool, deliverErr error) (ret
 // value. Watch callers, which check no launch record, are not checked here.
 func (r *retaskRun) checkAfterWake() (retaskResult, error) {
 	v := r.v
-	if r.c.Kind != retaskCallerCLI || v.Record == nil {
+	if !runsOptionChecks(r.c.Kind) || v.Record == nil {
 		return r.res, nil
 	}
 	flag, why := "", ""

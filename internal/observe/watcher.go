@@ -698,9 +698,14 @@ func transcriptSize(path string) (int64, error) {
 	return info.Size(), nil
 }
 
-// questionTools are the tool calls that put a question to a person, the same
-// two retask treats as one.
+// questionTools are the tool calls that put a question to a person. Retask
+// reads the same list through IsQuestionTool, so the observer's question
+// dialog and retask's waiting-on-a-person check agree on what a question is.
 var questionTools = map[string]bool{"AskUserQuestion": true, "ExitPlanMode": true}
+
+// IsQuestionTool reports whether a tool call of this name puts a question to
+// a person.
+func IsQuestionTool(name string) bool { return questionTools[name] }
 
 // readPending reads whether the last turn of m's session's transcript at path
 // holds a tool call with no result yet, and whether one of those calls is a
