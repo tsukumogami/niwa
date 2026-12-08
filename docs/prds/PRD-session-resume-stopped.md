@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   A session dispatched through niwa in auto mode that stops for a reason
   unrelated to its work (a usage limit, a failed request, a dead process,
@@ -23,7 +23,7 @@ upstream: docs/briefs/BRIEF-session-resume-stopped.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
