@@ -99,11 +99,11 @@ type Config struct {
 	// DefaultFillInTimeout when zero.
 	FillInTimeout time.Duration
 	// Facts reads a session's facts (its mode, wait record and last person
-	// activity) from the session-facts document, for a session a pass
-	// classes as standing on a dialog. Package cli supplies it, since those
-	// records aren't the watcher's to read. Nil reads every fact as
-	// unreadable, so every decision is cant-tell.
-	Facts func(m Marker) SessionFacts
+	// activity) from the session-facts document as of now, the pass's time,
+	// for a session a pass classes as standing on a dialog. Package cli
+	// supplies it, since those records aren't the watcher's to read. Nil
+	// reads every fact as unreadable, so every decision is cant-tell.
+	Facts func(m Marker, now time.Time) SessionFacts
 }
 
 // TreeQuery names one session whose reading a pass needs, the instance it ran
@@ -314,8 +314,15 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		}
 		values = append(values, sessionLine(now, m.SessionID, m.WorkspaceRoot, m.Instance, r))
 	}
+	// The host's act history is read once a pass, and only when a session
+	// stands on a dialog.
+	var host *hostHistory
 	for i, m := range markers {
-		if d, ok := w.decide(m, next[m.SessionID].Class, questions[i], now); ok {
+		class := next[m.SessionID].Class
+		if host == nil && standingOnDialog(class) {
+			host = w.readHost()
+		}
+		if d, ok := w.decide(m, class, questions[i], host, now); ok {
 			values = append(values, d)
 		}
 	}
@@ -360,7 +367,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 // file that can't be read is left untouched and the decision is cant-tell;
 // one that can't be written is reported, and the decision still stands on the
 // time this pass read.
-func (w *Watcher) decide(m Marker, class Class, question bool, now time.Time) (DecisionLine, bool) {
+func (w *Watcher) decide(m Marker, class Class, question bool, host *hostHistory, now time.Time) (DecisionLine, bool) {
 	if !standingOnDialog(class) {
 		if class == ClassCantTell {
 			return DecisionLine{}, false
@@ -376,9 +383,9 @@ func (w *Watcher) decide(m Marker, class Class, question bool, now time.Time) (D
 	}
 	var facts SessionFacts
 	if w.cfg.Facts != nil {
-		facts = w.cfg.Facts(m)
+		facts = w.cfg.Facts(m, now)
 	}
-	in := DecideInput{Class: class, Facts: facts, QuestionPending: question, Now: now}
+	in := DecideInput{Class: class, Facts: facts, QuestionPending: question, Now: now, HostOK: host.ok, HostActs: host.acts}
 	st, err := ReadUnstickState(w.cfg.Home, m.SessionID)
 	if err != nil {
 		w.reportOnce(fmt.Sprintf("the unstick state of session %s couldn't be read: %v", m.SessionID, err))
@@ -388,6 +395,7 @@ func (w *Watcher) decide(m Marker, class Class, question bool, now time.Time) (D
 			w.reportOnce(err.Error())
 		}
 		in.StateOK, in.FirstSeen = true, st.FirstSeen
+		in.Attempts, in.Wakes, in.InFlight = st.Attempts, st.Wakes, st.InFlight
 	}
 	decision, reason := Decide(in)
 	return DecisionLine{
@@ -399,6 +407,24 @@ func (w *Watcher) decide(m Marker, class Class, question bool, now time.Time) (D
 		Reason:   reason,
 		Attempts: st.Attempts,
 	}, true
+}
+
+// hostHistory is the host's act history as a pass read it; ok is false when
+// it couldn't be read.
+type hostHistory struct {
+	acts []time.Time
+	ok   bool
+}
+
+// readHost reads the host's act history for a pass. One that can't be read is
+// reported and left untouched, and every decision of the pass is cant-tell.
+func (w *Watcher) readHost() *hostHistory {
+	h, err := ReadUnstickHost(w.cfg.Home)
+	if err != nil {
+		w.reportOnce(fmt.Sprintf("the host's unstick history couldn't be read: %v", err))
+		return &hostHistory{}
+	}
+	return &hostHistory{acts: h.Acts, ok: true}
 }
 
 // sessionLine is the record line for one watched session's reading at now.

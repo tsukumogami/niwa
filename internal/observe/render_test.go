@@ -34,8 +34,10 @@ func TestGuideTablesMatchTheCode(t *testing.T) {
 	}
 	doc := string(data)
 	for name, want := range map[string]string{
-		"class-table":  RenderClassMarkdown(),
-		"reason-table": RenderReasonMarkdown(),
+		"class-table":           RenderClassMarkdown(),
+		"reason-table":          RenderReasonMarkdown(),
+		"decision-table":        RenderDecisionMarkdown(),
+		"decision-reason-table": RenderDecisionReasonMarkdown(),
 	} {
 		if got := between(t, doc, name); got != want {
 			t.Errorf("the guide's %s differs from the code's; replace the block with:\n%s", name, want)

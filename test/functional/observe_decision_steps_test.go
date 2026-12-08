@@ -19,6 +19,56 @@ import (
 func registerObserveDecisionSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the session watcher's next pass decides "([^"]*)" with reason "([^"]*)" for session "([^"]*)" on "([^"]*)"$`, theNextPassDecides)
 	ctx.Step(`^the session watcher keeps the first-seen time of the session's first decision for session "([^"]*)", readable by its owner only$`, theWatcherKeepsFirstSeen)
+	ctx.Step(`^the session watcher is restarted with (\d+) minutes passed since session "([^"]*)"'s dialog was first seen$`, theWatcherRestartsLater)
+}
+
+// theWatcherRestartsLater stops the scenario's watcher, moves the session's
+// kept first_seen back by minutes, the same as that much time passing on the
+// observer's clock while it was down, and starts the watcher again. The next
+// pass measures the dialog's wait from the first_seen written before the
+// restart; measured from the restart, it would be too soon.
+func theWatcherRestartsLater(ctx context.Context, minutes int, sessionID string) error {
+	s, o, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	if err := killSettledWatcher(s); err != nil {
+		return err
+	}
+	path := filepath.Join(s.homeDir, ".niwa", "observer", "unstick", sessionID+".json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("no unstick state for session %s: %w", sessionID, err)
+	}
+	var st map[string]any
+	if err := json.Unmarshal(data, &st); err != nil {
+		return fmt.Errorf("the unstick state %s doesn't parse: %w", path, err)
+	}
+	raw, _ := st["first_seen"].(string)
+	seen, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return fmt.Errorf("the unstick state's first_seen %q doesn't parse: %w", raw, err)
+	}
+	st["first_seen"] = seen.Add(-time.Duration(minutes) * time.Minute).Format(time.RFC3339Nano)
+	if data, err = json.Marshal(st); err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		return err
+	}
+	passes, err := passesOnDisk(s)
+	if err != nil {
+		return err
+	}
+	o.passesBefore = passes
+	// Any niwa command starts a missing watcher.
+	if err := runNiwa(s, s.workspaceRoot, "niwa observe log"); err != nil {
+		return err
+	}
+	if s.exitCode != 0 {
+		return fmt.Errorf("niwa observe log exited %d: %s", s.exitCode, s.stderr)
+	}
+	return nil
 }
 
 // sessionDecisions reads `niwa observe log` and returns the newest decision

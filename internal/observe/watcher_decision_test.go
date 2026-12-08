@@ -27,7 +27,7 @@ func decisionLines(t *testing.T, home, session string) []map[string]any {
 
 // promptWatcher watches sessA standing on a sandbox request, a permission
 // prompt read from the listing alone, with the facts facts gives.
-func promptWatcher(t *testing.T, facts func(Marker) SessionFacts) (string, *Watcher, *fakeReader) {
+func promptWatcher(t *testing.T, facts func(Marker, time.Time) SessionFacts) (string, *Watcher, *fakeReader) {
 	t.Helper()
 	home := testHome(t, sessA)
 	r := &fakeReader{listing: runner.Listing{Rows: []runner.Row{waitingRowFor(sessA, "sandbox request")}}}
@@ -37,7 +37,7 @@ func promptWatcher(t *testing.T, facts func(Marker) SessionFacts) (string, *Watc
 }
 
 func TestFirstPassOnAPromptRecordsTooSoonAndKeepsFirstSeen(t *testing.T) {
-	home, w, _ := promptWatcher(t, func(Marker) SessionFacts { return readFacts() })
+	home, w, _ := promptWatcher(t, func(Marker, time.Time) SessionFacts { return readFacts() })
 	if err := w.Pass(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestFirstPassOnAPromptRecordsTooSoonAndKeepsFirstSeen(t *testing.T) {
 }
 
 func TestLaterPassesMeasureFromTheKeptFirstSeen(t *testing.T) {
-	home, w, _ := promptWatcher(t, func(Marker) SessionFacts { return readFacts() })
+	home, w, _ := promptWatcher(t, func(Marker, time.Time) SessionFacts { return readFacts() })
 	// The fake clock moves a minute a pass: the eleventh pass is ten
 	// minutes after the first.
 	for range 11 {
@@ -101,7 +101,7 @@ func TestLaterPassesMeasureFromTheKeptFirstSeen(t *testing.T) {
 }
 
 func TestUnknownActivityIsCantTell(t *testing.T) {
-	home, w, _ := promptWatcher(t, func(Marker) SessionFacts {
+	home, w, _ := promptWatcher(t, func(Marker, time.Time) SessionFacts {
 		f := readFacts()
 		f.LastPersonActivity = Fact[time.Time]{}
 		return f
@@ -127,7 +127,7 @@ func TestNoFactsFunctionIsCantTell(t *testing.T) {
 }
 
 func TestAnUnreadableStateFileIsCantTellAndLeftAlone(t *testing.T) {
-	home, w, _ := promptWatcher(t, func(Marker) SessionFacts { return readFacts() })
+	home, w, _ := promptWatcher(t, func(Marker, time.Time) SessionFacts { return readFacts() })
 	if err := os.MkdirAll(UnstickDir(home), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestAnUnreadableStateFileIsCantTellAndLeftAlone(t *testing.T) {
 }
 
 func TestOnlySessionsOnADialogGetADecision(t *testing.T) {
-	home, w, r := promptWatcher(t, func(Marker) SessionFacts { return readFacts() })
+	home, w, r := promptWatcher(t, func(Marker, time.Time) SessionFacts { return readFacts() })
 	if err := w.Pass(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestOnlySessionsOnADialogGetADecision(t *testing.T) {
 }
 
 func TestLogPrintsDecisionsAndSummaryIgnoresThem(t *testing.T) {
-	home, w, r := promptWatcher(t, func(Marker) SessionFacts { return readFacts() })
+	home, w, r := promptWatcher(t, func(Marker, time.Time) SessionFacts { return readFacts() })
 	ctx := context.Background()
 	r.set(runner.Listing{Rows: []runner.Row{busy(sessA, "aaaaaaaa")}}, nil)
 	if err := w.Pass(ctx); err != nil {
@@ -251,7 +251,7 @@ func TestLogPrintsDecisionsAndSummaryIgnoresThem(t *testing.T) {
 }
 
 func TestAFinishedSessionLosesItsState(t *testing.T) {
-	home, w, r := promptWatcher(t, func(Marker) SessionFacts { return readFacts() })
+	home, w, r := promptWatcher(t, func(Marker, time.Time) SessionFacts { return readFacts() })
 	if err := w.Pass(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -270,5 +270,181 @@ func TestAFinishedSessionLosesItsState(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(UnstickDir(home), sessA+".json")); !os.IsNotExist(err) {
 		t.Fatalf("the gone session's state is still there: %v", err)
+	}
+}
+
+// seedFile writes data as the store file name, private, as a pass would.
+func seedFile(t *testing.T, home, name, data string) string {
+	t.Helper()
+	if err := os.MkdirAll(UnstickDir(home), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(UnstickDir(home), name)
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// rfc is t as a JSON string.
+func rfc(t time.Time) string { return `"` + t.UTC().Format(time.RFC3339Nano) + `"` }
+
+// stampList is ts as a JSON array.
+func stampList(ts []time.Time) string {
+	parts := make([]string, len(ts))
+	for i, t := range ts {
+		parts[i] = rfc(t)
+	}
+	return "[" + strings.Join(parts, ",") + "]"
+}
+
+// seedDialog seeds sessA's state: on a permission prompt since an hour
+// before now, with no attempts and the given wakes.
+func seedDialog(t *testing.T, home string, now time.Time, wakes []time.Time) {
+	t.Helper()
+	seedFile(t, home, sessA+".json", `{"schema":"`+UnstickSchema+`","class":"`+string(ClassPermissionPrompt)+
+		`","first_seen":`+rfc(now.Add(-time.Hour))+`,"attempts":0,"wakes":`+stampList(wakes)+`,"updated":`+rfc(now.Add(-time.Hour))+`}`)
+}
+
+func TestTheFactsAreReadAtThePassTime(t *testing.T) {
+	var asked time.Time
+	home, w, _ := promptWatcher(t, func(_ Marker, now time.Time) SessionFacts {
+		asked = now
+		return readFacts()
+	})
+	if err := w.Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	passT, _ := time.Parse(time.RFC3339Nano, decisionLines(t, home, sessA)[0]["t"].(string))
+	if !asked.Equal(passT) {
+		t.Fatalf("facts read as of %v, want the pass time %v", asked, passT)
+	}
+}
+
+func TestTheKeptFirstSeenOutlivesARestart(t *testing.T) {
+	for _, c := range []struct {
+		later    time.Duration
+		decision Decision
+		reason   DecisionReason
+	}{
+		{9 * time.Minute, DecisionLeave, WhyTooSoon},
+		{10 * time.Minute, DecisionWouldAct, WhyNobodyThere},
+	} {
+		t.Run(c.later.String(), func(t *testing.T) {
+			facts := func(Marker, time.Time) SessionFacts { return readFacts() }
+			home, w, r := promptWatcher(t, facts)
+			if err := w.Pass(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			first, _ := time.Parse(time.RFC3339Nano, decisionLines(t, home, sessA)[0]["t"].(string))
+			// A new watcher on the same home is the observer started again;
+			// its clock reads first+later on its first pass.
+			clock := &fakeClock{t: first.Add(c.later - time.Minute)}
+			again := NewWatcher(Config{Home: home, Reader: r, PID: 78, Now: clock.now, Facts: facts}, "v")
+			if err := again.Pass(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			lines := decisionLines(t, home, sessA)
+			if l := lines[len(lines)-1]; l["decision"] != string(c.decision) || l["reason"] != string(c.reason) {
+				t.Fatalf("after the restart, %v later: %v", c.later, l)
+			}
+			if st, _ := ReadUnstickState(home, sessA); !st.FirstSeen.Equal(first) {
+				t.Fatalf("first_seen %v, want the first pass %v", st.FirstSeen, first)
+			}
+		})
+	}
+}
+
+func TestSeededWakesReachTheDailyLimit(t *testing.T) {
+	// promptWatcher's first pass reads 12:01.
+	now := time.Date(2026, 12, 7, 12, 1, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name     string
+		wakes    []time.Time
+		decision Decision
+		reason   DecisionReason
+	}{
+		{"six in a day", times(now, DailyWakes, 3*time.Hour), DecisionLeave, WhyDailyLimit},
+		{"five in a day and one 25 hours old", append(times(now, DailyWakes-1, 3*time.Hour), now.Add(-25*time.Hour)), DecisionWouldAct, WhyNobodyThere},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			home, w, _ := promptWatcher(t, func(Marker, time.Time) SessionFacts { return readFacts() })
+			seedDialog(t, home, now, c.wakes)
+			if err := w.Pass(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			lines := decisionLines(t, home, sessA)
+			if len(lines) != 1 || lines[0]["decision"] != string(c.decision) || lines[0]["reason"] != string(c.reason) || lines[0]["attempts"] != 0.0 {
+				t.Fatalf("decision lines = %v", lines)
+			}
+		})
+	}
+}
+
+func TestSeededHostActsReachTheHostLimit(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 1, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name     string
+		acts     []time.Time
+		decision Decision
+		reason   DecisionReason
+	}{
+		{"twelve in the last hour", times(now, HostActs, 4*time.Minute), DecisionLeave, WhyHostLimit},
+		{"eleven and one 61 minutes old", append(times(now, HostActs-1, 4*time.Minute), now.Add(-61*time.Minute)), DecisionWouldAct, WhyNobodyThere},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			home, w, _ := promptWatcher(t, func(Marker, time.Time) SessionFacts { return readFacts() })
+			seedDialog(t, home, now, nil)
+			seedFile(t, home, "host.json", `{"schema":"`+UnstickHostSchema+`","acts":`+stampList(c.acts)+`,"updated":`+rfc(now.Add(-time.Minute))+`}`)
+			if err := w.Pass(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			lines := decisionLines(t, home, sessA)
+			if len(lines) != 1 || lines[0]["decision"] != string(c.decision) || lines[0]["reason"] != string(c.reason) {
+				t.Fatalf("decision lines = %v", lines)
+			}
+		})
+	}
+}
+
+func TestAnUnreadableHostHistoryIsCantTellAndLeftAlone(t *testing.T) {
+	home, w, _ := promptWatcher(t, func(Marker, time.Time) SessionFacts { return readFacts() })
+	junk := `{"schema":"something-else","acts":[]}` + "\n"
+	path := seedFile(t, home, "host.json", junk)
+	if err := w.Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	lines := decisionLines(t, home, sessA)
+	if len(lines) != 1 || lines[0]["decision"] != string(DecisionCantTell) || lines[0]["reason"] != string(WhyAttemptsUnreadable) {
+		t.Fatalf("decision lines = %v", lines)
+	}
+	if data, _ := os.ReadFile(path); string(data) != junk {
+		t.Fatalf("the unreadable host history was rewritten: %q", data)
+	}
+}
+
+func TestStoreWritesDropEntriesPastTheirWindow(t *testing.T) {
+	home := testHome(t)
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	st := UnstickState{Wakes: []time.Time{now.Add(-23 * time.Hour), now.Add(-25 * time.Hour)}, Updated: now}
+	if err := WriteUnstickState(home, sessA, st); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ReadUnstickState(home, sessA); err != nil || len(got.Wakes) != 1 {
+		t.Fatalf("wakes kept = %v (%v), want the one within a day", got.Wakes, err)
+	}
+	h := UnstickHost{Acts: []time.Time{now.Add(-59 * time.Minute), now.Add(-61 * time.Minute)}}
+	if err := WriteUnstickHost(home, h, now); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadUnstickHost(home)
+	if err != nil || len(got.Acts) != 1 {
+		t.Fatalf("acts kept = %v (%v), want the one within the hour", got.Acts, err)
+	}
+	if info, _ := os.Lstat(filepath.Join(UnstickDir(home), "host.json")); info.Mode().Perm() != 0o600 {
+		t.Fatalf("host.json has mode %04o", info.Mode().Perm())
+	}
+	if err := WriteUnstickState(home, "host", UnstickState{}); err == nil {
+		t.Fatal("a session named host overwrote the host file")
 	}
 }

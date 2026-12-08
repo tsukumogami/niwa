@@ -12,7 +12,8 @@ as JSON Lines, and `niwa observe summary` scores it against the accuracy
 bar.
 
 This guide lists the classes the watcher records, the sources each one is
-read from, and the reason words that say why a session landed where it did.
+read from, the reason words that say why a session landed where it did, and
+the decision lines it writes for a session standing on a dialog.
 The design behind it is `docs/designs/DESIGN-session-watcher.md`; its
 Decision 2 holds the evidence for each class.
 
@@ -329,6 +330,84 @@ In the order the classifier checks them:
 | `stopped-killed` | stopped on purpose | the row is stopped and the daemon log settled the job killed |
 | `no-live-process` | can't tell | no live process, and nothing above settles which stop it was |
 <!-- reason-table:end -->
+
+## Decision lines
+
+For every session a pass classes as waiting on a permission prompt or a
+question dialog, the pass decides whether the dialog should be got moving
+and writes a `decision` line after the session lines. Nothing acts on a
+decision in this build: where the table ends in acting, the line reads
+`would-act`. A decision line holds:
+
+- `session`: the session's id.
+- `class`: the dialog it stands on.
+- `decision` and `reason`: what the pass decided and why, from the tables
+  below.
+- `attempts`: the session's attempt count after the decision.
+- `outcome`: on an `act` line only, retask's outcome.
+
+`niwa observe log` prints decision lines after their pass's readings.
+`niwa observe summary` and the record's compaction read session lines only,
+so decision lines move none of the summary's counts.
+
+The decision words:
+
+<!-- decision-table:begin -->
+| Decision | Meaning |
+|----------|---------|
+| `leave` | the dialog is left standing for the reason the line names |
+| `cant-tell` | the dialog is left standing because something couldn't be read, or an act didn't deliver a wake; the observer decides again on the next pass |
+| `act` | the observer got the session moving through retask's stop, wake-in-place and decline path; the line carries retask's outcome, `delivered` |
+| `would-act` | the observer would have got the session moving, on a host where acting is off |
+<!-- decision-table:end -->
+
+The table is checked in order and the first row that applies decides. The
+facts it reads come from the session-facts document `niwa sessions` prints,
+read as of the pass's time: the session's mode, whether it holds a wait
+record, and when a person was last active in it. An unreadable fact names
+the first one that couldn't be read, in the order mode, wait record,
+attempt count, person activity, dialog age. The rows after the table's last
+one, `nobody-there`, are written outside it, by acting work this build
+doesn't have yet; a `cant-tell` line after an act that didn't deliver its
+wake carries retask's own state word instead of a word listed here.
+
+<!-- decision-reason-table:begin -->
+| Reason | Decision | Meaning |
+|--------|----------|---------|
+| `mode-unreadable` | `cant-tell` | the session's mode couldn't be read |
+| `hold-unreadable` | `cant-tell` | whether the session holds a wait record couldn't be read |
+| `attempts-unreadable` | `cant-tell` | the session's kept state (its dialog, first-seen time, attempt count and wakes) or the host's act history couldn't be read; the file is left as it is |
+| `activity-unreadable` | `cant-tell` | when a person was last active in the session couldn't be read |
+| `age-unknown` | `cant-tell` | the kept state holds no first-seen time for the dialog |
+| `interactive` | `leave` | the session runs in interactive mode, or its launch record names no mode |
+| `held` | `leave` | the session holds a wait record and stands on a question dialog, or on a permission prompt with a question among its pending calls |
+| `attempts-used` | `leave` | the session's attempt count has reached 3 |
+| `daily-limit` | `leave` | the session had 6 delivered wakes in the last 24 hours, an act still in flight counting as one, whatever its attempt count reset to |
+| `host-limit` | `leave` | the host began 12 acts in the last hour, across every session |
+| `person-active` | `leave` | a person was active in the session within the last 30 minutes |
+| `too-soon` | `leave` | the dialog has stood less than 10 minutes since the pass that first saw it |
+| `nobody-there` | `would-act` | nothing above applies: `act` where acting is on, `would-act` where it's off |
+| `outcome-lost` | `cant-tell` | the observer restarted during an act and found the session running again, so the act's outcome is lost; no attempt is counted |
+| `wake-stale` | `cant-tell` | a pending wake was cleared without a wake: the session is no longer stopped on the turn the stop recorded, its instance is gone, or the wake is 24 hours old |
+| `disarmed` | `leave` | the observer turned acting off on this host itself; the line names the condition that failed: one of the summary's four accuracy conditions, or `ledger-missing` when a delivered wake found no observe entry in the delivery ledger or the ledger couldn't be read |
+<!-- decision-reason-table:end -->
+
+The observer keeps what it has to remember across its own restarts under
+`~/.niwa/observer/unstick/`, a directory only its owner can reach. Each
+session it decides for has a file named for its id (schema
+`niwa.observe.unstick/v1`): the dialog it stands on and `first_seen`, the
+time of the first pass that saw it there, with the attempt count, the latest
+attempt's time, the times of its delivered wakes in the last 24 hours and
+the start of an act still in flight. The dialog's wait is measured from
+`first_seen` against the pass's clock, so an observer stopped and started
+again measures from the time written before the restart. A pass that finds
+the session on no dialog drops the dialog and its time, and the next dialog
+counts from its own first pass; the wakes stay, so the daily limit holds
+whatever the attempt count resets to. `host.json` beside them (schema
+`niwa.observe.unstick-host/v1`) holds the times of the acts the host began
+in the last hour. A file that can't be read gives `cant-tell` with
+`attempts-unreadable` and is left exactly as it is. A session's file goes
+when the session is recorded finished or gone.
 
 ## How long the record keeps
 

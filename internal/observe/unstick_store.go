@@ -30,13 +30,19 @@ const unstickMax = 64 << 10
 // UnstickState is one session's kept state. Class is the dialog the session
 // stands on and FirstSeen the time of the first pass that classed it there;
 // both are empty when it stands on none. Attempts is how many delivered wakes
-// count against the session.
+// count against the session, and LastAttempt the time of the latest. Wakes
+// are the times of its delivered wakes in the last DailyWindow, which no
+// reset of the count clears. InFlight is the start of an act whose outcome
+// isn't drained yet, zero when none is.
 type UnstickState struct {
-	Schema    string    `json:"schema"`
-	Class     Class     `json:"class,omitempty"`
-	FirstSeen time.Time `json:"first_seen,omitzero"`
-	Attempts  int       `json:"attempts"`
-	Updated   time.Time `json:"updated"`
+	Schema      string      `json:"schema"`
+	Class       Class       `json:"class,omitempty"`
+	FirstSeen   time.Time   `json:"first_seen,omitzero"`
+	Attempts    int         `json:"attempts"`
+	LastAttempt time.Time   `json:"last_attempt,omitzero"`
+	Wakes       []time.Time `json:"wakes,omitempty"`
+	InFlight    time.Time   `json:"in_flight,omitzero"`
+	Updated     time.Time   `json:"updated"`
 }
 
 // UnstickDir is the store's directory for home.
@@ -45,9 +51,9 @@ func UnstickDir(home string) string {
 }
 
 // unstickPath is the state file for sessionID, refused for an id that isn't a
-// bare name so the path can't leave the store.
+// bare name so the path can't leave the store, and for the host file's name.
 func unstickPath(home, sessionID string) (string, error) {
-	if !runner.BareName(sessionID) {
+	if !runner.BareName(sessionID) || sessionID == unstickHostName {
 		return "", fmt.Errorf("session id %q is not a bare name", sessionID)
 	}
 	return filepath.Join(UnstickDir(home), sessionID+".json"), nil
@@ -88,26 +94,40 @@ func ReadUnstickState(home, sessionID string) (UnstickState, error) {
 
 // WriteUnstickState writes sessionID's state, made private first: the store
 // directory 0700 and the file 0600, written beside its final name and renamed
-// into place so a reader never sees half a file.
+// into place so a reader never sees half a file. Wakes older than
+// DailyWindow before the state's Updated time are dropped.
 func WriteUnstickState(home, sessionID string, st UnstickState) error {
 	path, err := unstickPath(home, sessionID)
 	if err != nil {
 		return err
 	}
-	dir := UnstickDir(home)
-	if err := hostdir.EnsurePrivateDir(dir); err != nil {
-		return err
-	}
 	st.Schema = UnstickSchema
 	st.FirstSeen = st.FirstSeen.UTC()
+	st.LastAttempt = st.LastAttempt.UTC()
+	st.InFlight = st.InFlight.UTC()
 	st.Updated = st.Updated.UTC()
+	st.Wakes = keepWithin(st.Wakes, st.Updated, DailyWindow)
 	data, err := json.Marshal(st)
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, "."+sessionID+".tmp-*")
-	if err != nil {
+	if err := writeUnstickFile(home, path, data); err != nil {
 		return fmt.Errorf("writing the unstick state of session %s: %w", sessionID, err)
+	}
+	return nil
+}
+
+// writeUnstickFile writes data to path in the store, made private first: the
+// store directory 0700 and the file 0600, written beside its final name and
+// renamed into place so a reader never sees half a file.
+func writeUnstickFile(home, path string, data []byte) error {
+	dir := UnstickDir(home)
+	if err := hostdir.EnsurePrivateDir(dir); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
 	}
 	tmpPath := tmp.Name()
 	werr := tmp.Chmod(0o600)
@@ -122,9 +142,20 @@ func WriteUnstickState(home, sessionID string, st UnstickState) error {
 	}
 	if werr != nil {
 		_ = os.Remove(tmpPath)
-		return fmt.Errorf("writing the unstick state of session %s: %w", sessionID, werr)
+		return werr
 	}
 	return nil
+}
+
+// keepWithin is ts without the times window or more before now, in UTC.
+func keepWithin(ts []time.Time, now time.Time, window time.Duration) []time.Time {
+	var kept []time.Time
+	for _, t := range ts {
+		if now.Sub(t) < window {
+			kept = append(kept, t.UTC())
+		}
+	}
+	return kept
 }
 
 // RemoveUnstickState removes sessionID's state; one already gone is no error.

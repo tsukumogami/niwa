@@ -1,6 +1,14 @@
 package observe
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -18,7 +26,7 @@ func readFacts() SessionFacts {
 func TestDecideTakesTheFirstRowThatApplies(t *testing.T) {
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	old := now.Add(-DialogWait)
-	base := DecideInput{Class: ClassPermissionPrompt, Facts: readFacts(), StateOK: true, FirstSeen: old, Now: now}
+	base := DecideInput{Class: ClassPermissionPrompt, Facts: readFacts(), StateOK: true, HostOK: true, FirstSeen: old, Now: now}
 	cases := []struct {
 		name     string
 		edit     func(in *DecideInput)
@@ -46,6 +54,45 @@ func TestDecideTakesTheFirstRowThatApplies(t *testing.T) {
 			in.QuestionPending = true
 		}, DecisionLeave, WhyHeld},
 		{"held prompt with no question goes on", func(in *DecideInput) { in.Facts.Wait.Value = true }, DecisionWouldAct, WhyNobodyThere},
+		{"host history unreadable", func(in *DecideInput) {
+			in.HostOK = false
+			in.Facts.LastPersonActivity.OK = false
+		}, DecisionCantTell, WhyAttemptsUnreadable},
+		{"held and attempts used gives held", func(in *DecideInput) {
+			in.Class = ClassQuestionDialog
+			in.Facts.Wait.Value = true
+			in.Attempts = MaxAttempts
+		}, DecisionLeave, WhyHeld},
+		{"two attempts go on", func(in *DecideInput) { in.Attempts = MaxAttempts - 1 }, DecisionWouldAct, WhyNobodyThere},
+		{"three attempts", func(in *DecideInput) { in.Attempts = MaxAttempts }, DecisionLeave, WhyAttemptsUsed},
+		{"attempts used and daily limit gives attempts-used", func(in *DecideInput) {
+			in.Attempts = MaxAttempts
+			in.Wakes = times(now, DailyWakes, time.Hour)
+		}, DecisionLeave, WhyAttemptsUsed},
+		{"six wakes in a day with the count reset", func(in *DecideInput) {
+			in.Wakes = times(now, DailyWakes, time.Hour)
+		}, DecisionLeave, WhyDailyLimit},
+		{"five wakes and an act in flight", func(in *DecideInput) {
+			in.Wakes = times(now, DailyWakes-1, time.Hour)
+			in.InFlight = now.Add(-time.Minute)
+		}, DecisionLeave, WhyDailyLimit},
+		{"five wakes in a day and one 25 hours old", func(in *DecideInput) {
+			in.Wakes = append(times(now, DailyWakes-1, time.Hour), now.Add(-25*time.Hour))
+		}, DecisionWouldAct, WhyNobodyThere},
+		{"daily limit and host limit gives daily-limit", func(in *DecideInput) {
+			in.Wakes = times(now, DailyWakes, time.Hour)
+			in.HostActs = times(now, HostActs, time.Minute)
+		}, DecisionLeave, WhyDailyLimit},
+		{"twelve host acts in the last hour", func(in *DecideInput) {
+			in.HostActs = times(now, HostActs, time.Minute)
+		}, DecisionLeave, WhyHostLimit},
+		{"eleven host acts and one 61 minutes old", func(in *DecideInput) {
+			in.HostActs = append(times(now, HostActs-1, time.Minute), now.Add(-61*time.Minute))
+		}, DecisionWouldAct, WhyNobodyThere},
+		{"host limit and person active gives host-limit", func(in *DecideInput) {
+			in.HostActs = times(now, HostActs, time.Minute)
+			in.Facts.LastPersonActivity.Value = now.Add(-time.Minute)
+		}, DecisionLeave, WhyHostLimit},
 		{"person active 29 minutes ago", func(in *DecideInput) {
 			in.Facts.LastPersonActivity.Value = now.Add(-29 * time.Minute)
 		}, DecisionLeave, WhyPersonActive},
@@ -61,6 +108,7 @@ func TestDecideTakesTheFirstRowThatApplies(t *testing.T) {
 		{"ten minutes", func(*DecideInput) {}, DecisionWouldAct, WhyNobodyThere},
 		{"a host that can act", func(in *DecideInput) { in.CanAct = true }, DecisionAct, WhyNobodyThere},
 	}
+	reached := map[DecisionReason]bool{}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			in := base
@@ -70,5 +118,97 @@ func TestDecideTakesTheFirstRowThatApplies(t *testing.T) {
 				t.Fatalf("Decide = %s, %s; want %s, %s", d, r, c.decision, c.reason)
 			}
 		})
+		reached[c.reason] = true
+	}
+	// Every reason the table gives has a case: the listed reasons up to
+	// nobody-there, the table's last row.
+	for _, r := range decisionReasons {
+		if !reached[r.reason] {
+			t.Errorf("no case reaches %q", r.reason)
+		}
+		if r.reason == WhyNobodyThere {
+			break
+		}
+	}
+}
+
+// times is n times before now, step apart, the first one step before now.
+func times(now time.Time, n int, step time.Duration) []time.Time {
+	ts := make([]time.Time, n)
+	for i := range ts {
+		ts[i] = now.Add(-time.Duration(i+1) * step)
+	}
+	return ts
+}
+
+// typedConstants reads the package's non-test source and returns the value of
+// every string constant declared with the type named typ.
+func typedConstants(t *testing.T, typ string) map[string]bool {
+	t.Helper()
+	fset := token.NewFileSet()
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]bool{}
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range f.Decls {
+			gd, ok := decl.(*ast.GenDecl)
+			if !ok || gd.Tok != token.CONST {
+				continue
+			}
+			for _, spec := range gd.Specs {
+				vs := spec.(*ast.ValueSpec)
+				id, ok := vs.Type.(*ast.Ident)
+				if !ok || id.Name != typ {
+					continue
+				}
+				for _, v := range vs.Values {
+					lit, ok := v.(*ast.BasicLit)
+					if !ok || lit.Kind != token.STRING {
+						t.Fatalf("a %s constant in %s isn't a string literal", typ, name)
+					}
+					s, _ := strconv.Unquote(lit.Value)
+					out[s] = true
+				}
+			}
+		}
+	}
+	return out
+}
+
+// TestDecisionTablesNameEveryConstant holds the decision and reason tables the
+// guide prints to the code: every Decision and DecisionReason constant
+// declared in the package is listed once, and nothing else is.
+func TestDecisionTablesNameEveryConstant(t *testing.T) {
+	listed := map[string]bool{}
+	for _, r := range decisionWords {
+		if listed[string(r.decision)] || r.meaning == "" {
+			t.Errorf("decision %q is listed twice or has no meaning", r.decision)
+		}
+		listed[string(r.decision)] = true
+	}
+	if want := typedConstants(t, "Decision"); !maps.Equal(listed, want) {
+		t.Errorf("the decision table lists %v, the code declares %v", slices.Sorted(maps.Keys(listed)), slices.Sorted(maps.Keys(want)))
+	}
+	listed = map[string]bool{}
+	for _, r := range decisionReasons {
+		if listed[string(r.reason)] || r.meaning == "" {
+			t.Errorf("reason %q is listed twice or has no meaning", r.reason)
+		}
+		listed[string(r.reason)] = true
+	}
+	if want := typedConstants(t, "DecisionReason"); !maps.Equal(listed, want) {
+		t.Errorf("the reason table lists %v, the code declares %v", slices.Sorted(maps.Keys(listed)), slices.Sorted(maps.Keys(want)))
+	}
+	if !strings.Contains(RenderDecisionReasonMarkdown(), "`"+ConditionLedgerMissing+"`") {
+		t.Errorf("the reason table doesn't name the %s condition", ConditionLedgerMissing)
 	}
 }

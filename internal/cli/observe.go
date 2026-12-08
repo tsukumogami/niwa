@@ -319,15 +319,15 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 
 // observerFacts reads the facts of a watched session from its
 // niwa.session.facts/v1 document, the one niwa sessions prints, built from
-// the marker's workspace the same way. It takes no lock and writes nothing.
-// A session the workspace's records don't resolve as a dispatched session
-// reads every fact as unreadable.
-func observerFacts(m observe.Marker) observe.SessionFacts {
+// the marker's workspace the same way, as of now, the pass's time. It takes
+// no lock and writes nothing. A session the workspace's records don't
+// resolve as a dispatched session reads every fact as unreadable.
+func observerFacts(m observe.Marker, now time.Time) observe.SessionFacts {
 	c, err := resolveDispatchedSession(m.WorkspaceRoot, verbObserve, m.SessionID)
 	if err != nil || c.SessionID != m.SessionID {
 		return observe.SessionFacts{}
 	}
-	return factsFromDocument(buildSessionFacts(c, time.Now()))
+	return factsFromDocument(buildSessionFacts(c, now))
 }
 
 // verbObserve names the observer in the refusals a facts read can build; none

@@ -75,7 +75,7 @@ func TestFactsFromDocumentMapsEachField(t *testing.T) {
 
 func TestObserverFactsOfAnUnknownSessionAreUnreadable(t *testing.T) {
 	root := t.TempDir()
-	got := observerFacts(observe.Marker{SessionID: "0b5e0b5e-0000-4000-8000-000000000001", WorkspaceRoot: root})
+	got := observerFacts(observe.Marker{SessionID: "0b5e0b5e-0000-4000-8000-000000000001", WorkspaceRoot: root}, time.Now())
 	if got.Mode.OK || got.Wait.OK || got.LastPersonActivity.OK {
 		t.Fatalf("facts of a session no record names = %+v", got)
 	}
