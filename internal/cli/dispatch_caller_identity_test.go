@@ -264,6 +264,11 @@ func TestInRecordsRoot(t *testing.T) {
 	if err := os.Symlink(home, link); err != nil {
 		t.Fatal(err)
 	}
+	// A path that cleans to a job directory but, through a symlink the
+	// caller made, names a directory of its own: ln points n levels deep in
+	// the caller's tree, so n ".." elements after it climb back to the
+	// caller's tree physically while lexically they climb to "/".
+	escape := escapingJobDir(t, job, home)
 	for _, tc := range []struct {
 		name, dir, root string
 		depth           int
@@ -278,6 +283,8 @@ func TestInRecordsRoot(t *testing.T) {
 		{"relative", "abc", root, 1, false},
 		{"no root", job, "", 1, false},
 		{"through a symlinked home", filepath.Join(link, ".claude", "jobs", "abc"), root, 1, true},
+		{"dot-dot after a symlink", escape, root, 1, false},
+		{"dot-dot that cleans to a job directory", job + "/x/..", root, 1, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := inRecordsRoot(tc.dir, tc.root, tc.depth); got != tc.want {
@@ -328,4 +335,56 @@ func TestDispatchCallerIdentity_CodexChildOfClaudeCaller(t *testing.T) {
 			t.Errorf("launched %d times", f.launchCalled)
 		}
 	})
+}
+
+// escapingJobDir returns a path whose lexical clean is job but which the
+// kernel resolves to a copy of it in a directory the caller owns, holding a
+// state.json there that names the victim session with cwd.
+func escapingJobDir(t *testing.T, job, cwd string) string {
+	t.Helper()
+	links := t.TempDir()
+	ln := filepath.Join(links, "ln")
+	n := len(strings.Split(strings.Trim(filepath.ToSlash(ln), "/"), "/"))
+	attacker := t.TempDir()
+	deep := attacker
+	for i := 0; i < n; i++ {
+		deep = filepath.Join(deep, "d")
+	}
+	if err := os.MkdirAll(deep, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(deep, ln); err != nil {
+		t.Fatal(err)
+	}
+	copyDir := filepath.Join(attacker, strings.TrimPrefix(job, "/"))
+	if err := os.MkdirAll(copyDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeCallerRecord(t, copyDir, victimSessionID, cwd)
+	p := ln + strings.Repeat("/..", n) + job
+	if filepath.Clean(p) != job {
+		t.Fatalf("escape path %q cleans to %q, want %q", p, filepath.Clean(p), job)
+	}
+	if _, err := os.Stat(p + "/state.json"); err != nil {
+		t.Fatalf("escape path doesn't reach the caller's copy: %v", err)
+	}
+	return p
+}
+
+// A CLAUDE_JOB_DIR whose ".." elements, after a symlink the caller made,
+// clean to a job directory under the record root while the kernel resolves
+// them to a state.json the caller wrote elsewhere, is refused as outside
+// the root: it holds none, not the cap of the session that record names.
+func TestDispatchCallerIdentity_DotDotEscapeHoldsNone(t *testing.T) {
+	resetParentFrom(t)
+	root, f := authorityWorkspace(t, r8aExample, "")
+	inst := grantedVictimInstance(t, root)
+	job := filepath.Join(testCallerRecordsRoot(t), "job-escape")
+	if err := os.MkdirAll(job, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	agentSessionEnv(t, escapingJobDir(t, job, inst))
+	dispatchGrants = []string{"merge-pr"}
+	_, stderr, err := runDispatchCmd(t, "do a thing")
+	requireHoldsNone(t, f, stderr, err, "isn't a session record directory under")
 }

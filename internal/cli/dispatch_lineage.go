@@ -346,6 +346,17 @@ func inRecordsRoot(dir, root string, depth int) bool {
 	if root == "" || !filepath.IsAbs(dir) {
 		return false
 	}
+	// The check below is lexical (filepath.Dir of the cleaned path), while
+	// the kernel resolves a ".." after a symlink physically, so a path with
+	// a "." or ".." element can clean to a directory under the root while
+	// naming one outside it. readCallerRecordID happens to read the cleaned
+	// path, but nothing should rest on that: only a path with neither
+	// element counts as under the root.
+	for _, el := range strings.Split(filepath.ToSlash(dir), "/") {
+		if el == "." || el == ".." {
+			return false
+		}
+	}
 	if depth < 1 {
 		depth = 1
 	}
