@@ -72,6 +72,8 @@ Feature: niwa dispatch: resolve, refuse and record a dispatch's authority
           }
         ],
         "unknown_grant": [],
+        "dispatch": "allowed",
+        "dispatch_source": "root-share",
         "root_share": {
           "applied_by": "dispatch",
           "source": "default",

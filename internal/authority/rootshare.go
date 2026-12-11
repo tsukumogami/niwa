@@ -104,6 +104,8 @@ func RootRecord(p Policy) Record {
 		Roles:                []string{},
 		Grant:                grant,
 		UnknownGrant:         []RawGrantEntry{},
+		MayDispatch:          true,
+		DispatchSource:       LayerRootShare,
 		RootShare:            share.doc(RootAppliedWatch),
 	}
 }
@@ -168,6 +170,11 @@ func CapByRootShare(resolved Record, req Request, share RootShare) (Record, erro
 	out := resolved
 	if req.Level == nil && share.Level > out.Level {
 		out.Level, out.LevelSource = share.Level, LayerRootShare
+	}
+	// The root share includes dispatching: a session with no parent has
+	// always been able to dispatch.
+	if !req.NoDispatch {
+		out.MayDispatch, out.DispatchSource = true, LayerRootShare
 	}
 	out.RootShare = share.doc(RootAppliedDispatch)
 	return out, nil

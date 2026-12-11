@@ -35,12 +35,14 @@ var (
 	dispatchRoles         []string
 	dispatchParentFrom    string
 	dispatchParentFromSet bool
+	dispatchNoDispatch    bool
 )
 
 const (
 	dispatchLevelFlagUsage = "authority level for this dispatch (autonomous, supervised or strict); it may only narrow the level ceiling the workspace, overlay and machine config set, and the level of the session dispatching it"
 	dispatchGrantFlagUsage = "grant this dispatch a named authority (merge-pr, close-issue, cut-release); repeatable, and a comma list splits. Every authority must be inside the grant ceiling, or nothing launches"
 	dispatchRoleFlagUsage  = "grant this dispatch every authority a role declared in the workspace's [authority.roles] names; repeatable, and a comma list splits"
+	dispatchNoDispatchHelp = "leave dispatching out of this dispatch's share: the session it launches, and any session started from it, can't dispatch"
 	dispatchParentFromHelp = "absolute path inside the dispatching instance, to record it as this dispatch's parent when dispatch runs from somewhere else (the workspace root, say)"
 )
 
@@ -217,6 +219,7 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 	if err != nil {
 		return nil, err
 	}
+	req.NoDispatch = dispatchNoDispatch
 	resolved, err := authority.Resolve(policy, req)
 	if err != nil {
 		return nil, authorityRefusal{err}
@@ -444,9 +447,18 @@ func dispatcherCap(grants grantResolver, sessionVar string, parent *authority.Re
 // Outside every instance, when the session's own record names a session the
 // variable doesn't, that session's dispatcher caps the child too, so unsetting
 // or replacing the variable never widens what the child may hold.
+//
+// A stripped caller in, or anchored to, an instance whose record leaves
+// dispatching out is still refused: the record is the instance's, not the
+// caller's, so unsetting the session variable never turns a refusal into a
+// launch.
 func callerCap(grants grantResolver, caller callerSession, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *authority.DispatcherCap {
 	if caller.Stripped() {
-		return &authority.DispatcherCap{Stripped: caller.strippedReason()}
+		stripped := &authority.DispatcherCap{Stripped: caller.strippedReason()}
+		if anchored := instanceCap(grants, parent, cwdInstance, cwdInInstance); anchored != nil && anchored.WithheldBy != "" {
+			stripped.WithheldBy, stripped.WithheldSource = anchored.WithheldBy, anchored.WithheldSource
+		}
+		return stripped
 	}
 	cap := dispatcherCap(grants, caller.Var, parent, cwdInstance, cwdInInstance)
 	if cwdInInstance || caller.RecordID == "" || caller.RecordID == caller.Var {
@@ -460,7 +472,9 @@ func callerCap(grants grantResolver, caller callerSession, parent *authority.Rec
 // and nil for an instance nothing dispatched or no instance at all.
 func instanceCap(grants grantResolver, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *authority.DispatcherCap {
 	if parent != nil {
-		return &authority.DispatcherCap{DispatchID: parent.DispatchID, Held: authority.HeldAuthorities(grants.grant(*parent)), Level: authority.CapLevel(parent.Level)}
+		cap := &authority.DispatcherCap{DispatchID: parent.DispatchID, Held: authority.HeldAuthorities(grants.grant(*parent)), Level: authority.CapLevel(parent.Level)}
+		cap.RecordDispatch(*parent)
+		return cap
 	}
 	instance := ""
 	switch {
@@ -497,7 +511,9 @@ func sessionCap(grants grantResolver, sessionVar string) *authority.DispatcherCa
 		if found, ok, err := workspace.FindInstance(m.InstancePath); err == nil && ok {
 			rec, present, err := workspace.ReadAuthorityRecord(found.Instance)
 			if err == nil && present && rec.DispatchID == m.DispatchID {
-				return &authority.DispatcherCap{DispatchID: rec.DispatchID, Held: authority.HeldAuthorities(grants.grant(rec)), Level: authority.CapLevel(rec.Level)}
+				cap := &authority.DispatcherCap{DispatchID: rec.DispatchID, Held: authority.HeldAuthorities(grants.grant(rec)), Level: authority.CapLevel(rec.Level)}
+				cap.RecordDispatch(rec)
+				return cap
 			}
 		}
 	}
@@ -505,17 +521,25 @@ func sessionCap(grants grantResolver, sessionVar string) *authority.DispatcherCa
 }
 
 // narrowerCap combines two caps: nil is no cap, and with both the child may
-// hold only what both allow, at the narrower of their levels, named after
-// the calling session's dispatcher, since that is the one the dispatch can't
-// escape.
+// hold only what both allow, at the narrower of their levels, and dispatch
+// only when both let it, named after the calling session's dispatcher, since
+// that is the one the dispatch can't escape. A share that leaves out
+// dispatching refuses the dispatch whichever cap carries it, the session's
+// first, even beside a missing record.
 func narrowerCap(anchored, session *authority.DispatcherCap) *authority.DispatcherCap {
 	switch {
 	case anchored == nil:
 		return session
 	case session == nil:
 		return anchored
-	case session.Missing || anchored.Missing:
-		return &authority.DispatcherCap{DispatchID: session.DispatchID, Missing: true}
+	}
+	withheld := session
+	if withheld.WithheldBy == "" {
+		withheld = anchored
+	}
+	if session.Missing || anchored.Missing {
+		return &authority.DispatcherCap{DispatchID: session.DispatchID, Missing: true,
+			WithheldBy: withheld.WithheldBy, WithheldSource: withheld.WithheldSource}
 	}
 	inAnchored := map[authority.Authority]bool{}
 	for _, a := range anchored.Held {
@@ -533,7 +557,9 @@ func narrowerCap(anchored, session *authority.DispatcherCap) *authority.Dispatch
 	if l := anchored.HeldLevel(); l > level {
 		level = l
 	}
-	return &authority.DispatcherCap{DispatchID: session.DispatchID, Held: held, Level: authority.CapLevel(level)}
+	return &authority.DispatcherCap{DispatchID: session.DispatchID, Held: held, Level: authority.CapLevel(level),
+		MayDispatch: session.HeldDispatch() && anchored.HeldDispatch(),
+		WithheldBy:  withheld.WithheldBy, WithheldSource: withheld.WithheldSource}
 }
 
 // dispatchMappingNaming finds a dispatch-written session mapping whose

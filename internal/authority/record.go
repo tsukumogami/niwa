@@ -49,6 +49,13 @@ type Record struct {
 	GrantCeilingSource  Layer
 	Roles               []string // name order
 	Grant               []GrantEntry
+	// MayDispatch says the session's share includes dispatching further,
+	// and DispatchSource where that came from: flag (--no-dispatch), the
+	// dispatcher, the root share, or unrecorded for a record written before
+	// the share recorded it, which reads as allowed. A later-version record
+	// reads as withheld, from newer-version.
+	MayDispatch    bool
+	DispatchSource Layer
 	// RootShare is set when the root share applied to the dispatch: niwa
 	// watch started it, or a dispatch with no dispatcher was capped by it.
 	// It is advisory, read leniently like the principal: a value this build
@@ -97,6 +104,8 @@ type recordDoc struct {
 	Roles                []string      `json:"roles"`
 	Grant                []grantDoc    `json:"grant"`
 	UnknownGrant         []grantDoc    `json:"unknown_grant"`
+	Dispatch             string        `json:"dispatch"`
+	DispatchSource       string        `json:"dispatch_source"`
 	RootShare            *RootShareDoc `json:"root_share,omitempty"`
 }
 
@@ -126,6 +135,8 @@ func (r Record) MarshalJSON() ([]byte, error) {
 		Roles:                []string{},
 		Grant:                []grantDoc{},
 		UnknownGrant:         []grantDoc{},
+		Dispatch:             DispatchWord(r.MayDispatch),
+		DispatchSource:       string(r.DispatchSource),
 		RootShare:            r.RootShare,
 	}
 	for _, a := range r.GrantCeiling {
@@ -327,6 +338,7 @@ func newerVersionRecord(schema, dispatchID string) Record {
 		Roles:                []string{},
 		Grant:                []GrantEntry{},
 		UnknownGrant:         []RawGrantEntry{},
+		DispatchSource:       LayerNewerVersion,
 	}
 }
 
@@ -452,7 +464,40 @@ func parseV1(m map[string]json.RawMessage, dispatchID string) (Record, error) {
 	sort.SliceStable(r.UnknownGrant, func(i, j int) bool {
 		return r.UnknownGrant[i].Authority < r.UnknownGrant[j].Authority
 	})
+	if r.MayDispatch, r.DispatchSource, err = dispatchField(m); err != nil {
+		return Record{}, err
+	}
 	return r, nil
+}
+
+// dispatchField reads dispatch and dispatch_source. A record with no
+// dispatch was written before the share recorded dispatching, when every
+// session could dispatch: it reads as allowed, from unrecorded. With
+// dispatch present its source is required, read like a level source.
+func dispatchField(m map[string]json.RawMessage) (bool, Layer, error) {
+	if _, ok := m["dispatch"]; !ok {
+		return true, LayerUnrecorded, nil
+	}
+	word, err := field(m, "dispatch", asString)
+	if err != nil {
+		return false, "", err
+	}
+	var may bool
+	switch word {
+	case DispatchAllowed:
+		may = true
+	case DispatchWithheld:
+	default:
+		return false, "", malformed("dispatch %s is neither %s nor %s", quote(word), DispatchAllowed, DispatchWithheld)
+	}
+	if _, ok := m["dispatch_source"]; !ok {
+		return false, "", malformed("missing field dispatch_source")
+	}
+	source, err := sourceField(m, "dispatch_source", false)
+	if err != nil {
+		return false, "", err
+	}
+	return may, source, nil
 }
 
 // knownSources keeps the sources this build knows, dispatch first, then the

@@ -137,7 +137,11 @@ type CheckDoc struct {
 	Level              string        `json:"level,omitempty"`
 	LevelSource        string        `json:"level_source,omitempty"`
 	GrantCeilingSource string        `json:"grant_ceiling_source,omitempty"`
-	Points             []CheckPoint  `json:"points,omitempty"`
+	// Dispatch and DispatchSource are a bound session's share on dispatching
+	// further, as its record reads (Record.MayDispatch).
+	Dispatch       string       `json:"dispatch,omitempty"`
+	DispatchSource string       `json:"dispatch_source,omitempty"`
+	Points         []CheckPoint `json:"points,omitempty"`
 
 	// grant is the bound grant as typed entries, which Text renders through
 	// GrantListText so the plain line reads like show's. Only CheckBound sets
@@ -179,6 +183,8 @@ func CheckBound(binding Binding, rec Record, parent *CheckParent, points []strin
 		Level:              rec.Level.String(),
 		LevelSource:        string(rec.LevelSource),
 		GrantCeilingSource: string(rec.GrantCeilingSource),
+		Dispatch:           DispatchWord(rec.MayDispatch),
+		DispatchSource:     string(rec.DispatchSource),
 		Points:             []CheckPoint{},
 		grant:              rec.Grant,
 	}
@@ -229,6 +235,7 @@ func (d CheckDoc) Text() string {
 		fmt.Fprintf(&b, "session: bound to dispatch %s (%s)\n", d.DispatchID, d.Binding)
 		fmt.Fprintf(&b, "grant: %s\n", GrantListText(d.grant))
 		fmt.Fprintf(&b, "level: %s from %s\n", d.Level, d.LevelSource)
+		fmt.Fprintf(&b, "dispatch: %s from %s\n", d.Dispatch, d.DispatchSource)
 		if s := d.Parent.dispatcherText(); s != "" {
 			fmt.Fprintf(&b, "dispatcher: %s\n", s)
 		}
@@ -268,6 +275,56 @@ type DispatcherCap struct {
 	// though the caller runs in an agent session, so it holds none, and is
 	// the reason the refusal gives. DispatchID is then empty.
 	Stripped string
+	// MayDispatch says the dispatcher's share includes dispatching, from its
+	// record (see RecordDispatch). The zero value fails closed: a cap built
+	// without it gives the child no dispatching.
+	MayDispatch bool
+	// WithheldBy, when set, is the dispatch whose stored share leaves
+	// dispatching out, and WithheldSource where that came from. The dispatch
+	// is then refused before anything launches (CapByDispatcher). It is set
+	// even on a Missing or Stripped cap when a record that can be read
+	// withholds dispatching (narrowerCap, and callerCap in the cli), so
+	// keep it there: dropping it lets a session escape the refusal by
+	// unsetting its session variable. A Missing or Stripped cap with no
+	// such record is not refused; its child gets no dispatching.
+	WithheldBy     string
+	WithheldSource Layer
+}
+
+// RecordDispatch fills the cap's dispatch fields from the dispatcher's
+// record. A record that stores withheld refuses the dispatch; a later-version
+// record, which this build reads as holding nothing, gives the child no
+// dispatching without refusing, as a missing record does.
+func (c *DispatcherCap) RecordDispatch(rec Record) {
+	c.MayDispatch = rec.MayDispatch
+	if !rec.MayDispatch && rec.DispatchSource != LayerNewerVersion {
+		c.WithheldBy, c.WithheldSource = rec.DispatchID, rec.DispatchSource
+	}
+}
+
+// HeldDispatch says the cap lets the child dispatch further: only when the
+// dispatcher's record is readable, the caller identified, and its share
+// includes dispatching.
+func (c DispatcherCap) HeldDispatch() bool {
+	return c.MayDispatch && !c.Missing && c.Stripped == "" && c.WithheldBy == ""
+}
+
+// DispatchWithheldError refuses a dispatch from a session whose share leaves
+// out dispatching, naming that share.
+type DispatchWithheldError struct {
+	DispatchID string
+	Source     Layer
+}
+
+func (e *DispatchWithheldError) Error() string {
+	how := fmt.Sprintf("its dispatch source is %s", e.Source)
+	switch e.Source {
+	case LayerFlag:
+		how = "it was dispatched with --no-dispatch"
+	case LayerDispatcher:
+		how = "its own dispatcher's share left dispatching out"
+	}
+	return fmt.Sprintf("the dispatching session's share leaves out dispatching (dispatch %s, dispatch withheld: %s), so it can't dispatch; niwa authority show reads the share back", e.DispatchID, how)
 }
 
 // CapLevel is a dispatcher's level as a cap's Level: a copy, so the cap
@@ -333,12 +390,18 @@ func (e *WiderThanDispatcherError) Error() string {
 // authority the cap doesn't hold, refuse it with *WiderThanDispatcherError.
 // With no --level, a dispatcher narrower than the resolved level sets the
 // level, with source dispatcher, so a child given no level never runs wider
-// than its dispatcher. A nil cap is a dispatch with no dispatcher record to
-// compare against, which it returns unchanged: the root share caps that one
-// (CapByRootShare).
+// than its dispatcher. A dispatcher whose share leaves out dispatching
+// refuses the dispatch outright with *DispatchWithheldError, and a child of
+// any other dispatcher holds dispatching only when the cap does
+// (HeldDispatch), unless --no-dispatch left it out, with source dispatcher.
+// A nil cap is a dispatch with no dispatcher record to compare against,
+// which it returns unchanged: the root share caps that one (CapByRootShare).
 func CapByDispatcher(resolved Record, req Request, cap *DispatcherCap) (Record, error) {
 	if cap == nil {
 		return resolved, nil
+	}
+	if cap.WithheldBy != "" {
+		return Record{}, &DispatchWithheldError{DispatchID: cap.WithheldBy, Source: cap.WithheldSource}
 	}
 	var refusal WiderThanDispatcherError
 	level := cap.HeldLevel()
@@ -368,6 +431,9 @@ func CapByDispatcher(resolved Record, req Request, cap *DispatcherCap) (Record, 
 	out := resolved
 	if req.Level == nil && level > out.Level {
 		out.Level, out.LevelSource = level, LayerDispatcher
+	}
+	if !req.NoDispatch {
+		out.MayDispatch, out.DispatchSource = cap.HeldDispatch(), LayerDispatcher
 	}
 	return out, nil
 }

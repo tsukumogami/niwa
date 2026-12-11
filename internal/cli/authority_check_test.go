@@ -69,6 +69,8 @@ const goldenCheckBound = `{
   "level": "autonomous",
   "level_source": "workspace",
   "grant_ceiling_source": "workspace",
+  "dispatch": "allowed",
+  "dispatch_source": "root-share",
   "points": [
     {
       "point": "merge-pr",
@@ -336,7 +338,8 @@ func TestCheckPlainText(t *testing.T) {
 	r := runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst, "--point", "merge-pr").mustSucceed(t)
 	boundHead := "session: bound to dispatch " + showDispatchA + " (mapping)\n" +
 		"grant: merge-pr (dispatch)\n" +
-		"level: autonomous from workspace\n"
+		"level: autonomous from workspace\n" +
+		"dispatch: allowed from root-share\n"
 	want := boundHead + "point merge-pr: decider session, author exclusion off (workspace)\n"
 	if r.stdout != want {
 		t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
@@ -707,6 +710,7 @@ func TestCheckNamesTheDispatcherSession(t *testing.T) {
 			want = "session: bound to dispatch " + showDispatchA + " (mapping)\n" +
 				"grant: merge-pr (dispatch)\n" +
 				"level: autonomous from workspace\n" +
+				"dispatch: allowed from root-share\n" +
 				"dispatcher: session " + parentName + "\n"
 			if r.stdout != want {
 				t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
