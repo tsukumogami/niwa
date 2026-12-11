@@ -286,7 +286,10 @@ server, and is held to `strict`, the same as a caller whose session can't
 be resolved at all. Its child's record has `parent_session_source:
 "stripped"`, and dispatch prints a warning naming which check failed. That
 covers a made-up session id, a `state.json` the caller wrote in a directory
-of its own, and another session's id set in `CLAUDE_CODE_SESSION_ID`.
+of its own outside the job root, and another session's id set in
+`CLAUDE_CODE_SESSION_ID`. A variable and a record that name different
+sessions used to cap the child by both; they now hold it to none, since
+niwa can't tell which of the two is calling.
 
 **Workers dispatched from an interactive chat at the workspace root now get
 no named authority.** No dispatch started that chat, so it has no dispatch
@@ -317,10 +320,14 @@ because its own `state.json` sits under the job root and names it. One whose
 warning says why.
 
 The check rests on values the same user can set, so it isn't an unforgeable
-binding. A caller that points `CLAUDE_JOB_DIR` at another session's real job
-directory, and sets the session variable to match or leaves it unset, still
-reads as that session. Binding a session to something it can't copy is
-tracked in niwa#770.
+binding. Three routes are left open, all by a caller running as the same
+user. It can point `CLAUDE_JOB_DIR` at another session's real job
+directory. It can create a directory of its own under `~/.claude/jobs` and
+write a `state.json` there naming a mapped session. Either way, with the
+session variable set to match or left unset, it reads as that session. And
+a caller that unsets every agent variable reads as a plain terminal, which
+is what keeps the operator's own dispatch unchanged. Binding a session to
+something it can't copy is tracked in niwa#770.
 
 A session started by hand inside a dispatched instance runs from that
 instance, so its own dispatches are capped by the instance's record. The
