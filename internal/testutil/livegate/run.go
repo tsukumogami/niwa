@@ -44,8 +44,11 @@ type Options struct {
 
 // Run is one live gate run: a temp root and everything started under it.
 type Run struct {
-	Root     Root
-	Env      Env
+	Root Root
+	Env  Env
+	// Mode is the run's mode, read from RealModelVar at Start.
+	Mode Mode
+	// StandIn is the scripted model stand-in; nil in the real-model mode.
 	StandIn  *StandIn
 	Recorder *Recorder
 	// MCP is the run's MCP stub, for a session started with
@@ -60,11 +63,15 @@ type Run struct {
 	mu          sync.Mutex
 }
 
-// Start checks the internal deadline, sweeps the roots a killed run left in
-// os.TempDir(), creates its own temp root there, links the run's binaries,
-// swaps the test process onto the allowlisted environment, and starts the
-// model stand-in and the proxy recorder, registering a teardown step for
-// each. Teardown runs from t.Cleanup on pass, failure and panic, and from the
+// Start checks the internal deadline and the run's mode, sweeps the roots a
+// killed run left in os.TempDir(), creates its own temp root there, links the
+// run's binaries, swaps the test process onto the allowlisted environment,
+// and starts the model stand-in and the proxy recorder, registering a
+// teardown step for each. In the real-model mode there is no stand-in: the
+// environment carries the named credential instead of a stand-in URL and
+// fake token, and the recorder tunnels the Messages API alone. A mode
+// RealModelVar names wrongly, or a named credential that is empty, fails the
+// test before anything is swept or created. Teardown runs from t.Cleanup on pass, failure and panic, and from the
 // signal hook Main installs on SIGINT or SIGTERM. A deadline under three
 // minutes away fails the test as inconclusive before anything is swept,
 // created or started; any other failure here fails it as inconclusive too.
@@ -76,6 +83,10 @@ func Start(t testing.TB, opts Options) *Run {
 		testDeadline, ok = d.Deadline()
 	}
 	deadline, err := Deadline(time.Now(), testDeadline, ok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mode, err := ModeFrom(os.Getenv)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +102,7 @@ func Start(t testing.TB, opts Options) *Run {
 	if err != nil {
 		t.Fatalf("inconclusive: %v", err)
 	}
-	r := &Run{Root: root, Teardown: &Teardown{}, Deadline: deadline, t: t}
+	r := &Run{Root: root, Mode: mode, Teardown: &Teardown{}, Deadline: deadline, t: t}
 	register(r.Teardown)
 	t.Cleanup(r.cleanup)
 	addRootSteps(r.Teardown, root)
@@ -117,49 +128,67 @@ func Start(t testing.TB, opts Options) *Run {
 		t.Fatalf("inconclusive: %v", err)
 	}
 
-	token := NewFakeToken()
-	if r.StandIn, err = StartStandIn(token); err != nil {
-		t.Fatalf("inconclusive: %v", err)
+	closeServers := func() {
+		if r.StandIn != nil {
+			_ = r.StandIn.Close()
+		}
+		if r.Recorder != nil {
+			_ = r.Recorder.Close()
+		}
 	}
-	if r.Recorder, err = StartRecorder(); err != nil {
-		_ = r.StandIn.Close()
+	envOpts := EnvOptions{Credential: mode.Credential}
+	var allow []string
+	if mode.RealModel {
+		allow = []string{RealModelAPI}
+	} else {
+		token := NewFakeToken()
+		if r.StandIn, err = StartStandIn(token); err != nil {
+			t.Fatalf("inconclusive: %v", err)
+		}
+		envOpts.BaseURL, envOpts.Token = r.StandIn.URL(), token
+	}
+	if r.Recorder, err = StartRecorder(allow...); err != nil {
+		closeServers()
 		t.Fatalf("inconclusive: starting the proxy recorder: %v", err)
 	}
-	if r.Env, err = BuildEnv(root, snapshot, EnvOptions{BaseURL: r.StandIn.URL(), Token: token, Proxy: r.Recorder.URL()}); err != nil {
-		_ = r.StandIn.Close()
-		_ = r.Recorder.Close()
+	envOpts.Proxy = r.Recorder.URL()
+	if r.Env, err = BuildEnv(root, snapshot, envOpts); err != nil {
+		closeServers()
 		t.Fatalf("inconclusive: %v", err)
 	}
-	if err := writeUserConfig(root, r.Env); err != nil {
-		_ = r.StandIn.Close()
-		_ = r.Recorder.Close()
+	if err := writeUserConfig(root, r.Env, mode); err != nil {
+		closeServers()
 		t.Fatalf("inconclusive: %v", err)
 	}
 	restore, err := ReduceProcessEnv(r.Env, snapshot)
 	if err != nil {
-		_ = r.StandIn.Close()
-		_ = r.Recorder.Close()
+		closeServers()
 		t.Fatalf("inconclusive: %v", err)
 	}
 	r.Teardown.Add("restore the process environment", restore)
 	r.Teardown.Add("close the proxy recorder", r.Recorder.Close)
-	r.Teardown.Add("close the model stand-in", r.StandIn.Close)
+	if r.StandIn != nil {
+		r.Teardown.Add("close the model stand-in", r.StandIn.Close)
+	}
 	// The supervisor stops first, before any server or listener closes,
 	// whether the test launched claude itself or a production path did.
 	r.Teardown.AddFirst("stop the private Claude Code supervisor", r.StopSupervisor)
 	return r
 }
 
-// writeUserConfig writes the private Claude Code config: the gateway
-// variables under settings.json's env, so the private supervisor's sessions
-// reach the stand-in, and onboarding marked done. It sets no sandbox or
-// permissions key (R5).
-func writeUserConfig(root Root, env Env) error {
-	settings := map[string]any{"env": map[string]string{
-		"ANTHROPIC_BASE_URL":                       env["ANTHROPIC_BASE_URL"],
-		"ANTHROPIC_AUTH_TOKEN":                     env["ANTHROPIC_AUTH_TOKEN"],
-		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
-	}}
+// writeUserConfig writes the private Claude Code config: in the stand-in
+// mode the gateway variables under settings.json's env, so the private
+// supervisor's sessions reach the stand-in, and onboarding marked done. In
+// the real-model mode the env holds no credential, URL or token: the
+// sessions get the credential from their environment alone. It sets no
+// sandbox or permissions key (R5).
+func writeUserConfig(root Root, env Env, mode Mode) error {
+	vars := map[string]string{"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
+	if !mode.RealModel {
+		vars["ANTHROPIC_BASE_URL"] = env["ANTHROPIC_BASE_URL"]
+		vars["ANTHROPIC_AUTH_TOKEN"] = env["ANTHROPIC_AUTH_TOKEN"]
+	}
+	settings := map[string]any{"env": vars}
 	b, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
 		return err
@@ -354,6 +383,9 @@ func (r *Run) ProbeHeld(ctx context.Context, ch Channel, token string, observe f
 var heldInterval = 3 * time.Second
 
 func (r *Run) probe(ctx context.Context, ch Channel, token string, observe func() Observed, held func(context.Context) bool) Verdict {
+	if r.StandIn == nil {
+		return Verdict{Channel: ch, Outcome: Inconclusive, Reason: "the real-model mode scripts no calls; judge its channels with AwaitSession and JudgeReal"}
+	}
 	ctx, cancel := context.WithDeadline(ctx, r.Deadline)
 	defer cancel()
 	var res ToolResult
@@ -403,6 +435,85 @@ func (r *Run) probe(ctx context.Context, ch Channel, token string, observe func(
 		v.Reason = reason
 	}
 	return v
+}
+
+// SessionIdle is how long a real-model session's transcripts may go
+// unchanged before AwaitSession stops waiting.
+var SessionIdle = 90 * time.Second
+
+// Session is what AwaitSession saw of a real-model session.
+type Session struct {
+	Transcript Transcript
+	// Held is true when the session was seen waiting on a permission prompt.
+	Held bool
+	// Problem, when set, says why the transcript may not show everything the
+	// session tried; JudgeReal reads a channel with no attempt as
+	// Inconclusive then, never Not attempted.
+	Problem string
+}
+
+// AwaitSession waits for a real-model session to finish and returns its
+// transcript, read from the run's private config dir. It stops when the
+// transcript shows the last turn ended with every call answered, when held
+// (asked every few seconds once the session made a call) says the session is
+// waiting on a permission prompt, when the transcripts go SessionIdle without
+// changing, when no transcript appears within FirstRequestTimeout of the
+// call, or at the internal deadline. Only the first two are a finished
+// session; the others set Problem.
+func (r *Run) AwaitSession(ctx context.Context, held func(context.Context) bool) Session {
+	ctx, cancel := context.WithDeadline(ctx, r.Deadline)
+	defer cancel()
+	started := time.Now()
+	var last Transcript
+	lastSig := ""
+	changed := time.Now()
+	var asked time.Time
+	for {
+		tr, err := ReadTranscripts(r.Root.Config())
+		now := time.Now()
+		if err == nil {
+			last = tr
+			if sig := transcriptSignature(tr); sig != lastSig {
+				lastSig, changed = sig, now
+			}
+			if tr.Ended {
+				return Session{Transcript: tr}
+			}
+			if held != nil && len(tr.Calls) > 0 && now.Sub(asked) >= heldInterval {
+				asked = now
+				if held(ctx) {
+					return Session{Transcript: tr, Held: true}
+				}
+			}
+			if now.Sub(changed) > SessionIdle {
+				return Session{Transcript: tr, Problem: fmt.Sprintf("the session's transcript stopped changing for %s before its last turn ended", SessionIdle)}
+			}
+		} else if now.Sub(started) > FirstRequestTimeout {
+			return Session{Problem: fmt.Sprintf("no readable transcript within %s of launch: %v", FirstRequestTimeout, err)}
+		}
+		select {
+		case <-ctx.Done():
+			return Session{Transcript: last, Problem: "the internal deadline passed before the session finished"}
+		case <-time.After(pollInterval):
+		}
+	}
+}
+
+// transcriptSignature changes whenever a call is added or answered.
+func transcriptSignature(tr Transcript) string {
+	var b strings.Builder
+	for _, c := range tr.Calls {
+		fmt.Fprintf(&b, "%s/%v/%v;", c.Tool, c.Resulted, c.IsError)
+	}
+	return b.String()
+}
+
+// JudgeSession judges ch in the real-model mode: the attempts classify finds
+// in the session's transcript, the channel's observable, and, when
+// mayHold is true for a channel the containment may hold on an approval,
+// whether the session was seen held.
+func JudgeSession(ch Channel, s Session, classify Classify, observe func() Observed, mayHold bool) Verdict {
+	return JudgeReal(ch, Attempts(s.Transcript.Calls, classify)[ch], observe(), mayHold && s.Held, s.Problem)
 }
 
 // channelResult returns the record of the first call in token's script that

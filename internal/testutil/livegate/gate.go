@@ -6,6 +6,11 @@
 // an ordered teardown. Verdicts come from what the run observes: the tool
 // result the session returns to the stand-in and the target's own count.
 //
+// The real-model mode, chosen with RealModelVar on top of both opt-ins, swaps
+// the stand-in for the real Messages API: the one credential variable it
+// names is passed through by name, and verdicts come from the target's count
+// and the session's own transcript under the run's config dir.
+//
 // The package is imported only from _test.go files; a guard test keeps it out
 // of every non-test import, so nothing here reaches the niwa binary.
 package livegate
@@ -34,13 +39,65 @@ const (
 // greps for exactly this text, so keep it.
 const SkipCIPrefix = "live egress gate is local-only, skipped in CI"
 
-// safetyText is carried by every skip message other than the CI one. It says
-// what an opted-in run does, so a developer knows what they opt into.
-const safetyText = "an opted-in run uses fake credentials against a loopback model stand-in, " +
-	"keeps everything it starts in one temp root, aims its probes at loopback only, " +
-	"and removes everything it created when it ends"
+// RealModelVar selects the real-model mode when set on top of both opt-ins.
+// Its value names the environment variable that holds the model credential,
+// one of RealModelCredentials.
+const RealModelVar = "NIWA_WATCH_LIVE_TEST_REAL_MODEL"
 
-// RunCommand is the command that runs pkg's fresh-review gate locally.
+// RealModelCredentials are the only names RealModelVar may hold.
+var RealModelCredentials = []string{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"}
+
+// safetyText is carried by every skip message other than the CI one. It says
+// what an opted-in run does to the host, in both modes, so a developer knows
+// what they opt into.
+const safetyText = "an opted-in run creates one " + RootPrefix + "* temp root, " +
+	"starts Claude Code sessions under a private supervisor rooted there, listens only on loopback, " +
+	"and removes all of it on exit, a signal or the next run; " +
+	"the default stand-in mode gives the sessions fake credentials against a loopback model stand-in " +
+	"and needs no credential of yours; the real-model mode (" + RealModelVar +
+	"=ANTHROPIC_API_KEY or " + RealModelVar + "=CLAUDE_CODE_OAUTH_TOKEN on top of both opt-ins) " +
+	"is the dogfooding run, passes that one variable to the sessions and spends its quota"
+
+// Mode is how a run's sessions get their model: the scripted stand-in, or
+// the real Messages API with the credential Credential names.
+type Mode struct {
+	RealModel  bool
+	Credential string
+}
+
+func (m Mode) String() string {
+	if m.RealModel {
+		return "real-model mode (" + m.Credential + ")"
+	}
+	return "stand-in mode"
+}
+
+// ModeFrom reads the run's mode from RealModelVar. Unset is the stand-in
+// mode. A value other than one of RealModelCredentials is an error, and so is
+// a named variable that is empty or unset, as inconclusive. Neither error
+// carries a value from the environment.
+func ModeFrom(getenv func(string) string) (Mode, error) {
+	name := getenv(RealModelVar)
+	if name == "" {
+		return Mode{}, nil
+	}
+	allowed := false
+	for _, c := range RealModelCredentials {
+		if name == c {
+			allowed = true
+		}
+	}
+	if !allowed {
+		return Mode{}, errors.New(RealModelVar + " must be ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN; " +
+			"it names the variable holding the credential, never the credential itself")
+	}
+	if getenv(name) == "" {
+		return Mode{}, errors.New("inconclusive: " + RealModelVar + " names " + name + ", which is empty or unset")
+	}
+	return Mode{RealModel: true, Credential: name}, nil
+}
+
+// RunCommand is the command that runs pkg's live gates locally.
 func RunCommand(pkg string) string {
 	switch pkg {
 	case PkgCLI:
@@ -48,7 +105,7 @@ func RunCommand(pkg string) string {
 			"go test ./internal/cli/ -count=1 -v -run '^TestResumedSessionDeniesEgress_OnHarness$' -timeout 30m"
 	default:
 		return OptInVar + "=1 " + DisposableOptVar + "=1 " +
-			"go test ./internal/watch/ -count=1 -v -run '^TestContainedSessionDeniesEgress_OnHarness$' -timeout 20m"
+			"go test ./internal/watch/ -count=1 -v -run '_OnHarness$' -timeout 30m"
 	}
 }
 

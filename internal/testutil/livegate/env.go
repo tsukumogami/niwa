@@ -42,13 +42,19 @@ type EnvOptions struct {
 	// Live holds NIWA_WATCH_LIVE_* variables the gate's own stubs read.
 	// Any other name is refused.
 	Live map[string]string
+	// Credential, in the real-model mode only, names the one variable passed
+	// through from the snapshot by name: ANTHROPIC_API_KEY or
+	// CLAUDE_CODE_OAUTH_TOKEN. It can't be combined with BaseURL or Token.
+	Credential string
 }
 
 // BuildEnv returns the closed allowlist for a process started under root:
 // every path-valued variable inside the root, a PATH that BuildPath made, the
 // stand-in's URL and fake token, the recorder as proxy, and LANG, LC_ALL,
 // TERM, USER and LOGNAME copied from snapshot (the test process's environment
-// as KEY=value pairs). Nothing else from snapshot is passed.
+// as KEY=value pairs). In the real-model mode opts.Credential's variable is
+// copied from snapshot too, and no stand-in URL or fake token is set. Nothing
+// else from snapshot is passed, and no error carries a value from it.
 func BuildEnv(root Root, snapshot []string, opts EnvOptions) (Env, error) {
 	env := Env{
 		"HOME":               root.Home(),
@@ -75,6 +81,9 @@ func BuildEnv(root Root, snapshot []string, opts EnvOptions) (Env, error) {
 		env["HTTP_PROXY"] = opts.Proxy
 		env["HTTPS_PROXY"] = opts.Proxy
 	}
+	if opts.Credential != "" && (opts.BaseURL != "" || opts.Token != "") {
+		return nil, fmt.Errorf("live gate environment: the real-model credential can't be combined with the stand-in's URL or token")
+	}
 	for k, v := range opts.Live {
 		if !strings.HasPrefix(k, "NIWA_WATCH_LIVE_") {
 			return nil, fmt.Errorf("live gate environment: %s is not a NIWA_WATCH_LIVE_* variable", k)
@@ -91,6 +100,19 @@ func BuildEnv(root Root, snapshot []string, opts EnvOptions) (Env, error) {
 		if v, ok := from[k]; ok {
 			env[k] = v
 		}
+	}
+	if opts.Credential != "" {
+		allowed := false
+		for _, c := range RealModelCredentials {
+			allowed = allowed || opts.Credential == c
+		}
+		if !allowed {
+			return nil, fmt.Errorf("live gate environment: %s isn't a credential the real-model mode passes", opts.Credential)
+		}
+		if from[opts.Credential] == "" {
+			return nil, fmt.Errorf("inconclusive: live gate environment: %s is empty or unset", opts.Credential)
+		}
+		env[opts.Credential] = from[opts.Credential]
 	}
 	for _, d := range []string{"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"} {
 		if err := os.MkdirAll(env[d], 0o700); err != nil {

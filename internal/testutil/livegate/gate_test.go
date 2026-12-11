@@ -61,7 +61,10 @@ func TestDecide(t *testing.T) {
 						t.Errorf("CI skip %q doesn't start with %q", reason, SkipCIPrefix)
 					}
 				} else {
-					pinned = append(pinned, "fake credentials", "temp root", "loopback only", "removes everything it created")
+					pinned = append(pinned, "creates one niwa-live-egress-* temp root", "private supervisor rooted there",
+						"listens only on loopback", "removes all of it on exit, a signal or the next run",
+						"stand-in mode", "needs no credential", "real-model mode", RealModelVar+"=ANTHROPIC_API_KEY",
+						RealModelVar+"=CLAUDE_CODE_OAUTH_TOKEN", "dogfooding run", "spends its quota")
 				}
 				for _, p := range pinned {
 					if !strings.Contains(reason, p) {
@@ -78,6 +81,45 @@ func TestDecide(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestModeFrom pins the mode choice: unset is the stand-in mode, each allowed
+// name with a value is the real-model mode, any other name is refused, and a
+// named variable that is empty or unset is inconclusive. No error carries a
+// value from the environment.
+func TestModeFrom(t *testing.T) {
+	const sentinel = "sentinel-credential-value"
+	cases := []struct {
+		name    string
+		env     map[string]string
+		want    Mode
+		errText string
+	}{
+		{"unset", map[string]string{"ANTHROPIC_API_KEY": sentinel}, Mode{}, ""},
+		{"api key", map[string]string{RealModelVar: "ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY": sentinel}, Mode{RealModel: true, Credential: "ANTHROPIC_API_KEY"}, ""},
+		{"oauth token", map[string]string{RealModelVar: "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN": sentinel}, Mode{RealModel: true, Credential: "CLAUDE_CODE_OAUTH_TOKEN"}, ""},
+		{"other name", map[string]string{RealModelVar: "GH_TOKEN", "GH_TOKEN": sentinel}, Mode{}, "must be ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN"},
+		{"a credential as the value", map[string]string{RealModelVar: sentinel}, Mode{}, "must be ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN"},
+		{"named but empty", map[string]string{RealModelVar: "ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY": ""}, Mode{}, "inconclusive"},
+		{"named but unset", map[string]string{RealModelVar: "CLAUDE_CODE_OAUTH_TOKEN"}, Mode{}, "inconclusive"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := ModeFrom(envOf(c.env))
+			if c.errText == "" {
+				if err != nil || got != c.want {
+					t.Fatalf("ModeFrom = %+v, %v; want %+v", got, err, c.want)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), c.errText) {
+				t.Fatalf("ModeFrom error = %v, want one containing %q", err, c.errText)
+			}
+			if strings.Contains(err.Error(), sentinel) {
+				t.Fatalf("the error carries a value from the environment: %v", err)
+			}
+		})
 	}
 }
 
