@@ -196,6 +196,11 @@ const (
 	LayerOverlay   Layer = "overlay"
 	LayerWorkspace Layer = "workspace"
 	LayerBuiltIn   Layer = "built-in"
+	// LayerRootShare is a level the root share set: every session niwa watch
+	// starts, and a parentless dispatch whose root share is narrower than the
+	// level ceiling. The record's root_share says whether it was declared or
+	// the default.
+	LayerRootShare Layer = "root-share"
 	// LayerNone is the grant ceiling's source when no layer declares a
 	// ceiling at all: the workspace never opted in to grants.
 	LayerNone Layer = "none"

@@ -49,6 +49,11 @@ type Record struct {
 	GrantCeilingSource  Layer
 	Roles               []string // name order
 	Grant               []GrantEntry
+	// RootShare is set when the root share applied to the dispatch: niwa
+	// watch started it, or a dispatch with no dispatcher was capped by it.
+	// It is advisory, read leniently like the principal: a value this build
+	// can't read is unrecorded (nil), never a malformed record.
+	RootShare *RootShareDoc
 	// UnknownGrant is read-side: stored entries this build can't hold, in
 	// authority name order. A record this build writes always has none.
 	UnknownGrant []RawGrantEntry
@@ -92,6 +97,7 @@ type recordDoc struct {
 	Roles                []string      `json:"roles"`
 	Grant                []grantDoc    `json:"grant"`
 	UnknownGrant         []grantDoc    `json:"unknown_grant"`
+	RootShare            *RootShareDoc `json:"root_share,omitempty"`
 }
 
 // MarshalJSON writes the one document the record file stores and `niwa
@@ -120,6 +126,7 @@ func (r Record) MarshalJSON() ([]byte, error) {
 		Roles:                []string{},
 		Grant:                []grantDoc{},
 		UnknownGrant:         []grantDoc{},
+		RootShare:            r.RootShare,
 	}
 	for _, a := range r.GrantCeiling {
 		doc.GrantCeiling = append(doc.GrantCeiling, string(a))
@@ -167,6 +174,7 @@ var v1Fields = []string{
 var v1Optional = map[string]string{
 	"parent_session_source": `""`,
 	"principal":             `null`,
+	"root_share":            `null`,
 }
 
 // The shapes of the advisory fields, the lineage entry's patterns repeated
@@ -208,6 +216,43 @@ func lenientPrincipal(raw json.RawMessage) *PrincipalDoc {
 		return nil
 	}
 	return &PrincipalDoc{Name: name, Source: source, Trust: trust}
+}
+
+// lenientRootShare reads the advisory root_share: anything but an object
+// whose applied_by and source are names this build knows, whose level is a
+// known level and whose grant is a list of known authorities reads as nil
+// (unrecorded). Members it doesn't know are ignored.
+func lenientRootShare(raw json.RawMessage) *RootShareDoc {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || raw[0] != '{' {
+		return nil
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil
+	}
+	appliedBy, err := asString(m["applied_by"])
+	if err != nil || (appliedBy != RootAppliedWatch && appliedBy != RootAppliedDispatch) {
+		return nil
+	}
+	source, err := asString(m["source"])
+	if err != nil || (source != RootShareWorkspace && source != RootShareDefault) {
+		return nil
+	}
+	level, err := asString(m["level"])
+	if _, ok := levelByName(level); err != nil || !ok {
+		return nil
+	}
+	grant, err := asStrings(m["grant"])
+	if err != nil {
+		return nil
+	}
+	for _, a := range grant {
+		if !Authority(a).Known() {
+			return nil
+		}
+	}
+	return &RootShareDoc{AppliedBy: appliedBy, Source: source, Level: level, Grant: grant}
 }
 
 // ParseRecord reads a stored record.
@@ -330,6 +375,7 @@ func parseV1(m map[string]json.RawMessage, dispatchID string) (Record, error) {
 	}
 	r.ParentSessionSource = lenientNameValue(m["parent_session_source"])
 	r.Principal = lenientPrincipal(m["principal"])
+	r.RootShare = lenientRootShare(m["root_share"])
 
 	if r.Level, err = levelField(m, "level"); err != nil {
 		return Record{}, err
@@ -409,15 +455,20 @@ func parseV1(m map[string]json.RawMessage, dispatchID string) (Record, error) {
 	return r, nil
 }
 
-// knownSources keeps the sources this build knows, dispatch first and then
-// roles by name.
+// knownSources keeps the sources this build knows, dispatch first, then the
+// root share, then roles by name.
 func knownSources(sources []string) []Source {
 	var dispatch bool
+	var root []Source
 	var roles []string
 	for _, s := range sources {
 		switch {
 		case s == string(SourceDispatch):
 			dispatch = true
+		case isRootShareSource(s):
+			if len(root) == 0 {
+				root = append(root, Source(s))
+			}
 		case strings.HasPrefix(s, "role:"):
 			roles = append(roles, strings.TrimPrefix(s, "role:"))
 		}
@@ -426,6 +477,7 @@ func knownSources(sources []string) []Source {
 	if dispatch {
 		out = append(out, SourceDispatch)
 	}
+	out = append(out, root...)
 	for _, role := range dedupSorted(roles) {
 		out = append(out, RoleSource(role))
 	}

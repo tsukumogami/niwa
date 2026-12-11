@@ -177,7 +177,7 @@ func TestValidateConfig_UnknownKeys(t *testing.T) {
 		RawLayer{UnknownKeys: []string{"levle"}},
 		RawLayer{UnknownKeys: []string{"authority_levle"}})
 	want := []string{
-		`invalid [authority] key "ceilng"; accepted values are level, ceiling, roles`,
+		`invalid [authority] key "ceilng"; accepted values are level, ceiling, roles, root`,
 		`invalid overlay [authority] key "levle"; accepted values are level, ceiling`,
 		`invalid [global] key "authority_levle"; accepted values are authority_level, authority_ceiling`,
 	}

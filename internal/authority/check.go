@@ -330,6 +330,9 @@ func sourceRoute(s Source) string {
 	if s == SourceDispatch {
 		return "--grant"
 	}
+	if isRootShareSource(string(s)) {
+		return "the root share"
+	}
 	return sourceText(string(s))
 }
 

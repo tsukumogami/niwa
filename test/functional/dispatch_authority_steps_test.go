@@ -76,6 +76,22 @@ ceiling = ["merge-pr", "close-issue", "cut-release"]
 [authority.roles.coordinator]
 authorities = ["merge-pr", "close-issue"]
 `,
+	// A root share narrower than the ceiling: a dispatch with no dispatcher
+	// starts at supervised and may hold close-issue only.
+	"root-share": `[authority]
+level = "autonomous"
+ceiling = ["merge-pr", "close-issue", "cut-release"]
+
+[authority.roles.coordinator]
+authorities = ["merge-pr", "close-issue"]
+
+[authority.roles.closer]
+authorities = ["close-issue"]
+
+[authority.root]
+level = "supervised"
+grant = ["close-issue"]
+`,
 	"empty-ceiling": `[authority]
 ceiling = []
 `,

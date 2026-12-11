@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 
@@ -23,6 +24,9 @@ type AuthorityConfig struct {
 	Ceiling any `toml:"ceiling"`
 	// Roles is [authority.roles]: each role a table with an authorities list.
 	Roles any `toml:"roles"`
+	// Root is [authority.root]: the root share a session with no parent
+	// session starts with, an optional level and grant list.
+	Root any `toml:"root"`
 	// UnknownKeys are the keys under [authority] Parse didn't recognize,
 	// relative to the table. They are invalid values, not the generic
 	// "unknown config field" warning, because a misspelt narrowing key would
@@ -32,7 +36,7 @@ type AuthorityConfig struct {
 
 // RawLayer returns the base layer for authority.ValidateConfig.
 func (a AuthorityConfig) RawLayer() authority.RawLayer {
-	return authority.RawLayer{Level: a.Level, Ceiling: a.Ceiling, Roles: a.Roles, UnknownKeys: a.UnknownKeys}
+	return authority.RawLayer{Level: a.Level, Ceiling: a.Ceiling, Roles: a.Roles, Root: a.Root, UnknownKeys: a.UnknownKeys}
 }
 
 // OverlayAuthorityConfig is an overlay's [authority] table. An overlay can
@@ -143,17 +147,19 @@ func AuthorityWarnings(cfg *WorkspaceConfig, overlay *WorkspaceOverlay, global *
 }
 
 // splitAuthorityKeys separates the undecoded keys under table (a one-element
-// prefix such as "authority") from the rest. Keys under table.roles are
-// dropped from both: a role table is decoded untyped, so its inner keys always
-// look undecoded, and authority.ValidateConfig checks them itself.
-func splitAuthorityKeys(keys []toml.Key, table string) (unknown []string, rest []toml.Key) {
+// prefix such as "authority") from the rest. Keys under table.roles, and
+// under each of the untyped subtables named, are dropped from both: those
+// tables are decoded untyped, so their inner keys always look undecoded, and
+// authority.ValidateConfig checks them itself. Only the base config names
+// "root"; an overlay's [authority.root] stays an unknown key.
+func splitAuthorityKeys(keys []toml.Key, table string, untyped ...string) (unknown []string, rest []toml.Key) {
 	seen := map[string]bool{}
 	for _, k := range keys {
 		if len(k) == 0 || k[0] != table {
 			rest = append(rest, k)
 			continue
 		}
-		if len(k) < 2 || k[1] == "roles" {
+		if len(k) < 2 || k[1] == "roles" || slices.Contains(untyped, k[1]) {
 			continue
 		}
 		name := strings.Join(k[1:], ".")

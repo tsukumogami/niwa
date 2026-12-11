@@ -754,7 +754,16 @@ func TestDispatchAuthority_WholeRecord(t *testing.T) {
       ]
     }
   ],
-  "unknown_grant": []
+  "unknown_grant": [],
+  "root_share": {
+    "applied_by": "dispatch",
+    "source": "default",
+    "level": "supervised",
+    "grant": [
+      "merge-pr",
+      "close-issue"
+    ]
+  }
 }
 `
 	if got := withoutDispatchID(recordBytes(t, f)); got != want {

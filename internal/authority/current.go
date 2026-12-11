@@ -6,6 +6,9 @@ package authority
 //   - every role the record names grants what the role declares now, so a
 //     widened role adds to it and a narrowed or removed one takes away;
 //   - every authority granted with --grant (source dispatch) stays;
+//   - every authority the root share gave (source root-share:<origin>)
+//     stays while the root share still grants it, so a narrowed root share
+//     reaches a session niwa watch started but a widened one adds nothing;
 //   - each of them is kept only inside the current grant ceiling and, when
 //     cap is not nil, inside what the dispatcher holds now.
 //
@@ -43,9 +46,13 @@ func CurrentGrant(p Policy, rec Record, cap *DispatcherCap) []GrantEntry {
 		}
 		sources[a] = append(sources[a], s)
 	}
+	rootGrant := map[Authority]bool{}
+	for _, a := range EffectiveRootShare(p).Grant {
+		rootGrant[a] = true
+	}
 	for _, g := range rec.Grant {
 		for _, s := range g.Sources {
-			if s == SourceDispatch {
+			if s == SourceDispatch || (isRootShareSource(string(s)) && rootGrant[g.Authority]) {
 				add(g.Authority, s)
 			}
 		}

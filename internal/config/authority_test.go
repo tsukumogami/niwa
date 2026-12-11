@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -241,5 +242,46 @@ func TestAuthority_DroppedNameWarnings(t *testing.T) {
 	}
 	if !reflect.DeepEqual(warnings, want) {
 		t.Errorf("warnings =\n%s\nwant\n%s", strings.Join(warnings, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// TestAuthority_RootDecodes: the base config's [authority.root] reaches the
+// policy, its own misspelt key is an invalid value named once, and an
+// overlay can't declare one.
+func TestAuthority_RootDecodes(t *testing.T) {
+	res := parseWorkspace(t, `
+[authority]
+level = "autonomous"
+ceiling = ["merge-pr", "close-issue"]
+
+[authority.root]
+level = "supervised"
+grant = ["close-issue"]
+`)
+	if len(res.Warnings) != 0 {
+		t.Errorf("parse warnings = %v", res.Warnings)
+	}
+	p, warnings, err := AuthorityPolicy(res.Config, nil, nil)
+	if err != nil || len(warnings) != 0 {
+		t.Fatalf("AuthorityPolicy: %v, warnings %v", err, warnings)
+	}
+	share := authority.EffectiveRootShare(p)
+	if share.Source != authority.RootShareWorkspace || share.Level != authority.Supervised || !reflect.DeepEqual(share.Grant, []authority.Authority{authority.CloseIssue}) {
+		t.Errorf("root share = %+v", share)
+	}
+
+	res = parseWorkspace(t, "[authority.root]\nlevl = \"strict\"\n")
+	for _, w := range res.Warnings {
+		if strings.Contains(w, "authority") {
+			t.Errorf("generic warning lists a root key: %q", w)
+		}
+	}
+	if _, _, err := AuthorityPolicy(res.Config, nil, nil); err == nil || strings.Count(err.Error(), "levl") != 1 || !strings.Contains(err.Error(), `[authority.root] key "levl"`) {
+		t.Errorf("err = %v", err)
+	}
+
+	o := parseOverlayBody(t, "[authority.root]\nlevel = \"strict\"\n")
+	if !slices.Contains(o.Authority.UnknownKeys, "root.level") {
+		t.Errorf("overlay UnknownKeys = %v, want root.level reported", o.Authority.UnknownKeys)
 	}
 }
