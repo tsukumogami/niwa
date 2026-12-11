@@ -139,9 +139,16 @@ type CheckDoc struct {
 	GrantCeilingSource string        `json:"grant_ceiling_source,omitempty"`
 	// Dispatch and DispatchSource are a bound session's share on dispatching
 	// further, as its record reads (Record.MayDispatch).
-	Dispatch       string       `json:"dispatch,omitempty"`
-	DispatchSource string       `json:"dispatch_source,omitempty"`
-	Points         []CheckPoint `json:"points,omitempty"`
+	Dispatch       string `json:"dispatch,omitempty"`
+	DispatchSource string `json:"dispatch_source,omitempty"`
+	// MCPServers and MCPServersSource are a bound session's tool servers,
+	// as its record reads them; MCPServers is left out for a record that
+	// caps none (source unrecorded).
+	MCPServers       *[]string    `json:"mcp_servers,omitempty"`
+	MCPServersSource string       `json:"mcp_servers_source,omitempty"`
+	Points           []CheckPoint `json:"points,omitempty"`
+
+	mcpText string
 
 	// grant is the bound grant as typed entries, which Text renders through
 	// GrantListText so the plain line reads like show's. Only CheckBound sets
@@ -185,8 +192,14 @@ func CheckBound(binding Binding, rec Record, parent *CheckParent, points []strin
 		GrantCeilingSource: string(rec.GrantCeilingSource),
 		Dispatch:           DispatchWord(rec.MayDispatch),
 		DispatchSource:     string(rec.DispatchSource),
+		MCPServersSource:   string(rec.MCPServersSource),
 		Points:             []CheckPoint{},
 		grant:              rec.Grant,
+		mcpText:            MCPServersText(rec),
+	}
+	if !rec.HoldsAllMCPServers() {
+		servers := append([]string{}, rec.MCPServers...)
+		d.MCPServers = &servers
 	}
 	for _, g := range rec.Grant {
 		doc := grantDoc{Authority: string(g.Authority), Sources: []string{}}
@@ -236,6 +249,7 @@ func (d CheckDoc) Text() string {
 		fmt.Fprintf(&b, "grant: %s\n", GrantListText(d.grant))
 		fmt.Fprintf(&b, "level: %s from %s\n", d.Level, d.LevelSource)
 		fmt.Fprintf(&b, "dispatch: %s from %s\n", d.Dispatch, d.DispatchSource)
+		fmt.Fprintf(&b, "tool servers: %s from %s\n", d.mcpText, d.MCPServersSource)
 		if s := d.Parent.dispatcherText(); s != "" {
 			fmt.Fprintf(&b, "dispatcher: %s\n", s)
 		}
@@ -289,6 +303,14 @@ type DispatcherCap struct {
 	// such record is not refused; its child gets no dispatching.
 	WithheldBy     string
 	WithheldSource Layer
+	// MCPServers are the tool servers the dispatcher's share holds, the
+	// most a child may hold (see RecordMCPServers). A cap built without
+	// them holds none: nil and empty both mean no server, so the zero value
+	// fails closed like Level and MayDispatch. AllMCPServers is set only for
+	// a dispatcher record written before the share recorded servers, which
+	// caps none.
+	MCPServers    []string
+	AllMCPServers bool
 }
 
 // RecordDispatch fills the cap's dispatch fields from the dispatcher's
@@ -352,7 +374,10 @@ type WiderThanDispatcherError struct {
 	// dispatcher's.
 	Level     *Level
 	Offenders []Offender
-	Cap       DispatcherCap
+	// MCPServers are the --mcp-server names the dispatcher's share
+	// doesn't hold.
+	MCPServers []string
+	Cap        DispatcherCap
 }
 
 func (e *WiderThanDispatcherError) Error() string {
@@ -382,6 +407,9 @@ func (e *WiderThanDispatcherError) Error() string {
 		lines = append(lines, fmt.Sprintf("authority %s (requested by %s) is wider than the dispatcher's grant: %s",
 			o.Authority, strings.Join(o.Routes, ", "), where))
 	}
+	for _, n := range e.MCPServers {
+		lines = append(lines, mcpOffenderLine(n, e.Cap))
+	}
 	return strings.Join(lines, "\n")
 }
 
@@ -394,7 +422,9 @@ func (e *WiderThanDispatcherError) Error() string {
 // refuses the dispatch outright with *DispatchWithheldError, and a child of
 // any other dispatcher holds dispatching only when the cap does
 // (HeldDispatch), unless --no-dispatch left it out, with source dispatcher.
-// A nil cap is a dispatch with no dispatcher record to compare against,
+// A --mcp-server the dispatcher's share doesn't hold refuses it too, in the
+// same error; with no --mcp-server the child takes the dispatcher's tool
+// servers, with source dispatcher. A nil cap is a dispatch with no dispatcher record to compare against,
 // which it returns unchanged: the root share caps that one (CapByRootShare).
 func CapByDispatcher(resolved Record, req Request, cap *DispatcherCap) (Record, error) {
 	if cap == nil {
@@ -424,11 +454,13 @@ func CapByDispatcher(resolved Record, req Request, cap *DispatcherCap) (Record, 
 		}
 		refusal.Offenders = append(refusal.Offenders, Offender{Authority: g.Authority, Routes: routes})
 	}
-	if refusal.Level != nil || len(refusal.Offenders) > 0 {
+	out := resolved
+	out.MCPServers = append([]string{}, resolved.MCPServers...)
+	refusal.MCPServers = capMCPServers(&out, req, *cap)
+	if refusal.Level != nil || len(refusal.Offenders) > 0 || len(refusal.MCPServers) > 0 {
 		refusal.Cap = *cap
 		return Record{}, &refusal
 	}
-	out := resolved
 	if req.Level == nil && level > out.Level {
 		out.Level, out.LevelSource = level, LayerDispatcher
 	}

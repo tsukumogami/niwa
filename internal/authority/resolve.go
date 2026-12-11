@@ -117,6 +117,10 @@ type Request struct {
 	// NoDispatch leaves dispatching out of the child's share
 	// (--no-dispatch): the child's own dispatches are refused.
 	NoDispatch bool
+	// MCPServers narrows the child's tool servers to these names
+	// (--mcp-server) when MCPServersSet; each must be declared.
+	MCPServers    []string
+	MCPServersSet bool
 }
 
 // Source is where a granted authority came from: "dispatch" for --grant,
@@ -278,6 +282,10 @@ func Resolve(p Policy, r Request) (Record, error) {
 	if grant == nil {
 		grant = []GrantEntry{}
 	}
+	servers, serversSource, err := resolveMCPServers(p, r)
+	if err != nil {
+		return Record{}, err
+	}
 
 	rec := Record{
 		Schema:               SchemaV1,
@@ -296,6 +304,9 @@ func Resolve(p Policy, r Request) (Record, error) {
 		// --no-dispatch left it out (CapByDispatcher, CapByRootShare).
 		MayDispatch:    !r.NoDispatch,
 		DispatchSource: LayerBuiltIn,
+		// Likewise the tool servers, unless --mcp-server named them.
+		MCPServers:       servers,
+		MCPServersSource: serversSource,
 	}
 	if r.NoDispatch {
 		rec.DispatchSource = LayerFlag

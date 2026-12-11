@@ -1172,7 +1172,7 @@ func checkResumeSettings(doc string, allowed func(string) bool, profile dispatch
 			if json.Unmarshal(raw, &v) != nil || v != crossSessionInboundAccept {
 				return fmt.Errorf("%s must be %q", k, crossSessionInboundAccept)
 			}
-		case config.EnabledMcpjsonServersKey:
+		case config.EnabledMcpjsonServersKey, config.DisabledMcpjsonServersKey:
 			var list []string
 			if err := json.Unmarshal(raw, &list); err != nil {
 				return fmt.Errorf("%s must be a list of names", k)

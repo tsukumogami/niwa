@@ -415,6 +415,44 @@ func TestResumePermissionModeIsTheStricter(t *testing.T) {
 	}
 }
 
+// A launch record whose settings carry disabledMcpjsonServers, the servers a
+// dispatch's share left out, resumes, and the list is checked like the
+// approval list.
+func TestResumeDisabledMCPServers(t *testing.T) {
+	withDisabled := func(list string) workspace.LaunchRecord {
+		f := (&resumeFixture{}).record()
+		f.Settings = strings.Replace(f.Settings, `{"enabledMcpjsonServers":["docs"],`, `{"disabledMcpjsonServers":`+list+`,"enabledMcpjsonServers":["docs"],`, 1)
+		return f
+	}
+	t.Run("accepted", func(t *testing.T) {
+		f := newResumeFixture(t, "")
+		f.writeRecord(t, withDisabled(`["s2"]`))
+		f.writeTranscript(t, resumeTestSessionID)
+		f.presentInstance(t)
+		if _, stderr, err := runResumeCmd(t, resumeTestSessionID); err != nil {
+			t.Fatalf("resume: %v\nstderr:\n%s", err, stderr)
+		}
+		if calls := f.calls(t); len(calls) != 1 {
+			t.Fatalf("stub claude called %d times, want 1", len(calls))
+		}
+	})
+	for name, list := range map[string]string{"not a list": `"s2"`, "bad name": `["bad name"]`} {
+		t.Run(name, func(t *testing.T) {
+			f := newResumeFixture(t, "")
+			f.writeRecord(t, withDisabled(list))
+			f.writeTranscript(t, resumeTestSessionID)
+			f.presentInstance(t)
+			_, _, err := runResumeCmd(t, resumeTestSessionID)
+			if err == nil || !strings.Contains(err.Error(), config.DisabledMcpjsonServersKey) {
+				t.Fatalf("resume err = %v, want a refusal naming %s", err, config.DisabledMcpjsonServersKey)
+			}
+			if calls := f.calls(t); len(calls) != 0 {
+				t.Errorf("stub claude called %d times on a refused record", len(calls))
+			}
+		})
+	}
+}
+
 func TestResumeRefusals(t *testing.T) {
 	cases := []struct {
 		name     string

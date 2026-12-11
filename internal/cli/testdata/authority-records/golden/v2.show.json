@@ -16,5 +16,7 @@
   "grant": [],
   "unknown_grant": [],
   "dispatch": "withheld",
-  "dispatch_source": "newer-version"
+  "dispatch_source": "newer-version",
+  "mcp_servers": [],
+  "mcp_servers_source": "newer-version"
 }

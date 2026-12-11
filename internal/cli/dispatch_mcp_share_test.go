@@ -1,0 +1,265 @@
+package cli
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/config"
+)
+
+// A dispatch's share holds tool servers: every server the workspace declares
+// under [mcp.servers] when nobody narrows it, the ones --mcp-server names, or
+// its dispatcher's. A child naming a server its dispatcher lacks is refused
+// before anything exists, and a child naming none gets the dispatcher's, its
+// launch approving only those and disabling the rest. These tests run in a
+// workspace declaring s1 and s2, with every instance's state approving both.
+
+var twoServerWorkspace = autonomousWorkspace + `
+[mcp.servers.s1]
+command = "s1-mcp"
+
+[mcp.servers.s2]
+command = "s2-mcp"
+`
+
+// approveBoth makes every instance the fakes provision approve s1 and s2, as
+// Create records for twoServerWorkspace.
+func approveBoth(t *testing.T) {
+	t.Helper()
+	inner := provisionInstanceFunc
+	provisionInstanceFunc = func(ctx context.Context, root, base, namePrefix, sep string, n int) (provisionResult, error) {
+		res, err := inner(ctx, root, base, namePrefix, sep, n)
+		if err == nil {
+			setRecordedMCPServers(t, res.Path, []string{"s1", "s2"})
+		}
+		return res, err
+	}
+}
+
+// launchedMCPList reads one list key of the single launch document.
+func launchedMCPList(t *testing.T, passthrough []string, key string) []string {
+	t.Helper()
+	docs := launchSettingsDocs(t, passthrough)
+	if len(docs) != 1 {
+		t.Fatalf("passthrough carries %d settings documents, want one: %v", len(docs), passthrough)
+	}
+	raw, ok := docs[0][key]
+	if !ok {
+		return nil
+	}
+	items, isList := raw.([]any)
+	if !isList {
+		t.Fatalf("%s = %#v, want a JSON array", key, raw)
+	}
+	var names []string
+	for _, it := range items {
+		s, isString := it.(string)
+		if !isString {
+			t.Fatalf("%s holds %#v, want strings only", key, it)
+		}
+		names = append(names, s)
+	}
+	return names
+}
+
+func requireLaunchedShare(t *testing.T, pass []string, enabled, disabled []string) {
+	t.Helper()
+	if got := launchedMCPList(t, pass, config.EnabledMcpjsonServersKey); !slices.Equal(got, enabled) {
+		t.Errorf("%s = %v, want %v", config.EnabledMcpjsonServersKey, got, enabled)
+	}
+	if got := launchedMCPList(t, pass, config.DisabledMcpjsonServersKey); !slices.Equal(got, disabled) {
+		t.Errorf("%s = %v, want %v", config.DisabledMcpjsonServersKey, got, disabled)
+	}
+}
+
+func requireRecordServers(t *testing.T, rec authority.Record, want []string, source authority.Layer) {
+	t.Helper()
+	if !slices.Equal(rec.MCPServers, want) || rec.MCPServersSource != source {
+		t.Errorf("record servers = %v from %q, want %v from %q", rec.MCPServers, rec.MCPServersSource, want, source)
+	}
+}
+
+// serverDispatcherRecord is a valid v1 record for the dispatcher, holding
+// the given servers from the flag. nil writes a record from before the share
+// recorded servers, which has neither key.
+func serverDispatcherRecord(t *testing.T, servers []string) string {
+	t.Helper()
+	rec, err := authority.Resolve(authority.Policy{}, authority.Request{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.DispatchID = parentDispatchID
+	rec.MCPServers, rec.MCPServersSource = servers, authority.LayerFlag
+	if servers == nil {
+		rec.MCPServersSource = authority.LayerUnrecorded
+	}
+	b, err := rec.MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func serverDispatcherWith(t *testing.T, record string, route levelCapRoute) (*dispatchFakes, *[]string) {
+	t.Helper()
+	resetParentFrom(t)
+	root, f := authorityWorkspace(t, twoServerWorkspace, "")
+	approveBoth(t)
+	var pass []string
+	captureLaunchPassthrough(f, &pass)
+	inst := installedInstance(t, root, "test-ws-parent", record)
+	route.setup(t, root, inst)
+	return f, &pass
+}
+
+// A session dispatched with --mcp-server s1 reads s1 back from its record,
+// and its launch approves s1 and disables s2.
+func TestDispatchMCPShare_FlagNarrowsTheLaunch(t *testing.T) {
+	resetParentFrom(t)
+	plainTerminalEnv(t)
+	_, f := authorityWorkspace(t, twoServerWorkspace, "")
+	approveBoth(t)
+	var pass []string
+	captureLaunchPassthrough(f, &pass)
+	dispatchMCPServers = []string{"s1"}
+	if _, stderr, err := runDispatchCmd(t, "do a thing"); err != nil {
+		t.Fatalf("dispatch: %v\n%s", err, stderr)
+	}
+	requireRecordServers(t, readRecord(t, f), []string{"s1"}, authority.LayerFlag)
+	requireLaunchedShare(t, pass, []string{"s1"}, []string{"s2"})
+	show := runAuthorityCmd(t, f.instancePath, "show").mustSucceed(t)
+	if !strings.Contains(show.stdout, "tool servers: s1 from flag\n") {
+		t.Errorf("niwa authority show in the child:\n%s", show.stdout)
+	}
+}
+
+// An operator's dispatch with no dispatcher and no --mcp-server holds every
+// declared server and approves what the instance approves, as before.
+func TestDispatchMCPShare_ParentlessApprovesEveryServer(t *testing.T) {
+	resetParentFrom(t)
+	plainTerminalEnv(t)
+	_, f := authorityWorkspace(t, twoServerWorkspace, "")
+	approveBoth(t)
+	var pass []string
+	captureLaunchPassthrough(f, &pass)
+	if _, stderr, err := runDispatchCmd(t, "do a thing"); err != nil {
+		t.Fatalf("dispatch: %v\n%s", err, stderr)
+	}
+	requireRecordServers(t, readRecord(t, f), []string{"s1", "s2"}, authority.LayerRootShare)
+	requireLaunchedShare(t, pass, []string{"s1", "s2"}, nil)
+}
+
+// --mcp-server naming a server the workspace doesn't declare is refused
+// before anything exists, and so is a name outside the pattern.
+func TestDispatchMCPShare_UndeclaredServerRefused(t *testing.T) {
+	for name, values := range map[string][]string{
+		"undeclared":   {"s3"},
+		"empty entry":  {"s1,"},
+		"bad name":     {"has space"},
+		"comma, then ": {"s1,s9"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			resetParentFrom(t)
+			plainTerminalEnv(t)
+			_, f := authorityWorkspace(t, twoServerWorkspace, "")
+			dispatchMCPServers = values
+			_, stderr, err := runDispatchCmd(t, "do a thing")
+			if err == nil {
+				t.Fatalf("dispatch launched with --mcp-server %v\n%s", values, stderr)
+			}
+			if !strings.Contains(err.Error(), "--mcp-server") {
+				t.Errorf("refusal %q does not name --mcp-server", err)
+			}
+			if f.provisionCalled != 0 || f.launchCalled != 0 {
+				t.Errorf("provisioned %d, launched %d times", f.provisionCalled, f.launchCalled)
+			}
+		})
+	}
+}
+
+// Under a dispatcher holding s1, by every route the grant cap takes, a child
+// naming no server holds s1 from the dispatcher and its launch disables s2,
+// and a child naming s2 is refused, naming the share.
+func TestDispatchMCPShare_DispatcherCapsTheChild(t *testing.T) {
+	for _, route := range levelCapRoutes {
+		t.Run(route.name+"/inherits", func(t *testing.T) {
+			f, pass := serverDispatcherWith(t, serverDispatcherRecord(t, []string{"s1"}), route)
+			if _, stderr, err := runDispatchCmd(t, "do a thing"); err != nil {
+				t.Fatalf("dispatch: %v\n%s", err, stderr)
+			}
+			requireRecordServers(t, readRecord(t, f), []string{"s1"}, authority.LayerDispatcher)
+			requireLaunchedShare(t, *pass, []string{"s1"}, []string{"s2"})
+		})
+		t.Run(route.name+"/names a server outside the share", func(t *testing.T) {
+			f, _ := serverDispatcherWith(t, serverDispatcherRecord(t, []string{"s1"}), route)
+			dispatchMCPServers = []string{"s2"}
+			_, stderr, err := runDispatchCmd(t, "do a thing")
+			if err == nil {
+				t.Fatalf("a child named a server its dispatcher lacks and launched\n%s", stderr)
+			}
+			for _, want := range []string{"tool server s2 (requested by --mcp-server) is outside the dispatcher's share", "dispatch " + parentDispatchID} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("refusal %q does not name %q", err, want)
+				}
+			}
+			if f.provisionCalled != 0 || f.launchCalled != 0 {
+				t.Errorf("provisioned %d, launched %d times", f.provisionCalled, f.launchCalled)
+			}
+		})
+	}
+}
+
+// A dispatcher whose record holds no server gives its child none: the
+// launch approves nothing and disables both.
+func TestDispatchMCPShare_EmptyShareGivesNone(t *testing.T) {
+	f, pass := serverDispatcherWith(t, serverDispatcherRecord(t, []string{}), levelCapRoutes[0])
+	if _, stderr, err := runDispatchCmd(t, "do a thing"); err != nil {
+		t.Fatalf("dispatch: %v\n%s", err, stderr)
+	}
+	requireRecordServers(t, readRecord(t, f), nil, authority.LayerDispatcher)
+	requireLaunchedShare(t, *pass, nil, []string{"s1", "s2"})
+}
+
+// A dispatcher record from before the share recorded servers caps nothing:
+// the child holds every declared server and may name either.
+func TestDispatchMCPShare_PreChangeDispatcherCapsNothing(t *testing.T) {
+	f, pass := serverDispatcherWith(t, serverDispatcherRecord(t, nil), levelCapRoutes[0])
+	if _, stderr, err := runDispatchCmd(t, "do a thing"); err != nil {
+		t.Fatalf("dispatch: %v\n%s", err, stderr)
+	}
+	requireRecordServers(t, readRecord(t, f), []string{"s1", "s2"}, authority.LayerDispatcher)
+	requireLaunchedShare(t, *pass, []string{"s1", "s2"}, nil)
+}
+
+// narrowerCap holds only the servers both caps hold; a cap that caps no
+// server leaves the other's.
+func TestNarrowerCapIntersectsServers(t *testing.T) {
+	cap := func(all bool, names ...string) *authority.DispatcherCap {
+		return &authority.DispatcherCap{DispatchID: parentDispatchID, Level: authority.CapLevel(authority.Autonomous),
+			MayDispatch: true, MCPServers: names, AllMCPServers: all}
+	}
+	for _, tc := range []struct {
+		name              string
+		anchored, session *authority.DispatcherCap
+		want              []string
+		all               bool
+	}{
+		{"both hold some", cap(false, "s1", "s2"), cap(false, "s2", "s3"), []string{"s2"}, false},
+		{"disjoint", cap(false, "s1"), cap(false, "s2"), nil, false},
+		{"anchored caps nothing", cap(true), cap(false, "s1"), []string{"s1"}, false},
+		{"session caps nothing", cap(false, "s2"), cap(true), []string{"s2"}, false},
+		{"neither caps", cap(true), cap(true), nil, true},
+		{"anchored unset", cap(false), cap(false, "s1"), nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := narrowerCap(tc.anchored, tc.session)
+			names, all := got.HeldMCPServers()
+			if !slices.Equal(names, tc.want) || all != tc.all {
+				t.Errorf("held = %v (all %v), want %v (all %v)", names, all, tc.want, tc.all)
+			}
+		})
+	}
+}

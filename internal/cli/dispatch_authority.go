@@ -36,6 +36,7 @@ var (
 	dispatchParentFrom    string
 	dispatchParentFromSet bool
 	dispatchNoDispatch    bool
+	dispatchMCPServers    []string
 )
 
 const (
@@ -43,6 +44,7 @@ const (
 	dispatchGrantFlagUsage = "grant this dispatch a named authority (merge-pr, close-issue, cut-release); repeatable, and a comma list splits. Every authority must be inside the grant ceiling, or nothing launches"
 	dispatchRoleFlagUsage  = "grant this dispatch every authority a role declared in the workspace's [authority.roles] names; repeatable, and a comma list splits"
 	dispatchNoDispatchHelp = "leave dispatching out of this dispatch's share: the session it launches, and any session started from it, can't dispatch"
+	dispatchMCPServerUsage = "narrow this dispatch's tool servers to a server the workspace declares in [mcp.servers]; repeatable, and a comma list splits. Without it a dispatch holds every declared server, or its dispatcher's when another session dispatches it, and a server the dispatcher lacks is refused"
 	dispatchParentFromHelp = "absolute path inside the dispatching instance, to record it as this dispatch's parent when dispatch runs from somewhere else (the workspace root, say)"
 )
 
@@ -184,6 +186,31 @@ func parseDispatchRequest(level string, levelSet bool, grants, roles []string) (
 	return req, nil
 }
 
+// parseMCPServerFlags reads the --mcp-server values: each a name, or a comma
+// list of names, in the alphabet a record and the launch approval accept.
+// set reports that the flag was given, so the share is narrowed to names.
+func parseMCPServerFlags(values []string) (names []string, set bool, err error) {
+	if len(values) == 0 {
+		return nil, false, nil
+	}
+	for _, v := range values {
+		for _, part := range strings.Split(v, ",") {
+			name := strings.TrimSpace(part)
+			if name == "" {
+				return nil, false, refuse("--mcp-server: %q has an empty entry", v)
+			}
+			if !authority.ValidMCPServerName(name) {
+				return nil, false, refuse("--mcp-server: %q is not a tool server name (letters, digits, '-' and '_', at most 64)", name)
+			}
+			names = append(names, name)
+		}
+	}
+	if len(names) > authority.MaxMCPServers {
+		return nil, false, refuse("--mcp-server names %d servers; a share holds at most %d", len(names), authority.MaxMCPServers)
+	}
+	return names, true, nil
+}
+
 // resolveDispatchAuthority is step (2e). It refuses when the workspace config
 // didn't load (a missing file included: neither the level nor the ceiling
 // may fall back to a default because the file was unreadable), finds the
@@ -220,6 +247,9 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 		return nil, err
 	}
 	req.NoDispatch = dispatchNoDispatch
+	if req.MCPServers, req.MCPServersSet, err = parseMCPServerFlags(dispatchMCPServers); err != nil {
+		return nil, err
+	}
 	resolved, err := authority.Resolve(policy, req)
 	if err != nil {
 		return nil, authorityRefusal{err}
@@ -474,6 +504,7 @@ func instanceCap(grants grantResolver, parent *authority.Record, cwdInstance wor
 	if parent != nil {
 		cap := &authority.DispatcherCap{DispatchID: parent.DispatchID, Held: authority.HeldAuthorities(grants.grant(*parent)), Level: authority.CapLevel(parent.Level)}
 		cap.RecordDispatch(*parent)
+		cap.RecordMCPServers(*parent)
 		return cap
 	}
 	instance := ""
@@ -513,6 +544,7 @@ func sessionCap(grants grantResolver, sessionVar string) *authority.DispatcherCa
 			if err == nil && present && rec.DispatchID == m.DispatchID {
 				cap := &authority.DispatcherCap{DispatchID: rec.DispatchID, Held: authority.HeldAuthorities(grants.grant(rec)), Level: authority.CapLevel(rec.Level)}
 				cap.RecordDispatch(rec)
+				cap.RecordMCPServers(rec)
 				return cap
 			}
 		}
@@ -557,9 +589,38 @@ func narrowerCap(anchored, session *authority.DispatcherCap) *authority.Dispatch
 	if l := anchored.HeldLevel(); l > level {
 		level = l
 	}
+	servers, allServers := narrowerMCPServers(anchored, session)
 	return &authority.DispatcherCap{DispatchID: session.DispatchID, Held: held, Level: authority.CapLevel(level),
 		MayDispatch: session.HeldDispatch() && anchored.HeldDispatch(),
-		WithheldBy:  withheld.WithheldBy, WithheldSource: withheld.WithheldSource}
+		WithheldBy:  withheld.WithheldBy, WithheldSource: withheld.WithheldSource,
+		MCPServers: servers, AllMCPServers: allServers}
+}
+
+// narrowerMCPServers is the tool servers both caps hold: a cap that caps no
+// server (a dispatcher record from before the share recorded them) leaves
+// the other's, and two of them cap none.
+func narrowerMCPServers(anchored, session *authority.DispatcherCap) ([]string, bool) {
+	a, aAll := anchored.HeldMCPServers()
+	s, sAll := session.HeldMCPServers()
+	switch {
+	case aAll && sAll:
+		return nil, true
+	case aAll:
+		return s, false
+	case sAll:
+		return a, false
+	}
+	inAnchored := map[string]bool{}
+	for _, n := range a {
+		inAnchored[n] = true
+	}
+	var both []string
+	for _, n := range s {
+		if inAnchored[n] {
+			both = append(both, n)
+		}
+	}
+	return both, false
 }
 
 // dispatchMappingNaming finds a dispatch-written session mapping whose

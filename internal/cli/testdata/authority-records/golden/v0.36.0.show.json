@@ -26,5 +26,6 @@
   ],
   "unknown_grant": [],
   "dispatch": "allowed",
-  "dispatch_source": "unrecorded"
+  "dispatch_source": "unrecorded",
+  "mcp_servers_source": "unrecorded"
 }

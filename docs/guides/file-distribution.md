@@ -110,6 +110,13 @@ niwa only ever names servers one by one. It never writes
 `enableAllProjectMcpServers`, which would approve whatever any `.mcp.json` in
 that directory happens to contain.
 
+A dispatched worker gets its approval from the launch instead, and a
+dispatch's share can hold fewer servers than the workspace declares:
+`niwa dispatch --mcp-server` narrows it, and a child never holds a server its
+dispatcher doesn't. The launch then approves only the held servers and
+disables the rest. See
+[Narrowing the tool servers](authority-grants.md#narrowing-the-tool-servers).
+
 Claude Code reads that list from a project `settings.json` only once you've
 trusted the directory, so unless [instance trust](instance-trust.md) is on, the
 first session in a new instance still asks the folder trust question. After

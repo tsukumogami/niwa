@@ -46,6 +46,10 @@ type Policy struct {
 	RootDeclared bool
 	RootLevel    *Level
 	RootGrant    *[]Authority
+	// MCPServers are the tool server names the workspace declares under
+	// [mcp.servers], the base config's and the overlay's. A dispatch with no
+	// dispatcher holds them all unless --mcp-server narrows it.
+	MCPServers []string
 }
 
 // InvalidValueError is one invalid config value: the key, the value as

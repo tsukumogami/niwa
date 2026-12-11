@@ -106,6 +106,8 @@ func RootRecord(p Policy) Record {
 		UnknownGrant:         []RawGrantEntry{},
 		MayDispatch:          true,
 		DispatchSource:       LayerRootShare,
+		MCPServers:           sortedServers(p.MCPServers),
+		MCPServersSource:     LayerRootShare,
 		RootShare:            share.doc(RootAppliedWatch),
 	}
 }
@@ -175,6 +177,11 @@ func CapByRootShare(resolved Record, req Request, share RootShare) (Record, erro
 	// always been able to dispatch.
 	if !req.NoDispatch {
 		out.MayDispatch, out.DispatchSource = true, LayerRootShare
+	}
+	// It holds every declared tool server too, unless --mcp-server named
+	// fewer: the resolved list is already every declared one.
+	if !req.MCPServersSet {
+		out.MCPServersSource = LayerRootShare
 	}
 	out.RootShare = share.doc(RootAppliedDispatch)
 	return out, nil

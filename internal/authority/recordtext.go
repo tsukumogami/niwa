@@ -102,6 +102,7 @@ func (r Record) Text() string {
 	fmt.Fprintf(&b, "roles: %s\n", roles)
 	fmt.Fprintf(&b, "grant: %s\n", GrantListText(r.Grant))
 	fmt.Fprintf(&b, "dispatch: %s from %s\n", DispatchWord(r.MayDispatch), r.DispatchSource)
+	fmt.Fprintf(&b, "tool servers: %s from %s\n", MCPServersText(r), r.MCPServersSource)
 	if len(r.UnknownGrant) > 0 {
 		parts := make([]string, len(r.UnknownGrant))
 		for i, g := range r.UnknownGrant {

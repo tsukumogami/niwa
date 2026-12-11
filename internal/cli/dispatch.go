@@ -64,6 +64,7 @@ func init() {
 	dispatchCmd.Flags().StringArrayVar(&dispatchRoles, "role", nil, dispatchRoleFlagUsage)
 	dispatchCmd.Flags().Var(optionalStringValue{&dispatchParentFrom, &dispatchParentFromSet}, "parent-from", dispatchParentFromHelp)
 	dispatchCmd.Flags().BoolVar(&dispatchNoDispatch, "no-dispatch", false, dispatchNoDispatchHelp)
+	dispatchCmd.Flags().StringArrayVar(&dispatchMCPServers, "mcp-server", nil, dispatchMCPServerUsage)
 	dispatchCmd.Flags().BoolVar(&dispatchSkipAdmission, "skip-admission", false, "launch even when free disk is under this machine's launch floor; the check still reads and one line says the floor was bypassed")
 	dispatchCmd.Flags().BoolVar(&dispatchJSON, dispatchJSONFlag, false, "with --detach: print a niwa.dispatch/v1 document, or a niwa.refusal/v1 document on a refusal")
 	dispatchCmd.SetFlagErrorFunc(documentingFlagError(verbDispatch, dispatchJSONFlag))
@@ -1166,7 +1167,11 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 			fmt.Fprintf(cmd.ErrOrStderr(), "niwa dispatch: warning: could not read %s (%v); the worker's MCP servers are not approved at launch and may prompt for approval\n",
 				filepath.Join(instancePath, workspace.StateDir, workspace.StateFile), stateErr)
 		} else {
-			kept, dropped := filterMCPServerNames(state.ApprovedMCPServers)
+			// The record's share caps the list: a server the session doesn't
+			// hold is left out and disabled, so the worker neither approves
+			// nor starts it even where the instance's own settings approve it.
+			held, withheld := shareMCPApproval(state.ApprovedMCPServers, authRecord)
+			kept, dropped := filterMCPServerNames(held)
 			for _, name := range dropped {
 				reason := "name must match " + mcpServerNamePattern.String()
 				if mcpServerNamePattern.MatchString(name) {
@@ -1176,6 +1181,9 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 			}
 			if len(kept) > 0 {
 				launchSettings[config.EnabledMcpjsonServersKey] = mcpApprovalList{names: kept}
+			}
+			if disabled, _ := filterMCPServerNames(withheld); len(disabled) > 0 {
+				launchSettings[config.DisabledMcpjsonServersKey] = mcpApprovalList{names: disabled}
 			}
 		}
 	}

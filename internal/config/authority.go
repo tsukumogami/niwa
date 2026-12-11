@@ -120,7 +120,33 @@ func AuthorityPolicy(cfg *WorkspaceConfig, overlay *WorkspaceOverlay, global *Gl
 	if overlay != nil && overlay.Authority.Roles != nil {
 		warnings = append(warnings, overlayRolesTombstone)
 	}
+	p.MCPServers = declaredMCPServerNames(cfg, overlay)
 	return p, warnings, err
+}
+
+// declaredMCPServerNames lists the tool servers the base config and the
+// overlay declare under [mcp.servers], in name order: the servers a dispatch
+// with no dispatcher holds. A name outside the launch approval's pattern is
+// left out: no launch can approve it, and a record must not carry it.
+func declaredMCPServerNames(cfg *WorkspaceConfig, overlay *WorkspaceOverlay) []string {
+	seen := map[string]bool{}
+	var names []string
+	add := func(servers map[string]MCPServerConfig) {
+		for name := range servers {
+			if authority.ValidMCPServerName(name) && !seen[name] {
+				seen[name] = true
+				names = append(names, name)
+			}
+		}
+	}
+	if cfg != nil {
+		add(cfg.MCP.Servers)
+	}
+	if overlay != nil {
+		add(overlay.MCP.Servers)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // AuthorityWarnings returns every authority problem in the three layers as

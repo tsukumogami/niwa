@@ -56,6 +56,14 @@ type Record struct {
 	// reads as withheld, from newer-version.
 	MayDispatch    bool
 	DispatchSource Layer
+	// MCPServers are the tool servers the session's share holds, in name
+	// order, and MCPServersSource where they came from: flag
+	// (--mcp-server), the dispatcher, the root share, or unrecorded for a
+	// record written before the share recorded servers, which holds every
+	// declared server (HoldsAllMCPServers) and has nil MCPServers. A
+	// later-version record holds none, from newer-version.
+	MCPServers       []string
+	MCPServersSource Layer
 	// RootShare is set when the root share applied to the dispatch: niwa
 	// watch started it, or a dispatch with no dispatcher was capped by it.
 	// It is advisory, read leniently like the principal: a value this build
@@ -106,7 +114,11 @@ type recordDoc struct {
 	UnknownGrant         []grantDoc    `json:"unknown_grant"`
 	Dispatch             string        `json:"dispatch"`
 	DispatchSource       string        `json:"dispatch_source"`
-	RootShare            *RootShareDoc `json:"root_share,omitempty"`
+	// MCPServers is nil, and left out, only for a record that caps no
+	// server (unrecorded); an empty share is written as [].
+	MCPServers       *[]string     `json:"mcp_servers,omitempty"`
+	MCPServersSource string        `json:"mcp_servers_source"`
+	RootShare        *RootShareDoc `json:"root_share,omitempty"`
 }
 
 // MarshalJSON writes the one document the record file stores and `niwa
@@ -137,7 +149,12 @@ func (r Record) MarshalJSON() ([]byte, error) {
 		UnknownGrant:         []grantDoc{},
 		Dispatch:             DispatchWord(r.MayDispatch),
 		DispatchSource:       string(r.DispatchSource),
+		MCPServersSource:     string(r.MCPServersSource),
 		RootShare:            r.RootShare,
+	}
+	if !r.HoldsAllMCPServers() {
+		servers := append([]string{}, r.MCPServers...)
+		doc.MCPServers = &servers
 	}
 	for _, a := range r.GrantCeiling {
 		doc.GrantCeiling = append(doc.GrantCeiling, string(a))
@@ -339,6 +356,8 @@ func newerVersionRecord(schema, dispatchID string) Record {
 		Grant:                []GrantEntry{},
 		UnknownGrant:         []RawGrantEntry{},
 		DispatchSource:       LayerNewerVersion,
+		MCPServers:           []string{},
+		MCPServersSource:     LayerNewerVersion,
 	}
 }
 
@@ -465,6 +484,9 @@ func parseV1(m map[string]json.RawMessage, dispatchID string) (Record, error) {
 		return r.UnknownGrant[i].Authority < r.UnknownGrant[j].Authority
 	})
 	if r.MayDispatch, r.DispatchSource, err = dispatchField(m); err != nil {
+		return Record{}, err
+	}
+	if r.MCPServers, r.MCPServersSource, err = mcpServersField(m); err != nil {
 		return Record{}, err
 	}
 	return r, nil
