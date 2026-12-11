@@ -92,6 +92,13 @@ func TestDispatchMCPShare_UndisableableWithheldRefusesFlagCap(t *testing.T) {
 			dispatchMCPServers = []string{"s1"}
 			_, stderr, err := runDispatchCmd(t, "do a thing")
 			requireUndisableableRefusal(t, f, pass, tc.want, stderr, err)
+			if tc.name == "pattern" && err != nil {
+				// The refusal authority-grants.md quotes.
+				want := `niwa: error: this dispatch's share caps its tool servers (s1 from flag), but the launch can't disable the withheld servers "bad.name" (name must match ^[A-Za-z0-9_-]{1,64}$), so the instance's own settings could approve them; the capped dispatch is refused`
+				if err.Error() != want {
+					t.Errorf("refusal = %q\nwant      %q", err.Error(), want)
+				}
+			}
 		})
 	}
 }
