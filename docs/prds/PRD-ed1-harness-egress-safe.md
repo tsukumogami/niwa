@@ -15,7 +15,8 @@ goals: |
   at a target it owns, can't reach GitHub, observes each denial directly
   rather than trusting a model's report, and removes everything it created
   however the run ends. CI keeps showing the gates skipping visibly.
-upstream: docs/briefs/BRIEF-ed1-harness-egress-safe.md
+absorbed:
+  - docs/briefs/BRIEF-ed1-harness-egress-safe.md
 ---
 
 # PRD: live egress gates safe on a developer's machine
@@ -23,6 +24,31 @@ upstream: docs/briefs/BRIEF-ed1-harness-egress-safe.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-ed1-harness-egress-safe](docs/briefs/BRIEF-ed1-harness-egress-safe.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+The feature exists because the only proof that a staged `niwa watch` review
+can't reach the network or write outside its instance comes from two live
+tests written for a throwaway host, and no such host exists: the owner ruled
+that the harness-egress clause is checked by running them on a developer's
+own workstation while dogfooding the next release. The question the framing
+settled was not whether the gates are thorough but whether a developer can
+run them at all without putting their machine at risk, and today they can't.
+The Problem Statement below gives the detail.
+
+The outcome it asked for is a developer who reads the skip message, knows
+what an opted-in run creates and reaches, opts in, and finds the host as it
+was however the run ends: sessions on made-up credentials inside a directory
+the test owns, probes that reach only what the test set up, no route to
+GitHub, and CI still showing both gates skipping with their local-only
+reason. It drew the boundary this document keeps under Out of Scope: the
+containment itself, real external targets, the dogfood run, the open watch
+defects and the review staging path stay out. The containment and
+continuation design both gates verify is
+`docs/designs/current/DESIGN-niwa-watch-pr-hardening.md`, from the hardening
+pass framed in `docs/briefs/BRIEF-niwa-watch-pr-hardening.md`.
 
 ## Problem Statement
 
@@ -457,7 +483,7 @@ Non-functional (R21 to R24):
 
 - **Fake credentials mean a scripted model stand-in.** A real model needs real
   credentials, which R2 forbids. Alternatives: keep the developer's
-  credentials but isolate everything else (rejected: the brief forbids reading
+  credentials but isolate everything else (rejected: the framing forbids reading
   them), or a separate real account (rejected: still a real credential on the
   machine). The stand-in also makes the oracle direct and the run free.
 - **Verdict from observation, not from the model.** The tool result, the
@@ -488,7 +514,7 @@ Non-functional (R21 to R24):
   stub MCP server is reached through a flag or the probe proves that
   `--strict-mcp-config` loads nothing is a design choice, bounded by R6 to
   R8.
-- **Upstream framing questions.** The brief left two questions to this PRD:
+- **Upstream framing questions.** The framing left two questions to this PRD:
   whether a session can run on fake credentials (yes, against a loopback
   stand-in, R4) and whether loopback stands in for an outside target (partly,
   recorded under Known Limitations).
