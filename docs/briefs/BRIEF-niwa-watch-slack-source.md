@@ -16,8 +16,8 @@ motivating_context: |
   exploration, because the parent roadmap routes the feature straight to a
   design. Writing it surfaced several requirement-altitude choices that had no
   upstream to be checked against and were decided inside the design by default.
-  This brief exists to put the framing under those choices and hand the
-  contested ones to the downstream PRD.
+  This brief exists to put the framing under those choices and record the
+  owner's answers to the contested ones, which the technical design carries.
 ---
 
 # BRIEF: niwa watch Slack source

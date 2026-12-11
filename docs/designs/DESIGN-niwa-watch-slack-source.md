@@ -160,7 +160,8 @@ Four things don't carry over, and they are what this design has to decide:
   exists in a posture where it's honored.
 - **D6 -- Containment is not re-decided.** PR review's hooks, matchers and
   verification stay exactly as #706 left them. The Slack session runs the same
-  profile with one entry swapped, verified against its own fixed list.
+  profile with one hook entry swapped and a read deny on the token directory
+  added, verified against its own fixed list.
 - **D7 -- Watching and responding are co-configured.** A workspace that can
   watch Slack but can't post back produces orphaned drafts.
 - **D8 -- Every re-fire spends an instance.** Cost bounds and a retirement path
@@ -336,9 +337,9 @@ hardening because a user token is a much larger credential.
 developer's own Slack workspace). Slack's May 2025 change dropped
 `conversations.history` and `conversations.replies` to one request a minute
 and 15 messages for commercially distributed non-Marketplace apps; internal
-apps keep the earlier limit of about 50 requests a minute. A pass makes one
-history call per bound channel plus one replies call per active or watched
-thread. At one a minute a pass with a handful of watched threads already
+apps keep the earlier limit of about 50 requests a minute. A pass makes one or
+more paginated history calls per bound channel, covering the whole lookback
+window every pass, plus one replies call per active or watched thread. At one a minute a pass with a handful of watched threads already
 outlasts the schedule interval. At 50 a minute a few dozen threads fit in a
 pass, but a watched set near its default ceiling of 200 makes a pass run for
 about four minutes. So the client waits out a rate-limited response for the
@@ -356,9 +357,11 @@ and escalating the poll credential to save a scan is the wrong trade now.
 **A single global cursor.** Simpler state. Rejected: a failure in one channel
 would either stall every channel or skip messages in the failed one.
 
-**No cursor, a fixed recent window every pass.** Rejected: scan cost would be
-constant and unbounded by activity, and "handled" would depend on the window
-rather than on durable state.
+**No cursor, only the recent window every pass.** The chosen design scans the
+lookback window every pass too, since a new reply can arrive under any parent
+in it. Rejected: with no cursor nothing durable says what was already handled,
+so what counts as handled would depend on the window rather than on state, and
+every pass would re-gate every message in it.
 
 ### Decision 4 -- How the thread reaches the session, and what the brief names
 
@@ -419,16 +422,22 @@ must see what will be said before it is said.
 #### Chosen: one swapped hook -- `guard-egress` takes the MCP deny's matcher
 
 A Slack session runs PR review's sandboxed operator-approval profile exactly,
-with one entry swapped. The MCP deny (`^mcp__`, refusing every MCP tool) is
+with one hook entry swapped (and the token directory's read deny from
+Decision 7 added beside it; no other hook is added). The MCP deny (`^mcp__`, refusing every MCP tool) is
 replaced, for this session kind only, by a hook on the **same matcher** that
 runs a new `niwa watch guard-egress --ask-post`, built on the `guard-fs` and
 `guard-bash` precedent. It reads the PreToolUse payload on stdin and decides:
 
 | Tool | Decision |
 |---|---|
-| `mcp__slack__<tool>`, `<tool>` on the write allowlist, `--ask-post` set | `ask`, with the literal channel, thread and text rendered in the reason |
+| `mcp__slack__<tool>`, `<tool>` on the write allowlist, `--ask-post` set, and the call's channel and thread equal the staged thread's | `ask`, with the literal channel, thread and text rendered in the reason |
+| the same write aimed at any other channel or thread | deny |
 | any other `mcp__*`, Slack reads included | deny, with the MCP deny's refusal line |
 | no `--ask-post`, unparseable input, missing field | deny (fail closed) |
+
+niwa bakes the staged thread's channel id and root `ts` into the hook command
+next to `--ask-post` (both charset-validated ids), so a steered session can't
+ask to post as the developer anywhere but the thread it was staged for.
 
 Every other hook stays as #706 left it, byte for byte: the post-guard, the
 session-reach deny, the session-command deny, the **MCP resource deny**, the
@@ -504,21 +513,20 @@ conditions:
 
 - at least one message with `ts` past the thread's watermark;
 - from an **allowlisted** author;
-- **not our own posted answer.**
+- **not from the developer.**
 
-The answer posts as the developer, who is also an allowlisted author, so
-"exclude our own user" would also exclude the developer's in-thread steering. A
-**PostToolUse companion** (`niwa watch record-slack-post`) records each posted
-answer's `ts` in the thread's record, and the re-fire gate excludes those.
-`bot_id` messages are excluded unconditionally. If the record misses, the next
-pass re-fires once, the agent finds its own answer with no new question, posts
-nothing, and so creates nothing to re-fire on. That no-op is a contract of the
-drafting skill.
+The developer's own messages, an answer posted through the approval or one
+posted by hand from a draft alike, are never triggers. They stay in the thread
+file as context. Steering happens in the agent view, where the developer
+attaches to the staged session (the BRIEF's steer journey), so nothing is lost
+by not re-firing on the developer's own words, and no record of which messages
+were the agent's is needed. `bot_id` messages are excluded unconditionally.
 
 The per-thread verdict reuses `PlanKind`:
 
-- **Fresh** -- never dispatched, or new messages and no live session. Consumes
-  the shared budget.
+- **Fresh** -- never dispatched, or new messages and no running or attached
+  session (an idle session that can't Continue is stopped and replaced).
+  Consumes the shared budget.
 - **Noop** -- nothing past the watermark.
 - **Defer** -- the session is running or the operator is attached. Transient.
 - **Continue** -- a detached-idle session is woken at the new messages, behind
@@ -547,6 +555,15 @@ does for reviews.
 Retirement by a Slack-side gesture (an agreed reaction) is the next increment.
 
 #### Alternatives Considered
+
+**Exclude only the agent's own posted answers, recorded by a PostToolUse
+companion.** #223's choice: a `record-slack-post` hook stores each posted
+answer's `ts` and the gate skips those, so the developer's other in-thread
+messages still re-fire. Rejected: it adds a second hook event to the profile
+and per-thread state to hold the posted `ts` values, and it can't see an
+answer posted by hand from a draft, so in draft-only mode every hand-posted
+answer would re-fire its own thread. In-thread steering isn't a journey the
+BRIEF asks for.
 
 **Re-fire only on a new mention.** Cheaper. Rejected: a teammate replying "no, I
 meant the retry path" shouldn't have to mention again; the second turn of every
@@ -613,8 +630,15 @@ costs nothing, and a token exported in a shell can't reach a session through
 the gap #732 describes. A token value in `workspace.toml` or global config is
 rejected at load.
 
-The token lives only in the pass's memory and the Slack client's request
-headers. The Slack session's launch environment is built by the review path's
+The pass holds the token in memory and in the Slack client's request headers.
+The file itself stays under the developer's real HOME, which the session keeps,
+and the session's `Read`, `Grep`, `Glob` and Bash aren't fenced to the
+instance. So the Slack profile denies reads of `~/.niwa/slack/`: a sandbox
+filesystem read deny for Bash, and a `Read` permission deny rule for the file
+tools, honored because the profile runs in `default` mode. Both are part of
+the verified list. Without them a steered session could read the token and
+paste it into the one outward channel it has, the post, leaving the approval as
+the only thing in the way. The Slack session's launch environment is built by the review path's
 `applyLaunchEnv`, which today passes secret-named variables through; the Slack
 source is blocked on #732 so that no other credential from the pass's
 environment rides along either.
@@ -725,8 +749,8 @@ attempts to post through the Slack write tool. The guard turns that one call
 into an approval in the agent view showing the literal channel, thread and
 text; every other MCP call, `WebFetch`, `WebSearch`, the MCP resource tools,
 Bash egress and out-of-instance writes are refused by the entries that refuse
-them for PR review today. A PostToolUse companion records the posted `ts` so
-the answer doesn't re-trigger its thread. Threads stay watched until retired by
+them for PR review today. The developer's own messages, the posted answer
+included, never re-trigger a thread. Threads stay watched until retired by
 `slack-ignore` or the per-thread dispatch cap, and new admissions are refused
 at the watched-set ceiling.
 
@@ -777,22 +801,28 @@ New, in `internal/slack`:
 New, in `internal/watch`:
 
 - **`slack_state.go`** -- the watched-thread set `.niwa/watch-slack-threads`
-  (`<team>/<channel>@<thread_ts>#<watermark>[!retired]`, same `level` header and
-  skip-malformed tolerance as the handled-set) and the cursors
-  `.niwa/watch-slack-cursors`, both written by temp file and rename.
+  (`<team>/<channel>@<thread_ts>#<watermark>+<dispatches>[!retired]`, where
+  `<dispatches>` is the thread's lifetime dispatch count, with the same `level`
+  header and skip-malformed tolerance as the handled-set) and the cursors
+  `.niwa/watch-slack-cursors`, both written by temp file and rename. These
+  outlive any one dispatch.
+- **`SlackStagedRecord`** -- the per-dispatch record, the Slack variant of
+  `StagedRecord`: instance path, thread key, the watermark dispatched against,
+  the captured session ids and the settings digest. It sits beside review
+  records and the same GC prunes it.
 - **`slack_gate.go`** -- the admission and re-fire predicates, pure functions
   over vouched fields and the configured lists, returning the failing clause.
 - **`slack_select.go`** -- `DecideSlack`, pure, reusing `PlanKind`.
 - **`slack_prompt.go`** -- `BuildSlackPrompt` and `WriteThreadFile`.
 - **`containment.go`** (extended) -- `slackHooks`, `ApplySlackSettings` and
   `VerifySlackSettings`: the sandboxed ask list with the `^mcp__` entry's
-  command swapped, a fixed literal list in its tests. `reviewHooks` and
-  `VerifyReviewSettings` are not edited.
+  command swapped, plus the read deny on the token directory (Decision 7), a
+  fixed literal list in its tests. `reviewHooks` and `VerifyReviewSettings`
+  are not edited.
 
 New, in `internal/cli`:
 
 - **`watch_guard_egress.go`** -- `niwa watch guard-egress`.
-- **`watch_record_slack_post.go`** -- the PostToolUse companion.
 - **`watch_slack.go`** -- the Slack source of the pass, `slack-ignore`, and
   `slack token set`.
 
@@ -844,7 +874,7 @@ outcome record (scheduling design)
 in-session
   research -> slack-answer-draft.md -> attempt post
     '- guard-egress --ask-post -> approval with literal payload
-         approve -> posted; record-slack-post stores the ts
+         approve -> posted as the developer (never a re-fire trigger)
          decline -> draft stays; operator steers or discards
 ```
 
@@ -854,7 +884,8 @@ in-session
 |---|---|---|
 | OS sandbox | no egress, `failIfUnavailable`, no unix sockets | unchanged |
 | `WebFetch`/`WebSearch` | egress deny | unchanged entry |
-| MCP tools (`^mcp__`) | MCP deny, every tool | `guard-egress --ask-post`: `ask` on the write allowlist, deny otherwise |
+| MCP tools (`^mcp__`) | MCP deny, every tool | `guard-egress --ask-post`: `ask` on the write allowlist to the staged thread, deny otherwise |
+| Slack token directory | not applicable | read deny for Bash (sandbox) and for `Read`, `Grep`, `Glob` (permission rule) |
 | MCP resource tools | MCP resource deny | unchanged entry |
 | Other sessions | session-reach and session-command denies | unchanged entries |
 | Filesystem escape | `guard-fs --ask-outside` | unchanged entry |
@@ -892,24 +923,26 @@ the co-configuration check, the scope flags, and a Slack source that polls and
 crafted mention tokens, non-allowlisted authors, bot and subtype messages,
 unbound channels -- and the rejection log line.
 
-**Batch 2 -- State and the decision.** Watched set, cursors, `DecideSlack`, the
-re-fire predicate, the shared budget. Table tests mirroring `Decide`'s. Still no
-dispatch.
+**Batch 2 -- State, the decision and the cost bounds.** Watched set, cursors,
+`DecideSlack`, the re-fire predicate, the shared budget, and the two bounds
+every dispatch needs from the first one: the per-thread dispatch cap and the
+watched-set ceiling. Table tests mirroring `Decide`'s. Still no dispatch.
 
-**Batch 3 -- Dispatch, draft-only.** Provisioning, the thread file, the
-identifiers-only prompt, `slackHooks` with `guard-egress` **without**
-`--ask-post` (every MCP call denied), verification, and the thread record. The
-source works end to end with the answer as a file, PR review's behavior.
+**Batch 3 -- Dispatch, draft-only.** Provisioning, the authority record, the
+thread file, the identifiers-only prompt, `slackHooks` with `guard-egress`
+**without** `--ask-post` (every MCP call denied), the token directory's read
+deny, verification, and `SlackStagedRecord`. The source works end to end with
+the answer as a file, PR review's behavior.
 
-**Batch 4 -- The release gate.** `--ask-post` and payload rendering, the
-`[mcp.servers]` launch wiring, the PostToolUse record, Continue against the
+**Batch 4 -- The release gate.** `--ask-post` with the staged thread baked in
+and payload rendering, the `[mcp.servers]` launch wiring, Continue against the
 Slack profile, and the draft-only fallback with its hand-post line when the
 posture is missing.
 Last among the mechanism batches because it is the only one that can post to a
 third party.
 
-**Batch 5 -- Bounds and retirement.** `slack-ignore`, the dispatch cap, the
-watched-set ceiling, the Slack freshness check in prune and `watch open`.
+**Batch 5 -- Retirement and freshness.** `slack-ignore` and the Slack
+freshness check in prune and `watch open`.
 
 The drafting skill is developed against Batch 3 and required by Batch 4.
 
@@ -957,15 +990,32 @@ Slack profile is verified by matcher and exact command before launch and
 continue, and `disableAllHooks` in the instance's settings is refused, as for
 reviews.
 
-**Answer loops.** *Mitigated, benign on a miss.* The posted-`ts` record excludes
-our answer; a miss costs one extra no-op dispatch.
+**Posting somewhere else.** *Mitigated by the pinned target.* The guard asks
+only for a write to the staged thread's channel and root `ts`, which niwa bakes
+into the hook command; a write aimed anywhere else is denied.
+
+**What the post says.** *Accepted; the approval is the control.* The text of an
+approved post can carry anything the session read: pasted repository content,
+links, or text a crafted message asked for. Nothing but the developer reading
+the literal payload in the approval checks it, and the design names that
+approval as the only control on post content.
+
+**Answer loops.** *Mitigated.* The developer's own messages never re-fire a
+thread, so the posted answer, sent as the developer, can't loop. A bot-authored
+message is never a trigger either.
 
 **Credential exposure.** The bot token lives in a `0600` file and in the pass's
 memory, never in an environment variable, the instance, the prompt or a unit
 file. The source is blocked on #732 so the staged session doesn't inherit other
 secret-named variables. The MCP OAuth credential is Claude Code's, user-global,
 and niwa neither reads nor writes it. As for reviews, the session keeps the
-developer's real HOME, so the boundary is egress denial.
+developer's real HOME, so the boundary is egress denial. The token file is the
+exception the profile adds: its directory is read-denied to Bash by the sandbox
+and to the file tools by a permission rule (Decision 7), since otherwise the
+session could read it and put it in a post. Under `watch_sandbox = off` Bash
+runs unsandboxed, so it can still read the file and has the network to send it.
+That is an accepted residual of the mode, the same exposure the developer's
+`gh` credential already has in an unsandboxed PR review.
 
 **Authority held by a Slack-started session.** Staging a Slack thread goes
 through the same staging path as a review, so since the root share landed
@@ -973,8 +1023,9 @@ through the same staging path as a review, so since the root share landed
 no `[authority.root]` declared is the full ceiling, merge and release grants
 included. #748 narrowed nothing for watch-started sessions; the
 read-and-comment default is what #749 proposes, and it is still open. This
-design does not rely on the session holding less. Three things keep that
-record from granting the session anything, and the design keeps all three:
+design does not rely on the session holding less. Under
+`watch_sandbox = required`, three things keep that record from granting the
+session anything, and the design keeps all three:
 
 - **No session mapping and no lineage entry.** Staging writes neither for a
   Slack-started session, as it writes neither for a review, so `niwa authority
@@ -983,10 +1034,14 @@ record from granting the session anything, and the design keeps all three:
   lineage entry for this session kind, and nothing in it depends on one, until
   #749 narrows the default share for watch-started sessions. Adding one before
   then is a blocker to raise, not a change to make here.
-- **No way to dispatch.** The session-command deny refuses `niwa dispatch`,
-  `retask` and `resume`, and the session-reach deny refuses `SendMessage` and
-  the other cross-session tools, so the session can't start or steer another
-  session that would inherit the share.
+- **No way to dispatch under the sandbox.** The session-reach deny refuses
+  `SendMessage` and the other cross-session tools, and the OS sandbox keeps
+  Bash off the network and off unix sockets, so the session can't start or
+  steer another session that would inherit the share. The session-command
+  deny also refuses `niwa dispatch`, `retask` and `resume`, but it is a string
+  match, not a boundary; under `watch_sandbox = off` a script can start a
+  session that inherits the share, and the design doesn't rely on the deny
+  there.
 - **No merge, close or release path in its tools.** Its only outward action is
   one Slack post behind a human approval. Under `watch_sandbox = required` the
   OS sandbox denies Bash network egress, so `gh` can't reach GitHub at all. In
@@ -997,6 +1052,16 @@ record from granting the session anything, and the design keeps all three:
   record, is what such a command would use.
 
 If #749 lands, the record narrows to read-and-comment with no change here.
+
+**The unsandboxed mode, together.** Under `watch_sandbox = off` the pieces
+above combine: a session reading third-party text, non-allowlisted authors'
+messages included, holds a full-ceiling record when no `[authority.root]` is
+declared, has Bash with the network and the developer's `gh` credential, and
+can read the bot token. That is PR review's posture in the same mode plus the
+token, and the owner's answer was to stage a hand-posted draft there rather
+than refuse. It is the one residual this design escalates: it stays acceptable
+only while `off` remains an explicit opt-out, and #749's narrower default is
+what would shrink it.
 
 **Supply chain.** The MCP server is Slack's hosted service over HTTPS; the
 generated `.mcp.json` carries a public client id and no secret. The poll adds no
@@ -1067,6 +1132,11 @@ there and offers the post only in the non-bypass posture.
   approval loads exactly `slack` in a background session.
 - Check whether an `ask` holds in a `--bg` session under `bypassPermissions`;
   relax nothing unless it does.
+- Confirm the harness honors the sandbox read deny and the `Read` permission
+  deny on `~/.niwa/slack/` in a staged session, and that the write tool's
+  arguments name the channel and thread the guard pins. If the read deny
+  can't be had, the design's token claim falls back to "readable by the
+  session, guarded only by the approval", and that goes back to review.
 
 ## Placement and Divergence from the Roadmap
 
@@ -1092,8 +1162,9 @@ architecture, so it belongs in shirabe as a skill. Its contract:
 - **Prepare, then release.** Draft to `slack-answer-draft.md`, then attempt the
   post.
 - **No-op contract.** With no new question it can usefully answer -- chatter,
-  thanks, or its own answer with nothing after -- it posts nothing and says so
-  in the draft file. This is what makes a missed posted-`ts` record benign.
+  thanks, or an answer already given with nothing after -- it posts nothing
+  and says so in the draft file. That keeps a "thanks!" re-fire from turning
+  into a reply.
 - **Steering.** A resumed session with direction revises and re-attempts.
 
 ## Upstream Corrections
