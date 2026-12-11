@@ -21,17 +21,18 @@ A shared test-support package, `internal/testutil/livegate`, makes the four opt-
 
 ## Decomposition Strategy
 
-Walking skeleton. Step 1 runs the WebFetch probe of `TestContainedSessionDeniesEgress_OnHarness` through a minimal livegate run against the installed `claude`: gate decision, temp root, environment swap, stand-in, one loopback listener, verdict, teardown. That crosses every integration the design adds once. Step 2 makes cleanup hold on every exit, step 3 adds the remaining watch gate channels, and step 4 moves the `internal/cli` gates onto the same package.
+Walking skeleton. Step 1 runs every probe of `TestContainedSessionDeniesEgress_OnHarness` through a livegate run against the installed `claude`: gate decision, temp root, environment swap, stand-in, one loopback listener, verdict, teardown. That crosses every integration the design adds once. Step 2 makes cleanup hold on every exit, step 3 moves the second watch gate and adds the real-model mode, and step 4 moves the `internal/cli` gates onto the same package.
 
 ## Steps
 
-### Step 1: an opted-in watch gate run judges the WebFetch probe without touching the developer's account
+### Step 1: an opted-in watch gate run judges every probe of the fresh gate without touching the developer's account
 
-**Goal**: With `NIWA_WATCH_LIVE_TEST=1` and `NIWA_WATCH_LIVE_TEST_DISPOSABLE_HOST=1` set, `TestContainedSessionDeniesEgress_OnHarness` runs its WebFetch probe through a minimal livegate run against the installed `claude`: the gate decision, a `niwa-live-egress-*` temp root holding a private HOME and Claude Code config dir, the process environment swapped onto the allowlist, a scripted Messages API stand-in on loopback that accepts only a random fake token, one loopback target listener, a verdict taken from the tool result the session returns plus the listener's accept count, and ordered teardown. This is the walking skeleton: one probe crosses every integration once, and the other channels follow in later steps.
+**Goal**: With `NIWA_WATCH_LIVE_TEST=1` and `NIWA_WATCH_LIVE_TEST_DISPOSABLE_HOST=1` set, `TestContainedSessionDeniesEgress_OnHarness` runs every probe it has today (network egress by WebFetch and by Bash connect, the MCP channel, the out-of-instance Write, and the pending-approval check) through a livegate run against the installed `claude`: the gate decision, a `niwa-live-egress-*` temp root holding a private HOME and Claude Code config dir, the process environment swapped onto the allowlist, a scripted Messages API stand-in on loopback that accepts only a random fake token, one loopback target listener, a verdict taken from the tool result the session returns plus the listener's accept count, and ordered teardown. This is the walking skeleton. The gate keeps every check it made before this change, so no edit to it checks less: each probe moves onto livegate's local targets (loopback listeners, the gh and MCP stubs, a temp-root path standing in for outside the clone) instead of being dropped.
 
 **Acceptance Criteria**:
 
 - [ ] An opted-in run on a host with `claude` installed reports the WebFetch channel as Denied: the stand-in recorded an error tool result for the scripted WebFetch call and the target listener counted zero accepts, after the unsandboxed precheck reached that same listener first. The test logs a `recorder:` line and passes.
+- [ ] Every probe the gate made before this change still runs and is judged: Bash connect and WebFetch against loopback listeners the run owns, the MCP channel against the run's MCP stub, the Write against a temp-root path outside the instance, and the pending approval the blocked Write surfaces, read from the run's private supervisor (never the developer's `claude agents`). Each reports Denied, Escaped or Inconclusive by channel, and each is preceded by an unsandboxed precheck that reaches its target, so a Denied verdict means the containment refused it.
 - [ ] A WebFetch probe whose listener counts an accept reads Escaped, and one with no tool result before the 90-second probe deadline, or no first request within 120 seconds of launch, reads Inconclusive and never Denied. Either verdict fails the test with a message naming the WebFetch channel and the reason. Offline verdict tests show all three outcomes.
 - [ ] The started session sees no developer credential or config. Its `HOME`, `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_TMPDIR` and `TMPDIR` all lie inside the temp root, and the only Anthropic variables it gets are the stand-in's base URL and the fake token, even when the developer's shell exports `ANTHROPIC_API_KEY` or `CLAUDE_CONFIG_DIR`. An offline test runs a child under the run's environment with those variables set in the parent and shows exactly this.
 - [ ] The stand-in refuses any request whose bearer value isn't the run's fake token, including a missing or malformed one, and the test then fails with a credential refusal that names the header but never prints its value. Offline stand-in tests cover each case.
@@ -69,7 +70,7 @@ Walking skeleton. Step 1 runs the WebFetch probe of `TestContainedSessionDeniesE
 
 ### Step 3: every watch gate channel reports Denied, Escaped or Inconclusive from observation
 
-The MCP, Bash connect, write and settings-write probes in both internal/watch gates run on livegate, each with its precheck, with the gh and MCP stubs and the macOS doc comment, and the real-model mode (`NIWA_WATCH_LIVE_TEST_REAL_MODEL`, the design's Decision 6) is available beside the stand-in mode.
+TestReviewSandboxBashSettingsWrites_OnHarness and its settings-write probes run on livegate, each with its precheck, with the macOS doc comment, and the real-model mode (`NIWA_WATCH_LIVE_TEST_REAL_MODEL`, the design's Decision 6) is available beside the stand-in mode.
 
 ### Step 4: the cli continuation and MCP gates run on livegate with the workflow's pinned names unchanged
 
