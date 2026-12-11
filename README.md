@@ -34,6 +34,22 @@ dynamic tab-completion for workspace, instance, and repo names. Open a new
 shell after installing and `niwa go <tab>` will list matches from your
 current workspace and registered workspaces.
 
+zsh users need zsh's completion system loaded in `~/.zshrc`. niwa registers
+its completion at the first prompt, once `compinit` has run; if nothing ever
+runs `compinit`, completion silently does nothing. A fresh macOS account has
+no `~/.zshrc`, so add this line to one:
+
+```zsh
+autoload -Uz compinit && compinit
+```
+
+Frameworks such as oh-my-zsh already run `compinit` for you.
+
+On a new machine, see `docs/guides/personal-overlay.md` for bringing your
+personal settings and secrets across, and `docs/guides/machine-settings.md`
+for the per-machine keys in `~/.config/niwa/config.toml`, several of which
+you can only set by editing the file.
+
 ### 2. Create a workspace
 
 ```bash
@@ -147,8 +163,7 @@ repos, regenerates content files, and cleans up repos removed from the config.
 | `niwa init <name> --from <org/repo> --overlay <repo>` | Use `<repo>` as the overlay instead of auto-discovering one (`--overlay` and `--no-overlay` are mutually exclusive) |
 | `niwa init <name> --from <org/repo> --no-overlay` | Skip overlay discovery entirely |
 | `niwa init <name> --from <org/repo> --bootstrap` | Scaffold a minimal `.niwa/workspace.toml` when the source repo has no config yet; stage it on a `niwa-bootstrap/<sid>` branch. See `docs/guides/init-bootstrap.md` |
-
-When `<name>` is already registered to a different directory, `niwa init` refuses by default. Pass `--rebind` to retarget the registry entry to the new directory; the previous directory at the old root is left intact.
+| `niwa init <name> --rebind` | Retarget a name that's already registered to a different directory; see "Shared workspace configs" below |
 | `niwa create [--name <name>]` | Create a new workspace instance; on a TTY, shows a live status line ("cloning <repo>...") while each repo is processed |
 | `niwa apply [--instance <name>] [--cascade]` | Apply config to one instance (from an instance), or refresh the root's own config (from the root; add `--cascade` to apply to every instance too); on a TTY, shows a live status line ("cloning <repo>...", "syncing <repo>...") while each repo is processed |
 | `niwa status [instance]` | Show workspace health: repos, drift, last applied |
@@ -159,7 +174,7 @@ When `<name>` is already registered to a different directory, `niwa init` refuse
 | `niwa resume <instance-name \| session-id \| session-name> ["<prompt>"]` | Bring a dispatched Claude worker back from the launch record dispatch wrote: restores its instance under the original name and path when it was destroyed (repositories at their current remote state; unpushed work isn't restored), then runs `claude --bg --resume <session id>` with the recorded flags, never in a more permissive mode than current policy gives -- see `docs/guides/ephemeral-session-instances.md` |
 | `niwa watch --once` | Stage a review for each open PR you're a directly requested reviewer on, in a repository the workspace lists: a background Claude Code session in its own instance reads the PR and drafts a review, and never posts it. A later pass continues an idle review when the PR moves and cleans up reviews you've dismissed. `watch_sandbox` (set with `niwa config set watch-sandbox required\|off`) decides whether review sessions run in the OS no-egress sandbox, and `watch_max_staged` (`niwa config set watch-max-staged <n>`) caps how many may be live at once -- see `docs/guides/watch-reviews.md` |
 | `niwa stop [--workspace <root-or-name>] [--json] <target>` | Stop one Claude Code session in a workspace, named by its instance name or path, session id, session name, short id or dispatch id, matched exactly, and wait until Claude Code lists it stopped; nothing is removed -- see `docs/guides/program-results.md` |
-| `niwa cleanup [--workspace <root-or-name>] [--discard-unpushed] [--json] <target>` | Remove one finished session's agent entry, instance and session record after every check passes; a running session, a shared or busy instance and unpushed work are refused, and `--discard-unpushed` removes the work anyway and lists it in the result -- see `docs/guides/program-results.md` |
+| `niwa cleanup [--workspace <root-or-name>] [--discard-unpushed] [--json] <target>` | Remove one finished session's agent entry, instance and session record after every check passes. `<target>` is matched exactly, never by prefix, against the session's full instance name or path, session id, full session name, short id or dispatch id; `niwa sessions` lists them. It is not the `--name` slug you gave `niwa dispatch`: a dispatch named `fix-login` gets a session named `fix-login-<id>` and an instance named `<workspace>+fix-login-<id>`, so `niwa cleanup fix-login` names nothing and is refused; a running session, a shared or busy instance and unpushed work are refused, and `--discard-unpushed` removes the work anyway and lists it in the result -- see `docs/guides/program-results.md` |
 | `niwa sessions [--json]` | List the session records of every registered workspace, with the state of each workspace root; reads only, writes nothing -- see `docs/guides/program-results.md` |
 | `niwa workspace list [--json]` | List the registered workspaces, ordered by name, with the state of each one's root -- see `docs/guides/program-results.md` |
 | `niwa workspace check [--json] <folder>` | Check that a folder is a workspace root whose configuration niwa can use -- see `docs/guides/program-results.md` |
@@ -239,6 +254,11 @@ niwa init my-team --from my-org/workspace-config --no-overlay
 ```
 
 `--overlay` and `--no-overlay` are mutually exclusive.
+
+This workspace overlay belongs to the team and applies to one workspace. A
+personal overlay is different: it's your own repo, registered once per
+machine with `niwa config set global <repo>`, and it applies to every
+workspace you use. See `docs/guides/personal-overlay.md`.
 
 ### Overlay content
 
