@@ -588,9 +588,10 @@ dispatched from it beyond the grant ceiling.
 | `dispatch`, `dispatch_source` | whether the session may dispatch further, `allowed` or `withheld`, and where that came from: `flag` (`--no-dispatch`), `dispatcher`, `root-share`, or `unrecorded` for a record written before the key existed, which reads as `allowed` (see [Leaving out dispatching](#leaving-out-dispatching)) |
 | `root_share` | present only when the root share applied: `{"applied_by", "source", "level", "grant"}`, with `applied_by` `watch` or `dispatch`, `source` `workspace` (declared in `[authority.root]`) or `default` (the ceilings), and the root share's level and grant when the record was written |
 
-A reader also reports `newer-version` as all three sources for a record
-written in a later schema version (see [Versions](#versions)); dispatch never
-records it.
+A reader also reports `newer-version` as all four sources (`level_source`,
+`level_ceiling_source`, `grant_ceiling_source` and `dispatch_source`) for a
+record written in a later schema version (see [Versions](#versions)), with
+`dispatch` read as `withheld`; dispatch never records it.
 
 `parent_session_source`, `principal` and `root_share` are advisory: no gate
 reads them. A record written before niwa added them, or one whose value has
@@ -781,6 +782,8 @@ session it's decided as `decide` decides it. The answer is one
   "level": "autonomous",
   "level_source": "workspace",
   "grant_ceiling_source": "workspace",
+  "dispatch": "allowed",
+  "dispatch_source": "dispatcher",
   "points": [
     {
       "point": "merge-pr",
@@ -796,14 +799,15 @@ session it's decided as `decide` decides it. The answer is one
 
 | State | Meaning | Carries |
 |-------|---------|---------|
-| `bound` | the dispatch's own session, with a usable record | `binding`, `dispatch_id`, `session`, `parent` when the record names a dispatching session (see [The dispatcher seat](#the-dispatcher-seat)), `grant`, `level`, `level_source`, `grant_ceiling_source`, `points` |
+| `bound` | the dispatch's own session, with a usable record | `binding`, `dispatch_id`, `session`, `parent` when the record names a dispatching session (see [The dispatcher seat](#the-dispatcher-seat)), `grant`, `level`, `level_source`, `grant_ceiling_source`, `dispatch`, `dispatch_source`, `points` |
 | `record-unusable` | the dispatch's own session, but its record is missing (`record-missing`), can't be read or used (`record-malformed`) or names another dispatch (`record-other-dispatch`) | `reason`, `dispatch_id`, `session`, an empty `grant`, `points` when `--point` was given |
 | `not-dispatched` | any other session: no mapping (`no-mapping`), a mapping dispatch didn't write (`hook-mapping`), or one for another instance (`other-instance`) | `reason`, `session`, an empty `grant`, `points` when `--point` was given |
 
 `session` is in every answer: the `--session` asked about and the name of the
 instance niwa resolved it to (the base name of its path). It echoes the
 request. It doesn't prove who is asking, and it isn't the author of anything.
-`level`, `level_source`, `grant_ceiling_source` and `parent` stay bound-only,
+`level`, `level_source`, `grant_ceiling_source`, `dispatch`,
+`dispatch_source` and `parent` stay bound-only,
 so nothing reads a non-bound answer as if it came from a record.
 
 A session is bound when the instance's record names the dispatch that one of

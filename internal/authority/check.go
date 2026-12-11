@@ -281,8 +281,12 @@ type DispatcherCap struct {
 	MayDispatch bool
 	// WithheldBy, when set, is the dispatch whose stored share leaves
 	// dispatching out, and WithheldSource where that came from. The dispatch
-	// is then refused before anything launches (CapByDispatcher). A missing
-	// or stripped dispatcher is not refused; its child gets no dispatching.
+	// is then refused before anything launches (CapByDispatcher). It is set
+	// even on a Missing or Stripped cap when a record that can be read
+	// withholds dispatching (narrowerCap, and callerCap in the cli), so
+	// keep it there: dropping it lets a session escape the refusal by
+	// unsetting its session variable. A Missing or Stripped cap with no
+	// such record is not refused; its child gets no dispatching.
 	WithheldBy     string
 	WithheldSource Layer
 }
