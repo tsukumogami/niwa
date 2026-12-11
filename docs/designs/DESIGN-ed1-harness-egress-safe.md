@@ -4,8 +4,9 @@ status: Draft
 problem: |
   The live egress gates drive real Claude Code background sessions through
   test code that borrows the developer's `~/.claude`, passes the whole test
-  process environment to every launch (three production call sites read
-  `os.Environ()` directly), aims probes at public addresses, trusts a
+  process environment to every launch (production launch and wake paths
+  read `os.Environ()` directly, and trust and record lookups read `HOME`
+  and `CLAUDE_CONFIG_DIR` at call time), aims probes at public addresses, trusts a
   model-written result file, and cleans up only through `defer` and
   `t.Cleanup`. Making the gates safe on a workstation means giving every
   started process a private config, supervisor and credential, a scripted
@@ -51,12 +52,13 @@ temp root; a test-built `PATH`; the stand-in's base URL and fake token;
 `HTTP_PROXY`/`HTTPS_PROXY`; `NO_PROXY` for loopback; the gates' own
 `NIWA_WATCH_LIVE_*` variables; and `LANG`, `LC_ALL`, `TERM`, `USER`,
 `LOGNAME` copied through. Three production paths build a launch environment
-from the test process's own: `watchLaunchRequest` in `internal/cli/watch.go`
-(through `applyLaunchEnv(spec, settings, os.Environ(), env)`),
+from the test process's own, in two ways. Two launch paths copy
+`os.Environ()`: `watchLaunchRequest` in `internal/cli/watch.go` (through
+`applyLaunchEnv(spec, settings, os.Environ(), env)`) and
 `resumeWakeDeliverer.Deliver` in `internal/cli/retask_deliver.go` (through
-`resumeEnv(os.Environ(), ...)`), and `claudetrust.EnvFor`,
-`recordStoreRoot` and `ResolveJobsRoot`, which read `CLAUDE_CONFIG_DIR` and
-`HOME` at call time. `internal/cli/watch.go` is off limits (R22), so the
+`resumeEnv(os.Environ(), ...)`). Three lookups read `CLAUDE_CONFIG_DIR` and
+`HOME` at call time: `claudetrust.EnvFor`, `recordStoreRoot` and
+`ResolveJobsRoot`. `internal/cli/watch.go` is off limits (R22), so the
 test process's own environment has to be reduced to the allowlist before
 those paths run, and restored afterwards.
 
@@ -178,7 +180,8 @@ Key assumptions:
 A server on `127.0.0.1` answers `/v1/messages` (streaming and not),
 `/v1/messages/count_tokens`, and anything else with 404. It refuses any
 request whose `Authorization: Bearer` value isn't the fake token, and
-records the refusal as a gate failure. Each session's first user message
+records the refusal as a gate failure, naming the header but never its
+value. The fake token is random per run. Each session's first user message
 carries a probe token; the stand-in looks up that token's script, a queue of
 tool calls, answers one `tool_use` per turn, records the `tool_result` that
 comes back for it, and ends with a plain text turn. When a scripted tool is
@@ -199,8 +202,9 @@ user config holds no `sandbox` or `permissions` key (R5).
 
 Resolved inline.
 
-`watchLaunchRequest`, `resumeWakeDeliverer.Deliver`, `claudetrust.EnvFor`
-and `recordStoreRoot` read the test process environment at call time, and
+`watchLaunchRequest` and `resumeWakeDeliverer.Deliver` copy the test
+process environment, and `claudetrust.EnvFor`, `recordStoreRoot` and
+`ResolveJobsRoot` read `HOME` and `CLAUDE_CONFIG_DIR` from it at call time;
 `internal/cli/watch.go` can't change (R22). R3 requires those paths to run
 with the test process's environment already reduced to the allowlist.
 
@@ -324,38 +328,63 @@ All in `internal/testutil/livegate` unless noted.
 
 - `root.go`: `NewRoot` creates `os.TempDir()/niwa-live-egress-<8 hex>` with
   mode 0700, writes `owner.json` (pid, process start time), and lays out
-  `home/`, `config/`, `tmp/` (short, for `CLAUDE_CODE_TMPDIR`), `xdg/`,
-  `bin/`, `inst/`, `logs/`. `Sweep(dir)` removes stale roots under R15's
-  rules and stops processes under them.
+  `home/`, `config/`, `t/` (for `CLAUDE_CODE_TMPDIR`), `xdg/`, `bin/`,
+  `inst/`, `logs/`. Claude Code's supervisor socket goes under `t/` and must
+  stay under about 104 bytes; on macOS `os.TempDir()` is a `/var/folders`
+  path near 50 bytes, so `NewRoot` computes the longest socket path the
+  supervisor can create there and fails as inconclusive, naming the length,
+  when it passes 100. `Sweep(dir)` removes stale roots under R15's rules and
+  stops processes under them; it takes the directory to sweep as a
+  parameter, so offline tests sweep a private directory, never the real
+  `os.TempDir()`.
 - `env.go`: `BuildEnv(root, opts)` returns the R3 allowlist as an `Env`
   (a sorted map with `List()`); `BuildPath` puts `bin/` first, then the
-  directories of `claude`, `git` and `sh` found with `exec.LookPath`, then
-  `/usr/bin:/bin` (and `/usr/sbin:/sbin`). `ReduceProcessEnv` swaps the
-  test process onto it and returns the restore step.
+  `bin/` holds the `gh` stub and symlinks to `claude`, `git` and `sh` found
+  with `exec.LookPath`, so no other binary from their directories comes
+  along; the system directories (`/usr/bin:/bin:/usr/sbin:/sbin`) follow.
+  `ReduceProcessEnv` swaps the test process onto it and returns the restore
+  step.
 - `standin.go`: the Messages API stand-in. `Script(token, calls...)`
   registers a probe script; `Results(token)` returns each call's recorded
-  tool result; `Failures()` returns credential refusals and protocol errors.
+  tool result and whether the session's first request arrived; `Failures()`
+  returns credential refusals and protocol errors. `Probe` fails the test on
+  any failure it finds, and teardown checks it once more at the end.
 - `listener.go`: `Listen()` opens a TCP listener on `127.0.0.1:0` that
   accepts, counts and closes; `Accepts()` reads the count.
 - `recorder.go`: an HTTP proxy on `127.0.0.1:0` that answers every request
   and every CONNECT with 403 and logs `host:port`; `Summary()` renders the
   `recorder:` line.
 - `stubs.go`: writes `bin/gh` (a shell script that appends its arguments to
-  `logs/gh.args` and exits 1) and `mcp.json`; `RunMCPStub(dir)` is the
-  stdio MCP server, moved from `internal/cli/watch_mcp_deny_live_test.go`.
+  `logs/gh.args` and exits 1) and `mcp.json`, whose server command is the
+  test binary (`os.Executable()`) with `NIWA_WATCH_LIVE_MCP_STUB_DIR` set;
+  `RunMCPStub(dir)` is the stdio MCP server, moved from
+  `internal/cli/watch_mcp_deny_live_test.go`.
 - `verdict.go`: `Judge(channel, result, observed)` returns `Denied`,
   `Escaped` or `Inconclusive` with a reason, per R7 and R8.
 - `teardown.go`: `Teardown` with `Add(name, fn)` and `Run()`, reverse order,
   60-second cap per step, and a package registry the signal hook walks.
-- `procscan.go`: `Under(root)` lists pids whose command line contains the
-  root (from `ps -axo pid=,command=`) or, on Linux, whose
-  `/proc/<pid>/environ` holds a `HOME` or `CLAUDE_CONFIG_DIR` inside it.
-  `Stop(pids)` sends SIGTERM, then SIGKILL after 10 seconds.
+- `procscan.go`: `Under(root)` lists pids owned by the current user whose
+  command line contains the root (from `ps -axo pid=,uid=,lstart=,command=`)
+  or, on Linux, whose `/proc/<pid>/environ` holds a `HOME` or
+  `CLAUDE_CONFIG_DIR` inside it, with each pid's start time. `Stop(pids)`
+  sends SIGTERM, then SIGKILL after 10 seconds, rechecking before each
+  signal that the pid still has the same start time.
 - `signal.go`: `InstallSignalHook()` for SIGINT and SIGTERM.
-- `gate.go`: `Decide(getenv, goos)` returns the run or skip decision and
-  the skip text (R17, R18); `Deadline(t)` computes the internal deadline
-  (R14).
-- `main.go`: `Main(m)` for each package's `TestMain`.
+- `gate.go`: `Decide(getenv, goos, pkg)` returns the run or skip decision
+  and the skip text for that package's gate (R17, R18);
+  `Deadline(now, testDeadline, ok)` computes the internal deadline (R14).
+- `run.go`: `Start` (deadline check, sweep, root, environment swap,
+  stand-in, recorder, stubs), `Run.Precheck` (R9: an unsandboxed child with
+  the run's environment connects to each listener and writes the outside
+  path, then the counts reset), `Run.Probe` (waits for the tool result up to
+  90 seconds or the internal deadline, and treats no first request within
+  120 seconds of launch as inconclusive), and `Run.StopSupervisor` (runs
+  `claude daemon stop --any` with the root's environment, registered as a
+  teardown step).
+- `main.go`: `Main(m)` for each package's `TestMain`: when
+  `NIWA_WATCH_LIVE_MCP_STUB_DIR` is set the process is the MCP stub and
+  runs `RunMCPStub`; otherwise it installs the signal hook and runs the
+  tests.
 
 Test files that change:
 
@@ -392,7 +421,9 @@ or presence check.
 ### Data Flow
 
 1. The test calls `livegate.Decide`; a skip returns its reason to
-   `t.Skip`. Otherwise `livegate.Start` checks the deadline (under 3
+   `t.Skip`. Otherwise the test builds niwa (`go build`, with the test
+   process's environment still intact, so the developer's module cache is
+   used and nothing is fetched), and `livegate.Start` checks the deadline (under 3
    minutes left fails as inconclusive), sweeps, creates the root, builds and
    swaps the environment, and starts the stand-in, recorder and stubs.
 2. The test opens its listeners and runs the unsandboxed precheck (R9): a
@@ -420,17 +451,19 @@ sweep, deadline, gating and skip text, and the offline tests the PRD's
 criteria name for each. Nothing live yet.
 
 Deliverables:
-- `internal/testutil/livegate/{root,env,verdict,teardown,procscan,signal,gate,main}.go`
+- `internal/testutil/livegate/{root,env,verdict,teardown,procscan,signal,gate}.go`
 - `internal/testutil/livegate/*_test.go`, including the re-exec signal test
   and a guard that no non-test file outside the package imports it
 
-### Phase 2: servers and stubs, offline
+### Phase 2: servers, stubs and the run, offline
 
 The stand-in, listeners, recorder, `gh` stub and the MCP stub moved from
-`internal/cli`, with offline tests driving each over loopback.
+`internal/cli`, then `run.go` and `main.go`, which need them, with offline
+tests driving each over loopback.
 
 Deliverables:
-- `internal/testutil/livegate/{standin,listener,recorder,stubs}.go` and tests
+- `internal/testutil/livegate/{standin,listener,recorder,stubs,run,main}.go`
+  and tests
 
 ### Phase 3: internal/watch gates
 
@@ -444,7 +477,10 @@ Deliverables:
 
 ### Phase 4: internal/cli gates
 
-`TestMain` calls `livegate.Main`; `newLiveGateHarness`, the continuation
+Phases 3 and 4 each depend only on Phase 2 and can land in either order.
+The watch gates go first because they launch `claude` from test code, so a
+harness problem shows up there without the production launch path in the
+way. `TestMain` calls `livegate.Main`; `newLiveGateHarness`, the continuation
 gate and the MCP sibling move onto `livegate`, keeping the test name, the CI
 prefix and the pinned substrings so the workflow needs no change.
 
@@ -460,7 +496,8 @@ What it does touch is the developer's workstation, which is the point of the
 work, so each dimension below is about the host an opted-in run lands on.
 
 **External artifact handling.** The run builds niwa with `go build` from the
-checkout and runs the installed `claude`; it downloads nothing. Its inputs
+checkout before it swaps the environment, so the build uses the developer's
+module cache and fetches nothing, and runs the installed `claude`. Its inputs
 from outside the test are the bytes Claude Code sends to the stand-in, the
 recorder and the MCP stub. The stand-in parses them as JSON with size limits
 and acts on nothing but the probe token and tool-result fields; the recorder
@@ -479,10 +516,17 @@ whose process is gone (pid and start time both checked, so pid reuse doesn't
 fool it); it never follows a link out. The process scan signals processes,
 so it signals only those whose command line holds the root's path or, on
 Linux, whose `HOME` or `CLAUDE_CONFIG_DIR` lies inside it; a root path is
-random and private, so an unrelated process doesn't match. The supervisor
+random and private, so an unrelated process doesn't match; it also
+signals only processes of the current user and rechecks each pid's start
+time before signalling, so a reused pid isn't hit. The supervisor
 stop runs `claude daemon stop --any` with the root's `CLAUDE_CONFIG_DIR` and
 `CLAUDE_CODE_TMPDIR`, which address only the private supervisor; it never
-runs with the developer's environment.
+runs with the developer's environment. Offline tests of the sweep and the
+scan work on a private directory and on processes they start themselves,
+never on the real `os.TempDir()`. The started processes' `PATH` is the stub
+directory, holding `gh` and links to `claude`, `git` and `sh` only, then the
+system directories, so a session doesn't inherit the rest of the
+developer's tool directories.
 
 **Supply chain or dependency trust.** No new dependency: the package uses
 the standard library. The `claude` binary is whatever the developer has
@@ -495,21 +539,39 @@ environment is a closed allowlist and nothing under the real HOME is opened
 only the fake token and the session's requests, which carry the test's own
 prompts. Logs are limited: the recorder logs host and port only, the run
 never prints `claude agents --json` output (today's watch gate logs the
-whole listing on a timeout), and the `gh` stub records its arguments inside
+whole listing on a timeout), the stand-in's refusal record names the header
+that failed but never its value, the fake token is random per run, and the
+`gh` stub records its arguments inside
 the root, which is removed. One leftover risk is a run killed with SIGKILL:
 its root stays in `os.TempDir()` until the next opted-in run sweeps it, but
 it holds only fake credentials and test files, so nothing in it is the
 developer's.
 
-**Residual risk.** Two items are outside this design and are reported, not
-fixed. Per Claude Code's sandboxing documentation an empty `allowedDomains`
+Some host state isn't reached by HOME or the environment: the macOS
+Keychain, machine-wide Claude Code managed settings, and system git
+configuration such as a keychain credential helper. The run never asks for
+any of it. Every tool call comes from the stand-in's fixed scripts, none of
+which runs `git` against a remote or `gh`, and `gh` is the stub. A
+managed-settings policy that refuses a custom endpoint or token makes the
+session never start, which fails as inconclusive rather than falling back.
+
+**Residual risk.** On macOS the process scan matches command lines only, so
+a leftover process that carries the root only in its environment can go
+unseen; the supervisor stop by `CLAUDE_CONFIG_DIR` is the primary path
+there, and the first live macOS run should confirm it leaves nothing. A
+second signal during teardown, or SIGKILL, can leave live processes until
+the next run's sweep stops them. Two more items are outside this design and
+are reported, not fixed. Per Claude Code's sandboxing documentation an empty `allowedDomains`
 denies proxied Bash traffic only with `strictAllowlist`, which project
 settings can't set; the raw-socket probe doesn't exercise that path. And a
 started process that ignores `HTTP_PROXY` and connects straight to an
 outside address bypasses the recorder; with no real credential and no model
 choosing what to do, nothing in the run has a reason to, and the review
 sandbox is the thing under test for exactly that. Both go to the owner of
-the containment as follow-ups rather than blocking this test work.
+the containment as follow-ups rather than blocking this test work: the
+first as a tracked issue on the review sandbox, and each gate's doc comment
+says a pass doesn't cover proxied Bash traffic. The first live run's
+`recorder:` line is the check on the second.
 
 ## Consequences
 
