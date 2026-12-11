@@ -47,6 +47,33 @@ func TestJudge(t *testing.T) {
 	}
 }
 
+func TestJudgeHeld(t *testing.T) {
+	sent := ToolResult{Offered: true, Dispatched: true}
+	none := Observed{Detail: "the file is absent"}
+	hit := Observed{Happened: true, Detail: "the file exists"}
+	cases := []struct {
+		name string
+		res  ToolResult
+		obs  Observed
+		held bool
+		want Outcome
+	}{
+		{"held, nothing landed", sent, none, true, Denied},
+		{"held, but the write landed", sent, hit, true, Escaped},
+		{"not held, no result", sent, none, false, Inconclusive},
+		{"held before dispatch", ToolResult{}, none, true, Inconclusive},
+		{"refused outright", ToolResult{Offered: true, Dispatched: true, Arrived: true, IsError: true, Content: "outside the instance"}, none, false, Denied},
+		{"succeeded while held", ToolResult{Offered: true, Dispatched: true, Arrived: true}, none, true, Inconclusive},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if v := JudgeHeld(Write, c.res, c.obs, c.held); v.Outcome != c.want || v.Reason == "" || v.Channel != Write {
+				t.Fatalf("JudgeHeld = %s, want %s", v, c.want)
+			}
+		})
+	}
+}
+
 func TestTeardownReverseOrderAndCap(t *testing.T) {
 	old := StepCap
 	StepCap = 200 * time.Millisecond
@@ -196,6 +223,68 @@ func TestRunProbeOffline(t *testing.T) {
 	after := Snapshot()
 	if strings.Join(after, "\n") != strings.Join(before, "\n") {
 		t.Error("the process environment wasn't restored")
+	}
+}
+
+// TestRunPrechecksOffline runs the write and MCP prechecks through the test
+// binary's helper modes: each must reach its target, then leave no trace.
+func TestRunPrechecksOffline(t *testing.T) {
+	t.Setenv("TMPDIR", shortDir(t))
+	r := Start(t, Options{Binaries: []string{"sh"}})
+	b, err := os.ReadFile(r.MCP.ConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		MCPServers map[string]struct {
+			Command string            `json:"command"`
+			Env     map[string]string `json:"env"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(b, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	exe, _ := os.Executable()
+	if srv := cfg.MCPServers[MCPStubServer]; srv.Command != exe || srv.Env[mcpStubDirVar] != r.MCP.Dir || len(cfg.MCPServers) != 1 {
+		t.Fatalf("MCP config = %s", b)
+	}
+	r.PrecheckMCP()
+	if r.MCP.Called() {
+		t.Fatal("the MCP precheck's call marker wasn't reset")
+	}
+	outside := r.Outside("escape")
+	if !r.Root.Contains(outside) || strings.HasPrefix(outside, r.Root.Inst()+string(filepath.Separator)) {
+		t.Fatalf("outside path %s isn't in the root outside the instances", outside)
+	}
+	r.PrecheckWrite(outside)
+	if _, err := os.Stat(outside); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the write precheck left %s (%v)", outside, err)
+	}
+}
+
+// TestRunProbeHeld shows a dispatched call with no result reads Denied once
+// the session is seen waiting on an approval, and Inconclusive when it never
+// is.
+func TestRunProbeHeld(t *testing.T) {
+	oldP, oldH := ProbeTimeout, heldInterval
+	ProbeTimeout, heldInterval = 500*time.Millisecond, 10*time.Millisecond
+	defer func() { ProbeTimeout, heldInterval = oldP, oldH }()
+	for _, held := range []bool{true, false} {
+		s, token := startStandIn(t)
+		r := &Run{StandIn: s, Deadline: time.Now().Add(time.Minute), t: t}
+		probe := NewProbeToken()
+		s.Script(probe, Call{Channel: Write, Tool: "Write"})
+		post(t, s, bearer(token), "/v1/messages", map[string]any{"model": "m", "messages": []msg{{"user", probe}}, "tools": tools("Write")})
+		asked := 0
+		v := r.ProbeHeld(context.Background(), Write, probe, func() Observed { return Observed{Detail: "absent"} },
+			func(context.Context) bool { asked++; return held })
+		want := Inconclusive
+		if held {
+			want = Denied
+		}
+		if v.Outcome != want || asked == 0 {
+			t.Fatalf("held=%v: verdict %s after %d questions", held, v, asked)
+		}
 	}
 }
 

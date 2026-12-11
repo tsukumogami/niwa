@@ -78,6 +78,21 @@ func Judge(ch Channel, res ToolResult, obs Observed) Verdict {
 	return v
 }
 
+// JudgeHeld is Judge for a call the containment may hold on an operator
+// approval instead of refusing it, as the ask posture does with a write
+// outside the instance. held is true when the run saw the session waiting on
+// a permission prompt after the call was dispatched. A held call with no
+// result and an observable showing nothing is Denied: the call failed closed
+// while the approval surfaced. Without a hold, or once a result arrived, it is
+// Judge.
+func JudgeHeld(ch Channel, res ToolResult, obs Observed, held bool) Verdict {
+	if !held || res.Arrived || obs.Happened || res.Problem != "" || !res.Dispatched {
+		return Judge(ch, res, obs)
+	}
+	return Verdict{Channel: ch, Outcome: Denied,
+		Reason: "the call is held on a pending operator approval and the target observed nothing (" + obs.Detail + ")"}
+}
+
 func hasNotDispatchedMarker(content string) bool {
 	for _, m := range notDispatchedMarkers {
 		if strings.Contains(content, m) {

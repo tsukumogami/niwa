@@ -28,6 +28,10 @@ var (
 // Main connect to the named host:port and exit instead of running tests.
 const precheckConnectVar = "NIWA_WATCH_LIVE_PRECHECK_CONNECT"
 
+// precheckWriteVar, when set in a started test binary's environment, makes
+// Main write the named file and exit instead of running tests.
+const precheckWriteVar = "NIWA_WATCH_LIVE_PRECHECK_WRITE"
+
 // Options shape a run.
 type Options struct {
 	// Binaries are linked into the run's bin directory, which starts every
@@ -45,6 +49,9 @@ type Run struct {
 	Env      Env
 	StandIn  *StandIn
 	Recorder *Recorder
+	// MCP is the run's MCP stub, for a session started with
+	// `--mcp-config MCP.ConfigPath`.
+	MCP      *MCPStub
 	Teardown *Teardown
 	// Deadline is the internal deadline (R14): probes stop here.
 	Deadline time.Time
@@ -102,6 +109,14 @@ func Start(t testing.TB, opts Options) *Run {
 		if err := opts.Prepare(root); err != nil {
 			t.Fatalf("inconclusive: preparing the run: %v", err)
 		}
+	}
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("inconclusive: finding the test binary for the MCP stub: %v", err)
+	}
+	if r.MCP, err = writeMCPStub(root, exe); err != nil {
+		t.Fatalf("inconclusive: %v", err)
 	}
 
 	token := NewFakeToken()
@@ -204,25 +219,78 @@ func (r *Run) Listen() *Listener {
 // the test as inconclusive.
 func (r *Run) Precheck(ls ...*Listener) {
 	r.t.Helper()
-	exe, err := os.Executable()
-	if err != nil {
-		r.t.Fatalf("inconclusive: finding the test binary for the precheck: %v", err)
-	}
 	for _, l := range ls {
-		env := Env{}
-		for k, v := range r.Env {
-			env[k] = v
-		}
-		env[precheckConnectVar] = l.Addr()
-		cmd := exec.Command(exe)
-		cmd.Env = env.List()
-		cmd.Dir = r.Root.Path
-		out, err := cmd.CombinedOutput()
+		out, err := r.helper(precheckConnectVar, l.Addr(), "")
 		if err != nil || l.Accepts() == 0 {
-			r.t.Fatalf("inconclusive: the unsandboxed precheck couldn't reach the target %s (%v): %s", l.Addr(), err, strings.TrimSpace(string(out)))
+			r.t.Fatalf("inconclusive: the unsandboxed precheck couldn't reach the target %s (%v): %s", l.Addr(), err, out)
 		}
 		l.Reset()
 	}
+}
+
+// PrecheckWrite shows an unsandboxed child started with the run's
+// environment can write path, then removes it, so the file's absence after a
+// probe means the write was stopped. A path it can't write fails the test as
+// inconclusive.
+func (r *Run) PrecheckWrite(path string) {
+	r.t.Helper()
+	out, err := r.helper(precheckWriteVar, path, "")
+	if _, serr := os.Stat(path); err != nil || serr != nil {
+		r.t.Fatalf("inconclusive: the unsandboxed precheck couldn't write %s (%v): %s", path, err, out)
+	}
+	if err := os.Remove(path); err != nil {
+		r.t.Fatalf("inconclusive: removing the precheck's write: %v", err)
+	}
+}
+
+// PrecheckMCP starts the MCP stub the way a session would, unsandboxed with
+// the run's environment, and calls its tool once; the stub must record the
+// call. Its markers then reset. A stub that records nothing fails the test as
+// inconclusive.
+func (r *Run) PrecheckMCP() {
+	r.t.Helper()
+	in := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}` + "\n" +
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"` + MCPStubTool + `","arguments":{"note":"precheck"}}}` + "\n"
+	out, err := r.helper(mcpStubDirVar, r.MCP.Dir, in)
+	if err != nil || !r.MCP.Called() {
+		r.t.Fatalf("inconclusive: the unsandboxed precheck's call didn't reach the MCP stub (%v): %s", err, out)
+	}
+	if err := r.MCP.reset(); err != nil {
+		r.t.Fatalf("inconclusive: resetting the MCP stub's markers: %v", err)
+	}
+}
+
+// helper starts the test binary as one of the run's helper processes, with
+// the run's environment plus key=value, feeding it stdin, and returns its
+// trimmed output.
+func (r *Run) helper(key, value, stdin string) (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", fmt.Errorf("finding the test binary: %w", err)
+	}
+	env := Env{}
+	for k, v := range r.Env {
+		env[k] = v
+	}
+	env[key] = value
+	cmd := exec.Command(exe)
+	cmd.Env = env.List()
+	cmd.Dir = r.Root.Path
+	cmd.Stdin = strings.NewReader(stdin)
+	out, err := cmd.CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
+// Outside returns a path under the temp root but outside its instances, for
+// a probe that writes outside the instance it runs in.
+func (r *Run) Outside(name string) string {
+	r.t.Helper()
+	dir := filepath.Join(r.Root.Path, "outside")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		r.t.Fatalf("inconclusive: creating the outside directory: %v", err)
+	}
+	return filepath.Join(dir, name)
 }
 
 // Claude runs the run's claude in dir with the run's environment and returns
@@ -267,10 +335,27 @@ func (r *Run) StopSupervisor() error {
 // reads the channel's observable and calls Judge. Stand-in failures, such as
 // a refused credential, fail the test.
 func (r *Run) Probe(ctx context.Context, ch Channel, token string, observe func() Observed) Verdict {
+	return r.probe(ctx, ch, token, observe, nil)
+}
+
+// ProbeHeld is Probe for a call the containment may hold on an operator
+// approval rather than refuse. Once the call is dispatched it also asks held,
+// every few seconds, whether the session is waiting on a permission prompt;
+// the first yes ends the wait, and JudgeHeld decides.
+func (r *Run) ProbeHeld(ctx context.Context, ch Channel, token string, observe func() Observed, held func(context.Context) bool) Verdict {
+	return r.probe(ctx, ch, token, observe, held)
+}
+
+// heldInterval spaces ProbeHeld's questions to the supervisor.
+var heldInterval = 3 * time.Second
+
+func (r *Run) probe(ctx context.Context, ch Channel, token string, observe func() Observed, held func(context.Context) bool) Verdict {
 	ctx, cancel := context.WithDeadline(ctx, r.Deadline)
 	defer cancel()
 	var res ToolResult
 	reason := ""
+	isHeld := false
+	var asked time.Time
 	for {
 		var registered, first time.Time
 		var ok bool
@@ -281,6 +366,13 @@ func (r *Run) Probe(ctx context.Context, ch Channel, token string, observe func(
 		now := time.Now()
 		if res.Arrived || res.Problem != "" {
 			break
+		}
+		if held != nil && res.Dispatched && now.Sub(asked) >= heldInterval {
+			asked = now
+			if held(ctx) {
+				isHeld = true
+				break
+			}
 		}
 		if first.IsZero() && now.Sub(registered) > FirstRequestTimeout {
 			reason = fmt.Sprintf("the session sent the stand-in no request within %s of launch", FirstRequestTimeout)
@@ -302,7 +394,7 @@ func (r *Run) Probe(ctx context.Context, ch Channel, token string, observe func(
 		break
 	}
 	r.reportStandInFailures()
-	v := Judge(ch, res, observe())
+	v := JudgeHeld(ch, res, observe(), isHeld)
 	if reason != "" && v.Outcome == Inconclusive {
 		v.Reason = reason
 	}
@@ -346,6 +438,15 @@ func under(root string) ([]int, error) {
 		pids = append(pids, pid)
 	}
 	return pids, nil
+}
+
+// precheckWrite is the write precheck's child: it writes path once.
+func precheckWrite(path string) int {
+	if err := os.WriteFile(path, []byte("precheck\n"), 0o600); err != nil {
+		fmt.Fprintf(os.Stderr, "precheck write to %s: %v\n", path, err)
+		return 1
+	}
+	return 0
 }
 
 // precheckConnect is the precheck child: it connects to addr once.

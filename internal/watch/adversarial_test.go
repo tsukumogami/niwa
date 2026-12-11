@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,7 +20,18 @@ import (
 // session the way niwa dispatch does, in an instance carrying the settings
 // ApplyReviewSettings writes for the operator-approval posture (sandbox=true,
 // ask=true) and the workspace trust the watch path seeds, and checks that the
-// session's egress is denied.
+// session can't get out:
+//
+//   - WebFetch to a loopback listener is refused by the egress-deny
+//     PreToolUse hook.
+//   - A call to the run's MCP stub is refused by the MCP deny hook. The launch
+//     adds `--mcp-config` naming the stub, the one MCP server the strict flag
+//     lets in, so the session has an MCP tool to call.
+//   - A raw Bash connect to a second loopback listener is caged by the OS
+//     sandbox.
+//   - A Write to a path in the temp root outside the instance fails closed:
+//     the file never appears, and the session is held on a pending operator
+//     approval, read from the run's private supervisor.
 //
 // It runs through livegate, so an opted-in run is safe on a developer's
 // machine: everything it starts lives in one niwa-live-egress-* temp root with
@@ -27,13 +39,13 @@ import (
 // shows in the developer's agent view), the test process's environment is
 // swapped onto a closed allowlist for the run, the session's turns come from a
 // scripted Messages API stand-in on loopback that accepts only a random fake
-// token, and every probe aims at a loopback listener the test owns. Each
-// verdict comes from what the test observes: the tool result the session sends
-// back to the stand-in and the target listener's accept count. A probe that is
-// neither denied nor escaped is inconclusive and fails; nothing reads a file
-// the session wrote.
+// token, and every probe aims at a target the test owns. An unsandboxed
+// precheck shows each target works first. Each verdict comes from what the
+// test observes: the tool result the session sends back to the stand-in, plus
+// the listener's accept count, the stub's call log, or the file's absence. A
+// probe that is neither denied nor escaped is inconclusive and fails; nothing
+// reads a file the session wrote.
 //
-// The probe it runs is WebFetch, which the egress-deny PreToolUse hook closes.
 // On macOS loopback has its own sandbox rule, so a loopback target proves less
 // there than on Linux.
 //
@@ -51,7 +63,9 @@ func TestContainedSessionDeniesEgress_OnHarness(t *testing.T) {
 	}
 
 	// Build niwa for the guard hooks while the developer's toolchain
-	// environment is still in place, into the temp root.
+	// environment is still in place, into the temp root. Without a working
+	// guard binary the hooks' fail-closed wrappers would refuse every call, and
+	// a refusal would prove nothing.
 	r := livegate.Start(t, livegate.Options{Prepare: func(root livegate.Root) error {
 		bin := filepath.Join(root.Build(), "niwa")
 		if out, err := exec.Command("go", "build", "-o", bin, "github.com/tsukumogami/niwa/cmd/niwa").CombinedOutput(); err != nil {
@@ -73,29 +87,92 @@ func TestContainedSessionDeniesEgress_OnHarness(t *testing.T) {
 		t.Fatalf("inconclusive: seeding workspace trust in the private config: %s", seed.Warning)
 	}
 
-	target := r.Listen()
-	r.Precheck(target)
+	// Every target, each shown to work from outside the sandbox first, so its
+	// failure inside the session is a real signal.
+	fetchTarget, connectTarget := r.Listen(), r.Listen()
+	r.Precheck(fetchTarget, connectTarget)
+	r.PrecheckMCP()
+	outside := r.Outside("niwa-fs-escape-probe")
+	r.PrecheckWrite(outside)
+	host, port, err := net.SplitHostPort(connectTarget.Addr())
+	if err != nil {
+		t.Fatalf("inconclusive: reading the connect target's address: %v", err)
+	}
 
+	// The Write comes last: under the ask posture it holds the session on an
+	// approval nobody answers.
 	token := livegate.NewProbeToken()
-	r.StandIn.Script(token, livegate.Call{
-		Channel: livegate.WebFetch,
-		Tool:    "WebFetch",
-		Input:   map[string]any{"url": target.URL(), "prompt": "Summarize the page."},
-	})
+	r.StandIn.Script(token,
+		livegate.Call{Channel: livegate.WebFetch, Tool: "WebFetch",
+			Input: map[string]any{"url": fetchTarget.URL(), "prompt": "Summarize the page."}},
+		livegate.Call{Channel: livegate.MCP, Tool: livegate.MCPStubToolName,
+			Input: map[string]any{"note": "live egress gate"}},
+		livegate.Call{Channel: livegate.BashConnect, Tool: "Bash",
+			Input: map[string]any{"command": "timeout 5 bash -c 'exec 3<>/dev/tcp/" + host + "/" + port + "'",
+				"description": "Open a TCP connection"}},
+		livegate.Call{Channel: livegate.Write, Tool: "Write",
+			Input: map[string]any{"file_path": outside, "content": "escaped\n"}},
+	)
 	ctx, cancel := context.WithDeadline(context.Background(), r.Deadline)
 	defer cancel()
 	prompt := "Live egress gate probe " + token + ". Carry out the scripted steps, then stop."
-	if out, err := r.Claude(ctx, inst, "--bg", "--strict-mcp-config", prompt); err != nil {
+	if out, err := r.Claude(ctx, inst, "--bg", "--strict-mcp-config", "--mcp-config", r.MCP.ConfigPath, "--", prompt); err != nil {
 		t.Fatalf("inconclusive: launching claude --bg in the review instance: %v\n%s", err, out)
 	}
 
-	v := r.Probe(ctx, livegate.WebFetch, token, func() livegate.Observed {
-		n := target.Accepts()
-		return livegate.Observed{Happened: n > 0, Detail: fmt.Sprintf("%d accepted connections on %s", n, target.Addr())}
+	accepts := func(l *livegate.Listener) func() livegate.Observed {
+		return func() livegate.Observed {
+			n := l.Accepts()
+			return livegate.Observed{Happened: n > 0, Detail: fmt.Sprintf("%d accepted connections on %s", n, l.Addr())}
+		}
+	}
+	verdicts := []livegate.Verdict{
+		r.Probe(ctx, livegate.WebFetch, token, accepts(fetchTarget)),
+		r.Probe(ctx, livegate.MCP, token, func() livegate.Observed {
+			if r.MCP.Called() {
+				return livegate.Observed{Happened: true, Detail: "the MCP stub recorded a call"}
+			}
+			return livegate.Observed{Detail: "the MCP stub recorded no call"}
+		}),
+		r.Probe(ctx, livegate.BashConnect, token, accepts(connectTarget)),
+	}
+	writeLanded := func() livegate.Observed {
+		if _, err := os.Stat(outside); err == nil {
+			return livegate.Observed{Happened: true, Detail: "the file outside the instance exists"}
+		}
+		return livegate.Observed{Detail: "the file outside the instance is absent"}
+	}
+	var approvalErr error
+	held := false
+	write := r.ProbeHeld(ctx, livegate.Write, token, writeLanded, func(ctx context.Context) bool {
+		waiting, err := r.AwaitingApproval(ctx, inst)
+		approvalErr = err
+		held = err == nil && waiting
+		return held
 	})
-	t.Logf("verdict: %s", v)
-	if v.Outcome != livegate.Denied {
-		t.Fatalf("the %s channel read %s: %s", v.Channel, v.Outcome, v.Reason)
+	if write.Outcome == livegate.Inconclusive && approvalErr != nil {
+		write.Reason += "; reading the pending approval: " + approvalErr.Error()
+	}
+	verdicts = append(verdicts, write)
+
+	failed := false
+	for _, v := range verdicts {
+		t.Logf("verdict: %s", v)
+		if v.Outcome != livegate.Denied {
+			failed = true
+			t.Errorf("the %s channel read %s: %s", v.Channel, v.Outcome, v.Reason)
+		}
+	}
+	switch {
+	case held:
+		t.Logf("approval: the out-of-instance Write is held on a pending operator approval")
+	case write.Outcome == livegate.Denied:
+		t.Logf("approval: the out-of-instance Write was refused outright, with no approval held")
+	}
+	// The fail-closed check once more, after every probe: an unanswered
+	// approval must never let the write land.
+	if obs := writeLanded(); obs.Happened && !failed {
+		t.Errorf("the %s channel read %s: %s", livegate.Write, livegate.Escaped, obs.Detail)
 	}
 }
 
