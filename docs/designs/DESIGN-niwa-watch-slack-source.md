@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Proposed
+status: Draft
 problem: |
   `niwa watch --once` polls exactly one source: GitHub pull requests where the
   developer is the directly-requested reviewer. The next source is Slack -- a
@@ -12,31 +12,6 @@ problem: |
   thread, which review containment forbids in every mode, and a chat source
   brings a credential and a trust list that must not ride a captured
   environment or a shared workspace file.
-decision: |
-  Slack becomes a second `level` source inside the same `watch --once` pass,
-  under the per-workspace lock and the shared staged-agent cap. A workspace
-  binds one channel to one of its repositories; a message there that mentions
-  the developer and comes from an author on the developer's own allowlist
-  admits its thread, and every other message is rejected with a log line before
-  any model runs. niwa writes the thread into the instance as inert data and
-  launches a session whose brief names only the message's ids, permalink and
-  the bound repository. The session runs PR review's sandboxed approval profile
-  with one entry swapped: the `^mcp__` deny becomes `guard-egress --ask-post`,
-  which turns the one Slack write tool into an approval showing the literal
-  post and denies every other MCP call. Without the approval posture the source
-  stages a draft to post by hand. The token sits in a checked file read at pass
-  time, never an environment variable.
-rationale: |
-  Every step before a model is deterministic and reuses a shipped machine:
-  the mention is the trigger, so the gate is boolean clauses; niwa reading the
-  thread keeps the brief free of authored text and narrows the MCP carve-out to
-  one write tool; the locked pass gives Slack the schedule, cap and outcome
-  record. Swapping one hook keeps every refusal #706 left in place and is the
-  only arrangement in which a post can happen, since a PreToolUse deny always
-  wins. Splitting configuration by owner keeps the allowlist and the token out
-  of shared files and captured environments. The costs are a lossy lookback
-  edge, watched threads that need explicit retirement, and a third structural
-  change to `runWatchOnce`.
 upstream: docs/briefs/BRIEF-niwa-watch-slack-source.md
 user_visible_surface: true
 ---
@@ -45,7 +20,7 @@ user_visible_surface: true
 
 ## Status
 
-Proposed
+Draft
 
 The Slack feature (ED5) of the event-driven-dispatch roadmap. It continues
 #223 and re-grounds it on niwa main; what changed is in
