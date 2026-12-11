@@ -47,6 +47,8 @@ Feature: niwa authority check tells a dispatched session from any other session 
         "level": "autonomous",
         "level_source": "workspace",
         "grant_ceiling_source": "workspace",
+        "dispatch": "allowed",
+        "dispatch_source": "root-share",
         "points": [
           {
             "point": "merge-pr",
