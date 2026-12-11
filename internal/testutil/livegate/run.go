@@ -50,7 +50,6 @@ type Run struct {
 	Deadline time.Time
 
 	t           testing.TB
-	supervisor  sync.Once
 	reportedFor int
 	mu          sync.Mutex
 }
@@ -81,7 +80,11 @@ func Start(t testing.TB, opts Options) *Run {
 	t.Cleanup(r.cleanup)
 
 	r.Teardown.Add("check for processes left under the temp root", func() error {
-		if pids := under(root.Path); len(pids) > 0 {
+		pids, err := under(root.Path)
+		if err != nil {
+			return fmt.Errorf("couldn't list processes to check the temp root: %w", err)
+		}
+		if len(pids) > 0 {
 			return fmt.Errorf("processes still running under the temp root: %v", pids)
 		}
 		return nil
@@ -128,6 +131,9 @@ func Start(t testing.TB, opts Options) *Run {
 	r.Teardown.Add("restore the process environment", restore)
 	r.Teardown.Add("close the proxy recorder", r.Recorder.Close)
 	r.Teardown.Add("close the model stand-in", r.StandIn.Close)
+	// The supervisor stops first, before any server or listener closes,
+	// whether the test launched claude itself or a production path did.
+	r.Teardown.AddFirst("stop the private Claude Code supervisor", r.StopSupervisor)
 	return r
 }
 
@@ -220,12 +226,8 @@ func (r *Run) Precheck(ls ...*Listener) {
 }
 
 // Claude runs the run's claude in dir with the run's environment and returns
-// its combined output. The first call registers the private supervisor's
-// stop as a teardown step, so it runs before the servers close.
+// its combined output.
 func (r *Run) Claude(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	r.supervisor.Do(func() {
-		r.Teardown.Add("stop the private Claude Code supervisor", r.StopSupervisor)
-	})
 	cmd := exec.CommandContext(ctx, filepath.Join(r.Root.Bin(), "claude"), args...)
 	cmd.Dir = dir
 	cmd.Env = r.Env.List()
@@ -243,9 +245,13 @@ func (r *Run) StopSupervisor() error {
 			return fmt.Errorf("refusing to stop a supervisor: %s isn't inside the temp root", k)
 		}
 	}
+	bin := filepath.Join(r.Root.Bin(), "claude")
+	if _, err := os.Lstat(bin); err != nil {
+		return nil // the run has no claude, so no supervisor can have started
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, filepath.Join(r.Root.Bin(), "claude"), "daemon", "stop", "--any")
+	cmd := exec.CommandContext(ctx, bin, "daemon", "stop", "--any")
 	cmd.Dir = r.Root.Path
 	cmd.Env = r.Env.List()
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -321,11 +327,11 @@ func (s *StandIn) channelResult(token string, ch Channel) (res ToolResult, regis
 }
 
 // under lists the pids, other than this process, whose command line holds
-// root.
-func under(root string) []int {
+// root. It fails when ps can't run, so the check never passes unread.
+func under(root string) ([]int, error) {
 	out, err := exec.Command("ps", "-axo", "pid=,command=").Output()
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("running ps: %w", err)
 	}
 	var pids []int
 	for _, line := range strings.Split(string(out), "\n") {
@@ -339,7 +345,7 @@ func under(root string) []int {
 		}
 		pids = append(pids, pid)
 	}
-	return pids
+	return pids, nil
 }
 
 // precheckConnect is the precheck child: it connects to addr once.

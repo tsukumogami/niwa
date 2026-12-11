@@ -18,6 +18,7 @@ type step struct {
 // Teardown runs a run's registered steps in reverse order, once.
 type Teardown struct {
 	mu    sync.Mutex
+	first []step
 	steps []step
 	ran   bool
 }
@@ -29,7 +30,16 @@ func (td *Teardown) Add(name string, fn func() error) {
 	td.steps = append(td.steps, step{name: name, fn: fn})
 }
 
-// Run runs every registered step, last registered first, each capped at
+// AddFirst registers a step that runs before every step Add registered,
+// whenever it was registered. Steps added with AddFirst run in the order
+// they were added.
+func (td *Teardown) AddFirst(name string, fn func() error) {
+	td.mu.Lock()
+	defer td.mu.Unlock()
+	td.first = append(td.first, step{name: name, fn: fn})
+}
+
+// Run runs the AddFirst steps in order, then every Add step, last registered first, each capped at
 // StepCap, and returns one message per step that failed or was abandoned. A
 // second call does nothing.
 func (td *Teardown) Run() []string {
@@ -39,12 +49,14 @@ func (td *Teardown) Run() []string {
 		return nil
 	}
 	td.ran = true
-	steps := td.steps
+	order := append([]step(nil), td.first...)
+	for i := len(td.steps) - 1; i >= 0; i-- {
+		order = append(order, td.steps[i])
+	}
 	td.mu.Unlock()
 
 	var problems []string
-	for i := len(steps) - 1; i >= 0; i-- {
-		s := steps[i]
+	for _, s := range order {
 		done := make(chan error, 1)
 		go func() {
 			defer func() {

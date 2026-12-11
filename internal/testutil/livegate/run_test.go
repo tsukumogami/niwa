@@ -58,8 +58,9 @@ func TestTeardownReverseOrderAndCap(t *testing.T) {
 	td.Add("fails", func() error { order = append(order, "fails"); return errors.New("boom") })
 	td.Add("panics", func() error { panic("bad") })
 	td.Add("last", func() error { order = append(order, "last"); return nil })
+	td.AddFirst("supervisor", func() error { order = append(order, "supervisor"); return nil })
 	problems := td.Run()
-	if strings.Join(order, ",") != "last,fails,first" {
+	if strings.Join(order, ",") != "supervisor,last,fails,first" {
 		t.Errorf("order = %v", order)
 	}
 	joined := strings.Join(problems, "\n")
