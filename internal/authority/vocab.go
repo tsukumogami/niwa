@@ -212,4 +212,23 @@ const (
 	// LayerNewerVersion is reader-only: every source of a record stored in a
 	// later schema version. Nothing ever writes it.
 	LayerNewerVersion Layer = "newer-version"
+	// LayerUnrecorded is the dispatch source of a record written before the
+	// share recorded dispatching: such a record reads as allowed, since every
+	// session could dispatch then.
+	LayerUnrecorded Layer = "unrecorded"
 )
+
+// The two values of a record's dispatch: whether the session's share
+// includes dispatching further.
+const (
+	DispatchAllowed  = "allowed"
+	DispatchWithheld = "withheld"
+)
+
+// DispatchWord is a may-dispatch value as the record stores it.
+func DispatchWord(may bool) string {
+	if may {
+		return DispatchAllowed
+	}
+	return DispatchWithheld
+}

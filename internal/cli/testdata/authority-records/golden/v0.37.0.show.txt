@@ -5,6 +5,7 @@ level ceiling: supervised from workspace
 grant ceiling: merge-pr, close-issue from overlay
 roles: coordinator
 grant: merge-pr (role coordinator), close-issue (dispatch, role coordinator)
+dispatch: allowed from unrecorded
 parent session id: cccccccc-cccc-4ccc-8ccc-cccccccccccc
 parent dispatch id: 36363636-0360-4036-8036-363636363636 (from cwd)
 parent session source: unrecorded

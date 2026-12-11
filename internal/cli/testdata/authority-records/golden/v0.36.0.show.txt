@@ -5,6 +5,7 @@ level ceiling: autonomous from built-in
 grant ceiling: merge-pr, close-issue, cut-release from workspace
 roles: none
 grant: merge-pr (dispatch)
+dispatch: allowed from unrecorded
 parent session id: none
 parent dispatch id: none
 parent session source: unrecorded

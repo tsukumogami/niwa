@@ -53,7 +53,9 @@ const recordGoldenV1 = `{
       ]
     }
   ],
-  "unknown_grant": []
+  "unknown_grant": [],
+  "dispatch": "allowed",
+  "dispatch_source": "dispatcher"
 }
 `
 
@@ -76,7 +78,9 @@ func recordGolden() authority.Record {
 			{Authority: authority.MergePR, Sources: []authority.Source{"role:coordinator"}},
 			{Authority: authority.CloseIssue, Sources: []authority.Source{"dispatch", "role:coordinator"}},
 		},
-		UnknownGrant: []authority.RawGrantEntry{},
+		UnknownGrant:   []authority.RawGrantEntry{},
+		MayDispatch:    true,
+		DispatchSource: authority.LayerDispatcher,
 	}
 }
 

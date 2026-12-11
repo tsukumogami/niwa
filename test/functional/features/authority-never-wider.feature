@@ -125,6 +125,35 @@ Feature: niwa dispatch never grants a child more than its dispatcher holds, and 
     And the dispatch instance's authority record holds '"level": "strict"'
     And the dispatch instance's authority record holds '"level_source": "dispatcher"'
 
+  @critical
+  Scenario: a session whose share leaves out dispatching can't dispatch
+    Given a fake claude for dispatch with session "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    When I run "niwa dispatch hello-task --detach --no-dispatch" from the workspace root
+    Then the exit code is 0
+    And the dispatch instance's authority record holds '"dispatch": "withheld"'
+    And the dispatch instance's authority record holds '"dispatch_source": "flag"'
+    Given I keep the dispatch instance as the first dispatch
+    And I remember the workspace before the next dispatch
+    When I dispatch with "" from inside the first dispatch instance
+    Then the dispatch was refused at authority resolution with "the dispatching session's share leaves out dispatching (dispatch "
+    Given the dispatching session is the first dispatch's session
+    And I remember the workspace before the next dispatch
+    When I dispatch with "" from the workspace root
+    Then the dispatch was refused at authority resolution with "the dispatching session's share leaves out dispatching (dispatch "
+
+  Scenario: a session whose share includes dispatching passes it on
+    Given a fake claude for dispatch with session "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    When I run "niwa dispatch hello-task --detach" from the workspace root
+    Then the exit code is 0
+    And the dispatch instance's authority record holds '"dispatch": "allowed"'
+    And the dispatch instance's authority record holds '"dispatch_source": "root-share"'
+    Given I keep the dispatch instance as the first dispatch
+    And a fake claude for dispatch with session "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    When I dispatch with "" from inside the first dispatch instance
+    Then the exit code is 0
+    And the dispatch instance's authority record holds '"dispatch": "allowed"'
+    And the dispatch instance's authority record holds '"dispatch_source": "dispatcher"'
+
   Scenario: an operator's dispatch with no dispatcher keeps the workspace level
     Given a fake claude for dispatch with session "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
     When I dispatch with "" from the workspace root

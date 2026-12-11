@@ -757,6 +757,8 @@ func TestDispatchAuthority_WholeRecord(t *testing.T) {
     }
   ],
   "unknown_grant": [],
+  "dispatch": "allowed",
+  "dispatch_source": "root-share",
   "root_share": {
     "applied_by": "dispatch",
     "source": "default",

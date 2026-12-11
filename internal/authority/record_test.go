@@ -46,7 +46,9 @@ const goldenV1 = `{
       ]
     }
   ],
-  "unknown_grant": []
+  "unknown_grant": [],
+  "dispatch": "allowed",
+  "dispatch_source": "dispatcher"
 }`
 
 // goldenNewer is what a v1 reader prints for a record a later schema wrote.
@@ -66,7 +68,9 @@ const goldenNewer = `{
   "grant_ceiling_source": "newer-version",
   "roles": [],
   "grant": [],
-  "unknown_grant": []
+  "unknown_grant": [],
+  "dispatch": "withheld",
+  "dispatch_source": "newer-version"
 }`
 
 func goldenRecord() Record {
@@ -88,7 +92,9 @@ func goldenRecord() Record {
 			{Authority: MergePR, Sources: []Source{"role:coordinator"}},
 			{Authority: CloseIssue, Sources: []Source{"dispatch", "role:coordinator"}},
 		},
-		UnknownGrant: []RawGrantEntry{},
+		UnknownGrant:   []RawGrantEntry{},
+		MayDispatch:    true,
+		DispatchSource: LayerDispatcher,
 	}
 }
 
@@ -244,6 +250,7 @@ func TestParseRecord_NewerVersion(t *testing.T) {
 				LevelCeiling: Strict, LevelCeilingSource: LayerNewerVersion,
 				GrantCeiling: []Authority{}, GrantCeilingSource: LayerNewerVersion,
 				Roles: []string{}, Grant: []GrantEntry{}, UnknownGrant: []RawGrantEntry{},
+				DispatchSource: LayerNewerVersion,
 			}
 			if !reflect.DeepEqual(r, want) {
 				t.Errorf("record =\n%+v\nwant\n%+v", r, want)

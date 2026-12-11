@@ -49,7 +49,7 @@ func TestDispatcherCap(t *testing.T) {
 	checkMapping(t, w.root, handSession, created, "", "")
 
 	held := func(as ...authority.Authority) *authority.DispatcherCap {
-		return &authority.DispatcherCap{DispatchID: showDispatchA, Held: as, Level: authority.CapLevel(authority.Autonomous)}
+		return &authority.DispatcherCap{DispatchID: showDispatchA, Held: as, Level: authority.CapLevel(authority.Autonomous), MayDispatch: true}
 	}
 	for _, tc := range []struct {
 		name, dir, sessionVar string
@@ -104,7 +104,7 @@ func TestDispatcherCapParentFromNeverWidensTheCaller(t *testing.T) {
 	writeShowRecord(t, wide, showRecord(showDispatchB, authority.Autonomous, authority.LayerWorkspace, authority.MergePR, authority.CloseIssue))
 	created := w.instance(t, "ws-created")
 
-	merge := &authority.DispatcherCap{DispatchID: showDispatchA, Held: []authority.Authority{authority.MergePR}, Level: authority.CapLevel(authority.Autonomous)}
+	merge := &authority.DispatcherCap{DispatchID: showDispatchA, Held: []authority.Authority{authority.MergePR}, Level: authority.CapLevel(authority.Autonomous), MayDispatch: true}
 	for _, tc := range []struct {
 		name, anchor, sessionVar string
 		want                     *authority.DispatcherCap
@@ -112,7 +112,7 @@ func TestDispatcherCapParentFromNeverWidensTheCaller(t *testing.T) {
 		{"an instance nothing dispatched", created, showSessionA, merge},
 		{"a wider dispatched instance", wide, showSessionA, merge},
 		{"the caller's own instance", narrow, showSessionA, merge},
-		{"a wider instance with no mapped caller", wide, "", &authority.DispatcherCap{DispatchID: showDispatchB, Held: []authority.Authority{authority.MergePR, authority.CloseIssue}, Level: authority.CapLevel(authority.Autonomous)}},
+		{"a wider instance with no mapped caller", wide, "", &authority.DispatcherCap{DispatchID: showDispatchB, Held: []authority.Authority{authority.MergePR, authority.CloseIssue}, Level: authority.CapLevel(authority.Autonomous), MayDispatch: true}},
 		{"an instance nothing dispatched, no mapped caller", created, "", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

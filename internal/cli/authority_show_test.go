@@ -89,6 +89,8 @@ func showRecord(dispatchID string, level authority.Level, source authority.Layer
 		Roles:                []string{},
 		Grant:                []authority.GrantEntry{},
 		UnknownGrant:         []authority.RawGrantEntry{},
+		MayDispatch:          true,
+		DispatchSource:       authority.LayerRootShare,
 	}
 	for _, g := range grants {
 		rec.Grant = append(rec.Grant, authority.GrantEntry{Authority: g, Sources: []authority.Source{authority.SourceDispatch}})

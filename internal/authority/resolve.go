@@ -114,6 +114,9 @@ type Request struct {
 	Level  *Level
 	Grants []Authority
 	Roles  []string
+	// NoDispatch leaves dispatching out of the child's share
+	// (--no-dispatch): the child's own dispatches are refused.
+	NoDispatch bool
 }
 
 // Source is where a granted authority came from: "dispatch" for --grant,
@@ -289,6 +292,13 @@ func Resolve(p Policy, r Request) (Record, error) {
 		Roles:                roles,
 		Grant:                grant,
 		UnknownGrant:         []RawGrantEntry{},
+		// The dispatcher or the root share decides dispatching unless
+		// --no-dispatch left it out (CapByDispatcher, CapByRootShare).
+		MayDispatch:    !r.NoDispatch,
+		DispatchSource: LayerBuiltIn,
+	}
+	if r.NoDispatch {
+		rec.DispatchSource = LayerFlag
 	}
 
 	// Size the record as it is stored, with every identity field at its
