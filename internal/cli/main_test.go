@@ -10,6 +10,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/diskspace"
+	"github.com/tsukumogami/niwa/internal/testutil/livegate"
 )
 
 // agentStubScript stands in for every agent binary a dispatch can launch. It
@@ -30,10 +31,13 @@ echo "$(basename "$0"): stubbed by internal/cli TestMain; unit tests must not la
 exit 1
 `
 
-// TestMain puts a stub first on PATH for every agent binary a dispatch can
-// launch, so a test that reaches the real launcher by mistake runs the stub
-// instead of starting a live session. It also sets the process umask to 022
-// (see the comment where it does).
+// TestMain hands the tests to livegate.Main (inside runWithAgentStubs), so a
+// live gate's helper processes (its prechecks and MCP stub, which are this
+// test binary started again) do their job and exit, and a live run is torn
+// down on SIGINT or SIGTERM. It also puts a stub first on PATH for every agent
+// binary a dispatch can launch, so a test that reaches the real launcher by
+// mistake runs the stub instead of starting a live session, and sets the
+// process umask to 022 (see the comment where it does).
 //
 // Without this, the mistake is silent on a developer machine: a background
 // `claude --bg` succeeds, registers in the developer's agent view with a
@@ -41,10 +45,6 @@ exit 1
 // someone removes it by hand. CI never notices, because CI has no agent
 // installed.
 func TestMain(m *testing.M) {
-	// The MCP deny live test re-runs this test binary as its stub MCP server.
-	if dir := os.Getenv(liveMCPStubDirEnv); dir != "" {
-		os.Exit(runLiveMCPStub(dir, os.Stdin, os.Stdout))
-	}
 	// A run started from inside a Claude Code session inherits the session's
 	// launch directory, which the worktree hooks anchor on. Tests that want an
 	// anchor set it themselves.
@@ -92,10 +92,10 @@ func observerSpawnsFor(home string) int {
 	return n
 }
 
-// preStubHome and preStubPath are HOME and PATH as the test binary started with,
-// before runWithAgentStubs replaced them. Only the live gates read them: they
-// drive the real claude, which needs the developer's PATH and ~/.claude.
-var preStubHome, preStubPath string
+// preStubPath is PATH as the test binary started with, before
+// runWithAgentStubs replaced it. Only the live gates read it: livegate links
+// the real claude into its run's PATH, and finds it on this one.
+var preStubPath string
 
 // runWithAgentStubs runs the package's tests with the agent binaries stubbed
 // and fails the run if any stub was invoked. It also points XDG_STATE_HOME
@@ -112,7 +112,7 @@ var preStubHome, preStubPath string
 // Tests that set PATH themselves -- emptying it, or prepending their own fake
 // -- are unaffected: t.Setenv replaces the value set here for that test only.
 func runWithAgentStubs(m *testing.M) int {
-	preStubHome, preStubPath = os.Getenv("HOME"), os.Getenv("PATH")
+	preStubPath = os.Getenv("PATH")
 	dir, err := os.MkdirTemp("", "niwa-cli-agent-stubs-")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "creating the agent stub directory: %v\n", err)
@@ -168,7 +168,7 @@ func runWithAgentStubs(m *testing.M) int {
 	// write to its store. A test that wants koto stubs lookKoto and runKoto.
 	lookKoto = func() (string, error) { return "", fmt.Errorf("koto is stubbed out by internal/cli TestMain") }
 
-	code := m.Run()
+	code := livegate.Main(m)
 
 	if log, err := os.ReadFile(filepath.Join(dir, "invocations.log")); err == nil && len(log) > 0 {
 		fmt.Fprintf(os.Stderr, "FAIL: a test in this package ran an agent binary instead of a fake.\n"+

@@ -1,0 +1,136 @@
+package livegate
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+)
+
+func TestBuildEnvIsClosedAllowlist(t *testing.T) {
+	root, err := NewRoot(shortDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := []string{
+		"ANTHROPIC_API_KEY=sk-developer", "CLAUDE_CONFIG_DIR=/home/dev/.claude", "HOME=/home/dev",
+		"GH_TOKEN=gh-secret", "GITHUB_TOKEN=gh-secret", "PATH=/home/dev/bin:/usr/bin",
+		"LANG=C.UTF-8", "USER=dev", "SOME_OTHER=x",
+	}
+	env, err := BuildEnv(root, snapshot, EnvOptions{BaseURL: "http://127.0.0.1:1", Token: "lgfake-x", Proxy: "http://127.0.0.1:2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "CLAUDE_CODE_TMPDIR",
+		"CLAUDE_CONFIG_DIR", "HOME", "HTTPS_PROXY", "HTTP_PROXY", "LANG", "NO_PROXY", "PATH", "TMPDIR", "USER",
+		"XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR", "XDG_STATE_HOME",
+	}
+	var got []string
+	for k := range env {
+		got = append(got, k)
+	}
+	sort.Strings(got)
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("env names = %v\nwant %v", got, want)
+	}
+	for _, k := range []string{"HOME", "TMPDIR", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_TMPDIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR", "XDG_STATE_HOME"} {
+		if !root.Contains(env[k]) {
+			t.Errorf("%s=%s isn't inside the root", k, env[k])
+		}
+	}
+	if !strings.HasPrefix(env["PATH"], root.Bin()+":") || strings.Contains(env["PATH"], "/home/dev") {
+		t.Errorf("PATH = %s", env["PATH"])
+	}
+	if env["ANTHROPIC_AUTH_TOKEN"] != "lgfake-x" || env["ANTHROPIC_BASE_URL"] != "http://127.0.0.1:1" {
+		t.Errorf("gateway variables = %q, %q", env["ANTHROPIC_BASE_URL"], env["ANTHROPIC_AUTH_TOKEN"])
+	}
+	if _, err := BuildEnv(root, nil, EnvOptions{Live: map[string]string{"GH_TOKEN": "x"}}); err == nil {
+		t.Error("BuildEnv accepted a non NIWA_WATCH_LIVE_* extra")
+	}
+}
+
+// TestReducedProcessEnvReachesChildren swaps the process onto a run's
+// environment with developer variables set in the parent, then starts a child
+// the way production launch paths do, from the process's own environment, and
+// checks the child sees exactly the allowlist.
+func TestReducedProcessEnvReachesChildren(t *testing.T) {
+	envBin, err := exec.LookPath("env")
+	if err != nil {
+		t.Skip("no env binary")
+	}
+	t.Setenv("ANTHROPIC_API_KEY", "sk-developer")
+	t.Setenv("CLAUDE_CONFIG_DIR", "/home/dev/.claude")
+	t.Setenv("GH_TOKEN", "gh-secret")
+	root, err := NewRoot(shortDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := Snapshot()
+	env, err := BuildEnv(root, snapshot, EnvOptions{BaseURL: "http://127.0.0.1:1", Token: "lgfake-y"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	restore, err := ReduceProcessEnv(env, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(envBin)
+	cmd.Env = Snapshot() // what a production path copying the process environment passes
+	out, runErr := cmd.Output()
+	if err := restore(); err != nil {
+		t.Fatal(err)
+	}
+	if runErr != nil {
+		t.Fatal(runErr)
+	}
+	child := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if k, v, ok := strings.Cut(line, "="); ok {
+			child[k] = v
+		}
+	}
+	if len(child) != len(env) {
+		t.Errorf("child got %d variables, the run's environment has %d: %v", len(child), len(env), child)
+	}
+	for k, v := range env {
+		if child[k] != v {
+			t.Errorf("child %s = %q, want %q", k, child[k], v)
+		}
+	}
+	for _, k := range []string{"HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_TMPDIR", "TMPDIR"} {
+		if !strings.HasPrefix(child[k], root.Path+string(filepath.Separator)) {
+			t.Errorf("child %s = %q is outside the root", k, child[k])
+		}
+	}
+	for k := range child {
+		if strings.HasPrefix(k, "ANTHROPIC_") && k != "ANTHROPIC_BASE_URL" && k != "ANTHROPIC_AUTH_TOKEN" {
+			t.Errorf("child got %s", k)
+		}
+	}
+	if _, ok := child["GH_TOKEN"]; ok {
+		t.Error("child got GH_TOKEN")
+	}
+	if os.Getenv("ANTHROPIC_API_KEY") != "sk-developer" || os.Getenv("CLAUDE_CONFIG_DIR") != "/home/dev/.claude" {
+		t.Error("restore didn't put the parent's environment back")
+	}
+}
+
+func TestBuildPathLinksOnlyNamedBinaries(t *testing.T) {
+	root, err := NewRoot(shortDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := BuildPath(root, "sh"); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(root.Bin())
+	if err != nil || len(entries) != 1 || entries[0].Name() != "sh" {
+		t.Fatalf("bin holds %v (%v), want only sh", entries, err)
+	}
+	if err := BuildPath(root, "no-such-binary-livegate"); err == nil {
+		t.Error("BuildPath accepted a binary that isn't on PATH")
+	}
+}
