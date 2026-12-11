@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   The two live egress gates for `niwa watch` have to run on a developer's own
   workstation, because no disposable host exists and the harness-egress check
@@ -23,7 +23,7 @@ absorbed:
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-ed1-harness-egress-safe](docs/briefs/BRIEF-ed1-harness-egress-safe.md); carried in Absorbed Brief.
 
