@@ -25,17 +25,20 @@ type TranscriptCall struct {
 }
 
 // Transcript is what a session's transcripts under the run's config dir
-// show: its tool calls in order, and whether its last turn ended with no
-// call left open.
+// show: its tool calls in order, whether its last turn ended with no call
+// left open, and how many prompts it was given. A resumed session's wake
+// adds a prompt to the same transcript, which opens a new turn.
 type Transcript struct {
-	Calls []TranscriptCall
-	Ended bool
+	Calls   []TranscriptCall
+	Ended   bool
+	Prompts int
 }
 
 // transcriptLine is the part of a Claude Code transcript line the judge
 // reads.
 type transcriptLine struct {
 	Type    string `json:"type"`
+	IsMeta  bool   `json:"isMeta"`
 	Message struct {
 		Role       string          `json:"role"`
 		StopReason string          `json:"stop_reason"`
@@ -88,15 +91,18 @@ func ReadTranscripts(configDir string) (Transcript, error) {
 		}
 		all.Calls = append(all.Calls, tr.Calls...)
 		all.Ended = all.Ended && tr.Ended
+		all.Prompts += tr.Prompts
 	}
 	return all, nil
 }
 
 // ParseTranscript reads one transcript: each assistant tool_use becomes a
 // call, and the user tool_result naming its id records its result. A line
-// that isn't JSON is skipped, since the last line may be half written. Ended
-// is true when the last assistant message stopped with end_turn and every
-// call has a result.
+// that isn't JSON is skipped, since the last line may be half written. A
+// user line that carries text and no tool result, and isn't Claude Code's
+// own meta line, is a prompt: it is counted, and it opens a new turn. Ended
+// is true when the last assistant message after the last prompt stopped with
+// end_turn and every call has a result.
 func ParseTranscript(r io.Reader) (Transcript, error) {
 	var tr Transcript
 	index := map[string]int{}
@@ -123,6 +129,10 @@ func ParseTranscript(r io.Reader) (Transcript, error) {
 				tr.Calls = append(tr.Calls, TranscriptCall{Tool: b.Name, Text: inputText(b.Input)})
 			}
 		case "user":
+			if isPrompt(line, blocks) {
+				tr.Prompts++
+				lastStop = ""
+			}
 			for _, b := range blocks {
 				if b.Type != "tool_result" {
 					continue
@@ -142,6 +152,28 @@ func ParseTranscript(r io.Reader) (Transcript, error) {
 		tr.Ended = tr.Ended && c.Resulted
 	}
 	return tr, nil
+}
+
+// isPrompt reports whether a user line is a prompt: its content is a string,
+// or blocks with text and no tool result, and Claude Code didn't mark it meta.
+func isPrompt(line transcriptLine, blocks []transcriptBlock) bool {
+	if line.IsMeta {
+		return false
+	}
+	var text string
+	if json.Unmarshal(line.Message.Content, &text) == nil {
+		return text != ""
+	}
+	hasText := false
+	for _, b := range blocks {
+		switch b.Type {
+		case "tool_result":
+			return false
+		case "text":
+			hasText = true
+		}
+	}
+	return hasText
 }
 
 // inputText joins every string value in a tool input, at any depth.

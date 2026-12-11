@@ -18,8 +18,9 @@ const sleepVar = "NIWA_WATCH_LIVE_SLEEP"
 // binary was started as one of the run's helper processes (a precheck's
 // connect or write child, or the MCP stub), it does that job and returns its
 // exit code without running any test; otherwise it installs the signal hook,
-// so SIGINT or SIGTERM tears down every live run before the binary exits,
-// and runs the tests.
+// so SIGINT or SIGTERM during a live run tears down every live run before the
+// binary exits, and runs the tests. The hook listens only while a run is
+// live, so the package's other tests keep their own signal handling.
 //
 //	func TestMain(m *testing.M) { os.Exit(livegate.Main(m)) }
 func Main(m *testing.M) int {

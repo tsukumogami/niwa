@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -197,4 +198,32 @@ func gone(p Proc, d time.Duration) bool {
 		time.Sleep(50 * time.Millisecond)
 	}
 	return !running(p)
+}
+
+// TestSignalHookIdleWithoutARun shows the installed hook leaves a signal to
+// the package's own handlers while no live run is registered: the test
+// binary signals itself, as internal/cli's interrupt tests do, and its own
+// channel gets the signal while the binary keeps running.
+// TestSignalTeardownReexec covers the hook while a run is registered.
+func TestSignalHookIdleWithoutARun(t *testing.T) {
+	InstallSignalHook() // Main installed it already; this is a no-op.
+	registryMu.Lock()
+	n := len(registry)
+	registryMu.Unlock()
+	if n != 0 {
+		t.Fatalf("%d runs registered at the start", n)
+	}
+	mine := make(chan os.Signal, 1)
+	signal.Notify(mine, syscall.SIGINT)
+	defer signal.Stop(mine)
+	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-mine:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the test's own handler never got the signal")
+	}
+	// Had the hook been listening it would have exited the binary by now.
+	time.Sleep(200 * time.Millisecond)
 }

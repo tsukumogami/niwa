@@ -117,6 +117,7 @@ func register(td *Teardown) {
 	registryMu.Lock()
 	defer registryMu.Unlock()
 	registry[td] = struct{}{}
+	hookFollowRegistry()
 }
 
 // unregister takes td out of the registry once it has run.
@@ -124,6 +125,7 @@ func unregister(td *Teardown) {
 	registryMu.Lock()
 	defer registryMu.Unlock()
 	delete(registry, td)
+	hookFollowRegistry()
 }
 
 // runRegistered runs every registered teardown and returns their problems.

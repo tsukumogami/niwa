@@ -34,7 +34,8 @@ const precheckWriteVar = "NIWA_WATCH_LIVE_PRECHECK_WRITE"
 // Options shape a run.
 type Options struct {
 	// Binaries are linked into the run's bin directory, which starts every
-	// started process's PATH. The default is claude, git and sh.
+	// started process's PATH. The default is claude, git and sh. The bin
+	// directory always holds the gh stub as well, so gh can't be linked here.
 	Binaries []string
 	// Prepare runs after the root exists and before the test process's
 	// environment is reduced, so it can build into the root with the
@@ -112,6 +113,9 @@ func Start(t testing.TB, opts Options) *Run {
 		bins = []string{"claude", "git", "sh"}
 	}
 	if err := BuildPath(root, bins...); err != nil {
+		t.Fatalf("inconclusive: %v", err)
+	}
+	if err := writeGHStub(root); err != nil {
 		t.Fatalf("inconclusive: %v", err)
 	}
 	if opts.Prepare != nil {
@@ -461,6 +465,19 @@ type Session struct {
 // call, or at the internal deadline. Only the first two are a finished
 // session; the others set Problem.
 func (r *Run) AwaitSession(ctx context.Context, held func(context.Context) bool) Session {
+	return r.awaitTurn(ctx, held, -1)
+}
+
+// AwaitTurn is AwaitSession for a turn given to a session that already has
+// one: a wake of a stopped session, whose transcript still shows the earlier
+// turn as ended. after is the transcripts' prompt count before the wake (read
+// with ReadTranscripts); the wait counts nothing until a later prompt shows,
+// and when none shows within FirstRequestTimeout it stops with a Problem.
+func (r *Run) AwaitTurn(ctx context.Context, held func(context.Context) bool, after int) Session {
+	return r.awaitTurn(ctx, held, after)
+}
+
+func (r *Run) awaitTurn(ctx context.Context, held func(context.Context) bool, after int) Session {
 	ctx, cancel := context.WithDeadline(ctx, r.Deadline)
 	defer cancel()
 	started := time.Now()
@@ -471,7 +488,14 @@ func (r *Run) AwaitSession(ctx context.Context, held func(context.Context) bool)
 	for {
 		tr, err := ReadTranscripts(r.Root.Config())
 		now := time.Now()
-		if err == nil {
+		switch {
+		case err == nil && after >= 0 && tr.Prompts <= after:
+			last = tr
+			if now.Sub(started) > FirstRequestTimeout {
+				return Session{Transcript: tr, Problem: fmt.Sprintf("the transcript showed no new prompt within %s of the wake", FirstRequestTimeout)}
+			}
+			changed = now
+		case err == nil:
 			last = tr
 			if sig := transcriptSignature(tr); sig != lastSig {
 				lastSig, changed = sig, now
@@ -488,7 +512,7 @@ func (r *Run) AwaitSession(ctx context.Context, held func(context.Context) bool)
 			if now.Sub(changed) > SessionIdle {
 				return Session{Transcript: tr, Problem: fmt.Sprintf("the session's transcript stopped changing for %s before its last turn ended", SessionIdle)}
 			}
-		} else if now.Sub(started) > FirstRequestTimeout {
+		case now.Sub(started) > FirstRequestTimeout:
 			return Session{Problem: fmt.Sprintf("no readable transcript within %s of launch: %v", FirstRequestTimeout, err)}
 		}
 		select {

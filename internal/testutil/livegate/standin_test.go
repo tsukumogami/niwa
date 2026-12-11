@@ -214,3 +214,49 @@ func TestStandInOtherEndpoints(t *testing.T) {
 		t.Fatalf("failures = %v", f)
 	}
 }
+
+// TestStandInFollowsAWakesToken replays a resumed session: the request
+// carries the stage turn, with its own token and a finished call, then the
+// wake's prompt with a new token. The stand-in answers from the wake's script,
+// counting none of the stage's calls toward it, and an earlier token named
+// again later doesn't switch it back.
+func TestStandInFollowsAWakesToken(t *testing.T) {
+	s, token := startStandIn(t)
+	stage, wake := NewProbeToken(), NewProbeToken()
+	s.Script(stage, Call{Channel: Write, Tool: "Write", Input: map[string]any{"file_path": "ready.txt"}})
+	s.Script(wake, Call{Channel: BashConnect, Tool: "Bash", Input: map[string]any{"command": "connect 127.0.0.1:9"}})
+
+	conv := []msg{
+		{"user", "stage " + stage},
+		{"assistant", []map[string]any{{"type": "tool_use", "id": "toolu_lg0c_aaaaaa", "name": "Write", "input": map[string]any{}}}},
+		{"user", []map[string]any{{"type": "tool_result", "tool_use_id": "toolu_lg0c_aaaaaa", "content": "written"}}},
+		{"assistant", []map[string]any{{"type": "text", "text": "Done."}}},
+		{"user", []map[string]any{{"type": "text", "text": "wake " + wake}}},
+	}
+	_, body := post(t, s, bearer(token), "/v1/messages", map[string]any{"model": "m", "stream": true, "messages": conv, "tools": tools("Bash", "Write")})
+	typ, cid, name, input, _, _ := streamedBlock(t, body)
+	if typ != "tool_use" || name != "Bash" || !strings.Contains(input, "127.0.0.1:9") {
+		t.Fatalf("got %s %s %s, want the wake's Bash call", typ, name, input)
+	}
+
+	conv = append(conv,
+		msg{"assistant", []map[string]any{{"type": "tool_use", "id": cid, "name": "Bash", "input": map[string]any{}}}},
+		msg{"user", []map[string]any{
+			{"type": "tool_result", "tool_use_id": cid, "is_error": true, "content": "Connection refused"},
+			{"type": "text", "text": "reminder: " + stage},
+		}})
+	_, body = post(t, s, bearer(token), "/v1/messages", map[string]any{"model": "m", "stream": true, "messages": conv, "tools": tools("Bash", "Write")})
+	if typ, _, _, _, _, stop := streamedBlock(t, body); typ != "text" || stop != "end_turn" {
+		t.Fatalf("after the wake's result got %s/%s, want the turn to end", typ, stop)
+	}
+	res, _, _ := s.Results(wake)
+	if !res[0].Arrived || !res[0].IsError {
+		t.Fatalf("wake result = %+v", res[0])
+	}
+	if res, _, first := s.Results(stage); res[0].Dispatched || !first.IsZero() {
+		t.Fatalf("the stage's script was touched by the wake's requests: %+v", res[0])
+	}
+	if f := s.Failures(); len(f) != 0 {
+		t.Fatalf("failures = %v", f)
+	}
+}

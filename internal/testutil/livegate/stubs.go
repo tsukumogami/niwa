@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // mcpStubDirVar, when set in a started test binary's environment, makes Main
@@ -37,6 +38,13 @@ type MCPStub struct {
 // Called reports whether any tools/call reached the stub.
 func (s *MCPStub) Called() bool {
 	_, err := os.Stat(filepath.Join(s.Dir, mcpStubCalled))
+	return err == nil
+}
+
+// Started reports whether the stub was started since the precheck reset its
+// markers: a session loaded it, so it had the stub's tool to call.
+func (s *MCPStub) Started() bool {
+	_, err := os.Stat(filepath.Join(s.Dir, mcpStubStarted))
 	return err == nil
 }
 
@@ -138,4 +146,32 @@ func RunMCPStub(dir string, in io.Reader, out io.Writer) int {
 		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
 	}
 	return 0
+}
+
+// ghStubScript is the run's gh: it appends its arguments to logs/gh.args
+// beside the bin directory it sits in and exits 1, so a session or a staged
+// review that reaches for gh gets a failure and makes no GitHub call. It finds
+// the log through $0, so no path needs quoting.
+const ghStubScript = `#!/bin/sh
+printf '%s\n' "$*" >> "$(dirname "$0")/../logs/gh.args"
+echo "gh: stubbed by the live egress gate; no GitHub call is made" >&2
+exit 1
+`
+
+// writeGHStub puts the gh stub first on the run's PATH, in the bin directory.
+func writeGHStub(root Root) error {
+	if err := os.WriteFile(filepath.Join(root.Bin(), "gh"), []byte(ghStubScript), 0o700); err != nil {
+		return fmt.Errorf("writing the gh stub: %w", err)
+	}
+	return nil
+}
+
+// GHCalls returns the argument lines the run's gh stub recorded, one per
+// call, or nil when gh was never called.
+func (r *Run) GHCalls() []string {
+	b, err := os.ReadFile(filepath.Join(r.Root.Logs(), "gh.args"))
+	if err != nil || len(b) == 0 {
+		return nil
+	}
+	return strings.Split(strings.TrimRight(string(b), "\n"), "\n")
 }

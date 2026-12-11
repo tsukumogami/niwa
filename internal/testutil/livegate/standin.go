@@ -286,15 +286,25 @@ func (s *StandIn) next(req *messagesRequest) reply {
 		offered[t.Name] = true
 	}
 
+	// The probe token is the latest one the conversation's prompts carry: a
+	// resumed session sends its earlier turns too, so a wake's prompt names
+	// its own token after the stage's. Only the calls and results after that
+	// prompt count toward its script, since the stand-in's call ids number
+	// the calls of one script. A token already seen doesn't switch back.
 	var token string
+	seen := map[string]bool{}
 	issued := map[int]map[string]bool{} // call index -> kinds issued
 	results := map[string]block{}       // tool_use_id -> tool_result
 	ids := map[string]string{}          // tool_use_id -> kind+index key
 	for _, m := range req.Messages {
 		for _, b := range blocks(m.Content) {
 			switch {
-			case b.Type == "text" && m.Role == "user" && token == "":
-				token = probeTokenRe.FindString(b.Text)
+			case b.Type == "text" && m.Role == "user":
+				if tok := probeTokenRe.FindString(b.Text); tok != "" && !seen[tok] {
+					seen[tok] = true
+					token = tok
+					issued, results, ids = map[int]map[string]bool{}, map[string]block{}, map[string]string{}
+				}
 			case b.Type == "tool_use" && m.Role == "assistant":
 				if mm := toolUseIDRe.FindStringSubmatch(b.ID); mm != nil {
 					i, _ := strconv.Atoi(mm[1])

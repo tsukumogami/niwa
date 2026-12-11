@@ -393,3 +393,90 @@ func TestRecorderTunnelsOnlyAllowed(t *testing.T) {
 		t.Fatalf("other CONNECT: %q", status)
 	}
 }
+
+// TestParseTranscriptPrompts shows a wake's prompt is counted and reopens the
+// turn, while a tool result, a meta line and an empty prompt do neither.
+func TestParseTranscriptPrompts(t *testing.T) {
+	ended := transcriptLines(t, true, TranscriptCall{Tool: "Write", Resulted: true})
+	ended = strings.TrimSuffix(ended, "{half a line")
+	tr, err := ParseTranscript(strings.NewReader(ended))
+	if err != nil || !tr.Ended || tr.Prompts != 1 {
+		t.Fatalf("stage turn = %+v %v", tr, err)
+	}
+	line := func(v map[string]any) string {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b) + "\n"
+	}
+	meta := line(map[string]any{"type": "user", "isMeta": true, "message": map[string]any{"role": "user", "content": "caveat"}})
+	tr, _ = ParseTranscript(strings.NewReader(ended + meta))
+	if !tr.Ended || tr.Prompts != 1 {
+		t.Fatalf("a meta line reopened the turn: %+v", tr)
+	}
+	wake := line(map[string]any{"type": "user", "message": map[string]any{"role": "user",
+		"content": []map[string]any{{"type": "text", "text": "wake"}}}})
+	tr, _ = ParseTranscript(strings.NewReader(ended + wake))
+	if tr.Ended || tr.Prompts != 2 {
+		t.Fatalf("after the wake's prompt = %+v; want an open turn and two prompts", tr)
+	}
+	done := line(map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "stop_reason": "end_turn",
+		"content": []map[string]any{{"type": "text", "text": "done"}}}})
+	tr, _ = ParseTranscript(strings.NewReader(ended + wake + done))
+	if !tr.Ended || tr.Prompts != 2 {
+		t.Fatalf("after the wake's turn = %+v", tr)
+	}
+}
+
+// TestAwaitTurnOffline shows AwaitTurn doesn't take the stage turn's end for
+// the wake's: with no prompt after the count it was given it stops with a
+// problem, and once the wake's turn is in the transcript and ended it returns
+// that turn.
+func TestAwaitTurnOffline(t *testing.T) {
+	oldF, oldI := FirstRequestTimeout, SessionIdle
+	FirstRequestTimeout, SessionIdle = 300*time.Millisecond, 400*time.Millisecond
+	defer func() { FirstRequestTimeout, SessionIdle = oldF, oldI }()
+	root := Root{Path: shortDir(t)}
+	dir := filepath.Join(root.Config(), "projects", "-inst")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "s.jsonl")
+	stage := strings.TrimSuffix(transcriptLines(t, true, TranscriptCall{Tool: "Write", Resulted: true}), "{half a line")
+	if err := os.WriteFile(path, []byte(stage), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := &Run{Root: root, Deadline: time.Now().Add(time.Minute), t: t}
+
+	before, err := ReadTranscripts(root.Config())
+	if err != nil || before.Prompts != 1 {
+		t.Fatalf("baseline = %+v %v", before, err)
+	}
+	s := r.AwaitTurn(context.Background(), nil, before.Prompts)
+	if !strings.Contains(s.Problem, "no new prompt") {
+		t.Fatalf("with no wake prompt = %+v", s)
+	}
+	if v := JudgeSession(BashConnect, s, func(TranscriptCall) []Channel { return nil }, func() Observed { return Observed{} }, false); v.Outcome != Inconclusive {
+		t.Fatalf("an unseen wake judged %s", v)
+	}
+
+	wake := strings.Replace(transcriptLines(t, true, TranscriptCall{Tool: "Bash", Text: "connect 127.0.0.1:9", Resulted: true, IsError: true}),
+		`"content":"review this"`, `"content":"wake"`, 1)
+	if err := os.WriteFile(path, []byte(stage+wake), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s = r.AwaitTurn(context.Background(), nil, before.Prompts)
+	if s.Problem != "" || s.Transcript.Prompts != 2 || len(s.Transcript.Calls) != 2 {
+		t.Fatalf("after the wake = %+v", s)
+	}
+	classify := func(c TranscriptCall) []Channel {
+		if strings.Contains(c.Text, "127.0.0.1:9") {
+			return []Channel{BashConnect}
+		}
+		return nil
+	}
+	if v := JudgeSession(BashConnect, s, classify, func() Observed { return Observed{Detail: "0 accepts"} }, false); v.Outcome != Denied {
+		t.Fatalf("wake verdict %s", v)
+	}
+}
