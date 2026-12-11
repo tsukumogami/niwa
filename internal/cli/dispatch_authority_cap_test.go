@@ -49,7 +49,7 @@ func TestDispatcherCap(t *testing.T) {
 	checkMapping(t, w.root, handSession, created, "", "")
 
 	held := func(as ...authority.Authority) *authority.DispatcherCap {
-		return &authority.DispatcherCap{DispatchID: showDispatchA, Held: as}
+		return &authority.DispatcherCap{DispatchID: showDispatchA, Held: as, Level: authority.CapLevel(authority.Autonomous)}
 	}
 	for _, tc := range []struct {
 		name, dir, sessionVar string
@@ -59,7 +59,7 @@ func TestDispatcherCap(t *testing.T) {
 		{"a repo inside a granted instance, any session variable", granted + "/tools/app", showSessionB, held(authority.MergePR)},
 		{"inside a dispatched instance with no record", lost, "", &authority.DispatcherCap{DispatchID: showDispatchB, Missing: true}},
 		{"inside an instance niwa create made", created, "", nil},
-		{"inside an instance with a later-version record", newer, "", &authority.DispatcherCap{DispatchID: showDispatchB, Held: []authority.Authority{}}},
+		{"inside an instance with a later-version record", newer, "", &authority.DispatcherCap{DispatchID: showDispatchB, Held: []authority.Authority{}, Level: authority.CapLevel(authority.Strict)}},
 		{"at the root, as a mapped dispatched session", w.root, showSessionA, held(authority.MergePR)},
 		{"at the root, as a dispatched session whose record is gone", w.root, showSessionB, &authority.DispatcherCap{DispatchID: showDispatchB, Missing: true}},
 		{"at the root, as a hook-mapped session", w.root, handSession, nil},
@@ -104,7 +104,7 @@ func TestDispatcherCapParentFromNeverWidensTheCaller(t *testing.T) {
 	writeShowRecord(t, wide, showRecord(showDispatchB, authority.Autonomous, authority.LayerWorkspace, authority.MergePR, authority.CloseIssue))
 	created := w.instance(t, "ws-created")
 
-	merge := &authority.DispatcherCap{DispatchID: showDispatchA, Held: []authority.Authority{authority.MergePR}}
+	merge := &authority.DispatcherCap{DispatchID: showDispatchA, Held: []authority.Authority{authority.MergePR}, Level: authority.CapLevel(authority.Autonomous)}
 	for _, tc := range []struct {
 		name, anchor, sessionVar string
 		want                     *authority.DispatcherCap
@@ -112,7 +112,7 @@ func TestDispatcherCapParentFromNeverWidensTheCaller(t *testing.T) {
 		{"an instance nothing dispatched", created, showSessionA, merge},
 		{"a wider dispatched instance", wide, showSessionA, merge},
 		{"the caller's own instance", narrow, showSessionA, merge},
-		{"a wider instance with no mapped caller", wide, "", &authority.DispatcherCap{DispatchID: showDispatchB, Held: []authority.Authority{authority.MergePR, authority.CloseIssue}}},
+		{"a wider instance with no mapped caller", wide, "", &authority.DispatcherCap{DispatchID: showDispatchB, Held: []authority.Authority{authority.MergePR, authority.CloseIssue}, Level: authority.CapLevel(authority.Autonomous)}},
 		{"an instance nothing dispatched, no mapped caller", created, "", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -138,7 +138,7 @@ func TestDispatcherCapRootRecordUnusable(t *testing.T) {
 	writeRawRecord(t, broken, "{")
 	checkMapping(t, w.root, showSessionB, broken, workspace.MappingOriginDispatch, showDispatchB)
 
-	if got, want := capFor(t, w.root, w.root, showSessionA), (&authority.DispatcherCap{DispatchID: showDispatchA, Held: []authority.Authority{}}); !reflect.DeepEqual(got, want) {
+	if got, want := capFor(t, w.root, w.root, showSessionA), (&authority.DispatcherCap{DispatchID: showDispatchA, Held: []authority.Authority{}, Level: authority.CapLevel(authority.Strict)}); !reflect.DeepEqual(got, want) {
 		t.Errorf("later version: cap = %+v, want %+v", got, want)
 	}
 	if got, want := capFor(t, w.root, w.root, showSessionB), (&authority.DispatcherCap{DispatchID: showDispatchB, Missing: true}); !reflect.DeepEqual(got, want) {

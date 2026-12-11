@@ -245,15 +245,22 @@ func (d CheckDoc) Text() string {
 	return b.String()
 }
 
-// DispatcherCap is the most a dispatch may grant its child: the named
-// authorities the dispatcher's own record holds. Held is empty when that
-// record grants nothing, is in a later schema version, or is missing for a
-// dispatcher that was itself dispatched.
+// DispatcherCap is the most a dispatch may give its child: the named
+// authorities the dispatcher's own record holds, and the level it runs at.
+// Held is empty when that record grants nothing, is in a later schema
+// version, or is missing for a dispatcher that was itself dispatched.
 type DispatcherCap struct {
 	// DispatchID is the dispatcher's dispatch, as its record or its session
 	// mapping names it.
 	DispatchID string
 	Held       []Authority
+	// Level is the dispatcher's level, from its record (see CapLevel). A
+	// child may run at it or narrower. It is a pointer so that a cap built
+	// without it fails closed: the zero Level is autonomous, the widest, so
+	// an unset level read as a value would let a child run wider than its
+	// dispatcher. A nil Level, and a cap that is Missing or Stripped, is
+	// held to strict (see HeldLevel).
+	Level *Level
 	// Missing says the dispatcher's record is gone or can't be used, which
 	// the refusal says rather than naming an empty grant.
 	Missing bool
@@ -263,10 +270,30 @@ type DispatcherCap struct {
 	Stripped string
 }
 
-// WiderThanDispatcherError refuses a request for an authority the dispatcher
-// doesn't hold. It lists every such authority with every route that asked
-// for it, one line each, as OutsideCeilingError does for the ceiling.
+// CapLevel is a dispatcher's level as a cap's Level: a copy, so the cap
+// doesn't share the record's field.
+func CapLevel(l Level) *Level { return &l }
+
+// HeldLevel is the widest level the cap lets a child run at: the
+// dispatcher's level, or strict when its record can't be read, the caller
+// can't be identified or the cap carries no level, the level counterpart of
+// holding no authority. Levels order widest first (Autonomous < Strict), so
+// a larger Level is narrower.
+func (c DispatcherCap) HeldLevel() Level {
+	if c.Missing || c.Stripped != "" || c.Level == nil {
+		return Strict
+	}
+	return *c.Level
+}
+
+// WiderThanDispatcherError refuses a request wider than the dispatcher: a
+// --level wider than its level, and every authority it doesn't hold, each
+// with every route that asked for it, one line each, as OutsideCeilingError
+// does for the ceiling.
 type WiderThanDispatcherError struct {
+	// Level is the --level asked for, when it was wider than the
+	// dispatcher's.
+	Level     *Level
 	Offenders []Offender
 	Cap       DispatcherCap
 }
@@ -281,33 +308,49 @@ func (e *WiderThanDispatcherError) Error() string {
 		held = strings.Join(names, ", ")
 	}
 	where := fmt.Sprintf("the dispatcher holds %s (dispatch %s)", held, e.Cap.DispatchID)
+	at := fmt.Sprintf("the dispatcher is at %s (dispatch %s)", e.Cap.HeldLevel(), e.Cap.DispatchID)
 	switch {
 	case e.Cap.Stripped != "":
 		where = "the dispatcher holds none: " + e.Cap.Stripped
+		at = fmt.Sprintf("the dispatcher is held to %s: %s", Strict, e.Cap.Stripped)
 	case e.Cap.Missing:
 		where = fmt.Sprintf("the dispatcher's record is missing or can't be used, so it holds none (dispatch %s)", e.Cap.DispatchID)
+		at = fmt.Sprintf("the dispatcher's record is missing or can't be used, so it is held to %s (dispatch %s)", Strict, e.Cap.DispatchID)
 	}
-	lines := make([]string, len(e.Offenders))
-	for i, o := range e.Offenders {
-		lines[i] = fmt.Sprintf("authority %s (requested by %s) is wider than the dispatcher's grant: %s",
-			o.Authority, strings.Join(o.Routes, ", "), where)
+	var lines []string
+	if e.Level != nil {
+		lines = append(lines, fmt.Sprintf("--level %s is wider than the dispatcher's level: %s", *e.Level, at))
+	}
+	for _, o := range e.Offenders {
+		lines = append(lines, fmt.Sprintf("authority %s (requested by %s) is wider than the dispatcher's grant: %s",
+			o.Authority, strings.Join(o.Routes, ", "), where))
 	}
 	return strings.Join(lines, "\n")
 }
 
-// CapByDispatcher refuses a resolved grant wider than the dispatcher's own:
-// every entry whose authority cap doesn't hold is an offender, named with the
-// routes that asked for it. A nil cap is a dispatch with no dispatcher record
-// to compare against, which only the grant ceiling limits.
-func CapByDispatcher(resolved Record, cap *DispatcherCap) error {
+// CapByDispatcher applies the dispatcher's share to a resolved child: a
+// requested level wider than the dispatcher's, and every grant entry whose
+// authority the cap doesn't hold, refuse it with *WiderThanDispatcherError.
+// With no --level, a dispatcher narrower than the resolved level sets the
+// level, with source dispatcher, so a child given no level never runs wider
+// than its dispatcher. A nil cap is a dispatch with no dispatcher record to
+// compare against, which it returns unchanged: the root share caps that one
+// (CapByRootShare).
+func CapByDispatcher(resolved Record, req Request, cap *DispatcherCap) (Record, error) {
 	if cap == nil {
-		return nil
+		return resolved, nil
+	}
+	var refusal WiderThanDispatcherError
+	level := cap.HeldLevel()
+	// A smaller Level is wider: a --level below the held one asks for more.
+	if req.Level != nil && *req.Level < level {
+		l := *req.Level
+		refusal.Level = &l
 	}
 	held := map[Authority]bool{}
 	for _, a := range cap.Held {
 		held[a] = true
 	}
-	var offenders []Offender
 	for _, g := range resolved.Grant {
 		if held[g.Authority] {
 			continue
@@ -316,12 +359,17 @@ func CapByDispatcher(resolved Record, cap *DispatcherCap) error {
 		for i, s := range g.Sources {
 			routes[i] = sourceRoute(s)
 		}
-		offenders = append(offenders, Offender{Authority: g.Authority, Routes: routes})
+		refusal.Offenders = append(refusal.Offenders, Offender{Authority: g.Authority, Routes: routes})
 	}
-	if len(offenders) == 0 {
-		return nil
+	if refusal.Level != nil || len(refusal.Offenders) > 0 {
+		refusal.Cap = *cap
+		return Record{}, &refusal
 	}
-	return &WiderThanDispatcherError{Offenders: offenders, Cap: *cap}
+	out := resolved
+	if req.Level == nil && level > out.Level {
+		out.Level, out.LevelSource = level, LayerDispatcher
+	}
+	return out, nil
 }
 
 // sourceRoute names how a grant source was asked for, the way Resolve's

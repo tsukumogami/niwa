@@ -25,6 +25,9 @@ import (
 // nothing says what it held. Anything else that keeps the dispatchers from
 // being established or read caps the dispatch at its own recorded grant
 // instead, so a failed lookup can narrow the answer but never widen it.
+//
+// The caps it builds carry Held only, for CurrentGrant, and no Level: they
+// aren't for CapByDispatcher, which would hold a child to strict under one.
 type grantResolver struct {
 	root   string
 	policy authority.Policy

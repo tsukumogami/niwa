@@ -38,7 +38,7 @@ var (
 )
 
 const (
-	dispatchLevelFlagUsage = "authority level for this dispatch (autonomous, supervised or strict); it may only narrow the level ceiling the workspace, overlay and machine config set"
+	dispatchLevelFlagUsage = "authority level for this dispatch (autonomous, supervised or strict); it may only narrow the level ceiling the workspace, overlay and machine config set, and the level of the session dispatching it"
 	dispatchGrantFlagUsage = "grant this dispatch a named authority (merge-pr, close-issue, cut-release); repeatable, and a comma list splits. Every authority must be inside the grant ceiling, or nothing launches"
 	dispatchRoleFlagUsage  = "grant this dispatch every authority a role declared in the workspace's [authority.roles] names; repeatable, and a comma list splits"
 	dispatchParentFromHelp = "absolute path inside the dispatching instance, to record it as this dispatch's parent when dispatch runs from somewhere else (the workspace root, say)"
@@ -236,10 +236,11 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 	if parent != nil {
 		auth.parentID = parent.DispatchID
 	}
-	// The child may hold no named authority its dispatcher doesn't, refused
-	// here with the rest of (2e), before anything exists.
+	// The child may hold no named authority its dispatcher doesn't and run at
+	// no wider level, refused here with the rest of (2e), before anything
+	// exists. With no --level it takes the dispatcher's when that is narrower.
 	auth.cap = callerCap(grantResolver{root: workspaceRoot, policy: policy}, caller, parent, cwdInstance, cwdInInstance)
-	if err := authority.CapByDispatcher(resolved, auth.cap); err != nil {
+	if auth.resolved, err = authority.CapByDispatcher(resolved, req, auth.cap); err != nil {
 		return nil, authorityRefusal{err}
 	}
 	// With no dispatcher to cap it, the root share does: a dispatch with no
@@ -459,7 +460,7 @@ func callerCap(grants grantResolver, caller callerSession, parent *authority.Rec
 // and nil for an instance nothing dispatched or no instance at all.
 func instanceCap(grants grantResolver, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *authority.DispatcherCap {
 	if parent != nil {
-		return &authority.DispatcherCap{DispatchID: parent.DispatchID, Held: authority.HeldAuthorities(grants.grant(*parent))}
+		return &authority.DispatcherCap{DispatchID: parent.DispatchID, Held: authority.HeldAuthorities(grants.grant(*parent)), Level: authority.CapLevel(parent.Level)}
 	}
 	instance := ""
 	switch {
@@ -496,7 +497,7 @@ func sessionCap(grants grantResolver, sessionVar string) *authority.DispatcherCa
 		if found, ok, err := workspace.FindInstance(m.InstancePath); err == nil && ok {
 			rec, present, err := workspace.ReadAuthorityRecord(found.Instance)
 			if err == nil && present && rec.DispatchID == m.DispatchID {
-				return &authority.DispatcherCap{DispatchID: rec.DispatchID, Held: authority.HeldAuthorities(grants.grant(rec))}
+				return &authority.DispatcherCap{DispatchID: rec.DispatchID, Held: authority.HeldAuthorities(grants.grant(rec)), Level: authority.CapLevel(rec.Level)}
 			}
 		}
 	}
@@ -504,8 +505,9 @@ func sessionCap(grants grantResolver, sessionVar string) *authority.DispatcherCa
 }
 
 // narrowerCap combines two caps: nil is no cap, and with both the child may
-// hold only what both allow, named after the calling session's dispatcher,
-// since that is the one the dispatch can't escape.
+// hold only what both allow, at the narrower of their levels, named after
+// the calling session's dispatcher, since that is the one the dispatch can't
+// escape.
 func narrowerCap(anchored, session *authority.DispatcherCap) *authority.DispatcherCap {
 	switch {
 	case anchored == nil:
@@ -525,7 +527,13 @@ func narrowerCap(anchored, session *authority.DispatcherCap) *authority.Dispatch
 			held = append(held, a)
 		}
 	}
-	return &authority.DispatcherCap{DispatchID: session.DispatchID, Held: held}
+	// HeldLevel holds a cap with no level to strict; a larger Level is
+	// narrower, so the narrower of the two is the larger.
+	level := session.HeldLevel()
+	if l := anchored.HeldLevel(); l > level {
+		level = l
+	}
+	return &authority.DispatcherCap{DispatchID: session.DispatchID, Held: held, Level: authority.CapLevel(level)}
 }
 
 // dispatchMappingNaming finds a dispatch-written session mapping whose
@@ -634,6 +642,14 @@ func recheckDispatchAuthority(auth *dispatchAuthority, workspaceRoot, wsConfigPa
 	if err != nil {
 		return authority.Record{}, policyChangedRefusal(changed, err.Error())
 	}
+	// The same dispatcher as (2e), so provisioning can't widen the child: its
+	// level and grant are capped before they are compared with (2e)'s. The
+	// order matters: auth.resolved was capped at (2e), so comparing an
+	// uncapped re-resolution with it would report a capped level as a
+	// policy change.
+	if again, err = authority.CapByDispatcher(again, auth.request, auth.cap); err != nil {
+		return authority.Record{}, refuse("%v; "+instanceRemovedClause, err)
+	}
 	first := auth.resolved
 	if again.Level != first.Level {
 		return authority.Record{}, policyChangedRefusal(changed,
@@ -642,10 +658,6 @@ func recheckDispatchAuthority(auth *dispatchAuthority, workspaceRoot, wsConfigPa
 	if !reflect.DeepEqual(again.Grant, first.Grant) {
 		return authority.Record{}, policyChangedRefusal(changed,
 			fmt.Sprintf("the grant would now be %s, not the %s printed above", grantAttribute(again), grantAttribute(first)))
-	}
-	// The same dispatcher as (2e), so provisioning can't widen the child.
-	if err := authority.CapByDispatcher(again, auth.cap); err != nil {
-		return authority.Record{}, refuse("%v; "+instanceRemovedClause, err)
 	}
 	final := first
 	final.LevelCeiling, final.LevelCeilingSource = again.LevelCeiling, again.LevelCeilingSource

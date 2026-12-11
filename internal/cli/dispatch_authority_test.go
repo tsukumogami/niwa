@@ -404,7 +404,9 @@ func TestDispatchAuthority_ParentLink(t *testing.T) {
 			if rec.ParentDispatchID != tc.wantID || rec.ParentDispatchSource != tc.wantSource {
 				t.Errorf("parent = %q from %q, want %q from %q", rec.ParentDispatchID, rec.ParentDispatchSource, tc.wantID, tc.wantSource)
 			}
-			if tc.record == v2 && (len(rec.Grant) != 0 || rec.Level != authority.Autonomous) {
+			// A newer-version parent holds nothing this build can read: it
+			// passes on no grant and holds the child to strict.
+			if tc.record == v2 && (len(rec.Grant) != 0 || rec.Level != authority.Strict || rec.LevelSource != authority.LayerDispatcher) {
 				t.Errorf("the child took something from a newer-version parent: %+v", rec)
 			}
 		})

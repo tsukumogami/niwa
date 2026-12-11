@@ -201,6 +201,11 @@ const (
 	// level ceiling. The record's root_share says whether it was declared or
 	// the default.
 	LayerRootShare Layer = "root-share"
+	// LayerDispatcher is a level the dispatcher's set: a child given no
+	// --level whose dispatcher runs narrower than the level ceiling (or the
+	// caller can't be identified, or the dispatcher's record is gone, which
+	// hold it to strict).
+	LayerDispatcher Layer = "dispatcher"
 	// LayerNone is the grant ceiling's source when no layer declares a
 	// ceiling at all: the workspace never opted in to grants.
 	LayerNone Layer = "none"
