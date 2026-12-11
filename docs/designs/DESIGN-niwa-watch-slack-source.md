@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   `niwa watch --once` polls exactly one source: GitHub pull requests where the
   developer is the directly-requested reviewer. The next source is Slack -- a
@@ -12,6 +12,32 @@ problem: |
   thread, which review containment forbids in every mode, and a chat source
   brings a credential and a trust list that must not ride a captured
   environment or a shared workspace file.
+decision: |
+  Slack becomes a second `level` source inside the same `watch --once` pass,
+  under the per-workspace lock and the shared staged-agent cap. A workspace
+  binds one channel to one of its repositories; a message there that mentions
+  the developer and comes from an author on the developer's own allowlist
+  admits its thread, and every other message is rejected with a log line before
+  any model runs. niwa writes the thread into the instance as inert data and
+  launches a session whose brief names only the message's ids, permalink and
+  the bound repository. The session runs PR review's sandboxed approval profile
+  with one entry swapped: the `^mcp__` deny becomes `guard-egress --ask-post`,
+  which turns the one Slack write tool into an approval showing the literal
+  post and denies every other MCP call. Without the approval posture the source
+  stages a draft to post by hand. The token sits in a checked file read at pass
+  time, never an environment variable.
+rationale: |
+  Every step before a model is deterministic and reuses a shipped machine:
+  the mention is the trigger, so the gate is boolean clauses; niwa reading the
+  thread keeps the brief free of authored text and narrows the MCP carve-out to
+  one write tool; the locked pass gives Slack the schedule, cap and outcome
+  record. Swapping one hook keeps every refusal #706 left in place and is the
+  only arrangement in which a post can happen, since a PreToolUse deny always
+  wins. Splitting configuration by owner keeps the allowlist and the token out
+  of shared files and captured environments. The costs are a lossy lookback
+  edge, watched threads that need explicit retirement, and a third structural
+  change to `runWatchOnce`.
+upstream: docs/briefs/BRIEF-niwa-watch-slack-source.md
 user_visible_surface: true
 ---
 
@@ -19,35 +45,17 @@ user_visible_surface: true
 
 ## Status
 
-Draft
+Proposed
 
-This design covers the Slack feature (ED5) of the event-driven-dispatch
-roadmap. It continues the draft in tsukumogami/niwa#223, which stays open for
-its author, and re-grounds it on niwa main as of this revision: review
-containment after #706, the shipped MCP approval and trust paths, the
-per-workspace pass lock in [DESIGN-watch-scheduling.md](DESIGN-watch-scheduling.md),
-and the environment gap in #732. What changed from #223 is listed in
+The Slack feature (ED5) of the event-driven-dispatch roadmap. It continues
+#223 and re-grounds it on niwa main; what changed is in
 [Re-grounding against niwa main](#re-grounding-against-niwa-main).
 
-**Dependencies.** Implementation starts only once all of these hold:
-
-- the PR-review skeleton's verdict (ED1) is recorded met, including its
-  adversarial containment run on a disposable host, the clause still unchecked;
-- repeated watching's verdict (ED2) is recorded met;
-- the scheduling design's per-workspace lock wrapper has merged;
-- #732 is fixed, so a staged session no longer inherits secret-named variables
-  from the pass. The token decision (Decision 7) depends on it whichever way the
-  open questions land.
-
-This source reuses the first three machines unchanged, so a gap in any of them
-is a gap here.
-
-**Open questions.** Four choices belong to the feature's owner and are not
-settled here: how many channels v1 binds, the latency floor, what happens when
-the release gate can't be offered, and whether the design stays in niwa. Each
-place an answer would change is marked **Open question N**; everything else is
-written to stand whichever way they land. They are listed with a
-recommendation each in [Open Questions](#open-questions).
+**Dependencies.** Implementation starts only when the PR-review skeleton (ED1,
+its adversarial containment run included) and repeated watching (ED2) are
+recorded met, the per-workspace lock from
+[DESIGN-watch-scheduling.md](DESIGN-watch-scheduling.md) has merged, and #732
+is fixed. The token decision (Decision 7) rests on #732.
 
 ## Context and Problem Statement
 
@@ -237,8 +245,10 @@ can't reorder the watermark.
 
 **Cadence.** The Slack source has no cadence of its own: it runs whenever a pass
 runs, by hand or on the schedule (every five minutes by default, two minutes at
-the shortest). **Open question 2** is whether the outcome needs a floor tighter
-than that.
+the shortest). That interval is the latency floor: a mention is staged within
+one scheduled interval plus staging time, and nothing tighter is promised. The
+BRIEF already rules out real-time answering, and a tighter floor would need a
+second driver or a resident listener, which D1 excludes.
 
 #### Alternatives Considered
 
@@ -457,10 +467,13 @@ Two things make this safe rather than convenient:
   the hook command only when `resolveAskPosture` established the posture:
   sandbox on, root trusted through `claudetrust`, `permissions.defaultMode =
   "default"`. Under `watch_sandbox = off` there is no ask posture, an `ask`
-  would be inert, and the post is never offered. **Open question 3** decides
-  what the source does then: stage a draft the developer posts by hand, with
-  the guard hard-denying every MCP call, or skip the source with a line saying
-  why.
+  would be inert, and the post is never offered. The source then degrades to
+  **draft-only**: the hook command carries no `--ask-post`, so the guard
+  hard-denies every MCP call, the session writes `slack-answer-draft.md`, and
+  the pass prints one line per staged thread saying the answer must be posted
+  by hand. The same applies whenever `resolveAskPosture` falls back to
+  hard-deny, for example when the instance root can't be trusted. The source
+  never refuses to stage because the posture is missing.
 - **Exactly one server loads.** The Slack launch passes `--mcp-config
   <instance>/.mcp.json --strict-mcp-config`, and the launch settings document
   approves only `slack` (Decision 8), so strictness holds and one server loads.
@@ -484,7 +497,12 @@ a bot rather than the developer.
 
 **Draft-only as the primary path.** What PR review does. Rejected as primary:
 copy-paste is the ergonomic difference between a staged answer and a useful
-one. Whether it survives as the degradation is Open question 3.
+one. It stays as the degradation where the posture is missing.
+
+**Refuse to stage when the posture is missing.** One less path to test.
+Rejected: the developer would get nothing where a hand-posted draft is still
+useful, and the draft-only path is the one Batch 3 builds anyway. The BRIEF
+already says the answer waits as a draft when the release can't be offered.
 
 **Post from niwa after a niwa-side prompt.** Keeps the cage shut. Rejected: it
 puts niwa in the business of sending chat messages and makes a second review
@@ -580,11 +598,11 @@ repo = "acme/api"
 ```
 
 `repo` must name a repository the workspace clones; load fails otherwise. The
-array-of-tables shape is what multi-channel grows into without a migration.
-**Open question 1** decides whether v1 accepts more than one entry; if not,
-load refuses a second `[[slack.channels]]` with a message naming the limit. A
-binding admits nothing on its own: without the developer's allowlist, B3 fails
-closed.
+array-of-tables shape is what multi-channel grows into without a migration,
+but **v1 binds one channel**: load refuses a second `[[slack.channels]]` entry
+with a message naming the limit. The roadmap's next milestone owns
+multi-channel, and lifting the limit is a load-time change only. A binding
+admits nothing on its own: without the developer's allowlist, B3 fails closed.
 
 **The developer's identity and allowlist** live in their own global config,
 which no workspace, instance or repository source can set, the same rule
@@ -623,6 +641,11 @@ without the server, or the server without the binding, is reported and the
 source skipped; the GitHub source still runs.
 
 #### Alternatives Considered
+
+**An uncapped channel list in v1, as #223 drafted.** More useful sooner.
+Rejected: each channel adds a history call per pass, and multi-channel belongs
+to its own milestone. The list shape is kept so lifting the cap needs no
+migration.
 
 **Everything in `workspace.toml`, as #223 drafted.** One place. Rejected on D13:
 a workspace config is often a shared repository, and anyone who can commit to it
@@ -895,7 +918,8 @@ source works end to end with the answer as a file, PR review's behavior.
 
 **Batch 4 -- The release gate.** `--ask-post` and payload rendering, the
 `[mcp.servers]` launch wiring, the PostToolUse record, Continue against the
-Slack profile, and whatever Open question 3 decides for a missing posture.
+Slack profile, and the draft-only fallback with its hand-post line when the
+posture is missing.
 Last among the mechanism batches because it is the only one that can post to a
 third party.
 
@@ -958,6 +982,34 @@ secret-named variables. The MCP OAuth credential is Claude Code's, user-global,
 and niwa neither reads nor writes it. As for reviews, the session keeps the
 developer's real HOME, so the boundary is egress denial.
 
+**Authority held by a Slack-started session.** Staging a Slack thread goes
+through the same staging path as a review, so since the root share landed
+(#748) it writes the same authority record: the whole root share, which with
+no `[authority.root]` declared is the full ceiling, merge and release grants
+included. This design does not rely on the session holding less. Three things
+keep that record inert, and the design keeps all three:
+
+- **No session mapping and no lineage entry.** Staging writes neither for a
+  Slack-started session, as it writes neither for a review, so `niwa authority
+  check` answers not-dispatched for it. The design must not add a mapping or a
+  lineage entry for this session kind, and nothing in it depends on one, until
+  #749 narrows the default share for watch-started sessions. Adding one before
+  then is a blocker to raise, not a change to make here.
+- **No way to dispatch.** The session-command deny refuses `niwa dispatch`,
+  `retask` and `resume`, and the session-reach deny refuses `SendMessage` and
+  the other cross-session tools, so the session can't start or steer another
+  session that would inherit the share.
+- **No merge, close or release path in its tools.** Its only outward action is
+  one Slack post behind a human approval. Under `watch_sandbox = required` the
+  OS sandbox denies Bash network egress, so `gh` can't reach GitHub at all. In
+  every mode the post-guard refuses `gh pr review`, `comment`, `merge` and
+  `close` and their `gh api` equivalents, but that is accident prevention:
+  under `watch_sandbox = off` Bash keeps the network, exactly as a PR review
+  does today, and the developer's own `gh` credential, not the authority
+  record, is what such a command would use.
+
+If #749 lands, the record narrows to read-and-comment with no change here.
+
 **Supply chain.** The MCP server is Slack's hosted service over HTTPS; the
 generated `.mcp.json` carries a public client id and no secret. The poll adds no
 dependency beyond HTTPS calls to the Web API.
@@ -1002,8 +1054,8 @@ there and offers the post only in the non-bypass posture.
 - **Every follow-up spends an instance**, a "thanks!" included. *Mitigation:*
   the caps; the most likely thing to tune after real use.
 - **The release gate needs the ask posture.** Where it can't be established the
-  developer gets either a hand-posted draft or no Slack source (Open
-  question 3).
+  developer gets a draft to post by hand. *Mitigation:* the pass says so per
+  staged thread, and the draft is the same one the gate would have shown.
 - **`runWatchOnce` takes a third structural change.** *Mitigation:* the GitHub
   body moves intact behind a source boundary; the plan orders the change
   against #465.
@@ -1032,8 +1084,9 @@ The mention **is** the relevance signal, so nothing model-bearing sits in front
 of the dispatch. What remains -- the poll, the gate, cursor state, the brief,
 configuration, the containment entry and the dispatch -- is niwa's, and the
 containment it extends lives in `internal/watch`. The model appears only in the
-session, where it researches and drafts. **Open question 4** is whether that
-placement stands.
+session, where it researches and drafts. The design therefore stays in niwa,
+with the drafting skill as a shirabe companion (below); the roadmap's placement
+is recorded as an upstream correction.
 
 ## Companion Artifact: the shirabe Drafting Skill
 
@@ -1068,6 +1121,8 @@ Recorded for the roadmap's owner to apply; this design doesn't apply them.
 6. **Release-to-act is solved for this source** by one swapped PreToolUse entry,
    with no broker. The read-side half (safe review context for a caged PR
    reviewer) stays open.
+7. **The design lives in niwa.** The roadmap's shirabe-primary placement
+   becomes niwa-primary with a shirabe drafting skill as companion.
 
 ## Re-grounding against niwa main
 
@@ -1102,28 +1157,3 @@ What changed from the draft in #223, and why:
 The feature's BRIEF is unchanged. The bound repository is where the session
 starts, not a limit on what it reads, so the BRIEF's exclusion of
 operator-supplied repo hints still holds.
-
-## Open Questions
-
-Each is the owner's to settle. The recommendation and its grounding are
-offered, not decided.
-
-1. **One channel or a list in v1.** Recommended: one. Keep the
-   `[[slack.channels]]` shape and refuse a second entry at load. The roadmap's
-   first acceptance clause binds one channel, the next milestone owns
-   multi-channel, each channel costs a history call per pass at the Slack rate
-   tier, and the array shape lifts the cap without a migration.
-2. **The latency floor.** Recommended: no floor tighter than the schedule. A
-   mention is staged within one scheduled interval plus staging time (five
-   minutes by default, two at the shortest), because the source runs inside the
-   locked pass and has no cadence of its own. The BRIEF already rules out
-   real-time answering; a tighter floor would need a second driver or a
-   resident listener, which the pass design avoids.
-3. **Draft-only or refuse when the release gate can't be offered.**
-   Recommended: draft-only. The guard hard-denies every MCP call, the session
-   writes `slack-answer-draft.md`, and the pass says the answer must be posted by
-   hand. The BRIEF's Out list already says the answer waits as a draft, Batch 3
-   builds exactly that path, and the containment is the same either way.
-4. **Roadmap placement.** Recommended: the design stays in niwa, with a
-   shirabe companion skill. Everything in front of the model is niwa code and
-   the containment it extends is `internal/watch`'s.
