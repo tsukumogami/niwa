@@ -1,0 +1,122 @@
+// Package livegate is the shared harness for niwa's opt-in live egress gates.
+// Each gate run owns one temp root and everything started under it: a private
+// HOME and Claude Code config dir, a process environment reduced to a closed
+// allowlist, a scripted Messages API stand-in on loopback that accepts only a
+// random fake token, loopback target listeners, a refusing proxy recorder, and
+// an ordered teardown. Verdicts come from what the run observes: the tool
+// result the session returns to the stand-in and the target's own count.
+//
+// The package is imported only from _test.go files; a guard test keeps it out
+// of every non-test import, so nothing here reaches the niwa binary.
+package livegate
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Package names accepted by Decide. Each picks the run command its skip text
+// names.
+const (
+	PkgWatch = "watch"
+	PkgCLI   = "cli"
+)
+
+// Opt-in variables. Both must be "1" for a gate to run.
+const (
+	OptInVar         = "NIWA_WATCH_LIVE_TEST"
+	DisposableOptVar = "NIWA_WATCH_LIVE_TEST_DISPOSABLE_HOST"
+)
+
+// SkipCIPrefix starts the CI skip message. The watch-live-egress workflow
+// greps for exactly this text, so keep it.
+const SkipCIPrefix = "live egress gate is local-only, skipped in CI"
+
+// safetyText is carried by every skip message other than the CI one. It says
+// what an opted-in run does, so a developer knows what they opt into.
+const safetyText = "an opted-in run uses fake credentials against a loopback model stand-in, " +
+	"keeps everything it starts in one temp root, aims its probes at loopback only, " +
+	"and removes everything it created when it ends"
+
+// RunCommand is the command that runs pkg's fresh-review gate locally.
+func RunCommand(pkg string) string {
+	switch pkg {
+	case PkgCLI:
+		return OptInVar + "=1 " + DisposableOptVar + "=1 " +
+			"go test ./internal/cli/ -count=1 -v -run '^TestResumedSessionDeniesEgress_OnHarness$' -timeout 30m"
+	default:
+		return OptInVar + "=1 " + DisposableOptVar + "=1 " +
+			"go test ./internal/watch/ -count=1 -v -run '^TestContainedSessionDeniesEgress_OnHarness$' -timeout 20m"
+	}
+}
+
+func howTo(pkg string) string {
+	return "run it locally with: " + RunCommand(pkg)
+}
+
+// ciVariable names the variable that marks this host as CI, and its value, or
+// "", "" when neither GITHUB_ACTIONS nor CI is set to a CI value.
+func ciVariable(getenv func(string) string) (name, value string) {
+	if v := getenv("GITHUB_ACTIONS"); strings.EqualFold(strings.TrimSpace(v), "true") {
+		return "GITHUB_ACTIONS", v
+	}
+	if v := getenv("CI"); v != "" {
+		if ci := strings.ToLower(strings.TrimSpace(v)); ci == "true" || ci == "1" {
+			return "CI", v
+		}
+	}
+	return "", ""
+}
+
+// Decide says whether pkg's live gate runs on this host, and when it doesn't,
+// the skip text. The CI check comes first, so opt-ins set in a workflow can't
+// run the gate there. Outside CI the gate runs only with both opt-ins set to
+// "1", and never on Windows, where the OS sandbox the gate checks doesn't
+// exist. A missing opt-in is named in the skip text.
+func Decide(getenv func(string) string, goos string, pkg string) (run bool, reason string) {
+	if name, value := ciVariable(getenv); name != "" {
+		return false, SkipCIPrefix + " (" + name + "=" + strconv.Quote(value) + " is set); " + howTo(pkg)
+	}
+	var missing []string
+	for _, v := range []string{OptInVar, DisposableOptVar} {
+		if getenv(v) != "1" {
+			missing = append(missing, v+"=1")
+		}
+	}
+	if len(missing) > 0 {
+		return false, "live egress gate is local-only and not opted in (missing " + strings.Join(missing, " and ") +
+			"); " + safetyText + "; " + howTo(pkg)
+	}
+	if goos == "windows" {
+		return false, "live egress gate is local-only and skipped on Windows, where the OS sandbox it checks " +
+			"is unavailable (the feature fails closed there); " + safetyText + "; " + howTo(pkg)
+	}
+	return true, ""
+}
+
+// Default and minimum budgets for the internal deadline.
+const (
+	deadlineMargin    = 2 * time.Minute
+	noDeadlineBudget  = 10 * time.Minute
+	minRemainingStart = 3 * time.Minute
+)
+
+// ErrTooLittleTime is returned by Deadline when the test has under three
+// minutes left at start. The gate fails as inconclusive before it creates
+// anything.
+var ErrTooLittleTime = errors.New("inconclusive: under 3 minutes left before the test deadline; rerun with a longer -timeout")
+
+// Deadline is the run's internal deadline: the test deadline minus two
+// minutes, or ten minutes from now when the test has none. A test deadline
+// under three minutes away is refused; exactly three minutes runs.
+func Deadline(now time.Time, testDeadline time.Time, ok bool) (time.Time, error) {
+	if !ok {
+		return now.Add(noDeadlineBudget), nil
+	}
+	if testDeadline.Sub(now) < minRemainingStart {
+		return time.Time{}, ErrTooLittleTime
+	}
+	return testDeadline.Add(-deadlineMargin), nil
+}
