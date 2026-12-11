@@ -447,9 +447,18 @@ func dispatcherCap(grants grantResolver, sessionVar string, parent *authority.Re
 // Outside every instance, when the session's own record names a session the
 // variable doesn't, that session's dispatcher caps the child too, so unsetting
 // or replacing the variable never widens what the child may hold.
+//
+// A stripped caller in, or anchored to, an instance whose record leaves
+// dispatching out is still refused: the record is the instance's, not the
+// caller's, so unsetting the session variable never turns a refusal into a
+// launch.
 func callerCap(grants grantResolver, caller callerSession, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *authority.DispatcherCap {
 	if caller.Stripped() {
-		return &authority.DispatcherCap{Stripped: caller.strippedReason()}
+		stripped := &authority.DispatcherCap{Stripped: caller.strippedReason()}
+		if anchored := instanceCap(grants, parent, cwdInstance, cwdInInstance); anchored != nil && anchored.WithheldBy != "" {
+			stripped.WithheldBy, stripped.WithheldSource = anchored.WithheldBy, anchored.WithheldSource
+		}
+		return stripped
 	}
 	cap := dispatcherCap(grants, caller.Var, parent, cwdInstance, cwdInInstance)
 	if cwdInInstance || caller.RecordID == "" || caller.RecordID == caller.Var {

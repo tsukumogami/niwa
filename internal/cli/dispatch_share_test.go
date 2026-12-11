@@ -73,6 +73,42 @@ func TestDispatchShare_WithheldDispatcherRefused(t *testing.T) {
 	}
 }
 
+// A session whose share leaves out dispatching can't get around the refusal
+// by unsetting its session variable: a stripped caller inside the instance,
+// or anchored to it with --parent-from, is refused the same way.
+func TestDispatchShare_StrippedCallerStillRefused(t *testing.T) {
+	for _, route := range []levelCapRoute{levelCapRoutes[0], levelCapRoutes[2]} {
+		t.Run(route.name, func(t *testing.T) {
+			f := dispatcherWith(t, dispatcherRecord(t, false, authority.LayerFlag), route)
+			agentSessionEnv(t, "")
+			_, stderr, err := runDispatchCmd(t, "do a thing")
+			if err == nil {
+				t.Fatalf("a stripped caller dispatched from a share that leaves out dispatching\n%s", stderr)
+			}
+			for _, want := range []string{"share leaves out dispatching", "dispatch " + parentDispatchID} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("refusal %q does not name %q", err, want)
+				}
+			}
+			if f.provisionCalled != 0 || f.launchCalled != 0 {
+				t.Errorf("provisioned %d, launched %d times", f.provisionCalled, f.launchCalled)
+			}
+		})
+	}
+	// A stripped caller under an instance whose share includes dispatching
+	// still launches, holding none.
+	t.Run("allowed instance", func(t *testing.T) {
+		f := dispatcherWith(t, dispatcherRecord(t, true, authority.LayerRootShare), levelCapRoutes[0])
+		agentSessionEnv(t, "")
+		if _, stderr, err := runDispatchCmd(t, "do a thing"); err != nil {
+			t.Fatalf("dispatch: %v\n%s", err, stderr)
+		}
+		if rec := readRecord(t, f); rec.MayDispatch {
+			t.Errorf("a stripped caller's child holds dispatching from %s", rec.DispatchSource)
+		}
+	})
+}
+
 // A dispatcher whose share includes dispatching launches, and the child
 // holds it from the dispatcher. A pre-change dispatcher record reads as
 // allowed and does the same.

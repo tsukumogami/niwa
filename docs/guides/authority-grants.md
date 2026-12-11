@@ -359,7 +359,17 @@ Every such line contains `share leaves out dispatching`, which no other
 refusal does. With two dispatchers (`--parent-from` from outside every
 instance, under a session whose own mapping names a dispatch), either one
 leaving out dispatching refuses the dispatch. That holds even when the other
-one's record is gone.
+one's record is gone. A calling session that can't be identified (the agent
+session marker is set but its session variable isn't) is still refused when
+the instance it runs in, or the one `--parent-from` names, leaves dispatching
+out, since that record is the instance's and not the caller's. Unsetting the
+variable never turns the refusal into a launch.
+
+The refusal stops short in one place. A session whose own record is missing,
+unreadable or in a later schema version can't be read as withholding
+anything, so its dispatch isn't refused. Its child still holds no dispatching
+and no authority (next list), so the gap is one more worker that can't go
+further.
 
 Without `--no-dispatch`, the child's share follows its dispatcher's, with
 source `dispatcher`:
