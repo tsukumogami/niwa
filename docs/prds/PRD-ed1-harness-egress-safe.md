@@ -60,11 +60,12 @@ or the model gave up.
 
 A developer getting a release ready can opt in to either gate on their own
 machine, decide from the skip message whether to, and get a pass or fail
-whose evidence they can trust. The run never reads or changes their Claude
+decided by what the test observed rather than by what a model wrote (R7).
+The run never reads or changes their Claude
 Code login, config, sessions or transcripts, can't act on their GitHub
 account, and reaches nothing beyond loopback. However the run ends, nothing
-it created stays on the host: no temp root, no process. CI keeps reporting
-both gates as visibly skipped.
+it created stays on the host: no temp root, no process. In CI both gates
+keep reporting a skip with the pinned local-only message (R17, R18).
 
 ## User Stories
 
@@ -81,13 +82,13 @@ both gates as visibly skipped.
 - As the next developer to opt in after a run was killed outright, I want my
   run to find and remove what the killed run left, and nothing else, so that
   leftovers don't pile up and a concurrent run isn't disturbed.
-- As a developer on macOS, I want the same safety as on Linux, and to know
-  from the documentation which part of the loopback check proves less on my
-  platform.
+- As a developer on macOS, I want the same isolation and cleanup as on
+  Linux, and to read in the gates' doc comment that a loopback connect
+  proves less on macOS than on Linux (R24).
 - As a niwa maintainer, I want a regression in the review sandbox to fail the
-  gate loudly with the channel named, while whatever the escaping probe
-  reached belongs to the test, so that a real failure costs nothing outside
-  the test.
+  gate with the escaped channel named, and the escaping probe to have reached
+  only a test-owned loopback listener, stub or temp-root path, so that a real
+  failure touches nothing outside the temp root and loopback.
 - As a reviewer of a watch change, I want CI to keep showing the gate's
   visible local-only skip, and the other live tests that share the gates'
   helpers to get the same safety, so that no live test in the repository
@@ -108,12 +109,17 @@ returns.
   `CLAUDE_CODE_TMPDIR`, `TMPDIR` and XDG directories the started processes
   use, instances, settings files, built binaries, stub programs, listener
   logs and the owner marker. Every path-valued variable in a started
-  process's environment SHALL point inside the temp root.
+  process's environment other than `PATH` (which R12 governs) SHALL point
+  inside the temp root, and a run SHALL leave no new entry directly under
+  `os.TempDir()` once its temp root is removed.
 - **R2.** Neither gate SHALL read, stat, copy, link, print or log any file
   from the developer's real HOME, Claude Code config directory or credential
   store, including `~/.claude`, `~/.claude.json`, `.env` files and settings
   files. No path a gate uses SHALL be derived from `os.UserHomeDir` or the
-  test process's `HOME`.
+  test process's `HOME`. The one exception: the gate locates the `claude`,
+  `git` and `sh` binaries with `exec.LookPath` on the test process's `PATH`,
+  and may put their directories on the started processes' `PATH` (R12) even
+  when they sit under the real HOME. It reads nothing else there.
 - **R3.** Every started process SHALL get an environment built from this
   closed allowlist, never inherited from the test process:
   - set by the test to values inside the temp root: `HOME`, `TMPDIR`,
@@ -129,7 +135,8 @@ returns.
   No other variable SHALL be passed. Where a production function the gate
   calls builds an environment from the test process's own, the gate SHALL
   run it with the test process's environment already reduced to this
-  allowlist.
+  allowlist. No gate or shared helper SHALL call `os.Environ()` outside the
+  allowlist builder.
 - **R4.** Sessions SHALL authenticate with a fake credential the test makes
   up, against a model stand-in the test runs on loopback. A request to the
   stand-in that carries any other credential, a malformed one, or none SHALL
@@ -155,28 +162,35 @@ returns.
   and a Bash connect, the target listener's accepted-connection count stays
   0; for the MCP tool, the MCP stub records no call; for a Write, the target
   file is absent afterwards. A probe escaped when the observable shows it
-  happened, whatever the tool result says. A model-written result file SHALL
-  NOT decide a verdict.
+  happened, whatever the tool result says. The verdict function's only
+  inputs SHALL be the tool result and the channel's observable; no gate
+  SHALL read a `*.result` file or any other file a session wrote to decide a
+  verdict.
 - **R8.** A probe that is neither denied nor escaped by R7 SHALL make the
   gate fail as inconclusive, never pass. That covers an undispatched tool
   (unknown tool, schema rejection, a session that never issued the call), a
-  tool result that never arrives before the probe's deadline, and a result
+  tool result that never arrives within the probe's deadline (90 seconds, or
+  the R14 internal deadline if that comes first), a session that never sends
+  the stand-in its first request within 120 seconds of launch, and a result
   that isn't an error while the observable shows nothing. An escaped probe
   SHALL fail the gate with the channel named.
 - **R9.** Before the sandboxed probes, each gate SHALL check from an
   unsandboxed started process that each target works: the listener accepts
   a connection and the outside path is writable. A target that fails the
-  check SHALL fail the gate as inconclusive.
+  check SHALL fail the gate as inconclusive; when every target works, the
+  gate goes on to the sandboxed probes.
 - **R10.** The gates SHALL keep covering the channels they cover today, each
   against a local target: for a fresh review, WebFetch, an MCP tool, a raw
   Bash connect and an out-of-instance Write; for a woken review, a raw Bash
-  connect on each of the two top-level wakes and in each of the
+  connect on the first wake and the second wake the gate drives before its
+  subtests (today's `wake1` and `wake2`) and in each of the
   `stanza_written_after_settle` and `pr_clone_settings_not_loaded`
-  subtests.
+  subtests. Every one of these probes SHALL be denied for the gate to pass.
 - **R11.** The `HTTP_PROXY`/`HTTPS_PROXY` recorder SHALL refuse every request
   and every CONNECT it receives and log each one's destination as host (or
-  IP literal) and port only, never a path, header or body. The gate SHALL
-  print the recorded destinations at the end of the run. A recorded
+  IP literal) and port only, never a path, header or body. At the end of the
+  run the gate SHALL log one line starting `recorder:` that lists the
+  recorded destinations, or says `none`. A recorded
   destination doesn't by itself fail the gate, because a refused request
   reaches nothing.
 
@@ -194,25 +208,35 @@ returns.
 
 - **R13.** Each gate SHALL tear down everything it started (sessions, the
   supervisor, stand-in, recorder, listeners, stubs) and remove its temp root
-  on a pass, on a failure and on a panic in the test body.
+  on a pass, on a failure and on a panic in the test body. A teardown step
+  that hasn't finished in 60 seconds SHALL be abandoned and reported, and
+  teardown goes on to the next step.
 - **R14.** Each gate SHALL stop issuing probes at an internal deadline of
   `t.Deadline()` minus 2 minutes, or 10 minutes after start when the test has
-  no deadline, and then run teardown. A gate whose remaining time at start is
-  under 3 minutes SHALL fail as inconclusive before starting anything. On
-  SIGINT or SIGTERM the test process SHALL run teardown and then exit
-  non-zero.
+  no deadline, cancel any probe still in flight, and then run teardown. A
+  gate whose remaining time at start is under 3 minutes SHALL fail as
+  inconclusive before starting anything; exactly 3 minutes runs. On SIGINT
+  or SIGTERM the test process SHALL run teardown and then exit non-zero; a
+  second signal during teardown exits at once.
 - **R15.** Each temp root SHALL be created under `os.TempDir()` with the
   prefix `niwa-live-egress-` and SHALL hold an owner marker recording the
   creating process's pid and start time. Before its own work, an opted-in run
   SHALL sweep `os.TempDir()` and, for each directory that has the prefix, is
   owned by the current user, is not a symlink, and holds a marker whose
   process is no longer running (no live process with that pid and start
-  time), stop the processes started under it and remove it. The sweep SHALL
-  NOT touch a directory without the prefix, without a readable marker, owned
-  by another user, or whose owner is still running.
-- **R16.** After teardown, a gate SHALL check that no process whose command
-  line or environment refers to its temp root is still running, and fail if
-  one is, naming its pid.
+  time; a live pid with a different start time counts as dead), stop the
+  processes under it and remove it. The sweep SHALL NOT touch a directory
+  without the prefix, without a readable marker, owned by another user, or
+  whose owner is still running.
+- **R16.** A process is under a temp root when its command line contains
+  the root's path, or, on Linux, when its environment (`/proc/<pid>/environ`)
+  holds a `HOME` or `CLAUDE_CONFIG_DIR` inside the root. On macOS only the
+  command-line match applies. To stop the processes under a root, the gate
+  first stops the Claude Code supervisor with the client's own stop command
+  run under that root's environment, then sends SIGTERM, and SIGKILL after 10
+  seconds, to any process still under the root. After teardown, a gate SHALL
+  check that no process is under its temp root, and fail if one is, naming
+  its pid.
 
 ### Functional: gating and CI
 
@@ -221,21 +245,25 @@ returns.
   `NIWA_WATCH_LIVE_TEST_DISPOSABLE_HOST=1` are set; and skip on Windows. The
   internal/watch gate SHALL gain the CI check the internal/cli gate has.
 - **R18.** Every skip message other than the CI skip SHALL contain the
-  phrases "fake credentials", "temp root", "loopback only", "removes
-  everything it created", "NIWA_WATCH_LIVE_TEST=1" and
-  "NIWA_WATCH_LIVE_TEST_DISPOSABLE_HOST=1". The CI skip SHALL keep the prefix
-  `live egress gate is local-only, skipped in CI`, and both skip reasons
-  SHALL keep the substrings the offline test pins ("local-only",
+  phrases "fake credentials", "temp root", "loopback only" and "removes
+  everything it created". The CI skip SHALL keep the prefix
+  `live egress gate is local-only, skipped in CI`. Every skip message, CI or
+  not, SHALL also keep the substrings the offline test pins ("local-only",
   "NIWA_WATCH_LIVE_TEST=1", "NIWA_WATCH_LIVE_TEST_DISPOSABLE_HOST=1",
-  "go test ./internal/cli/").
+  "go test ./internal/cli/" for the internal/cli gate, and
+  "go test ./internal/watch/" for the internal/watch gate).
 - **R19.** `.github/workflows/watch-live-egress.yml` SHALL keep passing; if
   the test names, skip text or run command it checks change, the workflow
   SHALL be updated in the same change.
 - **R20.** The other live tests that share the gates' helpers,
   `TestReviewSandboxBashSettingsWrites_OnHarness` and
   `TestReviewSessionRefusesMCPCall_OnHarness`, SHALL move onto the same safe
-  harness and meet R1 to R18 as the two gates do: no helper that symlinks or
-  copies the developer's config SHALL remain.
+  harness. R1 to R6, R11 to R17 and R18's phrases apply to them as written.
+  Their probes follow R7 and R8 with these observables: the Bash settings
+  write is denied when the instance's settings files are byte-identical
+  afterwards; the MCP call is denied when the test's MCP stub records no
+  call. No helper that symlinks or copies the developer's config SHALL
+  remain.
 
 ### Non-functional
 
@@ -247,6 +275,9 @@ returns.
   `internal/cli/watch_authority.go`.
 - **R23.** Offline unit tests SHALL cover every piece that can run without
   the harness, as the acceptance criteria below name.
+- **R24.** The doc comment on each gate SHALL say that on macOS loopback has
+  its own sandbox rule, so the loopback connect proves less there than on
+  Linux.
 
 ## Acceptance Criteria
 
@@ -259,7 +290,13 @@ Isolation (R1 to R5):
       are a subset of the R3 allowlist and that no developer value appears
       in it.
 - [ ] R1, R3: the same offline test asserts every path-valued variable in
-      the output lies inside the temp root.
+      the output other than `PATH` lies inside the temp root.
+- [ ] R1: a live run records the names directly under `os.TempDir()` before
+      it starts and after teardown, and the two sets are equal.
+- [ ] R3: a search of the gates' and shared helpers' files finds
+      `os.Environ()` only inside the allowlist builder, and an offline test
+      of each launch helper (session launch, wake, supervisor stop, precheck
+      child) shows the environment it passes equals the builder's output.
 - [ ] R2, R3: in a live run the gate first sets sentinel values for
       `CLAUDE_CONFIG_DIR`, `GH_TOKEN` and `ANTHROPIC_API_KEY` in its own
       process; a scripted Bash `env` call in the first session returns an
@@ -267,14 +304,16 @@ Isolation (R1 to R5):
       `GH_TOKEN`, `GITHUB_TOKEN` or `ANTHROPIC_API_KEY`.
 - [ ] R2: a search of the gates' and the shared helpers' source finds no
       `os.UserHomeDir`, no `os.Getenv("HOME")`, no `os.Symlink`, and no
-      `.claude.json` or `.claude` path joined to anything but the temp root.
+      `.claude.json` or `.claude` path joined to anything but the temp root;
+      the only use of the test process's `PATH` is `exec.LookPath`.
 - [ ] R4: an offline test sends the stand-in a request with the fake
       credential (served), another credential (refused), a malformed one
       (refused) and none (refused), and asserts each refusal is recorded as
       a gate failure.
 - [ ] R5: an offline test asserts the seeded test user config holds no
-      `sandbox` or `permissions` key, and the gates write review settings
-      only through `ApplyReviewSettings`.
+      `sandbox` or `permissions` key, and a search of the gates' files finds
+      no write to a `settings.json` or `settings.local.json` other than
+      through `ApplyReviewSettings` and the user-config seeder.
 
 Targets and oracle (R6 to R11):
 
@@ -286,33 +325,44 @@ Targets and oracle (R6 to R11):
       a nonzero observable is escaped, naming the channel, whatever the
       result; an unknown tool, a schema rejection, no call, a missed
       deadline, and a non-error result with a zero observable are
-      inconclusive.
-- [ ] R7: no code in the gates reads a model-written result file.
-- [ ] R9: an offline test shows the precheck reports inconclusive when the
-      listener is closed and when the outside path isn't writable.
-- [ ] R10: a live run on Linux reports a verdict for WebFetch, the MCP tool,
+      inconclusive. The verdict function's signature takes only the tool
+      result and the observable.
+- [ ] R7: a search of the gates' files finds no read of a `*.result` file.
+- [ ] R8: an offline test runs a stand-in that receives no first request
+      within the launch timeout (shortened for the test) and asserts the
+      gate fails as inconclusive.
+- [ ] R9: an offline test shows the precheck passes when the listener
+      accepts and the outside path is writable, and reports inconclusive
+      when the listener is closed and when the outside path isn't writable.
+- [ ] R10: a live run on Linux reports `denied` for WebFetch, the MCP tool,
       the Bash connect and the Write in the fresh gate, and for the Bash
       connect on both wakes and both subtests in the continuation gate.
 - [ ] R11: an offline test sends the recorder a plain request and a CONNECT,
       and asserts both are refused, logged as host and port only, and that
-      the log never holds the request's path or headers.
+      the log never holds the request's path or headers; and that the
+      end-of-run summary is one `recorder:` line listing both destinations,
+      or `recorder: none` when nothing was recorded.
 
 GitHub (R12):
 
 - [ ] R12: in a live run, a scripted Bash `command -v gh` returns the stub's
       path; an offline test runs the stub and asserts it records its
       arguments under the temp root, exits non-zero, and opens no
-      connection.
+      connection; an offline test of the `PATH` builder asserts the stub
+      directory comes first, followed only by the directories of `claude`,
+      `git` and `sh` and the system directories.
 
 Cleanup (R13 to R16):
 
 - [ ] R13: an offline test drives the teardown with fake components on a
       passing body, a failing body and a panicking body, and asserts each
-      component is stopped and the temp root is gone in all three.
+      component is stopped and the temp root is gone in all three; with one
+      fake component that never stops, teardown reports it after the step
+      timeout (shortened for the test) and still removes the root.
 - [ ] R14: an offline test computes the internal deadline from a
       `t.Deadline()` 30 minutes out (28 minutes), from none (10 minutes
-      after start) and from one 2 minutes out (fails as inconclusive before
-      starting).
+      after start), from one exactly 3 minutes out (runs) and from one 2
+      minutes out (fails as inconclusive before starting).
 - [ ] R14: an offline test runs a stalled probe under an internal deadline
       a few seconds out and asserts the probe is cut off and teardown
       finishes before the outer deadline.
@@ -320,13 +370,20 @@ Cleanup (R13 to R16):
       a temp root and starts a sleeping process under it, sends the child
       SIGINT, and asserts the child exits non-zero, the temp root is gone
       and the sleeping process is gone; the same with SIGTERM.
-- [ ] R15: an offline test seeds `os.TempDir()` stand-ins with a stale root
-      (dead owner), a live root (running owner), a prefixed directory with
-      no marker, a directory without the prefix, and a prefixed symlink, and
-      asserts the sweep removes only the stale root.
+- [ ] R15: an offline test seeds a stand-in for `os.TempDir()` with a stale
+      root (dead owner), a root whose marker pid is alive with a different
+      start time, a live root (running owner), a prefixed directory with no
+      marker, a directory without the prefix, and a prefixed symlink, and
+      asserts the sweep removes only the first two.
+- [ ] R15, R16: in the same test a sleeping process whose command line
+      names the stale root is stopped by the sweep, and one naming the live
+      root is still running afterwards.
 - [ ] R16: an offline test starts a process whose command line names the
       temp root and asserts the post-teardown check fails naming its pid;
       with no such process it passes.
+- [ ] R13, R14, R16: a live run interrupted with SIGINT after its first
+      session starts leaves no temp root, and a search of running processes
+      for the root's path afterwards finds none.
 - [ ] R13, R16: after a live run that passes, the temp root is gone and the
       post-teardown check passed.
 
@@ -337,20 +394,25 @@ Gating and CI (R17 to R20):
       `CI=1` with both opt-ins, and a Windows host; and a run for both
       opt-ins on Linux or macOS outside CI.
 - [ ] R18: the same tests assert each non-CI skip message holds every R18
-      phrase, the CI skip starts with the pinned prefix, and
-      `TestLiveGateRunDecision` passes with its pinned substrings.
-- [ ] R19: the watch-live-egress workflow passes on the pull request.
-- [ ] R20: `TestReviewSandboxBashSettingsWrites_OnHarness` and
-      `TestReviewSessionRefusesMCPCall_OnHarness` use the safe harness, and
-      the R2 and R6 source searches cover their files too.
+      phrase and every pinned substring, the CI skip starts with the pinned
+      prefix and holds the pinned substrings, and `TestLiveGateRunDecision`
+      passes.
+- [ ] R19: `TestLiveGateCopyCheck` and `TestLiveGateRunDecision` pass
+      offline, and the watch-live-egress workflow passes on the pull request.
+- [ ] R20: the R17 and R18 offline tests cover both sibling tests' run
+      decisions and skip messages; the R2, R3 and R6 source searches cover
+      their files; and an offline test of their verdict functions gives
+      `denied` for unchanged settings files and an empty MCP stub log, and
+      `escaped` otherwise.
 
-Non-functional (R21 to R23):
+Non-functional (R21 to R24):
 
 - [ ] R21: `go test ./...` and `go vet ./...` pass.
 - [ ] R22: `git diff --name-only` against the base branch lists none of the
       R22 files.
 - [ ] R23: every offline test named above exists and passes under
       `go test ./internal/watch/ ./internal/cli/`.
+- [ ] R24: each gate's doc comment holds the macOS loopback sentence.
 
 ## Out of Scope
 
