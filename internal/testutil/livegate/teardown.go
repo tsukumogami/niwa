@@ -2,6 +2,7 @@ package livegate
 
 import (
 	"fmt"
+	"os"
 	"sync"
 	"time"
 )
@@ -21,6 +22,7 @@ type Teardown struct {
 	first []step
 	steps []step
 	ran   bool
+	done  chan struct{}
 }
 
 // Add registers a step. Steps run in reverse order of registration.
@@ -39,13 +41,20 @@ func (td *Teardown) AddFirst(name string, fn func() error) {
 	td.first = append(td.first, step{name: name, fn: fn})
 }
 
-// Run runs the AddFirst steps in order, then every Add step, last registered first, each capped at
-// StepCap, and returns one message per step that failed or was abandoned. A
-// second call does nothing.
+// Run runs the AddFirst steps in order, then every Add step, last registered
+// first, each capped at StepCap, and returns one message per step that failed
+// or was abandoned. Only the first call runs the steps: a later call returns
+// nil once that first call has finished, so the signal hook and t.Cleanup can
+// both call it and neither moves on while the other is still tearing down.
 func (td *Teardown) Run() []string {
 	td.mu.Lock()
+	if td.done == nil {
+		td.done = make(chan struct{})
+	}
+	done := td.done
 	if td.ran {
 		td.mu.Unlock()
+		<-done
 		return nil
 	}
 	td.ran = true
@@ -54,26 +63,81 @@ func (td *Teardown) Run() []string {
 		order = append(order, td.steps[i])
 	}
 	td.mu.Unlock()
+	defer close(done)
 
 	var problems []string
 	for _, s := range order {
-		done := make(chan error, 1)
+		result := make(chan error, 1)
 		go func() {
 			defer func() {
 				if p := recover(); p != nil {
-					done <- fmt.Errorf("panicked: %v", p)
+					result <- fmt.Errorf("panicked: %v", p)
 				}
 			}()
-			done <- s.fn()
+			result <- s.fn()
 		}()
 		select {
-		case err := <-done:
+		case err := <-result:
 			if err != nil {
 				problems = append(problems, fmt.Sprintf("teardown step %q: %v", s.name, err))
 			}
 		case <-time.After(StepCap):
 			problems = append(problems, fmt.Sprintf("teardown step %q didn't finish within %s; abandoned it and went on", s.name, StepCap))
 		}
+	}
+	return problems
+}
+
+// addRootSteps registers the steps that clear a root at the end of a run:
+// stop every process still under it, remove it, then check that no process
+// under it is left. Registered before a run's other steps, they run after
+// them, so the supervisor and every server are stopped before any leftover
+// process is signalled.
+func addRootSteps(td *Teardown, root Root) {
+	td.Add("check for processes left under the temp root", func() error { return CheckNoneUnder(root.Path) })
+	td.Add("remove the temp root", func() error { return os.RemoveAll(root.Path) })
+	td.Add("stop processes left under the temp root", func() error {
+		procs, err := Under(root.Path)
+		if err != nil {
+			return err
+		}
+		Stop(procs)
+		return nil
+	})
+}
+
+// The registry holds every live run's teardown, for the signal hook.
+var (
+	registryMu sync.Mutex
+	registry   = map[*Teardown]struct{}{}
+)
+
+// register puts td in the registry the signal hook walks.
+func register(td *Teardown) {
+	registryMu.Lock()
+	defer registryMu.Unlock()
+	registry[td] = struct{}{}
+}
+
+// unregister takes td out of the registry once it has run.
+func unregister(td *Teardown) {
+	registryMu.Lock()
+	defer registryMu.Unlock()
+	delete(registry, td)
+}
+
+// runRegistered runs every registered teardown and returns their problems.
+func runRegistered() []string {
+	registryMu.Lock()
+	tds := make([]*Teardown, 0, len(registry))
+	for td := range registry {
+		tds = append(tds, td)
+	}
+	registryMu.Unlock()
+	var problems []string
+	for _, td := range tds {
+		problems = append(problems, td.Run()...)
+		unregister(td)
 	}
 	return problems
 }

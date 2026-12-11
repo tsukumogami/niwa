@@ -104,3 +104,52 @@ func processStart(pid int) string {
 	}
 	return strings.TrimSpace(string(out))
 }
+
+// Sweep removes the temp roots a killed run left in dir, after stopping
+// every process still under each. A root is stale only when its name has
+// RootPrefix, it is a directory (not a symlink) the current user owns, and
+// its readable owner marker names a process that is gone: no process with
+// that pid, or one with a different start time. Anything else, a live
+// root, a directory without a readable marker or any other name, is left
+// alone. dir is a parameter so offline tests sweep a private directory,
+// never the real os.TempDir(). It returns the roots it removed and one
+// message per root it couldn't remove.
+func Sweep(dir string) (removed []string, problems []string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, []string{fmt.Sprintf("reading %s to sweep stale roots: %v", dir, err)}
+	}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), RootPrefix) {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		fi, err := os.Lstat(path)
+		if err != nil || !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 || !ownedByMe(fi) {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(path, ownerFile))
+		if err != nil {
+			continue
+		}
+		var o Owner
+		if json.Unmarshal(b, &o) != nil || o.PID <= 0 {
+			continue
+		}
+		if now := processStart(o.PID); now != "" && (o.Start == "" || now == o.Start) {
+			continue // the owner is still running, or can't be told from a reused pid
+		}
+		procs, err := Under(path)
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("stale root %s left in place: %v", path, err))
+			continue
+		}
+		Stop(procs)
+		if err := os.RemoveAll(path); err != nil {
+			problems = append(problems, fmt.Sprintf("removing stale root %s: %v", path, err))
+			continue
+		}
+		removed = append(removed, path)
+	}
+	return removed, problems
+}

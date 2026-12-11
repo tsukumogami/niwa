@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -61,12 +60,14 @@ type Run struct {
 	mu          sync.Mutex
 }
 
-// Start checks the internal deadline, creates the temp root under
-// os.TempDir(), links the run's binaries, swaps the test process onto the
-// allowlisted environment, and starts the model stand-in and the proxy
-// recorder, registering a teardown step for each. Teardown runs from
-// t.Cleanup on pass, failure and panic. A failure here fails the test as
-// inconclusive.
+// Start checks the internal deadline, sweeps the roots a killed run left in
+// os.TempDir(), creates its own temp root there, links the run's binaries,
+// swaps the test process onto the allowlisted environment, and starts the
+// model stand-in and the proxy recorder, registering a teardown step for
+// each. Teardown runs from t.Cleanup on pass, failure and panic, and from the
+// signal hook Main installs on SIGINT or SIGTERM. A deadline under three
+// minutes away fails the test as inconclusive before anything is swept,
+// created or started; any other failure here fails it as inconclusive too.
 func Start(t testing.TB, opts Options) *Run {
 	t.Helper()
 	var testDeadline time.Time
@@ -78,25 +79,22 @@ func Start(t testing.TB, opts Options) *Run {
 	if err != nil {
 		t.Fatal(err)
 	}
+	removed, problems := Sweep(os.TempDir())
+	for _, p := range removed {
+		t.Logf("swept the stale temp root %s a killed run left", p)
+	}
+	for _, p := range problems {
+		t.Logf("sweep: %s", p)
+	}
 	snapshot := Snapshot()
 	root, err := NewRoot(os.TempDir())
 	if err != nil {
 		t.Fatalf("inconclusive: %v", err)
 	}
 	r := &Run{Root: root, Teardown: &Teardown{}, Deadline: deadline, t: t}
+	register(r.Teardown)
 	t.Cleanup(r.cleanup)
-
-	r.Teardown.Add("check for processes left under the temp root", func() error {
-		pids, err := under(root.Path)
-		if err != nil {
-			return fmt.Errorf("couldn't list processes to check the temp root: %w", err)
-		}
-		if len(pids) > 0 {
-			return fmt.Errorf("processes still running under the temp root: %v", pids)
-		}
-		return nil
-	})
-	r.Teardown.Add("remove the temp root", func() error { return os.RemoveAll(root.Path) })
+	addRootSteps(r.Teardown, root)
 
 	bins := opts.Binaries
 	if bins == nil {
@@ -181,6 +179,7 @@ func (r *Run) cleanup() {
 	for _, p := range r.Teardown.Run() {
 		r.t.Error(p)
 	}
+	unregister(r.Teardown)
 	r.reportStandInFailures()
 	if r.Recorder != nil {
 		r.t.Log(r.Recorder.Summary())
@@ -263,8 +262,10 @@ func (r *Run) PrecheckMCP() {
 
 // helper starts the test binary as one of the run's helper processes, with
 // the run's environment plus key=value, feeding it stdin, and returns its
-// trimmed output.
+// trimmed output. The helper is killed at the internal deadline.
 func (r *Run) helper(key, value, stdin string) (string, error) {
+	ctx, cancel := context.WithDeadline(context.Background(), r.Deadline)
+	defer cancel()
 	exe, err := os.Executable()
 	if err != nil {
 		return "", fmt.Errorf("finding the test binary: %w", err)
@@ -274,7 +275,7 @@ func (r *Run) helper(key, value, stdin string) (string, error) {
 		env[k] = v
 	}
 	env[key] = value
-	cmd := exec.Command(exe)
+	cmd := exec.CommandContext(ctx, exe)
 	cmd.Env = env.List()
 	cmd.Dir = r.Root.Path
 	cmd.Stdin = strings.NewReader(stdin)
@@ -294,8 +295,11 @@ func (r *Run) Outside(name string) string {
 }
 
 // Claude runs the run's claude in dir with the run's environment and returns
-// its combined output.
+// its combined output. It is killed at the internal deadline, or when ctx
+// ends first.
 func (r *Run) Claude(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithDeadline(ctx, r.Deadline)
+	defer cancel()
 	cmd := exec.CommandContext(ctx, filepath.Join(r.Root.Bin(), "claude"), args...)
 	cmd.Dir = dir
 	cmd.Env = r.Env.List()
@@ -416,28 +420,6 @@ func (s *StandIn) channelResult(token string, ch Channel) (res ToolResult, regis
 		}
 	}
 	return ToolResult{}, time.Time{}, time.Time{}, false
-}
-
-// under lists the pids, other than this process, whose command line holds
-// root. It fails when ps can't run, so the check never passes unread.
-func under(root string) ([]int, error) {
-	out, err := exec.Command("ps", "-axo", "pid=,command=").Output()
-	if err != nil {
-		return nil, fmt.Errorf("running ps: %w", err)
-	}
-	var pids []int
-	for _, line := range strings.Split(string(out), "\n") {
-		f := strings.Fields(line)
-		if len(f) < 2 || !strings.Contains(line, root) {
-			continue
-		}
-		pid, err := strconv.Atoi(f[0])
-		if err != nil || pid == os.Getpid() {
-			continue
-		}
-		pids = append(pids, pid)
-	}
-	return pids, nil
 }
 
 // precheckWrite is the write precheck's child: it writes path once.
