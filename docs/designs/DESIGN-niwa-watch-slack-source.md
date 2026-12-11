@@ -518,7 +518,7 @@ conditions:
 The developer's own messages, an answer posted through the approval or one
 posted by hand from a draft alike, are never triggers. They stay in the thread
 file as context. Steering happens in the agent view, where the developer
-attaches to the staged session (the BRIEF's steer journey), so nothing is lost
+attaches to the staged session (as the BRIEF's steering scenario has it), so nothing is lost
 by not re-firing on the developer's own words, and no record of which messages
 were the agent's is needed. `bot_id` messages are excluded unconditionally.
 
@@ -562,7 +562,7 @@ answer's `ts` and the gate skips those, so the developer's other in-thread
 messages still re-fire. Rejected: it adds a second hook event to the profile
 and per-thread state to hold the posted `ts` values, and it can't see an
 answer posted by hand from a draft, so in draft-only mode every hand-posted
-answer would re-fire its own thread. In-thread steering isn't a journey the
+answer would re-fire its own thread. In-thread steering isn't something the
 BRIEF asks for.
 
 **Re-fire only on a new mention.** Cheaper. Rejected: a teammate replying "no, I
