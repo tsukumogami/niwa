@@ -111,7 +111,18 @@ func TestSignalTeardownReexec(t *testing.T) {
 	t.Run("second signal", func(t *testing.T) {
 		dir := shortDir(t)
 		child, out, ready, exitc := startReexecChild(t, dir, true)
-		t.Cleanup(func() { Sweep(dir) }) // the hung teardown leaves its root to the next sweep
+		// The hung teardown leaves its root and sleeper behind: once the
+		// child is gone, a sweep clears both, as the next run's would.
+		t.Cleanup(func() {
+			_ = child.Process.Kill()
+			gone(Proc{PID: child.Process.Pid, Start: processStart(child.Process.Pid)}, 5*time.Second)
+			if _, problems := Sweep(dir); len(problems) > 0 {
+				t.Errorf("sweeping the hung child's root: %v", problems)
+			}
+			if procs, _ := Under(ready.Root); len(procs) > 0 {
+				t.Errorf("the sweep left processes under %s: %v", ready.Root, procs)
+			}
+		})
 		_ = child.Process.Signal(syscall.SIGINT)
 		waitForFile(t, filepath.Join(dir, "tearing-down"), 30*time.Second)
 		sent := time.Now()

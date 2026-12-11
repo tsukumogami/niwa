@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -98,7 +97,7 @@ func NewRoot(dir string) (Root, error) {
 // processStart returns pid's start time as ps reports it, or "" when it can't
 // be read. A pid reused by a later process has a different start time.
 func processStart(pid int) string {
-	out, err := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
+	out, err := psCommand("-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
 	if err != nil {
 		return ""
 	}

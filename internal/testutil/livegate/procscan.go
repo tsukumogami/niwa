@@ -28,7 +28,7 @@ type Proc struct {
 // or CLAUDE_CONFIG_DIR lies inside it. It fails when ps can't run, so a check
 // built on it never passes unread.
 func Under(root string) ([]Proc, error) {
-	out, err := exec.Command("ps", "-axo", "pid=,uid=,lstart=,command=").Output()
+	out, err := psCommand("-axo", "pid=,uid=,lstart=,command=").Output()
 	if err != nil {
 		return nil, fmt.Errorf("running ps to list processes under %s: %w", root, err)
 	}
@@ -55,6 +55,14 @@ func Under(root string) ([]Proc, error) {
 		procs = append(procs, Proc{PID: pid, Start: strings.Join(f[2:7], " ")})
 	}
 	return procs, nil
+}
+
+// psCommand runs ps in the C locale, so lstart always prints as five
+// fields ("Thu Dec 11 10:00:00 2026") and compares equal across calls.
+func psCommand(args ...string) *exec.Cmd {
+	cmd := exec.Command("ps", args...)
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	return cmd
 }
 
 // environUnder reports whether pid's HOME or CLAUDE_CONFIG_DIR lies inside r.
