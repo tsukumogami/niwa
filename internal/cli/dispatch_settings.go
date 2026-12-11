@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 
+	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
 )
 
@@ -125,6 +126,31 @@ func filterMCPServerNames(names []string) (kept, dropped []string) {
 		kept = append(kept, name)
 	}
 	return kept, dropped
+}
+
+// shareMCPApproval splits the instance's approved servers by the record's
+// share: held are the ones the session holds, in their recorded order, and
+// withheld the rest. Two shares leave the approval as the instance records
+// it: one that caps no server (written before the share recorded servers),
+// and a dispatch with no dispatcher that named no --mcp-server, whose share
+// is the root share's every declared server, so an operator's dispatch
+// approves what it approved before the cap, an overlay's server included.
+func shareMCPApproval(approved []string, rec authority.Record) (held, withheld []string) {
+	if rec.HoldsAllMCPServers() || rec.MCPServersSource == authority.LayerRootShare {
+		return approved, nil
+	}
+	in := map[string]bool{}
+	for _, n := range rec.MCPServers {
+		in[n] = true
+	}
+	for _, n := range approved {
+		if in[n] {
+			held = append(held, n)
+		} else {
+			withheld = append(withheld, n)
+		}
+	}
+	return held, withheld
 }
 
 // mcpApprovalList is the launch settings document's enabledMcpjsonServers

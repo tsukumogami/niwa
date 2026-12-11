@@ -247,6 +247,16 @@ and at most 64 of them; each name left out gets a warning. The approval is
 sent whether or not `trust_instances` is on. niwa records no servers for a
 review instance, so a review launch carries no approval.
 
+The dispatch's share caps that list. A dispatch with no dispatcher and no
+`--mcp-server` approves every recorded name, as above. A dispatch given
+`--mcp-server`, or one dispatched by a session whose share holds fewer
+servers, approves only the servers its share holds, and the launch lists
+every other recorded name under `disabledMcpjsonServers`, so the worker
+neither approves nor starts them even where the instance's settings files
+approve them. A child naming a server its dispatcher doesn't hold is refused
+before anything is created. See
+[Narrowing the tool servers](authority-grants.md#narrowing-the-tool-servers).
+
 **Ephemeral sessions** started at the workspace root don't get the servers.
 The session's project is the workspace root, not the instance niwa provisions
 for it, and Claude Code reads MCP config once, at startup, so the instance's

@@ -18,6 +18,8 @@ func checkTestRecord() Record {
 		GrantCeilingSource: LayerWorkspace,
 		MayDispatch:        true,
 		DispatchSource:     LayerDispatcher,
+		MCPServers:         []string{"s1"},
+		MCPServersSource:   LayerDispatcher,
 		Grant: []GrantEntry{
 			{Authority: MergePR, Sources: []Source{RoleSource("coordinator")}},
 			{Authority: CloseIssue, Sources: []Source{SourceDispatch, RoleSource("coordinator")}},
@@ -34,11 +36,11 @@ func TestCheckDocKeys(t *testing.T) {
 		keys []string
 	}{
 		{"bound", CheckBound(BindingMapping, checkTestRecord(), parent, []string{"merge-pr"}),
-			[]string{"schema", "state", "binding", "dispatch_id", "parent", "grant", "level", "level_source", "grant_ceiling_source", "dispatch", "dispatch_source", "points"}},
+			[]string{"schema", "state", "binding", "dispatch_id", "parent", "grant", "level", "level_source", "grant_ceiling_source", "dispatch", "dispatch_source", "mcp_servers", "mcp_servers_source", "points"}},
 		{"bound, no parent, no points", CheckBound(BindingMapping, checkTestRecord(), nil, nil),
-			[]string{"schema", "state", "binding", "dispatch_id", "grant", "level", "level_source", "grant_ceiling_source", "dispatch", "dispatch_source", "points"}},
+			[]string{"schema", "state", "binding", "dispatch_id", "grant", "level", "level_source", "grant_ceiling_source", "dispatch", "dispatch_source", "mcp_servers", "mcp_servers_source", "points"}},
 		{"bound, with session", withSession(CheckBound(BindingMapping, checkTestRecord(), parent, []string{"merge-pr"})),
-			[]string{"schema", "state", "binding", "dispatch_id", "session", "parent", "grant", "level", "level_source", "grant_ceiling_source", "dispatch", "dispatch_source", "points"}},
+			[]string{"schema", "state", "binding", "dispatch_id", "session", "parent", "grant", "level", "level_source", "grant_ceiling_source", "dispatch", "dispatch_source", "mcp_servers", "mcp_servers_source", "points"}},
 		{"record-unusable", CheckRecordUnusable("3c803591-4c01-486f-a927-f96ec399d6a7", ReasonRecordMissing, nil),
 			[]string{"schema", "state", "reason", "dispatch_id", "grant"}},
 		{"record-unusable, with session and points", withSession(CheckRecordUnusable("3c803591-4c01-486f-a927-f96ec399d6a7", ReasonRecordMissing, []string{"merge-pr"})),
@@ -89,6 +91,7 @@ func TestCheckBoundGrantAndText(t *testing.T) {
 		"grant: merge-pr (role coordinator), close-issue (dispatch, role coordinator)\n" +
 		"level: autonomous from workspace\n" +
 		"dispatch: allowed from dispatcher\n" +
+		"tool servers: s1 from dispatcher\n" +
 		"point merge-pr: decider session, author exclusion off (workspace)\n"
 	if got := d.Text(); got != text {
 		t.Errorf("text =\n%s\nwant\n%s", got, text)
@@ -184,7 +187,8 @@ func TestCheckTextDispatcherLine(t *testing.T) {
 	head := "session: bound to dispatch 3c803591-4c01-486f-a927-f96ec399d6a7 (mapping)\n" +
 		"grant: merge-pr (role coordinator), close-issue (dispatch, role coordinator)\n" +
 		"level: autonomous from workspace\n" +
-		"dispatch: allowed from dispatcher\n"
+		"dispatch: allowed from dispatcher\n" +
+		"tool servers: s1 from dispatcher\n"
 	point := "point merge-pr: decider session, author exclusion off (workspace)\n"
 	yes := true
 	for _, tc := range []struct {

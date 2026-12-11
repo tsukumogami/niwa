@@ -710,8 +710,8 @@ func plantConventionOverlay(t *testing.T, name, body string) {
 // expected document for a request mixing --grant, --role and an
 // overlay-narrowed ceiling.
 func TestDispatchAuthority_WholeRecord(t *testing.T) {
-	_, f := authorityWorkspace(t, r8aExample+"\n[authority.roles.reviewer]\nauthorities = [\"merge-pr\"]\n", "")
-	conventionOverlay(t, "test-ws", "[authority]\nceiling = [\"merge-pr\", \"close-issue\"]\n", "")
+	_, f := authorityWorkspace(t, r8aExample+"\n[authority.roles.reviewer]\nauthorities = [\"merge-pr\"]\n\n[mcp.servers.zeta]\ncommand = \"zeta-mcp\"\n", "")
+	conventionOverlay(t, "test-ws", "[authority]\nceiling = [\"merge-pr\", \"close-issue\"]\n\n[mcp.servers.alpha]\ncommand = \"alpha-mcp\"\n", "")
 	dispatchGrants = []string{"close-issue"}
 	dispatchRoles = []string{"reviewer"}
 	if _, stderr, err := runDispatchCmd(t, "do a thing"); err != nil {
@@ -759,6 +759,11 @@ func TestDispatchAuthority_WholeRecord(t *testing.T) {
   "unknown_grant": [],
   "dispatch": "allowed",
   "dispatch_source": "root-share",
+  "mcp_servers": [
+    "alpha",
+    "zeta"
+  ],
+  "mcp_servers_source": "root-share",
   "root_share": {
     "applied_by": "dispatch",
     "source": "default",

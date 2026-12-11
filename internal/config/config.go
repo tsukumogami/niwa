@@ -637,6 +637,13 @@ const CrossSessionInboundKey = "crossSessionInbound"
 // strings: anything else makes Claude Code reject the whole settings file.
 const EnabledMcpjsonServersKey = "enabledMcpjsonServers"
 
+// DisabledMcpjsonServersKey is the Claude Code settings key that lists the
+// servers from a project .mcp.json a session must not start, even where
+// another settings file approves them. niwa writes it only into a dispatch's
+// launch settings document, naming the instance's servers the dispatch's
+// share leaves out, so a child never starts a server its dispatcher lacks.
+const DisabledMcpjsonServersKey = "disabledMcpjsonServers"
+
 // KeepAliveOnDispatchKey is the settings key a downstream [claude.settings]
 // uses to decide dispatch keep-alive for its own instances. Unlike
 // RemoteControlAtStartupKey it is a niwa-defined key, not a Claude Code one --

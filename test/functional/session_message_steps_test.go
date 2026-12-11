@@ -473,6 +473,57 @@ func theLaunchedClaudeSettingsApprovesMCPServers(ctx context.Context, csv string
 	return nil
 }
 
+// theLaunchedClaudeSettingsDisablesMCPServers asserts the launch settings
+// document's disabledMcpjsonServers is exactly csv, in order: the servers the
+// dispatch's share leaves out.
+func theLaunchedClaudeSettingsDisablesMCPServers(ctx context.Context, csv string) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	v, present, err := launchedClaudeSettingsKey(s, "disabledMcpjsonServers")
+	if err != nil {
+		return err
+	}
+	if !present {
+		doc, _, _ := launchedClaudeSettingsDocument(s)
+		return fmt.Errorf("the launch settings document has no disabledMcpjsonServers; want %q\ndocument: %s", csv, doc)
+	}
+	items, ok := v.([]any)
+	if !ok {
+		return fmt.Errorf("disabledMcpjsonServers = %v; want a JSON array", v)
+	}
+	got := make([]string, 0, len(items))
+	for _, it := range items {
+		name, ok := it.(string)
+		if !ok {
+			return fmt.Errorf("disabledMcpjsonServers holds %v; want strings only", it)
+		}
+		got = append(got, name)
+	}
+	if strings.Join(got, ",") != csv {
+		return fmt.Errorf("disabledMcpjsonServers = %q; want %q", got, csv)
+	}
+	return nil
+}
+
+// theLaunchedClaudeSettingsDisablesNoMCPServer asserts the launch disables
+// no server.
+func theLaunchedClaudeSettingsDisablesNoMCPServer(ctx context.Context) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	v, present, err := launchedClaudeSettingsKey(s, "disabledMcpjsonServers")
+	if err != nil {
+		return err
+	}
+	if present {
+		return fmt.Errorf("the launch disables MCP servers %v; want none", v)
+	}
+	return nil
+}
+
 // theLaunchedClaudePromptIs asserts the prompt reached the worker as the single
 // element right after the `--` separator, and that nothing follows it.
 func theLaunchedClaudePromptIs(ctx context.Context, want string) error {
@@ -1196,6 +1247,8 @@ func registerSessionMessageSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the launched claude settings document has no crossSessionInbound$`, theLaunchedClaudeSettingsHasNoCrossSessionInbound)
 	ctx.Step(`^the launched claude settings document has remoteControlAtStartup true$`, theLaunchedClaudeSettingsHasRemoteControlAtStartup)
 	ctx.Step(`^the launched claude settings document approves MCP servers "([^"]*)"$`, theLaunchedClaudeSettingsApprovesMCPServers)
+	ctx.Step(`^the launched claude settings document disables MCP servers "([^"]*)"$`, theLaunchedClaudeSettingsDisablesMCPServers)
+	ctx.Step(`^the launched claude settings document disables no MCP server$`, theLaunchedClaudeSettingsDisablesNoMCPServer)
 	ctx.Step(`^the launched claude prompt is "([^"]*)"$`, theLaunchedClaudePromptIs)
 
 	// The one-time notice marker.

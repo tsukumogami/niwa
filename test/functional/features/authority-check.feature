@@ -49,6 +49,8 @@ Feature: niwa authority check tells a dispatched session from any other session 
         "grant_ceiling_source": "workspace",
         "dispatch": "allowed",
         "dispatch_source": "root-share",
+        "mcp_servers": [],
+        "mcp_servers_source": "root-share",
         "points": [
           {
             "point": "merge-pr",

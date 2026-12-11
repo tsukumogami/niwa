@@ -48,7 +48,11 @@ const goldenV1 = `{
   ],
   "unknown_grant": [],
   "dispatch": "allowed",
-  "dispatch_source": "dispatcher"
+  "dispatch_source": "dispatcher",
+  "mcp_servers": [
+    "github"
+  ],
+  "mcp_servers_source": "dispatcher"
 }`
 
 // goldenNewer is what a v1 reader prints for a record a later schema wrote.
@@ -70,7 +74,9 @@ const goldenNewer = `{
   "grant": [],
   "unknown_grant": [],
   "dispatch": "withheld",
-  "dispatch_source": "newer-version"
+  "dispatch_source": "newer-version",
+  "mcp_servers": [],
+  "mcp_servers_source": "newer-version"
 }`
 
 func goldenRecord() Record {
@@ -92,9 +98,11 @@ func goldenRecord() Record {
 			{Authority: MergePR, Sources: []Source{"role:coordinator"}},
 			{Authority: CloseIssue, Sources: []Source{"dispatch", "role:coordinator"}},
 		},
-		UnknownGrant:   []RawGrantEntry{},
-		MayDispatch:    true,
-		DispatchSource: LayerDispatcher,
+		UnknownGrant:     []RawGrantEntry{},
+		MayDispatch:      true,
+		DispatchSource:   LayerDispatcher,
+		MCPServers:       []string{"github"},
+		MCPServersSource: LayerDispatcher,
 	}
 }
 
@@ -251,6 +259,7 @@ func TestParseRecord_NewerVersion(t *testing.T) {
 				GrantCeiling: []Authority{}, GrantCeilingSource: LayerNewerVersion,
 				Roles: []string{}, Grant: []GrantEntry{}, UnknownGrant: []RawGrantEntry{},
 				DispatchSource: LayerNewerVersion,
+				MCPServers:     []string{}, MCPServersSource: LayerNewerVersion,
 			}
 			if !reflect.DeepEqual(r, want) {
 				t.Errorf("record =\n%+v\nwant\n%+v", r, want)

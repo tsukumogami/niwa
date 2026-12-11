@@ -71,6 +71,8 @@ const goldenCheckBound = `{
   "grant_ceiling_source": "workspace",
   "dispatch": "allowed",
   "dispatch_source": "root-share",
+  "mcp_servers": [],
+  "mcp_servers_source": "root-share",
   "points": [
     {
       "point": "merge-pr",
@@ -339,7 +341,8 @@ func TestCheckPlainText(t *testing.T) {
 	boundHead := "session: bound to dispatch " + showDispatchA + " (mapping)\n" +
 		"grant: merge-pr (dispatch)\n" +
 		"level: autonomous from workspace\n" +
-		"dispatch: allowed from root-share\n"
+		"dispatch: allowed from root-share\n" +
+		"tool servers: none from root-share\n"
 	want := boundHead + "point merge-pr: decider session, author exclusion off (workspace)\n"
 	if r.stdout != want {
 		t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
@@ -711,6 +714,7 @@ func TestCheckNamesTheDispatcherSession(t *testing.T) {
 				"grant: merge-pr (dispatch)\n" +
 				"level: autonomous from workspace\n" +
 				"dispatch: allowed from root-share\n" +
+				"tool servers: none from root-share\n" +
 				"dispatcher: session " + parentName + "\n"
 			if r.stdout != want {
 				t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)

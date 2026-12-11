@@ -391,6 +391,60 @@ reads as allowed, since every session could dispatch then, with source
 `unrecorded`, so `show` prints `dispatch: allowed from unrecorded` and a
 reader never has to guess.
 
+### Narrowing the tool servers
+
+A session's share also names the tool servers it may approve and start: the
+servers the workspace declares under `[mcp.servers]`, in the base config or
+the overlay (see [File distribution](file-distribution.md) for how they reach
+an instance). With no dispatcher and no flag, a dispatch holds every declared
+server. `--mcp-server` narrows that to the servers it names, repeatable, and
+a comma list splits:
+
+```bash
+niwa dispatch "triage the docs issues" --name docs-1 --mcp-server github
+```
+
+The child's record then reads `"mcp_servers": ["github"]` with
+`"mcp_servers_source": "flag"`, and `show` and `check` print `tool servers:
+github from flag`. Its launch settings document approves only `github` in
+`enabledMcpjsonServers` and lists every other server the instance approves in
+`disabledMcpjsonServers`, so the worker neither approves nor starts them,
+even where the instance's own settings approve them. A name the workspace
+doesn't declare is refused before anything is created.
+
+Under a dispatcher the cap works the way the grant cap does, refusing rather
+than trimming. The dispatcher is found the same three ways: from inside its
+instance, through the calling session's mapping at the workspace root, and
+through `--parent-from`.
+
+- A child naming a server its dispatcher's share doesn't hold is refused
+  before anything is created, and again at the late re-check, naming the
+  share:
+
+  ```text
+  niwa: error: tool server s2 (requested by --mcp-server) is outside the dispatcher's share: the dispatcher's share holds the tool servers s1 (dispatch 3c803591-4c01-486f-a927-f96ec399d6a7)
+  ```
+
+- A child naming no server holds its dispatcher's servers, with source
+  `dispatcher`, and its launch approves those and disables the rest.
+- A dispatcher whose record is missing, can't be used or is in a later schema
+  version, or a calling session that can't be identified, isn't refused. It
+  passes on no server, so the child's launch approves none and disables every
+  one the instance approves.
+- A dispatch with no dispatcher holds every declared server, with source
+  `root-share`, and its launch approves what the instance approves, as before
+  the share named servers. The same goes for every session `niwa watch`
+  starts.
+
+So a child never approves or starts a server its dispatcher doesn't hold.
+
+A record written before niwa recorded this share has no `mcp_servers` key. It
+caps nothing, since every session got every server then: it reads with source
+`unrecorded`, `show` prints `tool servers: every declared server from
+unrecorded`, and a child of that session holds every declared server. A Codex
+worker gets no project tool servers from niwa, so its share is recorded but
+there's nothing in its launch to narrow.
+
 ### Callers that build a dispatch command
 
 Dispatch refuses a flag it doesn't know, so an older niwa refuses
@@ -566,7 +620,9 @@ dispatched from it beyond the grant ceiling.
   ],
   "unknown_grant": [],
   "dispatch": "allowed",
-  "dispatch_source": "root-share"
+  "dispatch_source": "root-share",
+  "mcp_servers": ["github"],
+  "mcp_servers_source": "flag"
 }
 ```
 
@@ -586,12 +642,14 @@ dispatched from it beyond the grant ceiling.
 | `grant` | each held authority with every source it came from: `dispatch` for `--grant`, `role:<name>` for a role, `root-share:workspace` or `root-share:default` for a review `niwa watch` started, `dispatch` first |
 | `unknown_grant` | entries this niwa can't hold, same shape, never held |
 | `dispatch`, `dispatch_source` | whether the session may dispatch further, `allowed` or `withheld`, and where that came from: `flag` (`--no-dispatch`), `dispatcher`, `root-share`, or `unrecorded` for a record written before the key existed, which reads as `allowed` (see [Leaving out dispatching](#leaving-out-dispatching)) |
+| `mcp_servers`, `mcp_servers_source` | the tool servers from `[mcp.servers]` the session holds, in name order, and where they came from: `flag` (`--mcp-server`), `dispatcher`, or `root-share`. A record written before the key existed has no `mcp_servers` and source `unrecorded`, and caps nothing (see [Narrowing the tool servers](#narrowing-the-tool-servers)) |
 | `root_share` | present only when the root share applied: `{"applied_by", "source", "level", "grant"}`, with `applied_by` `watch` or `dispatch`, `source` `workspace` (declared in `[authority.root]`) or `default` (the ceilings), and the root share's level and grant when the record was written |
 
-A reader also reports `newer-version` as all four sources (`level_source`,
-`level_ceiling_source`, `grant_ceiling_source` and `dispatch_source`) for a
-record written in a later schema version (see [Versions](#versions)), with
-`dispatch` read as `withheld`; dispatch never records it.
+A reader also reports `newer-version` as all five sources (`level_source`,
+`level_ceiling_source`, `grant_ceiling_source`, `dispatch_source` and
+`mcp_servers_source`) for a record written in a later schema version (see
+[Versions](#versions)), with `dispatch` read as `withheld` and `mcp_servers`
+as empty; dispatch never records it.
 
 `parent_session_source`, `principal` and `root_share` are advisory: no gate
 reads them. A record written before niwa added them, or one whose value has
@@ -784,6 +842,10 @@ session it's decided as `decide` decides it. The answer is one
   "grant_ceiling_source": "workspace",
   "dispatch": "allowed",
   "dispatch_source": "dispatcher",
+  "mcp_servers": [
+    "github"
+  ],
+  "mcp_servers_source": "dispatcher",
   "points": [
     {
       "point": "merge-pr",
@@ -799,7 +861,7 @@ session it's decided as `decide` decides it. The answer is one
 
 | State | Meaning | Carries |
 |-------|---------|---------|
-| `bound` | the dispatch's own session, with a usable record | `binding`, `dispatch_id`, `session`, `parent` when the record names a dispatching session (see [The dispatcher seat](#the-dispatcher-seat)), `grant`, `level`, `level_source`, `grant_ceiling_source`, `dispatch`, `dispatch_source`, `points` |
+| `bound` | the dispatch's own session, with a usable record | `binding`, `dispatch_id`, `session`, `parent` when the record names a dispatching session (see [The dispatcher seat](#the-dispatcher-seat)), `grant`, `level`, `level_source`, `grant_ceiling_source`, `dispatch`, `dispatch_source`, `mcp_servers` (left out for a record that caps no server), `mcp_servers_source`, `points` |
 | `record-unusable` | the dispatch's own session, but its record is missing (`record-missing`), can't be read or used (`record-malformed`) or names another dispatch (`record-other-dispatch`) | `reason`, `dispatch_id`, `session`, an empty `grant`, `points` when `--point` was given |
 | `not-dispatched` | any other session: no mapping (`no-mapping`), a mapping dispatch didn't write (`hook-mapping`), or one for another instance (`other-instance`) | `reason`, `session`, an empty `grant`, `points` when `--point` was given |
 
@@ -807,7 +869,8 @@ session it's decided as `decide` decides it. The answer is one
 instance niwa resolved it to (the base name of its path). It echoes the
 request. It doesn't prove who is asking, and it isn't the author of anything.
 `level`, `level_source`, `grant_ceiling_source`, `dispatch`,
-`dispatch_source` and `parent` stay bound-only,
+`dispatch_source`, `mcp_servers`, `mcp_servers_source` and `parent` stay
+bound-only,
 so nothing reads a non-bound answer as if it came from a record.
 
 A session is bound when the instance's record names the dispatch that one of

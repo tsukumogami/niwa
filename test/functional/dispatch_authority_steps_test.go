@@ -92,6 +92,20 @@ authorities = ["close-issue"]
 level = "supervised"
 grant = ["close-issue"]
 `,
+	// coordinator-lands with two tool servers declared, s1 and s2.
+	"two-servers": `[authority]
+level = "autonomous"
+ceiling = ["merge-pr", "close-issue", "cut-release"]
+
+[authority.roles.coordinator]
+authorities = ["merge-pr", "close-issue"]
+
+[mcp.servers.s1]
+command = "s1-mcp"
+
+[mcp.servers.s2]
+command = "s2-mcp"
+`,
 	"empty-ceiling": `[authority]
 ceiling = []
 `,
