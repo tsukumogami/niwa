@@ -128,15 +128,32 @@ func filterMCPServerNames(names []string) (kept, dropped []string) {
 	return kept, dropped
 }
 
+// shareCapsMCPServers reports whether the record's share caps the tool
+// servers its launch approves. Two shares don't: one written before the
+// share recorded servers, and a dispatch with no dispatcher that named no
+// --mcp-server, whose share is the root share's every declared server. Every
+// other share (a flag's, a dispatcher's) caps them, and its launch must
+// disable every server the instance approves that the share doesn't hold.
+func shareCapsMCPServers(rec authority.Record) bool {
+	return !rec.HoldsAllMCPServers() && rec.MCPServersSource != authority.LayerRootShare
+}
+
+// cappedUnreadableStateError refuses a dispatch whose share caps its tool
+// servers when the instance state, the one list of the servers the instance
+// approves, can't be read. It names the state file and the cap, so it reads
+// apart from the cap's refusal of a server outside the dispatcher's share.
+func cappedUnreadableStateError(statePath string, stateErr error, rec authority.Record) error {
+	return fmt.Errorf("niwa: error: could not read %s (%v); this dispatch's share caps its tool servers (%s from %s), and without the servers the instance approves the launch can't disable the ones the share withholds, so the capped dispatch is refused",
+		statePath, stateErr, authority.MCPServersText(rec), rec.MCPServersSource)
+}
+
 // shareMCPApproval splits the instance's approved servers by the record's
 // share: held are the ones the session holds, in their recorded order, and
-// withheld the rest. Two shares leave the approval as the instance records
-// it: one that caps no server (written before the share recorded servers),
-// and a dispatch with no dispatcher that named no --mcp-server, whose share
-// is the root share's every declared server, so an operator's dispatch
+// withheld the rest. A share that caps nothing (shareCapsMCPServers) leaves
+// the approval as the instance records it, so an operator's dispatch
 // approves what it approved before the cap, an overlay's server included.
 func shareMCPApproval(approved []string, rec authority.Record) (held, withheld []string) {
-	if rec.HoldsAllMCPServers() || rec.MCPServersSource == authority.LayerRootShare {
+	if !shareCapsMCPServers(rec) {
 		return approved, nil
 	}
 	in := map[string]bool{}

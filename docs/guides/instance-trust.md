@@ -254,7 +254,10 @@ servers, approves only the servers its share holds, and the launch lists
 every other recorded name under `disabledMcpjsonServers`, so the worker
 neither approves nor starts them even where the instance's settings files
 approve them. A child naming a server its dispatcher doesn't hold is refused
-before anything is created. See
+before anything is created. When `.niwa/instance.json` can't be read at
+launch, a dispatch with no dispatcher and no `--mcp-server` warns and goes on
+with no approval, while a capped one is refused and its instance removed,
+since its launch couldn't disable the withheld servers. See
 [Narrowing the tool servers](authority-grants.md#narrowing-the-tool-servers).
 
 **Ephemeral sessions** started at the workspace root don't get the servers.

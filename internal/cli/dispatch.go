@@ -1163,10 +1163,20 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// trust: the worker's project is the instance root, whose .mcp.json niwa
 	// wrote. enableAllProjectMcpServers is never sent.
 	if spec.Flags.Settings != "" {
-		if stateErr != nil {
+		statePath := filepath.Join(instancePath, workspace.StateDir, workspace.StateFile)
+		switch {
+		case stateErr != nil && shareCapsMCPServers(authRecord):
+			// A capped share disables every server the instance approves
+			// that it doesn't hold, and only the state lists those: some
+			// may come from outside [mcp.servers]. Without it the launch
+			// can't disable them, so the instance's own settings could
+			// approve one the share withholds. The dispatch is refused and
+			// the rollback armed at (7) removes the instance.
+			return cappedUnreadableStateError(statePath, stateErr, authRecord)
+		case stateErr != nil:
 			fmt.Fprintf(cmd.ErrOrStderr(), "niwa dispatch: warning: could not read %s (%v); the worker's MCP servers are not approved at launch and may prompt for approval\n",
-				filepath.Join(instancePath, workspace.StateDir, workspace.StateFile), stateErr)
-		} else {
+				statePath, stateErr)
+		default:
 			// The record's share caps the list: a server the session doesn't
 			// hold is left out and disabled, so the worker neither approves
 			// nor starts it even where the instance's own settings approve it.
