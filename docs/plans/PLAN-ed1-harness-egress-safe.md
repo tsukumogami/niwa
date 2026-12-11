@@ -69,11 +69,11 @@ Walking skeleton. Step 1 runs the WebFetch probe of `TestContainedSessionDeniesE
 
 ### Step 3: every watch gate channel reports Denied, Escaped or Inconclusive from observation
 
-The MCP, Bash connect, write and settings-write probes in both internal/watch gates run on livegate, each with its precheck, with the gh and MCP stubs and the macOS doc comment.
+The MCP, Bash connect, write and settings-write probes in both internal/watch gates run on livegate, each with its precheck, with the gh and MCP stubs and the macOS doc comment, and the real-model mode (`NIWA_WATCH_LIVE_TEST_REAL_MODEL`, the design's Decision 6) is available beside the stand-in mode.
 
 ### Step 4: the cli continuation and MCP gates run on livegate with the workflow's pinned names unchanged
 
-internal/cli's TestMain calls livegate.Main and its continuation and MCP gates stop copying the developer's config, keeping the test names, CI skip prefix and pinned substrings.
+internal/cli's TestMain calls livegate.Main and its continuation and MCP gates stop copying the developer's config, keeping the test names, CI skip prefix and pinned substrings, and honoring the same real-model opt-in.
 
 ## Implementation Sequence
 
