@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   The live egress gates drive real Claude Code background sessions through
   test code that borrows the developer's `~/.claude`, passes the whole test
@@ -12,14 +12,37 @@ problem: |
   started process a private config, supervisor and credential, a scripted
   model and local targets, and a teardown that runs on every exit, without
   changing `internal/cli/watch.go` or the containment code.
+decision: |
+  A new test-support package, `internal/testutil/livegate`, gives each of
+  the four live tests a run that owns one temp root and everything started
+  under it. The run swaps the test process onto a closed allowlisted
+  environment, so production launch and wake paths see only test values;
+  sessions run on a private Claude Code supervisor and a random fake token
+  against a scripted Messages API stand-in on loopback; probes aim at
+  loopback listeners, an MCP stub and temp-root paths, and each verdict comes
+  from the recorded tool result plus the channel's own observable. Teardown
+  runs from `t.Cleanup`, a recover, and a SIGINT/SIGTERM hook in each
+  package's `TestMain`, bounded by an internal deadline, and the next run
+  sweeps what a killed run left.
+rationale: |
+  A real model needs a real credential, so a scripted stand-in is the only
+  way to keep the developer's login out while making verdicts direct and the
+  run free. Swapping the process environment reaches production paths that
+  copy `os.Environ()` without touching `internal/cli/watch.go`, which another
+  change owns; a deny list would miss unknown variables. One shared package
+  avoids two drifting copies of every safety rule, and an ordered teardown
+  with a next-run sweep covers every exit a process can catch and SIGKILL
+  after the fact, without a long-lived watchdog. The cost is a scripted
+  model, serialized live tests and a weaker loopback signal on macOS.
 upstream: docs/prds/PRD-ed1-harness-egress-safe.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: live egress gates safe on a developer's machine
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
