@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/user"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -199,21 +201,38 @@ type callerSession struct {
 	Var      string
 	RecordID string
 	Marker   string
+	// RecordDir is the record variable's raw value, "" when it is unset.
+	// RecordElsewhere says it names a directory outside the agent's own
+	// record root (callerRecordsRoot), so its record was not read: the
+	// variable is the caller's to set, and a record it wrote itself names
+	// whatever session it likes. RecordsRoot is that root, "" when it
+	// can't be found.
+	RecordDir       string
+	RecordElsewhere bool
+	RecordsRoot     string
 
-	varName string // the spec's session variable, for the stripped reason
+	varName    string // the spec's session variable, for the stripped reason
+	recordName string // the spec's record variable, for the unverified reason
 }
 
 // readCallerSession reads the calling session once, at (2e). A record that
-// is missing, unsafe to read or names no session leaves RecordID empty; it
-// never fails the dispatch, since a caller with no session either has none
-// (a plain terminal) or is stripped, and both are decided from what is here.
+// is missing, unsafe to read, outside the agent's record root or names no
+// session leaves RecordID empty; it never fails the dispatch, since a caller
+// with no session either has none (a plain terminal) or is stripped, and
+// both are decided from what is here.
 func readCallerSession(spec agentplan.LaunchSpec, getenv func(string) string) callerSession {
 	l := spec.Lineage
-	c := callerSession{Var: parentSessionVar(spec, getenv), varName: l.ParentSessionEnv}
+	c := callerSession{Var: parentSessionVar(spec, getenv), varName: l.ParentSessionEnv, recordName: l.SessionRecordEnv}
 	if l.SessionRecordEnv != "" {
 		if dir := getenv(l.SessionRecordEnv); dir != "" {
 			c.Marker = l.SessionRecordEnv
-			c.RecordID = readCallerRecordID(dir, spec.Records)
+			c.RecordDir = dir
+			c.RecordsRoot = callerRecordsRoot(spec.Records)
+			if inRecordsRoot(dir, c.RecordsRoot, spec.Records.Depth) {
+				c.RecordID = readCallerRecordID(dir, spec.Records)
+			} else {
+				c.RecordElsewhere = true
+			}
 		}
 	}
 	for _, name := range l.SessionMarkerEnv {
@@ -245,8 +264,77 @@ func (c callerSession) Stripped() bool {
 
 // strippedReason says why a stripped caller holds none, for the refusal.
 func (c callerSession) strippedReason() string {
-	return fmt.Sprintf("this runs in an agent session (%s is set) but no calling session resolves (%s is unset or names no session, and no session record names one); set %s to this session's id, or run it from a terminal outside any agent session",
-		c.Marker, c.varName, c.varName)
+	if c.RecordElsewhere {
+		return c.recordElsewhereReason()
+	}
+	return fmt.Sprintf("this runs in an agent session (%s is set) but no calling session resolves (%s is unset or names no session, and no session record names one); %s",
+		c.Marker, c.varName, callerWayOut)
+}
+
+// recordElsewhereReason says why a record outside the agent's record root
+// wasn't read.
+func (c callerSession) recordElsewhereReason() string {
+	if c.RecordsRoot == "" {
+		return fmt.Sprintf("this runs in an agent session (%s is set) and niwa can't find the agent's session record root to check it against; %s",
+			c.recordName, callerWayOut)
+	}
+	return fmt.Sprintf("this runs in an agent session, and %s names %s, which isn't a session record directory under %s, so the session record there isn't read; %s",
+		c.recordName, strconv.Quote(c.RecordDir), c.RecordsRoot, callerWayOut)
+}
+
+// callerWayOut is what every refusal for a caller that holds none says to
+// do instead. The chat a person runs at the workspace root is the common
+// case: niwa dispatch didn't start it, so nothing niwa can verify says what
+// it holds.
+const callerWayOut = "a session niwa dispatch didn't start, such as an interactive chat at the workspace root, holds no named authority to pass on; to dispatch a worker that holds one, run niwa dispatch with --role or --grant from a terminal outside any agent session"
+
+// callerRecordsHome is the home directory the caller's record root is under.
+// It comes from the user database, not from $HOME: the caller sets its own
+// environment, and a $HOME it chose would make any directory it owns the
+// record root. Tests replace it.
+var callerRecordsHome = func() string {
+	u, err := user.Current()
+	if err != nil {
+		return ""
+	}
+	return u.HomeDir
+}
+
+// callerRecordsRoot is the directory the agent keeps its session records in,
+// under callerRecordsHome, or "" when the agent declares none or the home
+// can't be found. The agent's relocation variable (HomeEnv) isn't read, for
+// the same reason $HOME isn't.
+func callerRecordsRoot(r agentplan.SessionRecords) string {
+	home := callerRecordsHome()
+	if home == "" || !filepath.IsAbs(home) || len(r.HomePath) == 0 {
+		return ""
+	}
+	return filepath.Join(append([]string{home}, r.HomePath...)...)
+}
+
+// inRecordsRoot reports whether dir is a record directory depth levels
+// directly below root (one level when depth is unset), compared by file
+// identity so a symlinked home still matches. An empty root matches nothing.
+func inRecordsRoot(dir, root string, depth int) bool {
+	if root == "" || !filepath.IsAbs(dir) {
+		return false
+	}
+	if depth < 1 {
+		depth = 1
+	}
+	parent := filepath.Clean(dir)
+	for i := 0; i < depth; i++ {
+		parent = filepath.Dir(parent)
+	}
+	a, err := os.Stat(parent)
+	if err != nil {
+		return false
+	}
+	b, err := os.Stat(root)
+	if err != nil {
+		return false
+	}
+	return os.SameFile(a, b)
 }
 
 // maxCallerRecordBytes caps the caller's session record read. A session's

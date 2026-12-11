@@ -38,10 +38,27 @@ func plainTerminalEnv(t *testing.T) {
 	}
 }
 
-// callerRecordDir writes the session record a running session's record
-// directory holds, naming sessionID started in cwd, laid out as the launch
-// spec's Records declare it, and returns the directory.
-func callerRecordDir(t *testing.T, sessionID, cwd string) string {
+// callerRecordsHomeOwner is the test that set callerRecordsHome, so the
+// records a test writes all land under one home.
+var callerRecordsHomeOwner *testing.T
+
+// testCallerRecordsRoot points callerRecordsHome at a home of the test's own,
+// once per test, and returns the agent's record root under it.
+func testCallerRecordsRoot(t *testing.T) string {
+	t.Helper()
+	if callerRecordsHomeOwner != t {
+		home := t.TempDir()
+		prev, prevOwner := callerRecordsHome, callerRecordsHomeOwner
+		callerRecordsHome = func() string { return home }
+		callerRecordsHomeOwner = t
+		t.Cleanup(func() { callerRecordsHome, callerRecordsHomeOwner = prev, prevOwner })
+	}
+	return callerRecordsRoot(claudeLaunchSpec().Records)
+}
+
+// writeCallerRecord writes the session record naming sessionID started in
+// cwd into dir, laid out as the launch spec's Records declare it.
+func writeCallerRecord(t *testing.T, dir, sessionID, cwd string) {
 	t.Helper()
 	r := claudeLaunchSpec().Records
 	doc := map[string]any{}
@@ -51,10 +68,40 @@ func callerRecordDir(t *testing.T, sessionID, cwd string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, r.FileName), b, 0o600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// callerRecordDir writes the session record a running session's record
+// directory holds, naming sessionID started in cwd, in a directory under the
+// agent's own record root, as the agent keeps it, and returns the directory.
+func callerRecordDir(t *testing.T, sessionID, cwd string) string {
+	t.Helper()
+	dir, err := os.MkdirTemp(testCallerRecordsRoot(t), "job-")
+	if err != nil {
+		if mkErr := os.MkdirAll(testCallerRecordsRoot(t), 0o700); mkErr != nil {
+			t.Fatal(mkErr)
+		}
+		if dir, err = os.MkdirTemp(testCallerRecordsRoot(t), "job-"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeCallerRecord(t, dir, sessionID, cwd)
+	return dir
+}
+
+// forgedRecordDir writes a record naming sessionID in a directory the caller
+// owns outside the agent's record root, as a caller forging another
+// session's record would, and returns the directory.
+func forgedRecordDir(t *testing.T, sessionID, cwd string) string {
+	t.Helper()
+	testCallerRecordsRoot(t)
+	dir := t.TempDir()
+	writeCallerRecord(t, dir, sessionID, cwd)
 	return dir
 }
 

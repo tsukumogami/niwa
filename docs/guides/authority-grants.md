@@ -251,15 +251,76 @@ dispatcher is found the way the parent link is:
   dispatch-written session mapping still names was dispatched and lost its
   record, so it passes on nothing too.
 - At the workspace root there's no instance to read, so the dispatcher is the
-  calling session, when the session id variable names a mapping dispatch
-  wrote: that dispatch's record caps the child, and if the record is missing,
-  can't be read or names another dispatch, the child gets nothing. A Codex
+  calling session. Inside an agent session, that session has to be verified
+  first (see [Who is calling](#who-is-calling)), and one that isn't holds
+  the child to none. A verified session's dispatch caps the child, and if
+  its record is missing, can't be read or names another dispatch, the child
+  gets nothing. From a plain terminal, the session id variable, when it
+  names a mapping dispatch wrote, picks the dispatcher the same way. A Codex
   worker inherits its dispatcher's variable, so this may name an ancestor,
   whose grant is at least as wide as the caller's.
-- With neither (a directory in no instance and no such mapping, or an
+- With neither (a plain terminal in no instance with no such mapping, or an
   instance made by `niwa create` that has no record), the dispatch has no
   dispatcher, and the workspace's root share limits it (see [Sessions with
   no parent](#sessions-with-no-parent-the-root-share)).
+
+#### Who is calling
+
+Every value dispatch reads to find its caller comes from the caller's own
+environment, so outside every instance it only trusts a caller in an agent
+session once the values hold together. A command runs in an agent session
+when any of the launch spec's agent variables is set: for Claude Code,
+`CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT` or `CLAUDE_JOB_DIR`. Such a caller is
+verified only when all of these hold:
+
+- `CLAUDE_JOB_DIR` names a directory directly under the agent's own job
+  root, `~/.claude/jobs`. The home comes from the user database, not
+  `$HOME`, so a caller can't move the root.
+- The `state.json` there, a regular file the user owns read without
+  following a symlink, names a session.
+- That session has a mapping `niwa dispatch` wrote.
+- `CLAUDE_CODE_SESSION_ID`, when it's set, names the same session.
+
+A caller that fails any of them holds no named authority and no tool
+server, and is held to `strict`, the same as a caller whose session can't
+be resolved at all. Its child's record has `parent_session_source:
+"stripped"`, and dispatch prints a warning naming which check failed. That
+covers a made-up session id, a `state.json` the caller wrote in a directory
+of its own, and another session's id set in `CLAUDE_CODE_SESSION_ID`.
+
+**Workers dispatched from an interactive chat at the workspace root now get
+no named authority.** No dispatch started that chat, so it has no dispatch
+mapping, and niwa can't tell it apart from a session that names an id it
+doesn't own. A `--role` or `--grant` asked for from there is refused:
+
+```text
+niwa: error: authority merge-pr (requested by --grant) is wider than the dispatcher's grant: the dispatcher holds none: the calling session f6f6f6f6-6666-4666-8666-f6f6f6f6f6f6 wasn't started by niwa dispatch in this workspace (no dispatch-written session mapping names it); a session niwa dispatch didn't start, such as an interactive chat at the workspace root, holds no named authority to pass on; to dispatch a worker that holds one, run niwa dispatch with --role or --grant from a terminal outside any agent session
+```
+
+To dispatch a worker that holds a named authority, run the dispatch yourself
+from a terminal outside any agent session, naming what the worker needs:
+
+```sh
+niwa dispatch --role coordinator "<task>"
+niwa dispatch --grant merge-pr "<task>"
+```
+
+A dispatch from such a chat that asks for no named authority still launches,
+with the warning.
+
+Nothing changes for an operator's own dispatch from a plain terminal, which
+sets none of the agent variables, or for a dispatch from inside an instance,
+which is capped by the instance's record. Session mappings carry nothing new
+either. A session dispatched before this check existed is still verified,
+because its own `state.json` sits under the job root and names it. One whose
+`CLAUDE_JOB_DIR` is unset, or points somewhere else, now holds none, and the
+warning says why.
+
+The check rests on values the same user can set, so it isn't an unforgeable
+binding. A caller that points `CLAUDE_JOB_DIR` at another session's real job
+directory, and sets the session variable to match or leaves it unset, still
+reads as that session. Binding a session to something it can't copy is
+tracked in niwa#770.
 
 A session started by hand inside a dispatched instance runs from that
 instance, so its own dispatches are capped by the instance's record. The
