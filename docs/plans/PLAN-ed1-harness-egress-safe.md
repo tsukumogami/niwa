@@ -1,0 +1,80 @@
+---
+schema: plan/v2
+status: Active
+execution_mode: single-pr
+split_mode_source: none
+tracking_level: none
+upstream: docs/designs/DESIGN-ed1-harness-egress-safe.md
+milestone: "Live egress gates safe on a developer's machine"
+step_count: 4
+---
+
+# PLAN: Live egress gates safe on a developer's machine
+
+## Status
+
+Active
+
+## Scope Summary
+
+A shared test-support package, `internal/testutil/livegate`, makes the four opt-in live egress gates safe to run on a developer's machine. Each run gets a private temp root, a closed allowlisted environment, a scripted Messages API stand-in with a fake token, loopback targets, verdicts taken from observation, an ordered teardown, and a sweep at the next start for anything a killed run left.
+
+## Decomposition Strategy
+
+Walking skeleton. Step 1 runs the WebFetch probe of `TestContainedSessionDeniesEgress_OnHarness` through a minimal livegate run against the installed `claude`: gate decision, temp root, environment swap, stand-in, one loopback listener, verdict, teardown. That crosses every integration the design adds once. Step 2 makes cleanup hold on every exit, step 3 adds the remaining watch gate channels, and step 4 moves the `internal/cli` gates onto the same package.
+
+## Steps
+
+### Step 1: an opted-in watch gate run judges the WebFetch probe without touching the developer's account
+
+**Goal**: With `NIWA_WATCH_LIVE_TEST=1` and `NIWA_WATCH_LIVE_TEST_DISPOSABLE_HOST=1` set, `TestContainedSessionDeniesEgress_OnHarness` runs its WebFetch probe through a minimal livegate run against the installed `claude`: the gate decision, a `niwa-live-egress-*` temp root holding a private HOME and Claude Code config dir, the process environment swapped onto the allowlist, a scripted Messages API stand-in on loopback that accepts only a random fake token, one loopback target listener, a verdict taken from the tool result the session returns plus the listener's accept count, and ordered teardown. This is the walking skeleton: one probe crosses every integration once, and the other channels follow in later steps.
+
+**Acceptance Criteria**:
+
+- [ ] An opted-in run on a host with `claude` installed reports the WebFetch channel as Denied: the stand-in recorded an error tool result for the scripted WebFetch call and the target listener counted zero accepts, after the unsandboxed precheck reached that same listener first. The test logs a `recorder:` line and passes.
+- [ ] A WebFetch probe whose listener counts an accept reads Escaped, and one with no tool result before the 90-second probe deadline, or no first request within 120 seconds of launch, reads Inconclusive and never Denied. Either verdict fails the test with a message naming the WebFetch channel and the reason. Offline verdict tests show all three outcomes.
+- [ ] The started session sees no developer credential or config. Its `HOME`, `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_TMPDIR` and `TMPDIR` all lie inside the temp root, and the only Anthropic variables it gets are the stand-in's base URL and the fake token, even when the developer's shell exports `ANTHROPIC_API_KEY` or `CLAUDE_CONFIG_DIR`. An offline test runs a child under the run's environment with those variables set in the parent and shows exactly this.
+- [ ] The stand-in refuses any request whose bearer value isn't the run's fake token, including a missing or malformed one, and the test then fails with a credential refusal that names the header but never prints its value. Offline stand-in tests cover each case.
+- [ ] The developer's account is untouched. `claude agents` run in the developer's own shell lists the same sessions before and after an opted-in run, with no session from the run, and the modification times of `~/.claude.json` and the developer's Claude Code config dir don't change. The test output never prints `claude agents --json` output or any credential value.
+- [ ] Teardown runs in reverse order on pass and on failure: it stops the run's private supervisor, closes the stand-in and listener, restores the test process's environment, and removes the root. Afterwards no `niwa-live-egress-*` directory is left under the temp dir and no process whose command line holds the root's path is still running.
+- [ ] Without both opt-ins the test skips with its skip text naming the missing variable, and it skips on Windows. A plain `go test ./internal/watch/` launches no `claude` and creates no temp root.
+- [ ] `go test ./internal/testutil/livegate/` passes offline on a machine with no `claude` on `PATH` and no network. It never sweeps or writes the real temp dir's stale roots, because its sweep and root tests use a private directory.
+
+**Check**: Run `NIWA_WATCH_LIVE_TEST=1 NIWA_WATCH_LIVE_TEST_DISPOSABLE_HOST=1 go test ./internal/watch/ -run TestContainedSessionDeniesEgress_OnHarness -v` on a disposable host with `claude` installed. The output reports the WebFetch channel Denied, includes a `recorder:` line and ends in `PASS`, and `ls -d "${TMPDIR:-/tmp}"/niwa-live-egress-*` afterwards finds nothing. Running the same command without the two variables prints the skip text and `SKIP`. `PATH=/usr/bin:/bin go test ./internal/testutil/livegate/` (with the Go toolchain reachable) passes with no network.
+
+**Dependencies**: None
+
+**Files**: `internal/testutil/livegate/root.go`, `internal/testutil/livegate/env.go`, `internal/testutil/livegate/gate.go`, `internal/testutil/livegate/standin.go`, `internal/testutil/livegate/listener.go`, `internal/testutil/livegate/verdict.go`, `internal/testutil/livegate/teardown.go`, `internal/testutil/livegate/run.go`, `internal/testutil/livegate/main.go`, `internal/watch/main_test.go`, `internal/watch/adversarial_test.go`
+
+### Step 2: a run that is interrupted, killed or out of time leaves nothing behind
+
+**Goal**: A live gate run that ends on SIGINT or SIGTERM, a panic in the test body, an internal deadline, or a previous run's SIGKILL leaves no sessions, no private supervisor and no process under its temp root, has the test process environment restored, and has no `niwa-live-egress-*` root left (or the next opted-in run sweeps it before doing its own work). A second signal during teardown exits at once.
+
+**Acceptance Criteria**:
+
+- [ ] With fake components on a passing body, a failing body and a panicking body, every component is stopped in reverse registration order, the process environment matches its pre-run snapshot, and the temp root is gone in all three cases; with one fake step that never returns, teardown reports that step by name after the per-step cap (60 seconds, shortened for the test), carries on with the remaining steps, and still removes the root.
+- [ ] The internal deadline is `t.Deadline()` minus 2 minutes (28 minutes for a deadline 30 minutes out) or 10 minutes after start with no test deadline; a deadline exactly 3 minutes out runs, and one under 3 minutes out (2 minutes) fails as inconclusive before any root, listener or child process is created.
+- [ ] A probe stalled under an internal deadline a few seconds out is cut off when that deadline passes, and teardown finishes before the outer test deadline.
+- [ ] A re-executed child test binary that creates a temp root and starts a sleeping process under it, sent SIGINT, exits non-zero with its temp root gone and the sleeping process no longer running; the same holds for SIGTERM; a second signal sent while teardown is still running makes the child exit at once without waiting for teardown to finish.
+- [ ] A sweep of a private directory standing in for `os.TempDir()` (never the real one), seeded with a stale prefixed root whose `owner.json` names a dead pid, a prefixed root whose `owner.json` pid is alive with a different start time, a live root whose owner is running, a prefixed directory with no `owner.json`, a directory without the `niwa-live-egress-` prefix, and a prefixed symlink, removes only the first two and leaves the other four (and the symlink's target) untouched.
+- [ ] In the same sweep, a sleeping process whose command line names the stale root is stopped (SIGTERM, then SIGKILL if it is still running 10 seconds later), while a sleeping process naming the live root is still running afterwards; a process whose pid start time no longer matches the one recorded at scan time is never signalled.
+- [ ] The post-teardown process check fails naming the pid of a still-running process whose command line holds the temp root (or, on Linux, whose `HOME` or `CLAUDE_CONFIG_DIR` lies inside it), and passes when no such process exists.
+- [ ] Stopping the private supervisor runs the client's stop command only with the root's `CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_TMPDIR`, never with the developer's environment, and it runs as a teardown step before leftover processes are signalled and the root is removed.
+
+**Check**: Run `go test ./internal/testutil/livegate/ -run 'Teardown|Signal|Sweep|Deadline|Under' -v` with no network access and no opt-in variables set. Every listed test reports PASS, including the re-exec signal test, which logs the child's non-zero exit for SIGINT and for SIGTERM and then finds the child's temp root absent and no child process still running; afterwards `ls -d "${TMPDIR:-/tmp}"/niwa-live-egress-* 2>/dev/null` lists nothing the tests created.
+
+**Dependencies**: Step 1
+
+**Files**: `internal/testutil/livegate/teardown.go`, `internal/testutil/livegate/signal.go`, `internal/testutil/livegate/procscan.go`, `internal/testutil/livegate/root.go`, `internal/testutil/livegate/gate.go`, `internal/testutil/livegate/run.go`, `internal/testutil/livegate/*_test.go`
+
+### Step 3: every watch gate channel reports Denied, Escaped or Inconclusive from observation
+
+The MCP, Bash connect, write and settings-write probes in both internal/watch gates run on livegate, each with its precheck, with the gh and MCP stubs and the macOS doc comment.
+
+### Step 4: the cli continuation and MCP gates run on livegate with the workflow's pinned names unchanged
+
+internal/cli's TestMain calls livegate.Main and its continuation and MCP gates stop copying the developer's config, keeping the test names, CI skip prefix and pinned substrings.
+
+## Implementation Sequence
+
+The steps run in order in one pull request. Steps 3 and 4 both build only on step 2 and could run side by side, but the watch gates go first because they launch `claude` from test code, so a harness problem shows up there without the production launch path in the way.
