@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
@@ -145,6 +146,29 @@ func shareCapsMCPServers(rec authority.Record) bool {
 func cappedUnreadableStateError(statePath string, stateErr error, rec authority.Record) error {
 	return fmt.Errorf("niwa: error: could not read %s (%v); this dispatch's share caps its tool servers (%s from %s), and without the servers the instance approves the launch can't disable the ones the share withholds, so the capped dispatch is refused",
 		statePath, stateErr, authority.MCPServersText(rec), rec.MCPServersSource)
+}
+
+// droppedNameReason says why filterMCPServerNames left a name out: the name
+// pattern, or the count limit for a name that matches it.
+func droppedNameReason(name string) string {
+	if mcpServerNamePattern.MatchString(name) {
+		return fmt.Sprintf("a launch list holds at most %d names", maxLaunchMCPServers)
+	}
+	return "name must match " + mcpServerNamePattern.String()
+}
+
+// undisableableWithheldError refuses a capped dispatch when the instance
+// approves servers the share withholds that the launch's disabled list can't
+// carry, since filterMCPServerNames leaves them out. Left out of that list,
+// the instance's own settings could still approve them. It names every such
+// server with its reason, and the cap.
+func undisableableWithheldError(dropped []string, rec authority.Record) error {
+	parts := make([]string, len(dropped))
+	for i, name := range dropped {
+		parts[i] = quoteDroppedName(name) + " (" + droppedNameReason(name) + ")"
+	}
+	return fmt.Errorf("niwa: error: this dispatch's share caps its tool servers (%s from %s), but the launch can't disable the withheld servers %s, so the instance's own settings could approve them; the capped dispatch is refused",
+		authority.MCPServersText(rec), rec.MCPServersSource, strings.Join(parts, ", "))
 }
 
 // shareMCPApproval splits the instance's approved servers by the record's

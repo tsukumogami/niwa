@@ -454,6 +454,21 @@ A dispatch whose share caps nothing (no dispatcher and no flag, or a share
 from before servers were recorded) warns that its servers aren't approved at
 launch and goes on.
 
+The disabled list can only carry names made of letters, digits, `_` and `-`,
+at most 64 characters, and at most 64 of them, the same limits as the
+approval. A withheld server outside those limits can't be disabled, and the
+instance's own settings could still approve it, so a capped dispatch that
+withholds one is refused and its instance removed. The refusal names every
+such server with its reason:
+
+```text
+niwa: error: this dispatch's share caps its tool servers (s1 from flag), but the launch can't disable the withheld servers "bad.name" (name must match ^[A-Za-z0-9_-]{1,64}$), so the instance's own settings could approve them; the capped dispatch is refused
+```
+
+A dispatch whose share caps nothing withholds nothing. A server it holds whose
+name breaks the limits is left out of the approval with a warning, and the
+dispatch goes on, since that server can only prompt.
+
 A record written before niwa recorded this share has no `mcp_servers` key. It
 caps nothing, since every session got every server then: it reads with source
 `unrecorded`, `show` prints `tool servers: every declared server from
