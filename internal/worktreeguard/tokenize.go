@@ -172,16 +172,7 @@ func skipHeredoc(runes []rune, from int, delim string) (int, bool) {
 // `/usr/bin/git` counts. -C and -c take an argument; any other option before
 // `worktree` is skipped as a global option.
 func isWorktreeAdd(words []string) bool {
-	i := 0
-	for i < len(words) && isAssignment(words[i]) {
-		i++
-	}
-	if i < len(words) && path.Base(words[i]) == "env" {
-		i++
-		for i < len(words) && (isAssignment(words[i]) || strings.HasPrefix(words[i], "-")) {
-			i++
-		}
-	}
+	i := skipPrefixes(words)
 	if i >= len(words) || path.Base(words[i]) != "git" {
 		return false
 	}
