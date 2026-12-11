@@ -455,8 +455,9 @@ func dispatchParent(cwd, workspaceRoot string) (*authority.Record, string, works
 // has no dispatcher.
 //
 // At the workspace root there is no instance to read, so the dispatcher is
-// the calling session, when the session id variable names a mapping
-// dispatch wrote: that dispatch's record caps the child, and a record that is
+// the calling session, when sessionVar names a mapping dispatch wrote (for a
+// caller in an agent session, callerCap passes the id verifiedCallerSession
+// verified, never the raw variable): that dispatch's record caps the child, and a record that is
 // missing, unusable or names another dispatch caps at nothing. A Codex worker
 // inherits its dispatcher's variable, so it may name an ancestor rather than
 // the caller; an ancestor dispatched under this rule holds at least what its
@@ -492,25 +493,31 @@ func dispatcherCap(grants grantResolver, sessionVar string, parent *authority.Re
 // caller's, so unsetting the session variable never turns a refusal into a
 // launch.
 func callerCap(grants grantResolver, caller callerSession, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *authority.DispatcherCap {
-	if caller.Stripped() {
-		stripped := &authority.DispatcherCap{Stripped: caller.strippedReason()}
+	// holdsNone is the cap of a caller that can't be identified: no named
+	// authority and no tool server. It carries an anchored instance's
+	// withheld-dispatch note, so that refusal still wins.
+	holdsNone := func(reason string) *authority.DispatcherCap {
+		none := &authority.DispatcherCap{Stripped: reason}
 		if anchored := instanceCap(grants, parent, cwdInstance, cwdInInstance); anchored != nil && anchored.WithheldBy != "" {
-			stripped.WithheldBy, stripped.WithheldSource = anchored.WithheldBy, anchored.WithheldSource
+			none.WithheldBy, none.WithheldSource = anchored.WithheldBy, anchored.WithheldSource
 		}
-		return stripped
+		return none
+	}
+	if caller.Stripped() {
+		return holdsNone(caller.strippedReason())
 	}
 	if cwdInInstance || caller.Marker == "" {
 		// Inside an instance the instance's record is the dispatcher; a
 		// plain terminal sets no agent variable and is the operator's own.
 		return dispatcherCap(grants, caller.Var, parent, cwdInstance, cwdInInstance)
 	}
+	// An unverified caller gets the same cap as a stripped one; the
+	// DispatcherCap's Stripped field carries either reason, and
+	// resolveDispatchAuthority tells the two apart to record the parent
+	// session as stripped and warn.
 	id, reason := verifiedCallerSession(grants.root, caller)
 	if reason != "" {
-		unverified := &authority.DispatcherCap{Stripped: reason}
-		if anchored := instanceCap(grants, parent, cwdInstance, cwdInInstance); anchored != nil && anchored.WithheldBy != "" {
-			unverified.WithheldBy, unverified.WithheldSource = anchored.WithheldBy, anchored.WithheldSource
-		}
-		return unverified
+		return holdsNone(reason)
 	}
 	return dispatcherCap(grants, id, parent, cwdInstance, cwdInInstance)
 }
@@ -529,7 +536,13 @@ func callerCap(grants grantResolver, caller callerSession, parent *authority.Rec
 // an interactive chat at the workspace root, which no dispatch started; it
 // holds none too, since niwa can't tell it from a session naming another's
 // id.
-func verifiedCallerSession(root string, c callerSession) (string, string) {
+//
+// The checks run cheapest and most specific first, so the reason names the
+// first thing that is wrong: a record outside the root is never read, so
+// there's no id to compare; with no record id there's nothing to look up;
+// and a disagreement is reported before the mapping read, since either id
+// might have a mapping.
+func verifiedCallerSession(root string, c callerSession) (id, reason string) {
 	switch {
 	case c.RecordElsewhere:
 		return "", c.recordElsewhereReason()
