@@ -270,8 +270,11 @@ Every value dispatch reads to find its caller comes from the caller's own
 environment, so outside every instance it only trusts a caller in an agent
 session once the values hold together. A command runs in an agent session
 when any of the launch spec's agent variables is set: for Claude Code,
-`CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT` or `CLAUDE_JOB_DIR`. Such a caller is
-verified only when all of these hold:
+`CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT` or `CLAUDE_JOB_DIR`. The caller is
+read through the variables of whichever agent's are set, whatever harness
+the child runs on, so a Claude Code chat that asks for a Codex child is
+still checked as a Claude Code session. Such a caller is verified only when
+all of these hold:
 
 - `CLAUDE_JOB_DIR` names a directory directly under the agent's own job
   root, `~/.claude/jobs`. The home comes from the user database, not

@@ -286,3 +286,46 @@ func TestInRecordsRoot(t *testing.T) {
 		})
 	}
 }
+
+// A Claude Code session at the workspace root asking for a Codex child is
+// read through its own variables, not the child's: picking a harness whose
+// launch spec names none doesn't turn the caller into a plain terminal. A
+// made-up id holds none, and a verified session is capped by its dispatch,
+// as for a Claude child.
+func TestDispatchCallerIdentity_CodexChildOfClaudeCaller(t *testing.T) {
+	t.Run("made-up id holds none", func(t *testing.T) {
+		resetParentFrom(t)
+		root, f := authorityWorkspace(t, r8aExample, "")
+		agentSessionEnv(t, callerRecordDir(t, madeUpSessionID, root))
+		dispatchHarness = "codex"
+		dispatchGrants = []string{"merge-pr"}
+		_, stderr, err := runDispatchCmd(t, "do a thing")
+		requireHoldsNone(t, f, stderr, err, "wasn't started by niwa dispatch")
+	})
+	t.Run("another session's id holds none", func(t *testing.T) {
+		resetParentFrom(t)
+		root, f := authorityWorkspace(t, r8aExample, "")
+		grantedVictimInstance(t, root)
+		agentSessionEnv(t, "")
+		t.Setenv("CLAUDE_CODE_SESSION_ID", victimSessionID)
+		dispatchHarness = "codex"
+		dispatchGrants = []string{"merge-pr"}
+		_, stderr, err := runDispatchCmd(t, "do a thing")
+		requireHoldsNone(t, f, stderr, err, "no session record under the agent's record root names the calling session")
+	})
+	t.Run("verified session is capped by its dispatch", func(t *testing.T) {
+		resetParentFrom(t)
+		root, f := authorityWorkspace(t, r8aExample, "")
+		inst := grantedVictimInstance(t, root)
+		agentSessionEnv(t, callerRecordDir(t, victimSessionID, inst))
+		dispatchHarness = "codex"
+		dispatchGrants = []string{"close-issue"}
+		_, stderr, err := runDispatchCmd(t, "do a thing")
+		if err == nil || !strings.Contains(err.Error(), "wider than the dispatcher's grant") || !strings.Contains(err.Error(), victimDispatchID) {
+			t.Errorf("close-issue for a Codex child: err %v, want the never-wider refusal naming dispatch %s\n%s", err, victimDispatchID, stderr)
+		}
+		if f.launchCalled != 0 {
+			t.Errorf("launched %d times", f.launchCalled)
+		}
+	})
+}

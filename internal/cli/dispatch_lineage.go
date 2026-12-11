@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
@@ -213,6 +214,32 @@ type callerSession struct {
 
 	varName    string // the spec's session variable, for the stripped reason
 	recordName string // the spec's record variable, for the unverified reason
+}
+
+// callerLaunchSpec is the launch spec that describes the calling session:
+// the first launchable agent, in agent.All's order, whose session, record or
+// marker variable is set in dispatch's own environment. The caller is
+// whatever agent session runs `niwa dispatch`, not the agent the child will
+// be, so a Claude Code chat asking for a Codex child is still read through
+// Claude Code's variables; reading them through the child's spec would let
+// it pass as a plain terminal just by picking a harness whose spec names no
+// variables. With none of them set the caller is a plain terminal under any
+// spec, and the child's is returned.
+func callerLaunchSpec(child agentplan.LaunchSpec, getenv func(string) string) agentplan.LaunchSpec {
+	for _, ag := range agent.All() {
+		spec, ok := dispatchLaunchSpec(ag)
+		if !ok {
+			continue
+		}
+		l := spec.Lineage
+		names := append([]string{l.ParentSessionEnv, l.SessionRecordEnv}, l.SessionMarkerEnv...)
+		for _, name := range names {
+			if name != "" && getenv(name) != "" {
+				return spec
+			}
+		}
+	}
+	return child
 }
 
 // readCallerSession reads the calling session once, at (2e). A record that
