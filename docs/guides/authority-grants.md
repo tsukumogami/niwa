@@ -438,6 +438,22 @@ through `--parent-from`.
 
 So a child never approves or starts a server its dispatcher doesn't hold.
 
+The list of servers to disable comes from the state niwa records in the new
+instance's `.niwa/instance.json`, which can name servers from outside
+`[mcp.servers]`. If that file can't be read when the launch is built, a
+dispatch whose share caps its servers (one given `--mcp-server`, or a child
+holding its dispatcher's servers) is refused, since its launch couldn't
+disable the servers the share withholds. The refusal names the file and the
+cap, and the instance is removed before anything launches:
+
+```text
+niwa: error: could not read <instance>/.niwa/instance.json (<reason>); this dispatch's share caps its tool servers (s1 from flag), and without the servers the instance approves the launch can't disable the ones the share withholds, so the capped dispatch is refused
+```
+
+A dispatch whose share caps nothing (no dispatcher and no flag, or a share
+from before servers were recorded) warns that its servers aren't approved at
+launch and goes on.
+
 A record written before niwa recorded this share has no `mcp_servers` key. It
 caps nothing, since every session got every server then: it reads with source
 `unrecorded`, `show` prints `tool servers: every declared server from
