@@ -1,82 +1,315 @@
-# Opening a staged review
+# niwa watch: staged PR reviews
 
-Open a staged review with `niwa watch open`, passing the review's handle:
+`niwa watch --once` stages a review for each pull request you've been asked
+to review. For each PR, a Claude Code session in its own instance reads the
+change and drafts a review, then waits. It never posts anything. You open the
+review with `niwa watch open <handle>`, read the draft, and submit the review
+yourself.
+
+`--once` is the only mode. Each run is one pass with no daemon and no
+resident process: run it by hand, or from whatever scheduler you already
+use, whenever you want new requests picked up. Run it from inside a niwa
+workspace.
+
+## What a pass does
+
+A pass runs in this order.
+
+1. **Preflight.** It reads `watch_sandbox` and `watch_max_staged` from
+   `~/.config/niwa/config.toml` and refuses an invalid value of either. With
+   the sandbox required, it checks that the sandbox can be enforced on this
+   host. Then it prints the posture it runs under:
+
+   ```
+   niwa watch: sandboxed (OS no-egress boundary; agent drafts and waits, you submit)
+   ```
+
+   It also needs `claude` on `PATH` and a workspace above the current
+   directory.
+2. **Poll.** It looks up your GitHub login and searches for open PRs where
+   you're a directly requested reviewer. A PR in a repository your workspace
+   doesn't list is dropped. A poll that fails stops the pass with an error,
+   so a broken poll never reads as "nothing to review."
+3. **Prune.** It checks every staged review it already has (see
+   [Pruning and keeping](#pruning-and-keeping-staged-reviews)).
+4. **Decide.** It sorts the in-scope PRs oldest first and gives each one a
+   verdict:
+
+   | The PR | Verdict |
+   |---|---|
+   | never staged | stage a fresh review |
+   | staged at the head it has now | nothing to do |
+   | new head, review session live and idle | continue the review in the same session |
+   | new head, review session live and busy, or attached | wait for a later pass |
+   | new head, no live review session | stage a fresh review |
+
+   If a PR's current head can't be confirmed, the pass does nothing with it
+   and tries again next time.
+5. **Stage and continue.** Fresh reviews are staged up to the pass's budget
+   (see [The staged cap](#the-staged-cap-watch_max_staged)). Continuations
+   don't count against it.
+
+When there's nothing to do, the pass prints `niwa watch: nothing to stage`.
+
+### A staged review
+
+Staging a review:
+
+- creates a new instance in the workspace, named for the PR;
+- marks it as a review instance before any of the PR's code is on disk;
+- fetches the PR head into `pr-clone/` inside it;
+- writes the review's Claude settings (containment hooks, plus the sandbox
+  when it's required);
+- launches a background Claude Code session there.
+
+The session's prompt carries only the repository, the PR number and its
+URL. No title, body or diff text from the PR goes into it. The session
+reads the PR from the clone, treats everything in it as untrusted, writes
+its draft to `watch-review-draft.md` at the instance root and stops. In
+every mode it's told not to post, comment, approve or push. A hook in its
+instance also refuses the `gh` commands that post a review or comment,
+merge or close. The session holds your real credentials, so that hook is
+accident prevention, not a security boundary.
+
+The review session runs under your real `HOME`, environment and Claude Code
+daemon, so it can read the linked issue, CI and review threads. Its
+environment is shaped by the workspace's `[session.dispatch_env]` lists,
+as a `niwa dispatch` worker's is. It runs on the model `[global]
+dispatch_model` names, resolved as `niwa dispatch` resolves it. With no
+`dispatch_model`, no `--model` is passed and the session runs on Claude
+Code's default.
+
+Each staged review prints a line with its handle, then the command that
+opens it:
 
 ```
-niwa watch open watch_acme_api_7
+niwa watch: staged review for acme/widgets#42 (handle watch_acme_widgets_42) -- out-of-instance writes are hard-denied
+niwa watch: open it with niwa watch open watch_acme_widgets_42
 ```
 
-That's the way to open or resume one. It checks that the review is still worth
-doing before it puts you in the session. Opening the session any other way,
-with `claude attach` or from the Claude Code agents view, skips that check, and
-you may find yourself working on a review whose pull request closed or was
-force-pushed since it was staged.
+A PR the launch floor turns away is deferred: nothing is created, the PR
+stays unrecorded, and the pass carries on. See
+[launch-admission.md](launch-admission.md).
 
-`niwa watch --once` stages a review session for each pull request where you're
-the directly requested reviewer. The session drafts a review and waits. For
-each review it stages, the pass prints the handle and the command that opens
-it:
+### When the PR moves
 
-```
-niwa watch: staged review for acme/api#7 (handle watch_acme_api_7)
-niwa watch: open it with niwa watch open watch_acme_api_7
-```
-
-A later pass that continues the review at the pull request's new head prints
-the same command after its line:
+When the PR gets a new head and its review session is still live and idle,
+the pass continues the review in that same session. It stops the session,
+fetches the new head into `pr-clone/`, and wakes it with a fixed prompt:
+re-read the updated PR and overwrite the draft with a revised review. The
+session keeps everything it learned from the earlier revision. The pass
+prints the same open command after its line:
 
 ```
-niwa watch: continued review for acme/api#7 (handle watch_acme_api_7)
-niwa watch: open it with niwa watch open watch_acme_api_7
+niwa watch: continued review for acme/widgets#42 (handle watch_acme_widgets_42)
+niwa watch: open it with niwa watch open watch_acme_widgets_42
 ```
 
-## What open checks first
+Before the wake, the pass checks that the review instance's settings are
+unchanged since staging, and that the options Claude Code saved with the
+session still fit the pass's posture. When a check fails, or the session
+is busy or holds for a person, the pass prints one line saying why and
+tries again later:
 
-A staged review can go stale between watcher passes: the pull request closes,
-you stop being a requested reviewer, or the author force-pushes the branch off
-the commit the review was drafted against. The watcher pass catches that on its
-next run, but you may open the review before it does.
+```
+niwa watch: deferring continuation of acme/widgets#42: <state>: <reason>
+```
 
-So `niwa watch open` runs the same check the pass runs, on your machine, before
-it attaches:
+A review whose session ids weren't captured at staging can't be continued.
+Its PR waits until you dismiss the session, and then a later pass stages a
+fresh review. If a wake ran but couldn't be confirmed, the review is
+halted: watch won't send the prompt again, and tells you to dismiss the
+session with `claude rm <short id>`. Once you do, a later pass stages a
+fresh review.
+
+## Opening a staged review
+
+Open or resume a staged review with `niwa watch open`, passing the handle
+the pass printed:
+
+```
+niwa watch open watch_acme_widgets_42
+```
+
+It checks that the review is still worth doing before it puts you in the
+session. In the session you can read the draft, ask follow-up questions, or
+change it. The draft is `watch-review-draft.md` in the review's instance.
+When you're happy with it, submit the review on GitHub yourself.
+
+Attaching any other way, with `claude attach` or from the Claude Code agents
+view, still works but skips that check, so you may find yourself working on
+a review whose pull request closed or was force-pushed since it was staged.
+
+### What open checks first
+
+A staged review can go stale between passes: the pull request closes, you
+stop being a requested reviewer, or the author force-pushes the branch off
+the commit the review was drafted against. The next pass catches that, but
+you may open the review before it runs.
+
+So `niwa watch open` runs the same check the pass runs, on your machine,
+before it attaches:
 
 - The pull request must still be open and still request your review.
-- Its head must still descend from the commit the review was staged against. A
-  head that only moved forward is fine; the next pass hands the session the new
-  commits. A comparison GitHub can't answer counts as fresh, since discarding a
-  review on doubt would throw away good work.
+- Its head must still descend from the commit the review was staged against.
+  A head that only moved forward is fine; the next pass hands the session the
+  new commits. A comparison GitHub can't answer counts as fresh, since
+  discarding a review on doubt would throw away good work.
 
-When the review is fresh, open runs `claude attach` with the session's short id,
-and you're in the session as if you'd attached yourself. If the pass couldn't
-capture the session's id when it staged the review, open says the review is
-fresh and points you at the agents view instead.
+When the review is fresh, open runs `claude attach` with the session's short
+id, and you're in the session as if you'd attached yourself. If the pass
+couldn't capture the session's id when it staged the review, open says the
+review is fresh and points you at the agents view instead.
 
-When it's stale, open prints which check failed and how to dismiss the session,
-and attaches nothing. The review is kept, record and instance, because its
-session is still listed in Claude Code; the next watcher pass after you dismiss
-the session discards it. That's the same thing the pass would have done.
+When it's stale, open prints which check failed and how to dismiss the
+session, and attaches nothing. The review is kept, record and instance,
+because its session is still listed in Claude Code; the next pass after you
+dismiss the session discards it. That's the same thing the pass would have
+done.
 
-When the review's session is already gone, open discards the review the way the
-pass does, runs the workspace's on-reap command if it has one, and attaches
-nothing.
+When the review's session is already gone, open discards the review the way
+the pass does, runs the workspace's on-reap command if it has one, and
+attaches nothing.
 
-## When open refuses
+### When open refuses
 
 Open never attaches to a review it couldn't check. It refuses, leaving the
 review as it was, when:
 
-- another niwa command (a watcher pass, a resume, a destroy or a reap) holds the
-  review's instance; try again once it finishes,
-- the review's continuation halted, which the pass keeps until you dismiss the
-  session,
+- another niwa command (a watcher pass, a resume, a destroy or a reap) holds
+  the review's instance; try again once it finishes,
+- the review's continuation halted, which the pass keeps until you dismiss
+  the session,
 - GitHub can't be read, because you aren't logged in or the network is down.
 
-## Where the check runs
+### Where the check runs
 
-The check runs in your own niwa process, never inside the review session. With
-`watch_sandbox` required, the session has no network access at all, so it
-couldn't reach GitHub to check anything; nothing in the session takes part.
+The check runs in your own niwa process, never inside the review session.
+With `watch_sandbox` required, the session has no network access at all, so
+it couldn't reach GitHub to check anything; nothing in the session takes
+part.
 
-Attaching through Claude Code directly (`claude attach`, or the agents view)
-still works, but it skips this check. Open is the path that catches a stale
-review before you act on it.
+### Dismissing a review
+
+When you no longer need a review, dismiss its session in `claude agents` or
+with `claude rm <short id>`. The next pass cleans up after it.
+
+## Containment: watch_sandbox
+
+`watch_sandbox` in `[global]` is the one containment switch. It decides
+whether the review session runs inside the OS no-egress sandbox.
+
+| Value | What a pass does |
+|---|---|
+| `required` (the default, and what an unset key means) | Applies the OS no-egress sandbox to every review session, and refuses to dispatch when it can't be enforced on this host |
+| `off` | Dispatches with no sandbox (the trusted path) |
+
+Any other value stops the pass with `invalid watch_sandbox "<value>" (want
+required | off)`.
+
+Set it with `niwa config`, which refuses any other value without touching
+the file:
+
+```
+niwa config set watch-sandbox off
+niwa config unset watch-sandbox      # back to required
+```
+
+The sandbox is bubblewrap and socat on Linux and Seatbelt on macOS. When the
+sandbox is required and can't be enforced, the pass refuses before creating
+anything:
+
+```
+niwa watch: refusing to dispatch: watch_sandbox=required but the OS sandbox cannot be enforced here: ...
+  run `niwa setup-sandbox` once to enable it, or set watch_sandbox=off (dispatch with no sandbox)
+```
+
+On a hardened Linux host, `niwa setup-sandbox` is the one-time step that
+lets bubblewrap run. Run it without sudo.
+
+With the sandbox on, a sandboxed review also gets
+`--strict-mcp-config`, so fewer MCP servers load. A write outside the
+review instance either asks you for approval in `claude agents` or is
+denied outright. The staged line says which. Approval needs Claude Code to
+trust the instance, which niwa grants itself when it can.
+
+In both modes the review session carries hooks that refuse the tools that
+reach other sessions and the commands that drive sessions (`niwa retask`,
+`niwa resume`, `claude --resume`, `claude rm` and others). With
+`watch_sandbox = off` those hooks are accident prevention, not a boundary.
+[session-message-acceptance.md](session-message-acceptance.md) has the
+detail.
+
+## The staged cap: watch_max_staged
+
+`watch_max_staged` in `[global]` caps how many staged review sessions may be
+live at once, across runs. A session counts while a Claude Code job is
+still rooted in its instance. Dismissing one frees its place on the next
+pass.
+
+| Value | Cap |
+|---|---|
+| unset or `0` | the default, 5 |
+| a positive number | that number |
+| negative | refused: the pass stops with an error |
+
+A single pass also stages at most 3 fresh reviews, whatever the cap. So a
+pass stages the smaller of 3 and the cap minus the live sessions. Eligible
+PRs over that number stay unrecorded and are picked up oldest first on a
+later pass:
+
+```
+niwa watch: staged-agent cap reached (5 live staged, cap 5); 2 eligible fresh review(s) stay pending (unrecorded) for a later pass
+```
+
+Continuing a review reuses a session that's already counted, so it never
+waits on the cap.
+
+Set it with `niwa config`, which refuses a negative number or anything that
+isn't a whole number:
+
+```
+niwa config set watch-max-staged 8
+niwa config unset watch-max-staged   # back to the default of 5
+```
+
+## Pruning and keeping staged reviews
+
+Watch keeps two kinds of state in the workspace's `.niwa/`. `.niwa/watch-handled`
+records each PR's head at its last review. `.niwa/watch/` holds one record
+per staged review. At the start of every pass, before deciding anything,
+it checks each staged record:
+
+- **Its session is gone.** No Claude Code job is rooted in the instance any
+  more: you dismissed it, or it was reaped. The record is discarded and the
+  instance destroyed, then the workspace's on-reap command runs for the
+  session, when its id was captured. If the workspace's pre-removal command
+  keeps the instance, nothing is torn down and the next pass asks again. If
+  niwa's removal rule keeps it (unpushed work in it, say), the instance
+  stays, its Claude trust is withdrawn, and the record is still discarded.
+- **Its session is live but the review is stale.** The PR was closed or
+  merged, you're no longer a requested reviewer, or the head was
+  force-pushed off the commit the review started from. The record and its
+  instance are kept, with a line naming why, until you dismiss the session.
+  The next pass discards it:
+
+  ```
+  niwa watch: kept staged review for acme/widgets#42 (handle watch_acme_widgets_42): PR was force-pushed/rebased off the dispatched head, but its review session is still live; dismiss the review session with claude rm <short id> and a later pass discards it
+  ```
+
+  A head that only moved forward isn't stale. That's a continuation or a
+  fresh review, as above. When GitHub can't say whether the head moved
+  forward or was rewritten, the review is kept.
+- **Its continuation is halted.** It's kept for as long as its session is
+  live, and the line asks you to dismiss it.
+- **Another niwa command holds its instance's lock.** A resume, destroy or
+  reap is acting on it. It's kept this pass, and the next pass asks again.
+
+A live, fresh review is left alone. Watch never discards a review whose
+session is still listed, so a pass never stages a second review beside one
+you can still open.
+
+If a stage fails partway, its instance is destroyed and the PR stays
+unrecorded, so a later pass tries again. If the removal rule keeps that
+instance, the PR is recorded at that head instead and isn't staged again
+until the head moves.

@@ -93,7 +93,9 @@ type GlobalSettings struct {
 	// no-egress sandbox is applied. "required" (the default) applies the OS
 	// no-egress sandbox and refuses to dispatch when it cannot be enforced on this
 	// host (bubblewrap+socat on Linux, Seatbelt on macOS); "off" dispatches with no
-	// sandbox (the trusted path). "" resolves to "required".
+	// sandbox (the trusted path). "" resolves to "required". Written by
+	// `niwa config set watch-sandbox` and removed by `niwa config unset
+	// watch-sandbox`.
 	WatchSandbox string `toml:"watch_sandbox,omitempty"`
 	// WatchMaxStaged is the cross-run cap on how many live staged review agents
 	// `niwa watch --once` allows at once, composed with the per-run bound. It is a
@@ -101,7 +103,8 @@ type GlobalSettings struct {
 	// default) resolves to watch.DefaultMaxStaged, a positive value is honored, and a
 	// negative value is a hard error at the use site (resolveMaxStaged). The cap
 	// counts records whose instance still has a live job, so a dismissed or dead
-	// session frees capacity on the next pass.
+	// session frees capacity on the next pass. Written by `niwa config set
+	// watch-max-staged` and removed by `niwa config unset watch-max-staged`.
 	WatchMaxStaged int `toml:"watch_max_staged,omitempty"`
 	// DefaultDispatchHarness is the developer's machine-wide default for which
 	// coding agent harnesses a niwa-dispatched session, written by
@@ -490,10 +493,10 @@ func SaveGlobalConfig(cfg *GlobalConfig) error {
 // drops the file's comments and any key this build does not know about --
 // a key written by a newer niwa, or one of the [global] settings that has no
 // setter at all (dispatch_model, remote_control_on_dispatch,
-// keep_alive_on_dispatch, accept_session_messages_on_dispatch, watch_sandbox,
-// watch_max_staged), whose documented way to use them is to hand-edit this
-// file. A developer who hand-edits with a comment explaining why loses it to an
-// unrelated `niwa config set`.
+// keep_alive_on_dispatch, accept_session_messages_on_dispatch), whose
+// documented way to use them is to hand-edit this file. A developer who
+// hand-edits with a comment explaining why loses it to an unrelated
+// `niwa config set`.
 //
 // It predates any one caller and affects all of them, and fixing it means
 // editing the TOML tree in place rather than round-tripping a struct -- a

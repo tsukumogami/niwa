@@ -19,7 +19,8 @@ decision: |
   the lifecycle the instance reaper already has and making a cross-run cap
   accurate. The re-dispatch decision becomes a pure function producing
   Fresh/Continue/Defer/Noop; freshness is a deterministic predicate run at the
-  watcher pass and a session pre-flight; the cap counts live records and composes
+  watcher pass and, since #711, by niwa watch open on the host before it attaches
+  (it was a session pre-flight, superseded by #711); the cap counts live records and composes
   with the per-run bound via config following the watch_sandbox pattern. Live-idle
   continuation uses stop-and-resume by conversation id in a fresh checkout — the
   one primitive niwa has — sequenced last and independently deferrable.
@@ -44,6 +45,16 @@ rationale: |
 ## Status
 
 Current
+
+**Session pre-flight, superseded by #711.** This design first placed the second
+freshness check in a niwa subcommand the review session ran before presenting
+its draft. #711 removed that subcommand. The check now runs on the host: the
+watcher pass prunes stale records as before, and `niwa watch open <handle>` runs
+the same predicate in the developer's own niwa process before it attaches to the
+review session. A sandboxed session has no network, so it couldn't reach GitHub
+to run the check itself. Attaching directly, with `claude attach` or from the
+Claude Code agents view, skips the check. Decision 3 keeps the original reasoning
+as written; the components and phases below describe the current shape.
 
 ## Context and Problem Statement
 
@@ -168,6 +179,12 @@ exit; the discard is code-driven, not a model judgment (R14).
 re-checks); watcher-pass only (misses the true unblock moment); letting the agent
 judge staleness from the clone (violates R14).
 
+*Superseded by #711:* hook point (B) no longer runs in the session. #711
+removed the pre-flight subcommand and moved the check to `niwa watch open
+<handle>`, which runs the same predicate on the host before attaching. The
+predicate and hook point (A) are unchanged. Attaching directly skips (B). The
+decision above is kept as it was made.
+
 ### Decision 4 — How the cap is counted and configured
 
 *Chosen: count live agents, not records, with a staged-record GC.* The cap counts
@@ -252,10 +269,14 @@ probe).
 7. **Freshness predicate** (`internal/watch`). Pure `freshness(record, pollState)
    -> ok | reason`, consumed by two hooks. The **watcher-pass prune is the
    deterministic backstop** — it runs unconditionally every pass and does not
-   depend on the agent. The **session pre-flight** is the unblock-time complement
-   that relies on the agent invoking the check (a niwa subcommand) as its first
-   step; it narrows the between-passes window but is not load-bearing on its own,
-   because the next watcher pass would prune the same stale record regardless.
+   depend on the agent. **`niwa watch open <handle>`** is the open-time
+   complement: it runs the predicate in the developer's own niwa process before
+   attaching to the review session, and attaches nothing to a stale review. It
+   narrows the between-passes window but is not load-bearing on its own,
+   because the next watcher pass would prune the same stale record regardless,
+   and attaching directly (`claude attach`, the agents view) skips it. (The
+   original design put this check in a session pre-flight subcommand the agent
+   invoked; superseded by #711.)
 
 8. **Staged-record GC** (`internal/cli/watch.go`, each pass). Prune records that
    are `dead` or fail freshness; stop/reap their instances. The cap *count* is made
@@ -304,7 +325,8 @@ deferrable — matching the walking-skeleton philosophy of the parent roadmap.
   suppress-while-live fallback (no continuation yet). Fully unit-testable.
 - **Phase B — freshness predicate + staged-record GC.** Add `InstancePath` to the
   record, the freshness predicate, the watcher-pass prune, and the session
-  pre-flight subcommand. Ships self-discarding stale reviews and the record
+  pre-flight subcommand (superseded by #711, which replaced it with the host-side
+  check in `niwa watch open`). Ships self-discarding stale reviews and the record
   lifecycle that stops unbounded growth.
 - **Phase C — total-staged cap.** Add the config field/default/resolver and the
   `min(perRunBound, maxStaged-liveCount)` composition. Depends on B's live-count

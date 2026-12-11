@@ -54,6 +54,17 @@ rationale: |
 
 Current
 
+**Egress matcher, superseded by #706.** Where this document gives the
+egress-deny hook's matcher as `WebFetch|WebSearch|mcp__`, that was the
+original decision and is kept as written. Claude Code compares a matcher made
+only of letters, digits, `_` and `|` as an exact list of tool names, so the
+`mcp__` entry matched no real MCP tool. Since #706 the egress-deny hook,
+written only when `watch_sandbox = required`, matches `WebFetch|WebSearch`. MCP
+tools are refused in every mode, sandbox on or off, by two separate hooks: one
+on `^mcp__`, which covers every server's tools, and one on
+`ListMcpResourcesTool|ReadMcpResourceTool`. `--strict-mcp-config` is unchanged.
+`internal/watch/containment.go` holds the current matchers.
+
 Technical design for the first version of proactive PR-review dispatch in
 niwa, implementing the Accepted PRD.
 
@@ -162,7 +173,7 @@ existing per-instance `.claude/settings.json` write/merge
   `.claude/settings.json` into every provisioned instance. The watch path
   adds `sandbox.enabled`, an empty `sandbox.network.allowedDomains`, and
   `sandbox.failIfUnavailable` to that merged document before launch, alongside
-  a PreToolUse egress-deny hook (matcher `WebFetch|WebSearch|mcp__`) that closes
+  a PreToolUse egress-deny hook (matcher `WebFetch|WebSearch|mcp__` (superseded by #706; see Status)) that closes
   the non-Bash egress channels the OS sandbox does not cage.
 - **Option 1B (rejected): pass the profile via the `--settings <json>`
   flag** to `claude --bg`. Rejected because dispatch already injects
@@ -238,7 +249,7 @@ existing per-instance `.claude/settings.json` write/merge
   pushing, and merging all need the network) regardless of which binary it uses.
   Reaching no network takes a **combination**, because the OS sandbox
   (`sandbox.enabled`) cages only **Bash** subprocesses: the OS sandbox closes
-  Bash egress, and a PreToolUse hook (matcher `WebFetch|WebSearch|mcp__`) plus
+  Bash egress, and a PreToolUse hook (matcher `WebFetch|WebSearch|mcp__` (superseded by #706; see Status)) plus
   `--strict-mcp-config` close the non-Bash channels -- WebFetch, WebSearch, and
   MCP tools -- that would otherwise egress outside the sandbox. (Under real HOME
   + `bypassPermissions` the session carries the developer's full tool fleet, so
@@ -631,7 +642,7 @@ Claude Code agents view.
   silently disabling the sandbox.
 - **Egress-deny hook settings (`required` only).** Because `sandbox.enabled`
   cages only Bash subprocesses, the merged instance `.claude/settings.json`
-  also adds a **PreToolUse hook** (matcher `WebFetch|WebSearch|mcp__`) that
+  also adds a **PreToolUse hook** (matcher `WebFetch|WebSearch|mcp__` (superseded by #706; see Status)) that
   denies those non-Bash egress channels, and the dispatch runs with
   `--strict-mcp-config` to limit MCP server loading. Together with the OS
   sandbox this closes every egress channel. Written only when `watch_sandbox =
@@ -677,7 +688,7 @@ Claude Code agents view.
     -> re-verify -> launch. The OS-cage stanza (`sandbox.enabled: true`,
     `sandbox.network.allowedDomains: []`, `sandbox.failIfUnavailable: true`)
     is written only when `watch_sandbox = required`, alongside the PreToolUse
-    egress-deny hook (matcher `WebFetch|WebSearch|mcp__`) and the
+    egress-deny hook (matcher `WebFetch|WebSearch|mcp__` (superseded by #706; see Status)) and the
     `--strict-mcp-config` dispatch flag that together close the non-Bash egress
     channels the OS cage does not cover. The post-guard (a PreToolUse hook on
     `Bash` denying `gh pr review`/`gh pr comment`) is written in **every** mode,
@@ -791,7 +802,7 @@ depend on them.
 4. **Sandbox surface.** The sandbox-profile builder + settings second-write
    via the existing merge helper + per-instance re-verification, with the
    OS-cage stanza and the PreToolUse egress-deny hook (matcher
-   `WebFetch|WebSearch|mcp__`) plus the `--strict-mcp-config` dispatch flag
+   `WebFetch|WebSearch|mcp__` (superseded by #706; see Status)) plus the `--strict-mcp-config` dispatch flag
    applied only when `watch_sandbox = required`. The post-guard (a PreToolUse
    hook on `Bash` denying `gh pr review`/`gh pr comment`) is written in every
    mode. No env override and no synthetic HOME -- the launch keeps the real
@@ -852,7 +863,7 @@ applied via the instance settings merge (`sandbox.enabled`, empty
 per instance before launch (Decision 7). But `sandbox.enabled` cages only
 **Bash** subprocesses; `WebFetch`, `WebSearch`, and MCP tools make network
 calls **outside** it, so the merge also adds a **PreToolUse hook** (matcher
-`WebFetch|WebSearch|mcp__`) denying those channels, and the dispatch runs with
+`WebFetch|WebSearch|mcp__` (superseded by #706; see Status)) denying those channels, and the dispatch runs with
 `--strict-mcp-config`. **niwa does not implement any of this; it delegates to
 the Claude Code harness.** The whole boundary therefore rests on the harness
 (a) treating an empty allowlist as deny-all, (b) actually creating and enforcing
@@ -888,7 +899,7 @@ therefore three parts: (1) the OS sandbox (`sandbox.enabled`, empty
 `sandbox.network.allowedDomains`, `sandbox.failIfUnavailable`,
 `allowUnsandboxedCommands: false`) cages all Bash egress and confines Bash
 writes to the instance; (2) a **PreToolUse hook** (matcher
-`WebFetch|WebSearch|mcp__`) denies the non-Bash egress channels the sandbox does
+`WebFetch|WebSearch|mcp__` (superseded by #706; see Status)) denies the non-Bash egress channels the sandbox does
 not cage -- it is a hook, not a `permissions.ask`/`deny` rule, because the
 session runs under `bypassPermissions`, where permission rules are inert but a
 PreToolUse hook still fires (verified live); and (3) `--strict-mcp-config` on the
