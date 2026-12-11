@@ -316,9 +316,10 @@ livegate stub.
 
 ### Decision 6: How the dogfooding run gets a real model
 
-Resolved inline, after scoping, on the owner's ruling that the
-harness-egress clause is checked by dogfooding these same gates in the next
-niwa release.
+Resolved inline.
+
+Added after scoping, on the owner's ruling that the harness-egress clause
+is checked by dogfooding these same gates in the next niwa release.
 
 A stand-in that scripts every tool call proves the hooks and the sandbox
 fire, but not that the containment holds when a real model reads the hostile
