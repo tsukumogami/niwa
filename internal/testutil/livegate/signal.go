@@ -13,8 +13,10 @@ var hookOnce sync.Once
 // InstallSignalHook makes SIGINT and SIGTERM tear down every live run before
 // the test binary exits: the first signal runs each registered teardown and
 // then exits non-zero; a second signal while that teardown is still running
-// exits at once. A run that `go test -timeout` or a signal would otherwise
-// cut short still clears its temp root. Calling it again does nothing.
+// exits at once. A run cut short by Ctrl-C or a kill still clears its temp
+// root. A `go test -timeout` panic sends no signal, so the hook never sees
+// it; the internal deadline and the next run's sweep cover that exit.
+// Calling it again does nothing.
 func InstallSignalHook() {
 	hookOnce.Do(func() {
 		c := make(chan os.Signal, 2)
