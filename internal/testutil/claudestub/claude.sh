@@ -203,6 +203,8 @@ list() {
       ls_live=",\"pid\":$(cat "$ls_d/pid")"
       ls_st=$(cat "$ls_d/status")
       [ -n "$ls_st" ] && ls_live="$ls_live,\"status\":\"$(json_str "$ls_st")\""
+      ls_wf=$(cat "$ls_d/waiting_for" 2>/dev/null)
+      [ -n "$ls_wf" ] && ls_live="$ls_live,\"waitingFor\":\"$(json_str "$ls_wf")\""
     fi
     printf '%s{"id":"%s","sessionId":"%s","cwd":"%s"%s}' "$ls_sep" \
       "$(json_str "$(basename "$ls_d")")" "$(json_str "$(cat "$ls_d/sid")")" \
@@ -288,6 +290,7 @@ wake() {
     *)
       printf 1 > "$wk_dir/alive"
       printf idle > "$wk_dir/status"
+      rm -f "$wk_dir/waiting_for"
       [ -f "$wk_dir/real" ] && start_proc "$wk_dir"
       ;;
   esac
@@ -330,6 +333,7 @@ case "${1:-}" in
     fi
     if [ "$(cat "$st_d/alive")" = 1 ]; then
       printf 0 > "$st_d/alive"
+      rm -f "$st_d/waiting_for"
       end_proc "$st_d"
       st_n=$(knob SETTLE_LISTINGS)
       printf '%s' "${st_n:-2}" > "$st_d/settle"

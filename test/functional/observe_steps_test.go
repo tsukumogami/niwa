@@ -39,6 +39,9 @@ type observeScenario struct {
 	// reapOutput is the output of the reap that ran with no watcher, with
 	// the unit's own names taken out.
 	reapOutput string
+	// decisionAt is the t of the last decision line a step read; see
+	// observe_decision_steps_test.go.
+	decisionAt string
 }
 
 type observeRun struct {

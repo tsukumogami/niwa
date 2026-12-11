@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -190,6 +192,58 @@ func TestObservePlantCorrectAndSummary(t *testing.T) {
 	}
 	if _, err := runObserveCmd(t, observeCorrectCmd, []string{dispatchTestSessionID}, map[*string]string{&observeCorrectAt: "2026-12-03T10:00:00Z", &observeCorrectClass: "finished"}, false); err == nil || !strings.Contains(err.Error(), "no stop") {
 		t.Fatalf("a time that starts no stop: %v", err)
+	}
+}
+
+// TestObserveArmAndDisarm arms through the commands: refused on an empty
+// record and without the flag, armed on a record of 200 finished stops with
+// it, and disarmed twice without error.
+func TestObserveArmAndDisarm(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := hostdir.EnsureObserverTree(home); err != nil {
+		t.Fatal(err)
+	}
+	guard := func(on bool) {
+		prev := observeArmGuard
+		observeArmGuard = on
+		t.Cleanup(func() { observeArmGuard = prev })
+	}
+	guard(true)
+	if _, err := runObserveCmd(t, observeArmCmd, nil, nil, false); err == nil || !strings.Contains(err.Error(), "at least 200 stops") {
+		t.Fatalf("arm on an empty record: %v", err)
+	}
+	var lines strings.Builder
+	at := time.Now().UTC().Add(-time.Hour)
+	for i := range observe.MinStops {
+		fmt.Fprintf(&lines, `{"t":%q,"kind":"session","session":"%08x-0000-4000-8000-000000000000","watched":true,"class":"finished","reason":"seeded"}`+"\n",
+			at.Add(time.Duration(i)*time.Second).Format(time.RFC3339Nano), i)
+	}
+	day := filepath.Join(hostdir.ObserverRecordDir(home), at.Format("2006-01-02")+".jsonl")
+	if err := os.WriteFile(day, []byte(lines.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	guard(false)
+	if _, err := runObserveCmd(t, observeArmCmd, nil, nil, false); err == nil || !strings.Contains(err.Error(), "--guard-reads-wake-record") {
+		t.Fatalf("arm without the flag: %v", err)
+	}
+	if _, err := os.Lstat(observe.ArmedPath(home)); err == nil {
+		t.Fatal("a refused arm wrote the marker")
+	}
+	guard(true)
+	if out, err := runObserveCmd(t, observeArmCmd, nil, nil, false); err != nil || !strings.Contains(out, "armed at") {
+		t.Fatalf("arm: %q, %v", out, err)
+	}
+	if _, err := observe.ReadArmed(home); err != nil {
+		t.Fatalf("the marker arm wrote doesn't read: %v", err)
+	}
+	for range 2 {
+		if out, err := runObserveCmd(t, observeDisarmCmd, nil, nil, false); err != nil || !strings.Contains(out, "disarmed") {
+			t.Fatalf("disarm: %q, %v", out, err)
+		}
+	}
+	if _, err := os.Lstat(observe.ArmedPath(home)); err == nil {
+		t.Fatal("disarm left the marker")
 	}
 }
 

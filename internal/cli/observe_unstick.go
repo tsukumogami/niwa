@@ -1,0 +1,183 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/observe/sources"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+// The observer's acting function and the ledger read behind it. The observer
+// package can't reach retask (its import guard fails the build otherwise), so
+// the one route from a pass to retask is the function value observerConfig
+// puts in Config.Unstick: observerUnstick, which runs retask's core as the
+// observe caller.
+
+// Seams over what observerUnstick reads and runs, so a test can answer them.
+var (
+	// observeRetaskCore is retask's core.
+	observeRetaskCore = retaskCore
+	// observeFactsNow reads a session's facts as of now.
+	observeFactsNow = func(m observe.Marker) observe.SessionFacts {
+		return observerFacts(m, time.Now())
+	}
+)
+
+// retaskWakeSent are the state words of a run that sent its wake and couldn't
+// confirm the same session took it: the session is owed no other wake.
+var retaskWakeSent = map[string]bool{
+	retaskCopyStarted:     true,
+	retaskCopyLeft:        true,
+	retaskWakeUnconfirmed: true,
+	retaskWokeWithDrift:   true,
+}
+
+// observerUnstick gets m's session moving through retask as the observer: the
+// fixed message, the CLI's option and policy checks, AdmitHeldPrompt for a
+// permission prompt only, and PreStop and PreDeliver hooks that read the
+// session's facts again and refuse with the decision table's reason word.
+// Finishing a pending wake (req.Finish) runs the same path on a session that
+// must still be stopped, with its job entry, on the turn the stop recorded;
+// a session that moved on, or whose instance is gone, refuses with wake-stale.
+//
+// The view is built through resolveRetaskTarget, so the host's dispatch
+// permission mode applies as it does to niwa retask. Nothing here approves,
+// denies or answers a call: retask declines every open call by stopping the
+// session, and its wake is a prompt the ledger records as the observer's.
+func observerUnstick(ctx context.Context, m observe.Marker, req observe.UnstickRequest) observe.UnstickResult {
+	if req.Finish && instanceGone(m.Instance) {
+		return observe.UnstickResult{State: string(observe.WhyWakeStale), Reason: string(observe.WhyWakeStale)}
+	}
+	v, err := resolveRetaskTarget(m.WorkspaceRoot, m.SessionID)
+	if err != nil {
+		return unstickResult(retaskResult{Outcome: retaskRefused, State: refusalWord(err)}, err)
+	}
+	if v.SessionID != m.SessionID {
+		return observe.UnstickResult{State: retaskStateUnknown}
+	}
+	check := func(ctx context.Context, s workerSnapshot) error {
+		// Acting turned off on the host while this act waited or ran
+		// refuses it before the stop and before the wake.
+		if !req.Armed() {
+			return &retaskHookRefusal{Reason: string(observe.WhyDisarmed), Detail: "acting is off on this host"}
+		}
+		return observeFactsRefusal(observeFactsNow(m), req.Class, time.Now())
+	}
+	c := retaskCaller{
+		Kind:            retaskCallerObserve,
+		Prompt:          observeUnstickPrompt,
+		Target:          m.SessionID,
+		AdmitHeldPrompt: req.Class == observe.ClassPermissionPrompt,
+		PreStop: func(ctx context.Context, s workerSnapshot) error {
+			if req.Finish {
+				if err := pendingWakeStale(s, req); err != nil {
+					return err
+				}
+			}
+			return check(ctx, s)
+		},
+		PreDeliver: check,
+	}
+	res, err := observeRetaskCore(ctx, v, c)
+	return unstickResult(res, err)
+}
+
+// unstickResult is what the observer records of a retask run: its state word,
+// or delivered, the hook's reason word when a hook refused, and the stop.
+func unstickResult(res retaskResult, err error) observe.UnstickResult {
+	out := observe.UnstickResult{
+		Stopped:   res.Stopped,
+		StoppedAt: res.StoppedAt,
+		TurnID:    res.TurnID,
+	}
+	var hr *retaskHookRefusal
+	switch {
+	case err == nil && res.Outcome == retaskDelivered:
+		out.State = observe.OutcomeDelivered
+		out.Sent = true
+	case errors.As(err, &hr):
+		out.State, out.Reason = hr.Reason, hr.Reason
+	default:
+		out.State = res.State
+		if out.State == "" {
+			out.State = refusalWord(err)
+		}
+		out.Sent = res.Outcome == retaskCopyRemoved || res.Outcome == retaskUnconfirmed || retaskWakeSent[out.State]
+	}
+	return out
+}
+
+// refusalWord is the state word a refusal carries, state-unknown when it
+// carries none.
+func refusalWord(err error) string {
+	var wr *workerRefusal
+	if errors.As(err, &wr) && wr.State != "" {
+		return wr.State
+	}
+	return retaskStateUnknown
+}
+
+// observeFactsRefusal checks a session's facts, read again just before the
+// stop or the wake, against the decision table's rows that depend on them, in
+// the table's order: an unreadable fact names itself, a session not in auto
+// mode is interactive, a held session on a question dialog is held, and a
+// person active within the window is person-active. A permission prompt on a
+// held session is left to AdmitHeldPrompt, which reads the pending calls.
+func observeFactsRefusal(f observe.SessionFacts, class observe.Class, now time.Time) error {
+	refuse := func(why observe.DecisionReason) error {
+		return &retaskHookRefusal{Reason: string(why), Detail: "the observer read the session's facts again"}
+	}
+	switch {
+	case !f.Mode.OK:
+		return refuse(observe.WhyModeUnreadable)
+	case !f.Wait.OK:
+		return refuse(observe.WhyHoldUnreadable)
+	case !f.LastPersonActivity.OK:
+		return refuse(observe.WhyActivityUnreadable)
+	case f.Mode.Value != observe.ModeAuto:
+		return refuse(observe.WhyInteractive)
+	case f.Wait.Value && class == observe.ClassQuestionDialog:
+		return refuse(observe.WhyHeld)
+	}
+	if at := f.LastPersonActivity.Value; !at.IsZero() && now.Sub(at) < observe.PersonWindow {
+		return refuse(observe.WhyPersonActive)
+	}
+	return nil
+}
+
+// pendingWakeStale refuses to finish a pending wake on a session that isn't
+// stopped with its job entry, or whose transcript no longer ends on the turn
+// the stop recorded: it moved on, and the wake isn't owed any more.
+func pendingWakeStale(s workerSnapshot, req observe.UnstickRequest) error {
+	stale := &retaskHookRefusal{Reason: string(observe.WhyWakeStale)}
+	if s.State != stoppedWithEntry || req.TurnID == "" {
+		stale.Detail = "the session is no longer stopped"
+		return stale
+	}
+	id, err := sources.ReadLastTurnID(sessionattach.TranscriptPath(userHomeDir(), s.View.InstancePath, s.View.SessionID))
+	if err != nil || id != req.TurnID {
+		stale.Detail = "the session's transcript no longer ends on the turn the stop recorded"
+		return stale
+	}
+	return nil
+}
+
+// observerWakeLedgered reports whether m's session's ledger holds an observe
+// entry dated from from to to. ok is false when the session's state can't be
+// read, a missing file included: a delivered wake always leaves one.
+func observerWakeLedgered(m observe.Marker, from, to time.Time) (found, ok bool) {
+	st, err := workspace.ReadSessionState(m.WorkspaceRoot, m.SessionID)
+	if err != nil {
+		return false, false
+	}
+	for _, e := range st.Ledger {
+		if e.Kind == workspace.LedgerKindObserve && !e.At.Before(from) && !e.At.After(to) {
+			return true, true
+		}
+	}
+	return false, true
+}

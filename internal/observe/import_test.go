@@ -14,12 +14,12 @@ import (
 	"testing"
 )
 
-// The watcher acts on no session, and these tests keep it that way at the
-// source: the observe packages may not import code that launches, stops,
-// resumes, retasks, destroys or attaches to a session, may not run a program
-// except through the runner's allowlisted wrapper, and may not signal a
-// process. A change that needs any of that belongs in a later step with its
-// own review, not here.
+// The watcher acts on a session only through Config.Unstick, and these tests
+// keep it that way at the source: the observe packages may not import code
+// that launches, stops, resumes, retasks, destroys or attaches to a session,
+// may not run a program except through the runner's allowlisted wrapper, and
+// may not signal a process; and the acting function package cli supplies is
+// reached in watcher.go and called in actor.go alone.
 
 const modulePath = "github.com/tsukumogami/niwa"
 
@@ -353,6 +353,42 @@ func TestImportCheckerCatchesEachRule(t *testing.T) {
 			if len(violations) != 1 || !strings.Contains(violations[0], tc.want) {
 				t.Fatalf("violations = %q, want one containing %q", violations, tc.want)
 			}
+		})
+	}
+}
+
+// The acting function is called in one place, the actor's goroutine, and the
+// watcher hands it nowhere but to the actor.
+func TestOnlyTheActorCallsTheActingFunction(t *testing.T) {
+	fset := token.NewFileSet()
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			sel, ok := n.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			switch sel.Sel.Name {
+			case "Unstick":
+				if name != "watcher.go" {
+					t.Errorf("%s reaches Config.Unstick", fset.Position(sel.Pos()))
+				}
+			case "unstick":
+				if name != "actor.go" {
+					t.Errorf("%s calls the acting function", fset.Position(sel.Pos()))
+				}
+			}
+			return true
 		})
 	}
 }

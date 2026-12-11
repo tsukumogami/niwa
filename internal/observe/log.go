@@ -12,12 +12,13 @@ import (
 	"github.com/tsukumogami/niwa/internal/hostdir"
 )
 
-// LogEntry is one rebuilt pass: its pass line and the reading of every
-// session it watched, each the session's last session line at or before the
-// pass.
+// LogEntry is one rebuilt pass: its pass line, the reading of every session
+// it watched, each the session's last session line at or before the pass, and
+// the decision lines the pass wrote.
 type LogEntry struct {
-	Pass     PassLine
-	Readings []SessionLine
+	Pass      PassLine
+	Readings  []SessionLine
+	Decisions []DecisionLine
 }
 
 // LogFilter selects what ReadLog prints. Session is a full session id or a
@@ -74,7 +75,8 @@ func matchSession(id, filter string) bool {
 // its pass line lists as unchanged; an unchanged short id stands for every
 // session already in the record whose id starts with it. With a filter, only
 // passes that watched a selected session are kept, each with the selected
-// sessions' readings alone.
+// sessions' readings alone. The decision lines written before a pass line
+// belong to that pass, and a filter keeps only the selected sessions' ones.
 //
 // Session lines a pass wrote with no pass line after them in the same day file
 // (a watcher killed mid-write, or a day file compacted to its session lines)
@@ -83,11 +85,16 @@ func matchSession(id, filter string) bool {
 func rebuild(lines []recordLine, filter LogFilter) []LogEntry {
 	latest := map[string]SessionLine{}
 	var pending []string
+	var decisions []DecisionLine
 	var entries []LogEntry
 	day := ""
 	for _, l := range lines {
 		if l.day != day {
-			day, pending = l.day, nil
+			day, pending, decisions = l.day, nil, nil
+		}
+		if l.decision != nil {
+			decisions = append(decisions, *l.decision)
+			continue
 		}
 		if l.session != nil {
 			latest[l.session.Session] = *l.session
@@ -99,6 +106,8 @@ func rebuild(lines []recordLine, filter LogFilter) []LogEntry {
 			watched[id] = true
 		}
 		pending = nil
+		decided := decisions
+		decisions = nil
 		for _, short := range l.pass.Unchanged {
 			if short == "" {
 				continue
@@ -125,6 +134,11 @@ func rebuild(lines []recordLine, filter LogFilter) []LogEntry {
 		e := LogEntry{Pass: *l.pass}
 		for _, id := range ids {
 			e.Readings = append(e.Readings, latest[id])
+		}
+		for _, d := range decided {
+			if matchSession(d.Session, filter.Session) {
+				e.Decisions = append(e.Decisions, d)
+			}
 		}
 		entries = append(entries, e)
 	}
@@ -161,13 +175,17 @@ func readHostRecord(home string) ([]recordLine, error) {
 	return lines, nil
 }
 
-// WriteLog prints entries as JSON Lines: each pass line, then its readings.
+// WriteLog prints entries as JSON Lines: each pass line, then its readings,
+// then its decision lines.
 func WriteLog(w io.Writer, entries []LogEntry) error {
 	for _, e := range entries {
-		values := make([]any, 0, len(e.Readings)+1)
+		values := make([]any, 0, len(e.Readings)+len(e.Decisions)+1)
 		values = append(values, e.Pass)
 		for _, r := range e.Readings {
 			values = append(values, r)
+		}
+		for _, d := range e.Decisions {
+			values = append(values, d)
 		}
 		data, err := encodeLines(values...)
 		if err != nil {

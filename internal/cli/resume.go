@@ -242,19 +242,8 @@ func resolveWorkerTarget(cmd *cobra.Command, verb, arg string) (workerTarget, er
 	}
 	root := class.WorkspaceRoot
 
-	// The machine checks dispatch makes at its (2a), with the same refusals:
-	// the configuration loads, its dispatch permission mode is one Claude
-	// Code accepts, and its authority keys hold valid values.
-	cfgPath := globalConfigPathForError()
-	gc, err := config.LoadGlobalConfig()
+	hostMode, err := machineHostMode()
 	if err != nil {
-		return workerTarget{}, fmt.Errorf("niwa: error: loading %s: %w", cfgPath, err)
-	}
-	hostMode, err := gc.DispatchPermissionMode()
-	if err != nil {
-		return workerTarget{}, fmt.Errorf("niwa: error: %w (in %s)", err, cfgPath)
-	}
-	if err := checkMachineAuthority(gc, cfgPath); err != nil {
 		return workerTarget{}, err
 	}
 
@@ -266,13 +255,43 @@ func resolveWorkerTarget(cmd *cobra.Command, verb, arg string) (workerTarget, er
 	if err != nil {
 		return workerTarget{}, err
 	}
+	if err := applyHostMode(&t, verb, arg, hostMode); err != nil {
+		return workerTarget{}, err
+	}
+	return t, nil
+}
+
+// machineHostMode is the machine half of the host-mode step resume and retask
+// share, the checks dispatch makes at its (2a) with the same refusals: the
+// configuration loads, its dispatch permission mode is one Claude Code
+// accepts, and its authority keys hold valid values. It returns the mode.
+func machineHostMode() (string, error) {
+	cfgPath := globalConfigPathForError()
+	gc, err := config.LoadGlobalConfig()
+	if err != nil {
+		return "", fmt.Errorf("niwa: error: loading %s: %w", cfgPath, err)
+	}
+	hostMode, err := gc.DispatchPermissionMode()
+	if err != nil {
+		return "", fmt.Errorf("niwa: error: %w (in %s)", err, cfgPath)
+	}
+	if err := checkMachineAuthority(gc, cfgPath); err != nil {
+		return "", err
+	}
+	return hostMode, nil
+}
+
+// applyHostMode is the worker half of the host-mode step: it sets t's host
+// mode and refuses one the agent's declaration can't order against the
+// recorded mode.
+func applyHostMode(t *workerTarget, verb, arg, hostMode string) error {
 	t.HostMode = hostMode
 	if hostMode != "" && !slices.Contains(t.Spec.PermissionModes, hostMode) {
-		return workerTarget{}, workerRefuse(verb, arg, retaskPolicyTightened,
+		return workerRefuse(verb, arg, retaskPolicyTightened,
 			"the current [global] dispatch_permission_mode %q can't be ordered against the recorded mode; %s orders only %s",
 			hostMode, verb, strings.Join(t.Spec.PermissionModes, ", "))
 	}
-	return t, nil
+	return nil
 }
 
 // loadWorkerWorkspaceConfig loads the workspace configuration, which decides

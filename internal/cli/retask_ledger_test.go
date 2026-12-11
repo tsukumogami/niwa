@@ -294,8 +294,8 @@ func TestRetaskLedgerBusyLock(t *testing.T) {
 	}
 }
 
-// A state file holding an observe entry, which niwa never writes, claims a
-// turn like any other entry.
+// A state file holding an observe entry, the session observer's wake, claims
+// a turn like any other entry.
 func TestSessionFactsObserveEntryClaims(t *testing.T) {
 	f := newModeFixture(t, "auto")
 	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)

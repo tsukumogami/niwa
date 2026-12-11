@@ -33,3 +33,32 @@ func TestReadLastCwd(t *testing.T) {
 		t.Error("ReadLastCwd read a relative path")
 	}
 }
+
+func TestReadLastTurnID(t *testing.T) {
+	for name, tc := range map[string]struct {
+		lines []string
+		want  string
+	}{
+		"last turn line's uuid": {[]string{
+			`{"type":"user","uuid":"u-1","message":{"content":"do it"}}`,
+			`{"type":"assistant","uuid":"a-2","message":{"stop_reason":"tool_use"}}`,
+		}, "a-2"},
+		"subagent and bookkeeping lines passed over": {[]string{
+			`{"type":"assistant","uuid":"a-2","message":{"stop_reason":"tool_use"}}`,
+			`{"type":"assistant","isSidechain":true,"uuid":"s-3","message":{"stop_reason":"tool_use"}}`,
+			`{"type":"summary","uuid":"x-4"}`,
+			`not json`,
+		}, "a-2"},
+		"no uuid anywhere": {[]string{userLine, cleanLine}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := ReadLastTurnID(writeTranscript(t, tc.lines...))
+			if err != nil || got != tc.want {
+				t.Errorf("ReadLastTurnID = %q, %v; want %q, nil", got, err, tc.want)
+			}
+		})
+	}
+	if _, err := ReadLastTurnID("relative/session.jsonl"); err == nil {
+		t.Error("ReadLastTurnID read a relative path")
+	}
+}

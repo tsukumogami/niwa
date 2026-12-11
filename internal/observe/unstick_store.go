@@ -1,0 +1,262 @@
+package observe
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/observe/runner"
+)
+
+// The unstick store keeps, per watched session, what the observer has to
+// remember across its own restarts to decide about a dialog: which dialog the
+// session stands on and since when, and its attempt count. One private file
+// per session lives at ~/.niwa/observer/unstick/<session id>.json, beside the
+// record. The pass is its only writer.
+
+// UnstickSchema is the schema every unstick state file carries.
+const UnstickSchema = "niwa.observe.unstick/v1"
+
+// unstickDirName is the store's directory under the observer directory.
+const unstickDirName = "unstick"
+
+// unstickMax bounds a state file read. A real one is a few hundred bytes.
+const unstickMax = 64 << 10
+
+// UnstickState is one session's kept state. Class is the dialog the session
+// stands on and FirstSeen the time of the first pass that classed it there;
+// both are empty when it stands on none. LastDialog is the time of the latest
+// pass that classed it as standing on a dialog, which no dialog's end clears.
+// Attempts is how many delivered wakes count against the session, and
+// LastAttempt the time of the latest; the count goes back to zero as
+// resetAttempts says, and LastAttempt stays. Wakes
+// are the times of its delivered wakes in the last DailyWindow, which no
+// reset of the count clears. InFlight is the start of an act whose outcome
+// isn't drained yet, zero when none is. PendingWake is set while the session
+// is stopped by an act whose wake wasn't delivered.
+type UnstickState struct {
+	Schema      string       `json:"schema"`
+	Class       Class        `json:"class,omitempty"`
+	FirstSeen   time.Time    `json:"first_seen,omitzero"`
+	LastDialog  time.Time    `json:"last_dialog,omitzero"`
+	Attempts    int          `json:"attempts"`
+	LastAttempt time.Time    `json:"last_attempt,omitzero"`
+	Wakes       []time.Time  `json:"wakes,omitempty"`
+	InFlight    time.Time    `json:"in_flight,omitzero"`
+	PendingWake *PendingWake `json:"pending_wake,omitempty"`
+	Updated     time.Time    `json:"updated"`
+}
+
+// PendingWake is the wake still owed to a session an act stopped without
+// delivering one: when the stop settled, the uuid of the transcript's last
+// turn then (empty when it couldn't be read, which no later pass can match),
+// and the dialog the act was for. A later pass finishes it only while the
+// session is still stopped on that turn, and drops it once it is
+// PendingWakeMaxAge old.
+type PendingWake struct {
+	StoppedAt time.Time `json:"stopped_at"`
+	TurnID    string    `json:"turn_id"`
+	Class     Class     `json:"class,omitempty"`
+}
+
+// PendingWakeMaxAge is how long a pending wake is kept before it is dropped
+// and the session left stopped for a person.
+const PendingWakeMaxAge = 24 * time.Hour
+
+// UnstickDir is the store's directory for home.
+func UnstickDir(home string) string {
+	return filepath.Join(hostdir.ObserverDir(home), unstickDirName)
+}
+
+// unstickPath is the state file for sessionID, refused for an id that isn't a
+// bare name so the path can't leave the store, and for the host file's name.
+func unstickPath(home, sessionID string) (string, error) {
+	if !runner.BareName(sessionID) || sessionID == unstickHostName {
+		return "", fmt.Errorf("session id %q is not a bare name", sessionID)
+	}
+	return filepath.Join(UnstickDir(home), sessionID+".json"), nil
+}
+
+// ReadUnstickState reads sessionID's kept state. A session with no file, or a
+// store not made yet, has no history: a zero state and no error. A file that
+// isn't a private regular file of the user's, is too large, doesn't parse or
+// carries another schema is an error, and the caller treats the state as
+// unreadable.
+func ReadUnstickState(home, sessionID string) (UnstickState, error) {
+	path, err := unstickPath(home, sessionID)
+	if err != nil {
+		return UnstickState{}, err
+	}
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return UnstickState{Schema: UnstickSchema}, nil
+	}
+	if err := hostdir.CheckPrivateDir(UnstickDir(home)); err != nil {
+		return UnstickState{}, err
+	}
+	data, err := readPrivateFile(path, unstickMax)
+	if err != nil {
+		return UnstickState{}, fmt.Errorf("the unstick state %s: %w", path, err)
+	}
+	var st UnstickState
+	if err := json.Unmarshal(data, &st); err != nil {
+		return UnstickState{}, fmt.Errorf("the unstick state %s doesn't parse", path)
+	}
+	if st.Schema != UnstickSchema {
+		return UnstickState{}, fmt.Errorf("the unstick state %s has schema %q, want %q", path, st.Schema, UnstickSchema)
+	}
+	if st.Attempts < 0 {
+		return UnstickState{}, fmt.Errorf("the unstick state %s has a negative attempt count", path)
+	}
+	return st, nil
+}
+
+// WriteUnstickState writes sessionID's state, made private first: the store
+// directory 0700 and the file 0600, written beside its final name and renamed
+// into place so a reader never sees half a file. Wakes older than
+// DailyWindow before the state's Updated time are dropped.
+func WriteUnstickState(home, sessionID string, st UnstickState) error {
+	path, err := unstickPath(home, sessionID)
+	if err != nil {
+		return err
+	}
+	st.Schema = UnstickSchema
+	st.FirstSeen = st.FirstSeen.UTC()
+	st.LastDialog = st.LastDialog.UTC()
+	st.LastAttempt = st.LastAttempt.UTC()
+	st.InFlight = st.InFlight.UTC()
+	if st.PendingWake != nil {
+		pw := *st.PendingWake
+		pw.StoppedAt = pw.StoppedAt.UTC()
+		st.PendingWake = &pw
+	}
+	st.Updated = st.Updated.UTC()
+	st.Wakes = keepWithin(st.Wakes, st.Updated, DailyWindow)
+	data, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	if err := writeUnstickFile(home, path, data); err != nil {
+		return fmt.Errorf("writing the unstick state of session %s: %w", sessionID, err)
+	}
+	return nil
+}
+
+// writeUnstickFile writes data to path in the store, made private first: the
+// store directory 0700 and the file 0600, written beside its final name and
+// renamed into place so a reader never sees half a file.
+func writeUnstickFile(home, path string, data []byte) error {
+	return writePrivateFile(UnstickDir(home), path, data)
+}
+
+// writePrivateFile writes data to path, a file in dir, made private first:
+// dir 0700 and the file 0600, written beside its final name and renamed into
+// place so a reader never sees half a file.
+func writePrivateFile(dir, path string, data []byte) error {
+	if err := hostdir.EnsurePrivateDir(dir); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	werr := tmp.Chmod(0o600)
+	if werr == nil {
+		_, werr = tmp.Write(append(data, '\n'))
+	}
+	if cerr := tmp.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr == nil {
+		werr = os.Rename(tmpPath, path)
+	}
+	if werr != nil {
+		_ = os.Remove(tmpPath)
+		return werr
+	}
+	return nil
+}
+
+// keepWithin is ts without the times window or more before now, in UTC.
+func keepWithin(ts []time.Time, now time.Time, window time.Duration) []time.Time {
+	var kept []time.Time
+	for _, t := range ts {
+		if now.Sub(t) < window {
+			kept = append(kept, t.UTC())
+		}
+	}
+	return kept
+}
+
+// RemoveUnstickState removes sessionID's state; one already gone is no error.
+func RemoveUnstickState(home, sessionID string) error {
+	path, err := unstickPath(home, sessionID)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("removing the unstick state of session %s: %w", sessionID, err)
+	}
+	return nil
+}
+
+// onDialog is the state after a pass classes the session as standing on
+// class at now: the same dialog keeps its first-seen time, and a new one, or
+// one the state has no time for, starts it at now. Either way now is the
+// latest dialog pass.
+func (st UnstickState) onDialog(class Class, now time.Time) UnstickState {
+	if st.Class != class || st.FirstSeen.IsZero() {
+		st.Class = class
+		st.FirstSeen = now
+	}
+	st.LastDialog = now
+	st.Updated = now
+	return st
+}
+
+// resetAttempts puts the attempt count back at zero, as the PRD's R8 says,
+// for a pass at now after the latest attempt: one that classes the session
+// as a turn that ended with nothing waiting on a person (endedFree), or one
+// AttemptLapse or more after the latest attempt with no pass since classing
+// the session as standing on a dialog. It runs before the pass's own dialog
+// is noted, so that pass doesn't count. A pass classing the session as
+// working resets nothing, so a worker that returns to the same prompt after
+// every wake reaches the limit. Only the count goes: the wakes and the
+// host's acts keep counting toward their limits. It reports whether the
+// count changed.
+func (st *UnstickState) resetAttempts(endedFree bool, now time.Time) bool {
+	if st.Attempts == 0 || !now.After(st.LastAttempt) {
+		return false
+	}
+	if !endedFree && (now.Sub(st.LastAttempt) < AttemptLapse || st.LastDialog.After(st.LastAttempt)) {
+		return false
+	}
+	st.Attempts = 0
+	return true
+}
+
+// resetAttemptsOnActivity puts the attempt count back at zero when a person
+// was active in the session after its latest attempt (R8). An activity time
+// that couldn't be read resets nothing.
+func (st *UnstickState) resetAttemptsOnActivity(activity Fact[time.Time]) {
+	if st.Attempts > 0 && activity.OK && activity.Value.After(st.LastAttempt) {
+		st.Attempts = 0
+	}
+}
+
+// offDialog is the state after a pass classes the session as standing on no
+// dialog: the dialog and its time are dropped, so the next one counts from
+// its own first pass. changed is false when there was nothing to drop.
+func (st UnstickState) offDialog(now time.Time) (UnstickState, bool) {
+	if st.Class == "" && st.FirstSeen.IsZero() {
+		return st, false
+	}
+	st.Class = ""
+	st.FirstSeen = time.Time{}
+	st.Updated = now
+	return st, true
+}

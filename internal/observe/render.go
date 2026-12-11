@@ -49,3 +49,28 @@ func RenderReasonMarkdown() string {
 	}
 	return b.String()
 }
+
+// RenderDecisionMarkdown is the decision words as a markdown table, for the
+// guide.
+func RenderDecisionMarkdown() string {
+	var b strings.Builder
+	b.WriteString("| Decision | Meaning |\n")
+	b.WriteString("|----------|---------|\n")
+	for _, r := range decisionWords {
+		fmt.Fprintf(&b, "| `%s` | %s |\n", r.decision, r.meaning)
+	}
+	return b.String()
+}
+
+// RenderDecisionReasonMarkdown is the decision lines' reason words as a
+// markdown table, for the guide: the decision table's rows in the order it
+// checks them, then the words written outside it.
+func RenderDecisionReasonMarkdown() string {
+	var b strings.Builder
+	b.WriteString("| Reason | Decision | Meaning |\n")
+	b.WriteString("|--------|----------|---------|\n")
+	for _, r := range decisionReasons {
+		fmt.Fprintf(&b, "| `%s` | `%s` | %s |\n", r.reason, r.decision, r.meaning)
+	}
+	return b.String()
+}

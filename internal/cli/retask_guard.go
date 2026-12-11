@@ -3,6 +3,7 @@ package cli
 import (
 	"slices"
 
+	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -15,11 +16,13 @@ import (
 // later retask knows a lone call was waiting on approval when niwa stopped
 // the session. It is never a reason to refuse.
 
-// personPromptTools are the tool calls that wait on a person by what they
-// are: a question for the owner and a plan to approve. One left open is
+// isPersonPromptTool reports whether a tool call waits on a person by what it
+// is: a question for the owner or a plan to approve. One left open is
 // labelled waiting whatever else is known, and it makes a live session count
-// as waiting, so it is stopped without --interrupt.
-var personPromptTools = []string{"AskUserQuestion", "ExitPlanMode"}
+// as waiting, so it is stopped without --interrupt. The list is the
+// observer's question tools, so the observer's question dialog and retask
+// agree on what a question is.
+func isPersonPromptTool(name string) bool { return observe.IsQuestionTool(name) }
 
 // readPendingCallsFunc reads the calls a transcript's last turn left
 // unanswered. A seam so a test can make the read fail.

@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe"
@@ -31,6 +32,10 @@ func init() {
 	observeCmd.AddCommand(observeCorrectCmd)
 	observeCmd.AddCommand(observePlantCmd)
 	observeCmd.AddCommand(observeSummaryCmd)
+	observeCmd.AddCommand(observeArmCmd)
+	observeCmd.AddCommand(observeDisarmCmd)
+	observeArmCmd.Flags().BoolVar(&observeArmGuard, "guard-reads-wake-record", false,
+		"state that shirabe's question guard on this host reads niwa's wake record (niwa doesn't verify it)")
 	observeLogCmd.Flags().StringVar(&observeLogSession, "session", "",
 		"show only this session (its full id or a leading part of it)")
 	observeLogCmd.Flags().StringVar(&observeLogSince, "since", "",
@@ -62,6 +67,7 @@ var (
 	observeCorrectNote  string
 	observePlantClass   string
 	observeSummaryJSON  bool
+	observeArmGuard     bool
 )
 
 // observeHome is the home directory the record lives under, or an error
@@ -88,8 +94,11 @@ func observeHelp() string {
 
 niwa dispatch starts one session watcher per host. It reads the runner's
 session listing every two minutes, classifies each session niwa dispatched,
-and records the result under ~/.niwa/observer/record/. It changes nothing:
-the record says what it would have done, and nothing acts on that.
+and records the result under ~/.niwa/observer/record/. It changes nothing,
+with one exception: on a host a person armed (niwa observe arm), it gets an
+auto session standing on a dialog with nobody there moving again through
+niwa retask's stop and wake, with a fixed message, and records what came
+of it. Everywhere else the record says what it would have done.
 
 Any niwa command that finds a watched session and no watcher starts one and
 says so in one line, so a watcher that was killed comes back with the next
@@ -119,7 +128,10 @@ var observeLogCmd = &cobra.Command{
 	Long: `Print the session watcher's record as JSON Lines.
 
 Each pass prints its pass line followed by the reading of every session it
-watched, rebuilt from the record. With --session, only the passes that
+watched, rebuilt from the record, then a decision line (kind "decision")
+for each session it found standing on a permission prompt or question
+dialog: the decision, its reason word and the attempt count. On an armed
+host an act's line also carries retask's outcome. With --session, only the passes that
 watched that session are printed, each with that session's reading alone.
 --since and --until keep only the passes inside that span, each end
 included; each takes an RFC 3339 time or a date, which is a UTC day.
@@ -249,6 +261,67 @@ JSON object.`,
 	},
 }
 
+var observeArmCmd = &cobra.Command{
+	Use:   "arm --guard-reads-wake-record",
+	Short: "Turn the session watcher's acting on for this host",
+	Long: `Turn the session watcher's acting on for this host.
+
+arm scores the record once, as niwa observe summary does, and refuses
+unless all four accuracy conditions hold, naming each one that fails. It
+also refuses without --guard-reads-wake-record, your statement that
+shirabe's question guard on this host reads niwa's wake record. niwa
+doesn't verify that statement. Don't arm before the guard reads the wake
+record, and disarm if it stops reading it: a woken worker could otherwise
+open a question the guard lets through as a typed turn. Don't arm a host
+whose dispatched workers run without sandbox write restrictions either.
+
+On success arm writes ~/.niwa/observer/armed, readable by you only. Every
+pass reads it, and once a day the watcher scores the record again: when a
+condition no longer holds it removes the marker itself and records a
+decision line with reason "disarmed" naming the condition.
+
+Once armed, where the decision table ends in acting the watcher stops the
+session and wakes it in place through niwa retask's path, as the observer:
+every open call is declined, nothing is approved or answered, and the wake
+carries a fixed message. Its wake is recorded in the session's delivery
+ledger as kind observe; a delivered wake the ledger doesn't show turns
+acting off again, with a disarmed line naming "ledger-missing".`,
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		home, err := observeHome()
+		if err != nil {
+			return err
+		}
+		a, err := observe.Arm(home, observeArmGuard, time.Now())
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "armed at %s on a record of %d stops\n", a.ArmedAt.Format(time.RFC3339), a.Summary.Stops)
+		return nil
+	},
+}
+
+var observeDisarmCmd = &cobra.Command{
+	Use:   "disarm",
+	Short: "Turn the session watcher's acting off for this host",
+	Long: `Turn the session watcher's acting off for this host.
+
+disarm removes ~/.niwa/observer/armed. The next pass records would-act
+where it would have acted. A host that isn't armed is left as it is.`,
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		home, err := observeHome()
+		if err != nil {
+			return err
+		}
+		if err := observe.Disarm(home); err != nil {
+			return err
+		}
+		fmt.Fprintln(cmd.OutOrStdout(), "disarmed: acting is off on this host")
+		return nil
+	},
+}
+
 // observeRunCmd is the watcher process dispatch starts, and any other command
 // restarts when it finds a watched session with no watcher. It is hidden
 // because no one runs it by hand: it is started detached, and a second one
@@ -296,7 +369,8 @@ func runObserver(ctx context.Context, home, pathEnv string, log io.Writer) error
 // readers package observe may not reach itself, supplied from here. Trees is
 // removal's reading through removal.ReadLiveness, the reading reap uses;
 // Transcript names a session's transcript the way attach names it; JobsDir
-// and DaemonLog are the runner's files under the home directory.
+// and DaemonLog are the runner's files under the home directory. Unstick is
+// the watcher's one route to retask.
 func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 	return observe.Config{
 		Home:  home,
@@ -309,7 +383,58 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		JobsDir:   jobsDirUnder(home),
 		DaemonLog: runner.DaemonLog(home),
 		FillIn:    observerFillIn(home),
+		Facts:     observerFacts,
+		// The acting function and the ledger read behind it
+		// (observe_unstick.go). The watcher calls Unstick only on an armed
+		// host.
+		Unstick:      observerUnstick,
+		WakeLedgered: observerWakeLedgered,
 	}
+}
+
+// observerFacts reads the facts of a watched session from its
+// niwa.session.facts/v1 document, the one niwa sessions prints, built from
+// the marker's workspace the same way, as of now, the pass's time. It takes
+// no lock and writes nothing. A session the workspace's records don't
+// resolve as a dispatched session reads every fact as unreadable.
+func observerFacts(m observe.Marker, now time.Time) observe.SessionFacts {
+	c, err := resolveDispatchedSession(m.WorkspaceRoot, verbObserve, m.SessionID)
+	if err != nil || c.SessionID != m.SessionID {
+		return observe.SessionFacts{}
+	}
+	return factsFromDocument(buildSessionFacts(c, now))
+}
+
+// verbObserve names the observer in the refusals a facts read can build; none
+// of them is shown.
+const verbObserve = "observe"
+
+// factsFromDocument maps a session-facts document onto the observer's facts.
+// The mode is the document's value, so a session whose launch record holds no
+// mode (set_by not-recorded) reads interactive, and an unreadable mode reads
+// unreadable. A wait of null is no hold, an object a hold, and an unreadable
+// one unreadable. Activity at a time gives that time, none gives the zero
+// time, and unknown, for any reason, reads unreadable.
+func factsFromDocument(d clidoc.SessionFacts) observe.SessionFacts {
+	var f observe.SessionFacts
+	if !d.Mode.Unreadable && d.Mode.Value != "" {
+		f.Mode = observe.Fact[string]{Value: d.Mode.Value, OK: true}
+	}
+	switch {
+	case d.Wait == nil:
+		f.Wait = observe.Fact[bool]{OK: true}
+	case !d.Wait.Unreadable:
+		f.Wait = observe.Fact[bool]{Value: true, OK: true}
+	}
+	switch d.Activity.State {
+	case clidoc.ActivityNone:
+		f.LastPersonActivity = observe.Fact[time.Time]{OK: true}
+	case clidoc.ActivityAt:
+		if at, err := time.Parse(time.RFC3339, d.Activity.At); err == nil {
+			f.LastPersonActivity = observe.Fact[time.Time]{Value: at, OK: true}
+		}
+	}
+	return f
 }
 
 // fillInDispatchID is the dispatch id a filled-in marker carries when no

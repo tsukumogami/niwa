@@ -1,0 +1,249 @@
+package observe
+
+import "time"
+
+// The observer decides, for every dispatched session a pass classes as
+// standing on a dialog, whether the dialog should be got moving, and records
+// the decision with its reason word on a decision line. The decision is a
+// pure function of the session's facts, its kept state and the clock; it
+// changes nothing. Its last row is act only on a host that is armed and has
+// an acting function (DecideInput.CanAct), and would-act everywhere else.
+
+// Decision is what the observer decided for a session standing on a dialog.
+type Decision string
+
+// The decision words.
+const (
+	// DecisionLeave leaves the dialog standing for a reason the table names.
+	DecisionLeave Decision = "leave"
+	// DecisionCantTell leaves the dialog standing because a fact couldn't be
+	// read; the observer decides again on the next pass.
+	DecisionCantTell Decision = "cant-tell"
+	// DecisionAct gets the session moving. Only a host that can act reaches
+	// it.
+	DecisionAct Decision = "act"
+	// DecisionWouldAct is where the observer would have acted, on a host
+	// where acting is off.
+	DecisionWouldAct Decision = "would-act"
+)
+
+// DecisionReason is the reason word a decision line carries.
+type DecisionReason string
+
+// The reason words the table gives, in its order. An unreadable fact names
+// the first fact that couldn't be read, in the order mode, wait record,
+// attempt count, person activity, dialog age. The attempt count's fact takes
+// in the session's wake history and the host's act history, so either one
+// unreadable is attempts-unreadable.
+const (
+	WhyModeUnreadable     DecisionReason = "mode-unreadable"
+	WhyHoldUnreadable     DecisionReason = "hold-unreadable"
+	WhyAttemptsUnreadable DecisionReason = "attempts-unreadable"
+	WhyActivityUnreadable DecisionReason = "activity-unreadable"
+	WhyAgeUnknown         DecisionReason = "age-unknown"
+	WhyInteractive        DecisionReason = "interactive"
+	WhyHeld               DecisionReason = "held"
+	WhyAttemptsUsed       DecisionReason = "attempts-used"
+	WhyDailyLimit         DecisionReason = "daily-limit"
+	WhyHostLimit          DecisionReason = "host-limit"
+	WhyPersonActive       DecisionReason = "person-active"
+	WhyTooSoon            DecisionReason = "too-soon"
+	WhyNobodyThere        DecisionReason = "nobody-there"
+)
+
+// The reason words a decision line carries from outside the table: an act
+// whose outcome a restart lost, a pending wake cleared without a wake, and
+// the host's acting turned off by the observer itself. A cant-tell line after
+// a failed act carries retask's own state word instead, which isn't listed
+// here.
+const (
+	WhyOutcomeLost DecisionReason = "outcome-lost"
+	WhyWakeStale   DecisionReason = "wake-stale"
+	WhyDisarmed    DecisionReason = "disarmed"
+)
+
+// ConditionLedgerMissing is the condition a disarmed line names when a
+// delivered wake found no observe entry in the delivery ledger, or the ledger
+// couldn't be read. The other conditions it can name are the summary's four
+// accuracy conditions.
+const ConditionLedgerMissing = "ledger-missing"
+
+// The modes a session's facts give.
+const (
+	ModeInteractive = "interactive"
+	ModeAuto        = "auto"
+)
+
+const (
+	// DialogWait is how long a dialog stands before the observer would get
+	// it moving.
+	DialogWait = 10 * time.Minute
+	// PersonWindow is how recent a person's activity leaves a session alone.
+	PersonWindow = 30 * time.Minute
+	// MaxAttempts is the attempt count at which a session is left alone.
+	MaxAttempts = 3
+	// AttemptLapse is how long after its latest attempt, with no pass
+	// classing it as standing on a dialog, a session's attempt count goes
+	// back to zero.
+	AttemptLapse = 30 * time.Minute
+	// DailyWakes is the most delivered wakes a session gets in DailyWindow,
+	// whatever its attempt count resets to.
+	DailyWakes  = 6
+	DailyWindow = 24 * time.Hour
+	// HostActs is the most acts a host begins in HostWindow, across every
+	// session.
+	HostActs   = 12
+	HostWindow = time.Hour
+)
+
+// Fact is one fact about a session. OK false means it couldn't be read.
+type Fact[T any] struct {
+	Value T
+	OK    bool
+}
+
+// SessionFacts are the facts the session-facts document gives for a session:
+// its mode, whether it holds a wait record, and when a person was last active
+// in it (the zero time, read, means no person has been). Package cli supplies
+// them; the observer reads nothing of the kind itself.
+type SessionFacts struct {
+	Mode               Fact[string]
+	Wait               Fact[bool]
+	LastPersonActivity Fact[time.Time]
+}
+
+// DecideInput is everything a decision reads. FirstSeen, Attempts, Wakes and
+// InFlight come from the session's kept state: when the observer first
+// classed the session as standing on this dialog, its attempt count, the
+// times of its delivered wakes, and the start of an act still in flight (zero
+// when none is). StateOK false means that state couldn't be read. HostActs
+// are the times of the acts the host began, from the host's kept state;
+// HostOK false means that couldn't be read. QuestionPending says a question
+// tool is among the calls pending with a permission prompt. Now is the pass's
+// clock. CanAct is true only on a host that is armed and has an acting
+// function.
+type DecideInput struct {
+	Class           Class
+	Facts           SessionFacts
+	StateOK         bool
+	FirstSeen       time.Time
+	Attempts        int
+	Wakes           []time.Time
+	InFlight        time.Time
+	HostOK          bool
+	HostActs        []time.Time
+	QuestionPending bool
+	Now             time.Time
+	CanAct          bool
+}
+
+// Decide runs the decision table in its order and returns the first row that
+// applies.
+func Decide(in DecideInput) (Decision, DecisionReason) {
+	switch {
+	case !in.Facts.Mode.OK:
+		return DecisionCantTell, WhyModeUnreadable
+	case !in.Facts.Wait.OK:
+		return DecisionCantTell, WhyHoldUnreadable
+	case !in.StateOK || !in.HostOK:
+		return DecisionCantTell, WhyAttemptsUnreadable
+	case !in.Facts.LastPersonActivity.OK:
+		return DecisionCantTell, WhyActivityUnreadable
+	case in.FirstSeen.IsZero():
+		return DecisionCantTell, WhyAgeUnknown
+	}
+	if in.Facts.Mode.Value != ModeAuto {
+		return DecisionLeave, WhyInteractive
+	}
+	if in.Facts.Wait.Value && (in.Class == ClassQuestionDialog || in.QuestionPending) {
+		return DecisionLeave, WhyHeld
+	}
+	if in.Attempts >= MaxAttempts {
+		return DecisionLeave, WhyAttemptsUsed
+	}
+	wakes := within(in.Wakes, in.Now, DailyWindow)
+	if !in.InFlight.IsZero() {
+		wakes++
+	}
+	if wakes >= DailyWakes {
+		return DecisionLeave, WhyDailyLimit
+	}
+	if within(in.HostActs, in.Now, HostWindow) >= HostActs {
+		return DecisionLeave, WhyHostLimit
+	}
+	if at := in.Facts.LastPersonActivity.Value; !at.IsZero() && in.Now.Sub(at) < PersonWindow {
+		return DecisionLeave, WhyPersonActive
+	}
+	if in.Now.Sub(in.FirstSeen) < DialogWait {
+		return DecisionLeave, WhyTooSoon
+	}
+	if in.CanAct {
+		return DecisionAct, WhyNobodyThere
+	}
+	return DecisionWouldAct, WhyNobodyThere
+}
+
+// within counts the times in ts less than window before now. A time after now
+// counts, so a clock set back never frees a limit early.
+func within(ts []time.Time, now time.Time, window time.Duration) int {
+	n := 0
+	for _, t := range ts {
+		if now.Sub(t) < window {
+			n++
+		}
+	}
+	return n
+}
+
+// standingOnDialog reports whether a class is one the observer decides for.
+func standingOnDialog(c Class) bool {
+	return c == ClassPermissionPrompt || c == ClassQuestionDialog
+}
+
+// decisionWordRow is one decision word and what it means.
+type decisionWordRow struct {
+	decision Decision
+	meaning  string
+}
+
+// decisionWords is every decision a line can carry. The guide prints it
+// (RenderDecisionMarkdown), and TestDecisionTablesNameEveryConstant fails
+// when a Decision constant is missing here.
+var decisionWords = []decisionWordRow{
+	{DecisionLeave, "the dialog is left standing for the reason the line names"},
+	{DecisionCantTell, "the dialog is left standing because something couldn't be read, or an act didn't deliver a wake; the observer decides again on the next pass"},
+	{DecisionAct, "the observer got the session moving through retask's stop, wake-in-place and decline path; the line carries retask's outcome, `delivered`"},
+	{DecisionWouldAct, "the observer would have got the session moving, on a host where acting is off"},
+}
+
+// decisionReasonRow is one reason word, the decision it comes with, and what
+// it means.
+type decisionReasonRow struct {
+	reason   DecisionReason
+	decision Decision
+	meaning  string
+}
+
+// decisionReasons is every reason word a decision line carries other than
+// retask's own state words: the table's rows in the order Decide checks them,
+// then the words the acting path writes. The guide prints it
+// (RenderDecisionReasonMarkdown), and TestDecisionTablesNameEveryConstant
+// fails when a DecisionReason constant is missing here.
+var decisionReasons = []decisionReasonRow{
+	{WhyModeUnreadable, DecisionCantTell, "the session's mode couldn't be read"},
+	{WhyHoldUnreadable, DecisionCantTell, "whether the session holds a wait record couldn't be read"},
+	{WhyAttemptsUnreadable, DecisionCantTell, "the session's kept state (its dialog, first-seen time, attempt count and wakes) or the host's act history couldn't be read; the file is left as it is"},
+	{WhyActivityUnreadable, DecisionCantTell, "when a person was last active in the session couldn't be read"},
+	{WhyAgeUnknown, DecisionCantTell, "the kept state holds no first-seen time for the dialog"},
+	{WhyInteractive, DecisionLeave, "the session runs in interactive mode, or its launch record names no mode"},
+	{WhyHeld, DecisionLeave, "the session holds a wait record and stands on a question dialog, or on a permission prompt with a question among its pending calls"},
+	{WhyAttemptsUsed, DecisionLeave, "the session's attempt count has reached 3"},
+	{WhyDailyLimit, DecisionLeave, "the session had 6 delivered wakes in the last 24 hours, an act still in flight counting as one, whatever its attempt count reset to"},
+	{WhyHostLimit, DecisionLeave, "the host began 12 acts in the last hour, across every session"},
+	{WhyPersonActive, DecisionLeave, "a person was active in the session within the last 30 minutes"},
+	{WhyTooSoon, DecisionLeave, "the dialog has stood less than 10 minutes since the pass that first saw it"},
+	{WhyNobodyThere, DecisionWouldAct, "nothing above applies: `act` where acting is on, `would-act` where it's off"},
+	{WhyOutcomeLost, DecisionCantTell, "the observer restarted during an act and found the session running again, so the act's outcome is lost; no attempt is counted"},
+	{WhyWakeStale, DecisionCantTell, "a pending wake was cleared without a wake: the session is no longer stopped on the turn the stop recorded, its instance is gone, or the wake is 24 hours old"},
+	{WhyDisarmed, DecisionLeave, "the observer turned acting off on this host itself; the line names the condition that failed: one of the summary's four accuracy conditions, or `" + ConditionLedgerMissing + "` when a delivered wake found no observe entry in the delivery ledger or the ledger couldn't be read; acting stays off until the marker is removed. On a session's line it is an act that acting being turned off (by the observer or by `niwa observe disarm`) refused before it stopped or woke the session"},
+}
