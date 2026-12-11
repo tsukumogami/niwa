@@ -268,7 +268,11 @@ The prompt still has to carry the task.
 A dispatch that caps its tool servers, through `--mcp-server` or a capped
 dispatcher, is refused for Codex when the cap withholds any server the instance
 approves, since a Codex launch has no settings document to disable them in
-(`docs/guides/authority-grants.md` has the refusal). The cap covers the
+(`docs/guides/authority-grants.md` has the refusal). A root-started worker
+reads none of niwa's generated server tables today, but the refusal doesn't
+rest on that: a configuration document at the instance root, from
+`[instance.files]` or a later change, would hand it the servers, and nothing
+in the launch could hold them back. The cap covers the
 workspace's servers only. A Codex worker still loads whatever servers your own
 Codex configuration defines, and niwa doesn't see or cap those.
 

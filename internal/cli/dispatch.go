@@ -1167,10 +1167,12 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		// An agent with no settings flag (Codex) has no launch document to
 		// disable servers in. Per-server command-line overrides aren't a
 		// substitute: one naming a server no config layer defines fails the
-		// agent's whole config load, and niwa can't see every layer the
-		// worker reads. So a capped share that withholds a server the
-		// instance approves, or whose state can't say, is refused, and the
-		// rollback armed at (7) removes the instance.
+		// agent's whole config load (measured against codex 0.157.1, as is
+		// a whole-table override merging rather than replacing), and niwa
+		// can't see every layer the worker reads. So a capped share that
+		// withholds a server the instance approves, or whose state can't
+		// say, is refused, and the rollback armed at (7) removes the
+		// instance.
 		if stateErr != nil {
 			return cappedUnreadableStateError(statePath, stateErr, authRecord)
 		}
