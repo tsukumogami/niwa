@@ -613,7 +613,9 @@ capped by its dispatcher, and the record says the root share applied:
   roles and no `--grant` holds nothing, as before.
 
 A Codex worker dispatched this way gets the same record and the same cap as
-a Claude Code one. A child dispatched from a session that has a record is
+a Claude Code one, except that a tool-server cap is enforced by refusing the
+dispatch rather than narrowing the launch (see "Narrowing the tool servers"). A
+child dispatched from a session that has a record is
 capped by that record, not by the root share, and its record carries no
 `root_share` field.
 

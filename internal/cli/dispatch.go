@@ -1151,17 +1151,6 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		envShape.PathPrefix = launchEnv.PathDirs
 	}
 	workerEnv := applyLaunchEnv(spec, launchSettings, baseEnv, envShape)
-	// The MCP approval is the fourth contributor, and the second non-constant
-	// value (see renderLaunchSettings). A dispatched worker ignores the
-	// enabledMcpjsonServers list in the instance's own settings files and
-	// stops on the per-server approval prompt; the launch document outranks
-	// them, so the same list sent here lets it start the servers niwa
-	// generated. The names come from the state Create just saved, read above
-	// for the permissions posture, never from the generated settings.json,
-	// which a person or tool can edit. The key goes in whatever the
-	// permission mode and whether or not the workspace opted into instance
-	// trust: the worker's project is the instance root, whose .mcp.json niwa
-	// wrote. enableAllProjectMcpServers is never sent.
 	statePath := filepath.Join(instancePath, workspace.StateDir, workspace.StateFile)
 	if spec.Flags.Settings == "" && shareCapsMCPServers(authRecord) {
 		// An agent with no settings flag (Codex) has no launch document to
@@ -1180,6 +1169,17 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 			return noSettingsWithheldError(dispatchedAgent, withheld, authRecord)
 		}
 	}
+	// The MCP approval is the fourth contributor, and the second non-constant
+	// value (see renderLaunchSettings). A dispatched worker ignores the
+	// enabledMcpjsonServers list in the instance's own settings files and
+	// stops on the per-server approval prompt; the launch document outranks
+	// them, so the same list sent here lets it start the servers niwa
+	// generated. The names come from the state Create just saved, read above
+	// for the permissions posture, never from the generated settings.json,
+	// which a person or tool can edit. The key goes in whatever the
+	// permission mode and whether or not the workspace opted into instance
+	// trust: the worker's project is the instance root, whose .mcp.json niwa
+	// wrote. enableAllProjectMcpServers is never sent.
 	if spec.Flags.Settings != "" {
 		switch {
 		case stateErr != nil && shareCapsMCPServers(authRecord):
