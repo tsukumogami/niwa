@@ -254,10 +254,13 @@ type DispatcherCap struct {
 	// mapping names it.
 	DispatchID string
 	Held       []Authority
-	// Level is the dispatcher's level, from its record. A child may run at
-	// it or narrower. A cap that is Missing or Stripped is held to strict
-	// whatever Level says (see HeldLevel).
-	Level Level
+	// Level is the dispatcher's level, from its record (see CapLevel). A
+	// child may run at it or narrower. It is a pointer so that a cap built
+	// without it fails closed: the zero Level is autonomous, the widest, so
+	// an unset level read as a value would let a child run wider than its
+	// dispatcher. A nil Level, and a cap that is Missing or Stripped, is
+	// held to strict (see HeldLevel).
+	Level *Level
 	// Missing says the dispatcher's record is gone or can't be used, which
 	// the refusal says rather than naming an empty grant.
 	Missing bool
@@ -267,14 +270,20 @@ type DispatcherCap struct {
 	Stripped string
 }
 
+// CapLevel is a dispatcher's level as a cap's Level: a copy, so the cap
+// doesn't share the record's field.
+func CapLevel(l Level) *Level { return &l }
+
 // HeldLevel is the widest level the cap lets a child run at: the
-// dispatcher's level, or strict when its record can't be read or the caller
-// can't be identified, the level counterpart of holding no authority.
+// dispatcher's level, or strict when its record can't be read, the caller
+// can't be identified or the cap carries no level, the level counterpart of
+// holding no authority. Levels order widest first (Autonomous < Strict), so
+// a larger Level is narrower.
 func (c DispatcherCap) HeldLevel() Level {
-	if c.Missing || c.Stripped != "" {
+	if c.Missing || c.Stripped != "" || c.Level == nil {
 		return Strict
 	}
-	return c.Level
+	return *c.Level
 }
 
 // WiderThanDispatcherError refuses a request wider than the dispatcher: a
@@ -333,6 +342,7 @@ func CapByDispatcher(resolved Record, req Request, cap *DispatcherCap) (Record, 
 	}
 	var refusal WiderThanDispatcherError
 	level := cap.HeldLevel()
+	// A smaller Level is wider: a --level below the held one asks for more.
 	if req.Level != nil && *req.Level < level {
 		l := *req.Level
 		refusal.Level = &l

@@ -460,7 +460,7 @@ func callerCap(grants grantResolver, caller callerSession, parent *authority.Rec
 // and nil for an instance nothing dispatched or no instance at all.
 func instanceCap(grants grantResolver, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *authority.DispatcherCap {
 	if parent != nil {
-		return &authority.DispatcherCap{DispatchID: parent.DispatchID, Held: authority.HeldAuthorities(grants.grant(*parent)), Level: parent.Level}
+		return &authority.DispatcherCap{DispatchID: parent.DispatchID, Held: authority.HeldAuthorities(grants.grant(*parent)), Level: authority.CapLevel(parent.Level)}
 	}
 	instance := ""
 	switch {
@@ -497,7 +497,7 @@ func sessionCap(grants grantResolver, sessionVar string) *authority.DispatcherCa
 		if found, ok, err := workspace.FindInstance(m.InstancePath); err == nil && ok {
 			rec, present, err := workspace.ReadAuthorityRecord(found.Instance)
 			if err == nil && present && rec.DispatchID == m.DispatchID {
-				return &authority.DispatcherCap{DispatchID: rec.DispatchID, Held: authority.HeldAuthorities(grants.grant(rec)), Level: rec.Level}
+				return &authority.DispatcherCap{DispatchID: rec.DispatchID, Held: authority.HeldAuthorities(grants.grant(rec)), Level: authority.CapLevel(rec.Level)}
 			}
 		}
 	}
@@ -527,11 +527,13 @@ func narrowerCap(anchored, session *authority.DispatcherCap) *authority.Dispatch
 			held = append(held, a)
 		}
 	}
-	level := session.Level
-	if anchored.Level > level {
-		level = anchored.Level
+	// HeldLevel holds a cap with no level to strict; a larger Level is
+	// narrower, so the narrower of the two is the larger.
+	level := session.HeldLevel()
+	if l := anchored.HeldLevel(); l > level {
+		level = l
 	}
-	return &authority.DispatcherCap{DispatchID: session.DispatchID, Held: held, Level: level}
+	return &authority.DispatcherCap{DispatchID: session.DispatchID, Held: held, Level: authority.CapLevel(level)}
 }
 
 // dispatchMappingNaming finds a dispatch-written session mapping whose
@@ -641,7 +643,10 @@ func recheckDispatchAuthority(auth *dispatchAuthority, workspaceRoot, wsConfigPa
 		return authority.Record{}, policyChangedRefusal(changed, err.Error())
 	}
 	// The same dispatcher as (2e), so provisioning can't widen the child: its
-	// level and grant are capped before they are compared with (2e)'s.
+	// level and grant are capped before they are compared with (2e)'s. The
+	// order matters: auth.resolved was capped at (2e), so comparing an
+	// uncapped re-resolution with it would report a capped level as a
+	// policy change.
 	if again, err = authority.CapByDispatcher(again, auth.request, auth.cap); err != nil {
 		return authority.Record{}, refuse("%v; "+instanceRemovedClause, err)
 	}

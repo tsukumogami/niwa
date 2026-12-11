@@ -73,7 +73,7 @@ func levelPtr(l Level) *Level { return &l }
 // its dispatch; a missing record or a stripped caller holds the child to
 // strict.
 func TestCapByDispatcherRefusesAWiderLevel(t *testing.T) {
-	strict := DispatcherCap{DispatchID: capTestDispatch, Level: Strict}
+	strict := DispatcherCap{DispatchID: capTestDispatch, Level: levelPtr(Strict)}
 	for _, tc := range []struct {
 		name  string
 		cap   DispatcherCap
@@ -84,7 +84,7 @@ func TestCapByDispatcherRefusesAWiderLevel(t *testing.T) {
 			"--level supervised is wider than the dispatcher's level: the dispatcher is at strict (dispatch " + capTestDispatch + ")"},
 		{"autonomous under strict", strict, Autonomous,
 			"--level autonomous is wider than the dispatcher's level: the dispatcher is at strict (dispatch " + capTestDispatch + ")"},
-		{"autonomous under supervised", DispatcherCap{DispatchID: capTestDispatch, Level: Supervised}, Autonomous,
+		{"autonomous under supervised", DispatcherCap{DispatchID: capTestDispatch, Level: levelPtr(Supervised)}, Autonomous,
 			"--level autonomous is wider than the dispatcher's level: the dispatcher is at supervised (dispatch " + capTestDispatch + ")"},
 		{"a missing record holds the child to strict", DispatcherCap{DispatchID: capTestDispatch, Missing: true}, Supervised,
 			"--level supervised is wider than the dispatcher's level: the dispatcher's record is missing or can't be used, so it is held to strict (dispatch " + capTestDispatch + ")"},
@@ -108,7 +108,7 @@ func TestCapByDispatcherRefusesAWiderLevel(t *testing.T) {
 // TestCapByDispatcherLevelAndGrantTogether: a request wider on both counts
 // names the level first, then every authority.
 func TestCapByDispatcherLevelAndGrantTogether(t *testing.T) {
-	cap := &DispatcherCap{DispatchID: capTestDispatch, Held: []Authority{MergePR}, Level: Strict}
+	cap := &DispatcherCap{DispatchID: capTestDispatch, Held: []Authority{MergePR}, Level: levelPtr(Strict)}
 	_, err := CapByDispatcher(capTestRecord(), Request{Level: levelPtr(Supervised)}, cap)
 	want := "--level supervised is wider than the dispatcher's level: the dispatcher is at strict (dispatch " + capTestDispatch + ")\n" +
 		"authority close-issue (requested by --grant, role coordinator) is wider than the dispatcher's grant: the dispatcher holds merge-pr (dispatch " + capTestDispatch + ")"
@@ -124,7 +124,7 @@ func TestCapByDispatcherLevelInsideTheCap(t *testing.T) {
 		{Strict, Strict}, {Supervised, Strict}, {Supervised, Supervised}, {Autonomous, Autonomous},
 	} {
 		rec := Record{Level: tc.asked, LevelSource: LayerFlag, Grant: []GrantEntry{}}
-		got, err := CapByDispatcher(rec, Request{Level: levelPtr(tc.asked)}, &DispatcherCap{DispatchID: capTestDispatch, Level: tc.cap})
+		got, err := CapByDispatcher(rec, Request{Level: levelPtr(tc.asked)}, &DispatcherCap{DispatchID: capTestDispatch, Level: levelPtr(tc.cap)})
 		if err != nil {
 			t.Errorf("--level %s under %s refused: %v", tc.asked, tc.cap, err)
 			continue
@@ -146,10 +146,10 @@ func TestCapByDispatcherNoLevelTakesTheNarrower(t *testing.T) {
 		want     Level
 		wantSrc  Layer
 	}{
-		{"a strict dispatcher narrows supervised", Supervised, DispatcherCap{DispatchID: capTestDispatch, Level: Strict}, Strict, LayerDispatcher},
-		{"a supervised dispatcher narrows autonomous", Autonomous, DispatcherCap{DispatchID: capTestDispatch, Level: Supervised}, Supervised, LayerDispatcher},
-		{"an equal level keeps its source", Strict, DispatcherCap{DispatchID: capTestDispatch, Level: Strict}, Strict, LayerWorkspace},
-		{"a wider dispatcher leaves it", Strict, DispatcherCap{DispatchID: capTestDispatch, Level: Autonomous}, Strict, LayerWorkspace},
+		{"a strict dispatcher narrows supervised", Supervised, DispatcherCap{DispatchID: capTestDispatch, Level: levelPtr(Strict)}, Strict, LayerDispatcher},
+		{"a supervised dispatcher narrows autonomous", Autonomous, DispatcherCap{DispatchID: capTestDispatch, Level: levelPtr(Supervised)}, Supervised, LayerDispatcher},
+		{"an equal level keeps its source", Strict, DispatcherCap{DispatchID: capTestDispatch, Level: levelPtr(Strict)}, Strict, LayerWorkspace},
+		{"a wider dispatcher leaves it", Strict, DispatcherCap{DispatchID: capTestDispatch, Level: levelPtr(Autonomous)}, Strict, LayerWorkspace},
 		{"a missing record narrows to strict", Autonomous, DispatcherCap{DispatchID: capTestDispatch, Missing: true}, Strict, LayerDispatcher},
 		{"a stripped caller narrows to strict", Supervised, DispatcherCap{Stripped: "no calling session resolves"}, Strict, LayerDispatcher},
 	} {

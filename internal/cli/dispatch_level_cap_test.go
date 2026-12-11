@@ -274,7 +274,7 @@ func TestRecheckDispatchAuthority_RefusesALevelWiderThanTheDispatcher(t *testing
 		request:  req,
 		policy:   policy,
 		resolved: resolved,
-		cap:      &authority.DispatcherCap{DispatchID: parentDispatchID, Level: authority.Strict, Held: []authority.Authority{}},
+		cap:      &authority.DispatcherCap{DispatchID: parentDispatchID, Level: authority.CapLevel(authority.Strict), Held: []authority.Authority{}},
 	}
 	_, err = recheckDispatchAuthority(auth, root, cfgPath, root, nil)
 	want := "--level supervised is wider than the dispatcher's level: the dispatcher is at strict (dispatch " + parentDispatchID + ")"
@@ -287,20 +287,55 @@ func TestRecheckDispatchAuthority_RefusesALevelWiderThanTheDispatcher(t *testing
 // the --parent-from instance and the calling session cap the child, the
 // combined cap holds the narrower of their levels, whichever names it.
 func TestNarrowerCapKeepsTheNarrowerLevel(t *testing.T) {
-	strict := &authority.DispatcherCap{DispatchID: showDispatchA, Held: []authority.Authority{}, Level: authority.Strict}
-	supervised := &authority.DispatcherCap{DispatchID: showDispatchB, Held: []authority.Authority{}, Level: authority.Supervised}
+	strict := &authority.DispatcherCap{DispatchID: showDispatchA, Held: []authority.Authority{}, Level: authority.CapLevel(authority.Strict)}
+	supervised := &authority.DispatcherCap{DispatchID: showDispatchB, Held: []authority.Authority{}, Level: authority.CapLevel(authority.Supervised)}
+	autonomous := &authority.DispatcherCap{DispatchID: showDispatchB, Held: []authority.Authority{}, Level: authority.CapLevel(authority.Autonomous)}
+	unset := &authority.DispatcherCap{DispatchID: showDispatchA, Held: []authority.Authority{}}
 	for _, tc := range []struct {
 		name              string
 		anchored, session *authority.DispatcherCap
 	}{
 		{"a strict anchor under a supervised caller", strict, supervised},
 		{"a supervised anchor under a strict caller", supervised, strict},
+		{"an anchor with no level under an autonomous caller", unset, autonomous},
+		{"an autonomous anchor under a caller with no level", autonomous, unset},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := narrowerCap(tc.anchored, tc.session)
-			if got.Level != authority.Strict || got.DispatchID != tc.session.DispatchID {
-				t.Errorf("cap at %s naming %s, want strict naming the caller's %s", got.Level, got.DispatchID, tc.session.DispatchID)
+			if got.Level == nil || *got.Level != authority.Strict || got.DispatchID != tc.session.DispatchID {
+				t.Errorf("cap at %s naming %s, want strict naming the caller's %s", got.HeldLevel(), got.DispatchID, tc.session.DispatchID)
 			}
 		})
 	}
+}
+
+// TestCapByDispatcherUnsetLevelFailsClosed: a cap built without a level,
+// by any path now or later, holds the child to strict. The zero Level is
+// autonomous, the widest, so a cap that read an unset level as a value
+// would let the child run wider than its dispatcher.
+func TestCapByDispatcherUnsetLevelFailsClosed(t *testing.T) {
+	unset := &authority.DispatcherCap{DispatchID: parentDispatchID, Held: []authority.Authority{}}
+	if got := unset.HeldLevel(); got != authority.Strict {
+		t.Fatalf("HeldLevel of a cap with no level = %s, want strict", got)
+	}
+	for _, asked := range []authority.Level{authority.Autonomous, authority.Supervised} {
+		t.Run("--level "+asked.String(), func(t *testing.T) {
+			rec := authority.Record{Level: asked, LevelSource: authority.LayerFlag, Grant: []authority.GrantEntry{}}
+			_, err := authority.CapByDispatcher(rec, authority.Request{Level: &asked}, unset)
+			want := "--level " + asked.String() + " is wider than the dispatcher's level: the dispatcher is at strict (dispatch " + parentDispatchID + ")"
+			if err == nil || err.Error() != want {
+				t.Fatalf("err = %v, want %q", err, want)
+			}
+		})
+	}
+	t.Run("no --level", func(t *testing.T) {
+		rec := authority.Record{Level: authority.Autonomous, LevelSource: authority.LayerWorkspace, Grant: []authority.GrantEntry{}}
+		got, err := authority.CapByDispatcher(rec, authority.Request{}, unset)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Level != authority.Strict || got.LevelSource != authority.LayerDispatcher {
+			t.Errorf("child at %s from %s, want strict from dispatcher", got.Level, got.LevelSource)
+		}
+	})
 }
