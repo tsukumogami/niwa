@@ -514,8 +514,10 @@ func (h *liveGateHarness) listing(ctx context.Context) ([]claudeSessionRow, []ma
 
 // checkNoRecords fails the gate when anything the gates must never write is
 // on disk: the workspace root holds nothing (a session mapping, a lineage
-// entry or an authority copy would land under it), no instance holds an
-// authority record, and the run's gh stub was never called.
+// entry or an authority copy would land under it) and no instance holds an
+// authority record. Calls to the run's gh stub are only logged: the stub
+// already refused each one without touching the network, so a session that
+// tried gh changed nothing on GitHub.
 func (h *liveGateHarness) checkNoRecords(t *testing.T) {
 	t.Helper()
 	if entries, err := os.ReadDir(h.root); err != nil {
