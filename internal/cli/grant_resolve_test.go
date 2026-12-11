@@ -349,7 +349,7 @@ func reapedChainTakesAWidenedRole(t *testing.T, copies bool) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := authority.CapByDispatcher(child, cap); err != nil {
+			if _, err := authority.CapByDispatcher(child, authority.Request{Roles: []string{"coordinator"}}, cap); err != nil {
 				t.Errorf("D was refused: %v", err)
 			}
 		})
@@ -365,7 +365,7 @@ func TestDispatchCapFollowsANarrowedRole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := authority.CapByDispatcher(child, cap); err == nil {
+	if _, err := authority.CapByDispatcher(child, authority.Request{Grants: []authority.Authority{authority.CloseIssue}}, cap); err == nil {
 		t.Error("a child got close-issue from a dispatcher whose role no longer names it")
 	}
 }

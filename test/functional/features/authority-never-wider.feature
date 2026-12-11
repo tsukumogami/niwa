@@ -8,6 +8,11 @@ Feature: niwa dispatch never grants a child more than its dispatcher holds, and 
   dispatch wrote it. With no dispatcher to read, only the ceiling limits the
   child.
 
+  The level is capped the same way: a --level wider than the dispatcher's is
+  refused before anything launches, and a child given no --level runs at the
+  narrower of the workspace's level and its dispatcher's, with level source
+  dispatcher when the dispatcher's set it.
+
   Every Claude settings document niwa writes carries NIWA_BIN, the niwa that
   wrote it, so a hook can run niwa when the harness's PATH has none.
 
@@ -81,6 +86,51 @@ Feature: niwa dispatch never grants a child more than its dispatcher holds, and 
     Given a fake claude for dispatch with session "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
     When I dispatch with "" from the workspace root
     Then the exit code is 0
+
+  @critical
+  Scenario: a dispatched session can pass on its level and nothing wider
+    Given a fake claude for dispatch with session "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    When I run "niwa dispatch hello-task --detach --level strict" from the workspace root
+    Then the exit code is 0
+    Given I keep the dispatch instance as the first dispatch
+    And I remember the workspace before the next dispatch
+    When I dispatch with "--level supervised" from inside the first dispatch instance
+    Then the dispatch was refused at authority resolution with "--level supervised is wider than the dispatcher's level: the dispatcher is at strict (dispatch "
+    Given I remember the workspace before the next dispatch
+    When I dispatch with "--level autonomous" from inside the first dispatch instance
+    Then the dispatch was refused at authority resolution with "--level autonomous is wider than the dispatcher's level: the dispatcher is at strict (dispatch "
+    Given a fake claude for dispatch with session "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    When I dispatch with "--level strict" from inside the first dispatch instance
+    Then the exit code is 0
+    And the dispatch instance's authority record holds '"level": "strict"'
+    And the dispatch instance's authority record holds '"level_source": "flag"'
+    Given a fake claude for dispatch with session "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+    When I dispatch with "" from inside the first dispatch instance
+    Then the exit code is 0
+    And the dispatch instance's authority record holds '"level": "strict"'
+    And the dispatch instance's authority record holds '"level_source": "dispatcher"'
+
+  Scenario: at the workspace root a dispatched session's mapping caps the level
+    Given a fake claude for dispatch with session "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    When I run "niwa dispatch hello-task --detach --level strict" from the workspace root
+    Then the exit code is 0
+    Given I keep the dispatch instance as the first dispatch
+    And the dispatching session is the first dispatch's session
+    And I remember the workspace before the next dispatch
+    When I dispatch with "--level supervised" from the workspace root
+    Then the dispatch was refused at authority resolution with "--level supervised is wider than the dispatcher's level: the dispatcher is at strict (dispatch "
+    Given a fake claude for dispatch with session "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    When I dispatch with "" from the workspace root
+    Then the exit code is 0
+    And the dispatch instance's authority record holds '"level": "strict"'
+    And the dispatch instance's authority record holds '"level_source": "dispatcher"'
+
+  Scenario: an operator's dispatch with no dispatcher keeps the workspace level
+    Given a fake claude for dispatch with session "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    When I dispatch with "" from the workspace root
+    Then the exit code is 0
+    And the dispatch instance's authority record holds '"level": "autonomous"'
+    And the dispatch instance's authority record holds '"level_source": "workspace"'
 
   Scenario: with no dispatcher record only the grant ceiling limits the child
     Given a fake claude for dispatch with session "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"

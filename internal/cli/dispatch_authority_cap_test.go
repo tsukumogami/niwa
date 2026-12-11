@@ -59,7 +59,7 @@ func TestDispatcherCap(t *testing.T) {
 		{"a repo inside a granted instance, any session variable", granted + "/tools/app", showSessionB, held(authority.MergePR)},
 		{"inside a dispatched instance with no record", lost, "", &authority.DispatcherCap{DispatchID: showDispatchB, Missing: true}},
 		{"inside an instance niwa create made", created, "", nil},
-		{"inside an instance with a later-version record", newer, "", &authority.DispatcherCap{DispatchID: showDispatchB, Held: []authority.Authority{}}},
+		{"inside an instance with a later-version record", newer, "", &authority.DispatcherCap{DispatchID: showDispatchB, Held: []authority.Authority{}, Level: authority.Strict}},
 		{"at the root, as a mapped dispatched session", w.root, showSessionA, held(authority.MergePR)},
 		{"at the root, as a dispatched session whose record is gone", w.root, showSessionB, &authority.DispatcherCap{DispatchID: showDispatchB, Missing: true}},
 		{"at the root, as a hook-mapped session", w.root, handSession, nil},
@@ -138,7 +138,7 @@ func TestDispatcherCapRootRecordUnusable(t *testing.T) {
 	writeRawRecord(t, broken, "{")
 	checkMapping(t, w.root, showSessionB, broken, workspace.MappingOriginDispatch, showDispatchB)
 
-	if got, want := capFor(t, w.root, w.root, showSessionA), (&authority.DispatcherCap{DispatchID: showDispatchA, Held: []authority.Authority{}}); !reflect.DeepEqual(got, want) {
+	if got, want := capFor(t, w.root, w.root, showSessionA), (&authority.DispatcherCap{DispatchID: showDispatchA, Held: []authority.Authority{}, Level: authority.Strict}); !reflect.DeepEqual(got, want) {
 		t.Errorf("later version: cap = %+v, want %+v", got, want)
 	}
 	if got, want := capFor(t, w.root, w.root, showSessionB), (&authority.DispatcherCap{DispatchID: showDispatchB, Missing: true}); !reflect.DeepEqual(got, want) {

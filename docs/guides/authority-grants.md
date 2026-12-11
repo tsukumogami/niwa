@@ -275,6 +275,42 @@ niwa: error: authority merge-pr (requested by --grant) is wider than the dispatc
 Every line of this refusal contains `is wider than the dispatcher's grant:`,
 which no other refusal does, so a caller that reports it can match on that.
 
+The level is capped beside the grant, by the same dispatcher. A child can't
+run at a level wider than its dispatcher's: the dispatcher's level is the one
+its record holds, and a dispatcher whose record is missing, can't be used or
+is in a later schema version, or a calling session that can't be identified,
+holds the child to `strict`, the way it passes on no authority. With two
+dispatchers (`--parent-from` from outside every instance, under a session
+whose own mapping names a dispatch), the narrower of their levels applies.
+
+- A `--level` wider than the dispatcher's is refused at the same points as
+  the grant, before anything is created and again at the late re-check. The
+  refusal names the level asked for, the dispatcher's level and its dispatch.
+  Every such line contains `is wider than the dispatcher's level:`:
+
+  ```text
+  niwa: error: --level supervised is wider than the dispatcher's level: the dispatcher is at strict (dispatch 3c803591-4c01-486f-a927-f96ec399d6a7)
+  niwa: error: --level supervised is wider than the dispatcher's level: the dispatcher's record is missing or can't be used, so it is held to strict (dispatch 3c803591-4c01-486f-a927-f96ec399d6a7)
+  ```
+
+  When both the level and an authority are too wide, the level's line comes
+  first and every authority follows, so nothing launches and every reason is
+  named at once.
+- With no `--level`, the child runs at the narrower of the resolved level and
+  its dispatcher's. When the dispatcher's is the narrower, the record's
+  `level_source` is `dispatcher`, so `niwa authority show` in the child reads
+  `level: strict from dispatcher` rather than the workspace's level. When the
+  two are equal, the level keeps the source it resolved with.
+- A `--level` at or narrower than the dispatcher's launches with source
+  `flag`, as without a dispatcher.
+
+A dispatch with no dispatcher has no level cap of this kind: the root share
+caps it instead (see [Sessions with no
+parent](#sessions-with-no-parent-the-root-share)), and with no
+`[authority.root]` declared that's the ceilings, so an operator's own
+dispatch keeps the workspace level and is refused only past the ceiling. The
+two caps never both apply to one dispatch.
+
 `--parent-from` only chooses which instance is the dispatcher; it never adds
 to what may be passed on. Run from outside every instance by a session whose
 own mapping names a dispatch, it's capped by both the named instance and that
@@ -482,7 +518,7 @@ dispatched from it beyond the grant ceiling.
 | `parent_dispatch_id`, `parent_dispatch_source` | the parent link above |
 | `parent_session_source` | how niwa came by `parent_session_id`: `observed`, `handed`, `mapped`, `unverified` or `none`, as in the lineage record ([Dispatch lineage](dispatch-lineage.md#the-lineage-record)) |
 | `principal` | the person the dispatch acts for, `{"name", "source", "trust"}`, the same value its lineage entry holds |
-| `level`, `level_source` | the resolved level and where it came from (`flag`, `machine`, `overlay`, `workspace`, `built-in`, `root-share`) |
+| `level`, `level_source` | the resolved level and where it came from (`flag`, `machine`, `overlay`, `workspace`, `built-in`, `root-share`, or `dispatcher` when the dispatcher's level narrowed a child given no `--level`) |
 | `level_ceiling`, `level_ceiling_source` | the level ceiling and its source |
 | `grant_ceiling`, `grant_ceiling_source` | the grant ceiling and its source: `machine`, `overlay`, `workspace` or `none` |
 | `roles` | the roles granted, in name order |
