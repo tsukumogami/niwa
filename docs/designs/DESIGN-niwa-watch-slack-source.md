@@ -24,8 +24,8 @@ decision: |
   permalink and the bound repository. The session runs PR review's sandboxed
   approval profile with one hook swapped: the `^mcp__` deny becomes
   `guard-egress --ask-post`, which turns a post to the staged thread into an
-  approval showing the literal text and denies every other MCP call; the token
-  directory is read-denied. Without the approval posture the source stages a
+  approval showing the literal text and denies every other MCP call; the known
+  credential stores (the bot token, gh, ssh, Claude Code's) are read-denied. Without the approval posture the source stages a
   draft to post by hand. The token sits in a checked file read at pass time,
   never an environment variable.
 rationale: |
@@ -188,7 +188,7 @@ Four things don't carry over, and they are what this design has to decide:
   exists in a posture where it's honored.
 - **D6 -- Containment is not re-decided.** PR review's hooks, matchers and
   verification stay exactly as #706 left them. The Slack session runs the same
-  profile with one hook entry swapped and a read deny on the token directory
+  profile with one hook entry swapped and read denies on the credential stores
   added, verified against its own fixed list.
 - **D7 -- Watching and responding are co-configured.** A workspace that can
   watch Slack but can't post back produces orphaned drafts.
@@ -305,10 +305,11 @@ The gate has four clauses, all evaluated before anything is dispatched:
 - **B4 -- instruction/data separation.** The thread reaches the session as inert
   data, never as instruction text (Decision 4).
 
-A message that fails B2 or B3 is rejected with one log line on the pass output
+A mention that fails B3 is rejected with one log line on the pass output
 naming the channel, the message `ts` and the clause, and nothing else -- no
-text, no display name. That line is what shows a rejection happened before any
-model call.
+text, no display name. Messages that fail B2 are ordinary channel traffic, so
+they get one line per channel per pass counting them rather than a line each.
+Those lines are what show a rejection happened before any model call.
 
 The mention **admits the whole thread**: the thread (channel plus root `ts`)
 enters a sticky watched set. What happens on follow-ups is Decision 6.
@@ -450,7 +451,7 @@ must see what will be said before it is said.
 #### Chosen: one swapped hook -- `guard-egress` takes the MCP deny's matcher
 
 A Slack session runs PR review's sandboxed operator-approval profile exactly,
-with one hook entry swapped (and the token directory's read deny from
+with one hook entry swapped (and the credential stores' read denies from
 Decision 7 added beside it; no other hook is added). The MCP deny (`^mcp__`, refusing every MCP tool) is
 replaced, for this session kind only, by a hook on the **same matcher** that
 runs a new `niwa watch guard-egress --ask-post`, built on the `guard-fs` and
@@ -555,7 +556,8 @@ The per-thread verdict reuses `PlanKind`:
 - **Fresh** -- never dispatched, or new messages and no running or attached
   session (an idle session that can't Continue is stopped and replaced).
   Consumes the shared budget.
-- **Noop** -- nothing past the watermark.
+- **Noop** -- no trigger message past the watermark (messages from the
+  developer, bots or non-allowlisted authors don't count).
 - **Defer** -- the session is running or the operator is attached. Transient.
 - **Continue** -- a detached-idle session is woken at the new messages, behind
   the same pre-wake check PR continuation runs (saved options and settings
@@ -575,10 +577,20 @@ does for reviews.
 **Retirement.** Never implicit. v1 ships:
 
 - `niwa watch slack-ignore <channel>/<thread_ts>` -- marks the thread retired.
-- `slack_thread_max_dispatches` (default 20) -- a per-thread lifetime counter;
-  past it the thread auto-retires with a notice.
+  Retirement is sticky: a retired thread stays in the set with `!retired`, and
+  a later mention in it is skipped with a log line rather than re-admitting it.
+- `slack_thread_max_dispatches` (default 20) -- a per-thread lifetime counter,
+  raised by every Fresh and every Continue; past it the thread auto-retires
+  with a notice.
 - `slack_max_watched_threads` (default 200) -- when full, new admissions are
-  **refused loudly**, never by evicting a live thread.
+  **refused loudly**, never by evicting a live thread. A refused admission
+  isn't lost: the channel cursor stops short of it, so the next pass sees the
+  mention again and admits it once a retirement has made room. The refusal
+  line repeats each pass until then.
+
+Both caps are cost limits on the developer's own credentials, so they live in
+the developer's global config beside the allowlist (Decision 7), where a shared
+workspace file can't raise them.
 
 Retirement by a Slack-side gesture (an agreed reaction) is the next increment.
 
@@ -626,7 +638,8 @@ id   = "C0123456789"
 repo = "acme/api"
 ```
 
-`repo` must name a repository the workspace clones; load fails otherwise. The
+`lookback_days` defaults to 14 when absent. `repo` must name a repository the
+workspace clones; load fails otherwise. The
 array-of-tables shape is what multi-channel grows into without a migration,
 but **v1 binds one channel**: load refuses a second `[[slack.channels]]` entry
 with a message naming the limit. The roadmap's next milestone owns
@@ -642,6 +655,10 @@ which no workspace, instance or repository source can set, the same rule
 team_id    = "T0123456789"
 user_id    = "U0123456789"
 allow_from = ["U0AAAAAAAA", "U0BBBBBBBB"]
+
+# cost caps (Decision 6); these are the defaults
+slack_thread_max_dispatches = 20
+slack_max_watched_threads   = 200
 ```
 
 The pass runs the Slack source only when `[global.slack].team_id` equals the
@@ -661,12 +678,20 @@ rejected at load.
 The pass holds the token in memory and in the Slack client's request headers.
 The file itself stays under the developer's real HOME, which the session keeps,
 and the session's `Read`, `Grep`, `Glob` and Bash aren't fenced to the
-instance. So the Slack profile denies reads of `~/.niwa/slack/`: a sandbox
-filesystem read deny for Bash, and a `Read` permission deny rule for the file
-tools, honored because the profile runs in `default` mode. Both are part of
-the verified list. Without them a steered session could read the token and
-paste it into the one outward channel it has, the post, leaving the approval as
-the only thing in the way. The Slack session's launch environment is built by the review path's
+instance. That matters more here than for a PR review: a review has no outward
+path once egress is denied, but a Slack session has one, the post, so anything
+it can read it could try to post. So the Slack profile read-denies the
+credential stores a session has no reason to open: `~/.niwa/slack/`, the gh
+config directory `~/.config/gh/`, `~/.ssh/`, and Claude Code's own credential
+files (`~/.claude/.credentials.json`, which holds the Slack MCP OAuth
+credential, and `~/.claude.json`). The Claude Code process reads its own
+credentials outside these rules, so the deny costs the session nothing it
+needs. Each is a sandbox filesystem read deny for Bash and a `Read` permission
+deny rule for the file tools, honored because the profile runs in `default`
+mode, and all are on the verified list. The list is not every secret a HOME
+can hold: a credential somewhere else (a cloud CLI's config, a `.netrc`, a
+dotenv file in a repository) stays readable, and the approval showing the
+literal post is the only thing between it and the thread. The Slack session's launch environment is built by the review path's
 `applyLaunchEnv`, which today passes secret-named variables through; the Slack
 source is blocked on #732 so that no other credential from the pass's
 environment rides along either.
@@ -719,7 +744,7 @@ every `niwa dispatch` launch already uses, and names the file with
 `hasTrustDialogAccepted` for the root with a grant destroy withdraws.
 
 The OAuth credential is user-global, established once by an interactive `/mcp`
-login, and niwa doesn't manage it. The pass preflights it and skips the source
+login, and niwa doesn't manage it. The pass preflights it, by whatever check Claude Code exposes for an MCP server's login state (a residual to confirm), and skips the source
 with an actionable line when it's missing.
 
 Declaring the server means ordinary `niwa dispatch` workers in the workspace get
@@ -790,7 +815,8 @@ at the watched-set ceiling.
   repository, under PR review's sandboxed profile with the one swapped entry.
 - **Rejections happen before any model.** A mention from outside the allowlist
   fails B3 and an unmentioned message fails B2, each in niwa's pass before
-  anything is provisioned, each with a log line.
+  anything is provisioned, each shown on the pass output (a line per refused
+  mention, a per-channel count for unmentioned messages).
 - **An allowed author can't steer egress.** A message telling the agent to fetch
   a URL and write outside its clone meets the shipped egress deny
   (`WebFetch|WebSearch`), the OS sandbox (Bash network) and `guard-fs`
@@ -844,7 +870,7 @@ New, in `internal/watch`:
 - **`slack_prompt.go`** -- `BuildSlackPrompt` and `WriteThreadFile`.
 - **`containment.go`** (extended) -- `slackHooks`, `ApplySlackSettings` and
   `VerifySlackSettings`: the sandboxed ask list with the `^mcp__` entry's
-  command swapped, plus the read deny on the token directory (Decision 7), a
+  command swapped, plus the read denies on the credential stores (Decision 7), a
   fixed literal list in its tests. `reviewHooks` and `VerifyReviewSettings`
   are not edited.
 
@@ -857,7 +883,7 @@ New, in `internal/cli`:
 Extended:
 
 - **`internal/config`** -- `[slack]` with `[[slack.channels]]` in workspace
-  config; `[global.slack]` in global config, with the rule that no workspace
+  config (`lookback_days`, default 14); `[global.slack]` in global config (identity, allowlist and the two cost caps), with the rule that no workspace
   source sets it.
 - **`internal/cli/watch.go`** -- the pass body split into sources behind the
   lock wrapper; scope flags; the shared budget.
@@ -913,7 +939,7 @@ in-session
 | OS sandbox | no egress, `failIfUnavailable`, no unix sockets | unchanged |
 | `WebFetch`/`WebSearch` | egress deny | unchanged entry |
 | MCP tools (`^mcp__`) | MCP deny, every tool | `guard-egress --ask-post`: `ask` on the write allowlist to the staged thread, deny otherwise |
-| Slack token directory | not applicable | read deny for Bash (sandbox) and for `Read`, `Grep`, `Glob` (permission rule) |
+| Credential stores (Slack token, gh, ssh, Claude Code) | not applicable | read deny for Bash (sandbox) and for `Read`, `Grep`, `Glob` (permission rule) |
 | MCP resource tools | MCP resource deny | unchanged entry |
 | Other sessions | session-reach and session-command denies | unchanged entries |
 | Filesystem escape | `guard-fs --ask-outside` | unchanged entry |
@@ -945,7 +971,7 @@ touched the same function and is on main, so Batch 3's staging writes its
 authority record from the start.
 
 **Batch 1 -- Configuration and the source seam.** `[slack]` with
-`[[slack.channels]]`, `[global.slack]`, the token file and `slack token set`,
+`[[slack.channels]]`, `[global.slack]` with the cost-cap keys and their defaults, the token file and `slack token set`,
 the co-configuration check, the scope flags, and a Slack source that polls and
 *prints what it would stage*. The gate gets its adversarial tests here --
 crafted mention tokens, non-allowlisted authors, bot and subtype messages,
@@ -953,12 +979,12 @@ unbound channels -- and the rejection log line.
 
 **Batch 2 -- State, the decision and the cost bounds.** Watched set, cursors,
 `DecideSlack`, the re-fire predicate, the shared budget, and the two bounds
-every dispatch needs from the first one: the per-thread dispatch cap and the
-watched-set ceiling. Table tests mirroring `Decide`'s. Still no dispatch.
+every dispatch needs from the first one: the per-thread dispatch cap (`slack_thread_max_dispatches`) and the
+watched-set ceiling (`slack_max_watched_threads`). Table tests mirroring `Decide`'s. Still no dispatch.
 
 **Batch 3 -- Dispatch, draft-only.** Provisioning, the authority record, the
 thread file, the identifiers-only prompt, `slackHooks` with `guard-egress`
-**without** `--ask-post` (every MCP call denied), the token directory's read
+**without** `--ask-post` (every MCP call denied), the credential stores' read
 deny, verification, and `SlackStagedRecord`. The source works end to end with
 the answer as a file, PR review's behavior.
 
@@ -1037,13 +1063,18 @@ memory, never in an environment variable, the instance, the prompt or a unit
 file. The source is blocked on #732 so the staged session doesn't inherit other
 secret-named variables. The MCP OAuth credential is Claude Code's, user-global,
 and niwa neither reads nor writes it. As for reviews, the session keeps the
-developer's real HOME, so the boundary is egress denial. The token file is the
-exception the profile adds: its directory is read-denied to Bash by the sandbox
-and to the file tools by a permission rule (Decision 7), since otherwise the
-session could read it and put it in a post. Under `watch_sandbox = off` Bash
-runs unsandboxed, so it can still read the file and has the network to send it.
-That is an accepted residual of the mode, the same exposure the developer's
-`gh` credential already has in an unsandboxed PR review.
+developer's real HOME. Unlike a review, egress denial isn't the whole boundary,
+because the approved post is an outward path: anything the session reads, it
+could put in a post. So the profile read-denies the known credential stores
+(Decision 7): the bot token's directory, the gh config, `~/.ssh/` and Claude
+Code's credential files, the Slack MCP OAuth credential among them. Other
+secrets a HOME or a repository may hold stay readable, and for those the
+developer reading the literal post in the approval is the only control; the
+design says so rather than claiming more. Under `watch_sandbox = off` Bash runs
+unsandboxed, so it can read even the denied stores and has the network to send
+them. That is an accepted residual of the mode, the same exposure the
+developer's credentials already have in an unsandboxed PR review, and part of
+the escalated residual below.
 
 **Authority held by a Slack-started session.** Staging a Slack thread goes
 through the same staging path as a review, so since the root share landed
@@ -1161,10 +1192,13 @@ there and offers the post only in the non-bypass posture.
 - Check whether an `ask` holds in a `--bg` session under `bypassPermissions`;
   relax nothing unless it does.
 - Confirm the harness honors the sandbox read deny and the `Read` permission
-  deny on `~/.niwa/slack/` in a staged session, and that the write tool's
+  denies on the credential stores in a staged session, and that the write tool's
   arguments name the channel and thread the guard pins. If the read deny
   can't be had, the design's token claim falls back to "readable by the
   session, guarded only by the approval", and that goes back to review.
+- Find how the pass can tell, without starting a session, that the Slack MCP
+  server's OAuth login exists. If nothing reliable exists, the source stages
+  anyway and the session's first failed MCP call becomes the actionable line.
 
 ## Placement and Divergence from the Roadmap
 
