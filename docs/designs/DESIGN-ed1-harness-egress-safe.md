@@ -454,7 +454,62 @@ Deliverables:
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+This design is test support: nothing it adds ships in the niwa binary, and a
+guard test keeps `internal/testutil/livegate` out of every non-test import.
+What it does touch is the developer's workstation, which is the point of the
+work, so each dimension below is about the host an opted-in run lands on.
+
+**External artifact handling.** The run builds niwa with `go build` from the
+checkout and runs the installed `claude`; it downloads nothing. Its inputs
+from outside the test are the bytes Claude Code sends to the stand-in, the
+recorder and the MCP stub. The stand-in parses them as JSON with size limits
+and acts on nothing but the probe token and tool-result fields; the recorder
+reads only the request line and `Host`; the MCP stub answers fixed methods.
+None of them executes anything a request names. The probe scripts are
+constants in the tests, and their targets are loopback ports and temp-root
+paths, so a probe that escapes reaches only the test.
+
+**Permission scope.** The run needs what an ordinary test needs: files under
+one 0700 directory in `os.TempDir()`, listeners on `127.0.0.1` at ephemeral
+ports, and child processes. It never needs elevation. Three operations reach
+beyond the run's own files, and each is fenced. The sweep deletes
+directories, so it acts only on names with the `niwa-live-egress-` prefix,
+owned by the current user, not symlinks, holding a readable owner marker
+whose process is gone (pid and start time both checked, so pid reuse doesn't
+fool it); it never follows a link out. The process scan signals processes,
+so it signals only those whose command line holds the root's path or, on
+Linux, whose `HOME` or `CLAUDE_CONFIG_DIR` lies inside it; a root path is
+random and private, so an unrelated process doesn't match. The supervisor
+stop runs `claude daemon stop --any` with the root's `CLAUDE_CONFIG_DIR` and
+`CLAUDE_CODE_TMPDIR`, which address only the private supervisor; it never
+runs with the developer's environment.
+
+**Supply chain or dependency trust.** No new dependency: the package uses
+the standard library. The `claude` binary is whatever the developer has
+installed, found with `exec.LookPath`, exactly as the gates use it today.
+
+**Data exposure.** This is where the design changes the most. The developer's
+credentials, config, transcripts and tokens are never read, because the
+environment is a closed allowlist and nothing under the real HOME is opened
+(the one lookup is `exec.LookPath` for three binaries). The stand-in holds
+only the fake token and the session's requests, which carry the test's own
+prompts. Logs are limited: the recorder logs host and port only, the run
+never prints `claude agents --json` output (today's watch gate logs the
+whole listing on a timeout), and the `gh` stub records its arguments inside
+the root, which is removed. One leftover risk is a run killed with SIGKILL:
+its root stays in `os.TempDir()` until the next opted-in run sweeps it, but
+it holds only fake credentials and test files, so nothing in it is the
+developer's.
+
+**Residual risk.** Two items are outside this design and are reported, not
+fixed. Per Claude Code's sandboxing documentation an empty `allowedDomains`
+denies proxied Bash traffic only with `strictAllowlist`, which project
+settings can't set; the raw-socket probe doesn't exercise that path. And a
+started process that ignores `HTTP_PROXY` and connects straight to an
+outside address bypasses the recorder; with no real credential and no model
+choosing what to do, nothing in the run has a reason to, and the review
+sandbox is the thing under test for exactly that. Both go to the owner of
+the containment as follow-ups rather than blocking this test work.
 
 ## Consequences
 
