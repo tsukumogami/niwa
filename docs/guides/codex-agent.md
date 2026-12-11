@@ -265,6 +265,13 @@ task you gave it, and the repository files are all there to read. The next
 section is the detail: what lands at the instance root, what doesn't, and why.
 The prompt still has to carry the task.
 
+A dispatch that caps its tool servers, through `--mcp-server` or a capped
+dispatcher, is refused for Codex when the cap withholds any server the instance
+approves, since a Codex launch has no settings document to disable them in
+(`docs/guides/authority-grants.md` has the refusal). The cap covers the
+workspace's servers only. A Codex worker still loads whatever servers your own
+Codex configuration defines, and niwa doesn't see or cap those.
+
 A Codex run's exit status doesn't tell you whether the work happened. A worker
 that couldn't write still exits 0, and an API failure of any kind — including
 running out of quota — exits 1 alongside every other error. Read the last

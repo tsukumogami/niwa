@@ -472,9 +472,24 @@ dispatch goes on, since that server can only prompt.
 A record written before niwa recorded this share has no `mcp_servers` key. It
 caps nothing, since every session got every server then: it reads with source
 `unrecorded`, `show` prints `tool servers: every declared server from
-unrecorded`, and a child of that session holds every declared server. A Codex
-worker gets no project tool servers from niwa, so its share is recorded but
-there's nothing in its launch to narrow.
+unrecorded`, and a child of that session holds every declared server.
+
+A Codex launch takes no settings document, so nothing in it can disable a
+server. A Codex dispatch whose share caps its tool servers is refused when the
+share withholds any server the instance approves, and when the instance's
+state can't be read; the rollback removes the instance:
+
+```text
+niwa: error: this dispatch's share caps its tool servers (s1 from flag), but the codex launch has no settings document to disable the withheld servers "s2", so the worker could start them; the capped dispatch is refused
+```
+
+Command-line overrides aren't used instead. Codex rejects its whole
+configuration when an override names a server no configuration layer defines,
+and niwa can't see every layer the worker reads. A capped Codex dispatch that
+withholds nothing still launches, as in a workspace that declares no servers,
+and an uncapped one launches as before. The cap covers the workspace's servers
+only: a Codex worker still loads every server your own Codex configuration
+(`CODEX_HOME`) defines, which niwa neither sees nor caps.
 
 ### Callers that build a dispatch command
 

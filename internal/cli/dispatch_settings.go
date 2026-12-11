@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
 )
@@ -169,6 +170,19 @@ func undisableableWithheldError(dropped []string, rec authority.Record) error {
 	}
 	return fmt.Errorf("niwa: error: this dispatch's share caps its tool servers (%s from %s), but the launch can't disable the withheld servers %s, so the instance's own settings could approve them; the capped dispatch is refused",
 		authority.MCPServersText(rec), rec.MCPServersSource, strings.Join(parts, ", "))
+}
+
+// noSettingsWithheldError refuses a capped dispatch of an agent whose launch
+// takes no settings document, when its share withholds servers the instance
+// approves: nothing in that launch can disable them. It names every withheld
+// server, and the cap.
+func noSettingsWithheldError(ag agent.Agent, withheld []string, rec authority.Record) error {
+	quoted := make([]string, len(withheld))
+	for i, name := range withheld {
+		quoted[i] = quoteDroppedName(name)
+	}
+	return fmt.Errorf("niwa: error: this dispatch's share caps its tool servers (%s from %s), but the %s launch has no settings document to disable the withheld servers %s, so the worker could start them; the capped dispatch is refused",
+		authority.MCPServersText(rec), rec.MCPServersSource, ag, strings.Join(quoted, ", "))
 }
 
 // shareMCPApproval splits the instance's approved servers by the record's
