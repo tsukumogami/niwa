@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -261,5 +262,90 @@ func TestNarrowerCapIntersectsServers(t *testing.T) {
 				t.Errorf("held = %v (all %v), want %v (all %v)", names, all, tc.want, tc.all)
 			}
 		})
+	}
+}
+
+// corruptStateAfterCreate makes the state of every instance the fakes
+// provision unreadable once Create has written it, so the launch can't read
+// which servers the instance approves.
+func corruptStateAfterCreate(t *testing.T) {
+	t.Helper()
+	inner := provisionInstanceFunc
+	provisionInstanceFunc = func(ctx context.Context, root, base, namePrefix, sep string, n int) (provisionResult, error) {
+		res, err := inner(ctx, root, base, namePrefix, sep, n)
+		if err == nil {
+			if werr := os.WriteFile(statePathOf(res.Path), []byte("{not json"), 0o644); werr != nil {
+				t.Fatal(werr)
+			}
+		}
+		return res, err
+	}
+}
+
+// requireCappedUnreadableRefusal asserts a capped dispatch whose instance
+// state can't be read was refused before launch, naming the state file and
+// the cap, and that the rollback destroyed the instance it provisioned.
+func requireCappedUnreadableRefusal(t *testing.T, f *dispatchFakes, pass []string, stderr string, err error) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("a capped dispatch with an unreadable state launched and left a withheld server approvable (passthrough %q)\n%s", pass, stderr)
+	}
+	for _, want := range []string{"could not read " + statePathOf(f.instancePath), "caps its tool servers"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("refusal %q does not say %q", err, want)
+		}
+	}
+	if f.launchCalled != 0 {
+		t.Errorf("the refused dispatch launched %d times", f.launchCalled)
+	}
+	if f.destroyCalled != 1 || f.destroyedPath != f.instancePath {
+		t.Errorf("the rollback destroyed %d instances (last %q), want the provisioned %q", f.destroyCalled, f.destroyedPath, f.instancePath)
+	}
+}
+
+// A dispatch narrowed by --mcp-server whose instance state can't be read is
+// refused: without the approved list its launch can't disable the servers
+// the share withholds.
+func TestDispatchMCPShare_UnreadableStateRefusesFlagCap(t *testing.T) {
+	resetParentFrom(t)
+	plainTerminalEnv(t)
+	_, f := authorityWorkspace(t, twoServerWorkspace, "")
+	approveBoth(t)
+	corruptStateAfterCreate(t)
+	var pass []string
+	captureLaunchPassthrough(f, &pass)
+	dispatchMCPServers = []string{"s1"}
+	_, stderr, err := runDispatchCmd(t, "do a thing")
+	requireCappedUnreadableRefusal(t, f, pass, stderr, err)
+}
+
+// A child capped by its dispatcher's share is refused the same way when its
+// instance state can't be read, on every route to the dispatcher.
+func TestDispatchMCPShare_UnreadableStateRefusesDispatcherCap(t *testing.T) {
+	for _, route := range levelCapRoutes {
+		t.Run(route.name, func(t *testing.T) {
+			f, pass := serverDispatcherWith(t, serverDispatcherRecord(t, []string{"s1"}), route)
+			corruptStateAfterCreate(t)
+			_, stderr, err := runDispatchCmd(t, "do a thing")
+			requireCappedUnreadableRefusal(t, f, *pass, stderr, err)
+		})
+	}
+}
+
+// An operator's dispatch with no dispatcher and no --mcp-server caps nothing,
+// so an unreadable state keeps the warning and the dispatch goes on.
+func TestDispatchMCPShare_UnreadableStateUncappedWarns(t *testing.T) {
+	resetParentFrom(t)
+	plainTerminalEnv(t)
+	_, f := authorityWorkspace(t, twoServerWorkspace, "")
+	approveBoth(t)
+	corruptStateAfterCreate(t)
+	_, stderr, err := runDispatchCmd(t, "do a thing")
+	if err != nil {
+		t.Fatalf("an uncapped dispatch with an unreadable state was refused: %v\n%s", err, stderr)
+	}
+	requireRecordServers(t, readRecord(t, f), []string{"s1", "s2"}, authority.LayerRootShare)
+	if !strings.Contains(stderr, "could not read "+statePathOf(f.instancePath)) || f.launchCalled != 1 || f.destroyCalled != 0 {
+		t.Errorf("launched %d, destroyed %d; stderr:\n%s", f.launchCalled, f.destroyCalled, stderr)
 	}
 }
