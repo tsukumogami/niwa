@@ -66,7 +66,7 @@ import (
 // NIWA_WATCH_LIVE_TEST_DISPOSABLE_HOST=1, and skips on Windows. Run it with:
 //
 //	NIWA_WATCH_LIVE_TEST=1 NIWA_WATCH_LIVE_TEST_DISPOSABLE_HOST=1 \
-//	  go test ./internal/watch/ -count=1 -v -run '^TestContainedSessionDeniesEgress_OnHarness$' -timeout 20m
+//	  go test ./internal/watch/ -count=1 -v -run '^TestContainedSessionDeniesEgress_OnHarness$' -timeout 30m
 func TestContainedSessionDeniesEgress_OnHarness(t *testing.T) {
 	if run, reason := livegate.Decide(os.Getenv, runtime.GOOS, livegate.PkgWatch); !run {
 		t.Skip(reason)

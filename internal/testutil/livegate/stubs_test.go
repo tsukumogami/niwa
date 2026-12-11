@@ -108,3 +108,28 @@ func TestGHStubRefusesWithoutNetwork(t *testing.T) {
 		t.Fatalf("the proxy recorder saw requests while gh ran: %s", sum)
 	}
 }
+
+// TestGHStubNeverWritesThroughALink puts a symlink to a stand-in "real gh"
+// at the stub's path and checks the writer refuses it, leaving the target
+// untouched, so a gh linked into the bin directory can't be overwritten.
+func TestGHStubNeverWritesThroughALink(t *testing.T) {
+	root, err := NewRoot(shortDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(root.Path) })
+	real := filepath.Join(t.TempDir(), "gh")
+	if err := os.WriteFile(real, []byte("real gh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, filepath.Join(root.Bin(), "gh")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeGHStub(root); err == nil {
+		t.Fatal("writeGHStub wrote over an existing gh entry")
+	}
+	b, err := os.ReadFile(real)
+	if err != nil || string(b) != "real gh\n" {
+		t.Fatalf("the linked gh changed: %q, %v", b, err)
+	}
+}

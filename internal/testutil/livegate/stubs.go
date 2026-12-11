@@ -159,8 +159,19 @@ exit 1
 `
 
 // writeGHStub puts the gh stub first on the run's PATH, in the bin directory.
+// It creates the file exclusively and never opens an entry already there: a
+// symlink to the real gh at that name would otherwise be followed and the
+// developer's gh overwritten with the stub.
 func writeGHStub(root Root) error {
-	if err := os.WriteFile(filepath.Join(root.Bin(), "gh"), []byte(ghStubScript), 0o700); err != nil {
+	f, err := os.OpenFile(filepath.Join(root.Bin(), "gh"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o700)
+	if err != nil {
+		return fmt.Errorf("writing the gh stub: %w", err)
+	}
+	if _, err := f.WriteString(ghStubScript); err != nil {
+		f.Close()
+		return fmt.Errorf("writing the gh stub: %w", err)
+	}
+	if err := f.Close(); err != nil {
 		return fmt.Errorf("writing the gh stub: %w", err)
 	}
 	return nil

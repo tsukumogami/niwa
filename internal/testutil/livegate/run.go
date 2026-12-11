@@ -35,7 +35,8 @@ const precheckWriteVar = "NIWA_WATCH_LIVE_PRECHECK_WRITE"
 type Options struct {
 	// Binaries are linked into the run's bin directory, which starts every
 	// started process's PATH. The default is claude, git and sh. The bin
-	// directory always holds the gh stub as well, so gh can't be linked here.
+	// directory always holds the gh stub as well, so gh can't be linked here:
+	// Start refuses a list that names it.
 	Binaries []string
 	// Prepare runs after the root exists and before the test process's
 	// environment is reduced, so it can build into the root with the
@@ -52,8 +53,8 @@ type Run struct {
 	// StandIn is the scripted model stand-in; nil in the real-model mode.
 	StandIn  *StandIn
 	Recorder *Recorder
-	// MCP is the run's MCP stub, for a session started with
-	// `--mcp-config MCP.ConfigPath`.
+	// MCP is the run's MCP stub. MCP.ConfigPath is its server config, which a
+	// gate passes with --mcp-config or copies into the session's .mcp.json.
 	MCP      *MCPStub
 	Teardown *Teardown
 	// Deadline is the internal deadline (R14): probes stop here.
@@ -111,6 +112,11 @@ func Start(t testing.TB, opts Options) *Run {
 	bins := opts.Binaries
 	if bins == nil {
 		bins = []string{"claude", "git", "sh"}
+	}
+	for _, b := range bins {
+		if filepath.Base(b) == "gh" {
+			t.Fatalf("inconclusive: Options.Binaries names gh; the run's bin directory holds the gh stub, so the real gh is never linked")
+		}
 	}
 	if err := BuildPath(root, bins...); err != nil {
 		t.Fatalf("inconclusive: %v", err)
