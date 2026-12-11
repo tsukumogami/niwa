@@ -332,13 +332,20 @@ thread whose *parent* is older than `lookback_days` isn't discovered. Admitted
 threads are unaffected. The fix is a user token and `search.messages`, named as
 hardening because a user token is a much larger credential.
 
-**Rate tier.** The bot must belong to an internal app (created in the
+**Rate limits.** The bot must belong to an internal app (created in the
 developer's own Slack workspace). Slack's May 2025 change dropped
 `conversations.history` and `conversations.replies` to one request a minute
 and 15 messages for commercially distributed non-Marketplace apps; internal
-apps keep Tier 3 (about 50 a minute). A pass makes one history call per bound
-channel plus one replies call per active or watched thread, which Tier 3 covers
-at the default watched-set ceiling and Tier 1 doesn't.
+apps keep the earlier limit of about 50 requests a minute. A pass makes one
+history call per bound channel plus one replies call per active or watched
+thread. At one a minute a pass with a handful of watched threads already
+outlasts the schedule interval. At 50 a minute a few dozen threads fit in a
+pass, but a watched set near its default ceiling of 200 makes a pass run for
+about four minutes. So the client waits out a rate-limited response for the
+`Retry-After` Slack names, up to one minute a wait, and fails the source loudly
+past that. A pass still holding the lock when the next one fires makes that one
+skip, as the scheduling design specifies. A long pass delays staging; it
+doesn't lose messages, since the cursors only advance on a clean run.
 
 #### Alternatives Considered
 
@@ -1047,7 +1054,11 @@ there and offers the post only in the non-bypass posture.
   enumerates the live server.
 - **The bot must be an internal app.** A distributed non-Marketplace app gets
   one history call a minute. *Mitigation:* the setup guide says so, and a
-  rate-limited response fails the source loudly.
+  rate-limited response the pass can't wait out fails the source loudly.
+- **A large watched set makes a long pass.** Near the 200-thread ceiling a pass
+  spends minutes on replies calls. *Mitigation:* the pass waits out short
+  rate limits, the lock makes an overlapping pass skip, and lowering
+  `slack_max_watched_threads` shortens it.
 
 ### Residuals to close during implementation
 
