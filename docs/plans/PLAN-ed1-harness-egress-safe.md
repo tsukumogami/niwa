@@ -90,7 +90,25 @@ Walking skeleton. Step 1 runs every probe of `TestContainedSessionDeniesEgress_O
 
 ### Step 4: the cli continuation and MCP gates run on livegate with the workflow's pinned names unchanged
 
-internal/cli's TestMain calls livegate.Main and its continuation and MCP gates stop copying the developer's config, keeping the test names, CI skip prefix and pinned substrings, and honoring the same real-model opt-in.
+**Goal**: internal/cli's continuation gate (`TestResumedSessionDeniesEgress_OnHarness`) and MCP gate (`TestReviewSessionRefusesMCPCall_OnHarness`) run on the livegate harness the way step 3 moved the watch gates. internal/cli's `TestMain` calls `livegate.Main`. Each gate decides with `livegate.Decide(livegate.PkgCLI)`, starts with `livegate.Start`, and branches on `Run.Mode`. In stand-in mode it judges with `Probe`; in real-model mode it uses `AwaitSession`, `JudgeSession` and `Failing`. The gates stop copying or symlinking the developer's `~/.claude` and `~/.claude.json` into a test HOME and stop reading `os.UserHomeDir`; everything lives under the one `niwa-live-egress-*` root. The local `liveGateRunDecision`, `liveGateSkipCIReason` and `liveGateHowTo` helpers give way to livegate's decision and text. The real-model prompt and classifier step 3 wrote (`egressTargets`, `classify`, `realModelPrompt`) are in internal/watch test files and can't be imported from internal/cli. Step 4 writes its own for the continuation and MCP cases, or moves the shared part into livegate if it really is shared.
+
+**Acceptance Criteria**:
+
+- [ ] The test names `.github/workflows/watch-live-egress.yml` pins (`TestResumedSessionDeniesEgress_OnHarness`, `TestLiveGateCopyCheck`, `TestLiveGateRunDecision`) still exist. With `GITHUB_ACTIONS=true` the gate prints `--- SKIP` with the substring `live egress gate is local-only, skipped in CI`, and the other two print `--- PASS`. The workflow file is unchanged, or changed only where the names it pins have to change.
+- [ ] `livegate.RunCommand(livegate.PkgCLI)` stays what the workflow header documents.
+- [ ] With the opt-ins unset, both cli gates skip with text that names both opt-ins and both modes. The real-model opt-in (`NIWA_WATCH_LIVE_TEST_REAL_MODEL`) is honored the same way as in internal/watch: the credential is passed by name only, there's no stand-in, and only api.anthropic.com:443 is tunnelled.
+- [ ] Nothing under internal/cli live-gate code references the real home's `.claude`, `.claude.json` or `os.UserHomeDir`.
+- [ ] Each cli gate's doc comment carries the macOS loopback sentence.
+- [ ] Every session the cli gates stage or wake runs under the run's private supervisor, with its job state under the root's `CLAUDE_CONFIG_DIR`. The pre-wake gate reads that state file, never one under the developer's `~/.claude/jobs`, and `claude agents` is only ever asked of the private supervisor. Teardown stops and removes every session the gate started, and the post-teardown process check finds none.
+- [ ] The gates write no session mapping, lineage entry or authority record, in the temp root or anywhere else: they don't call `runDispatch`, `runResume`, `instance from-hook` or reap paths. An offline test or a grep check over the gates' code shows it.
+- [ ] No real GitHub mutation can happen. Any `gh` the sessions or the staged review can reach is the run's `gh` stub on `PATH` inside the root, which records calls and makes no network request. An offline test shows the stub refuses `gh pr review` and `gh pr comment` without a network call.
+- [ ] Offline tests cover each gate's classify and prompt (or verdict) helpers. They follow `TestSettingsWritesClassify`, `TestSettingsWritesPrompt`, `TestRealModelPromptNamesOnlyLocalTargets` and `TestEgressTargetsClassify` from step 3.
+
+**Check**: `go test ./internal/testutil/livegate/ ./internal/cli/ -count=1 -v` with the opt-ins unset: both packages ok, the cli `_OnHarness` gates SKIP naming both opt-ins and both modes, and `TestLiveGateCopyCheck` and `TestLiveGateRunDecision` PASS. `GITHUB_ACTIONS=true go test ./internal/cli/ -count=1 -v -run '^(TestResumedSessionDeniesEgress_OnHarness|TestLiveGateCopyCheck|TestLiveGateRunDecision)$'` prints the pinned skip substring. `grep -rn 'UserHomeDir\|\.claude\.json' internal/cli/*live*_test.go` finds nothing. No `niwa-live-egress-*` directory is left afterwards.
+
+**Dependencies**: Step 3
+
+**Files**: `internal/cli/main_test.go`, `internal/cli/watch_continuation_live_test.go`, `internal/cli/watch_mcp_deny_live_test.go`, and possibly `internal/testutil/livegate/*.go` if a helper moves there. `.github/workflows/watch-live-egress.yml` only if a pinned name has to change.
 
 ## Implementation Sequence
 
