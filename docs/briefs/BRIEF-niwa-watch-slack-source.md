@@ -26,8 +26,9 @@ motivating_context: |
 
 Draft
 
-Three Open Questions are recorded below for the downstream PRD to resolve. They
-must be closed or removed before this brief transitions to Accepted.
+The feature's owner answered the three questions this brief left open. The
+answers are recorded under Settled Questions below and carried by the
+technical design.
 
 ## Problem Statement
 
@@ -184,42 +185,33 @@ Their inbox goes back to carrying only threads that are still theirs.
 - **Other question sources.** CI failures and issue threads are separate future
   queues that would reuse this feature's admission shape.
 
-## Open Questions
+## Settled Questions
 
-These are framing details the downstream PRD resolves. Each is currently
-answered inside the technical design on the design's own authority, which is
-the wrong altitude for it -- the PRD should settle them and the design should
-cite them.
+These framing details were first answered inside the technical design on its
+own authority. The feature's owner has since decided each one, as the design
+recommended.
 
-1. **How many channels does the first version answer in?** The parent roadmap
-   scopes the initial slice to one channel and pushes multi-channel to the
-   hardening feature that follows, while the setting that binds channels is
-   already a list. Whether "multi-channel" means "more than one entry in the
-   list" or "many channels at volume" decides whether the first version caps
-   the list. The design currently leaves it uncapped.
+1. **How many channels does the first version answer in?** One. The first
+   version binds a single channel; a second is refused when the configuration
+   loads. Multi-channel belongs to the hardening feature that follows, and the
+   binding keeps a list shape so lifting the limit needs no migration.
 
-2. **What latency does the outcome actually require?** The outcome is a draft
-   the developer returns to, which admits a wide range of poll cadences. The
-   requirement needs a floor -- if a question asked mid-morning must be answered
-   before end of day, that is a different cadence than "by tomorrow morning" --
-   because the cadence sets both the cost and whether the overnight journey is
-   the typical case or the only one.
+2. **What latency does the outcome actually require?** The schedule interval
+   is the floor. A mention is staged within one scheduled interval plus the
+   time staging takes, and nothing tighter is promised. That fits a draft the
+   developer returns to, and keeps the overnight journey the typical case
+   rather than a fallback.
 
-3. **What must happen when the release gate cannot be offered?** On a machine
-   where that approval cannot be put in front of the developer, the feature can
-   either
-   stage a draft the developer posts by hand or refuse to run at all. The
-   design currently chooses the former. That is a product decision about
-   whether a degraded version is better than none, and it should be made as
-   one.
+3. **What must happen when the release gate cannot be offered?** The answer
+   waits as a draft the developer posts by hand. The feature still stages the
+   work and says, per thread, that the answer has to be posted by hand; it
+   never refuses to run because the approval can't be offered, and never posts
+   without it.
 
 ## Downstream Artifacts
 
-- `docs/prds/PRD-niwa-watch-slack-source.md` (planned) -- the requirements
-  contract; owns the three Open Questions above.
-- `docs/designs/DESIGN-niwa-watch-slack-source.md` -- the technical design.
-  Exists in Proposed status, written before this brief; it is revised to cite
-  the PRD once the PRD resolves the open questions.
+- `docs/designs/DESIGN-niwa-watch-slack-source.md` -- the technical design,
+  which lives in niwa as a niwa watch source and carries the answers above.
 
 ## References
 

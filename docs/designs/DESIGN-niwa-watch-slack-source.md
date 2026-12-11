@@ -201,16 +201,18 @@ with neither runs both. One pass means one lock, one staged-agent cap, one
 record GC, one outcome record and one schedule across sources.
 
 **This changes `runWatchOnce`**, the third change there after the scheduling
-design's lock wrapper and #465's review launch lineage. The change is
+design's lock wrapper and the root share (#465, merged in #748), which made
+staging a review write an authority record. The change is
 structural and keeps the GitHub body intact: the body after preflight splits
 into a GitHub source and a Slack source that each poll, decide and stage, while
 the preflight, the prune, the liveness sweep and the budget stay shared and run
 once. The two sources run in sequence, GitHub first. A poll failure in one
 source is fail-loud for that source -- it stages nothing and advances no cursor
 -- and the other source still runs; the pass then exits non-zero, so the
-outcome record reads `failed` with the first error. Sequencing against #465 is
-an implementation concern for the plan: whichever lands second rebases onto the
-other's shape.
+outcome record reads `failed` with the first error. #748 is on main, so the
+Slack source builds on its staging shape: a Slack stage writes the authority
+record the way a review stage does, and fails and rolls back its instance when
+it can't.
 
 Slack declares `SemanticsLevel`. A thread is the item; the newest message `ts`
 is the "head" the source re-fires on; intermediate messages coalesce into one
@@ -872,8 +874,9 @@ records the real identifier in the guard's table.
 ## Implementation Approach
 
 Before any batch: the ED1 and ED2 verdicts recorded met, the scheduling
-design's lock wrapper merged, and #732 fixed. #465 touches the same function;
-the plan orders the two.
+design's lock wrapper merged, and #732 fixed. The root share (#748) already
+touched the same function and is on main, so Batch 3's staging writes its
+authority record from the start.
 
 **Batch 1 -- Configuration and the source seam.** `[slack]` with
 `[[slack.channels]]`, `[global.slack]`, the token file and `slack token set`,
@@ -940,7 +943,7 @@ no Slack read tools at all.
 **Posting without review.** *Mitigated by posture.* `--ask-post` is baked in
 only after `resolveAskPosture` succeeds; without it the guard denies. Under
 `watch_sandbox = off` the post is never offered, since an `ask` there would be
-inert.
+inert, and the source stages a draft for the developer to post by hand.
 
 **A look-alike hook standing in for the guard.** *Mitigated by identity.* The
 Slack profile is verified by matcher and exact command before launch and
@@ -961,12 +964,15 @@ developer's real HOME, so the boundary is egress denial.
 through the same staging path as a review, so since the root share landed
 (#748) it writes the same authority record: the whole root share, which with
 no `[authority.root]` declared is the full ceiling, merge and release grants
-included. This design does not rely on the session holding less. Three things
-keep that record inert, and the design keeps all three:
+included. #748 narrowed nothing for watch-started sessions; the
+read-and-comment default is what #749 proposes, and it is still open. This
+design does not rely on the session holding less. Three things keep that
+record from granting the session anything, and the design keeps all three:
 
 - **No session mapping and no lineage entry.** Staging writes neither for a
   Slack-started session, as it writes neither for a review, so `niwa authority
-  check` answers not-dispatched for it. The design must not add a mapping or a
+  check` answers not-dispatched for it, and the record can only narrow the
+  workspace-level answer, never widen it. The design must not add a mapping or a
   lineage entry for this session kind, and nothing in it depends on one, until
   #749 narrows the default share for watch-started sessions. Adding one before
   then is a blocker to raise, not a change to make here.
@@ -1032,8 +1038,8 @@ there and offers the post only in the non-bypass posture.
   developer gets a draft to post by hand. *Mitigation:* the pass says so per
   staged thread, and the draft is the same one the gate would have shown.
 - **`runWatchOnce` takes a third structural change.** *Mitigation:* the GitHub
-  body moves intact behind a source boundary; the plan orders the change
-  against #465.
+  body moves intact behind a source boundary, on top of the staging shape #748
+  left.
 - **Declaring the server reaches ordinary dispatch workers too.** *Mitigation:*
   it's the declared, approved-by-name path every `[mcp.servers]` entry takes;
   review sessions still deny it.
@@ -1129,6 +1135,7 @@ What changed from the draft in #223, and why:
 - **Freshness.** Freshness now also runs at `watch open`, so the Slack record
   gets a check there.
 
-The feature's BRIEF is unchanged. The bound repository is where the session
+The feature's BRIEF keeps its framing; it now records the owner's answers to
+the questions it had left open. The bound repository is where the session
 starts, not a limit on what it reads, so the BRIEF's exclusion of
 operator-supplied repo hints still holds.
