@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   The two live egress gates for `niwa watch` have to run on a developer's own
   workstation, because no disposable host exists and the harness-egress check
@@ -22,7 +22,7 @@ upstream: docs/briefs/BRIEF-ed1-harness-egress-safe.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
