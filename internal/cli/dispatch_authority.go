@@ -87,6 +87,10 @@ type dispatchAuthority struct {
 	// when there is no dispatcher to compare against. (2e) and (8a) both
 	// check the grant against it.
 	cap *authority.DispatcherCap
+	// root is true when the dispatch has no dispatcher (cap is nil): the
+	// root share caps it, at (2e) and again at (8a), and its record carries
+	// root_share.
+	root bool
 	// The lineage entry's links, with how niwa came by each. The parent
 	// session link's id is the calling session's id dispatch uses everywhere
 	// else (the telemetry attribute, the record, the mapping): the session
@@ -237,6 +241,14 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 	auth.cap = callerCap(grantResolver{root: workspaceRoot, policy: policy}, caller, parent, cwdInstance, cwdInInstance)
 	if err := authority.CapByDispatcher(resolved, auth.cap); err != nil {
 		return nil, authorityRefusal{err}
+	}
+	// With no dispatcher to cap it, the root share does: a dispatch with no
+	// parent session starts from it, as a watch-started session does.
+	if auth.cap == nil {
+		auth.root = true
+		if auth.resolved, err = authority.CapByRootShare(resolved, req, authority.EffectiveRootShare(policy)); err != nil {
+			return nil, authorityRefusal{err}
+		}
 	}
 	if caller.Stripped() {
 		fmt.Fprintf(warn, "niwa dispatch: warning: %s is set but no calling session resolves, so the parent session is recorded as stripped and the dispatch holds no named authority\n", caller.Marker)
@@ -616,6 +628,9 @@ func recheckDispatchAuthority(auth *dispatchAuthority, workspaceRoot, wsConfigPa
 		return authority.Record{}, policyChangedRefusal(changed, err.Error())
 	}
 	again, err := authority.Resolve(policy, auth.request)
+	if err == nil && auth.root {
+		again, err = authority.CapByRootShare(again, auth.request, authority.EffectiveRootShare(policy))
+	}
 	if err != nil {
 		return authority.Record{}, policyChangedRefusal(changed, err.Error())
 	}
@@ -635,6 +650,7 @@ func recheckDispatchAuthority(auth *dispatchAuthority, workspaceRoot, wsConfigPa
 	final := first
 	final.LevelCeiling, final.LevelCeilingSource = again.LevelCeiling, again.LevelCeilingSource
 	final.GrantCeiling, final.GrantCeilingSource = again.GrantCeiling, again.GrantCeilingSource
+	final.RootShare = again.RootShare
 	return final, nil
 }
 
@@ -695,6 +711,9 @@ func changedAuthoritySettings(before, after authority.Policy) []string {
 	}
 	if !reflect.DeepEqual(before.Roles, after.Roles) {
 		out = append(out, "the workspace config's [authority.roles]")
+	}
+	if before.RootDeclared != after.RootDeclared || !reflect.DeepEqual(before.RootLevel, after.RootLevel) || !reflect.DeepEqual(before.RootGrant, after.RootGrant) {
+		out = append(out, "the workspace config's [authority.root]")
 	}
 	if !reflect.DeepEqual(before.OverlayLevel, after.OverlayLevel) {
 		out = append(out, "the overlay's [authority] level")

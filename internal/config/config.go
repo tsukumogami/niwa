@@ -916,7 +916,7 @@ func Parse(data []byte) (*ParseResult, error) {
 
 	// Unknown keys under [authority] are reported once, as invalid values by
 	// authority.ValidateConfig, so they're taken out of the generic warning.
-	unknownAuthority, undecoded := splitAuthorityKeys(md.Undecoded(), "authority")
+	unknownAuthority, undecoded := splitAuthorityKeys(md.Undecoded(), "authority", "root")
 	cfg.Authority.UnknownKeys = unknownAuthority
 	for _, key := range undecoded {
 		warnings = append(warnings, fmt.Sprintf("unknown config field: %s", key))

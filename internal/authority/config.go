@@ -19,6 +19,10 @@ type RawLayer struct {
 	// layer only; an overlay's roles are a tombstone the config package
 	// reports, and the machine layer has none.
 	Roles any
+	// Root is the base layer's [authority.root] table: the root share, with
+	// an optional level and grant list. ValidateConfig reads it from the
+	// base layer only.
+	Root any
 	// UnknownKeys are the undecoded keys under the layer's table, relative
 	// to it: "ceilng" under [authority], "authority_levle" under [global].
 	UnknownKeys []string
@@ -36,6 +40,12 @@ type Policy struct {
 	OverlayCeiling, MachineCeiling *[]Authority
 	// Roles maps each declared role to its known authorities, in R3 order.
 	Roles map[string][]Authority
+	// RootDeclared is true when the base config has an [authority.root]
+	// table. RootLevel and RootGrant are its keys, each nil when absent; a
+	// declared grant list is non-nil even when empty.
+	RootDeclared bool
+	RootLevel    *Level
+	RootGrant    *[]Authority
 }
 
 // InvalidValueError is one invalid config value: the key, the value as
@@ -76,7 +86,7 @@ type layerNames struct {
 var (
 	baseNames = layerNames{
 		table: "[authority]", level: "[authority] level", ceiling: "[authority] ceiling",
-		accepted: "level, ceiling, roles",
+		accepted: "level, ceiling, roles, root",
 	}
 	overlayNames = layerNames{
 		table: "overlay [authority]", level: "overlay [authority] level", ceiling: "overlay [authority] ceiling",
@@ -118,6 +128,7 @@ func ValidateConfig(base, overlay, machine RawLayer) (Policy, []string, error) {
 	p.OverlayCeiling = v.list(overlay.Ceiling, overlayNames.ceiling)
 	p.MachineCeiling = v.list(machine.Ceiling, machineNames.ceiling)
 	p.Roles = v.roles(base.Roles)
+	p.RootDeclared, p.RootLevel, p.RootGrant = v.root(base.Root)
 	v.unknownKeys(base.UnknownKeys, baseNames)
 	v.unknownKeys(overlay.UnknownKeys, overlayNames)
 	v.unknownKeys(machine.UnknownKeys, machineNames)
@@ -265,6 +276,35 @@ func (v *validator) roles(raw any) map[string][]Authority {
 		out[name] = *list
 	}
 	return out
+}
+
+// rootNames is how messages name the [authority.root] keys.
+var rootNames = layerNames{
+	table: "[authority.root]", level: "[authority.root] level", ceiling: "[authority.root] grant",
+	accepted: "level, grant",
+}
+
+// root validates the [authority.root] table: an optional level and an
+// optional grant list, nothing else. declared is true whenever the table is
+// present, even empty or invalid, so a broken table never reads as the
+// default root share.
+func (v *validator) root(raw any) (declared bool, level *Level, grant *[]Authority) {
+	if raw == nil {
+		return false, nil, nil
+	}
+	table, ok := raw.(map[string]any)
+	if !ok {
+		v.invalid(rootNames.table, render(raw), "a table with an optional level and grant")
+		return true, nil, nil
+	}
+	keys := make([]string, 0, len(table))
+	for k := range table {
+		if k != "level" && k != "grant" {
+			keys = append(keys, k)
+		}
+	}
+	v.unknownKeys(keys, rootNames)
+	return true, v.level(table["level"], rootNames), v.list(table["grant"], rootNames.ceiling)
 }
 
 func (v *validator) unknownKeys(keys []string, names layerNames) {

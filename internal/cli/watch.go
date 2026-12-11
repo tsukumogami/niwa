@@ -947,6 +947,11 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	if err := markReviewInstance(cmd.ErrOrStderr(), instancePath); err != nil {
 		return err
 	}
+	// The review has no parent session, so it starts from the root share;
+	// its record is written before anything of the PR's is on disk.
+	if err := writeWatchAuthorityRecordFunc(cmd.ErrOrStderr(), root, instancePath); err != nil {
+		return err
+	}
 
 	// Fetch the PR head as inert data (hardened) into the clone subdir.
 	cloneDir := filepath.Join(instancePath, watch.DefaultCloneRelDir)

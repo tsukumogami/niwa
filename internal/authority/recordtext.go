@@ -135,5 +135,14 @@ func (r Record) Text() string {
 		}
 		fmt.Fprintf(&b, "principal: %s, source %s, trust %s\n", name, p.Source, p.Trust)
 	}
+	// Only a record the root share applied to has the line, so a root
+	// dispatch reads apart from a capped child.
+	if rs := r.RootShare; rs != nil {
+		grant := "none"
+		if len(rs.Grant) > 0 {
+			grant = strings.Join(rs.Grant, ", ")
+		}
+		fmt.Fprintf(&b, "root share: %s root share applied by %s (level %s, grant %s)\n", rs.Source, rs.AppliedBy, rs.Level, grant)
+	}
 	return b.String()
 }

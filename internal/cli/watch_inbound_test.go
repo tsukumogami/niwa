@@ -17,6 +17,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -148,6 +149,9 @@ func TestWatchReviewLaunchesNeverCarryCrossSessionInbound(t *testing.T) {
 	// Canonical, because the stub records a session's cwd with symlinks
 	// resolved, and the liveness checks compare it with the instance path.
 	root := canonicalTempDir(t)
+	// A review resolves its root share from the workspace config, so the
+	// root is a workspace.
+	writeTestFile(t, filepath.Join(root, config.ConfigDir, config.ConfigFile), "[workspace]\nname = \"test-ws\"\n")
 	pr := github.PRRef{Owner: "acme", Repo: "widgets", Number: 7, URL: "https://example.test/pr/7"}
 	// The uncontained plan: resolveAskPosture returns false straight away, so
 	// nothing reaches the real ~/.claude.json trust file. Containment is not

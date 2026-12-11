@@ -71,7 +71,16 @@ Feature: niwa dispatch: resolve, refuse and record a dispatch's authority
             ]
           }
         ],
-        "unknown_grant": []
+        "unknown_grant": [],
+        "root_share": {
+          "applied_by": "dispatch",
+          "source": "default",
+          "level": "supervised",
+          "grant": [
+            "merge-pr",
+            "close-issue"
+          ]
+        }
       }
       """
     And the worker's resource attributes hold "niwa.authority.level=supervised,niwa.authority.grant=merge-pr/close-issue"
@@ -87,6 +96,19 @@ Feature: niwa dispatch: resolve, refuse and record a dispatch's authority
     And the error output contains "niwa dispatch: authority level autonomous from built-in; grant none"
     And the dispatch instance's authority record holds '"grant_ceiling_source": "none"'
     And the worker's resource attributes hold "niwa.authority.level=autonomous,niwa.authority.grant=none"
+
+  @critical
+  Scenario: a dispatch with no dispatcher holds the workspace's root share, not the ceiling
+    Given a config repo "ws" exists with authority fixture "root-share"
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    Given a fake claude for dispatch with session "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    When I run "niwa dispatch hello-task --detach --role closer" from the workspace root
+    Then the exit code is 0
+    And the error output contains "niwa dispatch: authority level supervised from root-share; grant close-issue (role closer)"
+    And the dispatch instance's authority record holds '"level_source": "root-share"'
+    And the dispatch instance's authority record holds '"applied_by": "dispatch"'
+    And the dispatch instance's authority record holds '"source": "workspace"'
 
   Scenario Outline: a dispatch refused at authority resolution leaves nothing behind
     Given a config repo "ws" exists with authority fixture "<fixture>"
@@ -120,6 +142,8 @@ Feature: niwa dispatch: resolve, refuse and record a dispatch's authority
       | r8a            | -                                | not-toml      | --role coordinator                   | dispatch resolves its authority from that file                                                                                                          |
       | r8a            | -                                | invalid-level | --role coordinator                   | invalid [authority] level "bogus"; accepted values are autonomous, supervised, strict                                                                   |
       | many-roles     | -                                | -             | --role {all-roles}                   | over the 65536-byte limit                                                                                                                               |
+      | root-share     | -                                | -             | --role coordinator                   | niwa: error: authority merge-pr (requested by role coordinator) is outside the workspace's root share ([authority.root]) grant: close-issue; a dispatch with no dispatcher starts from the root share |
+      | root-share     | -                                | -             | --level autonomous                   | niwa: error: --level autonomous is wider than the workspace's root share ([authority.root]) level supervised; a dispatch with no dispatcher starts from the root share |
       | r8a            | -                                | -             | --parent-from=                       | niwa: error: --parent-from is empty                                                                                                                     |
       | r8a            | -                                | -             | --parent-from relative/dir           | niwa: error: --parent-from "relative/dir" is not an absolute path                                                                                      |
       | r8a            | -                                | -             | --parent-from /nonexistent/niwa-dir  | niwa: error: --parent-from "/nonexistent/niwa-dir" does not exist                                                                                      |
