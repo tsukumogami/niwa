@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/diskspace"
 	"github.com/tsukumogami/niwa/internal/testutil/livegate"
 )
@@ -55,6 +56,11 @@ func TestMain(m *testing.M) {
 	for _, name := range []string{"KOTO_ANCHOR", "KOTO_DISPATCHER_ANCHOR", "KOTO_DISPATCHER_PREFIX"} {
 		os.Unsetenv(name)
 	}
+	// A run started from a session niwa dispatched inherits that session's
+	// caller key, which a root dispatch reads to identify its caller, so the
+	// caller-key tests would see the session's key instead of their own
+	// (niwa#818). Tests that want a key set it themselves with t.Setenv.
+	os.Unsetenv(config.CallerKeyEnv)
 	// The suite's files and directories take their modes from the umask,
 	// and niwa's check before claude rm refuses a group-writable job
 	// directory, so under the umask 002 some hosts run with, tests that
