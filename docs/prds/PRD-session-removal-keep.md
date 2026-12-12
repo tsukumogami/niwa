@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   niwa records each dispatched session's mode, wait record and last person
   activity, but the one removal rule every niwa removal goes through reads none
@@ -22,7 +22,7 @@ upstream: docs/briefs/BRIEF-session-removal-keep.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
