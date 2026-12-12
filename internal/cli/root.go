@@ -76,7 +76,13 @@ func rootPersistentPreRun(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 	noColor = os.Getenv("NO_COLOR") != ""
-	restartWatcher(cmd.ErrOrStderr(), userHomeDir())
+	home := userHomeDir()
+	restartWatcher(cmd.ErrOrStderr(), home)
+	// After the observe run return, like the restart check: the watcher must
+	// neither read the watch records nor print into its own log.
+	if cwd, err := watchNoticeCwd(); err == nil {
+		printWatchFailureNotice(cmd.ErrOrStderr(), home, cwd)
+	}
 	return nil
 }
 
