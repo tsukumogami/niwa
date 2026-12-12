@@ -182,7 +182,7 @@ Downstream deliverables
 
 Built on Issue 2 (as landed in `internal/watch`)
 - [ ] Install writes its record with `watch.SaveScheduleRecord` into a `watch.ScheduleRecord` (driver as `watch.ScheduleDriver`, binaries as `watch.ScheduleBinary`), and environment capture goes through `watch.CheckScheduleEnv`, `watch.SecretEnvName`, `watch.CheckPathValue`, `watch.CheckEndpointValue`, `watch.CheckNoControl` and `watch.CheckBinary` rather than new checks, so install and the scheduled pass's recheck agree. Every binary entry carries its real path: the `--scheduled` preflight refuses a binary with no entry or no real path.
-- [ ] Error text and the lock holder line shown by `status` go through `watch.SanitizeErrorLine`; the lock is taken with `watch.TakePassLock` and its holder read with `watch.PassLockHolder`.
+- [ ] Error text and the lock holder line shown by `status` go through `watch.SanitizeErrorLine`; the lock is taken with `watch.TakePassLock` and a held lock's holder is read with `watch.HolderFromLockError`.
 - [ ] `niwa watch schedule` gets a `@critical` Gherkin scenario in `test/functional/features/` (install with the cron driver against a fake crontab, then `status` and `remove`), per the repo's rule for a new user-facing command.
 
 Command surface and install checks
