@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   niwa's session watcher decides alone whether a dispatched auto session
   standing on a permission prompt or a question dialog is left standing or got
@@ -23,7 +23,7 @@ upstream: docs/briefs/BRIEF-session-workspace-answers.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
@@ -164,8 +164,9 @@ leaves the dialog it was given for.
 because a command answered `leave`, niwa records the command's reason with the
 session's kept state, and the record survives an observer restart. On each
 later pass that finds the session on the same dialog and would otherwise get it
-moving, niwa asks `reason-gone` about that reason. Only an explicit `gone`
-drops it; `standing` and every failure keep it. When it is dropped, the same
+moving, niwa asks `reason-gone` about that reason. While the session stays on
+that dialog, only an explicit `gone` drops it; `standing` and every failure
+keep it, and the decision line carries the failure's reason word from R9. When it is dropped, the same
 pass carries on through the rest of the decision table, so a session with
 nothing else holding it is got moving on that pass. When `reason-gone` isn't
 pointed at a command, niwa's own answer for a command's reason is to ask
@@ -228,7 +229,7 @@ lists.
 **R14. Bounded time.** Each command run is bounded by its time limit: 5
 seconds when none is set; a set limit must be more than 0 and no more than 20
 seconds, and any other value is refused when the configuration loads, naming
-the setting. One pass spends at most 30 seconds running answer commands across
+the setting, which makes the file unreadable under R9 for the watcher. One pass spends at most 30 seconds running answer commands across
 every session: a command starts only when its whole time limit fits in what is
 left of the budget, and a question that can't start is read as `answer-timeout`.
 The sessions a pass skipped this way are asked first on the next pass, in the
@@ -310,6 +311,11 @@ within the same version.
 - [ ] A command that answers `leave` at the act path's re-read just before the
   stop, or just before the wake, refuses the act; the session is not stopped
   (or not woken) and the decision line names the question and command.
+- [ ] A command that fails or hangs at the act path's re-read refuses the act
+  the same way, with the failure's reason word.
+- [ ] A command started for a question runs from the workspace root with only
+  the fixed environment and the names its setting lists, and two workspaces on
+  one host with different commands each get their own workspace's command.
 - [ ] A session whose authority gives `observe-unstick` to its dispatcher or a
   person is refused `no-authority` whatever any command answered.
 - [ ] A dialog left standing by a command, with the observer stopped and
