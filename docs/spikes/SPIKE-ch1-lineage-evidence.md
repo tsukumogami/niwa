@@ -67,7 +67,9 @@ Two builds were used. The release build ran the "reviewer's own agent
 session" case: run from inside an agent's process tree, its ancestry walk
 sees the agent, as it would for a real reviewer chatting at the root. The
 `niwa_functional` build, with its ancestry stop set to the calling shell,
-ran the "plain terminal" case. Reaping used the same test build with
+ran the "plain terminal" case. That stop exists only in the test build: a
+release build has no variable, flag or file that ends the walk early, so this
+is a way to simulate a terminal, not a way past the detection. Reaping used the same test build with
 file-scheme remotes allowed for the removal check. The release build refuses
 `file://` remotes there.
 
@@ -93,6 +95,9 @@ against live instances.
 ## Findings
 
 ### 1. Tree after reap: holds in part
+
+The B → A link and the principal hold. The link from A to the reviewer's
+session fails on both routes a reviewer can take.
 
 **Measured: an A started from the reviewer's own agent session can't
 dispatch B.** This is the clearest gap. niwa was built from main at
@@ -151,8 +156,12 @@ what can't be trusted.
 **Read.** `docs/guides/dispatch-lineage.md` is out of date on this point. It
 still says "A person's own interactive session has no mapping, so a
 first-level dispatch's parent session is `handed`", and its source table
-doesn't list `stripped`. `docs/guides/authority-grants.md` does describe
-`stripped`.
+doesn't list `stripped`. Its root-coordinator line says niwa finds the
+coordinator "through the mapping for the session id the variable carries",
+but since #781 the caller key picks that session and the variable is ignored
+(forge4 below). `docs/guides/authority-grants.md` describes `stripped` in
+its prose, but its field table still lists `parent_session_source` as
+"`observed`, `handed`, `mapped`, `unverified` or `none`".
 
 ### 2. Forged parent: holds
 
@@ -175,6 +184,11 @@ route: once a key is present, the session variable is ignored.
 
 ### 3. Principal: holds in part
 
+The record names the person B acts for, with trust `observed`, once a
+principal is declared. It falls short in two cases: where none is declared,
+and on the root-coordinator path, where trust is never better than
+`handed`.
+
 **Measured.** Once declared, the principal appears on every entry and reads
 back after the reap. B2 is `inherited`/`observed`. C2 and C3, workers a
 coordinator dispatched from the root with its key, are
@@ -187,21 +201,22 @@ declared, every entry records an empty name with trust `none`.
 **Inferred.** On the workspace shape this check is aimed at, a coordinator
 at the root dispatching workers by key, the person a worker acts for is
 never better than `handed`. Where no principal is declared, the check reads
-an empty principal. The person a *recorded decision* is made for is a
-separate, later concern and isn't covered here.
+an empty principal.
 
 ### 4. Source marking: holds in part
 
 **Measured.** The lineage readers keep the mark. `niwa lineage list` and
 `niwa lineage show` print each link's source, followed by "(not observed)"
-for anything but `observed`. `niwa authority show --json` carries both
-sources: B3 shows `parent_session_source: observed`,
-`parent_dispatch_source: cwd`, and C3 shows `handed` and `none`.
+for anything but `observed`. `niwa authority show --json` carries
+`parent_session_source` in the lineage vocabulary: B3 `observed`, C3
+`handed`. Its `parent_dispatch_source` uses a different vocabulary that says
+how the parent was found (`cwd`, `anchor` or `none`), so B3's `cwd` and C3's
+`none` aren't trust marks.
 
-**Measured.** `niwa authority check --json` doesn't keep it. Gates,
-coordinators and the session itself all call this lookup ("the one lookup a
-gate, a coordinator and the session itself all make"), and its `parent`
-block carries no source member at all:
+**Measured.** `niwa authority check --json` doesn't keep the mark.
+`docs/designs/DESIGN-authority-read-settlers.md` calls it "the one lookup a
+gate, a coordinator and a session use", and its `parent` block has no
+source member at all:
 
 ```text
 B3 (observed parent): {"dispatch_id":"8214c099-...","instance":"ws+a3-1cab18b5","session_id":"a2d9ef0f-...","session_name":"a3-1cab18b5","accepts_session_messages":false}
@@ -211,19 +226,31 @@ C3 (handed parent):   {"session_id":"a2d9ef0f-..."}
 A reader of C3's answer can't tell that its parent was handed. The shape
 only differs because C3's authority record has no parent dispatch id, and
 the guide gives that shape to a root dispatcher too ("The dispatcher seat"
-in `authority-grants.md`).
+in `authority-grants.md`). The code comment on `CheckParent`
+(`internal/authority/check.go`) says the dispatch id is empty "when the
+dispatcher was itself undispatched (a root session)". A3 *was* dispatched,
+so a reader following that comment would wrongly take C3's dispatcher for an
+undispatched root session.
 
-**Measured.** For C3, the authority record and the lineage entry disagree
-about the same link. The authority record says `parent_dispatch_source:
-none` with an empty id, while the lineage entry says A3's dispatch,
-`mapped`.
+**Measured and read.** These next two are related gaps the walkthrough
+turned up. Neither fails the check as written, since both still show a
+handed parent as handed.
 
-**Measured and read.** A root dispatch whose caller niwa *did* bind by its
-minted key (C2, C3) is still recorded `handed` for the session and `mapped`
-for the dispatch, the same as before #781. `resolveParentSession` returns
-`handed` whenever the working directory is in no instance, and
-`gatherLineageInputs` is passed the key-bound session id with no sign that
-a key bound it. The record understates what niwa checked.
+For C3, the authority record and the lineage entry disagree about the same
+link. The authority record says `parent_dispatch_source: none` with an empty
+id, while the lineage entry says A3's dispatch, `mapped`.
+`authority-grants.md` documents the authority-record side (a root dispatch
+records its parent only with `--parent-from`). It doesn't say that lineage
+then falls back to the caller's mapping, so the two records give different
+answers with nothing to connect them.
+
+A root dispatch whose caller niwa *did* bind by its minted key (C2, C3) is
+still recorded `handed` for the session and `mapped` for the dispatch, the
+same as before #781. For a caller that isn't stripped and has a valid
+session id, `resolveParentSession` returns `handed` whenever the working
+directory is in no instance. `gatherLineageInputs` gets the key-bound
+session id with no sign that a key bound it, so the record understates
+what niwa checked.
 
 ### Durability
 
@@ -236,13 +263,8 @@ and the launch store at `<root>/.niwa-launch/` were both still in place.
 The milestone isn't met as written. Three of its four checks hold only in
 part, and none of those gaps is a regression in the store itself. Lineage
 records outlive the instances, forged parents never pass as observed, and
-the observed B → A link is solid.
-
-The gaps sit at the two ends of a tree. At the top, a reviewer's own session
-can't be recorded: from a terminal there is none, and from an agent session
-niwa deliberately refuses to trust it. At the reading end, `authority check`
-drops the observed/handed mark, and a key-bound root dispatch is recorded
-no better than a handed one.
+the observed B → A link is solid. The gaps sit at the two ends of a tree:
+the reviewer's session at the top, and `authority check` at the reading end.
 
 The first gap needs a decision about what "the reviewer's session" should
 mean, not only code. The proposals below separate that decision from the
@@ -258,8 +280,11 @@ These are proposals only. None has been filed.
    `docs/guides/dispatch-lineage.md`. The "person's own interactive session
    ... is `handed`" line has to change to say that a root agent session with
    no caller key is recorded `stripped` and holds none, so its child can't
-   dispatch. The `--parent-from` line should say that the parent session is
-   `none` when the dispatching shell names no session.
+   dispatch. The root-coordinator line has to say that the caller key, not
+   the session variable, picks the coordinator. The `--parent-from` line
+   should say that the parent session is `none` when the dispatching shell
+   names no session. `stripped` also belongs in the `parent_session_source`
+   row of the field table in `docs/guides/authority-grants.md`.
 
 2. **feat(dispatch): give a reviewer's own root session a recordable,
    verifiable identity.** Failing check: tree after reap ("A's parent is the
@@ -268,34 +293,49 @@ These are proposals only. None has been filed.
    session niwa didn't start, or recording the declared principal as the
    root of the tree in place of a session. It then needs that identity to
    produce a non-`stripped` parent link, and enough of a share for A to
-   dispatch B. This touches who may hold authority at the root, so it
-   belongs with whoever owns the root share and the caller binding.
+   dispatch B. The constraint that keeps #772 and #781 intact: the root
+   agent session must not be able to mint or claim the identity itself. A
+   mint needs confirmation from outside that session, and a declared
+   principal used as the tree's root carries no share of its own. This
+   touches who may hold authority at the root, so it belongs with whoever
+   owns the root share and the caller binding.
 
 3. **feat(authority): carry the parent link's source in `authority check`'s
    `parent` block.** Failing check: source marking (a tool shows a handed
-   parent as handed). A fix needs `parent_session_source` and
-   `parent_dispatch_source` (or one `source` per id) in the bound answer's
-   `parent`, an updated "dispatcher seat" table and reference checks, and a
-   rule that a consumer treats an absent or unknown source as not observed.
+   parent as handed). A fix needs one source per id in the bound answer's
+   `parent`, in the lineage vocabulary (`observed`, `handed`, `mapped`,
+   `unverified`, `stripped`, `none`). It must not reuse the authority
+   record's `cwd`/`anchor`/`none`, which says how a parent was found, not
+   whether it was observed. It also needs an updated "dispatcher seat"
+   table and reference checks, a corrected `CheckParent` comment (an empty
+   dispatch id doesn't mean an undispatched root session), and a rule that a
+   consumer treats an absent or unknown source as not observed. Until
+   proposal 5 lands, the parent dispatch source has to come from the lineage
+   entry, not the authority record.
 
 4. **feat(lineage): record a key-bound root caller as its own source.**
-   Failing check: source marking (the record should say what the dispatcher
-   observed). A fix needs dispatch to tell `lineage.Resolve` that the caller
-   was bound by a key match. The parent session and parent dispatch links
-   for that case need a value that isn't `handed`/`mapped` (either
-   `observed` or a new value such as `keyed`, documented as advisory like
-   the rest). The principal trust rule then needs updating so that a
-   key-bound hop can keep `observed`.
+   A related gap, not a failure of the check: the record understates what
+   the dispatcher checked. A fix needs dispatch to tell `lineage.Resolve`
+   that an actual caller-key match bound the caller, never the session
+   variable. The links for that case then get a new value such as `keyed`,
+   documented as advisory like the rest. `observed` is the wrong value: the
+   key is a bearer secret in the session's environment, so a match proves
+   someone held the key, which is weaker than niwa seeing the caller in an
+   instance's own mapping. Whether a `keyed` hop can carry principal trust
+   `observed` is a decision for the same issue.
 
 5. **fix(dispatch): make the authority record's parent dispatch agree with
-   lineage for a key-bound root dispatch.** Failing check: source marking
-   (two durable records give different parents for one link). A fix needs
-   the root-key path to set the authority record's `parent_dispatch_id`
-   from the caller's mapping (with its source), or the guide to state why
-   the two records differ and which one a reader should trust.
+   lineage for a key-bound root dispatch.** A related gap, not a failure of
+   the check: two durable records give different parents for one link. A
+   fix needs the root-key path to set the authority record's
+   `parent_dispatch_id` from the caller's mapping, with its source. The
+   other option is narrower: `authority-grants.md` already explains the
+   authority-record side, so the guide would only have to add that lineage
+   falls back to the mapping, and say which record a reader should trust.
 
 6. **Declare a principal where this milestone's verdict is read.** Failing
    check: principal (an empty principal on live records). This is a
    configuration step for the owner, not a niwa change: set
    `[global] principal` on the host that runs the coordinators. Its trust
-   stays `handed` on the root-coordinator path until proposal 4 lands.
+   stays `handed` on the root-coordinator path unless proposal 4 decides
+   that a key-bound hop can carry `observed`.
