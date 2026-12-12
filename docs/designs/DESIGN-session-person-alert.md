@@ -361,7 +361,9 @@ summary changes.
   replaced, then are cut to 64 and 200 characters with `[cut]`; the title
   keeps only printable ASCII. With `withhold_text`, title and body carry
   only the short id, host and kind, and no label. The pending call's input is read from the transcript at send
-  time and dropped once the text is built.
+  time by the call id the classifier recorded, so the text always
+  describes the call that was classed, and dropped once the text is
+  built.
 - **Send function** (`observe.Config.Send func(ctx, Alert) Fault`). Built by
   cli's `observe run` (`observerConfig` in `internal/cli/observe.go`, beside
   `Unstick` and `Facts`) and shared with `alert test`. It reads the route
@@ -372,17 +374,20 @@ summary changes.
   reduced to a fault kind before anything is logged, response body
   discarded.
 - **Watcher environment.** The watcher's launch allowlist
-  (`internal/cli/spawn_detached.go`) gains `SSL_CERT_FILE` and
-  `SSL_CERT_DIR` always, and `HTTPS_PROXY` and `NO_PROXY` when a route is
-  configured; the runner strips the proxy variables from the `claude`
-  processes it starts, so they see what they see today.
+  (`internal/cli/spawn_detached.go`) gains `SSL_CERT_FILE`, `SSL_CERT_DIR`,
+  `HTTPS_PROXY` and `NO_PROXY` only when a route is configured, so a host
+  with no route launches the watcher exactly as today; the runner strips
+  the proxy variables from the `claude` processes it starts, so they see
+  what they see today. Because the environment is fixed at launch, `alert
+  set` and `alert remove` restart a running watcher (the stop and start
+  path niwa already uses) so the change takes effect.
 - **Fault log**. The watcher's existing once-per-kind reporting, keyed by
   fault kind, so each kind is logged once per watcher lifetime.
 - **Commands** (`internal/cli/observe_alert.go`). `niwa observe alert set
   --include-text|--withhold-text [--priority 1-5]` (reads the URL and an
   optional token from standard input; refuses a missing, malformed or
   non-`https` URL, and a call naming neither text flag, naming the file;
-  warns once for a ntfy.sh topic with no token; writes the file; starts the
+  warns once for a topic with no token, on any server; writes the file; starts the
   watcher), `alert test` (one send
   through the same function, prints `delivered` or the fault kind), `alert
   remove`.
@@ -457,7 +462,9 @@ wait and after a clear.
 ### Phase 4: Alert text, sender, send step and environment
 
 The `Send` wiring in `observerConfig`, `alert test` through it, the watcher
-environment allowlist change, the text builder with its redaction and cut tests, the ntfy sender against
+environment allowlist change (with a test that the `claude` processes the
+runner starts carry no proxy variable, and one that a host with no route
+launches the watcher with today's environment), the text builder with its redaction and cut tests, the ntfy sender against
 a local test server (accepting, refusing, never answering, closing the
 connection), the send step's 10-second budget with 20 alerts due and a
 server that never answers, the fault-log-once tests, and a test that a
@@ -601,8 +608,9 @@ third, and the release check by hand runs on both phone systems.
   leaked ntfy.sh topic URL lets its holder read alerts.
 - ntfy.sh's free daily limit and its weaker iOS delivery can drop alerts on
   busy hosts or on iPhones.
-- The watcher's environment widens a little: certificate variables always,
-  proxy variables on hosts with a route.
+- On hosts with a route the watcher's environment widens a little, with
+  the certificate and proxy variables, and setting or removing a route
+  restarts the watcher.
 
 ### Mitigations
 
