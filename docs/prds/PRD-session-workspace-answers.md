@@ -16,7 +16,8 @@ goals: |
   does today. A command that fails, hangs or can't decide only ever leaves a
   session alone, and a tool author can write a working command from the written
   contract without reading niwa's code.
-upstream: docs/briefs/BRIEF-session-workspace-answers.md
+absorbed:
+  - docs/briefs/BRIEF-session-workspace-answers.md
 ---
 
 # PRD: session-workspace-answers
@@ -24,6 +25,31 @@ upstream: docs/briefs/BRIEF-session-workspace-answers.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-session-workspace-answers](docs/briefs/BRIEF-session-workspace-answers.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+**Why this exists.** niwa's session watcher decides alone whether a stuck
+dispatched session is left standing or got moving, from records only niwa
+keeps. A workspace whose own tools know more, such as a workflow engine
+holding a question the session has open to a person, can't tell it, and the
+questions niwa asks before acting aren't written down anywhere a tool author
+could build against.
+
+**The outcome a user should get.** A workspace owner points any of niwa's
+questions about a session at a command and sees the watcher's decisions follow
+its answers, with the record naming the command and its reason. A command that
+fails, hangs or can't decide only ever leaves a session alone, and says so. An
+owner who configures nothing sees no change, and a tool author can build a
+working command from the written contract alone.
+
+**Where the edges are.** In: the named questions, niwa's own answer to each,
+a per-workspace setting pointing a question at a command with a time limit,
+the fail-safe rule, the written contract, and a record naming the command.
+Out: plugins declaring commands, the workflow engine's own mode record,
+alerting a person, any command answering or approving a dialog, and any change
+to who may act on a session.
 
 ## Problem Statement
 
