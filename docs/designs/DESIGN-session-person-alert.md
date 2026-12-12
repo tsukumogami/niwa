@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   niwa's session watcher (`niwa observe run`) already classes a dispatched
   session as waiting on a permission prompt or a question dialog, but it
@@ -10,14 +10,35 @@ problem: |
   back. The watcher needs an outbound alert path, a way to see undispatched
   sessions through its one classifier, per-wait alert state that survives a
   restart, and a reason to keep running when no dispatched session exists.
+decision: |
+  The watcher sends alerts itself over ntfy: one HTTPS POST to a topic URL
+  the operator chooses, kept with an optional token in a 0600 route file at
+  ~/.niwa/observer/watched/alert-route that `niwa observe alert set` writes
+  and that also tells the restart check to keep the watcher running. While
+  that file exists, each pass adds live sessions niwa didn't dispatch,
+  classes them with the existing classifier and records them as
+  `watched: false`, never acting on them. After the record is written, a
+  planner compares each session's class with a per-session alert store and
+  sends first alerts within one pass, repeats every 15 minutes and one
+  cleared message, under a 10-second budget per pass.
+rationale: |
+  ntfy is the only route where nobody has to create a credential before the
+  first alert, and its push reaches a phone without depending on per-person
+  app settings. Putting the route file in the watched directory keeps the
+  restart check at one directory read, and a separate per-session alert
+  store keeps restart-safe timing without putting alert bookkeeping in the
+  record or undispatched sessions on the acting path. Pushover, Telegram and
+  Slack each need a credential someone must create first, and a command hook
+  alone would leave the requirements to documentation.
 upstream: docs/prds/PRD-session-person-alert.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: Session person alert
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
