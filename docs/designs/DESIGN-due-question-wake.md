@@ -272,23 +272,28 @@ a question with a due condition. Two terms stay distinct here and
 throughout: a question with a due condition (raised with one, whether or
 not it has come due) and a question that has come due (its condition
 read as met). The stamp tracks the first: `holds_due` is true while the
-session holds any open question with a due condition, so a finished
-session waiting on a condition months away keeps its marker. The pass
+session holds any open question with a due condition that still counts,
+so a finished session waiting on a condition months away keeps its
+marker. A question counts when it is open, has a due condition, has no
+`woken/` record (its wake already happened, for a live or a gone holder
+alike), and, for a gone holder only, has no `reported/` record with
+reason `holder-gone`. A `cant-be-met` record doesn't stop a question
+counting. The pass
 checks runner liveness for every covered dispatched session, with or
 without a live marker. A covered dispatched session the runner no
 longer lists is the holder-gone case whatever its marker says. The pass
 keeps reading the conditions of a gone holder's open questions with a due
 condition, wakes nothing, and names each one `holder-gone` once (through
 `reported/`) on the pass that finds it due; it removes the session's
-notices. The stamp stays `holds_due: true` while any open question with a
-due condition has no `reported/` record, so a session that went away
+notices. The stamp stays `holds_due: true` while any question still
+counts, so a session that went away
 before its condition was met is still covered when the condition comes
 due later. Coverage of a gone holder is bounded by age: a question
 raised more than 90 days ago (by koto's raise time, the same span as the
 time horizon) is named `holder-gone` on the next pass whether or not it
 has come due, so a merged or tag condition that never resolves can't keep
-a gone session covered for good. Once every such question is reported
-or closed, the pass stamps `holds_due: false`, which ends its coverage.
+a gone session covered for good. Once no question still counts (each is
+woken, reported `holder-gone` or closed), the pass stamps `holds_due: false`, which ends its coverage.
 The observer's keep-watching rule applies only to a session the runner
 still lists; a gone holder can never be woken, so the observer drops its
 marker as usual and the stamp alone keeps the pass reading it. Because those effects aren't undone,
@@ -725,10 +730,9 @@ and the deferral words in the closed set under Phase 2b.
    questions with a `due` field. For each covered dispatched session it
    checks runner liveness (a session the runner no longer lists is
    holder-gone, step 5) and writes `held/<sid>.json` with `holds_due`
-   true when any open question has a due condition and false otherwise,
-   whether or not anything has come due. For a gone holder, a question
-   that already has a `reported/` record doesn't count, so the stamp goes
-   false once every question has been reported or closed.
+   true when any question still counts (Decision 2: open, with a due
+   condition, no `woken/` record, and for a gone holder no `holder-gone`
+   record) and false otherwise, whether or not anything has come due.
 3. For each, it skips a question with a `woken/` record, reads the
    condition, and records unreadable, can't-be-met or not-due results in
    the pass status (a can't-be-met result only when the question has no
