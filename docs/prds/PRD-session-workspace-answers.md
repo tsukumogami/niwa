@@ -194,7 +194,8 @@ moving, niwa asks `reason-gone` about that reason. While the session stays on
 that dialog, only an explicit `gone` drops it; `standing` and every failure
 keep it, and the decision line carries the failure's reason word from R9. When it is dropped, the same
 pass carries on through the rest of the decision table, so a session with
-nothing else holding it is got moving on that pass. When `reason-gone` isn't
+nothing else holding it is got moving on that pass; the act that follows
+doesn't ask `leave-standing` again for that dialog's call. When `reason-gone` isn't
 pointed at a command, niwa's own answer for a command's reason is to ask
 `leave-standing` again: the reason has gone only when that command answers
 `go`.
@@ -208,7 +209,7 @@ having gone. Each has a reason word:
 |---------------|-------------|
 | the command exits non-zero, or can't be started | `answer-failed` |
 | the command runs past its time limit, or the pass's budget can't fit it | `answer-timeout` |
-| the output isn't a readable answer, is over 64 KiB, or echoes another session or dialog | `answer-unreadable` |
+| the output isn't a readable answer, is over 64 KiB, echoes another session or dialog, or is a `leave` with no reason | `answer-unreadable` |
 | the command answers `undecided` | `answer-undecided` |
 | the workspace configuration exists but can't be read or parsed | `answers-config-unreadable` |
 
@@ -233,6 +234,9 @@ unreadable fact does today.
 **R11. The record names the command.** A decision line whose reason is one of
 R9's words carries the question's name and the command exactly as configured,
 and either the command's reason (for `workspace-held`) or the failure's detail.
+Every decision line that consulted a command also lists each answer it got, as
+`question=word` pairs, so an act a command allowed (`auto`, `go`, `gone`) is on
+the record too.
 The new reason words are rows in the decision-reason table the session-watcher
 guide renders from niwa's own table.
 
@@ -248,7 +252,8 @@ An installed plugin can't declare an answering command: niwa reads answering
 commands from the workspace configuration file named in R4 and from nowhere
 else. The command runs as `[session.before_remove]` runs: under `/bin/sh -c`
 from the workspace root, with a fixed environment plus the names the setting
-lists.
+lists. `PATH` is a fixed default unless the setting gives its own `path`; it's
+never inherited from whatever started the watcher.
 
 ### Non-functional
 
@@ -259,7 +264,9 @@ the setting, which makes the file unreadable under R9 for the watcher. One pass 
 every session: a command starts only when its whole time limit fits in what is
 left of the budget, and a question that can't start is read as `answer-timeout`.
 The sessions a pass skipped this way are asked first on the next pass, in the
-order they were skipped. On timeout niwa stops the whole command, every process
+order they were skipped. The act path's re-asks for one act have a budget of
+their own, 20 seconds across both checks, and a run that can't fit refuses the
+act as `answer-timeout`. On timeout niwa stops the whole command, every process
 it started, not only its first process.
 
 **R15. Bounded output.** niwa reads at most 64 KiB of a command's output. A

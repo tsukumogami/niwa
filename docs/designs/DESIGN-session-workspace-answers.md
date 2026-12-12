@@ -337,8 +337,10 @@ state.
   watcher builds the `Dialog{Kind, CallID, FirstSeen}` from the pass's
   snapshot: the kind from the class, the call id from the first open call
   `readPending` returned, the first-seen time from the kept state.
-- **`internal/observe/unstick_store.go`**: `CallID` and `AnswerHold` fields,
-  with `onDialog` and `offDialog` handling them.
+- **`internal/observe/unstick_store.go`**: `CallID`, `AnswerHold` and
+  `AnswerReleased` fields, with `onDialog` and `offDialog` handling them.
+  `AnswerReleased` holds the call id whose hold a `gone` dropped; it's cleared
+  when the dialog changes.
 - **`internal/observe/decide.go`**: the reason words `workspace-held`,
   `answer-failed`, `answer-timeout`, `answer-unreadable`,
   `answer-undecided` and `answers-config-unreadable`, each with a row in
@@ -354,7 +356,10 @@ state.
   from the pass's `Dialog`, and the gate loads the session's kept state
   read-only from the unstick store, so the hooks have what the pass had. The
   act path never sets or drops a hold: a leave there refuses the act, and the
-  next pass records what the command says.
+  next pass records what the command says. `Decide` is also called from the
+  actor's pending-wake finish (`finishPending`); an act started there goes
+  through the same hooks, so the gate runs on it too, and its decision line
+  takes `question` and `command` from the hook's refusal the same way.
 - **`docs/guides/session-watcher.md`**: a "Workspace answers" section holding
   the contract and a copyable example command.
 
@@ -404,7 +409,8 @@ Answer on stdout, exit 0:
 The allowed `answer` words: `mode` takes `interactive`, `auto` or
 `undecided`; `leave-standing` takes `leave`, `go` or `undecided`;
 `reason-gone` takes `gone`, `standing` or `undecided`. `reason` is required
-with `leave` and ignored otherwise. Unknown fields are ignored. An unknown
+with `leave` and ignored otherwise; a `leave` whose `reason` is missing or
+empty reads as `answer-unreadable`. Unknown fields are ignored. An unknown
 answer word, a missing or mismatched `session_id`, `call_id` or `question`,
 output over 64 KiB, or anything that isn't one JSON object reads as
 `answer-unreadable`.
@@ -444,10 +450,14 @@ and the answer must echo the empty string.
    through the existing actor.
 7. In the act, `PreStop` and then `PreDeliver` run the armed check, the
    authority check and `observeFactsRefusal`, then call the gate again (steps
-   2 to 5, read-only). A leave refuses the act with the reason word. The pass
-   runs here count against the same pass budget, and all the runs in one act
-   share at most 20 s of it. A run that can't fit reads `answer-timeout` and
-   refuses the act.
+   2 to 5, read-only). The pass that decided the act has already saved its
+   state, so a hold a `gone` dropped is gone; for a call recorded in
+   `AnswerReleased` the gate doesn't ask `leave-standing` again, only `mode`,
+   so the pass where a reason went is the pass that moves the session. A
+   leave refuses the act with the reason word. The act runs in the observer
+   process after its pass, so it doesn't draw on that pass's budget: each act
+   has its own budget of 20 s across both hooks, and a run that can't fit in
+   it reads `answer-timeout` and refuses the act.
 8. When the budget can't fit a run, that run reads `answer-timeout` and the
    session goes onto the skip-first list for the next pass.
 
@@ -579,9 +589,10 @@ environment, never on a command line.
 
 **Resource use.** Each run is capped at its limit, 20 s at most, and killed
 with its whole process group. A pass spends at most 30 s on answer commands,
-the act path's re-reads included, so answer commands can't stretch a pass by
-more than that whatever happens. The re-reads add at most 20 s to the time
-retask holds the instance lock, and only for a session about to be acted on.
+and each act spends at most 20 s more on its re-reads, so answer time is
+bounded per pass and per act whatever a command does. The re-reads add at
+most 20 s to the time retask holds the instance lock, and only for a session
+about to be acted on.
 The skip-first list keeps one slow workspace from starving the others across
 passes. A child that leaves the process group (with `setsid`, say) escapes the
 kill; that's a residual risk the guide names, as it does for `before_remove`.
@@ -613,12 +624,12 @@ that one.
   sessions wait longer to move.
 - Dialog identity now depends on the transcript's call id. A dialog whose call
   can't be read falls back to today's coarser identity.
-- The decision line format grows three fields that readers of the log must
+- The decision line format grows four fields that readers of the log must
   tolerate.
 
 ### Mitigations
 
-- The act path's re-reads take at most 20 s from the pass budget across both
+- The act path's re-reads have their own 20 s budget per act across both
   hooks, so the lock is held at most 20 s longer, only on an armed host, and
   only for a session about to be acted on.
 - The skip-first list keeps a session from being starved across passes.
