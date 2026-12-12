@@ -456,7 +456,11 @@ the `covered/` stamp (through `DueKeepFacts`):
   `in_flight_identities` or a pending due wake mid-act.
 - Everything else drops as today: a stamp after the finish with
   `holds_due: false`, a stamp older than 24 hours, a job reading of
-  `absent` or `unknown`, and every `gone` session. A gone holder can
+  `absent`, and every `gone` session. A job reading of `unknown` says
+  nothing about the session (PRD R15): the marker is kept while the
+  stamp is fresh, and since the scheduled pass writes no stamp on an
+  `unknown` reading, a listing that stays unreadable drops the marker
+  within 24 hours through the freshness check. A gone holder can
   never be woken; the `covered/` stamp alone keeps the scheduled pass
   reading its questions.
 
@@ -465,10 +469,11 @@ scheduled pass. A workspace with no schedule, a due step turned off, or
 a pass that stops running for koto reasons writes no new stamp, so
 within a day `DueKeepFacts` reads it as no due path and finished
 markers drop as on main; the observer reads no install record and no
-`watch-status.json`. A live holder whose marker dropped on an `unknown`
-reading keeps its notices, which the scheduled pass removes once the
-question closes or the holder is read `absent`; it isn't woken unless a
-later dispatch or resume plants a marker again.
+`watch-status.json`. A live holder whose marker dropped after a day of
+`unknown` readings keeps its notices, which the scheduled pass removes
+once the question closes or the holder is read `absent`; it isn't woken
+unless a later dispatch or resume plants a marker again. The PRD's
+Known Limitations names that day-long bound.
 
 A kept marker is an ordinary marker, so the watcher's exit check counts
 it. On main that keeps the watcher running while a covered session

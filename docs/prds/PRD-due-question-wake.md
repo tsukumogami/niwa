@@ -589,6 +589,12 @@ when it contains the identity as R5 defines it. The first four criteria are the 
   observer that this feature makes, and only for a session the runner
   still lists. Until it lands, AC2 holds only for a session whose process
   is still alive and idle, as AC2 states.
+- **A day of unreadable job listings stops watching a finished holder.**
+  An unreadable listing says nothing about the session, so the observer
+  keeps watching a finished holder through it. But no fresh coverage is
+  written while the listing can't be read, and after 24 hours of that
+  the observer stops watching; its notices stay, and it is woken again
+  only if a later dispatch or resume puts it back in the watched set.
 - **A reaped holder isn't woken.** niwa's removal rule keeps a unit for a
   person's recent activity, an interactive choice or a wait record, not
   for a due question. A finished worker with none of those is reaped
