@@ -586,18 +586,15 @@ func mappingHasNoKey(root, sessionID string) bool {
 	return err == nil && m.CallerKeySHA256 == ""
 }
 
-// verifiedCallerSession is the session #772's checks would have identified
-// for a caller in an agent session dispatching from outside every instance,
-// or says why it can't. It no longer decides any cap: atRoot uses it only to
-// tell a session dispatched before caller keys apart, for the reason it
-// prints. Every value it reads
-// is one the caller can set, so it takes only one that holds together: a
-// session record read from the agent's own record root (not a directory the
-// caller chose), naming a session niwa dispatch started (one with a
-// dispatch-written mapping), with the session variable, when set, naming
-// the same session. Anything else is a reason, and the caller holds none:
-// a made-up session id, a record the caller wrote, and another session's id
-// in the variable alike.
+// verifiedCallerSession is the session a keyless caller's session record
+// and variables point to, when they hold together, or says why they don't.
+// It decides no cap: a keyless caller at the root holds none whatever it
+// returns. atRoot uses it only to choose the reason printed, so a session
+// dispatched before caller keys gets the restart advice rather than a
+// forgery reason. Every value it reads is one the caller can set; it takes
+// only a session record read from the agent's own record root, naming a
+// session niwa dispatch started, with the session variable, when set,
+// naming the same session.
 //
 // A session that isn't verified this way may be the caller's own, such as
 // an interactive chat at the workspace root, which no dispatch started; it

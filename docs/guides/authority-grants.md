@@ -355,7 +355,9 @@ same user:
 
 - Reading another session's key: from its job record (Claude Code keeps the
   settings document, env included, in the owner-only `state.json`), from
-  niwa's launch record for it, or from the session's process environment.
+  niwa's launch record for it, from the session's process environment, or
+  from the command line niwa launches a Claude Code worker with, which
+  carries the settings document and which `ps` shows.
 - Leaving the agent's process tree: a process that drops the key and every
   agent variable, then detaches so that no agent is among its ancestors
   (a double fork reparented to init, say), reads as a plain terminal.

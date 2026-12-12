@@ -1075,6 +1075,15 @@ func checkResumeEnv(env map[string]string, allowed func(string) bool, profile di
 			if v != mode {
 				return fmt.Errorf("environment variable %s is %q, but the record's dispatch mode is %q", n, v, mode)
 			}
+		case n == config.CallerKeyEnv:
+			// The key dispatch minted for this worker. It rides the settings
+			// document alone; the record's Env never holds it.
+			if !inSettings {
+				return fmt.Errorf("environment variable %s is in the record's environment; niwa sets it only in the settings document's env object", n)
+			}
+			if !validCallerKey(v) {
+				return fmt.Errorf("environment variable %s isn't a caller key niwa dispatch mints", n)
+			}
 		case n == config.KotoDispatcherAnchorEnv:
 			if !config.ValidKotoSessionName(v) {
 				return fmt.Errorf("environment variable %s is %q, which isn't a koto session name", n, v)
