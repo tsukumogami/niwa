@@ -109,7 +109,26 @@ Confirmed against the code before building: `removal.Evaluate` has exactly two n
 
 ### Step 4: Destroy and reset still remove a kept unit, and the guide explains the keeps
 
-Destroy and reset ignore the facts, a guard test lists the readers' callers, a transcript past the read bound does not keep, no transcript marker text reaches any output, and the ephemeral-session-instances guide documents the keeps.
+**Goal**: Only the reap pass and the cleanups read a session's facts to keep a unit. A person's own `niwa destroy` and `niwa reset` remove an instance whatever its sessions' facts say. Which commands read the facts is fixed by a test, so a new caller has to be added on purpose. The transcript read stays bounded: a person's turn that lies beyond the read doesn't keep, and nothing a person typed reaches the keep's output. The ephemeral-session-instances guide says which facts keep a unit and how each keep reads.
+
+**Acceptance Criteria**:
+- [ ] `niwa destroy` removes an instance whose dispatched session has a wait record, an interactive mode record, and a person's turn an hour old. `niwa reset`'s check of the same instance passes with nothing to say, so the reset goes on to its next step. Neither prints a kept line.
+- [ ] A guard test in `internal/cli/removal_facts_test.go` lists every non-test function that calls `sessionModeFact`, `sessionHold`, `sessionActivity` or `buildSessionFacts`. It fails naming the file and function when a caller outside its allowlist appears. The allowlist is the removal facts read (`unitSessionFacts`) plus the existing `niwa sessions`, `niwa session facts`, observe, stop and resume readers, each with a one-line reason.
+- [ ] A Claude session whose transcript is longer than the activity read, with its only person's turn at the start (an hour old, before the read's window), gives no activity keep, and its unit is judged on its other checks.
+- [ ] A person's turn carrying a distinct marker string, recent enough to keep, keeps the unit in both the text preview and the JSON verdicts, and the marker appears in neither. The keep's reason carries only the turn's time.
+- [ ] `docs/guides/ephemeral-session-instances.md` has a section on what keeps a reaped unit for its sessions. It covers:
+  - the three facts and the unreadable-record keeps;
+  - the reason, look-again date and due wording, with an example line for each;
+  - that a deleted Claude session's facts don't keep;
+  - that a session with no recorded mode isn't kept for its mode;
+  - that destroy and reset ignore the keeps;
+  - how a person lets a waiting unit go (`niwa wait clear`).
+
+**Check**: Run `go test ./internal/cli/`. Tests cover an unforced destroy and a reset check of an instance whose session has every keeping fact, the guard over the fact readers' callers, a transcript longer than the read with its only person's turn at the start, and a marker string kept out of the text and JSON previews. Read the guide section against the keep wording in `internal/removal/session_keep.go`.
+
+**Dependencies**: Step 3
+
+**Files**: `internal/cli/removal_facts_test.go`, `internal/cli/destroy*_test.go` or a new `internal/cli/removal_keep_bypass_test.go`, `docs/guides/ephemeral-session-instances.md`, `test/functional/features/` if a scenario is needed
 
 ### Step 5: The four stopped Claude units are judged as the PRD evidence describes
 
