@@ -26,6 +26,9 @@ import (
 // jobsDir is Claude Code's jobs root, which tells a deleted Claude session
 // (sessionDeleted), and now is the clock the activity is read at, the same
 // reading the rule judges with.
+//
+// The pass and the cleanups call it through unitSessionFactsFunc, a seam a
+// test replaces to cut a read short.
 func unitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, now time.Time) ([]removal.SessionFacts, bool) {
 	if ctx.Err() != nil {
 		return nil, false
@@ -67,6 +70,10 @@ func unitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 	}
 	return facts, true
 }
+
+// unitSessionFactsFunc is unitSessionFacts, called through a variable so a
+// test can cut a read short.
+var unitSessionFactsFunc = unitSessionFacts
 
 // removalWait is the removal rule's form of a session's wait record. A set
 // time that doesn't parse is left zero, which the rule reads as no date it

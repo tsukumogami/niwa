@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/cucumber/godog"
+
+	"github.com/tsukumogami/niwa/internal/removal"
 )
 
 // registerReapSessionKeepSteps wires the steps the session-keep scenarios
@@ -202,7 +204,7 @@ func expectedReview(ctx context.Context, sessionID string) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("no launch record write time was set for session %s", sessionID)
 	}
-	return written.Add(14 * 24 * time.Hour).UTC().Format(time.RFC3339), nil
+	return written.Add(removal.KeepReview).UTC().Format(time.RFC3339), nil
 }
 
 func theTextOutputKeepsForTheMode(ctx context.Context, sessionID string) error {

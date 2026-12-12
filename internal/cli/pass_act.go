@@ -255,7 +255,7 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) (bool, []keptUnit, *un
 	default:
 		unit.Liveness, unit.LivenessReason = rereadLiveness(t.reapTarget, a.jobsDir, time.Now())
 	}
-	sessions, read := unitSessionFacts(a.ctx, a.root, t.InstancePath, a.jobsDir, a.now)
+	sessions, read := unitSessionFactsFunc(a.ctx, a.root, t.InstancePath, a.jobsDir, a.now)
 	if !read {
 		// The deadline ended the read: a unit judged on part of its facts
 		// could lose a keep, so it counts as not reached and stays.
@@ -283,19 +283,28 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) (bool, []keptUnit, *un
 			// failed, and is printed like any other keep.
 			return false, nil, nil
 		}
-		kept := []keptUnit{{Name: unit.Name, Check: first}}
-		for i, c := range verdict.Checks {
-			if i > 0 && c.Name == removal.CheckHold {
-				kept = append(kept, keptUnit{Name: unit.Name, Check: c})
-			}
-		}
-		return false, kept, nil
+		return false, keptUnitLines(unit.Name, verdict), nil
 	}
 	reclaimed, kept, judged := a.actReap(t, unit, verdict, steps)
 	if kept != nil {
 		return reclaimed, []keptUnit{*kept}, judged
 	}
 	return reclaimed, nil, judged
+}
+
+// keptUnitLines is the kept-unit lines for a keeping verdict: its first keeping
+// check, then every further hold check, so each session hold gets its own
+// line after whatever kept the unit first. The pass and the cleanups
+// (keptByRule) both report through it, so they print the same lines.
+func keptUnitLines(name string, v removal.Verdict) []keptUnit {
+	first, _ := v.First()
+	kept := []keptUnit{{Name: name, Check: first}}
+	for i, c := range v.Checks {
+		if i > 0 && c.Name == removal.CheckHold {
+			kept = append(kept, keptUnit{Name: name, Check: c})
+		}
+	}
+	return kept
 }
 
 // actReap takes a unit the rule let go through the acting steps, in the

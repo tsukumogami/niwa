@@ -19,8 +19,9 @@ const (
 	// still keeps.
 	KeepReview = 14 * 24 * time.Hour
 	// ActivityWindow is how long after a person's last turn in a session
-	// that turn keeps the unit. The keep ends with the window, so it is
-	// never shown due.
+	// that turn keeps the unit. The keep ends with the window, so a dated
+	// activity keep is never shown due; one with a time it can't trust (see
+	// activityKeeps and datedKeep) has no date and is due at once.
 	ActivityWindow = 72 * time.Hour
 	// futureSlack is how far past Now a recorded time may sit before it is
 	// read as untrustworthy rather than as clock skew.
@@ -39,8 +40,8 @@ type SessionFacts struct {
 	ID string
 	// Deleted is true when the session was deleted: a Claude Code session
 	// whose job entry is plainly gone. A deleted session's facts never keep.
-	// It is never set for Codex, whose deletion niwa can't tell from
-	// idleness.
+	// The caller must never set it for Codex, whose deletion niwa can't
+	// tell from idleness; this package trusts the flag as given.
 	Deleted bool
 	// Mode is the session's current mode.
 	Mode SessionMode
