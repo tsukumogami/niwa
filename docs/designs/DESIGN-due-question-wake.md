@@ -277,7 +277,14 @@ without a live marker. A covered dispatched session the runner no
 longer lists is the holder-gone case whatever its marker says: the pass names its due questions
 `holder-gone` once (through `reported/`), removes its notices, and stamps
 `held/` with `holds_due: false`, which ends both its coverage and the
-observer's reason to keep it watched.
+observer's reason to keep it watched. Because those effects aren't undone,
+"no longer lists" means a positive reading only: the jobs directory read
+succeeded and holds no entry for the session (`jobEntryGone`'s rule, not
+`sessionLive`'s, which also returns false when it can't read). An
+unresolved home directory, a missing or unreadable jobs directory, or an
+unreadable entry is not holder-gone: the session's wake is deferred with
+`activity-unreadable`, and no `reported/`, `held/` or notice state
+changes on that pass.
 
 #### Alternatives Considered
 
@@ -375,8 +382,9 @@ differs from a head continuation in five fixed ways:
 - A staged record whose `ContinuationHalted` is set (a head continuation
   that stopped unconfirmed and is held for a person until the session is
   dismissed) is never woken for a due question. Each pass reports the
-  item with outcome `refused` and reason `halted`, writes no claim, and
-  the notice stays until the record is cleared or the question closes.
+  item with outcome `refused` and reason `halted` and writes no claim;
+  the status item repeats each pass until the record is cleared or the
+  question closes. A review session never gets a notice file.
 - Its `postCommit` never halts the staged record. A due wake that ends
   copy-started or unconfirmed keeps its claim and ledger entry and is
   counted `lost`, the same as any wake whose delivery can't be confirmed.
@@ -391,8 +399,10 @@ differs from a head continuation in five fixed ways:
 
 A review session whose staged record names an instance that no longer
 exists, or whose job entry the runner no longer lists, is the review
-holder-gone case, read with the same `sessionLive` and instance checks
-the sweep uses before staging.
+holder-gone case. It needs a positive reading, as for a dispatched
+holder: the instance directory is confirmed absent, or the jobs listing
+read succeeded with no entry (`jobEntryGone`); a read that fails defers
+with `activity-unreadable` and changes no state.
 
 #### Alternatives Considered
 
@@ -530,7 +540,7 @@ type Condition struct { Kind Kind; At time.Time; Owner, Repo string; Number int;
 func Parse(s string) (Condition, error)            // grammar only
 func CheckWorkspace(c Condition, repos []string) error // outside-workspace
 func CheckHorizon(c Condition, now time.Time) error   // malformed: time over 90 days after now
-type Question struct { Identity string; Session string; Condition Condition }
+type Question struct { Identity string; Session string; RaisedAt time.Time; Condition Condition }
 type Reader interface {                              // GitHub, faked in tests
     PullState(ctx context.Context, owner, repo string, n int) (merged bool, closed bool, err error)
     RepoReadable(ctx context.Context, owner, repo string) error
@@ -585,7 +595,7 @@ and the observer's due path, so they are fixed here:
 | `wakes/<sid>.json` | `schema: "niwa.due.wakes/v1"`, `session_id`, `wakes` (list of RFC 3339 UTC times) |
 | `reported/<qid>.json` | `schema: "niwa.due.reported/v1"`, `question`, `reason` (`cant-be-met` or `holder-gone`), `reported_at` |
 | `cursor.json` | `schema: "niwa.due.cursor/v1"`, `after` (a session id, checked with `workspace.ValidSessionID` when read and used only as a comparison key, never in a path) |
-| `watch-status.json`, `due` object | `ended` (`complete`, `timeout`, `koto-error`, `koto-absent`, `koto-too-old`, `store-untrusted` or `disabled`); counts `due`, `woken`, `notices_left`, `unreadable`, `cant_be_met`, `holder_gone`, `lost`, `over_cap`; `deferred` (an object from reason word to count); `items` (a list of `{question, outcome, reason}` naming each question the pass reported) |
+| `watch-status.json`, `due` object | `ended` (`complete`, `timeout`, `koto-error`, `koto-absent`, `koto-too-old`, `store-untrusted` or `disabled`); counts `due`, `woken`, `notices_left`, `unreadable`, `cant_be_met`, `holder_gone`, `lost`, `over_cap`; `deferred` (an object from reason word to count); `items` (a list of `{question, outcome, reason}` naming each question the pass reported; `outcome` is one of `woken`, `notice-left`, `deferred`, `refused`, `waiting`, `unreadable`, `cant-be-met`, `holder-gone`, `lost` or `over-cap`) |
 | observer record, due wake | one decision line with `action: "due-wake"`, `session_id`, `questions` (identities), `outcome` (`delivered`, `deferred`, `refused` or `closed`), and `reason` (the deferral reason word for `deferred`, the failed check for `refused`, absent otherwise) |
 
 `cant_be_met` and `holder_gone` count questions newly reported on that
@@ -619,7 +629,12 @@ Question identities are koto session names (koto's own name character
 set: letters, digits, `.`, `_`, `-`) followed by `/` and a decimal decision
 id, at most 200 characters in all. niwa's parser of
 `koto decisions open --format v1` output keeps only each question's
-identity and its `due` field and ignores everything else. The koto adapter
+identity, its `due` field and its raise time (the timestamp koto records
+with the decision, printed in the listing as Phase 1 requires) and
+ignores everything else. The raise time is the ordering key for the
+10-per-session cap and for `budget`; ties break by identity. Decision ids
+aren't used for ordering, since they aren't comparable across the koto
+sessions under one anchor. The koto adapter
 refuses an identity or session id that starts with `-` and passes every
 positional value after `--`, with a hostile-input test like the one on
 request paths. koto is resolved
@@ -744,14 +759,18 @@ sessions, so the fact gathering moves where both can call it, and a due
 wake gets its own closed set of reason words.
 
 Deliverables:
-- A function in `internal/observe`,
-  `DueDeferral(sid string, kind SessionKind, now time.Time) (DecisionReason, bool)`,
-  that gathers the facts from the existing sources and returns the first
-  word of the closed set below that applies, or false when none does.
-  `SessionKind` (`dispatched` or `review`) is a new type. The function
-  reads no due store: the caller applies `daily-cap` last, from
-  `Store.WakesSince`, so `internal/observe` doesn't import
-  `internal/due`. The observer's `Decide` keeps its own table and its
+- A pure function in `internal/observe`,
+  `DueDeferral(in DueDeferralInput) (DecisionReason, bool)`, over facts
+  the caller supplies (session kind, person activity, dialog, running
+  turn, hold record, daemon state, armed state, and which of them were
+  unreadable), returning the first word of the closed set below that
+  applies, or false when none does. This follows the existing seam:
+  `Decide` is a pure function over facts `internal/cli` gathers. One
+  helper in `internal/cli` gathers those facts for a session id and is
+  called by both the scheduled pass and the observer. `SessionKind`
+  (`dispatched` or `review`) is a new type. The function reads no due
+  store: the caller applies `daily-cap` last, from `Store.WakesSince`,
+  so `internal/observe` doesn't import `internal/due`. The observer's `Decide` keeps its own table and its
   behavior; the two share the fact readers, not the table.
 
 The closed deferral set for a due wake, in the order it is checked. These
@@ -971,7 +990,8 @@ question closes, so it stays visible without a coordinator.
 - A crash between claim and delivery loses that wake; it shows in the
   record and is not retried.
 - The feature spans three repositories and the observer's own wake-path
-  work, so it lands only when all of them do.
+  work. Review-session wakes ship once the koto, niwa and shirabe pieces
+  land; dispatched-session wakes wait on the observer work as well.
 - Holders on another machine aren't covered: the due store is per host.
 
 ### Mitigations

@@ -213,8 +213,7 @@ the question and the failed check. One more case refuses the wake: a
 review session whose last head continuation stopped unconfirmed is held
 for a person until it is dismissed, and is never woken for a due
 question; the status names the question with reason `halted` on each
-pass, and the notice stays until the hold is cleared or the question
-closes. This is a refusal, not one of R14's deferrals. A pass that continues the session for a
+pass until the hold is cleared or the question closes. This is a refusal, not one of R14's deferrals. A pass that continues the session for a
 new pull request head doesn't also wake it for a due question: the
 continuation leaves a turn running, which defers the due wake under R14,
 and the first pass after that turn ends delivers it. No pass resumes one
@@ -273,7 +272,9 @@ the pass's status or the observer's record.
 **R15. Holder gone.** When the session holding a due question no longer
 exists (its instance was removed, or the runner no longer lists it,
 whether or not the observer still keeps a marker for it), nothing is
-woken and no due notice is left for it. The question stays open with whoever koto has it
+woken and no due notice is left for it. "No longer lists" means the
+listing was read and the session isn't in it; a listing that can't be
+read says nothing about the session, and the wake waits (R14). The question stays open with whoever koto has it
 addressed to, and the pass's status names the question as "holder gone" on
 the first pass that finds it and not again.
 
@@ -406,7 +407,10 @@ it. The first four criteria are the feature's evidence, one each.
   removed, and for a dispatched session the runner no longer lists, a held
   question comes due. No session is woken, koto still reports the question
   open, the pass's status names it "holder gone" on the first pass and not
-  on the two passes after, and no due notice for it remains.
+  on the two passes after, and no due notice for it remains. With the
+  runner's session listing made unreadable instead, the same session is
+  not reported "holder gone": its wake is deferred, its notice stays, and
+  once the listing reads again a live session is woken as normal.
 - [ ] **AC14 (several questions, one wake).** A session raises two
   questions with the same time condition. The pass that finds them due
   wakes the session once, with a prompt naming both identities, and two
