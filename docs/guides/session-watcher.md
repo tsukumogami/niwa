@@ -514,7 +514,7 @@ the host was disarmed after the act was queued, by the observer or by
 `niwa observe disarm`, the act is refused `disarmed` before it starts,
 before the stop or before the wake, whichever it reaches first.
 
-**The authority check.** Before anything else, and again just before the stop
+**The authority check.** Before retask's path reads anything, and again just before the stop
 and just before the wake, the act asks niwa's authority check about the
 session, the same lookup `niwa authority check` makes, for the decision point
 `observe-unstick`. The act goes ahead only when the session is its instance's
@@ -549,7 +549,12 @@ writes the act's decision line:
   marker is gone. Every pass reads the file, so when the marker can't be
   removed, acting stays off, in that observer and in any observer that
   restarts after it, and each pass tries again until the marker is gone. A
-  latch file that is there but can't be read keeps acting off too.
+  latch file that is there but can't be read keeps acting off too. A latch
+  left after its marker went (the observer stopped between the two removals)
+  gets one more `disarmed` line with `ledger-missing` from the next pass,
+  which then removes it; `niwa observe arm` removes one too. While an act
+  holds the instance lock, the lock's holder names the observer and the user
+  who armed the host.
 - **Refused or failed.** `leave` or `cant-tell` with the hook's word, or
   `cant-tell` with retask's state word. No attempt is counted. A wake that
   was sent but couldn't be confirmed (`copy-started`, `copy-left`,

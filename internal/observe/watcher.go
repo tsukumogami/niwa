@@ -204,7 +204,7 @@ func (w *Watcher) disarm() error {
 	return disarmHost(w.cfg.Home)
 }
 
-// actor names this watcher and who armed the host, for an act's record.
+// actorRecord names this watcher and who armed the host, for an act's record.
 func (w *Watcher) actorRecord() Actor {
 	return Actor{Host: w.cfg.Host, PID: w.cfg.PID, Started: w.started, ArmedBy: w.armedBy}
 }

@@ -96,8 +96,9 @@ func observerUnstick(ctx context.Context, m observe.Marker, req observe.UnstickR
 	if req.Finish && instanceGone(m.Instance) {
 		return observe.UnstickResult{State: string(observe.WhyWakeStale), Reason: string(observe.WhyWakeStale)}
 	}
-	// The authority check comes before anything else is read or run, and
-	// again before the stop and before the wake.
+	// The authority check comes before retask's path reads or runs anything
+	// (only a finishing wake whose instance is gone, which acts on nothing,
+	// returns first), and again before the stop and before the wake.
 	if err := observeAuthorityCheck(m); err != nil {
 		return unstickResult(retaskResult{Outcome: retaskRefused}, err)
 	}
