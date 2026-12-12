@@ -234,7 +234,8 @@ Key assumptions:
   through #786's runner; when the ask fails, the notice waits.
 - Keeping the existing observer alive longer, while a finished session
   holds a question not yet due, is acceptable: no new process exists, the
-  existing one lives longer.
+  existing one lives longer, only on an armed host, and for at most 90
+  days from the session's finish.
 - A file under `~/.niwa/w-<key>/` that the observer reads through the
   marker's own workspace root is as trustworthy as the marker: both are
   0700, owned by the user, and on the list of places agents can't write.
@@ -245,24 +246,28 @@ Key assumptions:
   identities but doesn't name the key; naming it `identities` is an ask
   of #786) before the observer's due path
   is built. The due path adds a value to each; it doesn't add the fields.
-  Besides the `identities` key name above, two changes to #786's shapes
-  are asks of #786 (three asks in all), made before Issue 11 of the plan
-  starts: `told` is keyed by identity and then by the kind of
+  Besides the `identities` key name above, three changes to #786's
+  rules are asks of #786 (four asks in all), made before Issue 11 of the
+  plan starts: `told` is keyed by identity and then by the kind of
   the act that told it (`identity -> {kind -> at}`), so one identity can
   hold an `orphan-return` and a `due-wake` entry side by side, with the
-  64-entry cap counting identities; and the `question-owner` request
+  64-entry cap counting identities; the `question-owner` request
   can carry an `open` list that the answer echoes back filtered (Decision
-  5); a due-only ask for a live parent sends empty `ParentFacts` and a
+  5); and `told` is written at a different point for each kind: for
+  `due-wake` on any sent result, delivered or not, and for
+  `orphan-return` only after a delivered send, as #786 already writes it
+  (Decision 2 says why the two differ), so #786's `told` rule names
+  both. A due-only ask for a live parent sends empty `ParentFacts` and a
   zero `goneSince`, which the owner command reads as "not an orphan
-  return". One ask of #740: its CLI commands take `unstick/<sid>.lock`,
-  not the retask core, since `observerDueWake` already holds that lock
-  around its core call and a second `flock` on a new descriptor would
-  block on it; and its observer pass takes that lock once per session
-  with a try-lock, skips a held session rather than waiting out a due
-  act's retask run, and reuses that one hold for every write it makes
-  to the session's state rather than taking the lock per write (a
-  per-write lock on a second descriptor would fail its try-lock against
-  `startAct`'s own hold and skip every act). A further ask of #740:
+  return". Three asks of #740. First, its CLI commands take
+  `unstick/<sid>.lock`, not the retask core, since `observerDueWake`
+  already holds that lock around its core call and a second `flock` on a
+  new descriptor would block on it. Second, its observer pass takes that
+  lock once per session with a try-lock, skips a held session rather
+  than waiting out a due act's retask run, and reuses that one hold for
+  every write it makes to the session's state rather than taking the
+  lock per write (a per-write lock on a second descriptor would fail its
+  try-lock against `startAct`'s own hold and skip every act). Third,
   every `host.json` write it makes, `boot_time` included, re-reads and
   writes under `unstick/host.lock`, so it can't overwrite an `acts`
   entry the scheduled pass just appended. #740's own in-flight act (`stop.in_flight`)
@@ -408,7 +413,11 @@ and what a restart does with a lost act):
   writes each identity to `told` with kind `due-wake`. This is the first
   difference: #786 writes `orphan-return` entries only after a confirmed
   or delivered send, while the due path writes on any sent result, so a
-  sent-but-unconfirmed wake is never sent again. Each path filters `told` by its own kind only: a
+  sent-but-unconfirmed wake is never sent again. A second orphan message
+  is harmless and a second due wake is what R11 forbids, which is why the
+  two differ. Because `told` is #786's field, the difference is one of
+  the asks of #786 in this decision's Key assumptions above, so #786 takes it
+  explicitly rather than finding a second writer with a different rule. Each path filters `told` by its own kind only: a
   question told it was orphaned can still come due and be woken for that,
   and a question woken for being due can still be returned as orphaned
   later. They are different messages, and one shouldn't silence the
@@ -461,11 +470,45 @@ classes the session anything else clears it, so a kept session that
 wakes and finishes again starts a fresh window. The rule reads it and
 the `covered/` stamp (through `DueKeepFacts`):
 
+- The keep rule sits behind `niwa observe arm`. It applies only on a
+  pass whose `canAct` is true: the same single computation main's pass
+  makes before it decides (the armed marker reads as armed, the host
+  isn't ledger-latched, and an actor is wired), which gates every act,
+  the due act included. The rule takes that value from the pass; it
+  isn't a second read of the armed marker, and `DueKeepFacts` doesn't
+  carry it, since the armed marker is the observer's own file under
+  `~/.niwa/observer/`, not the due store's. On a pass where `canAct` is
+  false, a `finished` session drops as on main whatever its stamp says,
+  so an unarmed host keeps no marker only to write `would-act` lines,
+  and a host the observer disarms itself (a failed accuracy condition
+  or a missing ledger entry) drops its kept markers on its next pass.
+  The one exception is the in-flight and owed-act guard below, which
+  holds for an act already started; on a host that can't act it ends
+  with the pending wake's 24-hour `wake-stale` age, which applies to a
+  due-wake `PendingWake` as to any other. A session dropped while the
+  host was unarmed and armed later isn't kept again: its notices stay
+  with the scheduled pass, and it is woken only if a later dispatch or
+  resume plants a marker again, the same bound as the day of `unknown`
+  readings below.
 - A `finished` session is kept (left out of the drop list, marker and
   unstick state kept) when its stamp has `checked_at` after
   `due_kept_since` and within the last 24 hours, `holds_due: true`, and
   the runner still lists it (the three-way job reading is `present`, or
   `unknown` with a fresh stamp, as the last bullet says).
+- Whatever its stamp says, a `finished` session is kept for at most 90
+  days from `due_kept_since`, the same span as the gone-holder age bound
+  and the time horizon; after that it drops as on main. This bounds the
+  watcher's lifetime for a live holder whose condition is a merged or
+  tag condition that never comes due, on main as it stands, without
+  waiting for removal to reap the unit (niwa#777's keeps and niwa#549's
+  removal, below). `due_kept_since` is set by the first finished pass
+  and cleared only when the session is classed something else, so a
+  question planted at the session's anchor while it stays finished
+  doesn't extend the window; only a session that runs again (a wake, a
+  resume) starts a fresh one. A question still open when the window
+  ends keeps its notice and its `covered/` stamp, so the scheduled pass
+  goes on reading it, and the session is woken only if a later dispatch
+  or resume plants a marker again.
 - With no stamp written since `due_kept_since`, the session is kept for
   at most 24 hours from `due_kept_since`, the time the scheduled pass
   gets to stamp it, but only where a scheduled due step is running:
@@ -480,7 +523,8 @@ the `covered/` stamp (through `DueKeepFacts`):
   reading says, until that act drains (a `gone` one then drops as
   below); the drain writes `told` from the request it holds in memory, so a drop never removes
   `in_flight_identities` or a pending due wake mid-act.
-- Everything else drops as today: a stamp after the finish with
+- Everything else drops as today: a pass that can't act, a keep past
+  its 90 days, a stamp after the finish with
   `holds_due: false`, a stamp older than 24 hours, a job reading of
   `absent`, and every `gone` session. A job reading of `unknown` says
   nothing about the session (PRD R15): the marker is kept while the
@@ -503,7 +547,11 @@ Known Limitations names that day-long bound.
 
 A kept marker is an ordinary marker, so the watcher's exit check counts
 it. On main that keeps the watcher running while a covered session
-holds a question, which is the cost Consequences names. niwa#780 changes
+holds a question, which is the cost Consequences names. That cost is
+bounded on main as it stands: a kept marker needs an armed host, and
+it lasts at most 90 days from the session's finish, whatever its
+condition, so one live holder with a merged or tag condition that never
+comes due can't keep the host's watcher alive past that. niwa#780 changes
 the exit path so a configured alert route also keeps the watcher running
 (`HasMarkers` counts the route file's name) and adds unwatched entries
 for live sessions with no marker. Neither change touches the keep rule:
@@ -578,8 +626,14 @@ looks. Two other answers were weighed. Capping a condition at 72 hours
 would leave "once the follow-up pull request merges" unexpressible for
 most pull requests, which is half of why the feature exists. Adding a
 due question to #777's keep facts would let any session keep its unit
-and its watcher alive for 90 days by asking a question, a resource bound
-#777 deliberately doesn't hand to the session. A unit #777 does keep (a
+(its instance, worktree and job entry) alive for 90 days by asking a
+question, a resource bound #777 deliberately doesn't hand to the
+session. The keep rule above is not that: it keeps only a marker file,
+read by the one watcher the host already runs, on an armed host, for at
+most 90 days from the finish, and it never stops #777 or #549 from
+removing the unit, which ends the keep at once through the `absent` job
+reading. That 90-day cap is what bounds the watcher's lifetime on main;
+it doesn't wait for #777 or #549 to land. A unit #777 does keep (a
 person's recent activity, an interactive choice) stays a live holder and
 is woken as usual; one kept only by a wait record is a held session,
 which the deferral list leaves alone until the hold is lifted.
@@ -1051,7 +1105,9 @@ line reads `leave` with `question-closed`, and nothing is woken. A
 noticed identity missing from `open` is closed and its notice is
 removed; the rest go on. A failed ask defers with the runner's word
 (`answer-failed`, `answer-timeout`, `answer-unreadable`,
-`answer-undecided`) and keeps every notice; #786's
+`answer-undecided`; `answer-unreadable` is `cant-tell` and the other
+three `leave`, as the word table under The record line says) and keeps
+every notice; #786's
 `answers-config-unreadable` is `cant-tell`, notices kept. With no `question-owner`
 command configured the observer can't re-check, so it wakes nothing and
 the line reads `leave` with `question-owner-unconfigured`; the guide
@@ -1130,6 +1186,50 @@ hours writes one line, not one per pass. The last due decision and
 reason are kept in two optional fields on the unstick state,
 `due_last_decision` and `due_last_reason`, so the rule survives a
 restart.
+
+**Every word has a row.** On main a hook's refusal word gets its
+decision from `refusalDecision` (`internal/observe/actor.go`), which
+returns `leave` only for a word with a `leave` row in `decisionReasons`
+and `cant-tell` for every other word, a word with no row included. So a
+word the due path means as a deferral is recorded as `leave` only if it
+has a `leave` row; without one it lands as `cant-tell`. Every reason
+word the due path can record, from the decision, a hook, the drain, the
+restart recovery or `finishPending`, therefore has a row, and the plan
+adds each missing one:
+
+| Word | Decision | Row comes from |
+|------|----------|----------------|
+| `waiting-on-person`, `running-turn`, `daemon-down` | `leave` | added with `DueDeferral` (`waiting-on-person` reused if #740 lands it first) |
+| `person-active`, `held` | `leave` | main (`held` widened to any hold record) |
+| `act-pending` | `leave` | added with the per-session lock |
+| `stopped`, `question-closed` | `leave` | added with the due act |
+| `question-owner-unconfigured`, `told-full`, `answer-failed`, `answer-timeout`, `answer-undecided` | `leave` | #786's table; where #786 or its contract change hasn't landed a row, the due act adds it |
+| `no-authority`, `attempts-used`, `daily-limit`, `host-limit`, `disarmed` | `leave` | main |
+| `activity-unreadable`, `hold-unreadable`, `authority-unreadable`, `attempts-unreadable` | `cant-tell` | main |
+| `listing-unreadable`, `daemon-unreadable` | `cant-tell` | added with `DueDeferral` |
+| `store-untrusted` | `cant-tell` | added with the due act |
+| `answer-unreadable`, `answers-config-unreadable` | `cant-tell` | #786's table, or the due act where it has none |
+| `outcome-lost`, `wake-stale` | `cant-tell` | main |
+| `due-question` | `act` or `would-act` | added with the due act, as `nobody-there` |
+
+`cant-tell` is kept for a word that says a fact couldn't be read, as on
+main; a word that says the session isn't to be woken yet is `leave`.
+`running-turn` reached through retask's `busy` is mapped to that word
+before the line is written, so it takes the `leave` row. Retask's other
+state words on a failed act (`policy-tightened`, saved-options drift, a
+session-id mismatch) and a `can't tell` class's reason word stay
+`cant-tell` with no row, as main records them. If a row #786 lands
+gives one of its words a different decision from this table, that is
+checked at the gate before the due act starts and the observer half
+comes back for review, as for the asks. None of the `leave` words counts
+toward the accuracy summary's "no more than 1 in 5 stops can't tell"
+condition. That condition counts session lines whose class is `can't
+tell` (`internal/observe/summary.go`), not decision lines, so no due
+decision line enters it on main; and because each deferral word above
+has a `leave` row, a due deferral isn't recorded as `cant-tell` either,
+so it wouldn't count under a summary that read decision lines. A test
+walks every word the due path can write and asserts `refusalDecision`
+gives it the decision in this table.
 
 #### Alternatives Considered
 
@@ -1372,7 +1472,11 @@ type KeepFacts struct { Enabled, Stamped, HoldsDue bool; CheckedAt time.Time; Pr
 // same Config.DueKeepFacts call, not from the watcher's own listing.
 // dueActOwed: a due-wake act in flight or an owed due-wake PendingWake on
 // the unstick state; it keeps a finished session until the act drains.
-func Keep(now time.Time, class Class, keptSince time.Time, dueActOwed bool, f KeepFacts) bool
+// canAct: the pass's one canAct value (armed, not ledger-latched, actor
+// wired), the gate behind `niwa observe arm`; false keeps nothing but a
+// dueActOwed session. A keep ends 90 days after keptSince (KeepMax)
+// whatever the stamp says.
+func Keep(now time.Time, class Class, keptSince time.Time, canAct, dueActOwed bool, f KeepFacts) bool
 // Config gains DueNotices func(Marker) ([]string, error) and
 // DueKeepFacts func(Marker) (KeepFacts, error) and DueFacts func(Marker)
 // DueFacts (person activity, hold record, daemon state, each a Fact so an
@@ -1780,8 +1884,9 @@ Deliverables, in three pull requests:
   `DecideDue` with Decision 5's order, `CheckLimits` and the re-check
   through `question-owner`'s `open` list.
 - The keep rule in the drop of finished markers, with `Config.DueKeepFacts`
-  and `due_kept_since`, tested against main's exit path and against
-  #780's.
+  and `due_kept_since`, behind the pass's `canAct` (so behind `niwa
+  observe arm`) and capped at 90 days from `due_kept_since`, tested
+  against main's exit path and against #780's.
 
 ### Phase 7: shirabe carry-on (shirabe repository)
 
@@ -1998,10 +2103,12 @@ which needs no arming and no authority check, any agent that can write
 koto sessions under `anchor-<review sid>` (those ids are readable under
 `<root>/.niwa/watch/`) can start up to 6 review turns a day that read
 its text; a planted question also sets `holds_due` and so keeps a
-finished autonomous worker's marker alive for as long as the runner
+finished autonomous worker's marker on an armed host while the runner
 keeps listing the job, since the stamp is rewritten on every pass and a
-merged or tag condition has no horizon for a holder that is present.
-The guide says this. During an upgrade, an observer process still
+merged or tag condition has no horizon for a holder that is present,
+but never past 90 days from the worker's finish: planting doesn't reset
+`due_kept_since`, so a planted question can't stretch the keep. The
+guide says this. During an upgrade, an observer process still
 running the old binary rewrites the unstick state from its own struct,
 dropping `told` and the `in_flight_*` fields, and writes `host.json`
 without `host.lock`; the guide tells an operator to restart the
@@ -2057,9 +2164,12 @@ record as `outcome-lost`, so either is visible without a coordinator.
   64 questions is refused `told-full` from then on; its questions still
   show as due in its own reads, but the observer no longer wakes it.
 - The observer stays alive while a finished dispatched session the
-  runner still lists holds a question not yet due, which can be days on
-  some hosts; a merged or tag condition has no horizon, but the keep
-  lasts only while the runner lists the job; a finished holder that
+  runner still lists holds a question not yet due, on an armed host only,
+  which can be days on some hosts; a merged or tag condition has no
+  horizon, but the keep lasts only while the runner lists the job and at
+  most 90 days from the finish, after which the marker drops and the
+  question is woken only if a later dispatch or resume plants a marker
+  again; a finished holder that
   nothing in niwa#777 keeps can have its unit removed within days, after
   which the question is named `holder-gone`. A gone session doesn't hold the
   observer, and the pass stops reading it 90 days after the question was

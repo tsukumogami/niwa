@@ -589,8 +589,18 @@ when it contains the identity as R5 defines it. The first four criteria are the 
   return to, the
   watched set until the question closes. That is a change to the
   observer that this feature makes, and only for a session the runner
-  still lists. Until it lands, AC2 holds only for a session whose process
+  still lists, on an armed host, for at most 90 days (below). Until it lands, AC2 holds only for a session whose process
   is still alive and idle, as AC2 states.
+- **A finished holder is watched only on an armed host, and for at most
+  90 days.** Keeping a finished session watched exists only so the
+  observer can wake it, so a host where the observer isn't armed to act
+  (`niwa observe arm`) keeps nothing extra and stops watching a finished
+  session as it does today. On an armed host the keep lasts at most 90
+  days from the session's finish, whatever its condition, so a merged or
+  tag condition that never resolves can't keep the observer running for
+  good. A question still open when the observer stops watching keeps its
+  notice, and its session is woken only if a later dispatch or resume
+  puts it back in the watched set.
 - **A day of unreadable job listings stops watching a finished holder.**
   An unreadable listing says nothing about the session, so the observer
   keeps watching a finished holder through it. But no fresh coverage is
