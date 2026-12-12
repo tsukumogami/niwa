@@ -141,9 +141,11 @@ func changedReason(diffs []string) string {
 // policy, the pass's first process listing, and where kept units are
 // recorded.
 type passActor struct {
-	ctx         context.Context
-	root        string
-	jobsDir     string
+	ctx     context.Context
+	root    string
+	jobsDir string
+	// now is the pass's one clock reading, the rule's Policy.Now.
+	now         time.Time
 	verdictOnly bool
 	lockHolder  string
 	cfg         *config.WorkspaceConfig
@@ -185,6 +187,7 @@ func (a *passActor) setup(ctx context.Context, instances []string) {
 		a.policy = removalPolicy(a.cfg, a.env)
 		a.policy.ConfigError = a.cfgErr
 		a.policy.JobsRoot = a.jobsDir
+		a.policy.Now = a.now
 		a.policy.Processes = listProcessesFunc(ctx, a.env)
 		a.claude = passClaudeCalls(a.env, a.jobsDir)
 		a.sessions = &passSessions{}
@@ -209,9 +212,12 @@ type unitSteps struct {
 }
 
 // takeUnit takes one unit under its instance's lock: it reads liveness
-// again, asks the rule, and for a unit the rule lets go, asks the gate and
-// acts. A verdict-only pass records the verdict and stops there.
-func (a *passActor) takeUnit(t passUnit, steps unitSteps) (bool, *keptUnit, *unitVerdict) {
+// again, reads its sessions' facts, asks the rule, and for a unit the rule
+// lets go, asks the gate and acts. A verdict-only pass records the verdict
+// and stops there. A unit the rule keeps is reported once for the check that
+// decided it and once more for every other hold check, so a unit kept for two
+// sessions shows both.
+func (a *passActor) takeUnit(t passUnit, steps unitSteps) (bool, []keptUnit, *unitVerdict) {
 	release, err := takeInstanceLock(t.InstancePath, a.lockHolder)
 	if err != nil {
 		reportInstanceLockKept(reapStderr, t.InstancePath, err)
@@ -249,6 +255,16 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) (bool, *keptUnit, *uni
 	default:
 		unit.Liveness, unit.LivenessReason = rereadLiveness(t.reapTarget, a.jobsDir, time.Now())
 	}
+	sessions, read := unitSessionFacts(a.ctx, a.root, t.InstancePath)
+	if !read {
+		// The deadline ended the read: a unit judged on part of its facts
+		// could lose a keep, so it counts as not reached and stays.
+		if a.verdictOnly {
+			return false, nil, &unitVerdict{Name: unit.Name}
+		}
+		return false, nil, nil
+	}
+	unit.Sessions = sessions
 	verdict := removal.Evaluate(a.ctx, unit, a.policy)
 	if a.verdictOnly {
 		// A unit the deadline cut short mid-evaluation has a verdict built
@@ -267,9 +283,19 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) (bool, *keptUnit, *uni
 			// failed, and is printed like any other keep.
 			return false, nil, nil
 		}
-		return false, &keptUnit{Name: unit.Name, Check: first}, nil
+		kept := []keptUnit{{Name: unit.Name, Check: first}}
+		for i, c := range verdict.Checks {
+			if i > 0 && c.Name == removal.CheckHold {
+				kept = append(kept, keptUnit{Name: unit.Name, Check: c})
+			}
+		}
+		return false, kept, nil
 	}
-	return a.actReap(t, unit, verdict, steps)
+	reclaimed, kept, judged := a.actReap(t, unit, verdict, steps)
+	if kept != nil {
+		return reclaimed, []keptUnit{*kept}, judged
+	}
+	return reclaimed, nil, judged
 }
 
 // actReap takes a unit the rule let go through the acting steps, in the

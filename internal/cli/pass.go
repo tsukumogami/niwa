@@ -193,7 +193,7 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 	// The rule's environment and the process listing are taken once for the
 	// pass, and only when there is a unit to judge, so a pass with nothing to
 	// do makes no scratch directory and lists no processes.
-	a := &passActor{ctx: ctx, root: workspaceRoot, jobsDir: jobsDir, verdictOnly: verdictOnly, cfg: cfg, cfgErr: cfgErr, lockHolder: "reap"}
+	a := &passActor{ctx: ctx, root: workspaceRoot, jobsDir: jobsDir, now: now, verdictOnly: verdictOnly, cfg: cfg, cfgErr: cfgErr, lockHolder: "reap"}
 	defer a.close()
 	if verdictOnly {
 		a.lockHolder = "reap --verdict-only"
@@ -273,9 +273,9 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 					removal.ScrubEvidence(t.Notice.Name, 80), removal.ScrubEvidence(t.Notice.Reason, 200))
 			}
 		}
-		if kept != nil {
-			res.Kept = append(res.Kept, *kept)
-			reportKeptUnit(reapStderr, *kept)
+		for _, k := range kept {
+			res.Kept = append(res.Kept, k)
+			reportKeptUnit(reapStderr, k)
 		}
 	}
 	if verdictOnly {
@@ -366,9 +366,9 @@ func (a *passActor) backstop(now time.Time, res *passResult) error {
 		if reclaimed {
 			res.Reaped++
 		}
-		if kept != nil {
-			res.Kept = append(res.Kept, *kept)
-			reportKeptUnit(reapStderr, *kept)
+		for _, k := range kept {
+			res.Kept = append(res.Kept, k)
+			reportKeptUnit(reapStderr, k)
 		}
 	}
 	return nil

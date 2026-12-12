@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
 )
@@ -223,6 +224,8 @@ type verdictsDocMirror struct {
 			Check    string   `json:"check"`
 			Paths    []string `json:"paths"`
 			Evidence string   `json:"evidence"`
+			Review   string   `json:"review"`
+			Due      bool     `json:"due"`
 		} `json:"checks"`
 		Paths []struct {
 			Path   string `json:"path"`
@@ -301,6 +304,48 @@ func TestPrintVerdictsJSONDecodesStrictly(t *testing.T) {
 		if v, ok := u["over"]; !ok || v != nil {
 			t.Errorf("unit %d over = %v, present %v; want a null over", i, v, ok)
 		}
+	}
+}
+
+// A check's review time prints as RFC 3339 in UTC with its due flag, and a
+// check with no review time leaves the key out but still carries due.
+func TestPrintVerdictsJSONCarriesReviewAndDue(t *testing.T) {
+	review := time.Date(2026, 12, 25, 9, 30, 0, 0, time.FixedZone("x", 3600))
+	u := unitVerdict{Name: "test-ws-held", Reached: true, Verdict: removal.Verdict{
+		Kind: removal.Keep,
+		Checks: []removal.Check{
+			{Name: removal.CheckHold, Evidence: "held by session a", Review: review},
+			{Name: removal.CheckHold, Evidence: "held by session b", Due: true},
+		},
+	}}
+	var out bytes.Buffer
+	if err := printVerdictsJSON(&out, []unitVerdict{u}); err != nil {
+		t.Fatal(err)
+	}
+	doc := decodeVerdictsStrictly(t, bytes.NewReader(out.Bytes()))
+	checks := doc.Units[0].Checks
+	if len(checks) != 2 {
+		t.Fatalf("%d checks, want 2", len(checks))
+	}
+	if checks[0].Review != "2026-12-25T08:30:00Z" || checks[0].Due {
+		t.Errorf("dated check: review %q, due %v", checks[0].Review, checks[0].Due)
+	}
+	if checks[1].Review != "" || !checks[1].Due {
+		t.Errorf("undated check: review %q, due %v", checks[1].Review, checks[1].Due)
+	}
+	var loose struct {
+		Units []struct {
+			Checks []map[string]any `json:"checks"`
+		} `json:"units"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &loose); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := loose.Units[0].Checks[1]["review"]; ok {
+		t.Error("an undated check carries a review key")
+	}
+	if _, ok := loose.Units[0].Checks[0]["due"]; !ok {
+		t.Error("a check not due leaves out its due key")
 	}
 }
 
