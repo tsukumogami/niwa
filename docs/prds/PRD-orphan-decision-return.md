@@ -64,22 +64,27 @@ gone, so the wait can't end.
 ## User Stories
 
 - As the owner of a run whose coordinator I deleted, I want a worker that sent
-  a question up to that coordinator to learn the decision is its own again, so
-  that it carries on or asks me, instead of sitting idle until I find it.
+  a question up to that coordinator to receive niwa's message within two
+  passes of the parent being gone for good, so that it carries on or asks me
+  instead of sitting idle until I find it.
 - As a worker with a question its own authority covers, I want to be told my
   parent is gone, so that I record the decision myself and finish my task.
-- As a worker with a question my authority doesn't cover, I want to be told my
-  parent is gone, so that I record the question as open to a person and ask
-  it, and have that dialog stand until the person answers.
+- As a worker with a question my authority doesn't cover, including a
+  supervised or strict worker whose deciding dispatcher was the parent, I want
+  to be told my parent is gone, so that I record the question as open to a
+  person and ask it, and have that dialog stand until the person answers.
 - As a coordinator that is only idle or stopped, I want my workers left
   waiting on me, however long I take, so that nothing takes my decisions away
   while I can still come back.
 - As a successor that took a coordinator's workers on, I want their questions
   to read as waiting on me and to see nothing sent to them, so that the
   handover holds.
+- As the maintainer of a workspace, I want this to do nothing until I connect
+  a `question-owner` command to koto, so that a workspace without koto never
+  has its workers woken on a guess.
 - As a person reading the watcher's record, I want a line for each worker this
-  considered, saying why it sent or didn't, so that I can tell a worker left
-  waiting on purpose from one niwa couldn't decide about.
+  considered, with one reason word, so that I can tell a worker left waiting
+  on purpose from one niwa couldn't decide about.
 
 ## Requirements
 
@@ -91,120 +96,151 @@ that no answer, withdrawal or settle has closed), identified by koto's
 recipient koto says it waits on now. A question's *owner line* is that
 recipient, the sessions continuing it as successors, and the live owners koto's
 routing would climb to above it. *The contract* is the workspace-answers
-contract drafted in tsukumogami/niwa#783; *a pass* is one run of the
-watcher's decision loop.
+contract drafted in tsukumogami/niwa#783, whose failure reason words
+(`answer-failed`, `answer-timeout`, `answer-unreadable`, `answer-undecided`,
+`answers-config-unreadable`) this PRD uses as they're defined there. *A pass*
+is one run of the watcher's decision loop. *The act* is the stop-and-wake the
+watcher already uses to unstick a session, with its armed-host gate, its
+attempt, daily and host limits, and its person-activity window. A worker's
+*own authority* is whatever niwa's authority record resolves to the worker
+itself; niwa doesn't interpret it, it only tells the worker to apply it.
 
 ### Functional
 
-**R1. Who is considered.** The watcher considers a worker for this feature on
-a pass only when all of these hold: the watcher classes it as having ended its
-turn idle (`turn ended waiting on someone, idle`); niwa's mode answer for it is
-`auto`; and its lineage names its parent with an `observed` source. A worker
-failing any of these is left alone, with no command run and no message, and
-the decision line says which held it.
+**R1. Who is considered.** A worker is considered on a pass when the watcher
+classes it `turn ended waiting on someone, idle`. Every considered worker gets
+one decision line per pass with one reason word from R15. A considered worker
+goes no further, with no command run and no message, when niwa's mode answer
+for it isn't `auto` (`mode-not-auto`), or its lineage names no parent or names
+one with a source other than `observed` (`parent-unknown`). Workers in any
+other class aren't considered and get no line from this feature.
 
-**R2. A parent gone for good.** A parent is gone for good when the runner no
-longer holds its session (its job entry is gone) on two passes at least 10
-minutes apart, and on the re-read the act makes just before it sends. A parent
-whose job entry is still there is never gone, whether it's working, idle or
-stopped. A read that can't decide (the home directory can't be resolved, the
-jobs directory can't be read) is "can't tell": nothing is sent, no attempt is
-counted, and the next pass decides again.
+**R2. A parent gone for good.** niwa checks whether the runner still holds the
+parent's session (its job entry). A present entry is live, whether the parent
+is working, idle or stopped (`parent-live`). A read that can't decide (the
+home directory can't be resolved, the jobs directory can't be read) is
+`parent-cant-tell`: it neither starts nor resets the wait, and counts no
+attempt. The first pass that finds the entry absent records when it did,
+in a record that survives an observer restart, and reads
+`parent-gone-waiting`. The parent is gone for good once a pass at least 10
+minutes after that first finding still finds the entry absent; every pass in
+between reads `parent-gone-waiting`. A pass that finds the entry present again
+deletes the record, so the next absence starts a new 10 minutes. The act's
+re-read (R6) is an extra check on top of these passes, not one of them.
 
 **R3. A fourth contract question.** niwa asks the workspace one more question,
-`question-owner`, about a worker that R1 and R2 have passed, and about no
-other session. The request carries what every contract request carries, plus
-the parent's session id and when niwa first saw it gone. The answers are:
+`question-owner`, about a worker whose parent is gone for good under R2, and
+about no other session. The request carries every field a contract request
+carries, plus `parent_session_id` and `parent_gone_since` (the time R2
+recorded). The answers are:
 
-| Answer | Meaning | Effect |
-|--------|---------|--------|
-| `orphaned` | at least one question the worker raised waits on a session or anchor whose whole owner line has ended | the message may be sent (R5) |
-| `owned` | every question the worker raised that waits on a session has a live owner, named in the answer | nothing is sent; the line names the owner |
-| `none` | the worker has no open question waiting on a session | nothing is sent |
-| `undecided` | the command can't decide | read as a failure under the contract's rules |
+| Answer | Meaning | Reason word |
+|--------|---------|-------------|
+| `orphaned` | at least one question the worker raised waits on an owner line that has ended (R4); the answer lists those questions' identities | `orphaned` |
+| `owned` | every question the worker raised that waits on a session has a live owner; the answer names each owner | `owner-live` |
+| `none` | the worker has no open question waiting on a session | `no-open-question` |
+| `undecided` | the command can't decide | `answer-undecided` |
 
-An `orphaned` answer lists the identities of the questions it covers. niwa's
-own answer, when no command is configured, is `none`: with nothing connected
-to koto, no message is ever sent. Every failure the contract names (a command
-that fails, times out, prints something unreadable or can't decide) leaves the
-worker alone with the contract's reason word, and is asked again next pass.
+A worker with one orphaned question and one owned question answers `orphaned`,
+listing only the orphaned identity. When no `question-owner` command is
+configured, niwa answers `none` itself, so a workspace with nothing connected
+to koto never sends a message. Every contract failure leaves the worker alone
+with the contract's reason word, counts no attempt, and is asked again next
+pass.
 
 **R4. Ended means koto says so.** An owner line has ended only when koto reads
 every session or anchor in it as ended (an anchor closed, a workflow
-cancelled, or a session no longer in the store), and no live successor or live
-owner above is left. niwa's own finding that the parent's job entry is gone is
-necessary (R2) but never enough on its own.
+cancelled, or a session no longer in koto's store) and no live successor or
+live owner above is left. niwa's own finding that the parent's job entry is
+gone is needed (R2) but never enough.
 
-**R5. The message.** The message the worker receives is fixed text written by
-niwa, holding these statements: the session the worker sent its question to is
-gone, and no session above it is left to own the question; the decision is the
-worker's own again; it should read the question back from the record where it
-raised it; then either decide it within its own authority and carry on, or
-record it as open to a person and ask it; nothing was answered, approved or
-withdrawn on its behalf. No text a command returned, and no question text,
-reaches the worker.
+**R5. The message.** The message is fixed text written by niwa that makes
+these five statements, in this order:
 
-**R6. One wake path.** The message goes out from the watcher's pass, through
-the act path the watcher already uses, with caller kind `observe`. It passes
-every gate an act passes today, in the same order: the armed-host gate (an
-unarmed host records `would-act` and sends nothing), the attempt, daily and
-host limits, and the person-activity window. Just before it stops the worker
-and again just before it sends, the act re-reads the worker's class, the
-parent's job entry and the `question-owner` answer; any change refuses the act
-with a reason word and counts no attempt.
+1. The session you sent your question to is gone, and no session above it is
+   left to own the question.
+2. The decision is yours again.
+3. Read the question back from the record where you raised it.
+4. Decide it within your own authority and carry on, or record it as open to
+   a person and ask it.
+5. Nothing was answered, approved or withdrawn on your behalf.
 
-**R7. Through the authority check.** Every act asks niwa's authority check
-about the worker for the decision point `observe-orphan-return`, up front,
-before the stop and before the send, as #778's acts do. A check that can't
-answer refuses with `authority-unreadable`; a worker that isn't its instance's
-dispatched session with a usable record refuses with `no-authority`. Unlike
-`observe-unstick`, the act isn't refused when the point's decider is the
-dispatcher or a person: the message decides nothing, and it tells the worker to
-take the question to a person when its own authority doesn't cover it. The
-decider the check named is on the decision line.
+No text a command returned, and no question text, reaches the worker. The
+exact wording lives in one constant in niwa, which the test compares against.
 
-**R8. Once per question.** niwa sends the message at most once for each
-question identity. It records the identities an `orphaned` answer covered
-before the act stops the worker, and the record survives an observer restart.
-An `orphaned` answer whose identities have all been sent before sends nothing
-and reads `already-told`. A later question with a new identity, raised to a
-parent that's gone, may be sent its own message.
+**R6. One wake path.** The message goes out from the watcher's pass through
+the act, with caller kind `observe`, passing the act's gates in the order the
+act already uses: the armed-host gate (an unarmed host records `would-act`
+and sends nothing), then the attempt, daily and host limits, then the
+person-activity window. Just before the act stops the worker, and again just
+before it sends, it re-reads the worker's class, the parent's job entry and the
+`question-owner` answer. A worker that left the idle class, a parent entry
+that's present again, or an answer that's no longer `orphaned` for at least
+one unsent identity refuses the act with the reason word of what it found
+(`not-idle`, `parent-live`, or the new answer's word), and counts no attempt.
+A stop or send that fails is handled and counted as the act already handles
+and counts it.
 
-**R9. The parent is still there.** A worker whose parent's job entry is still
-there is told nothing, however long it has waited, and costs no command run.
-The decision line reads `parent-live`.
+**R7. Through the authority check.** The act asks niwa's authority check about
+the worker for the decision point `observe-orphan-return`, once before the
+act's gates and again before the stop and before the send, as the unstick act
+does. A check that can't answer refuses with `authority-unreadable`; a worker
+that isn't its instance's dispatched session with a usable record refuses with
+`no-authority`. Unlike the unstick act, the act isn't refused when the point's
+decider is the dispatcher or a person: the message decides nothing, and it
+tells the worker to take the question to a person when its own authority
+doesn't cover it. The decider the check named is on the decision line.
 
-**R10. A successor took the worker on.** When the `question-owner` answer is
-`owned`, nothing is sent, and the decision line names the owner the answer
-gave, so a reader sees the question waiting on the successor.
+**R8. Once per question.** niwa keeps, per worker, the identities it has told
+the worker about, in a record that survives an observer restart. Before the
+act stops the worker it records the identities as pending; a confirmed send
+marks them told; a refusal before the stop removes them; a failed stop or send
+leaves them pending, and a pending identity is eligible again on a later pass.
+An `orphaned` answer whose identities are all told sends nothing and reads
+`already-told`. A later `orphaned` answer with an identity not yet told sends
+one more message. A crash between a send and its mark can repeat the message
+once; that's the only case a question is told twice. The record goes when the
+worker's session is reaped.
 
-**R11. No question recorded.** A worker whose answer is `none` is left alone,
-as every other idle session is. The decision line reads `no-open-question`.
+**R9. The parent is still there.** A worker whose parent's job entry is present
+is told nothing however long it has waited, runs no command, and reads
+`parent-live`.
 
-**R12. The worker's ask stands.** After the message, a worker that records the
-question as open to a person and asks it stands on a question dialog the
-watcher leaves standing, through the contract's existing `leave-standing`
+**R10. A successor took the worker on.** An `owned` answer sends nothing; the
+line reads `owner-live` and names each owner the answer gave, so a reader sees
+the question waiting on the successor.
+
+**R11. No question recorded.** A `none` answer sends nothing; the line reads
+`no-open-question`.
+
+**R12. The worker's ask stands.** A worker that, after the message, records
+the question as open to a person and asks it stands on a question dialog the
+watcher leaves standing through the contract's existing `leave-standing`
 question and the koto read behind it. This feature adds no rule of its own for
 that dialog.
 
-**R13. niwa decides nothing.** niwa records nothing in koto: it doesn't
-answer, settle, withdraw or re-address the question, and doesn't change the
-worker's mode.
+**R13. niwa decides nothing.** niwa writes nothing to koto: it doesn't answer,
+settle, withdraw or re-address the question, and doesn't change the worker's
+mode.
 
-**R14. Not a person's turn.** The message is recorded in the worker's ledger
-as the watcher's, and the question guard treats the turn it starts as a turn
-nobody typed, as it treats every message the watcher sends.
+**R14. Not a person's turn.** The worker's ledger records the message as the
+watcher's, and the question guard treats the turn it starts as a turn nobody
+typed, as it does for every message the watcher sends.
 
-**R15. The record.** Every pass writes a decision line for each worker it
-considered under R1, with its reason word, the parent's session id, and, when
-a command was asked, the answer. The new reason words (`parent-live`,
-`parent-unknown`, `no-open-question`, `owner-live`, `orphaned`,
-`already-told`) are rows in the decision-reason table the session-watcher
-guide renders from niwa's own table.
+**R15. The record.** Each considered worker's decision line carries its reason
+word, the parent's session id when the lineage names one, the
+`question-owner` answer when one was given, the owners an `owned` answer named,
+the identities an `orphaned` answer listed, and the decider R7's check named
+when the act ran. The reason words are: `mode-not-auto`, `parent-unknown`,
+`parent-live`, `parent-cant-tell`, `parent-gone-waiting`, `no-open-question`,
+`owner-live`, `orphaned`, `already-told`, `not-idle`, the contract's failure
+words, and the act's own outcome and refusal words. The new words are rows in
+the decision-reason table the session-watcher guide renders from niwa's own
+table.
 
 **R16. Contract and koto changes this needs.** The contract and koto's draft
 reads don't yet carry what R3 and R4 need. This PRD names the changes; their
-owners make them, and the criteria that depend on them pass only once they
+owners make them, and the criteria marked "needs R16" pass only once they
 have:
 
 1. The contract gains the `question-owner` question, its request fields and
@@ -220,9 +256,10 @@ have:
 
 ### Non-functional
 
-**R17. No cost for a live parent.** A worker whose parent's job entry is still
-there costs one local file read per pass and no command run. `question-owner`
-runs only inside the contract's per-pass budget and time limits.
+**R17. No cost for a live parent.** A worker whose parent's job entry is
+present, or whose parent is still inside the 10-minute wait, runs no
+`question-owner` command and no koto read. `question-owner` runs only inside
+the contract's per-pass budget and time limits.
 
 **R18. Fail safe.** Anything this feature can't decide leaves the worker
 alone, counts no attempt and is decided again next pass. A wrong "gone" costs
@@ -232,73 +269,103 @@ falls to the second.
 ## Acceptance Criteria
 
 The niwa criteria run in niwa's functional tests with a stub runner, a stub
-koto behind a workspace's configured `question-owner` command, and the pass
-driven by the test rather than a clock. The end-to-end criteria marked
-"reviewer" run on a real host with the runner's remote connection on, in a
-workspace whose niwa questions are connected to koto.
+koto behind a workspace's configured `question-owner` command that records
+every request it gets, and an injected clock with passes driven by the test.
+The "Reviewer" criteria run on a real host with the runner's remote
+connection on, in a workspace whose niwa questions are connected to koto, on
+an armed host, and are checked against the watcher's decision lines and the
+worker's ledger.
 
 - [ ] Reviewer: a coordinator dispatches a worker; the worker records a
   question in koto for the coordinator and ends its turn; the coordinator's
-  session is removed and reaped. On a later pass the worker receives a niwa
-  message saying its parent is gone and the decision is back with it, and then
-  either continues or opens a question dialog that the watcher leaves standing
-  and the runner notifies the reviewer of.
-- [ ] Reviewer: the same, with the coordinator left running (and, separately,
-  left idle and stopped but not removed), waiting the same length of time:
-  nothing is sent to the worker.
+  session is deleted and reaped. Within two passes after 10 minutes have
+  passed since the first line reading `parent-gone-waiting`, the worker's
+  ledger records niwa's message as the watcher's and its decision line reads
+  `orphaned`.
+- [ ] Reviewer: in the case above, the worker then records the question as
+  open to a person and asks it; the question dialog is still standing three
+  passes later, and the watcher's lines for it read `leave-standing`.
+- [ ] Reviewer: the first case with the coordinator left running for 30
+  minutes, and separately left idle and stopped but not deleted for 30
+  minutes: the worker's ledger records nothing from the watcher, and its lines
+  read `parent-live`.
 - [ ] Reviewer: the coordinator is handed over to a successor that takes the
-  worker on, then the original session is removed: nothing is sent to the
-  worker, and the decision line names the successor as the question's owner.
+  worker on, then the original session is deleted and reaped: after 30
+  minutes the worker's ledger records nothing from the watcher, and its line
+  reads `owner-live` naming the successor (needs R16).
 - [ ] Reviewer: the first case with a worker that ended its turn waiting but
-  recorded no question: it's left alone, with the decision line reading
+  recorded no question: after 30 minutes nothing is sent and its line reads
   `no-open-question`.
-- [ ] A worker whose parent's job entry disappears is sent nothing on the
-  first pass that sees it gone, nor on a pass less than 10 minutes later; a
-  pass 10 minutes or more after the first sends the message.
-- [ ] A parent's job entry that reappears between the two passes resets the
-  wait, and nothing is sent.
+- [ ] With the parent's job entry removed at minute 0, passes at minute 0 and
+  9:59 read `parent-gone-waiting` and run no command; a pass at 10:00 asks
+  `question-owner`.
+- [ ] A parent entry present again at minute 5 reads `parent-live` and deletes
+  the record; removed again at minute 6, nothing is asked before minute 16.
+- [ ] An observer restarted at minute 5 keeps the first finding: a pass at
+  10:00 asks `question-owner`.
 - [ ] With the home directory unresolved, or the jobs directory unreadable,
-  nothing is sent, the line reads can't tell, and no attempt is counted.
-- [ ] A worker whose lineage names its parent with a source other than
-  `observed` is left alone with `parent-unknown`, and no command runs.
-- [ ] A worker whose parent's job entry is present runs no `question-owner`
-  command on any pass, and its line reads `parent-live`.
-- [ ] A worker on a permission prompt, a question dialog, working, or with an
-  `interactive` mode answer runs no `question-owner` command.
+  nothing is asked or sent, the line reads `parent-cant-tell`, no attempt is
+  counted, and a recorded first finding is neither started nor deleted.
+- [ ] A worker whose lineage names no parent, and one whose lineage names its
+  parent with a source other than `observed`, each read `parent-unknown` and
+  run no command.
+- [ ] A worker with an `interactive` mode answer reads `mode-not-auto` and
+  runs no `question-owner` command.
+- [ ] Workers on a permission prompt, on a question dialog, or working get no
+  line from this feature and run no `question-owner` command.
+- [ ] A worker whose parent entry is present, or whose parent is inside the
+  10-minute wait, runs no `question-owner` command and no stub koto read.
+- [ ] The `question-owner` request carries the contract's fields plus
+  `parent_session_id` and `parent_gone_since` with the values R2 recorded.
 - [ ] With no `question-owner` command configured, a worker whose parent is
-  gone is sent nothing and its line reads `no-open-question`.
+  gone for good is sent nothing and reads `no-open-question`; a configured
+  command answering `none` gives the same.
 - [ ] A `question-owner` command that exits non-zero, times out, prints
-  something unreadable, or answers `undecided` sends nothing, and the line
-  carries the contract's reason word; the next pass asks again.
-- [ ] An `owned` answer naming a successor sends nothing, and the line names
-  that successor.
-- [ ] A stub koto that reads the parent's anchor as still open answers `owned`
-  even after the parent's job entry is gone, and nothing is sent.
+  something unreadable, or answers `undecided` sends nothing, reads the
+  contract's matching word, counts no attempt, and is asked again next pass.
+- [ ] An `owned` answer naming a successor sends nothing, and the line reads
+  `owner-live` and names that successor.
+- [ ] An answer with one orphaned identity and one owned question reads
+  `orphaned`, sends one message, and only the orphaned identity is recorded
+  as told.
+- [ ] Needs R16: the koto owner read reports the question's owner line as
+  ended for each of a closed anchor, a cancelled workflow and a session absent
+  from the store, and reports the live owner when a live successor or a live
+  session above exists; for a parent anchor still open after the parent's job
+  entry is gone, the command answers `owned` and nothing is sent.
 - [ ] An `orphaned` answer on an unarmed host records `would-act` and sends
-  nothing; on an armed host it sends the message once.
-- [ ] The message the worker receives holds the five statements of R5; a stub
-  command whose answer carries a hostile instruction or question text leaves
-  no trace of it in the message.
-- [ ] A second `orphaned` answer for the same identity, on a later pass or
-  after the observer restarts, sends nothing and reads `already-told`; an
-  `orphaned` answer with one new identity sends one more message.
-- [ ] A worker whose authority check can't answer is refused with
-  `authority-unreadable`; one that isn't its instance's dispatched session is
-  refused with `no-authority`; a supervised worker and a strict worker are
-  each sent the message, and the line names the decider the check gave.
-- [ ] A person typing in the worker within the person-activity window, or the
-  worker leaving the idle class, or the parent's job entry reappearing,
-  between the decision and the send, refuses the act and counts no attempt.
-- [ ] The act stops at the daily and host limits as other acts do.
+  nothing; on an armed host it sends one message with caller kind `observe`.
+- [ ] With the attempt, daily or host limit reached, or a person typing within
+  the person-activity window, the act is refused with the act's own word for
+  that gate and nothing is stopped or sent; the gates are checked in the order
+  armed-host, limits, activity.
+- [ ] The message the worker receives equals niwa's message constant and holds
+  R5's five statements in order; a stub command whose answer carries an
+  instruction or question text leaves no trace of it in the message.
+- [ ] A second `orphaned` answer for an identity already told, on a later
+  pass or after an observer restart, sends nothing and reads `already-told`;
+  an answer with one new identity sends one more message.
+- [ ] An act refused before the stop leaves the identity untold, and the next
+  `orphaned` pass sends the message; a stub send failure leaves it pending,
+  and a later pass sends it.
+- [ ] Between the decision and the stop, and again between the stop and the
+  send: the worker leaving the idle class refuses with `not-idle`, the
+  parent's entry reappearing refuses with `parent-live`, and the answer
+  turning `owned` or `none` refuses with `owner-live` or `no-open-question`;
+  each counts no attempt and sends nothing.
+- [ ] The authority check is asked for `observe-orphan-return` before the
+  gates, before the stop and before the send. A check that can't answer
+  refuses with `authority-unreadable`; a worker that isn't its instance's
+  dispatched session refuses with `no-authority`; a supervised worker and a
+  strict worker are each sent the message, and the line names the decider.
 - [ ] The worker's ledger records the message as the watcher's, and a question
-  the worker asks in the turn it starts is refused by the question guard as in
-  any turn nobody typed.
-- [ ] After the message, a stub koto that lists a question open to a person,
-  asked by the dialog the worker stands on, leaves that dialog standing.
-- [ ] No koto write runs during any of the above: the stub koto records no
-  answer, settle, withdrawal, re-address or mode set.
-- [ ] The guide's decision-reason table lists each new reason word, rendered
-  from niwa's own table.
+  the worker asks in the turn the message starts is refused by the question
+  guard as in any turn nobody typed.
+- [ ] No koto write runs in any of the above: the stub koto records no answer,
+  settle, withdrawal, re-address or mode set.
+- [ ] Reaping a worker removes its told record.
+- [ ] The session-watcher guide's decision-reason table lists each new reason
+  word, and the test that renders it from niwa's own table passes.
 
 ## Out of Scope
 
@@ -315,7 +382,6 @@ workspace whose niwa questions are connected to koto.
 - Workers that ended their turn waiting without recording a question.
 - Interactive sessions, and sessions niwa didn't dispatch.
 - Making the contract and koto changes in R16. They go to their owners.
-- Building any of it in this scoping phase.
 
 ## Known Limitations
 
@@ -327,18 +393,19 @@ workspace whose niwa questions are connected to koto.
   covers it unless koto also reads that parent as ended.
 - The message is a stop and a wake of an idle worker, so it counts against the
   attempt and daily limits like any other act.
+- A crash between a send and its mark can tell a worker the same thing twice.
 
 ## Decisions and Trade-offs
 
-**Gone for good means the job entry is gone twice, 10 minutes apart, and koto
-agrees.** The brief left the wait after a parent disappears to this document.
-niwa already treats a session as gone when its job entry is gone and as live
-otherwise, which tells a removed parent from a stopped one. That read is weak
-on its own (an unresolved home reads as gone), so it has to hold across two
-passes, using the same 10-minute wait the watcher gives a dialog, and koto has
-to read the parent's anchor as ended, which happens only when the reap closes
-it. Shorter takes a decision from a parent that's briefly missing; longer
-only delays a worker that can't move anyway.
+**Gone for good means the job entry is gone on passes 10 minutes apart, and
+koto agrees.** The brief left the wait after a parent disappears to this
+document. niwa already treats a session as gone when its job entry is gone and
+as live otherwise, which tells a removed parent from a stopped one. That read
+is weak on its own (an unresolved home reads as gone), so it has to hold
+across passes 10 minutes apart, the same wait the watcher gives a dialog, and
+koto has to read the parent's anchor as ended, which happens only when the
+reap closes it. Shorter takes a decision from a parent that's briefly
+missing; longer only delays a worker that can't move anyway.
 
 **Who owns the question comes from koto, not from niwa's lineage.** niwa's
 lineage names the original parent and records no handover, so it can't see a
@@ -356,12 +423,18 @@ A separate name keeps a workspace that configured the other three unchanged.
 record there's nothing to say who the worker is waiting on or whether its wait
 has ended, and covering it would be a general idle wake, which is on hold.
 
-**The message goes to a supervised or strict worker too.** #778 refuses an
-unstick unless the session decides the point itself, because an unstick
+**The message goes to a supervised or strict worker too.** The unstick act
+refuses unless the session decides the point itself, because an unstick
 declines a dialog on the session's behalf. This message declines nothing and
 decides nothing; for a supervised or strict worker the dispatcher who would
 decide is the one that's gone, and the message points the worker to a person.
 Refusing would leave exactly those workers waiting for good.
+
+**Pending, then told.** Recording identities only after a send would let a
+crash mid-act lose the record and re-send freely; recording them as told
+before the stop would let a refused act swallow the message for good. Pending
+before the stop and told on a confirmed send keeps both failures small: at
+worst one repeat after a crash.
 
 **A live owner above means nothing is sent.** When koto's routing finds a live
 session above the gone parent, the question has an owner. Passing it up is
