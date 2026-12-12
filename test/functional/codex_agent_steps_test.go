@@ -2122,13 +2122,9 @@ var codexPostureFloor = [3]int{0, 147, 0}
 // What is under test is niwa's grant, not the host's Codex version, so a stale
 // host binary is a reason to skip with a stated reason rather than to fail.
 func theCodexBinaryOnPathIsRecentEnough(ctx context.Context) (context.Context, error) {
-	out, err := exec.Command("codex", "--version").Output()
+	v, err := codexVersionOnPath()
 	if err != nil {
-		return ctx, fmt.Errorf("reading the Codex version: %w", err)
-	}
-	var v [3]int
-	if _, err := fmt.Sscanf(strings.TrimSpace(string(out)), "codex-cli %d.%d.%d", &v[0], &v[1], &v[2]); err != nil {
-		return ctx, fmt.Errorf("reading the Codex version from %q: %w", strings.TrimSpace(string(out)), err)
+		return ctx, err
 	}
 	if !versionBefore(v, codexPostureFloor) {
 		return ctx, nil
@@ -2139,6 +2135,45 @@ func theCodexBinaryOnPathIsRecentEnough(ctx context.Context) (context.Context, e
 		v[0], v[1], v[2], codexPostureFloor[0], codexPostureFloor[1], codexPostureFloor[2])
 	fmt.Fprintf(os.Stderr, "skipping the scenario: %s\n", reason)
 	return ctx, fmt.Errorf("%s: %w", reason, godog.ErrSkip)
+}
+
+// codexVersionOnPath reads major.minor.patch from `codex --version`.
+func codexVersionOnPath() ([3]int, error) {
+	var v [3]int
+	out, err := exec.Command("codex", "--version").Output()
+	if err != nil {
+		return v, fmt.Errorf("reading the Codex version: %w", err)
+	}
+	if _, err := fmt.Sscanf(strings.TrimSpace(string(out)), "codex-cli %d.%d.%d", &v[0], &v[1], &v[2]); err != nil {
+		return v, fmt.Errorf("reading the Codex version from %q: %w", strings.TrimSpace(string(out)), err)
+	}
+	return v, nil
+}
+
+// codexRestoresResumePosture is the oldest Codex measured restoring a resumed
+// session's recorded sandbox policy rather than re-deriving it from trust.
+// codex-cli 0.149.0 re-derived it, so a resume without the grant came up
+// read-only; 0.177.3 restores it, so the same resume comes back with the
+// launch turn's posture and the grant changes nothing. Releases in between
+// were not measured: one that already restores fails the scenario with both
+// versions named, and this constant moves down to it.
+var codexRestoresResumePosture = [3]int{0, 177, 3}
+
+// plainResumePostureCell is the table cell that stands for what a resume
+// without the grant records on the Codex on PATH. It resolves to one exact
+// policy per release, never a choice, so the turn still fails on anything the
+// release does not do.
+const plainResumePostureCell = "<plain resume on this release>"
+
+// resolvePostureCell turns a table cell into the one sandbox policy it expects.
+func resolvePostureCell(cell string, codex [3]int, launch string) string {
+	if cell != plainResumePostureCell {
+		return cell
+	}
+	if versionBefore(codex, codexRestoresResumePosture) {
+		return "read-only"
+	}
+	return launch
 }
 
 // versionBefore reports whether major.minor.patch a sorts before b.
@@ -2524,24 +2559,28 @@ func theDispatchedSessionRecordedPostures(ctx context.Context, want *godog.Table
 	if len(got) != len(wanted) {
 		return ctx, fmt.Errorf("the session recorded %d turn(s) %v, want %d %v", len(got), got, len(wanted), wanted)
 	}
-	for i := range wanted {
-		if !postureMatches(got[i], wanted[i]) {
-			return ctx, fmt.Errorf("turn %d recorded sandbox %q, want %q (all turns: %v)", i+1, got[i], wanted[i], got)
+	var codex [3]int
+	for _, cell := range wanted {
+		if cell == plainResumePostureCell {
+			var err error
+			if codex, err = codexVersionOnPath(); err != nil {
+				return ctx, err
+			}
+			break
 		}
+	}
+	for i := range wanted {
+		want := resolvePostureCell(wanted[i], codex, got[0])
+		if got[i] == want {
+			continue
+		}
+		if want != wanted[i] {
+			return ctx, fmt.Errorf("turn %d recorded sandbox %q, want %q, which is what %s means on codex-cli %d.%d.%d (all turns: %v)",
+				i+1, got[i], want, wanted[i], codex[0], codex[1], codex[2], got)
+		}
+		return ctx, fmt.Errorf("turn %d recorded sandbox %q, want %q (all turns: %v)", i+1, got[i], want, got)
 	}
 	return ctx, nil
-}
-
-// postureMatches reports whether a recorded sandbox policy is one a table cell
-// allows. A cell names one policy, or several joined by " or " for a turn whose
-// posture depends on the installed Codex release rather than on niwa.
-func postureMatches(got, cell string) bool {
-	for _, want := range strings.Split(cell, " or ") {
-		if got == strings.TrimSpace(want) {
-			return true
-		}
-	}
-	return false
 }
 
 // iResumeTheDispatchedSessionWithTheGrantNiwaPrinted takes the grant out of the

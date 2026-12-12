@@ -85,20 +85,25 @@ func TestParseCodexPromptInputSkillsLeavesUnknownRoot(t *testing.T) {
 	}
 }
 
-func TestPostureMatches(t *testing.T) {
+// The plain-resume cell resolves to exactly one policy per Codex release, and
+// any other cell is taken literally.
+func TestResolvePostureCell(t *testing.T) {
 	cases := []struct {
-		got, cell string
-		want      bool
+		cell   string
+		codex  [3]int
+		launch string
+		want   string
 	}{
-		{"read-only", "read-only", true},
-		{"workspace-write", "read-only", false},
-		{"read-only", "read-only or workspace-write", true},
-		{"workspace-write", "read-only or workspace-write", true},
-		{"danger-full-access", "read-only or workspace-write", false},
+		{"read-only", [3]int{0, 177, 3}, "workspace-write", "read-only"},
+		{"workspace-write", [3]int{0, 149, 0}, "workspace-write", "workspace-write"},
+		{plainResumePostureCell, [3]int{0, 149, 0}, "workspace-write", "read-only"},
+		{plainResumePostureCell, [3]int{0, 177, 2}, "workspace-write", "read-only"},
+		{plainResumePostureCell, [3]int{0, 177, 3}, "workspace-write", "workspace-write"},
+		{plainResumePostureCell, [3]int{1, 0, 0}, "workspace-write", "workspace-write"},
 	}
 	for _, c := range cases {
-		if got := postureMatches(c.got, c.cell); got != c.want {
-			t.Errorf("postureMatches(%q, %q) = %v, want %v", c.got, c.cell, got, c.want)
+		if got := resolvePostureCell(c.cell, c.codex, c.launch); got != c.want {
+			t.Errorf("resolvePostureCell(%q, %v, %q) = %q, want %q", c.cell, c.codex, c.launch, got, c.want)
 		}
 	}
 }
