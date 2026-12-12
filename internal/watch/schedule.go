@@ -47,9 +47,13 @@ type ScheduleBinary struct {
 	// RealPath is Path with its symlinks resolved; the pass refuses a binary
 	// whose real path moved.
 	RealPath string `json:"real_path"`
-	// UID is the real file's owner at install.
+	// UID is the real file's owner at install. It is shown to the person and
+	// never compared: CheckBinary applies its own owner rule at each pass, so
+	// an upgrade that keeps the path and a safe owner still passes.
 	UID int `json:"uid"`
-	// Mode is the real file's permission bits at install.
+	// Mode is the real file's permission bits at install. Like UID it is for
+	// display; CheckBinary refuses a group- or world-writable file whatever
+	// was recorded.
 	Mode fs.FileMode `json:"mode"`
 }
 

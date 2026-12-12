@@ -86,7 +86,9 @@ var watchScheduleInstallCmd = &cobra.Command{
 already installed.
 
 Install resolves niwa, claude, gh and git on your PATH and records each
-one's real path, owner and mode; every scheduled pass checks them again. It
+one's real path. Every scheduled pass checks again that each binary still has
+that real path, and that it and its directory are owned by you or root and
+not writable by group or others. It
 captures a fixed set of non-secret variables (PATH, CLAUDE_CONFIG_DIR,
 CLAUDE_CODE_TMPDIR, XDG_CONFIG_HOME, XDG_STATE_HOME, NIWA_GITHUB_API_URL,
 GH_HOST, GH_CONFIG_DIR, SSL_CERT_FILE, SSL_CERT_DIR, HTTPS_PROXY, HTTP_PROXY,
@@ -445,8 +447,8 @@ func captureScheduleEnv(cmd *cobra.Command, root string) (map[string]string, err
 }
 
 // resolveScheduleBinaries finds niwa, claude, gh and git on the captured
-// PATH, records each one's real path, owner and mode, and checks each the way
-// a scheduled pass will, so install refuses what every pass would.
+// PATH, records each one's real path (and its owner and mode for display),
+// and checks each the way a scheduled pass will, so install refuses what every pass would.
 func resolveScheduleBinaries(pathValue string) ([]watch.ScheduleBinary, error) {
 	uid := scheduleUID()
 	var out []watch.ScheduleBinary

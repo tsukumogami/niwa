@@ -261,8 +261,10 @@ func applyCronEnv(cmd *cobra.Command, rec *watch.ScheduleRecord, root string) er
 var errClaudeNotRunning = errors.New("claude code is not running")
 
 // preflight runs the scheduled pass's checks in order and names the first
-// thing missing: the binaries resolve, their real paths, owners and modes
-// match what install recorded, a token is reachable, CLAUDE_CONFIG_DIR matches
+// thing missing: the binaries resolve to the real paths install recorded and
+// pass watch.CheckBinary's owner and mode rule (owned by the caller or root,
+// not group- or world-writable; the recorded UID and Mode are not compared),
+// a token is reachable, CLAUDE_CONFIG_DIR matches
 // the captured one, the sandbox posture and check, and last whether Claude
 // Code is running. The binary checks come before the token because getting
 // the token runs gh, and no binary runs before it is checked. It returns the

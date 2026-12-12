@@ -209,8 +209,10 @@ func TestSecretEnvName(t *testing.T) {
 	}
 }
 
-// TestCheckBinary checks a binary against its recorded real path, owner and
-// mode, and its directory's.
+// TestCheckBinary checks a binary against its recorded real path, and the
+// owner and mode rule (owned by the caller or root, not group- or
+// world-writable) on the file and its directory. The recorded UID and Mode
+// are not compared.
 func TestCheckBinary(t *testing.T) {
 	uid := os.Getuid()
 	dir := privateDir(t)
