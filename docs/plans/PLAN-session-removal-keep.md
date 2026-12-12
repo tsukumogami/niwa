@@ -87,7 +87,25 @@ Confirmed against the code before building: `removal.Evaluate` has exactly two n
 
 ### Step 3: Dispatch rollback and watch cleanups keep a unit for its session facts and report every hold
 
-keptByRule reads the facts, keeps a unit whose facts cannot be read in time and reports each session hold; a pass whose time budget runs out leaves the unreached unit in place, and the backstop's verdict on an unmapped instance is unchanged.
+**Goal**: The cleanups after a failed dispatch and a failed or discarded watch stage judge a unit with the same session facts and clock the pass uses, so a session that is in use keeps its instance there too. A cleanup whose facts can't be read in time keeps its unit and says why, and every session hold it keeps for gets its own line. A pass whose time budget runs out during the facts read leaves the unreached unit in place, and the backstop's verdict on an unmapped instance doesn't change.
+
+**Acceptance Criteria**:
+
+- [ ] `keptByRule` reads the unit's facts with `unitSessionFacts`, passing the workspace root, the instance path, the jobs root and one clock reading, and sets `Policy.Now` to that same reading. It ignores the session id its caller holds when finding sessions: a unit's sessions are every dispatch mapping naming its instance.
+- [ ] A failed dispatch's rollback on an instance whose mapped session holds a wait record keeps the instance, destroys nothing, and prints `niwa: kept <name>: hold check: held by session <id>: waiting on a person: "<reason>"; look again <date>`. The dispatch's error says the instance was kept.
+- [ ] A watch discard and a watch failed-stage rollback read facts through the same `keptByRule`. A review instance's own review-session mapping is skipped, so a wait record under the review session's id doesn't keep the review instance: the discard removes it as before. A dispatch mapping naming the same instance, whose session holds a wait record, keeps it with the hold line.
+- [ ] A cleanup that keeps a unit for two session holds (one session interactive, another holding a wait record) prints one kept line per hold, in session id order. A cleanup kept first for another check (a partial file) still prints that line first, followed by a line for each session hold.
+- [ ] For the same unit, facts and clock, `keptByRule` and the pass's `takeUnit` give the same hold checks: the same evidence, review date and due flag.
+- [ ] When `unitSessionFacts` reports that its read was cut short, `keptByRule` keeps the unit with the reason `its sessions' facts could not be read` and destroys nothing.
+- [ ] When the jobs root can't be resolved for a cleanup that names no session, the facts are still read and no session is read as deleted; a cleanup that names a session keeps its existing jobs-root refusal.
+- [ ] A pass whose deadline ends during the facts read leaves the unit in place: the pass removes nothing for it, and `niwa reap --verdict-only --json` lists it with `reached: false`.
+- [ ] The backstop's verdict on an unmapped instance is unchanged: an unmapped instance with a wait record for a session no mapping names is judged as before, since it has no sessions.
+
+**Check**: Run `go test ./internal/cli/ ./internal/removal/`. Rollback-rule tests cover the failed dispatch, the watch discard and the watch failed-stage rollback, each with a mapped session holding a fact; the two-hold and partial-file-then-hold line order; the cut-short read; the jobs-root case; and a comparison of `keptByRule` against `takeUnit` for one unit. Pass tests cover the deadline during the facts read and the backstop on an unmapped instance.
+
+**Dependencies**: Step 2
+
+**Files**: `internal/cli/rollback_rule.go`, `internal/cli/rollback_rule_test.go`, `internal/cli/pass_act.go`, `internal/cli/pass_test.go` (or the existing pass and backstop test files)
 
 ### Step 4: Destroy and reset still remove a kept unit, and the guide explains the keeps
 
