@@ -387,7 +387,13 @@ niwa: kept test-ws-7: hold check: held by session 0a000000-0000-4000-8000-000000
 The look-again date is when a person should look at the keep again. Once it
 passes, the keep reads `due`: the text line ends `, due`, and the JSON
 check carries `"due": true` (see
-[program-results.md](program-results.md)). A due keep still keeps. Nothing
+[program-results.md](program-results.md)):
+
+```
+niwa: kept test-ws-7: hold check: held by session 0a000000-0000-4000-8000-00000000000a: waiting on a person: "needs the release token"; look again 2026-12-26T12:00:00Z, due
+```
+
+A due keep still keeps. Nothing
 is removed until the fact that keeps it goes away. A keep whose recorded
 time niwa can't trust, because it's missing or more than five minutes in the
 future, has no date and is due at once.
