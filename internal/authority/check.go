@@ -75,7 +75,7 @@ const (
 // CLI found the dispatcher's own dispatch-written session mapping and it
 // matched both ids.
 //
-// A source is in the lineage vocabulary (observed, handed, mapped,
+// A source is in the lineage vocabulary (observed, handed, mapped, keyed,
 // unverified). Only observed means niwa saw the link for itself: a consumer
 // reads an absent source, and any value it doesn't know, as not observed.
 type CheckParent struct {

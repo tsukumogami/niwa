@@ -825,6 +825,9 @@ func TestCheckParentCarriesTheLinkSources(t *testing.T) {
 		{"a mapped dispatch the record doesn't link", "", parentSession,
 			lineage.Link{ID: parentSession, Source: lineage.SourceHanded}, lineage.Link{ID: showDispatchB, Source: lineage.SourceMapped},
 			`{"dispatch_id":"` + showDispatchB + `","dispatch_source":"mapped","session_id":"` + parentSession + `","session_source":"handed"}`},
+		{"a key-bound root caller's keyed links", "", parentSession,
+			lineage.Link{ID: parentSession, Source: lineage.SourceKeyed}, lineage.Link{ID: showDispatchB, Source: lineage.SourceKeyed},
+			`{"dispatch_id":"` + showDispatchB + `","dispatch_source":"keyed","session_id":"` + parentSession + `","session_source":"keyed"}`},
 		{"a stripped session adds nothing beside its dispatch", showDispatchB, "",
 			lineage.Link{Source: lineage.SourceStripped}, lineage.Link{ID: showDispatchB, Source: lineage.SourceObserved},
 			`{"dispatch_id":"` + showDispatchB + `","dispatch_source":"observed"}`},
@@ -963,6 +966,10 @@ func TestCheckDeliveryFactsNeverWiden(t *testing.T) {
 		{"unverified session", showDispatchB, func(t *testing.T, root string) {
 			boundEntry(t, root, lineage.Link{ID: parentSession, Source: lineage.SourceUnverified, MappedSessionID: showSessionB},
 				lineage.Link{ID: showDispatchB, Source: lineage.SourceObserved})
+		}},
+		{"keyed session and dispatch, named", "", func(t *testing.T, root string) {
+			boundEntry(t, root, lineage.Link{ID: parentSession, Source: lineage.SourceKeyed}, lineage.Link{ID: showDispatchB, Source: lineage.SourceKeyed})
+			dispatcherMapping(t, root, workspace.MappingOriginDispatch, showDispatchB, parentName, true)
 		}},
 		{"stripped session", showDispatchB, func(t *testing.T, root string) {
 			boundEntry(t, root, lineage.Link{Source: lineage.SourceStripped}, lineage.Link{ID: showDispatchB, Source: lineage.SourceObserved})

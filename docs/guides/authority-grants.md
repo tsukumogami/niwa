@@ -809,7 +809,7 @@ dispatched from it beyond the grant ceiling.
 | `dispatch_id` | the dispatch's id, a UUID |
 | `parent_session_id` | the dispatching session's id, empty outside any session |
 | `parent_dispatch_id`, `parent_dispatch_source` | the parent link above |
-| `parent_session_source` | how niwa came by `parent_session_id`: `observed`, `handed`, `unverified`, `stripped` or `none`, as in the lineage record ([Dispatch lineage](dispatch-lineage.md#the-lineage-record)) |
+| `parent_session_source` | how niwa came by `parent_session_id`: `observed`, `handed`, `keyed`, `unverified`, `stripped` or `none`, as in the lineage record ([Dispatch lineage](dispatch-lineage.md#the-lineage-record)) |
 | `principal` | the person the dispatch acts for, `{"name", "source", "trust"}`, the same value its lineage entry holds |
 | `level`, `level_source` | the resolved level and where it came from (`flag`, `machine`, `overlay`, `workspace`, `built-in`, `root-share`, or `dispatcher` when the dispatcher's level narrowed a child given no `--level`) |
 | `level_ceiling`, `level_ceiling_source` | the level ceiling and its source |
@@ -1193,10 +1193,10 @@ dispatcher's instance:
 | Member | Present | Meaning |
 |--------|---------|---------|
 | `dispatch_id` | when a parent dispatch is linked | the dispatcher's dispatch. Left out when none is linked, which doesn't mean the dispatcher was undispatched: a coordinator that dispatched from the workspace root without `--parent-from` can be linked through its session alone |
-| `dispatch_source` | with `dispatch_id`, when it came from the lineage entry | how niwa came by that dispatch id: `observed`, `handed` or `mapped` |
+| `dispatch_source` | with `dispatch_id`, when it came from the lineage entry | how niwa came by that dispatch id: `observed`, `handed`, `mapped` or `keyed` |
 | `instance` | while the dispatcher's lineage entry exists | the base name of its instance |
 | `session_id` | when a parent session is linked | the dispatching session's id |
-| `session_source` | with `session_id`, when it came from the lineage entry | how niwa came by that session id: `observed`, `handed` or `unverified` |
+| `session_source` | with `session_id`, when it came from the lineage entry | how niwa came by that session id: `observed`, `handed`, `keyed` or `unverified` |
 | `session_name`, `accepts_session_messages` | together, only when the dispatcher's own session mapping matches | the name that session answers to, and whether it was launched accepting session messages (`false` is printed) |
 
 The ids and their sources come in pairs from the lineage entry of the
@@ -1208,15 +1208,19 @@ an id from anywhere else. The authority record's `parent_dispatch_source`
 the link was observed, and never appears here. The record and the lineage
 entry can disagree about a root coordinator's worker: the record links no
 dispatch unless `--parent-from` was given, while the lineage entry links the
-coordinator's dispatch as `mapped`. `parent` follows the lineage entry. Only
+coordinator's dispatch as `mapped`, or as `keyed` when the coordinator's
+caller key bound it. `parent` follows the lineage entry. Only
 when that entry is missing, can't be read or is in a later schema version are
 the ids the record's, and then they carry no source.
 
-Only `observed` means niwa saw the link for itself. A consumer reads an
-absent source, and any value it doesn't know (a later niwa may add one), as
-not observed. Like the lineage record's, the sources are advisory: a process
-running as the same user can arrange an observed link, and no gate grants or
-refuses anything on a source.
+Only `observed` means niwa saw the link for itself. `keyed` means a caller
+key bound a root caller, a different check, and reads as not observed too. A
+consumer reads an absent source, and any value it doesn't know (a later niwa
+may add one), as not observed. Like the lineage record's, the sources are
+advisory: a process running as the same user can arrange an observed link,
+and, we infer, a key match too, since it can read another session's key (see
+[Who is calling](#who-is-calling)). No gate grants or refuses anything on a
+source.
 
 niwa reads one file for the name, the session mapping keyed by the parent's
 `session_id`, and keeps the name only when that mapping was written by a

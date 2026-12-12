@@ -36,6 +36,13 @@ const (
 	// session but named no session niwa could resolve: the session variable
 	// was unset and no session record stood in for it. The link has no id.
 	SourceStripped = "stripped"
+	// SourceKeyed is a link niwa came by through a caller key match: the
+	// caller at the workspace root held the key whose hash a dispatch-written
+	// session mapping records, and that mapping named the session (and its
+	// dispatch). It is a different check from observed, which compares a
+	// claimed session id and directory with niwa's records, and like every
+	// source but observed it reads as not observed.
+	SourceKeyed = "keyed"
 )
 
 // The principal sources, beside SourceNone.

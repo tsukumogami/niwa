@@ -74,7 +74,7 @@ routing facts: they grant nothing.
 A bound answer's parent describes the dispatcher seat above the session as
 the session's lineage entry links the original occupant: its dispatch id
 when a dispatch is linked, its session id when one is, each with the source
-its link recorded (observed, handed, mapped or unverified), and the name it
+its link recorded (observed, handed, mapped, keyed or unverified), and the name it
 answers to only when its own dispatch-written session mapping matches both
 ids. With no readable lineage entry the ids are the record's, with no
 source. Only observed means niwa saw the link: read an absent or unknown

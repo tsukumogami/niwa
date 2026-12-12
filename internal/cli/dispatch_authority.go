@@ -304,6 +304,11 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 	declared, _ := gc.Principal()
 	in := gatherLineageInputs(workspaceRoot, callerID, cwdInstance, cwdInInstance, auth.parentID, parentSrc, declared)
 	in.CallerStripped = callerStripped || unverified
+	// Only an actual caller key match binds a root caller: atRoot set
+	// KeySession from the one mapping whose recorded hash the key matched,
+	// and callerCap found that session's dispatch. The session variable
+	// never sets this.
+	in.CallerKeyMatched = !cwdInInstance && caller.RootAgent && caller.KeySession != "" && !in.CallerStripped
 	auth.parentSession, auth.parentDispatch, auth.principal = lineage.Resolve(in)
 	var overridden bool
 	auth.purpose, overridden = lineage.ResolvePurpose(dispatchPurpose, in.ParentEntry, auth.parentDispatch)
