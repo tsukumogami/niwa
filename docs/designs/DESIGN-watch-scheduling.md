@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Proposed
+status: Accepted
 problem: |
   `niwa watch --once` stages a review session for each pull request where the
   developer is the directly requested reviewer, but only when someone runs it.
@@ -43,7 +43,7 @@ upstream: docs/prds/PRD-niwa-watch-once-pr-review.md
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context and Problem Statement
 
