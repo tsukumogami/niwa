@@ -13,7 +13,8 @@ goals: |
   for a decision. A Draft document or a quiet pass stages nothing, and every
   decision on a staged draft is on the record with its decider, authority and
   time.
-upstream: docs/briefs/BRIEF-niwa-watch-integrations.md
+absorbed:
+  - docs/briefs/BRIEF-niwa-watch-integrations.md
 ---
 
 # PRD: niwa watch integrations
@@ -21,6 +22,33 @@ upstream: docs/briefs/BRIEF-niwa-watch-integrations.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-niwa-watch-integrations](docs/briefs/BRIEF-niwa-watch-integrations.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+Accepting a BRIEF or PRD is the signal that the next stage can start, and
+nothing hears it: the work waits until the developer comes back, opens a
+session and invokes the next workflow by hand. The watcher that already
+stages contained PR reviews with nobody present is the natural place to hear
+it, and an accepted document is a safer input than a review request because
+its text has passed review before the watcher reads it. Behind that sits a
+second gap: a decision on a staged draft leaves no trace of who took it, on
+what authority, or when, which matters once a coordinating agent and not
+only the developer can decide.
+
+The outcome the feature is for: the developer merges an accepted document,
+closes every session and walks away, and the next scheduled pass leaves a
+drafted next stage waiting for a decision, under their own credentials and
+contained so a document carrying instructions does no harm. Draft documents
+and quiet passes stage nothing, and every decision is recorded with its
+decider, authority and time. The framing held out document types beyond a
+first slice, running a stage to completion unattended, environment-declared
+deciders and overrule, other intake sources, a separate backend identity
+and any resident niwa process. It left three questions to the requirements:
+which types start a stage first, where the type-to-next-stage mapping
+lives, and the smallest integration interface niwa hosts. The Decisions and
+Trade-offs section below settles all three.
 
 ## Problem Statement
 
@@ -426,7 +454,7 @@ decision record in the plugin's format.
 
 ## Decisions and Trade-offs
 
-These settle the questions the BRIEF left to the requirements.
+These settle the three questions the framing left to the requirements.
 
 **Which types start a stage in the first slice: BRIEF and PRD reaching
 Accepted.** The alternatives were BRIEF alone, or BRIEF, PRD and DESIGN.
