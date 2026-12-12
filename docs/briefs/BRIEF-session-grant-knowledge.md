@@ -101,8 +101,9 @@ force push and the teardown on its own.
 
 ### A host without niwa keeps working
 
-Someone runs `/coordinate` on a machine with shirabe and koto but no niwa, or
-for a coordinator niwa didn't dispatch. The skill finds no grant to read and
+A maintainer outside this workspace starts a coordinator with shirabe's
+`/coordinate` on a machine that has shirabe and koto but no niwa; the same
+holds for a coordinator a person started by hand that niwa didn't dispatch. The skill finds no grant to read and
 takes its posture from the workspace's settings and hooks as it does today.
 Nothing in shirabe fails because niwa is absent.
 
