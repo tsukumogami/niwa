@@ -233,7 +233,9 @@ closed-early case.
 - [ ] A question that closes after it is found due but before delivery gets nothing sent and leaves no claim, and the review staging outcome of the pass is unchanged by any of these paths.
 - [ ] `go vet ./...` and the unit and `make test-functional-critical` suites pass.
 
-**Dependencies**: Blocked by <<ISSUE:4>>, <<ISSUE:6>>, and by niwa#740 (the per-session `unstick/<sid>.lock`) having landed
+**Dependencies**: Blocked by <<ISSUE:4>>, <<ISSUE:6>>
+
+**Outside this plan**: waits for niwa#740 (the per-session `unstick/<sid>.lock`) to land.
 
 ### Issue 8: docs(guides): document due questions
 
@@ -328,7 +330,9 @@ the rule that a lost due act is never repeated.
 - [ ] Every line the act writes is a `DecisionLine` with `kind: "decision"`, a bare `session`, `decision` and `reason`, plus `attempts`, `outcome` and `identities` where they apply; a test feeds each line through `parseRecordLine` and gets it back, and no line carries `action`, `session_id` or `questions`.
 - [ ] `go vet ./...` and `go test ./...` pass.
 
-**Dependencies**: Blocked by <<ISSUE:4>>, <<ISSUE:6>>, and by niwa#786 (request kind, `told`, the decision line's `identities`) having landed
+**Dependencies**: Blocked by <<ISSUE:4>>, <<ISSUE:6>>
+
+**Outside this plan**: waits for niwa#786 (the request kind, `told`, the decision line's `identities` field) to land.
 
 ### Issue 12: feat(observe): decide due wakes for dispatched sessions
 
@@ -353,7 +357,9 @@ through the `question-owner` ask, apply the shared limits, and queue one
 - [ ] A `@critical` functional scenario with an armed observer, a fake `question-owner` command and a past time condition on a dispatched session's question shows one wake with the fixed due text, the notice removed and one `act` line naming the identity (PRD AC2).
 - [ ] `go vet ./...`, `go test ./...` and `make test-functional-critical` pass.
 
-**Dependencies**: Blocked by <<ISSUE:11>>, and by niwa#740 (the stop table and `unstick/<sid>.lock`) having landed
+**Dependencies**: Blocked by <<ISSUE:11>>
+
+**Outside this plan**: waits for niwa#740 (the stop table and `unstick/<sid>.lock`) and niwa#786's `question-owner` ask to land.
 
 ### Issue 13: feat(observe): keep a finished due holder watched
 
