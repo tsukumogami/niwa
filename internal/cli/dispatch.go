@@ -1143,6 +1143,8 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		ProfileEnv: profile.Env,
 		// Where the session finds its own state file, in both halves.
 		SessionStateDir: workspace.SessionStateDir(workspaceRoot),
+		// The worker's own caller key; its hash goes in the mapping at (11).
+		CallerKey: mintCallerKey(cmd.ErrOrStderr()),
 	}
 	// A caller's --environment PATH directories go first on the worker's
 	// PATH, in both halves. They are the worker's alone: niwa's own lookups,
@@ -1152,23 +1154,6 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	}
 	workerEnv := applyLaunchEnv(spec, launchSettings, baseEnv, envShape)
 	statePath := filepath.Join(instancePath, workspace.StateDir, workspace.StateFile)
-	if spec.Flags.Settings == "" && shareCapsMCPServers(authRecord) {
-		// An agent with no settings flag (Codex) has no launch document to
-		// disable servers in. Per-server command-line overrides aren't a
-		// substitute: one naming a server no config layer defines fails the
-		// agent's whole config load (measured against codex 0.157.1, as is
-		// a whole-table override merging rather than replacing), and niwa
-		// can't see every layer the worker reads. So a capped share that
-		// withholds a server the instance approves, or whose state can't
-		// say, is refused, and the rollback armed at (7) removes the
-		// instance.
-		if stateErr != nil {
-			return cappedUnreadableStateError(statePath, stateErr, authRecord)
-		}
-		if _, withheld := shareMCPApproval(state.ApprovedMCPServers, authRecord); len(withheld) > 0 {
-			return noSettingsWithheldError(dispatchedAgent, withheld, authRecord)
-		}
-	}
 	// The MCP approval is the fourth contributor, and the second non-constant
 	// value (see renderLaunchSettings). A dispatched worker ignores the
 	// enabledMcpjsonServers list in the instance's own settings files and
@@ -1180,44 +1165,59 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// permission mode and whether or not the workspace opted into instance
 	// trust: the worker's project is the instance root, whose .mcp.json niwa
 	// wrote. enableAllProjectMcpServers is never sent.
-	if spec.Flags.Settings != "" {
-		switch {
-		case stateErr != nil && shareCapsMCPServers(authRecord):
-			// A capped share disables every server the instance approves
-			// that it doesn't hold, and only the state lists those: some
-			// may come from outside [mcp.servers]. Without it the launch
-			// can't disable them, so the instance's own settings could
-			// approve one the share withholds. The dispatch is refused and
-			// the rollback armed at (7) removes the instance.
-			return cappedUnreadableStateError(statePath, stateErr, authRecord)
-		case stateErr != nil:
-			fmt.Fprintf(cmd.ErrOrStderr(), "niwa dispatch: warning: could not read %s (%v); the worker's MCP servers are not approved at launch and may prompt for approval\n",
-				statePath, stateErr)
-		default:
-			// The record's share caps the list: a server the session doesn't
-			// hold is left out and disabled, so the worker neither approves
-			// nor starts it even where the instance's own settings approve it.
-			held, withheld := shareMCPApproval(state.ApprovedMCPServers, authRecord)
-			// A withheld server the disabled list can't carry (outside the
-			// name pattern, or past the count limit) would stay approvable
-			// through the instance's own settings. Only a capped share
-			// withholds anything, so only a capped dispatch is refused here,
-			// and the rollback armed at (7) removes the instance.
-			disabled, undisableable := filterMCPServerNames(withheld)
-			if len(undisableable) > 0 {
-				return undisableableWithheldError(undisableable, authRecord)
+	//
+	// Every refusal below comes after (7), so the rollback armed there
+	// removes the instance.
+	switch {
+	case stateErr != nil && shareCapsMCPServers(authRecord):
+		// A capped share must keep the worker from every server the instance
+		// approves that it doesn't hold, and only the state lists those: some
+		// may come from outside [mcp.servers]. Without it a launch document
+		// can't disable them, and a launch with none can't tell whether it
+		// would start one.
+		return cappedUnreadableStateError(statePath, stateErr, authRecord)
+	case spec.Flags.Settings == "":
+		// An agent with no settings flag (Codex) has no launch document to
+		// disable servers in. Per-server command-line overrides aren't a
+		// substitute: one naming a server no config layer defines fails the
+		// agent's whole config load (measured against codex 0.157.1, as is
+		// a whole-table override merging rather than replacing). So a capped
+		// share is refused when it withholds a server the instance approves,
+		// or when the worker's own configuration enables one it doesn't hold
+		// (see checkNoSettingsMCPCap).
+		if shareCapsMCPServers(authRecord) {
+			if err := checkNoSettingsMCPCap(cmd.Context(), spec, dispatchedAgent, instancePath, workerEnv, state.ApprovedMCPServers, authRecord); err != nil {
+				return err
 			}
-			// A held server left out of the approval only prompts, so it warns.
-			kept, dropped := filterMCPServerNames(held)
-			for _, name := range dropped {
-				fmt.Fprintf(cmd.ErrOrStderr(), "niwa dispatch: warning: MCP server %s left out of the launch approval: %s\n", quoteDroppedName(name), droppedNameReason(name))
-			}
-			if len(kept) > 0 {
-				launchSettings[config.EnabledMcpjsonServersKey] = mcpApprovalList{names: kept}
-			}
-			if len(disabled) > 0 {
-				launchSettings[config.DisabledMcpjsonServersKey] = mcpApprovalList{names: disabled}
-			}
+		}
+	case stateErr != nil:
+		fmt.Fprintf(cmd.ErrOrStderr(), "niwa dispatch: warning: could not read %s (%v); the worker's MCP servers are not approved at launch and may prompt for approval\n",
+			statePath, stateErr)
+	default:
+		// The record's share caps the list: a server the session doesn't
+		// hold is left out and disabled, so the worker neither approves nor
+		// starts it even where the instance's own settings approve it.
+		held, withheld := shareMCPApproval(state.ApprovedMCPServers, authRecord)
+		// A withheld server the disabled list can't carry (outside the name
+		// pattern, or past the count limit) would stay approvable through the
+		// instance's own settings. Only a capped share withholds anything, so
+		// only a capped dispatch is refused here.
+		disabled, undisableable := filterMCPServerNames(withheld)
+		if len(undisableable) > 0 {
+			return undisableableWithheldError(undisableable, authRecord)
+		}
+		// A held server left out of the approval only prompts, so it warns.
+		// Only an uncapped dispatch can get here with one: a share holds
+		// names the launch pattern accepts, and no more than a list carries.
+		kept, dropped := filterMCPServerNames(held)
+		for _, name := range dropped {
+			fmt.Fprintf(cmd.ErrOrStderr(), "niwa dispatch: warning: MCP server %s left out of the launch approval: %s\n", quoteDroppedName(name), droppedNameReason(name))
+		}
+		if len(kept) > 0 {
+			launchSettings[config.EnabledMcpjsonServersKey] = mcpApprovalList{names: kept}
+		}
+		if len(disabled) > 0 {
+			launchSettings[config.DisabledMcpjsonServersKey] = mcpApprovalList{names: disabled}
 		}
 	}
 	// The first-read guard is the fifth contributor. resolveFirstRead already
@@ -1497,6 +1497,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		// The same boolean that gates the audit line at (12a), so the record
 		// and the line can never disagree about this session.
 		AcceptsSessionMessages: inboundApplied,
+		CallerKeySHA256:        callerKeyHash(envShape.CallerKey),
 		Created:                time.Now().UTC(),
 	}
 	if err := workspace.WriteSessionMapping(workspaceRoot, mapping); err != nil {

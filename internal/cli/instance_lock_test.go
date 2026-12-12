@@ -755,9 +755,13 @@ func TestPruneStagedRecords_HoldsInstanceLockThroughDiscard(t *testing.T) {
 
 		pruneStagedRecords(context.Background(), &bytes.Buffer{}, root, &fakeFreshnessClient{}, map[string]bool{})
 
+		// Liveness is read twice per record: once by the prune, to decide the
+		// discard, and once by the discard, for the removal rule. Both reads
+		// must fall under the lock.
+		want := map[string]int{"live": 2 * len(recs), "destroy": len(recs)}
 		for _, step := range []string{"live", "destroy"} {
-			if len(seen[step]) != len(recs) {
-				t.Errorf("%s ran %d times, want %d", step, len(seen[step]), len(recs))
+			if len(seen[step]) != want[step] {
+				t.Errorf("%s ran %d times, want %d", step, len(seen[step]), want[step])
 			}
 			for _, err := range seen[step] {
 				if !errors.Is(err, workspace.ErrLockHeld) {

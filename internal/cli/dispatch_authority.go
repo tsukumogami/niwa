@@ -272,6 +272,9 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 	// The child may hold no named authority its dispatcher doesn't and run at
 	// no wider level, refused here with the rest of (2e), before anything
 	// exists. With no --level it takes the dispatcher's when that is narrower.
+	if !cwdInInstance {
+		caller = caller.atRoot(workspaceRoot)
+	}
 	auth.cap = callerCap(grantResolver{root: workspaceRoot, policy: policy}, caller, parent, cwdInstance, cwdInInstance)
 	if auth.resolved, err = authority.CapByDispatcher(resolved, req, auth.cap); err != nil {
 		return nil, authorityRefusal{err}
@@ -287,16 +290,20 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 	// A caller whose session isn't verified holds none, and its parent
 	// session is recorded as stripped rather than as the session it named:
 	// that name is what couldn't be trusted.
-	unverified := !caller.Stripped() && auth.cap != nil && auth.cap.Stripped != ""
-	if caller.Stripped() {
+	callerID, callerStripped := caller.ID(), caller.Stripped()
+	if !cwdInInstance && caller.RootAgent {
+		callerID, callerStripped = caller.KeySession, false
+	}
+	unverified := !callerStripped && auth.cap != nil && auth.cap.Stripped != ""
+	if callerStripped {
 		fmt.Fprintf(warn, "niwa dispatch: warning: %s is set but no calling session resolves, so the parent session is recorded as stripped and the dispatch holds no named authority\n", caller.Marker)
 	} else if unverified {
 		fmt.Fprintf(warn, "niwa dispatch: warning: the calling session isn't verified, so the parent session is recorded as stripped and the dispatch holds no named authority: %s\n", auth.cap.Stripped)
 	}
 	// checkMachineAuthority refused an invalid principal at (2a).
 	declared, _ := gc.Principal()
-	in := gatherLineageInputs(workspaceRoot, caller.ID(), cwdInstance, cwdInInstance, auth.parentID, parentSrc, declared)
-	in.CallerStripped = caller.Stripped() || unverified
+	in := gatherLineageInputs(workspaceRoot, callerID, cwdInstance, cwdInInstance, auth.parentID, parentSrc, declared)
+	in.CallerStripped = callerStripped || unverified
 	auth.parentSession, auth.parentDispatch, auth.principal = lineage.Resolve(in)
 	var overridden bool
 	auth.purpose, overridden = lineage.ResolvePurpose(dispatchPurpose, in.ParentEntry, auth.parentDispatch)
@@ -456,8 +463,8 @@ func dispatchParent(cwd, workspaceRoot string) (*authority.Record, string, works
 //
 // At the workspace root there is no instance to read, so the dispatcher is
 // the calling session, when sessionVar names a mapping dispatch wrote (for a
-// caller in an agent session, callerCap passes the id verifiedCallerSession
-// verified, never the raw variable): that dispatch's record caps the child, and a record that is
+// caller in an agent session, callerCap passes the session its caller key
+// identifies, never the raw variable): that dispatch's record caps the child, and a record that is
 // missing, unusable or names another dispatch caps at nothing. A Codex worker
 // inherits its dispatcher's variable, so it may name an ancestor rather than
 // the caller; an ancestor dispatched under this rule holds at least what its
@@ -479,15 +486,15 @@ func dispatcherCap(grants grantResolver, sessionVar string, parent *authority.Re
 }
 
 // callerCap is dispatcherCap for the calling session the environment names.
-// A stripped caller holds none, wherever it dispatches from: it runs in an
-// agent session that can't be identified, so nothing it holds can be read.
-// Outside every instance, a caller in an agent session is capped by its
-// session's dispatcher only once verifiedCallerSession has verified that
-// session, and holds none otherwise, so a made-up id, a record it wrote
-// itself or another session's id never chooses its cap. A plain terminal,
-// which sets no agent variable, is the operator's own dispatch and keeps
-// the session variable's cap or none.
+// Outside every instance, a caller in an agent session (atRoot's RootAgent)
+// is capped by the dispatch of the session its caller key identifies, and
+// holds none when no key identifies one, so neither a variable nor a record
+// the caller wrote or aimed elsewhere chooses its cap. A plain terminal,
+// which sets no agent variable and has no agent above it, is the operator's
+// own dispatch and keeps the session variable's cap or none.
 //
+// Inside an instance the instance's record is the dispatcher, and a stripped
+// caller holds none: it runs in an agent session that can't be identified.
 // A stripped caller in, or anchored to, an instance whose record leaves
 // dispatching out is still refused: the record is the instance's, not the
 // caller's, so unsetting the session variable never turns a refusal into a
@@ -503,34 +510,99 @@ func callerCap(grants grantResolver, caller callerSession, parent *authority.Rec
 		}
 		return none
 	}
+	if !cwdInInstance && !caller.rooted {
+		caller = caller.atRoot(grants.root)
+	}
+	if !cwdInInstance && caller.RootAgent {
+		if caller.KeySession == "" {
+			return holdsNone(caller.RootReason)
+		}
+		// The key matched a mapping, but a cap is read again by session id.
+		// When that read finds no dispatch-written mapping (an id that isn't
+		// valid, or a file that names another session), no dispatch caps the
+		// caller, and an agent session with no dispatcher holds none rather
+		// than falling through to the root share.
+		if sessionCap(grants, caller.KeySession) == nil {
+			return holdsNone("the session the caller key matches has no dispatch-written mapping under its own id, so niwa can't read which dispatch caps it")
+		}
+		return dispatcherCap(grants, caller.KeySession, parent, cwdInstance, cwdInInstance)
+	}
 	if caller.Stripped() {
 		return holdsNone(caller.strippedReason())
 	}
-	if cwdInInstance || caller.Marker == "" {
-		// Inside an instance the instance's record is the dispatcher; a
-		// plain terminal sets no agent variable and is the operator's own.
-		return dispatcherCap(grants, caller.Var, parent, cwdInstance, cwdInInstance)
-	}
-	// An unverified caller gets the same cap as a stripped one; the
-	// DispatcherCap's Stripped field carries either reason, and
-	// resolveDispatchAuthority tells the two apart to record the parent
-	// session as stripped and warn.
-	id, reason := verifiedCallerSession(grants.root, caller)
-	if reason != "" {
-		return holdsNone(reason)
-	}
-	return dispatcherCap(grants, id, parent, cwdInstance, cwdInInstance)
+	return dispatcherCap(grants, caller.Var, parent, cwdInstance, cwdInInstance)
 }
 
-// verifiedCallerSession identifies a caller in an agent session dispatching
-// from outside every instance, or says why it can't. Every value it reads
-// is one the caller can set, so it takes only one that holds together: a
-// session record read from the agent's own record root (not a directory the
-// caller chose), naming a session niwa dispatch started (one with a
-// dispatch-written mapping), with the session variable, when set, naming
-// the same session. Anything else is a reason, and the caller holds none:
-// a made-up session id, a record the caller wrote, and another session's id
-// in the variable alike.
+// atRoot identifies a caller dispatching from outside every instance. It
+// decides whether the caller runs in an agent session (RootAgent): an agent
+// variable or a caller key is set, or, with neither, an ancestor process is
+// an agent or its ancestors can't be read. Such a caller is the session
+// whose dispatch-written mapping records its caller key's hash
+// (KeySession), or, with no such session, holds none for RootReason.
+//
+// A session dispatched before niwa minted caller keys carries none and its
+// mapping records no hash. It holds none like any other caller with no key,
+// and the reason says so, so the way out is clear.
+func (c callerSession) atRoot(root string) callerSession {
+	c.rooted = true
+	c.RootAgent = c.Marker != "" || c.Key != ""
+	anc := callerAncestry{}
+	if !c.RootAgent {
+		anc = readCallerAncestry()
+		c.RootAgent = anc.Verdict != ancestryNone
+	}
+	if !c.RootAgent {
+		return c
+	}
+	if c.Key != "" {
+		id, reason := callerKeySession(root, c.Key)
+		c.KeySession = id
+		if id == "" {
+			c.RootReason = reason + "; " + callerWayOut
+		}
+		return c
+	}
+	switch {
+	case c.Marker != "" && c.Stripped():
+		c.RootReason = c.strippedReason()
+	case c.Marker != "":
+		// No key, but the agent's own variables and record: #772's checks
+		// say which part fails, and a session that passes them all was
+		// dispatched before keys or lost its key.
+		legacy, why := verifiedCallerSession(root, c)
+		switch {
+		case legacy == "":
+			c.RootReason = why
+		case mappingHasNoKey(root, legacy):
+			c.RootReason = fmt.Sprintf("the calling session %s was dispatched before the binding existed, so it carries no caller key and niwa can't verify it; restart the session under this niwa by dispatching it again, or run niwa dispatch from a terminal outside any agent session", legacy)
+		default:
+			_, reason := callerKeySession(root, "")
+			c.RootReason = reason + "; " + callerWayOut
+		}
+	case anc.Verdict == ancestryAgent:
+		c.RootReason = fmt.Sprintf("no agent variable is set, but this runs in an agent session (%s) and no caller key is set, so niwa can't verify which session is calling; %s", anc.Detail, callerWayOut)
+	default:
+		c.RootReason = fmt.Sprintf("niwa can't read this process's ancestors to tell an agent session from a terminal (%s), so it counts this as an agent session, and no caller key is set; %s", anc.Detail, callerWayOut)
+	}
+	return c
+}
+
+// mappingHasNoKey reports whether sessionID's dispatch-written mapping
+// records no caller key hash: a session dispatched before the binding.
+func mappingHasNoKey(root, sessionID string) bool {
+	m, err := workspace.ReadSessionMapping(root, sessionID)
+	return err == nil && m.CallerKeySHA256 == ""
+}
+
+// verifiedCallerSession is the session a keyless caller's session record
+// and variables point to, when they hold together, or says why they don't.
+// It decides no cap: a keyless caller at the root holds none whatever it
+// returns. atRoot uses it only to choose the reason printed, so a session
+// dispatched before caller keys gets the restart advice rather than a
+// forgery reason. Every value it reads is one the caller can set; it takes
+// only a session record read from the agent's own record root, naming a
+// session niwa dispatch started, with the session variable, when set,
+// naming the same session.
 //
 // A session that isn't verified this way may be the caller's own, such as
 // an interactive chat at the workspace root, which no dispatch started; it

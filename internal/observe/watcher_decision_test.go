@@ -483,7 +483,7 @@ func isArmed(home string) bool {
 func TestTheDailyRecheckDisarmsARegressedRecord(t *testing.T) {
 	home, w, r := promptWatcher(t, func(Marker, time.Time) SessionFacts { return readFacts() })
 	seedRecord(t, home, armAt, 0)
-	if _, err := Arm(home, true, armAt); err != nil {
+	if _, err := Arm(home, true, testArmedBy, armAt); err != nil {
 		t.Fatal(err)
 	}
 	regress(t, home, armAt)
@@ -531,7 +531,7 @@ func TestTheDailyRecheckDisarmsARegressedRecord(t *testing.T) {
 func TestAPassedRecheckIsKeptAcrossARestart(t *testing.T) {
 	home, _, r := promptWatcher(t, func(Marker, time.Time) SessionFacts { return readFacts() })
 	seedRecord(t, home, armAt, 0)
-	if _, err := Arm(home, true, armAt); err != nil {
+	if _, err := Arm(home, true, testArmedBy, armAt); err != nil {
 		t.Fatal(err)
 	}
 	checked := armAt.Add(25 * time.Hour)
@@ -553,7 +553,7 @@ func TestAPassedRecheckIsKeptAcrossARestart(t *testing.T) {
 func TestAnArmedHostStillRecordsWouldAct(t *testing.T) {
 	home, w, _ := promptWatcher(t, func(Marker, time.Time) SessionFacts { return readFacts() })
 	seedRecord(t, home, armAt, 0)
-	if _, err := Arm(home, true, armAt); err != nil {
+	if _, err := Arm(home, true, testArmedBy, armAt); err != nil {
 		t.Fatal(err)
 	}
 	for range 11 {
