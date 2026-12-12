@@ -290,11 +290,13 @@ it checks each staged record:
 - **Its session is live but the review is stale.** The PR was closed or
   merged, you're no longer a requested reviewer, or the head was
   force-pushed off the commit the review started from. The record and its
-  instance are kept, with a line naming why, until you dismiss the session.
-  The next pass discards it:
+  instance are kept, with a line naming why, for as long as the session's
+  job entry is listed. Dismissing the session is what lets the record go:
+  the first pass after its job entry is gone discards it. A session that's
+  continued instead stays listed, and so does its record:
 
   ```
-  niwa watch: kept staged review for acme/widgets#42 (handle watch_acme_widgets_42): PR was force-pushed/rebased off the dispatched head, but its review session is still live; dismiss the review session with claude rm <short id> and a later pass discards it
+  niwa watch: kept staged review for acme/widgets#42 (handle watch_acme_widgets_42): PR was force-pushed/rebased off the dispatched head, but its review session is still live; the record is discarded only once that session's job entry is gone, so dismiss the review session with claude rm <short id>
   ```
 
   A head that only moved forward isn't stale. That's a continuation or a
