@@ -590,19 +590,28 @@ developer shell                    OS scheduler (between passes: no niwa process
    is reachable without an exported variable, naming `gh auth login` as the
    fix, and when `watch_sandbox` resolves to `off` unless
    `--allow-uncontained` is passed. It prints what it captured.
-5. Writes the record and, on launchd and systemd, the unit files. The crontab block is written only after the proof (step 6).
-6. Runs the proof pass, one mechanism per driver:
+5. Writes the install record. It writes no unit file itself: the driver's
+   `load` step (Phase 4's driver interface) writes and loads the unit files
+   on launchd and systemd, and on cron the block is written only by `arm`,
+   after the proof (step 6). One owner per file keeps a failed install's
+   rollback to "unload what `load` loaded, delete what the record lists".
+6. Notes the time just before the proof starts, then runs the proof pass,
+   one mechanism per driver:
    - launchd: `launchctl bootstrap` with `RunAtLoad`, so launchd itself runs
      the first pass at load and the interval counts from it.
-   - systemd: `systemctl --user start` on the service while its timer is still
-     disabled, then `enable --now` on the timer only after the verdict.
+   - systemd: `systemctl --user start --no-block` on the service while its
+     timer is still disabled, so install returns at once instead of waiting
+     for a oneshot that sets no timeout, then `enable --now` on the timer
+     only after the verdict.
    - cron: install runs the crontab line's own command under `env -i` with
-     HOME, USER, LOGNAME and SHELL set as cron sets them, then writes the
-     block. Cron has no way to run a job on demand, so this is the closest it
-     gets to the scheduler's own environment.
+     HOME, USER, LOGNAME and SHELL set as cron sets them, in the background
+     so the same 90-second bound applies, then writes the block. Cron has no
+     way to run a job on demand, so this is the closest it gets to the
+     scheduler's own environment.
 
-   Install waits up to 90 seconds for a new `watch-status.json` and acts on
-   its outcome:
+   Install waits up to 90 seconds for a `watch-status.json` whose
+   `last_start` is at or after the time it noted, so a record an earlier
+   pass left behind never counts as the proof, and acts on its outcome:
    - `ok`: arms (systemd, cron) or leaves armed (launchd), and reports what
      the pass staged.
    - `waiting` (exit 75, Claude Code not running): arms anyway and says that
@@ -775,18 +784,38 @@ whichever driver it uses.
 Code open (so the developer's daemon runs), the developer is requested on a
 pull request in one of the workspace's repos and runs nothing. The next pass,
 at most one interval later, stages a review session, which appears in the agent
-view. Check: on a test host, install with `--every 2m`, request the developer's
-account on a pull request, wait one interval, and confirm that
-`niwa watch schedule status` shows a pass with `staged: 1` after the request
-and that `claude agents` (or the agent view) lists the review. Run on one macOS
-and one Linux host, once each with systemd and with the cron fallback.
+view.
 
-**Between intervals no niwa process runs except the observer.** Check: between
-two passes, `pgrep -lx niwa` (exact process name, so editors or shells with niwa in a path don't match), followed by `ps -o args= -p <pid>` for each pid, lists
-`niwa observe run` at most, and only when a dispatched session's marker exists.
-launchd, the systemd user manager and cron are OS processes. The unit is
-`Type=oneshot` and the plist sets no `KeepAlive`, so nothing niwa stays up after
-the pass exits.
+How a reviewer checks it. Before release, from the pull requests: the golden
+tests show each driver's unit runs `<niwa> watch --once --scheduled` in the
+workspace root at the chosen interval; the preflight tests show a scheduled
+pass with a running daemon goes on to the unchanged pass body; and the cron
+functional test shows install, status and remove against a fake crontab.
+After release, by dogfooding on the maintainer's own host as "Safe to run on
+the developer's own host" describes: install with `--every 2m`, have the
+maintainer's account requested on a pull request in a workspace repo, run
+nothing, wait one interval, and confirm that `niwa watch schedule status`
+shows a pass with `staged: 1` that started after the request and that the
+agent view lists the review. Then run `niwa watch schedule remove`. The
+dogfood run covers the driver the host has (systemd on Linux, launchd on
+macOS); the cron driver is checked there by installing on a host where
+`systemctl --user` is unusable, or left to its functional test when no such
+host is at hand, and the guide records which drivers were dogfooded on which
+host and release.
+
+**Between intervals no niwa process runs except the observer.** By
+construction, the unit is `Type=oneshot`, the plist sets no `KeepAlive`, and
+the crontab line runs one command, so nothing niwa stays up after the pass
+exits; launchd, the systemd user manager and cron are OS processes. The pass
+writes no dispatch marker, so it never gives the observer anything to watch.
+
+How a reviewer checks it. Before release: the golden tests show
+`Type=oneshot`, no `KeepAlive` and no `Restart=`, and a test shows a scheduled
+pass exits after one pass. After release, in the same dogfood run, between
+two passes: `pgrep -lx niwa` (exact process name, so editors or shells with
+niwa in a path don't match), followed by `ps -o args= -p <pid>` for each pid,
+lists `niwa observe run` at most, and only when a dispatched session's marker
+exists.
 
 ### The observer
 
@@ -797,6 +826,13 @@ writes no marker, so it never creates that condition itself. The observer
 records and wakes only sessions `niwa dispatch` started, never review sessions,
 and never stages a review. The pass lock and the observer's lifetime lock are
 separate files and never interact.
+
+Scheduling keeps its own trigger. Nothing in this design routes review
+staging through the observer's wake path, adds review sessions to the set it
+watches, or has the observer start a pass: the OS timer starts the pass, and
+the observer's only contact with it is the restart check every niwa command
+already runs. Waking review sessions that sit outside the observer's watched
+set is a separate piece of work, not this one.
 
 ## Implementation Approach
 
@@ -858,7 +894,8 @@ Deliverables:
   the proof pass (launchd's load already ran it, so `prove` only waits for
   the verdict); `arm` enables the timer on systemd, writes the crontab block
   on cron, and does nothing on launchd. systemd and cron implementations
-  here, with golden tests of the rendered units.
+  here, with golden tests of the rendered units. The driver runs every
+  scheduler command through a runner the tests replace with a fake.
 - `niwa.watch.schedule.status/v1`, added to `internal/clidoc` and
   `docs/guides/program-results.md`.
 - Removal from `niwa destroy`.
@@ -869,8 +906,8 @@ Deliverables:
 
 Deliverables:
 - The launchd implementation and its golden plist test.
-- A manual check on a macOS host, recorded in the guide with the macOS version
-  it last passed on.
+- A dogfood check on a macOS host once the driver is released, recorded in
+  the guide with the macOS version it last passed on.
 
 ### Phase 6: Guide
 
@@ -885,24 +922,21 @@ Deliverables:
 The shirabe routine is a separate later change in shirabe and isn't a phase
 here.
 
-### Open items for implementation
+### Safe to run on the developer's own host
 
-Three details were left for the implementing change to settle. None of them
-changes a decision above.
-
-- **The systemd proof must not block.** `systemctl --user start` on a oneshot
-  service waits until the pass ends, and the unit sets no timeout, so install
-  can't hold to its 90-second wait or take the "still running, arm anyway"
-  branch. The proof should use `systemctl --user start --no-block` and then
-  wait on the outcome record, or bound the wait some other way. Phase 4.
-- **Which step writes the unit files.** Install step 5 says it writes them,
-  and the driver interface says `load` writes and loads them. Pick one owner:
-  either step 5 writes the record only and `load` writes the units, or `load`
-  only loads what step 5 wrote. Phase 4.
-- **How install spots a fresh outcome record.** A re-install can find a
-  `watch-status.json` left by an earlier pass. Install should note the time
-  just before the proof starts and accept only a record whose `last_start` is
-  at or after it. Phase 4.
+No phase assumes a disposable machine. Every automated test drives the
+drivers through a command runner it replaces with a fake: the golden tests
+render units into a temp directory, the cron functional test edits a fake
+crontab, and no test calls the real `launchctl`, `systemctl` or `crontab`,
+loads a unit, or writes under the real `~/Library/LaunchAgents`,
+`~/.config/systemd/user` or `~/.niwa`. The commands themselves are built to be
+run and undone on the machine the developer works on: `install --dry-run`
+shows everything first, install rolls back whatever it wrote when the proof
+fails, and `remove` restores the host to its state before install, touching
+only files the record lists and the crontab lines between its own markers.
+The live checks in "How the evidence is met and checked" are therefore run
+by dogfooding the released niwa on the maintainer's own host, not on a
+throwaway one.
 
 ## Security Considerations
 
