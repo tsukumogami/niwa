@@ -7,6 +7,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/testhook"
 )
 
 // Agent ancestry: whether `niwa dispatch` runs inside an agent session,
@@ -65,7 +66,18 @@ const maxAncestryDepth = 128
 // inside an agent session reads as a plain terminal unless a test says
 // otherwise.
 var readCallerAncestry = func() callerAncestry {
-	return walkAncestry(os.Getppid(), readProcInfo, agentProcessSignals())
+	read := readProcInfo
+	if stop := testhook.AncestryStopPID(); stop > 0 {
+		// Only the functional test build sets a stop: the walk ends at the
+		// suite's own process, as if it were the top of the tree.
+		read = func(pid int) (procInfo, error) {
+			if pid == stop {
+				return procInfo{}, nil
+			}
+			return readProcInfo(pid)
+		}
+	}
+	return walkAncestry(os.Getppid(), read, agentProcessSignals())
 }
 
 // agentProcessSignals gathers every launchable agent's binary and session
