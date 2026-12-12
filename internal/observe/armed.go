@@ -124,7 +124,10 @@ func FailingConditions(s Summary) []string {
 // Arm scores home's record once and writes the armed marker at now, naming by
 // as who armed it. It refuses with an *ArmRefusal, writing nothing, when a
 // condition fails or guardAck is false. A record it can't read, or a by with
-// no user, is an error and writes nothing.
+// no user, is an error and writes nothing. A ledger latch left from before
+// (one a watcher set and couldn't clear once the marker was gone) is removed
+// before the marker is written, so it can't turn the new arming off; one it
+// can't remove refuses the arm.
 func Arm(home string, guardAck bool, by ArmedBy, now time.Time) (Armed, error) {
 	if by.User == "" {
 		return Armed{}, errors.New("acting stays off: niwa can't name the user arming the host, and every act names who armed it")
@@ -144,6 +147,9 @@ func Arm(home string, guardAck bool, by ArmedBy, now time.Time) (Armed, error) {
 	}
 	if err := hostdir.EnsureObserverTree(home); err != nil {
 		return Armed{}, err
+	}
+	if err := clearLedgerLatch(home); err != nil {
+		return Armed{}, fmt.Errorf("acting stays off: %w", err)
 	}
 	if err := writePrivateFile(hostdir.ObserverDir(home), ArmedPath(home), data); err != nil {
 		return Armed{}, fmt.Errorf("writing the armed marker: %w", err)

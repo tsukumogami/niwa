@@ -477,6 +477,30 @@ func TestALedgerLatchThereButOddKeepsActingOff(t *testing.T) {
 	}
 }
 
+// A latch left behind once its marker was gone (a watcher that died between
+// removing the marker and the latch) doesn't turn a later arming off: Arm
+// removes it, and the next pass acts.
+func TestArmingAgainClearsALeftoverLedgerLatch(t *testing.T) {
+	h := newActHarness(t, delivered, nil)
+	if err := Disarm(h.home); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeLedgerLatch(h.home, armAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Arm(h.home, true, testArmedBy, armAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(LedgerLatchPath(h.home)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the leftover latch outlived the arming: %v", err)
+	}
+	pass(t, h.w)
+	h.waitAct(t)
+	if !isArmed(h.home) || len(disarmedLines(t, h.home)) != 0 || len(h.f.requests()) != 1 {
+		t.Fatalf("after arming again: armed=%v, disarmed lines %v, requests %d", isArmed(h.home), disarmedLines(t, h.home), len(h.f.requests()))
+	}
+}
+
 // Turning acting off clears the cached flag before the marker goes (#743): at
 // the moment the marker is removed an act still queued reads acting as off,
 // and is refused.

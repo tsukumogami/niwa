@@ -445,8 +445,15 @@ without `--guard-reads-wake-record`. On success it writes
 into place, with schema `niwa.observe.armed/v1`: `armed_at`, the summary
 that passed, `guard_ack` and `armed_by`, who armed the host: the
 operating-system `user` who ran `arm` and niwa's configured `principal`, when
-one is set. `arm` refuses when it can't name the user. `niwa observe disarm` removes it, and succeeds
-on a host that isn't armed.
+one is set. `arm` refuses when it can't name the user, when niwa's global
+config can't be read, and when the config declares a principal that isn't
+valid; it never arms under a principal it couldn't read. It also removes a
+ledger latch left from an earlier disarm (see [Acting on an armed
+host](#acting-on-an-armed-host)), and refuses when it can't. `niwa observe
+disarm` removes the marker, and succeeds on a host that isn't armed.
+
+A marker written before `armed_by` existed reads as unarmed: run `niwa
+observe arm` again to act on that host.
 
 **The guard flag isn't checked.** `--guard-reads-wake-record` is your
 statement that shirabe's question guard on this host reads niwa's wake
@@ -519,7 +526,13 @@ session started by hand, one whose record is missing or unusable, and a
 to a person. The watcher is neither, and arming a host doesn't widen what a
 session's own authority allows, so it leaves those sessions to whoever decides
 for them. A check that can't answer (a mapping or policy that can't be read)
-refuses with `authority-unreadable`.
+refuses with `authority-unreadable`. The line doesn't say which of these a
+`no-authority` was; `niwa authority check --session <id> --point
+observe-unstick` run in the session's instance gives the answer the act
+read. An act refused
+just before the wake has already stopped the session, which is owed a wake
+like any other stop without one (below): each later try asks the check
+again, and the pending wake is dropped as `wake-stale` once it is a day old.
 
 When the act has an outcome, the next pass, which comes early once it does,
 writes the act's decision line:

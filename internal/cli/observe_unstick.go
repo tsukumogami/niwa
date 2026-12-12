@@ -62,8 +62,12 @@ func observerAuthority(m observe.Marker) error {
 	return &retaskHookRefusal{Reason: string(observe.WhyAuthorityUnreadable), Detail: "the authority check gave no answer for " + observeUnstickPoint}
 }
 
-// ledgerActor is the ledger's name for the act's actor.
+// ledgerActor is the ledger's name for the act's actor, nil for a request
+// that names none, so the entry carries no by rather than an empty watcher.
 func ledgerActor(a observe.Actor) *workspace.LedgerActor {
+	if a == (observe.Actor{}) {
+		return nil
+	}
 	return &workspace.LedgerActor{Watcher: a.Watcher(), ArmedByUser: a.ArmedBy.User, ArmedByPrincipal: a.ArmedBy.Principal}
 }
 

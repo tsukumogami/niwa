@@ -386,28 +386,6 @@ func runObserver(ctx context.Context, home, pathEnv string, log io.Writer) error
 // Transcript names a session's transcript the way attach names it; JobsDir
 // and DaemonLog are the runner's files under the home directory. Unstick is
 // the watcher's one route to retask.
-// observeArmedBy names who is arming the host: the operating-system user, from
-// the account database or else $USER, and the principal niwa's global config
-// declares. A global config that can't be read, or declares an invalid
-// principal, refuses the arm rather than arming under no principal.
-var observeArmedBy = func() (observe.ArmedBy, error) {
-	var by observe.ArmedBy
-	if u, err := user.Current(); err == nil {
-		by.User = u.Username
-	}
-	if by.User == "" {
-		by.User = os.Getenv("USER")
-	}
-	gc, err := config.LoadGlobalConfig()
-	if err != nil {
-		return by, fmt.Errorf("acting stays off: niwa's global config can't be read to name the principal arming the host: %w", err)
-	}
-	if by.Principal, err = gc.Principal(); err != nil {
-		return by, fmt.Errorf("acting stays off: %w", err)
-	}
-	return by, nil
-}
-
 func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 	host, _ := os.Hostname()
 	return observe.Config{
@@ -429,6 +407,28 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		Unstick:      observerUnstick,
 		WakeLedgered: observerWakeLedgered,
 	}
+}
+
+// observeArmedBy names who is arming the host: the operating-system user, from
+// the account database or else $USER, and the principal niwa's global config
+// declares. A global config that can't be read, or declares an invalid
+// principal, refuses the arm rather than arming under no principal.
+var observeArmedBy = func() (observe.ArmedBy, error) {
+	var by observe.ArmedBy
+	if u, err := user.Current(); err == nil {
+		by.User = u.Username
+	}
+	if by.User == "" {
+		by.User = os.Getenv("USER")
+	}
+	gc, err := config.LoadGlobalConfig()
+	if err != nil {
+		return by, fmt.Errorf("acting stays off: niwa's global config can't be read to name the principal arming the host: %w", err)
+	}
+	if by.Principal, err = gc.Principal(); err != nil {
+		return by, fmt.Errorf("acting stays off: %w", err)
+	}
+	return by, nil
 }
 
 // observerFacts reads the facts of a watched session from its
