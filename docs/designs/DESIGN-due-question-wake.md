@@ -318,8 +318,9 @@ koto error the step stops, the conditions not yet evaluated wait for the
 next pass, and the status records `timeout` or `koto-error`.
 
 The sessions it covers are the review sessions in the staged records
-`<root>/.niwa/watch/<handle>.json` and the dispatched sessions whose
-watched markers name this workspace: one koto listing per session. A time
+`<root>/.niwa/watch/<handle>.json`, the dispatched sessions whose
+watched markers name this workspace, and the sessions with a `held/`
+stamp whose marker is gone (Decision 2): one koto listing per session. A time
 condition is read against the pass's clock, which tests can replace. A
 merged condition is read through a new `PullState` that keeps `merged`
 and `state` (`GetPullHead` drops `merged_at` today). A tag condition is
@@ -335,28 +336,36 @@ question identities. Deferral for a review session uses the observer's
 fact sources and reason words.
 
 A pass that continues a review session for a new head does so in its
-staging loop, before the due step runs, exactly as today. The due step
-then finds that session with a turn running (the continuation just
-started one) and defers its due wake under that existing reason; the
-first pass after the turn ends delivers it. So no session is resumed
+staging loop, before the due step runs, exactly as today. The staging
+loop hands the due step the set of review sessions it continued on this
+pass, and the due step defers every session in that set with the
+running-turn reason without reading any fact source, so a runner listing
+or transcript that hasn't caught up with the new turn can't let a second
+resume through. The first pass after the turn ends delivers the wake. So no session is resumed
 twice by one pass, the staging loop and its outcome don't change, and the
 due step never has to run inside the loop. The cost is one scheduled
 interval of delay for a due question that arrives with a new head.
 
 A due wake goes through the retask core as a due continuation, which
-differs from a head continuation in four fixed ways:
+differs from a head continuation in five fixed ways:
 
 - It has no pull request head. It makes no `GetPullHead` call and no
-  clone fetch; the session reviews the head it already has.
+  clone fetch; the session reviews the head it already has. Its `preWake`
+  is a due variant that runs the settings gate and skips the fetch and
+  the marker.
 - It writes no pending marker. The only staged-record field it changes
   is `SettingsDigest`, set to the digest after the gate's re-apply as a
   head continuation sets it; `ContinuationHalted` and `DispatchedSHA`
   stay as they are. Its once-per-question guarantee is the `woken/` claim
   alone.
 - A staged record whose `ContinuationHalted` is set (a head continuation
-  that hasn't settled) is not woken for a due question on that pass; the
-  pass records the deferral with the running-turn reason, since a
-  continuation is in flight, and no claim is written.
+  that stopped unconfirmed and is held for a person until the session is
+  dismissed) is never woken for a due question. Each pass reports the
+  item with outcome `refused` and reason `halted`, writes no claim, and
+  the notice stays until the record is cleared or the question closes.
+- Its `postCommit` never halts the staged record. A due wake that ends
+  copy-started or unconfirmed keeps its claim and ledger entry and is
+  counted `lost`, the same as any wake whose delivery can't be confirmed.
 - The R14 list is checked first, through the shared deferral function,
   before any claim or ledger entry is written. The core's own checks then
   run unchanged (`preStop`'s record re-read, liveness and detached-idle
@@ -471,8 +480,13 @@ flag and a carry-on rule to shirabe. Nothing new runs between passes.
   interface, the koto listing and `came_due` calls, and the due store
   (notices, held stamps, wake claims) with strict reads and atomic writes.
 - **`niwa due check` (niwa, new command).** Validates one condition
-  against the grammar and the workspace's configured repositories; exit 0,
-  or 1 with a reason word.
+  against the grammar (`Parse`), the 90-day horizon against the current
+  clock (`CheckHorizon`) and the workspace's configured repositories
+  (`CheckWorkspace`). It finds the workspace from its working directory,
+  as other niwa commands do. Exit 0 with nothing on stdout or stderr for
+  a valid condition; exit 1 with one reason word (`malformed`,
+  `unknown-kind`, `outside-workspace`) as the only line on stderr; any
+  other exit or output means niwa is unusable and the raise is refused.
 - **Scheduled pass (`internal/cli/watch_scheduled.go`, `watch.go`).**
   Adds koto to `scheduledBinaries` as an optional entry (a koto missing
   from the filtered PATH is the `koto-absent` case, never a failed pass),
@@ -498,6 +512,7 @@ type Kind string // "time", "merged", "tag"
 type Condition struct { Kind Kind; At time.Time; Owner, Repo string; Number int; Tag string }
 func Parse(s string) (Condition, error)            // grammar only
 func CheckWorkspace(c Condition, repos []string) error // outside-workspace
+func CheckHorizon(c Condition, now time.Time) error   // malformed: time over 90 days after now
 type Question struct { Identity string; Session string; Condition Condition }
 type Reader interface {                              // GitHub, faked in tests
     PullState(ctx context.Context, owner, repo string, n int) (merged bool, closed bool, err error)
@@ -598,8 +613,12 @@ The evaluator re-checks every condition against the workspace's configured
 repositories before reading it, because a session can write the `due`
 field to koto directly and skip `niwa due check`; a condition naming
 another repository is `outside-workspace` and is never read. A time
-condition more than 90 days ahead is refused as malformed at raise and,
-if it reaches koto anyway, reported `over-horizon` and never evaluated.
+condition more than 90 days ahead is refused as malformed at raise by
+two checks: `niwa due check` through `CheckHorizon`, and koto's own
+parse, which measures the horizon from its recording time (Phase 1). The
+evaluator applies the same rule against the pass's clock as a backstop
+for a value that got past both (a koto build without the rule, a skewed
+clock): it reports `over-horizon` and never evaluates the condition.
 GitHub reads for due conditions don't follow redirects: a 3xx answer is
 `unreadable`.
 
@@ -641,7 +660,7 @@ Condition strings: `time:2026-12-19T09:00Z`, `merged:owner/repo#123`,
 the due step: `timeout`, `koto-error`, `koto-absent`, `koto-too-old`,
 `unreadable`, `cant-be-met`, `holder-gone`, `store-untrusted`,
 `over-cap`, `daily-cap`, `outside-workspace`, `over-horizon`, `disabled`,
-`budget`, the read causes `unreachable`, `rate-limited` and `not-visible`,
+`budget`, `halted`, the read causes `unreachable`, `rate-limited` and `not-visible`,
 and the observer's deferral words.
 
 ### Data Flow

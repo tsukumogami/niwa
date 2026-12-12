@@ -367,8 +367,9 @@ it. The first four criteria are the feature's evidence, one each.
 - [ ] **AC9 (refused conditions).** Raising a question fails, recording no
   question, for each of: a fourth kind (`release`), a time with text after
   the minute, a merged condition given as a URL, a condition containing a
-  shell command, two conditions on one question, and a merged and a tag
-  condition each naming a repository not in the workspace. Each error
+  shell command, two conditions on one question, a time more than 90 days
+  ahead of the raise, and a merged and a tag condition each naming a
+  repository not in the workspace. Each error
   names the condition and its reason from R3.
 - [ ] **AC10 (unreadable condition).** For each of GitHub unreachable,
   GitHub answering with a rate-limit error, and a repository the token
