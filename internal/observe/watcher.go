@@ -161,10 +161,14 @@ func (c Config) withDefaults() Config {
 // keeps each watched session's transcript size as of its last recorded
 // pass, which a permission-prompt row's growth is read against.
 type Watcher struct {
-	cfg      Config
-	version  string
-	last     map[string]Reading
-	sizes    map[string]int64
+	cfg     Config
+	version string
+	last    map[string]Reading
+	sizes   map[string]int64
+	// seenLive holds each watched session a recorded pass saw with a live
+	// row since its job's last settle (Snapshot.SeenLive). Like sizes, it
+	// moves only once a pass is recorded.
+	seenLive map[string]bool
 	reported map[string]bool
 	// faults holds each kind of listing fault already logged, keyed by the
 	// listing and the kind, so each is logged once per lifetime.
@@ -228,6 +232,7 @@ func NewWatcher(cfg Config, version string) *Watcher {
 		version:  version,
 		last:     map[string]Reading{},
 		sizes:    map[string]int64{},
+		seenLive: map[string]bool{},
 		reported: map[string]bool{},
 		faults:   map[string]bool{},
 	}
@@ -313,7 +318,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		}
 	}
 	for i, m := range markers {
-		snaps[i] = Snapshot{Session: m.SessionID, ListingUnreadable: listErr != nil}
+		snaps[i] = Snapshot{Session: m.SessionID, ListingUnreadable: listErr != nil, SeenLive: w.seenLive[m.SessionID]}
 		if listErr != nil {
 			continue
 		}
@@ -375,9 +380,13 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	var values []any
 	var finished []string
 	next := make(map[string]Reading, len(markers))
+	nextSeen := make(map[string]bool, len(markers))
 	for i, m := range markers {
 		r := Classify(snaps[i])
 		next[m.SessionID] = r
+		if seenLiveAfter(snaps[i], r) {
+			nextSeen[m.SessionID] = true
+		}
 		if r.Class == ClassFinished || r.Class == ClassGone {
 			finished = append(finished, m.SessionID)
 		}
@@ -455,6 +464,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	// pass writes these sessions' lines again.
 	w.last = next
 	w.sizes = nextSizes
+	w.seenLive = nextSeen
 	// A finished or gone session's marker goes only once that line is on
 	// the record, so the record never loses a session it stopped watching.
 	// A marker that can't be removed is reported, and the next pass reads
@@ -466,6 +476,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		}
 		delete(w.last, id)
 		delete(w.sizes, id)
+		delete(w.seenLive, id)
 		if err := RemoveUnstickState(w.cfg.Home, id); err != nil {
 			w.reportOnce(err.Error())
 		}
@@ -842,6 +853,25 @@ func (w *Watcher) readGrowth(m Marker, path string, pathErr error, sizes map[str
 	default:
 		return GrowthSame
 	}
+}
+
+// seenLiveAfter is whether a session is known to have run since its job's
+// last settle once the pass that took snapshot s and reading r is recorded:
+// a live row sets it; a settle the daemon log read for the job, or a stop
+// class other than process died, clears it; anything else, an unreadable
+// listing included, leaves it as the snapshot carried it.
+func seenLiveAfter(s Snapshot, r Reading) bool {
+	if r.Sources.PID > 0 && r.Sources.Status != "" {
+		return true
+	}
+	switch s.Daemon {
+	case sources.DaemonDone, sources.DaemonKilled, sources.DaemonCrashed, sources.DaemonRetired, sources.DaemonUnknownSettle:
+		return false
+	}
+	if r.Class.State() == StateStopped && r.Class != ClassProcessDied {
+		return false
+	}
+	return s.SeenLive
 }
 
 // readRelaunch reports whether m's session's transcript at path gained the

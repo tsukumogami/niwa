@@ -87,7 +87,7 @@ var reasonTable = []reasonRow{
 	{ReasonPIDLive, ClassCantTell, "a row with a pid but no status whose pid is still a live process: the sources disagree"},
 	{ReasonProcessUnreadable, ClassCantTell, "a row with a pid but no status, and whether the pid lives couldn't be read"},
 	{ReasonDaemonLogUnreadable, ClassCantTell, "the daemon log exists but couldn't be read"},
-	{ReasonWorkingNoProcess, ClassProcessDied, "the row is working with no pid and no status, the tree is quiet, and the daemon log last claimed the job with no settle after: its process died mid-run, which the runner never settles"},
+	{ReasonWorkingNoProcess, ClassProcessDied, "the row is working with no pid and no status, the tree is quiet, the daemon log last claimed the job with no settle after, and the watcher saw the session live since its last settle: its process died mid-run, which the runner never settles"},
 	{ReasonDaemonRunning, ClassCantTell, "the daemon log last claimed the job with no settle after, so it still counts it running: the sources disagree"},
 	{ReasonDaemonRetiring, ClassCantTell, "the daemon log retired the job and hasn't settled it since"},
 	{ReasonUnknownSettle, ClassCantTell, "the daemon log settled the job with a reason the watcher doesn't know"},

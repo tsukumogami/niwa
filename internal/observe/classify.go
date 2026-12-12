@@ -41,12 +41,19 @@ type Snapshot struct {
 	// permission prompt.
 	Pending Pending
 	// Relaunched is set when the bytes the session's transcript gained since
-	// the last recorded pass hold the runner's note that it restarted the
-	// session after its process exited unexpectedly, and the last recorded
-	// reading of the session isn't already process died. It is read for a
-	// session with a live row whose transcript grew, and false when the note
-	// wasn't found or couldn't be read.
+	// the pass the watcher last recorded hold the runner's note that it
+	// restarted the session after its process exited unexpectedly, and the
+	// last recorded reading of the session isn't already process died. It
+	// is read for a session with a live row whose transcript grew, and false
+	// when the note wasn't found or couldn't be read.
 	Relaunched bool
+	// SeenLive is set when a pass this watcher recorded saw the session with
+	// a live row, and no recorded pass since read a settle of its job in the
+	// daemon log or a stop other than process died. A session the runner is
+	// still launching (claimed, no pid yet) or relaunching after a stop
+	// someone made has none, so a row with no process is read as a death
+	// only once the session is known to have run since its last settle.
+	SeenLive bool
 }
 
 // Growth is how a session's transcript size compares with the size the
@@ -171,6 +178,8 @@ type Sources struct {
 	// Relaunched is set when the reading is process died because the
 	// runner relaunched the session (Snapshot.Relaunched).
 	Relaunched bool `json:"relaunched,omitempty"`
+	// SeenLive is Snapshot.SeenLive, kept for a row with no live process.
+	SeenLive bool `json:"seenLive,omitempty"`
 	// InstanceGone is set when the tree was unreadable but the instance
 	// directory doesn't exist and the session has no live row, so the tree
 	// was read as quiet (readsQuiet).
@@ -417,7 +426,7 @@ func Classify(s Snapshot) Reading {
 		r.WaitingOnPerson = waitsOnPerson(row, s)
 		return r
 	default:
-		src.Tree, src.Process = s.Tree.Tree, s.Tree.Process
+		src.Tree, src.Process, src.SeenLive = s.Tree.Tree, s.Tree.Process, s.SeenLive
 		src.InstanceGone = src.Tree == TreeUnreadable && readsQuiet(s.Rows, s.Tree)
 		if treeQuiet(src) {
 			src.Daemon, src.TurnEnd = s.Daemon, s.TurnEnd
@@ -519,11 +528,13 @@ func stopped(row runner.Row, src Sources) Reading {
 	case sources.DaemonUnreadable:
 		return cantTell(ReasonDaemonLogUnreadable, src)
 	case sources.DaemonRunning:
-		if row.PID <= 0 && row.State == stateWorking {
+		if row.PID <= 0 && row.State == stateWorking && src.SeenLive {
 			// The runner still holds the job working, with no process
-			// for it and none in its instance, and nothing settled it:
-			// its process died mid-run, and the runner writes no settle
-			// for that whether it relaunches the session or not.
+			// for it and none in its instance, nothing settled it, and
+			// the session ran since its last settle: its process died
+			// mid-run, and the runner writes no settle for that whether
+			// it relaunches the session or not. Without the live
+			// sighting the same row is a launch that has no process yet.
 			return reading(ClassProcessDied, ReasonWorkingNoProcess, src)
 		}
 		return cantTell(ReasonDaemonRunning, src)

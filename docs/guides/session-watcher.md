@@ -280,14 +280,26 @@ job's process, which happens to jobs that finished and to jobs a usage limit
 stopped as well as to jobs stopped mid-task. In order: a tree that isn't
 quiet, a pid still live, or a daemon log still counting the job as running
 or retiring is can't tell, except that a row still working with no pid and
-no status, a quiet tree, and a claim with no settle after is process died,
-since that is what a process that died mid-run leaves; a crash settle or a
-missing pid is process died;
+no status, a quiet tree, and a claim with no settle after is process died
+when the observer saw the session live since the job's last settle, since
+that is what a process that died mid-run leaves; a crash settle or a missing
+pid is process died;
 the transcript's error line is a usage limit or a failed request, and a
 transcript that couldn't be read is can't tell, since it could hide one; a
 retire then done is retired; and then the row's `state` decides, done with a
 clean turn end being finished and stopped with a kill being stopped on
 purpose.
+
+The live sighting is what tells a death from a launch: a session the runner
+has claimed but not yet given a process, or is relaunching after a stop
+someone made, shows the same row. The observer keeps it in memory: a recorded
+pass that sees the session with a live row sets it, and one that reads a
+settle of the job in the daemon log, or a stop other than process died,
+clears it. So an observer that starts after the death records can't tell
+(`daemon-running`) for that session. One case is left open: a stop and a
+resume that both fall between two passes leave the sighting set, and a pass
+that then lands in the resume's launch, before the runner lists the new
+process, reads process died.
 
 ## Can't tell
 
@@ -342,7 +354,7 @@ In the order the classifier checks them:
 | `pid-live` | can't tell | a row with a pid but no status whose pid is still a live process: the sources disagree |
 | `process-unreadable` | can't tell | a row with a pid but no status, and whether the pid lives couldn't be read |
 | `daemon-log-unreadable` | can't tell | the daemon log exists but couldn't be read |
-| `working-no-process` | process died | the row is working with no pid and no status, the tree is quiet, and the daemon log last claimed the job with no settle after: its process died mid-run, which the runner never settles |
+| `working-no-process` | process died | the row is working with no pid and no status, the tree is quiet, the daemon log last claimed the job with no settle after, and the watcher saw the session live since its last settle: its process died mid-run, which the runner never settles |
 | `daemon-running` | can't tell | the daemon log last claimed the job with no settle after, so it still counts it running: the sources disagree |
 | `daemon-retiring` | can't tell | the daemon log retired the job and hasn't settled it since |
 | `unknown-settle` | can't tell | the daemon log settled the job with a reason the watcher doesn't know |

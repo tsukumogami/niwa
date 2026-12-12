@@ -221,3 +221,32 @@ func TestRelaunchWithAnUnreadableTranscript(t *testing.T) {
 	}
 	wantDied(t, "unreadable note", r.pass(busyPID(200)), ClassWorking, ReasonBusyLivePID)
 }
+
+// TestLaunchingSessionIsNeverProcessDied reads a session the runner has
+// claimed but not yet given a process as can't tell: the watcher never saw it
+// live, so the row is a launch, not a death.
+func TestLaunchingSessionIsNeverProcessDied(t *testing.T) {
+	r := newDiedRig(t)
+	r.answers[sessA] = TreeReading{Tree: TreeQuiet}
+	wantDied(t, "launching", r.pass(deadRow), ClassCantTell, ReasonDaemonRunning)
+	wantDied(t, "still launching", r.pass(deadRow), ClassCantTell, ReasonDaemonRunning)
+	wantDied(t, "started", r.pass(busyPID(100)), ClassWorking, ReasonBusyLivePID)
+}
+
+// TestResumeAfterASeenStopIsNeverProcessDied reads a session stopped on
+// purpose, then resumed, as can't tell while the resume has no process yet:
+// the pass that read the stop's settle cleared the live sighting.
+func TestResumeAfterASeenStopIsNeverProcessDied(t *testing.T) {
+	r := newDiedRig(t)
+	wantDied(t, "first pass", r.pass(busyPID(100)), ClassWorking, ReasonBusyLivePID)
+	r.appendTo(r.daemon, `[2026-12-12T03:50:35.313Z] [bg] bg settled aaaaaaaa (killed)`)
+	r.answers[sessA] = TreeReading{Tree: TreeQuiet}
+	stopped := runner.Row{ID: "aaaaaaaa", SessionID: sessA, State: "stopped"}
+	wantDied(t, "stopped", r.pass(stopped), ClassStoppedOnPurpose, ReasonStoppedKilled)
+	r.appendTo(r.daemon, `[2026-12-12T03:51:28.756Z] [bg] bg claimed-spare aaaaaaaa (shell)`)
+	wantDied(t, "resuming", r.pass(deadRow), ClassCantTell, ReasonDaemonRunning)
+	r.work()
+	wantDied(t, "resumed", r.pass(busyPID(200)), ClassWorking, ReasonBusyLivePID)
+	// Seen live again, so a death now is one.
+	wantDied(t, "killed after the resume", r.pass(deadRow), ClassProcessDied, ReasonWorkingNoProcess)
+}
