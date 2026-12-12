@@ -76,7 +76,13 @@ func rootPersistentPreRun(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 	noColor = os.Getenv("NO_COLOR") != ""
-	restartWatcher(cmd.ErrOrStderr(), userHomeDir())
+	home := userHomeDir()
+	restartWatcher(cmd.ErrOrStderr(), home)
+	// After the observe run return, like the restart check: the watcher must
+	// neither read the watch records nor print into its own log.
+	if cwd, err := watchNoticeCwd(); err == nil {
+		printWatchFailureNotice(cmd.ErrOrStderr(), home, cwd)
+	}
 	return nil
 }
 
@@ -132,6 +138,16 @@ func Execute() {
 		if errors.As(err, &xe) {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(xe.code)
+		}
+		// *watchExitError carries a scheduled watch pass's own exit codes:
+		// 75 while waiting for Claude Code, which has already said so and
+		// prints nothing more, and 78 for a preflight failure.
+		var wxe *watchExitError
+		if errors.As(err, &wxe) {
+			if wxe.err != nil {
+				fmt.Fprintln(os.Stderr, wxe.err)
+			}
+			os.Exit(wxe.code)
 		}
 		// A dispatch a signal stopped has run its failure path by the time
 		// its error gets here; niwa then ends by that signal, as it did

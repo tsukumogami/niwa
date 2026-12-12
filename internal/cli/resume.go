@@ -554,6 +554,15 @@ func runResume(cmd *cobra.Command, args []string) error {
 		}
 		fmt.Fprintln(restoreOut, "  unpushed work from the destroyed instance isn't restored: each repository is cloned at its current remote state")
 	}
+	// rollback destroys the instance without asking the removal rule, unlike
+	// dispatch's rollback and watch's. That is safe because it only ever
+	// removes an instance this process restored moments ago, whose clones are
+	// at their remote state, and every call comes before a launch succeeded:
+	// a resume command that can't be built, a failed mapping or ledger write,
+	// and a launch whose launcher exited with an error, which starts no
+	// worker. No session has worked there, so nothing in it is unique. A call
+	// added after a successful launch would break that and has to go through
+	// keptByRule first.
 	rollback := func() {
 		if restored {
 			_ = destroyInstanceFunc(instancePath)

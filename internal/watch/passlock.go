@@ -30,7 +30,14 @@ const HungFloor = time.Hour
 // as the workspace's host directory is (hostdir.WorkspaceKey), so install and
 // remove can take the same lock.
 func PassLockPath(home, workspaceRoot string) string {
-	return filepath.Join(home, ".niwa", "locks", hostdir.WorkspaceKey(workspaceRoot)+".lock")
+	return PassLockPathForKey(home, hostdir.WorkspaceKey(workspaceRoot))
+}
+
+// PassLockPathForKey is the pass lock of the workspace whose key is key. A
+// schedule's removal has only the key once the workspace is gone, so it
+// locks by key; the path is the one PassLockPath gives for the root.
+func PassLockPathForKey(home, key string) string {
+	return filepath.Join(home, ".niwa", "locks", key+".lock")
 }
 
 // PassLockHolder is the holder line a pass writes into the lock file:
@@ -45,7 +52,12 @@ func PassLockHolder(pid int, started time.Time) string {
 // filelock.ErrLockHeld (HolderFromLockError names the holder); on a platform
 // without flock it wraps filelock.ErrLockUnsupported.
 func TakePassLock(home, workspaceRoot string, pid int, started time.Time) (func(), error) {
-	return filelock.TryFileLock(PassLockPath(home, workspaceRoot), PassLockHolder(pid, started))
+	return TakePassLockForKey(home, hostdir.WorkspaceKey(workspaceRoot), pid, started)
+}
+
+// TakePassLockForKey is TakePassLock for the workspace whose key is key.
+func TakePassLockForKey(home, key string, pid int, started time.Time) (func(), error) {
+	return filelock.TryFileLock(PassLockPathForKey(home, key), PassLockHolder(pid, started))
 }
 
 // HolderFromLockError returns the holder line carried by a TakePassLock error

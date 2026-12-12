@@ -29,6 +29,10 @@ import (
 
 var watchOnce bool
 
+// watchScheduled is `--scheduled`: the pass an installed schedule's unit runs
+// (see runScheduledWatchOnce).
+var watchScheduled bool
+
 // watchCapture is the session-id capture seam (a var so tests can substitute a
 // fake). Production wires it to captureSessionID: the same jobs-dir cwd
 // correlation `niwa dispatch` uses to recover a launched worker's resume-usable
@@ -45,6 +49,7 @@ const watchCaptureTimeout = 10 * time.Second
 
 func init() {
 	watchCmd.Flags().BoolVar(&watchOnce, "once", false, "perform exactly one poll-and-dispatch pass and exit (the only supported mode)")
+	watchCmd.Flags().BoolVar(&watchScheduled, "scheduled", false, "run the pass an installed schedule runs: lock first, then the install record, the preflight and the Claude Code check (exit 75 while waiting for Claude Code, 78 on a preflight failure)")
 	rootCmd.AddCommand(watchCmd)
 }
 
@@ -160,6 +165,13 @@ as niwa dispatch resolves it, and a continued review keeps that model. With no
 dispatch_model set, the review gets no --model and runs on Claude Code's own
 default model, as a dispatch with no --model does.
 
+--scheduled runs the pass the way an installed schedule's unit does: it takes
+the workspace's pass lock first, reads the install record, checks the
+binaries, the GitHub token, CLAUDE_CONFIG_DIR and the sandbox, and stages
+nothing while Claude Code isn't running. It never starts a Claude daemon. It
+exits 75 while waiting for Claude Code and 78 when the preflight fails; a pass
+without it never exits with either. Type it to reproduce a scheduled pass.
+
 To open or resume a staged review, run niwa watch open <handle> with the
 handle the pass printed. It checks on this host that the pull request still
 requests your review and wasn't force-pushed off the reviewed commit, and only
@@ -183,6 +195,9 @@ See docs/guides/watch-reviews.md.`,
 // runs before global config loading, so the refusal outside a workspace comes
 // first and a pass that never reached the lock writes no record.
 func runWatchOnce(cmd *cobra.Command, _ []string) error {
+	if watchScheduled {
+		return runScheduledWatchOnce(cmd)
+	}
 	cwd, err := os.Getwd()
 	if err != nil {
 		return fmt.Errorf("niwa watch: getting working directory: %w", err)
@@ -196,9 +211,9 @@ func runWatchOnce(cmd *cobra.Command, _ []string) error {
 	}
 	root := class.WorkspaceRoot
 
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return fmt.Errorf("niwa watch: resolving the home directory for the pass lock: %w", err)
+	home, err := watchHomeDir()
+	if err != nil {
+		return err
 	}
 
 	start := timeNow()
@@ -209,21 +224,16 @@ func runWatchOnce(cmd *cobra.Command, _ []string) error {
 	case errors.Is(err, filelock.ErrLockUnsupported):
 		// No flock here: run unlocked, as every pass did before the lock, and
 		// write no record, since only a lock holder may write it.
-		_, passErr := runWatchPass(cmd, cwd, root)
+		_, passErr := runWatchPass(cmd, cwd, root, "")
 		return passErr
 	case errors.Is(err, filelock.ErrLockHeld):
-		line, warning := watch.SkipLine(watch.HolderFromLockError(err), timeNow(), watch.HungThreshold(0))
-		if warning {
-			fmt.Fprintln(cmd.ErrOrStderr(), line)
-		} else {
-			fmt.Fprintln(cmd.OutOrStdout(), line)
-		}
+		printSkipLine(cmd, err, scheduleInterval(home, root))
 		return nil
 	default:
 		return fmt.Errorf("niwa watch: taking the pass lock: %w", err)
 	}
 
-	res, passErr := runWatchPass(cmd, cwd, root)
+	res, passErr := runWatchPass(cmd, cwd, root, "")
 	r := watch.PassResult{
 		Start:    start,
 		End:      timeNow(),
@@ -246,6 +256,48 @@ func runWatchOnce(cmd *cobra.Command, _ []string) error {
 // recordPassFunc writes the pass's outcome record; a var so tests can fail it.
 var recordPassFunc = watch.RecordPass
 
+// watchUserHomeDir resolves the home directory; a var so a test can return an
+// empty one with no error, which os.UserHomeDir does on some platforms.
+var watchUserHomeDir = os.UserHomeDir
+
+// watchHomeDir resolves the home directory the pass lock and the records live
+// under, refusing in plain words when there is none.
+func watchHomeDir() (string, error) {
+	home, err := watchUserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("niwa watch: resolving the home directory for the pass lock: %w", err)
+	}
+	if home == "" {
+		return "", fmt.Errorf("niwa watch: the home directory resolved to an empty path; set HOME so the pass lock has somewhere to live")
+	}
+	return home, nil
+}
+
+// scheduleInterval is the installed schedule's interval for the workspace, or
+// zero when no install record can be read, so the hung-holder threshold is
+// HungThreshold's floor without one.
+func scheduleInterval(home, root string) time.Duration {
+	rec, err := watch.LoadScheduleRecord(home, root)
+	if err != nil {
+		return 0
+	}
+	return rec.Interval()
+}
+
+// printSkipLine prints the line for a pass that found the lock held: the
+// plain skip on stdout, or the hung-holder warning on stderr once the holder
+// has run past the threshold the interval gives. The holder line passes
+// through the pass's one sanitizer first.
+func printSkipLine(cmd *cobra.Command, lockErr error, interval time.Duration) {
+	holder := watch.SanitizeErrorLine(watch.HolderFromLockError(lockErr))
+	line, warning := watch.SkipLine(holder, timeNow(), watch.HungThreshold(interval))
+	if warning {
+		fmt.Fprintln(cmd.ErrOrStderr(), line)
+	} else {
+		fmt.Fprintln(cmd.OutOrStdout(), line)
+	}
+}
+
 // watchPassResult is what a pass reports for the outcome record.
 type watchPassResult struct {
 	staged, deferred int
@@ -255,8 +307,10 @@ type watchPassResult struct {
 // It is fail-closed (refuses to dispatch where containment cannot be enforced)
 // and fail-loud (reports and exits non-zero on a poll/dispatch failure,
 // recording nothing it could not stage safely). cwd and root are the working
-// directory and the workspace root runWatchOnce classified.
-func runWatchPass(cmd *cobra.Command, cwd, root string) (watchPassResult, error) {
+// directory and the workspace root runWatchOnce classified. token is the
+// GitHub token a scheduled pass's preflight already resolved; a hand-run pass
+// passes "" and the pass resolves its token as it always has.
+func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult, error) {
 	ctx := cmd.Context()
 	var res watchPassResult
 
@@ -292,7 +346,9 @@ func runWatchPass(cmd *cobra.Command, cwd, root string) (watchPassResult, error)
 
 	// (2) Poll GitHub. Failures here are fail-loud: a broken poll must not look
 	// like "nothing to review".
-	token := resolveGitHubToken()
+	if token == "" {
+		token = resolveGitHubToken()
+	}
 	client := github.NewAPIClient(token)
 	login, err := client.CurrentLogin(ctx)
 	if err != nil {

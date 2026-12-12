@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Planned
+status: Current
 absorbed:
   - docs/briefs/BRIEF-watch-scheduling.md
   - docs/prds/PRD-watch-scheduling.md
@@ -45,7 +45,7 @@ rationale: |
 
 ## Status
 
-Planned
+Current
 
 Absorbed [BRIEF-watch-scheduling](docs/briefs/BRIEF-watch-scheduling.md); carried in Absorbed Brief.
 
@@ -1092,9 +1092,10 @@ one.
 install checks values, not just names:
 
 - Endpoint values (`NIWA_GITHUB_API_URL`, `GH_HOST`, the proxy variables) send
-  the token or its traffic somewhere. API URLs must be `https` with no user
-  or password in them, `GH_HOST` must be a bare host name, and proxy URLs
-  must not carry a user or password. A non-default GitHub host or any proxy
+  the token or its traffic somewhere. API URLs must be `https` with no user,
+  password, query or fragment in them, `GH_HOST` must be a bare host name,
+  and proxy URLs, with or without a scheme, must not carry a user, password,
+  query or fragment. A non-default GitHub host or any proxy
   makes install refuse unless `--allow-endpoints` is passed, before any proof
   pass sends a token there, so the choice is explicit even when nobody reads
   install's output (an agent ran it, or a directory hook set the values).
@@ -1108,7 +1109,9 @@ install checks values, not just names:
   config would be worse than a missing one.
 - Values are encoded for the place they're written. The plist is produced by
   an XML encoder. systemd `Environment=` values are quoted per `systemd.exec`,
-  with `%` written as `%%` and `$` as `$$`. Nothing is sourced on cron: the
+  with `%` written as `%%`; `$` is left as it is there, since `Environment=`
+  gives it no meaning, and is written `$$` only in `ExecStart=`, which expands
+  it. Nothing is sourced on cron: the
   pass reads the values from the install record and sets them itself, and the
   crontab line holds only the root and the niwa path, each single-quoted,
   where install refuses a `'` or a `%` (which cron treats as a newline). The
