@@ -153,10 +153,10 @@ Downstream deliverables
 
 - [ ] `rootPersistentPreRun` calls a new streak check after the `cmd == observeRunCmd` early return, so `niwa observe run` never reads the record or prints the notice.
 - [ ] The check resolves the workspace key for the command's workspace root (via `hostdir.WorkspaceKey`) and does nothing when the command runs outside a workspace.
-- [ ] The check reads the install record (`~/.niwa/w-<key>/watch-schedule.json`) with the reader from Issue 2 and prints nothing when it is absent. With no record at all the whole check costs one failed stat and no error output.
-- [ ] When an install record exists, the check reads `~/.niwa/w-<key>/watch-status.json` with the outcome-record reader and prints exactly one line on stderr when `consecutive_failures` is 3 or more: `niwa: watch has failed <N> passes in a row since <time>: <first error line>`.
+- [ ] The check reads the install record with Issue 2's `watch.LoadScheduleRecord(home, workspaceRoot)` (path `watch.ScheduleRecordPath`) and prints nothing when it answers `watch.ErrNoScheduleRecord`. With no record at all the whole check costs one failed stat and no error output.
+- [ ] When an install record exists, the check reads the outcome record with `watch.LoadPassStatus(home, workspaceRoot)` (path `watch.PassStatusPath`; fields `consecutive_failures`, `failing_since`, `error`) and prints exactly one line on stderr when `consecutive_failures` is 3 or more: `niwa: watch has failed <N> passes in a row since <time>: <first error line>`.
 - [ ] The line is written to the command's stderr (`cmd.ErrOrStderr()`), never stdout, so `--json` and other stdout output of the command is unchanged.
-- [ ] Control characters in the error text are stripped before printing; a test feeds an error containing an ESC sequence, a newline and a carriage return and checks that none reach the output.
+- [ ] The error text goes through `watch.SanitizeErrorLine`, the one sanitizer Issue 2 settled on, before printing (no second sanitizer); a test feeds an error containing an ESC sequence, a newline and a carriage return and checks that none reach the output.
 - [ ] A missing, unreadable, malformed or wrong-version status record prints nothing and never fails the command or changes its exit code. The same holds for the install record.
 - [ ] With `consecutive_failures` of 0, 1 or 2 nothing prints; with exactly 3 it prints; with 5 the line says 5.
 - [ ] A status record with a streak but no install record prints nothing (a hand-run pass failing in a workspace with no schedule is not announced).
