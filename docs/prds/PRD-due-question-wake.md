@@ -269,7 +269,13 @@ which a session chooses: niwa uses it to key its own files but never puts
 it in a prompt. A decision id is digits koto generates, and the anchor is
 built from the session id niwa itself records, so neither is text anyone
 else wrote. The woken session reads the questions themselves through koto
-at its own anchor.
+at its own anchor. That prompt is the exact end of the task the session
+receives. Anything in front of it comes from the session-resuming
+machinery niwa already has, not from the due feature: its own fixed
+wording about calls the session had open (their names and capped,
+escaped inputs, which the session itself made) and a note naming the
+session's own worktree path. None of the text this requirement rules out
+appears anywhere in the task.
 
 **R14. Deferred, not dropped.** A wake waits for a later pass, and is not
 recorded as delivered, when any of these holds for the session at that
@@ -473,9 +479,9 @@ when it contains the identity as R5 defines it. The first four criteria are the 
   workspace has no new session mapping and no new dispatch marker.
 - [ ] **AC17 (fixed prompt).** A question whose text, whose raising koto
   session's name, and whose pull request's title and body, contain an
-  instruction-like string produces a wake prompt that contains none of
-  that text, only the fixed wording, the decision id and the woken
-  session's anchor.
+  instruction-like string produces a wake whose whole task contains none
+  of that text anywhere, and ends exactly with the fixed wording, the
+  decision id and the woken session's anchor.
 - [ ] **AC18 (shirabe run carries on).** A `/scope` run and a `/work-on`
   run each end waiting on a question with a time condition two minutes
   ahead. Before the time, re-invoking each refuses with the question still
@@ -602,6 +608,12 @@ when it contains the identity as R5 defines it. The first four criteria are the 
   due-question keep rule (the session classed gone, for instance), and a
   session is later planted again under the same id with the question
   still open, that question can be woken a second time.
+- **Sessions the due path can't see.** A dispatched session that goes
+  away before the scheduled pass first stamps it as covered is never
+  reported as a holder gone, so AC13's count covers stamped sessions
+  only. A session dispatched to Codex gets no observer marker and is
+  never covered. The due store is per host: a question raised on one
+  machine is not woken from another.
 - **A due question is a reminder, not a release.** A woken run gets its
   question back to look at again; a question that needs an answer, such as
   an approval, still needs one, so a session can't free itself from a gate

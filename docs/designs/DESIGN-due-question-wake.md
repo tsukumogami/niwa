@@ -386,7 +386,9 @@ and what a restart does with a lost act):
   no observe entry since `InFlight`, and the transcript still ends on
   `in_flight_turn`, the turn id recorded before the stop in the same
   atomic write as `in_flight_kind`. Anything else (an entry found, an
-  unreadable ledger, a later turn) gets `cant-tell` with `outcome-lost`
+  unreadable ledger, a later turn, an empty `in_flight_turn` or a
+  transcript unreadable at restart, as `finishPending` already treats an
+  empty `TurnID`) gets `cant-tell` with `outcome-lost`
   and no pending wake. Only a session that passes both is owed a wake,
   which `finishPending` finishes as the same act (below). Main's `finishPending`
   drops any pending wake whose class is `finished` as `wake-stale`; a
@@ -419,9 +421,10 @@ the `covered/` stamp (through `DueKeepFacts`):
 - With no stamp written since `due_kept_since`, the session is kept for
   at most 24 hours from `due_kept_since`, the time the scheduled pass
   gets to stamp it. After that the marker drops as today.
-- A `finished` session with a `due-wake` act in flight or an owed
-  `due-wake` `PendingWake` is kept whatever the stamp or job reading
-  says, until that act drains, so a drop never removes
+- A `finished` or `gone` session with a `due-wake` act in flight or an
+  owed `due-wake` `PendingWake` is kept whatever the stamp or job
+  reading says, until that act drains (a `gone` one then drops as
+  below); the drain writes `told` from the request it holds in memory, so a drop never removes
   `in_flight_identities` or a pending due wake mid-act.
 - Everything else drops as today: a stamp after the finish with
   `holds_due: false`, a stamp older than 24 hours, a job reading of
@@ -856,7 +859,12 @@ builds a `retaskCaller` with:
 - `AdmitHeldPrompt: false`;
 - `PreStop` and `PreDeliver`: the armed check, the authority check at a
   new point, `observe-due-wake`, then `DueDeferral` over facts read again
-  for the dispatched kind, then the due re-check below. Any refusal ends
+  for the dispatched kind, then the due re-check below. The hooks have no
+  pass class, so they take the dialog fact from the core's
+  `workerSnapshot` (`s.State == liveWaiting` gives `waiting-on-person`)
+  and the running-turn fact from `liveBusy` (`running-turn`); a prompt
+  that opens between the decision and the stop refuses the act in
+  PreStop, before any stop or declined call. Any refusal ends
   the act with that word; a refusal in PreDeliver after the stop leaves a
   `PendingWake` of kind `due-wake`, as #786's does. When `finishPending`
   reruns the act it applies the same `instanceGone` and
@@ -895,8 +903,10 @@ and the core may put its worktree note ahead of that. The contract is
 therefore: the task ends with the fixed due text, exactly; anything in
 front of it is the core's own fixed wording plus the names (and escaped,
 capped inputs) of calls the session itself had open, and the worktree
-note, which names a worktree path the core read from the session's own
-transcript. The due path acts
+note, which names a worktree path `workerWorktree` takes from validated
+worktree lifecycle records matched against the transcript's last cwd.
+That path holds an agent-chosen slug, the one piece of agent-chosen
+text that can reach the task, as it already can on any retask. The due path acts
 only on a session with no open call (an open call defers with
 `waiting-on-person`, a running turn with `running-turn`), so the block is
 empty unless a call opened between the last re-read and the stop. The
@@ -1219,7 +1229,11 @@ func Keep(now time.Time, class Class, keptSince time.Time, dueActOwed bool, f Ke
 // unstick/ locks are taken by callers in internal/cli or the watcher,
 // never by the retask core. The pass never blocks on a session lock an
 // act holds: for a session whose slot is held it keeps due_last_decision
-// and due_last_reason in memory and persists them once the slot drains.
+// and due_last_reason in memory and persists them once the slot drains,
+// and writes due_kept_since only in decide's one write, skipping a held
+// session. startAct takes the session lock with a try-lock: a lock held
+// by a hand-run retask or resume skips that session for the pass with
+// act-pending, so a long retask never stalls the observer.
 //
 // DueDeferral checks person-active before the shared limits, the reverse
 // of Decide's order; this is deliberate (a person's activity is the
@@ -1468,10 +1482,11 @@ does for its other acts.
 
 | R14 condition | Word | Applied by | New in `internal/observe` |
 |---------------|------|------------|---------------------------|
+| review only: the staging loop continued the session this pass (checked first, so the caller reads no other fact) | `running-turn` | `DueDeferral` | yes |
 | a fact below can't be read | `activity-unreadable` (person activity), `hold-unreadable` (hold record), `listing-unreadable` (runner listing or transcript, behind the dialog and running-turn facts), `daemon-unreadable` (daemon state); for a dispatched session an unreadable listing is already the `can't tell` class, decided before `DueDeferral` | `DueDeferral` | `listing-unreadable` and `daemon-unreadable` |
 | a person typed within 30 minutes | `person-active` | `DueDeferral` | no |
 | a permission prompt or question dialog is open | `waiting-on-person` | `DueDeferral` | yes |
-| a turn or background task is running, or the staging loop continued the session this pass | `running-turn` | `DueDeferral` | yes |
+| a turn or background task is running | `running-turn` | `DueDeferral` | yes |
 | a hold-for-person record exists | `held` | `DueDeferral` | no |
 | the runner's daemon isn't running | `daemon-down` | `DueDeferral` | yes |
 | dispatched only: the session's authority doesn't let the observer act unasked | `no-authority`, `authority-unreadable` | the authority check, in `DecideDue` before any act and again in PreStop | no |
@@ -1763,7 +1778,9 @@ running the old binary rewrites the unstick state from its own struct,
 dropping `told` and the `in_flight_*` fields, and writes `host.json`
 without `host.lock`; the guide tells an operator to restart the
 observer after upgrading niwa, and until then a due wake can be lost or
-the host count can miss one act. A further gap: the observer's `told` goes with the
+the host count can miss one act. That bound assumes one observer process
+per host at a time; two running at once are outside it, and the guide
+says to stop the old one before starting the new. A further gap: the observer's `told` goes with the
 unstick state when a marker drops, so a `due-wake` entry the scheduled
 pass hasn't yet copied to `woken/` is lost if the marker drops for a
 reason other than the keep rule (the keep rule holds the marker while
@@ -1807,6 +1824,10 @@ record as `outcome-lost`, so either is visible without a coordinator.
 
 ### Negative
 
+- `told` is capped at #786's 64 identities and `due-wake` entries are
+  pruned only with the unstick state, so a long-lived session woken for
+  64 questions is refused `told-full` from then on; its questions still
+  show as due in its own reads, but the observer no longer wakes it.
 - The observer stays alive while a finished dispatched session the
   runner still lists holds a question not yet due, which can be days on
   some hosts; a merged or tag condition has no horizon, so this lasts as
