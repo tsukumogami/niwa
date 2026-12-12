@@ -281,7 +281,9 @@ woken and no due notice is left for it. "No longer lists" means the
 listing was read and the session isn't in it; a listing that can't be
 read says nothing about the session, and the wake waits (R14). The question stays open with whoever koto has it
 addressed to, and the pass's status names the question as "holder gone" on
-the first pass that finds it and not again.
+the first pass that finds it and not again. A gone session's question
+that hasn't come due within 90 days of being raised is named "holder
+gone" then, so a gone session isn't read forever.
 
 **R16. No new session records or processes.** Waking a session for a due
 question starts no new session: the woken session keeps its session id. It
@@ -419,7 +421,9 @@ it. The first four criteria are the feature's evidence, one each.
   once the listing reads again a live session is woken as normal. A
   dispatched session that goes away while its question's time condition
   is still in the future is reported "holder gone" on the first pass
-  after that time, not before.
+  after that time, not before. A gone session's question with a merged
+  condition that never comes true is reported "holder gone" on the first
+  pass more than 90 days after it was raised.
 - [ ] **AC14 (several questions, one wake).** A session raises two
   questions with the same time condition. The pass that finds them due
   wakes the session once, with a prompt naming both identities, and two

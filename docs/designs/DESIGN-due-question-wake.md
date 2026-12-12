@@ -283,9 +283,15 @@ condition, wakes nothing, and names each one `holder-gone` once (through
 notices. The stamp stays `holds_due: true` while any open question with a
 due condition has no `reported/` record, so a session that went away
 before its condition was met is still covered when the condition comes
-due later. Once every such question is reported or closed, the pass
-stamps `holds_due: false`, which ends both its coverage and the
-observer's reason to keep it watched. Because those effects aren't undone,
+due later. Coverage of a gone holder is bounded by age: a question
+raised more than 90 days ago (by koto's raise time, the same span as the
+time horizon) is named `holder-gone` on the next pass whether or not it
+has come due, so a merged or tag condition that never resolves can't keep
+a gone session covered for good. Once every such question is reported
+or closed, the pass stamps `holds_due: false`, which ends its coverage.
+The observer's keep-watching rule applies only to a session the runner
+still lists; a gone holder can never be woken, so the observer drops its
+marker as usual and the stamp alone keeps the pass reading it. Because those effects aren't undone,
 "no longer lists" means a positive reading only: the jobs directory read
 succeeded and holds no entry for the session (`jobEntryGone`'s rule, not
 `sessionLive`'s, which also returns false when it can't read). An
@@ -1000,8 +1006,12 @@ question closes, so it stays visible without a coordinator.
 
 ### Negative
 
-- The observer stays alive while a finished dispatched session holds a
-  question not yet due, which can be days on some hosts.
+- The observer stays alive while a finished dispatched session the
+  runner still lists holds a question not yet due, which can be days on
+  some hosts; a merged or tag condition has no horizon, so this lasts as
+  long as the question stays open. A gone session doesn't hold the
+  observer, and the pass stops reading it 90 days after the question was
+  raised.
 - A wake can be late by up to one scheduled interval, plus one observer
   interval for a dispatched session.
 - A crash between claim and delivery loses that wake; it shows in the
