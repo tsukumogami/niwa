@@ -31,10 +31,13 @@ func TestCheckSandboxCapability_FailClosed(t *testing.T) {
 
 // TestRunWatchOnce_RefusesWhenSandboxRequiredButIncapable proves the default
 // posture (containment on, sandbox required) fails closed: when the probe reports
-// the host cannot enforce the sandbox, the run refuses before touching the
-// workspace or GitHub. XDG_CONFIG_HOME points at an empty dir so the defaults --
-// not the host's config -- are exercised.
+// the host cannot enforce the sandbox, the run refuses before touching GitHub.
+// The pass runs inside a temp workspace, since classifying the working
+// directory now comes before the sandbox check. XDG_CONFIG_HOME points at an
+// empty dir so the defaults -- not the host's config -- are exercised.
 func TestRunWatchOnce_RefusesWhenSandboxRequiredButIncapable(t *testing.T) {
+	root, _ := setupWatchCharEnv(t)
+	chdir(t, root)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 
 	prev := sandboxCapabilityCheck

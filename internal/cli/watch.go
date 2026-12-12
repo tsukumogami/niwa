@@ -19,6 +19,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/claudetrust"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -171,38 +172,17 @@ See docs/guides/watch-reviews.md.`,
 	RunE: runWatchOnce,
 }
 
-// runWatchOnce is the single poll-and-dispatch pass. It is fail-closed (refuses
-// to dispatch where containment cannot be enforced) and fail-loud (reports and
-// exits non-zero on a poll/dispatch failure, recording nothing it could not
-// stage safely).
+// runWatchOnce is `niwa watch --once`: it classifies the working directory,
+// takes the workspace's pass lock, runs one pass (runWatchPass) and records the
+// pass's outcome in watch-status.json while still holding the lock.
+//
+// The lock is an admission check at the command's entry, like the refusal
+// outside a workspace: the pass body runs exactly as it does without it. A
+// pass that finds the lock held doesn't wait; it says who holds it and exits 0
+// without touching the record, which only the holder writes. Classification
+// runs before global config loading, so the refusal outside a workspace comes
+// first and a pass that never reached the lock writes no record.
 func runWatchOnce(cmd *cobra.Command, _ []string) error {
-	ctx := cmd.Context()
-
-	// (1) Preflight: resolve the sandbox posture from the single global switch
-	// BEFORE creating any instance. This refuses in the required-but-unenforceable
-	// case; otherwise it yields a plan the per-PR stage applies. A capability probe
-	// runs here (not per PR) when the sandbox is required.
-	gc, err := config.LoadGlobalConfig()
-	if err != nil {
-		return fmt.Errorf("niwa watch: error: loading %s: %w", globalConfigPathForError(), err)
-	}
-	mode, err := resolveSandboxMode(gc)
-	if err != nil {
-		return fmt.Errorf("niwa watch: %w", err)
-	}
-	maxStaged, err := resolveMaxStaged(gc)
-	if err != nil {
-		return fmt.Errorf("niwa watch: %w", err)
-	}
-	plan, err := resolveReviewPlan(ctx, mode)
-	if err != nil {
-		return fmt.Errorf("niwa watch: %w", err)
-	}
-	fmt.Fprintf(cmd.OutOrStdout(), "niwa watch: %s\n", plan.posture())
-	if _, err := lookClaude(); err != nil {
-		return fmt.Errorf("niwa watch: claude binary not found in PATH; install Claude Code before watching")
-	}
-
 	cwd, err := os.Getwd()
 	if err != nil {
 		return fmt.Errorf("niwa watch: getting working directory: %w", err)
@@ -216,9 +196,98 @@ func runWatchOnce(cmd *cobra.Command, _ []string) error {
 	}
 	root := class.WorkspaceRoot
 
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return fmt.Errorf("niwa watch: resolving the home directory for the pass lock: %w", err)
+	}
+
+	start := timeNow()
+	release, err := watch.TakePassLock(home, root, os.Getpid(), start)
+	switch {
+	case err == nil:
+		defer release()
+	case errors.Is(err, filelock.ErrLockUnsupported):
+		// No flock here: run unlocked, as every pass did before the lock, and
+		// write no record, since only a lock holder may write it.
+		_, passErr := runWatchPass(cmd, cwd, root)
+		return passErr
+	case errors.Is(err, filelock.ErrLockHeld):
+		line, warning := watch.SkipLine(watch.HolderFromLockError(err), timeNow(), watch.HungThreshold(0))
+		if warning {
+			fmt.Fprintln(cmd.ErrOrStderr(), line)
+		} else {
+			fmt.Fprintln(cmd.OutOrStdout(), line)
+		}
+		return nil
+	default:
+		return fmt.Errorf("niwa watch: taking the pass lock: %w", err)
+	}
+
+	res, passErr := runWatchPass(cmd, cwd, root)
+	r := watch.PassResult{
+		Start:    start,
+		End:      timeNow(),
+		Outcome:  watch.OutcomeOK,
+		Staged:   res.staged,
+		Deferred: res.deferred,
+	}
+	if passErr != nil {
+		r.Outcome = watch.OutcomeFailed
+		r.Err = passErr
+	}
+	// The record never changes the pass's own result: a write failure is
+	// reported and the pass's exit status stands.
+	if err := recordPassFunc(home, root, r); err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "niwa watch: warning: %v\n", err)
+	}
+	return passErr
+}
+
+// recordPassFunc writes the pass's outcome record; a var so tests can fail it.
+var recordPassFunc = watch.RecordPass
+
+// watchPassResult is what a pass reports for the outcome record.
+type watchPassResult struct {
+	staged, deferred int
+}
+
+// runWatchPass is the single poll-and-dispatch pass, run under the pass lock.
+// It is fail-closed (refuses to dispatch where containment cannot be enforced)
+// and fail-loud (reports and exits non-zero on a poll/dispatch failure,
+// recording nothing it could not stage safely). cwd and root are the working
+// directory and the workspace root runWatchOnce classified.
+func runWatchPass(cmd *cobra.Command, cwd, root string) (watchPassResult, error) {
+	ctx := cmd.Context()
+	var res watchPassResult
+
+	// (1) Preflight: resolve the sandbox posture from the single global switch
+	// BEFORE creating any instance. This refuses in the required-but-unenforceable
+	// case; otherwise it yields a plan the per-PR stage applies. A capability probe
+	// runs here (not per PR) when the sandbox is required.
+	gc, err := config.LoadGlobalConfig()
+	if err != nil {
+		return res, fmt.Errorf("niwa watch: error: loading %s: %w", globalConfigPathForError(), err)
+	}
+	mode, err := resolveSandboxMode(gc)
+	if err != nil {
+		return res, fmt.Errorf("niwa watch: %w", err)
+	}
+	maxStaged, err := resolveMaxStaged(gc)
+	if err != nil {
+		return res, fmt.Errorf("niwa watch: %w", err)
+	}
+	plan, err := resolveReviewPlan(ctx, mode)
+	if err != nil {
+		return res, fmt.Errorf("niwa watch: %w", err)
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "niwa watch: %s\n", plan.posture())
+	if _, err := lookClaude(); err != nil {
+		return res, fmt.Errorf("niwa watch: claude binary not found in PATH; install Claude Code before watching")
+	}
+
 	scope, err := workspaceScope(cwd)
 	if err != nil {
-		return fmt.Errorf("niwa watch: reading workspace repos: %w", err)
+		return res, fmt.Errorf("niwa watch: reading workspace repos: %w", err)
 	}
 
 	// (2) Poll GitHub. Failures here are fail-loud: a broken poll must not look
@@ -227,11 +296,11 @@ func runWatchOnce(cmd *cobra.Command, _ []string) error {
 	client := github.NewAPIClient(token)
 	login, err := client.CurrentLogin(ctx)
 	if err != nil {
-		return fmt.Errorf("niwa watch: resolving GitHub login (check auth): %w", err)
+		return res, fmt.Errorf("niwa watch: resolving GitHub login (check auth): %w", err)
 	}
 	prs, err := client.SearchReviewRequestedPRs(ctx, login)
 	if err != nil {
-		return fmt.Errorf("niwa watch: searching review-requested PRs: %w", err)
+		return res, fmt.Errorf("niwa watch: searching review-requested PRs: %w", err)
 	}
 
 	// Staged-record GC (runs EACH PASS, before the decision): prune records whose
@@ -248,7 +317,7 @@ func runWatchOnce(cmd *cobra.Command, _ []string) error {
 
 	handled, err := watch.LoadHandledSet(root)
 	if err != nil {
-		return fmt.Errorf("niwa watch: reading handled-set: %w", err)
+		return res, fmt.Errorf("niwa watch: reading handled-set: %w", err)
 	}
 
 	// Liveness anchor: for every staged record, ask whether a Claude Code job is
@@ -261,7 +330,7 @@ func runWatchOnce(cmd *cobra.Command, _ []string) error {
 	// the Continue input. Both are keyed by PR identity (HandledIdentity).
 	live, continuableRecs, err := liveStagedSessions(root, plan.sandbox)
 	if err != nil {
-		return fmt.Errorf("niwa watch: reading staged records: %w", err)
+		return res, fmt.Errorf("niwa watch: reading staged records: %w", err)
 	}
 	// Project the continuable records onto the bool map Decide consumes (Decide
 	// stays a pure function of maps; the record is looked up at apply time).
@@ -277,7 +346,7 @@ func runWatchOnce(cmd *cobra.Command, _ []string) error {
 	// broken head re-check must not masquerade as "nothing changed".
 	heads, err := currentHeads(ctx, client, prs, scope, handled)
 	if err != nil {
-		return fmt.Errorf("niwa watch: confirming PR heads: %w", err)
+		return res, fmt.Errorf("niwa watch: confirming PR heads: %w", err)
 	}
 
 	// Cross-run staged-agent cap (Issue 4): count the live staged agents (the prune
@@ -311,8 +380,6 @@ func runWatchOnce(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
-	staged := 0
-	deferred := 0
 	for _, p := range plans {
 		id := watch.HandledIdentity(p.PR.Owner, p.PR.Repo, p.PR.Number)
 		switch p.Kind {
@@ -322,7 +389,7 @@ func runWatchOnce(cmd *cobra.Command, _ []string) error {
 			// Decide already ordered plans oldest-first, staging the first `budget` here
 			// preserves that ordering. Continue is cap-neutral and is NOT gated at
 			// this site (it is handled by its own case below).
-			if staged >= budget {
+			if res.staged >= budget {
 				continue
 			}
 			if err := stageReview(cmd, root, cwd, token, client, p.PR, plan); err != nil {
@@ -331,7 +398,7 @@ func runWatchOnce(cmd *cobra.Command, _ []string) error {
 				var def *admissionDeferred
 				if errors.Is(err, errAdmissionDeferred) && errors.As(err, &def) {
 					fmt.Fprintln(out, deferLine(p.PR.Number, def.Verdict))
-					deferred++
+					res.deferred++
 					continue
 				}
 				// Fail loud. A failed stage whose instance the removal rule
@@ -339,9 +406,9 @@ func runWatchOnce(cmd *cobra.Command, _ []string) error {
 				// run re-attempts it; one whose instance the rule kept recorded
 				// the PR handled at this head (see stageReview), so a later run
 				// stages it again only once its head moves.
-				return fmt.Errorf("niwa watch: staging %s/%s#%d: %w", p.PR.Owner, p.PR.Repo, p.PR.Number, err)
+				return res, fmt.Errorf("niwa watch: staging %s/%s#%d: %w", p.PR.Owner, p.PR.Repo, p.PR.Number, err)
 			}
-			staged++
+			res.staged++
 		case watch.Continue:
 			// Continue is cap-neutral: it reuses an already-counted live agent, so it
 			// is NOT gated on the Fresh budget. Wake the idle session at the new head
@@ -353,7 +420,7 @@ func runWatchOnce(cmd *cobra.Command, _ []string) error {
 				continue
 			}
 			if err := continueReview(cmd, root, cwd, token, client, p.PR, rec, plan); err != nil {
-				return fmt.Errorf("niwa watch: continuing %s/%s#%d: %w", p.PR.Owner, p.PR.Repo, p.PR.Number, err)
+				return res, fmt.Errorf("niwa watch: continuing %s/%s#%d: %w", p.PR.Owner, p.PR.Repo, p.PR.Number, err)
 			}
 		case watch.Noop:
 			// A legacy unknown-SHA entry adopts the current head without staging, so
@@ -362,7 +429,7 @@ func runWatchOnce(cmd *cobra.Command, _ []string) error {
 			if recorded, ok := handled[id]; ok && recorded == "" {
 				if head, ok := heads[id]; ok && head != "" {
 					if err := watch.AppendHandled(root, p.PR.Owner, p.PR.Repo, p.PR.Number, head); err != nil {
-						return fmt.Errorf("niwa watch: adopting head for %s/%s#%d: %w", p.PR.Owner, p.PR.Repo, p.PR.Number, err)
+						return res, fmt.Errorf("niwa watch: adopting head for %s/%s#%d: %w", p.PR.Owner, p.PR.Repo, p.PR.Number, err)
 					}
 				}
 			}
@@ -371,13 +438,13 @@ func runWatchOnce(cmd *cobra.Command, _ []string) error {
 			// stage this pass.
 		}
 	}
-	if staged == 0 && !capBlocked && deferred == 0 {
+	if res.staged == 0 && !capBlocked && res.deferred == 0 {
 		// Only claim "nothing to stage" when the pass genuinely had nothing to do; a
 		// cap-blocked or floor-deferred pass already reported that eligible PRs
 		// stay pending.
 		fmt.Fprintln(out, "niwa watch: nothing to stage")
 	}
-	return nil
+	return res, nil
 }
 
 // liveStagedSessions reads the staged-record store once and returns, per PR
