@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Accepted
+status: Planned
 problem: |
   `niwa watch --once` stages a review session for each pull request where the
   developer is the directly requested reviewer, but only when someone runs it.
@@ -36,18 +36,18 @@ rationale: |
   normal case, and exiting rather than waiting is right for a level-triggered
   pass. Capturing a checked environment, reading the token at pass time and
   leaving the daemon to the developer keep credentials out of unit files.
-upstream: docs/prds/PRD-niwa-watch-once-pr-review.md
 ---
 
 # DESIGN: Watch scheduling
 
 ## Status
 
-Accepted
+Planned
 
 ## Context and Problem Statement
 
-`niwa watch --once` is a single-shot verb. One pass polls GitHub for open pull
+`niwa watch --once` is a single-shot verb, specified in
+`docs/prds/PRD-niwa-watch-once-pr-review.md`. One pass polls GitHub for open pull
 requests where the developer is the directly requested reviewer, intersects
 them with the repos in the workspace, prunes staged records whose sessions are
 gone or stale, and stages a review session (a background Claude Code session
