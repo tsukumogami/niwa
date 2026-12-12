@@ -103,6 +103,26 @@ func TestReap_KeepsAnUnpushedBranchInAClaudeWorktree(t *testing.T) {
 	}
 }
 
+// A commit on a Claude Code worktree's detached HEAD, which no branch of the
+// clone names, keeps the instance. The clone's own refs show nothing, so only
+// a walk that reads the worktree's HEAD can find it.
+func TestReap_KeepsADetachedCommitInAClaudeWorktree(t *testing.T) {
+	for _, p := range reapUnpushedPasses() {
+		t.Run(p.name, func(t *testing.T) {
+			f := newPassFixture(t)
+			inst, clone, run := p.unit(t, f)
+			if err := os.WriteFile(filepath.Join(clone, ".git", "info", "exclude"), []byte(".claude/\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			wt := filepath.Join(clone, ".claude", "worktrees", "agent-work")
+			passGit(t, clone, "worktree", "add", "-q", "--detach", wt, "origin/main")
+			passGit(t, wt, "commit", "-q", "--allow-empty", "-m", "detached agent work")
+
+			assertReapKept(t, f, inst, run, ".claude/worktrees/agent-work")
+		})
+	}
+}
+
 // An uncommitted change in a Claude Code worktree, on no branch of its own,
 // keeps the instance: the walk reaches the worktree, not only the clone.
 func TestReap_KeepsAnUncommittedChangeInAClaudeWorktree(t *testing.T) {
