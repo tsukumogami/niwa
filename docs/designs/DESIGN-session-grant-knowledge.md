@@ -353,7 +353,8 @@ Key assumptions:
 niwa gains reason fields inside each grant entry of its record and check
 answer, one input seam for the reason, and one renderer for the authority
 block. The renderer's output goes into the launch prompt for both agents,
-and `niwa instance context` prints it again at every Claude session start.
+and `niwa instance context` prints it again when a Claude session resumes, is
+cleared or is compacted.
 shirabe's coordinate skill reads its posture grant-first: a bound grant
 decides the steps it covers, only an explicit deny or ask rule or a
 narrowing brief row holds them, each finishing step reads fresh, and a
@@ -414,18 +415,24 @@ guard.
 - **Block renderer** (new `internal/authority/block.go`). A pure function
   from a check answer and a permission mode to the block text. Every
   interpolated value (reason, principal name, parent session name) is
-  sanitised the same way: control, ANSI escape and bidirectional-override
-  characters stripped, newlines collapsed, quotes escaped, cut at 200
+  sanitised the same way: every character in the Unicode control and format
+  categories (Cc and Cf, which take in ANSI escapes, bidirectional overrides
+  and invisible tag characters) stripped, newlines collapsed, quotes escaped, cut at 200
   characters, and the value quoted. Reasons are labelled as operator text.
   It emits each fact on a labelled line and the five rule statements
   verbatim, after every interpolated line.
 - **Launch delivery** (`internal/cli/dispatch.go`, `dispatch_launcher.go`,
   `agentplan/dispatch.go`). The prompt prefix gains the block, beside the
-  keep-alive instruction, for Claude and Codex. `niwa resume` and `niwa
-  retask` add the block to the prompt they send.
+  keep-alive instruction, for Claude and Codex. At dispatch the renderer
+  takes the permission mode dispatch has just computed, so it doesn't wait
+  on the launch record. For a Codex session, `niwa resume` and `niwa retask`
+  add the block to the prompt they send; a Claude session gets it from the
+  hook on resume instead, so it arrives once.
 - **Re-delivery** (`internal/cli/instance_context.go`). After the repo list
   and worktree rule, `niwa instance context` finds the session's launch
-  record by session id, reads the dispatch record, and prints the block.
+  record by session id, resolves the check answer, and prints the block on
+  resume, clear and compact. On startup it prints no block, since the launch
+  prompt carries it.
 - **Show and check output** (`internal/cli/authority_show.go`,
   `authority_check.go`). Text output gains a reason line per authority; JSON
   gains the two keys.
@@ -519,15 +526,18 @@ note.
 - A benchmark test for R23: the median of ten dispatches after one warm-up,
   with and without the block, compared in CI against the 100 ms budget.
 - `dispatch.go`, `dispatch_launcher.go`, `agentplan/dispatch.go`: prefix for
-  Claude and Codex; resume and retask add it.
+  Claude and Codex; Codex resume and retask add it.
 - Functional scenario: dispatch with no prompt text shows the block; a level
   change alters only the `Level:` line; a brief marker never appears.
 
 ### Phase 3: Re-delivery (niwa)
 
-- `instance_context.go`: print the block after the existing context.
+- `instance_context.go`: print the block after the existing context on
+  resume, clear and compact, never on startup.
 - Functional scenario and a live check under a background Claude worker:
-  block after compact, clear and resume; the settings entry is unchanged.
+  the block after compact, clear and resume, once per event; none from the
+  hook on startup; the settings entry is unchanged. The hostile-input golden
+  case runs through this path too.
 
 ### Phase 4: Guide (niwa)
 
@@ -538,12 +548,21 @@ note.
 
 ### Phase 5: Posture read and unsealing (shirabe)
 
-Lands after the session-id unit's changes to `posture-read.sh`.
+Depends on the session-id unit's pull request (shirabe branch
+`fix/2622-posture-grant-read`). That pull request makes the session id
+visible to `posture-read.sh`, lets a bound grant beat settings silence, reads
+teardown under bypass mode, and stops the sealed start from pinning a
+confirm that came only from settings silence. This phase covers what it
+leaves, and needs Phase 6's narrowing row type.
 
-- `posture-read.sh`: grant-first rule; skipped-lookup note.
-- `board-lib.sh` `bl_merge_posture`, `land-check.sh`, `land-merge.sh`:
-  remove the seal.
-- The teardown rule for a session's own handed-off workers.
+- `posture-read.sh`: hook text and `defaultMode` not read for a bound step;
+  decider `dispatcher` or exclusion on routes to the escalation target; the
+  `grant lookup skipped:` note on a non-bound, failed, timed-out or
+  unparsable answer.
+- `board-lib.sh` `bl_merge_posture` and its two callers: whatever of the
+  unsealing the session-id pull request leaves.
+- The teardown rule for a session's own handed-off workers, beyond bypass
+  mode.
 - A one-time start-report notice that the grant-first rule is in force.
 - Tests with a fake niwa: each R9 and R10 case, the teardown rule, and niwa
   absent.
@@ -558,7 +577,8 @@ Lands after the session-id unit's changes to `posture-read.sh`.
 
 - `need-check.sh`: held-step refusal, escalation routing, condition
   re-check, comment URL links.
-- `teardown-handoff.sh` and the teardown posture; force-push routing.
+- `teardown-handoff.sh` sealing and refused-teardown routing; force-push
+  routing.
 - Progress table template and `classify_report`: record-backed rows, grant
   resolution back to work; wedged-run way forward.
 - Manager role text.
@@ -576,14 +596,24 @@ Lands after the session-id unit's changes to `posture-read.sh`.
 
 ### Sequencing against the session-id unit
 
-Phase 5 touches `posture-read.sh` (its stricter-of rule, its silent
-`defaultMode` rule, and the new teardown rule) and `bl_merge_posture`. The
-session-id unit (tsukumogami/shirabe#2622, #1744) owns the session-id lookup
-in `posture-read.sh`. Phase 5 starts only after that unit merges. Phase 7's
-teardown pieces (`teardown-handoff.sh`, the comment-link check in
-`need-check.sh`, failure routing) depend on Phase 5's teardown rule, so
-Phase 7 follows Phase 5. Phases 6 and 8 touch none of these files and can run
-beside the session-id unit.
+The session-id unit (tsukumogami/shirabe#2622, #1744) is being fixed on
+shirabe branch `fix/2622-posture-grant-read`. It owns the session-id lookup
+in `posture-read.sh` and already covers part of this design's posture work:
+a bound grant beating settings silence, teardown under bypass mode, and a
+start posture no longer pinned by settings silence alone. The order is:
+
+1. Phase 6 (intake) can start at once; it touches only `state-schema.jq` and
+   the intake text.
+2. Phase 5 starts after the session-id pull request merges and after Phase
+   6, since it reads narrowing rows. It is the only phase that edits
+   `posture-read.sh` or `bl_merge_posture`.
+3. Phase 7 follows Phase 5, because its teardown sealing and routing rely on
+   Phase 5's teardown rule.
+4. Phase 8 (the settled-steps amendment) touches no script and can run at
+   any time.
+
+The niwa phases (1 to 4) touch no shirabe file and run in parallel with all
+of these.
 
 ## Security Considerations
 
@@ -670,6 +700,13 @@ Residual risks:
 - A misleading block can follow record tampering; the gated steps are still
   refused.
 - A reason can hold a secret despite the guide.
+- A lease force push is ungated in a workspace with no `git push` hook. The
+  narrow definition (the pull request's own non-default branch, with a
+  lease) bounds it.
+- Any account that can comment in a scope repository can post the comment
+  link a verdict-only worker is sealed with. The link records a handoff and
+  grants nothing, and the session-id lookup assumes the same user runs the
+  session and niwa.
 
 ## Consequences
 
