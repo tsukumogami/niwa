@@ -709,9 +709,12 @@ A review session has no other observer act, so its file holds only due
 wakes, while the host's `acts` is the one count across every session.
 The pass counts a due act the way the observer counts its own: the act
 goes into `acts` when it begins, and a wake that was sent, confirmed or
-not, adds a `wakes` entry. A review wake the core refuses before
-anything was sent takes its `acts` entry back out under the host lock,
-matched by the exact time it appended, so a refusal that repeats every
+not, adds a `wakes` entry. A review wake the core refuses with nothing
+stopped and nothing sent (`!Stopped && !Sent`, the observer's rule; a
+refusal after the core's stop keeps its act, so stopping a live worker
+always counts) takes its `acts` entry back out under the host lock:
+exactly one entry with the time it appended is removed, since acts
+started in one pass share that time, so a refusal that repeats every
 pass (a settings digest that no longer matches) never reaches
 `HostActs`; the order is the one in data flow step 4. The pass writes the session's file under
 #740's per-session lock, `unstick/<sid>.lock` (added by this work with
@@ -882,8 +885,8 @@ in-flight `due-wake` act clears any existing `PendingWake` (main's
 `recoverLostAct` keeps one unconditionally) unless both checks show no
 delivery, so a crash while a pending wake was being finished, after a
 `copy-started` or `wake-unconfirmed` send, never sends it again. The
-`acts` entry the rebuilt wake leaves out is matched by a time equal to
-`PendingWake.StoppedAt`, which carries the lost act's `InFlight` start
+rebuilt wake leaves out exactly one `acts` entry with a time equal to
+`PendingWake.StoppedAt` (other acts from the same pass share that time), which carries the lost act's `InFlight` start
 (main's `recoverLostAct` clears `InFlight` before it builds the pending
 wake); with none (aged out), nothing is left out. If #786
 persists the kind first, the due path uses its fields.
@@ -903,8 +906,9 @@ notices and its line reads `cant-tell` with `policy-tightened`. That is
 what keeps a woken session under the authority it already had. Because
 these refusals come after `startAct` has appended to `acts` and they
 repeat on every pass while the notice stands, the drain takes the act's
-`acts` entry back out, under `unstick/host.lock` and matched by the
-exact `InFlight` start time it appended (no match removes nothing), for
+`acts` entry back out, under `unstick/host.lock`: exactly one entry
+with the `InFlight` start time it appended is removed (acts started in
+one pass share that time; no match removes nothing), for
 any result with nothing stopped and nothing sent (`!Stopped && !Sent`),
 the same rule the review wake follows. A standing `policy-tightened`,
 saved-options or session-id refusal therefore never fills `HostActs`
@@ -1519,10 +1523,10 @@ and the deferral words in the closed set under Phase 2b.
    `CheckLimits` and the append to `acts`, then both locks released;
    the `woken/<qid>` claims; the retask core, whose continuation checks
    run before anything is sent. A wake the core refuses before anything
-   was sent releases its claims and, under `unstick/host.lock`, removes
-   the `acts` entry it appended, matched by the exact time it wrote
-   (no match removes nothing), so a standing refusal never uses up the
-   host's limit. A sent wake delivers one resume naming every due
+   was sent releases its claims; if nothing was stopped either, it
+   removes, under `unstick/host.lock`, exactly one `acts` entry with the
+   time it wrote (no match removes nothing), so a standing refusal never
+   uses up the host's limit, while a refusal after a stop keeps its act. A sent wake delivers one resume naming every due
    question and confirms the record (a session the staging loop
    continued on this pass has a turn running and is deferred); for a
    dispatched session, writes `notices/<sid>/<qid>.json` (create-only:
