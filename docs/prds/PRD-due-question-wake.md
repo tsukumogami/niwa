@@ -204,7 +204,12 @@ after the two checks a review continuation makes today, and only these:
 the review settings are re-applied and their digest matches the one the
 session was staged with, and the session's sandbox setting is kept. When
 either check fails, the session is not woken and the pass's status names
-the question and the failed check. A pass that continues the session for a
+the question and the failed check. One more case refuses the wake: a
+review session whose last head continuation stopped unconfirmed is held
+for a person until it is dismissed, and is never woken for a due
+question; the status names the question with reason `halted` on each
+pass, and the notice stays until the hold is cleared or the question
+closes. This is a refusal, not one of R14's deferrals. A pass that continues the session for a
 new pull request head doesn't also wake it for a due question: the
 continuation leaves a turn running, which defers the due wake under R14,
 and the first pass after that turn ends delivers it. No pass resumes one
@@ -454,13 +459,24 @@ it. The first four criteria are the feature's evidence, one each.
   within 24 hours has a fourth question come due. That wake is deferred
   with the reason naming the cap, and is delivered on the first pass after
   24 hours have passed since the earliest of the three.
+- [ ] **AC28 (halted review session).** A review session whose last head
+  continuation stopped unconfirmed and is held for a person has a question
+  come due. Each pass leaves it unwoken, writes no wake record, and names
+  the question in status with reason `halted`; once the hold is cleared,
+  the next pass wakes it once.
 
 ## Out of Scope
 
-- **The observer's wake path.** How the observer stops and wakes a
-  dispatched session, its limits, its arming and its prompt rules belong to
-  the session observer's own work. This feature leaves a due notice and
-  relies on that path to act on it.
+- **The observer's wake mechanics.** How the observer stops and wakes a
+  dispatched session, its arming and its prompt rules belong to the
+  session observer's own work and stay out. The observer's due path is
+  required but built by that work, not by this feature: reading the due
+  notice, re-checking the question in koto, claiming the wake and its
+  ledger entry, writing its record line, and keeping a session that holds
+  a due question watched. It is built against the file and field contract
+  the design fixes. AC2, the dispatched half of AC12, AC19's observer
+  record and AC23 can't pass until it lands; the review-session ACs don't
+  depend on it.
 - **Any new resident process or timer.** Due questions ride the scheduled
   pass and the observer's pass that already exist.
 - **Answering the question.** A woken session gets the question back; what

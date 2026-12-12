@@ -333,7 +333,7 @@ A review wake runs `continueReview`'s two checks unchanged (the review
 settings re-applied with a matching digest, the sandbox setting kept) and
 uses a due variant of the continuation prompt: fixed wording plus the
 question identities. Deferral for a review session uses the observer's
-fact sources and reason words.
+fact sources and the closed due-deferral set defined under Phase 2b.
 
 A pass that continues a review session for a new head does so in its
 staging loop, before the due step runs, exactly as today. The staging
@@ -661,7 +661,7 @@ the due step: `timeout`, `koto-error`, `koto-absent`, `koto-too-old`,
 `unreadable`, `cant-be-met`, `holder-gone`, `store-untrusted`,
 `over-cap`, `daily-cap`, `outside-workspace`, `over-horizon`, `disabled`,
 `budget`, `halted`, the read causes `unreachable`, `rate-limited` and `not-visible`,
-and the observer's deferral words.
+and the deferral words in the closed set under Phase 2b.
 
 ### Data Flow
 
@@ -718,16 +718,37 @@ Deliverables:
 ### Phase 2b: Deferral facts shared with the observer
 
 The scheduled pass has to apply the observer's deferral list to review
-sessions, so the fact gathering and reason words move where both can call
-them.
+sessions, so the fact gathering moves where both can call it, and a due
+wake gets its own closed set of reason words.
 
 Deliverables:
-- A function in `internal/observe` (or a small package beside it) that,
-  given a session id, returns the deferral reason or none, using the
-  existing sources and reason words; the observer's `Decide` calls it
-  unchanged in behavior. Called for a review session, it leaves out "the
-  observer isn't allowed to act on this host", which applies only to
-  dispatched sessions, so an unarmed host still wakes its review sessions.
+- A function in `internal/observe`,
+  `DueDeferral(sid string, kind SessionKind, now time.Time) (DecisionReason, bool)`,
+  that gathers the facts from the existing sources and returns the first
+  word of the closed set below that applies, or false when none does. The
+  observer's `Decide` keeps its own table and its behavior; the two share
+  the fact readers, not the table.
+
+The closed deferral set for a due wake, in the order it is checked. These
+are the only reasons a due wake is deferred; every word lands in the
+status `deferred` map and in the observer record's `reason` field.
+
+| R14 condition | Word | New in `internal/observe` |
+|---------------|------|---------------------------|
+| a fact below can't be read | the existing `*-unreadable` word for that fact | no |
+| a person typed within 30 minutes | `person-active` | no |
+| a permission prompt or question dialog is open | `waiting-on-person` | yes |
+| a turn or background task is running, or the staging loop continued the session this pass | `running-turn` | yes |
+| a hold-for-person record exists | `held` | no |
+| the runner's daemon isn't running | `daemon-down` | yes |
+| dispatched only: the observer isn't armed on this host | `not-armed` | yes |
+| 3 due wakes in the last 24 hours | `daily-cap` | yes |
+
+`Decide`'s other rows (`interactive`, `attempts-used`, `daily-limit`,
+`host-limit`, `too-soon`, `nobody-there`) are not due-wake deferrals: a
+session started with `--interactive` is still woken for a question it
+asked to be woken for, and the observer's 6-per-day stuck-session limit
+and the due cap of 3 are counted separately.
 
 ### Phase 3: shirabe raise flag (shirabe repository)
 
@@ -778,7 +799,10 @@ Deliverables:
 
 ### Phase 8: Guide and end-to-end scenarios
 
-Depends on Phases 5 and 6.
+Depends on Phase 5 for the guide and the review-session scenarios, which
+ship first. The dispatched-session scenarios (PRD AC2, AC12's dispatched
+half, AC19's observer record, AC23) wait on Phase 6, the separate
+observer work, and are added when it lands.
 
 Deliverables:
 - `docs/guides/due-questions.md`; `@critical` functional scenarios for the
