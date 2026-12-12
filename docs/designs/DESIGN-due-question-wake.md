@@ -679,8 +679,11 @@ Two caps bound what a session can schedule for itself. The due step
 evaluates at most 10 questions with a due condition per session (oldest
 raised first, by koto's raise time; the
 rest report `over-cap`), counted after dropping questions that already
-have a `woken/` record, so woken questions still open never crowd out
-newer ones, and a session is woken for due questions at most
+have a `woken/` record or a `holder-gone` record, so questions already
+dealt with never crowd out newer ones; for a gone holder, the 90-day
+`holder-gone` naming runs over every open question before the cap is
+applied, so a gone session with more than 10 questions still reaches
+the point where none counts, and a session is woken for due questions at most
 3 times in any 24 hours; a further wake waits with the deferral reason
 `daily-cap`. The count comes from the per-session ledger
 `due/wakes/<sid>.json`: one entry per wake, however many questions it
@@ -1024,6 +1027,11 @@ question closes, so it stays visible without a coordinator.
   work. Review-session wakes ship once the koto, niwa and shirabe pieces
   land; dispatched-session wakes wait on the observer work as well.
 - Holders on another machine aren't covered: the due store is per host.
+- A dispatched session that goes away and loses its marker before any
+  scheduled pass has stamped it is never covered: no `held/` stamp
+  exists to keep the pass reading it, so its questions are never named
+  `holder-gone`. The window is one scheduled interval after the question
+  is raised.
 
 ### Mitigations
 

@@ -332,7 +332,7 @@ Two scheduled passes never run the due step at the same time in one
 workspace: the pass lock that already serializes passes covers it. A pass
 evaluates at most 10 questions with a due condition per session, oldest
 raised first, not counting questions it has already woken the session
-for; the
+for or already reported "holder gone"; the
 rest wait for a later pass and the status counts them as over the cap. A
 workspace can turn the due step off in its configuration, and the status
 then records it as disabled.
