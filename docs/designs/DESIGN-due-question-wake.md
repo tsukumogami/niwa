@@ -419,6 +419,10 @@ the `covered/` stamp (through `DueKeepFacts`):
 - With no stamp written since `due_kept_since`, the session is kept for
   at most 24 hours from `due_kept_since`, the time the scheduled pass
   gets to stamp it. After that the marker drops as today.
+- A `finished` session with a `due-wake` act in flight or an owed
+  `due-wake` `PendingWake` is kept whatever the stamp or job reading
+  says, until that act drains, so a drop never removes
+  `in_flight_identities` or a pending due wake mid-act.
 - Everything else drops as today: a stamp after the finish with
   `holds_due: false`, a stamp older than 24 hours, a job reading of
   `absent` or `unknown`, and every `gone` session. A gone holder can
@@ -556,10 +560,15 @@ and apply the same deferral reasons the observer uses.
 
 Key assumptions:
 
-- The observer's fact sources (the runner's session listing, `state.json`,
-  the transcript tail, the hold record) can be read from the scheduled
-  pass without the observer running; they are reads with no resident
-  state.
+- The observer's stateless fact sources (the runner's session listing,
+  `state.json`, the hold record, the daemon state) can be read from the
+  scheduled pass without the observer running. Classification by
+  transcript growth can't: it needs the watcher's earlier-pass sizes. So
+  the scheduled pass never calls `observe.Classify`; a review session's
+  dialog fact comes from the listing row's waiting field alone (any
+  waiting row is `waiting-on-person`, the conservative reading), and a
+  dispatched session's dialog and running-turn facts come from the
+  watcher's own pass class.
 
 #### Chosen: A due step after staging, one 30-second context, the continuation path for review wakes
 
@@ -828,7 +837,12 @@ persists the kind first, the due path uses its fields.
 one `internal/cli` supplies switches on the request's kind and sends a
 `due-wake` request to `observerDueWake` in `internal/cli/observe_due.go`,
 a sibling of `observerUnstick`, not a branch inside it. The actor is
-unchanged. `observerDueWake` builds a `retaskCaller` with:
+unchanged. `observerDueWake` resolves its view as `observerUnstick`
+does: `resolveRetaskTarget(m.WorkspaceRoot, m.SessionID)`, which applies
+the host's dispatch permission mode, and a refusal with nothing stopped
+or sent when the view's session id differs from the marker's. That is
+what keeps a woken session under the authority it already had. It then
+builds a `retaskCaller` with:
 
 - `Kind: observe`, so the delivery ledger, the question guard and the
   decision lines key on it as they do for the observer's other acts
@@ -1159,8 +1173,10 @@ func CheckLimits(now time.Time, in LimitInput) (DecisionReason, bool)
 // orphanActs is true when #786's DecideOrphan returned act or would-act
 // this pass; ask-owner, leave-alone and the rest give false.
 // owner is #786's OwnerAnswer for this pass (nil: not asked; Failure set:
-// the ask failed or is unconfigured, giving that word as cant-tell and
-// keeping the notices; Open: the open list, intersected with notices).
+// that word, decided by #786's own row through refusalDecision, so
+// question-owner-unconfigured is leave and the answer-* words defer; the
+// notices are kept either way; Open: the open list, intersected with
+// notices).
 // auth is the observe-due-wake authority answer, read at decision time
 // so a refused session gets leave no-authority (or cant-tell
 // authority-unreadable) without startAct ever counting a host act.
@@ -1183,7 +1199,9 @@ type KeepFacts struct { Enabled, Stamped, HoldsDue bool; CheckedAt time.Time; Pr
 // comes from the same jobs-directory reading the scheduled pass uses
 // (Issue 6's three-way reading, or #786's ReadPresence), filled by the
 // same Config.DueKeepFacts call, not from the watcher's own listing.
-func Keep(now time.Time, class Class, keptSince time.Time, f KeepFacts) bool
+// dueActOwed: a due-wake act in flight or an owed due-wake PendingWake on
+// the unstick state; it keeps a finished session until the act drains.
+func Keep(now time.Time, class Class, keptSince time.Time, dueActOwed bool, f KeepFacts) bool
 // Config gains DueNotices func(Marker) ([]string, error) and
 // DueKeepFacts func(Marker) (KeepFacts, error); nil means no due path.
 // The open re-check rides #786's owner seam, extended by the ask this
@@ -1426,8 +1444,11 @@ Deliverables:
   unreadable), returning the first word of the closed set below that
   applies, or false when none does. This follows the existing seam:
   `Decide` is a pure function over facts `internal/cli` gathers. One
-  helper in `internal/cli` gathers those facts for a session id and is
-  called by both the scheduled pass and the observer. `SessionKind`
+  helper in `internal/cli` gathers the stateless facts for a session id
+  and is called by both the scheduled pass and the observer; the dialog
+  and running-turn facts come from the listing row's waiting field for a
+  review session and from the watcher's own pass class for a dispatched
+  one (see Key assumptions under Decision 3). `SessionKind`
   (`dispatched` or `review`) is a new type. The function reads no due
   store and no limit state, so `internal/observe` doesn't import
   `internal/due`; the limits are applied after it by the shared limit
@@ -1737,7 +1758,12 @@ its text; a planted question also sets `holds_due` and so keeps a
 finished autonomous worker's marker alive for as long as the runner
 keeps listing the job, since the stamp is rewritten on every pass and a
 merged or tag condition has no horizon for a holder that is present.
-The guide says this. A further gap: the observer's `told` goes with the
+The guide says this. During an upgrade, an observer process still
+running the old binary rewrites the unstick state from its own struct,
+dropping `told` and the `in_flight_*` fields, and writes `host.json`
+without `host.lock`; the guide tells an operator to restart the
+observer after upgrading niwa, and until then a due wake can be lost or
+the host count can miss one act. A further gap: the observer's `told` goes with the
 unstick state when a marker drops, so a `due-wake` entry the scheduled
 pass hasn't yet copied to `woken/` is lost if the marker drops for a
 reason other than the keep rule (the keep rule holds the marker while
