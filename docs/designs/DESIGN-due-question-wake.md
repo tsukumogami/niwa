@@ -1225,6 +1225,8 @@ func (s Store) MarkReported(qid, reason string, at time.Time) error
 func (s Store) ClearReported(qid string) error      // ENOENT is success
 func (s Store) Cursor() (string, error)
 func (s Store) SetCursor(after string) error
+func (s Store) MarkRan(at time.Time) error           // rewrites ran.json; the due step calls it on complete or timeout
+func (s Store) Ran() (at time.Time, ok bool, err error) // strict read; DueKeepFacts uses it
 
 // internal/observe (on #786's request, record and decision line)
 const KindDueWake = "due-wake"                       // UnstickRequest.Kind, PendingWake.Kind
@@ -1301,8 +1303,11 @@ func Keep(now time.Time, class Class, keptSince time.Time, dueActOwed bool, f Ke
 // and writes due_kept_since only in decide's one write, skipping a held
 // session. startAct takes the session lock with a try-lock: a lock held
 // by a hand-run retask or resume skips that session for the pass with
-// act-pending, so a long retask never stalls the observer. startAct
-// releases both locks before enqueue; the actor's observerDueWake then
+// act-pending, so a long retask never stalls the observer. Writes the
+// pass makes while it holds the session lock (startAct's InFlight
+// write, the drain, due_kept_since) reuse that hold; none takes a
+// second descriptor or a second try-lock. startAct releases both locks
+// before enqueue; the actor's observerDueWake then
 // takes the session lock again with a try-lock and holds it for the
 // retask run, and a lock taken in between by a hand-run command ends the
 // act with leave/act-pending, notices kept, so the one actor never waits.
