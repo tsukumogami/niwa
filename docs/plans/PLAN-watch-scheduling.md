@@ -98,11 +98,17 @@ Install record (`internal/watch`)
 - [ ] An atomic writer (temp file and rename) that creates the file 0600 inside a 0700 `~/.niwa/w-<key>/` directory, and a reader that rejects an unknown schema version and reports a missing file distinctly from a malformed one.
 - [ ] Shared value checks, usable by both this issue's cron recheck and the later install command: a path-valued check (absolute, outside the workspace, owned by the developer or root, not group- or world-writable, after resolving symlinks), an endpoint check (API URLs must be `https` with no user or password; `GH_HOST` a bare host name; proxy URLs with no user or password), and a control-character refusal for any value or path (newline, NUL, other control characters).
 - [ ] A `PATH` entry that fails the path check is dropped by the shared check; any other path-valued variable that fails is reported by name.
-- [ ] The hung-holder threshold takes its interval from the install record when one exists (longer of two intervals and one hour) and stays at one hour when none does.
+- [ ] The hung-holder threshold takes its interval from the install record when one exists (longer of two intervals and one hour) and stays at one hour when none does: the `runWatchOnce` wrapper passes the record's interval to the existing `watch.HungThreshold(interval)` in place of today's 0.
+
+Carried from Issue 1 (in `internal/watch` and `internal/cli/watch.go` as Issue 1 left them)
+- [ ] One sanitizer for outside text: `watch.SanitizeErrorLine` builds on `internal/scrub.StripControls` and also drops Unicode format characters (bidi overrides, zero-width marks) and invalid UTF-8 the way filelock's holder-line cleanup does, keeping only the first-line cut of its own. A test feeds a bidi override, a zero-width mark and an invalid UTF-8 byte and asserts none survive.
+- [ ] `watch.HolderFromLockError` no longer depends on untested filelock wording: either filelock returns a typed error carrying the holder, or a test pins the exact `lock is held by ` text so a reword fails the build.
+- [ ] When the home directory resolves empty with a nil error, the `watch --once` refusal names the empty home directory in plain words instead of wrapping a nil error (no `%!w(<nil>)` in the message); a test asserts the message.
 
 `--scheduled` entry
 - [ ] `niwa watch --once` accepts a documented `--scheduled` flag, and a hand-run pass without it behaves as before, including that it may start a daemon.
-- [ ] With `--scheduled`, the pass takes the pass lock before classifying the directory, keyed on `hostdir.WorkspaceKey` of the working directory, so the lock path needs only HOME. A held lock skips with exit 0 and does not touch the outcome record.
+- [ ] With `--scheduled`, the pass takes the pass lock (`watch.TakePassLock`, `watch.PassLockPath`, as Issue 1 exported them) before classifying the directory, keyed on `hostdir.WorkspaceKey` of the working directory, so the lock path needs only HOME. A held lock skips with exit 0 and does not touch the outcome record. A hand-run pass keeps Issue 1's order (classify, then lock).
+- [ ] The `waiting` outcome uses Issue 1's `OutcomeWaiting` and the record's `Scheduled` field is set true on scheduled passes.
 - [ ] Holding the lock, the pass reads the install record at that key. On a cron record it applies the captured values to its own environment and rechecks each with the shared checks before classification or config loading read anything.
 - [ ] A scheduled pass with no record at that key, or whose recheck fails, writes a `failed` outcome record, names `niwa watch schedule install` as the fix on stderr, and exits 78.
 
