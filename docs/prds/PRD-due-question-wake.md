@@ -11,7 +11,7 @@ goals: |
   A session can attach a due condition to a question it holds, and when the
   condition is met the session is woken once, by the pass that already
   covers it, with the question in front of it. A question that isn't due
-  stays asleep, a question answered first wakes nothing, no session is woken
+  stays asleep, a question closed first wakes nothing, no session is woken
   twice for one question, and no new resident process exists.
 upstream: docs/briefs/BRIEF-due-question-wake.md
 ---
@@ -39,14 +39,15 @@ dies with that session.
 
 niwa already has two passes that run unattended. The scheduled pass runs
 `niwa watch --once` on an OS timer (launchd, a systemd user timer, or
-cron), and can resume a review session it staged, but only when the pull
-request gets a new head. The session observer, `niwa observe run`, watches
-the sessions `niwa dispatch` started and wakes one that's stuck on a
-dialog, but leaves an idle session alone. Neither pass can tell that a
-question a session holds has come due. Work that's meant to close on a
-later production check is what makes this pressing: that check needs a
-held question that wakes its session on time without anyone holding a
-session open.
+cron), every 5 minutes unless the developer chose another interval at
+install, and can resume a review session it staged, but only when the pull
+request gets a new head. The session observer, `niwa observe run`, passes
+every 120 seconds over the sessions `niwa dispatch` started and wakes one
+that's stuck on a dialog, but leaves an idle session alone. Neither pass
+can tell that a question a session holds has come due. Work that's meant
+to close on a later production check is what makes this pressing: that
+check needs a held question that wakes its session on time without anyone
+holding a session open.
 
 ## Goals
 
@@ -56,8 +57,8 @@ session open.
 - When the question comes due, the session holding it is woken once, by
   the pass that already covers that session, and finds the question in
   front of it.
-- A question that isn't due stays asleep, and a question answered or
-  withdrawn before it comes due wakes nothing.
+- A question that isn't due stays asleep, and a question answered, settled
+  or withdrawn before it comes due wakes nothing.
 - No session is woken twice for one question, and no new resident process
   or in-session timer is needed.
 
@@ -78,194 +79,281 @@ session open.
 3. **A question that isn't due stays asleep.** As the same developer, I
    want a question due tomorrow to leave its session idle through tonight's
    passes, so that a session is never woken early.
-4. **A question answered early never wakes.** As a coordinator who answers
+4. **A question closed early never wakes.** As a coordinator who answers
    a worker's held question before its due time, I want nothing to wake
    for it when the time passes, so that a closed question costs nothing.
 5. **A wake that can't happen yet waits.** As a developer typing in a
    session when its question comes due, I want the wake held until I've
    stepped away, so that niwa never interrupts a person.
+6. **A condition that can't be met is visible.** As a reviewer whose
+   session set a question to come due when a pull request merges, I want
+   to see in `niwa watch status` that the pull request was closed without
+   merging, so that I know the question will never wake on its own.
 
 ## Requirements
 
 ### Declaring a due condition
 
 **R1. A due condition on a held question.** A session raising a question
-can attach exactly one due condition to it. The condition is kept with the
+can attach at most one due condition to it. The condition is kept with the
 question's own record in koto, and koto's listing of open questions shows
-it. A question with no due condition behaves exactly as today.
+it. A question raised with no due condition behaves exactly as today.
 
 **R2. A closed set of condition kinds.** A due condition is one of three
 kinds, and nothing else:
-- **time**: a UTC time, to the minute.
-- **merged**: a named pull request, given as owner, repository and number,
-  has merged.
-- **tag**: a named tag exists in a named repository.
+- **time**: a UTC time, to the minute. It is met when a pass's clock reads
+  that minute or later. A time already past when the question is raised is
+  accepted and is met on the first pass.
+- **merged**: a pull request named by owner, repository and number. It is
+  met when GitHub reports that pull request merged.
+- **tag**: a tag name in a repository named by owner and repository. It is
+  met when GitHub reports a tag of that name in that repository, of any
+  tag type.
 
-**R3. Strict parsing.** A condition that isn't exactly one of the three
-kinds, or that carries free text, a URL, a command, or a repository outside
-the workspace's configured repositories, is refused when the question is
-raised, with an error naming the condition and the reason. A refused
-condition records no question.
+A condition is read fresh on every pass until its question is woken or
+closed; nothing remembers a condition as met between passes.
+
+**R3. Strict parsing.** A condition is refused when the question is raised
+if it isn't exactly one of the three kinds, if it carries text beyond the
+kind's own fields, a URL or a command, or if it names a repository outside
+the workspace's configured repositories. The error names the condition and
+which of those reasons applies, and no question is recorded.
 
 ### Deciding that a question is due
 
 **R4. Due means open and met.** A question comes due when its condition is
-met and the question is still open: not answered, settled or withdrawn.
-A question that is closed before its condition is met never comes due.
+met and the question is still open, meaning koto records no answer,
+settlement or withdrawal for it. A question closed before its condition is
+met never comes due.
 
-**R5. Evaluated on the scheduled pass.** The scheduled `niwa watch --once`
+**R5. Finding the holder.** The session that holds a question is the agent
+session whose koto anchor the raising koto session belongs to. niwa finds
+the open questions of a session through a koto command, keyed by the agent
+session id niwa already records for that session (in a review session's
+staged record, or a dispatched session's watched marker), and never by
+reading koto's store directly.
+
+**R6. Evaluated on the scheduled pass.** The scheduled `niwa watch --once`
 pass evaluates due conditions, for questions held by the review sessions it
-staged and by sessions `niwa dispatch` started in that workspace. Each
-condition is read with the access the pass already has: the clock for a
-time condition, and the GitHub token the pass already uses for a merged or
-tag condition.
+staged in that workspace and by the dispatched sessions whose watched
+markers name that workspace. A time condition is read from the clock, and
+a merged or tag condition with the GitHub token the pass already uses; no
+new credential is configured.
 
-**R6. Unreadable is not due.** A condition the pass can't read (GitHub
-unreachable, a rate limit, a repository it can't see) counts as not due on
-that pass, is recorded in the pass's status, and is read again on the next
-pass.
+**R7. Unreadable is not due.** A condition the pass can't read on a pass
+(GitHub unreachable, a rate limit, a repository the token can't see) is
+not due on that pass, is named in that pass's status with the reason, and
+is read again on the next pass.
+
+**R8. Can't be met.** A merged condition whose pull request GitHub reports
+closed without merging is not due. The pass names it in its status once as
+"can't be met" and the question stays open with whoever it is addressed
+to. If the pull request is reopened and later merges, the condition is met
+on the next pass after that.
 
 ### Waking the session that holds it
 
-**R7. Review sessions wake from the scheduled pass.** When a question held
+**R9. Review sessions wake from the scheduled pass.** When a question held
 by a review session that `niwa watch --once` staged comes due, the same
-scheduled pass wakes that session in place, under the same session id and
-the same containment a review continuation runs under today, with a fixed
-prompt that names the question's identity.
+scheduled pass wakes that session in place, under the same session id,
+after the same checks a review continuation makes today: the review
+settings re-applied and their digest matched, and the session's sandbox
+setting kept.
 
-**R8. Dispatched sessions wake only through the observer.** The scheduled
+**R10. Dispatched sessions wake only through the observer.** The scheduled
 pass never wakes a session `niwa dispatch` started. When such a session's
 question comes due, the pass leaves a due notice for that session, naming
-only the session and the question's identity, and the session observer's
-pass reads it and wakes the session through its own wake path, the single
-wake path for dispatched sessions.
+only the session and the question's identity. The observer's next pass
+reads the notice and wakes the session through its own wake path, the
+single wake path for dispatched sessions. A notice stays until the
+observer delivers that wake or the question closes, and the pass removes a
+notice whose question has closed.
 
-**R9. Once per question.** Each question that comes due wakes its session
-at most once, whichever path wakes it. A wake is recorded against the
-question's identity before it is delivered, and a question with a recorded
-wake is never woken again by either pass.
+**R11. Once per question.** Each question that comes due wakes its session
+at most once, whichever path wakes it. Whoever wakes the session (the
+scheduled pass for a review session, the observer for a dispatched one)
+records the wake against the question's identity before delivering it, and
+a question with a recorded wake is never woken again by either pass.
 
-**R10. The question in front of the session.** The prompt a woken session
-receives names the question's identity and says it has come due. It
-carries no text read from the question record, a pull request, or anything
-else the session or a third party wrote.
+**R12. One wake for several questions.** When more than one question held
+by the same session comes due on the same pass, the session gets one wake
+that names every one of those questions, and each question gets its own
+wake record.
 
-**R11. Deferred, not dropped.** When the session can't be woken on this
-pass (a person active in it, a dialog standing, a background task running,
-a hold for a person on it, the runner's daemon down, or, for a dispatched
-session, the observer not allowed to act on this host), the wake waits for
-a later pass and is not recorded as delivered. The reason shows in the
-pass's status or the observer's record.
+**R13. The question in front of the session.** The prompt a woken session
+receives is fixed wording plus the identities of the questions that came
+due. It carries no text read from a question record, a pull request, a tag,
+or anything else a session or a third party wrote.
 
-**R12. Holder gone.** When the session holding a due question no longer
-exists, nothing is woken. The question stays open with its recipient, and
-the pass records once that its holder is gone.
+**R14. Deferred, not dropped.** A wake waits for a later pass, and is not
+recorded as delivered, when any of these holds for the session at that
+pass:
+- a person typed in it within the last 30 minutes;
+- it is standing on a permission prompt or a question dialog;
+- a turn or a background task is still running in it;
+- it holds a hold-for-person record;
+- the runner's daemon isn't running;
+- for a dispatched session only, the observer isn't allowed to act on this
+  host.
 
-**R13. No new session records.** Waking a review session writes no session
-mapping and no dispatch marker, and starts no session outside
-`niwa dispatch` and `niwa watch --once`.
+The list is closed. The scheduled pass checks it for a review session and
+the observer checks it for a dispatched session, and the reason shows in
+the pass's status or the observer's record.
+
+**R15. Holder gone.** When the session holding a due question no longer
+exists (its instance was removed, or the runner no longer lists it),
+nothing is woken. The question stays open with whoever koto has it
+addressed to, and the pass's status names the question as "holder gone" on
+the first pass that finds it and not again.
+
+**R16. No new session records or processes.** Waking a session for a due
+question starts no new session: the woken session keeps its session id. It
+writes no session mapping and no dispatch marker.
 
 ### Carrying on after the wake
 
-**R14. A waiting shirabe run carries on.** A shirabe run that ended waiting
-on a question carries on through its own entry point once that question
-comes due, the same way it carries on when the question is answered. The
-due signal is distinct from an answer: it reaches the run as "due", and
-records no answer on the asker's behalf.
+**R17. A waiting shirabe run carries on.** A `/scope` or `/work-on` run
+that ended waiting on a question carries on when that question comes due,
+the same way it carries on when the question is answered: re-invoking its
+entry point continues the run past the wait instead of refusing while the
+question is open. The question reaches the run marked as due, not
+answered, and no answer is recorded on anyone's behalf.
 
 ### Visibility
 
-**R15. Readable record.** `niwa watch status` shows, for the last pass, how
-many due questions it found, how many sessions it woke, how many wakes it
-deferred and why, and how many due notices it left for the observer. The
-observer's record shows each wake it delivered for a due question with the
-question's identity.
+**R18. Readable record.** `niwa watch status` shows, for the last pass,
+the number of due questions it found, sessions it woke, wakes it deferred
+with each reason, due notices it left for the observer, conditions it
+couldn't read, conditions that can't be met, and holders gone. The
+observer's record shows each wake it delivered for a due question, with
+the question's identity.
 
 ### Non-functional
 
-**R16. No resident process.** The feature adds no resident process and no
+**R19. No resident process.** The feature adds no resident process and no
 timer inside a session. Between scheduled passes, the only niwa process
 running is the session observer, as before.
 
-**R17. Timeliness.** A review session is woken within one scheduled
-interval of its question coming due, and a dispatched session within one
-scheduled interval plus one observer interval, absent a deferral under R11.
+**R20. Timeliness.** Absent a deferral under R14, a review session is woken
+by the first scheduled pass that starts at or after its question comes due,
+and a dispatched session by the first observer pass that starts after the
+scheduled pass that left its due notice.
 
-**R18. Bounded cost.** Reading open questions and their conditions fits the
-pass's existing time budget. A slow or failing koto read skips the due step
-for that pass and records why; it never fails the pass or delays its
-review staging.
+**R21. Bounded cost.** The due step takes at most 30 seconds of a pass. A
+koto read that fails or doesn't return in time ends the due step for that
+pass, which the pass's status records; the pass still completes its review
+staging with the outcome it would have had without the due step.
 
-**R19. Works with koto absent.** On a host without koto, or with a koto too
-old to record due conditions, the due step does nothing, and both passes
-behave as they do today.
+**R22. Works without a capable koto.** On a host without koto, or with a
+koto that can't record due conditions, the due step does nothing beyond
+recording that it was skipped and why, and both passes behave as they do
+today.
 
 ## Acceptance Criteria
 
-The first four criteria are the feature's evidence, one each.
+In each criterion, "a session raises a question due at T" means the tester
+has that session run `shirabe question raise` with a due condition. The
+first four criteria are the feature's evidence, one each.
 
-- [ ] **AC1 (review session woken by the scheduled pass).** A reviewer has
-  a review session that `niwa watch --once` staged set a question to come
-  due at a time two minutes ahead, runs nothing, and after the first
-  scheduled pass past that time finds the same session (same session id)
-  resumed with a prompt naming that question's identity.
-- [ ] **AC2 (dispatched session woken once, by the observer).** A reviewer
-  has a session `niwa dispatch` started set a question to come due at a
-  time two minutes ahead. After the next scheduled pass and observer pass
-  past that time, the observer's record shows one wake for that question's
-  identity, the session is resumed with a prompt naming it, the scheduled
-  pass's log shows a due notice and no wake of its own, and after three
-  more passes of each there is still exactly one wake recorded for that
+- [ ] **AC1 (review session woken by the scheduled pass).** A review
+  session that `niwa watch --once` staged raises a question with a time
+  condition two minutes ahead. The tester runs nothing else. The first
+  scheduled pass that starts after that time resumes the same session (same
+  session id), with a prompt naming that question's identity.
+- [ ] **AC2 (dispatched session woken once, by the observer).** A session
+  `niwa dispatch` started, whose process is still alive and idle, raises a
+  question with a time condition two minutes ahead. After the first
+  scheduled pass past that time and the observer pass that follows it, the
+  observer's record shows one wake for that question's identity, the
+  session is resumed with a prompt naming it, and the scheduled pass's
+  status shows one due notice and no wake of its own. After three more
+  passes of each, there is still exactly one wake recorded for that
   question.
-- [ ] **AC3 (not due stays asleep).** A reviewer sets a question to come
-  due one day ahead, lets a scheduled pass and an observer pass run, and
-  finds the session idle, not woken, with no wake and no due notice
-  recorded for the question.
-- [ ] **AC4 (answered early wakes nothing).** A reviewer sets a question to
-  come due two minutes ahead, answers it before then, and after the first
-  passes past that time finds no wake, no due notice and no deferral
-  recorded for it.
-- [ ] **AC5 (merged condition).** A question set to come due when a named
-  pull request merges stays asleep while the pull request is open, and its
-  session is woken by the first pass after it merges.
-- [ ] **AC6 (tag condition).** A question set to come due when a named tag
-  exists stays asleep until the tag is pushed, and its session is woken by
-  the first pass after that.
-- [ ] **AC7 (refused conditions).** Raising a question with a condition
-  outside the three kinds, with free text or a URL in it, or naming a
-  repository outside the workspace, fails with an error naming the reason,
-  and no question is recorded.
-- [ ] **AC8 (unreadable condition).** With GitHub unreachable during a
-  pass, a merged condition is not treated as due, the pass's status names
-  the unreadable condition, and the session is woken by the first pass
-  after GitHub is reachable and the pull request has merged.
-- [ ] **AC9 (deferral).** A question comes due while a person typed in its
-  session within the last few minutes. The pass records a deferral with
-  that reason and no wake; once the person has been idle past the
-  patience window, a later pass wakes the session once.
-- [ ] **AC10 (holder gone).** A question comes due after its session's
-  instance was removed. No session is woken, the question is still open
-  for its recipient, and the pass records "holder gone" once across
-  repeated passes.
-- [ ] **AC11 (no new session records).** After a review session is woken
-  for a due question, its workspace has no new session mapping and no new
-  dispatch marker.
-- [ ] **AC12 (fixed prompt).** A question whose text and pull request
-  carry an instruction-like string produces a wake prompt that contains
-  neither, only the fixed wording and the question's identity.
-- [ ] **AC13 (shirabe run carries on).** A `/scope` or `/work-on` run that
-  ended waiting on a question with a due condition carries on past the
-  wait when its session is woken for that question, without an answer
-  being recorded, and the question's record still shows no answer.
-- [ ] **AC14 (status).** After a pass that woke one review session,
-  deferred one wake and left one due notice, `niwa watch status` reports
-  those three counts and the deferral's reason.
-- [ ] **AC15 (no resident process).** With scheduling installed and a due
+- [ ] **AC3 (not due stays asleep).** A session raises a question with a
+  time condition one day ahead. After a scheduled pass and an observer
+  pass, the session is not woken, and no wake and no due notice exist for
+  the question.
+- [ ] **AC4 (closed early wakes nothing).** Three sessions each raise a
+  question due two minutes ahead; before then the tester answers the first,
+  settles the second and withdraws the third. After the first passes past
+  that time, none of the three sessions is woken, and no wake, due notice
+  or deferral exists for any of the three questions.
+- [ ] **AC5 (listing and no-condition).** After a session raises a question
+  with a due condition, koto's open-question listing for that session shows
+  the condition. A question raised with no condition shows none, and no
+  pass ever wakes its session for it.
+- [ ] **AC6 (merged condition, review session).** A review session raises
+  a question due when a named pull request merges. Passes while the pull
+  request is open leave the session asleep, and the first scheduled pass
+  after it merges wakes the session.
+- [ ] **AC7 (tag condition, review session).** A review session raises a
+  question due when a named tag exists. Passes before the tag is pushed
+  leave the session asleep, and the first scheduled pass after it is
+  pushed wakes the session.
+- [ ] **AC8 (time in the past).** A session raises a question with a time
+  condition one hour in the past. The first scheduled pass treats it as
+  due.
+- [ ] **AC9 (refused conditions).** Raising a question fails, recording no
+  question, for each of: a fourth kind (`release`), a time with text after
+  the minute, a merged condition given as a URL, a condition containing a
+  shell command, and a merged condition naming a repository not in the
+  workspace. Each error names the reason.
+- [ ] **AC10 (unreadable condition).** For each of GitHub unreachable,
+  GitHub answering with a rate-limit error, and a repository the token
+  can't see, a pass leaves a merged condition not due and its status names
+  the condition and the reason. Once the read succeeds and the pull
+  request has merged, the next pass treats it as due.
+- [ ] **AC11 (can't be met).** A pull request named by a merged condition
+  is closed without merging. The next pass's status names the condition
+  "can't be met", later passes don't repeat it, and the session is not
+  woken.
+- [ ] **AC12 (deferral reasons).** For each reason in R14, a session whose
+  question has come due is put in that state before the pass. The pass (or
+  the observer, for a dispatched session) records a deferral naming that
+  reason and wakes nothing. Once the state clears (for a person, 30
+  minutes after their last input), a later pass wakes the session once.
+- [ ] **AC13 (holder gone).** A question comes due after its session's
+  instance was removed. No session is woken, koto still reports the
+  question open, and the pass's status names it "holder gone" on the first
+  pass and not on the two passes after.
+- [ ] **AC14 (several questions, one wake).** A session raises two
+  questions with the same time condition. The pass that finds them due
+  wakes the session once, with a prompt naming both identities, and two
+  wake records exist.
+- [ ] **AC15 (no double wake on a crash or a race).** A scheduled pass is
+  killed after it records a review session's wake and before it delivers
+  it. The next pass doesn't wake the session for that question. Separately,
+  two scheduled passes started at the same moment wake the session at most
+  once between them.
+- [ ] **AC16 (no new session).** After a session is woken for a due
+  question, the runner's session list holds no new session id, and the
+  workspace has no new session mapping and no new dispatch marker.
+- [ ] **AC17 (fixed prompt).** A question whose text, and whose pull
+  request's title and body, contain an instruction-like string produces a
+  wake prompt that contains none of that text, only the fixed wording and
+  the question's identity.
+- [ ] **AC18 (shirabe run carries on).** A `/scope` run and a `/work-on`
+  run each end waiting on a question with a time condition two minutes
+  ahead. Before the time, re-invoking each refuses with the question still
+  open. After the question comes due, re-invoking each continues past the
+  wait, the run is told the question is due, and koto's record of the
+  question shows no answer.
+- [ ] **AC19 (status).** After a pass that found three due questions, woke
+  one review session, deferred one wake and left one due notice,
+  `niwa watch status` reports those counts and the deferral's reason, and
+  the observer's record has an entry naming the notice's question when it
+  delivers that wake.
+- [ ] **AC20 (no resident process).** With scheduling installed and a due
   question pending, listing the host's processes between passes shows no
   niwa process other than `niwa observe run`.
-- [ ] **AC16 (koto absent).** On a host without koto, a scheduled pass
-  completes with the same outcome it has today and records that the due
-  step was skipped.
+- [ ] **AC21 (slow koto).** With koto made to hang on its question
+  listing, a scheduled pass ends its due step after 30 seconds, records
+  that in its status, and still stages a review for a newly requested pull
+  request in that same pass.
+- [ ] **AC22 (koto absent or too old).** On a host without koto, and on a
+  host with a koto release that can't record due conditions, a scheduled
+  pass completes with the outcome it has today and its status records that
+  the due step was skipped and why.
 
 ## Out of Scope
 
@@ -297,12 +385,15 @@ The first four criteria are the feature's evidence, one each.
   finished (its process ended after a clean turn) or gone, so a dispatched
   session that holds a due question needs to stay in, or return to, the
   watched set until the question closes. That is a change to the observer,
-  which belongs to the session observer's work. Until it lands, AC2 passes
-  only for a session whose process is still alive and idle.
+  which belongs to the session observer's work. Until it lands, AC2 holds
+  only for a session whose process is still alive and idle, as AC2 states.
+- **A crash can lose a wake.** Because a wake is recorded before it's
+  delivered (R11), a pass killed between the two never delivers that wake.
+  The record shows the wake as started and not confirmed, so a person can
+  see it, but nothing retries it.
 - **Up to one interval late.** A question is woken on the first pass after
   it comes due, so a time condition can fire up to one scheduled interval
-  (five minutes by default) late, plus the observer's interval for a
-  dispatched session.
+  late, plus the observer's interval for a dispatched session.
 - **Scheduling must be installed.** On a host where `niwa watch schedule`
   isn't installed, nothing evaluates due conditions; a person running
   `niwa watch --once` by hand gets the same evaluation.
@@ -345,6 +436,13 @@ mid-wake can lose a wake but never repeat one. Alternatives: record after
 delivery, which risks a second wake after a crash; reuse the existing
 delivery ledger, which keeps no question identity and holds only recent
 entries.
+
+**The deferral list is the observer's.** Decided: the reasons a wake waits
+(R14) are the ones the observer already uses for leaving a session alone,
+including its 30-minute window after a person's input, and the scheduled
+pass applies the same list to review sessions. A second, different list
+for review sessions would make the same session state wake through one path
+and wait through the other.
 
 ## Downstream Artifacts
 
