@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   A session that has to come back to a question later, once a time passes
   or some evidence exists, can't ask to be woken when that happens. The
@@ -23,7 +23,7 @@ motivating_context: |
 
 ## Status
 
-Draft
+Accepted
 
 Framing only. The downstream PRD settles how a due condition is declared
 and how the observer's pass learns that a dispatched session's question
