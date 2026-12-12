@@ -72,8 +72,8 @@ person never knew it was there.
 
 - As a developer who started a background session by hand with its remote
   connection off and went to lunch, I want a message on my phone naming the
-  session and the Bash command it wants to run within a few minutes of it
-  stopping, and reminders while it waits, so that I can come back and
+  session and the Bash command it wants to run within 3 minutes of the
+  watcher recording it as waiting, and reminders while it waits, so that I can come back and
   approve it instead of finding it stalled at the end of the day.
 - As a workspace owner whose coordinator's merge seat lands pull requests
   while I'm out, I want a message naming the merge seat and the question it
@@ -94,12 +94,21 @@ person never knew it was there.
 
 ## Requirements
 
+Terms used below. A **pass** is one run of the watcher over the runner's
+listing; passes start every 2 minutes. A **route** is the configured way
+alerts leave the host. A **wait** is one stretch of time a session spends in
+one of the two dialog classes on one prompt or question; R12 says when one
+wait ends and another starts.
+
 ### Which sessions and which waits
 
-- **R1. Every listed session.** The watcher considers every session the
-  runner's session listing shows on the host, whether or not `niwa dispatch`
-  started it and whatever its authority: dispatched workers, the merge seat,
-  a person's own background sessions, supervised and strict sessions.
+- **R1. Every listed session.** On a host with a route configured, the
+  watcher considers every session the runner's session listing shows,
+  whether or not `niwa dispatch` started it and whatever its authority:
+  dispatched workers, the merge seat, a person's own background sessions,
+  supervised and strict sessions. A session the listing holds more than one
+  row for is classed as the watcher classes it today (can't tell), and so
+  triggers no alert.
 - **R2. The two dialog classes alone trigger an alert.** A session triggers
   an alert only when the watcher records it as "waiting on a permission
   prompt" or "waiting on a question dialog", the classes the watcher already
@@ -109,180 +118,240 @@ person never knew it was there.
   whose class is not one of the two.
 - **R3. One classifier.** Sessions niwa didn't dispatch are classified by the
   same rules, from the same sources, as dispatched ones. No second classifier
-  and no class used only for them is added.
-- **R4. Undispatched waits are recorded.** The watcher writes session lines
-  for sessions niwa didn't dispatch while the listing shows a live process
-  for them, marked `watched: false` as the record's existing field allows.
-  These lines feed the alert and `niwa observe log`; they count toward no
-  stop in `niwa observe summary` and toward none of its accuracy conditions.
-  This supersedes, for these sessions, the session-watcher accuracy PRD's
-  R5 and R6, which removed them.
-- **R5. Never acted on.** The watcher never stops, wakes, retasks or writes
-  any state for a session niwa didn't dispatch. Its acting path, its limits
-  and its decision lines stay as they are, for dispatched sessions only. The
-  alert itself never acts on any session.
+  and no class used only for them is added; the class table `niwa observe
+  --help` prints is unchanged.
+- **R4. Undispatched waits are recorded.** On a host with a route
+  configured, the watcher writes session lines for each session niwa didn't
+  dispatch while the listing shows a live process for it, under the same
+  rule as dispatched sessions (a line when its class, reason or deciding
+  source values change, and one on the watcher's first pass), marked
+  `watched: false`. A listed session with no live process gets no line.
+  These lines count toward no stop in `niwa observe summary` and toward none
+  of its accuracy conditions. This supersedes, for these sessions on such
+  hosts, the session-watcher accuracy PRD's R5 and R6, which removed them.
+- **R5. Never acted on.** The watcher never stops, wakes or retasks a session
+  niwa didn't dispatch, writes no decision line for it, and keeps no acting
+  state for it (the per-session state its acting path keeps for dispatched
+  sessions). Its acting path, limits and decision lines stay as they are, for
+  dispatched sessions only. The alert itself never acts on any session.
 
 ### The alert
 
-- **R6. What an alert says.** Each alert names the session and what it waits
-  on. The session is named by a label the person can recognise (the name it
-  was launched with when it has one, otherwise its working directory's last
-  element) together with its short session id and the host's name. What it
-  waits on is, for a permission prompt, the tool and the command or call it
-  wants to run, and for a question dialog, the question it asks. When the
-  watcher can't read what the session waits on, the alert names the kind of
-  wait (permission prompt or question dialog) and says the detail couldn't
-  be read.
-- **R7. Bounded, cleaned detail.** Text taken from the session (its name, the
-  command, the question) is cut to a fixed maximum length and has control
-  characters removed, and recognisable secrets in a command are replaced
-  before it leaves the host. A setting lets the operator withhold that text
-  entirely, so alerts carry only the session's label and the kind of wait.
-  The text goes only into the outbound alert: it is never written to the
+- **R6. What an alert says.** Each alert carries:
+  - the session's label: the name the session was launched with when the
+    listing gives one, otherwise the last element of its working directory,
+    otherwise the word `unnamed`;
+  - the first 8 characters of its session id, and the host's name;
+  - the kind of wait, "permission prompt" or "question dialog";
+  - for a permission prompt, the tool and the command or call it wants to
+    run (for Bash, the command line); for a question dialog, the question it
+    asks.
+
+  When the watcher can't read what the session waits on, the alert carries
+  the kind of wait and the words "detail unreadable" in place of the last
+  item.
+- **R7. Bounded, cleaned detail.** Text taken from the session (its label,
+  the command or call, the question) has control characters removed, and is
+  cut to 64 characters for the label and 200 for each other item, with a
+  mark showing it was cut. Before a command or call leaves the host, any
+  value of a `KEY=value` or `--flag value` pair whose name contains `TOKEN`,
+  `SECRET`, `PASSWORD`, `PASSWD` or `KEY` (any case), any `Authorization:`
+  header value, and any unbroken run of 32 or more letters, digits, `-`, `_`,
+  `+`, `/` or `=` is replaced with `[redacted]`. A route setting withholds the
+  session's text altogether, so an alert carries only the label's short id,
+  the host and the kind of wait. None of this text is written to the
   watcher's record or log.
 - **R8. First alert within the set time.** The first alert for a wait is sent
   no later than 3 minutes after the watcher writes the session line that
   first records the session in one of the two dialog classes.
-- **R9. Repeats while the wait stands.** While the watcher keeps recording the
-  same wait, the alert repeats every 15 minutes, measured from the previous
-  alert for that wait, with no limit on the number of repeats.
+- **R9. Repeats while the wait stands.** While the wait stands, a repeat is
+  due 15 minutes after the previous alert for that wait and is sent on the
+  first pass at or after that time, so no later than one pass (2 minutes)
+  after it is due. There is no limit on the number of repeats.
 - **R10. Clearing.** A wait clears on the first pass that records the session
-  in any class other than the two dialog classes and can't tell, or that no
-  longer finds a live process for it in the listing. Once cleared, no further
-  repeat is sent for it, and one short message says the wait cleared, but
-  only when at least one alert for that wait was sent.
+  in any class other than the two dialog classes and can't tell, or that
+  finds no live process for the session in a listing it could read. Once a
+  wait clears, no further repeat is sent for it. If at least one alert was
+  sent for it, one message saying the wait cleared is sent, within R8's
+  bound measured from the clearing pass; if none was, nothing is sent.
 - **R11. Can't tell doesn't clear.** A pass that records the session as can't
   tell, or a pass whose listing couldn't be read, neither clears the wait nor
-  restarts its repeat clock. Repeats due during such passes are held until the
-  next pass that records the wait again.
-- **R12. A new wait is a new alert.** A session that moves from one dialog
-  class to the other, or from one prompt or question to a different one,
-  starts a new wait: the old one clears (R10's message is not sent for a wait
-  that a new wait replaced) and the new one gets its own first alert.
-- **R13. Restart safe.** A watcher that restarts doesn't send a second first
-  alert for a wait it already alerted on, and keeps the repeat clock from
-  where it was.
+  restarts its repeat clock. A repeat that falls due during such passes is
+  sent on the next pass that records the wait again.
+- **R12. Telling waits apart.** A wait is identified by the session, the
+  dialog class, and the pending call the session waits on when the watcher
+  can read it (its call id, never its text). A pass that records the same
+  session in a dialog class with a different identity ends the old wait and
+  starts a new one: the new one gets its own first alert, and no cleared
+  message is sent for the old one.
+- **R13. Restart safe.** The watcher keeps, across its own restarts, each
+  open wait's identity and the time of its latest alert, for dispatched and
+  undispatched sessions alike, and nothing of the session's text. A
+  restarted watcher sends no second first alert for a wait it already
+  alerted on, keeps that wait's repeat clock, and sends no cleared message
+  for a wait it had already reported cleared.
 
 ### The route
 
-- **R14. Reaches a person away from the host.** Alerts travel over a route
-  that reaches a person who is not at the host, such as a push notification
-  to a phone. A route that only shows something on the host's own screen
-  doesn't meet this.
+- **R14. Reaches a person away from the host.** The route niwa documents and
+  supports out of the box delivers alerts as push notifications to a phone
+  app over the internet. A route that only shows something on the host's own
+  screen doesn't meet this.
 - **R15. Independent of the waiting session.** Delivery depends on nothing in
   the waiting session: not its remote connection, not its process, not any
-  tool or hook running inside it. The watcher sends the alert itself.
+  tool, hook or server running inside it. The watcher sends the alert
+  itself.
 - **R16. Off until configured.** Alerting is off on a host until its operator
-  configures a route. With no route configured, the watcher behaves as it
-  does today apart from R4.
+  configures a route. With no route configured, the watcher's start, exit,
+  record and outbound traffic are exactly what they are today: R1, R4, R20
+  and R21 don't apply.
 - **R17. No credentials created.** niwa creates no account and no credential
   for a route. A route that needs a credential reads it from a place the
-  operator put it, and when it is missing the configuring command and the
-  watcher's log say so by name, without printing any credential.
+  operator put it. When it is missing, the configuring command refuses and
+  names the missing credential and where niwa looks for it; when it goes
+  missing later, the watcher's log says so once by the same name. Neither
+  prints a credential value.
 - **R18. A broken route changes nothing else.** When an alert can't be
-  delivered (the host is offline, the service refuses or times out), the
-  watcher's pass goes on unaffected, the record still holds the wait, nothing
-  approves, answers or acts in the person's place, and the watcher tries
-  again no later than the next pass. A delivery fault is written to the
-  watcher's log once per kind of fault, not once per pass.
+  delivered (the host is offline, the service refuses, times out, or its
+  credential is missing), the record still holds the wait, nothing approves,
+  answers or acts in the person's place, and the watcher tries again on each
+  later pass until it delivers or the wait clears. A delivery fault is
+  written to the watcher's log once per kind of fault (unreachable, refused,
+  timed out, credential missing) per watcher lifetime, not once per pass.
 - **R19. Test send.** The operator can send one test alert over the
-  configured route from the command line and see whether it was delivered.
+  configured route from the command line and is told whether it was
+  delivered and, when it wasn't, which kind of fault stopped it.
 
 ### When the watcher runs
 
-- **R20. Runs with no dispatched session.** On a host with alerting
+- **R20. Runs with no dispatched session.** On a host with a route
   configured, the watcher runs whether or not any dispatched session exists,
   and doesn't exit when the last dispatched session goes.
-- **R21. Started without a dispatch.** Configuring alerting starts the
-  watcher, and any niwa command that finds alerting configured and no watcher
+- **R21. Started without a dispatch.** Configuring a route starts the
+  watcher, and any niwa command that finds a route configured and no watcher
   running starts it, as today's restart check does for a host with a
-  dispatched session. A host with no route configured keeps today's start
-  and exit rules.
+  dispatched session. Removing the route puts the host back on today's start
+  and exit rules: the watcher exits after the first pass that leaves no
+  dispatched session.
 
 ### Non-functional
 
 - **R22. Pass time.** Sending alerts never delays a pass by more than 10
-  seconds in total, however many alerts are due or however the route fails.
+  seconds in total, however many alerts are due and however the route fails.
+  An alert not sent within that time is sent on a later pass, still within
+  R8's bound when the route is working.
 - **R23. Cost of the restart check.** On a host with no route configured and
   no dispatched session, the check every niwa command makes stays one
-  directory read and opens no file beyond it.
+  directory read and opens no file.
 
 ## Acceptance Criteria
 
-- [ ] (R1, R4, R6, R8, R15) In a session niwa didn't dispatch, with its
-      remote connection off, a Bash command left waiting at its permission
-      prompt produces an alert over the configured route naming the session's
-      label and short id and the Bash command, sent no later than 3 minutes
-      after the watcher's record holds that session's first
-      "waiting on a permission prompt" line, and the record's line for it
+The criteria are checked with the watcher's clock and the route replaced by
+test doubles where they say so; "a test route" is one that records every
+alert it receives.
+
+- [ ] (R1, R4, R6, R8, R15) In a session niwa didn't dispatch, launched with
+      a name, its remote connection off and no hooks or MCP servers, a Bash
+      command left at its permission prompt produces an alert on the test
+      route carrying the session's name, the first 8 characters of its
+      session id, the host's name, "permission prompt", the tool `Bash` and
+      the command, sent no later than 3 minutes after the record's first
+      "waiting on a permission prompt" line for that session, and that line
       reads `watched: false`.
-- [ ] (R9) With that prompt left open for 47 minutes after the first alert,
-      exactly three repeats arrive, at 15, 30 and 45 minutes (each within one
-      pass of its due time).
-- [ ] (R10) Once the prompt is answered and the watcher records the session
-      as working, no further repeat arrives, and exactly one message saying
-      the wait cleared arrives.
-- [ ] (R1, R6) A question dialog left standing in the merge seat's session
-      produces an alert naming the merge seat by the name it was launched
-      with and the question it asks, within the same bound as the first
-      criterion.
+- [ ] (R6) The same session launched without a name is labelled with the last
+      element of its working directory.
+- [ ] (R6) A permission prompt whose pending call can't be read produces an
+      alert carrying "permission prompt" and "detail unreadable".
+- [ ] (R9) With the watcher's clock advanced, a wait left open for 47 minutes
+      after its first alert gets exactly three repeats, each sent on the
+      first pass at or after 15, 30 and 45 minutes from the first alert.
+- [ ] (R10) Once the prompt is answered and the next pass records the
+      session as working, no further repeat is sent and exactly one cleared
+      message is sent.
+- [ ] (R10) A waiting session whose process ends (the listing, read
+      successfully, shows no live process for it) gets one cleared message
+      and no further repeat.
+- [ ] (R10) A prompt answered before any alert was sent for it produces no
+      alert and no cleared message.
+- [ ] (R1, R6) A question dialog left standing in the merge seat's session,
+      launched by its coordinator with a name, produces an alert carrying
+      that name, "question dialog" and the question's text, within the
+      bound of the first criterion.
 - [ ] (R2) A session whose turn ended and that sits idle with no dialog open
       for 30 minutes produces no alert, including one whose job state holds a
-      block record (waiting on a person, but not on a dialog).
-- [ ] (R2) A working session, a finished session and a session the watcher
-      records as can't tell each produce no alert.
-- [ ] (R3) The class table has the same rows before and after the change, and
-      a test feeds the same listing row, job state and transcript to the
-      classifier once as a dispatched session and once as an undispatched one
-      and gets the same class and reason.
+      block record.
+- [ ] (R2) A working session, a finished session and a session recorded as
+      can't tell each produce no alert.
+- [ ] (R3) The class table `niwa observe --help` prints is unchanged, and the
+      same listing row, job state and transcript fed to the classifier once as
+      a dispatched session and once as an undispatched one give the same
+      class and reason.
+- [ ] (R4) A listed undispatched session with no live process gets no line in
+      the record, and an undispatched session whose class doesn't change
+      between two passes gets no second line.
 - [ ] (R4) `niwa observe summary` over a record holding undispatched lines in
       every class gives the same stop counts and condition results as over
       the same record with those lines removed.
-- [ ] (R5) With the host armed and an undispatched session standing on a
-      permission prompt past every acting delay, the watcher writes no
-      decision line for it, never runs retask against it, and creates no
-      unstick state file for it; the session's transcript gains no turn.
-- [ ] (R5, R18) With the route pointed at an address that refuses every
-      request, a dispatched session and an undispatched one each left on a
-      prompt stay on it: no tool call is approved, no question answered, no
-      decision line is added beyond what the host's arming already produces.
-- [ ] (R7) A Bash command containing a 40-character token-shaped value
-      and running past the length limit arrives with the token replaced and
-      the text cut to the limit; with the withhold setting on, the alert
-      carries the label and "permission prompt" and none of the command. No
-      line of the record or the watcher's log contains the command text.
-- [ ] (R6) A permission prompt whose pending call couldn't be read produces
-      an alert naming the kind of wait and saying the detail couldn't be
-      read.
-- [ ] (R11) A wait interrupted by two passes recorded as can't tell, then
-      recorded again, produces no cleared message and no new first alert,
-      and its next repeat is due 15 minutes after the previous alert.
+- [ ] (R5) On an armed host, an undispatched session left on a permission
+      prompt for 30 minutes gets no decision line, no retask, no acting state
+      file and no new turn in its transcript.
+- [ ] (R5, R18) With the route refusing every request, a dispatched session
+      and an undispatched one each left on a prompt stay on it with no tool
+      call approved and no question answered, and the record's decision lines
+      for the dispatched session are the same as in a run with no route
+      configured.
+- [ ] (R7) A Bash command 300 characters long that holds `API_TOKEN=abc123`,
+      `--password hunter2`, an `Authorization: Bearer x` header, a 40-character
+      run of letters and digits and a control character arrives with each of
+      the four values replaced by `[redacted]`, the control character removed,
+      and the text cut at 200 characters with the cut mark; a label of 100
+      characters arrives cut at 64.
+- [ ] (R7) With the withhold setting on, the alert carries the short id, the
+      host and "permission prompt", and none of the label, tool or command.
+- [ ] (R7) After the alerts above, no line of the record or the watcher's
+      log contains the command, the question or the session's name.
+- [ ] (R11) A wait recorded, then recorded can't tell for two passes, then
+      unreadable for one pass, then recorded again produces no cleared
+      message and no new first alert, and a repeat that fell due during
+      those passes is sent on the pass that records it again.
 - [ ] (R12) A session that answers one prompt and stops on a different one
       within a single pass gets a first alert for the new prompt and no
-      cleared message for the old one.
-- [ ] (R13) Killing and restarting the watcher while a wait stands sends no
-      second first alert, and the next repeat comes at the time it would have
-      without the restart.
-- [ ] (R16) On a host with no route configured, a session waiting on a
-      prompt produces no outbound request.
+      cleared message for the old one; the same holds for a session that
+      moves from a permission prompt to a question dialog.
+- [ ] (R13) Restarting the watcher while a wait stands sends no second first
+      alert, and the next repeat comes on the pass it would have come on
+      without the restart; restarting it after a wait cleared sends no second
+      cleared message. The watcher's kept state holds no command, question or
+      session name.
+- [ ] (R14) The route niwa documents as its default delivers a test alert to
+      a phone with the service's app installed and its Wi-Fi off.
+- [ ] (R16) On a host with no route configured, a session niwa didn't
+      dispatch on a prompt produces no outbound request and no record line,
+      and the watcher exits after the pass that leaves no dispatched session.
 - [ ] (R17) Configuring a route whose credential is missing fails with a
-      message naming the missing credential and its expected location, and
-      prints no credential value; no account or credential is created.
+      message naming the credential and where niwa looks for it; removing the
+      credential after configuring gives one log line with the same name;
+      neither output contains a credential value, and no account or
+      credential is created.
 - [ ] (R18) With the host offline, a pass that has alerts due finishes, the
-      record holds the waiting line, the log holds one line for the fault
-      however many passes fail the same way, and the alert is delivered on
-      the first pass after the route comes back.
+      record holds the waiting line, the log holds one line for the
+      unreachable fault however many passes fail the same way and one more
+      once the service starts refusing instead, and the alert is delivered on
+      the first pass after the route works again.
 - [ ] (R19) The test-send command reports delivered for a working route and
-      names the fault for a refused one.
-- [ ] (R20, R21) On a host with alerting configured and no dispatched
-      session, the watcher is running after configuration, is running after
-      it is killed and any niwa command runs, and is still running after the
-      last dispatched session on the host is recorded finished.
-- [ ] (R22) A route that never answers delays no pass by more than 10
-      seconds.
+      names the fault kind for a refused one and for an unreachable one.
+- [ ] (R20, R21) On a host with a route configured and no dispatched session,
+      the watcher is running after configuration, is running again after it
+      is killed and any niwa command runs, and is still running after the
+      last dispatched session on the host is recorded finished; after the
+      route is removed, it exits after the next pass that leaves no
+      dispatched session.
+- [ ] (R22) With 20 alerts due in one pass and a route that accepts the
+      connection and never answers, the pass finishes no more than 10
+      seconds later than the same pass with no route.
 - [ ] (R23) On a host with no route and no marker, a niwa command's watcher
-      check performs one directory read (the existing test of that cost
-      still passes).
+      check reads one directory and opens no file (the existing test of that
+      cost still passes).
 
 ## Out of Scope
 
@@ -350,3 +419,16 @@ person never knew it was there.
 - **The route is a design choice.** This PRD fixes what the route must do
   (R14 to R19); which service carries it, and how its credential is held,
   are settled in the design.
+- **Undispatched sessions are recorded only on hosts with a route.** A host
+  that doesn't use alerting keeps the accuracy work's narrower record
+  exactly. Alternative: record them everywhere. Rejected because nothing on
+  such a host reads those lines.
+- **A wait is told apart by its pending call's id, not its text.** The id is
+  enough to see a new prompt replace an old one, and keeping it lets the
+  watcher survive a restart without keeping anything the session wrote.
+  Alternative: compare the command or question text. Rejected because R7
+  keeps that text out of everything the watcher stores.
+- **Secrets are found by fixed patterns.** niwa's existing redactor scrubs
+  values it was given, and a session's command holds values niwa never saw,
+  so R7 names the patterns instead. They catch the common shapes, not every
+  secret; the withhold setting is there for anyone who needs certainty.
