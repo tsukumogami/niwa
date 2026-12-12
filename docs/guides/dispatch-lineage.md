@@ -189,7 +189,11 @@ What to expect in practice:
   has no record of its own, so the coordinator's caller key picks its
   session, and niwa finds its dispatch through that session's mapping, the
   one whose recorded hash the key matched. Only an actual key match gives
-  `keyed`; the session id variable is ignored there and never sets it. With
+  `keyed`; the session id variable is ignored there and never sets it. The
+  worker's authority record links the same dispatch, with
+  `parent_dispatch_source: keyed`, so the two records agree on the parent
+  (see [The parent link](authority-grants.md#the-parent-link-and---parent-from)
+  for the cases where they can still differ, and which to trust). With
   `--parent-from` the session link is still `keyed` and the dispatch link is
   `handed`, as above.
 - `unverified` is expected after a resume and for a Codex worker's
