@@ -253,9 +253,12 @@ Key assumptions:
   return". One ask of #740: its CLI commands take `unstick/<sid>.lock`,
   not the retask core, since `observerDueWake` already holds that lock
   around its core call and a second `flock` on a new descriptor would
-  block on it; and its observer pass, which takes that lock for each
-  write, uses a try-lock and skips a held session rather than waiting
-  out a due act's retask run. #740's own in-flight act (`stop.in_flight`)
+  block on it; and its observer pass takes that lock once per session
+  with a try-lock, skips a held session rather than waiting out a due
+  act's retask run, and reuses that one hold for every write it makes
+  to the session's state rather than taking the lock per write (a
+  per-write lock on a second descriptor would fail its try-lock against
+  `startAct`'s own hold and skip every act). #740's own in-flight act (`stop.in_flight`)
   counts as "another act in flight" for `act-pending`. If #786 or #740
   doesn't take them, the observer half of
   this design comes back for review rather than working around them.
