@@ -310,9 +310,25 @@ group or world bits and oversized files:
   `holder-gone` and get no wake; the PRD lists this as a known
   limitation. The
   scheduled pass prunes a record only on a positive answer from koto that
-  its question is closed (a closing event for that identity in
-  `koto decisions history`); a koto error, an empty listing, a missing
-  anchor or mere absence from the open listing prunes nothing.
+  its question is closed: the history document's own resolution
+  (`open: false` with a non-null `answer` or `closed_by`), never a scan
+  of its entries for outcome words, since koto lists every `answer`
+  entry aimed at the question, including ones that don't count (an
+  answer from a session that isn't the addressee). The question must
+  also be absent from the same pass's open listing at its anchor. koto
+  works closure out on every read, and a readdress or the removal of the
+  answering session can reopen a question, so the first closed reading
+  doesn't prune: it stamps `closed_seen_at` in the record, any later
+  open reading clears the stamp, and the record is pruned only once it
+  has read closed for 7 days, or when the history read reports the
+  raiser's session gone (a question whose raiser is gone can't reopen).
+  A question reopened within the window finds its record and isn't
+  woken again; one reopened after it can be woken once more, which the
+  PRD lists as a known limitation. A koto error, an empty listing, a
+  missing anchor or mere absence from the open listing prunes nothing.
+  Notice removal, `reported/` clearing and the `lost` count use the
+  same resolution reading but act on it at once, since acting early
+  there loses a wake rather than repeating one.
 - `reported/<qid>.json` holds `{schema, question, reason, reported_at}`,
   where `reason` is `cant-be-met` or `holder-gone`: the record that the
   pass has already named this question in its status, so a later pass
@@ -718,7 +734,9 @@ refusal after the core's stop keeps its act, so stopping a live worker
 always counts) takes its `acts` entry back out under the host lock:
 exactly one entry with the time it appended is removed, since acts
 started in one pass share that time, so a refusal that repeats every
-pass (a settings digest that no longer matches) never reaches
+pass (`liveness` from the continuation's `preStop`, for a review
+session an earlier refusal after a stop left stopped with its job
+entry) never reaches
 `HostActs`; the order is the one in data flow step 4. The pass writes the session's file under
 #740's per-session lock, `unstick/<sid>.lock` (added by this work with
 #740's path and the semantics asked of #740, a try-lock held once per
@@ -1261,7 +1279,7 @@ type Koto interface {                                // koto CLI, faked in tests
     Probe(ctx context.Context) error                 // koto-absent / koto-too-old
     OpenQuestions(ctx context.Context, sessionID string) ([]Question, error)
     CameDue(ctx context.Context, identity string) (recorded bool, err error) // no-op if already recorded
-    Closed(ctx context.Context, identity string) (closed bool, err error)    // positive close only: a closing event in `koto decisions history`; an error is never closed
+    Closed(ctx context.Context, identity string) (closed, raiserGone bool, err error)    // positive close only: the history document's resolution (open: false with a non-null answer or closed_by), never its entries' outcome words; an error is never closed; raiserGone reports the raiser's session gone
 }
 type Store struct { Dir string }                     // ~/.niwa/w-<key>/due
 func (s Store) LeaveNotice(sid, qid string, at time.Time) (created bool, err error) // exclusive create; an existing notice is left unchanged and created is false
@@ -1273,7 +1291,8 @@ func (s Store) CopyTold(qid, sid string, at time.Time) error   // a dispatched w
 func (s Store) Confirm(qid string, at time.Time) error
 func (s Store) Release(qid string) error            // refused before send
 func (s Store) Prune(qid string) error              // question closed
-func (s Store) Notices(sid string) ([]string, error) // strict read, validated qids
+func (s Store) Notices(sid string) ([]Notice, error) // strict read: each body decodes strictly and its session_id and question match its path, or the call fails untrusted; sorted by LeftAt, oldest first, ties by identity
+type Notice struct{ Identity string; LeftAt time.Time }
 func (s Store) RemoveNotice(sid, qid string) error   // ENOENT is success
 func (s Store) Woken(qid string) (bool, error)
 func (s Store) Reported(qid string) (reason string, ok bool, err error)
@@ -1282,7 +1301,8 @@ func (s Store) Reported(qid string) (reason string, ok bool, err error)
 // fails untrusted. The due step finds closed questions' records, counts
 // lost (claims with no confirmed_at) and clears reported/ through them,
 // since a closed question is no longer in the open listing.
-type WakeRecord struct{ Identity, SessionID, Kind, By string; ConfirmedAt time.Time }
+type WakeRecord struct{ Identity, SessionID, Kind, By string; ConfirmedAt, ClosedSeenAt time.Time }
+func (s Store) MarkClosedSeen(qid string, at time.Time) error // zero at clears; written under the step's store lock
 type ReportRecord struct{ Identity, Reason string; At time.Time }
 func (s Store) Claims() ([]WakeRecord, error)
 func (s Store) Reports() ([]ReportRecord, error)
@@ -1415,7 +1435,7 @@ scheduled pass and the observer's due path, so they are fixed here:
 |---------------|---------------------------|
 | `notices/<sid>/<qid>.json` | `schema: "niwa.due.notice/v1"`, `session_id`, `question`, `left_at` (RFC 3339 UTC) |
 | `covered/<sid>.json` | `schema: "niwa.due.covered/v1"`, `session_id`, `checked_at`, `holds_due` (bool) |
-| `woken/<qid>.json` | `schema: "niwa.due.woken/v1"`, `question`, `session_id`, `kind` (`review` or `dispatched`), `by` (`watch` or `observe`), `started_at`, `confirmed_at` (absent until delivered); written by the scheduled pass only |
+| `woken/<qid>.json` | `schema: "niwa.due.woken/v1"`, `question`, `session_id`, `kind` (`review` or `dispatched`), `by` (`watch` or `observe`), `started_at`, `confirmed_at` (absent until delivered), `closed_seen_at` (absent until koto first resolves the question closed, cleared by a later open reading; the record is pruned 7 days after it); written by the scheduled pass only |
 | `~/.niwa/observer/unstick/<sid>.json` (observer's, read by the pass) | #786's `told`, keyed by identity and then kind (`identity -> {kind -> at}`, kind `orphan-return` or `due-wake`, the 64 cap counting identities), read strictly and never written by the pass; the due path adds optional fields only the observer reads and writes: `due_kept_since` (RFC 3339 UTC, cleared when the class leaves `finished`), `due_last_decision` and `due_last_reason`, `in_flight_kind`, `in_flight_identities` (at most 10 validated identities) and `in_flight_turn` (the transcript's last turn id before the stop), all three written atomically with `InFlight` before the stop; and `pending_wake_counted` (bool), set in the same write that rebuilds a due `PendingWake` after a restart, cleared with that `PendingWake`, and absent on a pending wake left by a PreDeliver refusal. The pass writes `wakes` for a review session only, under `unstick/<sid>.lock`, and removes the file with the review |
 | `~/.niwa/observer/unstick/host.json` | the host's `acts`, written by the observer and by the scheduled pass for a review wake, each under `unstick/host.lock`, re-read under the lock before an append |
 | `reported/<qid>.json` | `schema: "niwa.due.reported/v1"`, `question`, `reason` (`cant-be-met` or `holder-gone`), `reported_at` |
@@ -1939,7 +1959,12 @@ accepts it, the worst case is a waiting run taking another look early. The
 due store is only as safe as the agent write-deny list that covers
 `~/.niwa/`: a process that can write there could pre-plant a claim and
 silently suppress one wake, as it could already forge the observer's own
-state; the trust check catches a wrong owner or mode, not a same-user
+state, including the fields this design adds there (`in_flight_kind`,
+`in_flight_identities`, `in_flight_turn`, `pending_wake_counted`,
+`due_kept_since`, a `due-wake` `PendingWake`): a forged pending wake is
+still gated by arming, authority, the `open` re-check and the limits,
+its identities pass the identity check before any prompt is built, and
+a forged `pending_wake_counted` can at most skip one act's count; the trust check catches a wrong owner or mode, not a same-user
 write. The same holds for a forged `covered/` stamp, which could keep the
 observer watching a finished session longer than it should; it grants no
 wake. A same-user process that writes the observer's `told` could

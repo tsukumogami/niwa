@@ -622,6 +622,12 @@ when it contains the identity as R5 defines it. The first four criteria are the 
   due-question keep rule (the session classed gone, for instance), and a
   session is later planted again under the same id with the question
   still open, that question can be woken a second time.
+- **A question reopened a week after it closed can be woken again.** koto
+  works out whether a question is open on every read, and a readdress or
+  the removal of the answering session can reopen it. The record that a
+  question was woken is kept for 7 days after koto first reads it
+  closed, so a reopening inside that window wakes nothing; one after it,
+  with the condition still met, can wake the session once more.
 - **A finished session waits for its first stamp.** Where a scheduled
   due step is running, a finished dispatched session stays watched until
   the next scheduled pass stamps whether it holds a due question, at most
