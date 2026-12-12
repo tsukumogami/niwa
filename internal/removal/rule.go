@@ -16,6 +16,7 @@ import (
 	"context"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // CheckName names one check of the rule. The constants below are the rule's
@@ -69,11 +70,16 @@ func (k Kind) String() string {
 }
 
 // Check is one keeping check: which check kept the unit, the paths it names
-// (relative to the instance), and what it saw.
+// (relative to the instance), and what it saw. A keep that a person should
+// look at again carries the time to do so in Review, zero when it has none,
+// and Due once that time has passed or the keep has no date it can trust.
+// Being due changes how a keep is shown, never whether it keeps.
 type Check struct {
 	Name     CheckName
 	Paths    []string
 	Evidence string
+	Review   time.Time
+	Due      bool
 }
 
 // Verdict is the rule's answer for one unit: the decision, every keeping
@@ -129,6 +135,11 @@ type Unit struct {
 	// JobDir is the unit's job directory, empty when it has none. The rule
 	// judges what is in it as it judges the instance.
 	JobDir string
+	// Sessions is what the caller read about each session mapped to the
+	// unit, the way it reads Liveness: the rule reads no session record
+	// itself. Only the hold check decides from it. A unit with no mapped
+	// session has none.
+	Sessions []SessionFacts
 }
 
 // Policy is what the workspace and the pass give the rule.
@@ -172,6 +183,11 @@ type Policy struct {
 	// directory sits in. The walk of a job directory compares devices with
 	// it.
 	JobsRoot string
+	// Now is the pass's one clock reading. Every date a keep carries is
+	// worked out from the unit's facts and this time, so a preview and a
+	// pass at the same time agree. A zero Now can date nothing: every keep
+	// that needs it is shown due.
+	Now time.Time
 }
 
 // evalState is what one evaluation's checks share: the walk of the instance,

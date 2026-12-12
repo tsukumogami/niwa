@@ -49,6 +49,10 @@ const (
 	// two commands' streams.
 	KindWorkspaceMake  = "niwa.workspace.make/v1"
 	KindWorkspaceRetry = "niwa.workspace.retry/v1"
+
+	// KindVerdicts is the removal rule's verdict on each unit, printed by
+	// niwa reap --verdict-only --json.
+	KindVerdicts = "niwa.verdicts/v1"
 )
 
 // Kinds returns every kind the package defines, reserved ones included, in
@@ -70,6 +74,7 @@ func Kinds() []string {
 		KindCreateProgress,
 		KindWorkspaceMake,
 		KindWorkspaceRetry,
+		KindVerdicts,
 	}
 }
 

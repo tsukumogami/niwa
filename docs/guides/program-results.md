@@ -158,7 +158,8 @@ Each kind carries its own version, so a change to one never moves another.
 | `niwa.create.progress/v1` | `niwa workspace make --json` and `niwa workspace retry --json`, one per progress line before the result |
 | `niwa.workspace.make/v1` | `niwa workspace make --json`, as the stream's last line |
 | `niwa.workspace.retry/v1` | `niwa workspace retry --json`, as the stream's last line |
-| `niwa.refusal/v1` | Every command above, when it refuses |
+| `niwa.verdicts/v1` | `niwa reap --verdict-only --json` |
+| `niwa.refusal/v1` | Every command above but `niwa reap`, when it refuses |
 
 ### The session object
 
@@ -778,6 +779,45 @@ carries the trust an earlier run recorded unchanged. Without `--json`,
 standard error gets the progress, a `could not clone` line for a failure,
 and a last line naming each repository still not cloned; standard output
 stays empty.
+
+### niwa.verdicts/v1
+
+| Field | Value |
+|---|---|
+| `schema` | `niwa.verdicts/v1` |
+| `units` | One object per instance the preview judged, each with the fields below |
+
+Each unit:
+
+| Field | Value |
+|---|---|
+| `instance` | The instance's directory name |
+| `verdict` | `keep` or `reap`. A unit the preview didn't reach is `keep`, since nothing removes it |
+| `reached` | `false` for a unit the 30-second deadline left unjudged or cut short, or whose instance lock another command held |
+| `checks` | Every check that keeps the unit, in rule order, each an object with the fields below. Empty for a unit the rule lets go |
+| `paths` | The class of every path in the unit, directories whose entries share a class collapsed into one entry: `path`, `class`, and `notice`, empty when there is none |
+| `over` | Always `null` in this release. It is the one field this page's rule against `null` doesn't cover |
+
+Each check:
+
+| Field | Value |
+|---|---|
+| `check` | The check that keeps the unit: `liveness`, `hold`, `records`, `repository`, `outside` or `named files` |
+| `paths` | The paths it names, relative to the instance; `job:` starts a path in the unit's job directory |
+| `evidence` | What it saw, as human text. Show it to a person; never parse it |
+| `review` | When a person should look at the keep again (RFC 3339, UTC). Left out when the keep has no date |
+| `due` | `true` once `review` has passed, or when the keep has no date niwa can trust; `false` otherwise. A due keep still keeps |
+
+A `hold` check comes from the dispatch-retain marker or from a session mapped
+to the unit. A session whose mode is `interactive`, set by dispatch, a person
+or an agent, keeps the unit; its `evidence` names the session id and says
+"mode interactive, set by" who, and `review` is 14 days after the mode was
+set. A mode niwa didn't record (`not-recorded`) never keeps. A unit kept for
+two sessions carries one `hold` check for each, ordered by session id.
+
+The preview takes the same locks and reads the same records a `niwa reap`
+would at that moment, and writes nothing. Settings it can't read print no
+document; the message goes to standard error and the exit code is non-zero.
 
 ### niwa.refusal/v1
 
