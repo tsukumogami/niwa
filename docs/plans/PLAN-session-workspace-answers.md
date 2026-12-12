@@ -54,7 +54,7 @@ with its example command and functional scenarios.
 
 **Dependencies**: None
 
-**Files**: `internal/cli/workspace_command.go`, `internal/cli/removal_gate.go`, `internal/cli/answers.go`, `internal/cli/answers_test.go`, `internal/cli/observe.go`, `internal/config/session.go`, `internal/vault/resolve/deepcopy.go`, `internal/observe/watcher.go`, `internal/observe/decide.go`, `internal/observe/record.go`
+**Files**: `internal/cli/workspace_command.go`, `internal/cli/removal_gate.go`, `internal/cli/answers.go`, `internal/cli/answers_test.go`, `internal/cli/observe.go`, `internal/config/session.go`, `internal/vault/resolve/deepcopy.go`, `internal/observe/watcher.go` (`readPending` returns the dialog's call id), `internal/observe/unstick_store.go`, `internal/observe/decide.go`, `internal/observe/record.go`
 
 ### Step 2: anything a command can't settle reads as leave, and no configuration changes nothing
 

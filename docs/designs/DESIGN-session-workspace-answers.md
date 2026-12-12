@@ -213,7 +213,7 @@ Key assumptions:
 
 - `sources.ReadPendingCalls` returns the same call id for the same open
   call on every read. `readPending` today returns only whether a call is
-  open; it's changed to return the first open call's id as well. A dialog whose pending call can't be read is identified by class and
+  open; it's changed to return the dialog's call id as well: the question tool's call for a question dialog, otherwise the first open call. A dialog whose pending call can't be read is identified by class and
   first-seen time as today, and its requests carry an empty `call_id`.
 
 #### Chosen: Call id and an answer hold in the unstick state
@@ -221,9 +221,10 @@ Key assumptions:
 `UnstickState` gains two `omitempty` fields: `call_id`, the pending call's id
 from `sources.PendingCall.ID`, and `answer_hold`, holding the question, the
 command as configured, the sanitized reason, the call id and the time it was
-set. `onDialog` treats a changed call id as a new dialog, resetting
-`first_seen` and dropping `answer_hold`, even when the class is unchanged;
-`offDialog` drops `answer_hold`. The schema name stays the same: older readers
+set. `onDialog` treats a changed call id as a new dialog for answers only:
+it drops `answer_hold` and `AnswerReleased`, even when the class is unchanged,
+and leaves `first_seen` alone, so niwa's own dialog wait is timed exactly as
+today whether or not anything is configured. `offDialog` drops both. The schema name stays the same: older readers
 ignore the fields, and older files read as having none.
 
 #### Alternatives Considered
@@ -339,7 +340,7 @@ state.
   pass gate's state (budget, cache, skip-first list) is touched only from the
   pass's own goroutine. The watcher builds the `Dialog{Kind, CallID,
   FirstSeen}` from the pass's snapshot: the kind from the class, the call id
-  from the first open call `readPending` now returns, the first-seen time from
+  from the call id `readPending` now returns, the first-seen time from
   the kept state.
 - **`internal/observe/unstick_store.go`**: `CallID`, `AnswerHold` and
   `AnswerReleased` fields, with `onDialog` and `offDialog` handling them.
@@ -371,7 +372,10 @@ state.
   next pass records what the command says. `Decide` is also called from the
   actor's pending-wake finish (`finishPending`); an act started there goes
   through the same hooks, so the gate runs on it too, and its decision line
-  takes `question` and `command` from the hook's refusal the same way.
+  takes `question` and `command` from the hook's refusal the same way. A
+  finish act (`UnstickRequest.Finish`) delivers a wake owed after a stop that
+  already ended the dialog, and it may carry no call id, so its gate asks
+  `mode` only and never asks `leave-standing` or `reason-gone`.
 - **`docs/guides/session-watcher.md`**: a "Workspace answers" section holding
   the contract and a copyable example command.
 
@@ -500,7 +504,7 @@ Deliverables:
 
 Add `CallID`, `AnswerHold` and `AnswerReleased` to `UnstickState` with the
 `onDialog`, `offDialog` and `settleAct` rules, and make `readPending` return
-the first open call's id. Add the reason words and their table rows, and the
+the dialog's call id. Add the reason words and their table rows, and the
 `DecisionLine` fields. Regenerate the guide table.
 
 Deliverables:

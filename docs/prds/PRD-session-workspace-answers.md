@@ -196,7 +196,8 @@ keep it, and the decision line carries the failure's reason word from R9. When i
 pass carries on through the rest of the decision table, so a session with
 nothing else holding it is got moving on that pass. Once a reason has gone,
 `leave-standing` isn't asked again for that dialog, on later passes or in the
-act, until the session leaves it. When `reason-gone` isn't
+act, until the session leaves it. A wake owed after niwa already stopped the
+session asks `mode` only, since the stop ended the dialog. When `reason-gone` isn't
 pointed at a command, niwa's own answer for a command's reason is to ask
 `leave-standing` again: the reason has gone only when that command answers
 `go`.
