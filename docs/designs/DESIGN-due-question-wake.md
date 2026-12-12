@@ -349,7 +349,8 @@ validated identities of the marker's session's notices (running the
 store's trust check, so an untrusted store is an error the observer
 records as `store-untrusted`), and `DueKeepFacts(m Marker)
 (observe.KeepFacts, error)` returns the `covered/` stamp's `checked_at`
-and `holds_due`. `observe` sees identities, times, booleans and the
+and `holds_due`; on an error or an untrusted store it keeps nothing, and
+the session drops as on main. `observe` sees identities, times, booleans and the
 three-way job reading (`jobstate.Presence`, from a package that imports
 only the standard library), never a due file. A
 nil function means no due path, so the observer builds and runs as today
@@ -1493,7 +1494,11 @@ Deliverables:
 - `niwa due check` command and its functional scenario.
 - The review launch sets the koto origin of a staged review session to
   `anchor-<session id>`, the way dispatch does, if it doesn't already, so
-  questions a review session raises are listed at its anchor.
+  questions a review session raises are listed at its anchor. It does so
+  only through the launch environment (the dispatcher variables) and the
+  launched session's own koto start hook: the scheduled pass execs no
+  koto for it, so no unpinned koto from `PATH` runs on the timer; the
+  only koto the pass runs is the pinned one Phase 3 checks.
 
 ### Phase 2b: Deferral facts shared with the observer
 
