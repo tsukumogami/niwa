@@ -207,8 +207,11 @@ oversized files:
   refused before anything was sent. The scheduled pass prunes a record
   once koto shows its question closed.
 
-`<qid>` is the validated, encoded question identity; anything outside the
-character set is refused and never becomes a path.
+`<qid>` is the validated question identity encoded with lowercase
+unpadded base32, which is injective, so two identities never share a file;
+anything outside the character set is refused and never becomes a path,
+and a claim's stored `question` must equal the identity its name decodes
+to or the file is treated as untrusted.
 
 The observer finds the store through `WorkspaceKey(marker.workspace_root)`
 and trusts from a notice only the question identity, and only when the
@@ -315,11 +318,17 @@ koto gains a lifecycle kind `came_due`, aimed at a question by
 reason. The scheduled pass records it once, in the due step, for each
 question it finds due, before any wake or notice for that question. The
 observer writes nothing to koto. shirabe's `--continue-waiting` entry
-points treat a question with a `came_due` event like an answered one for
-continuing: they print `due=<identity>`, continue the run, and the
-continuation's first state accepts the event in place of an answer and
-marks the run's context `question_state: due`. The question stays open,
-and no answer is recorded.
+points let a run waiting on a question with a `came_due` event continue:
+they print `due=<identity>`, continue the run, and mark its context
+`question_state: due`. The event is never an answer and never satisfies a
+gate. The continuation's first state takes the run back to the work that
+raised the question so the session can re-examine it; any gate that needs
+an answer (`decide-first-gate.sh` among them) still needs a recorded
+answer from someone with authority over the run, and a run that still
+can't proceed ends waiting again on the same open question. So a session
+can't release itself from an approval by giving it a short due time or by
+recording the event itself: the most it gains is a chance to look again.
+The question stays open, and no answer is recorded.
 
 #### Alternatives Considered
 
@@ -369,8 +378,8 @@ flag and a carry-on rule to shirabe. Nothing new runs between passes.
   `koto decisions open --format v1`; the `came_due` lifecycle kind.
 - **shirabe (separate repository).** `shirabe question raise --due`,
   which calls `niwa due check` and passes the field to koto; the
-  `--continue-waiting` carry-on in `scope-open.sh` and `work-on-open.sh`,
-  and `decide-first-gate.sh` accepting a `came_due` event.
+  `--continue-waiting` carry-on in `scope-open.sh` and `work-on-open.sh`;
+  `decide-first-gate.sh` is unchanged and still requires an answer.
 - **`internal/due` (niwa, new).** Condition grammar (shared with
   `niwa due check`), the evaluator over a clock and a GitHub reader
   interface, the koto listing and `came_due` calls, and the due store
@@ -404,14 +413,65 @@ func CheckWorkspace(c Condition, repos []string) error // outside-workspace
 type Question struct { Identity string; Session string; Condition Condition }
 type Reader interface {                              // GitHub, faked in tests
     PullState(ctx context.Context, owner, repo string, n int) (merged bool, closed bool, err error)
-    TagExists(ctx context.Context, owner, repo, tag string) (bool, error)
+    RepoReadable(ctx context.Context, owner, repo string) error
+    TagRef(ctx context.Context, owner, repo, tag string) (found bool, err error) // 404 -> found=false, err=nil
+}
+type Result string // "met", "not-met", "cant-be-met", "unreadable"
+// Evaluate owns the tag rule: TagRef found=false is "not-met" only when
+// RepoReadable succeeded for that repository on this pass, else "unreadable".
+// A merged condition whose pull request is closed and not merged is "cant-be-met".
+type Evaluator struct { Clock func() time.Time; GitHub Reader; Budget int } // Budget: 50 reads
+func (e *Evaluator) Evaluate(ctx context.Context, c Condition) (Result, string /*reason word*/)
+type Koto interface {                                // koto CLI, faked in tests
+    Probe(ctx context.Context) error                 // koto-absent / koto-too-old
+    OpenQuestions(ctx context.Context, sessionID string) ([]Question, error)
+    QuestionOpen(ctx context.Context, identity, sessionID string) (bool, error)
+    CameDue(ctx context.Context, identity string) (recorded bool, err error) // no-op if already recorded
 }
 type Store struct { Dir string }                     // ~/.niwa/w-<key>/due
 func (s Store) LeaveNotice(sid, qid string) error
 func (s Store) StampHeld(sid string, holds bool, at time.Time) error
 func (s Store) Claim(qid string, rec WakeRecord) (bool, error) // O_EXCL
 func (s Store) Confirm(qid string, at time.Time) error
+func (s Store) Release(qid string) error            // refused before send
+func (s Store) Notices(sid string) ([]string, error) // strict read, validated qids
+func (s Store) RemoveNotice(sid, qid string) error   // ENOENT is success
+func (s Store) Woken(qid string) (bool, error)
 ```
+
+`Probe` runs `koto version` and compares it with the first koto release
+that has the `due` field, a constant in `internal/due`; below it the step
+records `koto-too-old` and stops. Notice removal is idempotent on both
+sides: the scheduled pass and the observer each remove with a plain unlink
+that treats "already gone" as success, so a race between them leaves the
+same end state. The scheduled pass writes notices only under its pass
+lock, and the observer never writes one.
+
+Grammar character sets: owner and repository match
+`[A-Za-z0-9][A-Za-z0-9._-]{0,99}` and are never `.` or `..`, compared with
+the workspace's configured repositories case-insensitively; a tag is at
+most 200 characters from `[A-Za-z0-9._/+-]`, with no `..`, no leading or
+trailing `/`, no `//` and no trailing `.lock`. Each path segment is
+percent-encoded when the request is built, and a test asserts the final
+request path for hostile inputs.
+
+Two caps bound what a session can schedule for itself. The due step
+evaluates at most 10 open due questions per session (oldest first; the
+rest report `over-cap`), and a session is woken for due questions at most
+3 times in any 24 hours; a further wake waits with the deferral reason
+`daily-cap`. The 50-read GitHub budget is spent round-robin across
+sessions, starting each pass after the session where the last pass
+stopped, so one session's questions can't starve another's.
+
+At the start of the due step, and at the start of the observer's due path,
+the due directory's trust is checked (owned by the user, mode 0700, not a
+symlink). An untrusted directory ends the step with `store-untrusted` and
+nothing is read from it or written to it.
+
+`came_due` is recorded once per question. Before recording, the due step
+asks koto whether the question already carries the event (`CameDue`
+returns `recorded=false` when it does), so a question whose wake waits on
+a deferral pass after pass gets one event, not one per pass.
 
 Condition strings: `time:2026-12-19T09:00Z`, `merged:owner/repo#123`,
 `tag:owner/repo@v1.2.0`. Exit and reason words of `niwa due check`:
@@ -456,14 +516,31 @@ The field and the event come first because every later phase reads them.
 
 Deliverables:
 - `due` optional field on the escalate subject, grammar and refusals.
-- `came_due` lifecycle kind; both shown by `koto decisions open` and
+- `came_due` lifecycle kind, recordable by a session other than the
+  question's raiser (as `moot` is), and refused as a duplicate on a
+  question that already has one; both shown by `koto decisions open` and
   `koto decisions history`.
 
-### Phase 2: Condition grammar and `niwa due check`
+### Phase 2: Condition grammar, `niwa due check` and the review anchor
 
 Deliverables:
 - `internal/due` grammar and workspace check, with tests.
 - `niwa due check` command and its functional scenario.
+- The review launch sets the koto origin of a staged review session to
+  `anchor-<session id>`, the way dispatch does, if it doesn't already, so
+  questions a review session raises are listed at its anchor.
+
+### Phase 2b: Deferral facts shared with the observer
+
+The scheduled pass has to apply the observer's deferral list to review
+sessions, so the fact gathering and reason words move where both can call
+them.
+
+Deliverables:
+- A function in `internal/observe` (or a small package beside it) that,
+  given a session id, returns the deferral reason or none, using the
+  existing sources and reason words; the observer's `Decide` calls it
+  unchanged in behavior.
 
 ### Phase 3: shirabe raise flag (shirabe repository)
 
@@ -474,7 +551,7 @@ Deliverables:
 
 ### Phase 4: Evaluator, due store and the scheduled pass's due step
 
-Depends on Phase 1.
+Depends on Phases 1 and 2.
 
 Deliverables:
 - `internal/due` evaluator, reader interface, store.
@@ -484,7 +561,7 @@ Deliverables:
 
 ### Phase 5: Review session wake
 
-Depends on Phase 4.
+Depends on Phases 2b and 4.
 
 Deliverables:
 - Due prompt variant and new-head merge in `watch_continue.go`; claim and
@@ -492,7 +569,7 @@ Deliverables:
 
 ### Phase 6: Observer due path (session-watch lane)
 
-Depends on Phase 4. Proposed to the session-watch lane, which owns the
+Depends on Phases 2b and 4. Proposed to the session-watch lane, which owns the
 observer's wake path.
 
 Deliverables:
@@ -505,7 +582,8 @@ Depends on Phase 1.
 
 Deliverables:
 - `--continue-waiting` carry-on on `came_due` in `scope-open.sh` and
-  `work-on-open.sh`; `decide-first-gate.sh` accepting the event.
+  `work-on-open.sh`, continuing to re-examine the question without
+  passing any answer gate.
 
 ### Phase 8: Guide and end-to-end scenarios
 
@@ -551,9 +629,33 @@ settings re-applied with a matching digest, the sandbox setting kept). An
 observer wake needs the armed host and the observer's unstick authority,
 as any observer wake does today.
 
-**The `came_due` event is a signal, not an input to waking.** niwa wakes
-only on its own evaluation of the condition, never because a `came_due`
-event exists, and the event records no answer.
+**The `came_due` event is a signal, not an input to waking or to a gate.**
+niwa wakes only on its own evaluation of the condition, never because a
+`came_due` event exists. shirabe lets a waiting run continue on the event
+only to re-examine the question; no gate accepts it as an answer. A session
+that sets a short due time on an approval question, or records the event
+itself, gets another look at its own question and nothing more: the
+approval still needs an answer from someone with authority over the run.
+
+**A session can't wake itself without bound.** The asker writes its own
+condition, so a woken session could raise a new question due in minutes.
+The due step evaluates at most 10 open due questions per session, and a
+session is woken for due questions at most 3 times in 24 hours; a further
+wake waits with the reason `daily-cap`. That bounds both model spend and a
+steered session's ability to schedule its own later activity.
+
+**Request paths are built from checked parts.** Owner, repository and tag
+come from fixed character sets (no `..`, no leading or trailing `/`, no
+`//`), each path segment is percent-encoded when the request is built, and
+a test asserts the final request path for hostile inputs, so a tag can't
+redirect the token-bearing request to another endpoint.
+
+**The store fails closed.** At the start of the due step and of the
+observer's due path, the due directory must be owned by the user, mode
+0700 and not a symlink; otherwise the step stops with `store-untrusted`
+and reads and writes nothing. File names are an injective base32 encoding
+of the identity, and a claim whose stored identity doesn't match its name
+is treated as untrusted.
 
 **Data exposure is limited to identities.** The due store, the pass status
 and the observer record hold session ids, question identities,
@@ -567,11 +669,16 @@ limit. Each condition is read at most once per pass, the step is capped at
 the rest wait for the next pass.
 
 **Residual risk.** koto can't tell niwa from an agent running as the same
-user, so any process the user runs could record `came_due` on a question;
-the worst case is a waiting shirabe run carrying on early, with no answer
-recorded. And the due store is only as safe as the agent write-deny list
-that covers `~/.niwa/`; a session that can write there can already forge
-the observer's own state.
+user, so any process the user runs could record `came_due`; since no gate
+accepts it, the worst case is a waiting run taking another look early. The
+due store is only as safe as the agent write-deny list that covers
+`~/.niwa/`: a process that can write there could pre-plant a claim and
+silently suppress one wake, as it could already forge the observer's own
+state; the trust check catches a wrong owner or mode, not a same-user
+write. A wake is a one-bit signal about a workspace repository's state,
+which the session's own clone can already read. And a lost wake is not
+retried: the pass status keeps counting it on every pass until its
+question closes, so it stays visible without a coordinator.
 
 ## Consequences
 
