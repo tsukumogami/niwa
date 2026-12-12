@@ -2119,7 +2119,10 @@ themselves can use up the 12 host acts in an hour and delay a dialog
 unstick elsewhere by up to an hour; the guide says so. A time condition can be at most 90 days ahead, a finished
 holder's marker is kept only on an armed host while the runner still
 lists it, and for at most 90 days from its first finished pass under
-that marker, which no due wake resets, and a
+that marker, which no due wake resets. The one exception, on any host,
+is up to 24 hours more to finish an act already in flight or owed, or
+to copy a sent wake's `told` record, and no new wake starts in that
+time. A
 holder the removal rule reaps ends its coverage at `holder-gone`. That bounds both model spend and a steered session's
 ability to schedule its own later activity.
 
@@ -2201,8 +2204,15 @@ but never past 90 days from its first finished pass under that marker
 (`due_keep_origin`): neither planting nor the due wakes a planted chain
 of questions causes resets that time, nor does a `can't tell` pass, so
 planted questions can't stretch the keep; only a new dispatch or resume
-that plants the marker again after a drop starts a new one. The guide
-says this. During an upgrade, an observer process still
+that plants the marker again after a drop starts a new one. (The 24-hour
+drain and copy exception above applies here too, with no new wake.)
+After the drop the scheduled pass still reads a holder's merged or tag
+condition while the runner lists the holder, with no time limit but
+within the 50-read budget per pass and its round-robin, so the cost is
+GitHub reads at that rate, never a wake. The guide says this, and also
+recommends denying agent writes to koto's session store, since a
+planted question on a review session needs neither arming nor the
+authority check. During an upgrade, an observer process still
 running the old binary rewrites the unstick state from its own struct,
 dropping `told` and the `in_flight_*` fields, and writes `host.json`
 without `host.lock`; the guide tells an operator to restart the
