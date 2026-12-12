@@ -145,7 +145,8 @@ ones, and an unaccepted one is tried again under R18.
   - the session's label: the name the session was launched with when the
     listing gives one, otherwise the last element of its working directory,
     otherwise the word `unnamed`;
-  - the first 8 characters of its session id, and the host's name;
+  - the first 8 characters of its session id, and the host's name as the
+    operating system reports it (what the `hostname` command prints);
   - the kind of wait, "permission prompt" or "question dialog";
   - for a permission prompt, the tool and the command or call it wants to
     run (for Bash, the command line); for a question dialog, the question it
