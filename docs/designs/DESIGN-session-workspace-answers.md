@@ -467,7 +467,49 @@ here under the `--auto` run.
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+**What an answer can do.** Whatever a command answers, the gate can only turn
+an act into a leave, or release a hold a command recorded earlier. A hostile
+or broken command can therefore hold every session in the workspace, which
+shows on the decision lines as `workspace-held` or a failure word with the
+command named. At worst it matches what niwa does with nothing configured. It
+can't get a session moving that niwa alone would leave, and niwa's authority
+check still runs before every act.
+
+**Who chooses what runs.** The observer runs the configured command as the
+person, unattended, outside any agent's sandbox. The command comes only from
+`.niwa/workspace.toml`, which is already on the list of files the
+ephemeral-session guide tells owners to deny agents, and which already
+installs `[session.before_remove]` at the same trust. Plugins can't declare
+answering commands, so a plugin release can't change what runs.
+
+**An agent-writable program.** If the program a command runs lives where a
+dispatched agent can write, such as a script in a repo inside an instance, the
+agent can change code the observer later runs outside the agent's sandbox. The
+guide's contract section tells owners to keep the program outside every
+instance: under the workspace root's `.niwa/`, or on the person's own `PATH`.
+The ephemeral-session guide's deny list gains "the program a configured
+answer command runs". niwa can't check where a `sh -c` command's program
+lives, so this stays a residual risk that the documentation carries.
+
+**Untrusted output.** At most 64 KiB of stdout is read, and it must parse as
+one JSON object with a closed answer word. Anything else is
+`answer-unreadable`. A reason, and a failure's last stderr line, are
+sanitized: control and bidirectional-override characters are replaced, the
+text is cut to 200 bytes, and it's quoted as data on the decision line, the
+rule `before_remove` already follows. Nothing a command returns is passed
+into the session, so a command can't put text in front of the worker.
+
+**Data sent.** A request carries the session and dispatch ids, the workspace
+root and instance paths, the dialog's kind, call id and first-seen time, and,
+for `reason-gone`, the command's own earlier reason. It carries no transcript
+text, no tool input and no credential. The environment is `PATH`, `HOME`, the
+four `NIWA_` values and only the names the setting lists. Values travel in the
+environment, never on a command line.
+
+**Resource use.** Each run is capped at its limit, 20 s at most, and killed
+with its whole process group. A pass spends at most 30 s on answer commands.
+The re-reads in the act path add at most two runs to the time retask holds the
+instance lock, and only for a session about to be acted on.
 
 ## Consequences
 
