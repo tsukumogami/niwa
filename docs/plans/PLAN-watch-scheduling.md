@@ -28,7 +28,7 @@ Run `niwa watch --once` on an OS timer (a launchd agent, a systemd user timer, o
 
 ## Decomposition Strategy
 
-**Horizontal decomposition**, following the design's phase order, landed as three pull requests.
+**Horizontal decomposition**, following the design's phase order except that the guide (the design's last phase) comes before the launchd driver, so the Linux pull request ships documented and the macOS one extends the guide. It lands as three pull requests.
 
 The design makes the pass lock and outcome record the base everything else reads: the hung-holder threshold, the install proof, `status` and the failure notice all read `watch-status.json`, and a scheduled pass's exit 78 is only safe because it happens under the lock and writes a `failed` record. So Issue 1 comes first. The design also asks for it to land alone: it restructures `runWatchOnce`, which the lineage work for watch-started sessions also touches, and it fixes the race between concurrent hand-run passes with no timer involved. That gives it its own group, `pass-lock`.
 
@@ -126,6 +126,7 @@ Tests
 - [ ] `go vet ./...` and `go test ./...` pass.
 
 Downstream deliverables
+- [ ] A scheduled pass, while holding the pass lock and before the pass body runs, renames `~/.niwa/w-<key>/watch.log` to `watch.log.1` (replacing any earlier one) when it is over 1 MiB. Hand-run passes and skipped passes never rotate it. A test covers the rotation, the replace and both non-rotating cases.
 - [ ] Must deliver: the install record reader, and the `consecutive_failures` and `failing_since` fields kept correct for `failed` and `waiting` passes (required by Issue 3).
 - [ ] Must deliver: the install record type and atomic writer, the exported shared value checks for environment capture, and a `--scheduled` flag that the units can run as `niwa watch --once --scheduled` (required by Issue 4).
 
@@ -259,22 +260,22 @@ Deliverables for dependents
 
 **Group**: launchd
 
-**Goal**: Add the launchd driver so `niwa watch schedule install` works on macOS, remove Phase 4's macOS install refusal, and document the macOS behavior and its dogfood check in the guide.
+**Goal**: Add the launchd driver so `niwa watch schedule install` works on macOS, remove the macOS install refusal Issue 4 added, and document the macOS behavior and its dogfood check in the guide.
 
 **Acceptance Criteria**:
 
-- [ ] A launchd implementation of the Phase 4 driver interface exists and install selects it on macOS; install no longer refuses on macOS, and the "launchd driver isn't available yet" refusal and its test are removed.
+- [ ] A launchd implementation of the driver interface from Issue 4 exists and install selects it on macOS; install no longer refuses on macOS, and the "launchd driver isn't available yet" refusal and its test are removed.
 - [ ] `render` produces the plist with the label `dev.niwa.watch.<id>`, `ProgramArguments` = `<niwa> watch --once --scheduled`, `WorkingDirectory` = the root, `StartInterval` in seconds, `RunAtLoad` true, `EnvironmentVariables` from the captured allowlist, and `StandardOutPath`/`StandardErrorPath` = `~/.niwa/w-<key>/watch.log`, plus a comment naming the root and key. The plist has no `KeepAlive` key.
 - [ ] The plist is written 0644 into `~/Library/LaunchAgents`, and values placed in it (paths, environment values) are XML-escaped.
 - [ ] A golden plist test renders into a temp directory through the fake runner and compares against a checked-in golden file; it also asserts the absence of `KeepAlive`.
 - [ ] `load` writes the plist and runs `launchctl bootstrap gui/<uid>` through the runner; no test calls the real `launchctl` or writes under the real `~/Library/LaunchAgents` or `~/.niwa`.
 - [ ] The proof time is noted before `load` is called, and `prove` on launchd does not start a pass: it only waits up to 90 seconds for a `watch-status.json` with `last_start` at or after the noted time, so a record an earlier pass left behind never counts. A test with a stale record shows it is ignored.
 - [ ] `arm` on launchd does nothing and issues no runner command.
-- [ ] Re-running install on a loaded agent takes the pass lock, runs `bootout` then `bootstrap`, and releases the lock before the proof starts; a fake-runner test checks the command order and that a held lock is waited on rather than bypassed.
+- [ ] Re-running install on a loaded agent takes the pass lock, runs `bootout`, releases the lock, then runs `bootstrap` (which starts the proof pass through `RunAtLoad`), so the proof pass never skips on install's own lock; a fake-runner test checks that order and that a held lock is waited on rather than bypassed.
 - [ ] The proof outcomes behave as designed on launchd: `ok` and `waiting` leave the agent loaded; `failed` or a preflight exit 78 runs `unload` (`bootout`) and deletes the plist and the other files install wrote, and exits non-zero; no new record within 90 seconds leaves the agent loaded and says the first verdict will show in `status`.
 - [ ] `state` reports the agent's load state for `status`, and `unload` serves `remove`: remove takes the pass lock first and boots the agent out only while holding it, then deletes the plist at a path recomputed from the id (checked against `[a-z0-9-]`, at most 49 characters) and only after `lstat` shows a regular file.
 - [ ] `install --dry-run` on macOS prints the plist path, the rendered plist and the `launchctl` commands, and changes nothing.
-- [ ] `docs/guides/watch-scheduling.md` gains a macOS section covering: what the driver writes and where, `watch.log` and `watch.log.1` as the log location, that it runs while the developer is logged in, that missed firings fold into one on wake, that a pass starts at load, and the dogfood check to run on a macOS host once the driver is released (install with `--every 2m`, get requested on a pull request, run nothing, confirm `status` shows a pass with `staged: 1` that started after the request, confirm `pgrep -lx niwa` shows at most `niwa observe run`, then `remove`). The section records the macOS version the check last passed on, with a placeholder stating it hasn't been run yet until a macOS host does it. If Phase 6 has not yet created the guide, this section is added to it in the same change that creates it, or left as a note for that issue to carry.
+- [ ] `docs/guides/watch-scheduling.md` gains a macOS section covering: what the driver writes and where, `watch.log` and `watch.log.1` as the log location, that it runs while the developer is logged in, that missed firings fold into one on wake, that a pass starts at load, and the dogfood check to run on a macOS host once the driver is released (install with `--every 2m`, get requested on a pull request, run nothing, confirm `status` shows a pass with `staged: 1` that started after the request, confirm `pgrep -lx niwa` shows at most `niwa observe run`, then `remove`). The section records the macOS version the check last passed on, with a placeholder stating it hasn't been run yet until a macOS host does it.
 - [ ] `go vet ./...` and `go test ./...` pass.
 
 **Dependencies**: Blocked by <<ISSUE:4>>, <<ISSUE:5>>
