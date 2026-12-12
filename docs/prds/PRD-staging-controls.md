@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   A developer with scheduled watch passes gets review sessions staged every
   few minutes, and the staged cap is their only control. It bounds how many
@@ -22,7 +22,7 @@ absorbed:
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-staging-controls](docs/briefs/BRIEF-staging-controls.md); carried in Absorbed Brief.
 
