@@ -157,8 +157,9 @@ condition: an unknown kind (anything but the three above); malformed fields
 (a field missing, a field the kind doesn't have, a value that isn't the
 field's form, such as a URL or a command where a number or name belongs);
 or a repository outside the workspace's configured repositories. A second
-condition on one question is refused as malformed. A refused condition
-records no question.
+condition on one question is refused as malformed, and so is a time more
+than 90 days after the question is raised. A refused condition records no
+question.
 
 ### Deciding that a question is due
 
@@ -203,9 +204,11 @@ after the two checks a review continuation makes today, and only these:
 the review settings are re-applied and their digest matches the one the
 session was staged with, and the session's sandbox setting is kept. When
 either check fails, the session is not woken and the pass's status names
-the question and the failed check. When the same pass would also continue
-the session for a new pull request head, the session gets one resume whose
-prompt covers both.
+the question and the failed check. A pass that continues the session for a
+new pull request head doesn't also wake it for a due question: the
+continuation leaves a turn running, which defers the due wake under R14,
+and the first pass after that turn ends delivers it. No pass resumes one
+session twice.
 
 **R10. Dispatched sessions wake only through the observer.** The scheduled
 pass never wakes a session `niwa dispatch` started. When such a session's
@@ -249,7 +252,9 @@ pass:
 - for a dispatched session only, the observer isn't allowed to act on this
   host;
 - the session was already woken for due questions 3 times in the last 24
-  hours, which bounds how often a session can schedule its own wake.
+  hours, which bounds how often a session can schedule its own wake. A
+  wake counts once however many questions it names, and a wake refused
+  before anything was sent doesn't count.
 
 The list is closed. The scheduled pass checks it for a review session and
 the observer checks it for a dispatched session, and the reason shows in
@@ -279,7 +284,8 @@ answered, and no answer is recorded on anyone's behalf.
 **R18. Readable record.** `niwa watch status` shows, for the last pass,
 the number of due questions it found, sessions it woke, wakes it deferred
 with each reason, due notices it left for the observer, conditions it
-couldn't read, conditions that can't be met, and holders gone. The
+couldn't read, conditions that can't be met, and holders gone, using the
+status words `unreadable`, `cant-be-met` and `holder-gone`. The
 observer's record shows each wake it delivered for a due question, with
 the question's identity.
 
@@ -300,7 +306,11 @@ for that pass: conditions not yet evaluated wait for the next pass, and the
 pass's status records why the step ended. The pass still completes its
 review staging with the outcome it would have had without the due step.
 Two scheduled passes never run the due step at the same time in one
-workspace: the pass lock that already serializes passes covers it.
+workspace: the pass lock that already serializes passes covers it. A pass
+evaluates at most 10 open due questions per session, oldest first; the
+rest wait for a later pass and the status counts them as over the cap. A
+workspace can turn the due step off in its configuration, and the status
+then records it as disabled.
 
 **R22. Works without a capable koto.** On a host without koto, or with a
 koto that can't record due conditions, the due step does nothing beyond
@@ -417,6 +427,10 @@ it. The first four criteria are the feature's evidence, one each.
   starting it, records why in its status, and still stages a review for a
   newly requested pull request in that same pass. With koto made to exit
   with an error instead, the same holds.
+- [ ] **AC22 (koto absent or too old).** On a host without koto, and on a
+  host with a koto release that can't record due conditions, a scheduled
+  pass completes with the outcome it has today and its status records that
+  the due step was skipped and why.
 - [ ] **AC23 (closed after the notice).** A dispatched session's question
   comes due and the scheduled pass leaves a due notice; the tester answers
   the question before the observer's next pass. That pass wakes nothing
@@ -427,7 +441,10 @@ it. The first four criteria are the feature's evidence, one each.
   question and the failed check.
 - [ ] **AC25 (new head and due question together).** On one scheduled pass,
   a review session's pull request has a new head and its question has come
-  due. The session is resumed once, and the prompt names the question.
+  due. That pass resumes the session once, for the new head, and records
+  the due wake as deferred with the running-turn reason. The first pass
+  after that turn ends resumes it once more, with a prompt naming the
+  question.
 - [ ] **AC26 (outside niwa's sessions).** A question held by a session a
   person started by hand, and one held by a session in another workspace,
   each come due. A pass in this workspace wakes neither and leaves no due
@@ -436,10 +453,6 @@ it. The first four criteria are the feature's evidence, one each.
   within 24 hours has a fourth question come due. That wake is deferred
   with the reason naming the cap, and is delivered on the first pass after
   24 hours have passed since the earliest of the three.
-- [ ] **AC22 (koto absent or too old).** On a host without koto, and on a
-  host with a koto release that can't record due conditions, a scheduled
-  pass completes with the outcome it has today and its status records that
-  the due step was skipped and why.
 
 ## Out of Scope
 

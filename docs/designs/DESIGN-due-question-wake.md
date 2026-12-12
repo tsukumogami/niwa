@@ -226,6 +226,25 @@ oversized files:
   shown and never retried. A claim is removed only when the wake is
   refused before anything was sent. The scheduled pass prunes a record
   once koto shows its question closed.
+- `wakes/<sid>.json` holds `{schema, session_id, wakes}`, the session's
+  wake ledger: a list of times, one per wake (one resume, however many
+  questions it names), appended before delivery together with that wake's
+  claims and removed again by the same release when the wake is refused
+  before anything was sent. Entries older than 24 hours are pruned; nothing
+  else removes one.
+- `reported/<qid>.json` holds `{schema, question, reason, reported_at}`,
+  where `reason` is `cant-be-met` or `holder-gone`: the record that the
+  pass has already named this question in its status, so a later pass
+  doesn't name it again. A `cant-be-met` record is removed when the
+  condition next reads as anything else (a reopened pull request reads
+  `not-met`), so a later close is reported again and a later merge wakes;
+  every record is removed when its question closes.
+- `cursor.json` holds `{schema, after}`, the session id the last pass's
+  GitHub reads stopped after, so the next pass starts its round-robin at
+  the session after it.
+
+`<sid>` is always a session id that passed `workspace.ValidSessionID`
+before it becomes part of a path; anything else is skipped.
 
 `<qid>` is the validated question identity encoded with lowercase
 unpadded base32, which is injective, so two identities never share a file;
@@ -241,6 +260,15 @@ says the session holds a due question, keeps it for up to 24 hours while
 no such stamp exists yet, and drops it as today when a later stamp says
 nothing is held, when no schedule is installed for the workspace, or when
 the pass recorded the due step as skipped.
+
+The scheduled pass doesn't depend on that marker to find a dispatched
+holder. It covers every dispatched session that has a watched marker
+naming this workspace and every session whose `held/` stamp says it holds
+a due question. A held session the runner no longer lists, and that has
+no live marker, is the holder-gone case: the pass names its due questions
+`holder-gone` once (through `reported/`), removes its notices, and stamps
+`held/` with `holds_due: false`, which ends both its coverage and the
+observer's reason to keep it watched.
 
 #### Alternatives Considered
 
@@ -302,9 +330,17 @@ for the pass.
 A review wake runs `continueReview`'s two checks unchanged (the review
 settings re-applied with a matching digest, the sandbox setting kept) and
 uses a due variant of the continuation prompt: fixed wording plus the
-question identities. When the same pass would continue the session for a
-new head, the two become one resume whose prompt carries both. Deferral
-for a review session uses the observer's fact sources and reason words.
+question identities. Deferral for a review session uses the observer's
+fact sources and reason words.
+
+A pass that continues a review session for a new head does so in its
+staging loop, before the due step runs, exactly as today. The due step
+then finds that session with a turn running (the continuation just
+started one) and defers its due wake under that existing reason; the
+first pass after the turn ends delivers it. So no session is resumed
+twice by one pass, the staging loop and its outcome don't change, and the
+due step never has to run inside the loop. The cost is one scheduled
+interval of delay for a due question that arrives with a new head.
 
 #### Alternatives Considered
 
@@ -408,16 +444,17 @@ flag and a carry-on rule to shirabe. Nothing new runs between passes.
   against the grammar and the workspace's configured repositories; exit 0,
   or 1 with a reason word.
 - **Scheduled pass (`internal/cli/watch_scheduled.go`, `watch.go`).**
-  Adds koto to `scheduledBinaries`, calls the due step after staging and
+  Adds koto to `scheduledBinaries` as an optional entry (a koto missing
+  from the filtered PATH is the `koto-absent` case, never a failed pass),
+  calls the due step after staging and
   continuation, applies the deferral list to review sessions, and writes
   the due block of `watch-status.json`.
 - **Review continuation (`internal/cli/watch_continue.go`).** A due prompt
-  variant and the merge with a new-head continuation; claims and confirms
-  the wake record around delivery.
+  variant; claims, the ledger entry and the confirm around delivery.
 - **GitHub client (`internal/github/pulls.go`).** `GetPullState` and a tag
   ref read.
-- **Observer (`internal/observe`, `internal/cli/observe_unstick.go`; the
-  session-watch lane's code).** The notice reader, the due path beside
+- **Observer (`internal/observe`, `internal/cli/observe_unstick.go`;
+  built as separate work on the observer's wake path).** The notice reader, the due path beside
   `Decide`, the koto re-check, the claim in `PreDeliver`, a fixed due
   prompt for the retask core, a record line per due wake, and the
   keep-watching rule in the drop of finished markers.
@@ -456,13 +493,45 @@ type Koto interface {                                // koto CLI, faked in tests
 type Store struct { Dir string }                     // ~/.niwa/w-<key>/due
 func (s Store) LeaveNotice(sid, qid string) error
 func (s Store) StampHeld(sid string, holds bool, at time.Time) error
-func (s Store) Claim(qid string, rec WakeRecord) (bool, error) // O_EXCL
+func (s Store) Claim(qid string, rec WakeRecord) (bool, error) // O_EXCL|O_NOFOLLOW
 func (s Store) Confirm(qid string, at time.Time) error
 func (s Store) Release(qid string) error            // refused before send
+func (s Store) Prune(qid string) error              // question closed
 func (s Store) Notices(sid string) ([]string, error) // strict read, validated qids
 func (s Store) RemoveNotice(sid, qid string) error   // ENOENT is success
 func (s Store) Woken(qid string) (bool, error)
+func (s Store) HeldSessions() ([]string, error)      // sessions whose stamp says holds_due
+func (s Store) AppendWake(sid string, at time.Time) error   // one entry per wake
+func (s Store) RemoveWake(sid string, at time.Time) error   // the wake was refused before send
+func (s Store) WakesSince(sid string, since time.Time) (int, error)
+func (s Store) Reported(qid string) (reason string, ok bool, err error)
+func (s Store) MarkReported(qid, reason string, at time.Time) error
+func (s Store) ClearReported(qid string) error      // ENOENT is success
+func (s Store) Cursor() (string, error)
+func (s Store) SetCursor(after string) error
 ```
+
+The files and fields both passes read are a contract between this feature
+and the observer's due path, so they are fixed here:
+
+| File or field | Fields and allowed values |
+|---------------|---------------------------|
+| `notices/<sid>/<qid>.json` | `schema: "niwa.due.notice/v1"`, `session_id`, `question`, `left_at` (RFC 3339 UTC) |
+| `held/<sid>.json` | `schema: "niwa.due.held/v1"`, `session_id`, `checked_at`, `holds_due` (bool) |
+| `woken/<qid>.json` | `schema: "niwa.due.woken/v1"`, `question`, `session_id`, `kind` (`review` or `dispatched`), `by` (`watch` or `observe`), `started_at`, `confirmed_at` (absent until delivered) |
+| `wakes/<sid>.json` | `schema: "niwa.due.wakes/v1"`, `session_id`, `wakes` (list of RFC 3339 UTC times) |
+| `reported/<qid>.json` | `schema: "niwa.due.reported/v1"`, `question`, `reason` (`cant-be-met` or `holder-gone`), `reported_at` |
+| `cursor.json` | `schema: "niwa.due.cursor/v1"`, `after` (a session id) |
+| `watch-status.json`, `due` object | `ended` (`complete`, `timeout`, `koto-error`, `koto-absent`, `koto-too-old`, `store-untrusted` or `disabled`); counts `due`, `woken`, `notices_left`, `unreadable`, `cant_be_met`, `holder_gone`, `lost`, `over_cap`; `deferred` (an object from reason word to count); `items` (a list of `{question, outcome, reason}` naming each question the pass reported) |
+| observer record, due wake | one decision line with `action: "due-wake"`, `session_id`, `questions` (identities), and `outcome` (`delivered`, `deferred` with its reason, `refused` with its check, or `closed`) |
+
+`cant_be_met` and `holder_gone` count questions newly reported on that
+pass, the ones that got a `reported/` record; a question already reported
+isn't counted again. `lost` counts standing claims with no `confirmed_at`
+whose question is still open, on every pass. `notices_left` counts notices
+written on that pass. `unreadable` carries its cause in the item's
+`reason`: `unreachable`, `rate-limited` or `not-visible` for a failed read,
+`outside-workspace` or `over-horizon` for a condition never read.
 
 `Probe` runs `koto version` and compares it with the first koto release
 that has the `due` field, a constant in `internal/due`; below it the step
@@ -501,10 +570,12 @@ Two caps bound what a session can schedule for itself. The due step
 evaluates at most 10 open due questions per session (oldest first; the
 rest report `over-cap`), and a session is woken for due questions at most
 3 times in any 24 hours; a further wake waits with the deferral reason
-`daily-cap`. The count comes from a per-session ledger,
-`due/wakes/<sid>.json`, a list of wake times appended at each claim and
-pruned only by age (older than 24 hours), never by a question closing, so
-raising and closing questions can't reset it.
+`daily-cap`. The count comes from the per-session ledger
+`due/wakes/<sid>.json`: one entry per wake, however many questions it
+names, appended before delivery with that wake's claims, removed only when
+the same wake is released because it was refused before anything was
+sent, and otherwise pruned only by age (older than 24 hours), never by a
+question closing, so raising and closing questions can't reset it.
 
 A workspace can turn the feature off with `due_questions = false` under
 `[watch]` in its configuration; the due step then records `disabled` and
@@ -515,8 +586,10 @@ stopped, so one session's questions can't starve another's.
 
 At the start of the due step, and at the start of the observer's due path,
 the due directory's trust is checked (owned by the user, mode 0700, not a
-symlink). An untrusted directory ends the step with `store-untrusted` and
-nothing is read from it or written to it.
+symlink), and the same check applies to each subdirectory before it is
+read or written; files inside are opened with `O_NOFOLLOW` and refused
+when owned by another user. An untrusted directory ends the step with
+`store-untrusted` and nothing is read from it or written to it.
 
 `came_due` is recorded once per question. Before recording, the due step
 asks koto whether the question already carries the event (`CameDue`
@@ -544,11 +617,13 @@ and the observer's deferral words.
    questions with a `due` field.
 3. For each, it skips a question with a `woken/` record, reads the
    condition, and records unreadable, can't-be-met or not-due results in
-   the pass status.
+   the pass status (a can't-be-met result only when the question has no
+   `reported/` record yet, and it then writes one).
 4. For each question found due it records `came_due` in koto, then:
    for a review session, applies the deferral list, claims `woken/<qid>`,
    runs the continuation checks, delivers one resume naming every due
-   question (and the new head, if any), and confirms the record; for a
+   question, and confirms the record (a session the staging loop
+   continued on this pass has a turn running and is deferred); for a
    dispatched session, writes `notices/<sid>/<qid>.json` and stamps
    `held/<sid>.json`.
 5. It removes notices for questions that closed or whose holder is gone,
@@ -619,17 +694,21 @@ Deliverables:
 Depends on Phases 2b and 4.
 
 Deliverables:
-- Due prompt variant and new-head merge in `watch_continue.go`; claim and
-  confirm around delivery; deferral list for review sessions.
+- Due prompt variant in `watch_continue.go`; claim, ledger entry and
+  confirm around delivery; deferral list for review sessions, under which
+  a session continued for a new head on the same pass waits for the next.
 
-### Phase 6: Observer due path (session-watch lane)
+### Phase 6: Observer due path (separate observer work)
 
-Depends on Phases 2b and 4. Proposed to the session-watch lane, which owns the
-observer's wake path.
+Depends on Phases 2b and 4. Built by the work that owns the observer's wake
+path, not by this feature's plan; it reads the store and record formats
+below as a fixed contract. Until it lands, a due question held by a
+dispatched session leaves a notice and no wake, which is why the PRD
+limits its dispatched-session criterion to that case.
 
 Deliverables:
-- Notice reader, due path beside `Decide`, koto re-check, claim in
-  `PreDeliver`, fixed due prompt, record line, keep-watching rule.
+- Notice reader, due path beside `Decide`, koto re-check, claim and ledger
+  entry in `PreDeliver`, fixed due prompt, record line, keep-watching rule.
 
 ### Phase 7: shirabe carry-on (shirabe repository)
 
@@ -756,7 +835,12 @@ due store is only as safe as the agent write-deny list that covers
 `~/.niwa/`: a process that can write there could pre-plant a claim and
 silently suppress one wake, as it could already forge the observer's own
 state; the trust check catches a wrong owner or mode, not a same-user
-write. A wake is a one-bit signal about a workspace repository's state,
+write. The same holds for a forged `held/` stamp, which could keep the
+observer watching a finished session longer than it should; it grants no
+wake. A session that can create koto sessions under another agent
+session's anchor could aim a question's wake at that session; the wake
+still carries only fixed wording and identities, passes the deferral list,
+and counts against that session's daily cap. A wake is a one-bit signal about a workspace repository's state,
 which the session's own clone can already read. And a lost wake is not
 retried: the pass status keeps counting it on every pass until its
 question closes, so it stays visible without a coordinator.
@@ -779,8 +863,8 @@ question closes, so it stays visible without a coordinator.
   interval for a dispatched session.
 - A crash between claim and delivery loses that wake; it shows in the
   record and is not retried.
-- The feature spans three repositories and another lane's code, so it
-  lands only when all of them do.
+- The feature spans three repositories and the observer's own wake-path
+  work, so it lands only when all of them do.
 - Holders on another machine aren't covered: the due store is per host.
 
 ### Mitigations
