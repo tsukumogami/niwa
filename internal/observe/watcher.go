@@ -50,6 +50,10 @@ const (
 type Config struct {
 	// Home is the home directory whose ~/.niwa/observer the watcher keeps.
 	Home string
+	// Host is the name of the host the watcher runs on, which every act's
+	// record names beside the watcher's pid and start. Package cli supplies
+	// it from os.Hostname; empty names no host.
+	Host string
 	// Reader is the runner.
 	Reader runner.Reader
 	// RunnerPath is the resolved runner binary, for the pass line.
@@ -171,12 +175,38 @@ type Watcher struct {
 	actor *actor
 	// ledgerLatch is set when a delivered wake found no observe entry in its
 	// ledger and stays set until the armed marker is removed: a pass that
-	// can't remove it keeps acting off and tries again on the next pass.
+	// can't remove it keeps acting off and tries again on the next pass. The
+	// latch file beside the marker (LedgerLatchPath) carries it across a
+	// restart.
 	ledgerLatch bool
 	// canActNow is the last pass's canAct. An act checks it, with the armed
 	// marker, before it starts, before its stop and before its wake, so an
 	// act queued before acting was turned off never stops or wakes anyone.
+	// It is stored false before the watcher removes the marker itself, never
+	// after, so no check finds it true with the marker gone.
 	canActNow atomic.Bool
+	// started is when the watcher started (its first pass), which with the
+	// host and the pid names it in the record of every act it takes.
+	started time.Time
+	// armedBy is who armed the host, as the pass that last found it armed
+	// read the marker.
+	armedBy ArmedBy
+}
+
+// disarmHost removes the armed marker for the watcher. It is a variable so a
+// test can fail the removal, or look at the watcher just before it.
+var disarmHost = Disarm
+
+// disarm turns acting off for the host: the cached flag first, then the
+// marker, so an act that checks between the two is refused.
+func (w *Watcher) disarm() error {
+	w.canActNow.Store(false)
+	return disarmHost(w.cfg.Home)
+}
+
+// actorRecord names this watcher and who armed the host, for an act's record.
+func (w *Watcher) actorRecord() Actor {
+	return Actor{Host: w.cfg.Host, PID: w.cfg.PID, Started: w.started, ArmedBy: w.armedBy}
 }
 
 // stillArmed reports whether an act may still go ahead: the last pass could
@@ -256,6 +286,9 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	}
 
 	now := w.cfg.Now().UTC()
+	if w.started.IsZero() {
+		w.started = now
+	}
 	pass := PassLine{
 		T:          now,
 		Kind:       kindPass,
@@ -359,11 +392,24 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	values = append(values, settled...)
 	if ledgerMissing {
 		w.ledgerLatch = true
+		// The latch file is set before the marker goes, so a watcher that
+		// restarts after a disarm that fails still finds acting off.
+		if err := writeLedgerLatch(w.cfg.Home, now); err != nil {
+			w.reportOnce(fmt.Sprintf("%v; acting stays off for this watcher", err))
+		}
 	}
 	latched := w.ledgerLatch
+	if onFile, err := ledgerLatched(w.cfg.Home); onFile {
+		if err != nil {
+			w.reportOnce(fmt.Sprintf("%v; acting stays off", err))
+		}
+		latched = true
+	}
 	if latched {
-		if err := Disarm(w.cfg.Home); err != nil {
+		if err := w.disarm(); err != nil {
 			w.reportOnce(fmt.Sprintf("a delivered wake has no observe entry in its ledger, but acting couldn't be turned off: %v; acting stays off", err))
+		} else if err := clearLedgerLatch(w.cfg.Home); err != nil {
+			w.reportOnce(fmt.Sprintf("acting is off, but %v; acting stays off", err))
 		} else {
 			w.ledgerLatch = false
 			values = append(values, DecisionLine{T: now, Kind: kindDecision, Decision: DecisionLeave, Reason: WhyDisarmed, Condition: ConditionLedgerMissing})
@@ -553,6 +599,7 @@ func (w *Watcher) readArmed(now time.Time) (bool, *DecisionLine) {
 		}
 		return false, nil
 	}
+	w.armedBy = a.ArmedBy
 	if since := now.Sub(lastArmCheck(home, a)); since >= 0 && since < ArmCheckInterval {
 		return true, nil
 	}
@@ -568,7 +615,7 @@ func (w *Watcher) readArmed(now time.Time) (bool, *DecisionLine) {
 		}
 		return true, nil
 	}
-	if err := Disarm(home); err != nil {
+	if err := w.disarm(); err != nil {
 		w.reportOnce(fmt.Sprintf("the record fails %q, but acting couldn't be turned off: %v", failing[0], err))
 		return false, nil
 	}
