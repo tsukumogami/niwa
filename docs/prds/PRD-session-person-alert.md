@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   A session on a niwa host can stand on a permission prompt or a question
   dialog for hours while the person who could answer is away. The session
@@ -20,7 +20,7 @@ upstream: docs/briefs/BRIEF-session-person-alert.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
@@ -102,7 +102,8 @@ one of the two dialog classes on one prompt or question; R12 says when one
 wait ends and another starts. An alert or message is **sent** when the route
 accepts it; one the route didn't accept counts as not sent, so "first alert",
 "latest alert" and "at least one alert was sent" below count only accepted
-ones, and an unaccepted one is tried again under R18.
+ones, and an unaccepted one, a cleared message included, is tried again
+under R18. "Delivered" below means the same as sent.
 
 ### Which sessions and which waits
 
