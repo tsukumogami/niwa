@@ -1232,6 +1232,7 @@ type Koto interface {                                // koto CLI, faked in tests
     Probe(ctx context.Context) error                 // koto-absent / koto-too-old
     OpenQuestions(ctx context.Context, sessionID string) ([]Question, error)
     CameDue(ctx context.Context, identity string) (recorded bool, err error) // no-op if already recorded
+    Closed(ctx context.Context, identity string) (closed bool, err error)    // positive close only: a closing event in `koto decisions history`; an error is never closed
 }
 type Store struct { Dir string }                     // ~/.niwa/w-<key>/due
 func (s Store) LeaveNotice(sid, qid string, at time.Time) (created bool, err error) // exclusive create; an existing notice is left unchanged and created is false
@@ -1328,17 +1329,21 @@ func Keep(now time.Time, class Class, keptSince time.Time, dueActOwed bool, f Ke
 // and due_last_reason in memory and persists them once the slot drains,
 // and writes due_kept_since only in decide's one write, skipping a held
 // session. The one place the pass takes the session lock: the watcher,
-// once per session per pass, with a try-lock through the helper, which
-// returns a hold value; it takes it before it settles that session's
-// drained outcome and before it decides. A lock held by a hand-run
-// retask or resume skips that session for the pass with act-pending (a
-// drained outcome is put back with actor.retain and no line is
-// written), so a long retask never stalls the observer. Every pass
-// write for that session (the drain, startAct's InFlight write,
+// in a first loop, once per session per pass, with a try-lock through
+// the helper, which returns a hold value. It skips without a try-lock a
+// session whose slot its own actor holds (w.actor.holds; flock can't say
+// who holds it). Under those holds it drains and settles every outcome
+// (a session with no marker included), then runs the ledger latch,
+// disarm and the one canAct computation as main does, then decides in a
+// second loop that reuses the holds: main's drain-before-decide order
+// is kept. A failed try-lock on a session the actor doesn't hold means
+// a hand-run retask or resume: the session is skipped for the pass with
+// act-pending (a drained outcome is put back with actor.retain and no
+// line is written), so a long retask never stalls the observer. Every
+// pass write for that session (the drain, startAct's InFlight write,
 // due_kept_since) runs under that hold; none takes a second descriptor
-// or a second try-lock. settleActs therefore moves from before the
-// per-session loop (watcher.go:404 on main) into it. startAct takes only
-// host.lock under the session hold and releases both before enqueue;
+// or a second try-lock. startAct takes only host.lock under the session
+// hold and releases both before enqueue;
 // the actor's observerDueWake then
 // takes the session lock again with a try-lock and holds it for the
 // retask run, and a lock taken in between by a hand-run command ends the
