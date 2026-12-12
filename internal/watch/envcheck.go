@@ -194,6 +194,9 @@ func CheckEndpointValue(name, value string) error {
 		if u.Host == "" {
 			return &EnvValueError{Name: name, Reason: "names no host"}
 		}
+		if hasQueryOrFragment(u) {
+			return &EnvValueError{Name: name, Reason: "must not carry a query or fragment"}
+		}
 	case "GH_HOST":
 		if !bareHostName(value) {
 			return &EnvValueError{Name: name, Reason: "must be a bare host name"}
@@ -221,8 +224,18 @@ func CheckEndpointValue(name, value string) error {
 		if u.Host == "" {
 			return &EnvValueError{Name: name, Reason: "names no host"}
 		}
+		if hasQueryOrFragment(u) {
+			return &EnvValueError{Name: name, Reason: "must not carry a query or fragment"}
+		}
 	}
 	return nil
+}
+
+// hasQueryOrFragment reports whether u carries a query (an empty one written
+// as a bare "?" included) or a fragment. A token placed there would be written
+// into the unit file or crontab block, which hold no credentials.
+func hasQueryOrFragment(u *url.URL) bool {
+	return u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != ""
 }
 
 // bareHostName reports whether s is a DNS host name: dot-separated labels of

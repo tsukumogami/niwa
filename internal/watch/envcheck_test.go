@@ -119,6 +119,12 @@ func TestCheckEndpointValue(t *testing.T) {
 		{"HTTP_PROXY", "alice@proxy.example.com"},
 		{"HTTPS_PROXY", "http://proxy.example.com/@x"},
 		{"HTTPS_PROXY", "http://"},
+		{"NIWA_GITHUB_API_URL", "https://ghe.example.com/api/v3?access_token=x"},
+		{"NIWA_GITHUB_API_URL", "https://ghe.example.com/api/v3?"},
+		{"NIWA_GITHUB_API_URL", "https://ghe.example.com/api/v3#token"},
+		{"HTTPS_PROXY", "http://proxy.example.com:3128?token=x"},
+		{"HTTP_PROXY", "proxy.example.com:3128?"},
+		{"HTTPS_PROXY", "http://proxy.example.com:3128/#token"},
 		{"NO_PROXY", "localhost\nevil"},
 	}
 	for _, tc := range bad {

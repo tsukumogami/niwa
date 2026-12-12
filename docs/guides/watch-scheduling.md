@@ -280,7 +280,9 @@ dropped. It also resolves `niwa`, `claude`, `gh` and `git` on the captured
 `PATH` and records their real paths.
 
 Credentials are never written to a unit file, the crontab or the install
-record. Each pass gets its GitHub token the way a hand-run one does, from
+record. Install refuses a `NIWA_GITHUB_API_URL`, `HTTPS_PROXY` or
+`HTTP_PROXY` value that carries a user, a password, a query or a fragment,
+with or without a scheme, since a token could ride in any of them. Each pass gets its GitHub token the way a hand-run one does, from
 `gh auth token`, at the time it runs.
 
 Install and the scheduled pass's preflight share one set of value checks.
