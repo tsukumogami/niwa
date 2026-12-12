@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Accepted
+status: Planned
 problem: |
   A scheduled `niwa watch --once` pass decides what to stage from the poll,
   the staged records and the staged cap, and nothing else. It has no
@@ -41,7 +41,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Accepted
+Planned
 
 ## Context and Problem Statement
 
