@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   When a BRIEF or PRD is accepted in a workspace repository, the next stage
   starts only when a person comes back and opens a session for it. The
@@ -20,7 +20,7 @@ upstream: docs/briefs/BRIEF-niwa-watch-integrations.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
