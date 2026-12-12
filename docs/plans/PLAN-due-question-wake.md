@@ -205,6 +205,7 @@ sessions, and reports counts and reason words in `watch-status.json`.
 - [ ] At most 10 questions with a due condition per session are evaluated, ordered by koto's raise time with ties broken by identity and counted after dropping questions with a `woken/` record or a `holder-gone` record; the rest report `over-cap`, a test with ten woken-open questions shows an eleventh still evaluated, and a test with a gone session holding twelve open questions shows the stamp false once all twelve are reported (the 90-day naming runs before the cap), and a test with questions from two koto sessions under one anchor shows the order is by raise time, not decision id. With `[watch] due_questions = false` the step records `disabled` and reads nothing, and a test confirms no koto call is made.
 - [ ] An untrusted due directory (wrong owner, mode other than 0700, or a symlink) ends the step with `store-untrusted` before any read or write in it. A test covers each of the three cases.
 - [ ] Each condition Issue 5's evaluator skipped for budget is an item with outcome `waiting` and reason `budget`, never `unreadable`; a test with a budget of 1 over two conditions shows one item `waiting`/`budget` and the second read first on the next pass.
+- [ ] Every due step that ends `complete` or `timeout` rewrites `ran.json` (`{schema, at}`) in the due store, whatever it read, through the store's validated writes; a test with time conditions only (no GitHub read, no budget spent) shows `ran.json` written on each pass, and one ending `koto-error` shows it not written.
 - [ ] `watch-status.json` gains the `due` object with exactly the fields the design's formats table names (`ended`, the counts, `deferred` by reason word and `items`), and `niwa watch status` prints them (PRD AC19); an unreadable item carries `unreachable`, `rate-limited`, `not-visible`, `outside-workspace` or `over-horizon` as its reason (PRD AC10). A claimed-but-unconfirmed review wake counts as lost on every pass until its question closes; a test shows the count on three consecutive passes and its removal after the question closes.
 - [ ] Unreadable and cant-be-met conditions leave the question not due and name the condition and reason in the status; cant-be-met is reported once through a `reported/` record and not repeated on later passes, and the record is cleared when the condition next reads otherwise, so a reopened then closed pull request is reported again and a reopened then merged one wakes (PRD AC10, AC11).
 - [ ] A `@critical` functional scenario against a real koto at the released version records a question with a past time condition at a session's anchor, runs one scheduled pass, and finds the `came_due` event in `koto decisions history` and the count in `niwa watch status`.
@@ -245,7 +246,7 @@ closed-early case.
 
 **Dependencies**: Blocked by <<ISSUE:4>>, <<ISSUE:6>>
 
-**Outside this plan**: none. The per-session `unstick/<sid>.lock` is niwa#740's; if #740 hasn't landed when this issue starts, this issue adds the lock with #740's path and semantics and #740 uses it, the same whichever-lands-first rule as `CheckLimits`. Either way a hand-run retask or resume takes the lock in its CLI command, never inside the retask core (an ask of #740). This issue adds only the lock helper, `unstick/host.lock`, and the observer and scheduled-pass callers; `niwa retask` and `niwa resume` take the lock when #740 wires them. Review wakes don't wait on #740.
+**Outside this plan**: nothing this issue waits for. The per-session `unstick/<sid>.lock` is niwa#740's; if #740 hasn't landed when this issue starts, this issue adds the lock with #740's path and semantics and #740 uses it, the same whichever-lands-first rule as `CheckLimits`. Either way a hand-run retask or resume takes the lock in its CLI command, never inside the retask core (an ask of #740). This issue adds only the lock helper, `unstick/host.lock`, and the observer and scheduled-pass callers; `niwa retask` and `niwa resume` take the lock when #740 wires them. Review wakes don't wait on #740.
 
 ### Issue 8: docs(guides): document due questions
 
@@ -349,7 +350,7 @@ of due tells into `woken/`.
 
 **Dependencies**: Blocked by <<ISSUE:4>>, <<ISSUE:6>>, <<ISSUE:7>>
 
-**Outside this plan**: waits for niwa#786 (the request kind, `told` keyed by kind, the decision line's `identities` field, and the `open` list on the `question-owner` request) and niwa#740 (the per-session lock and `BringBack`, which the lock test needs) to land. `told`'s kind key and the `open` list are asks of #786, and #740 taking `unstick/<sid>.lock` in its CLI commands rather than inside the retask core is an ask of #740; if either ask is not taken, the design's observer half goes back for review before this issue starts. A due-only owner ask for a live parent sends empty `ParentFacts` and a zero `goneSince`, as the design says.
+**Outside this plan**: waits for niwa#786 (the request kind, `told` keyed by kind, the decision line's `identities` field, and the `open` list on the `question-owner` request) and niwa#740 (the per-session lock and `BringBack`, which the lock test needs) to land. `told`'s kind key and the `open` list are asks of #786, and #740 taking `unstick/<sid>.lock` in its CLI commands rather than inside the retask core, and its observer pass taking that lock with a try-lock that skips a held session, are asks of #740; if either ask is not taken, the design's observer half goes back for review before this issue starts. A due-only owner ask for a live parent sends empty `ParentFacts` and a zero `goneSince`, as the design says.
 
 ### Issue 12: feat(observe): decide due wakes for dispatched sessions
 
@@ -383,7 +384,7 @@ through the `question-owner` ask, apply the shared limits, and queue one
 
 **Dependencies**: Blocked by <<ISSUE:7>>, <<ISSUE:11>>
 
-**Outside this plan**: waits for niwa#740 (the stop table and `unstick/<sid>.lock`, taken by its CLI commands and not inside the retask core, an ask of #740) and niwa#786's `question-owner` ask with the `open` list to land. The `open` list is an ask of #786; if either ask is not taken, the design's observer half goes back for review before this issue starts.
+**Outside this plan**: waits for niwa#740 (the stop table and `unstick/<sid>.lock`, taken by its CLI commands and not inside the retask core, and by its observer pass with a try-lock that skips a held session, both asks of #740, without which this issue's held-lock test would hang in #740's code) and niwa#786's `question-owner` ask with the `open` list to land. The `open` list is an ask of #786; if either ask is not taken, the design's observer half goes back for review before this issue starts.
 
 ### Issue 13: feat(observe): keep a finished due holder watched
 
@@ -397,7 +398,7 @@ the guide section for dispatched due wakes.
 
 **Acceptance Criteria**:
 - [ ] The keep rule is one filter on the watcher's `finished` list before the loop that calls `RemoveMarker` and `RemoveUnstickState`, reading the stamp only through `Config.DueKeepFacts(m)`, which `internal/cli` supplies. The first finished pass records `due_kept_since` on the unstick state. A `finished` session is kept when its `covered/` stamp has `checked_at` after `due_kept_since` and within the last 24 hours, `holds_due: true`, and the three-way job reading is `present`. A test per condition shows it kept or dropped.
-- [ ] `DueKeepFacts` returns `Enabled: false` unless the marker's workspace due store shows a scheduled due step ran in the last 24 hours (a `covered/` stamp or the cursor file written then); a test with an empty due store (no schedule) shows a finished session dropped on its first finished pass as on main, and one with a cursor written an hour ago shows the window applied. With no stamp written since `due_kept_since` on such a host, the session is kept for at most 24 hours from it, then dropped; a test with an injected clock covers both sides of 24 hours. A pass that classes the session anything but `finished` clears `due_kept_since`; a test with a kept session woken and finished again shows a fresh 24-hour window. `Keep`'s job reading is `KeepFacts.Presence`, filled by the same `Config.DueKeepFacts` call from the jobs-directory reading, not the watcher's own listing.
+- [ ] `DueKeepFacts` returns `Enabled: false` unless the marker's workspace due store shows a scheduled due step ran in the last 24 hours (Issue 6's `ran.json`, read with the store's trust rules); a test with an empty due store (no schedule) shows a finished session dropped on its first finished pass as on main, and one with `ran.json` written an hour ago shows the window applied. With no stamp written since `due_kept_since` on such a host, the session is kept for at most 24 hours from it, then dropped; a test with an injected clock covers both sides of 24 hours. A pass that classes the session anything but `finished` clears `due_kept_since`; a test with a kept session woken and finished again shows a fresh 24-hour window. `Keep`'s job reading is `KeepFacts.Presence`, filled by the same `Config.DueKeepFacts` call from the jobs-directory reading, not the watcher's own listing.
 - [ ] A stamp with `holds_due: false`, a stamp older than 24 hours (a timer that stopped, a due step turned off), a job reading of `absent` or `unknown`, and every `gone` session drop as on main; a test per case. The observer reads no schedule install record and no `watch-status.json`. With `[watch] due_questions = false` in the marker's workspace, `DueKeepFacts` returns a "no due path" value and a finished session drops on its first finished pass as on main; a test covers it.
 - [ ] `Keep` takes over the guard Issue 12 adds to the drop loop: a `finished` or `gone` session with a `due-wake` act in flight or an owed `due-wake` `PendingWake` is kept whatever its stamp or job reading says, until the act drains; a test with a job reading of `unknown` and a due act in flight shows the marker and `in_flight_identities` kept, then dropped on the pass after the drain.
 - [ ] A kept marker counts toward the watcher's exit check, and the watcher exits once the last kept marker drops; a test runs the exit path as on main and as changed by niwa#780 (a configured alert route keeps the watcher running; a kept session is never also an unwatched entry), or, if #780 hasn't landed, the test for its path is added with it.
@@ -497,11 +498,13 @@ ask and decision-line `identities` field, and niwa#740's stop table and
 per-session lock, which Issues 11 and 12 build on (Issue 7 adds the lock itself if #740 hasn't landed). Two of these are
 asks of #786 that it doesn't yet carry: `told` keyed by kind, and an
 `open` list on the `question-owner` request whose answer echoes the
-listed identities still open. One is an ask of #740: its hand-run
+listed identities still open. Two are asks of #740: its hand-run
 retask and resume commands take `unstick/<sid>.lock` in the CLI, never
 inside the retask core, since `observerDueWake` holds that lock around
-its core call and a second `flock` would block on it. If either ask is
-not taken, the design's observer half goes back for review before
+its core call and a second `flock` would block on it; and its observer
+pass, which takes that lock for each write, uses a try-lock and skips a
+held session rather than waiting out a due act's retask run. If any of
+these asks is not taken, the design's observer half goes back for review before
 Issue 11 starts. Issue 7's
 `CheckLimits` and Issue 6's three-way job reading are each added by
 whichever of this plan and #786 lands first. Until Issues 11 to 13

@@ -315,6 +315,10 @@ group or world bits and oversized files:
 - `cursor.json` holds `{schema, after}`, the session id the last pass's
   GitHub reads stopped after, so the next pass starts its round-robin at
   the session after it.
+- `ran.json` holds `{schema, at}` and is rewritten by every due step that
+  ends `complete` or `timeout`, whatever it read; it is the observer's
+  only signal that a due step is running on the host (Decision 2's keep
+  rule).
 
 `<sid>` is always a session id that passed `workspace.ValidSessionID`
 before it becomes part of a path; anything else is skipped.
@@ -434,8 +438,8 @@ the `covered/` stamp (through `DueKeepFacts`):
   at most 24 hours from `due_kept_since`, the time the scheduled pass
   gets to stamp it, but only where a scheduled due step is running:
   `DueKeepFacts` returns `Enabled: false` unless the marker's workspace
-  due store shows a due step ran within the last 24 hours (any
-  `covered/` stamp or the cursor file written then). A host with no
+  due store's `ran.json`, which every completed due step rewrites,
+  shows a due step ran within the last 24 hours. A host with no
   schedule, or one whose due step stopped, keeps nothing and drops a
   finished session on its first finished pass as on main. After the
   window the marker drops as today.
@@ -1301,6 +1305,7 @@ scheduled pass and the observer's due path, so they are fixed here:
 | `~/.niwa/observer/unstick/<sid>.json` (observer's, read by the pass) | #786's `told`, keyed by identity and then kind (`identity -> {kind -> at}`, kind `orphan-return` or `due-wake`, the 64 cap counting identities), read strictly and never written by the pass; the due path adds optional fields only the observer reads and writes: `due_kept_since` (RFC 3339 UTC, cleared when the class leaves `finished`), `due_last_decision` and `due_last_reason`, `in_flight_kind`, `in_flight_identities` (at most 10 validated identities) and `in_flight_turn` (the transcript's last turn id before the stop), all three written atomically with `InFlight` before the stop. The pass writes `wakes` for a review session only, under `unstick/<sid>.lock`, and removes the file with the review |
 | `~/.niwa/observer/unstick/host.json` | the host's `acts`, written by the observer and by the scheduled pass for a review wake, each under `unstick/host.lock`, re-read under the lock before an append |
 | `reported/<qid>.json` | `schema: "niwa.due.reported/v1"`, `question`, `reason` (`cant-be-met` or `holder-gone`), `reported_at` |
+| `ran.json` | `schema: "niwa.due.ran/v1"`, `at` (RFC 3339 UTC); rewritten by every due step ending `complete` or `timeout`, read by `DueKeepFacts` |
 | `cursor.json` | `schema: "niwa.due.cursor/v1"`, `after` (a session id, checked with `workspace.ValidSessionID` when read and used only as a comparison key, never in a path) |
 | `watch-status.json`, `due` object | `ended` (`complete`, `timeout`, `koto-error`, `koto-absent`, `koto-too-old`, `store-untrusted` or `disabled`); counts `due`, `woken`, `notices_left`, `unreadable`, `cant_be_met`, `holder_gone`, `lost`, `over_cap`; `deferred` (an object from reason word to count); `items` (a list of `{question, outcome, reason}` naming each question the pass reported; `outcome` is one of `woken`, `notice-left`, `deferred`, `refused`, `waiting`, `unreadable`, `cant-be-met`, `holder-gone`, `lost` or `over-cap`) |
 | observer record, due decision | an ordinary `DecisionLine` (`internal/observe/record.go`): `kind: "decision"`, `session` (the bare session id; `parseRecordLine` drops a decision line without `decision` or with a session that isn't a bare name), `decision` (`act`, `would-act`, `leave` or `cant-tell`), `reason` (`due-question` on `act` and `would-act`; the deferral, limit or re-check word on `leave`; the unreadable word, `outcome-lost` or retask's state word on `cant-tell`), `attempts`, `outcome` (`delivered` or retask's state word, on the line that drains an act), and the identities in the `identities` field #786 adds. No other field is added |
