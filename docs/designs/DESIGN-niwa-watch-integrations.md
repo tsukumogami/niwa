@@ -236,7 +236,12 @@ when the pass commits its plan. The document source plans every `pending`
 entry on every pass, from its stored state, so a document deferred by the
 cap or whose launch failed is staged on a later pass even though the
 repository's tip and the document's blob oid no longer change. That retry
-costs no forge call, which keeps R22's counts as they are.
+costs no forge call, which keeps R22's counts as they are. A poll that
+reads a `pending` document again replaces what was stored: if it's no
+longer Accepted, or its status is unparseable, the entry stops being
+`pending` and records the status seen, so nothing is staged and a later
+Accepted is a new acceptance (R3); if it's still Accepted with changed
+text, it stays `pending` and its document commit moves to the new tip.
 
 Staging runs in a fixed order: the source writes the entry as `launching`
 with the handle it minted; staging writes the staged record with

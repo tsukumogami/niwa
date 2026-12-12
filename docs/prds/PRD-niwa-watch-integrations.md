@@ -353,7 +353,9 @@ decision record in the plugin's format.
   staged record or session, and the pass's output reports zero staged.
 - [ ] **AC3 (Draft stages nothing).** A BRIEF with `status: Draft` merged to
   the default branch, and separately a PRD with `status: Draft`, each stage
-  nothing on the next pass.
+  nothing on the next pass. A BRIEF accepted while the cap is full, then
+  set back to Draft before a pass has room for it, stages nothing; when it
+  later returns to Accepted, that's a new acceptance and it's staged.
 - [ ] **AC4 (decision record) [plugin].** Using the decision command, the
   developer accepts one staged draft, the developer discards a second, and
   an eligible coordinator discards a third. For each, the staged workflow's
