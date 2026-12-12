@@ -3,8 +3,10 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
@@ -25,7 +27,45 @@ var (
 	observeFactsNow = func(m observe.Marker) observe.SessionFacts {
 		return observerFacts(m, time.Now())
 	}
+	// observeAuthorityCheck answers niwa's authority check for an act on
+	// m's session.
+	observeAuthorityCheck = observerAuthority
 )
+
+// observeUnstickPoint is the decision point the observer asks the authority
+// check about before it stops or wakes a session.
+const observeUnstickPoint = "observe-unstick"
+
+// observerAuthority asks niwa's authority check, the lookup niwa authority
+// check makes, who decides observeUnstickPoint for m's session. Only a
+// session bound to its instance's record whose level leaves the point to the
+// session itself may be acted on: the watcher is neither its dispatcher nor a
+// person, so a supervised or strict session, one nobody dispatched and one
+// whose record can't be used are refused no-authority. A lookup that fails is
+// refused authority-unreadable.
+func observerAuthority(m observe.Marker) error {
+	doc, err := checkSession(m.SessionID, m.Instance, []string{observeUnstickPoint})
+	if err != nil {
+		return &retaskHookRefusal{Reason: string(observe.WhyAuthorityUnreadable), Detail: fmt.Sprintf("the authority check couldn't answer for the session: %v", err)}
+	}
+	if doc.State != authority.StateBound {
+		return &retaskHookRefusal{Reason: string(observe.WhyNoAuthority), Detail: fmt.Sprintf("the authority check reads the session as %s", doc.State)}
+	}
+	for _, p := range doc.Points {
+		if p.Point == observeUnstickPoint {
+			if p.Decider == authority.Session.String() {
+				return nil
+			}
+			return &retaskHookRefusal{Reason: string(observe.WhyNoAuthority), Detail: fmt.Sprintf("the session's authority gives %s to its %s", observeUnstickPoint, p.Decider)}
+		}
+	}
+	return &retaskHookRefusal{Reason: string(observe.WhyAuthorityUnreadable), Detail: "the authority check gave no answer for " + observeUnstickPoint}
+}
+
+// ledgerActor is the ledger's name for the act's actor.
+func ledgerActor(a observe.Actor) *workspace.LedgerActor {
+	return &workspace.LedgerActor{Watcher: a.Watcher(), ArmedByUser: a.ArmedBy.User, ArmedByPrincipal: a.ArmedBy.Principal}
+}
 
 // retaskWakeSent are the state words of a run that sent its wake and couldn't
 // confirm the same session took it: the session is owed no other wake.
@@ -52,6 +92,11 @@ func observerUnstick(ctx context.Context, m observe.Marker, req observe.UnstickR
 	if req.Finish && instanceGone(m.Instance) {
 		return observe.UnstickResult{State: string(observe.WhyWakeStale), Reason: string(observe.WhyWakeStale)}
 	}
+	// The authority check comes before anything else is read or run, and
+	// again before the stop and before the wake.
+	if err := observeAuthorityCheck(m); err != nil {
+		return unstickResult(retaskResult{Outcome: retaskRefused}, err)
+	}
 	v, err := resolveRetaskTarget(m.WorkspaceRoot, m.SessionID)
 	if err != nil {
 		return unstickResult(retaskResult{Outcome: retaskRefused, State: refusalWord(err)}, err)
@@ -64,6 +109,9 @@ func observerUnstick(ctx context.Context, m observe.Marker, req observe.UnstickR
 		// refuses it before the stop and before the wake.
 		if !req.Armed() {
 			return &retaskHookRefusal{Reason: string(observe.WhyDisarmed), Detail: "acting is off on this host"}
+		}
+		if err := observeAuthorityCheck(m); err != nil {
+			return err
 		}
 		return observeFactsRefusal(observeFactsNow(m), req.Class, time.Now())
 	}
@@ -81,6 +129,7 @@ func observerUnstick(ctx context.Context, m observe.Marker, req observe.UnstickR
 			return check(ctx, s)
 		},
 		PreDeliver: check,
+		Actor:      ledgerActor(req.Actor),
 	}
 	res, err := observeRetaskCore(ctx, v, c)
 	return unstickResult(res, err)

@@ -2,6 +2,7 @@ package observe
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -47,7 +48,7 @@ func newActHarness(t *testing.T, answer func(UnstickRequest) UnstickResult, ledg
 	t.Helper()
 	home := testHome(t, sessA)
 	seedRecord(t, home, armAt, 0)
-	if _, err := Arm(home, true, armAt); err != nil {
+	if _, err := Arm(home, true, testArmedBy, armAt); err != nil {
 		t.Fatal(err)
 	}
 	seedDialog(t, home, armAt, nil)
@@ -352,26 +353,48 @@ func TestADisarmedHostNeverCallsTheActingFunction(t *testing.T) {
 	}
 }
 
+// failDisarm makes the watcher's removal of the marker fail until the
+// returned function is called.
+func failDisarm(t *testing.T) (allow func()) {
+	t.Helper()
+	failing := true
+	disarmHost = func(home string) error {
+		if failing {
+			return errors.New("the marker can't be removed")
+		}
+		return Disarm(home)
+	}
+	t.Cleanup(func() { disarmHost = Disarm })
+	return func() { failing = false }
+}
+
+// restart is a new watcher process on the harness's home, with a fresh acting
+// function answering answer and the same ledger read, its first pass at at.
+func (h *actHarness) restart(answer func(UnstickRequest) UnstickResult, at time.Time) {
+	h.f = &fakeUnstick{answer: answer}
+	cfg := h.w.cfg
+	cfg.PID++
+	cfg.Now = (&fakeClock{t: at}).now
+	cfg.Unstick = h.f.unstick
+	h.w = NewWatcher(cfg, "v")
+}
+
 // A ledger-missing disarm that can't remove the marker keeps acting off,
 // pass after pass, and removes the marker once it can.
 func TestALedgerMissingDisarmThatFailsKeepsActingOff(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root removes the marker whatever the directory's mode")
-	}
 	h := newActHarness(t, delivered, func(Marker, time.Time, time.Time) (bool, bool) { return false, true })
 	pass(t, h.w)
 	h.waitAct(t)
-	dir := filepath.Dir(ArmedPath(h.home))
-	if err := os.Chmod(dir, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	allow := failDisarm(t)
 	pass(t, h.w)
 	if !isArmed(h.home) || len(disarmedLines(t, h.home)) != 0 {
-		t.Fatal("the marker was removed through a read-only directory")
+		t.Fatal("the marker was removed though its removal failed")
 	}
 	if h.w.stillArmed() {
 		t.Fatal("an act may go ahead after a ledger-missing wake")
+	}
+	if _, err := os.Lstat(LedgerLatchPath(h.home)); err != nil {
+		t.Fatalf("no ledger latch beside the marker: %v", err)
 	}
 	// A new dialog on the still-armed marker isn't acted on.
 	if err := RemoveUnstickState(h.home, sessA); err != nil {
@@ -386,12 +409,163 @@ func TestALedgerMissingDisarmThatFailsKeepsActingOff(t *testing.T) {
 	if reqs := h.f.requests(); len(reqs) != 1 {
 		t.Fatalf("requests = %+v, want no act while the disarm is owed", reqs)
 	}
-	if err := os.Chmod(dir, 0o700); err != nil {
+	allow()
+	pass(t, h.w)
+	if got := disarmedLines(t, h.home); isArmed(h.home) || len(got) != 1 || got[0]["condition"] != ConditionLedgerMissing {
+		t.Fatalf("after the marker can be removed: armed=%v, disarmed lines %v", isArmed(h.home), got)
+	}
+	if _, err := os.Lstat(LedgerLatchPath(h.home)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the ledger latch outlived the marker: %v", err)
+	}
+}
+
+// The latch outlives the watcher that set it (#742): a watcher that restarts
+// with the ledger still unreadable and the marker still there, because the
+// disarm couldn't remove it, makes no act, and turns acting off once it can.
+func TestALedgerLatchOutlivesARestart(t *testing.T) {
+	unreadable := func(Marker, time.Time, time.Time) (bool, bool) { return false, false }
+	h := newActHarness(t, delivered, unreadable)
+	pass(t, h.w)
+	h.waitAct(t)
+	allow := failDisarm(t)
+	pass(t, h.w)
+	if !isArmed(h.home) {
+		t.Fatal("the marker was removed though its removal failed")
+	}
+
+	// A new watcher, on a session standing on a new dialog the table would
+	// act on.
+	h.restart(delivered, armAt.Add(time.Hour))
+	if err := RemoveUnstickState(h.home, sessA); err != nil {
+		t.Fatal(err)
+	}
+	seedDialog(t, h.home, armAt, nil)
+	pass(t, h.w)
+	if reqs := h.f.requests(); len(reqs) != 0 || h.w.actor != nil {
+		t.Fatalf("the restarted watcher acted: %+v", reqs)
+	}
+	if h.w.stillArmed() {
+		t.Fatal("the restarted watcher may act while the latch stands")
+	}
+	lines := decisionLines(t, h.home, sessA)
+	if l := lines[len(lines)-1]; l["decision"] != string(DecisionWouldAct) {
+		t.Fatalf("the restarted watcher decided %v, want would-act", l)
+	}
+
+	allow()
+	pass(t, h.w)
+	if got := disarmedLines(t, h.home); isArmed(h.home) || len(got) != 1 || got[0]["condition"] != ConditionLedgerMissing {
+		t.Fatalf("after the marker can be removed: armed=%v, disarmed lines %v", isArmed(h.home), got)
+	}
+	if len(h.f.requests()) != 0 {
+		t.Fatal("the restarted watcher acted")
+	}
+}
+
+// A latch file that can't be told apart from a set one keeps acting off: one
+// a watcher can't look at, here because its name holds a directory, counts as
+// set.
+func TestALedgerLatchThereButOddKeepsActingOff(t *testing.T) {
+	h := newActHarness(t, delivered, nil)
+	failDisarm(t)
+	if err := os.Mkdir(LedgerLatchPath(h.home), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	pass(t, h.w)
-	if got := disarmedLines(t, h.home); isArmed(h.home) || len(got) != 1 || got[0]["condition"] != ConditionLedgerMissing {
-		t.Fatalf("after the directory is writable again: armed=%v, disarmed lines %v", isArmed(h.home), got)
+	if len(h.f.requests()) != 0 || h.w.stillArmed() {
+		t.Fatal("acted with a latch file standing")
+	}
+}
+
+// Turning acting off clears the cached flag before the marker goes (#743): at
+// the moment the marker is removed an act still queued reads acting as off,
+// and is refused.
+func TestADisarmClearsTheCachedFlagBeforeTheMarker(t *testing.T) {
+	h := newActHarness(t, delivered, func(Marker, time.Time, time.Time) (bool, bool) { return false, true })
+	pass(t, h.w)
+	h.waitAct(t)
+	queued := h.f.requests()[0]
+	var cachedAtRemoval, queuedArmedAtRemoval *bool
+	disarmHost = func(home string) error {
+		c, q := h.w.canActNow.Load(), queued.Armed()
+		cachedAtRemoval, queuedArmedAtRemoval = &c, &q
+		return Disarm(home)
+	}
+	t.Cleanup(func() { disarmHost = Disarm })
+	pass(t, h.w)
+	if cachedAtRemoval == nil {
+		t.Fatal("the pass never turned acting off")
+	}
+	if *cachedAtRemoval || *queuedArmedAtRemoval {
+		t.Fatalf("as the marker went the cached flag read %v and a queued act read armed=%v; want both off", *cachedAtRemoval, *queuedArmedAtRemoval)
+	}
+
+	// An act queued with the watcher's check and run after the disarm never
+	// reaches the acting function.
+	called := false
+	a := startActor(context.Background(), func(context.Context, Marker, UnstickRequest) UnstickResult {
+		called = true
+		return UnstickResult{State: OutcomeDelivered, Sent: true}
+	}, time.Now)
+	a.enqueue(Marker{SessionID: sessA}, UnstickRequest{Class: ClassPermissionPrompt, StillArmed: h.w.stillArmed}, armAt)
+	select {
+	case <-a.readyChan():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the act never finished")
+	}
+	if out := a.drain(); called || len(out) != 1 || out[0].res.Reason != string(WhyDisarmed) {
+		t.Fatalf("called=%v outcomes=%+v, want one disarmed refusal", called, out)
+	}
+}
+
+// The daily re-check clears the cached flag before it removes the marker too.
+func TestTheDailyRecheckClearsTheCachedFlagFirst(t *testing.T) {
+	h := newActHarness(t, delivered, nil)
+	pass(t, h.w)
+	h.waitAct(t)
+	if !h.w.canActNow.Load() {
+		t.Fatal("an armed host's pass left the cached flag off")
+	}
+	regress(t, h.home, armAt.Add(time.Minute))
+	var cachedAtRemoval *bool
+	disarmHost = func(home string) error {
+		c := h.w.canActNow.Load()
+		cachedAtRemoval = &c
+		return Disarm(home)
+	}
+	t.Cleanup(func() { disarmHost = Disarm })
+	h.restart(delivered, armAt.Add(ArmCheckInterval+time.Hour))
+	h.w.canActNow.Store(true)
+	pass(t, h.w)
+	if cachedAtRemoval == nil || *cachedAtRemoval {
+		t.Fatalf("the daily re-check removed the marker with the cached flag at %v", cachedAtRemoval)
+	}
+}
+
+// Every act names who takes it: the request and the decision line of its
+// outcome carry the watcher's host, pid and start, and who armed the host.
+func TestAnActNamesItsActor(t *testing.T) {
+	h := newActHarness(t, delivered, nil)
+	h.w.cfg.Host = "host-1"
+	pass(t, h.w)
+	h.waitAct(t)
+	if h.w.started.IsZero() {
+		t.Fatal("the watcher has no start time after its first pass")
+	}
+	want := Actor{Host: "host-1", PID: 77, Started: h.w.started, ArmedBy: testArmedBy}
+	if reqs := h.f.requests(); len(reqs) != 1 || reqs[0].Actor != want {
+		t.Fatalf("requests = %+v, want one naming %+v", reqs, want)
+	}
+	pass(t, h.w)
+	l := lineWithOutcome(t, h.home)
+	actor, _ := l["actor"].(map[string]any)
+	by, _ := actor["armed_by"].(map[string]any)
+	if actor["host"] != "host-1" || actor["pid"] != float64(77) || actor["started"] != h.w.started.Format(time.RFC3339) ||
+		by["user"] != testArmedBy.User || by["principal"] != testArmedBy.Principal {
+		t.Fatalf("the act's line names %v", l)
+	}
+	if got := want.Watcher(); got != "niwa observe run 77 on host-1 started "+h.w.started.Format(time.RFC3339) {
+		t.Errorf("Watcher() = %q", got)
 	}
 }
 

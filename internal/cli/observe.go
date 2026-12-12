@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"os/signal"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -275,7 +276,10 @@ record, and disarm if it stops reading it: a woken worker could otherwise
 open a question the guard lets through as a typed turn. Don't arm a host
 whose dispatched workers run without sandbox write restrictions either.
 
-On success arm writes ~/.niwa/observer/armed, readable by you only. Every
+On success arm writes ~/.niwa/observer/armed, readable by you only, naming
+who armed the host: your operating-system user and the principal niwa's
+global config declares, when it declares one. arm refuses when it can't
+name the user. Every
 pass reads it, and once a day the watcher scores the record again: when a
 condition no longer holds it removes the marker itself and records a
 decision line with reason "disarmed" naming the condition.
@@ -285,14 +289,25 @@ session and wakes it in place through niwa retask's path, as the observer:
 every open call is declined, nothing is approved or answered, and the wake
 carries a fixed message. Its wake is recorded in the session's delivery
 ledger as kind observe; a delivered wake the ledger doesn't show turns
-acting off again, with a disarmed line naming "ledger-missing".`,
+acting off again, with a disarmed line naming "ledger-missing".
+
+Before it stops or wakes a session, the watcher asks niwa's authority check
+about the session (the point observe-unstick) and acts only on a session
+bound to its instance's record whose level leaves the point to the session
+itself. A supervised or strict session, or one the check can't bind, is
+left alone. Every act's decision line and ledger entry name the watcher and
+who armed the host.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		home, err := observeHome()
 		if err != nil {
 			return err
 		}
-		a, err := observe.Arm(home, observeArmGuard, time.Now())
+		by, err := observeArmedBy()
+		if err != nil {
+			return err
+		}
+		a, err := observe.Arm(home, observeArmGuard, by, time.Now())
 		if err != nil {
 			return err
 		}
@@ -371,9 +386,33 @@ func runObserver(ctx context.Context, home, pathEnv string, log io.Writer) error
 // Transcript names a session's transcript the way attach names it; JobsDir
 // and DaemonLog are the runner's files under the home directory. Unstick is
 // the watcher's one route to retask.
+// observeArmedBy names who is arming the host: the operating-system user, from
+// the account database or else $USER, and the principal niwa's global config
+// declares. A global config that can't be read, or declares an invalid
+// principal, refuses the arm rather than arming under no principal.
+var observeArmedBy = func() (observe.ArmedBy, error) {
+	var by observe.ArmedBy
+	if u, err := user.Current(); err == nil {
+		by.User = u.Username
+	}
+	if by.User == "" {
+		by.User = os.Getenv("USER")
+	}
+	gc, err := config.LoadGlobalConfig()
+	if err != nil {
+		return by, fmt.Errorf("acting stays off: niwa's global config can't be read to name the principal arming the host: %w", err)
+	}
+	if by.Principal, err = gc.Principal(); err != nil {
+		return by, fmt.Errorf("acting stays off: %w", err)
+	}
+	return by, nil
+}
+
 func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
+	host, _ := os.Hostname()
 	return observe.Config{
 		Home:  home,
+		Host:  host,
 		PID:   os.Getpid(),
 		Log:   log,
 		Trees: observerTrees(home, pathEnv),

@@ -46,13 +46,23 @@ const (
 )
 
 // Armed is the armed marker: when the host was armed, the summary that passed
-// then, and the person's statement that the question guard reads the wake
-// record.
+// then, the person's statement that the question guard reads the wake record,
+// and who armed it.
 type Armed struct {
 	Schema   string    `json:"schema"`
 	ArmedAt  time.Time `json:"armed_at"`
 	Summary  Summary   `json:"summary"`
 	GuardAck bool      `json:"guard_ack"`
+	ArmedBy  ArmedBy   `json:"armed_by"`
+}
+
+// ArmedBy is who armed a host: the operating-system user who ran niwa observe
+// arm, and niwa's configured principal on the host then, empty when none was
+// configured. Every act the host's watcher takes names it, so the record says
+// on whose arming the watcher acted. A marker with no user is unarmed.
+type ArmedBy struct {
+	User      string `json:"user"`
+	Principal string `json:"principal,omitempty"`
 }
 
 // armedCheck records when the pass last checked the marker armed at ArmedAt.
@@ -111,10 +121,14 @@ func FailingConditions(s Summary) []string {
 	return failing
 }
 
-// Arm scores home's record once and writes the armed marker at now. It
-// refuses with an *ArmRefusal, writing nothing, when a condition fails or
-// guardAck is false. A record it can't read is an error and writes nothing.
-func Arm(home string, guardAck bool, now time.Time) (Armed, error) {
+// Arm scores home's record once and writes the armed marker at now, naming by
+// as who armed it. It refuses with an *ArmRefusal, writing nothing, when a
+// condition fails or guardAck is false. A record it can't read, or a by with
+// no user, is an error and writes nothing.
+func Arm(home string, guardAck bool, by ArmedBy, now time.Time) (Armed, error) {
+	if by.User == "" {
+		return Armed{}, errors.New("acting stays off: niwa can't name the user arming the host, and every act names who armed it")
+	}
 	s, err := ReadSummary(home)
 	if err != nil {
 		return Armed{}, err
@@ -123,7 +137,7 @@ func Arm(home string, guardAck bool, now time.Time) (Armed, error) {
 	if !s.Pass || refusal.MissingGuard {
 		return Armed{}, refusal
 	}
-	a := Armed{Schema: ArmedSchema, ArmedAt: now.UTC(), Summary: s, GuardAck: true}
+	a := Armed{Schema: ArmedSchema, ArmedAt: now.UTC(), Summary: s, GuardAck: true, ArmedBy: by}
 	data, err := json.Marshal(a)
 	if err != nil {
 		return Armed{}, err
@@ -151,7 +165,8 @@ func Disarm(home string) error {
 // ReadArmed reads the armed marker strictly. It returns an error, and the
 // host counts as unarmed, when there is no marker (os.ErrNotExist), or the
 // marker isn't a private regular file of the user's, doesn't parse, carries
-// another schema, has no arming time or lacks the guard acknowledgement.
+// another schema, has no arming time, lacks the guard acknowledgement or
+// names no user who armed it.
 func ReadArmed(home string) (Armed, error) {
 	path := ArmedPath(home)
 	if _, err := os.Lstat(path); err != nil {
@@ -175,6 +190,8 @@ func ReadArmed(home string) (Armed, error) {
 		return Armed{}, fmt.Errorf("the armed marker %s has no armed_at", path)
 	case !a.GuardAck:
 		return Armed{}, fmt.Errorf("the armed marker %s lacks guard_ack", path)
+	case a.ArmedBy.User == "":
+		return Armed{}, fmt.Errorf("the armed marker %s names no user in armed_by", path)
 	}
 	return a, nil
 }
@@ -203,6 +220,63 @@ func writeArmCheck(home string, a Armed, now time.Time) error {
 	}
 	if err := writePrivateFile(hostdir.ObserverDir(home), ArmedCheckPath(home), data); err != nil {
 		return fmt.Errorf("writing the armed marker's check time: %w", err)
+	}
+	return nil
+}
+
+// The ledger latch. When a delivered wake finds no observe entry in its
+// session's ledger, the watcher turns acting off and keeps it off until the
+// armed marker is gone. The latch is kept in a file beside the marker as well
+// as in the watcher's memory, so a watcher that restarts while a disarm that
+// failed left the marker behind still doesn't act. The file is removed only
+// once the marker is.
+
+// LedgerLatchSchema is the schema of the ledger latch file.
+const LedgerLatchSchema = "niwa.observe.ledger-latch/v1"
+
+const ledgerLatchName = "ledger-latch.json"
+
+// ledgerLatch is the latch file's contents: when it was set.
+type ledgerLatch struct {
+	Schema string    `json:"schema"`
+	SetAt  time.Time `json:"set_at"`
+}
+
+// LedgerLatchPath is the ledger latch file for home.
+func LedgerLatchPath(home string) string {
+	return filepath.Join(hostdir.ObserverDir(home), ledgerLatchName)
+}
+
+// writeLedgerLatch sets the latch file at now.
+func writeLedgerLatch(home string, now time.Time) error {
+	data, err := json.Marshal(ledgerLatch{Schema: LedgerLatchSchema, SetAt: now.UTC()})
+	if err != nil {
+		return err
+	}
+	if err := writePrivateFile(hostdir.ObserverDir(home), LedgerLatchPath(home), data); err != nil {
+		return fmt.Errorf("writing the ledger latch: %w", err)
+	}
+	return nil
+}
+
+// ledgerLatched reports whether the latch file is set. Anything there, read
+// or not, counts as set, so a latch file that can't be read keeps acting off;
+// err says why it couldn't be looked at, when it couldn't.
+func ledgerLatched(home string) (bool, error) {
+	_, err := os.Lstat(LedgerLatchPath(home))
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, os.ErrNotExist):
+		return false, nil
+	}
+	return true, fmt.Errorf("the ledger latch %s couldn't be looked at: %w", LedgerLatchPath(home), err)
+}
+
+// clearLedgerLatch removes the latch file. One that isn't there is no error.
+func clearLedgerLatch(home string) error {
+	if err := os.Remove(LedgerLatchPath(home)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("removing the ledger latch: %w", err)
 	}
 	return nil
 }
