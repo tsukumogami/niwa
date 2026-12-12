@@ -15,7 +15,8 @@ goals: |
   and listing with its reason and a date when niwa looks again, a real pass
   agrees with the preview, and a session with no recorded mode is not kept for
   its mode. Keeps are still decided in one place.
-upstream: docs/briefs/BRIEF-session-removal-keep.md
+absorbed:
+  - docs/briefs/BRIEF-session-removal-keep.md
 ---
 
 # PRD: removal keeps a session in use or waiting on purpose
@@ -23,6 +24,41 @@ upstream: docs/briefs/BRIEF-session-removal-keep.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-session-removal-keep](docs/briefs/BRIEF-session-removal-keep.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+**Why this exists.** niwa now records, for each dispatched session, whether a
+person or the session chose interactive mode, whether it waits on a person,
+and when a person last typed in it. The one rule that decides every removal
+niwa makes on its own reads none of that, so a unit a person means to return
+to can look finished. The owner's call is that removal must not tear down a
+session in use or waiting on purpose, and that this happens inside the one
+rule, not beside it.
+
+**The outcome a user should get.** A person doesn't have to guard sessions
+against removal. A unit made interactive by a recorded choice, holding a wait
+record, or typed in recently stays, through every removal path the rule
+covers. The rule's preview shows it kept with its reason in plain words and a
+date when niwa looks again, a real pass agrees, and the listing of kept units
+shows it beside every other keep. When the reason goes away, the unit is
+judged like any other at the next pass. A session with no recorded mode isn't
+kept for its mode alone, and keeps are still decided in one place.
+
+**The journeys it has to serve.** A person sets a stopped worker interactive
+to resume it tomorrow and finds it intact. A worker sets a wait record for a
+person's call and is kept until the wait is cleared. A person who typed in an
+auto session shortly before it stopped isn't cut off for the activity window.
+A reviewer takes four stopped units the preview would remove, makes one
+interactive, gives one a wait record, types in a third, and sees three kept
+with reasons and dates, the fourth removed, and a real pass agreeing.
+
+**Where its edges were drawn.** In: the rule reading the three recorded facts
+and giving an ordinary keep from them, on every path that already defers to
+it. Out: how the facts are recorded, the observer acting on stuck sessions,
+resuming stopped sessions, a person's explicit removal of a named unit, and a
+second place that decides keeps.
 
 ## Problem Statement
 
