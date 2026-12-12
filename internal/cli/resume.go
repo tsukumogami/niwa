@@ -613,6 +613,9 @@ func runResume(cmd *cobra.Command, args []string) error {
 		mapping.Label = prev.Label
 		mapping.ParentSessionID = prev.ParentSessionID
 	}
+	// The relaunch passes the recorded settings document, so the worker keeps
+	// the caller key it was dispatched with, and the mapping keeps its hash.
+	mapping.CallerKeySHA256 = recordedCallerKeyHash(rec.Settings)
 	// unmap undoes the mapping write when the launch doesn't happen: the
 	// mapping that was there before goes back, or none.
 	unmap := func() {

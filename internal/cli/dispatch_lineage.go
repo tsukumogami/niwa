@@ -214,6 +214,19 @@ type callerSession struct {
 
 	varName    string // the spec's session variable, for the stripped reason
 	recordName string // the spec's record variable, for the unverified reason
+
+	// Key is NIWA_CALLER_KEY's raw value, "" when it is unset.
+	Key string
+	// RootAgent, KeySession and RootReason are set by atRoot, for a dispatch
+	// outside every instance. RootAgent says the caller runs in an agent
+	// session: an agent variable or a caller key is set, or an ancestor is
+	// an agent process (or the ancestors can't be read). KeySession is the
+	// session its caller key identifies, "" when none does, and RootReason
+	// then says why it holds none.
+	RootAgent  bool
+	KeySession string
+	RootReason string
+	rooted     bool // atRoot has run
 }
 
 // callerLaunchSpec is the launch spec that describes the calling session:
@@ -249,7 +262,7 @@ func callerLaunchSpec(child agentplan.LaunchSpec, getenv func(string) string) ag
 // both are decided from what is here.
 func readCallerSession(spec agentplan.LaunchSpec, getenv func(string) string) callerSession {
 	l := spec.Lineage
-	c := callerSession{Var: parentSessionVar(spec, getenv), varName: l.ParentSessionEnv, recordName: l.SessionRecordEnv}
+	c := callerSession{Var: parentSessionVar(spec, getenv), varName: l.ParentSessionEnv, recordName: l.SessionRecordEnv, Key: getenv(config.CallerKeyEnv)}
 	if l.SessionRecordEnv != "" {
 		if dir := getenv(l.SessionRecordEnv); dir != "" {
 			c.Marker = l.SessionRecordEnv
