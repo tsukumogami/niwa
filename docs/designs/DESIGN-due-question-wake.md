@@ -307,8 +307,9 @@ group or world bits and oversized files:
   `holder-gone` and get no wake; the PRD lists this as a known
   limitation. The
   scheduled pass prunes a record only on a positive answer from koto that
-  its question is closed; a koto error, an empty listing or a missing
-  anchor prunes nothing.
+  its question is closed (a closing event for that identity in
+  `koto decisions history`); a koto error, an empty listing, a missing
+  anchor or mere absence from the open listing prunes nothing.
 - `reported/<qid>.json` holds `{schema, question, reason, reported_at}`,
   where `reason` is `cant-be-met` or `holder-gone`: the record that the
   pass has already named this question in its status, so a later pass
@@ -877,7 +878,9 @@ in-flight `due-wake` act clears any existing `PendingWake` (main's
 delivery, so a crash while a pending wake was being finished, after a
 `copy-started` or `wake-unconfirmed` send, never sends it again. The
 `acts` entry the rebuilt wake leaves out is matched by a time equal to
-`InFlight`; with none (aged out), nothing is left out. If #786
+`PendingWake.StoppedAt`, which carries the lost act's `InFlight` start
+(main's `recoverLostAct` clears `InFlight` before it builds the pending
+wake); with none (aged out), nothing is left out. If #786
 persists the kind first, the due path uses its fields.
 
 **Its own caller.** The watcher has one `Config.Unstick` function; the
