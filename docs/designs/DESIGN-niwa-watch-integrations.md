@@ -556,7 +556,9 @@ decide` command.
   in the staged instance (R17). At step 6 `accept` exports the draft: it copies
   the instance clone's `docs/` tree to
   `~/.niwa/w-<key>/watch-drafts/<handle>/`, opening each path component
-  without following links, copying regular files only, and stopping with
+  without following links, copying regular files only (a file with more
+  than one hard link is refused, and copies get the developer's default
+  mode, not the session's), and stopping with
   `copy-limit` past the same size and count caps as the store copy. It
   runs no git and reads nothing outside `docs/`. The export's path is
   printed with the record, and the decider publishes from it. The staged
