@@ -66,8 +66,10 @@ That sets five technical problems:
 2. **Reading document status cheaply.** niwa has no YAML parser and no YAML
    dependency. For each watched repository the document source may spend one
    forge call when the default branch's tip hasn't moved, and at most three
-   (the tip read and one listing each of `docs/briefs/` and `docs/prds/`) plus
-   one per changed watched document when it has (R22). It must tell a
+   plus one per changed watched document when it has (R22). The PRD names
+   the three as the tip read and two directory listings; any listing shape
+   that stays within three calls meets it, and the next-stage check (R4)
+   also needs the design and plan directories. It must tell a
    document that stayed Accepted from one a pass saw leave and come back (R3).
 3. **The staged session.** It runs as the developer, under the same root share
    as a staged review (R15), with the same containment: web fetch and egress
@@ -137,16 +139,20 @@ Key assumptions:
 #### Chosen: An in-process source interface driven by one pass loop
 
 `internal/watch` gains a `Source` interface: `Name()`, `Poll(ctx, scope)`
-returning candidates or an error, `Decide(candidates)` returning plans
-against the source's own state, `Stage(plan)` and `Commit(plan)` to record a
-staged or observed item in that state. `runWatchPass` keeps the lock,
-preflight, scope, prune, liveness and budget, calls each enabled source's
-`Poll` and `Decide`, merges the plans in a fixed order (reviews first, then
-documents by repository and path), applies the shared live cap and per-run
-bound to the merged list, and calls `Stage` then `Commit` for the plans that
-fit. A plan held back by the budget is reported as deferred and never
-committed, so its source sees it again next pass. The review source wraps
-today's poll, handled set and `stageReview` with no change to
+returning candidates or an error, `Decide(candidates, live, budget)`
+returning plans against the source's own state together with the budget it
+used, and `Stage(plan)` and `Commit(plan)` to record a staged or observed
+item in that state. `runWatchPass` keeps the lock, preflight, scope, prune,
+liveness and budget. It polls every enabled source, then hands the budget to
+the sources in a fixed order: the review source first, then the document
+source, which orders its own plans by repository and path. Each source's
+`Decide` receives what the earlier sources left of the live cap and the
+per-run bound and marks what doesn't fit as deferred. That's exactly how
+today's `watch.Decide` already takes its bound, so the review source calls
+it unchanged with the full budget. The pass then calls `Stage` and `Commit`
+for each plan that fits. A deferred plan is reported and never committed, so
+its source sees it again next pass. The review source wraps today's poll,
+handled set, `Decide` and `stageReview` with no change to
 `.niwa/watch-handled`. The document source keeps its own state in
 `.niwa/watch/documents.json`. The staged record gains an optional `kind`
 field (absent means review), so one prune and one liveness walk cover both.
@@ -218,7 +224,9 @@ Key assumptions:
   deny entries inside it. This isn't verified on this host. If it's false,
   no option meets R16 without a Claude Code change.
 - koto reads a session directory copied into another store as that session.
-  If it doesn't, decide answers in place under the same refusal rules.
+  If it doesn't, decide refuses rather than run koto against a store the
+  session could write. A check before staging is built settles this
+  (Implementation Approach).
 - Hooks the staged session launches inherit `KOTO_HOME` from the
   environment niwa sets.
 - The workflow plugin addresses the acceptance question to a session name
@@ -260,8 +268,8 @@ niwa supplies, and decide answers as that session.
   answering its question, and the state wouldn't survive removal.
 - **One shared watch store per workspace.** Rejected: any staged session
   could rewrite its siblings' records.
-- **The per-handle store answered in place.** Kept only as the fallback,
-  because decide would run uncontained koto against a store the session
+- **The per-handle store answered in place.** Rejected, and not kept as a
+  fallback: decide would run uncontained koto against a store the session
   wrote.
 
 ### Decision 4: Finding the eligible coordinator
@@ -321,9 +329,9 @@ keeps no decision content of its own, and when a coordinator decides, the
 workflow plugin also records the milestone verdict in the coordinator's own
 session.
 
-The three workflow-plugin changes the PRD names are prerequisites. Until
-they ship, the criteria that need them run against a stub of the plugin
-side.
+The three workflow-plugin changes the PRD names are needed before the live
+criteria can pass, not before niwa's code lands. Until they ship, the
+criteria that need them run against a stub of the plugin side.
 
 ## Solution Architecture
 
@@ -331,9 +339,9 @@ side.
 
 One pass, two sources. `runWatchPass` takes the pass lock, runs the
 preflight and scope, prunes staged records of both kinds, checks liveness,
-computes the budget, and then asks each enabled source to poll and decide.
-It merges the plans in a fixed order, applies the budget, and stages what
-fits. The review source is today's code behind the interface. The document
+computes the budget, and then asks each enabled source to poll. It hands
+the budget to each source's decide step in a fixed order, reviews first,
+and stages the plans that fit. The review source is today's code behind the interface. The document
 source is new, and so are the per-handle koto store and the `niwa watch
 decide` command.
 
@@ -341,7 +349,13 @@ decide` command.
 
 - **`watch.Source` (internal/watch/source.go).** The interface from Decision
   1, plus a `Plan` type carrying the source name, a stable item key, a
-  kind (fresh, no-op, deferred, continue) and an ordering key.
+  kind and an ordering key. The kinds are today's review kinds (fresh,
+  no-op, deferred, continue). The document source uses only fresh, no-op
+  and deferred: a document never continues an earlier session, because a
+  staged draft that is still live already holds that document's handle.
+- **Handle.** The staged record's existing handle, an id niwa mints at
+  staging. For a document it names the instance, the koto store directory
+  and the staged record, and it's the argument `niwa watch decide` takes.
 - **Review source (internal/watch/source_review.go).** Wraps the existing
   poll, handled set, `Decide` and `stageReview`. No behavior change.
 - **Document source (internal/watch/source_documents.go).** Implements the
@@ -357,17 +371,50 @@ decide` command.
   request's head ref and oid.
 - **Document staging (internal/cli/watch_documents.go).** Provisions the
   instance and writes the root share and review settings exactly as
-  `stageReview` does. It creates the per-handle koto store, adds its write
-  allowance and denies to the settings, looks up the eligible coordinator,
-  writes a staged record with `kind: document`, and launches detached with
+  `stageReview` does. It checks the installed koto's version against the
+  range the store's deny list was written for and refuses to stage outside
+  it. It creates the per-handle koto store, adds its write allowance and
+  denies to the settings, gives the file guard hook the same allowed root
+  and the same denied names, looks up the eligible coordinator, writes a
+  staged record with `kind: document`, and launches detached with
   identifiers only.
+- **Prune of document records (internal/watch/prune.go).** Extends today's
+  prune. A decided document record's instance and `live/` store are removed
+  together, and `decided/` is kept. An undecided record whose session has
+  ended keeps its store and its record, so nothing a person still has to
+  decide is lost; `niwa watch decide <handle> discard` is how it's cleared.
 - **Coordinator lookup (internal/watch/coordinator.go).** Decision 4 against
   the launch store and authority records.
 - **Decision command (internal/cli/watch_decide.go).** `niwa watch decide
-  <handle> accept|discard`. It checks the caller, takes the session out of
-  service, checks for tampering, copies `live/` to `decided/`, records the
-  decision and answer through koto with a fixed environment, pins the
-  sessions, and seals `live/`.
+  <handle> accept|discard`. It runs these steps in order:
+  1. Check the caller (below).
+  2. Print the repository, path and commit from niwa's own staged record,
+     never from the store.
+  3. Stop the session and confirm no process remains whose working
+     directory is inside the instance.
+  4. Check the store for tampering.
+  5. Copy `live/` to `decided/`, opening each file without following links
+     and stopping at 4096 files or 64 MiB.
+  6. Run koto there with a fixed environment: an absolute path to the koto
+     niwa resolved, `HOME`, `KOTO_HOME` set to `decided/`,
+     `KOTO_WORKFLOWS_DIR` set to a niwa scratch directory, and nothing else.
+  7. Record the decision and the answer.
+  8. Pin the sessions and seal `live/`.
+
+  Accept records outcome `accept`, and the waiting question gets the answer
+  that releases the draft. Discard records outcome `discard`, and the
+  question gets the answer that ends the draft unaccepted. Both cite the
+  same record. The session is waiting when koto's status for the session
+  name niwa supplied shows an open question addressed to that name; when no
+  such question is open, decide refuses with `not-waiting`.
+
+  **Caller check.** The developer is accepted only from a process with no
+  staged-session marker in its environment and a working directory outside
+  every staged instance. A coordinator is accepted only when `niwa authority
+  check` binds the calling session to the staged record's eligible
+  coordinator. These are second lines. The first is containment: the staged
+  session's sandbox can't write `decided/`, the staged record or the watch
+  state, so a decide it starts fails on its first write.
 - **Config (internal/config).** `[watch] documents = true` in the workspace
   config. It holds no other key, and nothing in it names a document type or
   a stage.
@@ -378,7 +425,7 @@ decide` command.
 type Source interface {
     Name() string
     Poll(ctx context.Context, scope Scope) ([]Candidate, error)
-    Decide(cands []Candidate, live Liveness) []Plan
+    Decide(cands []Candidate, live Liveness, budget Budget) ([]Plan, Budget) // returns plans and the budget left
     Stage(ctx context.Context, p Plan) (StagedRecord, error)
     Commit(p Plan, rec *StagedRecord) error // record observed/staged in the source's state
 }
@@ -388,10 +435,19 @@ The staged record for a document carries `kind: "document"`, `repo`,
 `path`, `commit`, `topic`, `koto_root`, `eligible_coordinator` (a session
 name and dispatch id, or empty), and `decided` (empty until decide succeeds).
 
-The launch prompt is fixed text plus four identifiers:
-`/scope <topic>`, the repository, the path and the commit, with the
-staged-session marker the workflow plugin reads to run the draft-then-wait
-mode. No document text is placed in it.
+The launch prompt is fixed text plus four identifiers: `/scope <topic>`,
+the repository, the path and the commit. The topic comes from the watched
+document's file name and must match `^[a-z0-9][a-z0-9-]{0,63}$`. The
+repository must match the forge's owner/name form, the path one of the
+watched directories plus that file name, and the commit a 40-character hex
+oid. Anything else is reported and not staged. No document text is placed
+in the prompt.
+
+The staged-session marker is one environment variable,
+`NIWA_STAGED_SESSION`, set to the session name niwa supplies for the
+acceptance question. The workflow plugin reads it to run the
+draft-then-wait mode and to address its question. Its exact name is part of
+the plugin change R23 lists.
 
 `niwa watch decide` exits 0 on a recorded decision. It exits non-zero with a
 refusal word on a refused caller (`not-eligible`), a draft already decided
@@ -410,8 +466,9 @@ session not yet waiting on its question (`not-waiting`).
 4. Each source decides. The document source plans `fresh` for an observed
    acceptance with no next-stage document and `no-op` otherwise. A baseline
    pass plans no `fresh` at all.
-5. The pass merges the plans in order and applies the cap. Deferred plans
-   are reported and not committed.
+5. The review source decides first with the full budget, and the document
+   source decides with what remains. Plans that don't fit are marked
+   deferred, reported, and not committed.
 6. For each plan that fits, its source stages it. Document staging creates
    the koto store and instance, resolves the coordinator, and launches
    detached. On success the source commits the plan. On a launch failure it
@@ -426,9 +483,24 @@ session not yet waiting on its question (`not-waiting`).
 
 ## Implementation Approach
 
+The order follows risk. The seam comes first because it's a refactor with
+no behavior change. The two assumptions Decision 3 rests on are checked
+before any staging code is built on them. Then come the poll, staging and
+decide, each testable on its own.
+
+### Phase 0: Check Decision 3's assumptions
+
+- Check, with a throwaway settings document and a sandboxed Bash call,
+  that Claude Code allows writes to one added path outside the working
+  directory and honors deny entries inside it.
+- Check that koto reads a session directory copied into a fresh store and
+  can record a decision and an answer there.
+- If either check fails, stop and revisit Decision 3 before Phase 3. Phases
+  1 and 2 don't depend on these checks.
+
 ### Phase 1: The seam, with no behavior change
 
-- Add `watch.Source`, `Plan` and the merged-order budget application.
+- Add `watch.Source`, `Plan` and the ordered hand-off of the budget.
 - Move the review path behind the interface. The existing review tests and
   the characterization tests must pass unchanged.
 - Add the optional `kind` field to the staged record and teach prune and
@@ -436,18 +508,21 @@ session not yet waiting on its question (`not-waiting`).
 
 ### Phase 2: The document poll and state
 
-- Add the frontmatter scanner with table tests (quoted values, missing
-  block, CRLF, size cap).
-- Add the two GraphQL calls with a fake-server test that counts calls per
-  pass (the call-count criteria).
+- Add the frontmatter scanner, the two GraphQL calls and a fake forge that
+  counts calls per pass.
 - Add the document state file, the baseline rule, observed-acceptance
-  detection, next-stage existence and the `[watch] documents` key.
+  detection and next-stage existence, behind a test-only switch. The poll
+  produces plans that nothing stages yet.
 
 ### Phase 3: Staging a contained document session
 
 - Add document staging on the review settings path, the per-handle koto
-  store and its write allowance and denies, and the identifiers-only
+  store and its write allowance and denies, the matching guard-hook root,
+  the koto version check, identifier validation and the identifiers-only
   prompt.
+- Add the `[watch] documents` key here, so the switch a user turns on
+  always leads to working staging.
+- Add prune of document records.
 - Add the coordinator lookup with launch-record and authority fixtures.
 - Add pre-release checks: hook tests with synthetic tool input for fetch,
   `curl`, out-of-instance writes, tool-server calls and `gh` writes; a
@@ -456,12 +531,15 @@ session not yet waiting on its question (`not-waiting`).
 
 ### Phase 4: The decision command
 
-- Add `niwa watch decide` with caller checks, tamper checks, the
-  `live/`-to-`decided/` copy, koto recording with a fixed environment,
-  pinning and sealing. Tests run against a stub of the workflow-plugin side
-  until its changes ship.
+- Add `niwa watch decide` with the caller check, the stop check, tamper
+  checks, the bounded `live/`-to-`decided/` copy, koto recording with a
+  fixed environment, pinning and sealing. Tests run against a stub of the
+  workflow-plugin side until its changes ship.
+- Add a `@critical` functional scenario for decide: a staged record and a
+  stub store lead to a recorded accept, and a second decide refuses with
+  `already-decided`.
 
-### Phase 5: Documentation and functional coverage
+### Phase 5: Documentation and staging coverage
 
 - Extend `docs/guides/watch-reviews.md` (or add a sibling guide) to cover
   the document source, its config key, the decide command and its refusal
@@ -472,7 +550,7 @@ session not yet waiting on its question (`not-waiting`).
 
 ### Dependencies outside niwa
 
-Three workflow-plugin changes come first:
+Three workflow-plugin changes are needed before the live criteria pass:
 
 - the forward move from an accepted PRD;
 - the draft-then-wait mode with the acceptance question addressed to a
@@ -493,35 +571,66 @@ clone, under the same containment a staged review gets. The pull request
 head ref and oid are used only in an exact comparison against local branch
 tips and are never passed to a shell.
 
+**The identifiers in the prompt are validated.** The topic comes from the
+document's file name and must match a strict slug pattern. The repository,
+path and commit must each match their own fixed form. A value that doesn't
+is reported and never staged. The session does read the untrusted document
+itself, which is the same exposure a staged review has to a pull request.
+Containment, not the prompt, is what bounds what that text can make it do.
+
 **Permission scope.** The staged session runs with the developer's
-credentials and root share, as a review does. Web fetch, network egress,
-tool-server calls and session commands are denied, so `gh` writes and
-`git push` fail. Its one write path outside the instance is its own
-per-handle koto store, with koto's trust and identity files (`config.toml`,
-`trust.toml`, `owner/`, `host-id`, `.host-id.*`, `prompt-uses/`) denied
-inside it. Without those denies the session could forge a verified answer
-to its own question.
+credentials and root share, as a review does. The sandbox denies network
+egress, so `gh` writes and `git push` fail there. The tool hooks deny web
+fetch, tool-server calls and session commands, and catch `gh` writes as a
+second line meant for accidents, not as the boundary. The review settings
+keep unsandboxed commands disallowed. The session's one write path outside
+the instance is its own per-handle koto store, with koto's trust and
+identity files (`config.toml`, `trust.toml`, `owner/`, `host-id`,
+`.host-id.*`, `prompt-uses/`) denied inside it. The file guard hook carries
+the same root and the same denied names, so Write and Edit match the
+sandbox. Without those denies the session could forge a verified answer to
+its own question. The deny list names koto's files as they are today, so
+staging refuses when the installed koto falls outside the version range the
+list was written for.
+
+**Self-approval.** Containment is what stops a staged session from deciding
+its own draft. Its sandbox can't write `decided/`, the staged record or the
+watch state, so a `niwa watch decide` it starts fails at its first write.
+The caller check is the second line. It refuses a process carrying the
+staged-session marker or running inside a staged instance, and it accepts a
+coordinator only when `niwa authority check` binds the caller to the
+recorded eligible coordinator. A decide also prints the document identity
+from niwa's own record, so the person deciding sees what they're
+accepting.
 
 **The decision command trusts nothing the session wrote in place.** `niwa
 watch decide` runs uncontained as the developer. It checks the caller
-against the staged record before anything else. It stops the session, then
-refuses on a symlink, a hard link or any non-regular file in the store. It
-copies regular files into a fresh `decided/` store and runs koto there with
-a fixed environment, so a session-planted koto config or workflow file
-can't change what decide executes.
+against the staged record before anything else. It stops the session and
+confirms no process is left in the instance, so nothing can swap a file
+between the check and the copy. It then refuses on a symlink, a hard link
+or any non-regular file in the store. It copies regular files without
+following links, up to 4096 files and 64 MiB, into a fresh `decided/` store
+and runs koto there with a fixed environment, so a session-planted koto
+config or workflow file can't change what decide executes. If koto can't
+read the copy, decide refuses. It never falls back to the live store.
 
 **Dependencies and data.** No library is added. State files hold
 repository names, paths, oids, commits and handles. Decision records hold
 the decider, authority, outcome, document identity and time. No credential
 is written anywhere.
 
-**Residual risk.** The sandbox write allowance for the koto store isn't
-verified on a live host. The pre-release check asserts that the settings
-carry it, and the live run is dogfood after release. Hard links into
-`live/` aren't verified on macOS, so `required` isn't claimed there until
-they are. A forged coordinator match needs write access to the developer's
-local launch records, which puts it outside the threat a hostile document
-poses.
+**Residual risk, escalated.** Two items need attention before release. The
+sandbox write allowance for the koto store isn't verified on a live host:
+Phase 0 checks it, and if it fails the design is revisited rather than
+shipped with a weaker store. Self-approval rests first on that same
+sandbox, so the same check covers it. Hard links into `live/` aren't
+verified on macOS, so `required` isn't claimed there until they are.
+
+**Residual risk, accepted.** A forged coordinator match needs writes to the
+developer's launch records under `~/.niwa`. The staged session's sandbox
+denies those writes, so a hostile document can't plant one. Another local
+process running as the developer could, but it already holds the
+developer's authority.
 
 ## Consequences
 
