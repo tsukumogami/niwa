@@ -273,7 +273,10 @@ environment for a Codex one. The session's mapping records only the key's
 sha256 (`caller_key_sha256`); the key itself isn't in the mapping or the
 lineage entry. Every launch drops an inherited `NIWA_CALLER_KEY`, so a child
 never carries its dispatcher's key, and a resume or a retask wake passes the
-same settings document again, so the worker keeps its key.
+same settings document again, so a Claude Code worker keeps its key. A
+Codex worker has no settings document, so a resume doesn't give it its key
+back; from then on it holds none when it dispatches from the workspace root,
+until it's dispatched again.
 
 A caller is in an agent session when any of these holds:
 
