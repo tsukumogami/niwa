@@ -288,6 +288,27 @@ failures. Rejected.
 
 **A `--force` option.** The PRD forbids forced removal. Rejected.
 
+### Decision 5: where the new commands live
+
+Resolved inline. Found in review of the architecture as a choice the prose
+had made without saying so.
+
+The PRD names the commands, but they could have gone under
+`niwa watch schedule` instead, since the schedule is what makes them
+needed.
+
+#### Chosen: subcommands of `niwa watch`
+
+`pause`, `resume`, `staged` and `discard` sit beside `open` and `schedule`.
+Pause, the list and discard all apply to a pass run by hand as much as to a
+scheduled one, and must work with no schedule installed.
+
+#### Alternatives Considered
+
+**Under `niwa watch schedule`.** Ties the controls to an install they don't
+need and reads as if they stop working when the schedule is removed.
+Rejected.
+
 ## Decision Outcome
 
 The four controls hang off one pass and two new pieces of state. The pass
@@ -317,11 +338,252 @@ already carry the source as a value.
 
 ## Solution Architecture
 
-Not written yet: a later /design phase replaces this line.
+### Overview
+
+Every control runs inside `niwa watch --once` or inside one of three new
+`niwa watch` subcommands. Two new files hold the state: a pause file per
+workspace in its host directory, and one staging ledger per user. The
+staged record gains four optional fields that `niwa watch staged` orders
+by, and the outcome record gains a held count and the pause fields. A source
+registry names the one source there is today, `github`, so nothing else
+hard-codes it.
+
+### Components
+
+- **Pass (`internal/cli/watch.go`, `runWatchPass`).** Two new steps go
+  between prune and the decision switch. The pause step reads the pause
+  file; when it's there, it adds every request the decision would stage or
+  continue to the file's `waiting` map, writes it back, prints
+  `staging paused since <time>: <n> waiting`, records the pause in the
+  outcome record and returns as a completed pass. The limit step runs only
+  with `watch_daily_stage_limit` set: it takes the ledger lock, prunes and
+  counts the ledger, and passes `min(StageBudget, left)` to the switch in
+  place of `StageBudget`. The staging branch writes the order fields on the
+  new record and appends to the ledger once the session exists. The
+  continuation and keep branches refresh `created_at` and `draft`.
+- **Pause store (`internal/watch/pause.go`, new).** `LoadPause`,
+  `SavePause`, `ClearPause` over `~/.niwa/w-<key>/watch-pause.json`, written
+  atomically like `watch-status.json`. A missing file means not paused; a
+  file that doesn't parse is an error naming the path.
+- **Ledger (`internal/watch/ledger.go`, new).** `OpenLedger(home, now)`
+  takes `~/.niwa/locks/watch-ledger.lock` with the same `filelock` helper
+  the pass lock uses, reads `~/.niwa/watch-ledger.json`, and drops entries
+  with `now - at >= 24h`. It offers `Count()`, `Oldest()`, `Append(entry)`
+  and `Close()`. A missing file is empty; one that doesn't parse fails the
+  pass with the path named.
+- **Order (`internal/watch/order.go`, new).** `Order(records) []Ranked`
+  sorts ready before draft, then `created_at` ascending, then repository and
+  number, and returns each record with its reason string.
+- **Source registry (`internal/watch/source.go`, new).** A map from name to
+  a `Source` value: its name, how it builds a request identity, and whether
+  its records carry a draft flag. `SourceOf(rec)` returns `github` when the
+  field is empty. The CLI looks up names here for `--source` and for the
+  refusal message.
+- **Commands (`internal/cli/watch_pause.go`, `watch_staged.go`,
+  `watch_discard.go`, new).** `niwa watch pause`, `niwa watch resume`,
+  `niwa watch staged [--json]` and `niwa watch discard --source <name>
+  [--yes]`, registered on `watchCmd` beside `open` and `schedule`.
+- **Config (`internal/cli/config_watch.go`, `internal/config`).**
+  `[global].watch_daily_stage_limit`, a non-negative integer, with
+  `niwa config set watch-daily-stage-limit <n>` and
+  `niwa config unset watch-daily-stage-limit` built like the
+  `watch-max-staged` pair.
+- **Status (`internal/watch/passstatus.go`, `internal/cli/watch_schedule.go`,
+  `internal/clidoc`).** `PassStatus` gains `held_by_limit`, and status gains
+  a `pause` object (`paused`, `since`, `waiting`), all omitted when empty so
+  today's readers are unaffected. The text form adds `held by limit <n>`
+  to the last-pass line and a `paused since <time>, <n> waiting` line.
+
+### Key Interfaces
+
+```go
+// internal/watch/state.go
+type StagedRecord struct {
+    // existing fields unchanged
+    Source    string `json:"source,omitempty"`     // "" reads as "github"
+    CreatedAt string `json:"created_at,omitempty"` // request age, RFC 3339
+    Draft     bool   `json:"draft,omitempty"`
+    StagedAt  string `json:"staged_at,omitempty"`
+}
+
+// internal/watch/pause.go
+type Pause struct {
+    Since   string                 `json:"paused_since"`
+    Waiting map[string]WaitingItem `json:"waiting"` // key: source + "|" + identity
+}
+type WaitingItem struct {
+    Kind     string `json:"kind"` // "new" or "update"
+    Head     string `json:"head"`
+    LastSeen string `json:"last_seen"`
+}
+
+// internal/watch/ledger.go
+type LedgerEntry struct {
+    At        string `json:"at"`
+    Workspace string `json:"workspace"`
+    Source    string `json:"source"`
+    Identity  string `json:"identity"`
+}
+
+// internal/watch/order.go
+type Ranked struct {
+    Record StagedRecord
+    Reason string // "ready, opened 2026-12-10T09:00:00Z"
+}
+func Order(recs []StagedRecord) []Ranked
+
+// internal/github/pulls.go
+type PRRef struct {
+    // existing fields unchanged
+    Draft bool // from the search payload's draft field
+}
+```
+
+The status JSON stays `niwa.watch.schedule.status/v1` and only gains fields:
+`last_pass.held_by_limit` and a top-level `pause` object. `niwa watch staged
+--json` prints a new `niwa.watch.staged/v1` document with a `sessions` array
+in priority order, each with `source`, `request`, `handle`, `state`,
+`reason` and `open`, and is added to `docs/guides/program-results.md` and
+`internal/clidoc`.
+
+Resume's count reads only the pause file. `new` items are those with no
+staged record; `update` items are those whose staged record's head differs
+from the item's head. An item whose PR the last paused pass saw closed or
+no longer requested is removed from `waiting` by that pass, and an item now
+staged at the same head is skipped, so the printed count matches R5.
+
+### Data Flow
+
+```
+timer or hand
+     |
+niwa watch --once [--scheduled]
+     |-- pass lock (~/.niwa/locks/w-<key>.lock)
+     |-- poll GitHub -> []PRRef (created_at, draft)
+     |-- prune staged records
+     |-- pause file present? -- yes --> update waiting, outcome {paused}, exit 0
+     |-- StageBudget (cap)                      (no)
+     |-- limit set? -- yes --> ledger lock, count last 24h, budget = min(cap, left)
+     |-- Decide -> stage / continue / keep
+     |      stage: new session, record {source, created_at, draft, staged_at},
+     |             ledger append (limit set)
+     |      continue/keep: refresh created_at, draft
+     |-- held: attribute to limit or cap; print limit line
+     |-- outcome record {staged, deferred, held_by_limit}
+     '-- release ledger lock, pass lock
+
+niwa watch pause|resume  -> pass lock -> pause file
+niwa watch staged        -> staged records -> Order -> text or JSON
+niwa watch discard       -> pass lock -> Order(source's records) -> confirm
+                            -> per record: claude stop, claude rm, discardStagedRecord
+```
+
+### How each user-facing outcome is checked
+
+The feature has to show three things. For each, the automated check runs in
+CI with a recorded poll, a stubbed Claude Code and an injectable clock, and
+the live check runs on a real host after the release, because contained
+review sessions can't run on the build host.
+
+- **A developer with scheduled watching pauses staging while heads-down and
+  sees what arrived meanwhile.** Automated: a pass test with the pause file
+  present and two never-staged PRs in the poll asserts no stub `claude`
+  launch, the paused line with `2 waiting`, and an unchanged staged
+  directory; a resume test asserts the split count line; an install test
+  for each driver asserts the unit files, crontab block and plist are
+  byte-for-byte unchanged around pause and resume. Live: pause, get
+  requested on a PR, wait one interval, see nothing new in the agent view,
+  resume, see `1 arrived while paused`, see the review staged after the
+  next interval.
+- **They see staged sessions in priority order and discard a source's batch
+  in one action.** Automated: an `Order` table test over draft, age and tie
+  cases; a `niwa watch staged` test with the GitHub endpoint unreachable;
+  a discard test asserting the stub received `stop` and `rm` for each
+  session and no force option, the records are gone, the handled entries
+  remain, and the next pass stages none at the same heads. Live: run
+  `niwa watch staged`, then `niwa watch discard --source github`, and check
+  Claude Code's agent view lists none of them.
+- **They hold staging inside a limit with the reason shown.** Automated:
+  pass tests with the clock fixed and a seeded ledger cover limit below cap
+  room, cap below limit, equal, limit 0, the exact 24-hour edge, two
+  workspaces sharing one ledger, continuation with the limit reached, and
+  the unset limit matching today's output; a status test reads
+  `held_by_limit` back in text and JSON. Live: set a limit below the number
+  of waiting requests, let a pass run, and read `staging limit` in the pass
+  output and in `niwa watch schedule status`.
 
 ## Implementation Approach
 
-Not written yet: a later /design phase replaces this line.
+The four controls ship together in this feature; the order below is the
+build order, each phase one pull request that leaves `main` working.
+
+### Phase 1: record fields, source registry and order
+
+Add `Draft` to `PRRef` from the search payload, the four optional fields to
+`StagedRecord`, the source registry and `watch.Order`. The pass writes the
+fields on stage and refreshes them on continue and keep. Nothing reads them
+yet except tests.
+
+Deliverables:
+
+- `internal/github/pulls.go`, `internal/watch/state.go`,
+  `internal/watch/source.go`, `internal/watch/order.go` and their tests
+- the field writes in `runWatchPass`
+
+### Phase 2: `niwa watch staged`
+
+The list command over `Order`, with `--json` and its schema entry. Depends
+on Phase 1.
+
+Deliverables:
+
+- `internal/cli/watch_staged.go`, `internal/clidoc` entry,
+  `docs/guides/program-results.md` section, `docs/guides/watch-reviews.md`
+  section
+
+### Phase 3: `niwa watch discard --source`
+
+The discard loop under the pass lock, the confirmation, the failure report
+and the exit code. Depends on Phases 1 and 2 (order and registry).
+
+Deliverables:
+
+- `internal/cli/watch_discard.go` and tests with the stubbed Claude Code
+- guide section
+
+### Phase 4: pause and resume
+
+The pause store, the pass's pause step, the two commands, and the pause
+fields in status. Depends on Phase 1 (source in waiting keys).
+
+Deliverables:
+
+- `internal/watch/pause.go`, `internal/cli/watch_pause.go`, the pass step,
+  `PassStatus` and status printer changes, guide sections in
+  `watch-reviews.md` and `watch-scheduling.md`
+
+### Phase 5: the staging limit
+
+The config key and its set and unset commands, the ledger and its lock,
+the pass's limit step, held attribution, the limit line and
+`held_by_limit` in the outcome record and status. Depends on Phase 1 and on
+Phase 4's status changes.
+
+Deliverables:
+
+- `internal/watch/ledger.go`, `internal/cli/config_watch.go`, the pass step,
+  `PassStatus` field, guide sections
+
+### Phase 6: functional scenarios and the live check list
+
+`@critical` Gherkin scenarios for pause, staged and discard against the
+local git server and stubbed Claude Code, and the post-release live check
+steps added to the watch guides.
+
+Deliverables:
+
+- `test/functional/features/watch-staging-controls.feature`
+- the live check list in `docs/guides/watch-reviews.md`
 
 ## Security Considerations
 
@@ -329,4 +591,37 @@ Not written yet: a later /design phase replaces this line.
 
 ## Consequences
 
-Not written yet: a later /design phase replaces this line.
+### Positive
+
+- The developer can stop staging for an afternoon without removing the
+  schedule, and learns what arrived when they come back.
+- What's staged has an order anyone can reproduce from the records, and
+  one command clears a source's batch with the same safety checks a
+  dismissal gets.
+- A busy day stays inside a staging count the developer chose, and the pass
+  output and status say which control held what.
+- No driver code changes and no process runs between passes; the staged
+  cap means what it meant before.
+
+### Negative
+
+- The ledger lock serializes staging across workspaces while a limit is
+  set; a pass that waits out the 60 seconds stages nothing new that time.
+- The limit counts sessions, not cost, so a few large reviews can cost more
+  than many small ones under the same limit.
+- Records written before this change sort last in the list until the next
+  pass fills their order fields.
+- Resume's count is as of the last paused pass, so a PR closed after it is
+  still counted.
+
+### Mitigations
+
+- The ledger is untouched with no limit set, so developers who don't use
+  the limit see no locking change; with one set, a pass holds the lock for
+  at most three stagings, and a pass that couldn't get it says so.
+- The limit's behavior and the session-count trade-off are stated in the
+  guide next to the setting.
+- `opened unknown` makes an unfilled record's position explicit rather than
+  silently wrong.
+- The resume line's wording says the requests arrived, not that they still
+  need review, and the next pass prunes anything closed.
