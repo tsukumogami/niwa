@@ -241,7 +241,9 @@ Key assumptions:
 - niwa#786 lands `UnstickRequest.Kind` and `Identities`, `PendingWake.Kind`
   and `Identities`, the `told` field on the unstick state, the
   `question-owner` ask on the workspace-answers runner, and the
-  `identities` field on the decision line before the observer's due path
+  `identities` field on the decision line (#786 says its line carries the
+  identities but doesn't name the key; naming it `identities` is an ask
+  of #786) before the observer's due path
   is built. The due path adds a value to each; it doesn't add the fields.
   Two changes to #786's shapes are asks of #786, made before Issue 11 of
   the plan starts: `told` is keyed by identity and then by the kind of
@@ -563,10 +565,11 @@ reading.
 interactive mode set by a recorded choice or a wait record (shown due
 for review after 14 days) and for a person's activity in the last 72
 hours. A finished dispatched worker waiting on a due question usually has
-none of those, so the reap pass removes its unit and deletes its session
-within days, long before a merged or tag condition, or a time up to 90
-days out, comes due. The design handles the holder-gone case rather than
-capping due conditions to fit: the reap deletes the session, its job
+none of those, so nothing in #777 keeps it: once removal of a stopped
+unit runs (niwa#549's work, which #777's keeps gate), its unit can be
+removed within days, long before a merged or tag condition, or a time up
+to 90 days out, comes due. The design handles the holder-gone case rather
+than capping due conditions to fit: when the unit is removed, its job
 entry goes, and the next scheduled pass reads that positively and names
 each of its questions `holder-gone` once, as above; the question stays
 open with whoever koto has it addressed to, which is where a coordinator
@@ -768,8 +771,8 @@ state file that can't be read waits with `attempts-unreadable`. The pass
 removes a review session's unstick file when it clears the session's
 staged record or names the session holder-gone, so the file lives no
 longer than the review it counts. The comments in
-`internal/observe/unstick_store.go` and `unstick_host.go` that name the
-observer's pass as the only writer change to name both writers and
+`internal/observe/unstick_store.go`, `unstick_host.go` and `actor.go` that
+name the observer's pass as the only writer change to name both writers and
 their locks.
 
 A review session whose staged record names an instance that no longer
@@ -1747,7 +1750,8 @@ Deliverables:
 
 ### Phase 6: Observer due path
 
-Depends on Phases 2b and 4, and on niwa#786 (request kind, `told` with
+Depends on Phases 2b, 4 and 5 (Phase 5 brings `CheckLimits` and the lock
+helper), and on niwa#786 (request kind, `told` with
 its kind key, the `question-owner` ask with its `open` list, the decision
 line's `identities`) and niwa#740 (the stop table, the per-session lock)
 having landed. Built by this
@@ -2048,9 +2052,9 @@ record as `outcome-lost`, so either is visible without a coordinator.
 - The observer stays alive while a finished dispatched session the
   runner still lists holds a question not yet due, which can be days on
   some hosts; a merged or tag condition has no horizon, but the keep
-  lasts only while the runner lists the job, and the removal keep
-  (niwa#777) reaps a finished holder within days, after which the
-  question is named `holder-gone`. A gone session doesn't hold the
+  lasts only while the runner lists the job; a finished holder that
+  nothing in niwa#777 keeps can have its unit removed within days, after
+  which the question is named `holder-gone`. A gone session doesn't hold the
   observer, and the pass stops reading it 90 days after the question was
   raised.
 - A wake can be late by up to one scheduled interval, plus one observer
