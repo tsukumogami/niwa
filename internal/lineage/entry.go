@@ -15,6 +15,7 @@ import (
 	"strconv"
 
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/linksource"
 )
 
 // SchemaEntryV1 is the schema every entry this niwa writes carries.
@@ -25,24 +26,32 @@ const SchemaEntryV1 = "niwa.lineage.entry/v1"
 const OriginDispatch = "dispatch"
 
 // The link sources. A link's source says how niwa came by its id; only
-// observed means niwa saw it for itself.
+// observed means niwa saw it for itself. The values and their meanings live
+// in internal/linksource, the one list; these names alias them, and a source
+// is added there, never here.
 const (
-	SourceObserved   = "observed"
-	SourceHanded     = "handed"
-	SourceMapped     = "mapped"
-	SourceUnverified = "unverified"
-	SourceNone       = "none"
+	SourceObserved   = linksource.Observed
+	SourceHanded     = linksource.Handed
+	SourceMapped     = linksource.Mapped
+	SourceUnverified = linksource.Unverified
+	SourceNone       = linksource.None
 	// SourceStripped is a parent session link whose caller ran in an agent
-	// session but named no session niwa could resolve: the session variable
-	// was unset and no session record stood in for it. The link has no id.
-	SourceStripped = "stripped"
-	// SourceKeyed is a link niwa came by through a caller key match: the
-	// caller at the workspace root held the key whose hash a dispatch-written
-	// session mapping records, and that mapping named the session (and its
-	// dispatch). It is a different check from observed, which compares a
-	// claimed session id and directory with niwa's records, and like every
-	// source but observed it reads as not observed.
-	SourceKeyed = "keyed"
+	// session niwa couldn't verify, so the session it named isn't recorded
+	// and the link has no id. Resolve gives it whenever Inputs.CallerStripped
+	// is set, ahead of every other row, and dispatch sets that in two cases:
+	// no calling session resolves (the session variable is unset or
+	// malformed and no session record stands in for it), or the caller's
+	// session isn't verified. At the workspace root the second is any agent
+	// session no caller key identifies, such as a person's own interactive
+	// chat, an imported session or one dispatched before niwa minted caller
+	// keys, and a session whose key matches a mapping that isn't
+	// dispatch-written under its own id. That holds even when the session
+	// variable is set and names a session.
+	SourceStripped = linksource.Stripped
+	// SourceKeyed is a link niwa came by through a caller key match (see
+	// linksource.Keyed). Like every source but observed it reads as not
+	// observed.
+	SourceKeyed = linksource.Keyed
 )
 
 // The principal sources, beside SourceNone.
