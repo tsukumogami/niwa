@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/tsukumogami/niwa/internal/linksource"
 )
 
 // CheckSchemaV1 is the schema string of the document `niwa authority check`
@@ -75,8 +77,9 @@ const (
 // CLI found the dispatcher's own dispatch-written session mapping and it
 // matched both ids.
 //
-// A source is in the lineage vocabulary (observed, handed, mapped, keyed,
-// unverified). Only observed means niwa saw the link for itself: a consumer
+// A source is one of linksource.Known that a link with an id carries
+// (stripped and none links have none). Only linksource.Observed means niwa saw
+// the link for itself: a consumer
 // reads an absent source, and any value it doesn't know, as not observed.
 type CheckParent struct {
 	DispatchID             string `json:"dispatch_id,omitempty"`
@@ -87,11 +90,6 @@ type CheckParent struct {
 	SessionName            string `json:"session_name,omitempty"`
 	AcceptsSessionMessages *bool  `json:"accepts_session_messages,omitempty"`
 }
-
-// LinkSourceObserved is the one parent link source that means niwa observed the
-// link. It is the lineage vocabulary's value, repeated here because lineage
-// imports this package.
-const LinkSourceObserved = "observed"
 
 // dispatcherText is what the plain answer's dispatcher line names: the seat's
 // session name when there is one, else its session id, else its dispatch id,
@@ -120,7 +118,7 @@ func (p *CheckParent) dispatcherText() string {
 // "unknown", so nothing here can paint the terminal.
 func linkSourceText(source string) string {
 	switch {
-	case source == LinkSourceObserved:
+	case source == linksource.Observed:
 		return source
 	case source == "":
 		return "no source, not observed"
