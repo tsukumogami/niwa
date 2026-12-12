@@ -117,8 +117,8 @@ Nothing in shirabe fails because niwa is absent.
   sessions alike, with no operator action.
 - The rule that a session acts on the grant it holds, a brief narrows it only
   by saying so, and silence leaves the step to the session, written where
-  both niwa's launch text and shirabe's `/coordinate` follow it.
-- `/coordinate` changes that follow from that rule: posture taken from the
+  both niwa's launch text and shirabe's coordinate skill follow it.
+- Coordinate-skill changes that follow from that rule: posture taken from the
   grant rather than capped by settings text, a start posture that isn't
   sealed, brief intake that tells narrowing from silence, the manager role's
   standing procedure, and needs that reach a person only when no session may
@@ -136,7 +136,7 @@ Nothing in shirabe fails because niwa is absent.
   must not contradict one (nothing assumes a shared token or account), but
   building it is a separate effort.
 - New named authorities, such as a teardown authority, and new levels.
-- Making shirabe depend on niwa. A shirabe script asks niwa only where niwa is
-  present, as `/release`'s grant check already does.
+- Making shirabe depend on niwa. shirabe asks niwa about a grant only where
+  niwa is present, as its release skill already does.
 - Settling the two owner choices. The PRD writes them up with a
   recommendation; it doesn't decide them.
