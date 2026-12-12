@@ -53,8 +53,10 @@ coordinator who may answer a held question before it comes due.
 **Where it ends.** In: attaching a due condition to a held question,
 deciding on an existing pass that it has come due, waking a staged review
 session from the scheduled pass, telling the observer's pass that a
-dispatched session's question is due, waking once with a record, and a
-waiting shirabe run carrying on. Out: the observer's wake path itself, any
+dispatched session's question is due, the observer waking that session
+through the act it already has, waking once with a record, and a
+waiting shirabe run carrying on. Out: changes to how the observer stops,
+wakes and limits a session, any
 new resident process or timer, answering the question, sessions niwa
 neither dispatched nor staged, lineage and authority of watch-started
 sessions, the next-stage trigger on an accepted artifact, and reminders to
@@ -228,10 +230,15 @@ pass never wakes a session `niwa dispatch` started. When such a session's
 question comes due, the pass leaves a due notice for that session, naming
 only the session and the question's identity. The observer's next pass
 reads the notice and wakes the session through its own wake path, the
-single wake path for dispatched sessions. Today the observer wakes only a
-session stuck on a dialog, so acting on a due notice is new observer
-behavior. Before it wakes, the observer checks through koto that the
-question is still open, and drops the notice without waking if it isn't. A
+single wake path for dispatched sessions. Today the observer wakes a
+session stuck on a dialog, and work in flight adds bringing back a stopped
+session and telling a session its parent is gone; acting on a due notice
+is one more reason to act, taken through the same act, record and limits,
+and ordered after those others so a session gets one act at a time.
+Before it wakes, the observer checks the question is still open with the
+session, reading koto through the workspace's question-owner command as
+the orphan return does, and drops the notice without waking if it isn't.
+A workspace with no such command gets notices and no dispatched wakes. A
 notice stays until the observer delivers that wake, the question closes,
 or the session is gone (R15); the scheduled pass removes a notice in
 either of the last two cases.
@@ -265,10 +272,18 @@ pass:
 - the runner's daemon isn't running;
 - for a dispatched session only, the observer isn't allowed to act on this
   host;
-- the session was already woken for due questions 3 times in the last 24
-  hours, which bounds how often a session can schedule its own wake. A
-  wake counts once however many questions it names, and a wake refused
-  before anything was sent doesn't count.
+- for a dispatched session only, the session is stopped and left to the
+  observer's rules for stopped sessions, or the observer already has
+  another act for it queued, running or owed (getting it past a dialog,
+  bringing it back from a stop, or telling it its parent is gone), which
+  goes first;
+- the observer's own limits are reached for the session or the host: 3
+  attempts, 6 delivered wakes for the session in 24 hours, or 12 acts on
+  the host in an hour. A due wake counts against these together with
+  every other wake the observer makes, which bounds how often a session
+  can schedule its own wake. A wake counts once however many questions it
+  names, and a wake refused before anything was sent doesn't count as
+  delivered.
 
 The list is closed. The scheduled pass checks it for a review session and
 the observer checks it for a dispatched session, and the reason shows in
@@ -356,8 +371,10 @@ it. The first four criteria are the feature's evidence, one each.
   scheduled pass that starts after that time resumes the same session (same
   session id), with a prompt naming that question's identity.
 - [ ] **AC2 (dispatched session woken once, by the observer).** A session
-  `niwa dispatch` started, whose process is still alive and idle, raises a
-  question with a time condition two minutes ahead. After the first
+  `niwa dispatch` started, whose process is still alive and idle, in a
+  workspace with a question-owner command configured and the observer
+  allowed to act, raises a question with a time condition two minutes
+  ahead. After the first
   scheduled pass past that time and the observer pass that follows it, the
   observer's record shows one wake for that question's identity, the
   session is resumed with a prompt naming it, and the scheduled pass's
@@ -484,10 +501,14 @@ it. The first four criteria are the feature's evidence, one each.
   person started by hand, and one held by a session in another workspace,
   each come due. A pass in this workspace wakes neither and leaves no due
   notice for either.
-- [ ] **AC27 (daily wake cap).** A session woken for due questions 3 times
-  within 24 hours has a fourth question come due. That wake is deferred
-  with the reason naming the cap, and is delivered on the first pass after
-  24 hours have passed since the earliest of the three.
+- [ ] **AC27 (shared wake limits).** A dispatched session that has had 6
+  delivered observer wakes within 24 hours, at least one of them for a
+  dialog and at least one for a due question, has another question come
+  due. That
+  wake is deferred with the reason naming the daily limit, and is
+  delivered on the first pass after 24 hours have passed since the
+  earliest of the six. Raising and closing questions in between doesn't
+  shorten the wait.
 - [ ] **AC28 (halted review session).** A review session whose last head
   continuation stopped unconfirmed and is held for a person has a question
   come due. Each pass leaves it unwoken, writes no wake record, and names
@@ -497,15 +518,15 @@ it. The first four criteria are the feature's evidence, one each.
 ## Out of Scope
 
 - **The observer's wake mechanics.** How the observer stops and wakes a
-  dispatched session, its arming and its prompt rules belong to the
-  session observer's own work and stay out. The observer's due path is
-  required but built by that work, not by this feature: reading the due
-  notice, re-checking the question in koto, claiming the wake and its
-  ledger entry, writing its record line, and keeping a session that holds
-  a due question watched. It is built against the file and field contract
-  the design fixes. AC2, the dispatched halves of AC12 and AC13, AC19's
-  observer record and AC23 can't pass until it lands; the review-session ACs don't
-  depend on it.
+  dispatched session, its arming, its limits and its prompt rules belong
+  to the session observer's own work and stay as they are. This feature
+  adds a due path that uses them: reading the due notice, re-checking the
+  question, waking through the observer's existing act, writing its
+  record line, and keeping a session that holds a due question watched.
+  It is built here, against the file and field contract the design fixes,
+  and the session-watch work reviews it. AC2, the dispatched halves of
+  AC12 and AC13, AC19's observer record, AC23 and AC27 can't pass until
+  it lands; the review-session ACs don't depend on it.
 - **Any new resident process or timer.** Due questions ride the scheduled
   pass and the observer's pass that already exist.
 - **Answering the question.** A woken session gets the question back; what
@@ -530,9 +551,19 @@ it. The first four criteria are the feature's evidence, one each.
   finished (its process ended after a clean turn) or gone, so a dispatched
   session that holds a question with a due condition needs to stay in, or
   return to, the
-  watched set until the question closes. That is a change to the observer,
-  which belongs to the session observer's work. Until it lands, AC2 holds
-  only for a session whose process is still alive and idle, as AC2 states.
+  watched set until the question closes. That is a change to the
+  observer that this feature makes, and only for a session the runner
+  still lists. Until it lands, AC2 holds only for a session whose process
+  is still alive and idle, as AC2 states.
+- **A reaped holder isn't woken.** niwa's removal rule keeps a unit for a
+  person's recent activity, an interactive choice or a wait record, not
+  for a due question. A finished worker with none of those is reaped
+  within days, often before a merged or tag condition comes due. Its
+  question is then named "holder gone" (R15) and stays open with whoever
+  koto has it addressed to; nothing wakes the reaped session.
+- **Shared limits.** A due wake draws on the same per-session and
+  per-host limits as the observer's other wakes, so a session that has
+  spent its daily wakes on dialogs waits for a due wake, and the reverse.
 - **A crash can lose a wake.** Because a wake is recorded before it's
   delivered (R11), a pass killed between the two never delivers that wake.
   The record shows the wake as started and not confirmed, and the pass's
@@ -596,6 +627,14 @@ including its 30-minute window after a person's input, and the scheduled
 pass applies the same list to review sessions. A second, different list
 for review sessions would make the same session state wake through one path
 and wait through the other.
+
+**Due wakes count against the observer's limits.** Decided: a due wake is
+one more of the observer's wakes, counted with the rest against its
+per-session and per-host limits, not against a due cap of its own.
+Alternatives: a separate cap of 3 due wakes a day, which would give one
+session two daily budgets that can't see each other and let the observer
+wake it up to 9 times a day. One count keeps the observer's existing bound
+on how often a session is woken true for every reason it wakes one.
 
 ## Downstream Artifacts
 

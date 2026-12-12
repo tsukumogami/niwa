@@ -11,7 +11,7 @@ split_rationale: |
 tracking_level: none
 upstream: docs/designs/DESIGN-due-question-wake.md
 milestone: "Due-question wake"
-issue_count: 10
+issue_count: 13
 ---
 
 # PLAN: Due-question wake
@@ -26,8 +26,11 @@ A question a session raises through koto can carry a due condition (a UTC
 minute, a merged pull request, an existing tag). niwa's scheduled pass
 evaluates open due questions and wakes the holding review session once, and
 leaves a notice for a dispatched session that the session observer acts on.
-The observer's due path itself is separate work on the observer's wake path;
-this plan delivers everything it reads.
+This plan also builds the observer's due path (Issues 11 to 13) as a
+`due-wake` request on the observer's existing act, after the
+orphan-decision-return work (niwa#786) and the stopped-session work
+(niwa#740) land; the session-watch lane reviews each of those issues'
+pull requests.
 
 ## Decomposition Strategy
 
@@ -37,8 +40,10 @@ before shirabe's raise flag), so each repository's layer is built fully
 against the interfaces the design fixes; a walking skeleton across three
 release trains would ship stubs nobody can call. Inside niwa the items go
 grammar and anchor, shared deferral facts, evaluator and store, due step,
-review wake, then the guide. The first end-to-end evidence against a real koto
-comes in Issue 6, and the review wake's scenarios in Issue 7.
+review wake, then the guide, then the observer's act, its decision and its
+keep rule. The first end-to-end evidence against a real koto comes in
+Issue 6, the review wake's scenarios in Issue 7, and the dispatched
+wake's in Issue 13.
 
 ## Issue Outlines
 
@@ -125,13 +130,14 @@ id>` lists the questions that session raises.
 
 **Repo**: tsukumogami/niwa
 **Group**: default
+**Reviewer**: the session-watch lane reviews this issue's pull request, since it changes `internal/observe`.
 
 **Goal**: Move the observer's deferral fact gathering and reason words into
 one function in `internal/observe` that both the observer's `Decide` and the
 scheduled pass call, with the observer's behavior unchanged.
 
 **Acceptance Criteria**:
-- [ ] `observe.DueDeferral(in DueDeferralInput)` is a pure function over facts gathered by one `internal/cli` helper that both the scheduled pass and the observer call, and returns the first word of the design's closed due-deferral set that applies, or none: the existing `*-unreadable` words, `person-active`, `waiting-on-person`, `running-turn`, `held`, `daemon-down` and `not-armed` (dispatched kind only), with `SessionKind` as a new type and no import of `internal/due` (the caller applies `daily-cap` from the ledger); a table test covers each word, and a test shows a session started with `--interactive` and one past the observer's own daily limit get no due deferral from those facts. `Decide`'s table and outputs are unchanged.
+- [ ] `observe.DueDeferral(in DueDeferralInput)` is a pure function over facts gathered by one `internal/cli` helper that both the scheduled pass and the observer call, and returns the first word of the design's closed due-deferral set that applies, or none: the existing `*-unreadable` words, `person-active`, `waiting-on-person`, `running-turn`, `held`, `daemon-down` and `not-armed` (dispatched kind only), with `SessionKind` as a new type and no import of `internal/due`; it reads no limit state, since the shared limit check runs after it; a table test covers each word, and a test shows a session started with `--interactive` gets no due deferral from those facts. `Decide`'s table and outputs are unchanged.
 - [ ] The observer's `Decide` obtains those facts and reason words by calling that function with the dispatched kind; no second copy of the checks or the words remains in `internal/observe`.
 - [ ] Every existing test in `internal/observe` and every functional scenario touching the observer passes without any edit to the test files.
 - [ ] Called with the dispatched kind on a host where the observer isn't allowed to act, the function returns the observer-not-allowed reason; a test covers it.
@@ -161,13 +167,12 @@ pass and the review wake.
 - [ ] A tag whose `TagRef` returns not found is `not-met` only when `RepoReadable` succeeded for that repository on the same pass, and `unreadable` otherwise; GitHub unreachable, a rate-limit error and a repository the token can't see each return `unreadable` with a distinct reason word (PRD AC10).
 - [ ] The evaluator makes at most 50 reads per pass, spends them round-robin across sessions starting after the session where the last pass stopped, and takes the oldest question first within a session; the cursor is kept in the due store under its trust rules. A two-pass test exhausts the budget on early sessions in pass 1 and shows pass 2 starts at the next session; a read of one condition is cached for the rest of the pass.
 - [ ] The GitHub client in `internal/github` has `PullState`, `RepoReadable` and `TagRef` calls that percent-encode each path segment and don't follow redirects (a 3xx answer is `unreadable`); a test with hostile owner, repository and tag values asserts the final request path, and a redirecting test server shows no second request is made.
-- [ ] The store at `~/.niwa/w-<key>/due/` holds notices, held stamps, woken claims, the wake ledger, reported records and the read cursor, each with the schema value and fields the design's formats table fixes; files are written atomically at 0600, subdirectories pass the same trust check as the store, files are opened with `O_NOFOLLOW`, and reads refuse symlinks, other owners, group or world bits and oversized files, each with a test. A session id that fails `workspace.ValidSessionID` never becomes a path.
+- [ ] The store at `~/.niwa/w-<key>/due/` holds notices, `covered/` stamps, woken records, reported records and the read cursor, each with the schema value and fields the design's formats table fixes, and nothing else (no `held/` directory, which would collide in name with the hold record at `<root>/.niwa-launch/held/<sid>.json`, and no wake ledger); files are written atomically at 0600, subdirectories pass the same trust check as the store, files are opened with `O_NOFOLLOW`, and reads refuse symlinks, other owners, group or world bits and oversized files, each with a test. A session id that fails `workspace.ValidSessionID` never becomes a path.
 - [ ] `MarkReported`, `Reported` and `ClearReported` keep one `reported/<qid>.json` per question with reason `cant-be-met` or `holder-gone`; `ClearReported` treats a missing file as success.
-- [ ] `LeaveNotice` writes a file holding exactly `{schema, session_id, question, left_at}` and `StampHeld` one holding exactly `{schema, session_id, checked_at, holds_due}`; a test with hostile question text and paths in the input shows none of it in either file.
+- [ ] `LeaveNotice` writes a file holding exactly `{schema, session_id, question, left_at}` and `StampCovered` one at `covered/<sid>.json` holding exactly `{schema, session_id, checked_at, holds_due}`; a test with hostile question text and paths in the input shows none of it in either file.
 - [ ] File names for a question identity are lowercase unpadded base32 and round-trip, so two identities never share a file; an identity outside the closed character set is refused and never becomes a path, and a claim whose stored `question` differs from the identity its name decodes to is treated as untrusted.
-- [ ] `Claim` uses an exclusive create: of two concurrent claims for one identity exactly one returns true, and `Woken` is true afterward; `Confirm` sets `confirmed_at`, a claim left without it reads as started and not confirmed (PRD AC15), `Release` removes a claim only when called before delivery, and `Prune` removes a claim only for an identity the caller reports closed.
+- [ ] `Claim` uses an exclusive create: of two concurrent claims for one identity exactly one returns true, and `Woken` is true afterward; `Confirm` sets `confirmed_at`, a claim left without it reads as started and not confirmed (PRD AC15), `Release` removes a claim only when called before delivery, and `Prune` removes a claim only for an identity the caller reports closed. `CopyTold` writes a `woken/<qid>` record with `kind: dispatched`, `by: observe` and `confirmed_at` set, and leaves an existing record unchanged.
 - [ ] `Notices` returns only validated identities, `RemoveNotice` treats an already-missing file as success, and two sessions' notices stay separate.
-- [ ] The per-session wake ledger at `due/wakes/<sid>.json` gets one entry per wake (`AppendWake`), however many questions the wake names, loses that entry only through `RemoveWake` for a wake refused before sending, and otherwise prunes only entries older than 24 hours; tests show a three-question wake counts once, closing or removing questions doesn't reset the count, and a fourth wake inside 24 hours is reported over the cap until the earliest of three ages out (PRD AC27).
 - [ ] The trust check on the due directory (owned by the user, mode 0700, not a symlink) fails closed with `store-untrusted`: with a wrong mode, a wrong owner or a symlinked directory, a test shows nothing is read from it or written to it.
 
 **Dependencies**: Blocked by <<ISSUE:2>>
@@ -179,20 +184,20 @@ pass and the review wake.
 
 **Goal**: Add a due step to the scheduled `niwa watch --once` pass that finds
 each covered session's due questions within a 30-second deadline, records
-`came_due` once per question, leaves notices and held stamps for dispatched
+`came_due` once per question, leaves notices and `covered/` stamps for dispatched
 sessions, and reports counts and reason words in `watch-status.json`.
 
 **Acceptance Criteria**:
 - [ ] The due step runs only on a `--scheduled` pass, after its staging and continuation work, and only while the pass lock is held; a hand-run `niwa watch --once` without `--scheduled` runs no due step; a pass started while another holds the lock runs no due step (PRD AC15). A test with a hanging koto fake shows the step ends within 35 seconds of starting and a newly requested review is still staged in the same pass; the status records `timeout`, and a koto fake that exits with an error gives `koto-error` (PRD AC21).
 - [ ] `koto` is in `scheduledBinaries`. With koto missing from the filtered PATH the pass completes with its prior outcome and the status records `koto-absent`; with a koto version below the constant in `internal/due` it records `koto-too-old` (PRD AC22). Tests cover both.
-- [ ] For each covered session (staged review records, dispatched sessions whose watched markers name this workspace, and sessions whose `held/` stamp says they hold a question with a due condition, so a dropped marker doesn't lose its holder), the step lists open questions at `anchor-<sid>` and keeps only those with a `due` field. On every pass it writes each covered dispatched session's `held/` stamp with `holds_due` true when any question still counts (open, with a due condition and no `woken/` record; for a gone holder also no `holder-gone` record), whether or not one has come due; a test with a condition months away shows the stamp true and no notice. A question with no condition is never evaluated or woken (PRD AC5). Sessions started by hand or in another workspace get no notice and no wake (PRD AC26).
+- [ ] For each covered session (staged review records, dispatched sessions whose watched markers name this workspace, and sessions whose `covered/` stamp says they hold a question with a due condition, so a dropped marker doesn't lose its holder), the step lists open questions at `anchor-<sid>` and keeps only those with a `due` field. For each covered dispatched session it first reads the session's `told` from `~/.niwa/observer/unstick/<sid>.json` with a strict read and never writes that file, copying each due identity found there to `woken/` with `CopyTold`; a test with an identity in `told` and the marker then removed shows the question skipped on later passes, and a `told` that can't be read changes no stamp on that pass. On every pass it writes each covered dispatched session's `covered/` stamp with `holds_due` true when any question still counts (open, with a due condition and no `woken/` record; for a gone holder also no `holder-gone` record), whether or not one has come due; a test with a condition months away shows the stamp true and no notice. A question with no condition is never evaluated or woken (PRD AC5). Sessions started by hand or in another workspace get no notice and no wake (PRD AC26).
 - [ ] A question with an existing `woken/<qid>` record is skipped. A question found due gets `came_due` recorded once: a second pass over a still-deferred question records no second event, and the result is `recorded=false` both when koto already shows the event and when koto refuses it as a duplicate. A test asserts exactly one recording `CameDue` call across three passes.
-- [ ] For a dispatched session, a due question produces `notices/<sid>/<qid>.json` and updates `held/<sid>.json`, both through the store's validated writes. A question not yet due (for example one day ahead) leaves no notice and no wake record (PRD AC3).
-- [ ] A notice is removed when its question has closed (PRD AC4, AC23) or its holder is gone, and the removal succeeds if the file is already gone. A holder gone (a removed review instance, or a covered dispatched session the runner no longer lists, whether or not a live marker names it, read positively with `jobEntryGone`'s rule; an unreadable listing defers with `activity-unreadable` and changes no `reported/`, `held/` or notice state, tested) gets a `holder-gone` reported record for each question on the pass that finds it due, is counted on that pass only, has no notice left, and its `held/` stamp stays `holds_due: true` while any question still counts (open, with a due condition, no `woken/` record, no `holder-gone` record; a `cant-be-met` record doesn't stop it counting), then goes false; a test with a question woken and its session then gone, the question still open, shows the stamp false on the next pass; a test runs three passes over each kind, and a test with a session gone before its future time condition shows it reported only on the first pass after that time; a gone holder's question raised more than 90 days ago is reported `holder-gone` whether or not it came due, tested with a merged condition on a pull request that stays open (PRD AC13).
+- [ ] For a dispatched session, a due question produces `notices/<sid>/<qid>.json` and updates `covered/<sid>.json`, both through the store's validated writes. A question not yet due (for example one day ahead) leaves no notice and no wake record (PRD AC3).
+- [ ] A notice is removed when its question has closed (PRD AC4, AC23) or its holder is gone, and the removal succeeds if the file is already gone. A holder gone (a removed review instance, or a covered dispatched session the runner no longer lists, whether or not a live marker names it, read positively with `jobEntryGone`'s rule; an unreadable listing defers with `activity-unreadable` and changes no `reported/`, `covered/` or notice state, tested) gets a `holder-gone` reported record for each question on the pass that finds it due, is counted on that pass only, has no notice left, and its `covered/` stamp stays `holds_due: true` while any question still counts (open, with a due condition, no `woken/` record, no `holder-gone` record; a `cant-be-met` record doesn't stop it counting), then goes false; a test with a question woken and its session then gone, the question still open, shows the stamp false on the next pass; a test runs three passes over each kind, and a test with a session gone before its future time condition shows it reported only on the first pass after that time; a gone holder's question raised more than 90 days ago is reported `holder-gone` whether or not it came due, tested with a merged condition on a pull request that stays open (PRD AC13).
 - [ ] A `woken/<qid>` record is pruned once koto shows its question closed, and a record for a question still open is kept, so a question is never woken twice; a test covers both.
 - [ ] At most 10 questions with a due condition per session are evaluated, ordered by koto's raise time with ties broken by identity and counted after dropping questions with a `woken/` record or a `holder-gone` record; the rest report `over-cap`, a test with ten woken-open questions shows an eleventh still evaluated, and a test with a gone session holding twelve open questions shows the stamp false once all twelve are reported (the 90-day naming runs before the cap), and a test with questions from two koto sessions under one anchor shows the order is by raise time, not decision id. With `[watch] due_questions = false` the step records `disabled` and reads nothing, and a test confirms no koto call is made.
 - [ ] An untrusted due directory (wrong owner, mode other than 0700, or a symlink) ends the step with `store-untrusted` before any read or write in it. A test covers each of the three cases.
-- [ ] `watch-status.json` gains the `due` object with exactly the fields the design's formats table names (`ended`, the counts, `deferred` by reason word and `items`), and `niwa watch status` prints them (PRD AC19); an unreadable item carries `unreachable`, `rate-limited`, `not-visible`, `outside-workspace` or `over-horizon` as its reason (PRD AC10). A claimed-but-unconfirmed wake counts as lost on every pass until its question closes; a test shows the count on three consecutive passes and its removal after the question closes.
+- [ ] `watch-status.json` gains the `due` object with exactly the fields the design's formats table names (`ended`, the counts, `deferred` by reason word and `items`), and `niwa watch status` prints them (PRD AC19); an unreadable item carries `unreachable`, `rate-limited`, `not-visible`, `outside-workspace` or `over-horizon` as its reason (PRD AC10). A claimed-but-unconfirmed review wake counts as lost on every pass until its question closes; a test shows the count on three consecutive passes and its removal after the question closes.
 - [ ] Unreadable and cant-be-met conditions leave the question not due and name the condition and reason in the status; cant-be-met is reported once through a `reported/` record and not repeated on later passes, and the record is cleared when the condition next reads otherwise, so a reopened then closed pull request is reported again and a reopened then merged one wakes (PRD AC10, AC11).
 - [ ] A `@critical` functional scenario against a real koto at the released version records a question with a past time condition at a session's anchor, runs one scheduled pass, and finds the `came_due` event in `koto decisions history` and the count in `niwa watch status`.
 - [ ] `go vet ./...` and `go test ./...` pass, and the new step adds no resident process or timer (PRD AC20).
@@ -203,6 +208,7 @@ sessions, and reports counts and reason words in `watch-status.json`.
 
 **Repo**: tsukumogami/niwa
 **Group**: default
+**Reviewer**: the session-watch lane reviews this issue's pull request, since it writes the observer's limit files.
 
 **Goal**: Wake a staged review session from the scheduled pass when its
 question is found due, exactly once, through the existing continuation path,
@@ -213,20 +219,21 @@ closed-early case.
 - [ ] A review session whose time-condition question has come due is resumed by the first scheduled pass at or after that time, under the same session id, with a prompt naming the question identity; a `@critical` scenario against the released koto proves it (PRD AC1, AC16).
 - [ ] The prompt is fixed wording plus question identities only; a unit test with instruction-like text in the question and in a pull request title and body shows none of it in the prompt (PRD AC17).
 - [ ] The `woken/<qid>` claim is created with an exclusive create before delivery, `confirmed_at` is set after delivery, and a record with no `confirmed_at` is never retried by a later pass; a test that kills the pass between claim and delivery shows the next pass sends nothing and the record reads started-not-confirmed (PRD AC15).
-- [ ] A due continuation makes no `GetPullHead` call and no clone fetch, writes no pending marker, and changes only `SettingsDigest` in the staged record; a staged record with `ContinuationHalted` set is reported `refused` with reason `halted` and gets no claim; any refusal from the core's `preStop` or `preWake` checks releases the claims and the ledger entry and reports the item `refused` with the core's reason; a copy-started or unconfirmed due wake keeps its claim, counts `lost` and leaves the staged record unhalted. A test covers each rule (PRD AC28 for the halted case).
+- [ ] A due continuation makes no `GetPullHead` call and no clone fetch, writes no pending marker, and changes only `SettingsDigest` in the staged record; a staged record with `ContinuationHalted` set is reported `refused` with reason `halted` and gets no claim; any refusal from the core's `preStop` or `preWake` checks releases the claims, adds no attempt and no delivered wake, and reports the item `refused` with the core's reason; a copy-started or unconfirmed due wake keeps its claim, counts `lost` and leaves the staged record unhalted. A test covers each rule (PRD AC28 for the halted case).
 - [ ] The 30-second deadline gates the start of each wake: with a clock past the deadline no new claim is taken and the question waits with `timeout`, and a wake claimed before the deadline completes under the retask core's bounds and is not counted `lost`; a test with an injected clock covers both (PRD R21).
 - [ ] A claim is removed only when the wake is refused before anything was sent; a failed settings-digest check or a dropped sandbox setting sends nothing, leaves no claim, and the pass status names the question and the failed check (PRD AC24).
-- [ ] Two questions due for one session on the same pass produce one resume naming both identities, two wake records and one ledger entry (PRD AC14).
+- [ ] Two questions due for one session on the same pass produce one resume naming both identities, two wake records, one host act and one delivered wake in the session's count (PRD AC14).
 - [ ] A review session continued for a new head in the pass's staging loop is not woken for a due question on that pass: the staging loop hands the due step the set of sessions it continued, the due step defers each with the running-turn reason without reading any fact source, and the first pass after that turn ends resumes it once with the due prompt; a test that stubs the runner listing and transcript as idle for that session shows no pass resumes it twice and the staging outcome is unchanged (PRD AC25).
 - [ ] A review wake is deferred, with the closed-set reason word in the pass status and no claim written, for each of: a person typed within 30 minutes, a dialog, a running turn or background task, a hold record, and the daemon down; it is delivered once after the state clears (PRD AC12). The shared deferral function is called with the review kind.
 - [ ] The "observer not allowed to act on this host" reason is not applied to a review session, so a host with the observer unarmed still wakes a due review session.
-- [ ] A fourth wake within 24 hours is deferred with reason `daily-cap`, counted from the wake ledger, and is delivered on the first pass after 24 hours from the earliest of the three; a test shows closing questions does not reset the count (PRD AC27).
+- [ ] A review wake draws on the observer's limits in `~/.niwa/observer/unstick/<sid>.json` and `host.json`, taken under `unstick/<sid>.lock` and `unstick/host.lock`, using `observe.MaxAttempts`, `DailyWakes` and `HostActs` rather than constants of its own: the act enters the host's `acts` at begin, a sent wake adds an attempt and a `wakes` entry, and a wake is deferred with `attempts-used`, `daily-limit` or `host-limit` when a count is reached, `attempts-unreadable` when the file can't be read, and `timeout` when a lock isn't taken in time. Tests show a session with 6 wakes in 24 hours (dialog wakes the observer counted among them) deferred with `daily-limit` and delivered on the first pass after the earliest ages out, that closing questions does not reset the count, and that 12 host acts in an hour defer a review wake with `host-limit` (PRD AC27).
+- [ ] The observer's own tests for its limits pass unchanged, and a test with the observer and the pass taking the host lock at once shows neither loses an act.
 - [ ] A `@critical` scenario shows a question with a time condition one day ahead leaves the review session unwoken, with no claim and no notice (PRD AC3).
 - [ ] A `@critical` scenario shows a question answered, settled or withdrawn before its time causes no wake, no `came_due` and no deferral entry (PRD AC4).
 - [ ] A question that closes after it is found due but before delivery gets nothing sent and leaves no claim, and the review staging outcome of the pass is unchanged by any of these paths.
 - [ ] `go vet ./...` and the unit and `make test-functional-critical` suites pass.
 
-**Dependencies**: Blocked by <<ISSUE:4>>, <<ISSUE:6>>
+**Dependencies**: Blocked by <<ISSUE:4>>, <<ISSUE:6>>, and by niwa#740 (the per-session `unstick/<sid>.lock`) having landed
 
 ### Issue 8: docs(guides): document due questions
 
@@ -244,9 +251,9 @@ can use and bound the due-question wake from one page.
 - [ ] The guide documents `niwa due check`: exit 0 on a valid condition, exit 1 with one of `unknown-kind`, `malformed` or `outside-workspace`, and an example of each result that matches the command's real output.
 - [ ] The guide describes the scheduled pass's due step: it runs after review staging, has a 30-second budget with a cap of 50 GitHub reads, never changes the staging outcome, and what `timeout` and `koto-error` mean for conditions not yet evaluated (PRD AC19, AC21).
 - [ ] The guide explains the review wake through the continuation checks, that several due questions become one wake, and that the wake prompt is fixed wording plus question identities (PRD AC1, AC14, AC17).
-- [ ] For dispatched sessions the guide documents the notice and held-stamp files the scheduled pass writes (their location, fields and lifetime) as the contract the observer's due path reads, and says where the observer's own behavior is documented rather than describing it as shipped here.
-- [ ] The guide explains the once-per-question claim under `~/.niwa/w-<key>/due/woken/` and states the caps: 10 open due questions evaluated per session and 3 wakes per session in 24 hours (PRD AC15, AC27).
-- [ ] The guide lists every status reason word (`timeout`, `koto-error`, `koto-absent`, `koto-too-old`, `unreadable`, `cant-be-met`, `holder-gone`, `store-untrusted`, `over-cap`, `daily-cap`, `outside-workspace`, `over-horizon`, `disabled`, `budget`, `halted`, the due-deferral words `person-active`, `waiting-on-person`, `running-turn`, `held`, `daemon-down`, `not-armed`, `unreachable`, `rate-limited`, `not-visible`) with a one-line meaning each, and a test confirms every word appears in the page and in the code that emits it.
+- [ ] For dispatched sessions the guide documents the notice and `covered/` stamp files the scheduled pass writes (their location, fields and lifetime) as the contract the observer's due path reads, and says the dispatched wake ships with Issues 11 to 13, which add its section to this page.
+- [ ] The guide explains the once-per-question claim under `~/.niwa/w-<key>/due/woken/` and states the bounds: 10 open due questions evaluated per session, and the observer's shared limits (3 attempts, 6 delivered wakes per session in 24 hours, 12 acts per host in an hour) counted together with its other wakes (PRD AC15, AC27).
+- [ ] The guide lists every status reason word (`timeout`, `koto-error`, `koto-absent`, `koto-too-old`, `unreadable`, `cant-be-met`, `holder-gone`, `store-untrusted`, `over-cap`, `outside-workspace`, `over-horizon`, `disabled`, `budget`, `halted`, the due-deferral words `person-active`, `waiting-on-person`, `running-turn`, `held`, `daemon-down`, `not-armed`, the limit words `attempts-used`, `daily-limit`, `host-limit`, `attempts-unreadable`, and `unreachable`, `rate-limited`, `not-visible`) with a one-line meaning each, and a test confirms every word appears in the page and in the code that emits it.
 - [ ] The guide documents the off switch, `due_questions = false` under `[watch]`, and what it changes for the due step (PRD AC22).
 - [ ] The guide has a known-limitations section stating that a lost wake is counted on every pass and never retried, that `came_due` is a reminder and never an answer or a gate input, and that the store is per host.
 - [ ] The guide covers the security notes an operator needs: conditions are untrusted and parsed from a closed grammar, nothing read reaches a prompt, the store fails closed with `store-untrusted`, and the residual same-user-write risk.
@@ -300,6 +307,76 @@ continue a run waiting at `done_waiting` when its question carries a
 
 **Dependencies**: Blocked by <<ISSUE:1>>
 
+### Issue 11: feat(observe): the due-wake act
+
+**Repo**: tsukumogami/niwa
+**Group**: default
+**Reviewer**: the session-watch lane reviews this issue's pull request.
+
+**Goal**: Give the observer a `due-wake` request on niwa#786's request,
+with its own retask caller and hooks, its prompt and authority point, and
+the rule that a lost due act is never repeated.
+
+**Acceptance Criteria**:
+- [ ] `observe.KindDueWake` (`due-wake`) is a third value of `UnstickRequest.Kind` beside the dialog act and `orphan-return`; the request carries the identities, runs through the same actor, queue slot, `InFlight` mark, `PendingWake` and `finishPending` as #786's, and no second request type or queue exists.
+- [ ] `observerDueWake` in `internal/cli/observe_due.go` builds a `retaskCaller` with `Kind: observe`, the prompt `observeDuePrompt` followed by the identities one per line, `AdmitHeldPrompt: false`, PreStop and PreDeliver that run the armed check, the authority check at `observe-due-wake`, `DueDeferral` with the dispatched kind and the due re-check (Issue 12), and a PostCommit that removes the named notices only on a sent result. A test per hook shows a refusal ends the act with its word; a refusal in PreDeliver leaves a `PendingWake` of kind `due-wake`; a refused result removes no notice.
+- [ ] `observerUnstick` and its hooks are unchanged: a test shows the dialog act still refuses an interactive session with `interactive` and a held question dialog, while the due act wakes a session started with `--interactive` and defers a held one with `held`.
+- [ ] `observe-due-wake` is accepted for a session bound to its instance's record whoever decides the point (`session`, `dispatcher` or `person`), refused `no-authority` for an unbound session and `authority-unreadable` when the check can't answer; a test per case.
+- [ ] The task the woken session receives ends exactly with the fixed due text and the identities; a test that forces a declined open call shows the decline block in front and the due text still the exact end. A test with instruction-like text in the question, a pull request title and body, and a tag shows none of it anywhere in the whole task (PRD AC17).
+- [ ] After a delivered wake the pass that drains the outcome writes each identity to `told`, all or nothing within #786's 64-entry cap (`told-full` otherwise); a test shows the next pass makes no second wake for the same identities (PRD AC15).
+- [ ] A restart that finds an `InFlight` act of kind `due-wake` writes its identities to `told` before deciding anything else for that session, whatever point the act reached, and writes a `cant-tell` line with `outcome-lost`; a test kills the act after the stop and after the delivery and shows no second wake in either case. An `orphan-return` act's lost-act rule is unchanged.
+- [ ] Every line the act writes is a `DecisionLine` with `kind: "decision"`, a bare `session`, `decision` and `reason`, plus `attempts`, `outcome` and `identities` where they apply; a test feeds each line through `parseRecordLine` and gets it back, and no line carries `action`, `session_id` or `questions`.
+- [ ] `go vet ./...` and `go test ./...` pass.
+
+**Dependencies**: Blocked by <<ISSUE:4>>, <<ISSUE:6>>, and by niwa#786 (request kind, `told`, the decision line's `identities`) having landed
+
+### Issue 12: feat(observe): decide due wakes for dispatched sessions
+
+**Repo**: tsukumogami/niwa
+**Group**: default
+**Reviewer**: the session-watch lane reviews this issue's pull request.
+
+**Goal**: Read due notices for the sessions the observer watches, order
+the due wake after the observer's other acts, re-check each question
+through the `question-owner` ask, apply the shared limits, and queue one
+`due-wake` act.
+
+**Acceptance Criteria**:
+- [ ] The notice reader opens the due store only through a dispatch marker's own workspace root, after the store's trust check (`store-untrusted` otherwise), and reads notices only for sessions with a marker: a test with niwa#780's unwatched entries (`watched: false`) and its `alert-route` file in the watched directory shows neither is read as a marker nor looked up in the due store.
+- [ ] Identities already in the session's `told` are dropped before deciding, so a question is never woken twice by the observer (PRD AC15).
+- [ ] `DecideDue` follows one order with a test per row: a dialog class goes to `Decide` and the due path waits `waiting-on-person`; a stopped class goes to #740's stop table and the due path waits `stopped`; `turn ended waiting on someone, idle` goes to `DecideOrphan` first and the due path waits `act-pending` when that asks or acts; any other act queued, in flight or owed as a `PendingWake` gives `act-pending`; a working session gives `running-turn`; a `gone` session is never woken. Only otherwise does the due path decide. A test shows a session with both a dialog and a due notice gets exactly one act on the pass.
+- [ ] `DueDeferral` with the dispatched kind defers with its closed set, `not-armed` included (PRD AC12's dispatched half), and a session started with `--interactive` is not deferred for that reason.
+- [ ] The due path calls the same limit check `Decide` and `DecideOrphan` call, with `MaxAttempts` 3, `DailyWakes` 6 in 24 hours and `HostActs` 12 in an hour counted together with every other observer act, and defers with `attempts-used`, `daily-limit` or `host-limit`; no due-only cap or ledger exists. Tests show a session with 6 dialog and due wakes in 24 hours deferred `daily-limit` and delivered on the first pass after the earliest ages out, and that closing questions doesn't reset the count (PRD AC27).
+- [ ] The re-check asks `question-owner` once per session with notices, after the pass's dialog questions and #786's own owner asks and inside the runner's budget, at the decision and again in PreStop and PreDeliver: `none` removes the notices and writes `leave` with `question-closed`; an `owned` or `orphaned` answer keeps the listed identities and removes the notices of those not listed; a failed ask defers with `answer-failed`, `answer-timeout`, `answer-unreadable` or `answer-undecided` and keeps every notice; with no command configured the line reads `leave` with `question-owner-unconfigured` and nothing is woken. A test per answer, and a test that closes the question between the decision and PreDeliver shows nothing sent (PRD AC23).
+- [ ] Several notices for one session produce one wake naming every identity that survives the re-check, counted once against the limits (PRD AC14's dispatched half).
+- [ ] A decision line is written when a session's decision or reason changes and for every act's outcome, not once per pass: a test runs five passes over a standing deferral and finds one line.
+- [ ] A `@critical` functional scenario with an armed observer, a fake `question-owner` command and a past time condition on a dispatched session's question shows one wake with the fixed due text, the notice removed and one `act` line naming the identity (PRD AC2).
+- [ ] `go vet ./...`, `go test ./...` and `make test-functional-critical` pass.
+
+**Dependencies**: Blocked by <<ISSUE:11>>, and by niwa#740 (the stop table and `unstick/<sid>.lock`) having landed
+
+### Issue 13: feat(observe): keep a finished due holder watched
+
+**Repo**: tsukumogami/niwa
+**Group**: default
+**Reviewer**: the session-watch lane reviews this issue's pull request.
+
+**Goal**: Keep the marker of a finished dispatched session that still
+holds a question with a due condition, so its wake can reach it, and add
+the guide section for dispatched due wakes.
+
+**Acceptance Criteria**:
+- [ ] The keep rule is one filter on the watcher's `finished` list before the loop that calls `RemoveMarker` and `RemoveUnstickState`: a `finished` session is kept when its `covered/` stamp has `checked_at` after the first pass that classed it finished, `holds_due: true`, and `jobstate.ReadPresence` reads `present`. A test per condition shows it kept or dropped.
+- [ ] With no stamp written since the finish, the session is kept for at most 24 hours from its first finished pass, recorded in `due_kept_since` on the unstick state, then dropped; a test with an injected clock covers both sides of 24 hours.
+- [ ] A stamp with `holds_due: false`, a workspace with no schedule or with the due step recorded `disabled`, `koto-absent` or `koto-too-old`, a `ReadPresence` of `absent` or `unknown`, and every `gone` session drop as on main; a test per case.
+- [ ] A kept marker counts toward the watcher's exit check, and the watcher exits once the last kept marker drops; a test runs the exit path as on main and as changed by niwa#780 (a configured alert route keeps the watcher running; a kept session is never also an unwatched entry), or, if #780 hasn't landed, the test for its path is added with it.
+- [ ] A finished holder the removal rule reaps is named `holder-gone` by the scheduled pass and never woken; a test removes the job entry of a kept session and shows the marker dropped on the next observer pass and the question reported on the next scheduled pass (PRD AC13's dispatched half).
+- [ ] `docs/guides/due-questions.md` gains its dispatched-session section: the `due-wake` act and its order after dialog, stop and orphan acts, the `question-owner` command a workspace configures and `question-owner-unconfigured`, the shared limits, the decision line's fields, the keep rule and its 24-hour bound, and that a reaped holder is named `holder-gone`; every new reason word (`stopped`, `act-pending`, `question-closed`, `question-owner-unconfigured`) has a one-line meaning and the word test from Issue 8 covers them.
+- [ ] `docs/guides/session-watcher.md` names the due act among the observer's acts and links the due-questions guide.
+- [ ] `go vet ./...`, `go test ./...` and `make test-functional-critical` pass.
+
+**Dependencies**: Blocked by <<ISSUE:8>>, <<ISSUE:12>>
+
 ## Dependency Graph
 
 ```mermaid
@@ -315,6 +392,9 @@ graph TD
         I6["#6: due step in scheduled pass"]
         I7["#7: wake review sessions"]
         I8["#8: due-questions guide"]
+        I11["#11: due-wake act"]
+        I12["#12: decide due wakes"]
+        I13["#13: keep finished holder"]
     end
     subgraph shirabe["tsukumogami/shirabe"]
         I9["#9: raise --due"]
@@ -330,12 +410,17 @@ graph TD
     I1 --> I9
     I2 --> I9
     I1 --> I10
+    I4 --> I11
+    I6 --> I11
+    I11 --> I12
+    I8 --> I13
+    I12 --> I13
     classDef done fill:#c8e6c9
     classDef ready fill:#bbdefb
     classDef blocked fill:#fff9c4
     classDef needsDesign fill:#e1bee7
     class I1,I2,I3,I4 ready
-    class I5,I6,I7,I8,I9,I10 blocked
+    class I5,I6,I7,I8,I9,I10,I11,I12,I13 blocked
 ```
 
 **Legend**: Green = done, Blue = ready, Yellow = blocked, Purple = needsDesign
@@ -346,24 +431,32 @@ graph TD
 issues), with Issue 1 and the koto release gating Issue 6.
 
 **Merge order:** koto (Issue 1), then niwa (Issues 2 to 8), then shirabe
-(Issues 9 and 10). The koto release must be published before niwa's due step
-and both shirabe items, and the niwa release carrying `niwa due check` before
-shirabe's raise flag.
+(Issues 9 and 10), then niwa's observer issues (11 to 13). The koto release
+must be published before niwa's due step and both shirabe items, and the
+niwa release carrying `niwa due check` before shirabe's raise flag.
 
 **Recommended order:**
 1. Issues 1, 2, 3 and 4 -- independent, can start at once
 2. Issue 5 -- after the grammar
 3. Issue 6 -- after the koto release, the anchor and the store
-4. Issue 7 -- after the due step and the shared deferral facts
+4. Issue 7 -- after the due step, the shared deferral facts and niwa#740
 5. Issue 8 -- once the review wake's behavior is final
 6. Issues 9 and 10 -- after the koto release; Issue 9 also after the niwa release
+7. Issue 11 -- after Issue 6 and niwa#786
+8. Issue 12 -- after Issue 11 and niwa#740
+9. Issue 13 -- after Issues 8 and 12
 
 **Parallelization:** Four items start at once. The shirabe carry-on (Issue
-10) can proceed in parallel with all of niwa once koto is released.
+10) can proceed in parallel with all of niwa once koto is released, and the
+observer issues can proceed beside Issues 7 to 10 once their own
+dependencies land.
 
-**Outside this plan:** the observer's due path for dispatched sessions (the
-notice reader, the koto re-check, the claim before delivery, the fixed due
-prompt and the keep-watching rule) belongs to the work on the observer's wake
-path. It reads the notices and held stamps Issue 6 writes and calls the
-function Issue 4 shares, so it can start once Issue 6 lands; until then a due
-question held by a dispatched session leaves a notice and no wake.
+**Review of the observer work:** the session-watch lane reviews the pull
+requests for Issues 4, 7, 11, 12 and 13, since each changes the observer's
+code or files; it takes no implementation work from this plan.
+
+**Outside this plan:** niwa#786's request kind, `told`, `question-owner`
+ask and decision-line `identities` field, and niwa#740's stop table and
+per-session lock, which Issues 7, 11 and 12 build on. Until Issues 11 to 13
+land, a due question held by a dispatched session leaves a notice and no
+wake.
