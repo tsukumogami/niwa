@@ -419,7 +419,10 @@ written from the same `lineage.Resolve` result as the entry, so the two
 can't disagree. The record's existing `parent_dispatch_source` keeps `cwd`,
 `anchor` and `none`; the entry maps them to `observed`, `handed` and `none`,
 and a `mapped` parent is `none` there, because that field only names a
-record found through an instance.
+record found through an instance. (Since #798 the field also takes `keyed`:
+a root dispatch whose caller key bound the coordinator records that
+coordinator's dispatch, so the record and the entry agree on the parent;
+see the parent link section of `docs/guides/authority-grants.md`.)
 
 #### Alternatives Considered
 
