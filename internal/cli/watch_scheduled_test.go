@@ -262,6 +262,17 @@ func TestScheduledPass_CronAppliesCapturedValues(t *testing.T) {
 	e := newSchedEnv(t, "")
 	t.Setenv("LANG", "before")
 	e.rec.Driver = watch.DriverCron
+	// The recheck drops PATH entries it won't trust (a group-writable
+	// Homebrew bin on a macOS runner, say), so the host's git may no longer be
+	// first on the applied PATH. A git link in the stub bin, first on PATH,
+	// keeps the recorded git's real path.
+	for _, b := range e.rec.Binaries {
+		if b.Name == "git" {
+			if err := os.Symlink(b.Path, filepath.Join(e.bin, "git")); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	e.rec.EnvNames = []string{"PATH", "LANG"}
 	e.rec.EnvValues = map[string]string{"PATH": os.Getenv("PATH"), "LANG": "C.UTF-8"}
 	e.save(t)

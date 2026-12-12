@@ -12,7 +12,12 @@ import (
 // workspace.
 func privateDir(t *testing.T) string {
 	t.Helper()
-	d := t.TempDir()
+	// Resolve the temp dir's symlinks (macOS's /var is /private/var) so a
+	// recorded real path matches what CheckBinary resolves.
+	d, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Chmod(d, 0o755); err != nil {
 		t.Fatal(err)
 	}
