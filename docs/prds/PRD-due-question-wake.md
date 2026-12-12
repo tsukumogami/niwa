@@ -384,7 +384,7 @@ when it contains the identity as R5 defines it. The first four criteria are the 
   session that `niwa watch --once` staged raises a question with a time
   condition two minutes ahead. The tester runs nothing else. The first
   scheduled pass that starts after that time resumes the same session (same
-  session id), with a prompt naming that question's identity.
+  session id), with a prompt naming that question.
 - [ ] **AC2 (dispatched session woken once, by the observer).** A session
   `niwa dispatch` started, whose process is still alive and idle, in a
   workspace with a question-owner command configured and the observer
@@ -460,7 +460,7 @@ when it contains the identity as R5 defines it. The first four criteria are the 
   pass more than 90 days after it was raised.
 - [ ] **AC14 (several questions, one wake).** A session raises two
   questions with the same time condition. The pass that finds them due
-  wakes the session once, with a prompt naming both identities, and two
+  wakes the session once, with a prompt naming both questions, and two
   wake records exist.
 - [ ] **AC15 (no double wake on a crash or a race).** A scheduled pass is
   killed after it records a review session's wake and before it delivers

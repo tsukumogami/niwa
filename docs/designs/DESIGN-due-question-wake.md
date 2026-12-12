@@ -281,7 +281,8 @@ group or world bits and oversized files:
   identity is among the open questions the pass just listed at that
   session's own anchor, it writes `woken/<qid>` with
   `kind: dispatched`, `by: observe` and `confirmed_at` set to the told
-  time. The observer never reads or writes `woken/`. The copy exists
+  time; on a `by: observe` record `confirmed_at` means "told", not
+  "delivered", since a lost act also writes `told`. The observer never reads or writes `woken/`. The copy exists
   because `told` is removed with the session's marker, and a session
   planted again under the same id after that (a hand-run `niwa resume`
   that keeps the id) starts with an empty `told`; the pass skips any
@@ -588,8 +589,9 @@ for the pass.
 
 A review wake runs `continueReview`'s two checks unchanged (the review
 settings re-applied with a matching digest, the sandbox setting kept) and
-uses a due variant of the continuation prompt: fixed wording plus the
-question identities. Deferral for a review session uses the observer's
+uses a due variant of the continuation prompt: fixed wording plus each
+question's decision id and the session's own anchor, never the raising
+koto session's name. Deferral for a review session uses the observer's
 fact sources and the closed due-deferral set defined under Phase 2b.
 
 A pass that continues a review session for a new head does so in its
@@ -668,8 +670,8 @@ don't wait on #740), and `host.json` under a
 host lock, `unstick/host.lock`, which this work adds; it checks the
 limits and appends to `acts` inside one hold of both locks and holds
 neither across delivery. That is a review wake's rule only, and it holds
-because the callers in `internal/cli` take the session lock, never the
-retask core. The observer's
+because the callers in `internal/cli` take the session lock; the retask
+core takes only its own instance lock, after it. The observer's
 `observerDueWake` retask run takes #740's per-session lock for the whole
 act, as #740 does for a `BringBack` and a hand-run retask, so a due wake
 and a bring-back of the same session never overlap. The observer's pass then takes `host.lock` for
@@ -813,8 +815,11 @@ act already counted, not a new one: `finishPending` sends it without the
 `told` filter (its identities are in `told` because of this very act),
 after the `wake-stale` and `instanceGone` checks, the authority check and
 the `open` re-check; identities no longer open are dropped from it, and
-an empty list drops it with `wake-stale`. So a session the observer
-stopped and provably not woken is never left stopped by a restart, and
+an empty list drops it with `wake-stale`. Counted once means: its
+`startAct` re-marks `InFlight` without appending to `acts`, and its
+`CheckLimits` runs over counts with this act's own `acts` entry left
+out, so the act neither counts twice nor is refused by itself. So a
+session the observer stopped and provably not woken is never left stopped by a restart, and
 nothing is delivered twice, since a pending wake is rebuilt only when
 the ledger and `in_flight_turn` both show no delivery. If #786
 persists the kind first, the due path uses its fields.
@@ -852,15 +857,19 @@ unchanged. `observerDueWake` builds a `retaskCaller` with:
 observer acts when the point's decider for the session is `session` (an
 autonomous session), and is refused `no-authority` when it is
 `dispatcher` or `person`, for an unbound session, and
-`authority-unreadable` when the check can't answer. A refusal keeps the
+`authority-unreadable` when the check can't answer. The check runs at
+decision time in `DecideDue`, before `startAct`, as #786 checks
+authority before `InFlight`, so a refused session counts no host act
+however many passes its notice sits; PreStop runs it again as a guard.
+A refusal keeps the
 notice, so a later change of authority can still wake it. Accepting
 every decider was considered and rejected: on main the observer acts
 unasked only on autonomous sessions, and a wake whose time the session
-itself chose shouldn't reach further than a dialog unstick does. Because
-the point is an ordinary one, an `[authority]` declaration can narrow
-it like any other point (an autonomous session declared to ask its
-dispatcher is no longer woken); no declaration widens a supervised or
-strict session to `session`. A supervised or strict worker's due
+itself chose shouldn't reach further than a dialog unstick does. The
+point resolves from the session's level alone, as `observe-unstick`
+does on main, where no declaration source exists yet; when one is
+added, `authority.Decide` lets it only narrow a point, never widen a
+supervised or strict session to `session`. A supervised or strict worker's due
 question still reaches whoever it is addressed to, as without this
 feature.
 
@@ -1149,8 +1158,15 @@ type LimitInput struct {
 func CheckLimits(now time.Time, in LimitInput) (DecisionReason, bool)
 // orphanActs is true when #786's DecideOrphan returned act or would-act
 // this pass; ask-owner, leave-alone and the rest give false.
+// owner is #786's OwnerAnswer for this pass (nil: not asked; Failure set:
+// the ask failed or is unconfigured, giving that word as cant-tell and
+// keeping the notices; Open: the open list, intersected with notices).
+// auth is the observe-due-wake authority answer, read at decision time
+// so a refused session gets leave no-authority (or cant-tell
+// authority-unreadable) without startAct ever counting a host act.
 func DecideDue(now time.Time, class Class, d DueDeferralInput, st UnstickState,
-    limits LimitInput, notices []string, open []string, orphanActs bool, armed bool) DueDecision
+    limits LimitInput, notices []string, owner *OwnerAnswer, auth AuthorityAnswer,
+    orphanActs bool, armed bool) DueDecision
 type DueDecision struct {
     Decision Decision        // act | would-act | leave | cant-tell
     Reason   DecisionReason
@@ -1159,7 +1175,9 @@ type DueDecision struct {
 }
 // KeepFacts: the covered stamp's checked_at and holds_due, read by the
 // Config.DueKeepFacts function internal/cli supplies.
-type KeepFacts struct { CheckedAt time.Time; HoldsDue, Stamped bool; Presence Presence }
+// Enabled false means no due path (the off switch): Keep returns false
+// at once, so the marker drops as on main, never the 24-hour keep.
+type KeepFacts struct { Enabled, Stamped, HoldsDue bool; CheckedAt time.Time; Presence jobstate.Presence }
 // Keep: the keep rule over the class, due_kept_since, the stamp and the
 // three-way job reading, applied to the finished list. KeepFacts.Presence
 // comes from the same jobs-directory reading the scheduled pass uses
@@ -1170,13 +1188,20 @@ func Keep(now time.Time, class Class, keptSince time.Time, f KeepFacts) bool
 // DueKeepFacts func(Marker) (KeepFacts, error); nil means no due path.
 // The open re-check rides #786's owner seam, extended by the ask this
 // design makes of #786 with the list to check:
-//   AskOwner(m Marker, p OwnerParams, goneSince time.Time, open []string) OwnerAnswer
+//   AskOwner(m Marker, p ParentFacts, goneSince time.Time, open []string) OwnerAnswer
+// (ParentFacts and OwnerAnswer are #786's types.) AuthorityAnswer is
+// { Allowed bool; Reason DecisionReason }, filled by a new
+// Config.DueAuthority func(Marker) AuthorityAnswer that internal/cli
+// supplies over the observe-due-wake point.
 // where OwnerAnswer gains Open []string. DecideDue and finishPending call
 // it with the noticed identities and keep their intersection with Open.
 //
-// Lock order, everywhere: the session lock (unstick/<sid>.lock) before
-// unstick/host.lock, both taken by callers in internal/cli or the
-// watcher, never by the retask core.
+// Lock order, everywhere: the session lock (unstick/<sid>.lock), then
+// unstick/host.lock, then the retask core's own instance lock. The two
+// unstick/ locks are taken by callers in internal/cli or the watcher,
+// never by the retask core. The pass never blocks on a session lock an
+// act holds: for a session whose slot is held it keeps due_last_decision
+// and due_last_reason in memory and persists them once the slot drains.
 //
 // DueDeferral checks person-active before the shared limits, the reverse
 // of Decide's order; this is deliberate (a person's activity is the
@@ -1195,7 +1220,7 @@ scheduled pass and the observer's due path, so they are fixed here:
 | `notices/<sid>/<qid>.json` | `schema: "niwa.due.notice/v1"`, `session_id`, `question`, `left_at` (RFC 3339 UTC) |
 | `covered/<sid>.json` | `schema: "niwa.due.covered/v1"`, `session_id`, `checked_at`, `holds_due` (bool) |
 | `woken/<qid>.json` | `schema: "niwa.due.woken/v1"`, `question`, `session_id`, `kind` (`review` or `dispatched`), `by` (`watch` or `observe`), `started_at`, `confirmed_at` (absent until delivered); written by the scheduled pass only |
-| `~/.niwa/observer/unstick/<sid>.json` (observer's, read by the pass) | #786's `told`, keyed by identity and then kind (`identity -> {kind -> at}`, kind `orphan-return` or `due-wake`, the 64 cap counting identities), read strictly and never written by the pass; the due path adds optional fields only the observer reads and writes: `due_kept_since` (RFC 3339 UTC, cleared when the class leaves `finished`), `due_last_decision` and `due_last_reason`, `in_flight_kind` and `in_flight_identities` (at most 10 validated identities), the last two written atomically with `InFlight` before the stop. The pass writes `wakes` for a review session only, under `unstick/<sid>.lock`, and removes the file with the review |
+| `~/.niwa/observer/unstick/<sid>.json` (observer's, read by the pass) | #786's `told`, keyed by identity and then kind (`identity -> {kind -> at}`, kind `orphan-return` or `due-wake`, the 64 cap counting identities), read strictly and never written by the pass; the due path adds optional fields only the observer reads and writes: `due_kept_since` (RFC 3339 UTC, cleared when the class leaves `finished`), `due_last_decision` and `due_last_reason`, `in_flight_kind`, `in_flight_identities` (at most 10 validated identities) and `in_flight_turn` (the transcript's last turn id before the stop), all three written atomically with `InFlight` before the stop. The pass writes `wakes` for a review session only, under `unstick/<sid>.lock`, and removes the file with the review |
 | `~/.niwa/observer/unstick/host.json` | the host's `acts`, written by the observer and by the scheduled pass for a review wake, each under `unstick/host.lock`, re-read under the lock before an append |
 | `reported/<qid>.json` | `schema: "niwa.due.reported/v1"`, `question`, `reason` (`cant-be-met` or `holder-gone`), `reported_at` |
 | `cursor.json` | `schema: "niwa.due.cursor/v1"`, `after` (a session id, checked with `workspace.ValidSessionID` when read and used only as a comparison key, never in a path) |
@@ -1428,7 +1453,7 @@ does for its other acts.
 | a turn or background task is running, or the staging loop continued the session this pass | `running-turn` | `DueDeferral` | yes |
 | a hold-for-person record exists | `held` | `DueDeferral` | no |
 | the runner's daemon isn't running | `daemon-down` | `DueDeferral` | yes |
-| dispatched only: the session's authority doesn't let the observer act unasked | `no-authority`, `authority-unreadable` | the authority check | no |
+| dispatched only: the session's authority doesn't let the observer act unasked | `no-authority`, `authority-unreadable` | the authority check, in `DecideDue` before any act and again in PreStop | no |
 | dispatched only: the session is stopped and left to #740's stop table | `stopped` | `DecideDue` | yes |
 | dispatched only: another observer act is queued, in flight or owed, or #786's orphan decision wants the session | `act-pending` | `DecideDue` | yes |
 | the observer's limits: 6 delivered wakes in 24 hours, 12 host acts in an hour, and for a dispatched session 3 attempts | `daily-limit`, `host-limit`, `attempts-used` | `CheckLimits` | no |
@@ -1608,8 +1633,9 @@ observer due wake needs the armed host and passes niwa's authority check
 at `observe-due-wake`, which, like `observe-unstick`, lets the observer
 act only when the point's decider for the session is `session`. A
 supervised or strict session, or one with no usable record, is refused
-`no-authority` and its notice stays; an `[authority]` declaration can
-narrow the point as for any point, never widen it.
+`no-authority` and its notice stays. The point resolves from the level
+alone; no declaration source exists on main, and `authority.Decide`
+would let a future one only narrow it.
 
 **The `came_due` event is a signal, not an input to waking or to a gate.**
 niwa wakes only on its own evaluation of the condition, never because a
@@ -1724,7 +1750,16 @@ which yields one wake with fixed wording, since the observer keeps only
 the noticed identities the answer lists. A crash mid-act is decided
 toward losing a wake rather than repeating it: a pending wake is
 rebuilt only when the ledger and the recorded pre-stop turn both show no
-delivery, and an unreadable ledger counts as delivered. A wake is
+delivery, and an unreadable ledger counts as delivered. A same-user
+process can also do the reverse of suppression: deleting `woken/`
+records together with the observer's `wakes` and `host.json` lets a
+question be woken again with no bound but the limits it just reset,
+which is why the guide names both `~/.niwa/observer/` and the due store
+as paths to deny agent writes to. "Nothing read reaches a prompt" holds
+for the woken session; identities, which carry an agent-chosen koto
+session name in a closed character set, do appear in decision lines,
+`watch-status.json` items and `niwa observe log`, so an agent reading
+those reads names another agent chose. A wake is
 a one-bit signal about a workspace repository's state, which the
 session's own clone can already read. And a lost wake is not retried: a
 lost review wake stays counted in the pass status on every pass until its
