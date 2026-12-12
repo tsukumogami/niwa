@@ -374,9 +374,17 @@ and what a restart does with a lost act):
   kind `due-wake` writes its identities to `told` before it decides
   anything else for that session, whatever point the act reached. Then
   it follows main's `recoverLostAct` split: a session still running gets
-  the `cant-tell` line with `outcome-lost`; a session the pass classes as
-  stopped (the act stopped it and never delivered) is owed a wake, which
-  `finishPending` finishes as the same act (below). Main's `finishPending`
+  the `cant-tell` line with `outcome-lost`. A stopped class alone doesn't
+  prove the wake never landed, since a woken worker soon ends its turn
+  and reads `finished`. So the due branch rebuilds a `PendingWake` only
+  when both checks show nothing was delivered: `observerWakeLedgered`
+  (the ledger check `settleAct` already uses) reads the ledger and finds
+  no observe entry since `InFlight`, and the transcript still ends on
+  `in_flight_turn`, the turn id recorded before the stop in the same
+  atomic write as `in_flight_kind`. Anything else (an entry found, an
+  unreadable ledger, a later turn) gets `cant-tell` with `outcome-lost`
+  and no pending wake. Only a session that passes both is owed a wake,
+  which `finishPending` finishes as the same act (below). Main's `finishPending`
   drops any pending wake whose class is `finished` as `wake-stale`; a
   due-wake `PendingWake` is exempt from that one test, since a finished
   holder is the keep rule's main case, and goes to the due re-check
@@ -789,9 +797,10 @@ request type, queue or record exists.
 time and `UnstickRequest` lives only in memory, so a restarted observer
 can't tell an in-flight act's kind, and `recoverLostAct` rebuilds a
 stopped session's `PendingWake` as a dialog wake. The due path needs
-more: two optional fields on the unstick state, `in_flight_kind` and
-`in_flight_identities` (validated, at most 10), written in the same
-atomic write as `InFlight`, before the stop. A restart that finds them
+more: three optional fields on the unstick state, `in_flight_kind`,
+`in_flight_identities` (validated, at most 10) and `in_flight_turn` (the
+transcript's last turn id before the stop), written in the same atomic
+write as `InFlight`, before the stop. A restart that finds them
 applies the lost-act rule (Decision 2) from the file, and a rebuilt
 `PendingWake` carries the kind and identities, so a due act is never
 finished with the dialog prompt or hooks. That pending wake finishes the
@@ -800,8 +809,9 @@ act already counted, not a new one: `finishPending` sends it without the
 after the `wake-stale` and `instanceGone` checks, the authority check and
 the `open` re-check; identities no longer open are dropped from it, and
 an empty list drops it with `wake-stale`. So a session the observer
-stopped is never left stopped by a restart, and nothing is delivered
-twice, since a delivered wake leaves the session running. If #786
+stopped and provably not woken is never left stopped by a restart, and
+nothing is delivered twice, since a pending wake is rebuilt only when
+the ledger and `in_flight_turn` both show no delivery. If #786
 persists the kind first, the due path uses its fields.
 
 **Its own caller.** The watcher has one `Config.Unstick` function; the
@@ -1467,8 +1477,8 @@ the PRD limits its dispatched-session criterion to that case.
 Deliverables, in three pull requests:
 - The act: `KindDueWake`, `observeDuePrompt`, `observerDueWake` with its
   PreStop, PreDeliver and PostCommit, the routing in `Config.Unstick`,
-  the `observe-due-wake` authority point, `in_flight_kind` and
-  `in_flight_identities`, the lost-act rule that writes a `due-wake`
+  the `observe-due-wake` authority point, `in_flight_kind`,
+  `in_flight_identities` and `in_flight_turn`, the lost-act rule that writes a `due-wake`
   act's identities to `told` at restart, the drained line in the
   `DecisionLine` shape, and the pass's copy of `due-wake` tells into
   `woken/`.
@@ -1507,8 +1517,9 @@ Deliverables:
 a session can be steered by what it read. The condition is never run and
 never fetched as a URL: it is parsed against a closed grammar by
 `niwa due check` at raise time and again by koto when recorded, and the
-only network use is two fixed GitHub GET endpoints (a pull request's state
-and a tag ref). The repository has to be one of the workspace's configured
+only network use is three fixed GitHub GET endpoints (a pull request's
+state, a tag ref, and the repository itself for `RepoReadable`), each
+call counting against the pass's 50-read budget. The repository has to be one of the workspace's configured
 repositories, checked at raise time and again when the condition is
 evaluated, so a condition can't be used to probe what else the user's
 token reaches.
@@ -1689,7 +1700,11 @@ A session planted again under the same id after that can be woken a
 second time for the question. The `question-owner` answer comes from a
 workspace command, as in #786; a command that lies can at most suppress
 that session's due wake (an empty `open`) or name an identity as open,
-which yields one wake with fixed wording. A wake is
+which yields one wake with fixed wording, since the observer keeps only
+the noticed identities the answer lists. A crash mid-act is decided
+toward losing a wake rather than repeating it: a pending wake is
+rebuilt only when the ledger and the recorded pre-stop turn both show no
+delivery, and an unreadable ledger counts as delivered. A wake is
 a one-bit signal about a workspace repository's state, which the
 session's own clone can already read. And a lost wake is not retried: a
 lost review wake stays counted in the pass status on every pass until its
