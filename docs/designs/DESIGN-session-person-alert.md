@@ -560,7 +560,7 @@ always a choice someone made, and the guide sets out what each sends.
 
 Volume is bounded by the waits themselves: one first alert, then one
 repeat each 15 minutes per waiting session, and one cleared message. On
-ntfy.sh's free tier a host with many sessions waiting all day can reach
+ntfy.sh's free plan a host with many sessions waiting all day can reach
 the daily limit; further sends come back refused and are logged once, and
 the guide names the account or self-hosted way past it.
 
