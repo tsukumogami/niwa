@@ -1151,6 +1151,24 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		envShape.PathPrefix = launchEnv.PathDirs
 	}
 	workerEnv := applyLaunchEnv(spec, launchSettings, baseEnv, envShape)
+	statePath := filepath.Join(instancePath, workspace.StateDir, workspace.StateFile)
+	if spec.Flags.Settings == "" && shareCapsMCPServers(authRecord) {
+		// An agent with no settings flag (Codex) has no launch document to
+		// disable servers in. Per-server command-line overrides aren't a
+		// substitute: one naming a server no config layer defines fails the
+		// agent's whole config load (measured against codex 0.157.1, as is
+		// a whole-table override merging rather than replacing), and niwa
+		// can't see every layer the worker reads. So a capped share that
+		// withholds a server the instance approves, or whose state can't
+		// say, is refused, and the rollback armed at (7) removes the
+		// instance.
+		if stateErr != nil {
+			return cappedUnreadableStateError(statePath, stateErr, authRecord)
+		}
+		if _, withheld := shareMCPApproval(state.ApprovedMCPServers, authRecord); len(withheld) > 0 {
+			return noSettingsWithheldError(dispatchedAgent, withheld, authRecord)
+		}
+	}
 	// The MCP approval is the fourth contributor, and the second non-constant
 	// value (see renderLaunchSettings). A dispatched worker ignores the
 	// enabledMcpjsonServers list in the instance's own settings files and
@@ -1163,7 +1181,6 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// trust: the worker's project is the instance root, whose .mcp.json niwa
 	// wrote. enableAllProjectMcpServers is never sent.
 	if spec.Flags.Settings != "" {
-		statePath := filepath.Join(instancePath, workspace.StateDir, workspace.StateFile)
 		switch {
 		case stateErr != nil && shareCapsMCPServers(authRecord):
 			// A capped share disables every server the instance approves
