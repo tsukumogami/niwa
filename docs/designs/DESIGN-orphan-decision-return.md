@@ -166,7 +166,10 @@ per hour) and the 30-minute person window are one piece of code for both.
 It returns a decision word, one reason word and the state update. Its state
 goes into three optional fields on `UnstickState`: `parent_session`,
 `parent_gone_since`, and `told`, a map from question identity to the time
-it was told, holding at most 64 entries (the oldest drops first). An act
+it was told, holding at most 64 entries. Nothing is dropped to make room: a
+pass whose `orphaned` answer holds an untold identity while `told` is full
+sends nothing and reads `told-full`, so no question is told twice because an
+old entry was evicted. An act
 that stopped the worker without waking it already leaves a `PendingWake`;
 that record gains `Kind` and `Identities`, so identities in flight live
 there rather than in a second pending state. The store already survives an
@@ -266,11 +269,42 @@ parent's presence and the `question-owner` answer, and refuse with
 are written to `told` only after a delivered wake. Before that they live in
 the act's own crash and retry records. The act's `InFlight` mark is written
 before the stop, and a crash before the stop leaves the identities untold,
-so the next pass may tell them. A stop that settled without a wake leaves a
-`PendingWake` carrying `Kind` and `Identities`. The watcher's existing
-`finishPending` delivers it on a later pass with the orphan prompt, but
-only if `RecheckOrphan` still passes. Otherwise it drops the record and the
-identities stay untold. A refusal at any point writes nothing to `told`.
+so the next pass may tell them. A refusal at any point writes nothing to
+`told`.
+
+`RecheckOrphan` has two outcomes that aren't a clean answer, and each is
+named:
+
+- The parent's job entry reads `unknown`. The re-check refuses with
+  `parent-cant-tell`.
+- The `question-owner` re-ask fails: the command errors, times out, answers
+  something unreadable or `undecided`, or the pass's 30-second budget is
+  spent. The re-check refuses with the contract's word for it
+  (`answer-failed`, `answer-timeout`, `answer-unreadable`,
+  `answer-undecided`), and a spent budget reads `answer-timeout`.
+
+A refusal in PreStop, of any kind, leaves the worker running and untouched,
+and the next pass considers it again from the start.
+
+A refusal in PreDeliver comes after the stop, so the worker is already
+stopped. The act doesn't drop the wake there. It keeps a `PendingWake` with
+`Kind: orphan-return` and the identities, the same record a stop that settled
+without a wake leaves. On each later pass, the watcher's existing
+`finishPending` runs `RecheckOrphan` for that record, with the stopped class
+standing in for idle:
+
+- **The re-check passes.** `finishPending` delivers the wake with
+  `observeOrphanPrompt`, under the limits and the authority check, and then
+  writes `told`.
+- **The re-check fails with a settled answer:** `parent-live`, `owner-live`,
+  `no-open-question`, or authority refused. `finishPending` drops the record,
+  the decision line carries that word, and the identities stay untold. The
+  worker is left stopped, like any stopped worker. Its parent or the
+  question's owner wakes it with `niwa retask`, as they would wake it with an
+  answer.
+- **The re-check can't tell:** `parent-cant-tell` or a failed re-ask.
+  `finishPending` keeps the record and tries again on the next pass. The
+  existing `PendingWakeMaxAge` of 24 hours still drops it with `wake-stale`.
 Every one of these writes is made by the observer process, in its pass or
 in the act it runs, through the store's existing write function.
 
@@ -406,7 +440,7 @@ kind on the observe act. No new process, store or delivery route is added.
 - **`internal/observe`: reason table.** New rows: `mode-not-auto`,
   `parent-unknown`, `parent-live`, `parent-cant-tell`, `parent-gone-waiting`,
   `question-owner-unconfigured`, `no-open-question`, `owner-live`, `orphaned`,
-  `already-told`, `not-idle`, `state-unreadable`. Contract failures carry
+  `already-told`, `told-full`, `not-idle`, `state-unreadable`. Contract failures carry
   the contract's own words (`answer-failed`, `answer-timeout`,
   `answer-unreadable`, `answer-undecided`, `answers-config-unreadable`),
   which the contract's change adds to the same table. `no-open-question`
@@ -484,7 +518,8 @@ and returns `act`, `would-act` or `leave-alone`.
 4. A contract failure ends at the contract's word, `undecided` included as
    `answer-undecided`. `none` ends at `no-open-question` and `owned` at
    `owner-live`. For `orphaned`, identities already in `told` are filtered
-   out, and if none are left the line reads `already-told`.
+   out, and if none are left the line reads `already-told`. If some are
+   left but `told` already holds 64 entries, the line reads `told-full`.
 5. The limits and the person window apply. An unarmed host records
    `would-act`.
 6. The act runs with `Kind: orphan-return`:
@@ -492,7 +527,8 @@ and returns `act`, `would-act` or `leave-alone`.
    - `InFlight`;
    - PreStop: authority and `RecheckOrphan`;
    - the stop and settle;
-   - PreDeliver: authority and `RecheckOrphan`;
+   - PreDeliver: authority and `RecheckOrphan` (a refusal here keeps a
+     `PendingWake` of kind `orphan-return` for `finishPending`);
    - the resume with `observeOrphanPrompt` and the ledger entry;
    - then `told`.
 7. The decision line carries the reason word, the parent's session id, the
@@ -582,7 +618,9 @@ into a fixed type with these limits:
 Anything else reads `answer-unreadable` and sends nothing. Only ids that
 pass the grammar reach the decision line, so an answer can't write
 arbitrary text into the record. The `told` record holds at most 64
-identities, so a command can't grow the store without bound. The command
+identities and refuses with `told-full` rather than evicting one, so a
+command can't grow the store without bound, and it can't flood `told` to
+get an old question told again either. The command
 runs with the environment and output handling the contract gives every
 answers command.
 

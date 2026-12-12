@@ -34,6 +34,7 @@ Walking skeleton. Step 1 runs one observer pass from a gone parent's job entry t
 - [ ] On the first pass, the worker's line in the observer log carries no act: the parent's absence is recorded as `parent_gone_since` in the unstick state, and the decision line reads `parent-gone-waiting`; the worker is not resumed.
 - [ ] On a second pass 10 minutes later on the injected clock, the worker is resumed exactly once with the text of `observeOrphanPrompt`, and the decision line reads reason `orphaned` with the parent's session id and the stub's identity.
 - [ ] After that delivered wake, the identity appears in the `told` list of the worker's unstick state on disk.
+- [ ] When the worker's marker is then removed (as a reap removes it), the next pass deletes the worker's unstick state, `told` included, so no unstick file for that session is left on disk.
 - [ ] On a third pass, the decision line reads `already-told` and no resume is issued (the stub resume recorder still holds one call).
 - [ ] The resumed text holds the five statements in order (the session the question went to is gone with no session above to own it; the decision is the worker's again; read the question back where it was raised; decide it within your own authority or record it as open to a person and ask; nothing was answered, approved or withdrawn for you), differs from `observeUnstickPrompt`, and carries none of the stub's question text.
 - [ ] The resume goes through the existing observe act: the ledger gains one entry with caller kind `observe`, and no other delivery path is called.
@@ -45,7 +46,7 @@ Walking skeleton. Step 1 runs one observer pass from a gone parent's job entry t
 
 **Dependencies**: None
 
-**Files**: `internal/jobstate/jobstate.go`, `internal/cli/` (new `parentFacts`, watcher wiring, observe act with `observeOrphanPrompt`, new `orphan_return_test.go`), `internal/observe/decide.go` (`DecideOrphan`), `internal/observe/watcher.go` (`ParentFacts` and `AskOwner` configuration, call from `Watcher.decide`), `internal/observe/unstick_store.go` (`parent_session`, `parent_gone_since`, `told`, `PendingWake.Kind` and `Identities`), `internal/observe/unstick_host.go` (`UnstickRequest.Kind` and `Identities`), `internal/observe/reasons.go`, `docs/guides/session-watcher.md` (rendered reason table)
+**Files**: `internal/jobstate/jobstate.go`, `internal/cli/` (new `parentFacts`, watcher wiring, observe act with `observeOrphanPrompt`, new `orphan_return_test.go`), `internal/observe/decide.go` (`DecideOrphan`), `internal/observe/watcher.go` (`ParentFacts` and `AskOwner` configuration, call from `Watcher.decide`), `internal/observe/unstick_store.go` (`parent_session`, `parent_gone_since`, `told`, `PendingWake.Kind` and `Identities`), `internal/observe/actor.go` (`UnstickRequest.Kind` and `Identities`), `internal/observe/reasons.go`, `docs/guides/session-watcher.md` (rendered reason table)
 
 ### Step 2: A worker whose parent isn't gone for good is left alone with the reason on its line
 
@@ -75,7 +76,7 @@ Step 1 wired one path: a gone parent leads to a delivered message. This step cov
 
 ### Step 4: The act refuses when anything changed before the stop or the send
 
-`RecheckOrphan` in PreStop, PreDeliver and `finishPending` refuses with `not-idle`, `parent-live`, `owner-live` or `no-open-question` and writes nothing to `told`.
+`RecheckOrphan` in PreStop, PreDeliver and `finishPending` refuses with `not-idle`, `parent-live`, `owner-live`, `no-open-question`, `parent-cant-tell` or a contract word, writes nothing to `told`, keeps a `PendingWake` of kind `orphan-return` after a PreDeliver refusal (delivered, dropped or kept by `finishPending` as the design says), and a full `told` reads `told-full`.
 
 ### Step 5: The act's limits and gates hold for orphan returns
 
@@ -91,4 +92,4 @@ The session-watcher guide's prose on the orphan branch, the `question-owner` que
 
 ## Implementation Sequence
 
-Step 1 comes first. Steps 2, 3, 4 and 5 each build only on step 1. Step 6 follows step 3 and waits for tsukumogami/niwa#783. Step 7 comes last.
+Step 1 comes first. Steps 2, 3, 4 and 5 each build only on step 1. Step 6 follows step 3 and waits for tsukumogami/niwa#783. Step 7 comes last. This walking-skeleton order replaces the phase order in the design's Implementation Approach.
