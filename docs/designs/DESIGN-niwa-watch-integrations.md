@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   The watch pass in internal/cli/watch.go is built around one source: it polls
   review-requested pull requests, keys its dedup state on PR identities, and
@@ -10,14 +10,36 @@ problem: |
   a staged session that runs a workflow to its acceptance question inside the
   review containment, and a decision command that records who decided, on
   what authority, and when.
+decision: |
+  Put both sources behind an in-process source interface. The pass keeps the
+  lock, cleanup, liveness and budget and hands the budget to each source in
+  order, reviews first. The document source checks each repository's tip
+  with an ETag, and when it moved, lists the watched directories in one
+  GraphQL query and reads each changed document in one more, taking only its
+  status line and its merged pull request's head. Staging reuses the review
+  path and adds one write path, a per-handle koto store outside the
+  instance. `niwa watch decide` checks the caller, stops the session, copies
+  the store out of the session's reach, and records the decision and the
+  answer to the waiting question there. An eligible coordinator is found by
+  matching the merged pull request's head against launch-record instances.
+rationale: |
+  The interface keeps the review source's state and behavior unchanged and
+  gives a later source one thing to implement. The ETag and GraphQL reads
+  meet the call budget without a YAML library or a fetch. A per-handle store
+  is the only layout that lets a contained session write its workflow state,
+  keeps that state after instance removal, and keeps koto's trust files and
+  the developer's other sessions out of reach. Copying before recording means
+  decide never runs koto against files the session could write. Matching on
+  the head commit fails closed, which the PRD accepts.
 upstream: docs/prds/PRD-niwa-watch-integrations.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: niwa watch integrations
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
