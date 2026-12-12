@@ -14,7 +14,8 @@ goals: |
   staged list in an order they can predict, a one-command discard per
   source, and a staging limit that holds the excess back with the reason
   shown, all on top of the unchanged staged cap and with nothing resident.
-upstream: docs/briefs/BRIEF-staging-controls.md
+absorbed:
+  - docs/briefs/BRIEF-staging-controls.md
 ---
 
 # PRD: staging controls for scheduled watch passes
@@ -22,6 +23,43 @@ upstream: docs/briefs/BRIEF-staging-controls.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-staging-controls](docs/briefs/BRIEF-staging-controls.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+**Why this exists.** Once `niwa watch schedule install` puts passes on a
+timer, review sessions appear every few minutes with nobody starting them,
+and the staged cap is the developer's only control. It bounds how many run
+at once, but it can't pause staging during focused work, say what arrived
+meanwhile, order what's staged, clear a batch, or keep staging inside what
+the developer meant to spend. Their only other move is removing the
+schedule.
+
+**The outcome a user should get.** The developer keeps the schedule
+installed and steers it. They pause staging while heads-down and learn on
+resume how many requests came in. They see what's staged in an order they
+can predict and open the top one first. They discard one source's batch in
+one action and the agent view no longer lists it. They set a staging limit
+once, and a pass holds the excess back and says which limit held it. The
+staged cap stays as it is, and nothing runs between passes.
+
+**Journeys.** A heads-down afternoon (pause, two requests arrive, resume
+reports two, the next pass stages them); morning triage (six staged
+sessions listed in priority order, the first opened with
+`niwa watch open`); clearing a batch after a week off (one discard, nothing
+from that source left in the agent view, and the next pass treats those
+PRs as dismissed); and a spending limit in a release week (passes stage up
+to the limit, hold the rest with the reason shown, and stage them once the
+limit allows).
+
+**Boundary.** In: pause and resume with an arrival count, a readable
+priority order, discard by source, a staging limit with the reason shown,
+every driver niwa installs and hand-run passes, and a shape a second source
+plugs into. Out: changing the staged cap or the stale-review rules, building
+a second source, any resident process, reordering Claude Code's agent view,
+waking a session for a question that comes due, reading real spend, and
+acting on reviews.
 
 ## Problem Statement
 
