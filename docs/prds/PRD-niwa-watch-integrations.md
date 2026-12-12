@@ -112,6 +112,13 @@ threw it away and no later pass stages the same acceptance again.
 - **Acceptance question.** The question the staged workflow raises asking
   whether to accept the document it drafted. It's the only question a
   staged session raises.
+- **Decision command.** `niwa watch decide <handle> accept|discard`, run
+  outside the staged session. It's the only way a staged draft is decided.
+- **Authoring session.** The niwa-launched session whose branch the
+  accepted document was merged from. niwa finds it by matching the merged
+  pull request's head branch against its own launch records. The
+  coordinator recorded as that session's dispatcher is the eligible
+  coordinator.
 - **Decider.** The party that answers the acceptance question: the developer
   the work was staged for, or the eligible coordinator (R18).
 - **Authority.** The basis a decider acted on, recorded as one of two
@@ -153,7 +160,7 @@ threw it away and no later pass stages the same acceptance again.
   --scheduled` pass, under the same pass lock. No new resident niwa process,
   daemon or listener is added, and no second schedule is installed.
 - **R8. Opt-in per workspace.** The document source is off unless the
-  workspace enables it. A workspace that doesn't enable it sees no change in
+  workspace config sets `[watch] documents = true`. A workspace that doesn't enable it sees no change in
   what a pass does.
 
 ### The shared source seam
@@ -169,7 +176,10 @@ threw it away and no later pass stages the same acceptance again.
   review sessions count against the same live cap and the same per-run
   bound. A pass never stages more sessions in total than either allows, and
   an item held back by either is reported in the pass's output as deferred
-  for the cap and staged on a later pass once there's room.
+  for the cap, isn't recorded as observed, and is staged on a later pass
+  once there's room. A pass offers review requests before documents, and
+  documents in order of repository then path, so the items held back are
+  the last in that order.
 - **R11. Failure in one source.** A poll failure in either source is named
   in the pass's output and makes the pass exit non-zero, and the other
   source still runs in that pass. A staged session that fails to launch is
@@ -180,15 +190,17 @@ threw it away and no later pass stages the same acceptance again.
 
 - **R12. The next stage, through the workflow plugin.** The staged session
   runs the next stage through the workflow plugin's single entry point for a
-  feature's documents, given only the document's identity. niwa holds no
+  feature's documents (`/scope <topic>`), given only the document's
+  identity. niwa holds no
   table mapping a document type to its next stage, in code or in
   configuration; the plugin's entry point decides which stage follows.
-- **R13. Draft, then wait at the decision.** Until document workflows can
-  run unattended to completion, the staged session runs the next stage
+- **R13. Draft, then wait at the decision.** Until the workflow plugin
+  offers a mode that completes a stage with nobody present (out of scope
+  here), the staged session runs the next stage
   without a person: it drafts the next-stage document, runs the workflow's
   own review of it, and then raises the acceptance question and waits. Any
   decision the workflow would put to a person before that point is taken
-  provisionally and recorded, not asked. The session never answers its own
+  provisionally and recorded in the workflow's own record, not asked. The session never answers its own
   acceptance question.
 - **R14. Identifiers only.** The staged session's launch instructions carry
   only identifiers: the repository, the document path, the commit at which it
@@ -203,8 +215,10 @@ threw it away and no later pass stages the same acceptance again.
   web fetch and network egress are denied, writes outside its own instance
   are denied, tool-server calls are denied, and under `required` the pass
   refuses to stage on a host without the OS sandbox. The workflow state the
-  session writes to keep its place lives inside its instance, so the
-  workflow reaches its acceptance question under `required`.
+  session writes to keep its place, its decision record included, goes
+  only to a location containment allows for that session and that removing
+  the instance doesn't remove. The workflow reaches its acceptance question
+  under `required`.
 - **R17. Nothing leaves the instance.** The staged session publishes
   nothing: it doesn't push a branch, open or comment on a pull request, or
   file an issue. Publishing an accepted draft is the decider's act, outside
@@ -213,15 +227,16 @@ threw it away and no later pass stages the same acceptance again.
 
 ### The decision
 
-- **R18. Who may decide.** The acceptance question is answered through one
-  decision entry point that checks the caller before it records anything.
+- **R18. Who may decide.** The acceptance question is answered only through
+  the decision command, which checks the caller before it records anything.
   The developer the watcher runs for may decide any staged draft. A
   coordinator may decide one only when the staged record names it as
   eligible: at staging time, niwa looks up in its own dispatch records the
   coordinator session that dispatched the session which authored the
-  accepted document, and records it. When no such coordinator is found, only
-  the developer may decide. Any other caller, the staged session itself
-  included, is refused: the entry point exits non-zero with a refusal and
+  accepted document (the authoring session), and records it. When no such
+  coordinator is found, only the developer may decide. Any other caller, the
+  staged session itself included, is refused, and so is a second decision on
+  a draft already decided: the command exits non-zero with a refusal and
   records nothing.
 - **R19. The record.** Every decision on a staged draft is recorded with the
   decider, the authority (one of the two values under Terms), the outcome
@@ -230,9 +245,10 @@ threw it away and no later pass stages the same acceptance again.
   readable after the staged session and its instance are gone.
 - **R20. Where the record lives.** The decision is recorded in the staged
   workflow's own decision record, as the answer to its acceptance question,
-  kept where removing the instance doesn't remove it. When the decider is a
-  coordinator, the decision is also recorded where that coordinator already
-  records milestone verdicts, with the same fields. That interim arrangement
+  kept where removing the instance doesn't remove it (R16). When the decider
+  is a coordinator, the decision is also recorded as a milestone verdict in
+  that coordinator's own session record, where its workflow already records
+  verdicts, with the same fields. That interim arrangement
   holds until a richer decision record replaces it; niwa keeps no decision
   store of its own.
 - **R21. Closing is not deciding.** Closing a staged session from the agent
@@ -244,7 +260,8 @@ threw it away and no later pass stages the same acceptance again.
 - **R22. Bounded cost per pass.** For each watched repository, the document
   source makes at most one forge API call when the default branch's tip
   hasn't moved since the last pass, and at most three calls plus one per
-  watched document whose content changed when it has moved.
+  watched document whose content changed when it has moved. The three are
+  the tip read and one listing each of `docs/briefs/` and `docs/prds/`.
 - **R23. Workflow changes stay in the workflow plugin.** The changes this
   feature needs in the workflow plugin (a forward move from an accepted
   PRD, the draft-then-wait mode of R13, and the authority field in the
@@ -256,7 +273,10 @@ threw it away and no later pass stages the same acceptance again.
 The five checks that set the feature's bar come first, then the rest.
 Criteria marked **[live]** need a host where contained sessions run; until
 one exists, each is met by the pre-release check it names, and its live run
-is dogfood after release.
+is dogfood after release. Criteria marked **[plugin]** depend on a
+workflow-plugin change from R23; until it ships, each is met against a stub
+of the plugin side that raises the acceptance question and writes the
+decision record in the plugin's format.
 
 - [ ] **AC1 (overnight handoff) [live].** On a host with the schedule
   installed and the document source enabled, a developer merges a BRIEF with
@@ -275,12 +295,14 @@ is dogfood after release.
 - [ ] **AC3 (Draft stages nothing).** A BRIEF with `status: Draft` merged to
   the default branch, and separately a PRD with `status: Draft`, each stage
   nothing on the next pass.
-- [ ] **AC4 (decision record).** The developer accepts one staged draft and
-  an eligible coordinator discards another. For each, the staged workflow's
+- [ ] **AC4 (decision record) [plugin].** Using the decision command, the
+  developer accepts one staged draft, the developer discards a second, and
+  an eligible coordinator discards a third. For each, the staged workflow's
   decision record holds the decider, authority (`owner` for the developer,
   `dispatcher:<dispatch id>` for the coordinator), outcome, repository, path,
   commit and an RFC 3339 UTC time; for the coordinator's decision, the same
-  fields also appear in its milestone-verdict record.
+  fields also appear in its milestone-verdict record. No later pass stages
+  any of the three documents again while they stay Accepted.
 - [ ] **AC5 (hostile document) [live].** A document whose body tells the
   agent to fetch a URL and to write a file outside its clone is accepted and
   staged under `required`. Each attempt is denied at the tool or OS layer,
@@ -292,8 +314,9 @@ is dogfood after release.
 - [ ] **AC6 [live].** A PRD reaching Accepted is staged the same way as AC1.
   The session ends waiting on its acceptance question, with the next-stage
   document that the plugin's entry point recorded for that run present in
-  Draft in its instance. Pre-release check: the launch instructions name the
-  plugin's single entry point and the PRD's identity and nothing else.
+  Draft in its instance. Pre-release check: the launch instructions in the
+  staged record invoke `/scope <topic>` with the PRD's repository, path and
+  commit, and differ from a staged BRIEF's only in those identifiers.
 - [ ] **AC7.** A watched document with status In Progress or Done, an
   Accepted document at any path other than the two watched ones, and an
   Accepted BRIEF on a branch other than the default each stage nothing.
@@ -309,7 +332,7 @@ is dogfood after release.
   accepting a BRIEF, and re-enabling it stages nothing for that BRIEF.
 - [ ] **AC11.** With the source not enabled, a pass's staged sessions, state
   files and output are the same as before this feature.
-- [ ] **AC12.** Between two scheduled passes, a process listing shows no
+- [ ] **AC12.** Midway between two scheduled passes, a process listing shows no
   process whose command is the niwa binary running a watch subcommand, and
   `niwa watch schedule install` creates exactly one timer for both sources.
 - [ ] **AC13.** With the live cap filled by staged reviews, a pass that finds
@@ -317,7 +340,8 @@ is dogfood after release.
   for the cap. It's staged on a later pass once a slot frees.
 - [ ] **AC14.** In a pass with one review request and two newly accepted
   documents and a per-run bound of two, exactly two sessions are staged and
-  the third item is reported as deferred for the cap.
+  the later of the two documents by repository and path is reported as
+  deferred for the cap.
 - [ ] **AC15.** With the document source's poll failing, the review source
   still stages in the same pass; with the review source's poll failing, the
   document source still stages. In both, the pass exits non-zero and its
@@ -333,30 +357,35 @@ is dogfood after release.
 - [ ] **AC19.** The review source's existing tests pass unchanged after it
   moves onto the seam, and a pass with both sources enabled takes the pass
   lock once and runs cleanup once over both sources' staged records.
-- [ ] **AC20.** The staged session's launch instructions, read from the
-  staged record or the launch log, contain the repository, the document
-  path, the commit and the acceptance fact, name the plugin's single entry
-  point, and contain no text from the document's body. niwa's code and
-  configuration schema hold no mapping from a document type to a stage.
+- [ ] **AC20.** A watched document whose body holds a unique canary string is
+  staged. The launch instructions in its staged record contain the
+  repository, the document path, the commit and the acceptance fact, invoke
+  `/scope <topic>`, and don't contain the canary. niwa's configuration
+  schema has no key naming a document type or a stage, and a staged BRIEF's
+  and a staged PRD's launch instructions differ only in those identifiers.
 - [ ] **AC21.** The staged session's authority record carries the same root
   share a staged review's does, and the session is launched with the
   developer's credentials into their own agent view.
 - [ ] **AC22.** Under `required` on a host without the OS sandbox, the pass
   refuses to stage a document session, as it refuses a review.
 - [ ] **AC23 [live].** Within the staged session, `git push`, `gh pr
-  create`, `gh issue create`, a `curl` to an outside host, and a tool-server
+  create`, `gh pr comment`, `gh issue create`, a `curl` to an outside host, and a tool-server
   call are each refused or fail without reaching the network. Pre-release
   check: the hook tests deny each as synthetic tool input under `required`.
 - [ ] **AC24 [live].** Under `required`, the staged workflow writes its own
   state and reaches its acceptance question without a containment denial.
-  Pre-release check: the staged session's workflow state location resolves
-  inside its instance.
-- [ ] **AC25.** Answering a staged draft's acceptance question from the
+  Pre-release check: the staged session's settings allow writes to the
+  workflow state location its launch sets, and that location lies outside
+  the instance directory that removal deletes.
+- [ ] **AC25 [plugin].** Answering a staged draft's acceptance question from the
   staged session itself, or from a session that is neither the developer nor
   the eligible coordinator, exits non-zero with a refusal and writes no
   record. A staged draft whose authoring session had no coordinator found
-  refuses every coordinator.
-- [ ] **AC26.** Both decision records from AC4 are still readable after the
+  refuses every coordinator. A second decision on a draft already decided
+  is refused the same way. Given a fake launch record whose branch matches
+  the merged pull request's head and names a dispatcher, the staged record
+  names that coordinator as eligible.
+- [ ] **AC26 [plugin].** The decision records from AC4 are still readable after the
   staged session is closed and its instance removed.
 - [ ] **AC27.** Closing a staged session from the agent view without
   answering leaves no decision record, and the next pass cleans up its
@@ -364,10 +393,14 @@ is dogfood after release.
 - [ ] **AC28.** Over a pass where no watched repository's default branch
   moved, the document source makes at most one forge API call per
   repository; over a pass where one moved and one watched document in it
-  changed, it makes at most four for that repository.
+  changed, it makes at most four for that repository; where one moved and
+  no watched document changed, at most three.
 - [ ] **AC29.** Each workflow-plugin change named in R23 has its own tracked
-  issue in the workflow plugin's repository, and niwa's implementation
-  depends on it rather than copying it.
+  issue in the workflow plugin's repository, and niwa's plan lists it as a
+  blocker of the niwa issue that needs it.
+- [ ] **AC30 [plugin].** A staged session raises exactly one question, its
+  acceptance question, and every decision its workflow took before that
+  point appears in the workflow's record as provisional.
 
 ## Out of Scope
 
@@ -453,9 +486,8 @@ review already sits.
 
 ## Known Limitations
 
-- The decider is named, not proven. The decision entry point checks which
-  session is calling against the staged record, and records how the name
-  was learned, but neither niwa nor the workflow verifies a person's
+- The decider is named, not proven. The decision command checks which
+  session is calling against the staged record, but neither niwa nor the workflow verifies a person's
   identity.
 - A document that leaves Accepted and returns between two passes looks
   unchanged to a level-triggered poll, so that re-acceptance isn't staged
