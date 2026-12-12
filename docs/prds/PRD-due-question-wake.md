@@ -547,7 +547,10 @@ when it contains the identity as R5 defines it. The first four criteria are the 
   dispatched session, its arming, its limit values and its prompt rules
   belong to the session observer's own work and stay as they are; this
   feature lets the scheduled pass count review wakes against those
-  limits, under a lock both writers take. This feature
+  limits, under a lock both writers take. One change reaches the
+  observer's existing acts: under that lock a dialog act can now be
+  skipped for a pass with `act-pending` when another command holds the
+  session, or refused with `host-limit` by the re-check. This feature
   adds a due path that uses them: reading the due notice, re-checking the
   question, waking through the observer's existing act, writing its
   record line, and keeping a session that holds a due question watched.

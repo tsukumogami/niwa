@@ -866,7 +866,11 @@ a sibling of `observerUnstick`, not a branch inside it. The actor is
 unchanged. `observerDueWake` resolves its view as `observerUnstick`
 does: `resolveRetaskTarget(m.WorkspaceRoot, m.SessionID)`, which applies
 the host's dispatch permission mode, and a refusal with nothing stopped
-or sent when the view's session id differs from the marker's. That is
+or sent when the view's session id differs from the marker's. Where the
+host's mode is stricter than the session's recorded one, the core's
+`checkOptionsAndPolicy` refuses the wake with `policy-tightened` before
+PreStop, as it does for every observe retask; the due act keeps its
+notices and its line reads `cant-tell` with `policy-tightened`. That is
 what keeps a woken session under the authority it already had. It then
 builds a `retaskCaller` with:
 
