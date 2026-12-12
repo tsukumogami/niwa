@@ -214,7 +214,7 @@ Tests:
 **Acceptance Criteria**:
 
 - [ ] The run record schema in `state-schema.jq` accepts a `narrowing` row type. A narrowing row stores its source quote (the brief line verbatim) and the covered step it names, and the writer refuses one with an empty quote.
-- [ ] Brief intake writes a `narrowing` row only for a line that names a covered step and says the session doesn't take it or sends it elsewhere. The covered steps are the design's closed set: `merge`, `close`, `release`, `teardown` (of the session's own workers) and `force-push` (the lease force push to a pull request's own branch); the row's covered-step field holds exactly one of those values and the writer refuses any other. A brief line saying the session doesn't tear down its workers produces a `teardown` narrowing row. A line that says nothing about a covered step, a one-time step, a citation or a snapshot produces no narrowing row.
+- [ ] Brief intake writes a `narrowing` row only for a line that names a covered step and says the session doesn't take it or sends it elsewhere. The covered steps are the design's closed set: `merge`, `close`, `release` and `teardown` (of the session's own workers); the row's covered-step field holds exactly one of those values and the writer refuses any other. A brief line saying the session doesn't tear down its workers produces a `teardown` narrowing row. A line that says nothing about a covered step, a one-time step, a citation or a snapshot produces no narrowing row.
 - [ ] Inferred rows carry a `kind` field with exactly the values `standing`, `one-time` and `snapshot`. The schema refuses any other value, and a row written before this change still reads (a missing `kind` reads as `standing`).
 - [ ] The start report lists the inferred rows no person has confirmed. A recorded confirm, change or retire action marks a row, and a marked row is not listed again in a later start report.
 - [ ] The citation splitter attaches a trailing parenthesised citation to the sentence before it and records the citation as that row's source. The citation no longer becomes a row of its own.
@@ -281,6 +281,7 @@ Tests (fake niwa):
 
 - [ ] Each case of the grant-first rule and the fresh read at each step has a test: held with decider session, not held, decider dispatcher, decider person, author exclusion on, explicit deny, explicit ask, narrowing row.
 - [ ] Each skipped reason has a test: niwa absent, no session id, no instance root, niwa exiting non-zero, a timeout, unparsable output, and a state other than `bound`.
+- [ ] A test runs the posture read with `GH_TOKEN` unset and again set to another account's token, and the posture answers are the same: the read never consults a token, a login or `gh auth` state.
 - [ ] A fake niwa that exits 0 and prints parseable `niwa.authority.check/v1` with state `bound` but an unknown decider, level or authority name, a missing required key, or a session id other than the one asked about, is a skipped lookup: the posture is today's settings reading stamped `grant lookup skipped: niwa error`, never a permit. Each of those cases has a test.
 - [ ] The teardown rule has a test for each boundary case under a bound answer: a worker this session dispatched with its handoff written is the session's step; a worker another session dispatched is not covered; a worker of this session whose handoff isn't written is not covered; a `teardown` narrowing row holds the step; an explicit deny rule holds the step; and with no niwa the reading is today's. Each case that isn't the session's step falls back to the settings reading.
 - [ ] Existing `posture-read_test.sh`, `board-lib_test.sh`, `land-check_test.sh` and `land-merge_test.sh` still pass.
@@ -379,7 +380,7 @@ Tests and scope:
 
 **Acceptance Criteria**:
 
-- [ ] The owner's choice of route is recorded on this issue, and only the matching group below is built.
+- [ ] The owner's choice of route is recorded on this issue, and only the matching group or groups below are built (the owner may pick both the role key and the flag, as the PRD recommends).
 
 *If the role declaration key is chosen:*
 
@@ -398,7 +399,7 @@ Tests and scope:
 - [ ] A reason given without a grant or role to attach to is refused with a clear message.
 - [ ] `resolveDispatchAuthority` returns the flag's reason with source `dispatch` for the grant it was paired with.
 - [ ] A grant given with no reason resolves to `none`.
-- [ ] The reason is recorded on the launch record and shows in `niwa authority show --json` and `niwa authority check`.
+- [ ] The reason is stored in the authority record (`niwa.authority.record/v1`) and shows in `niwa authority show --json` and `niwa authority check`.
 - [ ] The flag's help text and `docs/guides/authority-grants.md` describe it, including that the text is shown to the session as operator text.
 
 *If the brief is chosen:*

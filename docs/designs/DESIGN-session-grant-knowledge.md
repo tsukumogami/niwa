@@ -297,8 +297,8 @@ The run record gains a `narrowing` row type. Intake writes one only for a
 line that names a covered step and says the session doesn't take it or sends
 it elsewhere, and stores the line as its source quote. The steps a narrowing
 line can name are a closed set: `merge`, `close`, `release` (the three named
-authorities), `teardown` (of the session's own workers) and `force-push` (the
-lease force push to a pull request's own branch). The row records which one. The posture read in
+authorities) and `teardown` (of the session's own workers). A lease force push
+is never held by a brief line (R16). The row records which one. The posture read in
 Decision 3 consults narrowing rows only. Inferred rows gain a `kind` field
 (`standing`, `one-time` or `snapshot`), the start report lists the ones no
 person has confirmed, and a recorded confirm, change or retire action marks

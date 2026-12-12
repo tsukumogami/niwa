@@ -540,8 +540,9 @@ Non-functional:
 
 ## Known Limitations
 
-- A Codex session gets the block once, in its launch prompt. After its
-  context is summarised it depends on reading the grant back (R6).
+- A Codex session gets the block in its launch prompt, and again when it is
+  resumed or retasked. After its context is summarised within a turn it
+  depends on reading the grant back (R6).
 - The block states the grant at launch; a role changed afterwards shows in a
   fresh `niwa authority check` but not in an already delivered block until
   the next session start event (R7).
