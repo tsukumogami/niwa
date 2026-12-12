@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Proposed
+status: Accepted
 problem: |
   niwa's session watcher (`niwa observe run`) already classes a dispatched
   session as waiting on a permission prompt or a question dialog, but it
@@ -38,7 +38,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context and Problem Statement
 
