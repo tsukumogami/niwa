@@ -40,9 +40,8 @@ nothing knows the question has a "later" attached to it.
 When the time passes or the evidence shows up, the question is due, but
 nobody hears about it. The session wakes only if a person happens to
 remember it and reopens it, or a coordinator's own sweep stumbles on it.
-The alternative is worse: hold a session open, or arm a timer inside it,
-just to watch the clock, which dies with the session and costs a live
-process for days.
+The alternative is worse: hold a session open for days just to watch the
+clock, or arm a timer inside it that dies with the session.
 
 niwa already runs two things with nobody present. A scheduled pass runs
 `niwa watch --once` on an OS timer and can resume a review session it
@@ -102,14 +101,14 @@ there's nothing left to come back to.
   evidence, to a question it holds, kept with the question's record.
 - Deciding, during a pass that already runs, whether a held question has
   come due, and treating an answered or withdrawn question as never due.
-- Waking a review session that `niwa watch --once` staged, from the
+- Waking a review session that niwa's PR watcher staged, from the
   scheduled pass itself, when a question it holds comes due.
 - Telling the session observer's pass that a dispatched session's
   question has come due, so its existing wake path wakes it.
 - Waking each due question's session once, with the question in front
   of it, and keeping a record of that wake.
-- The change to the shirabe entry point a woken session resumes through,
-  so a run waiting on a question carries on when the question comes due.
+- The way a woken shirabe run picks its question back up, so a run that
+  stopped waiting on a question carries on once that question comes due.
 
 **Out of scope:**
 
@@ -120,8 +119,8 @@ there's nothing left to come back to.
   pass and the observer's pass that already exist.
 - Answering the question. A woken session gets the question back; what
   it concludes is its own work.
-- Waking sessions a person started by hand, or anything launched outside
-  `niwa dispatch` and `niwa watch --once`.
+- Waking sessions a person started by hand, or any session niwa neither
+  dispatched nor staged for a review.
 - Session lineage and the authority a watch-started session runs under.
 - The integration seam that starts a next stage when an artifact is
   accepted. This feature may reuse that seam, but doesn't define it.
