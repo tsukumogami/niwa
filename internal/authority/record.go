@@ -18,7 +18,13 @@ const SchemaV1 = "niwa.authority.record/v1"
 const (
 	ParentSourceAnchor = "anchor" // --parent-from found the parent's record
 	ParentSourceCwd    = "cwd"    // the working directory did
-	ParentSourceNone   = "none"   // no parent record was found
+	// ParentSourceKeyed: no record was found from the working directory or
+	// an anchor, and the parent is the dispatch named by the mapping of the
+	// root session the caller key bound: the parent the lineage entry links
+	// as keyed. A niwa that predates the value reads it as none with an
+	// empty id, which is what it wrote itself for the same dispatch.
+	ParentSourceKeyed = "keyed"
+	ParentSourceNone  = "none" // no parent record was found
 )
 
 // schemaPattern matches every version of the record format. Only v1 is read
@@ -34,7 +40,7 @@ type Record struct {
 	DispatchID           string
 	ParentSessionID      string
 	ParentDispatchID     string
-	ParentDispatchSource string // ParentSourceAnchor, ParentSourceCwd or ParentSourceNone
+	ParentDispatchSource string // ParentSourceAnchor, ParentSourceCwd, ParentSourceKeyed or ParentSourceNone
 	// ParentSessionSource and Principal are advisory: the lineage entry's
 	// parent_session.source and principal, written from the same resolution.
 	// No gate reads them, so a value this build can't read is unrecorded ("",
@@ -399,7 +405,7 @@ func parseV1(m map[string]json.RawMessage, dispatchID string) (Record, error) {
 		return Record{}, err
 	}
 	switch r.ParentDispatchSource {
-	case ParentSourceAnchor, ParentSourceCwd, ParentSourceNone:
+	case ParentSourceAnchor, ParentSourceCwd, ParentSourceKeyed, ParentSourceNone:
 	default:
 		// A later value costs only the parent link.
 		r.ParentDispatchSource, r.ParentDispatchID = ParentSourceNone, ""
