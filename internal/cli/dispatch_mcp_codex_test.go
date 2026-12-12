@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -17,6 +19,52 @@ import (
 func useCodex(t *testing.T) {
 	t.Helper()
 	t.Setenv("NIWA_DISPATCH_HARNESS", string(agent.AgentCodex))
+}
+
+// fakeCodexListing puts a codex on PATH that prints listing, standing in for
+// the servers the worker's own Codex configuration defines. CODEX_HOME points
+// at an empty directory of the test's own, so the developer's real one is
+// never read.
+func fakeCodexListing(t *testing.T, listing string) {
+	t.Helper()
+	dir := t.TempDir()
+	script := "#!/bin/sh\ncat <<'EOF'\n" + listing + "\nEOF\n"
+	if err := os.WriteFile(filepath.Join(dir, "codex"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("CODEX_HOME", t.TempDir())
+}
+
+// A capped Codex dispatch is refused when the worker's own Codex configuration
+// enables a server the share doesn't hold, though the instance approves only
+// servers the share holds. A disabled server in that configuration isn't
+// named, since the worker doesn't start it.
+func TestDispatchMCPShare_CodexOwnConfigServerRefused(t *testing.T) {
+	resetParentFrom(t)
+	plainTerminalEnv(t)
+	_, f := authorityWorkspace(t, twoServerWorkspace, "")
+	useCodex(t)
+	approveBoth(t)
+	fakeCodexListing(t, `[{"name":"s1","enabled":true},{"name":"s2","enabled":true},{"name":"own","enabled":true,"command":"own-server"},{"name":"off","enabled":false}]`)
+	var pass []string
+	captureLaunchPassthrough(f, &pass)
+	dispatchMCPServers = []string{"s1", "s2"}
+	_, stderr, err := runDispatchCmd(t, "do a thing")
+	if err == nil {
+		t.Fatalf("the record and the launch can disagree: the capped Codex worker launched though its own CODEX_HOME configuration enables %q, which the share doesn't hold\n%s", "own", stderr)
+	}
+	requireCodexCapRefusal(t, f, []string{"own"}, stderr, err)
+	msg := err.Error()
+	if !strings.Contains(msg, "the worker's own codex configuration") {
+		t.Errorf("refusal %q does not say the server came from the worker's own Codex configuration", msg)
+	}
+	if strings.Contains(msg, `"off"`) {
+		t.Errorf("refusal %q names a server the configuration disables", msg)
+	}
+	if strings.Contains(msg, "own-server") {
+		t.Errorf("refusal %q quotes a listed server's command", msg)
+	}
 }
 
 // requireCodexCapRefusal asserts the dispatch was refused before launch,
@@ -112,6 +160,7 @@ func TestDispatchMCPShare_CodexCapWithholdingNothingLaunches(t *testing.T) {
 	_, f := authorityWorkspace(t, twoServerWorkspace, "")
 	useCodex(t)
 	approveBoth(t)
+	fakeCodexListing(t, `[{"name":"s1","enabled":true},{"name":"s2","enabled":true},{"name":"off","enabled":false}]`)
 	var pass []string
 	captureLaunchPassthrough(f, &pass)
 	dispatchMCPServers = []string{"s1", "s2"}
