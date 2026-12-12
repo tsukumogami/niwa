@@ -454,7 +454,80 @@ covers sessions the runner's listing shows. Add a `@critical` scenario for
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+### External input
+
+The watcher reads text a session wrote (its launch name, working directory,
+the pending call's input, the question) and puts it in an alert. That text
+is shaped by whatever the session was told, so it's treated as hostile:
+control characters are removed so it can't forge extra header or body
+lines, secret-shaped values are replaced on the whole text before it's cut,
+and it's cut to 64 and 200 characters. It's sent as the request body and an
+ASCII-safe `Title` header built only from the label, short id and host,
+with any byte outside printable ASCII in the label replaced. It's never
+written to the record, the log or the alert store, and it's never passed to
+a shell: the sender makes one HTTP request with fixed headers. A session can
+still choose what the person reads in an alert (a misleading command or
+question); the alert names the host and short id so the person checks the
+session itself before acting, and the alert itself grants nothing.
+
+The working directory from the listing is used only to build a transcript
+path. A value that isn't an absolute, clean path is refused, and the read
+goes through the same bounded transcript reader the watcher already uses.
+
+### Permissions
+
+The watcher gains outbound HTTPS to one URL the operator chose, and only
+while the route file exists; with no route it makes no request (R16). It
+keeps running with no dispatched session on a host with a route, with the
+permissions it has today. It never stops, wakes or retasks a session niwa
+didn't dispatch: unwatched entries never reach the decide step, and that is
+covered by a test. Two new private stores live under `~/.niwa/observer/`,
+the route file and the alert store, both 0600 and written only by niwa.
+Their content is read with the strict checks niwa already applies to
+private files (regular file, no symlink, owned by the user, no group or
+other access, size bound), so another local user can't plant a route.
+
+### The route credential
+
+The ntfy topic URL is a bearer secret: on ntfy.sh anyone holding it can
+read the alerts as well as send to it. It and the optional token are read
+from standard input, never from a flag (which would show in the process
+list) or an environment variable, and stored only in the 0600 route file.
+No command prints them, and every send error is reduced to its fault kind
+before logging, so a URL inside a Go error can't reach the log; a test
+forces a network failure and checks the log. Redirects are refused, so a
+server can't bounce the token elsewhere. `alert set` warns once when the
+topic is on ntfy.sh with no token, and the guide asks for a long random
+topic. niwa creates no account and no credential; the default route needs
+none that nobody holds.
+
+### Data leaving the host
+
+Each alert carries the session's label, the first 8 characters of its id,
+the host's name and, unless withheld, the command or question cut to 200
+characters after redaction. That reaches the ntfy server's operator, on
+Android it passes through Google's push service, and ntfy.sh doesn't
+encrypt it end to end. Redaction catches common shapes (`TOKEN=`,
+`--password`, `Authorization:`, long unbroken runs) but not every secret,
+so a command can still carry something sensitive in another shape.
+`--withhold-text` sends only the short id, the host and the kind of wait,
+and a self-hosted server keeps alerts off a third party.
+
+### Dependencies
+
+No new module: the sender uses Go's standard `net/http` and TLS with the
+system's certificate store. The ntfy service and its phone apps are an
+external dependency the operator chooses; niwa trusts it only to carry the
+alert, and a broken or hostile server can at worst drop, delay or read
+alerts. It can't reach anything on the host: the response body is
+discarded unread.
+
+### Residual risk
+
+A leaked ntfy.sh topic URL exposes alert text until the operator moves to a
+new topic, and redaction misses secrets in unusual shapes. Both are
+accepted for the default and covered by `--withhold-text`, a token-protected
+topic, or self-hosting, which the guide presents up front.
 
 ## Consequences
 
