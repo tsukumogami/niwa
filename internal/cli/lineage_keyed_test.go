@@ -1,0 +1,251 @@
+package cli
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/lineage"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+// A root caller bound by its caller key links to its session and that
+// session's dispatch as keyed. These tests pin that only an actual key match
+// does it: the session variable, a stripped cap, a plain terminal and a
+// caller inside an instance never produce keyed.
+
+// keyedPrincipalHost declares a principal, so the tests can tell an
+// inherited principal from a declared one.
+const keyedPrincipalHost = "[global]\nprincipal = \"local-person\"\n"
+
+// parentEntryObserved writes the lineage entry of parentDispatchID with a
+// principal niwa observed, so a child that inherits it shows the trust its
+// own links allow.
+func parentEntryObserved(t *testing.T, root string) {
+	t.Helper()
+	if err := workspace.CreateLineageEntry(root, lineage.Entry{
+		DispatchID: parentDispatchID, Instance: "test-ws-caller", Agent: "claude", Origin: "dispatch",
+		WrittenAt:      time.Now().UTC().Format(time.RFC3339),
+		ParentSession:  lineage.Link{Source: lineage.SourceNone},
+		ParentDispatch: lineage.Link{Source: lineage.SourceNone},
+		Principal:      lineage.Principal{Name: "dana", Source: lineage.PrincipalDeclared, Trust: lineage.TrustObserved},
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestDispatchLineage_KeyBoundRootCallerIsKeyed: a session dispatch started,
+// dispatching from the workspace root with its own caller key, links to
+// itself and its dispatch as keyed, whatever the session variable names. The
+// principal it inherits is handed: a key match is not observation.
+func TestDispatchLineage_KeyBoundRootCallerIsKeyed(t *testing.T) {
+	for _, tc := range []struct{ name, sessionVar string }{
+		{"variable names the keyed session", callerSessionID},
+		{"variable names another session", forgedTargetSessionID},
+		{"variable unset", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetParentFrom(t)
+			root, f := authorityWorkspace(t, r8aExample, keyedPrincipalHost)
+			twoDispatchedSessions(t, root)
+			parentEntryObserved(t, root)
+			agentSessionEnv(t, callerRecordDir(t, callerSessionID, filepath.Join(root, "test-ws-caller")))
+			t.Setenv("CLAUDE_CODE_SESSION_ID", tc.sessionVar)
+			t.Setenv("NIWA_CALLER_KEY", callerTestKey)
+			if _, stderr, err := runDispatchCmd(t, "do a thing"); err != nil {
+				t.Fatalf("dispatch: %v\n%s", err, stderr)
+			}
+			e := dispatchedEntry(t, root, f).Parsed.Entry
+			if want := (lineage.Link{ID: callerSessionID, Source: lineage.SourceKeyed}); e.ParentSession != want {
+				t.Errorf("parent session = %+v, want %+v", e.ParentSession, want)
+			}
+			if want := (lineage.Link{ID: parentDispatchID, Source: lineage.SourceKeyed}); e.ParentDispatch != want {
+				t.Errorf("parent dispatch = %+v, want %+v", e.ParentDispatch, want)
+			}
+			if want := (lineage.Principal{Name: "dana", Source: lineage.PrincipalInherited, Trust: lineage.TrustHanded}); e.Principal != want {
+				t.Errorf("principal = %+v, want %+v (a keyed link never carries trust observed)", e.Principal, want)
+			}
+			rec := readRecord(t, f)
+			if rec.ParentSessionID != callerSessionID || rec.ParentSessionSource != lineage.SourceKeyed {
+				t.Errorf("record parent session = %q (%q), want %q (keyed)", rec.ParentSessionID, rec.ParentSessionSource, callerSessionID)
+			}
+			if rec.ParentDispatchSource != authority.ParentSourceNone {
+				t.Errorf("record parent_dispatch_source = %q, want %q: keyed is a lineage source, not how the record found a parent", rec.ParentDispatchSource, authority.ParentSourceNone)
+			}
+			if lineage.IsObserved(e.ParentSession.Source) || lineage.IsObserved(e.ParentDispatch.Source) {
+				t.Errorf("a keyed link reads as observed")
+			}
+		})
+	}
+}
+
+// TestDispatchLineage_NeverKeyedWithoutAKeyMatch: every root or in-instance
+// caller that no key bound keeps the links it had before keyed existed.
+func TestDispatchLineage_NeverKeyedWithoutAKeyMatch(t *testing.T) {
+	cases := []struct {
+		name        string
+		setup       func(t *testing.T, root string)
+		wantSession lineage.Link
+		wantParent  lineage.Link
+	}{
+		{"unbound root agent caller, key matches nothing", func(t *testing.T, root string) {
+			twoDispatchedSessions(t, root)
+			agentSessionEnv(t, callerRecordDir(t, callerSessionID, filepath.Join(root, "test-ws-caller")))
+			t.Setenv("CLAUDE_CODE_SESSION_ID", callerSessionID)
+			t.Setenv("NIWA_CALLER_KEY", strings.Repeat("c", 64))
+		}, lineage.Link{Source: lineage.SourceStripped}, lineage.Link{Source: lineage.SourceNone}},
+		{"unbound root agent caller, no key", func(t *testing.T, root string) {
+			twoDispatchedSessions(t, root)
+			agentSessionEnv(t, callerRecordDir(t, callerSessionID, filepath.Join(root, "test-ws-caller")))
+			t.Setenv("CLAUDE_CODE_SESSION_ID", callerSessionID)
+			t.Setenv("NIWA_CALLER_KEY", "")
+		}, lineage.Link{Source: lineage.SourceStripped}, lineage.Link{Source: lineage.SourceNone}},
+		// The key matches a mapping, but the mapping is filed under another
+		// session's name, so no dispatch caps the caller: its cap is
+		// stripped, and so is the link, never keyed.
+		{"key match whose cap is stripped", func(t *testing.T, root string) {
+			inst := installedInstance(t, root, "test-ws-caller", parentRecord(t))
+			keyedMapping(t, root, callerSessionID, inst, callerTestKey)
+			renameMappingSession(t, root, callerSessionID, forgedTargetSessionID)
+			agentSessionEnv(t, callerRecordDir(t, callerSessionID, inst))
+			t.Setenv("CLAUDE_CODE_SESSION_ID", callerSessionID)
+			t.Setenv("NIWA_CALLER_KEY", callerTestKey)
+		}, lineage.Link{Source: lineage.SourceStripped}, lineage.Link{Source: lineage.SourceNone}},
+		{"plain terminal naming no session", func(t *testing.T, root string) {
+			twoDispatchedSessions(t, root)
+			plainTerminalEnv(t)
+			t.Setenv("NIWA_CALLER_KEY", "")
+		}, lineage.Link{Source: lineage.SourceNone}, lineage.Link{Source: lineage.SourceNone}},
+		{"plain terminal naming a dispatched session", func(t *testing.T, root string) {
+			twoDispatchedSessions(t, root)
+			plainTerminalEnv(t)
+			t.Setenv("NIWA_CALLER_KEY", "")
+			t.Setenv("CLAUDE_CODE_SESSION_ID", callerSessionID)
+		}, lineage.Link{ID: callerSessionID, Source: lineage.SourceHanded}, lineage.Link{ID: parentDispatchID, Source: lineage.SourceMapped}},
+		// Inside an instance the instance's record and mapping decide the
+		// links; the caller's matching key changes nothing.
+		{"in-instance caller with its matching key", func(t *testing.T, root string) {
+			inst := installedInstance(t, root, "test-ws-caller", parentRecord(t))
+			keyedMapping(t, root, callerSessionID, inst, callerTestKey)
+			agentSessionEnv(t, "")
+			t.Setenv("CLAUDE_CODE_SESSION_ID", callerSessionID)
+			t.Setenv("NIWA_CALLER_KEY", callerTestKey)
+			chdir(t, inst)
+		}, lineage.Link{ID: callerSessionID, Source: lineage.SourceObserved}, lineage.Link{ID: parentDispatchID, Source: lineage.SourceObserved}},
+		{"in-instance caller with no key", func(t *testing.T, root string) {
+			inst := installedInstance(t, root, "test-ws-caller", parentRecord(t))
+			keyedMapping(t, root, callerSessionID, inst, callerTestKey)
+			agentSessionEnv(t, "")
+			t.Setenv("CLAUDE_CODE_SESSION_ID", callerSessionID)
+			t.Setenv("NIWA_CALLER_KEY", "")
+			chdir(t, inst)
+		}, lineage.Link{ID: callerSessionID, Source: lineage.SourceObserved}, lineage.Link{ID: parentDispatchID, Source: lineage.SourceObserved}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resetParentFrom(t)
+			root, f := authorityWorkspace(t, r8aExample, keyedPrincipalHost)
+			tc.setup(t, root)
+			if _, stderr, err := runDispatchCmd(t, "do a thing"); err != nil {
+				t.Fatalf("dispatch: %v\n%s", err, stderr)
+			}
+			e := dispatchedEntry(t, root, f).Parsed.Entry
+			if e.ParentSession != tc.wantSession {
+				t.Errorf("parent session = %+v, want %+v", e.ParentSession, tc.wantSession)
+			}
+			if e.ParentDispatch != tc.wantParent {
+				t.Errorf("parent dispatch = %+v, want %+v", e.ParentDispatch, tc.wantParent)
+			}
+			if e.ParentSession.Source == lineage.SourceKeyed || e.ParentDispatch.Source == lineage.SourceKeyed {
+				t.Errorf("keyed without a key match: %+v / %+v", e.ParentSession, e.ParentDispatch)
+			}
+		})
+	}
+}
+
+// renameMappingSession rewrites the session id inside from's mapping file
+// to to, leaving the file under from's name.
+func renameMappingSession(t *testing.T, root, from, to string) {
+	t.Helper()
+	path := filepath.Join(root, ".niwa", "sessions", from+".json")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(strings.Replace(string(b), from, to, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestDispatchersOf_KeyedCapsLikeHandedAndMapped: the grant resolver finds
+// the same dispatchers for a keyed link as for the handed or mapped link the
+// same dispatch recorded before keyed existed, so keyed changes nothing a
+// gate or grant reads.
+func TestDispatchersOf_KeyedCapsLikeHandedAndMapped(t *testing.T) {
+	const (
+		sess        = "c0c0c0c0-1111-4111-8111-c0c0c0c0c0c0"
+		mappedID    = "0f5c2a1e-9b7d-4e3f-8a6b-1c2d3e4f5a6b"
+		otherMapped = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+		anchorID    = "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e"
+	)
+	link := func(id, src string) lineage.Link { return lineage.Link{ID: id, Source: src} }
+	cases := []struct {
+		name             string
+		mappingDispatch  string // the dispatch sess's own mapping names, "" for no mapping
+		recorded         *string
+		keyedS, keyedD   lineage.Link
+		beforeS, beforeD lineage.Link
+		wantOK           bool
+		wantIDs          []string
+	}{
+		{"root dispatch, the key's own mapping", mappedID, ptr(""),
+			link(sess, lineage.SourceKeyed), link(mappedID, lineage.SourceKeyed),
+			link(sess, lineage.SourceHanded), link(mappedID, lineage.SourceMapped), true, []string{mappedID}},
+		{"root dispatch, instance gone", mappedID, nil,
+			link(sess, lineage.SourceKeyed), link(mappedID, lineage.SourceKeyed),
+			link(sess, lineage.SourceHanded), link(mappedID, lineage.SourceMapped), true, []string{mappedID}},
+		{"root dispatch, the session's mapping now names another dispatch", otherMapped, ptr(""),
+			link(sess, lineage.SourceKeyed), link(mappedID, lineage.SourceKeyed),
+			link(sess, lineage.SourceHanded), link(mappedID, lineage.SourceMapped), true, []string{mappedID, otherMapped}},
+		{"--parent-from with a keyed session", mappedID, ptr(anchorID),
+			link(sess, lineage.SourceKeyed), link(anchorID, lineage.SourceHanded),
+			link(sess, lineage.SourceHanded), link(anchorID, lineage.SourceHanded), true, []string{anchorID, mappedID}},
+		{"keyed session, no parent dispatch, no mapping", "", ptr(""),
+			link(sess, lineage.SourceKeyed), link("", lineage.SourceNone),
+			link(sess, lineage.SourceHanded), link("", lineage.SourceNone), true, nil},
+		{"record and keyed link disagree", mappedID, ptr(anchorID),
+			link(sess, lineage.SourceKeyed), link(mappedID, lineage.SourceKeyed),
+			link(sess, lineage.SourceHanded), link(mappedID, lineage.SourceMapped), false, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if tc.mappingDispatch != "" {
+				if err := workspace.WriteSessionMapping(root, workspace.SessionMapping{
+					SessionID: sess, InstanceName: "test-ws-1", InstancePath: filepath.Join(root, "test-ws-1"),
+					DispatchID: tc.mappingDispatch, Created: time.Now().UTC(), Origin: workspace.MappingOriginDispatch,
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var rec *authority.Record
+			if tc.recorded != nil {
+				rec = &authority.Record{ParentDispatchID: *tc.recorded}
+			}
+			keyedIDs, keyedOK := dispatchersOf(root, lineage.Entry{ParentSession: tc.keyedS, ParentDispatch: tc.keyedD}, rec)
+			beforeIDs, beforeOK := dispatchersOf(root, lineage.Entry{ParentSession: tc.beforeS, ParentDispatch: tc.beforeD}, rec)
+			if keyedOK != beforeOK || !reflect.DeepEqual(keyedIDs, beforeIDs) {
+				t.Errorf("keyed: %v %v; handed/mapped: %v %v; want the same", keyedIDs, keyedOK, beforeIDs, beforeOK)
+			}
+			if keyedOK != tc.wantOK || !reflect.DeepEqual(keyedIDs, tc.wantIDs) {
+				t.Errorf("keyed: %v %v, want %v %v", keyedIDs, keyedOK, tc.wantIDs, tc.wantOK)
+			}
+		})
+	}
+}
+
+func ptr(s string) *string { return &s }
