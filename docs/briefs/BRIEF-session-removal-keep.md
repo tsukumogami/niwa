@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   niwa records each dispatched session's mode, wait record and last person
   activity, but the one removal rule every niwa removal goes through reads none
@@ -24,7 +24,7 @@ motivating_context: |
 
 ## Status
 
-Draft
+Accepted
 
 The downstream PRD owns the requirements and the DESIGN owns how the facts
 reach the rule. This brief stops at the framing.
@@ -133,12 +133,3 @@ unit, dispatched before modes were recorded, is treated like any other.
   theirs to make.
 - Review sessions started by niwa's pull-request watcher, which niwa#697 left
   out of the facts.
-
-## Open Questions
-
-- How recent is "recently"? The window after the last person-typed turn.
-- How far out is the look-again date for each of the three reasons?
-- Which of the rule's existing inputs carries the facts: niwa's own answer to
-  whether a unit is over, or keep records niwa writes from the facts?
-- What does an activity of `unknown` (no transcript, an agent niwa can't read)
-  count as?
