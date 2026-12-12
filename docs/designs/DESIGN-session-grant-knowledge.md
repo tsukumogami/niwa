@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   niwa resolves and records a dispatched session's grant, level and parent
   before launch, but nothing it writes carries a reason, and nothing about
@@ -9,14 +9,34 @@ problem: |
   worktree rules. shirabe's coordinate skill reads the grant through
   `niwa authority check` and then caps it by settings text and hook text,
   seals the reading at start, and treats inferred brief rows as holds.
+decision: |
+  niwa adds a reason and its source to each grant entry in the authority
+  record and check answer, behind one input seam that returns none until
+  the owner picks where reasons are written. One renderer turns the check
+  answer and the permission mode into a short authority block, delivered in
+  the launch prompt for Claude and Codex and again by `niwa instance
+  context` on resume, clear and compact. shirabe's coordinate skill reads
+  its posture grant-first and fresh at each step, asking niwa only where
+  niwa is present; brief intake records narrowing lines as their own rows;
+  steps a session can't take go to its escalation target.
+rationale: |
+  Rendering from the same check answer the skill decides from keeps the
+  block, `show` and `check` in agreement, and reusing the existing prompt
+  prefix and session-start hook adds no new delivery path or settings
+  change. Keeping reasons inside grant entries is an additive record change
+  old readers ignore. The grant-first read gives the session the confidence
+  the owner asked for while explicit deny or ask rules and narrowing lines
+  still hold a step, the workspace hook still refuses gated steps, and a
+  host without niwa keeps today's reading.
 upstream: docs/prds/PRD-session-grant-knowledge.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: A dispatched session knows its grant and why
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
