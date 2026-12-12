@@ -1143,6 +1143,8 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		ProfileEnv: profile.Env,
 		// Where the session finds its own state file, in both halves.
 		SessionStateDir: workspace.SessionStateDir(workspaceRoot),
+		// The worker's own caller key; its hash goes in the mapping at (11).
+		CallerKey: mintCallerKey(cmd.ErrOrStderr()),
 	}
 	// A caller's --environment PATH directories go first on the worker's
 	// PATH, in both halves. They are the worker's alone: niwa's own lookups,
@@ -1495,6 +1497,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		// The same boolean that gates the audit line at (12a), so the record
 		// and the line can never disagree about this session.
 		AcceptsSessionMessages: inboundApplied,
+		CallerKeySHA256:        callerKeyHash(envShape.CallerKey),
 		Created:                time.Now().UTC(),
 	}
 	if err := workspace.WriteSessionMapping(workspaceRoot, mapping); err != nil {

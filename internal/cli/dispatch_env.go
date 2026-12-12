@@ -107,6 +107,15 @@ type launchEnvShape struct {
 	// either way. Resume and a retask's wake put it back from the launch
 	// record (resumeRecordedEnv, wakeRecordedEnv).
 	SessionStateDir string
+	// CallerKey is the value NIWA_CALLER_KEY gets: the caller key dispatch
+	// minted for this worker (newCallerKey). Only dispatch fills it; a value
+	// that isn't a well-formed key sets nothing, and an inherited value is
+	// removed either way, so a worker never carries its dispatcher's key. It
+	// goes in both halves, as the other identity values do: a background
+	// worker gets its environment from the daemon and the settings document,
+	// not from the process niwa starts. launchEnvValues leaves it out of the
+	// launch record's Env.
+	CallerKey string
 }
 
 // validSessionStateDir reports whether dir may be set as
@@ -275,7 +284,7 @@ func launchEnvValues(base []string, shape launchEnvShape) map[string]string {
 	_, env := shapeLaunchEnv(base, shape)
 	values := make(map[string]string, env.Len())
 	for _, k := range env.keys {
-		if settingsOnlyEnvName(k) {
+		if settingsOnlyEnvName(k) || k == config.CallerKeyEnv {
 			continue
 		}
 		values[k] = env.values[k]
@@ -288,7 +297,7 @@ func launchEnvValues(base []string, shape launchEnvShape) map[string]string {
 
 // shapeLaunchEnv computes both halves of applyLaunchEnv. See there.
 func shapeLaunchEnv(base []string, shape launchEnvShape) ([]string, launchEnv) {
-	drop := map[string]bool{config.ReapKeyEnv: true, config.DispatchIDEnv: true, config.WorkspaceEnv: true, config.DispatchModeEnv: true, config.DispatchPurposeEnv: true, config.SessionStateDirEnv: true}
+	drop := map[string]bool{config.ReapKeyEnv: true, config.DispatchIDEnv: true, config.WorkspaceEnv: true, config.DispatchModeEnv: true, config.DispatchPurposeEnv: true, config.SessionStateDirEnv: true, config.CallerKeyEnv: true}
 	for _, n := range shape.Unset {
 		drop[n] = true
 	}
@@ -378,6 +387,10 @@ func shapeLaunchEnv(base []string, shape launchEnvShape) ([]string, launchEnv) {
 	if shape.SessionStateDir != "" && validSessionStateDir(shape.SessionStateDir) {
 		proc = append(proc, config.SessionStateDirEnv+"="+shape.SessionStateDir)
 		env.Set(config.SessionStateDirEnv, shape.SessionStateDir)
+	}
+	if validCallerKey(shape.CallerKey) {
+		proc = append(proc, config.CallerKeyEnv+"="+shape.CallerKey)
+		env.Set(config.CallerKeyEnv, shape.CallerKey)
 	}
 	if shape.KotoDispatcher && config.ValidKotoSessionName(shape.DispatcherAnchor) {
 		proc = append(proc, config.KotoDispatcherAnchorEnv+"="+shape.DispatcherAnchor)
