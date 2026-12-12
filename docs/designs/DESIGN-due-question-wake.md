@@ -153,8 +153,11 @@ koto's escalate subject gains one optional field, `due`, holding one
 string in one of three forms: `time:<YYYY-MM-DDTHH:MMZ>`,
 `merged:<owner>/<repo>#<number>`, or `tag:<owner>/<repo>@<tag>`. koto
 parses it when the decision is recorded and refuses an unknown kind or a
-malformed value. One field holds one value, so a second condition is
-refused by construction. `shirabe question raise --due <condition>`
+malformed value. One field holds one value, and the raise flag is where
+a second condition would arrive: `shirabe question raise` refuses a
+repeated `--due` with reason `malformed`, naming the condition, and
+records no question; a single value holding two conditions fails the
+grammar as `malformed` in `niwa due check`. `shirabe question raise --due <condition>`
 writes it, after calling `niwa due check <condition>`, which exits 0, or
 1 with one reason word (`unknown-kind`, `malformed`,
 `outside-workspace`) that shirabe passes on in its refusal. With no niwa
@@ -830,6 +833,8 @@ Depends on Phases 1 and 2.
 
 Deliverables:
 - `shirabe question raise --due`, calling `niwa due check`.
+- A repeated `--due` refused as `malformed`, naming the condition, with
+  no question recorded (PRD AC9).
 
 ### Phase 4: Evaluator, due store and the scheduled pass's due step
 

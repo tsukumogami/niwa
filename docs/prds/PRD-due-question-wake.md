@@ -503,8 +503,8 @@ it. The first four criteria are the feature's evidence, one each.
   notice, re-checking the question in koto, claiming the wake and its
   ledger entry, writing its record line, and keeping a session that holds
   a due question watched. It is built against the file and field contract
-  the design fixes. AC2, the dispatched half of AC12, AC19's observer
-  record and AC23 can't pass until it lands; the review-session ACs don't
+  the design fixes. AC2, the dispatched halves of AC12 and AC13, AC19's
+  observer record and AC23 can't pass until it lands; the review-session ACs don't
   depend on it.
 - **Any new resident process or timer.** Due questions ride the scheduled
   pass and the observer's pass that already exist.

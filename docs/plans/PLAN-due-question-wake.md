@@ -264,7 +264,7 @@ can use and bound the due-question wake from one page.
 raise without `--due` stays exactly as it is.
 
 **Acceptance Criteria**:
-- [ ] `shirabe question raise --due merged:o/r#12 ...` runs `niwa due check merged:o/r#12` before it records anything, and a test with a fake `niwa` on PATH asserts the exact argument passed.
+- [ ] `shirabe question raise --due merged:o/r#12 ...` runs `niwa due check merged:o/r#12` before it records anything, and a test with a fake `niwa` on PATH asserts the exact argument passed. A repeated `--due` is refused with reason `malformed`, naming the condition, and no question is recorded; a test with two `--due` flags asserts both (PRD AC9).
 - [ ] When `niwa due check` exits 0, the escalate decision is recorded with the subject field `due` set to the condition string unchanged, and a test asserts the field in the koto call (PRD AC5).
 - [ ] When `niwa due check` exits 1 printing exactly one of `unknown-kind`, `malformed` or `outside-workspace`, the raise exits non-zero, its error text contains both the condition and that word, and no koto decision is recorded; one test per word (PRD AC9).
 - [ ] Any other result from `niwa due check` (an unknown-subcommand error, an unrecognized word, empty output, another exit code) is treated as niwa too old or unusable: the raise is refused with an error saying so and no question is recorded; a fake-niwa test covers each case.
