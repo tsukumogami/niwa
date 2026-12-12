@@ -309,11 +309,11 @@ the existing hold check. Rendering code learns the two new check fields.
   It lists mappings with `workspace.ListSessionMappings`, niwa's strict
   mapping reader, and keeps those whose instance path, canonicalized, equals
   the unit's. A mapping's `Agent` field gives the harness. A mapping marked as
-  a `niwa watch` review is skipped, as `namesWatchReview` does for
-  `niwa sessions`. For each session it builds a `sessionCandidate` with a new
-  `candidateFromMapping`, factored out of `resolveSessionTarget` in
-  `session_target.go` so `niwa sessions` and removal build candidates the
-  same way. It then calls `sessionModeFact`, `sessionHold` and
+  a `niwa watch` review is skipped, using the same marker
+  `namesWatchReview` reads, checked per mapping and covered by its own test.
+  For each session it builds a `sessionCandidate` with the existing
+  `newSessionCandidate` in `session_target.go`, so `niwa sessions` and
+  removal build candidates the same way. It then calls `sessionModeFact`, `sessionHold` and
   `sessionActivity`. Its bool is false when the context ended before every
   session was read.
 - `internal/cli/pass_act.go`: `takeUnit` calls `unitSessionFacts` when
@@ -329,7 +329,10 @@ the existing hold check. Rendering code learns the two new check fields.
   so `reportKeptUnit` prints the date and `due`. The pass calls it once per
   keeping session hold.
 - `internal/cli/removal_facts_test.go` (new): the guard test that lists the
-  callers of the fact readers.
+  callers of the fact readers. Its allowlist is `unitSessionFacts` plus the
+  existing `niwa sessions` and `niwa session facts` callers; any other caller
+  fails it. A review of any new removal check still has to confirm it doesn't
+  read the facts by another route, since the test only sees these readers.
 
 ### Key Interfaces
 

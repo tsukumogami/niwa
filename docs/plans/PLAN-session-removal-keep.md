@@ -46,7 +46,7 @@ niwa#549's marked removal.
 - [ ] `niwa reap --verdict-only --json` shows the same check with `review` as an RFC 3339 time (the launch record time plus 14 days) and a `due` field that is false, and the field names match what `docs/guides/program-results.md` describes for a check.
 - [ ] An otherwise identical Codex unit with no mode, wait record or transcript is shown removed by the preview, with no session keep in its verdict.
 - [ ] A real `niwa reap` at the same clock agrees with the preview: the interactive unit stays on disk and is reported on a kept-unit line carrying the session id, the reason and the look-again date, and the no-facts unit is removed from disk.
-- [ ] The preview writes nothing: a hash of every file under the workspace's `.niwa-launch/` and `.niwa/sessions/` trees and under each instance is the same before and after `niwa reap --verdict-only`, and the same after a real pass over the kept unit.
+- [ ] The preview writes nothing: a hash of every file under the workspace's `.niwa-launch/` and `.niwa/sessions/` trees and under `~/.niwa/` and each instance is the same before and after `niwa reap --verdict-only`. After a real pass, the kept unit's instance tree and the workspace's session records hash the same as before it; only the removed unit's tree is gone.
 - [ ] With the interactive unit's launch record changed so its mode is `auto`, the next preview shows that unit removed like the no-facts unit.
 
 **Check**: In a functional scenario (a new `@critical` Gherkin scenario beside the existing reap features, using the offline `localGitServer` helper), create two Codex units idle past the 24-hour grace. Give the first a session mapping and a launch record with `dispatch_mode` set to `interactive` and a fixed write time, and give the second neither. Run `niwa reap --verdict-only --json` and look for the first unit kept with its session id, "mode interactive, set by dispatch", `review` equal to the write time plus 14 days and `due` false, and the second unit removed. Run `niwa reap` and look for the first unit's directory still on disk, a kept-unit line with the same reason and date, and the second unit's directory gone. Compare file hashes taken before and after the preview to show nothing was written. Also run `go test ./internal/removal ./internal/cli` and `go vet ./...` and expect both to pass.
@@ -85,11 +85,11 @@ niwa#549's marked removal.
 
 ### Step 3: Dispatch rollback and watch cleanups keep a unit for its session facts and report every hold
 
-keptByRule reads the facts, keeps a unit whose facts cannot be read in time, and reports each session hold.
+keptByRule reads the facts, keeps a unit whose facts cannot be read in time and reports each session hold; a pass whose time budget runs out leaves the unreached unit in place, and the backstop's verdict on an unmapped instance is unchanged.
 
 ### Step 4: Destroy and reset still remove a kept unit, and the guide explains the keeps
 
-Destroy and reset ignore the facts, a guard test lists the readers' callers, and the ephemeral-session-instances guide documents the keeps.
+Destroy and reset ignore the facts, a guard test lists the readers' callers, a transcript past the read bound does not keep, no transcript marker text reaches any output, and the ephemeral-session-instances guide documents the keeps.
 
 ### Step 5: The four stopped Claude units are judged as the PRD evidence describes
 
