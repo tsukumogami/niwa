@@ -101,7 +101,7 @@ The ordered budget hand-off, deferral without recording, poll-failure isolation 
 
 ### Step 6: Cleanup removes discarded and closed drafts and keeps waiting and accepted ones
 
-Prune removes a decided record's instance and `live/` store and keeps `decided/`, leaves a draft waiting on its question alone, and cleans up one closed without an answer as it does a review.
+Prune removes a decided record's `live/` store and keeps `decided/`, removes a discarded draft's instance and keeps an accepted one's until the developer removes it, leaves a draft waiting on its question alone, and cleans up one closed without an answer as it does a review.
 
 ## Implementation Sequence
 
