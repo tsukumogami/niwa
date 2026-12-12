@@ -517,6 +517,14 @@ func callerCap(grants grantResolver, caller callerSession, parent *authority.Rec
 		if caller.KeySession == "" {
 			return holdsNone(caller.RootReason)
 		}
+		// The key matched a mapping, but a cap is read again by session id.
+		// When that read finds no dispatch-written mapping (an id that isn't
+		// valid, or a file that names another session), no dispatch caps the
+		// caller, and an agent session with no dispatcher holds none rather
+		// than falling through to the root share.
+		if sessionCap(grants, caller.KeySession) == nil {
+			return holdsNone("the session the caller key matches has no dispatch-written mapping under its own id, so niwa can't read which dispatch caps it")
+		}
 		return dispatcherCap(grants, caller.KeySession, parent, cwdInstance, cwdInInstance)
 	}
 	if caller.Stripped() {

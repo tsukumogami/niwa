@@ -362,7 +362,8 @@ same user:
   agent variable, then detaches so that no agent is among its ancestors
   (a double fork reparented to init, say), reads as a plain terminal.
 - Writing niwa's own state: a caller that writes a session mapping can
-  record any hash it likes.
+  record any hash it likes, and one that writes a launch record chooses
+  the key, and so the hash, the session gets when it's resumed.
 
 A session started by hand inside a dispatched instance runs from that
 instance, so its own dispatches are capped by the instance's record. The

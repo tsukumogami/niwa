@@ -163,6 +163,32 @@ func TestCallerBinding_KeyedSessionIsTheParent(t *testing.T) {
 	}
 }
 
+// TestCallerBinding_KeyedMappingUnderAnotherNameHoldsNone: a key that matches
+// a mapping whose file names a session with no mapping of its own identifies
+// no dispatch, so the caller holds none rather than the root share.
+func TestCallerBinding_KeyedMappingUnderAnotherNameHoldsNone(t *testing.T) {
+	resetParentFrom(t)
+	root, f := authorityWorkspace(t, r8aExample, "")
+	inst := installedInstance(t, root, "test-ws-caller", parentRecord(t))
+	keyedMapping(t, root, callerSessionID, inst, callerTestKey)
+	mapping := filepath.Join(root, ".niwa", "sessions", callerSessionID+".json")
+	b, err := os.ReadFile(mapping)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b = []byte(strings.Replace(string(b), callerSessionID, forgedTargetSessionID, 1))
+	if err := os.WriteFile(mapping, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	agentSessionEnv(t, callerRecordDir(t, callerSessionID, inst))
+	t.Setenv("CLAUDE_CODE_SESSION_ID", callerSessionID)
+	t.Setenv("NIWA_CALLER_KEY", callerTestKey)
+	if _, stderr, err := runDispatchCmd(t, "do a thing"); err != nil {
+		t.Fatalf("dispatch: %v\n%s", err, stderr)
+	}
+	wantHeldToNone(t, f, "a key matching a mapping filed under another session's name")
+}
+
 // TestCallerBinding_PreChangeSessionHoldsNone: a session dispatched before
 // the binding existed, whose mapping records no key, holds none at the root
 // even with its own real record, and the warning says why and what to do.
