@@ -536,7 +536,7 @@ No command prints them, and every send error is reduced to its fault kind
 before logging, so a URL inside a Go error can't reach the log; a test
 forces a network failure and checks the log. Redirects are refused, so a
 server can't bounce the token elsewhere. `alert set` warns once when the
-topic is on ntfy.sh with no token, and the guide asks for a long random
+topic has no token, on any server, and the guide asks for a long random
 topic. Someone holding a leaked topic can also post forged alerts to it.
 An alert only ever asks the person to look at a session; it carries no
 link and no action, and the person acts in the session itself, where a
