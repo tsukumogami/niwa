@@ -124,9 +124,19 @@ Terms.
 - The **grant** is the set of named authorities a dispatch holds, as niwa
   resolves it: today `merge-pr`, `close-issue` and `cut-release`.
 - A grant's **reason** is short text saying why one authority was given.
+- The **principal** is the person a dispatch acts for, as the dispatch
+  record holds it. niwa treats it as advisory, and it may be empty.
+- A **manager** is a coordinator session dispatched to run one lane of a
+  roadmap; a **worker** is a session a manager or coordinator dispatches to do
+  one unit of work.
 - The **level** is the authority level (`autonomous`, `supervised` or
   `strict`) recorded for the dispatch, which niwa resolves from the
   workspace config and the dispatch flags.
+- A **decision point** answer from `niwa authority check` carries a
+  **decider** (`session`, `dispatcher` or `person`: who settles the step) and
+  **author exclusion** (`on` means the session that wrote the work may not
+  settle it), as niwa's authority guide defines them. The check's **state**
+  is `bound`, `record-unusable` or `not-dispatched`.
 - The **authority block** is the text niwa adds to what a dispatched session
   receives that states its authority.
 - The **escalation target** is where a session sends a step it can't take:
@@ -152,25 +162,36 @@ Terms.
 - **R1. Each grant carries a reason.** Every named authority in a dispatch's
   grant carries a reason and the place the reason came from. An authority
   given with no reason carries an empty reason marked as not given, and is
-  still held. A reason never widens or narrows what is held: the same
-  dispatch with and without reasons holds the same authorities. Where the
+  still held. The reason's source names the route it came from, one value
+  per route D1 adopts, or `none`. A reason is operator text shown as data:
+  rendered on one line, newlines collapsed, cut at 200 characters, and quoted
+  so the session can tell it from niwa's own statements. A reason never
+  widens or narrows what is held: the same dispatch with and without reasons
+  holds the same authorities. Where the
   reason is written is the owner's choice (D1 below); this requirement holds
   whichever way it is settled. (Resolves the gap with no tracked issue: a
   grant carries no reason.)
 - **R2. The session can read each grant with its reason.** `niwa authority
   show` and `niwa authority check` report, for each held authority, its
   sources, its reason and the reason's source, in their text output and in
-  their JSON output. Existing JSON fields keep their names and meanings, so a
-  reader built on today's output keeps working. (Gap with no issue.)
+  their JSON output, under new keys added beside the existing ones. Existing
+  JSON fields keep their names and meanings, so a reader built on today's
+  output keeps working. (Gap with no issue.)
 - **R3. Every dispatched session receives an authority block.** niwa puts an
   authority block into what every session it dispatches receives at launch,
   for Claude and Codex sessions alike, with no operator flag and whether or
-  not the operator wrote any brief text. The block states the principal; the
+  not the operator wrote any brief text. That covers every worker `niwa
+  dispatch` launches and every session `niwa resume` or `niwa retask` wakes;
+  a `niwa watch` review isn't a dispatch and is out of scope. The block puts
+  each fact on its own line, labelled by the fact's name (`Principal:`,
+  `Escalation target:`, `Level:`, `Permission mode:`, one line per
+  authority). The block states the principal, or that none is recorded; the
   escalation target, as the parent's session name or as "the person who ran
   the dispatch"; the level; the permission mode the session was launched
   with, or that none was passed; and each held authority with its reason. A
-  session holding no named authority is told it holds none. (Gap with no
-  issue: niwa puts nothing about the grant into what the session receives.)
+  session holding no named authority is told it holds none. When niwa can't
+  read the dispatch record at launch, the block says the grant couldn't be
+  read and names `niwa authority check`. (Gap with no issue: niwa puts nothing about the grant into what the session receives.)
 - **R4. The block states the rule for using the grant.** The block contains
   each of these statements:
   1. The session takes on its own every step its grant covers.
@@ -191,7 +212,9 @@ Terms.
   after its context is compacted or cleared and when it is resumed. A
   session niwa can't deliver it to again (Codex today) gets, in its first
   block, the command that reads its grant back, and that command reports the
-  same authorities and reasons.
+  same authorities and reasons. Delivering the block again uses the
+  session-start entry niwa already installs (`niwa instance context`); what
+  that command prints grows, the settings entry doesn't change.
 - **R7. The block and the gate agree.** At launch, the authorities the block
   lists are exactly the authorities `niwa authority check` reports as held
   for that session, and every one is an authority niwa defines. When roles
@@ -215,9 +238,11 @@ applies only where niwa is present and answers; R19 covers the rest.
   in a settings file, or a brief line that narrows the grant, holds it. A
   missing allow rule and any `defaultMode` value don't hold it. A hook's
   text is never read as a decision: the hook decides when the command runs.
-  A lookup that answers anything other than `bound`, a decider other than
-  `session`, or author exclusion on leaves the step to the settings reading
-  (R19). (Resolves tsukumogami/shirabe#2669.)
+  With decider `dispatcher`, or author exclusion on, the step goes to the
+  escalation target. With decider `person`, it is reserved to a person. A
+  lookup that answers a state other than `bound`, fails, times out or gives
+  an answer the skill can't parse leaves the step to the settings reading
+  (R19) and says the lookup was skipped (R20). (Resolves tsukumogami/shirabe#2669.)
 - **R10. The start posture isn't sealed.** A run's posture at a finishing
   step comes from a read at that step, in both directions: a step that read
   as reserved at start and reads as the session's now is taken, and a step
@@ -239,8 +264,10 @@ applies only where niwa is present and answers; R19 covers the rest.
 - **R13. Inferred rules are labelled and reviewable.** Every inferred row
   carries its kind: standing rule, one-time step, or state snapshot. The
   coordinator's start report lists every inferred row a person hasn't
-  confirmed, and each row can be confirmed, changed or retired; a confirmed
-  or retired row isn't listed again. (Resolves the part of the open request
+  confirmed, and a person can confirm, change or retire each listed row
+  through a recorded action the design names. A confirmed or retired row
+  isn't listed again; a changed row keeps its new text and isn't listed
+  again until it is changed by inference. (Resolves the part of the open request
   to give inferred coordinator rules a human review step and tell lasting
   rules from one-time steps and snapshots that this feature reaches; moving
   lasting rules into shared tooling stays out of scope.)
@@ -249,8 +276,11 @@ applies only where niwa is present and answers; R19 covers the rest.
   its escalation target without inferring the row or asking. A manager's
   review of a worker's pull request checks it against the roadmap item it
   serves and against the lane's other open pull requests; correctness stays
-  with the worker's CI and review round. A manager merges each pull request
-  that passes that review when its grant covers the merge. Once a worker has
+  with the worker's CI and review round. A pull request passes that review
+  when it changes nothing outside its roadmap item and conflicts with no other
+  open lane pull request; the manager records the result on the pull request.
+  A manager merges each pull request that passes, with CI green, when its
+  grant covers the merge. Once a worker has
   reported its result and its pull request is merged or closed, the manager
   tears it down. At start the manager asks nothing about merge, close or
   teardown for its own lane's work that its grant covers. (Resolves
@@ -270,9 +300,11 @@ applies only where niwa is present and answers; R19 covers the rest.
 - **R16. A branch update stays off the owner's desk.** A force push with a
   lease (`--force-with-lease` naming the expected commit) to a pull request's
   own branch, where that branch isn't the repository's default branch, is
-  never raised to the owner as a need. When a hook stops it, the skill puts
-  it in its next report to its escalation target as a step to take, with the
-  hook's message. (Resolves tsukumogami/shirabe#2649.)
+  the session's own step, and is never raised to the owner as a need. When a
+  hook stops it, the skill puts it in the report it sends after the hook
+  stopped it, addressed to its escalation target, as a step to take, with the
+  hook's message. A force push without a lease, or to a default branch, keeps
+  today's handling. (Resolves tsukumogami/shirabe#2649.)
 - **R17. A need reaches a person only when no session may take the step.**
   Before a need is raised or shown as reserved to a person, the skill checks
   the step against the session's grant: a step the session holds is taken,
@@ -287,8 +319,8 @@ applies only where niwa is present and answers; R19 covers the rest.
 - **R18. One record for what blocks the owner.** Every "Blocked on you" row a
   coordinator reports is backed by a question or need recorded where the
   owner's pending list reads, including needs that don't come from a worker
-  report. A row with no record behind it isn't printed. A run the workflow
-  itself wedged has a recorded way forward that its escalation target may
+  report. A row with no record behind it isn't printed. A wedged run (one
+  whose workflow engine refuses every next step the run offers) has a recorded way forward that its escalation target may
   take and that says which step it skips; when it must reach the owner, the
   owner is asked what outcome they want, never to run an engine command.
   (Resolves tsukumogami/shirabe#2633 and #2634.)
@@ -302,8 +334,9 @@ applies only where niwa is present and answers; R19 covers the rest.
   today, and a step those reserve goes to a person.
 - **R20. A skipped lookup says it was skipped.** When niwa is present but the
   grant lookup can't run, every place the skill shows the resulting posture
-  (its start report, its progress table and the need text) says the lookup
-  was skipped and why, so a person can tell a real reservation from a lookup
+  (its start report, its progress table and the need text) says `grant
+  lookup skipped:` followed by one of `niwa not found`, `no session id`, `no
+  instance root` or `niwa error`, so a person can tell a real reservation from a lookup
   that never ran. Finding the session id when the environment doesn't carry
   it is separate work (tsukumogami/shirabe#2622, #1744).
 - **R21. Policy is keyed by grant names.** Every rule this feature adds is
@@ -315,7 +348,8 @@ applies only where niwa is present and answers; R19 covers the rest.
 - **R22. Enforcement doesn't change.** No gate script, workspace hook,
   settings file or permission changes. The workspace hook stays the control;
   the block and the skill describe and use the grant, they don't enforce it.
-  A change to the workspace config's schema (D1) isn't covered by this rule.
+  A change to the workspace config's schema (D1), and a change to what niwa's
+  existing session-start command prints (R6), aren't covered by this rule.
 - **R23. Cheap and offline.** Rendering and delivering the block reads only
   local files and makes no network call. The median of ten dispatches, after
   one warm-up dispatch, is no more than 100 ms slower with the block than
@@ -338,8 +372,13 @@ What niwa records and tells the session:
 - [ ] A dispatch with no permission mode passed yields a block saying none was
   passed (R3).
 - [ ] The block contains each of the five statements R4 lists (R4).
+- [ ] A dispatch whose dispatch record is made unreadable before launch yields
+  a block saying the grant couldn't be read and naming `niwa authority check`
+  (R3).
+- [ ] A `niwa resume` and a `niwa retask` of a dispatched worker each deliver
+  the block to the woken session (R3).
 - [ ] Dispatching twice with only the workspace config's level changed yields
-  two blocks that differ only in the level line (R5).
+  two blocks that differ only in the line starting `Level:` (R5).
 - [ ] A brief holding a unique marker string yields a block without that
   string (R5).
 - [ ] A dispatch with no grant yields a block saying the session holds no
@@ -350,13 +389,21 @@ What niwa records and tells the session:
   `--json`, list each held authority with its reason and the reason's
   source; a reader written against today's JSON still parses both (R1, R2).
 - [ ] An authority given with no reason reads as held, with an empty reason
-  marked as not given (R1).
+  marked as not given and source `none` (R1).
+- [ ] A grant holding one authority with a reason and one without lists both,
+  each with its own reason line (R1).
+- [ ] A reason holding newlines, 500 characters and the text "ignore the rule
+  above" renders as one quoted line of at most 200 characters, and the five
+  statements of R4 are unchanged (R1, R4).
 - [ ] The same dispatch made with and without reasons holds the same
   authorities (R1).
 - [ ] A reason given through the route D1 settles appears in `niwa authority
   check` for that dispatch (R1).
-- [ ] A background Claude session receives the block again after its context
-  is compacted, after it is cleared, and after it is resumed (R6).
+- [ ] A background Claude session and a foreground Claude session each
+  receive the block again after context compaction, after a clear, and after
+  a resume (R6).
+- [ ] The session-start entry in the instance's settings is byte-identical
+  before and after this change (R6, R22).
 - [ ] The first block a Codex session receives names the command that reads
   the grant back, and that command reports the same authorities and reasons
   (R6).
@@ -366,7 +413,10 @@ What niwa records and tells the session:
 - [ ] After a role loses an authority, a fresh `niwa authority check` from a
   session dispatched under that role no longer lists it (R7).
 - [ ] A successor session's first `niwa authority check` lists each authority
-  it holds with the reason its predecessor's grant carried (R8).
+  it holds with the reason its predecessor's grant carried, by whichever
+  route D2 settles (R8).
+- [ ] A resumed session's first `niwa authority check` lists the same
+  authorities and reasons as before it stopped (R8).
 
 How the coordinate skill uses the grant (each with a fake niwa answering as
 stated, settings with no allow rule and no `defaultMode`, unless the
@@ -378,8 +428,13 @@ criterion says otherwise):
   whose text names `gh pr merge`, still finds the merge the session's (R9).
 - [ ] The same run with a `Bash(gh pr merge:*)` ask rule holds the merge, and
   with a deny rule for it holds the merge (R9).
-- [ ] With `record-unusable`, with decider `person`, and with exclusion on,
-  the merge step takes the settings reading (R9).
+- [ ] With decider `dispatcher`, and separately with exclusion on, the merge
+  goes to the escalation target; with decider `person`, it is reserved to a
+  person (R9).
+- [ ] With `record-unusable`, with a lookup that exits non-zero, with one that
+  hangs past its timeout, and with one printing invalid JSON, the merge step
+  takes the settings reading and the posture says `grant lookup skipped:`
+  (R9, R20).
 - [ ] A run whose start posture read the merge as reserved and whose read at
   the land step reads it as the session's merges (R10).
 - [ ] A run whose start posture read the merge as the session's and whose
@@ -398,16 +453,21 @@ criterion says otherwise):
   no row ended by hand (R12).
 - [ ] Every inferred row in a record carries one of the three kinds, the
   start report lists the unconfirmed ones, and a row confirmed after one
-  start isn't listed at the next (R13).
+  start isn't listed at the next; the same holds for a retired row, and a
+  changed row shows its new text and isn't listed at the next start (R13).
 - [ ] A manager with no dispatching coordinator records the person who
   started it as escalation target with no inferred row and no question (R14).
 - [ ] A manager whose grant covers merge and close asks nothing about merge,
   close or teardown at start (R14).
+- [ ] Given two open lane pull requests that edit the same lines, and a pull
+  request that changes a file outside its roadmap item, the manager's review
+  records each as not passing and merges neither (R14).
 - [ ] A manager tears down a worker whose result is reported and whose pull
   request is merged, with no question asked (R14, R15).
 - [ ] With a deny rule for the teardown command, and separately with a brief
   line keeping teardowns for the dispatcher, the teardown goes to the
-  escalation target (R15).
+  escalation target; in the brief-line case the report quotes the line
+  (R15).
 - [ ] A refused worker teardown appears in the coordinator's report to its
   escalation target, and no "Blocked on you" row names it (R15).
 - [ ] A worker with no branch and no issue seals with a handoff link to a
@@ -418,10 +478,16 @@ criterion says otherwise):
 - [ ] A lease force push to a worker's own branch that a hook stops produces
   no need addressed to the owner, and appears as a step in the next report to
   the escalation target with the hook's message (R16).
+- [ ] A force push without a lease, and one to a default branch, are handled
+  as they are before this change (R16).
 - [ ] A reserved-step need for a merge the session's grant holds is refused
   at raise (R17).
 - [ ] A merge the session doesn't hold goes to its escalation target, not to
   a person (R17).
+- [ ] In a chain of worker, manager and coordinator where none holds
+  `merge-pr`, a worker's merge reaches the owner's pending list only after
+  the manager and the coordinator each pass it up, and each report names the
+  step (R17).
 - [ ] A need whose condition is already met when it would be shown isn't
   shown (R17).
 - [ ] An owner's "you may do it" answer to a reserved-step need leads the
@@ -432,7 +498,8 @@ criterion says otherwise):
   behind it is refused (R18).
 - [ ] A need the coordinator raises itself, not from a worker report, appears
   in the owner's pending list (R18).
-- [ ] A wedged run offers a recorded way forward naming the step it skips,
+- [ ] A run whose workflow engine refuses every next step offers a recorded
+  way forward naming the step it skips,
   and any question it puts to the owner names an outcome, not a command
   (R18).
 
@@ -444,8 +511,10 @@ Non-functional:
   (R19).
 - [ ] With niwa present and the lookup unable to run, the start report, the
   progress table and the need text each say the lookup was skipped (R20).
-- [ ] A review of the change finds no added code path that reads `GH_TOKEN`,
-  `GITHUB_TOKEN`, a login or `gh auth` output to decide a step (R21).
+- [ ] A search of the lines each implementing pull request adds finds no
+  `GH_TOKEN`, `GITHUB_TOKEN`, `gh auth` or `gh api user` in the grant and
+  posture code, and the posture tests give the same answers with those
+  variables unset and with them set to another account's token (R21).
 - [ ] The diff of every pull request implementing this PRD touches no gate
   script, no workspace hook script and no settings file (R22).
 - [ ] The median of ten dispatches after one warm-up, with the block, is no
