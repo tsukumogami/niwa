@@ -57,7 +57,7 @@ The Slack feature (ED5) of the event-driven-dispatch roadmap. It continues
 **Dependencies.** Implementation starts only when the PR-review skeleton (ED1,
 its adversarial containment run included) and repeated watching (ED2) are
 recorded met, the per-workspace lock from
-[DESIGN-watch-scheduling.md](DESIGN-watch-scheduling.md) has merged, and #732
+[DESIGN-watch-scheduling.md](current/DESIGN-watch-scheduling.md) has merged, and #732
 is fixed. The token decision (Decision 7) rests on #732.
 
 ## Context and Problem Statement
