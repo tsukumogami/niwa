@@ -1037,7 +1037,7 @@ session it's decided as `decide` decides it. The answer is one
 
 | State | Meaning | Carries |
 |-------|---------|---------|
-| `bound` | the dispatch's own session, with a usable record | `binding`, `dispatch_id`, `session`, `parent` when the record names a dispatching session (see [The dispatcher seat](#the-dispatcher-seat)), `grant`, `level`, `level_source`, `grant_ceiling_source`, `dispatch`, `dispatch_source`, `mcp_servers` (left out for a record that caps no server), `mcp_servers_source`, `points` |
+| `bound` | the dispatch's own session, with a usable record | `binding`, `dispatch_id`, `session`, `parent` when a dispatching session is linked (see [The dispatcher seat](#the-dispatcher-seat)), `grant`, `level`, `level_source`, `grant_ceiling_source`, `dispatch`, `dispatch_source`, `mcp_servers` (left out for a record that caps no server), `mcp_servers_source`, `points` |
 | `record-unusable` | the dispatch's own session, but its record is missing (`record-missing`), can't be read or used (`record-malformed`) or names another dispatch (`record-other-dispatch`) | `reason`, `dispatch_id`, `session`, an empty `grant`, `points` when `--point` was given |
 | `not-dispatched` | any other session: no mapping (`no-mapping`), a mapping dispatch didn't write (`hook-mapping`), or one for another instance (`other-instance`) | `reason`, `session`, an empty `grant`, `points` when `--point` was given |
 
@@ -1085,12 +1085,15 @@ point merge-pr: decider session, author exclusion off (workspace)
 
 A bound answer with a `parent` adds a `dispatcher:` line after the level
 line, naming the seat's session name when the answer carries one, else its
-session id, else its dispatch id:
+session id, else its dispatch id, followed by the source of the id it names:
 
 ```text
 level: supervised from dispatch
-dispatcher: session plugin_coordinator-1a2b3c4d
+dispatcher: session plugin_coordinator-1a2b3c4d (observed)
 ```
+
+Any source but `observed` is followed by "not observed", as in `(handed, not
+observed)`, and an id with no source prints `(no source, not observed)`.
 
 Asked no `--point`, a non-bound answer is the same as before points were
 answered outside `bound`: the plain text is unchanged in every state, and the
@@ -1166,18 +1169,22 @@ rules keep the final word, as they do for every step.
 
 #### The dispatcher seat
 
-A bound answer's `parent` describes the seat above the session as its
-record names the seat's original occupant: the session that ran the
-dispatch. It's there whenever the record names a dispatching session, a
-dispatched one or a root one, and absent only when none was recorded, as for
-a dispatch run from a plain shell or by an agent that exposes no session id.
-For a worker whose dispatcher was itself dispatched:
+A bound answer's `parent` describes the seat above the session: the session
+that ran the dispatch, as the session's own lineage entry links it
+([Dispatch lineage](dispatch-lineage.md#the-lineage-record)). It's there
+whenever a dispatching session is linked, a dispatched one or a root one, and
+absent only when neither link has an id, as for a dispatch run from a plain
+shell, or by an agent session at the root that niwa recorded as `stripped`.
+For a worker whose dispatcher was itself dispatched, from inside the
+dispatcher's instance:
 
 ```json
 "parent": {
   "dispatch_id": "9f0c2a11-77b2-4d0e-8a51-0c1d2e3f4a5b",
+  "dispatch_source": "observed",
   "instance": "ws+coordinator-1a2b3c4d",
   "session_id": "e0a4d8b2-61c3-4f0e-b7a9-3d2c1f5e8a40",
+  "session_source": "observed",
   "session_name": "plugin_coordinator-1a2b3c4d",
   "accepts_session_messages": true
 }
@@ -1185,20 +1192,41 @@ For a worker whose dispatcher was itself dispatched:
 
 | Member | Present | Meaning |
 |--------|---------|---------|
-| `dispatch_id` | when the dispatcher was itself dispatched | its dispatch; left out for a root dispatcher |
+| `dispatch_id` | when a parent dispatch is linked | the dispatcher's dispatch. Left out when none is linked, which doesn't mean the dispatcher was undispatched: a coordinator that dispatched from the workspace root without `--parent-from` can be linked through its session alone |
+| `dispatch_source` | with `dispatch_id`, when it came from the lineage entry | how niwa came by that dispatch id: `observed`, `handed` or `mapped` |
 | `instance` | while the dispatcher's lineage entry exists | the base name of its instance |
-| `session_id` | when the record has a parent session id | the dispatching session's id |
+| `session_id` | when a parent session is linked | the dispatching session's id |
+| `session_source` | with `session_id`, when it came from the lineage entry | how niwa came by that session id: `observed`, `handed` or `unverified` |
 | `session_name`, `accepts_session_messages` | together, only when the dispatcher's own session mapping matches | the name that session answers to, and whether it was launched accepting session messages (`false` is printed) |
 
-niwa reads one file for the name, the session mapping keyed by the
-record's parent session id, and keeps the name only when that mapping was
-written by a dispatch, for that session id, for the dispatch the record
-names as its parent, with a name of the shape dispatch forwards (the check
+The ids and their sources come in pairs from the lineage entry of the
+session's own dispatch: each id with the source its link recorded, in the
+lineage vocabulary. A link with no id adds nothing, so a `stripped` or `none`
+link never shows up as a source on its own, and a source is never paired with
+an id from anywhere else. The authority record's `parent_dispatch_source`
+(`cwd`, `anchor`, `none`) says how the parent instance was found, not whether
+the link was observed, and never appears here. The record and the lineage
+entry can disagree about a root coordinator's worker: the record links no
+dispatch unless `--parent-from` was given, while the lineage entry links the
+coordinator's dispatch as `mapped`. `parent` follows the lineage entry. Only
+when that entry is missing, can't be read or is in a later schema version are
+the ids the record's, and then they carry no source.
+
+Only `observed` means niwa saw the link for itself. A consumer reads an
+absent source, and any value it doesn't know (a later niwa may add one), as
+not observed. Like the lineage record's, the sources are advisory: a process
+running as the same user can arrange an observed link, and no gate grants or
+refuses anything on a source.
+
+niwa reads one file for the name, the session mapping keyed by the parent's
+`session_id`, and keeps the name only when that mapping was written by a
+dispatch, for that session id, for the parent's `dispatch_id`, with a name
+of the shape dispatch forwards (the check
 `niwa list` applies: `^[a-z0-9](?:[a-z0-9_]{0,38}[a-z0-9])?-[0-9a-f]{8}$`).
 Any other outcome (an id of another shape, a missing or unreadable mapping,
 a hook's mapping, one for another dispatch, a name of another shape) leaves
-out the name and the flag, keeps the ids, and never fails the lookup. A root
-dispatcher has no dispatch id, so it never carries a name.
+out the name and the flag, keeps the ids, and never fails the lookup. A
+parent with no dispatch id never carries a name.
 
 These are delivery facts: they say where a step or a review can go, never
 who may settle or review it. A router reads them with each point:
@@ -1319,11 +1347,30 @@ niwa_settles() {
   printf '%s\n' "$out" | grep -qx 'decider=session' || return 1
   printf '%s\n' "$out" | grep -qx 'record=present'
 }
+
+# niwa_parent_observed <absolute-dir> <session-id>: returns 0 only when the
+# session is bound and niwa observed both of its parent ids. An absent or
+# unknown source is not observed. A delivery fact: it grants nothing.
+niwa_parent_observed() {
+  local out
+  out=$(niwa_lookup check --json --session "$2" -C "$1") || return 1
+  printf '%s' "$out" | jq -e '
+    .schema == "niwa.authority.check/v1" and .state == "bound"
+    and (.parent.session_id | type) == "string"
+    and .parent.session_source == "observed"
+    and (.parent.dispatch_id | type) == "string"
+    and .parent.dispatch_source == "observed"' >/dev/null 2>&1
+}
 ```
 
 They're functions that return, never ones that exit. Pasted into a gate
 hook, an `exit 1` is a non-blocking hook error, and it would throw away a
 deny the gate had already reached.
+
+`niwa_parent_observed` is how a reader takes a parent's sources, not a check
+on the grant. A router or a review rule can use it to tell an observed
+dispatcher from a handed one; a gate never lets it widen or narrow a verdict,
+since the held rule and the settle rule above don't read `parent` at all.
 
 ## Writing a gate that honours the grant
 

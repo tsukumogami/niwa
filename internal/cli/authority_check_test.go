@@ -678,7 +678,7 @@ func TestCheckNamesARootDispatcher(t *testing.T) {
 		t.Errorf("a root dispatcher's parent = %s, want %s", got, want)
 	}
 	r := runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst).mustSucceed(t)
-	if !hasLine(r.stdout, "dispatcher: session "+parentSession) {
+	if !hasLine(r.stdout, "dispatcher: session "+parentSession+" (no source, not observed)") {
 		t.Errorf("no dispatcher line naming the session id:\n%s", r.stdout)
 	}
 }
@@ -715,7 +715,7 @@ func TestCheckNamesTheDispatcherSession(t *testing.T) {
 				"level: autonomous from workspace\n" +
 				"dispatch: allowed from root-share\n" +
 				"tool servers: none from root-share\n" +
-				"dispatcher: session " + parentName + "\n"
+				"dispatcher: session " + parentName + " (no source, not observed)\n"
 			if r.stdout != want {
 				t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
 			}
@@ -773,10 +773,124 @@ func TestCheckDispatcherNameGuards(t *testing.T) {
 				t.Errorf("parent = %s\nwant     %s", got, want)
 			}
 			r := runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst).mustSucceed(t)
-			if !hasLine(r.stdout, "dispatcher: session "+parentSession) {
+			if !hasLine(r.stdout, "dispatcher: session "+parentSession+" (no source, not observed)") {
 				t.Errorf("the dispatcher line doesn't fall back to the session id:\n%s", r.stdout)
 			}
 		})
+	}
+}
+
+// boundEntry writes the lineage entry of the bound dispatch, showDispatchA,
+// with the given parent links.
+func boundEntry(t *testing.T, root string, session, dispatch lineage.Link) {
+	t.Helper()
+	entry := lineage.Entry{
+		DispatchID:     showDispatchA,
+		Instance:       "ws-1",
+		Agent:          "claude",
+		Origin:         lineage.OriginDispatch,
+		WrittenAt:      "2026-10-23T10:05:00Z",
+		ParentSession:  session,
+		ParentDispatch: dispatch,
+		Principal:      lineage.Principal{Source: lineage.SourceNone, Trust: lineage.TrustNone},
+	}
+	if err := workspace.CreateLineageEntry(root, entry); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestCheckParentCarriesTheLinkSources: each id in the parent comes from the
+// bound dispatch's lineage entry with the source its link recorded, a link
+// with no id adds no member, and the record's own parent ids and its
+// cwd/anchor/none source never reach the parent while the entry reads.
+func TestCheckParentCarriesTheLinkSources(t *testing.T) {
+	none := lineage.Link{Source: lineage.SourceNone}
+	for _, tc := range []struct {
+		name string
+		// recDispatch is the record's parent dispatch id, its source cwd; the
+		// record's parent session is recSession.
+		recDispatch, recSession string
+		session, dispatch       lineage.Link
+		want                    string
+	}{
+		{"observed", showDispatchB, parentSession,
+			lineage.Link{ID: parentSession, Source: lineage.SourceObserved}, lineage.Link{ID: showDispatchB, Source: lineage.SourceObserved},
+			`{"dispatch_id":"` + showDispatchB + `","dispatch_source":"observed","session_id":"` + parentSession + `","session_source":"observed"}`},
+		{"handed session, none dispatch", "", parentSession,
+			lineage.Link{ID: parentSession, Source: lineage.SourceHanded}, none,
+			`{"session_id":"` + parentSession + `","session_source":"handed"}`},
+		{"unverified session", showDispatchB, parentSession,
+			lineage.Link{ID: parentSession, Source: lineage.SourceUnverified, MappedSessionID: showSessionB}, lineage.Link{ID: showDispatchB, Source: lineage.SourceObserved},
+			`{"dispatch_id":"` + showDispatchB + `","dispatch_source":"observed","session_id":"` + parentSession + `","session_source":"unverified"}`},
+		{"a mapped dispatch the record doesn't link", "", parentSession,
+			lineage.Link{ID: parentSession, Source: lineage.SourceHanded}, lineage.Link{ID: showDispatchB, Source: lineage.SourceMapped},
+			`{"dispatch_id":"` + showDispatchB + `","dispatch_source":"mapped","session_id":"` + parentSession + `","session_source":"handed"}`},
+		{"a stripped session adds nothing beside its dispatch", showDispatchB, "",
+			lineage.Link{Source: lineage.SourceStripped}, lineage.Link{ID: showDispatchB, Source: lineage.SourceObserved},
+			`{"dispatch_id":"` + showDispatchB + `","dispatch_source":"observed"}`},
+		{"a stripped session and no dispatch is no parent", "", "",
+			lineage.Link{Source: lineage.SourceStripped}, none, ``},
+		{"none links are no parent", "", "", none, none, ``},
+		{"none links never take the record's ids", showDispatchB, parentSession, none, none, ``},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newShowWorkspace(t, checkPolicy)
+			inst := w.instance(t, "ws-1")
+			rec := showRecord(showDispatchA, authority.Autonomous, authority.LayerWorkspace, authority.MergePR)
+			rec.ParentSessionID = tc.recSession
+			if tc.recDispatch != "" {
+				rec.ParentDispatchID, rec.ParentDispatchSource = tc.recDispatch, authority.ParentSourceCwd
+			}
+			writeShowRecord(t, inst, rec)
+			checkMapping(t, w.root, showSessionA, inst, "dispatch", showDispatchA)
+			boundEntry(t, w.root, tc.session, tc.dispatch)
+			got := checkParentJSON(t, inst)
+			if got != tc.want {
+				t.Errorf("parent = %s\nwant     %s", got, tc.want)
+			}
+			for _, recordWord := range []string{`"cwd"`, `"anchor"`} {
+				if strings.Contains(got, recordWord) {
+					t.Errorf("the parent carries the record's source %s: %s", recordWord, got)
+				}
+			}
+		})
+	}
+}
+
+// TestCheckParentWithNoEntryHasNoSource: with no readable lineage entry for
+// the bound dispatch the ids are the record's and carry no source, which the
+// plain answer prints as not observed.
+func TestCheckParentWithNoEntryHasNoSource(t *testing.T) {
+	w, inst := parentWorkspace(t, authority.Autonomous, showDispatchB)
+	want := `{"dispatch_id":"` + showDispatchB + `","session_id":"` + parentSession + `"}`
+	if got := checkParentJSON(t, inst); got != want {
+		t.Errorf("parent = %s\nwant     %s", got, want)
+	}
+	writeShowFile(t, filepath.Join(workspace.LineageDir(w.root), showDispatchA+".json"), "{broken", 0o600)
+	if got := checkParentJSON(t, inst); got != want {
+		t.Errorf("with an unreadable entry, parent = %s\nwant     %s", got, want)
+	}
+	r := runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst).mustSucceed(t)
+	if !hasLine(r.stdout, "dispatcher: session "+parentSession+" (no source, not observed)") {
+		t.Errorf("no dispatcher line reading the absent source as not observed:\n%s", r.stdout)
+	}
+}
+
+// TestCheckParentNamesTheLinkedDispatcher: the name check follows the ids the
+// parent carries, so a mapped dispatch the record doesn't link still gets its
+// dispatcher's name, and the plain line names the session's source.
+func TestCheckParentNamesTheLinkedDispatcher(t *testing.T) {
+	w, inst := parentWorkspace(t, authority.Autonomous, "")
+	boundEntry(t, w.root, lineage.Link{ID: parentSession, Source: lineage.SourceHanded}, lineage.Link{ID: showDispatchB, Source: lineage.SourceMapped})
+	dispatcherMapping(t, w.root, workspace.MappingOriginDispatch, showDispatchB, parentName, true)
+	want := `{"dispatch_id":"` + showDispatchB + `","dispatch_source":"mapped","session_id":"` + parentSession +
+		`","session_source":"handed","session_name":"` + parentName + `","accepts_session_messages":true}`
+	if got := checkParentJSON(t, inst); got != want {
+		t.Errorf("parent = %s\nwant     %s", got, want)
+	}
+	r := runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst).mustSucceed(t)
+	if !hasLine(r.stdout, "dispatcher: session "+parentName+" (handed, not observed)") {
+		t.Errorf("no dispatcher line with the session's source:\n%s", r.stdout)
 	}
 }
 
@@ -824,15 +938,35 @@ func gateReading(t *testing.T, out string) string {
 // TestCheckDeliveryFactsNeverWiden holds the delivery facts to what they are:
 // routing facts, never permits. At every level, and for every parent shape
 // (none, a root dispatcher, a dispatcher with no usable mapping, a named one
-// accepting messages and one not), the answer differs from the same record's
-// with no parent only by the parent member and the dispatcher line, and a
-// gate-shaped reader reads the same verdict from each.
+// accepting messages and one not, and links whose lineage entry marks them
+// observed, handed, mapped, unverified or stripped), the answer differs from
+// the same record's with no parent only by the parent member and the
+// dispatcher line, and a gate-shaped reader reads the same verdict from each.
+// A link's source is reported and never changes the state, the grant, the
+// level or any point.
 func TestCheckDeliveryFactsNeverWiden(t *testing.T) {
 	shapes := []struct {
 		name           string
 		parentDispatch string
 		mapping        func(t *testing.T, root string)
 	}{
+		{"observed links", showDispatchB, func(t *testing.T, root string) {
+			boundEntry(t, root, lineage.Link{ID: parentSession, Source: lineage.SourceObserved}, lineage.Link{ID: showDispatchB, Source: lineage.SourceObserved})
+		}},
+		{"handed session", "", func(t *testing.T, root string) {
+			boundEntry(t, root, lineage.Link{ID: parentSession, Source: lineage.SourceHanded}, lineage.Link{Source: lineage.SourceNone})
+		}},
+		{"mapped dispatch, named", "", func(t *testing.T, root string) {
+			boundEntry(t, root, lineage.Link{ID: parentSession, Source: lineage.SourceHanded}, lineage.Link{ID: showDispatchB, Source: lineage.SourceMapped})
+			dispatcherMapping(t, root, workspace.MappingOriginDispatch, showDispatchB, parentName, true)
+		}},
+		{"unverified session", showDispatchB, func(t *testing.T, root string) {
+			boundEntry(t, root, lineage.Link{ID: parentSession, Source: lineage.SourceUnverified, MappedSessionID: showSessionB},
+				lineage.Link{ID: showDispatchB, Source: lineage.SourceObserved})
+		}},
+		{"stripped session", showDispatchB, func(t *testing.T, root string) {
+			boundEntry(t, root, lineage.Link{Source: lineage.SourceStripped}, lineage.Link{ID: showDispatchB, Source: lineage.SourceObserved})
+		}},
 		{"root dispatcher", "", func(t *testing.T, root string) {}},
 		{"no usable mapping", showDispatchB, func(t *testing.T, root string) {
 			dispatcherMapping(t, root, "hook", showDispatchB, parentName, true)
@@ -859,9 +993,14 @@ func TestCheckDeliveryFactsNeverWiden(t *testing.T) {
 				withJSON := runAuthorityCmd(t, inst, args(inst, true)...).mustSucceed(t).stdout
 				withText := runAuthorityCmd(t, inst, args(inst, false)...).mustSucceed(t).stdout
 
-				writeShowRecord(t, inst, showRecord(showDispatchA, level, authority.LayerWorkspace, authority.MergePR))
-				noneJSON := runAuthorityCmd(t, inst, args(inst, true)...).mustSucceed(t).stdout
-				noneText := runAuthorityCmd(t, inst, args(inst, false)...).mustSucceed(t).stdout
+				// The same record with no parent, in a workspace with no
+				// lineage entry, so nothing links a parent at all.
+				bare := newShowWorkspace(t, checkPolicy)
+				bareInst := bare.instance(t, "ws-1")
+				writeShowRecord(t, bareInst, showRecord(showDispatchA, level, authority.LayerWorkspace, authority.MergePR))
+				checkMapping(t, bare.root, showSessionA, bareInst, "dispatch", showDispatchA)
+				noneJSON := runAuthorityCmd(t, bareInst, args(bareInst, true)...).mustSucceed(t).stdout
+				noneText := runAuthorityCmd(t, bareInst, args(bareInst, false)...).mustSucceed(t).stdout
 
 				var with, none map[string]any
 				if err := json.Unmarshal([]byte(withJSON), &with); err != nil {
