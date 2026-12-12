@@ -313,8 +313,9 @@ starts, runs, records and exits exactly as it does today.
 
 ### Overview
 
-All of the change sits in `internal/observe`, a new leaf package for the
-ntfy sender, and `internal/cli` for the commands and wiring. The pass gains
+The change sits in `internal/observe`, a new leaf package
+`internal/observe/ntfy` for the sender, `internal/cli` for the commands and
+wiring, and the watcher's launch environment. The pass gains
 two things: unwatched entries before classification, and a send step after
 the record is written. Nothing in the decide step, the acting path or the
 summary changes.
@@ -322,51 +323,67 @@ summary changes.
 ### Components
 
 - **Route file** (`~/.niwa/observer/watched/alert-route`, 0600, owned by the
-  user). JSON with `schema`, `kind` (`ntfy`), `url`, optional `token`,
+  user, in the watched directory niwa creates 0700). JSON with `schema`,
+  `kind` (`ntfy`), `url` (must be `https`), optional `token`,
   `withhold_text` and `priority`. Written by `alert set`, removed by `alert
   remove`, read at each send with the same strict checks as other private
   files (regular file, not a symlink, owned by the user, no group or other
   access, size bound).
 - **`HasMarkers`** (`lifecycle.go`). Counts the route file's name as well as
-  markers, in the same directory read.
+  markers, in the same directory read. The name only decides whether the
+  watcher runs; the file's content is trusted only after the strict read.
 - **Unwatched entries** (`watcher.go`, `Pass`). When the route file is
   present, the listing is read even with no marker, and every row with a
   live process and no marker becomes an entry with `Watched: false`.
 - **Listing rows** (`runner/listing.go`). `Row` keeps `Cwd` and `Name`.
 - **Transcript path for unwatched entries.** Built in `observe` from the
-  row's `cwd` and session id with the same rule `sessionattach` uses; a row
-  whose `cwd` isn't an absolute, clean path gets no transcript read and is
-  classed on what remains.
+  row's `cwd` and session id with the same rule `sessionattach` uses. A row
+  whose `cwd` isn't an absolute, clean path, or whose session id fails
+  `runner.BareName`, gets no transcript read and is classed on what
+  remains; the transcript is opened without following a symlink and read
+  only when owned by the user.
 - **Alert store** (`alert_store.go`). One 0600 file per session under
-  `~/.niwa/observer/alert/`, written only by the pass; a schema string and a
+  `~/.niwa/observer/alert/`, named by a session id that passed
+  `runner.BareName`, written only by the pass; a schema string and a
   size bound on read, as the unstick store has.
-- **Alert planner** (`alert.go`). A pure function from the pass's session
-  lines, the kept alert state and the time to the list of sends due and the
-  state to keep. It holds R8 to R12: first alert on the first line in a
+- **Alert planner** (`alert.go`). A pure function from the pass's entries
+  (each with its class, pending call id, and whether the listing showed a
+  live process for it), whether the pass's listing was readable (the pass
+  line's `Unreadable`), the kept alert state and the time, to the list of
+  sends due and the state to keep. It holds R8 to R12: first alert on the first line in a
   dialog class, repeats at 15-minute steps from the first accepted alert,
   clearing on any other class but can't tell or on a readable listing
   without the session, a new identity ending the old wait with no cleared
   message, and unreadable listings changing nothing.
 - **Alert text** (`alert_text.go`). Builds the title and body from the
-  label, short id, host name, kind of wait and detail; removes control
-  characters, replaces secret-shaped values, then cuts to 64 and 200
-  characters with `[cut]`; or, with `withhold_text`, only the short id, host
-  and kind. The pending call's input is read from the transcript at send
+  label, short id, host name, kind of wait and detail. The label and the
+  detail alike have control characters removed and secret-shaped values
+  replaced, then are cut to 64 and 200 characters with `[cut]`; the title
+  keeps only printable ASCII. With `withhold_text`, title and body carry
+  only the short id, host and kind, and no label. The pending call's input is read from the transcript at send
   time and dropped once the text is built.
 - **Send function** (`observe.Config.Send func(ctx, Alert) Fault`). Built by
-  cli's `observe run`. It reads the route file, picks the sender by `kind`
-  and returns `sent`, `unreachable`, `refused`, `timed out` or `credential
-  missing`.
-- **ntfy sender** (new leaf package under `internal/observe`). `net/http`
+  cli's `observe run` (`observerConfig` in `internal/cli/observe.go`, beside
+  `Unstick` and `Facts`) and shared with `alert test`. It reads the route
+  file, picks the sender by `kind` and returns success or one of the four
+  fault kinds: `unreachable`, `refused`, `timed-out`, `credential-missing`.
+- **ntfy sender** (`internal/observe/ntfy`). `net/http`
   POST with the deadline from its context, redirects refused, errors
   reduced to a fault kind before anything is logged, response body
   discarded.
+- **Watcher environment.** The watcher's launch allowlist
+  (`internal/cli/spawn_detached.go`) gains `SSL_CERT_FILE` and
+  `SSL_CERT_DIR` always, and `HTTPS_PROXY` and `NO_PROXY` when a route is
+  configured; the runner strips the proxy variables from the `claude`
+  processes it starts, so they see what they see today.
 - **Fault log**. The watcher's existing once-per-kind reporting, keyed by
   fault kind, so each kind is logged once per watcher lifetime.
-- **Commands** (`internal/cli/observe_alert.go`). `niwa observe alert set`
-  (reads the URL and optional token from standard input, refuses a missing
-  or malformed URL naming the file, warns once for a ntfy.sh topic with no
-  token, writes the file, starts the watcher), `alert test` (one send
+- **Commands** (`internal/cli/observe_alert.go`). `niwa observe alert set
+  --include-text|--withhold-text [--priority 1-5]` (reads the URL and an
+  optional token from standard input; refuses a missing, malformed or
+  non-`https` URL, and a call naming neither text flag, naming the file;
+  warns once for a ntfy.sh topic with no token; writes the file; starts the
+  watcher), `alert test` (one send
   through the same function, prints `delivered` or the fault kind), `alert
   remove`.
 
@@ -380,7 +397,7 @@ type Alert struct {
     Kind  string // "first", "repeat", "cleared", "test"
 }
 
-type Fault string // "", "unreachable", "refused", "timeout", "credential"
+type Fault string // "" (sent), "unreachable", "refused", "timed-out", "credential-missing"
 
 type Config struct {
     // ...existing fields...
@@ -409,22 +426,24 @@ type Config struct {
 The work lands as one pull request, built in this order so each step has
 its tests before the next one leans on it.
 
-### Phase 1: Listing fields and unwatched entries
+### Phase 1: Route file and lifecycle
+
+The strict route-file read, `alert set` with its flags and refusals, `alert
+remove`, and `HasMarkers` counting the route file. Tests: the restart
+check's existing cost test still passes with no route; with a route and no
+marker the watcher starts, survives the last dispatched session and exits
+after `remove`; `alert set` refuses each bad input without printing it.
+
+### Phase 2: Listing fields and unwatched entries
 
 Keep `cwd` and `name` on `runner.Row`. Add unwatched entries to `Pass`
-behind a check for the route file, with the transcript path from the row's
-working directory and `watched: false` on their lines. Tests: the same row,
-job state and transcript classed once as a marker entry and once as an
-unwatched one give the same class; a row with no live process gets no
+behind the route file from Phase 1, with the transcript path from the
+row's working directory and `watched: false` on their lines. Tests: the
+same row, job state and transcript classed once as a marker entry and once
+as an unwatched one give the same class; a row with no live process gets no
 line; summary results are unchanged with unwatched lines present; the
-decide step never sees an unwatched entry.
-
-### Phase 2: Route file and lifecycle
-
-`HasMarkers` counts the route file; `alert set`, `alert remove` and the
-strict route-file read. Tests: the restart check's existing cost test
-still passes with no route; with a route and no marker the watcher starts,
-survives the last dispatched session and exits after `remove`.
+decide step never sees an unwatched entry; a bad `cwd` or session id gets
+no transcript read.
 
 ### Phase 3: Alert store and planner
 
@@ -435,13 +454,15 @@ listing, no cleared message without an accepted alert, can't tell and
 unreadable passes, a new pending call id, and a restart in the middle of a
 wait and after a clear.
 
-### Phase 4: Alert text, sender and send step
+### Phase 4: Alert text, sender, send step and environment
 
-The text builder with its redaction and cut tests, the ntfy sender against
+The `Send` wiring in `observerConfig`, `alert test` through it, the watcher
+environment allowlist change, the text builder with its redaction and cut tests, the ntfy sender against
 a local test server (accepting, refusing, never answering, closing the
 connection), the send step's 10-second budget with 20 alerts due and a
 server that never answers, the fault-log-once tests, and a test that a
-forced network failure never puts the topic URL in the log. `alert test`
+forced network failure never puts the topic URL in the log or in the
+output of `alert set` and `alert test`. `alert test`
 reports each outcome.
 
 ### Phase 5: Guide and functional test
@@ -470,14 +491,25 @@ still choose what the person reads in an alert (a misleading command or
 question); the alert names the host and short id so the person checks the
 session itself before acting, and the alert itself grants nothing.
 
-The working directory from the listing is used only to build a transcript
-path. A value that isn't an absolute, clean path is refused, and the read
-goes through the same bounded transcript reader the watcher already uses.
+The working directory and session id from the listing are used only to
+build a transcript path and a store file name. A directory that isn't an
+absolute, clean path, or an id that fails `runner.BareName`, is refused;
+the transcript is opened without following a symlink, read only when owned
+by the user, and goes through the bounded reader the watcher already uses.
+The label is cleaned and redacted like the detail before it reaches the
+title, and the title keeps only printable ASCII.
 
 ### Permissions
 
 The watcher gains outbound HTTPS to one URL the operator chose, and only
-while the route file exists; with no route it makes no request (R16). It
+while the route file exists; with no route it makes no request (R16).
+`alert set` refuses a URL that isn't `https`, so the topic and token never
+cross the network in the clear. A private or loopback host is allowed,
+since a self-hosted server is often on the local network and the operator,
+not a session, chose it. On a host with a route the watcher honors
+`HTTPS_PROXY`; through a proxy the request is a TLS tunnel, so the proxy
+sees the ntfy host name but not the topic path, the token or the text. The
+proxy variables are kept out of the sessions the runner starts. It
 keeps running with no dispatched session on a host with a route, with the
 permissions it has today. It never stops, wakes or retasks a session niwa
 didn't dispatch: unwatched entries never reach the decide step, and that is
@@ -498,7 +530,10 @@ before logging, so a URL inside a Go error can't reach the log; a test
 forces a network failure and checks the log. Redirects are refused, so a
 server can't bounce the token elsewhere. `alert set` warns once when the
 topic is on ntfy.sh with no token, and the guide asks for a long random
-topic. niwa creates no account and no credential; the default route needs
+topic. Someone holding a leaked topic can also post forged alerts to it.
+An alert only ever asks the person to look at a session; it carries no
+link and no action, and the person acts in the session itself, where a
+forged alert finds nothing waiting. niwa creates no account and no credential; the default route needs
 none that nobody holds.
 
 ### Data leaving the host
@@ -511,7 +546,16 @@ encrypt it end to end. Redaction catches common shapes (`TOKEN=`,
 `--password`, `Authorization:`, long unbroken runs) but not every secret,
 so a command can still carry something sensitive in another shape.
 `--withhold-text` sends only the short id, the host and the kind of wait,
-and a self-hosted server keeps alerts off a third party.
+and a self-hosted server keeps alerts off a third party. `alert set`
+won't pick for the operator: it refuses unless `--include-text` or
+`--withhold-text` is named, so sending session text to a third party is
+always a choice someone made, and the guide sets out what each sends.
+
+Volume is bounded by the waits themselves: one first alert, then one
+repeat each 15 minutes per waiting session, and one cleared message. On
+ntfy.sh's free tier a host with many sessions waiting all day can reach
+the daily limit; further sends come back refused and are logged once, and
+the guide names the account or self-hosted way past it.
 
 ### Dependencies
 
@@ -524,10 +568,13 @@ discarded unread.
 
 ### Residual risk
 
-A leaked ntfy.sh topic URL exposes alert text until the operator moves to a
-new topic, and redaction misses secrets in unusual shapes. Both are
-accepted for the default and covered by `--withhold-text`, a token-protected
-topic, or self-hosting, which the guide presents up front.
+A leaked ntfy.sh topic URL exposes alert text, and lets its holder post
+forged alerts, until the operator moves to a new topic; redaction misses
+secrets in unusual shapes; ntfy.sh's free limit can silence alerts on a
+busy host; and the iOS app's delivery is weaker than Android's. Each is
+accepted for the default because the operator chooses text or no text
+explicitly, a token-protected topic or self-hosting removes the first and
+third, and the release check by hand runs on both phone systems.
 
 ## Consequences
 
@@ -554,8 +601,8 @@ topic, or self-hosting, which the guide presents up front.
   leaked ntfy.sh topic URL lets its holder read alerts.
 - ntfy.sh's free daily limit and its weaker iOS delivery can drop alerts on
   busy hosts or on iPhones.
-- A host behind an HTTPS proxy reports `unreachable` until the watcher's
-  environment allowlist carries the proxy and certificate variables.
+- The watcher's environment widens a little: certificate variables always,
+  proxy variables on hosts with a route.
 
 ### Mitigations
 
@@ -567,5 +614,6 @@ topic, or self-hosting, which the guide presents up front.
   ntfy.sh topic with no token; the guide covers tokens and self-hosting.
 - The release check is run on an iPhone as well as Android; a second route
   behind the same send function is the fallback.
-- The proxy allowlist change is named as a dependency and can land before
-  or with this work.
+- The proxy variables reach only the watcher, never the sessions the
+  runner starts, and a proxy sees only the ntfy host name, not the topic
+  path, since the request is HTTPS.
