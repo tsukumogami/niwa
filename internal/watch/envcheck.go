@@ -320,7 +320,10 @@ func CheckBinary(b ScheduleBinary, path string, uid int) error {
 	if err != nil {
 		return &EnvValueError{Name: b.Name, Reason: fmt.Sprintf("at %s can't be resolved: %v", path, unwrapPathError(err))}
 	}
-	if b.RealPath != "" && real != b.RealPath {
+	if b.RealPath == "" {
+		return &EnvValueError{Name: b.Name, Reason: "has no recorded real path to check against"}
+	}
+	if real != b.RealPath {
 		return &EnvValueError{Name: b.Name, Reason: fmt.Sprintf("now resolves to %s, not %s as installed", real, b.RealPath)}
 	}
 	if err := checkOwnerMode(real, uid); err != nil {

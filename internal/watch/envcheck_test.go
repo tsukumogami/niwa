@@ -242,3 +242,17 @@ func TestCheckBinary(t *testing.T) {
 		t.Error("a missing binary passed")
 	}
 }
+
+// TestCheckBinary_NeedsARecordedRealPath: an entry with no real path fails
+// instead of passing unchecked.
+func TestCheckBinary_NeedsARecordedRealPath(t *testing.T) {
+	dir := privateDir(t)
+	bin := filepath.Join(dir, "gh")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	err := CheckBinary(ScheduleBinary{Name: "gh", Path: bin}, bin, os.Getuid())
+	if err == nil || !strings.Contains(err.Error(), "no recorded real path") {
+		t.Errorf("an entry with no real path: %v", err)
+	}
+}

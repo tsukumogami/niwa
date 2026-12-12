@@ -261,10 +261,12 @@ func applyCronEnv(cmd *cobra.Command, rec *watch.ScheduleRecord, root string) er
 var errClaudeNotRunning = errors.New("claude code is not running")
 
 // preflight runs the scheduled pass's checks in order and names the first
-// thing missing: the binaries resolve, a token is reachable, CLAUDE_CONFIG_DIR
-// matches the captured one, the binaries' real paths, owners and modes, the
-// sandbox posture and check, and last whether Claude Code is running. It
-// returns the GitHub token it resolved, which the pass body then uses.
+// thing missing: the binaries resolve, their real paths, owners and modes
+// match what install recorded, a token is reachable, CLAUDE_CONFIG_DIR matches
+// the captured one, the sandbox posture and check, and last whether Claude
+// Code is running. The binary checks come before the token because getting
+// the token runs gh, and no binary runs before it is checked. It returns the
+// GitHub token it resolved, which the pass body then uses.
 func (p *scheduledPass) preflight(rec *watch.ScheduleRecord) (string, error) {
 	ctx := p.cmd.Context()
 	uid := scheduledUID()
@@ -278,6 +280,18 @@ func (p *scheduledPass) preflight(rec *watch.ScheduleRecord) (string, error) {
 		paths[name] = path
 	}
 
+	// Every binary the pass runs is checked against its install entry before
+	// any of them runs: one with no entry is refused, not run unchecked.
+	for _, name := range scheduledBinaries {
+		b, ok := recordedBinary(rec, name)
+		if !ok {
+			return "", fmt.Errorf("niwa watch: the schedule records no %s binary to check; run `niwa watch schedule install` again", name)
+		}
+		if err := watch.CheckBinary(b, paths[name], uid); err != nil {
+			return "", fmt.Errorf("niwa watch: %v; run `niwa watch schedule install` again once it is fixed", err)
+		}
+	}
+
 	token, err := preflightToken(ctx, paths["gh"])
 	if err != nil {
 		return "", err
@@ -285,16 +299,6 @@ func (p *scheduledPass) preflight(rec *watch.ScheduleRecord) (string, error) {
 
 	if got, want := os.Getenv("CLAUDE_CONFIG_DIR"), rec.ClaudeConfigDir; !sameConfigDir(got, want) {
 		return "", fmt.Errorf("niwa watch: CLAUDE_CONFIG_DIR is %q, but the schedule was installed with %q; run `niwa watch schedule install` again from a shell with the right one", got, want)
-	}
-
-	for _, b := range rec.Binaries {
-		path, ok := paths[b.Name]
-		if !ok {
-			continue
-		}
-		if err := watch.CheckBinary(b, path, uid); err != nil {
-			return "", fmt.Errorf("niwa watch: %v; run `niwa watch schedule install` again once it is fixed", err)
-		}
 	}
 
 	gc, err := config.LoadGlobalConfig()
@@ -320,6 +324,16 @@ func (p *scheduledPass) preflight(rec *watch.ScheduleRecord) (string, error) {
 		return "", errClaudeNotRunning
 	}
 	return token, nil
+}
+
+// recordedBinary is the install record's entry for name.
+func recordedBinary(rec *watch.ScheduleRecord, name string) (watch.ScheduleBinary, bool) {
+	for _, b := range rec.Binaries {
+		if b.Name == name {
+			return b, true
+		}
+	}
+	return watch.ScheduleBinary{}, false
 }
 
 // resolveBinary finds name as the pass will run it: niwa at the path the unit

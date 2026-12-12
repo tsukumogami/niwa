@@ -774,3 +774,47 @@ func TestScheduledPass_StagesNoMoreThanTheCap(t *testing.T) {
 		t.Errorf("outcome record = %+v", st)
 	}
 }
+
+// TestScheduledPass_UncheckedGHNeverRuns: a gh that fails its binary check is
+// refused before the token step runs it, and a gh the record holds no entry
+// for is refused rather than run unchecked.
+func TestScheduledPass_UncheckedGHNeverRuns(t *testing.T) {
+	ghRan := func(e *schedEnv) bool {
+		_, err := os.Stat(filepath.Join(e.bin, "gh-env"))
+		return err == nil
+	}
+	t.Run("writable", func(t *testing.T) {
+		e := newSchedEnv(t, "")
+		noGitHub(t)
+		e.save(t)
+		t.Setenv("GITHUB_TOKEN", "")
+		t.Setenv("GH_TOKEN", "")
+		if err := os.Chmod(filepath.Join(e.bin, "gh"), 0o777); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := e.pass()
+		e.assertPreflightFailed(t, err, "group- or world-writable")
+		if ghRan(e) {
+			t.Error("the preflight ran a gh that failed its binary check")
+		}
+	})
+	t.Run("no entry", func(t *testing.T) {
+		e := newSchedEnv(t, "")
+		noGitHub(t)
+		var kept []watch.ScheduleBinary
+		for _, b := range e.rec.Binaries {
+			if b.Name != "gh" {
+				kept = append(kept, b)
+			}
+		}
+		e.rec.Binaries = kept
+		e.save(t)
+		t.Setenv("GITHUB_TOKEN", "")
+		t.Setenv("GH_TOKEN", "")
+		_, _, err := e.pass()
+		e.assertPreflightFailed(t, err, "records no gh binary")
+		if ghRan(e) {
+			t.Error("the preflight ran a gh the record holds no entry for")
+		}
+	})
+}
