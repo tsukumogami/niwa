@@ -416,7 +416,10 @@ it. The first four criteria are the feature's evidence, one each.
   on the two passes after, and no due notice for it remains. With the
   runner's session listing made unreadable instead, the same session is
   not reported "holder gone": its wake is deferred, its notice stays, and
-  once the listing reads again a live session is woken as normal.
+  once the listing reads again a live session is woken as normal. A
+  dispatched session that goes away while its question's time condition
+  is still in the future is reported "holder gone" on the first pass
+  after that time, not before.
 - [ ] **AC14 (several questions, one wake).** A session raises two
   questions with the same time condition. The pass that finds them due
   wakes the session once, with a prompt naming both identities, and two

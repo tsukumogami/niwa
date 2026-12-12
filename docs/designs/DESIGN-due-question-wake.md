@@ -276,9 +276,15 @@ session holds any open question with a due condition, so a finished
 session waiting on a condition months away keeps its marker. The pass
 checks runner liveness for every covered dispatched session, with or
 without a live marker. A covered dispatched session the runner no
-longer lists is the holder-gone case whatever its marker says: the pass names its due questions
-`holder-gone` once (through `reported/`), removes its notices, and stamps
-`held/` with `holds_due: false`, which ends both its coverage and the
+longer lists is the holder-gone case whatever its marker says. The pass
+keeps reading the conditions of a gone holder's open questions with a due
+condition, wakes nothing, and names each one `holder-gone` once (through
+`reported/`) on the pass that finds it due; it removes the session's
+notices. The stamp stays `holds_due: true` while any open question with a
+due condition has no `reported/` record, so a session that went away
+before its condition was met is still covered when the condition comes
+due later. Once every such question is reported or closed, the pass
+stamps `holds_due: false`, which ends both its coverage and the
 observer's reason to keep it watched. Because those effects aren't undone,
 "no longer lists" means a positive reading only: the jobs directory read
 succeeded and holds no entry for the session (`jobEntryGone`'s rule, not
@@ -521,8 +527,8 @@ flag and a carry-on rule to shirabe. Nothing new runs between passes.
   from the filtered PATH is the `koto-absent` case, never a failed pass),
   calls the due step after staging and
   continuation (only in `runScheduledWatchOnce`, under the pass lock; a
-  hand-run `niwa watch --once` without `--scheduled` takes no lock and
-  runs no due step), applies the deferral list to review sessions, and writes
+  hand-run `niwa watch --once` without `--scheduled` takes the lock but
+  carries no GitHub token and runs no due step), applies the deferral list to review sessions, and writes
   the due block of `watch-status.json`.
 - **Review continuation (`internal/cli/watch_continue.go`).** A due prompt
   variant; claims, the ledger entry and the confirm around delivery.
@@ -714,7 +720,9 @@ and the deferral words in the closed set under Phase 2b.
    checks runner liveness (a session the runner no longer lists is
    holder-gone, step 5) and writes `held/<sid>.json` with `holds_due`
    true when any open question has a due condition and false otherwise,
-   whether or not anything has come due.
+   whether or not anything has come due. For a gone holder, a question
+   that already has a `reported/` record doesn't count, so the stamp goes
+   false once every question has been reported or closed.
 3. For each, it skips a question with a `woken/` record, reads the
    condition, and records unreadable, can't-be-met or not-due results in
    the pass status (a can't-be-met result only when the question has no
