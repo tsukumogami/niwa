@@ -99,7 +99,10 @@ Terms used below. A **pass** is one run of the watcher over the runner's
 listing; passes start every 2 minutes. A **route** is the configured way
 alerts leave the host. A **wait** is one stretch of time a session spends in
 one of the two dialog classes on one prompt or question; R12 says when one
-wait ends and another starts.
+wait ends and another starts. An alert or message is **sent** when the route
+accepts it; one the route didn't accept counts as not sent, so "first alert",
+"latest alert" and "at least one alert was sent" below count only accepted
+ones, and an unaccepted one is tried again under R18.
 
 ### Which sessions and which waits
 
@@ -158,7 +161,8 @@ wait ends and another starts.
   value of a `KEY=value` or `--flag value` pair whose name contains `TOKEN`,
   `SECRET`, `PASSWORD`, `PASSWD` or `KEY` (any case), any `Authorization:`
   header value, and any unbroken run of 32 or more letters, digits, `-`, `_`,
-  `+`, `/` or `=` is replaced with `[redacted]`. A route setting withholds the
+  `+`, `/` or `=` is replaced with `[redacted]`; this replacement runs on the
+  whole text before it is cut. A route setting withholds the
   session's text altogether, so an alert carries only the first 8
   characters of the session id, the host's name and the kind of wait. None of this text is written to the
   watcher's record or log.
