@@ -116,6 +116,13 @@ func TestBypass_APersonsTurnPastTheReadDoesNotKeep(t *testing.T) {
 	var b strings.Builder
 	b.WriteString(transcriptTurn(start.Format(time.RFC3339Nano), "human", "say hello"))
 	b.WriteString(transcriptTurn(start.Add(time.Second).Format(time.RFC3339Nano), "human", "the only reply a person typed"))
+
+	// The control: the same turns in a short transcript do keep.
+	writeBypassTranscript(t, f.inst, b.String())
+	if short, read := unitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, time.Now()); !read || len(short) != 1 || short[0].Activity.IsZero() {
+		t.Fatalf("control: facts %+v read %v; want the turn seen in a short transcript", short, read)
+	}
+
 	filler := transcriptTurn(start.Add(time.Minute).Format(time.RFC3339Nano), "task_notification", strings.Repeat("x", 4096))
 	for int64(b.Len()) <= activity.MaxRead+int64(len(filler)) {
 		b.WriteString(filler)

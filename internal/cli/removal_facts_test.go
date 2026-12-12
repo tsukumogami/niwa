@@ -218,30 +218,49 @@ func TestRemovalActivityKeepsOnlyAKnownTime(t *testing.T) {
 	}
 }
 
-// factReaderCallers is every function outside the readers themselves that
-// may call a session fact reader, and why. Only unitSessionFacts feeds the
-// removal rule; every other caller shows or uses the facts without removing
-// anything. A new caller has to be added here on purpose, which is the point:
-// destroy and reset must never start reading the facts that keep a unit.
-var factReaderCallers = map[string]string{
-	"removal_facts.go:unitSessionFacts":     "the removal rule's facts for the pass and the cleanups",
-	"session_facts.go:buildSessionFacts":    "the facts document niwa session facts prints",
-	"session_facts.go:sessionFactsCommand":  "niwa session facts",
-	"sessions_cmd.go:listWorkspaceSessions": "niwa sessions rows",
-	"observe.go:observerFacts":              "the observer's per-session record",
-	"stop.go:stopCommand":                   "niwa stop reports a wait record it leaves in place",
-	"resume.go:runResume":                   "niwa resume reports a wait record",
-}
-
+// factReaders are the functions that read a session's facts, and the ones
+// that turn those facts into a keep: a caller of any of them can keep a unit
+// for its sessions or show what would. Destroy and reset must reach none of
+// them, so every use outside the reader itself is listed below.
 var factReaders = map[string]bool{
-	"sessionModeFact":   true,
-	"sessionHold":       true,
-	"sessionActivity":   true,
-	"buildSessionFacts": true,
+	"sessionModeFact":      true,
+	"sessionHold":          true,
+	"sessionActivity":      true,
+	"buildSessionFacts":    true,
+	"unitSessionFacts":     true,
+	"unitSessionFactsFunc": true,
+	"keptByRule":           true,
 }
 
-// Every non-test function in the package that calls a session fact reader
-// is on the list above, and every entry on the list still calls one.
+// factReaderUses is every use of a fact reader outside the reader itself,
+// as "file:user:reader", and why. A package-level declaration is its own
+// user. A new use has to be added here on purpose, which is the point:
+// destroy and reset must never start reading the facts that keep a unit.
+var factReaderUses = map[string]string{
+	"removal_facts.go:unitSessionFacts:sessionModeFact":      "the removal rule's facts for the pass and the cleanups",
+	"removal_facts.go:unitSessionFacts:sessionHold":          "the removal rule's facts for the pass and the cleanups",
+	"removal_facts.go:unitSessionFacts:sessionActivity":      "the removal rule's facts for the pass and the cleanups",
+	"removal_facts.go:unitSessionFactsFunc:unitSessionFacts": "the seam a test uses to cut the facts read short",
+	"pass_act.go:takeUnit:unitSessionFactsFunc":              "the reap pass judges each unit with its sessions' facts",
+	"rollback_rule.go:keptByRule:unitSessionFactsFunc":       "the cleanups judge a unit with its sessions' facts",
+	"dispatch.go:runDispatch:keptByRule":                     "a failed dispatch's rollback keeps a unit in use",
+	"watch.go:discardStagedRecord:keptByRule":                "a watch discard keeps a unit in use",
+	"watch.go:stageReview:keptByRule":                        "a watch stage that fails keeps a unit in use",
+	"session_facts.go:buildSessionFacts:sessionModeFact":     "the facts document niwa session facts prints",
+	"session_facts.go:buildSessionFacts:sessionHold":         "the facts document niwa session facts prints",
+	"session_facts.go:buildSessionFacts:sessionActivity":     "the facts document niwa session facts prints",
+	"session_facts.go:sessionFactsCommand:buildSessionFacts": "niwa session facts",
+	"sessions_cmd.go:listWorkspaceSessions:sessionHold":      "niwa sessions rows",
+	"sessions_cmd.go:listWorkspaceSessions:sessionModeFact":  "niwa sessions rows",
+	"sessions_cmd.go:listWorkspaceSessions:sessionActivity":  "niwa sessions rows",
+	"observe.go:observerFacts:buildSessionFacts":             "the observer's per-session record",
+	"stop.go:stopCommand:sessionHold":                        "niwa stop reports a wait record it leaves in place",
+	"resume.go:runResume:sessionHold":                        "niwa resume reports a wait record",
+}
+
+// Every use of a fact reader in the package's non-test code, in a function
+// body or a package-level declaration, is on the list above, and every
+// entry on the list is still used.
 func TestSessionFactReadersHaveOnlyKnownCallers(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
@@ -249,6 +268,20 @@ func TestSessionFactReadersHaveOnlyKnownCallers(t *testing.T) {
 	}
 	fset := token.NewFileSet()
 	seen := map[string]bool{}
+	check := func(file, user string, node ast.Node) {
+		ast.Inspect(node, func(n ast.Node) bool {
+			id, ok := n.(*ast.Ident)
+			if !ok || !factReaders[id.Name] || id.Name == user {
+				return true
+			}
+			key := file + ":" + user + ":" + id.Name
+			if _, ok := factReaderUses[key]; !ok {
+				t.Errorf("%s uses %s, which reads the session facts that keep a unit, and isn't on factReaderUses; destroy and reset must never read them", file+":"+user, id.Name)
+			}
+			seen[key] = true
+			return true
+		})
+	}
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
 			continue
@@ -258,27 +291,29 @@ func TestSessionFactReadersHaveOnlyKnownCallers(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, decl := range f.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil {
-				continue
+			switch d := decl.(type) {
+			case *ast.FuncDecl:
+				if d.Body != nil {
+					check(name, d.Name.Name, d.Body)
+				}
+			case *ast.GenDecl:
+				for _, spec := range d.Specs {
+					vs, ok := spec.(*ast.ValueSpec)
+					if !ok {
+						continue
+					}
+					for i, n := range vs.Names {
+						if i < len(vs.Values) {
+							check(name, n.Name, vs.Values[i])
+						}
+					}
+				}
 			}
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				id, ok := n.(*ast.Ident)
-				if !ok || !factReaders[id.Name] || id.Name == fn.Name.Name {
-					return true
-				}
-				key := name + ":" + fn.Name.Name
-				if _, ok := factReaderCallers[key]; !ok {
-					t.Errorf("%s uses %s, a session fact reader, and isn't on factReaderCallers; destroy and reset must never read the facts that keep a unit", key, id.Name)
-				}
-				seen[key] = true
-				return true
-			})
 		}
 	}
-	for key := range factReaderCallers {
+	for key := range factReaderUses {
 		if !seen[key] {
-			t.Errorf("factReaderCallers lists %s, which no longer calls a session fact reader", key)
+			t.Errorf("factReaderUses lists %s, which is no longer used", key)
 		}
 	}
 }
