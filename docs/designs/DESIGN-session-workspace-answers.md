@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Accepted
+status: Planned
 problem: |
   The session watcher's decision table reads three facts that only niwa
   keeps (mode, wait record, last person activity). A workspace whose own tools
@@ -38,7 +38,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Accepted
+Planned
 
 ## Context and Problem Statement
 
