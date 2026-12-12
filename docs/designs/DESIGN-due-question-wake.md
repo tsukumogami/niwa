@@ -248,8 +248,13 @@ Key assumptions:
   hold an `orphan-return` and a `due-wake` entry side by side, with the
   64-entry cap counting identities; and the `question-owner` request
   can carry an `open` list that the answer echoes back filtered (Decision
-  5). If #786 doesn't take them, the observer half of this design comes
-  back for review rather than working around them.
+  5); a due-only ask for a live parent sends empty `ParentFacts` and a
+  zero `goneSince`, which the owner command reads as "not an orphan
+  return". One ask of #740: its CLI commands take `unstick/<sid>.lock`,
+  not the retask core, since `observerDueWake` already holds that lock
+  around its core call and a second `flock` on a new descriptor would
+  block on it. If #786 or #740 doesn't take them, the observer half of
+  this design comes back for review rather than working around them.
 
 #### Chosen: A due store for the scheduled pass, #786's record for the observer, and marker retention while covered
 
@@ -356,8 +361,9 @@ and what a restart does with a lost act):
   `finishPending` delivers on a later pass after the due re-check (below),
   or drops with the re-check's settled word.
 - After a wake that was sent, delivered or not (main's `settleAct` test,
-  `delivered || res.Sent`, which takes in `wake-unconfirmed`,
-  `copy-started` and `copy-left`), the pass that drains the act's outcome
+  `delivered || res.Sent`, which takes in every state in main's
+  `retaskWakeSent`: `wake-unconfirmed`, `copy-started`, `copy-left` and
+  `woke-with-drift`), the pass that drains the act's outcome
   writes each identity to `told` with kind `due-wake`. This is the first
   difference: #786 writes `orphan-return` entries only after a confirmed
   or delivered send, while the due path writes on any sent result, so a
@@ -825,8 +831,12 @@ applies the lost-act rule (Decision 2) from the file, and a rebuilt
 finished with the dialog prompt or hooks. That pending wake finishes the
 act already counted, not a new one: `finishPending` sends it without the
 `told` filter (its identities are in `told` because of this very act),
-after the `wake-stale` and `instanceGone` checks, the authority check and
-the `open` re-check; identities no longer open are dropped from it, and
+after the `wake-stale` and `instanceGone` checks, the armed check
+(`canAct`: armed, not ledger-latched, and an actor wired; with it false
+the branch writes `would-act` with `due-question`, keeps the pending
+wake and never calls `startAct`, so a disarmed or latched host acts on
+nothing and a restart on one never reaches a nil actor), the authority
+check and the `open` re-check; identities no longer open are dropped from it, and
 an empty list drops it with `wake-stale`. Counted once means: its
 `startAct` re-marks `InFlight` without appending to `acts`, and its
 `CheckLimits` runs over counts with this act's own `acts` entry left
@@ -861,8 +871,11 @@ builds a `retaskCaller` with:
   new point, `observe-due-wake`, then `DueDeferral` over facts read again
   for the dispatched kind, then the due re-check below. The hooks have no
   pass class, so they take the dialog fact from the core's
-  `workerSnapshot` (`s.State == liveWaiting` gives `waiting-on-person`)
-  and the running-turn fact from `liveBusy` (`running-turn`); a prompt
+  `workerSnapshot` (`s.State == liveWaiting` gives `waiting-on-person`).
+  A running turn never reaches PreStop: the core refuses a busy worker
+  with `busy` before PreStop and again on its post-stop re-read, since
+  the due act never sets `Interrupt`, so `observerDueWake` maps retask's
+  `busy` to `leave` with `running-turn` and keeps the notices; a prompt
   that opens between the decision and the stop refuses the act in
   PreStop, before any stop or declined call. Any refusal ends
   the act with that word; a refusal in PreDeliver after the stop leaves a
@@ -1213,7 +1226,10 @@ type KeepFacts struct { Enabled, Stamped, HoldsDue bool; CheckedAt time.Time; Pr
 // the unstick state; it keeps a finished session until the act drains.
 func Keep(now time.Time, class Class, keptSince time.Time, dueActOwed bool, f KeepFacts) bool
 // Config gains DueNotices func(Marker) ([]string, error) and
-// DueKeepFacts func(Marker) (KeepFacts, error); nil means no due path.
+// DueKeepFacts func(Marker) (KeepFacts, error) and DueFacts func(Marker)
+// DueFacts (person activity, hold record, daemon state, each a Fact so an
+// unreadable read is carried; SessionFacts is unchanged); the dialog and
+// running-turn facts come from the pass class. nil means no due path.
 // The open re-check rides #786's owner seam, extended by the ask this
 // design makes of #786 with the list to check:
 //   AskOwner(m Marker, p ParentFacts, goneSince time.Time, open []string) OwnerAnswer
@@ -1614,7 +1630,10 @@ the prompt; the block names only calls the session itself had open, with
 their inputs escaped and capped, and the due path acts only on a session
 with no open call, so the block's call list is empty in practice; it can
 still appear with its fixed lost-names wording when the transcript can't
-be read, which the AC17 test covers too. The due path
+be read, which the AC17 test covers too. The worktree note names the
+session's worktree path, which holds an agent-chosen slug; the core takes
+it from validated worktree lifecycle records and shell-quotes it, as it
+does on every retask. The due path
 supplies no question, pull request or tag text and no koto session name,
 which the AC17 test checks over the whole task, with a hostile koto
 session name among its cases. Identities are validated against a closed

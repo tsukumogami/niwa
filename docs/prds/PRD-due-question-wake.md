@@ -274,7 +274,8 @@ receives. Anything in front of it comes from the session-resuming
 machinery niwa already has, not from the due feature: its own fixed
 wording about calls the session had open (their names and capped,
 escaped inputs, which the session itself made) and a note naming the
-session's own worktree path. None of the text this requirement rules out
+session's own worktree path (which can contain a name the session chose
+for its worktree). None of the text this requirement rules out
 appears anywhere in the task.
 
 **R14. Deferred, not dropped.** A wake waits for a later pass, and is not
