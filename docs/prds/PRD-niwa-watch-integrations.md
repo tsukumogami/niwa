@@ -274,7 +274,12 @@ threw it away and no later pass stages the same acceptance again.
   nothing: it doesn't push a branch, open or comment on a pull request, or
   file an issue. Publishing an accepted draft is the decider's act, outside
   the contained session, the way posting a drafted review is the
-  developer's.
+  developer's. An accepted draft stays where the session wrote it, in the
+  staged instance, and no pass removes that instance: it stays until the
+  developer removes it with `niwa destroy`. A discarded draft's instance is
+  removed by the next pass. The decision command prints the instance's path
+  with an accepted decision, so the decider knows where to take the draft
+  from.
 
 ### The decision
 
@@ -468,6 +473,12 @@ decision record in the plugin's format.
 - [ ] **AC30 [plugin].** A staged session raises exactly one question, its
   acceptance question, and every decision its workflow took before that
   point appears in the workflow's record as provisional.
+- [ ] **AC31 [plugin].** After the developer accepts one staged draft and
+  discards another, and a pass runs, the accepted draft's instance is still
+  there with the drafted document in it, at the path the decision command
+  printed, while the discarded draft's instance is gone. After the
+  developer removes the accepted instance with `niwa destroy`, the next pass
+  removes its staged record.
 
 ## Out of Scope
 

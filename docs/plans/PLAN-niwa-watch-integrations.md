@@ -99,7 +99,7 @@ The merged pull request head is matched against launch-record instances at stagi
 
 The ordered budget hand-off, deferral without recording, poll-failure isolation and the call-count limits hold across both sources.
 
-### Step 6: Cleanup removes decided and closed drafts and keeps waiting ones
+### Step 6: Cleanup removes discarded and closed drafts and keeps waiting and accepted ones
 
 Prune removes a decided record's instance and `live/` store and keeps `decided/`, leaves a draft waiting on its question alone, and cleans up one closed without an answer as it does a review.
 

@@ -466,8 +466,11 @@ decide` command.
   staged record with `kind: document`, and launches detached with
   identifiers only.
 - **Prune of document records (internal/watch/prune.go).** Extends today's
-  prune. A decided document record's instance and `live/` store are removed
-  together, and `decided/` is kept. A session waiting on its question is
+  prune. A decided record's `live/` store is removed and `decided/` is kept.
+  A discarded record's instance is removed with it. An accepted record's
+  instance is kept, because the draft the decider publishes lives there
+  (R17); prune removes that record only once the developer has removed the
+  instance with `niwa destroy`. A session waiting on its question is
   live, so prune leaves it alone. An undecided record whose session has
   ended (closed from the agent view without an answer) is cleaned up as a
   review's is: the record, the instance and the `live/` store are removed,
@@ -543,7 +546,9 @@ decide` command.
   so it isn't staged again; the refusal is printed.
 
   `accept` records outcome `accepted`, and the waiting question gets the
-  answer that releases the draft. `discard` records outcome `discarded`, and
+  answer that ends the staged workflow accepted. That answer goes into the
+  copy in `decided/`; the stopped session isn't resumed, and the draft stays
+  in the staged instance, whose path `accept` prints with the record (R17). `discard` records outcome `discarded`, and
   the
   question gets the answer that ends the draft unaccepted. Both cite the
   same record. `decide --json` prints that record. niwa never writes into a
@@ -637,7 +642,9 @@ session not yet waiting on its question (`not-waiting`).
    gave it.
 8. The developer or eligible coordinator runs `niwa watch decide`. The
    record lands in `decided/` and the staged record is marked decided. A
-   later pass prunes the session as it does a finished review.
+   later pass removes a discarded draft's instance; an accepted draft's
+   instance stays until the developer removes it, so the decider can
+   publish the draft from it.
 
 ## Implementation Approach
 
@@ -863,8 +870,9 @@ limitations state this.
 
 - Phases 1 and 2 ship without the plugin changes, and phases 3 and 4 land
   against a stub, so niwa's side is reviewable before the plugin's.
-- Prune removes a decided handle's `live/` with its instance and keeps
-  `decided/`. A draft still waiting on its question is live and kept; one
+- Prune removes a decided handle's `live/` and keeps `decided/`; it removes
+  a discarded draft's instance and keeps an accepted one's until the
+  developer removes it. A draft still waiting on its question is live and kept; one
   closed without an answer is cleaned up like a review, as the PRD asks.
 - The fail-closed lookup is in the PRD's known limitations, and the
   developer can always decide.
