@@ -259,7 +259,10 @@ Key assumptions:
   act's retask run, and reuses that one hold for every write it makes
   to the session's state rather than taking the lock per write (a
   per-write lock on a second descriptor would fail its try-lock against
-  `startAct`'s own hold and skip every act). #740's own in-flight act (`stop.in_flight`)
+  `startAct`'s own hold and skip every act). A further ask of #740:
+  every `host.json` write it makes, `boot_time` included, re-reads and
+  writes under `unstick/host.lock`, so it can't overwrite an `acts`
+  entry the scheduled pass just appended. #740's own in-flight act (`stop.in_flight`)
   counts as "another act in flight" for `act-pending`. If #786 or #740
   doesn't take them, the observer half of
   this design comes back for review rather than working around them.
@@ -1274,6 +1277,15 @@ func (s Store) Notices(sid string) ([]string, error) // strict read, validated q
 func (s Store) RemoveNotice(sid, qid string) error   // ENOENT is success
 func (s Store) Woken(qid string) (bool, error)
 func (s Store) Reported(qid string) (reason string, ok bool, err error)
+// Claims walks woken/ and Reports walks reported/: each entry's name
+// passes the identity check and its body decodes strictly, or the call
+// fails untrusted. The due step finds closed questions' records, counts
+// lost (claims with no confirmed_at) and clears reported/ through them,
+// since a closed question is no longer in the open listing.
+type WakeRecord struct{ Identity, SessionID, Kind, By string; ConfirmedAt time.Time }
+type ReportRecord struct{ Identity, Reason string; At time.Time }
+func (s Store) Claims() ([]WakeRecord, error)
+func (s Store) Reports() ([]ReportRecord, error)
 func (s Store) MarkReported(qid, reason string, at time.Time) error
 func (s Store) ClearReported(qid string) error      // ENOENT is success
 func (s Store) Cursor() (string, error)
@@ -1345,7 +1357,9 @@ func Keep(now time.Time, class Class, keptSince time.Time, dueActOwed bool, f Ke
 // Config.DueAuthority func(Marker) AuthorityAnswer that internal/cli
 // supplies over the observe-due-wake point.
 // where OwnerAnswer gains Open []string. DecideDue and finishPending call
-// it with the noticed identities and keep their intersection with Open.
+// it with the noticed identities; the CLI-supplied AskOwner returns Open
+// already intersected with them and identity-checked, so internal/observe
+// keeps no second identity filter.
 //
 // Lock order, everywhere: the session lock (unstick/<sid>.lock), then
 // unstick/host.lock, then the retask core's own instance lock. The two
