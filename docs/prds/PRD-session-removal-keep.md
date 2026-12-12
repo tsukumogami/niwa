@@ -145,7 +145,9 @@ the mode (with who set it and when), the wait record (with its reason and
 when it was set), and the latest person-typed turn. A unit's sessions are
 the sessions whose niwa session mapping names its instance; a unit with no
 mapping, such as one the backstop judges, has no sessions and so no facts.
-A recorded time later than the pass's time counts as the pass's time.
+A recorded time more than a few minutes later than the pass's time can't be
+trusted for a date: the fact still keeps, with no date, and is shown due, like
+an unreadable record (R5). The design sets the allowed skew.
 
 ### Functional
 
