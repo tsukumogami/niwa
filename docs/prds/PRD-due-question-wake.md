@@ -601,9 +601,11 @@ when it contains the identity as R5 defines it. The first four criteria are the 
   covered.** niwa's own removal takes a session's job entry with its
   instance, so the holder reads as gone. A person who deletes only the
   instance directory, leaving the job entry listed, leaves a dispatched
-  holder that isn't named `holder-gone`: each observer wake is refused
-  with nothing sent and counts no host act, and the session stays
-  covered until its job entry goes or its questions close.
+  holder the scheduled pass doesn't name `holder-gone`. The observer may
+  class it gone and attempt no wake, or, if it doesn't, any wake it
+  attempts is refused with nothing sent and counts no host act. Either
+  way the session isn't woken, and its question stays open with its
+  recipient until its job entry goes or the question closes.
 - **A reaped holder isn't woken.** niwa's removal rule keeps a unit for a
   person's recent activity, an interactive choice or a wait record, not
   for a due question. A finished worker with none of those is reaped

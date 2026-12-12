@@ -365,7 +365,7 @@ of due tells into `woken/`.
 
 **Dependencies**: Blocked by <<ISSUE:4>>, <<ISSUE:6>>, <<ISSUE:7>>
 
-**Outside this plan**: waits for niwa#786 (the request kind, `told` keyed by kind, the decision line's `identities` field, and the `open` list on the `question-owner` request) and niwa#740 (the per-session lock and `BringBack`, which the lock test needs) to land. `told`'s kind key and the `open` list are asks of #786, and #740 taking `unstick/<sid>.lock` in its CLI commands rather than inside the retask core, and its observer pass taking that lock with a try-lock that skips a held session, reusing that one hold for every write it makes to the session's state rather than taking the lock per write, and every `host.json` write it makes (its `boot_time` included) re-reading and writing under `unstick/host.lock`, are asks of #740; if any ask is not taken, the design's observer half goes back for review before this issue starts, and this issue runs Issue 7's `boot_time` race test against the landed #740. A due-only owner ask for a live parent sends empty `ParentFacts` and a zero `goneSince`, as the design says.
+**Outside this plan**: waits for niwa#786 (the request kind, `told` keyed by kind, the decision line's `identities` field, and the `open` list on the `question-owner` request) and niwa#740 (the per-session lock and `BringBack`, which the lock test needs) to land. `told`'s kind key, the `open` list and the `identities` key name are asks of #786, and #740 taking `unstick/<sid>.lock` in its CLI commands rather than inside the retask core, and its observer pass taking that lock with a try-lock that skips a held session, reusing that one hold for every write it makes to the session's state rather than taking the lock per write, and every `host.json` write it makes (its `boot_time` included) re-reading and writing under `unstick/host.lock`, are asks of #740; if any ask is not taken, the design's observer half goes back for review before this issue starts, and this issue runs Issue 7's `boot_time` race test against the landed #740. A due-only owner ask for a live parent sends empty `ParentFacts` and a zero `goneSince`, as the design says.
 
 ### Issue 12: feat(observe): decide due wakes for dispatched sessions
 
@@ -512,10 +512,16 @@ code or files; it takes no implementation work from this plan.
 
 **Outside this plan:** niwa#786's request kind, `told`, `question-owner`
 ask and decision-line `identities` field, and niwa#740's stop table and
-per-session lock, which Issues 11 and 12 build on (Issue 7 adds the lock itself if #740 hasn't landed). Two of these are
-asks of #786 that it doesn't yet carry: `told` keyed by kind, and an
+per-session lock, which Issues 11 and 12 build on (Issue 7 adds the lock itself if #740 hasn't landed). Three of these are
+asks of #786 that it doesn't yet carry: `told` keyed by kind; an
 `open` list on the `question-owner` request whose answer echoes the
-listed identities still open. Three are asks of #740: every `host.json` write it makes, `boot_time` included, re-reads and writes under `unstick/host.lock`; its hand-run
+listed identities still open; and the decision line's identities key
+named `identities` (#786 says its line carries them but names no key).
+The decisions of #786's own rows (`told-full`,
+`question-owner-unconfigured`, `answers-config-unreadable` and the
+failed-ask words) are whatever #786's `decisionReasons` rows give; where
+Issues 11 and 12 name one, it is the decision the design expects, and
+the tests take it from the table. Three are asks of #740: every `host.json` write it makes, `boot_time` included, re-reads and writes under `unstick/host.lock`; its hand-run
 retask and resume commands take `unstick/<sid>.lock` in the CLI, never
 inside the retask core, since `observerDueWake` holds that lock around
 its core call and a second `flock` would block on it; and its observer
