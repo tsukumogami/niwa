@@ -78,9 +78,9 @@ const (
 // matched both ids.
 //
 // A source is one of linksource.Known that a link with an id carries
-// (stripped and none links have none). Only linksource.Observed means niwa saw
-// the link for itself: a consumer
-// reads an absent source, and any value it doesn't know, as not observed.
+// (stripped and none links have none). Only linksource.Observed means niwa
+// saw the link for itself: a consumer reads an absent source, and any value
+// it doesn't know, as not observed.
 type CheckParent struct {
 	DispatchID             string `json:"dispatch_id,omitempty"`
 	DispatchSource         string `json:"dispatch_source,omitempty"`

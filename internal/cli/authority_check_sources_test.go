@@ -11,7 +11,9 @@ import (
 
 // TestAuthorityCheckHelpNamesKnownSources fails when the source list in
 // `niwa authority check --help` names a value internal/linksource doesn't
-// know, so a source renamed or added there can't leave the help behind.
+// know, so a source renamed there can't leave the help behind. It checks one
+// way on purpose: the help lists only the sources a link with an id carries,
+// so stripped and none are rightly absent from it.
 func TestAuthorityCheckHelpNamesKnownSources(t *testing.T) {
 	long := strings.Join(strings.Fields(newAuthorityCheckCmd().Long), " ")
 	m := regexp.MustCompile(`the source its link recorded \(([^)]*)\)`).FindStringSubmatch(long)

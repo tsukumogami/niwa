@@ -10,7 +10,9 @@ import (
 // TestSourcesAliasLinksource fails when a link source constant in this
 // package is declared with its own value instead of aliasing
 // internal/linksource, where a new source is added and listed. That is how
-// a source added here alone would miss linksource.Known.
+// a source added here alone would miss linksource.Known. It finds the link
+// source constants by their Source name prefix, the convention every one of
+// them follows.
 func TestSourcesAliasLinksource(t *testing.T) {
 	consts := vocabcheck.Consts(t, ".", "Source")
 	if len(consts) == 0 {

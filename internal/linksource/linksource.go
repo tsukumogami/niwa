@@ -35,6 +35,5 @@ const (
 	None = "none"
 )
 
-// Known is every link source this niwa writes, in the order the guides'
-// source tables list them.
+// Known is every link source this niwa writes.
 var Known = []string{Observed, Handed, Mapped, Keyed, Unverified, Stripped, None}
