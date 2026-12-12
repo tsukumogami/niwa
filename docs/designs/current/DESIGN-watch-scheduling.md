@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Planned
+status: Current
 absorbed:
   - docs/briefs/BRIEF-watch-scheduling.md
   - docs/prds/PRD-watch-scheduling.md
@@ -45,7 +45,7 @@ rationale: |
 
 ## Status
 
-Planned
+Current
 
 Absorbed [BRIEF-watch-scheduling](docs/briefs/BRIEF-watch-scheduling.md); carried in Absorbed Brief.
 
