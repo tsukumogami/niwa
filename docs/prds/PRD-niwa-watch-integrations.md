@@ -302,7 +302,8 @@ threw it away and no later pass stages the same acceptance again.
   the workspace's pass lock for more than 60 seconds: the command exits
   non-zero with a refusal and records no decision. A refusal that comes
   after the command has stopped the staged session (it found tampering, or
-  couldn't copy the session's state) leaves the draft as one closed without
+  couldn't copy the session's state or, on an acceptance, the drafted
+  documents) leaves the draft as one closed without
   an answer (R21). A refusal because the stop couldn't be confirmed leaves
   the session as it is, and the draft stays staged and undecided.
 - **R19. The record.** Every decision on a staged draft is recorded with the

@@ -504,7 +504,8 @@ decide` command.
      pins and seals if not yet done; records no new decision; and reports
      `already-decided`. Each of those steps checks before it writes, so
      repeating them is safe. If `decided/` exists with no decision (a crash
-     during step 6 or 7), it's removed and the run goes on as a fresh one.
+     during step 6 or 7), it and any export for the handle are removed and
+     the run goes on as a fresh one.
   2. Print the repository, path and commit from niwa's own staged record,
      never from the store.
   3. Refuse `not-waiting` unless the session is waiting (below). The check
@@ -523,7 +524,11 @@ decide` command.
   6. Copy `live/` to `decided/`, opening each file without following links
      and stopping at 4096 files or 64 MiB, then run the tamper check again
      on the copy, the existing-answer refusal included, so nothing changed
-     in `live/` during the copy reaches a recorded decision.
+     in `live/` during the copy reaches a recorded decision. For `accept`,
+     this step also exports the draft (below); an export past its caps
+     stops with `copy-limit` like the store copy. So every refusal comes
+     before anything is recorded, and a recorded acceptance always has its
+     export.
   7. Run koto there with a fixed environment: an absolute path to the koto
      niwa resolved, `HOME`, `KOTO_HOME` set to `decided/`,
      `KOTO_WORKFLOWS_DIR` set to a niwa scratch directory, and nothing else.
@@ -539,7 +544,7 @@ decide` command.
   up an undecided record, so a decide that crashed after recording leaves
   a decided draft, not a cleaned-up one. A refusal after step 4
   (`store-tampered`, `copy-limit` or `koto-failed`) records no decision,
-  removes any partial `decided/`, and leaves the record undecided with its
+  removes any partial `decided/` and export, and leaves the record undecided with its
   session ended, so the next pass cleans it up as a draft closed without an
   answer (R21). `stop-unconfirmed` records nothing and leaves the session
   as it is; prune treats it by liveness like any other record. The document stays `staged`,
@@ -548,7 +553,7 @@ decide` command.
   `accept` records outcome `accepted`, and the waiting question gets the
   answer that ends the staged workflow accepted. That answer goes into the
   copy in `decided/`; the stopped session isn't resumed, and the draft stays
-  in the staged instance (R17). `accept` then exports the draft: it copies
+  in the staged instance (R17). At step 6 `accept` exports the draft: it copies
   the instance clone's `docs/` tree to
   `~/.niwa/w-<key>/watch-drafts/<handle>/`, opening each path component
   without following links, copying regular files only, and stopping with
