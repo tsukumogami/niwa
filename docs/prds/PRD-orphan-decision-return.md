@@ -12,13 +12,14 @@ goals: |
   decides within its own authority or asks a person on purpose. A worker whose
   parent is still there, or was taken on by a successor, or that recorded no
   question, is told nothing, and niwa never decides the question itself.
-upstream: docs/briefs/BRIEF-orphan-decision-return.md
 motivating_context: |
   The watcher gets a dispatched session stuck on a dialog moving
   (tsukumogami/niwa#696, tsukumogami/niwa#778), and two drafts let it read a
   session's koto questions through a workspace command (tsukumogami/niwa#783,
   tsukumogami/koto#926). A worker idle on a question to a vanished coordinator
   is the one idle case that work left out on purpose.
+absorbed:
+  - docs/briefs/BRIEF-orphan-decision-return.md
 ---
 
 # PRD: orphan-decision-return
@@ -26,6 +27,41 @@ motivating_context: |
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-orphan-decision-return](docs/briefs/BRIEF-orphan-decision-return.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+**Why this exists.** A dispatched worker that sends a decision up to its
+coordinator in koto and ends its turn is idle on purpose, and the watcher
+rightly leaves it so while the coordinator exists. When the coordinator's
+session is deleted or reaped and nothing took its workers on, the question
+waits on a session that will never read it, and the worker sits idle until a
+person happens to look. The watcher already gets sessions stuck on a dialog
+moving; this is the one idle case it left out.
+
+**The outcome a user should get.** The worker gets one message from niwa
+saying its parent is gone and the decision is its own again, then decides it
+within its own authority, or records it as open to a person and asks, a
+dialog the watcher leaves standing so the person actually gets it. Every
+other worker sees nothing: one whose parent is idle or stopped waits as long
+as the parent takes, one taken on by a successor shows its question waiting
+on the successor, and one that recorded no question is left alone.
+
+**Who it serves.** The person who owns a run and deleted its coordinator; the
+workers in that run, whether their own authority covers the question or not;
+a coordinator that's only paused; a successor that took a run over; and
+whoever reads the watcher's record to see why a worker was or wasn't told.
+
+**Where it ends.** In: telling a parent gone for good from one that's
+stopped, reading who owns the question from koto through the workspace
+contract, one fixed message through the watcher's act and authority check,
+and a decision line for every worker considered. Out: a general idle wake,
+niwa deciding or moving the question, passing it up, the handover itself,
+parents on another host, interactive sessions, and the contract and koto
+changes themselves, which go to their owners. The brief left the wait after a
+parent disappears to the requirements; it's settled under Decisions and
+Trade-offs.
 
 ## Problem Statement
 
