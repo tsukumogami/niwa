@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   The session watcher's decision table reads three facts that only niwa
   keeps (mode, wait record, last person activity). A workspace whose own tools
@@ -9,14 +9,36 @@ problem: |
   to the same table and the same act-path re-reads, without opening a second
   decision path, slowing a pass past its interval, or letting any failure push
   a session forward.
+decision: |
+  An answer gate in package cli runs after observe.Decide, only when the
+  decision would get a session moving (act or would-act, nobody-there), and
+  again in retask's PreStop and PreDeliver hooks after the existing checks.
+  It asks mode, then reason-gone for a recorded hold or leave-standing when
+  there is none, through commands configured per question under
+  [session.answers.*] in .niwa/workspace.toml. Each command gets one JSON
+  request on stdin (niwa.session.question/v1) and returns one JSON answer on
+  stdout (niwa.session.answer/v1), run by a runner shared with
+  before_remove. A command's hold and the dialog's call id live in the
+  existing unstick state; failures and holds become leave with new reason
+  words, and decision lines name the question and command.
+rationale: |
+  Placing the gate after every existing row means a command can only turn an
+  act into a leave, so niwa's own rows, limits, armed gate and authority check
+  keep their meaning, and with nothing configured the gate is a pass-through
+  that starts no process. Asking only at the point of acting keeps runs to
+  the few sessions about to move and inside a 30 s pass budget. JSON carries
+  the closed answer words, the echo and a reason that exit codes can't, and
+  stays writable from a shell script. Reusing the before_remove runner and
+  the unstick state avoids a second process runner and a second store.
 upstream: docs/prds/PRD-session-workspace-answers.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: session-workspace-answers
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
