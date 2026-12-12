@@ -558,9 +558,27 @@ Command-line overrides aren't used instead. Codex rejects its whole
 configuration when an override names a server no configuration layer defines,
 and niwa can't see every layer the worker reads. A capped Codex dispatch that
 withholds nothing still launches, as in a workspace that declares no servers,
-and an uncapped one launches as before. The cap covers the workspace's servers
-only: a Codex worker still loads every server your own Codex configuration
-(`CODEX_HOME`) defines, which niwa neither sees nor caps.
+and an uncapped one launches as before.
+
+A Codex worker also loads the servers your own Codex configuration defines
+(`config.toml` under `CODEX_HOME`, or `~/.codex`, and any other layer Codex
+merges). Those never reach the instance's state, so a capped Codex dispatch
+asks Codex for them: it runs `codex mcp list --json` in the instance with the
+worker's environment and trust grant, keeps only each server's name and
+`enabled` field, and refuses when an enabled server is outside the share:
+
+```text
+niwa: error: this dispatch's share caps its tool servers (s1, s2 from flag), but the worker's own codex configuration enables "own", which the share doesn't hold, and the codex launch has no settings document to disable them (set enabled = false on them there, for Codex in config.toml under CODEX_HOME or ~/.codex); the capped dispatch is refused
+```
+
+The dispatch is refused too when the listing fails: codex isn't on `PATH`,
+the configuration doesn't load, the listing runs past 30 seconds, or what it
+prints isn't a list of servers. The listing runs with no input and no
+terminal, and its output and error stream are never printed or recorded,
+since a server's command and environment can hold credentials.
+
+A Codex worker can't be resumed or retasked (Codex declares neither), so a
+capped Codex launch is never relaunched past this check.
 
 ### Callers that build a dispatch command
 

@@ -34,6 +34,10 @@ func fakeCodexListing(t *testing.T, listing string) {
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("CODEX_HOME", t.TempDir())
+	// installDispatchFakes stubs the listing out; this test runs it.
+	prev := dispatchListMCPServers
+	dispatchListMCPServers = listAgentMCPServers
+	t.Cleanup(func() { dispatchListMCPServers = prev })
 }
 
 // A capped Codex dispatch is refused when the worker's own Codex configuration
@@ -64,6 +68,11 @@ func TestDispatchMCPShare_CodexOwnConfigServerRefused(t *testing.T) {
 	}
 	if strings.Contains(msg, "own-server") {
 		t.Errorf("refusal %q quotes a listed server's command", msg)
+	}
+	// The refusal authority-grants.md quotes.
+	want := `niwa: error: this dispatch's share caps its tool servers (s1, s2 from flag), but the worker's own codex configuration enables "own", which the share doesn't hold, and the codex launch has no settings document to disable them (set enabled = false on them there, for Codex in config.toml under CODEX_HOME or ~/.codex); the capped dispatch is refused`
+	if msg != want {
+		t.Errorf("refusal = %q\nwant      %q", msg, want)
 	}
 }
 
