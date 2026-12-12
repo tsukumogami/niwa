@@ -82,7 +82,7 @@ beforehand that niwa sees their session that way.
   a design question, I want its unit kept until the wait is cleared, so that
   my answer reaches a session that still exists.
 - As a developer who typed in an auto session shortly before it stopped, I
-  want removal to hold off for a while after my last turn, so that a session I
+  want removal to hold off for the activity window after my last turn, so that a session I
   was in the middle of using isn't removed under me.
 - As a developer who deleted a session I'm done with, I want its unit freed
   as before, even though its wait record or mode is still on file, so that
@@ -106,7 +106,10 @@ past the 24-hour grace, a deleted session, the backstop and the cleanups after
 a failed dispatch or watch stage, and, once niwa#549 lands, for a stopped unit
 marked over. The *facts* are the three records niwa#697 keeps per session:
 the mode (with who set it and when), the wait record (with its reason and
-when it was set), and the latest person-typed turn.
+when it was set), and the latest person-typed turn. A unit's sessions are
+the sessions whose niwa session mapping names its instance; a unit with no
+mapping, such as one the backstop judges, has no sessions and so no facts.
+A recorded time later than the pass's time counts as the pass's time.
 
 ### Functional
 
@@ -134,25 +137,29 @@ when it was set), and the latest person-typed turn.
 
 **What a keep carries**
 
-- **R7** Each keep under R1, R2, R3 or R5 carries a reason holding the
+- **R7** Each keep under R1, R2, R3 or R5 is listed as its own reason,
+  ordered by session id and then R1, R2, R3, R5, and holds the
   session id it came from and: for R1, the mode and who set it; for R2, the
   wait record's reason text; for R3, the time of the last person-typed turn;
   for R5, the record that could not be read.
-- **R8** Each such keep carries a look-again date, worked out only from the
+- **R8** Each keep under R1, R2 or R3 carries a look-again date, worked out
+  only from the
   facts, never from the time of the pass, so the same records give the same
   date in a preview and in a pass:
   - R3: the last person-typed turn plus the activity window. Past it, the keep
     no longer holds.
   - R1 and R2: the time the mode or the wait record was set, plus a fixed
-    review period the design names. Past it, the keep still holds and is
-    shown as due.
+    review period the design names, no shorter than the activity window.
+    For a mode set by `dispatch`, the set time is when the launch record was
+    written. Past the date, the keep still holds and is shown as due.
   - R5: no date; the keep is shown as due from the start, since an unreadable
     record needs a person now.
   A keep is never dropped for being past its date, except the R3 keep, whose
   date is the end of its reason.
 - **R9** Every keep under these requirements appears in the rule's preview
-  and in a real pass's kept-unit lines, with its reason, its date and, where
-  it applies, the due marker. Once niwa#549's listing of kept units exists,
+  (text and JSON) and in the kept-unit lines a real pass already prints, with
+  its reason, its date and, when it is due, the word `due` in text and a
+  `due: true` field in JSON. Once niwa#549's listing of kept units exists,
   these keeps appear there in the same shape as any other held unit.
 
 **One rule, every path**
@@ -161,8 +168,9 @@ when it was set), and the latest person-typed turn.
   already has, in one place in niwa's removal code. No code outside the rule
   decides a keep from these facts, and no removal path adds a check of its own.
 - **R11** Every removal that goes through the rule applies R1 to R9 the same
-  way: the pass before dispatch, create and watch, `niwa reap`, the preview,
-  the backstop and the cleanup after a failed dispatch or watch stage.
+  way to the unit's sessions: the pass before dispatch, create and watch,
+  `niwa reap`, the preview, the backstop and the cleanup after a failed
+  dispatch or watch stage.
 - **R12** For the same unit and the same records at the same time, the
   preview and a real pass give the same verdict and the same reasons and
   dates.
@@ -193,7 +201,9 @@ when it was set), and the latest person-typed turn.
 ## Acceptance Criteria
 
 Tests run with a fixed clock, and "inside" or "outside" the window means one
-minute before or after its end.
+minute before or after its end. The *baseline verdict* is the verdict an
+otherwise identical unit gets with no mode record, no mode in its launch
+record, no wait record and no transcript.
 
 **The four units**
 
@@ -227,18 +237,24 @@ lands, the criteria after them check the same keeps on units judged today.
 - [ ] A unit whose mode is `interactive` set by `dispatch` is kept, naming
       `dispatch`; one set by `agent` is kept, naming `agent`.
 - [ ] A unit whose mode reads `interactive` set by `not-recorded`, with no
-      other fact, gets the same verdict as an otherwise identical unit with no
-      mode record, launch record mode, wait record or transcript.
+      other fact, gets the baseline verdict.
+- [ ] A unit whose mode was set to `interactive` by `dispatch` gets the launch
+      record's write time plus the review period as its date.
 - [ ] A unit whose activity reads `none`, `beyond-read`, `ambiguous-claim`,
       `no-transcript` or `agent-unsupported`, with no other fact, gets that
       same baseline verdict.
 - [ ] A unit whose last person-typed turn is outside the window gets the
       baseline verdict; inside it, it is kept.
-- [ ] A mode record replaced by a symlink keeps its unit, naming the mode
-      record, with no date and marked due; a wait record that fails its strict
-      read does the same, naming the wait record.
+- [ ] A mode record that is a symlink, and one holding malformed JSON, each
+      keep their unit, naming the mode record, with no date and marked `due`;
+      a wait record that is a symlink, and one holding malformed JSON, do the
+      same, naming the wait record.
 - [ ] A unit with two sessions, one with no facts and one holding a wait
       record, is kept for the wait record.
+- [ ] A unit with two sessions, one interactive and one holding a wait record,
+      lists both reasons, ordered by session id, each with its own date.
+- [ ] A Codex unit whose rollout record is gone entirely, with a wait record,
+      is kept for the wait record.
 - [ ] A Claude unit whose deleted session has an interactive mode, a wait
       record and a person-typed turn inside the window gets the baseline
       verdict; the same unit with a second, stopped session holding a wait
@@ -255,27 +271,32 @@ lands, the criteria after them check the same keeps on units judged today.
 
 **Every path, one place**
 
-- [ ] A unit holding a wait record is kept by the pass that runs before
-      dispatch, by the backstop for an unmapped-session instance, by the
-      cleanup after a failed dispatch, and by the cleanup after a failed watch
-      stage, each with the same reason.
-- [ ] `niwa destroy` of a unit with an interactive mode and a wait record
-      removes it as it did before this feature.
-- [ ] A test in the suite fails when code in niwa's removal paths, other than
-      the one place the design names, reads a mode, a wait record or
-      activity.
-- [ ] The preview leaves the workspace's `.niwa-launch/` and `.niwa/sessions/`
-      trees, the instance tree, and the workspace's directory under
-      `~/.niwa/` byte-identical.
+- [ ] A unit whose mapped session holds a wait record is kept, with the same
+      reason, by the pass that runs before dispatch, by the cleanup after a
+      failed dispatch and by the cleanup after a failed watch stage; the same
+      holds with an interactive mode in place of the wait record.
+- [ ] The backstop's verdict on an unmapped instance is unchanged by a wait
+      record on file for a session id no mapping names.
+- [ ] `niwa destroy`, `niwa cleanup` and `niwa reset` each remove a unit with
+      an interactive mode and a wait record as they did before this feature.
+- [ ] A test in the suite lists every caller of niwa#697's mode, wait and
+      activity readers and fails when one sits in removal code outside the one
+      place the design names.
+- [ ] Hashing every file under the workspace's `.niwa-launch/` and
+      `.niwa/sessions/` trees, each instance tree and the workspace's
+      directory under `~/.niwa/` before and after a preview over the four-unit
+      fixture gives identical hashes; a real pass over units it keeps leaves
+      the same hashes.
 
 **Bounds and docs**
 
 - [ ] A transcript larger than niwa#697's read bound, whose only person turn
       lies before the bound, yields `beyond-read` and the baseline verdict.
-- [ ] A pass whose time budget runs out before reaching a unit leaves that
-      unit in place.
-- [ ] With a transcript holding a unique marker string in a person turn, the
-      marker appears in no output, log or file the preview or the pass write.
+- [ ] A pass whose time budget a test hook exhausts after the first unit
+      leaves the second unit's instance in place.
+- [ ] With a transcript holding a unique marker string in a person turn, a
+      search of the preview's and the pass's output, niwa's logs and every
+      file they write finds no match.
 - [ ] Once niwa#549's listing of kept units exists, it shows the three keeps
       from the four-unit criterion with their reasons and dates.
 - [ ] The CLI guide states each point R18 lists.
