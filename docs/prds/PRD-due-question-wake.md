@@ -56,7 +56,8 @@ session from the scheduled pass, telling the observer's pass that a
 dispatched session's question is due, the observer waking that session
 through the act it already has, waking once with a record, and a
 waiting shirabe run carrying on. Out: changes to how the observer stops,
-wakes and limits a session, any
+wakes and limits a session (except the shared lock its acts now take,
+under Out of Scope), any
 new resident process or timer, answering the question, sessions niwa
 neither dispatched nor staged, lineage and authority of watch-started
 sessions, the next-stage trigger on an accepted artifact, and reminders to
@@ -239,7 +240,8 @@ Before it wakes, the observer checks the question is still open with the
 session, reading koto through the workspace's question-owner command as
 the orphan return does, and drops the notice without waking if it isn't.
 A workspace with no such command gets notices and no dispatched wakes. A
-notice stays until the observer delivers that wake, the question closes,
+notice stays until the observer sends that wake (delivered or sent but
+unconfirmed), the question closes,
 or the session is gone (R15); the scheduled pass removes a notice in
 either of the last two cases.
 
@@ -258,7 +260,8 @@ once for every question due for it at that moment: the scheduled pass for
 every due question a review session holds on that pass, the observer for
 every due notice pending for a dispatched session on its pass, whichever
 scheduled passes left them. The one wake names up to 10 of those
-questions, oldest first, and the rest go in the next wake; each question
+questions, oldest first (for the observer, by when the notice was
+left), and the rest go in the next wake; each question
 gets its own wake record.
 
 **R13. The question in front of the session.** The prompt a woken session
