@@ -366,7 +366,10 @@ and what a restart does with a lost act):
   later. They are different messages, and one shouldn't silence the
   other. An identity can hold one entry of each kind. `told`'s 64-entry
   cap and its all-or-nothing rule (`told-full`) apply unchanged across
-  both kinds; a due wake names at most the 10 questions the per-session
+  both kinds, checked as #786 checks it, at decision time: `DecideDue`
+  writes `leave` with `told-full` before any act starts when the
+  identities wouldn't fit, so the drain's write after a sent wake never
+  fails on the cap. A due wake names at most the 10 questions the per-session
   cap lets through.
 - The second difference: #786 leaves the identities of an act lost before its
   stop untold, because a second orphan message is harmless. A second due
@@ -664,7 +667,9 @@ not, adds a `wakes` entry. The pass writes the session's file under
 don't wait on #740), and `host.json` under a
 host lock, `unstick/host.lock`, which this work adds; it checks the
 limits and appends to `acts` inside one hold of both locks and holds
-neither across delivery. That is a review wake's rule only. The observer's
+neither across delivery. That is a review wake's rule only, and it holds
+because the callers in `internal/cli` take the session lock, never the
+retask core. The observer's
 `observerDueWake` retask run takes #740's per-session lock for the whole
 act, as #740 does for a `BringBack` and a hand-run retask, so a due wake
 and a bring-back of the same session never overlap. The observer's pass then takes `host.lock` for
