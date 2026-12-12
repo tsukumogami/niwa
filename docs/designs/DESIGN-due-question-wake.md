@@ -910,9 +910,12 @@ repeat on every pass while the notice stands, the drain takes the act's
 with the `InFlight` start time it appended is removed (acts started in
 one pass share that time; no match removes nothing). Only an act that
 appended takes back: the request carries `AppendedAt`, set by the
-`startAct` that appended and left zero by a rebuilt pending wake (which
-appends nothing), so a refused rebuild never removes another act's
-entry. The take-back applies for
+`startAct` that appended and left zero by a pending wake rebuilt after a
+restart (which appends nothing), so a refused rebuild never removes
+another act's entry. A due pending wake left by a PreDeliver refusal
+with no restart finishes through main's `finishPending` → `startAct`,
+which appends a new act as main does for a dialog pending wake, so its
+`AppendedAt` is set and its own refusal takes back only that entry. The take-back applies for
 any result with nothing stopped and nothing sent (`!Stopped && !Sent`),
 the same rule the review wake follows. A standing `policy-tightened`,
 saved-options or session-id refusal therefore never fills `HostActs`
@@ -934,6 +937,10 @@ builds a `retaskCaller` with:
   for the dispatched kind, then the due re-check below. The hooks have no
   pass class, so they take the dialog fact from the core's
   `workerSnapshot` (`s.State == liveWaiting` gives `waiting-on-person`).
+  That snapshot is the pre-stop reading (the core hands PreDeliver the
+  same `snap`, `retask.go:949`), so the dialog row is PreStop's check;
+  PreDeliver uses the snapshot's dialog fact only as that earlier
+  reading and re-reads the person-activity and transcript facts fresh.
   A running turn never reaches PreStop: the core refuses a busy worker
   with `busy` before PreStop and again on its post-stop re-read, since
   the due act never sets `Interrupt`, so `observerDueWake` maps retask's
@@ -1361,7 +1368,11 @@ func Keep(now time.Time, class Class, keptSince time.Time, dueActOwed bool, f Ke
 // pass write for that session (the drain, startAct's InFlight write,
 // due_kept_since) runs under that hold; none takes a second descriptor
 // or a second try-lock. startAct takes only host.lock under the session
-// hold and releases both before enqueue;
+// hold and, for a session it enqueues, releases both before enqueue and
+// marks the hold released, so the watcher never unlocks that descriptor
+// a second time (the drop loop never removes a session with an act in
+// flight, so it needs no hold for it); every other hold the watcher
+// releases once, after the drop loop;
 // the actor's observerDueWake then
 // takes the session lock again with a try-lock and holds it for the
 // retask run, and a lock taken in between by a hand-run command ends the
