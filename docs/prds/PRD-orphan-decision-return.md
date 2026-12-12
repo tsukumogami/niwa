@@ -225,10 +225,12 @@ between the stop and the send leaves the worker stopped, owed the message.
 Each later pass re-reads the same facts and then does one of three things:
 - it sends the message when they still hold;
 - it drops what's owed when they've settled otherwise (`parent-live`,
-  `owner-live`, `no-open-question`, or authority refused), leaving the worker
+  `owner-live`, `no-open-question`, or `no-authority`), leaving the worker
   stopped for its parent or the question's owner to wake as they would with
   an answer;
-- it keeps what's owed for the next pass when it can't tell, until the
+- it keeps what's owed for the next pass when it can't tell
+  (`parent-cant-tell`, a failed re-ask, or `authority-unreadable`), since
+  nothing owed is ever dropped on a read that can't tell, until the
   watcher's existing 24-hour limit on an owed wake drops it with
   `wake-stale`.
 A stop or send that fails is handled and counted as the act already handles
@@ -245,16 +247,19 @@ tells the worker to take the question to a person when its own authority
 doesn't cover it. The decider the check named is on the decision line.
 
 **R8. Once per question.** niwa keeps, per worker, the identities it has told
-the worker about, in a record that survives an observer restart. Before the
-act stops the worker it records the identities as pending; a confirmed send
-marks them told; a refusal before the stop removes them; a refusal between the
-stop and the send keeps them pending as the message owed under R6; a failed
-stop or send leaves them pending; an untold or pending identity is eligible
-again on a later pass.
+the worker about, in a record that survives an observer restart. An identity
+is pending while the act holds it and hasn't confirmed a send: from the
+decision until the act finishes, and after that only while the worker is
+stopped and owed the message under R6. A confirmed send marks it told. An act
+that finishes without stopping the worker leaves nothing pending: a refusal
+before the stop and a failed stop leave the identity untold, eligible again on
+a later pass. A refusal between the stop and the send, or a failed send, leaves
+it pending as the message owed.
 An `orphaned` answer whose identities are all told sends nothing and reads
-`already-told`. The record holds at most 64 told identities and never drops
-one to make room: an answer with an untold identity while it's full sends
-nothing and reads `told-full`. A later `orphaned` answer with an identity not yet told sends
+`already-told`. The record holds at most 64 told identities, never drops one
+to make room, and takes an answer whole or not at all. If the answer's untold
+identities don't all fit, the pass sends nothing, records none of them, and
+reads `told-full`. Only told identities count toward the 64. A later `orphaned` answer with an identity not yet told sends
 one more message. A crash between a send and its mark can repeat the message
 once; that's the only case a question is told twice. The record goes when the
 worker's session is reaped.
@@ -423,14 +428,17 @@ worker's ledger.
   identity untold, and the next `orphaned` pass sends the message. An act
   refused between the stop and the send leaves the worker stopped with the
   message owed, and the next pass whose re-read still holds sends it without a
-  second stop. A stub stop failure and a stub send failure each leave it
-  pending, are counted as the act counts them, and a later pass sends it.
+  second stop. A stub stop failure leaves the worker running and the identity
+  untold; a stub send failure after the stop leaves it pending as the message
+  owed. Each is counted as the act counts it, and a later pass sends it.
 - [ ] With the message owed to a stopped worker, a later pass whose re-read
   finds the parent's entry present, the answer `owned` or the answer `none`
   drops what's owed, sends nothing and reads `parent-live`, `owner-live` or
-  `no-open-question`. A later pass whose job entry reads `unknown`, or whose
-  stub re-ask fails or times out, keeps it owed and reads `parent-cant-tell`
-  or the contract's word; one after it has been owed 24 hours drops it and
+  `no-open-question`, and a stub authority check answering no authority drops
+  it and reads `no-authority`. A later pass whose job entry reads `unknown`,
+  whose stub re-ask fails or times out, or whose stub authority check can't
+  answer keeps it owed and reads `parent-cant-tell`, the contract's word or
+  `authority-unreadable`; one after it has been owed 24 hours drops it and
   reads `wake-stale`.
 - [ ] A re-read that can't tell refuses the act as R6 says: a job entry
   reading `unknown` refuses with `parent-cant-tell`, and a stub re-ask that
@@ -438,7 +446,8 @@ worker's ledger.
   `answer-timeout` or `answer-undecided`.
 - [ ] With 64 identities already told, an `orphaned` answer carrying a new
   identity sends nothing and reads `told-full`, and every told entry is
-  still on disk.
+  still on disk. With 63 told, an answer carrying three untold identities
+  sends nothing, reads `told-full`, and leaves `told` at the same 63 entries.
 - [ ] Once the watcher drops a reaped worker's marker, its told record is
   gone from disk.
 - [ ] Each of these, run once between the decision and the stop and once

@@ -97,7 +97,7 @@ before the send (R6), and the authority check for a new point,
 the decider is the dispatcher or a person (R7).
 
 **The record.** The once-per-question rule needs identities kept as pending
-before the stop and as told after a confirmed send, surviving a restart, and
+(defined under Decision 1) while the act carries them and as told after a confirmed send, surviving a restart, and
 removed when the worker is reaped (R8). The session ledger has no payload and
 decision lines are kept 30 days, so neither fits. Every considered worker
 gets one decision line per pass with one reason word, and the new words join
@@ -166,13 +166,28 @@ per hour) and the 30-minute person window are one piece of code for both.
 It returns a decision word, one reason word and the state update. Its state
 goes into three optional fields on `UnstickState`: `parent_session`,
 `parent_gone_since`, and `told`, a map from question identity to the time
-it was told, holding at most 64 entries. Nothing is dropped to make room: a
-pass whose `orphaned` answer holds an untold identity while `told` is full
-sends nothing and reads `told-full`, so no question is told twice because an
-old entry was evicted. An act
-that stopped the worker without waking it already leaves a `PendingWake`;
-that record gains `Kind` and `Identities`, so identities in flight live
-there rather than in a second pending state. The store already survives an
+it was told, holding at most 64 entries. The cap is all or nothing per
+answer, and nothing is dropped to make room. If the answer's untold
+identities don't all fit in the space left, the pass sends nothing, records
+none of them, and reads `told-full`. So no question is told twice because an
+old entry was evicted, and none is left half-recorded. Only `told` counts
+toward the 64.
+
+**Pending** has one meaning in this design and in the PRD: identities the
+act has taken but not yet confirmed as sent. They're held in two places and
+nowhere else:
+
+- From the decision until the act finishes, they're in the act's own request
+  (`UnstickRequest.Identities`), behind the `InFlight` mark. This is the
+  existing crash record, so a restart that finds `InFlight` recovers them as
+  `recoverLostAct` does today.
+- After a stop that settled without a wake, they're in a `PendingWake`,
+  which gains `Kind` and `Identities`. That's the wake owed to a stopped
+  worker.
+
+An act that finishes without stopping the worker leaves nothing pending. That
+covers a refusal before the stop and a failed stop: the identities are simply
+untold and eligible on a later pass. There's no third pending state. The store already survives an
 observer restart and is removed when the watcher drops the worker's marker,
 which is when the worker is reaped; that's the PRD's "record goes at reap"
 for free. A store that can't be read skips the worker for the pass with the
@@ -297,13 +312,14 @@ standing in for idle:
   `observeOrphanPrompt`, under the limits and the authority check, and then
   writes `told`.
 - **The re-check fails with a settled answer:** `parent-live`, `owner-live`,
-  `no-open-question`, or authority refused. `finishPending` drops the record,
+  `no-open-question`, or `no-authority`. `finishPending` drops the record,
   the decision line carries that word, and the identities stay untold. The
   worker is left stopped, like any stopped worker. Its parent or the
   question's owner wakes it with `niwa retask`, as they would wake it with an
   answer.
-- **The re-check can't tell:** `parent-cant-tell` or a failed re-ask.
-  `finishPending` keeps the record and tries again on the next pass. The
+- **The re-check can't tell:** `parent-cant-tell`, a failed re-ask, or
+  `authority-unreadable`. `finishPending` keeps the record and tries again on
+  the next pass. Nothing owed is ever dropped on a read that can't tell. The
   existing `PendingWakeMaxAge` of 24 hours still drops it with `wake-stale`.
 Every one of these writes is made by the observer process, in its pass or
 in the act it runs, through the store's existing write function.
@@ -519,7 +535,8 @@ and returns `act`, `would-act` or `leave-alone`.
    `answer-undecided`. `none` ends at `no-open-question` and `owned` at
    `owner-live`. For `orphaned`, identities already in `told` are filtered
    out, and if none are left the line reads `already-told`. If some are
-   left but `told` already holds 64 entries, the line reads `told-full`.
+   left but they don't all fit in `told`'s 64 entries, the line reads
+   `told-full` and none of them is recorded.
 5. The limits and the person window apply. An unarmed host records
    `would-act`.
 6. The act runs with `Kind: orphan-return`:
