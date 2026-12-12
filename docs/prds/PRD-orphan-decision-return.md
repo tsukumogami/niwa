@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   A dispatched worker that records a question in koto for the session that
   dispatched it, then ends its turn to wait, waits for good when that parent
@@ -26,7 +26,7 @@ absorbed:
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-orphan-decision-return](docs/briefs/BRIEF-orphan-decision-return.md); carried in Absorbed Brief.
 
