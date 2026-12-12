@@ -33,7 +33,7 @@ nobody starting anything. The developer is no longer the one deciding when
 the next session appears.
 
 The staged cap, `watch_max_staged`, is the only control they have: at most
-five live staged sessions by default and at most three fresh ones per pass.
+five live staged sessions by default and at most three new ones per pass.
 It answers "how many at once" and nothing else. Today the developer can't:
 
 - stop new sessions for an afternoon without `niwa watch schedule remove`,
@@ -79,11 +79,12 @@ hid the problem: the developer ran one when they wanted to look.
   request source staged in one command, so that a page of outdated sessions
   doesn't sit in my agent view.
 - As a developer watching what staging costs, I want to set a limit on how
-  many review sessions are staged in a day, so that a release week of
+  many review sessions are staged in any 24 hours, so that a release week of
   requests can't run more sessions than I chose, and I can see what was held.
 - As a developer who will later add a second staging source, I want these
-  controls to name the source they act on, so that the same commands work
-  when another source exists.
+  controls to name the source they act on, so that `niwa watch staged` and
+  `niwa watch discard --source <name>` work unchanged when another source
+  exists.
 
 ## Requirements
 
@@ -96,17 +97,20 @@ hid the problem: the developer ran one when they wanted to look.
   request, identified by repository and number. Each source defines its own
   identity, its age (for `github`, the PR's creation time) and whether an
   item is a draft (a source with no draft signal treats every item as ready).
-- **Fresh staging**: a pass creating a new review session for a request. A
-  continuation (an existing staged review woken at a new head) is not a fresh
-  staging.
-- **Held**: a request a pass could have staged fresh but didn't because of a
+- **New staging**: a pass creating a new review session for a request. A
+  continuation (an existing staged review woken at a new head) is not a new
+  staging. A staging counts once niwa has created its session; one whose
+  session creation failed doesn't count. A counted staging keeps counting
+  after it's discarded or pruned.
+- **Held**: a request a pass could have staged as a new staging but didn't because of a
   control. Held requests leave no staged or handled record, so a later pass
   sees them again.
 - **Session watcher**: `niwa observe run`, the observer process niwa already
   starts; it isn't part of a pass.
 
 Times in JSON output are RFC 3339 in UTC, as in today's status output, and
-text output prints the same form.
+text output prints the same form, for example `2026-12-12T10:05:00Z`. Tests
+use an injectable clock and lock timeout.
 
 ### Functional
 
@@ -121,18 +125,20 @@ text output prints the same form.
   finishes under the old setting and the next pass sees the new one. If the
   wait runs out they exit non-zero, naming the holder, and change nothing.
 - **R3.** While paused, every pass (scheduled or run by hand) polls and
-  prunes as usual but stages no fresh review and continues no existing one.
+  prunes as usual but stages no new review and continues no existing one.
   It prints one line: `staging paused since <time>: <n> waiting`, and exits
   as a completed pass. Pause takes precedence over the staging limit: a
   paused pass reports nothing as held.
 - **R4.** While paused, each pass records the requests it would have staged
-  fresh or continued, keyed by source and request identity, so a request
+  as new stagings or continued, keyed by source and request identity, so a request
   seen by several paused passes counts once.
 - **R5.** `niwa watch resume` prints
   `<n> arrived while paused (<new> new, <updates> updates to staged reviews)`,
   counting distinct requests the paused passes recorded that still need
-  review. A request whose PR closed, whose review request was removed, or
-  that is now staged is not counted. Resume makes no network call, so "still
+  review. `new` counts requests with no staged review; `updates` counts
+  staged reviews whose request moved to a new head. A request whose PR
+  closed or whose review request was removed is not counted, and neither is
+  a request staged by hand since it was recorded. Resume makes no network call, so "still
   needs review" is as of the last paused pass. The next pass after resume
   handles them under the staged cap and the staging limit, like any other
   request.
@@ -154,7 +160,8 @@ text output prints the same form.
   request first; ties broken by repository, then number, as text and
   numbers. Requests from different sources are compared by the same rule on
   each source's own age and draft signal. A row's reason is `ready` or
-  `draft` followed by `opened <time>`.
+  `draft` followed by `, opened <time>`, for example
+  `ready, opened 2026-12-10T09:00:00Z`.
 - **R10.** `niwa watch staged` reads only local state, makes no network call,
   and works when no schedule is installed. With nothing staged it prints
   `nothing staged` and exits 0. `--json` prints the same rows in the same
@@ -193,26 +200,41 @@ text output prints the same form.
 **Staging limit**
 
 - **R19.** `niwa config set watch-daily-stage-limit <n>` sets
-  `[global].watch_daily_stage_limit`: the most fresh stagings allowed in any
+  `[global].watch_daily_stage_limit`: the most new stagings allowed in any
   rolling 24 hours, counted across all of the developer's workspaces on the
   host. `niwa config unset watch-daily-stage-limit` removes it, which means
-  no limit. `0` is allowed and holds every fresh staging. A negative or
+  no limit. `0` is allowed and holds every new staging. A negative or
   non-whole value is refused and the config file is left unchanged.
 - **R20.** A staging counts toward the limit for exactly 24 hours from the
   moment it was staged. A staging made exactly 24 hours ago no longer counts.
 - **R21.** A pass stages at most the smaller of the room the staged cap
-  leaves and what the limit has left. Requests beyond that are held.
+  leaves (the live limit and the per-pass bound of three together, as today)
+  and what the limit has left. Requests beyond that are held.
 - **R22.** When the limit holds requests, the pass prints one line:
   `staging limit <limit>: <used> staged in the last 24h, <n> held, next place
-  frees at <time>`, where the time is the oldest counted staging plus 24
-  hours.
+  frees at <time>`, where `<n>` counts only requests the limit held and the
+  time is the oldest counted staging plus 24 hours. With nothing counted
+  (only possible at limit 0) the line ends `<n> held` with no time.
 - **R23.** Every held request is attributed to one control: to the staging
   limit when what the limit had left was smaller than the cap's room, and to
-  the staged cap otherwise. The outcome record and
+  the staged cap otherwise, including when the two are equal. The outcome record and
   `niwa watch schedule status` (text and JSON) keep today's `deferred` count
   as the staged cap's held count and add a `held_by_limit` count, so the
   developer can tell which control held what.
 - **R24.** A continuation neither counts toward the limit nor is held by it.
+- **R24a.** Passes in different workspaces update the shared staging ledger
+  one at a time, so two passes running together can't exceed the limit
+  between them.
+- **R24b.** A pass whose poll fails reports the failure as today and changes
+  neither the pause record nor the ledger. A missing pause record means not
+  paused and a missing ledger means nothing counted. A pause record or ledger
+  that can't be read fails the pass with a message naming the file, and
+  stages nothing.
+
+**Interactions**
+
+- **R24c.** Discard and `niwa watch staged` work the same whether or not the
+  workspace is paused.
 
 ### Non-functional
 
@@ -259,8 +281,11 @@ that ships the controls.
       at resume, the next pass stages exactly 1.
 - [ ] Pause and resume leave the systemd unit files, the crontab block and
       the launchd plist byte-for-byte unchanged.
-- [ ] With a pass holding the lock, pause exits non-zero after 60 seconds
-      naming the holder, and the workspace isn't paused.
+- [ ] With a pass holding the lock, pause exits non-zero after the
+      60-second wait naming the holder, and the workspace isn't paused.
+      Resume under the same conditions exits non-zero and the workspace
+      stays paused.
+- [ ] The paused line and the status JSON's pause time are RFC 3339 in UTC.
 - [ ] `niwa watch schedule status`, text and `--json`, shows the paused flag,
       the pause time and the waiting count while paused, and none after
       resume, with the GitHub endpoint unreachable.
@@ -305,17 +330,21 @@ that ships the controls.
 - [ ] No stubbed Claude Code call carries an option that forces removal of
       unpushed work.
 - [ ] Without a terminal and without `--yes`, discard refuses and changes
-      nothing.
+      nothing. At a terminal, discard lists the sessions it will remove, and
+      answering no changes nothing.
+- [ ] A session mid-turn is stopped and then removed.
+- [ ] Discard works the same with the workspace paused.
 - [ ] `--source slack` (not registered) exits non-zero and lists `github`.
       `--source github` with nothing staged prints `nothing staged from
       github` and exits 0.
 
 **Staging limit**
 
-- [ ] `niwa config set watch-daily-stage-limit 4` writes the key, and
-      `niwa config unset watch-daily-stage-limit` removes it. Setting `-1`
-      or `two` is refused and leaves the config file unchanged byte-for-byte.
-- [ ] With the limit at 4, 3 fresh stagings in the last 24 hours (the oldest
+- [ ] `niwa config set watch-daily-stage-limit 4` writes the key, `0` is
+      accepted, and `niwa config unset watch-daily-stage-limit` removes it.
+      Setting `-1`, `1.5` or `two` is refused and leaves the config file
+      unchanged byte-for-byte.
+- [ ] With the limit at 4, 3 new stagings in the last 24 hours (the oldest
       at T) and five eligible PRs with room for 3 under the cap, a pass
       stages 1, holds 4, and prints `staging limit 4: 3 staged in the last
       24h, 4 held, next place frees at <T+24h>`.
@@ -323,11 +352,23 @@ that ships the controls.
       (text and JSON) show `held_by_limit` 4 and `deferred` 0.
 - [ ] With the limit at 10 and room for 2 under the cap, a pass with five
       eligible PRs stages 2 and reports `deferred` 3 and `held_by_limit` 0.
+- [ ] With the limit at 3, 0 counted stagings and room for 3 under the cap,
+      a pass with five eligible PRs stages 3 and reports `deferred` 2 and
+      `held_by_limit` 0.
+- [ ] A staging whose session creation failed doesn't count; a counted
+      staging that is later discarded still counts.
+- [ ] Two passes in two workspaces run together with the limit 1 left stage
+      1 between them.
+- [ ] A pass whose poll fails leaves the pause record and the ledger
+      unchanged. A corrupt ledger fails the pass naming the file, stages
+      nothing; a missing one counts nothing.
+- [ ] With the limit 0, the pass line reads `staging limit 0: 0 staged in
+      the last 24h, <n> held` with no time.
 - [ ] A staging made exactly 24 hours before the pass doesn't count; one
       made 23 hours 59 minutes before does.
 - [ ] Stagings made by passes in two workspaces both count toward the one
       limit.
-- [ ] With the limit 0, a pass stages no fresh review and reports every
+- [ ] With the limit 0, a pass stages no new review and reports every
       eligible PR as held by the limit.
 - [ ] With the limit reached and a staged review at a new head, the pass
       continues it, and the 24-hour count and `held_by_limit` are unchanged.
@@ -407,7 +448,7 @@ that ships the controls.
 - **All four controls ship in this feature.** The three end-to-end checks
   need pause, the ordered list, discard and the limit, so none of them can
   wait for a later feature. Suppression and batching rules are deferred.
-- **The limit counts fresh stagings per rolling 24 hours.** Alternatives were
+- **The limit counts new stagings per rolling 24 hours.** Alternatives were
   real spend (niwa sees no usage data) and a per-session budget passed to
   Claude Code at launch (Claude Code would enforce it, and a pass couldn't
   hold anything back or say why). A count is the one unit a developer can
