@@ -865,7 +865,14 @@ an empty list drops it with `wake-stale`. Counted once means: its
 out, so the act neither counts twice nor is refused by itself. So a
 session the observer stopped and provably not woken is never left stopped by a restart, and
 nothing is delivered twice, since a pending wake is rebuilt only when
-the ledger and `in_flight_turn` both show no delivery. If #786
+the ledger and `in_flight_turn` both show no delivery. That rule also
+governs a pending wake already in the state: a restart that finds an
+in-flight `due-wake` act clears any existing `PendingWake` (main's
+`recoverLostAct` keeps one unconditionally) unless both checks show no
+delivery, so a crash while a pending wake was being finished, after a
+`copy-started` or `wake-unconfirmed` send, never sends it again. The
+`acts` entry the rebuilt wake leaves out is matched by a time equal to
+`InFlight`; with none (aged out), nothing is left out. If #786
 persists the kind first, the due path uses its fields.
 
 **Its own caller.** The watcher has one `Config.Unstick` function; the
@@ -880,7 +887,15 @@ host's mode is stricter than the session's recorded one, the core's
 `checkOptionsAndPolicy` refuses the wake with `policy-tightened` before
 PreStop, as it does for every observe retask; the due act keeps its
 notices and its line reads `cant-tell` with `policy-tightened`. That is
-what keeps a woken session under the authority it already had. It then
+what keeps a woken session under the authority it already had. Because
+these refusals come after `startAct` has appended to `acts` and they
+repeat on every pass while the notice stands, the drain takes the act's
+`acts` entry back out, under `unstick/host.lock` and matched by the
+exact `InFlight` start time it appended (no match removes nothing), for
+any result with nothing stopped and nothing sent (`!Stopped && !Sent`),
+the same rule the review wake follows. A standing `policy-tightened`,
+saved-options or session-id refusal therefore never fills `HostActs`
+for the rest of the host. It then
 builds a `retaskCaller` with:
 
 - `Kind: observe`, so the delivery ledger, the question guard and the
@@ -920,8 +935,11 @@ autonomous session), and is refused `no-authority` when it is
 `dispatcher` or `person`, for an unbound session, and
 `authority-unreadable` when the check can't answer. The check runs at
 decision time in `DecideDue`, before `startAct`, as #786 checks
-authority before `InFlight`, so a refused session counts no host act
-however many passes its notice sits; PreStop runs it again as a guard.
+authority before `InFlight`, so a session refused for authority counts
+no host act however many passes its notice sits; PreStop runs it again
+as a guard. The core's own refusals (`policy-tightened`, saved options,
+a session-id mismatch) come after `startAct`, and the drain's take-back
+of the act's `acts` entry is what keeps those from counting.
 A refusal keeps the
 notice, so a later change of authority can still wake it. Accepting
 every decider was considered and rejected: on main the observer acts
