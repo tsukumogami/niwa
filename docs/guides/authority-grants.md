@@ -809,7 +809,7 @@ dispatched from it beyond the grant ceiling.
 | `dispatch_id` | the dispatch's id, a UUID |
 | `parent_session_id` | the dispatching session's id, empty outside any session |
 | `parent_dispatch_id`, `parent_dispatch_source` | the parent link above |
-| `parent_session_source` | how niwa came by `parent_session_id`: `observed`, `handed`, `mapped`, `unverified`, `stripped` or `none`, as in the lineage record ([Dispatch lineage](dispatch-lineage.md#the-lineage-record)) |
+| `parent_session_source` | how niwa came by `parent_session_id`: `observed`, `handed`, `unverified`, `stripped` or `none`, as in the lineage record ([Dispatch lineage](dispatch-lineage.md#the-lineage-record)) |
 | `principal` | the person the dispatch acts for, `{"name", "source", "trust"}`, the same value its lineage entry holds |
 | `level`, `level_source` | the resolved level and where it came from (`flag`, `machine`, `overlay`, `workspace`, `built-in`, `root-share`, or `dispatcher` when the dispatcher's level narrowed a child given no `--level`) |
 | `level_ceiling`, `level_ceiling_source` | the level ceiling and its source |

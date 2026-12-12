@@ -160,18 +160,20 @@ including a value this niwa doesn't know yet. `niwa lineage show` prints
 
 What to expect in practice:
 
-- An agent session at the workspace root with no caller key, such as a
-  person's own interactive chat, an imported session or a session dispatched
-  before niwa minted caller keys, is recorded as `stripped`, with no id: niwa
-  can't verify which session is calling, so the session it names isn't
-  recorded. Such a caller holds no named authority, so the session it
-  dispatches can't dispatch in turn. Its parent dispatch is `none`.
+- An agent session at the workspace root with no caller key that identifies
+  it, such as a person's own interactive chat, an imported session or a
+  session dispatched before niwa minted caller keys, is recorded as
+  `stripped`, with no id (see
+  [Who is calling](authority-grants.md#who-is-calling) for how a caller key
+  identifies a session). niwa can't verify such a caller, so it holds no named
+  authority and the session it dispatches can't dispatch in turn. That
+  dispatch's parent dispatch is `none`.
 - A plain terminal at the root, with no agent session above it, records the
   parent session as `none` when it names no session, and as `handed` when its
-  session variable names one. When that session has a mapping that names a
-  dispatch, such as an imported session whose id collides with a local one,
-  the parent dispatch is that mapping's dispatch, `mapped`, never `observed`;
-  otherwise it's `none`.
+  session id variable (`CLAUDE_CODE_SESSION_ID` for Claude) names one. The
+  parent dispatch is `mapped`, never `observed`, when that session's mapping
+  names a dispatch, as for an imported session whose id collides with a local
+  one. Otherwise it's `none`.
 - Inside an instance, without `--parent-from`, a calling session niwa has an
   id for links as `observed` when it is the instance's newest mapped session,
   `unverified` when another session is, and `handed` when the instance has no
@@ -184,7 +186,7 @@ What to expect in practice:
   coordinator's session as `handed` and to its dispatch as `mapped`, not
   observed: the root has no record of its own, so the coordinator's caller
   key picks its session, and niwa finds its dispatch through that session's
-  mapping. The session variable is ignored there.
+  mapping. The session id variable is ignored there.
 - `unverified` is expected after a resume and for a Codex worker's
   dispatches, since neither keeps the session id niwa mapped. The parent
   dispatch link is the one to follow for the tree.
@@ -209,7 +211,8 @@ principal = "dana@example.com"
 
 A value is 1 to 128 letters, digits, `.`, `_`, `-`, `@` or `+`; any other value
 refuses every dispatch on the machine. A dispatch with no parent dispatch
-records it as `declared` with trust `observed`. A dispatch whose parent entry
+records it as `declared` with trust `observed`, or `handed` when its parent
+session is `stripped`. A dispatch whose parent entry
 can be read inherits the parent's principal, an empty one included, as
 `inherited`. Its trust stays `observed` only when niwa observed every hop: the
 parent dispatch link is `observed`, the parent session isn't `unverified`, and
