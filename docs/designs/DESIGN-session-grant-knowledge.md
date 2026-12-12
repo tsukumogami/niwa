@@ -545,7 +545,51 @@ neither.
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+The feature describes authority and grants none. The workspace hook decides
+what runs, before and after this change, so the risks below are about what a
+session believes and what it reveals, not about what it can do.
+
+**Reason text reaches a model.** A reason is operator input, from the
+workspace config or a dispatch flag that a dispatching agent may write, and
+it lands in a session's context. Instruction-like text in a reason could try
+to steer the session. The renderer flattens each reason to one line, cuts it
+at 200 characters, quotes it, labels it as operator text, and prints the five
+rule statements after the authority lines, so a reason can't add, remove or
+reorder them. A reason never changes what is held.
+
+**A block that claims more than the gate allows.** A stale role or an edited
+instance record could make a block list an authority the gate refuses. The
+block renders from the same record and live check answer the gate's lookup
+uses, the check is capped live by the ceiling and the dispatcher's live
+grant, and the block itself says a fresh `niwa authority check` wins. The
+residual case is a misleading block whose step the gate still refuses.
+
+**The coordinate skill holds less on its own.** It stops reading hook text
+and a silent `defaultMode`, so it attempts granted steps it used to hold.
+The hook still runs on the command, and explicit deny or ask rules and
+narrowing brief lines still hold. Operators who relied on hook text to hold
+merges in the skill must write an explicit rule; the guide and release notes
+say so.
+
+**Untrusted lookup output.** shirabe parses `niwa authority check --json`.
+Output that doesn't parse, a non-zero exit or a timeout takes the settings
+fallback and is marked skipped. A niwa planted earlier on `PATH` could answer
+with a wide grant; that exposure exists today, and the gate enforces
+regardless.
+
+**Data in transcripts.** The block puts the principal's name, the parent
+session's name, the level, the permission mode and the reasons into the
+prompt, and so into transcripts and telemetry. None is a credential, and the
+names are already in the record and the lineage. An operator could still
+write a secret into a reason, so the guide says reasons are visible to the
+session and its transcript and must never hold credentials. Nothing reads or
+prints a token, a login or `gh auth` state.
+
+There is no new dependency, download or executable: niwa adds code to its own
+packages and shirabe edits existing scripts.
+
+Residual risks: a misleading block after record tampering (the gate still
+refuses), and a reason holding a secret despite the guide.
 
 ## Consequences
 
