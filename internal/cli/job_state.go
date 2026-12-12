@@ -262,8 +262,10 @@ func readSavedOptions(jobsDir, sessionID string) ([]string, error) {
 
 // sessionDeleted reports whether c is a Claude Code session whose job entry
 // is plainly gone: the jobs root reads, and no entry there is c's. An entry
-// named for c (or for a prefix of its id, as Claude Code names them) that
-// can't be decoded is still c's, and a jobs root that can't be read tells
+// is c's candidate when its name is a prefix of c's id (Claude Code names job
+// directories with a leading slice of the id, or the whole id); other names
+// are ignored. A candidate is c's unless it decodes to another session's id,
+// so one that can't be decoded is still c's, and a jobs root that can't be read tells
 // nothing, so a read fault never marks a session deleted and never costs a
 // keep. A Codex session, or one whose agent niwa doesn't know, is never
 // deleted: niwa can't tell its deletion from idleness.

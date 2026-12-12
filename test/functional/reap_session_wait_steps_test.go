@@ -11,6 +11,7 @@ import (
 
 	"github.com/cucumber/godog"
 
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -77,7 +78,7 @@ func waitKeepEvidence(ctx context.Context, sessionID string) (evidence, review s
 	if !ok {
 		return "", "", fmt.Errorf("no wait record was written for session %s", sessionID)
 	}
-	review = w.setAt.Add(14 * 24 * time.Hour).UTC().Format(time.RFC3339)
+	review = w.setAt.Add(removal.KeepReview).UTC().Format(time.RFC3339)
 	return fmt.Sprintf("held by session %s: waiting on a person: %q; look again %s", sessionID, w.reason, review), review, nil
 }
 
