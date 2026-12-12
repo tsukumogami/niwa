@@ -696,7 +696,7 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 	}
 
 	if !stagedInstanceLiveFunc(jobsDir, rec.InstancePath) {
-		if discardStagedRecord(out, root, h, rec, "session no longer live", gate, false) {
+		if discardStagedRecord(out, root, h, rec, "session no longer live", gate) {
 			reapDiscardedReview(onReap, root, rec)
 		}
 		return
@@ -770,24 +770,18 @@ func reapDiscardedReview(onReap *onReapStep, root string, rec watch.StagedRecord
 // were, so the next pass asks again, and it returns false.
 //
 // Then the removal rule is asked about the instance, told whether the review
-// session is live. live is that reading when the caller has made it:
-// pruneStagedRecord has read it with stagedInstanceLiveFunc already and passes
-// it (always false, since it keeps a live record), so a discard reads liveness
-// once. A caller that passes nothing has it read here, before anything else,
-// and may find the session live. When the rule keeps it, its first
-// keeping check is printed, the instance stays where it is (a unit the normal
+// session is live. The liveness is read here, with stagedInstanceLiveFunc,
+// before anything else, so the rule always gets a current reading and no
+// caller can tell it a live session is gone. A caller that holds the
+// instance's lock gets that reading under the lock. When the rule keeps it,
+// its first keeping check is printed, the instance stays where it is (a unit the normal
 // lifecycle reaps later), its Claude trust grants are withdrawn as a destroy
 // would have withdrawn them, the record is still deleted, and it returns
 // false, so the caller runs no on-reap command for a review whose instance is
 // still there. It returns true once the review is discarded and its instance
 // destroyed.
-func discardStagedRecord(out io.Writer, root, handle string, rec watch.StagedRecord, reason string, gate *removalGate, live ...bool) bool {
-	var isLive bool
-	if len(live) > 0 {
-		isLive = live[0]
-	} else {
-		isLive = rec.InstancePath != "" && stagedInstanceLiveFunc(defaultJobsDir(), rec.InstancePath)
-	}
+func discardStagedRecord(out io.Writer, root, handle string, rec watch.StagedRecord, reason string, gate *removalGate) bool {
+	isLive := rec.InstancePath != "" && stagedInstanceLiveFunc(defaultJobsDir(), rec.InstancePath)
 	kept := false
 	if rec.InstancePath != "" {
 		var ids []string
