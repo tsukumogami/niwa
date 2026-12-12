@@ -142,7 +142,7 @@ comes from the service itself, which meets R14 without depending on each
 person's settings. One POST maps cleanly onto the four fault kinds under a
 context deadline and needs no process launch from `internal/observe`. A
 leaked ntfy.sh topic URL lets its holder read alerts, so the URL is treated
-as a password: it's never printed or logged, `set` warns once for a ntfy.sh
+as a password: it's never printed or logged, `set` warns once for any
 topic with no token, and the withhold setting is the way to send nothing
 the session wrote.
 
@@ -618,8 +618,8 @@ third, and the release check by hand runs on both phone systems.
   the only way to undo it.
 - Unwatched lines are written only on change, like watched ones, and the
   record's existing 64 MiB bound and compaction apply.
-- `--withhold-text` sends nothing the session wrote; `set` warns for a
-  ntfy.sh topic with no token; the guide covers tokens and self-hosting.
+- `--withhold-text` sends nothing the session wrote; `set` warns for any
+  topic with no token; the guide covers tokens and self-hosting.
 - The release check is run on an iPhone as well as Android; a second route
   behind the same send function is the fallback.
 - The proxy variables reach only the watcher, never the sessions the
