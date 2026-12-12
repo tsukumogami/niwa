@@ -87,7 +87,8 @@ everything else and marks each place a choice plugs in.
   session start event.
 - **One source of truth (R5, R7).** The block, `niwa authority show` and
   `niwa authority check` must agree, and the block must be rendered from the
-  record and launch facts only, never from brief text.
+  dispatch record (through the check answer it resolves to) and the launch
+  facts only, never from brief text.
 - **Additive record growth only.** `niwa.authority.record/v1` and
   `niwa.authority.check/v1` readers must keep working; new data goes in new
   keys.
@@ -131,14 +132,20 @@ Key assumptions:
 
 #### Chosen: one renderer, two delivery points
 
-`internal/authority` gains one renderer that turns the dispatch record and
-the launch facts into the block. `niwa dispatch` puts its output in the
-launch prompt prefix, beside the keep-alive instruction, for Claude and Codex
-alike. `niwa instance context` prints the same block, re-rendered from the
-same record and launch record, at every session start event it already
-handles. Codex has no hook, so its block also names `niwa authority check`
-as the way to read the grant back. The settings document is untouched: only
-what an existing command prints grows.
+`internal/authority` gains one renderer with exactly two inputs: the check
+answer for the session (the same `niwa.authority.check/v1` document `niwa
+authority check` prints, resolved from the dispatch record, which carries the
+principal, parent, level and grant with reasons) and the permission mode
+from the launch record. `niwa dispatch` renders it once the record is
+written and puts it in the launch prompt prefix, beside the keep-alive
+instruction, for Claude and Codex alike. `niwa instance context` renders it
+again from the same two inputs on resume, clear and compact; on `startup`
+it prints nothing more, because the launch prompt already carries the block.
+A session with no dispatch record (`not-dispatched`) gets no block from the
+hook; one whose record can't be read (`record-unusable`) gets the one-line
+block saying so. Codex has no hook, so its block also names `niwa authority
+check` as the way to read the grant back. The settings document is
+untouched: only what an existing command prints grows.
 
 #### Alternatives Considered
 
@@ -178,7 +185,10 @@ reason, so the grant reason can't live there. A reason from a role resolves
 live, the way the grant already does under the role-change decision, so a
 successor dispatched under the same role reads the role's current reason
 with nothing carried. A reason from a dispatch flag is stored in the record
-at dispatch, like every other dispatch fact. Until D1 is settled the only
+at dispatch, like every other dispatch fact. A grant entry with several
+sources carries one reason: a reason given for that authority on the
+dispatch itself wins, then the first role in the entry's source order that
+gives one, and `reason_source` names whichever won. Until D1 is settled the only
 source is `none`, and every authority still reads as held.
 
 The input is one seam in `resolveDispatchAuthority`: a function that, given
@@ -225,6 +235,11 @@ other than `bound`, a non-zero exit, a timeout, output that doesn't parse)
 runs today's settings reading unchanged and stamps the posture `grant lookup
 skipped: <reason>`, where the reason is `niwa not found`, `no session id`,
 `no instance root` or `niwa error`.
+
+The read finds niwa the way niwa's own hooks do (`command -v niwa`, then
+`$NIWA_BIN`), passes its session id and instance root explicitly, and uses
+the answer only when its state is `bound` and it parses as
+`niwa.authority.check/v1`.
 
 `bl_merge_posture` in `board-lib.sh` stops sealing the start posture: each
 finishing step calls the posture read itself. The start read stays, for the
@@ -300,14 +315,24 @@ Key assumptions:
   re-checks a need's condition before it is shown. Its link check accepts a
   comment URL on a pull request or issue in any repository the run's scope
   lists.
-- The teardown posture reads as the session's for its own workers under the
-  Decision 3 rule (explicit deny or ask rule, or a narrowing row, holds it).
+- Teardown has no authority and no niwa decision point, so its rule is its
+  own: when the lookup answers `bound`, tearing down a worker this session
+  dispatched, after the worker's handoff is written, is the session's step
+  unless an explicit deny or ask rule for the teardown command or a
+  narrowing row holds it. With any other lookup answer, or without niwa, the
+  teardown posture is today's settings reading. The rule lives in
+  `posture-read.sh` beside Decision 3's, so it lands with Phase 5.
   `teardown-handoff.sh` seals a verdict-only worker with such a comment link,
   and a refused teardown becomes an item in the next report to the
   escalation target.
 - A lease force push to a pull request's own non-default branch is posted as
   the session's step. A hook stop is recorded as a report item for the
   escalation target, with the hook's message.
+- The manager role text states its standing procedure (R14): with nothing
+  dispatching it, its escalation target is the person who started it; it
+  reviews worker pull requests for fit with their roadmap item and the
+  lane's other open pull requests, merges what passes when the grant covers
+  it, and tears down finished workers.
 - The progress table refuses a "Blocked on you" row whose identity doesn't
   resolve to a recorded question or need. `classify_report` sends a blocked
   report the coordinator can resolve within its grant back to its work
@@ -338,8 +363,8 @@ the session can't take go to its escalation target, and every "Blocked on
 you" row resolves to a recorded question or need.
 
 The parts fit because they share one fact: the grant as `niwa authority
-check` answers it. The block renders the same grant the check answers (R7),
-and the skill decides from that answer. On a host without niwa, the
+check` answers it. The block is rendered from that answer (R7), and the
+skill decides from that answer, so the two can't drift apart. On a host without niwa, the
 fallback is the posture read shirabe has today, so nothing there changes
 (R19).
 
@@ -387,10 +412,13 @@ guard.
   entry gains `reason` and `reason_source`. Live resolution in the check
   re-reads a role reason with the role.
 - **Block renderer** (new `internal/authority/block.go`). A pure function
-  from a record, a check answer and launch facts (permission mode, agent) to
-  the block text. It quotes and flattens each reason: one line, newlines
-  collapsed, cut at 200 characters, marked as operator text. It emits each
-  fact on a labelled line and the five rule statements verbatim.
+  from a check answer and a permission mode to the block text. Every
+  interpolated value (reason, principal name, parent session name) is
+  sanitised the same way: control, ANSI escape and bidirectional-override
+  characters stripped, newlines collapsed, quotes escaped, cut at 200
+  characters, and the value quoted. Reasons are labelled as operator text.
+  It emits each fact on a labelled line and the five rule statements
+  verbatim, after every interpolated line.
 - **Launch delivery** (`internal/cli/dispatch.go`, `dispatch_launcher.go`,
   `agentplan/dispatch.go`). The prompt prefix gains the block, beside the
   keep-alive instruction, for Claude and Codex. `niwa resume` and `niwa
@@ -458,11 +486,12 @@ note.
 
 1. `niwa dispatch` resolves the grant, asks the reason seam for each
    authority's reason, and writes the record with the new keys.
-2. It renders the block from the record and the launch facts and puts it in
-   the prompt prefix. The worker starts with the block in context.
+2. It resolves the session's check answer from that record, renders the
+   block from the answer and the permission mode, and puts it in the prompt
+   prefix. The worker starts with the block in context.
 3. On compaction, clear or resume, the instance-root SessionStart hook runs
-   `niwa instance context`, which re-renders the block from the record and
-   the current check answer and prints it.
+   `niwa instance context`, which resolves the current check answer, renders
+   the block from it and the launch record's permission mode, and prints it.
 4. When the coordinate skill reaches a finishing step, `posture-read.sh` asks
    `niwa authority check --json` (only where niwa, a session id and an
    instance root are present), applies the grant-first rule, and returns the
@@ -483,7 +512,12 @@ note.
 ### Phase 2: Block renderer and launch delivery (niwa)
 
 - New `internal/authority/block.go` with golden tests: each labelled line,
-  the five statements, no-grant, unreadable record, reason flattening.
+  the five statements, no-grant, unreadable record, and a hostile-input case
+  (quotes, newlines, ANSI and bidirectional-override characters, 500
+  characters, instruction-like text) in a reason, a principal and a parent
+  name.
+- A benchmark test for R23: the median of ten dispatches after one warm-up,
+  with and without the block, compared in CI against the 100 ms budget.
 - `dispatch.go`, `dispatch_launcher.go`, `agentplan/dispatch.go`: prefix for
   Claude and Codex; resume and retask add it.
 - Functional scenario: dispatch with no prompt text shows the block; a level
@@ -498,7 +532,9 @@ note.
 ### Phase 4: Guide (niwa)
 
 - `docs/guides/authority-grants.md`: the block, the reason fields, the
-  `reason_source` values, and where D1 and D2 plug in.
+  `reason_source` values, where D1 and D2 plug in, that reasons are visible
+  in transcripts and process lists and must never hold credentials, and
+  whether the instance's authority record is on the agent write deny list.
 
 ### Phase 5: Posture read and unsealing (shirabe)
 
@@ -507,7 +543,10 @@ Lands after the session-id unit's changes to `posture-read.sh`.
 - `posture-read.sh`: grant-first rule; skipped-lookup note.
 - `board-lib.sh` `bl_merge_posture`, `land-check.sh`, `land-merge.sh`:
   remove the seal.
-- Tests with a fake niwa: each R9 and R10 case, and niwa absent.
+- The teardown rule for a session's own handed-off workers.
+- A one-time start-report notice that the grant-first rule is in force.
+- Tests with a fake niwa: each R9 and R10 case, the teardown rule, and niwa
+  absent.
 
 ### Phase 6: Intake (shirabe)
 
@@ -532,64 +571,105 @@ Lands after the session-id unit's changes to `posture-read.sh`.
 ### Phase 9: Owner choices (both, after D1 and D2)
 
 - D1's input route into the reason seam (role key or flag).
-- D2's successor path in the coordinate skill, when it isn't role-live.
+- D2's successor path in the coordinate skill, when it isn't role-live,
+  with a security review of whose text becomes the successor's reason.
 
 ### Sequencing against the session-id unit
 
-Phase 5 touches `posture-read.sh` and `bl_merge_posture`, and Phase 7 touches
-the teardown posture. The session-id unit (tsukumogami/shirabe#2622, #1744)
-owns the session-id lookup in `posture-read.sh`. Phase 5 starts only after
-that unit merges. Phase 7's teardown work touches neither the lookup nor
-`bl_merge_posture`, so it can run beside that unit; Phases 6 and 8 touch
-neither.
+Phase 5 touches `posture-read.sh` (its stricter-of rule, its silent
+`defaultMode` rule, and the new teardown rule) and `bl_merge_posture`. The
+session-id unit (tsukumogami/shirabe#2622, #1744) owns the session-id lookup
+in `posture-read.sh`. Phase 5 starts only after that unit merges. Phase 7's
+teardown pieces (`teardown-handoff.sh`, the comment-link check in
+`need-check.sh`, failure routing) depend on Phase 5's teardown rule, so
+Phase 7 follows Phase 5. Phases 6 and 8 touch none of these files and can run
+beside the session-id unit.
 
 ## Security Considerations
 
-The feature describes authority and grants none. The workspace hook decides
-what runs, before and after this change, so the risks below are about what a
-session believes and what it reveals, not about what it can do.
+The feature describes authority and grants none to niwa. It does change what
+shirabe's coordinate skill attempts, and for most covered steps the workspace
+hook still decides what runs. The risks below are about what a session
+believes, what the skill attempts, and what a session reveals.
 
-**Reason text reaches a model.** A reason is operator input, from the
-workspace config or a dispatch flag that a dispatching agent may write, and
-it lands in a session's context. Instruction-like text in a reason could try
-to steer the session. The renderer flattens each reason to one line, cuts it
-at 200 characters, quotes it, labels it as operator text, and prints the five
-rule statements after the authority lines, so a reason can't add, remove or
-reorder them. A reason never changes what is held.
+**Which gate backs each step.** `merge-pr`, `close-issue` and `cut-release`
+are enforced by the workspace hook from its own niwa lookup, independent of
+anything the block says or the skill reads. A lease force push is subject to
+whatever hook the workspace runs on `git push`. Teardown of a session's own
+worker has no gate. Its rule is narrow for that reason: the session must have
+dispatched the worker, the worker's handoff must be written, and the lookup
+must answer `bound`. An explicit rule still holds it, and so does a
+narrowing row. Wrongly tearing down such a worker loses an idle session
+whose work is already handed off, not code or history.
 
-**A block that claims more than the gate allows.** A stale role or an edited
-instance record could make a block list an authority the gate refuses. The
-block renders from the same record and live check answer the gate's lookup
-uses, the check is capped live by the ceiling and the dispatcher's live
-grant, and the block itself says a fresh `niwa authority check` wins. The
-residual case is a misleading block whose step the gate still refuses.
+**Text from operators and dispatchers reaches a model.** Reasons come from
+the workspace config or from a dispatch flag, which a dispatching agent may
+write. The principal and parent names come from the record. Any of them
+could carry instruction-like text, or characters that break the block's
+layout. The renderer sanitises every interpolated value the same way: it
+strips control, ANSI escape and bidirectional-override characters, collapses
+newlines, escapes quotes, cuts at 200 characters and quotes the value.
+Reasons are labelled as operator text, and the five rule statements come
+after every interpolated line, so no value can add, remove or reorder them.
+A golden test feeds hostile input through every field. A reason never
+changes what niwa holds. A persuasive reason can still nudge the skill
+toward a covered step, but only one the grant already covers. A dispatcher
+can't grant beyond its own live grant, so the text it writes rides only on
+authority it could pass down anyway.
 
-**The coordinate skill holds less on its own.** It stops reading hook text
-and a silent `defaultMode`, so it attempts granted steps it used to hold.
-The hook still runs on the command, and explicit deny or ask rules and
-narrowing brief lines still hold. Operators who relied on hook text to hold
-merges in the skill must write an explicit rule; the guide and release notes
-say so.
+**A misleading block.** A stale role or an edited instance record could make
+a block list an authority the gate refuses. The block is rendered from the
+live check answer, which is capped by the ceiling and the dispatcher's live
+grant, and the block says a fresh check wins. The gated steps stay refused.
+The instance's `.niwa/authority.json` should sit on the agent write deny
+list the ephemeral-instance guide describes. The plan checks whether it does
+and documents it if not; this design changes no settings.
 
-**Untrusted lookup output.** shirabe parses `niwa authority check --json`.
-Output that doesn't parse, a non-zero exit or a timeout takes the settings
-fallback and is marked skipped. A niwa planted earlier on `PATH` could answer
-with a wide grant; that exposure exists today, and the gate enforces
-regardless.
+**A spoofed niwa now loosens, not only tightens.** Today the skill takes the
+stricter of the grant and its own settings reading, so a fake `niwa` on
+`PATH` could only hold more steps. Under the grant-first rule, a fake answer
+of `bound` with a wide grant makes the skill attempt merges, closes,
+releases and teardowns. The read finds niwa the way niwa's hooks do (`command
+-v niwa`, then `$NIWA_BIN`), passes its session id and instance root
+explicitly, and accepts only a parsed `niwa.authority.check/v1` answer whose
+state is `bound`. The gated steps are still refused by the hook. Teardown is
+the exposed step, bounded as above. An attacker who can put a binary on the
+agent's `PATH` already controls what the hook runs, so this widens little in
+practice. It is still named as residual.
 
-**Data in transcripts.** The block puts the principal's name, the parent
-session's name, the level, the permission mode and the reasons into the
-prompt, and so into transcripts and telemetry. None is a credential, and the
-names are already in the record and the lineage. An operator could still
-write a secret into a reason, so the guide says reasons are visible to the
-session and its transcript and must never hold credentials. Nothing reads or
-prints a token, a login or `gh auth` state.
+**Operators lose a hold they may rely on.** The skill stops reading hook
+text and a silent `defaultMode`, so a merge an operator held that way
+proceeds once the grant covers it. Explicit deny or ask rules and narrowing
+brief lines still hold. The coordinate skill's start report carries a
+one-time notice that the grant-first rule is in force, and the guide and
+release notes say how to hold a step.
 
-There is no new dependency, download or executable: niwa adds code to its own
-packages and shirabe edits existing scripts.
+**Data in transcripts and on the command line.** The block puts the
+principal's name, the parent session's name, the level, the permission mode
+and the reasons into the prompt. That means transcripts, telemetry and the
+worker's argument list, which other processes of the same user can see. None
+is a credential, and the names are already in the record and the lineage. An
+operator could still write a secret into a reason, so the guide says reasons
+are visible to the session, its transcript and its process list, and must
+never hold credentials. Nothing reads or prints a token, a login or `gh auth`
+state.
 
-Residual risks: a misleading block after record tampering (the gate still
-refuses), and a reason holding a secret despite the guide.
+**Trust in the niwa binary.** No new dependency or download is added. The
+skill does place more weight on the niwa it finds, as covered above. If D1
+takes the role-declaration route, older niwa versions refuse a config that
+holds the new key. That is an availability cost, not a security one.
+
+**The owner's choices.** D2's routes decide which session's text becomes a
+successor's reason. Whichever route the owner picks gets the same sanitising
+and labelling, and the plan marks D2's implementation for a security review.
+
+Residual risks:
+
+- A spoofed niwa can make the skill attempt a teardown of its own handed-off
+  workers.
+- A misleading block can follow record tampering; the gated steps are still
+  refused.
+- A reason can hold a secret despite the guide.
 
 ## Consequences
 
