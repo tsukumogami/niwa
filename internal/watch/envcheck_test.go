@@ -97,6 +97,11 @@ func TestCheckEndpointValue(t *testing.T) {
 			t.Errorf("%s=%q failed: %v", name, v, err)
 		}
 	}
+	for _, v := range []string{"proxy.example.com:3128", "socks5://proxy.example.com:1080"} {
+		if err := CheckEndpointValue("HTTPS_PROXY", v); err != nil {
+			t.Errorf("HTTPS_PROXY=%q failed: %v", v, err)
+		}
+	}
 	bad := []struct{ name, value string }{
 		{"NIWA_GITHUB_API_URL", "http://ghe.example.com/api/v3"},
 		{"NIWA_GITHUB_API_URL", "https://user:pw@ghe.example.com/api/v3"},
@@ -110,6 +115,10 @@ func TestCheckEndpointValue(t *testing.T) {
 		{"GH_HOST", "-bad.example.com"},
 		{"HTTPS_PROXY", "http://user:pw@proxy.example.com"},
 		{"HTTP_PROXY", "http://user@proxy.example.com"},
+		{"HTTPS_PROXY", "alice:s3cret@proxy.example.com:3128"},
+		{"HTTP_PROXY", "alice@proxy.example.com"},
+		{"HTTPS_PROXY", "http://proxy.example.com/@x"},
+		{"HTTPS_PROXY", "http://"},
 		{"NO_PROXY", "localhost\nevil"},
 	}
 	for _, tc := range bad {

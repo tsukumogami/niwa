@@ -199,12 +199,27 @@ func CheckEndpointValue(name, value string) error {
 			return &EnvValueError{Name: name, Reason: "must be a bare host name"}
 		}
 	case "HTTPS_PROXY", "HTTP_PROXY":
-		u, err := url.Parse(value)
+		// Go's proxy handling and curl both read a value with no scheme as
+		// http://<value>, so "user:pw@proxy:3128" carries a live password even
+		// though url.Parse takes "user" as its scheme and reports no user. Any
+		// '@' is refused outright, and a scheme-less value is parsed the way
+		// those clients read it.
+		if strings.Contains(value, "@") {
+			return &EnvValueError{Name: name, Reason: "must not carry a user or password"}
+		}
+		parsed := value
+		if !strings.Contains(parsed, "://") {
+			parsed = "http://" + parsed
+		}
+		u, err := url.Parse(parsed)
 		if err != nil {
 			return &EnvValueError{Name: name, Reason: "is not a URL"}
 		}
 		if u.User != nil {
 			return &EnvValueError{Name: name, Reason: "must not carry a user or password"}
+		}
+		if u.Host == "" {
+			return &EnvValueError{Name: name, Reason: "names no host"}
 		}
 	}
 	return nil
