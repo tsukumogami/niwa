@@ -1342,14 +1342,19 @@ func Keep(now time.Time, class Class, keptSince time.Time, dueActOwed bool, f Ke
 // and due_last_reason in memory and persists them once the slot drains,
 // and writes due_kept_since only in decide's one write, skipping a held
 // session. The one place the pass takes the session lock: the watcher,
-// in a first loop, once per session per pass, with a try-lock through
-// the helper, which returns a hold value. It skips without a try-lock a
-// session whose slot its own actor holds (w.actor.holds; flock can't say
-// who holds it). Under those holds it drains and settles every outcome
-// (a session with no marker included), then runs the ledger latch,
-// disarm and the one canAct computation as main does, then decides in a
-// second loop that reuses the holds: main's drain-before-decide order
-// is kept. A failed try-lock on a session the actor doesn't hold means
+// once per session per pass, with a try-lock through the helper, which
+// returns a hold value. It calls actor.drain() first (only the drain
+// clears held, so after it w.actor.holds is true only for a queued or
+// running act), then try-locks the union of marker sessions and
+// drained-outcome sessions the actor doesn't hold (flock can't say who
+// holds it); a drained outcome whose try-lock fails is put back with
+// actor.retain, no line. Under those holds it settles every drained
+// outcome (a session with no marker included), then runs the ledger
+// latch, disarm and the one canAct computation as main does, then
+// decides in a second loop that reuses the holds, and keeps them
+// through the finished-marker drop loop so RemoveUnstickState runs
+// held: main's drain-before-decide order is kept. A failed try-lock on
+// a session the actor doesn't hold means
 // a hand-run retask or resume: the session is skipped for the pass with
 // act-pending (a drained outcome is put back with actor.retain and no
 // line is written), so a long retask never stalls the observer. Every
