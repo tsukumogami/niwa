@@ -157,9 +157,10 @@ repositories.
 
 Key assumptions:
 
-- A review session's koto sessions record their origin under the same
-  `anchor-<agent session id>` that dispatched sessions use, or the review
-  launch can set it the way dispatch does.
+- A review session's koto sessions list under the same
+  `anchor-<agent session id>` that dispatched sessions use, because
+  koto's start hook creates that anchor for every agent session; niwa
+  sets nothing for it (Phase 2 pins this with a test).
 - `koto decisions open --format v1` prints subject fields, so the new
   `due` field shows with no listing change of its own. The listing must
   also print each question's raise time, which niwa orders the cap by;
@@ -1545,13 +1546,17 @@ Deliverables:
 Deliverables:
 - `internal/due` grammar and workspace check, with tests.
 - `niwa due check` command and its functional scenario.
-- The review launch sets the koto origin of a staged review session to
-  `anchor-<session id>`, the way dispatch does, if it doesn't already, so
-  questions a review session raises are listed at its anchor. It does so
-  only through the launch environment (the dispatcher variables) and the
-  launched session's own koto start hook: the scheduled pass execs no
-  koto for it, so no unpinned koto from `PATH` runs on the timer; the
-  only koto the pass runs is the pinned one Phase 3 checks.
+- A check, pinned by a functional scenario, that questions a staged
+  review session raises list under `anchor-<session id>` with the id the
+  staged record holds. koto's start hook creates that anchor for every
+  agent session and is the only mechanism; niwa writes nothing for it.
+  A session's koto origin is its dispatcher record and
+  `KOTO_DISPATCHER_*` names a parent, so niwa never points it at the
+  session's own anchor (and watch learns the id only after launch). The
+  scheduled pass execs no koto for it, so no unpinned koto from `PATH`
+  runs on the timer; the only koto the pass runs is the pinned one
+  Phase 3 checks. If the start hook turns out not to create the anchor,
+  the review half of this design comes back for review.
 
 ### Phase 2b: Deferral facts shared with the observer
 

@@ -104,28 +104,29 @@ exits 1 with one reason word.
 **Before**: Issue 9
 **Condition**: a niwa release carrying `niwa due check` is published.
 
-### Issue 3: feat(watch): set the koto anchor for staged review sessions
+### Issue 3: test(watch): pin the koto anchor of staged review sessions
 
 **Repo**: tsukumogami/niwa
 **Group**: default
 
-**Goal**: Make sure a staged review session's koto origin is
-`anchor-<session id>`, so `koto decisions open --at anchor-<session id>`
-lists the questions that session raises. koto's start hook may already
-record it for every agent session; this issue first verifies that and
-sets the origin only if it doesn't.
+**Goal**: Verify, and pin with tests, that questions a staged review
+session raises list under `koto decisions open --at anchor-<session id>`
+with the id the staged review record holds. koto's start hook creates
+`anchor-<sid>` for every agent session, and that is the only mechanism:
+niwa sets nothing for it. A session's koto origin is its dispatcher
+record, and `KOTO_DISPATCHER_*` in a launch environment names the
+session's parent, so niwa must never point it at the session's own
+anchor (that would make the session its own dispatcher), and it can't
+anyway, since watch learns the review session's id only after launch.
 
 **Acceptance Criteria**:
-- [ ] A review session staged by `niwa watch --once` has koto origin `anchor-<session id>`, with the session id equal to the one recorded in its staged review record; a test asserts that origin, whether the start hook recorded it or this change set it, and the name passes `config.ValidKotoSessionName`.
-- [ ] The name is built with the same rule dispatch uses (`anchor-` plus a session id that passes `workspace.ValidSessionID`), through one shared helper rather than a second copy of the string; a test shows both call sites produce the same value for the same id.
-- [ ] If the review launch already produced this anchor, the change adds no second write: a test where the start hook already records the anchor shows the launch environment carries the same value and nothing else sets it.
-- [ ] A session id that fails `workspace.ValidSessionID` sets no anchor and produces no koto command; the staging outcome is unchanged and a notice line says the anchor wasn't set.
-- [ ] A continuation of a review session on a new pull request head keeps the same anchor: after `continueReview` runs, the origin is still `anchor-<session id>`, shown by a test that stages, continues and compares.
-- [ ] `niwa resume` of a review session that was destroyed and restored keeps the same anchor, shown by a test that reads the origin after the restore.
-- [ ] A launched session with no koto, or whose koto start hook fails, doesn't fail staging or continuation: the review is staged with the same result as before, and the missing anchor is reported in the pass output, not as an error.
-- [ ] A review session staged before this change has no anchor recorded; the next scheduled pass or continuation sets it, shown by a test that starts from a staged record with no anchor.
-- [ ] The scheduled pass runs no koto for the anchor: the origin is set only through the review launch's environment (the dispatcher variables, as dispatch sets them) and koto's own start hook in the launched session, so nothing here calls `lookKoto` or `correctKotoDispatcher` from `niwa watch`; where this issue's checks above read koto (the existing-anchor and no-koto cases), they do so in tests or in the launched session, never as a process the pass execs. A test runs a scheduled staging pass with a recording fake on PATH and shows no koto exec. The only koto the pass runs is Issue 6's pinned and checked one.
-- [ ] `go vet ./...` and `go test ./internal/cli/...` pass, and the existing dispatch koto-dispatcher tests still pass unchanged.
+- [ ] A `@critical` functional scenario against the released koto stages a review session, has a koto session started inside it raise a question, and finds the question under `koto decisions open --at anchor-<sid>`, where `sid` is the id the staged review record holds and the name passes `config.ValidKotoSessionName`.
+- [ ] The anchor name is built with the same rule dispatch uses (`anchor-` plus a session id that passes `workspace.ValidSessionID`), through one shared helper this issue extracts from dispatch (Issue 6's `--at` argument then calls it rather than a second copy of the string); a test shows the helper and dispatch's existing value agree for the same id, and an id that fails `ValidSessionID` produces no anchor name.
+- [ ] niwa never sets `KOTO_DISPATCHER_*` for a review launch to the review session's own anchor and adds no origin write: a test of the review launch's environment shows no dispatcher variable naming `anchor-<its own sid>`, and the existing dispatch koto-dispatcher tests pass unchanged.
+- [ ] The anchor survives a continuation on a new pull request head and a `niwa resume` of a destroyed and restored review session, because both keep the session id: a test stages, continues (and separately restores) and shows the staged record's id unchanged, which is all the due step reads.
+- [ ] The scheduled pass runs no koto for the anchor: nothing here calls `lookKoto` or `correctKotoDispatcher` from `niwa watch`. A test runs a scheduled staging pass with a recording fake on PATH and shows no koto exec. The only koto the pass runs is Issue 6's pinned and checked one.
+- [ ] If the scenario above finds the start hook doesn't create the anchor for a review session, this issue stops and the design's review half goes back for review rather than adding a write of its own.
+- [ ] `go vet ./...` and `go test ./internal/cli/...` pass.
 
 **Dependencies**: None
 
