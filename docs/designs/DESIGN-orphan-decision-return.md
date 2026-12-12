@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   niwa's session watcher decides only for sessions standing on a dialog, so a
   dispatched worker idle on a koto question to a parent whose session was
@@ -9,14 +9,35 @@ problem: |
   directory with a deleted session, an owner read from koto through the
   workspace-answers contract, and a once-per-question record, all delivered
   through the act and authority check the watcher already uses.
+decision: |
+  A pure `DecideOrphan` beside `Decide` handles the idle class, sharing its
+  limits and keeping its state in new optional fields on the per-worker
+  unstick store. The parent is the lineage entry's observed parent, and it
+  counts as gone for good only when a three-state job-entry read finds it
+  absent on readings 10 minutes apart and again at the act. Ownership is
+  read from koto through a fourth question, `question-owner`, on the
+  workspace-answers runner. A message goes out only for an `orphaned` answer
+  with identities not yet told, through the existing observe act with a
+  request kind that carries a fixed five-statement prompt and a new
+  `observe-orphan-return` authority point.
+rationale: |
+  It reuses the one wake path and every safety the act already has, costs
+  one file read for the common case of a live parent, and never reads an
+  unreadable directory or a doubtful entry as a deleted session. koto is the
+  only place a handover or a live owner above is recorded, so niwa's own
+  finding is necessary but never sufficient, and koto's read stays behind
+  the contract. Rejected: rows in `Decide`'s dialog table, a separate store,
+  a caller kind of its own, a second delivery route, and niwa walking
+  lineage or calling koto itself.
 upstream: docs/prds/PRD-orphan-decision-return.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: orphan-decision-return
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
