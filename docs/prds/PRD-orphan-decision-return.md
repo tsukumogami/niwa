@@ -99,9 +99,11 @@ routing would climb to above it. *The contract* is the workspace-answers
 contract drafted in tsukumogami/niwa#783, whose failure reason words
 (`answer-failed`, `answer-timeout`, `answer-unreadable`, `answer-undecided`,
 `answers-config-unreadable`) this PRD uses as they're defined there. *A pass*
-is one run of the watcher's decision loop. *The act* is the stop-and-wake the
+is one run of the watcher's decision loop, every 120 seconds by default. *The act* is the stop-and-wake the
 watcher already uses to unstick a session, with its armed-host gate, its
-attempt, daily and host limits, and its person-activity window. A worker's
+attempt, daily and host limits, and its person-activity window (30 minutes
+since a person last typed in the session). An owner is *live* when koto
+doesn't read it as ended. A worker's
 *own authority* is whatever niwa's authority record resolves to the worker
 itself; niwa doesn't interpret it, it only tells the worker to apply it.
 
@@ -137,14 +139,14 @@ recorded). The answers are:
 | Answer | Meaning | Reason word |
 |--------|---------|-------------|
 | `orphaned` | at least one question the worker raised waits on an owner line that has ended (R4); the answer lists those questions' identities | `orphaned` |
-| `owned` | every question the worker raised that waits on a session has a live owner; the answer names each owner | `owner-live` |
-| `none` | the worker has no open question waiting on a session | `no-open-question` |
+| `owned` | every question the worker raised that waits on a session has an owner line that hasn't ended; the answer names, for each, the live owner koto would reach (the addressee itself when koto doesn't read it as ended) | `owner-live` |
+| `none` | the worker has no open question waiting on a session (a question waiting on a person doesn't count) | `no-open-question` |
 | `undecided` | the command can't decide | `answer-undecided` |
 
 A worker with one orphaned question and one owned question answers `orphaned`,
 listing only the orphaned identity. When no `question-owner` command is
-configured, niwa answers `none` itself, so a workspace with nothing connected
-to koto never sends a message. Every contract failure leaves the worker alone
+configured, niwa asks nothing and reads `question-owner-unconfigured`, so a
+workspace with nothing connected to koto never sends a message. Every contract failure leaves the worker alone
 with the contract's reason word, counts no attempt, and is asked again next
 pass.
 
@@ -194,8 +196,9 @@ doesn't cover it. The decider the check named is on the decision line.
 **R8. Once per question.** niwa keeps, per worker, the identities it has told
 the worker about, in a record that survives an observer restart. Before the
 act stops the worker it records the identities as pending; a confirmed send
-marks them told; a refusal before the stop removes them; a failed stop or send
-leaves them pending, and a pending identity is eligible again on a later pass.
+marks them told; any refusal, before the stop or between the stop and the send,
+removes them; a failed stop or send leaves them pending; an untold or pending
+identity is eligible again on a later pass.
 An `orphaned` answer whose identities are all told sends nothing and reads
 `already-told`. A later `orphaned` answer with an identity not yet told sends
 one more message. A crash between a send and its mark can repeat the message
@@ -232,7 +235,8 @@ word, the parent's session id when the lineage names one, the
 `question-owner` answer when one was given, the owners an `owned` answer named,
 the identities an `orphaned` answer listed, and the decider R7's check named
 when the act ran. The reason words are: `mode-not-auto`, `parent-unknown`,
-`parent-live`, `parent-cant-tell`, `parent-gone-waiting`, `no-open-question`,
+`parent-live`, `parent-cant-tell`, `parent-gone-waiting`,
+`question-owner-unconfigured`, `no-open-question`,
 `owner-live`, `orphaned`, `already-told`, `not-idle`, the contract's failure
 words, and the act's own outcome and refusal words. The new words are rows in
 the decision-reason table the session-watcher guide renders from niwa's own
@@ -259,7 +263,9 @@ have:
 **R17. No cost for a live parent.** A worker whose parent's job entry is
 present, or whose parent is still inside the 10-minute wait, runs no
 `question-owner` command and no koto read. `question-owner` runs only inside
-the contract's per-pass budget and time limits.
+the contract's limits: at most 20 seconds per command (5 by default), 30
+seconds for all the pass's commands together, and 64 KiB of output; a command
+the pass budget leaves unasked is left alone and asked next pass.
 
 **R18. Fail safe.** Anything this feature can't decide leaves the worker
 alone, counts no attempt and is decided again next pass. A wrong "gone" costs
@@ -272,19 +278,21 @@ The niwa criteria run in niwa's functional tests with a stub runner, a stub
 koto behind a workspace's configured `question-owner` command that records
 every request it gets, and an injected clock with passes driven by the test.
 The "Reviewer" criteria run on a real host with the runner's remote
-connection on, in a workspace whose niwa questions are connected to koto, on
+connection on, in a workspace whose `question-owner` and `leave-standing`
+commands are configured to koto's reads (needs R16), on
 an armed host, and are checked against the watcher's decision lines and the
 worker's ledger.
 
 - [ ] Reviewer: a coordinator dispatches a worker; the worker records a
   question in koto for the coordinator and ends its turn; the coordinator's
-  session is deleted and reaped. Within two passes after 10 minutes have
-  passed since the first line reading `parent-gone-waiting`, the worker's
+  session is deleted and reaped. Within 14 minutes of the first line reading
+  `parent-gone-waiting` (10 minutes plus two 120-second passes), the worker's
   ledger records niwa's message as the watcher's and its decision line reads
   `orphaned`.
 - [ ] Reviewer: in the case above, the worker then records the question as
-  open to a person and asks it; the question dialog is still standing three
-  passes later, and the watcher's lines for it read `leave-standing`.
+  open to a person and asks it; six minutes later the runner still lists the
+  dialog, nothing has answered it, and the watcher's lines for it read
+  `leave-standing`.
 - [ ] Reviewer: the first case with the coordinator left running for 30
   minutes, and separately left idle and stopped but not deleted for 30
   minutes: the worker's ledger records nothing from the watcher, and its lines
@@ -318,8 +326,9 @@ worker's ledger.
 - [ ] The `question-owner` request carries the contract's fields plus
   `parent_session_id` and `parent_gone_since` with the values R2 recorded.
 - [ ] With no `question-owner` command configured, a worker whose parent is
-  gone for good is sent nothing and reads `no-open-question`; a configured
-  command answering `none` gives the same.
+  gone for good is sent nothing and reads `question-owner-unconfigured`; a
+  configured command answering `none` sends nothing and reads
+  `no-open-question`, as does one whose only open question waits on a person.
 - [ ] A `question-owner` command that exits non-zero, times out, prints
   something unreadable, or answers `undecided` sends nothing, reads the
   contract's matching word, counts no attempt, and is asked again next pass.
@@ -332,7 +341,17 @@ worker's ledger.
   ended for each of a closed anchor, a cancelled workflow and a session absent
   from the store, and reports the live owner when a live successor or a live
   session above exists; for a parent anchor still open after the parent's job
-  entry is gone, the command answers `owned` and nothing is sent.
+  entry is gone, the read names that anchor as the owner.
+- [ ] A stub koto that reads the parent's anchor as still open, after the
+  parent's job entry has been gone for 10 minutes, makes the command answer
+  `owned` naming that anchor, and nothing is sent.
+- [ ] A `question-owner` command left unasked because the pass's 30-second
+  budget is spent sends nothing, counts no attempt, and is asked on the next
+  pass; a command running past its timeout reads `answer-timeout`.
+- [ ] A decision line reading `owner-live` carries the parent's session id,
+  the answer and each owner named; one reading `orphaned` carries the parent's
+  session id, the answer, the identities listed and the decider the authority
+  check named.
 - [ ] An `orphaned` answer on an unarmed host records `would-act` and sends
   nothing; on an armed host it sends one message with caller kind `observe`.
 - [ ] With the attempt, daily or host limit reached, or a person typing within
@@ -346,13 +365,16 @@ worker's ledger.
   pass or after an observer restart, sends nothing and reads `already-told`;
   an answer with one new identity sends one more message.
 - [ ] An act refused before the stop leaves the identity untold, and the next
-  `orphaned` pass sends the message; a stub send failure leaves it pending,
+  `orphaned` pass sends the message; so does an act refused between the stop
+  and the send. A stub stop failure and a stub send failure each leave it
+  pending, are counted as the act counts them,
   and a later pass sends it.
-- [ ] Between the decision and the stop, and again between the stop and the
-  send: the worker leaving the idle class refuses with `not-idle`, the
-  parent's entry reappearing refuses with `parent-live`, and the answer
-  turning `owned` or `none` refuses with `owner-live` or `no-open-question`;
-  each counts no attempt and sends nothing.
+- [ ] Each of these, run once between the decision and the stop and once
+  between the stop and the send (so as two separate cases), refuses the act,
+  counts no attempt and sends nothing: the worker leaving the idle class
+  (`not-idle`), the parent's entry reappearing (`parent-live`), the answer
+  turning `owned` (`owner-live`), the answer turning `none`
+  (`no-open-question`).
 - [ ] The authority check is asked for `observe-orphan-return` before the
   gates, before the stop and before the send. A check that can't answer
   refuses with `authority-unreadable`; a worker that isn't its instance's
@@ -394,6 +416,9 @@ worker's ledger.
 - The message is a stop and a wake of an idle worker, so it counts against the
   attempt and daily limits like any other act.
 - A crash between a send and its mark can tell a worker the same thing twice.
+- A worker that is told and still ends its turn waiting on the same question
+  isn't told again. It's idle as any other, and waking it again would be the
+  general idle wake that's on hold.
 
 ## Decisions and Trade-offs
 
