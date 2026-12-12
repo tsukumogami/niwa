@@ -1,12 +1,15 @@
 package cli
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -148,6 +151,47 @@ func TestRemovalModeReadsAnUnreadableRecord(t *testing.T) {
 	if m := removalMode(sessionModeFact(root, c)); !m.Unreadable || m.Value != "" {
 		t.Errorf("a malformed record: %+v; want unreadable with no value", m)
 	}
+
+	target := filepath.Join(t.TempDir(), "elsewhere.json")
+	if err := os.WriteFile(target, []byte(`{"schema":"x","session_id":"`+factsSession+`","mode":{"value":"auto","set_by":"person"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	if m := removalMode(sessionModeFact(root, c)); !m.Unreadable || m.Value != "" {
+		t.Errorf("a symlinked record: %+v; want unreadable with no value", m)
+	}
+}
+
+// A Codex unit whose rollout record is gone entirely still keeps for its
+// wait record: the session is never read as deleted, and its activity, which
+// can't be read, adds nothing.
+func TestCodexSessionWithNoRolloutKeepsForItsWait(t *testing.T) {
+	root := t.TempDir()
+	if _, err := workspace.WriteHold(root, factsSession, "needs a review"); err != nil {
+		t.Fatal(err)
+	}
+	c := sessionCandidate{SessionID: factsSession, Agent: "codex", WorkspaceRoot: root}
+	now := time.Now()
+	facts := removal.SessionFacts{
+		ID:       c.SessionID,
+		Deleted:  sessionDeleted(t.TempDir(), c),
+		Mode:     removalMode(sessionModeFact(root, c)),
+		Wait:     removalWait(sessionHold(root, c.SessionID)),
+		Activity: removalActivity(sessionActivity(c, now)),
+	}
+	if facts.Deleted || !facts.Wait.Present || !facts.Activity.IsZero() {
+		t.Fatalf("facts %+v; want not deleted, a wait, no activity", facts)
+	}
+	u := removal.Unit{InstancePath: t.TempDir(), Liveness: removal.LivenessGone, Sessions: []removal.SessionFacts{facts}}
+	v := removal.Evaluate(context.Background(), u, removal.Policy{Processes: &removal.Listing{}, Now: now})
+	if first, _ := v.First(); v.Kind != removal.Keep || len(v.Checks) != 1 || !strings.Contains(first.Evidence, `waiting on a person: "needs a review"`) {
+		t.Errorf("verdict %s %+v; want kept for the wait record", v.Kind, v.Checks)
+	}
 }
 
 // Only an activity reading with a time reaches the rule as a time; none and
@@ -159,7 +203,10 @@ func TestRemovalActivityKeepsOnlyAKnownTime(t *testing.T) {
 	}
 	for _, a := range []clidoc.Activity{
 		{State: clidoc.ActivityNone},
+		{State: clidoc.ActivityUnknown, Reason: clidoc.ActivityReasonNoTranscript},
 		{State: clidoc.ActivityUnknown, Reason: clidoc.ActivityReasonAgentUnsupported},
+		{State: clidoc.ActivityUnknown, Reason: clidoc.ActivityReasonBeyondRead},
+		{State: clidoc.ActivityUnknown, Reason: clidoc.ActivityReasonAmbiguousClaim},
 		{State: clidoc.ActivityAt, At: "not a time"},
 	} {
 		if got := removalActivity(a); !got.IsZero() {
