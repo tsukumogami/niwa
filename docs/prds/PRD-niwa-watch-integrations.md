@@ -278,8 +278,12 @@ threw it away and no later pass stages the same acceptance again.
   coordinator is found, only the developer may decide. Any other caller, the
   staged session itself included, is refused, and so is a second decision on
   a draft already decided, and so is a decision on a draft not yet waiting
-  on its acceptance question: the command exits non-zero with a refusal and
-  records nothing.
+  on its acceptance question, and so is a decision while a watch pass holds
+  the workspace's pass lock for more than 60 seconds: the command exits
+  non-zero with a refusal and records no decision. A refusal that comes
+  after the command has stopped the staged session (it found tampering, or
+  couldn't confirm the stop or copy the session's state) leaves the draft as
+  one closed without an answer (R21).
 - **R19. The record.** Every decision on a staged draft is recorded with the
   decider, the authority (one of the two values under Terms), the outcome
   (`accepted` or `discarded`), the document decided on (repository, path,
@@ -429,7 +433,9 @@ decision record in the plugin's format.
   record. A staged draft whose authoring session had no coordinator found
   refuses every coordinator. A second decision on a draft already decided
   is refused the same way, and so is a decision on a draft whose session
-  isn't yet waiting on its acceptance question. Given exactly one fake
+  isn't yet waiting on its acceptance question. A decision refused because
+  the copied state shows tampering writes no decision record, and the next
+  pass cleans the draft up as in AC27. Given exactly one fake
   launch record whose session's clone has a branch named as the merged pull
   request's head, at its head commit, and which names a dispatcher, the staged record
   names that coordinator as eligible.

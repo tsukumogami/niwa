@@ -273,14 +273,18 @@ files inside it denied (`config.toml`, `trust.toml`, `owner/`, `host-id`,
 survives instance removal. `niwa watch decide` checks the caller first. It
 then stops the session for good and refuses on any sign of tampering (a
 symlink, a hard link, or a file type other than a regular file). Next it
-copies the session directories into a fresh `decided/` store, so it never
-runs koto against a store the session could write. There it records a
+copies the session directories into a fresh `decided/` store, so no koto
+verb that records runs against a store the session could write; the only
+koto call on `live/` is the read-only `koto status` of the waiting check,
+made before the stop in the fixed environment. There it records a
 decision (`--by person:<name>`, the developer's koto person name or the coordinator's session, the outcome
 `accepted` or `discarded`, repository, path, commit, with the authority in
 the reason) and
 the answer to the waiting question, citing that decision. It pins both
-sessions so koto never removes them, then makes `live/` read-only. Each step
-can be re-run safely after a crash. Under the current koto release, a
+sessions so koto never removes them, then makes `live/` read-only. A decide
+that crashed after recording is finished by the next decide on the handle:
+it finds the decision in `decided/`, sets `decided`, pins and seals, records
+no new decision, and reports `already-decided`. Under the current koto release, a
 person's answer can't be recorded from a terminal without a harness prompt.
 That's why the workflow plugin addresses the question to a session name
 niwa supplies, and decide answers as that session.
@@ -445,25 +449,33 @@ decide` command.
 - **Read guard hook.** A PreToolUse hook on Read, Glob and Grep, beside
   the file guard hook on Write and Edit, refusing the developer's default
   koto home, every other handle's store and this handle's `decided/`. It
-  resolves symlinks before matching, as the file guard does.
+  resolves symlinks before matching, as the file guard does. It refuses a
+  path, search root or glob pattern that equals, lies inside, or contains a
+  denied path, so a Grep rooted at the home directory or `~/.niwa`, or an
+  absolute Glob pattern reaching a denied path, is refused too. Hook tests
+  cover ancestor roots and absolute patterns.
 - **Decision command (internal/cli/watch_decide.go).** `niwa watch decide
   <handle> accept|discard`. It runs these steps in order:
   1. Check the caller (below), then refuse `already-decided` when the
      staged record's `decided` is set or `decided/` already holds a
-     decision for this handle (a decide that crashed after recording; the
-     refusal also sets `decided` so prune treats the draft as decided).
+     decision for this handle. In the second case (a decide that crashed
+     after recording) it first finishes that run's step 9, setting
+     `decided`, pinning and sealing; it records no new decision.
   2. Print the repository, path and commit from niwa's own staged record,
      never from the store.
   3. Refuse `not-waiting` unless the session is waiting (below). The check
      runs `koto status`, which is read-only and runs no gate, against
      `live/` in the same fixed environment as step 7, so a premature decide
      leaves a draft that's still being written running.
-  4. Stop the session and confirm no process remains whose working
-     directory is inside the instance; when that can't be confirmed, refuse
-     (`stop-unconfirmed`) and record nothing.
+  4. Stop the session and confirm no process remains that has its working
+     directory or any open file inside the instance or `live/`, killing the
+     session's whole process group first; when that can't be confirmed,
+     refuse (`stop-unconfirmed`) and record nothing.
   5. Check the store for tampering.
   6. Copy `live/` to `decided/`, opening each file without following links
-     and stopping at 4096 files or 64 MiB.
+     and stopping at 4096 files or 64 MiB, then run the tamper check again
+     on the copy, the existing-answer refusal included, so nothing changed
+     in `live/` during the copy reaches a recorded decision.
   7. Run koto there with a fixed environment: an absolute path to the koto
      niwa resolved, `HOME`, `KOTO_HOME` set to `decided/`,
      `KOTO_WORKFLOWS_DIR` set to a niwa scratch directory, and nothing else.
@@ -473,11 +485,16 @@ decide` command.
      `live/`.
 
   Decide holds the pass lock from step 1 to step 9, so no pass prunes the
-  draft between the stop and the `decided` mark. A refusal after step 4
-  (`stop-unconfirmed`, `store-tampered`, or the copy cap) records no
-  decision and leaves the record undecided with its session ended, so the
-  next pass cleans it up as a draft closed without an answer (R21); the
-  refusal is printed, and nothing else is kept.
+  draft between the stop and the `decided` mark. When a pass holds the
+  lock, decide waits up to 60 seconds for it, then refuses (`busy`) and
+  records nothing. Prune checks `decided/` for a decision before cleaning
+  up an undecided record, so a decide that crashed after recording leaves
+  a decided draft, not a cleaned-up one. A refusal after step 4
+  (`stop-unconfirmed`, `store-tampered`, `copy-limit` or `koto-failed`)
+  records no decision, removes any partial `decided/`, and leaves the
+  record undecided with its session ended, so the next pass cleans it up
+  as a draft closed without an answer (R21). The document stays `staged`,
+  so it isn't staged again; the refusal is printed.
 
   `accept` records outcome `accepted`, and the waiting question gets the
   answer that releases the draft. `discard` records outcome `discarded`, and
@@ -543,8 +560,10 @@ the plugin change R23 lists.
 
 `niwa watch decide` exits 0 on a recorded decision. It exits non-zero with a
 refusal word on a refused caller (`not-eligible`), a draft already decided
-(`already-decided`), a stop it couldn't confirm (`stop-unconfirmed`), a
-store showing tampering (`store-tampered`), or a
+(`already-decided`), a held pass lock (`busy`), a stop it couldn't confirm
+(`stop-unconfirmed`), a
+store showing tampering (`store-tampered`), a copy over the file or size
+limit (`copy-limit`), koto failing on the copy (`koto-failed`), or a
 session not yet waiting on its question (`not-waiting`).
 
 ### Data Flow
