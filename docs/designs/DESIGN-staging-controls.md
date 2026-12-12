@@ -8,7 +8,7 @@ problem: |
   record of a staged review's source or draft state to order by, and no
   bulk removal path. Four controls (pause, a priority list, discard by
   source, a rolling staging limit) have to be added to that pass and to
-  three new commands without a resident process and without changing the
+  four new subcommands without a resident process and without changing the
   staged cap.
 upstream: docs/prds/PRD-staging-controls.md
 ---
@@ -46,14 +46,16 @@ handle, owner, repository, number, URL, the instance it runs in, the head it
 was dispatched against, the Claude Code session id and short id, the reap
 key, whether its continuation halted, and a settings digest. A record has no
 source, no time it was staged, and no draft flag. Removing one goes through
-`discardStagedRecord`, the path a pass uses for a dismissed review: it stops
-the Claude Code session (`claude stop`), removes it (`claude rm`, never with
-the option that discards unpushed work), runs the workspace's pre-removal
-check and the on-reap command, and keeps the PR recorded at the head it was
-staged against so the next pass doesn't stage it again.
+`discardStagedRecord`, the path a pass uses for a dismissed review: it asks
+the workspace's pre-removal check, applies niwa's removal rule, destroys the
+instance (which runs the on-reap command) and deletes the record. It doesn't
+touch the Claude Code session; the pass's own stop and removal helpers
+(`claude stop`, and `claude rm` without the option that discards unpushed
+work) do that. The handled entry written when the PR was staged stays, so
+the next pass doesn't stage it again at the same head.
 
 What the controls need, then, is new state and a few new decision points in
-one pass, plus three commands that read or change that state:
+one pass, plus four subcommands that read or change that state:
 
 - **Pause** needs a per-workspace flag the pass reads before it stages or
   continues anything, a record of what paused passes saw, and a resume that
@@ -66,9 +68,10 @@ one pass, plus three commands that read or change that state:
   continues it, since the list makes no network call (R8 to R11). The order
   is ready before draft, then oldest first, then repository and number, and
   uses no text the PR's author writes.
-- **Discard by source** needs a loop over `discardStagedRecord` under the
-  pass lock that never forces a removal, reports each failure with its
-  reason, and exits non-zero on any (R12 to R18). It lists what it will
+- **Discard by source** needs a loop under the pass lock that runs the
+  pre-removal check, stops and removes the Claude Code session, then calls
+  `discardStagedRecord`; it that never forces a removal, reports each failure with its
+  reason, and exits non-zero on any (R12 to R18), and lists what it will
   remove and asks at a terminal, with `--yes` for scripts.
 - **The staging limit** needs a per-user ledger of when each new staging
   happened, shared by every workspace on the host and updated one pass at a
@@ -138,10 +141,14 @@ Key assumptions:
 keyed by source and request identity, each entry with its kind (`new` or
 `update`), the head seen, and when it was last seen. `niwa watch pause`
 creates it and `niwa watch resume` reads and removes it, both under the
-pass lock. The pass reads it after prune and before the budget: when the
-file is present, the pass records every request it would have staged or
-continued into `waiting`, prints the paused line, writes the file back and
-stages nothing. Because the check sits after prune, prune keeps running.
+pass lock. The pass reads it after prune and after `Decide` (heads are
+already confirmed by then), and before the budget and the staging switch.
+When the file is present, the pass runs `Decide` with no per-pass bound so
+no request is cut off, records every `Fresh` plan as `new` and every
+`Continue` plan as `update` in `waiting`, removes entries whose PR the poll
+no longer returns, prints the paused line, writes the file back and stages
+nothing. Because the check sits after prune, prune keeps running. `waiting`
+is capped at 1,000 entries, dropping the least recently seen.
 Keying `waiting` by identity makes a request seen by three paused passes
 count once (R4). The host directory is where the outcome record already
 lives and where status already reads, so showing the pause there is a local
@@ -175,10 +182,12 @@ attributed to one control (R23).
 
 Key assumptions:
 
-- Holding the ledger lock across up to three stagings, each a few seconds,
-  is acceptable. A pass in another workspace waits on it with the usual
-  60-second wait; if that runs out, it stages nothing new, says the ledger
-  was busy, and still continues reviews.
+- Holding the ledger lock across one pass's staging switch (at most three
+  new stagings plus that pass's continuations) is acceptable. A pass in
+  another workspace waits on it with the usual 60-second wait; if that runs
+  out, it stages nothing new, counts its eligible requests as held by the
+  limit, prints `staging limit: ledger busy (<holder>)`, and still continues
+  reviews.
 
 #### Chosen: a per-user ledger under its own lock, held across staging
 
@@ -186,9 +195,16 @@ Key assumptions:
 workspace key, the source and the request identity. A pass with a limit set
 takes `~/.niwa/locks/watch-ledger.lock` just before its staging loop, drops
 entries 24 hours old or older, and computes `left = limit - count`. Its
-budget is `min(StageBudget, left)`. After each staging whose session was
-created, it appends an entry and writes the file atomically. It releases
-the lock after the loop. With no limit set, the ledger isn't read or
+budget is `min(StageBudget, left)`. Before launching each new session it writes a
+reservation entry, and if the launch fails it removes that entry, so a crash
+between the two leaves a counted staging rather than an uncounted session.
+If the reservation can't be written, the pass stages nothing new and says
+so. It releases the lock after the switch. Entries dated more than five
+minutes in the future are treated as made now, so a clock set back can't
+pin a place forever. On a host where file locking is unsupported, a pass
+with a limit set stages nothing new and says why, rather than counting
+unlocked. A limit of `0` holds every new staging; only an absent key means
+no limit. With no limit set, the ledger isn't read or
 written and the pass does exactly what it does today. When requests are
 left over, they count as `held_by_limit` if `left` was smaller than the
 cap's room and as `deferred` otherwise, equal included. The next place
@@ -262,7 +278,8 @@ Key assumptions:
 
 - `discardStagedRecord` runs the pre-removal gate and the removal rule,
   destroys the instance and deletes the record, but calls neither
-  `claude stop` nor `claude rm`. Discard adds those two calls before it.
+  `claude stop` nor `claude rm`. Discard runs the check first and adds those
+  two calls before it, so a refused check leaves the session untouched.
 - The handled entry written when the PR was staged stays, which is what
   keeps the next pass from staging it again at the same head.
 
@@ -272,13 +289,24 @@ Key assumptions:
 the registry's names, takes the pass lock (60-second wait, injectable for
 tests), loads the source's staged records, and prints them in priority
 order. At a terminal it asks; with `--yes` it doesn't; with neither it
-refuses and changes nothing. For each record it stops the Claude Code
-session (`realStopSession`), removes it from the agent view
-(`realRemoveClaudeSession`, which never passes the unpushed-work option),
-then calls `discardStagedRecord`. A refusal at any step (Claude Code
-refuses, the record has no session id, the pre-removal check fails, another
-niwa command holds the instance) is printed with its reason, the record is
-kept, and the loop goes on. The command exits 1 if anything was kept.
+refuses and changes nothing. Before anything is removed it checks each record's handle with
+`IsSafeHandle` and its instance path against the workspace's instances, as
+the pass's prune does, and refuses a record that fails either. The
+confirmation names any session with an unsubmitted review draft or a
+terminal attached. For each record, in order: the pre-removal check; then
+the Claude Code session is stopped (`stopSessionFunc`, over
+`realStopSession`) and removed from the agent view
+(`removeClaudeSessionFunc`, over `realRemoveClaudeSession`, which never
+passes the unpushed-work option); then `discardStagedRecord` destroys the
+instance and deletes the record. A refusal at any of the first three steps
+(the check fails, Claude Code refuses, the record has no session id,
+another niwa command holds the instance) is printed with its reason, the
+record is kept, and the loop goes on. When niwa's removal rule keeps the
+instance, the session is already gone and the record is deleted, so it's
+reported as a removal with the instance kept, not a failure. The command
+exits 1 if any record was kept. Tests drive each step through those
+function variables and the existing removal-gate and `destroyInstanceFunc`
+seams.
 
 #### Alternatives Considered
 
@@ -312,19 +340,21 @@ Rejected.
 ## Decision Outcome
 
 The four controls hang off one pass and two new pieces of state. The pass
-now runs: lock, poll, prune, read the pause file (if paused: record waiting
-requests, print the paused line, stop), compute the cap budget, and, when a
-limit is set, take the ledger lock and shrink the budget to what the limit
-has left. It then decides, stages and continues as today. Each new staging
-writes the order fields on its record and an entry in the ledger. The
+now runs: lock, poll, prune, decide, read the pause file (if paused: record
+waiting requests, print the paused line, stop), compute the cap budget, and,
+when a limit is set, take the ledger lock and shrink the budget to what the
+limit has left. It then decides, stages and continues as today. Each new staging
+reserves its ledger entry before launch and writes the order fields on its
+record. The
 outcome record gains `held_by_limit` beside `deferred`, plus the pause
 fields that status shows.
 
-The three commands sit beside the pass and read the same files.
+The four subcommands sit beside the pass and read the same files.
 `niwa watch pause` and `resume` write and read the pause file under the
 pass lock. `niwa watch staged` reads the staged records and orders them with
 `watch.Order`, with no lock and no network. `niwa watch discard` takes the
-pass lock and runs the dismissal path once per record. The limit is one
+pass lock and, per record, runs the pre-removal check, removes the Claude
+Code session and then the dismissal path. The limit is one
 more `[global]` key, set with `niwa config set watch-daily-stage-limit`.
 
 Pause wins over the limit because the pause check returns before the
@@ -340,7 +370,7 @@ already carry the source as a value.
 
 ### Overview
 
-Every control runs inside `niwa watch --once` or inside one of three new
+Every control runs inside `niwa watch --once` or inside one of four new
 `niwa watch` subcommands. Two new files hold the state: a pause file per
 workspace in its host directory, and one staging ledger per user. The
 staged record gains four optional fields that `niwa watch staged` orders
@@ -351,38 +381,49 @@ hard-codes it.
 ### Components
 
 - **Pass (`internal/cli/watch.go`, `runWatchPass`).** Two new steps go
-  between prune and the decision switch. The pause step reads the pause
-  file; when it's there, it adds every request the decision would stage or
-  continue to the file's `waiting` map, writes it back, prints
+  between `Decide` and the staging switch. The pause step reads the pause
+  file; when it's there, it re-runs `Decide` with no per-pass bound, adds
+  every `Fresh` plan (`new`) and `Continue` plan (`update`) to the file's
+  `waiting` map, drops entries the poll no longer returns, writes it back, prints
   `staging paused since <time>: <n> waiting`, records the pause in the
   outcome record and returns as a completed pass. The limit step runs only
   with `watch_daily_stage_limit` set: it takes the ledger lock, prunes and
   counts the ledger, and passes `min(StageBudget, left)` to the switch in
-  place of `StageBudget`. The staging branch writes the order fields on the
-  new record and appends to the ledger once the session exists. The
+  place of `StageBudget`. The staging branch reserves a ledger entry before
+  launch (removed if the launch fails) and writes the order fields on the
+  new record. The
   continuation and keep branches refresh `created_at` and `draft`.
 - **Pause store (`internal/watch/pause.go`, new).** `LoadPause`,
   `SavePause`, `ClearPause` over `~/.niwa/w-<key>/watch-pause.json`, written
-  atomically like `watch-status.json`. A missing file means not paused; a
-  file that doesn't parse is an error naming the path.
+  atomically like `watch-status.json`, mode 0600. A missing file means not
+  paused; a file that doesn't parse fails the pass naming the path, and
+  `niwa watch resume` removes it, saying the arrival count is unknown.
+  `waiting` holds at most 1,000 entries.
 - **Ledger (`internal/watch/ledger.go`, new).** `OpenLedger(home, now)`
   takes `~/.niwa/locks/watch-ledger.lock` with the same `filelock` helper
-  the pass lock uses, reads `~/.niwa/watch-ledger.json`, and drops entries
-  with `now - at >= 24h`. It offers `Count()`, `Oldest()`, `Append(entry)`
-  and `Close()`. A missing file is empty; one that doesn't parse fails the
-  pass with the path named.
+  the pass lock uses, reads `~/.niwa/watch-ledger.json` (mode 0600), and drops
+  entries with `now - at >= 24h`, treating entries more than five minutes in
+  the future as dated now. It offers `Count()`, `Oldest()`, `Reserve(entry)`,
+  `Release(entry)` and `Close()`. A missing file is empty; one that doesn't
+  parse fails the pass with the path named, and deleting it is the
+  recovery.
 - **Order (`internal/watch/order.go`, new).** `Order(records) []Ranked`
   sorts ready before draft, then `created_at` ascending, then repository and
   number, and returns each record with its reason string.
 - **Source registry (`internal/watch/source.go`, new).** A map from name to
-  a `Source` value: its name, how it builds a request identity, and whether
-  its records carry a draft flag. `SourceOf(rec)` returns `github` when the
+  a `Source` value: its name, how it builds and validates a request identity
+  (a source whose identities come from outside, as a chat source's would,
+  must reject anything that isn't its own identity shape), and whether its
+  records carry a draft flag. `SourceOf(rec)` returns `github` when the
   field is empty. The CLI looks up names here for `--source` and for the
   refusal message.
 - **Commands (`internal/cli/watch_pause.go`, `watch_staged.go`,
   `watch_discard.go`, new).** `niwa watch pause`, `niwa watch resume`,
   `niwa watch staged [--json]` and `niwa watch discard --source <name>
-  [--yes]`, registered on `watchCmd` beside `open` and `schedule`.
+  [--yes]`, registered on `watchCmd` beside `open` and `schedule`. Every
+  repository name, handle and reason they print goes through the pass's
+  sanitizer, and `--json` fields carrying PR-derived text are documented as
+  untrusted display text, as `program-results.md` does for other kinds.
 - **Config (`internal/cli/config_watch.go`, `internal/config`).**
   `[global].watch_daily_stage_limit`, a non-negative integer, with
   `niwa config set watch-daily-stage-limit <n>` and
@@ -461,12 +502,13 @@ niwa watch --once [--scheduled]
      |-- pass lock (~/.niwa/locks/w-<key>.lock)
      |-- poll GitHub -> []PRRef (created_at, draft)
      |-- prune staged records
+     |-- Decide -> plans (fresh / continue / keep)
      |-- pause file present? -- yes --> update waiting, outcome {paused}, exit 0
      |-- StageBudget (cap)                      (no)
      |-- limit set? -- yes --> ledger lock, count last 24h, budget = min(cap, left)
-     |-- Decide -> stage / continue / keep
-     |      stage: new session, record {source, created_at, draft, staged_at},
-     |             ledger append (limit set)
+     |-- switch over plans
+     |      stage: ledger reserve (limit set), new session,
+     |             record {source, created_at, draft, staged_at}
      |      continue/keep: refresh created_at, draft
      |-- held: attribute to limit or cap; print limit line
      |-- outcome record {staged, deferred, held_by_limit}
@@ -475,7 +517,8 @@ niwa watch --once [--scheduled]
 niwa watch pause|resume  -> pass lock -> pause file
 niwa watch staged        -> staged records -> Order -> text or JSON
 niwa watch discard       -> pass lock -> Order(source's records) -> confirm
-                            -> per record: claude stop, claude rm, discardStagedRecord
+                            -> per record: path checks, pre-removal check,
+                               claude stop, claude rm, discardStagedRecord
 ```
 
 ### How each user-facing outcome is checked
@@ -543,8 +586,9 @@ Deliverables:
 
 ### Phase 3: `niwa watch discard --source`
 
-The discard loop under the pass lock, the confirmation, the failure report
-and the exit code. Depends on Phases 1 and 2 (order and registry).
+The discard loop under the pass lock, the path checks, the confirmation,
+the failure report and the exit code. Depends on Phase 1 (order and
+registry).
 
 Deliverables:
 
@@ -566,8 +610,8 @@ Deliverables:
 
 The config key and its set and unset commands, the ledger and its lock,
 the pass's limit step, held attribution, the limit line and
-`held_by_limit` in the outcome record and status. Depends on Phase 1 and on
-Phase 4's status changes.
+`held_by_limit` in the outcome record and status. Depends on Phase 1, and
+on Phase 4 only because both edit the status printer.
 
 Deliverables:
 
@@ -576,8 +620,8 @@ Deliverables:
 
 ### Phase 6: functional scenarios and the live check list
 
-`@critical` Gherkin scenarios for pause, staged and discard against the
-local git server and stubbed Claude Code, and the post-release live check
+`@critical` Gherkin scenarios for pause, staged, discard and the limit
+against the local git server and stubbed Claude Code, and the post-release live check
 steps added to the watch guides.
 
 Deliverables:
@@ -589,49 +633,68 @@ Deliverables:
 
 **What the controls read from outside.** The pass already reads the GitHub
 search payload; this design stores two more of its values on each staged
-record, `created_at` and `draft`. A PR's author controls its draft state
-but not its creation time, so the most an author can do is mark their PR
-ready, which is the signal the order is meant to honor. Title, body and
-labels are never stored, so no author-written text reaches the order. The
-waiting map and the ledger store the owner, repository and number GitHub
-returned. Those are printed by resume, `niwa watch staged` and discard, so
-the printers pass them through the same control-character stripping the
-pass already uses for PR fields before they reach a terminal.
+record, `created_at` and `draft`. A PR's author controls both indirectly:
+they choose when to open the PR and when to mark it ready, so an author who
+opens a PR early as a draft and later marks it ready sorts as an old ready
+PR. That's accepted. The order only has to be predictable and readable,
+and it already matches the order `Decide` stages in, but it isn't a
+defence against a determined author. Title, body and labels are never
+stored, so no author-written text reaches the order. Owner, repository,
+number and reason strings printed by resume, `niwa watch staged` and
+discard go through the pass's sanitizer, handles are checked with
+`IsSafeHandle` before they appear in a printed command, and the new JSON
+documents mark PR-derived fields as untrusted display text.
 
 **Who can write the new files.** The pause file sits in
 `~/.niwa/w-<key>/`, the ledger and its lock in `~/.niwa/`, and the order
-fields in the workspace's `.niwa/watch/` records. A contained review
-session is denied writes to `~/.niwa/` and to the workspace root's
-`.niwa/` already, so a review session can't pause its own workspace, clear
-the ledger to get past the limit, or rewrite a record to move up the list.
-These files are only as trustworthy as the developer's own account, as the
-outcome record and the install record already are. Each is written to a
-temporary file in the same directory and renamed, so a crash leaves the old
-or the new file, never half of one, and a symlink planted at the final path
-is replaced rather than followed.
+fields in the workspace's `.niwa/watch/` records. With
+`watch_sandbox = required` (the default), a review session runs inside the
+OS sandbox with those paths outside what it can write, so it can't pause
+its own workspace, clear the ledger, or rewrite a record. With
+`watch_sandbox = off`, a review session runs under the developer's own home
+and its hooks are accident prevention, not a boundary, as the watch guide
+already says; a prompt-injected session there could edit these files the
+same way it could edit anything else the developer owns. Files are created
+0600 in 0700 directories, written to a temporary file in the same directory
+and renamed, so a crash leaves the old or the new file and a symlink
+planted at the final path is replaced rather than followed.
 
 **Bulk removal.** Discard removes several sessions at once, so it keeps
-every guard a single dismissal has: the workspace's pre-removal check,
-niwa's removal rule, and Claude Code's own refusal to remove a session with
-unpushed work, which discard never overrides. It lists what it will remove
-and asks first unless `--yes` is given, and refuses to run unattended
-without `--yes`. Source names are checked against the registry, and handles
-read from disk are checked with `IsSafeHandle` before they're used in a
-path, as `niwa watch open` already does.
+every guard a single dismissal has and adds two. Each record's handle must
+pass `IsSafeHandle` and its instance path must be one of the workspace's
+instances, as the pass's prune requires, before anything is removed; a
+record that fails either is refused and reported, so an edited record can't
+point discard at another directory. The pre-removal check runs before the
+Claude Code session is touched, niwa's removal rule still applies, and
+Claude Code's own refusal to remove a session with unpushed work is never
+overridden. Discard lists what it will remove, names any session with an
+unsubmitted review draft or an attached terminal, and asks first unless
+`--yes` is given; it refuses to run unattended without `--yes`.
 
-**Bounded state.** The ledger drops entries older than 24 hours on every
-read. The waiting map is capped at 1,000 entries, dropping the least
-recently seen, so a long pause during a flood of requests can't grow the
-file without bound; resume says when the cap was reached.
+**The limit's own failure modes.** A new staging reserves its ledger entry
+before its session launches, so a crash can only over-count, never leave a
+running session uncounted. Entries dated more than five minutes ahead are
+treated as made now, so a clock change can't pin a place. On a host where
+file locking is unsupported, a pass with a limit set stages nothing new
+rather than counting without the lock. A pause file or ledger that doesn't
+parse fails the pass with the path named, so a damaged file can't become
+"not paused" or "no limit"; `niwa watch resume` clears an unreadable pause
+file, and deleting the ledger resets it.
 
-**Failing closed.** A pause file or ledger that doesn't parse fails the pass
-with the path named and stages nothing, so a damaged file can't turn into
-"not paused" or "no limit". A missing file is the normal empty state.
+**Bounded state.** The ledger drops entries 24 hours old or older on every
+read. The waiting map holds at most 1,000 entries, dropping the least
+recently seen, and resume says when the cap was reached.
 
-**Residual risk.** Anything running as the developer can edit these files,
-lift a pause or reset the limit; that's the same exposure as the existing
-config and outcome record and isn't a boundary this design adds. The limit
-bounds how many sessions start, not what each one spends.
+**Residual risk.** Two risks remain and are stated in the guide next to
+the controls. First, with `watch_sandbox = off`, a review session can lift
+a pause, reset the limit or reorder the list; the protection is the
+sandbox, and these controls don't add one. Second, anyone who can request
+the developer's review can use up the daily limit with requests, and
+discarding those sessions doesn't give the places back. The limit then
+holds the developer's own wanted reviews too; the held line and status say
+so, and the developer can raise or unset the limit. Anything running as the
+developer outside a review session can edit these files, the same as their
+config.
 
 ## Consequences
 
@@ -651,6 +714,8 @@ bounds how many sessions start, not what each one spends.
 
 - The ledger lock serializes staging across workspaces while a limit is
   set; a pass that waits out the 60 seconds stages nothing new that time.
+- Anyone who can request a review can use up the limit, and discards don't
+  give places back.
 - The limit counts sessions, not cost, so a few large reviews can cost more
   than many small ones under the same limit.
 - Records written before this change sort last in the list until the next
@@ -663,8 +728,9 @@ bounds how many sessions start, not what each one spends.
 - The ledger is untouched with no limit set, so developers who don't use
   the limit see no locking change; with one set, a pass holds the lock for
   at most three stagings, and a pass that couldn't get it says so.
-- The limit's behavior and the session-count trade-off are stated in the
-  guide next to the setting.
+- The limit's behavior, the session-count trade-off and the flooding risk
+  are stated in the guide next to the setting, and the held line names the
+  limit so the developer knows to raise it.
 - `opened unknown` makes an unfilled record's position explicit rather than
   silently wrong.
 - The resume line's wording says the requests arrived, not that they still
