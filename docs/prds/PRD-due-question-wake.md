@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   A session that has to come back to a question once a time passes or some
   evidence exists can't ask to be woken then. niwa's scheduled
@@ -21,7 +21,7 @@ absorbed:
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-due-question-wake](docs/briefs/BRIEF-due-question-wake.md); carried in Absorbed Brief.
 
