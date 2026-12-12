@@ -1394,19 +1394,29 @@ Feature: prepare every instance for both agents
     # The negative control comes first on purpose. This is the command niwa
     # printed before the fix -- the verb and the handle, nothing else -- and it
     # is what the defect looked like from the inside.
+    #
+    # Which posture it records depends on the Codex release, not on niwa.
+    # Through 0.149.0 a resume re-derived its posture from trust, so with no
+    # grant it came up read-only. By 0.177.3 a resume restores the sandbox
+    # policy the session recorded: this one comes back workspace-write with no
+    # grant and no trust entry, while a session launched read-only stays
+    # read-only even when the grant is passed. Either way the turn is never
+    # wider than the launch turn, which is the property that matters, and
+    # anything else fails here.
     When I resume the dispatched session without the grant
     Then the dispatched session recorded these postures in order:
-      | sandbox         |
-      | workspace-write |
-      | read-only       |
+      | sandbox                       |
+      | workspace-write               |
+      | read-only or workspace-write  |
     # And the same resume carrying the grant niwa now prints, lifted verbatim
-    # out of its own output: the posture is the launch turn's again.
+    # out of its own output: the posture is the launch turn's again, on every
+    # release. This turn is what the scenario holds niwa to.
     When I resume the dispatched session with the grant niwa printed
     Then the dispatched session recorded these postures in order:
-      | sandbox         |
-      | workspace-write |
-      | read-only       |
-      | workspace-write |
+      | sandbox                       |
+      | workspace-write               |
+      | read-only or workspace-write  |
+      | workspace-write               |
     # Measured on the same runs, not separately: the elevation left the Codex
     # configuration alone, which is the property the per-invocation grant exists
     # for and the one a persisted trust entry would have traded away.

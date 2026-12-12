@@ -2226,10 +2226,21 @@ func parseCodexPromptInputSkills(raw []byte) ([]codexPromptInputSkill, error) {
 		return nil, fmt.Errorf("the rendered prompt input carries no skills block, so what the session resolved is not decidable from it")
 	}
 
+	// codex-cli 0.177 shortens each skill's file to a path under a root key
+	// (`r0/demo/skills/greet/SKILL.md`) and lists the keys once, in a
+	// "Skill roots" table of lines like "- `r0` = `/abs/dir`". Earlier
+	// releases print the absolute path on the skill line itself. Both are read
+	// here, so a short path is expanded to the absolute one it stands for
+	// before anything compares it with a location.
+	roots := map[string]string{}
 	var skills []codexPromptInputSkill
 	for _, line := range strings.Split(block, "\n") {
 		entry, ok := strings.CutPrefix(strings.TrimSpace(line), "- ")
 		if !ok {
+			continue
+		}
+		if key, dir, ok := parseCodexSkillRoot(entry); ok {
+			roots[key] = dir
 			continue
 		}
 		name, rest, ok := strings.Cut(entry, ": ")
@@ -2242,10 +2253,48 @@ func parseCodexPromptInputSkills(raw []byte) ([]codexPromptInputSkill, error) {
 		}
 		skills = append(skills, skill)
 	}
+	for i, sk := range skills {
+		key, rel, ok := strings.Cut(sk.File, "/")
+		if !ok {
+			continue
+		}
+		if dir, ok := roots[key]; ok {
+			skills[i].File = filepath.Join(dir, filepath.FromSlash(rel))
+		}
+	}
 	if len(skills) == 0 {
 		return nil, fmt.Errorf("the skills block listed no skills at all, so an absence in it would prove nothing:\n%s", block)
 	}
 	return skills, nil
+}
+
+// parseCodexSkillRoot reads one entry of the "Skill roots" table, "`r0` =
+// `/abs/dir`" once its leading "- " is gone, and reports the key and the
+// directory. Any other entry, a skill line included, is not a root.
+func parseCodexSkillRoot(entry string) (key, dir string, ok bool) {
+	left, right, found := strings.Cut(entry, " = ")
+	if !found {
+		return "", "", false
+	}
+	key, ok = unquoteBackticks(left)
+	if !ok || key == "" || strings.Contains(key, "/") {
+		return "", "", false
+	}
+	dir, ok = unquoteBackticks(right)
+	if !ok || !filepath.IsAbs(dir) {
+		return "", "", false
+	}
+	return key, dir, true
+}
+
+// unquoteBackticks strips one pair of surrounding backticks, and reports
+// whether the value had them.
+func unquoteBackticks(v string) (string, bool) {
+	v = strings.TrimSpace(v)
+	if len(v) < 2 || !strings.HasPrefix(v, "`") || !strings.HasSuffix(v, "`") {
+		return "", false
+	}
+	return v[1 : len(v)-1], true
 }
 
 // codexResolvedSkillNames renders the recorded list for an error message.
@@ -2476,11 +2525,23 @@ func theDispatchedSessionRecordedPostures(ctx context.Context, want *godog.Table
 		return ctx, fmt.Errorf("the session recorded %d turn(s) %v, want %d %v", len(got), got, len(wanted), wanted)
 	}
 	for i := range wanted {
-		if got[i] != wanted[i] {
+		if !postureMatches(got[i], wanted[i]) {
 			return ctx, fmt.Errorf("turn %d recorded sandbox %q, want %q (all turns: %v)", i+1, got[i], wanted[i], got)
 		}
 	}
 	return ctx, nil
+}
+
+// postureMatches reports whether a recorded sandbox policy is one a table cell
+// allows. A cell names one policy, or several joined by " or " for a turn whose
+// posture depends on the installed Codex release rather than on niwa.
+func postureMatches(got, cell string) bool {
+	for _, want := range strings.Split(cell, " or ") {
+		if got == strings.TrimSpace(want) {
+			return true
+		}
+	}
+	return false
 }
 
 // iResumeTheDispatchedSessionWithTheGrantNiwaPrinted takes the grant out of the
