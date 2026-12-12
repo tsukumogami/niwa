@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   A session niwa dispatches with named authority isn't told what it holds or
   why. The dispatch record carries no reason for a grant, and nothing about
@@ -23,7 +23,7 @@ upstream: docs/briefs/BRIEF-session-grant-knowledge.md
 
 ## Status
 
-Accepted
+In Progress
 
 ## Problem Statement
 
