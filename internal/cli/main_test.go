@@ -62,8 +62,21 @@ func TestMain(m *testing.M) {
 	// under 022 whatever the shell's is; a test about another umask sets it
 	// itself (underUmask).
 	syscall.Umask(0o022)
+	// A run started from inside an agent session has the agent among its
+	// ancestors, which would hold every root dispatch in the suite to none.
+	// The suite reads as a plain terminal; a test about ancestry stubs the
+	// reader itself, and the ancestry tests' child runs keep the real one.
+	// Every dispatch mints a fresh caller key; the suite's are fixed, so a
+	// test comparing two launches compares what it changed.
+	newCallerKey = func() (string, error) { return suiteCallerKey, nil }
+	if os.Getenv(callerBindingHelperEnv) == "" {
+		readCallerAncestry = func() callerAncestry { return callerAncestry{Verdict: ancestryNone} }
+	}
 	os.Exit(runWithAgentStubs(m))
 }
+
+// suiteCallerKey is the caller key every dispatch in the suite mints.
+const suiteCallerKey = "5151515151515151515151515151515151515151515151515151515151515151"
 
 // observerSpawns records each home the stubbed spawnObserver was asked to
 // start a watcher for.

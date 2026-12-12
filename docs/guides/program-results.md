@@ -158,7 +158,8 @@ Each kind carries its own version, so a change to one never moves another.
 | `niwa.create.progress/v1` | `niwa workspace make --json` and `niwa workspace retry --json`, one per progress line before the result |
 | `niwa.workspace.make/v1` | `niwa workspace make --json`, as the stream's last line |
 | `niwa.workspace.retry/v1` | `niwa workspace retry --json`, as the stream's last line |
-| `niwa.refusal/v1` | Every command above, when it refuses |
+| `niwa.watch.schedule.status/v1` | `niwa watch schedule status --json` |
+| `niwa.refusal/v1` | Every command above but `niwa watch schedule status`, when it refuses |
 
 ### The session object
 
@@ -778,6 +779,46 @@ carries the trust an earlier run recorded unchanged. Without `--json`,
 standard error gets the progress, a `could not clone` line for a failure,
 and a last line naming each repository still not cloned; standard output
 stays empty.
+
+### niwa.watch.schedule.status/v1
+
+| Field | Value |
+|---|---|
+| `schema` | `niwa.watch.schedule.status/v1` |
+| `schedules` | One row per install record found: inside a workspace, that workspace's; with an id, that schedule's; outside any workspace, every one under `~/.niwa/w-*/`, ordered by key |
+| `orphans` | The niwa-named units (`niwa-watch-<id>` systemd units, `dev.niwa.watch.<id>.plist` launchd agents, `# niwa watch schedule <id>` crontab blocks) with no install record, each `id`, `driver` and `path` (`crontab` for a block) |
+| `unreadable` | The install records that couldn't be read, each `key` (the `w-<hex>` directory) and `error` |
+
+Each list is present, and empty when there is nothing in it.
+
+Each row of `schedules`:
+
+| Field | Value |
+|---|---|
+| `id` | The schedule id, at most 49 characters of `a-z`, `0-9` and `-` |
+| `root` | The workspace root the record names |
+| `registry_name` | The registry name it was installed under; left out when it had none |
+| `driver` | `launchd`, `systemd` or `cron` |
+| `interval_seconds` | The time between passes |
+| `niwa_path` | The niwa the unit runs |
+| `niwa_version` | The niwa version that installed it |
+| `installed_at` | When, RFC 3339 in UTC |
+| `allow_uncontained`, `allow_endpoints` | Whether install was given `--allow-uncontained` and `--allow-endpoints` |
+| `env_names` | The names of the captured variables, never their values |
+| `installed` | Whether the scheduler has the unit (a unit file, a plist, a crontab block) |
+| `armed` | Whether the timer is running, the agent is loaded or the block is in the crontab |
+| `state_detail` | What the scheduler said, as text; not part of the contract |
+| `log` | Where the passes' output goes: a `journalctl` command on systemd, the `watch.log` path on launchd and cron |
+| `last_pass` | The last pass's outcome record, or `null` before the first: `outcome` (`ok`, `waiting` or `failed`), `last_start`, `last_end`, `error`, `consecutive_failures`, `failing_since`, `staged`, `deferred`, `waiting_since` and `scheduled`. Times are RFC 3339 in UTC; `error`, `failing_since` and `waiting_since` are left out when empty |
+| `running` | The holder line of the pass running now; left out when none is |
+
+Status reads the install records, the unit files, `crontab -l`,
+`systemctl --user show` and `launchctl print` only: no network, no token, and the pass lock is
+taken and released at once to read its holder. Text read from a record is
+passed through the same sanitizer as error lines, so a record edited by hand
+can't put a control character on the page. Status prints no refusal
+document: an id outside the charset is an error line on standard error and
+exit 1.
 
 ### niwa.refusal/v1
 

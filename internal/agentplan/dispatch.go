@@ -338,6 +338,16 @@ type LaunchSpec struct {
 	// configuration untouched.
 	WorkdirGrantArgs []string
 
+	// MCPListArgs are the arguments, after the workdir grant, that make the
+	// agent print the tool servers its merged configuration defines, as a
+	// JSON array of objects carrying at least "name" and "enabled". Only an
+	// agent with no settings flag needs them: a dispatch whose share caps its
+	// tool servers has no launch document to disable a server in, so it asks
+	// the agent which ones the worker would load and refuses when any is
+	// outside the share. Empty for an agent that can't be asked, and a capped
+	// dispatch of such an agent is refused.
+	MCPListArgs []string
+
 	// ModelCategories maps niwa's portable capability categories to the
 	// concrete versionless model name this agent is given. The values are
 	// deliberately versionless so niwa stays out of the version-pinning
@@ -516,6 +526,13 @@ var launchSpecs = map[agent.Agent]LaunchSpec{
 		// worth knowing generally: a clean exit from one of these overrides is
 		// not evidence it took effect.
 		WorkdirGrantArgs: []string{"-c", `projects={%q={trust_level="trusted"}}`},
+		// The listing merges the same layers the worker loads: measured
+		// against 0.157.1, with the grant above it lists the servers of both
+		// the developer's config.toml under CODEX_HOME and the instance's
+		// project .codex/config.toml, and without the grant only the first.
+		// A config that doesn't load exits non-zero and quotes the offending
+		// lines on stderr, which is why the caller never keeps stderr.
+		MCPListArgs: []string{"mcp", "list", "--json"},
 		Flags: LaunchFlags{
 			Model: "--model",
 			// The sandbox is this agent's permission posture. niwa passes

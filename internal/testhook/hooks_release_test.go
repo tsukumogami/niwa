@@ -27,3 +27,13 @@ func TestRelease_HooksDoNothing(t *testing.T) {
 		t.Fatalf("the release build wrote the probe (%v)", err)
 	}
 }
+
+// A release build never stops a dispatch's ancestry walk early, whatever the
+// environment says: a stop there would let a caller in an agent session read
+// as a plain terminal.
+func TestRelease_AncestryWalkNeverStopsEarly(t *testing.T) {
+	t.Setenv("NIWA_TEST_ANCESTRY_STOP_PID", "12345")
+	if got := AncestryStopPID(); got != 0 {
+		t.Fatalf("AncestryStopPID() = %d in the release build, want 0", got)
+	}
+}
