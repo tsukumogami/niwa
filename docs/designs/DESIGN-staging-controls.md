@@ -84,8 +84,9 @@ one pass, plus four subcommands that read or change that state:
 - **Pause** needs a per-workspace flag the pass reads before it stages or
   continues anything, a record of what paused passes saw, and a resume that
   reports from that record without a network call (PRD R1 to R7). Pause and
-  resume take the pass lock with the 60-second wait the schedule commands
-  already use, so a running pass finishes under the old setting.
+  resume take the pass lock with the 60-second wait `niwa watch schedule
+  remove` already uses (`filelock.WaitFileLock`; the pass itself only tries
+  the lock and skips), making them its first callers outside schedule removal, so a running pass finishes under the old setting.
 - **The priority list** needs every staged record to carry what the order is
   computed from: the source, the request's age (for GitHub, the PR's
   creation time) and whether it's a draft, stored when the pass stages or
@@ -94,7 +95,7 @@ one pass, plus four subcommands that read or change that state:
   uses no text the PR's author writes.
 - **Discard by source** needs a loop under the pass lock that runs the
   pre-removal check, stops and removes the Claude Code session, then calls
-  `discardStagedRecord`; it that never forces a removal, reports each failure with its
+  `discardStagedRecord`, which never forces a removal, reports each failure with its
   reason, and exits non-zero on any (R12 to R18), and lists what it will
   remove and asks at a terminal, with `--yes` for scripts.
 - **The staging limit** needs a per-user ledger of when each new staging
@@ -167,8 +168,9 @@ keyed by source and request identity, each entry with its kind (`new` or
 creates it and `niwa watch resume` reads and removes it, both under the
 pass lock. The pass reads it after prune and after `Decide` (heads are
 already confirmed by then), and before the budget and the staging switch.
-When the file is present, the pass runs `Decide` with no per-pass bound so
-no request is cut off, records every `Fresh` plan as `new` and every
+When the file is present, the pass calls `Decide` a second time with the
+bound set to the number of polled PRs (`Decide` turns a bound of zero or
+less into its default of three, so zero would cut the count short), records every `Fresh` plan as `new` and every
 `Continue` plan as `update` in `waiting`, removes entries whose PR the poll
 no longer returns, prints the paused line, writes the file back and stages
 nothing. Because the check sits after prune, prune keeps running. `waiting`
@@ -236,7 +238,7 @@ frees at the oldest counted entry plus 24 hours.
 
 #### Alternatives Considered
 
-**Counting `staged_at` on staged records across workspaces.** Discarded
+**Counting a staging time stored on staged records across workspaces.** Discarded
 records disappear, so a discard would give the place back, against the
 PRD's rule that a discarded staging still counts. It also means listing
 every workspace on the host. Rejected.
@@ -265,9 +267,17 @@ Key assumptions:
 #### Chosen: four optional fields on the staged record and a source registry
 
 `StagedRecord` gains `source` (absent reads as `github`), `created_at`,
-`draft` and `staged_at`. The pass sets all four when it stages a review and
+`draft` and `state`. The pass sets all four when it stages a review and
 refreshes `created_at` and `draft` each time it continues or keeps one, so
-a PR that left draft moves up on the next pass. A small registry in
+a PR that left draft moves up on the next pass. `state` records what the
+pass's prune last found, since the list makes no network call to work it
+out: `fresh` when the freshness check passed, `stale` when it failed and
+the record was kept because its session is live, `halted` when the
+continuation is halted. A record written before this change has no
+`state`; it lists as `halted` when its continuation-halted marker is set
+and as `fresh` otherwise, until the next pass writes it. The time a review
+was staged isn't stored on the record: nothing would read it, since the
+limit counts the ledger and the order uses the request's age. A small registry in
 `internal/watch` maps a source name to its identity, age and draft readers
 and its discard steps; `github` is the only entry. `watch.Order` is a pure
 function over records that `niwa watch staged` and discard both use. A
@@ -281,7 +291,7 @@ order.
 **Fetching PR data when listing.** Needs the network, against R10.
 Rejected.
 
-**Ordering by `staged_at`.** That's when niwa noticed the PR, not how long
+**Ordering by when the review was staged.** That's when niwa noticed the PR, not how long
 it has waited, and it would put a draft noticed late above an older ready
 PR. Rejected.
 
@@ -364,8 +374,8 @@ Rejected.
 ## Decision Outcome
 
 The four controls hang off one pass and two new pieces of state. The pass
-now runs: lock, poll, prune, decide, read the pause file (if paused: record
-waiting requests, print the paused line, stop), compute the cap budget, and,
+now runs: lock, poll, prune, compute the cap budget, decide, read the pause
+file (if paused: record waiting requests, print the paused line, stop), and,
 when a limit is set, take the ledger lock and shrink the budget to what the
 limit has left. It then decides, stages and continues as today. Each new staging
 reserves its ledger entry before launch and writes the order fields on its
@@ -405,8 +415,10 @@ hard-codes it.
 ### Components
 
 - **Pass (`internal/cli/watch.go`, `runWatchPass`).** Two new steps go
-  between `Decide` and the staging switch. The pause step reads the pause
-  file; when it's there, it re-runs `Decide` with no per-pass bound, adds
+  after `StageBudget` and `Decide` (which today run in that order) and
+  before the staging switch. The pause step reads the pause
+  file; when it's there, it re-runs `Decide` with the bound set to
+  `len(prs)` (never zero, which `Decide` reads as its default of three), adds
   every `Fresh` plan (`new`) and `Continue` plan (`update`) to the file's
   `waiting` map, drops entries the poll no longer returns, writes it back, prints
   `staging paused since <time>: <n> waiting`, records the pause in the
@@ -468,7 +480,7 @@ type StagedRecord struct {
     Source    string `json:"source,omitempty"`     // "" reads as "github"
     CreatedAt string `json:"created_at,omitempty"` // request age, RFC 3339
     Draft     bool   `json:"draft,omitempty"`
-    StagedAt  string `json:"staged_at,omitempty"`
+    State     string `json:"state,omitempty"`      // fresh, stale or halted; "" is read from ContinuationHalted
 }
 
 // internal/watch/pause.go
@@ -526,14 +538,15 @@ niwa watch --once [--scheduled]
      |-- pass lock (~/.niwa/locks/w-<key>.lock)
      |-- poll GitHub -> []PRRef (created_at, draft)
      |-- prune staged records
+     |-- StageBudget (cap)
      |-- Decide -> plans (fresh / continue / keep)
      |-- pause file present? -- yes --> update waiting, outcome {paused}, exit 0
-     |-- StageBudget (cap)                      (no)
+     |                                          (no)
      |-- limit set? -- yes --> ledger lock, count last 24h, budget = min(cap, left)
      |-- switch over plans
      |      stage: ledger reserve (limit set), new session,
-     |             record {source, created_at, draft, staged_at}
-     |      continue/keep: refresh created_at, draft
+     |             record {source, created_at, draft, state=fresh}
+     |      continue/keep: refresh created_at, draft, state
      |-- held: attribute to limit or cap; print limit line
      |-- outcome record {staged, deferred, held_by_limit}
      '-- release ledger lock, pass lock
@@ -582,7 +595,8 @@ review sessions can't run on the build host.
 ## Implementation Approach
 
 The four controls ship together in this feature; the order below is the
-build order, each phase one pull request that leaves `main` working.
+build order. The PLAN lands them as steps of one pull request, and each
+phase leaves the tree building with its tests passing.
 
 ### Phase 1: record fields, source registry and order
 
