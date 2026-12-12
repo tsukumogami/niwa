@@ -211,8 +211,9 @@ different dialogs (R7), and a command's reason to survive a restart (R8).
 
 Key assumptions:
 
-- `readPending` returns the same call id for the same open call on every
-  read. A dialog whose pending call can't be read is identified by class and
+- `sources.ReadPendingCalls` returns the same call id for the same open
+  call on every read. `readPending` today returns only whether a call is
+  open; it's changed to return the first open call's id as well. A dialog whose pending call can't be read is identified by class and
   first-seen time as today, and its requests carry an empty `call_id`.
 
 #### Chosen: Call id and an answer hold in the unstick state
@@ -250,7 +251,7 @@ Key assumptions:
 #### Chosen: One table per question, loaded per pass, with an exact budget
 
 Three tables, `[session.answers.mode]`, `[session.answers.leave_standing]`
-and `[session.answers.reason_gone]`, each with `command`, `timeout` and
+and `[session.answers.reason_gone]`, each with `command`, `timeout`, `path` and
 `env`. They're validated by the existing `checkTimeout` and env-name checks
 (timeout above 0 and at most 20 s) and deep-copied as `before_remove` is. The
 observer loads a workspace's configuration at most once per pass, cached by
@@ -291,16 +292,17 @@ nothing configured, the gate is a pass-through that starts no process.
 ### Implicit decisions
 
 Two choices in the text above could have gone another way. Both are recorded
-here under the `--auto` run.
+here.
 
 - **`mode` is asked before the hold questions.** It could have come last.
   Asking it first means an interactive answer settles the session with one
   run, and it matches the order of niwa's own rows, where `interactive`
   comes before `held`.
-- **After `gone`, `leave-standing` isn't asked again on the same pass.** It
+- **After `gone`, `leave-standing` isn't asked again for that dialog.** It
   could have been. Asking again would let a `leave-standing` command that
   still says `leave` re-hold the dialog at once, so `reason-gone` could never
-  release it. The PRD's next-pass check needs the release to stick.
+  release it. The release sticks for that call, on later passes and in the
+  act, until the session leaves the dialog; `mode` is still asked.
 
 ## Solution Architecture
 
@@ -334,13 +336,18 @@ state.
   `Decide` when the result is `act` or `would-act` with `nobody-there`, and
   `Config.PassBegin func(time.Time)` and `Config.PassEnd func()`, called at
   the start and end of `Pass` so the gate can reset its budget and cache. The
-  watcher builds the `Dialog{Kind, CallID, FirstSeen}` from the pass's
-  snapshot: the kind from the class, the call id from the first open call
-  `readPending` returned, the first-seen time from the kept state.
+  pass gate's state (budget, cache, skip-first list) is touched only from the
+  pass's own goroutine. The watcher builds the `Dialog{Kind, CallID,
+  FirstSeen}` from the pass's snapshot: the kind from the class, the call id
+  from the first open call `readPending` now returns, the first-seen time from
+  the kept state.
 - **`internal/observe/unstick_store.go`**: `CallID`, `AnswerHold` and
   `AnswerReleased` fields, with `onDialog` and `offDialog` handling them.
-  `AnswerReleased` holds the call id whose hold a `gone` dropped; it's cleared
-  when the dialog changes.
+  `AnswerReleased` records the dialog whose hold a `gone` dropped (its call
+  id, or its class and first-seen time when the call id is empty); it's
+  cleared when the dialog changes. `settleAct`, which clears `Class` and
+  `FirstSeen` without going through `offDialog`, clears these three as well.
+  A verdict's `DropHold` also sets `AnswerReleased`.
 - **`internal/observe/decide.go`**: the reason words `workspace-held`,
   `answer-failed`, `answer-timeout`, `answer-unreadable`,
   `answer-undecided` and `answers-config-unreadable`, each with a row in
@@ -351,8 +358,13 @@ state.
   that acted because a command said `auto`, `go` or `gone` shows that too.
 - **`internal/cli/observe_unstick.go`**: the `check` closure calls the gate
   after `observeFactsRefusal` and turns a leave into a
-  `retaskHookRefusal{Reason, Detail, Question, Command}`; `settleAct` copies
-  the last two onto the decision line. `UnstickRequest` gains `CallID`, set
+  `retaskHookRefusal{Reason, Detail, Question, Command}`; `UnstickResult`
+  gains `Question`, `Command` and `Detail`, and `settleAct` copies them onto
+  the decision line. The hooks don't use the pass gate: each act builds its
+  own act gate on its first hook call, with its own configuration load and
+  its own 20 s budget shared by `PreStop` and `PreDeliver`, and nothing shared
+  with any pass. Acts run on the actor's goroutine, alongside the rest of the
+  pass and possibly past its end, so sharing the pass gate would race. `UnstickRequest` gains `CallID`, set
   from the pass's `Dialog`, and the gate loads the session's kept state
   read-only from the unstick store, so the hooks have what the pass had. The
   act path never sets or drops a hold: a leave there refuses the act, and the
@@ -440,7 +452,8 @@ and the answer must echo the empty string.
    gone. `gone` drops the hold and carries on. `standing` or `leave` keeps
    the hold and gives a leave with `workspace-held` and the recorded reason. A
    failure keeps the hold and gives a leave with its failure word.
-5. If there's no hold and `leave_standing` is configured, ask it. `leave`
+5. If there's no hold, the dialog isn't recorded in `AnswerReleased`, and
+   `leave_standing` is configured, ask it. `leave`
    records the hold, with the reason sanitized and cut to 200 bytes, and gives
    a leave with `workspace-held`. `go` carries on. A failure gives a leave with
    its word.
@@ -450,14 +463,14 @@ and the answer must echo the empty string.
    through the existing actor.
 7. In the act, `PreStop` and then `PreDeliver` run the armed check, the
    authority check and `observeFactsRefusal`, then call the gate again (steps
-   2 to 5, read-only). The pass that decided the act has already saved its
-   state, so a hold a `gone` dropped is gone; for a call recorded in
-   `AnswerReleased` the gate doesn't ask `leave-standing` again, only `mode`,
+   2 to 5, read-only) through the act's own gate. The pass that decided the
+   act saved its state before the actor started, so a hold a `gone` dropped
+   is gone and the dialog is in `AnswerReleased`; the act asks `mode` only,
    so the pass where a reason went is the pass that moves the session. A
-   leave refuses the act with the reason word. The act runs in the observer
-   process after its pass, so it doesn't draw on that pass's budget: each act
-   has its own budget of 20 s across both hooks, and a run that can't fit in
-   it reads `answer-timeout` and refuses the act.
+   leave refuses the act with the reason word. The act runs on the actor's
+   goroutine, alongside its pass and possibly after it ends, so it draws on no
+   pass budget: each act has its own budget of 20 s across both hooks, and a
+   run that can't fit in it reads `answer-timeout` and refuses the act.
 8. When the budget can't fit a run, that run reads `answer-timeout` and the
    session goes onto the skip-first list for the next pass.
 
@@ -485,8 +498,9 @@ Deliverables:
 
 ### Phase 3: Kept state and record
 
-Add `CallID` and `AnswerHold` to `UnstickState` with the `onDialog` and
-`offDialog` rules. Add the reason words and their table rows, and the
+Add `CallID`, `AnswerHold` and `AnswerReleased` to `UnstickState` with the
+`onDialog`, `offDialog` and `settleAct` rules, and make `readPending` return
+the first open call's id. Add the reason words and their table rows, and the
 `DecisionLine` fields. Regenerate the guide table.
 
 Deliverables:

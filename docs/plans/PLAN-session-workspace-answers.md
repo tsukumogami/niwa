@@ -45,9 +45,9 @@ with its example command and functional scenarios.
 
 **Acceptance Criteria**:
 - [ ] On the fixture, one observer pass writes a decision line for the session with `decision` `leave`, `reason` `workspace-held`, `question` `leave-standing`, `command` set to the script as configured, and `detail` quoting the reason the script printed.
-- [ ] The script gets one JSON request on stdin with `schema` `niwa.session.question/v1`, `question` `leave-standing`, the session's `session_id` and `dialog.kind` `question`. Its environment holds only `PATH`, `HOME`, the names listed in `env`, `NIWA_ANSWER_CONTRACT=1`, `NIWA_QUESTION`, `NIWA_SESSION_ID` and `NIWA_DISPATCH_ID`.
+- [ ] The script gets one JSON request on stdin with `schema` `niwa.session.question/v1`, `question` `leave-standing`, the session's `session_id`, `dialog.kind` `question` and `dialog.call_id` set to the open call's id. Its environment holds only `PATH`, `HOME`, the names listed in `env`, `NIWA_ANSWER_CONTRACT=1`, `NIWA_QUESTION`, `NIWA_SESSION_ID` and `NIWA_DISPATCH_ID`.
 - [ ] On the same fixture with no `[session.answers]` table, the pass writes the same decision line as before this step (`would-act`, reason `nobody-there`, no `question`, `command` or `detail` fields), and no process starts.
-- [ ] When the script answers `go`, the decision stays `would-act` with reason `nobody-there` and gains no `question` or `command` field.
+- [ ] When the script answers `go`, the decision stays `would-act` with reason `nobody-there`, gains no `question` or `command` field, and lists `leave-standing=go` in its `answers` field.
 - [ ] Every existing before_remove test passes unchanged: a non-zero exit still spares the instance with its scrubbed reason, and exit 0 still removes it.
 
 **Check**: Run `go test ./internal/cli -run TestAnswerGateLeaveStandingPass -v`. It builds the fixture workspace in a temp dir, writes the `printf` script under the workspace's `.niwa/`, runs one real observer pass with the real script, and reads the decision line back from the observer's log. Look for `decision` `leave`, `reason` `workspace-held`, `question` `leave-standing`, `command` naming the script, and `detail` quoting its reason. Then run `go test ./internal/cli -run RemovalGate` and see every test pass without edits to `removal_gate_test.go`. Neither command touches the network.
