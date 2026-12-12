@@ -447,7 +447,8 @@ type cloneJob struct {
 	borrow borrowChoice
 	// announce makes the worker send a started message before it clones,
 	// so the orchestrator can report the repository as started. Set only
-	// when a progress sink is.
+	// when a progress sink is. A repository whose host mirror was checked or
+	// seeded was already reported then, and its started message is dropped.
 	announce bool
 	// keepTarget records that targetDir was there before this run's clone.
 	// Every removal after a failed attempt then keeps the directory and
@@ -1884,7 +1885,23 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 			return nil, err
 		}
 	}
-	borrowChoices := a.ensureMirrors(ctx, effectiveCfg, cloning, instanceRoot, opts.command)
+	// A repository is reported started when niwa first fetches it: when its
+	// host mirror is checked or seeded, which is where a new clone's network
+	// transfer happens, or else when its clone starts. announced holds the
+	// ones reported before the clone loop, which then doesn't report them
+	// again. ensureMirrors calls repoStarted from this goroutine only.
+	announced := map[string]bool{}
+	var repoStarted func(name string)
+	if opts.progress != nil {
+		repoStarted = func(name string) {
+			if announced[name] {
+				return
+			}
+			announced[name] = true
+			opts.progress.RepoStarted(name)
+		}
+	}
+	borrowChoices := a.ensureMirrors(ctx, effectiveCfg, cloning, instanceRoot, opts.command, repoStarted)
 
 	// Step 3: Create group directories and clone repos concurrently.
 	//
@@ -1964,10 +1981,11 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		var cloneErr error
 		for done := 0; done < total; done++ {
 			r := <-results
-			// A started message isn't a result: report it and read on.
+			// A started message isn't a result: report it, unless the
+			// mirror step already did, and read on.
 			for opts.progress != nil && r.started {
 				if cloneErr == nil {
-					opts.progress.RepoStarted(r.name)
+					repoStarted(r.name)
 				}
 				r = <-results
 			}
@@ -3573,7 +3591,13 @@ func repoAlreadyCloned(dir string) bool {
 // command is the pipeline's own name for the log; MirrorCommand replaces it
 // when set, and MirrorLockWait and MirrorResults pass through as described on
 // the Applier.
-func (a *Applier) ensureMirrors(ctx context.Context, cfg *config.WorkspaceConfig, classified []ClassifiedRepo, instanceRoot, command string) map[string]borrowChoice {
+//
+// started, when not nil, is called with a repo's name just before the check
+// or a seed first fetches into its mirror, from the calling goroutine, so a
+// progress stream reports the repo started while its mirror fills rather
+// than after. It may be called more than once for one repo (checked, then
+// seeded); the caller reports each repo once.
+func (a *Applier) ensureMirrors(ctx context.Context, cfg *config.WorkspaceConfig, classified []ClassifiedRepo, instanceRoot, command string, started func(name string)) map[string]borrowChoice {
 	if a.DeveloperHome == "" || len(classified) == 0 {
 		return nil
 	}
@@ -3621,6 +3645,11 @@ func (a *Applier) ensureMirrors(ctx context.Context, cfg *config.WorkspaceConfig
 		Command:       command,
 		Refresh:       true,
 	}
+	if started != nil {
+		for _, r := range repos {
+			started(r.ID)
+		}
+	}
 	for _, res := range mirror.EnsureHealthy(ctx, opts, repos) {
 		a.mirrorsChecked[res.StablePath] = mirrorCheck{res: res}
 		// A healthy mirror is collected only when its log couldn't be
@@ -3631,7 +3660,7 @@ func (a *Applier) ensureMirrors(ctx context.Context, cfg *config.WorkspaceConfig
 		}
 		ReportMirrorResult(a.Reporter, res)
 	}
-	return a.planBorrowing(ctx, cfg, classified, instanceRoot, opts)
+	return a.planBorrowing(ctx, cfg, classified, instanceRoot, opts, started)
 }
 
 // checksMirrorOf reports whether ensureMirrors passes repo's mirror to the
@@ -3684,7 +3713,10 @@ type mirrorCheck struct {
 // and seeds nothing, so every new clone is full with no notice. There the
 // instance is the root, and the directory above it is no workspace to key a
 // mirror by.
-func (a *Applier) planBorrowing(ctx context.Context, cfg *config.WorkspaceConfig, classified []ClassifiedRepo, instanceRoot string, opts mirror.Options) map[string]borrowChoice {
+//
+// started is ensureMirrors' callback: each seeded repo is passed to it, from
+// the calling goroutine, before the seeds start.
+func (a *Applier) planBorrowing(ctx context.Context, cfg *config.WorkspaceConfig, classified []ClassifiedRepo, instanceRoot string, opts mirror.Options, started func(name string)) map[string]borrowChoice {
 	home, workspaceRoot := opts.Home, opts.WorkspaceRoot
 	choices := map[string]borrowChoice{}
 	if !workspaceRootHoldsState(workspaceRoot) {
@@ -3710,6 +3742,11 @@ func (a *Applier) planBorrowing(ctx context.Context, cfg *config.WorkspaceConfig
 		}
 	}
 
+	if started != nil {
+		for _, repo := range seeds {
+			started(repo.ID)
+		}
+	}
 	seeded := make([]mirror.Result, len(seeds))
 	var wg sync.WaitGroup
 	for i, repo := range seeds {
