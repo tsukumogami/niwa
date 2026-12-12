@@ -536,9 +536,14 @@ fresh unstick state, starts a new one. The rule reads both and the
   the session and letting it finish again, can't stretch the keep past
   90 days from the first finish under that marker; neither can the
   holder re-raising its own questions. After the drop, the window starts
-  again only when a dispatch or a resume plants a marker anew, an act
-  of the session's dispatcher or a person, not of an agent writing koto
-  sessions. A question still open when the window ends keeps its notice
+  again only when a dispatch or a resume plants a marker anew. Writing
+  koto sessions can't do that; whoever can run `niwa dispatch` or `niwa
+  resume` can, but that already runs the session, so it gains nothing a
+  due wake would add. Once a finished session is past its cap,
+  `DecideDue` starts no due act for it, even on a pass where the `told`
+  level below still holds its marker, so that last day only lets an
+  earlier wake's record be copied and never wakes the session again.
+  A question still open when the window ends keeps its notice
   and its `covered/` stamp, so the scheduled pass goes on reading it,
   and the session is woken only if a later dispatch or resume plants a
   marker again.
@@ -1537,6 +1542,10 @@ type KeepTimes struct { KeptSince, Origin, LastDueTold time.Time }
 // same pass, under the session hold kept through the drop loop, never
 // from a second file read.
 //  6. the stamp, freshness and job-reading rules: keep or drop.
+// A time after now (a clock set back, a hand edit) never extends a
+// bound: a told entry dated in the future doesn't count at step 2, and a
+// future Origin drops at step 5, as readArmed treats a future check time
+// as stale.
 func Keep(now time.Time, class Class, t KeepTimes, canAct, dueActOwed bool, f KeepFacts, factsErr error) bool
 // Config gains DueNotices func(Marker) ([]string, error) and
 // DueKeepFacts func(Marker) (KeepFacts, error) and DueFacts func(Marker)
@@ -2148,7 +2157,13 @@ state, including the fields this design adds there (`in_flight_kind`,
 `due_kept_since`, `due_keep_origin`, a `due-wake` `PendingWake`): a forged pending wake is
 still gated by arming, authority, the `open` re-check and the limits,
 its identities pass the identity check before any prompt is built, and
-a forged `pending_wake_counted` can at most skip one act's count; the trust check catches a wrong owner or mode, not a same-user
+a forged `pending_wake_counted` can at most skip one act's count. A
+same-user process that holds `unstick/<sid>.lock` and stays running
+makes the pass skip that session, its drop included, so the marker
+outlives every keep bound for as long as the process holds the lock;
+that needs a process kept alive, which is already unbounded resource
+use of its own, and the guide names a held lock as a reason a marker
+stays. The trust check catches a wrong owner or mode, not a same-user
 write. The same holds for a forged `covered/` stamp, which could keep the
 observer watching a finished session longer than it should; it grants no
 wake. A same-user process that writes the observer's `told` could
