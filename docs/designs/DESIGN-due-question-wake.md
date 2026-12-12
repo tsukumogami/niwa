@@ -888,7 +888,12 @@ delivery, so a crash while a pending wake was being finished, after a
 rebuilt wake leaves out exactly one `acts` entry with a time equal to
 `PendingWake.StoppedAt` (other acts from the same pass share that time), which carries the lost act's `InFlight` start
 (main's `recoverLostAct` clears `InFlight` before it builds the pending
-wake); with none (aged out), nothing is left out. If #786
+wake); with none (aged out), nothing is left out. Which kind of pending
+wake this is survives a deferral and a second restart: the rebuild sets
+`pending_wake_counted` in the state in the same write as the
+`PendingWake`, and `finishPending` reads that field, not the process's
+memory, to decide between leaving out the entry (counted) and appending
+a new act (not counted). If #786
 persists the kind first, the due path uses its fields.
 
 **Its own caller.** The watcher has one `Config.Unstick` function; the
@@ -1014,7 +1019,8 @@ line reads `leave` with `question-closed`, and nothing is woken. A
 noticed identity missing from `open` is closed and its notice is
 removed; the rest go on. A failed ask defers with the runner's word
 (`answer-failed`, `answer-timeout`, `answer-unreadable`,
-`answer-undecided`) and keeps every notice. With no `question-owner`
+`answer-undecided`) and keeps every notice; #786's
+`answers-config-unreadable` is `cant-tell`, notices kept. With no `question-owner`
 command configured the observer can't re-check, so it wakes nothing and
 the line reads `leave` with `question-owner-unconfigured`; the guide
 says a workspace that wants dispatched due wakes configures it. The ask
@@ -1370,9 +1376,10 @@ func Keep(now time.Time, class Class, keptSince time.Time, dueActOwed bool, f Ke
 // or a second try-lock. startAct takes only host.lock under the session
 // hold and, for a session it enqueues, releases both before enqueue and
 // marks the hold released, so the watcher never unlocks that descriptor
-// a second time (the drop loop never removes a session with an act in
-// flight, so it needs no hold for it); every other hold the watcher
-// releases once, after the drop loop;
+// a second time; every other hold the watcher releases once, after the
+// drop loop. The drop loop skips a session the actor holds or just
+// enqueued (it is dropped on a later pass, under a fresh hold), so
+// RemoveUnstickState always runs held;
 // the actor's observerDueWake then
 // takes the session lock again with a try-lock and holds it for the
 // retask run, and a lock taken in between by a hand-run command ends the
@@ -1395,7 +1402,7 @@ scheduled pass and the observer's due path, so they are fixed here:
 | `notices/<sid>/<qid>.json` | `schema: "niwa.due.notice/v1"`, `session_id`, `question`, `left_at` (RFC 3339 UTC) |
 | `covered/<sid>.json` | `schema: "niwa.due.covered/v1"`, `session_id`, `checked_at`, `holds_due` (bool) |
 | `woken/<qid>.json` | `schema: "niwa.due.woken/v1"`, `question`, `session_id`, `kind` (`review` or `dispatched`), `by` (`watch` or `observe`), `started_at`, `confirmed_at` (absent until delivered); written by the scheduled pass only |
-| `~/.niwa/observer/unstick/<sid>.json` (observer's, read by the pass) | #786's `told`, keyed by identity and then kind (`identity -> {kind -> at}`, kind `orphan-return` or `due-wake`, the 64 cap counting identities), read strictly and never written by the pass; the due path adds optional fields only the observer reads and writes: `due_kept_since` (RFC 3339 UTC, cleared when the class leaves `finished`), `due_last_decision` and `due_last_reason`, `in_flight_kind`, `in_flight_identities` (at most 10 validated identities) and `in_flight_turn` (the transcript's last turn id before the stop), all three written atomically with `InFlight` before the stop. The pass writes `wakes` for a review session only, under `unstick/<sid>.lock`, and removes the file with the review |
+| `~/.niwa/observer/unstick/<sid>.json` (observer's, read by the pass) | #786's `told`, keyed by identity and then kind (`identity -> {kind -> at}`, kind `orphan-return` or `due-wake`, the 64 cap counting identities), read strictly and never written by the pass; the due path adds optional fields only the observer reads and writes: `due_kept_since` (RFC 3339 UTC, cleared when the class leaves `finished`), `due_last_decision` and `due_last_reason`, `in_flight_kind`, `in_flight_identities` (at most 10 validated identities) and `in_flight_turn` (the transcript's last turn id before the stop), all three written atomically with `InFlight` before the stop; and `pending_wake_counted` (bool), set in the same write that rebuilds a due `PendingWake` after a restart, cleared with that `PendingWake`, and absent on a pending wake left by a PreDeliver refusal. The pass writes `wakes` for a review session only, under `unstick/<sid>.lock`, and removes the file with the review |
 | `~/.niwa/observer/unstick/host.json` | the host's `acts`, written by the observer and by the scheduled pass for a review wake, each under `unstick/host.lock`, re-read under the lock before an append |
 | `reported/<qid>.json` | `schema: "niwa.due.reported/v1"`, `question`, `reason` (`cant-be-met` or `holder-gone`), `reported_at` |
 | `ran.json` | `schema: "niwa.due.ran/v1"`, `at` (RFC 3339 UTC); rewritten by every due step ending `complete` or `timeout`, read by `DueKeepFacts` |
@@ -1661,8 +1668,8 @@ three counts.
 The observer's re-check adds the words it leaves on that aren't
 deferrals of the session's state: `question-closed`,
 `question-owner-unconfigured`, and the runner's `answer-failed`,
-`answer-timeout`, `answer-unreadable` and `answer-undecided` (Decision
-5).
+`answer-timeout`, `answer-unreadable` and `answer-undecided`, and #786's
+`answers-config-unreadable` (`cant-tell`) (Decision 5).
 
 ### Phase 3: shirabe raise flag (shirabe repository)
 
