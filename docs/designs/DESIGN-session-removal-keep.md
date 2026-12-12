@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Proposed
+status: Accepted
 problem: |
   The removal rule in internal/removal judges a unit from its instance tree
   and a liveness verdict the caller read; it has no session id, no clock and
@@ -33,7 +33,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context and Problem Statement
 
