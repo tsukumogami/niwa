@@ -70,11 +70,11 @@ shared budget rules across both sources, and cleanup.
 
 ### Step 2: The staged session writes its workflow state to its own koto store and nowhere else outside its instance
 
-**Goal**: A staged document session keeps its workflow state in a per-handle koto store, and that store's `live/` directory is the only place it can write outside its instance, with koto's trust and identity files denied. Before any of that is built, two Phase 0 checks confirm the sandbox and koto behave as the design assumes.
+**Goal**: A staged document session keeps its workflow state in a per-handle koto store, and that store's `live/` directory is the only place it can write outside its instance, with koto's trust and identity files denied. Before any of that is built, four Phase 0 checks confirm the sandbox and koto behave as the design assumes.
 
 **Acceptance Criteria**:
 
-- [ ] The two Phase 0 checks are run first: a throwaway settings document with one added write path and inner deny entries, exercised by a sandboxed Bash call, and koto reading a copied session directory in a fresh store and recording a decision and an answer there. Each result (pass or fail) is written in the PR description, and if either fails the step stops with no staging code added.
+- [ ] The four Phase 0 checks are run first: a throwaway settings document with one added write path and inner deny entries, exercised by a sandboxed Bash call; koto reading a copied session directory in a fresh store and recording a decision and an answer there; a command gate planted in the copied template that never runs under the recording verbs decide uses; and a sandboxed read of the developer's koto home, another handle's store and `decided/` that fails. Each result (pass or fail) is written in the PR description, and if any fails the step stops with no staging code added.
 - [ ] Staging a document writes review-path settings whose only allowed write path outside the instance is `~/.niwa/w-<key>/watch-koto/<handle>/live/`, and each of `config.toml`, `trust.toml`, `owner/`, `host-id`, `.host-id.*` and `prompt-uses/` appears as a denied path under it (checked by a settings test).
 - [ ] With synthetic tool input, the guard hook refuses a Write to each denied koto file and refuses a Write to any other path outside the instance, while a Write inside `live/` and inside the instance is allowed.
 - [ ] The launched session's environment carries `KOTO_HOME` set to the handle's `live/` directory and `NIWA_STAGED_SESSION` set to the session name niwa supplies, and the prompt still holds identifiers only.
@@ -99,9 +99,9 @@ The merged pull request head is matched against launch-record instances at stagi
 
 The ordered budget hand-off, deferral without recording, poll-failure isolation and the call-count limits hold across both sources.
 
-### Step 6: Cleanup removes decided drafts and keeps undecided ones
+### Step 6: Cleanup removes decided and closed drafts and keeps waiting ones
 
-Prune removes a decided record's instance and `live/` store, keeps `decided/`, and keeps an undecided store until it is discarded.
+Prune removes a decided record's instance and `live/` store and keeps `decided/`, leaves a draft waiting on its question alone, and cleans up one closed without an answer as it does a review.
 
 ## Implementation Sequence
 

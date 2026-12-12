@@ -144,9 +144,13 @@ threw it away and no later pass stages the same acceptance again.
   outside the staged session. It's the only way a staged draft is decided.
 - **Authoring session.** The niwa-launched session whose branch the
   accepted document was merged from. niwa finds it by matching the merged
-  pull request's head branch against its own launch records. The
-  coordinator recorded as that session's dispatcher is the eligible
-  coordinator.
+  pull request's head branch and head commit against its own launch
+  records; exactly one match is required, and none or several finds no
+  authoring session. The coordinator recorded as that session's dispatcher
+  is the eligible coordinator.
+- **Handle.** The identifier niwa mints for a staged draft when it stages
+  it and prints in that pass's output. `niwa watch decide` takes it. It's
+  unrelated to the person name a decision record carries.
 - **Decider.** The party that answers the acceptance question: the developer
   the work was staged for, or the eligible coordinator (R18).
 - **Authority.** The basis a decider acted on, recorded as one of two
@@ -170,7 +174,8 @@ threw it away and no later pass stages the same acceptance again.
   closed or decided, and whether or not its text changed. When one pass sees
   it with another status and a later pass sees it Accepted again, that's a
   new acceptance and it's staged again. A leave-and-return that no pass
-  observes isn't one.
+  observes isn't one. A document a pass sees for the first time already
+  Accepted is an acceptance, unless that pass is a baseline pass (R5).
 - **R4. Next stage already present.** A watched document whose next-stage
   document already exists on the default branch stages nothing.
 - **R5. Baseline on enabling.** A pass in which the source is enabled, when
@@ -410,8 +415,9 @@ decision record in the plugin's format.
   the eligible coordinator, exits non-zero with a refusal and writes no
   record. A staged draft whose authoring session had no coordinator found
   refuses every coordinator. A second decision on a draft already decided
-  is refused the same way. Given a fake launch record whose branch matches
-  the merged pull request's head and names a dispatcher, the staged record
+  is refused the same way. Given exactly one fake launch record whose
+  branch and commit match the merged pull request's head and which names a
+  dispatcher, the staged record
   names that coordinator as eligible.
 - [ ] **AC26 [plugin].** The decision records from AC4 are still readable after the
   staged session is closed and its instance removed.

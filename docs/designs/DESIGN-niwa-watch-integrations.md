@@ -218,8 +218,17 @@ first line of `---` up to the next `---`) and takes the first top-level
 reported, never staged (R2). Per document, the state keeps the last observed
 status, blob oid, the commit at which it was seen Accepted, and the staged
 handle. An observed move to Accepted from any other observed status is an
-acceptance (R3). The baseline pass of R5 records every current status
+acceptance (R3), and so is a document first seen Accepted on a pass that
+isn't a baseline pass, such as a BRIEF merged straight in as Accepted. The baseline pass of R5 records every current status
 without staging.
+
+An acceptance is recorded in the state as `pending` when the poll sees it,
+and becomes `staged` (or `observed`, when a next-stage document exists) only
+when the pass commits its plan. The document source plans every `pending`
+entry on every pass, from its stored state, so a document deferred by the
+cap or whose launch failed is staged on a later pass even though the
+repository's tip and the document's blob oid no longer change. That retry
+costs no forge call, which keeps R22's counts as they are.
 
 #### Alternatives Considered
 
@@ -265,9 +274,10 @@ survives instance removal. `niwa watch decide` checks the caller first. It
 then stops the session for good and refuses on any sign of tampering (a
 symlink, a hard link, or a file type other than a regular file). Next it
 copies the session directories into a fresh `decided/` store, so it never
-runs koto against a store the session could write. There it records an
-`accept` decision (`--by person:<handle>` or the coordinator's session,
-outcome, repository, path, commit, with the authority in the reason) and
+runs koto against a store the session could write. There it records a
+decision (`--by person:<handle>` or the coordinator's session, the outcome
+`accepted` or `discarded`, repository, path, commit, with the authority in
+the reason) and
 the answer to the waiting question, citing that decision. It pins both
 sessions so koto never removes them, then makes `live/` read-only. Each step
 can be re-run safely after a crash. Under the current koto release, a
@@ -382,9 +392,14 @@ decide` command.
   poll, handled set, `Decide` and `stageReview`. No behavior change.
 - **Document source (internal/watch/source_documents.go).** Implements the
   poll of Decision 2 and the observed-acceptance rule. It owns
-  `.niwa/watch/documents.json` with a schema version, a `baseline` block
-  (whether the last pass ran with the source enabled), a per-repository ETag
-  and tip oid, and per-document entries keyed by `owner/repo:path`.
+  `.niwa/watch/documents.json` with a schema version, a per-repository ETag
+  and tip oid, and per-document entries keyed by `owner/repo:path`. The file
+  exists only while the source is enabled. A pass with the source off
+  removes it if present and makes no forge call, so its state matches a
+  workspace from before this feature (AC11). A pass with the source on that
+  finds no file is the baseline pass of R5, which is how "the previous pass
+  ran with it disabled" is detected without a disabled pass writing
+  anything.
 - **Frontmatter scanner (internal/watch/frontmatter.go).** Reads only the
   `status:` value from a bounded byte slice. It never evaluates anything.
 - **GitHub GraphQL calls (internal/github/docs.go).** Two queries: the
@@ -402,9 +417,13 @@ decide` command.
   identifiers only.
 - **Prune of document records (internal/watch/prune.go).** Extends today's
   prune. A decided document record's instance and `live/` store are removed
-  together, and `decided/` is kept. An undecided record whose session has
-  ended keeps its store and its record, so nothing a person still has to
-  decide is lost; `niwa watch decide <handle> discard` is how it's cleared.
+  together, and `decided/` is kept. A session waiting on its question is
+  live, so prune leaves it alone. An undecided record whose session has
+  ended (closed from the agent view without an answer) is cleaned up as a
+  review's is: the record, the instance and the `live/` store are removed,
+  no decision record is written, and the document stays `staged` in the
+  source's state, so it isn't staged again (R21). Prune skips the
+  pull-request freshness check for document records.
 - **Coordinator lookup (internal/watch/coordinator.go).** Decision 4 against
   the launch store and authority records.
 - **Decision command (internal/cli/watch_decide.go).** `niwa watch decide
@@ -423,18 +442,30 @@ decide` command.
   7. Record the decision and the answer.
   8. Pin the sessions and seal `live/`.
 
-  Accept records outcome `accept`, and the waiting question gets the answer
-  that releases the draft. Discard records outcome `discard`, and the
+  `accept` records outcome `accepted`, and the waiting question gets the
+  answer that releases the draft. `discard` records outcome `discarded`, and
+  the
   question gets the answer that ends the draft unaccepted. Both cite the
-  same record. The session is waiting when koto's status for the session
+  same record. `decide --json` prints that record. niwa never writes into a
+  coordinator's session: when the decider is a coordinator, its workflow
+  records the printed record as its milestone verdict, which is the third
+  workflow-plugin change under Dependencies. The session is waiting when koto's status for the session
   name niwa supplied shows an open question addressed to that name; when no
   such question is open, decide refuses with `not-waiting`.
 
-  **Caller check.** The developer is accepted only from a process with no
-  staged-session marker in its environment and a working directory outside
-  every staged instance. A coordinator is accepted only when `niwa authority
-  check` binds the calling session to the staged record's eligible
-  coordinator. These are second lines. The first is containment: the staged
+  **Caller check.** It runs in this order, and the first rule that matches
+  decides:
+  1. A process carrying the staged-session marker, or with a working
+     directory inside any staged instance, is refused (`not-eligible`).
+  2. A process that `niwa authority check` binds to a niwa-launched session
+     is a session, never the developer. It's accepted only when that session
+     is the staged record's eligible coordinator, and refused
+     (`not-eligible`) otherwise, so a coordinator that isn't eligible can't
+     pass as the developer.
+  3. A process bound to no niwa-launched session is the developer, and is
+     accepted.
+
+  These are second lines. The first is containment: the staged
   session's sandbox can't write `decided/`, the staged record or the watch
   state, so a decide it starts fails on its first write.
 - **Config (internal/config).** `[watch] documents = true` in the workspace
@@ -517,7 +548,16 @@ decide, each testable on its own.
   directory and honors deny entries inside it.
 - Check that koto reads a session directory copied into a fresh store and
   can record a decision and an answer there.
-- If either check fails, stop and revisit Decision 3 before Phase 3. Phases
+- Check that none of the koto verbs decide runs (`decisions record`,
+  `decisions answer` and `session` pinning) evaluates a gate or runs a
+  command named in the copied session's template: plant a command gate in a
+  copied session and confirm it never runs. Decide never runs `koto next`,
+  `init`, `rewind` or `cancel` on the copy.
+- Check where koto reads the key it signs an answer with, and that the
+  sandboxed session can't read it: the developer's default koto home, every
+  other handle's store and this handle's `decided/` are read-denied, and a
+  sandboxed read of each fails.
+- If any check fails, stop and revisit Decision 3 before Phase 3. Phases
   1 and 2 don't depend on these checks.
 
 ### Phase 1: The seam, with no behavior change
@@ -611,7 +651,24 @@ identity files (`config.toml`, `trust.toml`, `owner/`, `host-id`,
 `.host-id.*`, `prompt-uses/`) denied inside it. The file guard hook carries
 the same root and the same denied names, so Write and Edit match the
 sandbox. Without those denies the session could forge a verified answer to
-its own question. The deny list names koto's files as they are today, so
+its own question.
+
+**Key custody.** A write allowance doesn't stop reads, so the sandbox also
+read-denies the developer's default koto home, every other handle's store
+and this handle's `decided/`. The key koto signs an answer with stays in
+the developer's koto home and is never placed in `live/`; Phase 0 confirms
+where koto reads it and that the session can't. As a further line, the
+tamper check refuses (`store-tampered`) a copied store that already holds
+an answer, reversal or settlement for the waiting question, so an answer
+the session wrote for itself, signed or not, is never carried into
+`decided/`.
+
+**Koto on a copy the session wrote.** The copy holds the session's
+workflow template and state, which the session could have changed. Decide
+runs only koto verbs that record (`decisions record`, `decisions answer`
+and pinning), never one that advances the workflow or evaluates its gates,
+so a command planted in the template doesn't run as the developer. Phase 0
+plants one and checks. The deny list names koto's files as they are today, so
 staging refuses when the installed koto falls outside the version range the
 list was written for.
 
@@ -645,7 +702,12 @@ is written anywhere.
 sandbox write allowance for the koto store isn't verified on a live host:
 Phase 0 checks it, and if it fails the design is revisited rather than
 shipped with a weaker store. Self-approval rests first on that same
-sandbox, so the same check covers it. Hard links into `live/` aren't
+sandbox, so the same check covers it, along with the read denies on the
+signing key. Decide's koto run on session-written state is safe only if
+its recording verbs never evaluate gates, which Phase 0 also checks. With
+the OS sandbox off, containment and self-approval protection are gone, so
+staging refuses to stage a document session on a host whose sandbox isn't
+active. Hard links into `live/` aren't
 verified on macOS, so `required` isn't claimed there until they are.
 
 **Residual risk, accepted.** A forged coordinator match needs writes to the
@@ -683,8 +745,8 @@ developer's authority.
 - Phases 1 and 2 ship without the plugin changes, and phases 3 and 4 land
   against a stub, so niwa's side is reviewable before the plugin's.
 - Prune removes a decided handle's `live/` with its instance and keeps
-  `decided/`. A reap that finds an undecided store keeps it, so nothing a
-  person still has to decide is lost.
+  `decided/`. A draft still waiting on its question is live and kept; one
+  closed without an answer is cleaned up like a review, as the PRD asks.
 - The fail-closed lookup is in the PRD's known limitations, and the
   developer can always decide.
 - The GraphQL calls sit behind the same client, auth and fake-server test
