@@ -715,7 +715,7 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 	// later pass stage a second review beside it. Once the entry is gone, the
 	// dead branch above discards the record and runs the on-reap command.
 	if ok, reason := evalRecordFreshness(ctx, client, requested, rec); !ok {
-		fmt.Fprintf(out, "niwa watch: kept staged review for %s/%s#%d (handle %s): %s, but its review session is still live; %s and a later pass discards it\n",
+		fmt.Fprintf(out, "niwa watch: kept staged review for %s/%s#%d (handle %s): %s, but its review session is still live; the record is discarded only once that session's job entry is gone, so %s\n",
 			rec.Owner, rec.Repo, rec.Number, h, reason, dismissReviewHint(rec))
 	}
 	// live + fresh: keep the record and its session untouched.

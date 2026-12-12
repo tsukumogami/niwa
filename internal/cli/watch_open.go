@@ -174,7 +174,7 @@ func openStagedReview(ctx context.Context, out io.Writer, root, handle string, c
 		// Stale, and the session is live (the branch above handled a gone
 		// one): kept, record and instance, exactly as the prune keeps it, so
 		// a later pass never stages a second review beside a listed session.
-		return fmt.Errorf("watch open: the staged review for %s (handle %s) is stale: %s; %s and a later pass discards it",
+		return fmt.Errorf("watch open: the staged review for %s (handle %s) is stale: %s, and its review session is still live; the record is discarded only once that session's job entry is gone, so %s",
 			pr, handle, reason, dismissReviewHint(rec))
 	}
 
