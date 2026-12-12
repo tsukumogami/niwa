@@ -276,8 +276,9 @@ in the launch could hold them back.
 
 The cap also covers the servers your own Codex configuration defines. Before a
 capped launch, niwa runs `codex mcp list --json` in the instance with the
-worker's environment and trust grant, which lists every server the worker
-would load from every layer Codex merges. The dispatch is refused when any
+worker's environment and trust grant, which lists the servers the worker
+would load from your Codex home and the project's `.codex/config.toml`. The
+check runs once, just before the launch. The dispatch is refused when any
 enabled one is outside the share. Set `enabled = false` on such a server in
 your `config.toml` (under `CODEX_HOME`, or `~/.codex`) to dispatch capped. The
 dispatch is also refused when that listing fails: codex isn't on `PATH`, your

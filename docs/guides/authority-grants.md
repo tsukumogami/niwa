@@ -561,8 +561,8 @@ withholds nothing still launches, as in a workspace that declares no servers,
 and an uncapped one launches as before.
 
 A Codex worker also loads the servers your own Codex configuration defines
-(`config.toml` under `CODEX_HOME`, or `~/.codex`, and any other layer Codex
-merges). Those never reach the instance's state, so a capped Codex dispatch
+(`config.toml` under `CODEX_HOME`, or `~/.codex`, and a project
+`.codex/config.toml`). Those never reach the instance's state, so a capped Codex dispatch
 asks Codex for them: it runs `codex mcp list --json` in the instance with the
 worker's environment and trust grant, keeps only each server's name and
 `enabled` field, and refuses when an enabled server is outside the share:
@@ -577,8 +577,14 @@ prints isn't a list of servers. The listing runs with no input and no
 terminal, and its output and error stream are never printed or recorded,
 since a server's command and environment can hold credentials.
 
-A Codex worker can't be resumed or retasked (Codex declares neither), so a
-capped Codex launch is never relaunched past this check.
+The check is only as complete as Codex's own listing, and it was checked
+against the two configuration files above; a server Codex starts without
+listing it there isn't seen. It also runs once, just before the launch, so a
+configuration edited between the two isn't caught.
+
+Today a Codex worker can't be resumed or retasked, since niwa declares neither
+for Codex, so no relaunch skips this check. An agent that gains resume will
+need the check on that path too.
 
 ### Callers that build a dispatch command
 
