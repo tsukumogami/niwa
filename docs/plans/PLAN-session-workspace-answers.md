@@ -79,7 +79,7 @@ with its example command and functional scenarios.
 **Files**: `internal/cli/answers.go`, `internal/cli/answers_test.go`, `internal/cli/workspace_command.go`, `internal/config/session.go`, `internal/config/session_test.go`, `internal/vault/resolve/deepcopy.go`, `internal/observe/decide.go`
 
 ### Step 3: a leave is kept per dialog call and released when its reason has gone
-A leave's reason survives later passes and a restart for the same call, and reason_gone answering gone (or leave_standing answering go when reason_gone is unset) releases it.
+A leave's reason survives later passes and a restart for the same call, and reason_gone answering gone (or leave_standing answering go when reason_gone is unset) releases it; removing both commands from the configuration drops a kept hold on the next pass.
 
 ### Step 4: a mode command answering interactive holds the session
 With a mode command, interactive holds the session with workspace-held and auto lets the other questions run.

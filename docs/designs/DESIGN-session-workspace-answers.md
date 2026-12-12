@@ -360,8 +360,9 @@ state.
 - **`internal/cli/observe_unstick.go`**: the `check` closure calls the gate
   after `observeFactsRefusal` and turns a leave into a
   `retaskHookRefusal{Reason, Detail, Question, Command}`; `UnstickResult`
-  gains `Question`, `Command` and `Detail`, and `settleAct` copies them onto
-  the decision line. The hooks don't use the pass gate: each act builds its
+  gains `Question`, `Command`, `Detail` and `Answers` (the `question=word`
+  pairs the act's gate consulted), and `settleAct` copies them onto the
+  decision line. The hooks don't use the pass gate: each act builds its
   own act gate on its first hook call, with its own configuration load and
   its own 20 s budget shared by `PreStop` and `PreDeliver`, and nothing shared
   with any pass. Acts run on the actor's goroutine, alongside the rest of the
@@ -455,7 +456,10 @@ and the answer must echo the empty string.
    is configured, ask it; when it isn't, ask `leave_standing` and read `go` as
    gone. `gone` drops the hold and carries on. `standing` or `leave` keeps
    the hold and gives a leave with `workspace-held` and the recorded reason. A
-   failure keeps the hold and gives a leave with its failure word.
+   failure keeps the hold and gives a leave with its failure word. When the
+   kept state holds an `answer_hold` and neither `reason_gone` nor
+   `leave_standing` is configured any more, the verdict's `DropHold` drops it
+   without recording a release, and the pass carries on.
 5. If there's no hold, the dialog isn't recorded in `AnswerReleased`, and
    `leave_standing` is configured, ask it. `leave`
    records the hold, with the reason sanitized and cut to 200 bytes, and gives

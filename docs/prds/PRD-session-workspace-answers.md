@@ -173,8 +173,8 @@ contract version, the question, the session (its session id and dispatch id),
 the workspace root and instance, and the dialog the session stands on: its
 kind (permission prompt or question dialog) and the identity of the call it
 waits on. A `reason-gone` request also carries the recorded reason and the
-command that gave it. Every answer echoes the session id and the dialog's call
-identity it was asked about. A request carries no transcript text, no tool
+command that gave it. Every answer echoes the question, the session id and the
+dialog's call identity it was asked about. A request carries no transcript text, no tool
 input and no credential.
 
 **R7. A leave answer covers the dialog it was asked about.** A `leave-standing`
@@ -191,7 +191,9 @@ because a command answered `leave`, niwa records the command's reason with the
 session's kept state, and the record survives an observer restart. On each
 later pass that finds the session on the same dialog and would otherwise get it
 moving, niwa asks `reason-gone` about that reason. While the session stays on
-that dialog, only an explicit `gone` drops it; `standing` and every failure
+that dialog, only an explicit `gone` drops it, or the workspace removing both
+`reason_gone` and `leave_standing` from its configuration, which drops it on
+the next pass without a release; `standing` and every failure
 keep it, and the decision line carries the failure's reason word from R9. When it is dropped, the same
 pass carries on through the rest of the decision table, so a session with
 nothing else holding it is got moving on that pass. Once a reason has gone,
@@ -211,7 +213,7 @@ having gone. Each has a reason word:
 |---------------|-------------|
 | the command exits non-zero, or can't be started | `answer-failed` |
 | the command runs past its time limit, or the pass's budget can't fit it | `answer-timeout` |
-| the output isn't a readable answer, is over 64 KiB, echoes another session or dialog, or is a `leave` with no reason | `answer-unreadable` |
+| the output isn't a readable answer, is over 64 KiB, echoes another question, session or dialog, or is a `leave` with no reason | `answer-unreadable` |
 | the command answers `undecided` | `answer-undecided` |
 | the workspace configuration exists but can't be read or parsed | `answers-config-unreadable` |
 
