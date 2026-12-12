@@ -235,7 +235,7 @@ Key assumptions:
 - Keeping the existing observer alive longer, while a finished session
   holds a question not yet due, is acceptable: no new process exists, the
   existing one lives longer, only on an armed host, and for at most 90
-  days from the session's finish.
+  days from its first finished pass (`due_keep_origin`).
 - A file under `~/.niwa/w-<key>/` that the observer reads through the
   marker's own workspace root is as trustworthy as the marker: both are
   0700, owned by the user, and on the list of places agents can't write.
@@ -464,11 +464,19 @@ those sessions in `finished` and, once the record is appended, calls
 (`internal/observe/watcher.go`, the loop after `appendRecord`). The keep
 rule is one filter on that list, applied before the loop:
 
-The first pass that classes a session `finished` records that time in a
-new optional field on the unstick state, `due_kept_since`; a pass that
-classes the session anything else clears it, so a kept session that
-wakes and finishes again starts a fresh window. The rule reads it and
-the `covered/` stamp (through `DueKeepFacts`):
+Two new optional fields on the unstick state carry the keep's times.
+The first pass that classes a session `finished` records that time in
+`due_kept_since` when it is unset; a pass that classes the session live
+(any class but `finished`, `gone` and `can't tell`) clears it, so a kept
+session that wakes and finishes again gets a fresh 24-hour no-stamp
+window. A `can't tell` pass leaves it as it is: main's `Classify`
+returns `can't tell` for a transient fault (an unreadable listing,
+transcript or tree), which says nothing about whether the session ran.
+The same first finished pass records `due_keep_origin` when it is unset,
+and nothing clears it: it lasts as long as the unstick state, so only a
+dispatch or resume that plants the marker again after a drop, with a
+fresh unstick state, starts a new one. The rule reads both and the
+`covered/` stamp (through `DueKeepFacts`):
 
 - The keep rule sits behind `niwa observe arm`. It applies only on a
   pass whose `canAct` is true: the same single computation main's pass
@@ -482,10 +490,22 @@ the `covered/` stamp (through `DueKeepFacts`):
   so an unarmed host keeps no marker only to write `would-act` lines,
   and a host the observer disarms itself (a failed accuracy condition
   or a missing ledger entry) drops its kept markers on its next pass.
-  The one exception is the in-flight and owed-act guard below, which
-  holds for an act already started; on a host that can't act it ends
-  with the pending wake's 24-hour `wake-stale` age, which applies to a
-  due-wake `PendingWake` as to any other. A session dropped while the
+  So does a pass on which main's `readArmed` can't read the armed
+  marker or the arm summary: that fails toward dropping, at the cost of
+  a kept session's wake, never toward keeping. Two exceptions hold
+  whatever `canAct` says. The in-flight and owed-act guard below holds
+  for an act already started; on a host that can't act it ends with the
+  pending wake's 24-hour `wake-stale` age, which applies to a due-wake
+  `PendingWake` as to any other, since `finishPending` runs the
+  `wake-stale` and `instanceGone` checks before `canAct`, as main runs
+  them before `Decide`. And a session whose `told` holds a `due-wake`
+  entry written after its stamp's `checked_at` is kept until a stamp
+  newer than that entry is written, and at most 24 hours from the entry:
+  the scheduled pass copies `told` into `woken/` before it stamps, so a
+  newer stamp means the copy has run. Without it, a ledger latch on the
+  pass that drains a delivered due wake would drop the marker, and
+  `told` with it, before the copy, and a session planted again under the
+  same id could be woken a second time. A session dropped while the
   host was unarmed and armed later isn't kept again: its notices stay
   with the scheduled pass, and it is woken only if a later dispatch or
   resume plants a marker again, the same bound as the day of `unknown`
@@ -495,20 +515,25 @@ the `covered/` stamp (through `DueKeepFacts`):
   `due_kept_since` and within the last 24 hours, `holds_due: true`, and
   the runner still lists it (the three-way job reading is `present`, or
   `unknown` with a fresh stamp, as the last bullet says).
-- Whatever its stamp says, a `finished` session is kept for at most 90
-  days from `due_kept_since`, the same span as the gone-holder age bound
-  and the time horizon; after that it drops as on main. This bounds the
-  watcher's lifetime for a live holder whose condition is a merged or
-  tag condition that never comes due, on main as it stands, without
-  waiting for removal to reap the unit (niwa#777's keeps and niwa#549's
-  removal, below). `due_kept_since` is set by the first finished pass
-  and cleared only when the session is classed something else, so a
-  question planted at the session's anchor while it stays finished
-  doesn't extend the window; only a session that runs again (a wake, a
-  resume) starts a fresh one. A question still open when the window
-  ends keeps its notice and its `covered/` stamp, so the scheduled pass
-  goes on reading it, and the session is woken only if a later dispatch
-  or resume plants a marker again.
+- Whatever its stamp says, a `finished` session is kept only until 90
+  days after `due_keep_origin` (`KeepMax`), the same span as the
+  gone-holder age bound and the time horizon; after that it drops as on
+  main. This bounds the watcher's lifetime for a live holder whose
+  condition is a merged or tag condition that never comes due, on main
+  as it stands, without waiting for removal to reap the unit (niwa#777's
+  keeps and niwa#549's removal, below). A due wake doesn't reset
+  `due_keep_origin`, and neither does a `can't tell` pass or a person's
+  resume while the marker stands, so a chain of questions planted at
+  the session's anchor, each due shortly before the cap and each waking
+  the session and letting it finish again, can't stretch the keep past
+  90 days from the first finish under that marker; neither can the
+  holder re-raising its own questions. After the drop, the window starts
+  again only when a dispatch or a resume plants a marker anew, an act
+  of the session's dispatcher or a person, not of an agent writing koto
+  sessions. A question still open when the window ends keeps its notice
+  and its `covered/` stamp, so the scheduled pass goes on reading it,
+  and the session is woken only if a later dispatch or resume plants a
+  marker again.
 - With no stamp written since `due_kept_since`, the session is kept for
   at most 24 hours from `due_kept_since`, the time the scheduled pass
   gets to stamp it, but only where a scheduled due step is running:
@@ -549,7 +574,8 @@ A kept marker is an ordinary marker, so the watcher's exit check counts
 it. On main that keeps the watcher running while a covered session
 holds a question, which is the cost Consequences names. That cost is
 bounded on main as it stands: a kept marker needs an armed host, and
-it lasts at most 90 days from the session's finish, whatever its
+it lasts at most 90 days from the session's first finished pass
+(`due_keep_origin`, which no due wake resets), whatever its
 condition, so one live holder with a merged or tag condition that never
 comes due can't keep the host's watcher alive past that. niwa#780 changes
 the exit path so a configured alert route also keeps the watcher running
@@ -630,7 +656,7 @@ due question to #777's keep facts would let any session keep its unit
 question, a resource bound #777 deliberately doesn't hand to the
 session. The keep rule above is not that: it keeps only a marker file,
 read by the one watcher the host already runs, on an armed host, for at
-most 90 days from the finish, and it never stops #777 or #549 from
+most 90 days from the first finished pass, and it never stops #777 or #549 from
 removing the unit, which ends the keep at once through the `absent` job
 reading. That 90-day cap is what bounds the watcher's lifetime on main;
 it doesn't wait for #777 or #549 to land. A unit #777 does keep (a
@@ -1199,7 +1225,7 @@ adds each missing one:
 
 | Word | Decision | Row comes from |
 |------|----------|----------------|
-| `waiting-on-person`, `running-turn`, `daemon-down` | `leave` | added with `DueDeferral` (`waiting-on-person` reused if #740 lands it first) |
+| `waiting-on-person`, `running-turn`, `daemon-down` | `leave` | added with `DueDeferral` (`waiting-on-person` reused if #740 lands it first as a `leave` row) |
 | `person-active`, `held` | `leave` | main (`held` widened to any hold record) |
 | `act-pending` | `leave` | added with the per-session lock |
 | `stopped`, `question-closed` | `leave` | added with the due act |
@@ -1228,8 +1254,14 @@ tell` (`internal/observe/summary.go`), not decision lines, so no due
 decision line enters it on main; and because each deferral word above
 has a `leave` row, a due deferral isn't recorded as `cant-tell` either,
 so it wouldn't count under a summary that read decision lines. A test
-walks every word the due path can write and asserts `refusalDecision`
-gives it the decision in this table.
+walks every word the due path can write, in three groups: each `leave`
+and `cant-tell` word in this table has exactly one row and
+`refusalDecision` returns the table's decision for it; `due-question`
+has its row and is written as `act` or `would-act` by `canAct`, checked
+through the decision rather than `refusalDecision`, which returns only
+`leave` or `cant-tell`; and the words with no row by design (retask's
+state words on a failed act, a `can't tell` class's reason word) have
+none and are written `cant-tell`.
 
 #### Alternatives Considered
 
@@ -1462,21 +1494,33 @@ type DueDecision struct {
 }
 // KeepFacts: the covered stamp's checked_at and holds_due, read by the
 // Config.DueKeepFacts function internal/cli supplies.
-// Enabled false means no due path (the off switch): Keep returns false
-// at once, so the marker drops as on main, never the 24-hour keep.
+// Enabled false means no due path (the off switch): past Keep's first
+// two checks the marker drops as on main, never the 24-hour keep.
 type KeepFacts struct { Enabled, Stamped, HoldsDue bool; CheckedAt time.Time; Presence jobstate.Presence }
-// Keep: the keep rule over the class, due_kept_since, the stamp and the
+// KeepTimes: the unstick state's due_kept_since and due_keep_origin, and
+// the newest due-wake entry in told (zero when none).
+type KeepTimes struct { KeptSince, Origin, LastDueTold time.Time }
+// Keep: the keep rule over the class, the keep times, the stamp and the
 // three-way job reading, applied to the finished list. KeepFacts.Presence
 // comes from the same jobs-directory reading the scheduled pass uses
 // (Issue 6's three-way reading, or #786's ReadPresence), filled by the
 // same Config.DueKeepFacts call, not from the watcher's own listing.
-// dueActOwed: a due-wake act in flight or an owed due-wake PendingWake on
-// the unstick state; it keeps a finished session until the act drains.
-// canAct: the pass's one canAct value (armed, not ledger-latched, actor
-// wired), the gate behind `niwa observe arm`; false keeps nothing but a
-// dueActOwed session. A keep ends 90 days after keptSince (KeepMax)
-// whatever the stamp says.
-func Keep(now time.Time, class Class, keptSince time.Time, canAct, dueActOwed bool, f KeepFacts) bool
+// factsErr is DueKeepFacts' error, an untrusted store included.
+// Checked in this order, the first that answers wins:
+//  1. dueActOwed (a due-wake act in flight or an owed due-wake
+//     PendingWake): keep, whatever canAct, Enabled, factsErr or KeepMax
+//     say, so in_flight_identities never drops mid-act; it is bounded by
+//     the drain and by the pending wake's 24-hour wake-stale age.
+//  2. a due-wake told entry newer than f.CheckedAt (or with no stamp),
+//     at most 24 hours old: keep, whatever canAct, Enabled, factsErr or
+//     KeepMax say, so told isn't dropped before the scheduled pass copies
+//     it into woken/.
+//  3. !canAct (the pass's one canAct value: armed, not ledger-latched,
+//     actor wired, the gate behind `niwa observe arm`): drop.
+//  4. factsErr != nil or !f.Enabled: drop.
+//  5. now past Origin + KeepMax (90 days): drop.
+//  6. the stamp, freshness and job-reading rules: keep or drop.
+func Keep(now time.Time, class Class, t KeepTimes, canAct, dueActOwed bool, f KeepFacts, factsErr error) bool
 // Config gains DueNotices func(Marker) ([]string, error) and
 // DueKeepFacts func(Marker) (KeepFacts, error) and DueFacts func(Marker)
 // DueFacts (person activity, hold record, daemon state, each a Fact so an
@@ -1505,7 +1549,7 @@ func Keep(now time.Time, class Class, keptSince time.Time, canAct, dueActOwed bo
 // never by the retask core. The pass never blocks on a session lock an
 // act holds: for a session whose slot is held it keeps due_last_decision
 // and due_last_reason in memory and persists them once the slot drains,
-// and writes due_kept_since only in decide's one write, skipping a held
+// and writes due_kept_since and due_keep_origin only in decide's one write, skipping a held
 // session. The one place the pass takes the session lock: the watcher,
 // once per session per pass, with a try-lock through the helper, which
 // returns a hold value. It calls actor.drain() first (only the drain
@@ -1524,7 +1568,7 @@ func Keep(now time.Time, class Class, keptSince time.Time, canAct, dueActOwed bo
 // act-pending (a drained outcome is put back with actor.retain and no
 // line is written), so a long retask never stalls the observer. Every
 // pass write for that session (the drain, startAct's InFlight write,
-// due_kept_since) runs under that hold; none takes a second descriptor
+// due_kept_since, due_keep_origin) runs under that hold; none takes a second descriptor
 // or a second try-lock. startAct takes only host.lock under the session
 // hold and, for a session it enqueues, releases both before enqueue and
 // marks the hold released, so the watcher never unlocks that descriptor
@@ -1554,7 +1598,7 @@ scheduled pass and the observer's due path, so they are fixed here:
 | `notices/<sid>/<qid>.json` | `schema: "niwa.due.notice/v1"`, `session_id`, `question`, `left_at` (RFC 3339 UTC) |
 | `covered/<sid>.json` | `schema: "niwa.due.covered/v1"`, `session_id`, `checked_at`, `holds_due` (bool) |
 | `woken/<qid>.json` | `schema: "niwa.due.woken/v1"`, `question`, `session_id`, `kind` (`review` or `dispatched`), `by` (`watch` or `observe`), `started_at`, `confirmed_at` (absent until delivered), `closed_seen_at` (absent until koto first resolves the question closed, cleared by a later open reading; the record is pruned 7 days after it); written by the scheduled pass only |
-| `~/.niwa/observer/unstick/<sid>.json` (observer's, read by the pass) | #786's `told`, keyed by identity and then kind (`identity -> {kind -> at}`, kind `orphan-return` or `due-wake`, the 64 cap counting identities), read strictly and never written by the pass; the due path adds optional fields only the observer reads and writes: `due_kept_since` (RFC 3339 UTC, cleared when the class leaves `finished`), `due_last_decision` and `due_last_reason`, `in_flight_kind`, `in_flight_identities` (at most 10 validated identities) and `in_flight_turn` (the transcript's last turn id before the stop), all three written atomically with `InFlight` before the stop; and `pending_wake_counted` (bool), set in the same write that rebuilds a due `PendingWake` after a restart, cleared with that `PendingWake`, and absent on a pending wake left by a PreDeliver refusal. The pass writes `wakes` for a review session only, under `unstick/<sid>.lock`, and removes the file with the review |
+| `~/.niwa/observer/unstick/<sid>.json` (observer's, read by the pass) | #786's `told`, keyed by identity and then kind (`identity -> {kind -> at}`, kind `orphan-return` or `due-wake`, the 64 cap counting identities), read strictly and never written by the pass; the due path adds optional fields only the observer reads and writes: `due_kept_since` (RFC 3339 UTC, cleared when the session is classed live, left as it is on `can't tell`), `due_keep_origin` (RFC 3339 UTC, set on the first finished pass and never cleared; it goes only with the unstick state), `due_last_decision` and `due_last_reason`, `in_flight_kind`, `in_flight_identities` (at most 10 validated identities) and `in_flight_turn` (the transcript's last turn id before the stop), all three written atomically with `InFlight` before the stop; and `pending_wake_counted` (bool), set in the same write that rebuilds a due `PendingWake` after a restart, cleared with that `PendingWake`, and absent on a pending wake left by a PreDeliver refusal. The pass writes `wakes` for a review session only, under `unstick/<sid>.lock`, and removes the file with the review |
 | `~/.niwa/observer/unstick/host.json` | the host's `acts`, written by the observer and by the scheduled pass for a review wake, each under `unstick/host.lock`, re-read under the lock before an append |
 | `reported/<qid>.json` | `schema: "niwa.due.reported/v1"`, `question`, `reason` (`cant-be-met` or `holder-gone`), `reported_at` |
 | `ran.json` | `schema: "niwa.due.ran/v1"`, `at` (RFC 3339 UTC); rewritten by every due step ending `complete` or `timeout`, read by `DueKeepFacts` |
@@ -1885,7 +1929,7 @@ Deliverables, in three pull requests:
   through `question-owner`'s `open` list.
 - The keep rule in the drop of finished markers, with `Config.DueKeepFacts`
   and `due_kept_since`, behind the pass's `canAct` (so behind `niwa
-  observe arm`) and capped at 90 days from `due_kept_since`, tested
+  observe arm`) and capped at 90 days from `due_keep_origin`, tested
   against main's exit path and against #780's.
 
 ### Phase 7: shirabe carry-on (shirabe repository)
@@ -2034,7 +2078,9 @@ is planted again starts a fresh count, as it does for dialog wakes
 today. The host count is shared, so one workspace's sessions waking
 themselves can use up the 12 host acts in an hour and delay a dialog
 unstick elsewhere by up to an hour; the guide says so. A time condition can be at most 90 days ahead, a finished
-holder's marker is kept only while the runner still lists it, and a
+holder's marker is kept only on an armed host while the runner still
+lists it, and for at most 90 days from its first finished pass under
+that marker, which no due wake resets, and a
 holder the removal rule reaps ends its coverage at `holder-gone`. That bounds both model spend and a steered session's
 ability to schedule its own later activity.
 
@@ -2082,7 +2128,7 @@ due store is only as safe as the agent write-deny list that covers
 silently suppress one wake, as it could already forge the observer's own
 state, including the fields this design adds there (`in_flight_kind`,
 `in_flight_identities`, `in_flight_turn`, `pending_wake_counted`,
-`due_kept_since`, a `due-wake` `PendingWake`): a forged pending wake is
+`due_kept_since`, `due_keep_origin`, a `due-wake` `PendingWake`): a forged pending wake is
 still gated by arming, authority, the `open` re-check and the limits,
 its identities pass the identity check before any prompt is built, and
 a forged `pending_wake_counted` can at most skip one act's count; the trust check catches a wrong owner or mode, not a same-user
@@ -2106,9 +2152,12 @@ its text; a planted question also sets `holds_due` and so keeps a
 finished autonomous worker's marker on an armed host while the runner
 keeps listing the job, since the stamp is rewritten on every pass and a
 merged or tag condition has no horizon for a holder that is present,
-but never past 90 days from the worker's finish: planting doesn't reset
-`due_kept_since`, so a planted question can't stretch the keep. The
-guide says this. During an upgrade, an observer process still
+but never past 90 days from its first finished pass under that marker
+(`due_keep_origin`): neither planting nor the due wakes a planted chain
+of questions causes resets that time, nor does a `can't tell` pass, so
+planted questions can't stretch the keep; only a new dispatch or resume
+that plants the marker again after a drop starts a new one. The guide
+says this. During an upgrade, an observer process still
 running the old binary rewrites the unstick state from its own struct,
 dropping `told` and the `in_flight_*` fields, and writes `host.json`
 without `host.lock`; the guide tells an operator to restart the
@@ -2117,9 +2166,13 @@ the host count can miss one act. That bound assumes one observer process
 per host at a time; two running at once are outside it, and the guide
 says to stop the old one before starting the new. A further gap: the observer's `told` goes with the
 unstick state when a marker drops, so a `due-wake` entry the scheduled
-pass hasn't yet copied to `woken/` is lost if the marker drops for a
-reason other than the keep rule (the keep rule holds the marker while
-the stamp says the question still counts, which covers the usual case).
+pass hasn't yet copied to `woken/` is lost if the marker drops before
+the copy. The keep rule holds a marker whose `told` has a `due-wake`
+entry newer than its stamp for up to 24 hours, whatever `canAct`, the
+off switch or a fact-read error say, which covers a ledger latch or a
+disarm on the pass that drains the wake; what's left is a scheduled
+pass that doesn't run within that day, or a question the pass doesn't
+list open at the session's anchor when it copies.
 A session planted again under the same id after that can be woken a
 second time for the question. The `question-owner` answer comes from a
 workspace command, as in #786; a command that lies can at most suppress
@@ -2167,7 +2220,8 @@ record as `outcome-lost`, so either is visible without a coordinator.
   runner still lists holds a question not yet due, on an armed host only,
   which can be days on some hosts; a merged or tag condition has no
   horizon, but the keep lasts only while the runner lists the job and at
-  most 90 days from the finish, after which the marker drops and the
+  most 90 days from the first finished pass, which no due wake resets,
+  after which the marker drops and the
   question is woken only if a later dispatch or resume plants a marker
   again; a finished holder that
   nothing in niwa#777 keeps can have its unit removed within days, after

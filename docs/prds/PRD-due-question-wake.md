@@ -596,9 +596,11 @@ when it contains the identity as R5 defines it. The first four criteria are the 
   observer can wake it, so a host where the observer isn't armed to act
   (`niwa observe arm`) keeps nothing extra and stops watching a finished
   session as it does today. On an armed host the keep lasts at most 90
-  days from the session's finish, whatever its condition, so a merged or
-  tag condition that never resolves can't keep the observer running for
-  good. A question still open when the observer stops watching keeps its
+  days from the first time the observer sees the session finished,
+  whatever the question's condition, and a later wake doesn't restart
+  that count. So a merged or tag condition that never resolves, or a
+  chain of questions someone plants for the session, can't keep the
+  observer running for good. A question still open when the observer stops watching keeps its
   notice, and its session is woken only if a later dispatch or resume
   puts it back in the watched set.
 - **A day of unreadable job listings stops watching a finished holder.**
