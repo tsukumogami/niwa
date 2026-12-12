@@ -247,7 +247,11 @@ either of the last two cases.
 at most once, whichever path wakes it. Whoever wakes the session (the
 scheduled pass for a review session, the observer for a dispatched one)
 records the wake against the question's identity before delivering it, and
-a question with a recorded wake is never woken again by either pass.
+a question with a recorded wake is never woken again by either pass, apart
+from the one case Known Limitations names (a dispatched session's record
+lost with its observer state before it is copied, then the session planted
+again under the same id). A crash mid-wake loses the wake rather than
+repeating it.
 
 **R12. One wake for several questions.** Whoever wakes a session wakes it
 once for every question due for it at that moment: the scheduled pass for
@@ -277,7 +281,8 @@ pass:
 - it holds a hold-for-person record;
 - the runner's daemon isn't running;
 - for a dispatched session only, the observer isn't allowed to act on this
-  host, or the session's authority doesn't let the observer act on it
+  host (recorded as a wake it would have made, as for the observer's other
+  acts), or the session's authority doesn't let the observer act on it
   unasked (the same rule as for the observer's other acts);
 - for a dispatched session only, the session is stopped and left to the
   observer's rules for stopped sessions, or the observer already has
@@ -590,6 +595,13 @@ when it contains the identity as R5 defines it. The first four criteria are the 
   The record shows the wake as started and not confirmed, and the pass's
   status counts it on every pass until its question closes, so a person can
   see it, but nothing retries it.
+- **One way a dispatched wake can repeat.** The observer records a
+  dispatched session's wake in its own state for that session, and the
+  scheduled pass copies it to the workspace's record on its next pass. If
+  the observer drops that state first, for a reason other than the
+  due-question keep rule (the session classed gone, for instance), and a
+  session is later planted again under the same id with the question
+  still open, that question can be woken a second time.
 - **A due question is a reminder, not a release.** A woken run gets its
   question back to look at again; a question that needs an answer, such as
   an approval, still needs one, so a session can't free itself from a gate

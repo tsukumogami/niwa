@@ -1168,6 +1168,19 @@ type KeepFacts struct { CheckedAt time.Time; HoldsDue, Stamped bool; Presence Pr
 func Keep(now time.Time, class Class, keptSince time.Time, f KeepFacts) bool
 // Config gains DueNotices func(Marker) ([]string, error) and
 // DueKeepFacts func(Marker) (KeepFacts, error); nil means no due path.
+// The open re-check rides #786's owner seam, extended by the ask this
+// design makes of #786 with the list to check:
+//   AskOwner(m Marker, p OwnerParams, goneSince time.Time, open []string) OwnerAnswer
+// where OwnerAnswer gains Open []string. DecideDue and finishPending call
+// it with the noticed identities and keep their intersection with Open.
+//
+// Lock order, everywhere: the session lock (unstick/<sid>.lock) before
+// unstick/host.lock, both taken by callers in internal/cli or the
+// watcher, never by the retask core.
+//
+// DueDeferral checks person-active before the shared limits, the reverse
+// of Decide's order; this is deliberate (a person's activity is the
+// cheaper, more frequent reason), and CheckLimits isn't reordered.
 
 // internal/cli
 func observerDueWake(ctx context.Context, m observe.Marker, req observe.UnstickRequest) observe.UnstickResult
@@ -1538,7 +1551,9 @@ another session's anchor chooses it for that session's prompt. Retask's
 core may put its own fixed decline block and worktree note in front of
 the prompt; the block names only calls the session itself had open, with
 their inputs escaped and capped, and the due path acts only on a session
-with no open call, so the block is empty in practice. The due path
+with no open call, so the block's call list is empty in practice; it can
+still appear with its fixed lost-names wording when the transcript can't
+be read, which the AC17 test covers too. The due path
 supplies no question, pull request or tag text and no koto session name,
 which the AC17 test checks over the whole task, with a hostile koto
 session name among its cases. Identities are validated against a closed
