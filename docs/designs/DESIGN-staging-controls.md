@@ -649,8 +649,10 @@ documents mark PR-derived fields as untrusted display text.
 `~/.niwa/w-<key>/`, the ledger and its lock in `~/.niwa/`, and the order
 fields in the workspace's `.niwa/watch/` records. With
 `watch_sandbox = required` (the default), a review session runs inside the
-OS sandbox with those paths outside what it can write, so it can't pause
-its own workspace, clear the ledger, or rewrite a record. With
+OS sandbox, where a write outside its own instance is denied or waits for
+the developer's approval in `claude agents`. So it can't quietly pause its
+own workspace, clear the ledger, or rewrite a record; an approval prompt
+naming one of these paths is a sign to refuse. With
 `watch_sandbox = off`, a review session runs under the developer's own home
 and its hooks are accident prevention, not a boundary, as the watch guide
 already says; a prompt-injected session there could edit these files the
