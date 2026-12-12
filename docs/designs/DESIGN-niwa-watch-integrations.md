@@ -234,11 +234,23 @@ cap or whose launch failed is staged on a later pass even though the
 repository's tip and the document's blob oid no longer change. That retry
 costs no forge call, which keeps R22's counts as they are.
 
-Before launching, the source writes the entry as `launching` with the
-handle it minted. A pass that finds a `launching` entry whose handle has a
-staged record commits it as `staged` and launches nothing; one with no
-staged record plans it again. So a pass that dies between the launch and
-the commit never leads to a second session for the same acceptance.
+Staging runs in a fixed order: the source writes the entry as `launching`
+with the handle it minted; staging writes the staged record with
+`launched` unset; it launches the session; it sets `launched` on the
+record; the pass commits the entry as `staged`. The next pass recovers
+from a crash at any point by what it finds:
+
+- a `launching` entry whose record has `launched` set: the launch
+  happened, so it commits the entry as `staged` and launches nothing;
+- a `launching` entry whose record has `launched` unset: it checks the
+  jobs directory for a session under that handle. A live one is adopted
+  (it sets `launched` and commits `staged`); with none, it removes the
+  record, the instance and the `live/` store, and plans the entry again;
+- a `launching` entry with no record: it plans the entry again.
+
+Prune skips records whose entry is still `launching`; the pass above
+handles them. So no crash leads to a second session for one acceptance or
+to an acceptance lost with no session.
 
 A new acceptance of a document whose earlier draft is still live or
 undecided stays `pending`: the source plans it as deferred, reported as
@@ -296,9 +308,9 @@ decision (`--by person:<name>`, the developer's koto person name or the coordina
 the reason) and
 the answer to the waiting question, citing that decision. It pins both
 sessions so koto never removes them, then makes `live/` read-only. A decide
-that crashed after recording is finished by the next decide on the handle:
-it finds the decision in `decided/`, sets `decided`, pins and seals, records
-no new decision, and reports `already-decided`. Under the current koto release, a
+that crashed after recording is finished by the next decide on the handle,
+as step 1 of the decision command describes; it records no new decision
+and reports `already-decided`. Under the current koto release, a
 person's answer can't be recorded from a terminal without a harness prompt.
 That's why the workflow plugin addresses the question to a session name
 niwa supplies, and decide answers as that session.
@@ -472,11 +484,14 @@ decide` command.
   cover ancestor roots and absolute patterns.
 - **Decision command (internal/cli/watch_decide.go).** `niwa watch decide
   <handle> accept|discard`. It runs these steps in order:
-  1. Check the caller (below), then refuse `already-decided` when the
-     staged record's `decided` is set or `decided/` already holds a
-     decision for this handle. In the second case (a decide that crashed
-     after recording) it first finishes that run's step 9, setting
-     `decided`, pinning and sealing; it records no new decision.
+  1. Check the caller (below), then take the pass lock. If `decided/`
+     holds a decision for this handle, an earlier decide got that far, and
+     this run finishes it instead: it answers the waiting question in
+     `decided/` if it's still open, citing that decision; sets `decided`;
+     pins and seals if not yet done; records no new decision; and reports
+     `already-decided`. Each of those steps checks before it writes, so
+     repeating them is safe. If `decided/` exists with no decision (a crash
+     during step 6 or 7), it's removed and the run goes on as a fresh one.
   2. Print the repository, path and commit from niwa's own staged record,
      never from the store.
   3. Refuse `not-waiting` unless the session is waiting (below). The check
@@ -510,10 +525,11 @@ decide` command.
   records nothing. Prune checks `decided/` for a decision before cleaning
   up an undecided record, so a decide that crashed after recording leaves
   a decided draft, not a cleaned-up one. A refusal after step 4
-  (`stop-unconfirmed`, `store-tampered`, `copy-limit` or `koto-failed`)
-  records no decision, removes any partial `decided/`, and leaves the
-  record undecided with its session ended, so the next pass cleans it up
-  as a draft closed without an answer (R21). The document stays `staged`,
+  (`store-tampered`, `copy-limit` or `koto-failed`) records no decision,
+  removes any partial `decided/`, and leaves the record undecided with its
+  session ended, so the next pass cleans it up as a draft closed without an
+  answer (R21). `stop-unconfirmed` records nothing and leaves the session
+  as it is; prune treats it by liveness like any other record. The document stays `staged`,
   so it isn't staged again; the refusal is printed.
 
   `accept` records outcome `accepted`, and the waiting question gets the
@@ -800,7 +816,14 @@ verified on macOS, so `required` isn't claimed there until they are.
 developer's launch records under `~/.niwa`. The staged session's sandbox
 denies those writes, so a hostile document can't plant one. Another local
 process running as the developer could, but it already holds the
-developer's authority.
+developer's authority. One route needs no such write: a dispatched worker
+can create a branch in its own clone at the public head commit. When the
+real authoring instance still exists, that gives two matches and no
+coordinator. When it's gone, the worker's dispatcher becomes the single
+match and may decide. That coordinator already holds dispatch authority in
+the workspace, and the developer can still decide; the PRD's limitations
+accept that a coordinator match is a convenience, not a proof of
+authorship.
 
 ## Consequences
 

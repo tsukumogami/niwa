@@ -184,7 +184,8 @@ threw it away and no later pass stages the same acceptance again.
   Accepted stage nothing new for it, whether its staged session is live,
   closed or decided, and whether or not its text changed. When one pass sees
   it with another status and a later pass sees it Accepted again, that's a
-  new acceptance and it's staged again. A leave-and-return that no pass
+  new acceptance and it's staged again, once any earlier draft for that
+  document is decided or cleaned up. A leave-and-return that no pass
   observes isn't one. A document a pass sees for the first time already
   Accepted is an acceptance, unless that pass is a baseline pass (R5).
 - **R4. Next stage already present.** A watched document whose next-stage
