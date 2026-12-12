@@ -11,7 +11,7 @@ import (
 // every row of the rules is a table test.
 type Inputs struct {
 	SessionVar          string // the calling session: the launch spec's variable, else the id its session record names
-	CallerStripped      bool   // the caller ran in an agent session, but no calling session resolved
+	CallerStripped      bool   // the caller ran in an agent session niwa couldn't verify: no calling session resolved, or (at the root) no caller key identifies it; see SourceStripped
 	ParentFromSet       bool
 	CwdInInstance       bool
 	NewestMappedSession string // "" when the instance has no mapping, or the instance came from --parent-from
