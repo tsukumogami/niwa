@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   When a BRIEF or PRD is accepted in a workspace repository, the next stage
   starts only when a person comes back and opens a session for it. The
@@ -21,7 +21,7 @@ absorbed:
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-niwa-watch-integrations](docs/briefs/BRIEF-niwa-watch-integrations.md); carried in Absorbed Brief.
 
