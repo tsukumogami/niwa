@@ -42,8 +42,8 @@ on its own instead of through a thin end-to-end slice. The design's decisions
 force the groups:
 
 - **niwa-block** (Issues 1 to 4). The reason fields and their seam come first
-  because the renderer prints them (Decision 1), the renderer is shared by the
-  launch prompt and the hook (Decision 2), and the guide documents all three.
+  because the renderer prints them (Decision 2), the renderer is shared by the
+  launch prompt and the hook (Decision 1), and the guide documents all three.
 - **shirabe-coordinate** (Issues 5 to 7). Narrowing rows come before the
   posture read because the read consults them (Decision 4). Routing comes
   after the posture read because it relies on the own-worker teardown rule
@@ -167,7 +167,7 @@ Tests:
 - [ ] The settings entry for the SessionStart hook is unchanged: a test compares the generated settings document before and after, and the diff for this change touches no gate script, workspace hook, settings or permission file.
 - [ ] Unit tests in `internal/cli/instance_context_test.go` cover each source value, the `not-dispatched` and `record-unusable` states, and the no-session-id case.
 - [ ] A `@critical` Gherkin scenario in `test/functional/features/` covers re-delivery on resume, clear and compact and none on startup, using the `localGitServer` helper.
-- [ ] Live check under a background Claude worker: dispatch a worker, then confirm the block appears once after compact, once after clear and once after resume, that the hook adds none on startup, and that the settings entry is unchanged. Record the Claude Code version it passed on in the PR description.
+- [ ] Live check under a background Claude worker: dispatch a worker, then confirm the block appears once after compact, once after clear, once after resume and once after a Claude `niwa retask` wake (which resumes the session), that the hook adds none on startup, and that the settings entry is unchanged. Record the Claude Code version it passed on in the PR description.
 - [ ] Must deliver: re-delivery behavior and its tests that the guide can describe, including the per-event rules and the `record-unusable` and `not-dispatched` outcomes (required by Issue 4)
 
 **Dependencies**: Issue 2
@@ -436,8 +436,8 @@ Tests and scope:
 
 The owner's decision is recorded on this issue before any criterion below is worked.
 
-- [ ] The chosen route (role-live, passed at dispatch, or rides the handoff brief) is stated in a comment on this issue, with the owner named as the one who chose it
-- [ ] Only the section for the chosen route below is worked; the other two are marked not applicable
+- [ ] The chosen route or routes (role-live, passed at dispatch, rides the handoff brief, or the PRD's recommended split: role-live for grants that came through a role and passed at dispatch for direct grants) are stated in a comment on this issue, with the owner named as the one who chose them
+- [ ] Only the sections for the chosen routes below are worked, and the rest are marked not applicable. Under the split, a role grant's reason is never also passed at dispatch, and a direct grant's reason is passed only on the dispatch flag
 - [ ] Security review completed
 
 *If the route is role-live:*
@@ -453,7 +453,7 @@ The owner's decision is recorded on this issue before any criterion below is wor
 - [ ] `dispatch-worker.sh` passes each reason on that flag, one per authority, only when the help lists it. When it doesn't, the successor is dispatched as it is today, the script says so on stderr, and the brief says the worker holds no reasons
 - [ ] Each reason sent comes from the predecessor's own `niwa authority check --json` answer, never from the handoff text, the prior brief, or a worker's output
 - [ ] A reason is sent only for an authority that is also sent on `--grant`
-- [ ] The skill sanitises each reason before it goes on the command line: no control, ANSI escape or bidirectional-override characters, newlines collapsed, cut at 200 characters
+- [ ] The skill sanitises each reason before it goes on the command line: no control (Cc), format (Cf), ANSI escape or bidirectional-override characters, newlines collapsed, quotes escaped, cut at 200 characters, and the value quoted
 - [ ] The script, its brief, its logs and its transcripts never carry anything that looks like a credential in a reason; the brief template says reasons are visible to the session, its transcript and its process list
 - [ ] The script does not call or require `niwa` beyond the existing `niwa dispatch` launch and the help probe; a missing niwa leaves the script's other steps working
 - [ ] An existing test in `skills/coordinate/scripts/dispatch-worker_test.sh` covers the new flag, with a fake `niwa` whose help lists it and one whose help doesn't
