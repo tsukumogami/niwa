@@ -150,12 +150,14 @@ by it, and the person the dispatch acts for:
 | `observed` | niwa checked the link against its own records |
 | `handed` | the dispatcher supplied it and niwa took it as given |
 | `mapped` | niwa found it through a session mapping, without checking that the dispatcher owns it |
+| `keyed` | a caller key bound the caller at the workspace root: the key's hash matched the one a dispatch-written session mapping records, and that mapping named the session and its dispatch |
 | `unverified` | the claimed session didn't match the mapping niwa holds for the dispatcher's instance; `mapped_session_id` names the one it does hold |
 | `stripped` | the caller ran in an agent session niwa couldn't verify, so the session it named isn't recorded; the link has no id |
 | `none` | there is no parent |
 
 Only `observed` counts as observed. Treat every other value as not observed,
-including a value this niwa doesn't know yet. `niwa lineage show` prints
+`keyed` included, and so is a value this niwa doesn't know yet. Like the
+rest, every source is advisory. `niwa lineage show` prints
 `(not observed)` after each of them.
 
 What to expect in practice:
@@ -183,10 +185,17 @@ What to expect in practice:
   has a calling session id, `none` when the dispatching shell names no
   session, and `stripped` for an agent session niwa can't verify, as above.
 - A worker a coordinator dispatches from the workspace root links to the
-  coordinator's session as `handed` and to its dispatch as `mapped`, not
-  observed: the root has no record of its own, so the coordinator's caller
-  key picks its session, and niwa finds its dispatch through that session's
-  mapping. The session id variable is ignored there.
+  coordinator's session and to its dispatch as `keyed`, not observed: the root
+  has no record of its own, so the coordinator's caller key picks its
+  session, and niwa finds its dispatch through that session's mapping, the
+  one whose recorded hash the key matched. Only an actual key match gives
+  `keyed`; the session id variable is ignored there and never sets it. The
+  worker's authority record links the same dispatch, with
+  `parent_dispatch_source: keyed`, so the two records agree on the parent
+  (see [The parent link](authority-grants.md#the-parent-link-and---parent-from)
+  for the cases where they can still differ, and which to trust). With
+  `--parent-from` the session link is still `keyed` and the dispatch link is
+  `handed`, as above.
 - `unverified` is expected after a resume and for a Codex worker's
   dispatches, since neither keeps the session id niwa mapped. The parent
   dispatch link is the one to follow for the tree.
@@ -197,6 +206,15 @@ What to expect in practice:
 matched niwa's records. A process running as the same user that reads the
 mapping names can arrange both, so `observed` says the records agree, not who
 ran the command.
+
+`keyed` is a different check: someone held a bearer secret whose hash the
+dispatch recorded. It is not a stronger `observed`, and it doesn't carry a
+principal's trust as `observed` would; a principal inherited through a
+`keyed` link has trust `handed`. We infer the same caveat holds for it: a
+process running as the same user can arrange either an observed link or a
+key match, since it can read another session's key (see
+[Who is calling](authority-grants.md#who-is-calling) for where a key can be
+read). So `keyed` says a key matched, not who ran the command.
 
 ### The person a dispatch acts for
 
@@ -217,7 +235,8 @@ can be read inherits the parent's principal, an empty one included, as
 `inherited`. Its trust stays `observed` only when niwa observed every hop: the
 parent dispatch link is `observed`, the parent session isn't `unverified`, and
 the parent's own principal trust is `observed`. Anything else, such as a
-worker a coordinator dispatches from the workspace root (a `mapped` link) or
+worker a coordinator dispatches from the workspace root (a `keyed` or
+`mapped` link) or
 one dispatched with `--parent-from`, gets trust `handed`. A parent link whose
 entry can't be read gives the declared principal with trust `handed`. A
 principal with no name, whichever way it came, has trust `none`: niwa observed

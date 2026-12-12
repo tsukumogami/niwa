@@ -304,6 +304,11 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 	declared, _ := gc.Principal()
 	in := gatherLineageInputs(workspaceRoot, callerID, cwdInstance, cwdInInstance, auth.parentID, parentSrc, declared)
 	in.CallerStripped = callerStripped || unverified
+	// Only an actual caller key match binds a root caller: atRoot set
+	// KeySession from the one mapping whose recorded hash the key matched,
+	// and callerCap found that session's dispatch. The session variable
+	// never sets this.
+	in.CallerKeyMatched = !cwdInInstance && caller.RootAgent && caller.KeySession != "" && !in.CallerStripped
 	auth.parentSession, auth.parentDispatch, auth.principal = lineage.Resolve(in)
 	var overridden bool
 	auth.purpose, overridden = lineage.ResolvePurpose(dispatchPurpose, in.ParentEntry, auth.parentDispatch)
@@ -966,6 +971,16 @@ func stampDispatchRecord(rec authority.Record, auth *dispatchAuthority, dispatch
 	rec.ParentSessionID = parentSessionID
 	rec.ParentDispatchID = auth.parentID
 	rec.ParentDispatchSource = auth.parentSrc
+	// A root caller its caller key bound found no parent record, but its
+	// dispatch is the one that capped this child, and the lineage entry links
+	// it as keyed. The record links the same dispatch, so the two agree. The
+	// cap was settled before this, from the same mapping, so nothing it holds
+	// changes; a dispatch whose parent the session variable alone named
+	// (mapped) keeps none. A parent found through the working directory or
+	// --parent-from (cwd, anchor) always wins: this runs only when none was.
+	if auth.parentID == "" && auth.parentDispatch.Source == lineage.SourceKeyed && authority.ValidDispatchID(auth.parentDispatch.ID) {
+		rec.ParentDispatchID, rec.ParentDispatchSource = auth.parentDispatch.ID, authority.ParentSourceKeyed
+	}
 	// The same resolution the lineage entry is written from, so the two agree
 	// while the instance lives.
 	rec.ParentSessionSource = auth.parentSession.Source

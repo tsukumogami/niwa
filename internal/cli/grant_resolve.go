@@ -114,9 +114,10 @@ func (r grantResolver) held(id string, seen map[string]bool) (*authority.Dispatc
 // dispatchersOf names the dispatches that capped entry's dispatch when it
 // was dispatched, the way dispatcherCap found them: the parent dispatch (the
 // record's parent link, or the dispatch the calling session's mapping named
-// at the workspace root), and the dispatch a handed calling session's own
-// mapping names. rec is the dispatch's record, nil when its instance is
-// gone; a record and an entry that disagree establish nothing.
+// at the workspace root, mapped or keyed), and the dispatch a handed or
+// keyed calling session's own mapping names. rec is the dispatch's record,
+// nil when its instance is gone; a record and an entry that disagree
+// establish nothing.
 //
 // A dispatch made inside an instance with no record has no parent dispatch
 // on record, but that instance's dispatch, if it had one, capped it at
@@ -129,7 +130,7 @@ func dispatchersOf(root string, entry lineage.Entry, rec *authority.Record) ([]s
 		if recorded != "" && parent.ID != recorded {
 			return nil, false
 		}
-		if recorded == "" && parent.ID != "" && parent.Source != lineage.SourceMapped {
+		if recorded == "" && parent.ID != "" && !rootMappedLink(parent.Source) {
 			return nil, false
 		}
 	}
@@ -143,7 +144,7 @@ func dispatchersOf(root string, entry lineage.Entry, rec *authority.Record) ([]s
 	case entry.ParentSession.Source == lineage.SourceObserved, entry.ParentSession.Source == lineage.SourceUnverified:
 		return nil, false
 	}
-	if entry.ParentSession.Source == lineage.SourceHanded && workspace.ValidSessionID(entry.ParentSession.ID) {
+	if callerSessionLink(entry.ParentSession.Source) && workspace.ValidSessionID(entry.ParentSession.ID) {
 		m, err := workspace.ReadSessionMapping(root, entry.ParentSession.ID)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
@@ -156,6 +157,23 @@ func dispatchersOf(root string, entry lineage.Entry, rec *authority.Record) ([]s
 		}
 	}
 	return ids, true
+}
+
+// rootMappedLink reports whether a parent dispatch source is one a dispatch
+// gets from the calling session's mapping at the workspace root: mapped, or
+// keyed when a caller key bound that session. Both name the same dispatch the
+// same way, so they cap alike. A mapped link's record names no parent; a
+// keyed one's does, except in a record written before the record learned
+// keyed, which is why an empty record parent is still accepted for either.
+func rootMappedLink(source string) bool {
+	return source == lineage.SourceMapped || source == lineage.SourceKeyed
+}
+
+// callerSessionLink reports whether a parent session source is one whose
+// session's own mapping dispatcherCap read for the cap: handed, or keyed
+// when a caller key bound the session. Both cap alike.
+func callerSessionLink(source string) bool {
+	return source == lineage.SourceHanded || source == lineage.SourceKeyed
 }
 
 // intersectCaps is the narrower of two caps: nil is no cap, and with both a

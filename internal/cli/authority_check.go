@@ -74,7 +74,7 @@ routing facts: they grant nothing.
 A bound answer's parent describes the dispatcher seat above the session as
 the session's lineage entry links the original occupant: its dispatch id
 when a dispatch is linked, its session id when one is, each with the source
-its link recorded (observed, handed, mapped or unverified), and the name it
+its link recorded (observed, handed, mapped, keyed or unverified), and the name it
 answers to only when its own dispatch-written session mapping matches both
 ids. With no readable lineage entry the ids are the record's, with no
 source. Only observed means niwa saw the link: read an absent or unknown
@@ -399,13 +399,16 @@ func bindToRecord(binding authority.Binding, dispatchID string, found workspace.
 //
 // The ids come with their sources from the bound dispatch's own lineage
 // entry, each id with the source its link recorded, and a link with no id
-// (stripped, none) gives neither. The authority record can link a key-bound
-// root dispatch's parent differently, so a source is never paired with the
-// record's id. Only when the entry is missing, unreadable or in a later
-// version are the ids the record's, with no source, which a reader takes as
-// not observed. The instance comes from the parent dispatch's lineage entry
-// while it exists and reads cleanly; the session name from parentAddress. A
-// failed read costs only the fact it would have given, never the lookup.
+// (stripped, none) gives neither. The authority record can link a root
+// dispatch's parent differently (a mapped link it doesn't record, or an
+// older record that predates its keyed link), and its parent_dispatch_source
+// says how a parent was found rather than whether it was observed, so a
+// source is never paired with the record's id. Only when the entry is
+// missing, unreadable or in a later version are the ids the record's, with
+// no source, which a reader takes as not observed. The instance comes from
+// the parent dispatch's lineage entry while it exists and reads cleanly; the
+// session name from parentAddress. A failed read costs only the fact it
+// would have given, never the lookup.
 func checkParent(root string, rec authority.Record) *authority.CheckParent {
 	parent := &authority.CheckParent{DispatchID: rec.ParentDispatchID, SessionID: rec.ParentSessionID}
 	if e, ok := readLineage(root, rec.DispatchID); ok {
