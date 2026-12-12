@@ -140,3 +140,25 @@ func TestSkipLine(t *testing.T) {
 		t.Error("an unreadable holder must not warn")
 	}
 }
+
+// TestHolderFromLockError_PinsFilelockWording pins the exact text filelock
+// gives a held lock, which HolderFromLockError cuts the holder out of: a
+// reword in filelock fails here rather than turning every skip line's holder
+// into an empty string.
+func TestHolderFromLockError_PinsFilelockWording(t *testing.T) {
+	home := t.TempDir()
+	root := t.TempDir()
+	started := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	release, err := TakePassLock(home, root, 21, started)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	_, err = TakePassLock(home, root, 22, started)
+	if err == nil {
+		t.Fatal("second take succeeded")
+	}
+	if want := "lock is held by " + PassLockHolder(21, started); err.Error() != want {
+		t.Errorf("filelock's held-lock error reads %q, want %q", err.Error(), want)
+	}
+}

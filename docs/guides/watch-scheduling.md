@@ -1,0 +1,418 @@
+# Scheduled watch passes
+
+`niwa watch --once` stages a review for each pull request you've been asked
+to review (see [watch-reviews.md](watch-reviews.md)). Each run is one pass,
+and nothing runs it for you. `niwa watch schedule` hands that job to your
+operating system's own timer: you install a schedule once in a workspace, and
+from then on a pass runs every few minutes with nobody starting it. Between
+passes no niwa process runs for it.
+
+You don't need to know launchd, systemd or cron to use it. Install picks the
+timer, writes its files, runs a first pass to prove it works and arms it.
+Status tells you what's installed and how the last pass went. Remove takes
+out everything install added.
+
+On Linux and WSL2 the timer is a systemd user timer when `systemctl --user`
+answers, and a marked block in your crontab otherwise. macOS isn't supported
+yet: install refuses there and writes nothing (see [macOS](#macos)).
+
+## Install
+
+Run install from the workspace you want passes for. Any directory inside the
+workspace works; the schedule always runs its passes in the workspace root.
+
+```
+niwa watch schedule install
+```
+
+Install does its checks first and refuses, writing nothing, when one fails:
+
+- It finds `niwa`, `claude`, `gh` and `git` on your `PATH` and records each
+  one's real path (symlinks resolved), owner and mode. A binary it can't
+  resolve to a real path is refused.
+- It captures a fixed set of environment variables (see
+  [The environment a pass runs in](#the-environment-a-pass-runs-in)) and
+  checks them.
+- It asks `gh auth token` for a token with `GITHUB_TOKEN` and `GH_TOKEN`
+  taken out of its environment, since a scheduled pass has neither. When gh
+  can't answer, run `gh auth login` and install again.
+- When `watch_sandbox` is `off`, it refuses unless you pass
+  `--allow-uncontained`: scheduled reviews of untrusted pull requests would
+  run uncontained with nobody watching.
+- When the captured variables point at a non-default GitHub host
+  (`NIWA_GITHUB_API_URL` other than `https://api.github.com`, `GH_HOST` other
+  than `github.com`) or a proxy (`HTTPS_PROXY`, `HTTP_PROXY`), it refuses
+  unless you pass `--allow-endpoints`, since every scheduled pass would send
+  its token or traffic there.
+
+The install record keeps whether each of those two flags was given. They
+aren't remembered for the next install: pass them again every time you
+install.
+
+Then it prints what it found and captured, writes the install record and
+runs the first pass, the proof pass:
+
+```
+Running the first pass (waiting up to 90s for its verdict)...
+```
+
+It waits up to 90 seconds for that pass's outcome:
+
+- A pass that completes arms the timer, and install prints how many reviews
+  it staged.
+- A pass that finds Claude Code not running arms the timer too (see
+  [When Claude Code isn't running](#when-claude-code-isnt-running)).
+- A pass that fails removes everything install wrote, prints the error and
+  exits 1. Fix what it names and run install again.
+- No verdict within 90 seconds arms the timer anyway, and the first verdict
+  shows in `niwa watch schedule status` once it lands.
+
+The last line names the schedule, its driver, its interval and where its
+output goes:
+
+```
+Installed schedule myws-01234567 (systemd, every 5m). Output: ...
+```
+
+The schedule id is the workspace's registry name (the root's base name when
+it isn't registered), lowercased, with characters outside `a-z`, `0-9` and
+`-` turned into `-`, cut to 40 characters, then `-` and the first 8 hex
+digits of the workspace key.
+
+Running install again in a workspace that already has a schedule replaces
+it. The old one is disarmed first, install waits up to 60 seconds for a pass
+that is running, and then the new one goes in.
+
+### Seeing everything first
+
+`--dry-run` prints every file install would write, with its content and
+mode, the crontab block it would add, and every command it would run, in
+order. It changes nothing:
+
+```
+niwa watch schedule install --dry-run
+```
+
+## Status
+
+```
+niwa watch schedule status
+niwa watch schedule status <id>
+niwa watch schedule status --json
+```
+
+Inside a workspace, status shows that workspace's schedule. With an id it
+shows that schedule. Outside any workspace it shows every schedule on the
+host. For each one it prints the driver and interval, whether the scheduler
+has it installed and armed, the niwa it runs and the release that installed
+it, the names of the captured variables (never their values), both
+acknowledgement flags, where its output goes, the last pass, and the pass
+running now, if any.
+
+The last pass line reads like this:
+
+```
+  last pass: ok, started 2026-12-12T10:05:00Z, ended 2026-12-12T10:05:41Z (staged 1, deferred 0)
+```
+
+Its outcome is `ok`, `waiting` or `failed`. A failed streak adds a
+`failures:` line with the count and when it started, and a waiting pass adds
+the time it has been waiting for Claude Code since.
+
+A niwa-named unit with no install record, say one left after its record was
+deleted by hand, is listed as an orphan, with the `niwa watch schedule
+remove <id>` that takes it out.
+
+`--json` prints one `niwa.watch.schedule.status/v1` object; its fields are
+in [program-results.md](program-results.md#niwawatchschedulestatusv1).
+Status reads local files, `crontab -l` and `systemctl --user show` only: it
+makes no network call and asks for no token.
+
+## The interval
+
+Passes run every 5 minutes by default. `--every` sets another interval,
+from 2 minutes to 24 hours, in the form Go durations take (`2m`, `15m`,
+`1h`):
+
+```
+niwa watch schedule install --every 15m
+```
+
+Cron can only keep a steady beat on whole minutes that divide 60 (2m, 3m,
+4m, 5m, 6m, 10m, 12m, 15m, 20m, 30m) or whole hours that divide 24 (1h, 2h,
+3h, 4h, 6h, 8h, 12h, 24h). On cron, install refuses any other interval and
+names the nearest two it can keep. systemd takes any whole number of seconds
+in the range.
+
+To change the interval, run install again with the new `--every`. It
+replaces the schedule in place.
+
+## Remove
+
+```
+niwa watch schedule remove
+niwa watch schedule remove <id>
+niwa watch schedule remove <workspace-root>
+```
+
+With no argument it removes the schedule of the workspace you're in. An id,
+or the absolute workspace root the schedule was installed for, works from
+anywhere, including after the workspace itself is gone.
+
+Remove disarms the schedule first (on systemd it disables and stops the
+timer only, on cron it deletes the block), so no new pass starts and one
+that is running is left to finish. Then it takes the workspace's pass lock,
+waiting up to 60 seconds for that pass. With the lock held it deletes the
+unit files, `watch-schedule.json`, `watch.log`, `watch.log.1` and
+`watch-status.json`, each only when it is a regular file at the path the id
+and key name. `crontab.bak` is kept. Staged reviews and their instances are
+never touched.
+
+If a pass still holds the lock after 60 seconds, remove names it, leaves the
+schedule disarmed and exits 1. Run it again once the pass ends.
+
+`niwa destroy` of a whole workspace removes its schedule too, after you
+confirm and before anything is destroyed. When that removal fails, destroy
+stops and nothing is destroyed. With no install record, destroy looks only
+at the workspace's own systemd unit paths and never runs `crontab`; a cron
+block left without a record shows up in status as an orphan, and remove
+takes it out by its id.
+
+## What each driver writes and where its output goes
+
+Every schedule keeps two records in the workspace's key directory,
+`~/.niwa/w-<key>/`:
+
+- `watch-schedule.json`, the install record (mode 0600): the driver, the
+  interval, the binaries and their real paths, the captured variable names
+  and, on cron only, their values, the two flags, and the niwa release that
+  installed it.
+- `watch-status.json`, the outcome record: the last pass's outcome, its
+  start and end, its staged and deferred counts, and the failure streak.
+  Every pass writes it, hand-run ones included.
+
+The unit each driver installs runs `niwa watch --once --scheduled` in the
+workspace root, using the niwa path install recorded.
+
+### systemd
+
+Install writes two unit files (mode 0644) to `~/.config/systemd/user/`:
+
+```
+~/.config/systemd/user/niwa-watch-<id>.service
+~/.config/systemd/user/niwa-watch-<id>.timer
+```
+
+The service is `Type=oneshot` and carries the captured variables as
+`Environment=` lines. The timer starts it every interval. Install runs
+`systemctl --user daemon-reload`, starts the service once as the proof pass,
+and then enables and starts the timer.
+
+Output goes to the journal:
+
+```
+journalctl --user -u niwa-watch-<id>.service
+```
+
+systemd expands `%` specifiers in every unit setting, so install doubles
+`%` everywhere. It doubles `$` only in `ExecStart=`, since `Environment=`
+and `WorkingDirectory=` don't expand it.
+
+### cron
+
+Install adds one marked block to your crontab. With the default interval
+it looks like this, where `<log>` stands for the absolute path of
+`~/.niwa/w-<key>/watch.log`:
+
+```
+# niwa watch schedule <id> begin
+# root <workspace-root> key w-<key>
+*/5 * * * * cd '<workspace-root>' && (umask 077; : >> '<log>') && '<niwa>' watch --once --scheduled >> '<log>' 2>&1
+# niwa watch schedule <id> end
+```
+
+Before every rewrite it saves the crontab it read to
+`~/.niwa/w-<key>/crontab.bak` (mode 0600). For the proof pass it runs the
+block's own command under `env -i`, as cron would, before it adds the block.
+Remove deletes only the lines between the block's own markers.
+
+Output is appended to `~/.niwa/w-<key>/watch.log` (mode 0600). A scheduled
+pass that finds it over 1 MiB renames it to `watch.log.1`, replacing an
+earlier one, and the next pass starts a fresh `watch.log`.
+
+Cron runs a command with almost no environment, so the install record
+carries the captured values, and each pass checks them again and applies
+them itself.
+
+## When Claude Code isn't running
+
+A scheduled pass never starts Claude Code. Its last check before it stages
+anything asks whether Claude Code is running (`claude daemon status`). When
+it isn't, the pass prints
+
+```
+niwa watch: waiting for Claude Code to be running; no review is staged until it is
+```
+
+records the `waiting` outcome and exits 75. That isn't a failure: it
+doesn't count toward the failure streak, and the systemd unit lists 75 as a
+successful exit. Reviews start on the first pass after you open Claude Code.
+
+Install arms the schedule when its proof pass ends this way too, so you can
+install with Claude Code closed and the passes start working once it's open.
+
+## The environment a pass runs in
+
+An OS timer starts a pass without your shell's environment, so install
+captures what the pass needs. It reads these variables when they're set and
+not empty, and nothing else:
+
+```
+PATH CLAUDE_CONFIG_DIR CLAUDE_CODE_TMPDIR XDG_CONFIG_HOME XDG_STATE_HOME
+NIWA_GITHUB_API_URL GH_HOST GH_CONFIG_DIR SSL_CERT_FILE SSL_CERT_DIR
+HTTPS_PROXY HTTP_PROXY NO_PROXY LANG
+```
+
+None of them is a secret, and install never reads a variable whose name
+contains `TOKEN`, `KEY`, `SECRET`, `PASSWORD` or `CREDENTIAL`. It drops
+`PATH` entries that other users can write to, and prints each one it
+dropped. It also resolves `niwa`, `claude`, `gh` and `git` on the captured
+`PATH` and records their real paths.
+
+Credentials are never written to a unit file, the crontab or the install
+record. Install refuses a `NIWA_GITHUB_API_URL`, `HTTPS_PROXY` or
+`HTTP_PROXY` value that carries a user, a password, a query or a fragment,
+with or without a scheme, since a token could ride in any of them. Each pass gets its GitHub token the way a hand-run one does, from
+`gh auth token`, at the time it runs.
+
+Install and the scheduled pass's preflight share one set of value checks.
+Every pass reruns them before it polls GitHub, in this order:
+
+- on cron only, the captured variables, which the pass then applies itself;
+- each binary: its path must still resolve to the real path install
+  recorded, and the file and its directory must be owned by you or root and
+  not be writable by others;
+- the GitHub token;
+- `CLAUDE_CONFIG_DIR`, against the one install recorded;
+- the sandbox posture.
+
+Anything install would have refused, the pass refuses too, with exit 78 (see
+[Exit codes, failures and overlapping passes](#exit-codes-failures-and-overlapping-passes)).
+A binary's content isn't pinned, so an upgrade in place is fine.
+
+Run install again when:
+
+- you change `PATH` in a way the passes should follow;
+- you move `niwa`, `claude`, `gh` or `git`, or upgrade one so its real path
+  changes (a version manager that installs each release in its own directory
+  does this);
+- you change any of the captured variables, `CLAUDE_CONFIG_DIR` included.
+
+A pass whose preflight fails names what changed and says to run install
+again.
+
+## Exit codes, failures and overlapping passes
+
+The units run `niwa watch --once --scheduled`. Past its preflight it's the
+same pass a hand-run `niwa watch --once` is. Its own exit codes:
+
+| Exit | Meaning |
+|---|---|
+| 0 | The pass completed, or it skipped because another pass holds the workspace |
+| 75 | Waiting: Claude Code isn't running. Not a failure |
+| 78 | The preflight failed: no install record, a binary or variable that no longer checks out, no token, and the like. The message names the fix |
+
+A pass that fails after its preflight, a GitHub poll that errors say, exits 1.
+
+Every pass, scheduled or by hand, takes a per-workspace pass lock first. A
+pass that finds the lock held doesn't wait: it prints the holder, skips and
+exits 0, so passes never overlap and a slow one never piles up behind
+itself. A holder that has had the lock for more than twice the interval (at
+least an hour) is reported as a warning instead of a plain skip line.
+
+After three or more failed passes in a row, any niwa command you run inside
+the workspace prints one line on standard error:
+
+```
+niwa: watch has failed <N> passes in a row since <time>: <first error line>
+```
+
+`<time>` is when the streak started, RFC 3339 in UTC. A pass that completes
+clears the streak; a waiting pass leaves it as it is. The notice only shows
+in a workspace with a schedule installed, and an outcome record whose streak
+has no start time prints nothing.
+
+## Checking that it works
+
+These are the two checks that show a schedule does what it's for. Run them
+on your own host with a released niwa. Install is safe to run there:
+`--dry-run` shows everything first, a failed proof pass rolls back what
+install wrote, and remove takes out only what install added.
+
+**A review appears after one interval with nobody running anything.**
+
+1. With Claude Code open, run `niwa watch schedule install --every 2m` in a
+   workspace.
+2. Have your account requested as a reviewer on a pull request in one of
+   the workspace's repositories.
+3. Run nothing. Wait one interval.
+4. `niwa watch schedule status` shows a last pass that started after the
+   request, with `staged 1` (`"staged": 1` under `last_pass` with
+   `--json`), and the agent view lists the review session.
+5. Run `niwa watch schedule remove`.
+
+**Between intervals no niwa process runs except the session watcher.**
+Between two passes, run
+
+```
+pgrep -lx niwa
+```
+
+and for each pid it prints,
+
+```
+ps -o args= -p <pid>
+```
+
+The only niwa process listed is `niwa observe run`, and only when a
+dispatched session's marker exists (see
+[session-watcher.md](session-watcher.md)). A scheduled pass writes no
+dispatch marker, so it never starts the watcher on its own account.
+`pgrep -x` matches the exact process name, so editors and shells with niwa
+somewhere in a path don't show up.
+
+Both checks cover the driver your host picks: systemd wherever
+`systemctl --user` answers. The cron driver needs its own run of both
+checks on a host where `systemctl --user` doesn't answer, so install falls
+back to it. Until someone has such a host at hand, cron is covered by its
+functional test only, and its row below says so.
+
+### Where these checks last passed
+
+| Driver | Host | niwa release | Result |
+|---|---|---|---|
+| systemd | not run yet | not run yet | The checks haven't been run yet; the maintainer records them after the release that ships the systemd driver |
+| cron | not run yet | not run yet | The checks haven't been run yet; the maintainer records them after the release that ships the cron driver |
+
+## The in-session routine
+
+You can also run passes from a recurring task inside a Claude Code session.
+That's a convenience, not a driver niwa supports: the task stops when its
+session ends or goes idle, and nothing tells you it stopped. Don't arm one
+in a workspace that has a schedule installed: its passes would only skip on
+the pass lock while the schedule's are running.
+
+## macOS
+
+<!-- The launchd driver's section goes here: what it writes under
+~/Library/LaunchAgents, where its output goes, and a row in "Where these
+checks last passed" naming the macOS version it last passed on. -->
+
+Not supported yet. On macOS, `niwa watch schedule install` refuses with
+
+```
+niwa watch schedule install: the launchd driver for macOS isn't available in this niwa yet; nothing was installed
+```
+
+and writes nothing. This section will describe the launchd driver once it
+ships.

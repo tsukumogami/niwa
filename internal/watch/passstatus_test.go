@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -192,4 +193,19 @@ func sameTime(a, b *time.Time) bool {
 		return a == nil && b == nil
 	}
 	return a.Equal(*b)
+}
+
+// TestSanitizeErrorLine_FormatAndInvalidUTF8: a bidi override, a zero-width
+// mark and an invalid UTF-8 byte don't survive, nor does a C1 control.
+func TestSanitizeErrorLine_FormatAndInvalidUTF8(t *testing.T) {
+	in := "ok ‮evil‬ zero​width bad\xffbyte c1\u0085x tab\there"
+	got := SanitizeErrorLine(in)
+	for _, r := range []string{"‮", "‬", "​", "\xff", "�", "\u0085", "\t"} {
+		if strings.Contains(got, r) {
+			t.Errorf("SanitizeErrorLine(%q) = %q still holds %q", in, got, r)
+		}
+	}
+	if want := "ok evil zerowidth badbyte c1 x tab here"; got != want {
+		t.Errorf("SanitizeErrorLine(%q) = %q, want %q", in, got, want)
+	}
 }

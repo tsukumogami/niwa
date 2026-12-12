@@ -9,7 +9,9 @@ yourself.
 `--once` is the only mode. Each run is one pass with no daemon and no
 resident process: run it by hand, or from whatever scheduler you already
 use, whenever you want new requests picked up. Run it from inside a niwa
-workspace.
+workspace. To have your operating system run it on a timer, see
+[watch-scheduling.md](watch-scheduling.md): `niwa watch schedule install`
+sets that up in one command.
 
 ## What a pass does
 

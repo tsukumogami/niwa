@@ -1,0 +1,4 @@
+# niwa watch schedule myws-01234567 begin
+# root /work/my ws key w-0123456789abcdef0123456789abcdef
+*/5 * * * * cd '/work/my ws' && (umask 077; : >> '$HOME/.niwa/w-0123456789abcdef0123456789abcdef/watch.log') && '/usr/local/bin/niwa' watch --once --scheduled >> '$HOME/.niwa/w-0123456789abcdef0123456789abcdef/watch.log' 2>&1
+# niwa watch schedule myws-01234567 end
