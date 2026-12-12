@@ -891,7 +891,10 @@ more: three optional fields on the unstick state, `in_flight_kind`,
 transcript's last turn id before the stop), written in the same atomic
 write as `InFlight`, before the stop. A restart that finds them
 applies the lost-act rule (Decision 2) from the file, and a rebuilt
-`PendingWake` carries the kind and identities, so a due act is never
+`PendingWake` carries the kind and identities, and as its class the
+class the restart pass read (the `class` argument main's
+`recoverLostAct` already takes, never `st.Class`, which a due act
+leaves empty), so a due act is never
 finished with the dialog prompt or hooks. That pending wake finishes the
 act already counted, not a new one: `finishPending` sends it without the
 `told` filter (its identities are in `told` because of this very act),
