@@ -550,5 +550,5 @@ and wait through the other.
 
 ## Downstream Artifacts
 
-- `docs/designs/DESIGN-due-question-wake.md` (planned) -- how the due step,
+- `docs/designs/DESIGN-due-question-wake.md` -- how the due step,
   the due notice and the wake record are built.

@@ -225,7 +225,8 @@ oversized files:
   is set after delivery; a record with no `confirmed_at` is a lost wake,
   shown and never retried. A claim is removed only when the wake is
   refused before anything was sent. The scheduled pass prunes a record
-  once koto shows its question closed.
+  only on a positive answer from koto that its question is closed; a koto
+  error, an empty listing or a missing anchor prunes nothing.
 - `wakes/<sid>.json` holds `{schema, session_id, wakes}`, the session's
   wake ledger: a list of times, one per wake (one resume, however many
   questions it names), appended before delivery together with that wake's
@@ -320,7 +321,7 @@ The sessions it covers are the review sessions in the staged records
 `<root>/.niwa/watch/<handle>.json` and the dispatched sessions whose
 watched markers name this workspace: one koto listing per session. A time
 condition is read against the pass's clock, which tests can replace. A
-merged condition is read through a new `GetPullState` that keeps `merged`
+merged condition is read through a new `PullState` that keeps `merged`
 and `state` (`GetPullHead` drops `merged_at` today). A tag condition is
 read with `GET /repos/{owner}/{repo}/git/ref/tags/{tag}`, where a 404
 counts as "not met" only when a read of that repository succeeded on the
@@ -341,6 +342,34 @@ first pass after the turn ends delivers it. So no session is resumed
 twice by one pass, the staging loop and its outcome don't change, and the
 due step never has to run inside the loop. The cost is one scheduled
 interval of delay for a due question that arrives with a new head.
+
+A due wake goes through the retask core as a due continuation, which
+differs from a head continuation in four fixed ways:
+
+- It has no pull request head. It makes no `GetPullHead` call and no
+  clone fetch; the session reviews the head it already has.
+- It writes no pending marker. The only staged-record field it changes
+  is `SettingsDigest`, set to the digest after the gate's re-apply as a
+  head continuation sets it; `ContinuationHalted` and `DispatchedSHA`
+  stay as they are. Its once-per-question guarantee is the `woken/` claim
+  alone.
+- A staged record whose `ContinuationHalted` is set (a head continuation
+  that hasn't settled) is not woken for a due question on that pass; the
+  pass records the deferral with the running-turn reason, since a
+  continuation is in flight, and no claim is written.
+- The R14 list is checked first, through the shared deferral function,
+  before any claim or ledger entry is written. The core's own checks then
+  run unchanged (`preStop`'s record re-read, liveness and detached-idle
+  read, the saved-options check, and `preWake`'s settings gate). Any
+  refusal from them is a wake refused before anything was sent: the
+  claims and the ledger entry are released, and the status item names the
+  question with outcome `refused` and the core's reason, so a later pass
+  can try again.
+
+A review session whose staged record names an instance that no longer
+exists, or whose job entry the runner no longer lists, is the review
+holder-gone case, read with the same `sessionLive` and instance checks
+the sweep uses before staging.
 
 #### Alternatives Considered
 
@@ -406,8 +435,9 @@ this workspace it lists the open questions at the session's anchor, reads
 each condition with the clock or the pass's own token, and for each
 question that has come due and has no wake record, records a `came_due`
 event in koto. For a review session it then claims the wake record and
-resumes the session through the continuation path, folding the wake into
-a new-head continuation if one is due on the same pass. For a dispatched
+resumes the session through the continuation path; a session the staging
+loop continued for a new head on the same pass has a turn running, so its
+due wake is deferred to the first pass after that turn ends. For a dispatched
 session it leaves a notice in the workspace's due store and stamps that
 the session holds a due question, which keeps the observer watching it.
 The observer's next pass reads the notice, checks the R14 deferral list,
@@ -451,8 +481,9 @@ flag and a carry-on rule to shirabe. Nothing new runs between passes.
   the due block of `watch-status.json`.
 - **Review continuation (`internal/cli/watch_continue.go`).** A due prompt
   variant; claims, the ledger entry and the confirm around delivery.
-- **GitHub client (`internal/github/pulls.go`).** `GetPullState` and a tag
-  ref read.
+- **GitHub client (`internal/github/pulls.go`).** `PullState`,
+  `RepoReadable` and `TagRef`, the three calls the `Reader` interface
+  names.
 - **Observer (`internal/observe`, `internal/cli/observe_unstick.go`;
   built as separate work on the observer's wake path).** The notice reader, the due path beside
   `Decide`, the koto re-check, the claim in `PreDeliver`, a fixed due
@@ -521,9 +552,9 @@ and the observer's due path, so they are fixed here:
 | `woken/<qid>.json` | `schema: "niwa.due.woken/v1"`, `question`, `session_id`, `kind` (`review` or `dispatched`), `by` (`watch` or `observe`), `started_at`, `confirmed_at` (absent until delivered) |
 | `wakes/<sid>.json` | `schema: "niwa.due.wakes/v1"`, `session_id`, `wakes` (list of RFC 3339 UTC times) |
 | `reported/<qid>.json` | `schema: "niwa.due.reported/v1"`, `question`, `reason` (`cant-be-met` or `holder-gone`), `reported_at` |
-| `cursor.json` | `schema: "niwa.due.cursor/v1"`, `after` (a session id) |
+| `cursor.json` | `schema: "niwa.due.cursor/v1"`, `after` (a session id, checked with `workspace.ValidSessionID` when read and used only as a comparison key, never in a path) |
 | `watch-status.json`, `due` object | `ended` (`complete`, `timeout`, `koto-error`, `koto-absent`, `koto-too-old`, `store-untrusted` or `disabled`); counts `due`, `woken`, `notices_left`, `unreadable`, `cant_be_met`, `holder_gone`, `lost`, `over_cap`; `deferred` (an object from reason word to count); `items` (a list of `{question, outcome, reason}` naming each question the pass reported) |
-| observer record, due wake | one decision line with `action: "due-wake"`, `session_id`, `questions` (identities), and `outcome` (`delivered`, `deferred` with its reason, `refused` with its check, or `closed`) |
+| observer record, due wake | one decision line with `action: "due-wake"`, `session_id`, `questions` (identities), `outcome` (`delivered`, `deferred`, `refused` or `closed`), and `reason` (the deferral reason word for `deferred`, the failed check for `refused`, absent otherwise) |
 
 `cant_be_met` and `holder_gone` count questions newly reported on that
 pass, the ones that got a `reported/` record; a question already reported
@@ -531,7 +562,10 @@ isn't counted again. `lost` counts standing claims with no `confirmed_at`
 whose question is still open, on every pass. `notices_left` counts notices
 written on that pass. `unreadable` carries its cause in the item's
 `reason`: `unreachable`, `rate-limited` or `not-visible` for a failed read,
-`outside-workspace` or `over-horizon` for a condition never read.
+`outside-workspace` or `over-horizon` for a condition never read. A
+condition left unread because the 50-read budget ran out is an item with
+outcome `waiting` and reason `budget`, and is read first on a later pass
+through the cursor.
 
 `Probe` runs `koto version` and compares it with the first koto release
 that has the `due` field, a constant in `internal/due`; below it the step
@@ -553,7 +587,10 @@ Question identities are koto session names (koto's own name character
 set: letters, digits, `.`, `_`, `-`) followed by `/` and a decimal decision
 id, at most 200 characters in all. niwa's parser of
 `koto decisions open --format v1` output keeps only each question's
-identity and its `due` field and ignores everything else. koto is resolved
+identity and its `due` field and ignores everything else. The koto adapter
+refuses an identity or session id that starts with `-` and passes every
+positional value after `--`, with a hostile-input test like the one on
+request paths. koto is resolved
 from the scheduled pass's filtered PATH, and the observer's, the same way
 the dispatcher helpers resolve it.
 
@@ -604,6 +641,7 @@ Condition strings: `time:2026-12-19T09:00Z`, `merged:owner/repo#123`,
 the due step: `timeout`, `koto-error`, `koto-absent`, `koto-too-old`,
 `unreadable`, `cant-be-met`, `holder-gone`, `store-untrusted`,
 `over-cap`, `daily-cap`, `outside-workspace`, `over-horizon`, `disabled`,
+`budget`, the read causes `unreachable`, `rate-limited` and `not-visible`,
 and the observer's deferral words.
 
 ### Data Flow
@@ -685,7 +723,7 @@ Depends on Phases 1 and 2.
 
 Deliverables:
 - `internal/due` evaluator, reader interface, store.
-- `GetPullState` and the tag read in `internal/github`.
+- `PullState`, `RepoReadable` and `TagRef` in `internal/github`.
 - Due step in the scheduled pass, koto on `scheduledBinaries`, `came_due`
   recording, notices and held stamps, status counts.
 
