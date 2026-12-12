@@ -3,9 +3,9 @@ schema: brief/v1
 status: Draft
 problem: |
   When a BRIEF or PRD is accepted in a workspace repository, the next stage
-  starts only when someone comes back and opens a session for it. Between
-  acceptance and the next draft, the work moves at the speed of a person's
-  attention, though the watcher already stages PR reviews with nobody present.
+  starts only when someone comes back and opens a session for it, though the
+  watcher already stages PR reviews with nobody present. And when a staged
+  draft is decided, nothing records who decided it, on what authority, or when.
 outcome: |
   A developer merges an accepted BRIEF or PRD, closes every session, and after
   the next scheduled watcher pass finds the next stage's draft waiting for a
@@ -131,9 +131,9 @@ nothing lands outside the session's own instance.
   decided, on what authority, and when. Until a richer rule exists, the
   decider is the developer the work was staged for or the coordinator that
   dispatched it.
-- The smallest interface niwa needs to host a source of this kind, so the
-  review source and this one share it rather than each carrying its own
-  plumbing.
+- One shared way for the watcher's sources to plug in, at its smallest, so
+  review requests and accepted documents are found and staged the same way
+  rather than each carrying its own plumbing.
 
 ### Out
 
