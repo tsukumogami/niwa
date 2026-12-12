@@ -140,7 +140,21 @@ func SanitizeErrorLine(s string) string {
 // LoadPassStatus reads the workspace's outcome record. A missing record is
 // (nil, nil): no pass has written one yet, which isn't an error.
 func LoadPassStatus(home, workspaceRoot string) (*PassStatus, error) {
-	data, err := os.ReadFile(PassStatusPath(home, workspaceRoot))
+	return loadPassStatusFile(PassStatusPath(home, workspaceRoot))
+}
+
+// PassStatusName is the outcome record's file name in a workspace key
+// directory.
+const PassStatusName = passStatusName
+
+// LoadPassStatusForKey is LoadPassStatus for the workspace whose key
+// directory is ~/.niwa/<key>.
+func LoadPassStatusForKey(home, key string) (*PassStatus, error) {
+	return loadPassStatusFile(filepath.Join(home, ".niwa", key, passStatusName))
+}
+
+func loadPassStatusFile(path string) (*PassStatus, error) {
+	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}

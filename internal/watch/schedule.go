@@ -136,7 +136,21 @@ func ScheduleRecordPath(home, workspaceRoot string) string {
 // is a *ScheduleRecordError; one under an unknown schema is a
 // *ScheduleSchemaError.
 func LoadScheduleRecord(home, workspaceRoot string) (*ScheduleRecord, error) {
-	path := ScheduleRecordPath(home, workspaceRoot)
+	return loadScheduleRecordFile(ScheduleRecordPath(home, workspaceRoot))
+}
+
+// ScheduleRecordName is the install record's file name in a workspace key
+// directory, for a reader that has only the key: status and remove find
+// schedules by scanning ~/.niwa/w-*/ after the workspace may be gone.
+const ScheduleRecordName = scheduleRecordName
+
+// LoadScheduleRecordForKey is LoadScheduleRecord for the workspace whose key
+// directory is ~/.niwa/<key>, with the same answers.
+func LoadScheduleRecordForKey(home, key string) (*ScheduleRecord, error) {
+	return loadScheduleRecordFile(filepath.Join(home, ".niwa", key, scheduleRecordName))
+}
+
+func loadScheduleRecordFile(path string) (*ScheduleRecord, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, ErrNoScheduleRecord

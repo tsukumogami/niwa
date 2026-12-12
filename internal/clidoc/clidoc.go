@@ -49,6 +49,9 @@ const (
 	// two commands' streams.
 	KindWorkspaceMake  = "niwa.workspace.make/v1"
 	KindWorkspaceRetry = "niwa.workspace.retry/v1"
+
+	// KindWatchScheduleStatus is the result of niwa watch schedule status.
+	KindWatchScheduleStatus = "niwa.watch.schedule.status/v1"
 )
 
 // Kinds returns every kind the package defines, reserved ones included, in
@@ -70,6 +73,7 @@ func Kinds() []string {
 		KindCreateProgress,
 		KindWorkspaceMake,
 		KindWorkspaceRetry,
+		KindWatchScheduleStatus,
 	}
 }
 
@@ -209,6 +213,67 @@ type RecordOutcome struct {
 
 	// Reason says why a record was kept or failed.
 	Reason string `json:"reason,omitempty"`
+}
+
+// WatchScheduleStatus is the niwa.watch.schedule.status/v1 document: the
+// schedules status found, the niwa-named units with no install record, and
+// the records it couldn't read. Every list is present, empty when there is
+// nothing in it.
+type WatchScheduleStatus struct {
+	Schema     string                    `json:"schema"`
+	Schedules  []WatchSchedule           `json:"schedules"`
+	Orphans    []WatchScheduleOrphan     `json:"orphans"`
+	Unreadable []WatchScheduleUnreadable `json:"unreadable"`
+}
+
+// WatchSchedule is one installed schedule: what its install record says,
+// what the scheduler says, and the last pass's outcome record.
+type WatchSchedule struct {
+	ID               string     `json:"id"`
+	Root             string     `json:"root"`
+	RegistryName     string     `json:"registry_name,omitempty"`
+	Driver           string     `json:"driver"`
+	IntervalSeconds  int64      `json:"interval_seconds"`
+	NiwaPath         string     `json:"niwa_path"`
+	NiwaVersion      string     `json:"niwa_version"`
+	InstalledAt      string     `json:"installed_at"`
+	AllowUncontained bool       `json:"allow_uncontained"`
+	AllowEndpoints   bool       `json:"allow_endpoints"`
+	EnvNames         []string   `json:"env_names"`
+	Installed        bool       `json:"installed"`
+	Armed            bool       `json:"armed"`
+	StateDetail      string     `json:"state_detail,omitempty"`
+	Log              string     `json:"log"`
+	LastPass         *WatchPass `json:"last_pass"`
+	Running          string     `json:"running,omitempty"`
+}
+
+// WatchPass is a schedule's outcome record as status shows it. Times are
+// RFC 3339 in UTC.
+type WatchPass struct {
+	Outcome             string `json:"outcome"`
+	LastStart           string `json:"last_start"`
+	LastEnd             string `json:"last_end"`
+	Error               string `json:"error,omitempty"`
+	ConsecutiveFailures int    `json:"consecutive_failures"`
+	FailingSince        string `json:"failing_since,omitempty"`
+	Staged              int    `json:"staged"`
+	Deferred            int    `json:"deferred"`
+	WaitingSince        string `json:"waiting_since,omitempty"`
+	Scheduled           bool   `json:"scheduled"`
+}
+
+// WatchScheduleOrphan is a niwa-named unit with no install record.
+type WatchScheduleOrphan struct {
+	ID     string `json:"id"`
+	Driver string `json:"driver"`
+	Path   string `json:"path"`
+}
+
+// WatchScheduleUnreadable is an install record status couldn't read.
+type WatchScheduleUnreadable struct {
+	Key   string `json:"key"`
+	Error string `json:"error"`
 }
 
 // Encode writes doc as one JSON object followed by one newline. HTML escaping
