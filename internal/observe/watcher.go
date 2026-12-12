@@ -332,7 +332,11 @@ func (w *Watcher) Pass(ctx context.Context) error {
 			snaps[i].Ask, snaps[i].Job = w.readJob(m.SessionID)
 			if NeedsSize(rows) {
 				path, err := w.transcriptPath(m)
+				prev := nextSizes[m.SessionID]
 				snaps[i].Growth = w.readGrowth(m, path, err, nextSizes)
+				if snaps[i].Growth == GrowthGrew && w.last[m.SessionID].Class != ClassProcessDied {
+					snaps[i].Relaunched = w.readRelaunch(m, path, prev)
+				}
 				if NeedsPending(rows) {
 					snaps[i].Pending, questions[i] = w.readPending(m, path, err)
 				}
@@ -838,6 +842,21 @@ func (w *Watcher) readGrowth(m Marker, path string, pathErr error, sizes map[str
 	default:
 		return GrowthSame
 	}
+}
+
+// readRelaunch reports whether m's session's transcript at path gained the
+// runner's relaunch note past from, its size at the last recorded pass. It is
+// read only for a live row whose transcript grew since that pass, and only
+// when the pass before didn't already record the session's process as dead,
+// so one death gives one process died. A transcript that can't be read gives
+// no reading: false, reported once, and the row decides the class.
+func (w *Watcher) readRelaunch(m Marker, path string, from int64) bool {
+	found, err := sources.ReadRelaunchNote(path, from)
+	if err != nil {
+		w.reportOnce(fmt.Sprintf("the transcript of session %s couldn't be read for a relaunch: %v", m.SessionID, err))
+		return false
+	}
+	return found
 }
 
 // transcriptSize is the size of the regular file at path, which the user must

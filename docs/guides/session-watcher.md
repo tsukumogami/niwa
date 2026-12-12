@@ -253,17 +253,36 @@ The watcher reads, for each watched session:
 - **The transcript tail**, for a stopped row with a quiet tree. The last
   64 KiB is read for how the last turn ended: cleanly, or on the runner's
   `rate_limit`, `server_error`, `invalid_request` or
-  `authentication_failed` error line. Message text is never read.
-- **The daemon log** (`~/.claude/daemon.log`), for the same rows. The
-  watcher reads its last 4 MiB in a pass that needs it and keeps each
-  watched job's last claim, retire or settle. It saves no offset.
+  `authentication_failed` error line. Message text is never read, with one
+  exception below.
+- **The relaunch note**, for a live row whose transcript grew since the last
+  recorded pass. The runner writes no settle for a session whose process
+  dies mid-run. When it relaunches the session under the same id, it writes
+  one harness line as the session's first: a main-chain `user` line with
+  `isMeta` set and `rowSource` `harness`, whose text begins "Continue from
+  where you left off. Note: this session was automatically restarted after
+  its process exited unexpectedly;" (the wording of Claude Code 2.1.346).
+  Only the bytes the transcript gained since the last recorded pass are read
+  (at most 4 MiB), so a note is counted once, and the observer's first pass
+  over a session reads none. A line of any other shape or wording is no
+  note, and a note that can't be read gives no reading: the row decides the
+  class. The pass that finds it records process died (`runner-relaunched`),
+  unless the pass before already recorded that death from the dead row; the
+  pass after reads the relaunched session afresh.
+- **The daemon log** (`~/.claude/daemon.log`), for the rows the transcript
+  tail is read for. The watcher reads its last 4 MiB in a pass that needs it
+  and keeps each watched job's last claim, retire or settle. It saves no
+  offset.
 
 A row with no live process is checked in a fixed order, because the
 runner's own words overlap: it settles a job `killed` whenever it kills the
 job's process, which happens to jobs that finished and to jobs a usage limit
 stopped as well as to jobs stopped mid-task. In order: a tree that isn't
 quiet, a pid still live, or a daemon log still counting the job as running
-or retiring is can't tell; a crash settle or a missing pid is process died;
+or retiring is can't tell, except that a row still working with no pid and
+no status, a quiet tree, and a claim with no settle after is process died,
+since that is what a process that died mid-run leaves; a crash settle or a
+missing pid is process died;
 the transcript's error line is a usage limit or a failed request, and a
 transcript that couldn't be read is can't tell, since it could hide one; a
 retire then done is retired; and then the row's `state` decides, done with a
@@ -303,6 +322,7 @@ In the order the classifier checks them:
 | `instance-gone` | gone | no row, removal's verdict is gone, and the process listing couldn't be read but the instance directory no longer exists, so no process can be working in it |
 | `no-row-live` | can't tell | no row, but removal finds the session live: the sources disagree |
 | `liveness-unreadable` | can't tell | no row, and removal reached no verdict on the session |
+| `runner-relaunched` | process died | a live row whose transcript gained, since the last recorded pass, the runner's note that it restarted the session after its process exited unexpectedly: the stop in between was a process that died |
 | `busy-live-pid` | working | a live process the runner reports busy |
 | `waiting-permission` | waiting on a permission prompt | a live process waiting on a sandbox request, or on a permission prompt whose transcript hasn't grown since the last recorded pass |
 | `prompt-call-running` | working | a live process the listing shows at a permission prompt whose transcript grew since the last recorded pass and holds a tool call with no result yet: it is running that call |
@@ -322,6 +342,7 @@ In the order the classifier checks them:
 | `pid-live` | can't tell | a row with a pid but no status whose pid is still a live process: the sources disagree |
 | `process-unreadable` | can't tell | a row with a pid but no status, and whether the pid lives couldn't be read |
 | `daemon-log-unreadable` | can't tell | the daemon log exists but couldn't be read |
+| `working-no-process` | process died | the row is working with no pid and no status, the tree is quiet, and the daemon log last claimed the job with no settle after: its process died mid-run, which the runner never settles |
 | `daemon-running` | can't tell | the daemon log last claimed the job with no settle after, so it still counts it running: the sources disagree |
 | `daemon-retiring` | can't tell | the daemon log retired the job and hasn't settled it since |
 | `unknown-settle` | can't tell | the daemon log settled the job with a reason the watcher doesn't know |

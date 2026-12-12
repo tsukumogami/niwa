@@ -40,6 +40,13 @@ type Snapshot struct {
 	// no result yet, read for a session with a live row waiting on a
 	// permission prompt.
 	Pending Pending
+	// Relaunched is set when the bytes the session's transcript gained since
+	// the last recorded pass hold the runner's note that it restarted the
+	// session after its process exited unexpectedly, and the last recorded
+	// reading of the session isn't already process died. It is read for a
+	// session with a live row whose transcript grew, and false when the note
+	// wasn't found or couldn't be read.
+	Relaunched bool
 }
 
 // Growth is how a session's transcript size compares with the size the
@@ -161,6 +168,9 @@ type Sources struct {
 	TurnEnd    sources.TurnEnd     `json:"turnEnd,omitempty"`
 	Ask        sources.Ask         `json:"ask,omitempty"`
 	JobBlock   sources.JobBlock    `json:"job_block,omitempty"`
+	// Relaunched is set when the reading is process died because the
+	// runner relaunched the session (Snapshot.Relaunched).
+	Relaunched bool `json:"relaunched,omitempty"`
 	// InstanceGone is set when the tree was unreadable but the instance
 	// directory doesn't exist and the session has no live row, so the tree
 	// was read as quiet (readsQuiet).
@@ -192,6 +202,9 @@ const (
 const (
 	stateDone    = "done"
 	stateStopped = "stopped"
+	// stateWorking is the job state the listing gives a job the runner
+	// hasn't settled.
+	stateWorking = "working"
 )
 
 // The waitingFor values that name a dialog. Any other value on a waiting row
@@ -390,7 +403,17 @@ func Classify(s Snapshot) Reading {
 		return cantTell(ReasonUnusableField, src)
 	case live(row):
 		src.JobBlock, src.Ask = s.Job, s.Ask
-		r := running(row, s, src)
+		var r Reading
+		if s.Relaunched {
+			// The process this row names is the one the runner started
+			// after the last one died: the stop since the last recorded
+			// pass is a process that died. The next pass reads the
+			// relaunched session afresh.
+			src.Relaunched = true
+			r = reading(ClassProcessDied, ReasonRunnerRelaunched, src)
+		} else {
+			r = running(row, s, src)
+		}
 		r.WaitingOnPerson = waitsOnPerson(row, s)
 		return r
 	default:
@@ -496,6 +519,13 @@ func stopped(row runner.Row, src Sources) Reading {
 	case sources.DaemonUnreadable:
 		return cantTell(ReasonDaemonLogUnreadable, src)
 	case sources.DaemonRunning:
+		if row.PID <= 0 && row.State == stateWorking {
+			// The runner still holds the job working, with no process
+			// for it and none in its instance, and nothing settled it:
+			// its process died mid-run, and the runner writes no settle
+			// for that whether it relaunches the session or not.
+			return reading(ClassProcessDied, ReasonWorkingNoProcess, src)
+		}
 		return cantTell(ReasonDaemonRunning, src)
 	case sources.DaemonRetiring:
 		return cantTell(ReasonDaemonRetiring, src)

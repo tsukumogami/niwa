@@ -35,6 +35,8 @@ const (
 	ReasonDaemonRetiring            = "daemon-retiring"
 	ReasonUnknownSettle             = "unknown-settle"
 	ReasonSettledCrashed            = "settled-crashed"
+	ReasonWorkingNoProcess          = "working-no-process"
+	ReasonRunnerRelaunched          = "runner-relaunched"
 	ReasonPIDGone                   = "pid-gone"
 	ReasonRateLimitLine             = "rate-limit-line"
 	ReasonRequestErrorLine          = "request-error-line"
@@ -65,6 +67,7 @@ var reasonTable = []reasonRow{
 	{ReasonInstanceGone, ClassGone, "no row, removal's verdict is gone, and the process listing couldn't be read but the instance directory no longer exists, so no process can be working in it"},
 	{ReasonNoRowLive, ClassCantTell, "no row, but removal finds the session live: the sources disagree"},
 	{ReasonLivenessUnreadable, ClassCantTell, "no row, and removal reached no verdict on the session"},
+	{ReasonRunnerRelaunched, ClassProcessDied, "a live row whose transcript gained, since the last recorded pass, the runner's note that it restarted the session after its process exited unexpectedly: the stop in between was a process that died"},
 	{ReasonBusyLivePID, ClassWorking, "a live process the runner reports busy"},
 	{ReasonWaitingPermission, ClassPermissionPrompt, "a live process waiting on a sandbox request, or on a permission prompt whose transcript hasn't grown since the last recorded pass"},
 	{ReasonPromptCallRunning, ClassWorking, "a live process the listing shows at a permission prompt whose transcript grew since the last recorded pass and holds a tool call with no result yet: it is running that call"},
@@ -84,6 +87,7 @@ var reasonTable = []reasonRow{
 	{ReasonPIDLive, ClassCantTell, "a row with a pid but no status whose pid is still a live process: the sources disagree"},
 	{ReasonProcessUnreadable, ClassCantTell, "a row with a pid but no status, and whether the pid lives couldn't be read"},
 	{ReasonDaemonLogUnreadable, ClassCantTell, "the daemon log exists but couldn't be read"},
+	{ReasonWorkingNoProcess, ClassProcessDied, "the row is working with no pid and no status, the tree is quiet, and the daemon log last claimed the job with no settle after: its process died mid-run, which the runner never settles"},
 	{ReasonDaemonRunning, ClassCantTell, "the daemon log last claimed the job with no settle after, so it still counts it running: the sources disagree"},
 	{ReasonDaemonRetiring, ClassCantTell, "the daemon log retired the job and hasn't settled it since"},
 	{ReasonUnknownSettle, ClassCantTell, "the daemon log settled the job with a reason the watcher doesn't know"},
