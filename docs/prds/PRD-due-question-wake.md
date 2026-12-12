@@ -594,8 +594,10 @@ when it contains the identity as R5 defines it. The first four criteria are the 
 - **A finished holder is watched only on an armed host, and for at most
   90 days.** Keeping a finished session watched exists only so the
   observer can wake it, so a host where the observer isn't armed to act
-  (`niwa observe arm`) keeps nothing extra and stops watching a finished
-  session as it does today. On an armed host the keep lasts at most 90
+  (`niwa observe arm`) stops watching a finished session as it does
+  today. The only exception is a wake already started or just sent,
+  which holds the session for at most a day so the wake can finish and
+  its record can be copied. On an armed host the keep lasts at most 90
   days from the first time the observer sees the session finished,
   whatever the question's condition, and a later wake doesn't restart
   that count. So a merged or tag condition that never resolves, or a

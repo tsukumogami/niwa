@@ -270,8 +270,10 @@ Key assumptions:
   try-lock against `startAct`'s own hold and skip every act). Third,
   every `host.json` write it makes, `boot_time` included, re-reads and
   writes under `unstick/host.lock`, so it can't overwrite an `acts`
-  entry the scheduled pass just appended. #740's own in-flight act (`stop.in_flight`)
-  counts as "another act in flight" for `act-pending`. If #786 or #740
+  entry the scheduled pass just appended. Apart from the asks, and
+  needing nothing new from #740, its own in-flight act
+  (`stop.in_flight`) counts as "another act in flight" for
+  `act-pending`. If #786 or #740
   doesn't take them, the observer half of
   this design comes back for review rather than working around them.
 
@@ -496,9 +498,15 @@ fresh unstick state, starts a new one. The rule reads both and the
   whatever `canAct` says. The in-flight and owed-act guard below holds
   for an act already started; on a host that can't act it ends with the
   pending wake's 24-hour `wake-stale` age, which applies to a due-wake
-  `PendingWake` as to any other, since `finishPending` runs the
-  `wake-stale` and `instanceGone` checks before `canAct`, as main runs
-  them before `Decide`. And a session whose `told` holds a `due-wake`
+  `PendingWake` as to any other, since `finishPending` runs its own
+  staleness checks before `canAct`, as main runs them before `Decide`
+  (`actor.go:315-316`): an empty turn id, `PendingWakeMaxAge` (24
+  hours from `StoppedAt`), and the class checks (not stopped, `gone`,
+  `finished`), of which only `finished` is waived for a due-wake
+  pending wake. `instanceGone` and `pendingWakeStale` aren't among them:
+  they run in `observerDueWake`'s rerun of the act, as they do in
+  `observerUnstick`'s. And a `finished` session (never a `gone` one)
+  whose `told` holds a `due-wake`
   entry written after its stamp's `checked_at` is kept until a stamp
   newer than that entry is written, and at most 24 hours from the entry:
   the scheduled pass copies `told` into `woken/` before it stamps, so a
@@ -1260,8 +1268,11 @@ and `cant-tell` word in this table has exactly one row and
 has its row and is written as `act` or `would-act` by `canAct`, checked
 through the decision rather than `refusalDecision`, which returns only
 `leave` or `cant-tell`; and the words with no row by design (retask's
-state words on a failed act, a `can't tell` class's reason word) have
-none and are written `cant-tell`.
+state words on a failed act, a `can't tell` class's reason word not
+already in the table) have none and are written `cant-tell`.
+`listing-unreadable` is the one classifier reason word that also has a
+row, the `cant-tell` row `DueDeferral` adds, so it sits in the first
+group.
 
 #### Alternatives Considered
 
@@ -1511,14 +1522,20 @@ type KeepTimes struct { KeptSince, Origin, LastDueTold time.Time }
 //     PendingWake): keep, whatever canAct, Enabled, factsErr or KeepMax
 //     say, so in_flight_identities never drops mid-act; it is bounded by
 //     the drain and by the pending wake's 24-hour wake-stale age.
-//  2. a due-wake told entry newer than f.CheckedAt (or with no stamp),
-//     at most 24 hours old: keep, whatever canAct, Enabled, factsErr or
-//     KeepMax say, so told isn't dropped before the scheduled pass copies
-//     it into woken/.
+//  2. class finished (never gone) and a due-wake told entry newer than
+//     f.CheckedAt (or with no stamp), at most 24 hours old: keep,
+//     whatever canAct, Enabled, factsErr or KeepMax say, so told isn't
+//     dropped before the scheduled pass copies it into woken/.
 //  3. !canAct (the pass's one canAct value: armed, not ledger-latched,
 //     actor wired, the gate behind `niwa observe arm`): drop.
 //  4. factsErr != nil or !f.Enabled: drop.
-//  5. now past Origin + KeepMax (90 days): drop.
+//  5. Origin zero (the pass's one write was skipped for a held session,
+//     so nothing has been kept yet) or !now.Before(Origin + KeepMax):
+//     drop, so the 90th day after Origin is the first day dropped. A
+//     session skipped for a held slot is already kept by step 1.
+// Keep reads the times from the state decide's one write produced on the
+// same pass, under the session hold kept through the drop loop, never
+// from a second file read.
 //  6. the stamp, freshness and job-reading rules: keep or drop.
 func Keep(now time.Time, class Class, t KeepTimes, canAct, dueActOwed bool, f KeepFacts, factsErr error) bool
 // Config gains DueNotices func(Marker) ([]string, error) and
