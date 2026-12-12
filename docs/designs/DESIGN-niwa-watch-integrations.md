@@ -548,7 +548,18 @@ decide` command.
   `accept` records outcome `accepted`, and the waiting question gets the
   answer that ends the staged workflow accepted. That answer goes into the
   copy in `decided/`; the stopped session isn't resumed, and the draft stays
-  in the staged instance, whose path `accept` prints with the record (R17). `discard` records outcome `discarded`, and
+  in the staged instance (R17). `accept` then exports the draft: it copies
+  the instance clone's `docs/` tree to
+  `~/.niwa/w-<key>/watch-drafts/<handle>/`, opening each path component
+  without following links, copying regular files only, and stopping with
+  `copy-limit` past the same size and count caps as the store copy. It
+  runs no git and reads nothing outside `docs/`. The export's path is
+  printed with the record, and the decider publishes from it. The staged
+  instance's `.git/config`, hooks and agent settings were written by the
+  session, so decide's output and the guide say not to run git or an agent
+  in that instance; it's kept only so the developer can look at it. The
+  export is the developer's to delete, like `decided/`; no pass removes it,
+  and the staged session can't write it, since it's outside the instance. `discard` records outcome `discarded`, and
   the
   question gets the answer that ends the draft unaccepted. Both cite the
   same record. `decide --json` prints that record. niwa never writes into a
@@ -567,8 +578,14 @@ decide` command.
      is the staged record's eligible coordinator, and refused
      (`not-eligible`) otherwise, so a coordinator that isn't eligible can't
      pass as the developer.
-  3. A process bound to no niwa-launched session is the developer, and is
-     accepted.
+  3. A process is the developer only on a positive answer that it belongs
+     to no session: `niwa authority check` reports `not-dispatched` with
+     reason `no-mapping`. Every other answer is refused (`not-eligible`):
+     `record-unusable`, `not-dispatched` with `hook-mapping` or
+     `other-instance`, and any error or unreadable result. The check fails
+     closed, so a worker whose binding is damaged or predates the binding
+     can't pass as the developer; the developer whose agent chat carries a
+     hook mapping runs decide from a plain terminal instead.
 
   These are second lines. The first is containment: the staged
   session's sandbox can't write `decided/`, the staged record or the watch

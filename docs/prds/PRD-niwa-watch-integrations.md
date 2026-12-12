@@ -159,9 +159,11 @@ threw it away and no later pass stages the same acceptance again.
   the acceptance. The prompt, the staged record and the decision record all
   carry this one commit.
 - **Developer.** The person the watcher runs for, acting from a process
-  niwa didn't launch: a terminal, or a chat no dispatch started. A session
-  niwa dispatched acts as a session, never as the developer, even when the
-  developer started it.
+  niwa can positively tell has no niwa session mapping: a terminal, or a
+  chat niwa holds no mapping for. A session niwa dispatched acts as a
+  session, never as the developer, even when the developer started it, and
+  a process whose mapping niwa can't read is refused rather than taken for
+  the developer.
 - **Decider.** The party that answers the acceptance question: the developer
   the work was staged for, or the eligible coordinator (R18).
 - **Authority.** The basis a decider acted on, recorded as one of two
@@ -277,9 +279,12 @@ threw it away and no later pass stages the same acceptance again.
   developer's. An accepted draft stays where the session wrote it, in the
   staged instance, and no pass removes that instance: it stays until the
   developer removes it with `niwa destroy`. A discarded draft's instance is
-  removed by the next pass. The decision command prints the instance's path
-  with an accepted decision, so the decider knows where to take the draft
-  from.
+  removed by the next pass. On acceptance the decision command copies the
+  drafted documents out of the instance, as plain files and without running
+  git there, to a place outside it, and prints that place; the decider
+  publishes from the copy. The session wrote the instance's git
+  configuration, hooks and agent settings, so the decider never runs git or
+  an agent in the staged instance, and the command's output says so.
 
 ### The decision
 
@@ -474,9 +479,11 @@ decision record in the plugin's format.
   acceptance question, and every decision its workflow took before that
   point appears in the workflow's record as provisional.
 - [ ] **AC31 [plugin].** After the developer accepts one staged draft and
-  discards another, and a pass runs, the accepted draft's instance is still
-  there with the drafted document in it, at the path the decision command
-  printed, while the discarded draft's instance is gone. After the
+  discards another, and a pass runs, the drafted document is at the export
+  path the decision command printed, outside the instance, and the
+  accepted draft's instance is still there, while the discarded draft's
+  instance is gone. An instance whose clone holds a git hook and a link out
+  of `docs/` exports with neither the hook run nor the link followed. After the
   developer removes the accepted instance with `niwa destroy`, the next pass
   removes its staged record.
 
