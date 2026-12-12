@@ -450,8 +450,59 @@ is configured, and once with the answer, returning `act`, `would-act` or
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+**Untrusted command output.** The `question-owner` answer comes from a
+workspace command that reads koto, so its output is untrusted. Three things
+keep it from steering the worker. The message is a constant, so no answer
+text reaches the session. The answer is parsed into a fixed type: an
+`answer` from a closed set, `identities` matching
+`<raiser session id>/<decision id>`, and `owners` matching the contract's id
+grammar. Anything else reads `answer-unreadable` and sends nothing. Output
+is capped at 64 KiB and the command at 20 seconds. Only grammar-checked ids
+reach the decision line, so an answer can't write arbitrary text into the
+record. A command that lies `orphaned` about a worker whose parent is
+present can't cause a send, because niwa's own job-entry read has to find
+the parent gone first, at the pass and again before the stop and the send.
 
+**Waking a session.** The act stops and resumes a live worker, which is
+the same power the unstick act already has. It runs only on an armed host,
+under the attempt (3), daily (6 per 24 hours) and host (12 per hour)
+limits, outside the 30-minute person window, and not on a worker with a
+hold. Each question identity is told once. The `observe-orphan-return`
+check refuses a worker that isn't its instance's dispatched session or
+whose record can't be read. The difference from the unstick act is
+deliberate: a dispatcher or person decider doesn't refuse the act. The
+message grants nothing. A worker can only do what its own authority
+already allowed, and for anything else it's told to ask a person, so
+waking it can't widen what it may do.
+
+**Forged inputs on the host.** The lineage entry that names the parent is
+a file under the workspace root, which an agent in that workspace could
+write. A forged entry would still need its source to read `observed`, the
+named session's job entry to be absent across 10 minutes, and koto to read
+the question's owner line as ended. Even then, the worst result is a
+worker told to decide or ask a person about its own question. The job
+entries and the unstick store sit under the user's home, which the
+ephemeral-session guide already lists as places to deny agent writes. The
+three-state read treats a directory it can't read as "can't tell", never
+as gone.
+
+**Data exposure.** Decision lines carry session ids, the parent's session
+id, question identities, owner ids and the authority decider, and never
+question text or command output. The `question-owner` request carries the
+contract's fields plus the parent's session id and a time. These are
+identifiers niwa's record already holds for other questions.
+
+**Supply chain.** No new dependency. The command is configured in the
+workspace's own `.niwa/workspace.toml`, with the same trust as the
+contract's other commands. It runs with the contract's `path` and `env`
+handling, which puts no credentials on its command line.
+
+**Residual risk.** A command that answers `orphaned` falsely, for a parent
+that koto would still read as live, can tell a worker its decision is back
+too early, but only after niwa has seen the parent's session gone for 10
+minutes. The cost is a worker deciding or asking a person sooner than its
+coordinator would have answered. That's accepted and isn't escalated: the
+command is the workspace's own, configured by its maintainer.
 ## Consequences
 
 ### Positive
