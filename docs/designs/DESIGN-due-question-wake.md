@@ -420,7 +420,12 @@ type Result string // "met", "not-met", "cant-be-met", "unreadable"
 // Evaluate owns the tag rule: TagRef found=false is "not-met" only when
 // RepoReadable succeeded for that repository on this pass, else "unreadable".
 // A merged condition whose pull request is closed and not merged is "cant-be-met".
-type Evaluator struct { Clock func() time.Time; GitHub Reader; Budget int } // Budget: 50 reads
+type Evaluator struct {
+    Clock  func() time.Time
+    GitHub Reader
+    Repos  []string // workspace's configured repositories; a condition naming another is "outside-workspace" and never read
+    Budget int      // 50 reads
+}
 func (e *Evaluator) Evaluate(ctx context.Context, c Condition) (Result, string /*reason word*/)
 type Koto interface {                                // koto CLI, faked in tests
     Probe(ctx context.Context) error                 // koto-absent / koto-too-old
@@ -455,11 +460,36 @@ trailing `/`, no `//` and no trailing `.lock`. Each path segment is
 percent-encoded when the request is built, and a test asserts the final
 request path for hostile inputs.
 
+Question identities are koto session names (koto's own name character
+set: letters, digits, `.`, `_`, `-`) followed by `/` and a decimal decision
+id, at most 200 characters in all. niwa's parser of
+`koto decisions open --format v1` output keeps only each question's
+identity and its `due` field and ignores everything else. koto is resolved
+from the scheduled pass's filtered PATH, and the observer's, the same way
+the dispatcher helpers resolve it.
+
+The evaluator re-checks every condition against the workspace's configured
+repositories before reading it, because a session can write the `due`
+field to koto directly and skip `niwa due check`; a condition naming
+another repository is `outside-workspace` and is never read. A time
+condition more than 90 days ahead is refused as malformed at raise and,
+if it reaches koto anyway, reported `over-horizon` and never evaluated.
+GitHub reads for due conditions don't follow redirects: a 3xx answer is
+`unreadable`.
+
 Two caps bound what a session can schedule for itself. The due step
 evaluates at most 10 open due questions per session (oldest first; the
 rest report `over-cap`), and a session is woken for due questions at most
 3 times in any 24 hours; a further wake waits with the deferral reason
-`daily-cap`. The 50-read GitHub budget is spent round-robin across
+`daily-cap`. The count comes from a per-session ledger,
+`due/wakes/<sid>.json`, a list of wake times appended at each claim and
+pruned only by age (older than 24 hours), never by a question closing, so
+raising and closing questions can't reset it.
+
+A workspace can turn the feature off with `due_questions = false` under
+`[watch]` in its configuration; the due step then records `disabled` and
+does nothing, and the observer's due path reads no notices for that
+workspace. The 50-read GitHub budget is spent round-robin across
 sessions, starting each pass after the session where the last pass
 stopped, so one session's questions can't starve another's.
 
@@ -470,15 +500,18 @@ nothing is read from it or written to it.
 
 `came_due` is recorded once per question. Before recording, the due step
 asks koto whether the question already carries the event (`CameDue`
-returns `recorded=false` when it does), so a question whose wake waits on
-a deferral pass after pass gets one event, not one per pass.
+returns `recorded=false` when it does, and the adapter also maps koto's
+refusal of a duplicate `came_due` to `recorded=false`), so a question
+whose wake waits on a deferral pass after pass gets one event, not one per
+pass.
 
 Condition strings: `time:2026-12-19T09:00Z`, `merged:owner/repo#123`,
 `tag:owner/repo@v1.2.0`. Exit and reason words of `niwa due check`:
 `unknown-kind`, `malformed`, `outside-workspace`. Status reason words for
 the due step: `timeout`, `koto-error`, `koto-absent`, `koto-too-old`,
-`unreadable`, `cant-be-met`, `holder-gone`, and the observer's deferral
-words.
+`unreadable`, `cant-be-met`, `holder-gone`, `store-untrusted`,
+`over-cap`, `daily-cap`, `outside-workspace`, `over-horizon`, `disabled`,
+and the observer's deferral words.
 
 ### Data Flow
 
@@ -540,7 +573,9 @@ Deliverables:
 - A function in `internal/observe` (or a small package beside it) that,
   given a session id, returns the deferral reason or none, using the
   existing sources and reason words; the observer's `Decide` calls it
-  unchanged in behavior.
+  unchanged in behavior. Called for a review session, it leaves out "the
+  observer isn't allowed to act on this host", which applies only to
+  dispatched sessions, so an unarmed host still wakes its review sessions.
 
 ### Phase 3: shirabe raise flag (shirabe repository)
 
@@ -637,12 +672,38 @@ that sets a short due time on an approval question, or records the event
 itself, gets another look at its own question and nothing more: the
 approval still needs an answer from someone with authority over the run.
 
+**Which waiting points the event reaches.** shirabe's only change is that
+`--continue-waiting` in `scope-open.sh` and `work-on-open.sh` continues a
+run waiting at `done_waiting` when its question has a `came_due` event, to
+re-examine the question. Every point that waits on a person's answer
+(the `decide_first` answer gate, plan filing approval, the merge and
+review pauses) reads answers as today and is unchanged; the shirabe
+issue's acceptance criteria list each of them and test that the event
+passes none. The raiser can record the event on its own question and so
+trigger its own re-examination early, which grants nothing it didn't
+have.
+
 **A session can't wake itself without bound.** The asker writes its own
 condition, so a woken session could raise a new question due in minutes.
 The due step evaluates at most 10 open due questions per session, and a
-session is woken for due questions at most 3 times in 24 hours; a further
-wake waits with the reason `daily-cap`. That bounds both model spend and a
-steered session's ability to schedule its own later activity.
+session is woken for due questions at most 3 times in 24 hours, counted
+from a per-session ledger pruned only by age, so raising and closing
+questions can't reset the count. A time condition can be at most 90 days
+ahead, so a far-off condition can't keep a finished session watched
+indefinitely. That bounds both model spend and a steered session's
+ability to schedule its own later activity.
+
+**Conditions are re-checked when evaluated.** A session can write the
+`due` field to koto directly and skip `niwa due check`, so the evaluator
+checks each condition against the workspace's repositories again before
+reading it, and never reads one outside them. GitHub reads don't follow
+redirects.
+
+**Unattended later activity is accepted, with an off switch.** A session
+re-activating itself at a time of its choosing is new behavior, even under
+its existing authority. The workspace owner accepts it by leaving the
+feature on; `due_questions = false` under `[watch]` turns it off for the
+workspace.
 
 **Request paths are built from checked parts.** Owner, repository and tag
 come from fixed character sets (no `..`, no leading or trailing `/`, no
