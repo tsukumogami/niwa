@@ -160,9 +160,11 @@ func dispatchersOf(root string, entry lineage.Entry, rec *authority.Record) ([]s
 }
 
 // rootMappedLink reports whether a parent dispatch source is one a dispatch
-// with no recorded parent gets from the calling session's mapping at the
-// workspace root: mapped, or keyed when a caller key bound that session.
-// Both name the same dispatch the same way, so they cap alike.
+// gets from the calling session's mapping at the workspace root: mapped, or
+// keyed when a caller key bound that session. Both name the same dispatch the
+// same way, so they cap alike. A mapped link's record names no parent; a
+// keyed one's does, except in a record written before the record learned
+// keyed, which is why an empty record parent is still accepted for either.
 func rootMappedLink(source string) bool {
 	return source == lineage.SourceMapped || source == lineage.SourceKeyed
 }

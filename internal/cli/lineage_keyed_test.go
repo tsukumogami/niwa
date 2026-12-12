@@ -73,8 +73,11 @@ func TestDispatchLineage_KeyBoundRootCallerIsKeyed(t *testing.T) {
 			if rec.ParentSessionID != callerSessionID || rec.ParentSessionSource != lineage.SourceKeyed {
 				t.Errorf("record parent session = %q (%q), want %q (keyed)", rec.ParentSessionID, rec.ParentSessionSource, callerSessionID)
 			}
-			if rec.ParentDispatchSource != authority.ParentSourceNone {
-				t.Errorf("record parent_dispatch_source = %q, want %q: keyed is a lineage source, not how the record found a parent", rec.ParentDispatchSource, authority.ParentSourceNone)
+			// The record links the same parent dispatch the lineage entry
+			// does, found the same way: through the caller key's mapping.
+			if rec.ParentDispatchID != e.ParentDispatch.ID || rec.ParentDispatchSource != "keyed" {
+				t.Errorf("record parent dispatch = %q (%q), lineage parent dispatch = %q (%q): the authority record and the lineage entry name different parents for the same link",
+					rec.ParentDispatchID, rec.ParentDispatchSource, e.ParentDispatch.ID, e.ParentDispatch.Source)
 			}
 			if lineage.IsObserved(e.ParentSession.Source) || lineage.IsObserved(e.ParentDispatch.Source) {
 				t.Errorf("a keyed link reads as observed")
@@ -85,6 +88,13 @@ func TestDispatchLineage_KeyBoundRootCallerIsKeyed(t *testing.T) {
 			// capped by it rather than falling back to its recorded grant.
 			if ids, ok := dispatchersOf(root, e, &rec); !ok || !reflect.DeepEqual(ids, []string{parentDispatchID}) {
 				t.Errorf("dispatchersOf = %v, %v; want [%s], true", ids, ok, parentDispatchID)
+			}
+			// A record written before the record linked a keyed parent has
+			// an empty parent dispatch, and finds the same dispatchers.
+			older := rec
+			older.ParentDispatchID, older.ParentDispatchSource = "", authority.ParentSourceNone
+			if ids, ok := dispatchersOf(root, e, &older); !ok || !reflect.DeepEqual(ids, []string{parentDispatchID}) {
+				t.Errorf("dispatchersOf with an older record = %v, %v; want [%s], true", ids, ok, parentDispatchID)
 			}
 		})
 	}
@@ -170,6 +180,16 @@ func TestDispatchLineage_NeverKeyedWithoutAKeyMatch(t *testing.T) {
 			if e.ParentSession.Source == lineage.SourceKeyed || e.ParentDispatch.Source == lineage.SourceKeyed {
 				t.Errorf("keyed without a key match: %+v / %+v", e.ParentSession, e.ParentDispatch)
 			}
+			// The record links a parent only as it did before keyed: from
+			// the instance's record, never from a mapping no key bound.
+			rec := readRecord(t, f)
+			wantID, wantSrc := "", authority.ParentSourceNone
+			if e.ParentDispatch.Source == lineage.SourceObserved {
+				wantID, wantSrc = parentDispatchID, authority.ParentSourceCwd
+			}
+			if rec.ParentDispatchID != wantID || rec.ParentDispatchSource != wantSrc {
+				t.Errorf("record parent dispatch = %q (%q), want %q (%q)", rec.ParentDispatchID, rec.ParentDispatchSource, wantID, wantSrc)
+			}
 		})
 	}
 }
@@ -210,6 +230,12 @@ func TestDispatchersOf_KeyedCapsLikeHandedAndMapped(t *testing.T) {
 		wantIDs          []string
 	}{
 		{"root dispatch, the key's own mapping", mappedID, ptr(""),
+			link(sess, lineage.SourceKeyed), link(mappedID, lineage.SourceKeyed),
+			link(sess, lineage.SourceHanded), link(mappedID, lineage.SourceMapped), true, []string{mappedID}},
+		// The record a key-bound root dispatch writes now links the keyed
+		// parent itself, and finds the same dispatchers as the empty link
+		// an older record holds.
+		{"root dispatch, the record links the keyed parent", mappedID, ptr(mappedID),
 			link(sess, lineage.SourceKeyed), link(mappedID, lineage.SourceKeyed),
 			link(sess, lineage.SourceHanded), link(mappedID, lineage.SourceMapped), true, []string{mappedID}},
 		{"root dispatch, instance gone", mappedID, nil,
@@ -256,3 +282,127 @@ func TestDispatchersOf_KeyedCapsLikeHandedAndMapped(t *testing.T) {
 }
 
 func ptr(s string) *string { return &s }
+
+// grandchildOutcome is what a grandchild dispatch got: its level and grant,
+// or the refusal that stopped it.
+type grandchildOutcome struct {
+	Level   authority.Level
+	Source  authority.Layer
+	Grant   []authority.GrantEntry
+	Refusal string
+}
+
+// TestDispatchLineage_KeyedParentLeavesTheGrandchildUnchanged: a key-bound
+// root caller holding merge-pr dispatches a child, and the child dispatches
+// a grandchild from inside its own instance. The child's record linking the
+// keyed parent (after) or not (before, as an older niwa wrote it) changes
+// neither what the child holds nor the grandchild's level, grant or refusal.
+//
+// With the coordinator's grant narrowed after the child was dispatched, the
+// child holds only what the coordinator holds now, which the grant resolver
+// finds by walking the child's dispatchers. A walk that failed would fall
+// back to the child's recorded merge-pr, so that case shows the walk still
+// reaches the coordinator through either record.
+func TestDispatchLineage_KeyedParentLeavesTheGrandchildUnchanged(t *testing.T) {
+	run := func(t *testing.T, older, narrowed bool, grandchildGrant string) (childHeld []authority.GrantEntry, out grandchildOutcome) {
+		t.Helper()
+		resetParentFrom(t)
+		root, f := authorityWorkspace(t, r8aExample, "")
+		// The coordinator's instance holds merge-pr. Its mapping isn't
+		// ephemeral, so the sweep each dispatch runs keeps the instance,
+		// as it would keep a coordinator still running.
+		inst := installedInstance(t, root, "test-ws-coordinator", "")
+		writeShowRecord(t, inst, showRecord(victimDispatchID, authority.Supervised, authority.LayerWorkspace, authority.MergePR))
+		if err := workspace.WriteSessionMapping(root, workspace.SessionMapping{SessionID: victimSessionID, InstancePath: inst, Origin: workspace.MappingOriginDispatch, DispatchID: victimDispatchID, CallerKeySHA256: callerKeyHash(victimCallerKey)}); err != nil {
+			t.Fatal(err)
+		}
+		// Its lineage entry is how the grant resolver finds its instance.
+		if err := workspace.CreateLineageEntry(root, lineage.Entry{
+			DispatchID: victimDispatchID, Instance: "test-ws-coordinator", Agent: "claude", Origin: "dispatch",
+			WrittenAt:      time.Now().UTC().Format(time.RFC3339),
+			ParentSession:  lineage.Link{Source: lineage.SourceNone},
+			ParentDispatch: lineage.Link{Source: lineage.SourceNone},
+			Principal:      lineage.Principal{Source: lineage.SourceNone, Trust: lineage.TrustNone},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		coordinatorLive := func(when string) {
+			t.Helper()
+			if _, found, err := workspace.ReadAuthorityRecord(inst); err != nil || !found {
+				t.Fatalf("%s: the coordinator's record is gone (found %v, err %v)", when, found, err)
+			}
+		}
+		agentSessionEnv(t, callerRecordDir(t, victimSessionID, inst))
+		t.Setenv("CLAUDE_CODE_SESSION_ID", victimSessionID)
+		t.Setenv("NIWA_CALLER_KEY", victimCallerKey)
+		dispatchGrants = []string{"merge-pr"}
+		if _, stderr, err := runDispatchCmd(t, "child"); err != nil {
+			t.Fatalf("child dispatch: %v\n%s", err, stderr)
+		}
+		child := f.instancePath
+		rec := readRecord(t, f)
+		if older {
+			rec.ParentDispatchID, rec.ParentDispatchSource = "", authority.ParentSourceNone
+			writeShowRecord(t, child, rec)
+		} else if rec.ParentDispatchID != victimDispatchID || rec.ParentDispatchSource != authority.ParentSourceKeyed {
+			t.Fatalf("child record parent dispatch = %q (%q), want %q (keyed)", rec.ParentDispatchID, rec.ParentDispatchSource, victimDispatchID)
+		}
+		coordinatorLive("after the child dispatch")
+		if narrowed {
+			writeShowRecord(t, inst, showRecord(victimDispatchID, authority.Supervised, authority.LayerWorkspace))
+		}
+		all := authority.Authorities()
+		childHeld = grantResolver{root: root, policy: authority.Policy{BaseCeiling: &all}}.grant(rec)
+
+		chdir(t, child)
+		agentSessionEnv(t, "")
+		t.Setenv("CLAUDE_CODE_SESSION_ID", dispatchTestSessionID)
+		t.Setenv("NIWA_CALLER_KEY", "")
+		dispatchGrants = []string{grandchildGrant}
+		_, _, err := runDispatchCmd(t, "grandchild")
+		coordinatorLive("after the grandchild dispatch")
+		if err != nil {
+			// The refusal names the child's dispatch, a fresh id each run.
+			return childHeld, grandchildOutcome{Refusal: strings.ReplaceAll(err.Error(), rec.DispatchID, "<child>")}
+		}
+		if f.instancePath == child {
+			t.Fatal("the grandchild dispatch provisioned no instance of its own")
+		}
+		g := readRecord(t, f)
+		return childHeld, grandchildOutcome{Level: g.Level, Source: g.LevelSource, Grant: g.Grant}
+	}
+	for _, tc := range []struct {
+		name      string
+		grant     string
+		narrowed  bool
+		wantHeld  int  // how many authorities the child holds now
+		wantGrant bool // the grandchild launches holding merge-pr; otherwise it is refused as wider
+	}{
+		{"grandchild asks for what the child holds", "merge-pr", false, 1, true},
+		{"grandchild asks for more than the child holds", "close-issue", false, 1, false},
+		{"coordinator narrowed after the child was dispatched", "merge-pr", true, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var beforeHeld, afterHeld []authority.GrantEntry
+			var before, after grandchildOutcome
+			t.Run("before", func(t *testing.T) { beforeHeld, before = run(t, true, tc.narrowed, tc.grant) })
+			t.Run("after", func(t *testing.T) { afterHeld, after = run(t, false, tc.narrowed, tc.grant) })
+			if !reflect.DeepEqual(beforeHeld, afterHeld) {
+				t.Errorf("the child holds %+v after and %+v before", afterHeld, beforeHeld)
+			}
+			if len(afterHeld) != tc.wantHeld {
+				t.Errorf("the child holds %+v, want %d authorities", afterHeld, tc.wantHeld)
+			}
+			if !reflect.DeepEqual(before, after) {
+				t.Errorf("grandchild after = %+v, before = %+v; want the same", after, before)
+			}
+			if tc.wantGrant {
+				if after.Refusal != "" || len(after.Grant) != 1 || after.Grant[0].Authority != authority.MergePR {
+					t.Errorf("grandchild got %+v, want it to hold merge-pr", after)
+				}
+			} else if !strings.Contains(after.Refusal, "wider than the dispatcher's grant") {
+				t.Errorf("grandchild got %+v, want the never-wider refusal", after)
+			}
+		})
+	}
+}
