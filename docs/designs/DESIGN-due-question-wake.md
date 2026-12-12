@@ -908,7 +908,11 @@ these refusals come after `startAct` has appended to `acts` and they
 repeat on every pass while the notice stands, the drain takes the act's
 `acts` entry back out, under `unstick/host.lock`: exactly one entry
 with the `InFlight` start time it appended is removed (acts started in
-one pass share that time; no match removes nothing), for
+one pass share that time; no match removes nothing). Only an act that
+appended takes back: the request carries `AppendedAt`, set by the
+`startAct` that appended and left zero by a rebuilt pending wake (which
+appends nothing), so a refused rebuild never removes another act's
+entry. The take-back applies for
 any result with nothing stopped and nothing sent (`!Stopped && !Sent`),
 the same rule the review wake follows. A standing `policy-tightened`,
 saved-options or session-id refusal therefore never fills `HostActs`
