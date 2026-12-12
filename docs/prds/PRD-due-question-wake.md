@@ -597,6 +597,13 @@ when it contains the identity as R5 defines it. The first four criteria are the 
   written while the listing can't be read, and after 24 hours of that
   the observer stops watching; its notices stay, and it is woken again
   only if a later dispatch or resume puts it back in the watched set.
+- **A dispatched holder whose instance was deleted by hand stays
+  covered.** niwa's own removal takes a session's job entry with its
+  instance, so the holder reads as gone. A person who deletes only the
+  instance directory, leaving the job entry listed, leaves a dispatched
+  holder that isn't named `holder-gone`: each observer wake is refused
+  with nothing sent and counts no host act, and the session stays
+  covered until its job entry goes or its questions close.
 - **A reaped holder isn't woken.** niwa's removal rule keeps a unit for a
   person's recent activity, an interactive choice or a wait record, not
   for a due question. A finished worker with none of those is reaped
