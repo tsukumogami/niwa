@@ -18,7 +18,7 @@ decision: |
   own lock counts new stagings in a rolling 24 hours, reserving each entry
   before launch, and shrinks the pass budget to what
   `watch_daily_stage_limit` leaves. Staged records gain source, age, draft
-  and staged-at fields that `niwa watch staged` orders ready before draft,
+  and review-state fields that `niwa watch staged` orders ready before draft,
   oldest first, with no network call. `niwa watch discard --source` loops the
   dismissal path under the pass lock, behind the pre-removal check, never
   forcing a removal.
@@ -268,8 +268,9 @@ Key assumptions:
 
 `StagedRecord` gains `source` (absent reads as `github`), `created_at`,
 `draft` and `state`. The pass sets all four when it stages a review and
-refreshes `created_at` and `draft` each time it continues or keeps one, so
-a PR that left draft moves up on the next pass. `state` records what the
+refreshes `created_at` and `draft` each time it continues or keeps one (and
+prune rewrites `state` on every pass), so a PR that left draft moves up on
+the next pass. `state` records what the
 pass's prune last found, since the list makes no network call to work it
 out: `fresh` when the freshness check passed, `stale` when it failed and
 the record was kept because its session is live, `halted` when the
