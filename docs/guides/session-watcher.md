@@ -6,7 +6,9 @@ classifies each session niwa dispatched, and appends what it found to the
 day's file under `~/.niwa/observer/record/`. The observer records dispatched
 sessions only: a session without a dispatch marker, such as a person's own
 interactive session or a review session `niwa watch` starts, is out of its
-scope, and no line is written for it. It changes nothing, with one exception:
+scope, and no line is written for it. A watch pass, scheduled or by hand,
+writes no dispatch marker, so it never gives the watcher anything to record
+(see [watch-scheduling.md](watch-scheduling.md)). It changes nothing, with one exception:
 on a host a person armed, it gets an auto session that stands on a dialog
 with nobody there moving again (see [Acting on an armed
 host](#acting-on-an-armed-host)). Everywhere else each line says what acting
