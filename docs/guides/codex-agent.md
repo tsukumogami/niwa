@@ -272,9 +272,20 @@ approves, since a Codex launch has no settings document to disable them in
 reads none of niwa's generated server tables today, but the refusal doesn't
 rest on that: a configuration document at the instance root, from
 `[instance.files]` or a later change, would hand it the servers, and nothing
-in the launch could hold them back. The cap covers the
-workspace's servers only. A Codex worker still loads whatever servers your own
-Codex configuration defines, and niwa doesn't see or cap those.
+in the launch could hold them back.
+
+The cap also covers the servers your own Codex configuration defines. Before a
+capped launch, niwa runs `codex mcp list --json` in the instance with the
+worker's environment and trust grant, which lists the servers the worker
+would load from your Codex home and the project's `.codex/config.toml`. The
+check runs once, just before the launch. The dispatch is refused when any
+enabled one is outside the share. Set `enabled = false` on such a server in
+your `config.toml` (under `CODEX_HOME`, or `~/.codex`) to dispatch capped. The
+dispatch is also refused when that listing fails: codex isn't on `PATH`, your
+configuration doesn't load, or the listing times out. niwa reads only each
+server's name and `enabled` field, and never prints what the listing or its
+error stream says, since a server's command and environment can hold
+credentials.
 
 A Codex run's exit status doesn't tell you whether the work happened. A worker
 that couldn't write still exits 0, and an API failure of any kind — including

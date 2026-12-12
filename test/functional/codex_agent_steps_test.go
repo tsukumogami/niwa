@@ -1598,10 +1598,13 @@ func theGapListDoesNotMention(ctx context.Context, phrase string) error {
 // --- a fake codex on PATH ----------------------------------------------
 
 // dispatchFakeCodexScript is a stand-in for the codex binary on the dispatch
-// path. It answers the two invocations niwa makes -- `exec` to launch a worker
-// and `resume` to step back into one -- and it writes the session record niwa's
-// capture reads, in the envelope a real one uses: one JSON object per line,
-// metadata first, the two fields under a payload key, nested under the date.
+// path. It answers the invocations niwa makes -- `exec` to launch a worker,
+// `resume` to step back into one, and, before a launch whose share caps its
+// tool servers, `-c <workdir grant> mcp list --json` to list the servers the
+// worker's own configuration enables (none here) -- and it writes the session
+// record niwa's capture reads, in the envelope a real one uses: one JSON object
+// per line, metadata first, the two fields under a payload key, nested under
+// the date.
 //
 // It also records its own argv, so a scenario can assert what niwa asked for
 // rather than only what came back. That is the half a fake is uniquely good
@@ -1609,6 +1612,10 @@ func theGapListDoesNotMention(ctx context.Context, phrase string) error {
 // that only checked the outcome would pass just as well if niwa stopped sending
 // them.
 const dispatchFakeCodexScript = `#!/bin/sh
+if [ "$1" = "-c" ] && [ "$3" = "mcp" ] && [ "$4" = "list" ] && [ "$5" = "--json" ]; then
+  echo '[]'
+  exit 0
+fi
 case "$1" in
   exec)
     printf '%s\n' "$*" > "$HOME/dispatch-codex-argv"
