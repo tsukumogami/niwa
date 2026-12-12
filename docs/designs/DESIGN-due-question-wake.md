@@ -253,7 +253,11 @@ Key assumptions:
   return". One ask of #740: its CLI commands take `unstick/<sid>.lock`,
   not the retask core, since `observerDueWake` already holds that lock
   around its core call and a second `flock` on a new descriptor would
-  block on it. If #786 or #740 doesn't take them, the observer half of
+  block on it; and its observer pass, which takes that lock for each
+  write, uses a try-lock and skips a held session rather than waiting
+  out a due act's retask run. #740's own in-flight act (`stop.in_flight`)
+  counts as "another act in flight" for `act-pending`. If #786 or #740
+  doesn't take them, the observer half of
   this design comes back for review rather than working around them.
 
 #### Chosen: A due store for the scheduled pass, #786's record for the observer, and marker retention while covered
@@ -341,7 +345,9 @@ validated identities of the marker's session's notices (running the
 store's trust check, so an untrusted store is an error the observer
 records as `store-untrusted`), and `DueKeepFacts(m Marker)
 (observe.KeepFacts, error)` returns the `covered/` stamp's `checked_at`
-and `holds_due`. `observe` sees identities, times and booleans only. A
+and `holds_due`. `observe` sees identities, times, booleans and the
+three-way job reading (`jobstate.Presence`, from a package that imports
+only the standard library), never a due file. A
 nil function means no due path, so the observer builds and runs as today
 until Issue 12 wires them.
 
@@ -426,7 +432,13 @@ the `covered/` stamp (through `DueKeepFacts`):
   the runner still lists it (the three-way job reading is `present`).
 - With no stamp written since `due_kept_since`, the session is kept for
   at most 24 hours from `due_kept_since`, the time the scheduled pass
-  gets to stamp it. After that the marker drops as today.
+  gets to stamp it, but only where a scheduled due step is running:
+  `DueKeepFacts` returns `Enabled: false` unless the marker's workspace
+  due store shows a due step ran within the last 24 hours (any
+  `covered/` stamp or the cursor file written then). A host with no
+  schedule, or one whose due step stopped, keeps nothing and drops a
+  finished session on its first finished pass as on main. After the
+  window the marker drops as today.
 - A `finished` or `gone` session with a `due-wake` act in flight or an
   owed `due-wake` `PendingWake` is kept whatever the stamp or job
   reading says, until that act drains (a `gone` one then drops as
@@ -440,8 +452,9 @@ the `covered/` stamp (through `DueKeepFacts`):
 
 The 24-hour freshness bound is the whole of the observer's check on the
 scheduled pass. A workspace with no schedule, a due step turned off, or
-a pass that stops running for koto reasons writes no new stamp, so the
-marker drops a day later; the observer reads no install record and no
+a pass that stops running for koto reasons writes no new stamp, so
+within a day `DueKeepFacts` reads it as no due path and finished
+markers drop as on main; the observer reads no install record and no
 `watch-status.json`. A live holder whose marker dropped on an `unknown`
 reading keeps its notices, which the scheduled pass removes once the
 question closes or the holder is read `absent`; it isn't woken unless a

@@ -257,8 +257,9 @@ repeating it.
 once for every question due for it at that moment: the scheduled pass for
 every due question a review session holds on that pass, the observer for
 every due notice pending for a dispatched session on its pass, whichever
-scheduled passes left them. The one wake names every one of those
-questions, and each question gets its own wake record.
+scheduled passes left them. The one wake names up to 10 of those
+questions, oldest first, and the rest go in the next wake; each question
+gets its own wake record.
 
 **R13. The question in front of the session.** The prompt a woken session
 receives is fixed wording plus, for each question that came due, its
@@ -609,6 +610,14 @@ when it contains the identity as R5 defines it. The first four criteria are the 
   due-question keep rule (the session classed gone, for instance), and a
   session is later planted again under the same id with the question
   still open, that question can be woken a second time.
+- **A finished session waits for its first stamp.** Where a scheduled
+  due step is running, a finished dispatched session stays watched until
+  the next scheduled pass stamps whether it holds a due question, at most
+  24 hours; a host with no schedule keeps nothing extra.
+- **A session woken for 64 questions is woken no more.** The observer's
+  per-session record of questions it has told a session about holds 64;
+  once full, due wakes for that session stop, and its questions show as
+  due only in its own reads.
 - **Sessions the due path can't see.** A dispatched session that goes
   away before the scheduled pass first stamps it as covered is never
   reported as a holder gone, so AC13's count covers stamped sessions
