@@ -220,12 +220,14 @@ and `WorkingDirectory=` don't expand it.
 
 ### cron
 
-Install adds one marked block to your crontab:
+Install adds one marked block to your crontab. With the default interval
+it looks like this, where `<log>` stands for the absolute path of
+`~/.niwa/w-<key>/watch.log`:
 
 ```
 # niwa watch schedule <id> begin
 # root <workspace-root> key w-<key>
-*/5 * * * * cd '<workspace-root>' && ... '<niwa>' watch --once --scheduled >> '$HOME/.niwa/w-<key>/watch.log' 2>&1
+*/5 * * * * cd '<workspace-root>' && (umask 077; : >> '<log>') && '<niwa>' watch --once --scheduled >> '<log>' 2>&1
 # niwa watch schedule <id> end
 ```
 
@@ -282,13 +284,19 @@ record. Each pass gets its GitHub token the way a hand-run one does, from
 `gh auth token`, at the time it runs.
 
 Install and the scheduled pass's preflight share one set of value checks.
-Every pass reruns them before it polls GitHub: on cron the captured
-variables, which the pass applies itself; then each binary (the path must still resolve to the real path install recorded,
-and the file and its directory must be owned by you or root and not be
-writable by others), the token, `CLAUDE_CONFIG_DIR` against the one install
-recorded, and the sandbox posture. Anything install would have refused, the
-pass refuses too. A binary's content isn't pinned, so an upgrade in place is
-fine.
+Every pass reruns them before it polls GitHub, in this order:
+
+- on cron only, the captured variables, which the pass then applies itself;
+- each binary: its path must still resolve to the real path install
+  recorded, and the file and its directory must be owned by you or root and
+  not be writable by others;
+- the GitHub token;
+- `CLAUDE_CONFIG_DIR`, against the one install recorded;
+- the sandbox posture.
+
+Anything install would have refused, the pass refuses too, with exit 78 (see
+[Exit codes, failures and overlapping passes](#exit-codes-failures-and-overlapping-passes)).
+A binary's content isn't pinned, so an upgrade in place is fine.
 
 Run install again when:
 
@@ -371,8 +379,11 @@ dispatch marker, so it never starts the watcher on its own account.
 `pgrep -x` matches the exact process name, so editors and shells with niwa
 somewhere in a path don't show up.
 
-Cron is checked on a host where `systemctl --user` doesn't answer, so
-install falls back to it.
+Both checks cover the driver your host picks: systemd wherever
+`systemctl --user` answers. The cron driver needs its own run of both
+checks on a host where `systemctl --user` doesn't answer, so install falls
+back to it. Until someone has such a host at hand, cron is covered by its
+functional test only, and its row below says so.
 
 ### Where these checks last passed
 
