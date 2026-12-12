@@ -58,3 +58,50 @@ Feature: niwa reap keeps a unit whose session is in use
     When I run "niwa reap --verdict-only" from the workspace root
     Then the exit code is 0
     And the output gives the unit of session "01a70000-0000-7000-8000-0000000000a1" the verdict "reap"
+
+  @critical
+  Scenario: an idle Codex unit whose session waits on a person is kept until the wait is cleared
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given a fake codex for dispatch with session "01a70000-0000-7000-8000-0000000000c3"
+    When I run "niwa dispatch kept-for-wait --detach --harness codex" from the workspace root
+    Then the exit code is 0
+    Given every codex session was last worked in "48h" ago
+    And the launch record of session "01a70000-0000-7000-8000-0000000000c3" has no dispatch mode
+    And session "01a70000-0000-7000-8000-0000000000c3" holds a wait record with reason "needs the release token" set "24h" ago
+    When I run "niwa reap --verdict-only" from the workspace root
+    Then the exit code is 0
+    And the output keeps the unit of session "01a70000-0000-7000-8000-0000000000c3" for its wait record, looking again 14 days after it was set
+    When I run "niwa reap --verdict-only --json" from the workspace root
+    Then the exit code is 0
+    And the verdicts document keeps the unit of session "01a70000-0000-7000-8000-0000000000c3" with a hold check for its wait record, review 14 days after it was set and not due
+    Given the unit and records of session "01a70000-0000-7000-8000-0000000000c3" are recorded
+    When I run niwa reap from the workspace root
+    Then the exit code is 0
+    And the unit and records of session "01a70000-0000-7000-8000-0000000000c3" are unchanged
+    And the error output has a kept-unit line for the unit of session "01a70000-0000-7000-8000-0000000000c3" naming its wait record and look-again date
+    # Fifteen days on, the keep is past its look-again date: it still keeps,
+    # shown due, and the preview still exits 0.
+    Given session "01a70000-0000-7000-8000-0000000000c3" holds a wait record with reason "needs the release token" set "360h" ago
+    When I run "niwa reap --verdict-only" from the workspace root
+    Then the exit code is 0
+    And the output keeps the unit of session "01a70000-0000-7000-8000-0000000000c3" for its wait record, looking again 14 days after it was set, due
+    When I run "niwa reap --verdict-only --json" from the workspace root
+    Then the exit code is 0
+    And the verdicts document keeps the unit of session "01a70000-0000-7000-8000-0000000000c3" with a hold check for its wait record, review 14 days after it was set and due
+    When I run "niwa wait clear --session 01a70000-0000-7000-8000-0000000000c3" from the workspace root
+    Then the exit code is 0
+    When I run "niwa reap --verdict-only" from the workspace root
+    Then the exit code is 0
+    And the output gives the unit of session "01a70000-0000-7000-8000-0000000000c3" the verdict "reap"
+    Given the unit and records of session "01a70000-0000-7000-8000-0000000000c3" are recorded
+    When I run niwa reap from the workspace root
+    Then the exit code is 0
+    And the unit of session "01a70000-0000-7000-8000-0000000000c3" no longer exists

@@ -22,7 +22,11 @@ import (
 // can't be read gives no sessions, as a unit with no mapping has none. The
 // bool is false when ctx ended before every session was read; the caller then
 // leaves the unit unjudged rather than judge it on part of its facts.
-func unitSessionFacts(ctx context.Context, root, instancePath string) ([]removal.SessionFacts, bool) {
+//
+// jobsDir is Claude Code's jobs root, which tells a deleted Claude session
+// (sessionDeleted), and now is the clock the activity is read at, the same
+// reading the rule judges with.
+func unitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, now time.Time) ([]removal.SessionFacts, bool) {
 	if ctx.Err() != nil {
 		return nil, false
 	}
@@ -54,11 +58,45 @@ func unitSessionFacts(ctx context.Context, root, instancePath string) ([]removal
 			continue
 		}
 		facts = append(facts, removal.SessionFacts{
-			ID:   c.SessionID,
-			Mode: removalMode(sessionModeFact(c.WorkspaceRoot, c)),
+			ID:       c.SessionID,
+			Deleted:  sessionDeleted(jobsDir, c),
+			Mode:     removalMode(sessionModeFact(c.WorkspaceRoot, c)),
+			Wait:     removalWait(sessionHold(c.WorkspaceRoot, c.SessionID)),
+			Activity: removalActivity(sessionActivity(c, now)),
 		})
 	}
 	return facts, true
+}
+
+// removalWait is the removal rule's form of a session's wait record. A set
+// time that doesn't parse is left zero, which the rule reads as no date it
+// can trust.
+func removalWait(h *clidoc.HeldForPerson) removal.SessionWait {
+	switch {
+	case h == nil:
+		return removal.SessionWait{}
+	case h.Unreadable:
+		return removal.SessionWait{Unreadable: true}
+	}
+	w := removal.SessionWait{Present: true, Reason: h.Reason}
+	if t, err := time.Parse(time.RFC3339, h.SetAt); err == nil {
+		w.SetAt = t
+	}
+	return w
+}
+
+// removalActivity is the removal rule's form of a session's activity: the
+// time a person was last active, or zero when there was none or it isn't
+// known. Only a known time can keep a unit.
+func removalActivity(a clidoc.Activity) time.Time {
+	if a.State != clidoc.ActivityAt {
+		return time.Time{}
+	}
+	t, err := time.Parse(time.RFC3339, a.At)
+	if err != nil {
+		return time.Time{}
+	}
+	return t
 }
 
 // watchReviewNames is every handle and session id a niwa watch review record
@@ -81,7 +119,11 @@ func watchReviewNames(root string) map[string]bool {
 
 // removalMode is the removal rule's form of a mode fact. A set time that
 // doesn't parse is left zero, which the rule reads as no date it can trust.
+// A record that is there but can't be read carries no value, only the flag.
 func removalMode(f clidoc.ModeFact) removal.SessionMode {
+	if f.Unreadable {
+		return removal.SessionMode{Unreadable: true}
+	}
 	m := removal.SessionMode{Value: f.Value, SetBy: f.SetBy}
 	if t, err := time.Parse(time.RFC3339, f.SetAt); err == nil {
 		m.SetAt = t
