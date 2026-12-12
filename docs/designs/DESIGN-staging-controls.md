@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   A scheduled `niwa watch --once` pass decides what to stage from the poll,
   the staged records and the staged cap, and nothing else. It has no
@@ -10,14 +10,38 @@ problem: |
   source, a rolling staging limit) have to be added to that pass and to
   four new subcommands without a resident process and without changing the
   staged cap.
+decision: |
+  Add two pieces of state and four `niwa watch` subcommands around the one
+  pass. A pause file in the workspace's host directory stops new stagings
+  and continuations after `Decide` and records what arrived, which
+  `niwa watch resume` reports from local state. A per-user ledger under its
+  own lock counts new stagings in a rolling 24 hours, reserving each entry
+  before launch, and shrinks the pass budget to what
+  `watch_daily_stage_limit` leaves. Staged records gain source, age, draft
+  and staged-at fields that `niwa watch staged` orders ready before draft,
+  oldest first, with no network call. `niwa watch discard --source` loops the
+  dismissal path under the pass lock, behind the pre-removal check, never
+  forcing a removal.
+rationale: |
+  Putting every control inside the pass keeps systemd, cron, launchd and
+  hand-run passes identical and needs no resident process. The limit and
+  pause can only shrink the cap's budget, so the staged cap keeps its
+  meaning. Host-directory and per-user files keep state out of the
+  repositories and let status, resume and the list read it offline. A
+  ledger rather than staged records is the only count that survives
+  discards and spans workspaces, and holding its lock across one pass's
+  switch is what stops two passes from overrunning the limit. A source
+  registry keeps the source as data so a second source adds an entry, not a
+  command.
 upstream: docs/prds/PRD-staging-controls.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: staging controls for scheduled watch passes
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
