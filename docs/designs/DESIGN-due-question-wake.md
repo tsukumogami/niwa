@@ -541,7 +541,9 @@ fresh unstick state, starts a new one. The rule reads both and the
   resume` can, but that already runs the session, so it gains nothing a
   due wake would add. Once a finished session is past its cap,
   `DecideDue` starts no due act for it, even on a pass where the `told`
-  level below still holds its marker, so that last day only lets an
+  level below still holds its marker, and writes `leave` with
+  `keep-expired`; `finishPending` drops a due pending wake past the cap
+  with the same line and sends nothing. So that last day only lets an
   earlier wake's record be copied and never wakes the session again.
   A question still open when the window ends keeps its notice
   and its `covered/` stamp, so the scheduled pass goes on reading it,
@@ -992,12 +994,18 @@ leaves empty), so a due act is never
 finished with the dialog prompt or hooks. That pending wake finishes the
 act already counted, not a new one: `finishPending` sends it without the
 `told` filter (its identities are in `told` because of this very act),
-after the `wake-stale` and `instanceGone` checks, the armed check
-(`canAct`: armed, not ledger-latched, and an actor wired; with it false
-the branch writes `would-act` with `due-question`, keeps the pending
-wake and never calls `startAct`, so a disarmed or latched host acts on
-nothing and a restart on one never reaches a nil actor), the authority
-check and the `open` re-check; identities no longer open are dropped from it, and
+after main's own `finishPending` staleness checks (an empty turn id,
+the 24-hour age and the class checks, with only the `finished` clause
+waived), the armed check (`canAct`: armed, not ledger-latched, and an
+actor wired; with it false the branch writes `would-act` with
+`due-question`, keeps the pending wake and never calls `startAct`, so a
+disarmed or latched host acts on nothing and a restart on one never
+reaches a nil actor), then `DueDeferral`, `CheckLimits`, the 90-day cap
+(past it the pending wake is dropped with `leave` and `keep-expired`,
+so no wake is sent past the cap), the authority check and the `open`
+re-check. `instanceGone` and `pendingWakeStale` run in
+`observerDueWake`'s rerun of the act, as in `observerUnstick`'s.
+Identities no longer open are dropped from it, and
 an empty list drops it with `wake-stale`. Counted once means: its
 `startAct` re-marks `InFlight` without appending to `acts`, and its
 `CheckLimits` runs over counts with this act's own `acts` entry left
@@ -1243,6 +1251,7 @@ adds each missing one:
 | `act-pending` | `leave` | added with the per-session lock |
 | `stopped`, `question-closed` | `leave` | added with the due act |
 | `question-owner-unconfigured`, `told-full`, `answer-failed`, `answer-timeout`, `answer-undecided` | `leave` | #786's table; where #786 or its contract change hasn't landed a row, the due act adds it |
+| `keep-expired` | `leave` | added with the keep rule (a finished session past its 90-day cap) |
 | `no-authority`, `attempts-used`, `daily-limit`, `host-limit`, `disarmed` | `leave` | main |
 | `activity-unreadable`, `hold-unreadable`, `authority-unreadable`, `attempts-unreadable` | `cant-tell` | main |
 | `listing-unreadable`, `daemon-unreadable` | `cant-tell` | added with `DueDeferral` |
@@ -1537,11 +1546,12 @@ type KeepTimes struct { KeptSince, Origin, LastDueTold time.Time }
 //  5. Origin zero (the pass's one write was skipped for a held session,
 //     so nothing has been kept yet) or !now.Before(Origin + KeepMax):
 //     drop, so the 90th day after Origin is the first day dropped. A
-//     session skipped for a held slot is already kept by step 1.
+//     session whose try-lock failed never reaches Keep: the drop loop
+//     skips it (Issue 7), so a held slot never drops it here.
+//  6. the stamp, freshness and job-reading rules: keep or drop.
 // Keep reads the times from the state decide's one write produced on the
 // same pass, under the session hold kept through the drop loop, never
 // from a second file read.
-//  6. the stamp, freshness and job-reading rules: keep or drop.
 // A time after now (a clock set back, a hand edit) never extends a
 // bound: a told entry dated in the future doesn't count at step 2, and a
 // future Origin drops at step 5, as readArmed treats a future check time
@@ -1861,9 +1871,12 @@ Deliverables:
 The closed deferral set for a due wake, in the order it is checked. These
 are the only conditions under which a due wake waits; every word lands in
 the status `deferred` map or in the `reason` of the observer's decision
-line. A lock not taken in time (`timeout`), an owner ask that fails
-(`answer-*`) and an unreadable job listing (`jobs-unreadable`) are
-the first row's case: a fact that can't be read. An unarmed host isn't a
+line. A lock not taken in time (`timeout`), an unreadable owner answer
+(`answer-unreadable`) and an unreadable job listing
+(`jobs-unreadable`) are the first row's case: a fact that can't be
+read. An owner ask that fails otherwise (`answer-failed`,
+`answer-timeout`, `answer-undecided`) defers as `leave`, as the word
+table says. An unarmed host isn't a
 deferral for a dispatched session: the observer writes `would-act`, as it
 does for its other acts.
 
