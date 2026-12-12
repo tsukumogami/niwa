@@ -413,7 +413,7 @@ Key assumptions:
 - systemd monotonic timers don't elapse during suspend and fire at most once
   after wake, and launchd folds missed `StartInterval` firings into one. If
   not, an extra pass runs on wake, which is harmless behind the lock.
-- No command other than `watch --once` needs the new lock, apart from `schedule remove` taking it briefly to wait out a running pass. `watch open`,
+- No command other than `watch --once` needs the new lock, apart from `schedule remove` (and `niwa destroy`, which runs it) and a re-run of `schedule install`, each taking it briefly to wait out a running pass while it replaces or removes a unit. `watch open`,
   destroy, reap and the staged-record prune keep the per-instance lock they
   take today.
 
@@ -632,7 +632,11 @@ developer shell                    OS scheduler (between passes: no niwa process
 install replaces the schedule in place. It takes the pass lock first, as
 remove does, so replacing a loaded launchd agent (`bootout`, then `bootstrap`)
 never stops a running pass; on systemd and cron it disarms first and leaves a
-running pass alone. It writes a fresh record, so the
+running pass alone. It releases the lock once the old unit is out and before
+the proof starts, so the proof pass is never the one that skips. On systemd,
+`enable --now` fires the timer once right away, because `OnBootSec` has long
+passed; that pass usually lands just after the proof and skips or finds
+nothing new, which the lock makes harmless. It writes a fresh record, so the
 `--allow-uncontained` and `--allow-endpoints` acknowledgements carry over only
 when they're passed again. Neither flag skips a check; each records that the
 developer accepted the one thing it names, and `status` shows both.
@@ -878,7 +882,9 @@ one that restructures `runWatchOnce` into the wrapper the later phases add to,
 and the lineage work for watch-started sessions (#465) also touches that
 function, so keeping it separate lets the two changes be read side by side. It
 adds no `--scheduled` flag, no unit and no install. With no install record yet,
-the hung-holder threshold is its one-hour floor.
+the hung-holder threshold is its one-hour floor. Here the lock is taken right
+after classification; Phase 2 moves it ahead of classification for
+`--scheduled` passes only.
 
 Deliverables:
 - `internal/cli/watch.go`: the entry guard (classification hoisted ahead of
@@ -1112,10 +1118,15 @@ no secret goes there. On some Linux distributions members of the `adm` or
 visible to them. Text that came from outside (GitHub error bodies, pull request
 titles, branch names) goes through one sanitizer, which strips control
 characters before it reaches `watch.log`, `watch-status.json`, the failure
-notice or `status`; the `--json` form escapes it as JSON does. An API error
+notice or `status`, and the lock file's holder line goes through it before
+the skip line or `status` shows it; the `--json` form escapes it as JSON does. An API error
 body can't inject terminal escapes into the developer's next command.
 
-Residual risk: a developer who passes `--allow-uncontained` accepts unattended
+Residual risk: anyone who can request the developer's review spends the
+developer's Claude usage on a timer, up to three new sessions a pass within
+the live cap, with no bound over time until staging controls add one; a
+contained session can read the developer's files, `gh`'s token file
+included, and write them into a draft the developer might post unread; a developer who passes `--allow-uncontained` accepts unattended
 uncontained reviews, so anyone who can request their review can put content
 in front of an uncontained agent on a timer; the flag must be passed on every
 install and `status` shows it; a contained review can still be steered into a misleading
