@@ -180,6 +180,11 @@ Downstream deliverables
 
 **Acceptance Criteria**:
 
+Built on Issue 2 (as landed in `internal/watch`)
+- [ ] Install writes its record with `watch.SaveScheduleRecord` into a `watch.ScheduleRecord` (driver as `watch.ScheduleDriver`, binaries as `watch.ScheduleBinary`), and environment capture goes through `watch.CheckScheduleEnv`, `watch.SecretEnvName`, `watch.CheckPathValue`, `watch.CheckEndpointValue`, `watch.CheckNoControl` and `watch.CheckBinary` rather than new checks, so install and the scheduled pass's recheck agree. Every binary entry carries its real path: the `--scheduled` preflight refuses a binary with no entry or no real path.
+- [ ] Error text and the lock holder line shown by `status` go through `watch.SanitizeErrorLine`; the lock is taken with `watch.TakePassLock` and its holder read with `watch.PassLockHolder`.
+- [ ] `niwa watch schedule` gets a `@critical` Gherkin scenario in `test/functional/features/` (install with the cron driver against a fake crontab, then `status` and `remove`), per the repo's rule for a new user-facing command.
+
 Command surface and install checks
 - [ ] `internal/cli/watch_schedule.go` adds `niwa watch schedule install [--every <duration>] [--dry-run] [--allow-uncontained] [--allow-endpoints]`, `status [--json] [<id>]` and `remove [<id>]`, registered under `niwa watch`.
 - [ ] The schedule id is `<registry name>-<first 8 hex of the workspace key>`: name lowercased, characters outside `[a-z0-9-]` replaced with `-`, cut to 40 characters, and the root's base name when the root isn't registered.
