@@ -353,9 +353,12 @@ rules for it with one difference:
   `Kind: due-wake` and the identities, which the watcher's
   `finishPending` delivers on a later pass after the due re-check (below),
   or drops with the re-check's settled word.
-- After a delivered wake, the pass that drains the act's outcome writes
-  each identity to `told` with kind `due-wake`, as #786 does with kind
-  `orphan-return`. Each path filters `told` by its own kind only: a
+- After a wake that was sent, delivered or not (main's `settleAct` test,
+  `delivered || res.Sent`, which takes in `wake-unconfirmed`,
+  `copy-started` and `copy-left`), the pass that drains the act's outcome
+  writes each identity to `told` with kind `due-wake`, as #786 does with
+  kind `orphan-return`. A sent-but-unconfirmed wake is therefore never
+  sent again. Each path filters `told` by its own kind only: a
   question told it was orphaned can still come due and be woken for that,
   and a question woken for being due can still be returned as orphaned
   later. They are different messages, and one shouldn't silence the
@@ -470,7 +473,8 @@ couldn't read. `absent` needs the jobs directory read to succeed with no
 entry for the session. An unresolved home directory, a missing or
 unreadable jobs directory, or an unreadable entry reads `unknown`, which
 is not holder-gone: the session's wake is deferred with
-`activity-unreadable`, and no `reported/`, `covered/` or notice state
+`jobs-unreadable` (a status word of its own; the observer's
+`activity-unreadable` means a person's last activity), and no `reported/`, `covered/` or notice state
 changes on that pass. The observer's keep rule (above) uses the same
 reading.
 
@@ -642,7 +646,9 @@ wakes, while the host's `acts` is the one count across every session.
 The pass counts a due act the way the observer counts its own: the act
 goes into `acts` when it begins, and a wake that was sent, confirmed or
 not, adds a `wakes` entry. The pass writes the session's file under
-#740's per-session lock, `unstick/<sid>.lock`, and `host.json` under a
+#740's per-session lock, `unstick/<sid>.lock` (added by this work with
+#740's path and semantics if #740 hasn't landed first, so review wakes
+don't wait on #740), and `host.json` under a
 host lock, `unstick/host.lock`, which this work adds; it checks the
 limits and appends to `acts` inside one hold of both locks and holds
 neither across delivery. The observer's pass then takes `host.lock` for
@@ -668,7 +674,7 @@ A review session whose staged record names an instance that no longer
 exists, or whose job entry the runner no longer lists, is the review
 holder-gone case. It needs a positive reading, as for a dispatched
 holder: the instance directory is confirmed absent, or the job listing
-reads `absent`; a read of `unknown` defers with `activity-unreadable` and
+reads `absent`; a read of `unknown` defers with `jobs-unreadable` and
 changes no state.
 
 #### Alternatives Considered
@@ -879,8 +885,9 @@ notices, the due path runs only where no other act wants the session:
 2. a stopped class (usage limit, failed request, on purpose, retired,
    process died) goes to #740's stop table; the due path waits with
    `stopped`, so a stop that table never undoes is never undone by a due
-   wake either, and one it brings back is woken for its due questions on
-   a pass after it is back;
+   wake either, and one it brings back under the same id is woken for its
+   due questions on a pass after it is back (one brought back under a new
+   id is the `holder-gone` case above);
 3. `turn ended waiting on someone, idle` goes to #786's `DecideOrphan`
    first; only when that returns `act` or `would-act` does the due path
    wait, with `act-pending`. When it only asked the owner, or left the
@@ -1101,9 +1108,14 @@ type LimitInput struct {
 }
 // CheckLimits is extracted from Decide unchanged (attempts, then daily,
 // then host); Decide, DecideOrphan, DecideDue and the review wake call it.
+// LimitInput is #786's Limits plus CountAttempts: whichever lands second
+// converges on one type rather than keeping two.
 func CheckLimits(now time.Time, in LimitInput) (DecisionReason, bool)
+// orphanActs is true when #786's DecideOrphan returned a decision that
+// asks or acts this pass (its OrphanDecision.Decision is act or
+// would-act); ask-owner, leave-alone and the rest give false.
 func DecideDue(now time.Time, class Class, d DueDeferralInput, st UnstickState,
-    limits LimitInput, notices []string, open []string, orphan Decision, armed bool) DueDecision
+    limits LimitInput, notices []string, open []string, orphanActs bool, armed bool) DueDecision
 type DueDecision struct {
     Decision Decision        // act | would-act | leave | cant-tell
     Reason   DecisionReason
@@ -1228,7 +1240,9 @@ waits with the limit's own word, `attempts-used`, `daily-limit` or
 A workspace can turn the feature off with `due_questions = false` under
 `[watch]` in its configuration; the due step then records `disabled` and
 does nothing, and the observer's due path reads no notices for that
-workspace. The 50-read GitHub budget is spent round-robin across
+workspace and keeps no finished marker for it: `DueKeepFacts` returns a
+"no due path" value, so a finished session drops as on main rather than
+taking the 24-hour no-stamp window. The 50-read GitHub budget is spent round-robin across
 sessions, starting each pass after the session where the last pass
 stopped, so one session's questions can't starve another's.
 
@@ -1282,18 +1296,19 @@ and the deferral words in the closed set under Phase 2b.
    continued on this pass has a turn running and is deferred); for a
    dispatched session, writes `notices/<sid>/<qid>.json` (create-only:
    an existing notice is left as it is and not counted again).
-5. It removes notices for questions that closed or whose holder is gone,
-   prunes wake records of closed questions, and writes the counts to
+5. It removes notices for questions that closed, whose holder is gone,
+   or that have a `woken/<qid>` record (one it finds or one `CopyTold`
+   just wrote), prunes wake records of closed questions, and writes the counts to
    `watch-status.json`.
 6. The observer's next pass reads the notices for each session it
-   watches through a marker, drops identities already in `told` as
-   `due-wake`, lets a
+   watches through a marker, removes the notice of any identity already
+   in `told` as `due-wake` (so no stale notice outlives `told`), lets a
    dialog, stop or orphan act go first (Decision 5), applies the deferral
    list and the shared limits, re-checks through the `question-owner`
    ask, and queues one `due-wake` act. The act re-checks in PreStop and
    PreDeliver, wakes once through the retask core, and its PostCommit
    removes the notices; the pass that drains the outcome writes the
-   identities to `told` and the decision line. When the session later
+   identities to `told` on any sent result, and the decision line. When the session later
    finishes, the keep rule holds its marker while its `covered/` stamp
    says it still holds a question with a due condition.
 7. When the waiting shirabe run is re-invoked, its entry point sees the
@@ -1352,7 +1367,7 @@ The closed deferral set for a due wake, in the order it is checked. These
 are the only conditions under which a due wake waits; every word lands in
 the status `deferred` map or in the `reason` of the observer's decision
 line. A lock not taken in time (`timeout`), an owner ask that fails
-(`answer-*`) and an unreadable job listing (`activity-unreadable`) are
+(`answer-*`) and an unreadable job listing (`jobs-unreadable`) are
 the first row's case: a fact that can't be read. An unarmed host isn't a
 deferral for a dispatched session: the observer writes `would-act`, as it
 does for its other acts.
@@ -1498,8 +1513,11 @@ store.
 **The due store is a trust boundary.** Notices, `covered/` stamps and
 wake records live under `~/.niwa/w-<key>/due/`: 0700, owned by the user,
 written atomically at 0600, and read strictly (no symlinks, no other
-owner, no group or world bits, a size cap). That directory is already on
-the list of places an agent can't write. The observer finds the store
+owner, no group or world bits, a size cap). That directory is on the
+guide's list of places to deny an agent's writes, which holds only where
+a sandbox enforces it; without one, a same-user agent can forge notices,
+`covered/` stamps, `told`, and the limit files (`host.json` and a
+session's `wakes`), the last of which resets the limits. The observer finds the store
 through the watched marker's own workspace root, never through anything
 in a notice, reads it only for a session with a dispatch marker, and
 trusts from a notice only a validated question identity that agrees with
@@ -1634,7 +1652,9 @@ which needs no arming and no authority check, any agent that can write
 koto sessions under `anchor-<review sid>` (those ids are readable under
 `<root>/.niwa/watch/`) can start up to 6 review turns a day that read
 its text; a planted question also sets `holds_due` and so keeps a
-finished autonomous worker's marker alive for up to its stamps' life.
+finished autonomous worker's marker alive for as long as the runner
+keeps listing the job, since the stamp is rewritten on every pass and a
+merged or tag condition has no horizon for a holder that is present.
 The guide says this. A further gap: the observer's `told` goes with the
 unstick state when a marker drops, so a `due-wake` entry the scheduled
 pass hasn't yet copied to `woken/` is lost if the marker drops for a
