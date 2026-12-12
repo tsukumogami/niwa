@@ -821,9 +821,8 @@ can create a branch in its own clone at the public head commit. When the
 real authoring instance still exists, that gives two matches and no
 coordinator. When it's gone, the worker's dispatcher becomes the single
 match and may decide. That coordinator already holds dispatch authority in
-the workspace, and the developer can still decide; the PRD's limitations
-accept that a coordinator match is a convenience, not a proof of
-authorship.
+the workspace, and the developer can still decide. The PRD's known
+limitations state this.
 
 ## Consequences
 

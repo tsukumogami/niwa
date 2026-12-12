@@ -555,6 +555,9 @@ review already sits.
   (R3).
 - A coordinator is eligible only when niwa's own dispatch records connect it
   to the session that authored the accepted document. Work authored outside
-  a niwa dispatch can be decided only by the developer.
+  a niwa dispatch can be decided only by the developer. The match is a
+  convenience, not a proof of authorship: a dispatched worker that puts a
+  branch at the same commit in its own clone, after the real authoring
+  instance is gone, can make its own dispatcher the eligible coordinator.
 - The criteria marked [live] rest on pre-release checks until a host where
   contained sessions run is available.
