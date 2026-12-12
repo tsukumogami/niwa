@@ -12,9 +12,9 @@ timer, writes its files, runs a first pass to prove it works and arms it.
 Status tells you what's installed and how the last pass went. Remove takes
 out everything install added.
 
-On Linux and WSL2 the timer is a systemd user timer when `systemctl --user`
-answers, and a marked block in your crontab otherwise. macOS isn't supported
-yet: install refuses there and writes nothing (see [macOS](#macos)).
+On macOS the timer is a launchd agent (see [macOS](#macos)). On Linux and
+WSL2 it is a systemd user timer when `systemctl --user` answers, and a marked
+block in your crontab otherwise.
 
 ## Install
 
@@ -81,7 +81,10 @@ digits of the workspace key.
 
 Running install again in a workspace that already has a schedule replaces
 it. The old one is disarmed first, install waits up to 60 seconds for a pass
-that is running, and then the new one goes in.
+that is running, and then the new one goes in. On launchd, where taking the
+old agent out would stop a running pass, install takes the pass lock first,
+boots the old agent out while holding it, and releases it before the new
+agent's first pass starts.
 
 ### Seeing everything first
 
@@ -125,8 +128,8 @@ remove <id>` that takes it out.
 
 `--json` prints one `niwa.watch.schedule.status/v1` object; its fields are
 in [program-results.md](program-results.md#niwawatchschedulestatusv1).
-Status reads local files, `crontab -l` and `systemctl --user show` only: it
-makes no network call and asks for no token.
+Status reads local files, `crontab -l`, `systemctl --user show` and
+`launchctl print` only: it makes no network call and asks for no token.
 
 ## The interval
 
@@ -166,17 +169,22 @@ waiting up to 60 seconds for that pass. With the lock held it deletes the
 unit files, `watch-schedule.json`, `watch.log`, `watch.log.1` and
 `watch-status.json`, each only when it is a regular file at the path the id
 and key name. `crontab.bak` is kept. Staged reviews and their instances are
-never touched.
+never touched. launchd has no way to stop an agent starting passes without
+also stopping the one running, so on macOS remove takes the lock first and
+boots the agent out only while holding it.
 
-If a pass still holds the lock after 60 seconds, remove names it, leaves the
-schedule disarmed and exits 1. Run it again once the pass ends.
+If a pass still holds the lock after 60 seconds, remove names it and exits
+1, leaving the schedule disarmed (systemd, cron) or still loaded (launchd).
+Run it again once the pass ends.
 
 `niwa destroy` of a whole workspace removes its schedule too, after you
 confirm and before anything is destroyed. When that removal fails, destroy
 stops and nothing is destroyed. With no install record, destroy looks only
-at the workspace's own systemd unit paths and never runs `crontab`; a cron
-block left without a record shows up in status as an orphan, and remove
-takes it out by its id.
+at the workspace's own unit paths (the systemd units and the launchd plist)
+and never runs `crontab`; a cron block left without a record shows up in
+status as an orphan, and remove takes it out by its id. When destroy can't
+work out your home directory, it prints one line saying it skipped the
+schedule removal and why, and carries on.
 
 ## What each driver writes and where its output goes
 
@@ -404,15 +412,56 @@ the pass lock while the schedule's are running.
 
 ## macOS
 
-<!-- The launchd driver's section goes here: what it writes under
-~/Library/LaunchAgents, where its output goes, and a row in "Where these
-checks last passed" naming the macOS version it last passed on. -->
-
-Not supported yet. On macOS, `niwa watch schedule install` refuses with
+On macOS the timer is a launchd user agent. Install writes one plist (mode
+0644):
 
 ```
-niwa watch schedule install: the launchd driver for macOS isn't available in this niwa yet; nothing was installed
+~/Library/LaunchAgents/dev.niwa.watch.<id>.plist
 ```
 
-and writes nothing. This section will describe the launchd driver once it
-ships.
+Its label is `dev.niwa.watch.<id>`. It runs `<niwa> watch --once
+--scheduled` with the workspace root as its working directory, every
+interval (`StartInterval`, in seconds), with the captured variables in
+`EnvironmentVariables`. A comment at its top names the workspace root and
+key. It sets no `KeepAlive`, so launchd never restarts a pass that ended.
+Every value in it is XML-escaped. `--dry-run` prints the plist, its path
+and the `launchctl` command install would run.
+
+Install creates `~/.niwa/w-<key>/watch.log` (mode 0600), writes the plist
+and runs `launchctl bootstrap gui/<uid>` on it. The plist sets `RunAtLoad`,
+so launchd itself starts the first pass the moment the agent loads, and the
+interval counts from there. That pass is the proof: install waits up to 90
+seconds for its outcome as on the other drivers. A pass that completes or
+waits for Claude Code leaves the agent loaded; one that fails boots the
+agent out and removes the plist and everything else install wrote.
+
+Output is appended to `~/.niwa/w-<key>/watch.log`. A scheduled pass that
+finds it over 1 MiB renames it to `watch.log.1`, as on cron.
+
+launchd runs the agent in your login session, where the Keychain that `gh`
+and Claude Code read is reachable, so passes run only while you're logged
+in. When the Mac sleeps through several intervals, launchd folds the missed
+firings into one pass on wake. It never starts a pass while the last one is
+still running.
+
+Status asks launchd whether the agent is loaded (`launchctl print
+gui/<uid>/dev.niwa.watch.<id>`) and shows it as armed while it is.
+
+### Checking that it works on macOS
+
+Run the checks from [Checking that it works](#checking-that-it-works) on a
+Mac with a niwa release that ships the launchd driver:
+
+1. With Claude Code open, run `niwa watch schedule install --every 2m` in a
+   workspace.
+2. Have your account requested as a reviewer on a pull request in one of
+   the workspace's repositories.
+3. Run nothing. Wait one interval.
+4. `niwa watch schedule status` shows a last pass that started after the
+   request, with `staged 1`.
+5. Between two passes, `pgrep -lx niwa` lists at most `niwa observe run`.
+6. Run `niwa watch schedule remove`.
+
+| Driver | Host | niwa release | Result |
+|---|---|---|---|
+| launchd | not run yet | not run yet | The checks haven't been run yet; the maintainer records the macOS version they last passed on after the release that ships the launchd driver |

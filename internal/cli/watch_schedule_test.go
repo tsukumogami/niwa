@@ -36,6 +36,10 @@ type schedFake struct {
 	cronFail bool
 	writes   int
 	ghOK     bool
+	// loaded is whether the fake launchd has the agent loaded; onLaunchctl
+	// runs before each launchctl call is answered.
+	loaded      bool
+	onLaunchctl func(c scheduler.Command)
 	// proof is the outcome the proof pass records; "" records none.
 	proof watch.PassOutcome
 	home  string
@@ -61,6 +65,28 @@ func (f *schedFake) Run(_ context.Context, c scheduler.Command) (scheduler.Resul
 			f.recordProof()
 		}
 		return scheduler.Result{}, nil
+	case c.Name == "launchctl" && len(c.Args) > 0:
+		if f.onLaunchctl != nil {
+			f.onLaunchctl(c)
+		}
+		switch c.Args[0] {
+		case "bootstrap":
+			// RunAtLoad: launchd starts the first pass at load.
+			f.loaded = true
+			f.recordProof()
+			return scheduler.Result{}, nil
+		case "bootout":
+			if !f.loaded {
+				return scheduler.Result{ExitCode: 3, Stderr: []byte("Boot-out failed: 3: No such process\n")}, nil
+			}
+			f.loaded = false
+			return scheduler.Result{}, nil
+		case "print":
+			if f.loaded {
+				return scheduler.Result{}, nil
+			}
+			return scheduler.Result{ExitCode: 113}, nil
+		}
 	case c.Name == "crontab" && strings.Join(c.Args, " ") == "-l":
 		if f.cronFail {
 			return scheduler.Result{ExitCode: 1, Stderr: []byte("crontab: permission denied\n")}, nil
@@ -210,21 +236,229 @@ func (e *schedTestEnv) keyDirFiles(t *testing.T) []string {
 	return out
 }
 
-func TestScheduleInstall_MacOSWritesNothing(t *testing.T) {
+func TestScheduleInstall_MacOSDryRunChangesNothing(t *testing.T) {
 	e := newScheduleTestEnv(t)
 	scheduleGOOS = "darwin"
-	_, _, err := runSchedule(t, runScheduleInstall)
-	if err == nil || !strings.Contains(err.Error(), "launchd driver") {
-		t.Fatalf("err %v, want the launchd refusal", err)
+	scheduleDryRun = true
+	out, _, err := runSchedule(t, runScheduleInstall)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(e.fake.calls) != 0 || len(e.fake.started) != 0 {
-		t.Errorf("ran %v", e.fake.calls)
+	id := scheduler.ID(scheduler.IDName("", e.root), scheduler.KeyFor(e.root))
+	plist := scheduler.LaunchdPlistPath(e.home, id)
+	for _, want := range []string{"Dry run", "driver: launchd", "Would write " + plist + " (mode 0644)", "<key>RunAtLoad</key>",
+		"launchctl bootstrap gui/" + fmt.Sprint(os.Getuid()) + " " + plist, scheduler.LogPath(e.home, scheduler.KeyFor(e.root))} {
+		if !strings.Contains(out, want) {
+			t.Errorf("dry run doesn't print %q:\n%s", want, out)
+		}
+	}
+	for _, c := range e.fake.calls {
+		if strings.HasPrefix(c, "launchctl") {
+			t.Errorf("dry run ran %s", c)
+		}
 	}
 	if files := e.keyDirFiles(t); len(files) != 0 {
 		t.Errorf("wrote %v", files)
 	}
-	if _, err := os.Stat(filepath.Join(e.home, ".config", "systemd")); err == nil {
-		t.Error("created the unit directory")
+	if _, err := os.Stat(filepath.Join(e.home, "Library")); err == nil {
+		t.Error("dry run created the agent directory")
+	}
+}
+
+// TestScheduleLaunchd_InstallStatusRemove runs install, status and remove on
+// the launchd driver against the fake launchctl.
+func TestScheduleLaunchd_InstallStatusRemove(t *testing.T) {
+	e := newScheduleTestEnv(t)
+	scheduleGOOS = "darwin"
+	e.fake.proof = watch.OutcomeOK
+	out, stderr, err := runSchedule(t, runScheduleInstall)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, stderr)
+	}
+	key := scheduler.KeyFor(e.root)
+	id := scheduler.ID(scheduler.IDName("", e.root), key)
+	log := scheduler.LogPath(e.home, key)
+	if !strings.Contains(out, "The first pass completed") || !strings.Contains(out, "Output: "+log) {
+		t.Errorf("output:\n%s", out)
+	}
+	if !e.fake.loaded {
+		t.Error("the agent isn't loaded after install")
+	}
+	plist, err := os.ReadFile(scheduler.LaunchdPlistPath(e.home, id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(plist), plantedToken) || strings.Contains(string(plist), plantedKey) {
+		t.Error("the plist carries a secret value")
+	}
+	if info, err := os.Stat(log); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("watch.log: %v", err)
+	}
+	rec, err := watch.LoadScheduleRecordForKey(e.home, key)
+	if err != nil || rec.Driver != watch.DriverLaunchd || len(rec.EnvValues) != 0 {
+		t.Errorf("record %+v %v", rec, err)
+	}
+
+	scheduleStatusJSON = true
+	out, _, err = runSchedule(t, runScheduleStatus)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc clidoc.WatchScheduleStatus
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if len(doc.Schedules) != 1 || len(doc.Orphans) != 0 {
+		t.Fatalf("doc %+v", doc)
+	}
+	if s := doc.Schedules[0]; s.Driver != "launchd" || !s.Installed || !s.Armed || s.Log != log {
+		t.Errorf("row %+v", s)
+	}
+	scheduleStatusJSON = false
+
+	e.fake.calls = nil
+	locked := false
+	e.fake.onLaunchctl = func(c scheduler.Command) {
+		if c.Args[0] == "bootout" {
+			locked = passLockHeld(t, e.home, e.root)
+		}
+	}
+	if _, stderr, err := runSchedule(t, runScheduleRemove); err != nil {
+		t.Fatalf("%v\n%s", err, stderr)
+	}
+	if !locked {
+		t.Error("remove booted the agent out without the pass lock")
+	}
+	if e.fake.loaded {
+		t.Error("the agent is still loaded after remove")
+	}
+	if _, err := os.Lstat(scheduler.LaunchdPlistPath(e.home, id)); !os.IsNotExist(err) {
+		t.Error("the plist survived remove")
+	}
+	for _, p := range scheduler.RecordFiles(e.home, key) {
+		if _, err := os.Lstat(p); !os.IsNotExist(err) {
+			t.Errorf("%s survived remove", p)
+		}
+	}
+}
+
+// passLockHeld reports whether something holds root's pass lock: a second
+// lock from this process fails on a held flock the way another process's
+// does.
+func passLockHeld(t *testing.T, home, root string) bool {
+	t.Helper()
+	release, err := watch.TakePassLock(home, root, os.Getpid(), time.Now())
+	if err != nil {
+		return true
+	}
+	release()
+	return false
+}
+
+// hookClock runs onSleep on every Sleep, so a test can end a pass while
+// install waits for the lock.
+type hookClock struct {
+	*schedClock
+	onSleep func()
+}
+
+func (c *hookClock) Sleep(d time.Duration) {
+	if c.onSleep != nil {
+		c.onSleep()
+	}
+	c.schedClock.Sleep(d)
+}
+
+// TestScheduleLaunchd_ReinstallOrder replaces a loaded agent while a pass
+// holds the lock: install waits for it, boots the old agent out with the
+// lock held, releases it, and only then bootstraps the new agent, whose
+// RunAtLoad proof pass then finds the lock free.
+func TestScheduleLaunchd_ReinstallOrder(t *testing.T) {
+	e := newScheduleTestEnv(t)
+	scheduleGOOS = "darwin"
+	if _, _, err := runSchedule(t, runScheduleInstall); err != nil {
+		t.Fatal(err)
+	}
+	release, err := watch.TakePassLock(e.home, e.root, 4242, time.Now())
+	if err != nil {
+		t.Skipf("no pass lock here: %v", err)
+	}
+	var events []string
+	clock := &hookClock{schedClock: e.fake.clock, onSleep: func() {
+		if release != nil {
+			release()
+			release = nil
+			events = append(events, "pass ended")
+		}
+	}}
+	scheduleClock = clock
+	t.Cleanup(func() {
+		if release != nil {
+			release()
+		}
+	})
+	e.fake.onLaunchctl = func(c scheduler.Command) {
+		switch c.Args[0] {
+		case "bootout", "bootstrap":
+			state := "free"
+			if passLockHeld(t, e.home, e.root) {
+				state = "held"
+			}
+			events = append(events, c.Args[0]+" lock "+state)
+		}
+	}
+	scheduleEvery = 10 * time.Minute
+	if _, stderr, err := runSchedule(t, runScheduleInstall); err != nil {
+		t.Fatalf("%v\n%s", err, stderr)
+	}
+	if got := strings.Join(events, ", "); got != "pass ended, bootout lock held, bootstrap lock free" {
+		t.Errorf("events %q", got)
+	}
+	if !e.fake.loaded {
+		t.Error("the new agent isn't loaded")
+	}
+	id := scheduler.ID(scheduler.IDName("", e.root), scheduler.KeyFor(e.root))
+	plist, _ := os.ReadFile(scheduler.LaunchdPlistPath(e.home, id))
+	if !strings.Contains(string(plist), "<integer>600</integer>") {
+		t.Errorf("plist after re-install:\n%s", plist)
+	}
+}
+
+func TestScheduleLaunchd_FailedProofBootsOut(t *testing.T) {
+	e := newScheduleTestEnv(t)
+	scheduleGOOS = "darwin"
+	e.fake.proof = watch.OutcomeFailed
+	_, _, err := runSchedule(t, runScheduleInstall)
+	if err == nil || !strings.Contains(err.Error(), "claude moved") {
+		t.Fatalf("err %v", err)
+	}
+	if e.fake.loaded {
+		t.Error("the agent is still loaded after a failed proof")
+	}
+	if files := e.keyDirFiles(t); len(files) != 0 {
+		t.Errorf("left %v", files)
+	}
+	agents, _ := os.ReadDir(filepath.Join(e.home, "Library", "LaunchAgents"))
+	if len(agents) != 0 {
+		t.Errorf("left agents %v", agents)
+	}
+}
+
+// TestScheduleLaunchd_LockTimeoutSaysStillLoaded: on launchd a remove whose
+// lock wait runs out leaves the agent loaded, and says so.
+func TestScheduleLaunchd_LockTimeoutSaysStillLoaded(t *testing.T) {
+	e := newScheduleTestEnv(t)
+	scheduleGOOS = "darwin"
+	if _, _, err := runSchedule(t, runScheduleInstall); err != nil {
+		t.Fatal(err)
+	}
+	holdPassLock(t, e.root, time.Now())
+	_, _, err := runSchedule(t, runScheduleRemove)
+	if err == nil || !strings.Contains(err.Error(), "still running") || !strings.Contains(err.Error(), "still loaded") {
+		t.Fatalf("err %v", err)
+	}
+	if !e.fake.loaded {
+		t.Error("remove booted the agent out without the lock")
 	}
 }
 
@@ -629,6 +863,46 @@ func TestScheduleRemove_OrphanUnit(t *testing.T) {
 	}
 	if _, err := os.Stat(scheduler.SystemdServicePath(e.home, id)); !os.IsNotExist(err) {
 		t.Error("the orphan unit survived")
+	}
+}
+
+// TestRemoveWorkspaceSchedule_LaunchdOrphan: destroy removes a launchd agent
+// this workspace left without a record, found by the plist path its id names.
+func TestRemoveWorkspaceSchedule_LaunchdOrphan(t *testing.T) {
+	e := newScheduleTestEnv(t)
+	scheduleGOOS = "darwin"
+	if _, _, err := runSchedule(t, runScheduleInstall); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(watch.ScheduleRecordPath(e.home, e.root)); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut strings.Builder
+	if err := removeWorkspaceSchedule(context.Background(), &out, &errOut, e.root); err != nil {
+		t.Fatalf("%v\n%s", err, errOut.String())
+	}
+	id := scheduler.ID(scheduler.IDName("", e.root), scheduler.KeyFor(e.root))
+	if _, err := os.Lstat(scheduler.LaunchdPlistPath(e.home, id)); !os.IsNotExist(err) {
+		t.Error("the orphan plist survived destroy")
+	}
+	if e.fake.loaded {
+		t.Error("the orphan agent is still loaded")
+	}
+}
+
+// TestRemoveWorkspaceSchedule_NoHome: destroy says it skipped the schedule
+// removal when the home directory can't be resolved, and carries on.
+func TestRemoveWorkspaceSchedule_NoHome(t *testing.T) {
+	e := newScheduleTestEnv(t)
+	prev := watchUserHomeDir
+	watchUserHomeDir = func() (string, error) { return "", errors.New("$HOME is not defined") }
+	t.Cleanup(func() { watchUserHomeDir = prev })
+	var out, errOut strings.Builder
+	if err := removeWorkspaceSchedule(context.Background(), &out, &errOut, e.root); err != nil {
+		t.Fatalf("err %v, want destroy to carry on", err)
+	}
+	if got := errOut.String(); strings.Count(got, "\n") != 1 || !strings.Contains(got, "skipped removing") || !strings.Contains(got, "$HOME is not defined") {
+		t.Errorf("stderr %q", got)
 	}
 }
 

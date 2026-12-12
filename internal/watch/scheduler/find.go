@@ -61,19 +61,36 @@ type Unit struct {
 	ID     string
 	Driver watch.ScheduleDriver
 	// Key is the key the unit names, when it names a valid one (cron's
-	// comment line); "" otherwise.
+	// comment line, the plist's comment); "" otherwise.
 	Key string
 	// Path is the unit file, or "crontab" for a block.
 	Path string
 }
 
 // FindUnits lists the niwa-named units on the host: systemd unit files named
-// niwa-watch-<id>.service or .timer in the user unit directory, and the
-// blocks in the user crontab when it can be read. One entry per id and
-// driver.
+// niwa-watch-<id>.service or .timer in the user unit directory, launchd
+// plists named dev.niwa.watch.<id>.plist in ~/Library/LaunchAgents, and the
+// blocks in the user crontab when it can be read. Only valid ids are listed,
+// one entry per id and driver.
 func FindUnits(ctx context.Context, home string, r Runner) []Unit {
 	var out []Unit
 	seen := map[string]bool{}
+	if entries, err := os.ReadDir(LaunchdAgentDir(home)); err == nil {
+		prefix := LaunchdLabel("")
+		for _, e := range entries {
+			name := e.Name()
+			if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, ".plist") {
+				continue
+			}
+			id := strings.TrimSuffix(strings.TrimPrefix(name, prefix), ".plist")
+			if !ValidID(id) || seen["launchd/"+id] {
+				continue
+			}
+			seen["launchd/"+id] = true
+			path := LaunchdPlistPath(home, id)
+			out = append(out, Unit{ID: id, Driver: watch.DriverLaunchd, Key: launchdPlistKey(path), Path: path})
+		}
+	}
 	if entries, err := os.ReadDir(SystemdUnitDir(home)); err == nil {
 		for _, e := range entries {
 			name := e.Name()
@@ -99,4 +116,30 @@ func FindUnits(ctx context.Context, home string, r Runner) []Unit {
 		}
 	}
 	return out
+}
+
+// FindUnitFiles lists the units for id that live in files, found by the
+// paths the id names without asking any scheduler: the systemd timer or
+// service and the launchd plist. A crontab block isn't a file and isn't
+// listed. It costs one lstat per path.
+func FindUnitFiles(home, id string) []Unit {
+	if !ValidID(id) {
+		return nil
+	}
+	var out []Unit
+	for _, p := range []string{SystemdTimerPath(home, id), SystemdServicePath(home, id)} {
+		if lexists(p) {
+			out = append(out, Unit{ID: id, Driver: watch.DriverSystemd, Path: p})
+			break
+		}
+	}
+	if p := LaunchdPlistPath(home, id); lexists(p) {
+		out = append(out, Unit{ID: id, Driver: watch.DriverLaunchd, Key: launchdPlistKey(p), Path: p})
+	}
+	return out
+}
+
+func lexists(p string) bool {
+	_, err := os.Lstat(p)
+	return err == nil
 }

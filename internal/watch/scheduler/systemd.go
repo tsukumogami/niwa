@@ -99,8 +99,13 @@ func (d Systemd) Render(spec Spec) (Rendered, error) {
 			d.systemctl("start", "--no-block", unit+".service"),
 			d.systemctl("enable", "--now", unit+".timer"),
 		},
-		LogHint: "journalctl --user -u " + unit + ".service",
+		LogHint: d.LogHint(spec),
 	}, nil
+}
+
+// LogHint implements Driver: the pass's output is in the journal.
+func (Systemd) LogHint(spec Spec) string {
+	return "journalctl --user -u " + SystemdUnitName(spec.ID) + ".service"
 }
 
 // Load implements Driver: the unit files at 0644, then daemon-reload. The

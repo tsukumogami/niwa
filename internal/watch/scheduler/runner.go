@@ -11,7 +11,7 @@ import (
 )
 
 // Command is one command a driver runs: systemctl, crontab, the cron proof's
-// env -i, and later launchctl. Every one goes through a Runner, so a test can
+// env -i, and launchctl. Every one goes through a Runner, so a test can
 // replace the runner with a fake and no test reaches the real scheduler.
 type Command struct {
 	Name string

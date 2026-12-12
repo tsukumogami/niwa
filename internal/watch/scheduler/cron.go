@@ -79,9 +79,12 @@ func (d Cron) Render(spec Spec) (Rendered, error) {
 			{Name: "crontab", Args: []string{"-"}},
 		},
 		LogPath: LogPath(spec.Home, spec.Key),
-		LogHint: LogPath(spec.Home, spec.Key),
+		LogHint: d.LogHint(spec),
 	}, nil
 }
+
+// LogHint implements Driver: the pass's output is appended to watch.log.
+func (Cron) LogHint(spec Spec) string { return LogPath(spec.Home, spec.Key) }
 
 // proofCommand runs the crontab line's own command the way cron starts it:
 // an empty environment with HOME, USER, LOGNAME and SHELL set, under
