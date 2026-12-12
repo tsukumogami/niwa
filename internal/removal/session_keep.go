@@ -1,0 +1,152 @@
+package removal
+
+import (
+	"sort"
+	"strconv"
+	"time"
+)
+
+// The keeps the hold check derives from what a unit's sessions record: a
+// session a person or a recorded choice made interactive, one that holds a
+// wait record, and one a person typed in recently are in use, so the unit
+// stays. A record that can't be read keeps too, so a read fault never lets a
+// unit go. The facts are read by the caller and arrive on Unit.Sessions;
+// every rule about which of them keep, and until when, is here.
+
+const (
+	// KeepReview is how long after a mode or a wait record was set a keep
+	// for it is shown due, so a person looks at it again. Past it the keep
+	// still keeps.
+	KeepReview = 14 * 24 * time.Hour
+	// ActivityWindow is how long after a person's last turn in a session
+	// that turn keeps the unit. The keep ends with the window, so a dated
+	// activity keep is never shown due; one with a time it can't trust (see
+	// activityKeeps and datedKeep) has no date and is due at once.
+	ActivityWindow = 72 * time.Hour
+	// futureSlack is how far past Now a recorded time may sit before it is
+	// read as untrustworthy rather than as clock skew.
+	futureSlack = 5 * time.Minute
+)
+
+// The mode words a session's facts carry, as niwa records them.
+const (
+	modeInteractive      = "interactive"
+	modeSetByNotRecorded = "not-recorded"
+)
+
+// SessionFacts is what the caller read about one session mapped to a unit.
+type SessionFacts struct {
+	// ID is the session id.
+	ID string
+	// Deleted is true when the session was deleted: a Claude Code session
+	// whose job entry is plainly gone. A deleted session's facts never keep.
+	// The caller must never set it for Codex, whose deletion niwa can't
+	// tell from idleness; this package trusts the flag as given.
+	Deleted bool
+	// Mode is the session's current mode.
+	Mode SessionMode
+	// Wait is the session's wait record.
+	Wait SessionWait
+	// Activity is when a person last typed in the session or answered one of
+	// its prompts. Zero when there was none or it isn't known.
+	Activity time.Time
+}
+
+// SessionMode is a session's current mode: its value, who set it and when.
+type SessionMode struct {
+	// Value is "interactive" or "auto".
+	Value string
+	// SetBy is "dispatch", "person", "agent" or "not-recorded".
+	SetBy string
+	// SetAt is when it was set: for "dispatch", the launch record's write
+	// time. Zero when it isn't known.
+	SetAt time.Time
+	// Unreadable is true when the record that holds the mode is there but
+	// can't be read. Value is then empty.
+	Unreadable bool
+}
+
+// SessionWait is a session's wait record: a session waiting on a person.
+type SessionWait struct {
+	// Present is true when the session holds a readable wait record.
+	Present bool
+	// Reason is the record's reason, scrubbed as niwa's readers scrub it.
+	Reason string
+	// SetAt is when the record was set. Zero when it isn't known.
+	SetAt time.Time
+	// Unreadable is true when a wait record is there but can't be read.
+	Unreadable bool
+}
+
+// sessionKeeps is the unit's keeps from its sessions' facts, by session id,
+// and for each session in the order mode, wait, activity, unreadable
+// records. A deleted session keeps nothing. A session whose mode is
+// interactive keeps the unit, unless nobody recorded the choice (set by
+// "not-recorded"); so does one holding a wait record, one a person was active
+// in within ActivityWindow, and one whose mode or wait record can't be read.
+func sessionKeeps(u Unit, p Policy) []Check {
+	sessions := append([]SessionFacts(nil), u.Sessions...)
+	sort.SliceStable(sessions, func(i, j int) bool { return sessions[i].ID < sessions[j].ID })
+	var keeps []Check
+	for _, s := range sessions {
+		if s.Deleted {
+			continue
+		}
+		held := "held by session " + s.ID + ": "
+		if m := s.Mode; m.Value == modeInteractive && m.SetBy != modeSetByNotRecorded {
+			keeps = append(keeps, datedKeep(held+"mode interactive, set by "+m.SetBy, m.SetAt, KeepReview, p.Now))
+		}
+		if w := s.Wait; w.Present {
+			keeps = append(keeps, datedKeep(held+"waiting on a person: "+strconv.Quote(w.Reason), w.SetAt, KeepReview, p.Now))
+		}
+		if a := s.Activity; activityKeeps(a, p.Now) {
+			keeps = append(keeps, datedKeep(held+"a person was active at "+a.UTC().Format(time.RFC3339), a, ActivityWindow, p.Now))
+		}
+		if s.Mode.Unreadable {
+			keeps = append(keeps, undatedKeep(held+"its mode record can't be read"))
+		}
+		if s.Wait.Unreadable {
+			keeps = append(keeps, undatedKeep(held+"its wait record can't be read"))
+		}
+	}
+	return keeps
+}
+
+// activityKeeps reports whether a person's activity at a keeps the unit at
+// now: while now is within ActivityWindow of it. A time more than
+// futureSlack past now keeps (datedKeep then gives it no date), so a
+// future-dated time is put in front of a person rather than trusted, and with
+// a zero now every activity keeps, since it would keep at some time.
+func activityKeeps(a, now time.Time) bool {
+	if a.IsZero() {
+		return false
+	}
+	return now.IsZero() || !now.After(a.Add(ActivityWindow))
+}
+
+// undatedKeep is a keep whose fact couldn't be read: there is no date to look
+// again, so it is due at once.
+func undatedKeep(evidence string) Check {
+	return Check{Evidence: evidence + "; no date to look again, due", Due: true}
+}
+
+// datedKeep is a keep whose fact was recorded at set, looked at again span
+// later. A set time that is zero, or more than futureSlack past now, can't
+// come from niwa's own writers, so it gives no date and the keep is due at
+// once, as is every keep when now is zero. The evidence says the same in
+// words.
+func datedKeep(evidence string, set time.Time, span time.Duration, now time.Time) Check {
+	c := Check{Evidence: evidence}
+	if set.IsZero() || now.IsZero() || set.After(now.Add(futureSlack)) {
+		c.Due = true
+		c.Evidence += "; no date to look again, due"
+		return c
+	}
+	c.Review = set.Add(span).UTC()
+	c.Due = now.After(c.Review)
+	c.Evidence += "; look again " + c.Review.Format(time.RFC3339)
+	if c.Due {
+		c.Evidence += ", due"
+	}
+	return c
+}

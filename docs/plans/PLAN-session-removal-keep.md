@@ -1,0 +1,140 @@
+---
+schema: plan/v2
+status: Active
+execution_mode: single-pr
+split_mode_source: none
+tracking_level: none
+upstream: docs/designs/DESIGN-session-removal-keep.md
+milestone: "Removal keeps sessions in use or waiting"
+step_count: 5
+---
+
+# PLAN: session-removal-keep
+
+## Status
+
+Active
+
+## Scope Summary
+
+Feed the session facts niwa#697 records (recorded mode, wait record, recent
+person activity) into niwa's single removal rule. A unit holding such a fact
+is kept by an ordinary hold that names its reason, carries a date to look
+again and shows in the preview, the pass and the cleanups. The facts are read
+in one place and only the hold check decides from them.
+
+## Decomposition Strategy
+
+Walking skeleton. Step 1 crosses every integration the design adds on one
+idle Codex unit whose session was made interactive at dispatch: the session
+mapping and launch record read by `unitSessionFacts`, the new `Unit.Sessions`
+field, the session keep inside `checkHold`, and the verdict and pass output.
+Later steps add the other facts and their dates, the cleanups, the paths that
+must ignore the facts with the guide, and the Claude-unit cases that wait on
+niwa#549's marked removal.
+
+## Steps
+
+### Step 1: An idle Codex unit made interactive at dispatch is kept with a reason and a look-again date
+
+**Goal**: A Codex unit idle past the 24-hour grace, whose launch record sets mode `interactive`, is kept by `niwa reap` instead of removed, and the keep names its session, its reason and the date niwa looks again. The step crosses the whole path from the recorded facts to the output: the session mapping and launch record feed `unitSessionFacts`, which fills `Unit.Sessions`, which `sessionKeeps` turns into a hold check inside `checkHold`, which shows up in the verdict text, the verdict JSON and the pass's kept-unit line. It runs on one Codex unit with one mapped session and no wait record or transcript, next to an identical unit with no facts.
+
+Confirmed against the code before building: `removal.Evaluate` has exactly two non-test callers, `takeUnit` (`internal/cli/pass_act.go`) and `keptByRule` (`internal/cli/rollback_rule.go`). `unitSessionFacts` builds its candidates with the existing `joinSessionCandidates` in `session_target.go`, which joins each mapping to its launch record and calls `newSessionCandidate`, then keeps the candidates whose mapping's instance path, canonicalized, is the unit's. A mapping carries no watch-review marker, so a review session is told per mapping from the watch staged records: a mapping whose session id or handle a staged record names is skipped, read once per call through `watch.ListStagedHandles` and `watch.LoadStagedRecord` (the store `namesWatchReview` reads), with a store that can't be read skipping nothing. `keptUnit` holds one `Check`, so the pass appends one `keptUnit` per keeping session hold rather than widening the type. The activity reason words `no-transcript`, `agent-unsupported` (`clidoc`), `beyond-read` and `ambiguous-claim` (`internal/activity`) are the ones `sessionActivity` returns.
+
+**Acceptance Criteria**:
+
+- [ ] `niwa reap --verdict-only` shows the interactive Codex unit as kept, with a reason that names its session id and reads "mode interactive, set by dispatch".
+- [ ] The kept reason carries a look-again date exactly 14 days after the launch record's write time, and does not say `due` while the clock is before that date.
+- [ ] `niwa reap --verdict-only --json` shows the same check with `review` as an RFC 3339 time (the launch record time plus 14 days) and a `due` field that is false, and the field names match what `docs/guides/program-results.md` describes for a check.
+- [ ] An otherwise identical Codex unit with no mode, wait record or transcript is shown removed by the preview, with no session keep in its verdict.
+- [ ] A real `niwa reap` at the same clock agrees with the preview: the interactive unit stays on disk and is reported on a kept-unit line carrying the session id, the reason and the look-again date, and the no-facts unit is removed from disk.
+- [ ] The preview writes nothing: a hash of every file under the workspace's `.niwa-launch/` and `.niwa/sessions/` trees and under `~/.niwa/` and each instance is the same before and after `niwa reap --verdict-only`. After a real pass, the kept unit's instance tree and the workspace's session records hash the same as before it; only the removed unit's tree is gone.
+- [ ] With the interactive unit's launch record changed so its mode is `auto`, the next preview shows that unit removed like the no-facts unit.
+
+**Check**: In a functional scenario (a new `@critical` Gherkin scenario beside the existing reap features, using the offline `localGitServer` helper), create two Codex units idle past the 24-hour grace. Give the first a session mapping and a launch record with `dispatch_mode` set to `interactive` and a fixed write time, and give the second neither. Run `niwa reap --verdict-only --json` and look for the first unit kept with its session id, "mode interactive, set by dispatch", `review` equal to the write time plus 14 days and `due` false, and the second unit removed. Run `niwa reap` and look for the first unit's directory still on disk, a kept-unit line with the same reason and date, and the second unit's directory gone. Compare file hashes taken before and after the preview to show nothing was written. Also run `go test ./internal/removal ./internal/cli` and `go vet ./...` and expect both to pass.
+
+**Dependencies**: None
+
+**Files**: `internal/removal/rule.go`, `internal/removal/hold.go`, `internal/removal/session_keep.go`, `internal/cli/removal_facts.go`, `internal/cli/pass_act.go`, `internal/cli/verdicts.go`, `internal/cli/pass.go`, `test/functional/features/`
+
+### Step 2: Wait records, recent person activity and unreadable facts keep too, each as its own dated reason
+
+**Goal**: Removal also keeps a unit whose session holds a wait record, whose person typed in it within the last 72 hours, or whose mode or wait record can't be read or is dated untrustworthily, each as its own reason with a look-again date and a due flag. A deleted Claude Code session's facts are skipped, a mode set by `not-recorded` and activity of `none` or unknown never keep, and a unit with two sessions lists both reasons ordered by session id.
+
+**Acceptance Criteria**:
+
+- [ ] A judged unit whose session holds a wait record is kept. The reason names the session id and the wait record's reason text, and the review date is the wait record's set time plus 14 days. With `Now` one minute before that date `due` is false, and with `Now` one minute after it the unit is still kept and `due` is true.
+- [ ] A judged unit whose last person-typed turn is one minute inside the 72-hour window is kept. The reason names the session id and the turn's time, and the review date is the turn time plus 72 hours. `due` is false.
+- [ ] A judged unit whose last person-typed turn is one minute outside the 72-hour window gets the same verdict as an otherwise identical unit with no mode record, no wait record and no transcript (removed where that unit is removed).
+- [ ] A unit whose activity reads `none`, `no-transcript`, `agent-unsupported`, `beyond-read` or `ambiguous-claim`, with no other fact, gets the baseline verdict (not kept for activity).
+- [ ] A unit whose mode is `interactive` set by `not-recorded`, with no other fact, gets the baseline verdict (not kept for its mode).
+- [ ] A unit whose mode record is a symlink, and one whose mode record holds malformed JSON, are each kept. The reason names the mode record, there is no review date, and `due` is true. A wait record that is a symlink, and one holding malformed JSON, do the same, with the reason naming the wait record.
+- [ ] A unit whose wait record, mode or activity time is more than five minutes after `Now` is kept with no review date and `due` true. A time four minutes after `Now` is not treated as future-dated.
+- [ ] A unit whose wait record or mode has a zero set time is kept with no review date and `due` true.
+- [ ] A verdict computed with a zero `Now` keeps for every fact that would keep at some time, and marks each of those keeps due.
+- [ ] A Claude unit whose only session is deleted (its job entry gone), with an interactive mode, a wait record and a person-typed turn inside the window, gets the baseline verdict. The same unit with a second, stopped session holding a wait record is kept, and the reason names only the second session.
+- [ ] A Codex unit whose rollout record is gone entirely, with a wait record, is kept for the wait record. Codex is never treated as deleted.
+- [ ] A unit with two sessions, one with no facts and one holding a wait record, is kept for the wait record only.
+- [ ] A unit with two sessions, one interactive and one holding a wait record, lists both reasons ordered by session id, each with its own review date. For one session holding a mode keep, a wait keep and an activity keep, the reasons come in the order mode, wait, activity, then unreadable records.
+- [ ] A functional scenario with a Codex unit idle past the 24-hour grace and a wait record shows `niwa reap --verdict-only` keeping it with the reason text and a review date. With the clock moved past 14 days from the wait record's set time, the preview shows the unit still kept with `due: true` in JSON and the word `due` in text, and exits 0. After the wait record is cleared, the next preview removes the unit.
+- [ ] The unit with a wait record, run through a real pass at the same clock as the preview, is kept with the same reason and review date the preview showed.
+
+**Check**: Run `go test ./internal/removal/ ./internal/cli/`. It passes the table tests, each with a fixed `Now`, covering every case above: wait record kept with its date and due flip, activity one minute inside and outside the window, none and unknown activity, `not-recorded`, symlinked and malformed records, set times four and six minutes after `Now`, zero set time, zero `Now`, deleted and Codex sessions, and two sessions in id order. Then run the functional scenario for the Codex unit with a wait record (`make test-functional-critical`, or the new scenario by name) and see the preview print the kept unit with the reason text, then `due: true` once the review date is past.
+
+**Dependencies**: Step 1
+
+**Files**: `internal/removal/session_keep.go`, `internal/removal/session_keep_test.go`, `internal/cli/removal_facts.go`, `internal/cli/removal_facts_test.go`, `test/functional/features/`
+
+### Step 3: Dispatch rollback and watch cleanups keep a unit for its session facts and report every hold
+
+**Goal**: The cleanups after a failed dispatch and a failed or discarded watch stage judge a unit with the same session facts and clock the pass uses, so a session that is in use keeps its instance there too. A cleanup whose facts can't be read in time keeps its unit and says why, and every session hold it keeps for gets its own line. A pass whose time budget runs out during the facts read leaves the unreached unit in place, and the backstop's verdict on an unmapped instance doesn't change.
+
+**Acceptance Criteria**:
+
+- [ ] `keptByRule` reads the unit's facts with `unitSessionFacts`, passing the workspace root, the instance path, the jobs root and one clock reading, and sets `Policy.Now` to that same reading. It ignores the session id its caller holds when finding sessions: a unit's sessions are every dispatch mapping naming its instance.
+- [ ] A failed dispatch's rollback on an instance whose mapped session holds a wait record keeps the instance, destroys nothing, and prints `niwa: kept <name>: hold check: held by session <id>: waiting on a person: "<reason>"; look again <date>`. The dispatch's error says the instance was kept.
+- [ ] A watch discard and a watch failed-stage rollback read facts through the same `keptByRule`. A review instance's own review-session mapping is skipped, so a wait record under the review session's id doesn't keep the review instance: the discard removes it as before. A dispatch mapping naming the same instance, whose session holds a wait record, keeps it with the hold line.
+- [ ] A cleanup that keeps a unit for two session holds (one session interactive, another holding a wait record) prints one kept line per hold, in session id order. A cleanup kept first for another check (a partial file) still prints that line first, followed by a line for each session hold.
+- [ ] For the same unit, facts and clock, `keptByRule` and the pass's `takeUnit` give the same hold checks: the same evidence, review date and due flag.
+- [ ] When `unitSessionFacts` reports that its read was cut short, `keptByRule` keeps the unit with the reason `its sessions' facts could not be read` and destroys nothing.
+- [ ] When the jobs root can't be resolved for a cleanup that names no session, the facts are still read and no session is read as deleted; a cleanup that names a session keeps its existing jobs-root refusal.
+- [ ] A pass whose deadline ends during the facts read leaves the unit in place: the pass removes nothing for it, and `niwa reap --verdict-only --json` lists it with `reached: false`.
+- [ ] The backstop's verdict on an unmapped instance is unchanged: an unmapped instance with a wait record for a session no mapping names is judged as before, since it has no sessions.
+
+**Check**: Run `go test ./internal/cli/ ./internal/removal/`. Rollback-rule tests cover the failed dispatch, the watch discard and the watch failed-stage rollback, each with a mapped session holding a fact; the two-hold and partial-file-then-hold line order; the cut-short read; the jobs-root case; and a comparison of `keptByRule` against `takeUnit` for one unit. Pass tests cover the deadline during the facts read and the backstop on an unmapped instance.
+
+**Dependencies**: Step 2
+
+**Files**: `internal/cli/rollback_rule.go`, `internal/cli/rollback_rule_test.go`, `internal/cli/pass_act.go`, `internal/cli/pass_test.go` (or the existing pass and backstop test files)
+
+### Step 4: Destroy and reset still remove a kept unit, and the guide explains the keeps
+
+**Goal**: Only the reap pass and the cleanups read a session's facts to keep a unit. A person's own `niwa destroy` and `niwa reset` remove an instance whatever its sessions' facts say. Which commands read the facts is fixed by a test, so a new caller has to be added on purpose. The transcript read stays bounded: a person's turn that lies beyond the read doesn't keep, and nothing a person typed reaches the keep's output. The ephemeral-session-instances guide says which facts keep a unit and how each keep reads.
+
+**Acceptance Criteria**:
+- [ ] `niwa destroy` removes an instance whose dispatched session has a wait record, an interactive mode record, and a person's turn an hour old. `niwa reset`'s check of the same instance passes with nothing to say, so the reset goes on to its next step. Neither prints a kept line.
+- [ ] A guard test in `internal/cli/removal_facts_test.go` lists every non-test function that calls `sessionModeFact`, `sessionHold`, `sessionActivity` or `buildSessionFacts`. It fails naming the file and function when a caller outside its allowlist appears. The allowlist is the removal facts read (`unitSessionFacts`) plus the existing `niwa sessions`, `niwa session facts`, observe, stop and resume readers, each with a one-line reason.
+- [ ] A Claude session whose transcript is longer than the activity read, with its only person's turn at the start (an hour old, before the read's window), gives no activity keep, and its unit is judged on its other checks.
+- [ ] A person's turn carrying a distinct marker string, recent enough to keep, keeps the unit in both the text preview and the JSON verdicts, and the marker appears in neither. The keep's reason carries only the turn's time.
+- [ ] `docs/guides/ephemeral-session-instances.md` has a section on what keeps a reaped unit for its sessions. It covers:
+  - the three facts and the unreadable-record keeps;
+  - the reason, look-again date and due wording, with an example line for each;
+  - that a deleted Claude session's facts don't keep;
+  - that a session with no recorded mode isn't kept for its mode;
+  - that destroy and reset ignore the keeps;
+  - how a person lets a waiting unit go (`niwa wait clear`).
+
+**Check**: Run `go test ./internal/cli/`. Tests cover an unforced destroy and a reset check of an instance whose session has every keeping fact, the guard over the fact readers' callers, a transcript longer than the read with its only person's turn at the start, and a marker string kept out of the text and JSON previews. Read the guide section against the keep wording in `internal/removal/session_keep.go`.
+
+**Dependencies**: Step 3
+
+**Files**: `internal/cli/removal_facts_test.go`, `internal/cli/destroy*_test.go` or a new `internal/cli/removal_keep_bypass_test.go`, `docs/guides/ephemeral-session-instances.md`, `test/functional/features/` if a scenario is needed
+
+### Step 5: The four stopped Claude units are judged as the PRD evidence describes
+
+Once niwa#549 marked removal lands, the interactive, waiting and recently typed Claude units are kept and the fourth removed, in both preview and pass, with three keeps listed.
+
+## Implementation Sequence
+
+The steps run in order, each on the one before. Step 5 also waits on
+niwa#549's marked removal reaching main.

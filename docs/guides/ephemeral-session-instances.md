@@ -348,6 +348,76 @@ a developer instance under its usual name, since that name lacks the dispatch
 form, but an instance renamed into that form is a backstop candidate once it's
 past the TTL.
 
+### What a session in use keeps
+
+A unit can still be in use when the session a removal acts on is gone.
+Another session that dispatch mapped to the same instance may be a worker
+made interactive at dispatch, may be waiting for its person, or may have
+taken a person's prompt an hour ago. A Codex session is never read as
+deleted. Before the reap removes a unit, the removal rule's hold check reads
+what niwa records about each session that dispatch mapped to the unit, and
+keeps the unit for any of these:
+
+- **Mode.** The session's mode is `interactive`. That's true whether
+  dispatch, a person or an agent set it. The keep is reviewed 14 days after
+  the mode was set. A session with no recorded mode (`not-recorded`) isn't
+  kept for its mode.
+- **Wait record.** The session holds a wait record (`niwa wait`). The keep
+  names the record's reason and is reviewed 14 days after the record was
+  set.
+- **A person's turn.** The session's transcript shows a person typed a
+  prompt or answered a permission prompt within the last 72 hours. This keep
+  ends with the window and is never shown due. The transcript read is
+  bounded: a person's turn earlier than the last 8 MiB of the transcript
+  isn't seen, unless a writing command saved a checkpoint the read reaches.
+- **A record niwa can't read.** A mode record or wait record that's there
+  but can't be read keeps the unit. That keep has no date and is due at
+  once.
+
+Each keep prints as its own line, after whatever check kept the unit first,
+one per session in session-id order:
+
+```
+niwa: kept test-ws-7: hold check: held by session 0a000000-0000-4000-8000-00000000000a: mode interactive, set by dispatch; look again 2026-12-26T12:00:00Z
+niwa: kept test-ws-7: hold check: held by session 0a000000-0000-4000-8000-00000000000a: waiting on a person: "needs the release token"; look again 2026-12-26T12:00:00Z
+niwa: kept test-ws-7: hold check: held by session 0a000000-0000-4000-8000-00000000000a: a person was active at 2026-12-12T11:00:00Z; look again 2026-12-15T11:00:00Z
+niwa: kept test-ws-7: hold check: held by session 0a000000-0000-4000-8000-00000000000a: its wait record can't be read; no date to look again, due
+```
+
+The look-again date is when a person should look at the keep again. Once it
+passes, the keep reads `due`: the text line ends `, due`, and the JSON
+check carries `"due": true` (see
+[program-results.md](program-results.md)):
+
+```
+niwa: kept test-ws-7: hold check: held by session 0a000000-0000-4000-8000-00000000000a: waiting on a person: "needs the release token"; look again 2026-12-26T12:00:00Z, due
+```
+
+A due keep still keeps. Nothing
+is removed until the fact that keeps it goes away. A keep whose recorded
+time niwa can't trust, because it's missing or more than five minutes in the
+future, has no date and is due at once.
+
+What doesn't keep:
+
+- A deleted Claude Code session's facts. Its job entry is gone, so nothing
+  of its own will act on the unit again. A Codex session is never read as
+  deleted, because niwa can't tell its deletion from idleness.
+- A `niwa watch` review session. It records no facts.
+- Text a person typed. The keep carries only the time of the turn, never
+  its words.
+
+The same keeps apply to the cleanup after a failed `niwa dispatch` and to a
+`niwa watch` stage that fails or is discarded. A cleanup whose facts read
+runs out of time keeps the unit with `its sessions' facts could not be
+read`. `niwa reap --verdict-only` shows each keep without removing anything.
+
+`niwa destroy` and `niwa reset` ignore these keeps. They are a person's
+direct request, and they remove or reset the instance whatever its
+sessions' facts say. To let the reap take a unit kept for a wait record,
+clear the record with `niwa wait clear --session <id>`. A unit kept for its
+mode goes once the session's mode changes or the session is deleted.
+
 ### Never reap a live instance, mapped or not
 
 Above the mapping-keyed rule sits a second, mapping-**independent** liveness
