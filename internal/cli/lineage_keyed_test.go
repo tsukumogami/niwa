@@ -79,6 +79,13 @@ func TestDispatchLineage_KeyBoundRootCallerIsKeyed(t *testing.T) {
 			if lineage.IsObserved(e.ParentSession.Source) || lineage.IsObserved(e.ParentDispatch.Source) {
 				t.Errorf("a keyed link reads as observed")
 			}
+			// The grant resolver finds the same dispatcher dispatch capped
+			// the child by: the keyed session's own dispatch, read from the
+			// real record and entry, so the child's current grant is still
+			// capped by it rather than falling back to its recorded grant.
+			if ids, ok := dispatchersOf(root, e, &rec); !ok || !reflect.DeepEqual(ids, []string{parentDispatchID}) {
+				t.Errorf("dispatchersOf = %v, %v; want [%s], true", ids, ok, parentDispatchID)
+			}
 		})
 	}
 }

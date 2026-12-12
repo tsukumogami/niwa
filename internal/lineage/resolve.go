@@ -37,8 +37,8 @@ var lowercaseUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 
 // Resolve applies the parent-session, parent-dispatch and principal source
 // rules, each in row order, first match wins. No outcome is a refusal: a
-// handed, mapped, unverified or absent link is recorded as such, and so is a
-// principal niwa couldn't vouch for.
+// handed, mapped, keyed, unverified or absent link is recorded as such, and
+// so is a principal niwa couldn't vouch for.
 func Resolve(in Inputs) (parentSession, parentDispatch Link, p Principal) {
 	parentSession, parentDispatch = resolveParentSession(in), resolveParentDispatch(in)
 	return parentSession, parentDispatch, resolvePrincipal(in, parentSession, parentDispatch)
@@ -50,8 +50,7 @@ func Resolve(in Inputs) (parentSession, parentDispatch Link, p Principal) {
 // parent dispatch link, the parent session link not contradicted by the
 // instance's mapping, and the parent's own principal. A keyed parent
 // dispatch is not observed, so it passes the principal down as handed.
-// Otherwise the declared
-// principal, or none. When a parent link has an id but its entry couldn't
+// Otherwise the declared principal, or none. When a parent link has an id but its entry couldn't
 // be used, or the caller was stripped of its session, the person should
 // have come from a parent, so the trust is handed. A principal with no name
 // has trust none, whichever row produced it: niwa observed nobody.
@@ -121,6 +120,11 @@ func resolveParentSession(in Inputs) Link {
 		return Link{Source: SourceStripped}
 	case !authority.ValidSessionID(id):
 		return Link{Source: SourceNone}
+	// Ahead of the --parent-from row on purpose: --parent-from chooses the
+	// parent dispatch, never the calling session, and at the root the key,
+	// not the variable, picked that session (callerCap caps by it with or
+	// without --parent-from). So the session link stays keyed while the
+	// anchored dispatch link is handed.
 	case keyBound(in):
 		return Link{ID: id, Source: SourceKeyed}
 	case in.ParentFromSet, !in.CwdInInstance, in.NewestMappedSession == "":
