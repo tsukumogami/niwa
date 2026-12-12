@@ -1,6 +1,9 @@
 ---
 schema: design/v1
 status: Planned
+absorbed:
+  - docs/briefs/BRIEF-watch-scheduling.md
+  - docs/prds/PRD-watch-scheduling.md
 problem: |
   `niwa watch --once` stages a review session for each pull request where the
   developer is the directly requested reviewer, but only when someone runs it.
@@ -43,6 +46,53 @@ rationale: |
 ## Status
 
 Planned
+
+Absorbed [BRIEF-watch-scheduling](docs/briefs/BRIEF-watch-scheduling.md); carried in Absorbed Brief.
+
+Absorbed [PRD-watch-scheduling](docs/prds/PRD-watch-scheduling.md); carried in Absorbed PRD.
+
+## Absorbed Brief
+
+This topic never had a brief of its own. It follows on from
+`docs/prds/PRD-niwa-watch-once-pr-review.md`, which shipped `niwa watch --once`
+as a stateless verb so that a scheduler could drive it, and left the scheduler
+out.
+
+The problem is that a review is only drafted and waiting when someone
+remembers to run the pass. The developer who asked to be reviewed on a pull
+request is the one affected: either they run `niwa watch --once` by hand, or
+they leave a shell loop running, which is the resident process niwa has said
+it won't keep. The outcome they should get is reviews staged on an interval
+with nothing of niwa's running between passes but the session watcher, and a
+schedule they can see, trust and take out without learning launchd or
+systemd.
+
+Out of scope from the start: what a pass selects and stages, how a review
+session is contained, the lineage and grant of the review launch, native
+Windows, and notifying the developer when a review is staged.
+
+## Absorbed PRD
+
+The topic's requirements are these, and the design below settles how each is
+met:
+
+- `niwa watch schedule install` sets up an OS timer (a launchd agent on macOS,
+  a systemd user timer on Linux, a marked crontab block where systemd isn't
+  usable) that runs the pass at `--every`, 5 minutes by default; `status`
+  shows whether it is on, when it last ran and how that went; `remove` takes
+  it out completely, and `niwa destroy` does the same for the workspace.
+- A scheduled pass refuses, contains and caps exactly as a hand-run pass does.
+- No credential is written into a unit file or crontab.
+- Two passes in one workspace never run at once; the second one skips.
+- A scheduled pass whose environment is broken exits without staging and
+  says why in the outcome record, and repeated failures reach the developer
+  as a notice the next time they run niwa in that workspace.
+- A missed interval loses nothing, because the next pass reads the current
+  review requests.
+
+Done means each of those is shown by a test that drives the scheduler through
+a fake runner, plus a dogfood check on each platform recorded in the guide
+after release.
 
 ## Context and Problem Statement
 
