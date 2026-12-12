@@ -447,7 +447,8 @@ type cloneJob struct {
 	borrow borrowChoice
 	// announce makes the worker send a started message before it clones,
 	// so the orchestrator can report the repository as started. Set only
-	// when a progress sink is.
+	// when a progress sink is. A repository whose host mirror was checked or
+	// seeded was already reported then, and its started message is dropped.
 	announce bool
 	// keepTarget records that targetDir was there before this run's clone.
 	// Every removal after a failed attempt then keeps the directory and
@@ -1980,7 +1981,8 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		var cloneErr error
 		for done := 0; done < total; done++ {
 			r := <-results
-			// A started message isn't a result: report it and read on.
+			// A started message isn't a result: report it, unless the
+			// mirror step already did, and read on.
 			for opts.progress != nil && r.started {
 				if cloneErr == nil {
 					repoStarted(r.name)
