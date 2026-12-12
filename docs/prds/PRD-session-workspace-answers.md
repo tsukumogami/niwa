@@ -78,6 +78,10 @@ approve or answer a dialog for anyone.
   share, I want to break the command (an error exit, a hang, an "I can't
   decide") and see the session left alone each time with the failure named, so
   that I know a broken command can't strand or push anyone's session.
+- As the person reading the watcher's record to learn why a session is still
+  standing, I want the decision line to name the question, the command and its
+  reason or failure, so that I know which tool to look at without reading
+  niwa's code.
 - As a workspace owner who never configures this, I want upgrading niwa to
   leave the watcher's decisions exactly as they were, so that I don't have to
   learn a feature I don't use.
@@ -86,10 +90,10 @@ approve or answer a dialog for anyone.
 
 ### Functional
 
-**R1. Three named questions.** niwa asks three questions about a dispatched
+**R1. Three named questions.** niwa has three questions about a dispatched
 session that a pass classes as standing on a permission prompt or a question
 dialog, and gives each a fixed name used in configuration, in requests and in
-the record:
+the record. When a command is asked is set by R10 alone.
 
 - `mode`: is the session in auto or interactive mode?
 - `leave-standing`: should the dialog it stands on be left standing, and if
@@ -107,58 +111,88 @@ being cleared.
 
 **R3. Nothing configured means no change.** With no question pointed at a
 command, every decision line, reason word, timing, limit and act is what niwa
-produces today, and niwa starts no process for any question.
+produces today, on armed and unarmed hosts alike, and niwa starts no process
+for any question.
 
-**R4. Pointing a question at a command.** A workspace's configuration can
-point each of the three questions, independently, at a command, with its own
-time limit. A workspace may configure one, two or all three.
+**R4. Pointing a question at a command.** The workspace configuration file
+(`.niwa/workspace.toml` at the workspace root, the file that already declares
+`[session.before_remove]`) can point each of the three questions,
+independently, at a command, with its own time limit. A workspace may
+configure one, two or all three; a question it doesn't configure keeps niwa's
+own answer and starts no process. A session is governed by the configuration
+of the workspace it was dispatched from, which the watcher already knows for
+every session it decides. A workspace with no configuration file has nothing
+configured; a file that exists but can't be read or parsed is a failure under
+R9 for every question of every session in that workspace.
 
-**R5. A command can only hold a session back or retire its own reason.** A
-command's answer is added to niwa's own; it never replaces it:
+**R5. The answers, and what each may do.** Each question has a closed set of
+answers. A command's answer is added to niwa's own; it never replaces it.
 
-- For `mode`, an answer of `interactive` leaves the session alone as
-  interactive mode does today. An answer of `auto` changes nothing: niwa's own
-  recorded mode still decides.
-- For `leave-standing`, an answer of `leave` with a reason leaves the dialog
-  standing. An answer that the dialog may go changes nothing: niwa's own wait
-  record still decides.
-- For `reason-gone`, an answer that the reason has gone retires only a reason
-  that a command gave. niwa's own wait record goes only when it is cleared.
+| Question | Answer | Effect |
+|----------|--------|--------|
+| `mode` | `interactive` | the session is left alone, as interactive mode is today |
+| `mode` | `auto` | nothing: niwa's own recorded mode still decides |
+| `leave-standing` | `leave`, with a reason | the dialog is left standing for that reason |
+| `leave-standing` | `go` | nothing: niwa's own answer still decides |
+| `reason-gone` | `gone` | the command's recorded reason is dropped |
+| `reason-gone` | `standing` | the recorded reason stays |
+| any | `undecided` | the command can't decide; read as a failure under R9 |
 
-No answer approves, denies or answers a dialog, and niwa passes nothing a
-command returns into the session.
+`reason-gone` retires only a reason a command gave; niwa's own wait record
+goes only when it is cleared. No answer approves, denies or answers a dialog,
+and niwa passes nothing a command returns into the session.
 
-**R6. A leave answer covers the dialog it was asked about.** A `leave-standing`
+**R6. What a request carries and an answer echoes.** Every request names the
+contract version, the question, the session (its session id and dispatch id),
+the workspace root and instance, and the dialog the session stands on: its
+kind (permission prompt or question dialog) and the identity of the call it
+waits on. A `reason-gone` request also carries the recorded reason and the
+command that gave it. Every answer echoes the session id and the dialog's call
+identity it was asked about. A request carries no transcript text, no tool
+input and no credential.
+
+**R7. A leave answer covers the dialog it was asked about.** A `leave-standing`
 answer of `leave` applies to the one dialog the session stood on when niwa
 asked. When the session later stands on a different dialog (for example, a
 permission prompt after its question dialog went), niwa asks about that dialog
 afresh and records no carry-over. Two dialogs of the same kind are different
 dialogs when they wait on different calls, even when no pass saw the session
-off a dialog between them.
+off a dialog between them. A recorded reason is dropped when the session
+leaves the dialog it was given for.
 
-**R7. Recorded reasons and their retirement.** When a dialog is left standing
+**R8. Recorded reasons and their retirement.** When a dialog is left standing
 because a command answered `leave`, niwa records the command's reason with the
 session's kept state, and the record survives an observer restart. On each
-later pass that finds the session on the same dialog, niwa asks `reason-gone`
-about that reason. When the answer is that the reason has gone, niwa drops it
-and the same pass carries on through the rest of the decision table, so a
-session with nothing else holding it is got moving on that pass. When
-`reason-gone` isn't pointed at a command, niwa's own answer for a command's
-reason is to ask `leave-standing` again: the reason has gone when the command
-no longer answers `leave`.
+later pass that finds the session on the same dialog and would otherwise get it
+moving, niwa asks `reason-gone` about that reason. Only an explicit `gone`
+drops it; `standing` and every failure keep it. When it is dropped, the same
+pass carries on through the rest of the decision table, so a session with
+nothing else holding it is got moving on that pass. When `reason-gone` isn't
+pointed at a command, niwa's own answer for a command's reason is to ask
+`leave-standing` again: the reason has gone only when that command answers
+`go`.
 
-**R8. Anything a command can't settle leaves the session alone.** A command
-that exits non-zero, runs past its time limit, can't be started, prints an
-answer niwa can't read, prints more than niwa accepts, answers for a session or
-dialog other than the one asked about, or answers that it can't decide, is read
-as "leave the session alone" for that pass. The same holds when the
-workspace's configuration can't be read. niwa counts no attempt for it, decides
-again on the next pass, and never reads such a failure as a reason having gone.
+**R9. Anything a command can't settle leaves the session alone.** Each of the
+following is read as "leave the session alone" for that pass, counts no
+attempt, is decided again on the next pass, and is never read as a reason
+having gone. Each has a reason word:
 
-**R9. One decision path.** niwa asks a command only for a session its own
-rows would otherwise get moving (an `act` or `would-act` with reason
-`nobody-there`); a session niwa already leaves standing for its own reason
-costs no command run. The answers feed the watcher's existing decision
+| What happened | Reason word |
+|---------------|-------------|
+| the command exits non-zero, or can't be started | `answer-failed` |
+| the command runs past its time limit, or the pass's budget can't fit it | `answer-timeout` |
+| the output isn't a readable answer, is over 64 KiB, or echoes another session or dialog | `answer-unreadable` |
+| the command answers `undecided` | `answer-undecided` |
+| the workspace configuration exists but can't be read or parsed | `answers-config-unreadable` |
+
+A session left standing by a command's `leave` or `interactive` answer, or by a
+recorded reason that hasn't gone, has the reason word `workspace-held`.
+
+**R10. One decision path.** niwa asks a command only for a session its own
+rows would otherwise get moving: an `act` or `would-act` with reason
+`nobody-there`. A session niwa already leaves standing for its own reason
+(`interactive`, `held`, a limit, `person-active`, `too-soon`, an unreadable
+fact) costs no command run. The answers feed the watcher's existing decision
 table and its existing act path; they add no second place where a session is
 decided. Every check that stands between a decision and an act today still
 runs, in the same order, whatever a command answered: the unreadable-fact rows,
@@ -169,88 +203,110 @@ stops the session and again before it wakes it, it asks the configured
 questions again too, and a hold or a failure there refuses the act as an
 unreadable fact does today.
 
-**R10. The record names the command.** A decision line for a session left
-standing because of a command's answer, or because of a command's failure,
-names the question, the command as configured, and either the command's reason
-or which failure happened (failed, timed out, unreadable answer, can't decide).
-New reason words are listed in the session-watcher guide's reason table beside
-today's.
+**R11. The record names the command.** A decision line whose reason is one of
+R9's words carries the question's name and the command exactly as configured,
+and either the command's reason (for `workspace-held`) or the failure's detail.
+The new reason words are rows in the decision-reason table the session-watcher
+guide renders from niwa's own table.
 
-**R11. A written contract.** niwa's documentation carries a contract for the
-three questions that a tool author can implement from alone: the questions'
-names, when each is asked, what niwa sends with each, the answers each accepts
-and what each means, how a command signals that it can't decide, the time
-limits, what counts as a failure, and the version of the contract a request
-carries.
+**R12. A written contract.** niwa's documentation carries a contract for the
+three questions that a tool author can implement from alone, without reference
+to niwa's source: the questions' names, when each is asked, what niwa sends
+with each, the answers each accepts and what each means, how a command signals
+that it can't decide, the time limits, what counts as a failure, the version a
+request carries, and a complete example command a reader can copy.
 
-**R12. Only the workspace's configuration points a question at a command.**
-An installed plugin can't declare an answering command. The setting lives
-beside the workspace's other session commands and carries the trust level of a
-command the workspace configuration installs.
+**R13. Only the workspace's configuration points a question at a command.**
+An installed plugin can't declare an answering command: niwa reads answering
+commands from the workspace configuration file named in R4 and from nowhere
+else. The command runs as `[session.before_remove]` runs: under `/bin/sh -c`
+from the workspace root, with a fixed environment plus the names the setting
+lists.
 
 ### Non-functional
 
-**R13. Bounded time.** Each command run is bounded by its time limit: 5
-seconds when none is set, and no more than 20 seconds when one is. One pass
-spends at most 30 seconds running answer commands across every session; a
-question that can't be asked before that budget runs out is read as a timed-out
-answer under R8, and that session is asked first on the next pass. On timeout
-niwa stops the whole command, not only its first process.
+**R14. Bounded time.** Each command run is bounded by its time limit: 5
+seconds when none is set; a set limit must be more than 0 and no more than 20
+seconds, and any other value is refused when the configuration loads, naming
+the setting. One pass spends at most 30 seconds running answer commands across
+every session: a command starts only when its whole time limit fits in what is
+left of the budget, and a question that can't start is read as `answer-timeout`.
+The sessions a pass skipped this way are asked first on the next pass, in the
+order they were skipped. On timeout niwa stops the whole command, every process
+it started, not only its first process.
 
-**R14. Bounded output.** niwa reads at most 64 KiB of a command's output and
-quotes at most 200 bytes of a reason or failure text on a decision line, with
-control characters and bidirectional overrides replaced, as the pre-removal
-command's quoting does.
+**R15. Bounded output.** niwa reads at most 64 KiB of a command's output. A
+reason or failure detail on a decision line is cut to 200 bytes, with control
+characters and bidirectional-override characters replaced, and quoted as data,
+the same rule `[session.before_remove]`'s reason follows.
 
-**R15. Stable across versions.** Every request carries a contract version. A
-later niwa may add fields to a request or accept new answers; it never changes
-what an existing answer means within the same version.
+**R16. Stable across versions.** Every request carries a contract version. A
+command's answer may carry fields niwa doesn't know, which niwa ignores; an
+answer word niwa doesn't know is unreadable. A later niwa may add fields to a
+request or accept new answers; it never changes what an existing answer means
+within the same version.
 
 ## Acceptance Criteria
 
-- [ ] In a workspace with no answer configuration, a reviewer repeats the
-  case the unstick work was built for (an auto worker whose task runs a
-  command the runner flags, left with nobody there past the dialog wait on an
-  armed host, as in PRD-session-unstick-dialog) and sees the worker
-  got moving, the flagged command not run, and one attempt recorded, exactly
-  as before this change.
-- [ ] In the same workspace, the reviewer repeats it with an interactive
-  session, with a session they typed in just before leaving, and with an auto
-  session holding a wait record for the question it asks, and sees each dialog
-  left standing with reason `interactive`, `person-active` and `held`
-  respectively, as before this change.
-- [ ] With no answer configuration, niwa starts no process for any question
-  during a pass (checked by the process listing or a test seam that counts
-  command starts).
-- [ ] A reviewer points `leave-standing` at a command that answers `leave`,
-  with a reason, for question dialogs and lets permission prompts go. An auto
-  session's question dialog, past the dialog wait, is left standing, and its
-  decision line names the question, the command and the reason.
-- [ ] After that question dialog goes, the same session stands on a
-  permission prompt; past the dialog wait it is got moving, and its decision
-  line carries no reason from the earlier dialog.
-- [ ] The reviewer makes the command exit non-zero, then hang past its time
-  limit, then answer that it can't decide. Each time the question dialog is
-  left standing, no attempt is counted, and the decision line names the
-  question, the command and which of the three failures happened.
-- [ ] A command that hangs is stopped at its time limit (5 seconds when none
-  is set), and no process it started is still running afterwards.
-- [ ] A command that prints an answer niwa can't read, or one for another
-  session, leaves the dialog standing with the failure named.
-- [ ] The reviewer points `reason-gone` at a command, has `leave-standing`
-  leave a question dialog standing with a reason, then has `reason-gone`
-  answer that the reason has gone; on the next pass the session is got moving
-  (on an armed host) or `would-act` is recorded (on an unarmed one).
+- [ ] With no answer configuration, niwa's existing decision tests and the
+  unstick replay (the case PRD-session-unstick-dialog was built for: an auto
+  worker whose task runs a command the runner flags, left with nobody there
+  past the dialog wait on an armed host) give the same decision lines,
+  outcomes and attempt counts as before this change, armed and unarmed.
+- [ ] In the same workspace, an interactive session, a session a person typed
+  in just before leaving, and an auto session holding a wait record for the
+  question it asks are each left standing with reason `interactive`,
+  `person-active` and `held` respectively, as before this change.
+- [ ] With no answer configuration, a test seam that counts command starts
+  reads zero across a pass over sessions on every kind of dialog.
+- [ ] With only `leave-standing` configured, no `mode` or `reason-gone`
+  process starts; with only `mode` configured, no `leave-standing` process
+  starts; each configured question runs under its own time limit.
+- [ ] A `leave-standing` command answers `leave`, with a reason, for question
+  dialogs and `go` for permission prompts. An auto session's question dialog,
+  past the dialog wait, is left standing with reason `workspace-held`, and its
+  decision line carries the question name, the command as configured and the
+  reason.
+- [ ] After that question dialog goes, the same session stands on a permission
+  prompt; past the dialog wait it is got moving, and its decision line carries
+  no reason from the earlier dialog.
+- [ ] Two permission prompts in a row waiting on different calls, with no pass
+  between them seeing the session off a dialog: a `leave` for the first one
+  doesn't hold the second.
+- [ ] A `leave-standing` command answering `go` gives exactly the decision niwa
+  gives with nothing configured.
+- [ ] The command exits non-zero, then hangs past its time limit, then answers
+  `undecided`. Each time the question dialog is left standing, no attempt is
+  counted, and the decision line carries reason `answer-failed`,
+  `answer-timeout` and `answer-undecided` respectively, with the question and
+  command.
+- [ ] A command that can't be started reads `answer-failed`; one that prints
+  more than 64 KiB, prints something that isn't an answer, or echoes another
+  session or another dialog's call reads `answer-unreadable`; a workspace
+  configuration file that can't be parsed reads `answers-config-unreadable`
+  for every session in that workspace.
+- [ ] A command that hangs is stopped at its time limit (5 seconds unset, or
+  the configured limit), and no process it started is still running
+  afterwards.
+- [ ] A time limit of 20 seconds is accepted; 0, a negative value and 21
+  seconds are each refused when the configuration loads, naming the setting.
+- [ ] `leave-standing` leaves a question dialog standing; on the next pass
+  `reason-gone` answers `gone`, and that same pass gets the session moving (on
+  an armed host) or records `would-act` (on an unarmed one).
+- [ ] A `reason-gone` command that answers `standing`, fails, hangs or answers
+  `undecided` keeps the recorded reason, and the dialog stays standing.
 - [ ] With `reason-gone` not configured, a dialog left standing by a
-  `leave-standing` command is got moving on the first pass after that command
-  stops answering `leave`.
+  `leave-standing` command is got moving on the first pass on which that
+  command answers `go`, and not on a pass where it fails.
 - [ ] A `mode` command answering `interactive` for a session niwa records as
-  auto leaves its dialog standing with the command named; a `mode` command
-  answering `auto` for a session niwa records as interactive leaves it standing
-  with reason `interactive`, as before.
-- [ ] A `reason-gone` command answering that the reason has gone, for a
-  session left standing by its wait record, leaves it standing with reason
-  `held` until the wait record is cleared.
+  auto leaves its dialog standing with reason `workspace-held` and the
+  question `mode` named.
+- [ ] For a session niwa leaves standing for its own reason (`interactive`,
+  `held`, `too-soon`, `person-active`, an attempt, daily or host limit), the
+  command-start seam reads zero: no configured command runs.
+- [ ] With every question configured to answer `auto`, `go` or `gone`, a
+  session past its attempt limit, inside the person-activity window, or on an
+  unarmed host gets the same decision niwa gives with nothing configured.
 - [ ] A command that answers `leave` at the act path's re-read just before the
   stop, or just before the wake, refuses the act; the session is not stopped
   (or not woken) and the decision line names the question and command.
@@ -259,20 +315,24 @@ what an existing answer means within the same version.
 - [ ] A dialog left standing by a command, with the observer stopped and
   started again before the next pass, is still left standing for the same
   recorded reason after the restart.
-- [ ] A reviewer who has not read niwa's code writes a trivial answering
-  command (for example a short shell script) from the written contract alone,
-  points a test workspace at it, and sees the decision line show the answer it
-  gave.
-- [ ] A Claude plugin installed in the workspace that ships its own answering
-  command has no effect on any decision.
-- [ ] A pass with more questions to ask than fit in the 30-second budget reads
-  the ones past the budget as timed out, the pass ends within the budget plus
-  the time its other reads take, and the next pass asks the skipped session
+- [ ] A reason of 300 bytes holding a control character and a bidirectional
+  override appears on the decision line cut to 200 bytes with both replaced.
+- [ ] Every request a test command receives carries the contract version, the
+  question, the session id, the dispatch id and the dialog's kind and call
+  identity; an answer with an extra unknown field is accepted; an answer word
+  outside R5's table reads `answer-unreadable`.
+- [ ] The guide's decision-reason table lists every reason word in R9, and the
+  test that checks the rendered table against niwa's own passes.
+- [ ] The contract's example command, copied verbatim from the guide into a
+  test workspace, is accepted and its answer shows on the decision line; a
+  reviewer who hasn't read niwa's code, given only the contract, writes a
+  command that answers `leave` and sees niwa accept it.
+- [ ] An installed plugin shipping a file that declares an answering command
+  causes no command start, and decisions match the no-configuration baseline.
+- [ ] With more configured questions due in a pass than fit its budget, total
+  command time in that pass is no more than 30 seconds, the questions that
+  couldn't start read `answer-timeout`, and the next pass asks those sessions
   first.
-- [ ] A session niwa leaves standing for its own reason (`too-soon`,
-  `person-active`, `interactive`, a limit) causes no command run.
-- [ ] A time limit above 20 seconds is refused when the configuration loads,
-  naming the setting.
 
 ## Out of Scope
 
@@ -316,16 +376,17 @@ an agent set with `niwa wait set`. The wait record keeps its own way out,
 niwa's own reads failed. A command failing is a workspace answer that didn't
 arrive, and the standing rule says it reads as "leave the session alone". Both
 leave the dialog standing and count no attempt; recording it as `leave` with a
-failure-naming reason keeps `cant-tell` meaning what it means today.
+reason word that names the failure keeps `cant-tell` meaning what it means
+today and tells the reader which command to look at.
 
 **When `reason-gone` isn't configured, niwa re-asks `leave-standing`.** The
 other default was "a command's reason never goes on its own", which would leave
 a dialog standing for its whole life once any command said `leave`. Re-asking
 gives a workspace that configures one command a working round trip.
 
-**Plugins can't declare answers.** The watcher runs these commands on every
-pass for every session on a dialog, possibly on a host that acts with nobody
-watching. A workspace's configuration is reviewed as a unit by its owner and
+**Plugins can't declare answers.** The watcher runs these commands unattended,
+for any session it would otherwise get moving, possibly on a host that acts
+with nobody watching. A workspace's configuration is reviewed as a unit by its owner and
 already installs commands at that trust level; a plugin is pulled in by name
 and its contents change with its releases. Since answers can only hold a
 session back, a plugin's command couldn't push a session forward, but a slow or
@@ -354,5 +415,6 @@ session niwa already leaves, so the runs would cost time and buy nothing.
 - A command that answers `leave` for every dialog holds every session in the
   workspace until it is fixed. That is the price of failing safe; the decision
   lines name the command, so it shows the first time it matters.
-- The questions are asked only of sessions the watcher already decides for:
-  dispatched sessions standing on a dialog.
+- A command is asked only about sessions the watcher would otherwise get
+  moving, so the record shows no command's view of a session niwa leaves
+  standing for its own reason.
