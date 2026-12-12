@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   A developer with scheduled watch passes gets review sessions staged every
   few minutes, and the staged cap is their only control. It bounds how many
@@ -21,7 +21,7 @@ upstream: docs/briefs/BRIEF-staging-controls.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
