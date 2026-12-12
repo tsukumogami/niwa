@@ -266,6 +266,20 @@ again before the stop and before the wake. Since the gate only ever subtracts
 acts, niwa's own rows, limits and authority check keep their meaning. With
 nothing configured, the gate is a pass-through that starts no process.
 
+### Implicit decisions
+
+Two choices in the text above could have gone another way. Both are recorded
+here under the `--auto` run.
+
+- **`mode` is asked before the hold questions.** It could have come last.
+  Asking it first means an interactive answer settles the session with one
+  run, and it matches the order of niwa's own rows, where `interactive`
+  comes before `held`.
+- **After `gone`, `leave-standing` isn't asked again on the same pass.** It
+  could have been. Asking again would let a `leave-standing` command that
+  still says `leave` re-hold the dialog at once, so `reason-gone` could never
+  release it. The PRD's next-pass check needs the release to stick.
+
 ## Solution Architecture
 
 ### Overview
@@ -279,7 +293,7 @@ state.
 ### Components
 
 - **`internal/config/session.go`**: `SessionAnswersConfig` with `Mode`,
-  `LeaveStanding` and `ReasonGone`, each a `SessionAnswerCommand{Command,
+  `LeaveStanding` and `ReasonGone`, each a `SessionAnswerCommand{Command, Path,
   Timeout, Env}`; validation in `validateSessionDeclaration`; deep copy in
   `internal/vault/resolve/deepcopy.go`.
 - **`internal/cli/workspace_command.go`** (new): `runWorkspaceCommand(ctx,
@@ -288,12 +302,19 @@ state.
 - **`internal/cli/answers.go`** (new): the gate.
   `answerGate.decide(m Marker, d Dialog, st UnstickState) AnswerVerdict`
   loads configuration through a per-pass cache, builds requests, runs
-  commands, parses answers, applies the rules below, writes or drops the
-  hold, and keeps the budget and the skip-first list.
+  commands, parses answers, applies the rules below, and keeps the budget and
+  the skip-first list. It never writes the kept state: its verdict says
+  whether to set or drop the hold, and the watcher applies that to the state
+  it already holds for the session, before the save it already makes, so no
+  second writer can race it.
 - **`internal/observe/watcher.go`**: `Config.Answers func(Marker, Dialog,
   UnstickState, time.Time) AnswerVerdict`, called in the dialog path after
-  `Decide` when the result is `act` or `would-act` with `nobody-there`. Also a
-  `PassStart`/`PassEnd` hook so the gate can reset its budget and cache.
+  `Decide` when the result is `act` or `would-act` with `nobody-there`, and
+  `Config.PassBegin func(time.Time)` and `Config.PassEnd func()`, called at
+  the start and end of `Pass` so the gate can reset its budget and cache. The
+  watcher builds the `Dialog{Kind, CallID, FirstSeen}` from the pass's
+  snapshot: the kind from the class, the call id from the first open call
+  `readPending` returned, the first-seen time from the kept state.
 - **`internal/observe/unstick_store.go`**: `CallID` and `AnswerHold` fields,
   with `onDialog` and `offDialog` handling them.
 - **`internal/observe/decide.go`**: the reason words `workspace-held`,
@@ -301,10 +322,17 @@ state.
   `answer-undecided` and `answers-config-unreadable`, each with a row in
   `decisionReasons`, which renders the guide's table.
 - **`internal/observe/record.go`**: `DecisionLine` gains `question`,
-  `command` and `detail` (all `omitempty`).
+  `command`, `detail` and `answers` (all `omitempty`). `answers` lists every
+  answer word the decision consulted, as `question=word` pairs, so a line
+  that acted because a command said `auto`, `go` or `gone` shows that too.
 - **`internal/cli/observe_unstick.go`**: the `check` closure calls the gate
   after `observeFactsRefusal` and turns a leave into a
-  `retaskHookRefusal{Reason, Detail}`.
+  `retaskHookRefusal{Reason, Detail, Question, Command}`; `settleAct` copies
+  the last two onto the decision line. `UnstickRequest` gains `CallID`, set
+  from the pass's `Dialog`, and the gate loads the session's kept state
+  read-only from the unstick store, so the hooks have what the pass had. The
+  act path never sets or drops a hold: a leave there refuses the act, and the
+  next pass records what the command says.
 - **`docs/guides/session-watcher.md`**: a "Workspace answers" section holding
   the contract and a copyable example command.
 
@@ -314,12 +342,14 @@ Configuration:
 
 ```toml
 [session.answers.leave_standing]
-command = "./tools/niwa-answer.sh"
+command = ".niwa/answers/engine.sh"   # keep the program outside every instance
 timeout = "5s"          # optional; >0 and <=20s
+path = "/usr/local/bin:/usr/bin:/bin" # optional; PATH for the run
 env = ["ENGINE_URL"]    # optional; names passed through
 ```
 
-Environment of every run: `PATH`, `HOME`, the listed names, and
+Environment of every run: `PATH` (from the setting's `path`, or the fixed
+default), `HOME` (from the user database), the listed names, and
 `NIWA_ANSWER_CONTRACT=1`, `NIWA_QUESTION`, `NIWA_SESSION_ID` and
 `NIWA_DISPATCH_ID`. The working directory is the workspace root.
 
@@ -358,7 +388,13 @@ output over 64 KiB, or anything that isn't one JSON object reads as
 `answer-unreadable`.
 
 Gate verdict: `AnswerVerdict{Leave bool; Reason DecisionReason; Question,
-Command, Detail string}`.
+Command, Detail string; SetHold *AnswerHold; DropHold bool}`.
+
+A command that can't be started reads `answer-failed`, as a non-zero exit
+does. A run the pass budget can't fit reads `answer-timeout`, with the detail
+`pass budget spent` so the line tells it apart from a real timeout. When the
+dialog's call couldn't be read, the request's `call_id` is the empty string
+and the answer must echo the empty string.
 
 ### Data Flow
 
@@ -386,7 +422,10 @@ Command, Detail string}`.
    through the existing actor.
 7. In the act, `PreStop` and then `PreDeliver` run the armed check, the
    authority check and `observeFactsRefusal`, then call the gate again (steps
-   2 to 5). A leave refuses the act with the reason word.
+   2 to 5, read-only). A leave refuses the act with the reason word. The pass
+   runs here count against the same pass budget, and all the runs in one act
+   share at most 20 s of it. A run that can't fit reads `answer-timeout` and
+   refuses the act.
 8. When the budget can't fit a run, that run reads `answer-timeout` and the
    session goes onto the skip-first list for the next pass.
 
@@ -451,36 +490,40 @@ and reason-gone on the next pass.
 Deliverables:
 - `docs/guides/session-watcher.md`, `test/functional/features/`
 
-### Implicit decisions
-
-Two choices in the text above could have gone another way. Both are recorded
-here under the `--auto` run.
-
-- **`mode` is asked before the hold questions.** It could have come last.
-  Asking it first means an interactive answer settles the session with one
-  run, and it matches the order of niwa's own rows, where `interactive`
-  comes before `held`.
-- **After `gone`, `leave-standing` isn't asked again on the same pass.** It
-  could have been. Asking again would let a `leave-standing` command that
-  still says `leave` re-hold the dialog at once, so `reason-gone` could never
-  release it. The PRD's next-pass check needs the release to stick.
-
 ## Security Considerations
 
 **What an answer can do.** Whatever a command answers, the gate can only turn
 an act into a leave, or release a hold a command recorded earlier. A hostile
-or broken command can therefore hold every session in the workspace, which
-shows on the decision lines as `workspace-held` or a failure word with the
-command named. At worst it matches what niwa does with nothing configured. It
-can't get a session moving that niwa alone would leave, and niwa's authority
-check still runs before every act.
+or broken command can therefore hold every session in the workspace, for as
+long as it stays configured, which shows on the decision lines as
+`workspace-held` or a failure word with the command named. That is a denial
+of the unstick feature, not an escalation: it can't get a session moving that
+niwa alone would leave, and niwa's authority check still runs before every
+act.
 
 **Who chooses what runs.** The observer runs the configured command as the
 person, unattended, outside any agent's sandbox. The command comes only from
 `.niwa/workspace.toml`, which is already on the list of files the
 ephemeral-session guide tells owners to deny agents, and which already
-installs `[session.before_remove]` at the same trust. Plugins can't declare
-answering commands, so a plugin release can't change what runs.
+installs `[session.before_remove]` at the same trust. The file is the
+snapshot `niwa apply` materializes from the workspace's config sources and
+overlay, so a change pushed to a config source or overlay repository takes
+effect at the next apply, and from then on runs on every pass rather than once
+per removal. Overlays may declare answers, as they may declare
+`before_remove`; whoever can push to a workspace's config sources already
+chooses what niwa runs. Plugins can't declare answering commands, so a plugin
+release can't change what runs.
+
+**The environment a command gets.** The observer can be started by any niwa
+command, including one a dispatched agent runs, so its own environment isn't
+trusted to choose what runs. The runner sets `PATH` to the value the setting
+gives in its optional `path` key, or to `/usr/local/bin:/usr/bin:/bin` when
+there's none, and `HOME` from the user database rather than the environment.
+The command string and `PATH` therefore both come from the workspace file. The
+names the setting lists in `env` are passed through from the observer's
+environment; the guide says their values may come from whatever started the
+observer, so a command must treat them as data and never let them pick the
+program it runs.
 
 **An agent-writable program.** If the program a command runs lives where a
 dispatched agent can write, such as a script in a repo inside an instance, the
@@ -490,6 +533,12 @@ instance: under the workspace root's `.niwa/`, or on the person's own `PATH`.
 The ephemeral-session guide's deny list gains "the program a configured
 answer command runs". niwa can't check where a `sh -c` command's program
 lives, so this stays a residual risk that the documentation carries.
+
+**Secrets in the record.** A decision line carries the command as configured
+and a failure's last stderr line, and the decision log is kept thirty days.
+The detail passes through the same evidence scrubber `before_remove` uses
+before it's cut and quoted. The guide tells owners never to put a credential
+in the command string and to pass one through `env` instead.
 
 **Untrusted output.** At most 64 KiB of stdout is read, and it must parse as
 one JSON object with a closed answer word. Anything else is
@@ -507,9 +556,21 @@ four `NIWA_` values and only the names the setting lists. Values travel in the
 environment, never on a command line.
 
 **Resource use.** Each run is capped at its limit, 20 s at most, and killed
-with its whole process group. A pass spends at most 30 s on answer commands.
-The re-reads in the act path add at most two runs to the time retask holds the
-instance lock, and only for a session about to be acted on.
+with its whole process group. A pass spends at most 30 s on answer commands,
+the act path's re-reads included, so answer commands can't stretch a pass by
+more than that whatever happens. The re-reads add at most 20 s to the time
+retask holds the instance lock, and only for a session about to be acted on.
+The skip-first list keeps one slow workspace from starving the others across
+passes. A child that leaves the process group (with `setsid`, say) escapes the
+kill; that's a residual risk the guide names, as it does for `before_remove`.
+
+**Hold lifetime.** A hold has no time limit by design: the command that set it
+releases it. It's dropped when the session leaves the dialog or the dialog's
+call changes, and also when neither `reason_gone` nor `leave_standing` is
+configured any more, so removing a command releases what it held. When a
+dialog's call can't be read, the hold is tied to the dialog's class and
+first-seen time, as niwa's own identity is today, and a `gone` can only release
+that one.
 
 ## Consequences
 
@@ -524,8 +585,8 @@ instance lock, and only for a session about to be acted on.
 
 ### Negative
 
-- A command runs inside the act path's hooks while retask holds the instance
-  lock, adding up to two runs' time to how long the lock is held.
+- Commands run inside the act path's hooks while retask holds the instance
+  lock, adding up to the 20 s act budget to how long the lock is held.
 - A workspace with a slow command gets fewer sessions asked per pass, and
   sessions wait longer to move.
 - Dialog identity now depends on the transcript's call id. A dialog whose call
@@ -535,9 +596,9 @@ instance lock, and only for a session about to be acted on.
 
 ### Mitigations
 
-- Re-reads use the same per-run limit (at most 20 s), and the budget doesn't
-  apply to them. The lock is held at most 40 s longer, only on an armed host,
-  and only for a session about to be acted on.
+- The act path's re-reads take at most 20 s from the pass budget across both
+  hooks, so the lock is held at most 20 s longer, only on an armed host, and
+  only for a session about to be acted on.
 - The skip-first list keeps a session from being starved across passes.
 - The fallback identity is the one niwa uses today, so the coarser case is no
   worse than now.
