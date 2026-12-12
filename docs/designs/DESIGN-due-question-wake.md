@@ -709,7 +709,8 @@ matched by the exact time it appended, so a refusal that repeats every
 pass (a settings digest that no longer matches) never reaches
 `HostActs`; the order is the one in data flow step 4. The pass writes the session's file under
 #740's per-session lock, `unstick/<sid>.lock` (added by this work with
-#740's path and semantics if #740 hasn't landed first, so review wakes
+#740's path and the semantics asked of #740, a try-lock held once per
+session per pass, if #740 hasn't landed first, so review wakes
 don't wait on #740), and `host.json` under a
 host lock, `unstick/host.lock`, which this work adds; it checks the
 limits and appends to `acts` inside one hold of both locks and holds
@@ -1323,13 +1324,19 @@ func Keep(now time.Time, class Class, keptSince time.Time, dueActOwed bool, f Ke
 // act holds: for a session whose slot is held it keeps due_last_decision
 // and due_last_reason in memory and persists them once the slot drains,
 // and writes due_kept_since only in decide's one write, skipping a held
-// session. startAct takes the session lock with a try-lock: a lock held
-// by a hand-run retask or resume skips that session for the pass with
-// act-pending, so a long retask never stalls the observer. Writes the
-// pass makes while it holds the session lock (startAct's InFlight
-// write, the drain, due_kept_since) reuse that hold; none takes a
-// second descriptor or a second try-lock. startAct releases both locks
-// before enqueue; the actor's observerDueWake then
+// session. The one place the pass takes the session lock: the watcher,
+// once per session per pass, with a try-lock through the helper, which
+// returns a hold value; it takes it before it settles that session's
+// drained outcome and before it decides. A lock held by a hand-run
+// retask or resume skips that session for the pass with act-pending (a
+// drained outcome is put back with actor.retain and no line is
+// written), so a long retask never stalls the observer. Every pass
+// write for that session (the drain, startAct's InFlight write,
+// due_kept_since) runs under that hold; none takes a second descriptor
+// or a second try-lock. settleActs therefore moves from before the
+// per-session loop (watcher.go:404 on main) into it. startAct takes only
+// host.lock under the session hold and releases both before enqueue;
+// the actor's observerDueWake then
 // takes the session lock again with a try-lock and holds it for the
 // retask run, and a lock taken in between by a hand-run command ends the
 // act with leave/act-pending, notices kept, so the one actor never waits.
