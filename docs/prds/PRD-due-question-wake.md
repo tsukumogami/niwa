@@ -247,7 +247,9 @@ pass:
 - it holds a hold-for-person record;
 - the runner's daemon isn't running;
 - for a dispatched session only, the observer isn't allowed to act on this
-  host.
+  host;
+- the session was already woken for due questions 3 times in the last 24
+  hours, which bounds how often a session can schedule its own wake.
 
 The list is closed. The scheduled pass checks it for a review session and
 the observer checks it for a dispatched session, and the reason shows in
@@ -430,6 +432,10 @@ it. The first four criteria are the feature's evidence, one each.
   person started by hand, and one held by a session in another workspace,
   each come due. A pass in this workspace wakes neither and leaves no due
   notice for either.
+- [ ] **AC27 (daily wake cap).** A session woken for due questions 3 times
+  within 24 hours has a fourth question come due. That wake is deferred
+  with the reason naming the cap, and is delivered on the first pass after
+  24 hours have passed since the earliest of the three.
 - [ ] **AC22 (koto absent or too old).** On a host without koto, and on a
   host with a koto release that can't record due conditions, a scheduled
   pass completes with the outcome it has today and its status records that
@@ -469,8 +475,13 @@ it. The first four criteria are the feature's evidence, one each.
   only for a session whose process is still alive and idle, as AC2 states.
 - **A crash can lose a wake.** Because a wake is recorded before it's
   delivered (R11), a pass killed between the two never delivers that wake.
-  The record shows the wake as started and not confirmed, so a person can
+  The record shows the wake as started and not confirmed, and the pass's
+  status counts it on every pass until its question closes, so a person can
   see it, but nothing retries it.
+- **A due question is a reminder, not a release.** A woken run gets its
+  question back to look at again; a question that needs an answer, such as
+  an approval, still needs one, so a session can't free itself from a gate
+  by giving the question a short due time.
 - **Up to one interval late.** A question is woken on the first pass after
   it comes due, so a time condition can fire up to one scheduled interval
   late, plus the observer's interval for a dispatched session.
