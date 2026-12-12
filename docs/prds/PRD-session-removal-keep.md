@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   niwa records each dispatched session's mode, wait record and last person
   activity, but the one removal rule every niwa removal goes through reads none
@@ -23,7 +23,7 @@ absorbed:
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-session-removal-keep](docs/briefs/BRIEF-session-removal-keep.md); carried in Absorbed Brief.
 
