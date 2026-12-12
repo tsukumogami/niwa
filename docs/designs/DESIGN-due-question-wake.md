@@ -142,8 +142,10 @@ Key assumptions:
 - A review session's koto sessions record their origin under the same
   `anchor-<agent session id>` that dispatched sessions use, or the review
   launch can set it the way dispatch does.
-- `koto decisions open --format v1` prints subject fields, so a new field
-  shows with no listing change of its own.
+- `koto decisions open --format v1` prints subject fields, so the new
+  `due` field shows with no listing change of its own. The listing must
+  also print each question's raise time, which niwa orders the cap by;
+  Phase 1 adds it if the listing doesn't print it today.
 
 #### Chosen: An optional `due` subject field in a closed grammar
 
@@ -657,7 +659,9 @@ GitHub reads for due conditions don't follow redirects: a 3xx answer is
 Two caps bound what a session can schedule for itself. The due step
 evaluates at most 10 questions with a due condition per session (oldest
 raised first, by koto's raise time; the
-rest report `over-cap`), and a session is woken for due questions at most
+rest report `over-cap`), counted after dropping questions that already
+have a `woken/` record, so woken questions still open never crowd out
+newer ones, and a session is woken for due questions at most
 3 times in any 24 hours; a further wake waits with the deferral reason
 `daily-cap`. The count comes from the per-session ledger
 `due/wakes/<sid>.json`: one entry per wake, however many questions it
@@ -737,7 +741,10 @@ and the deferral words in the closed set under Phase 2b.
 The field and the event come first because every later phase reads them.
 
 Deliverables:
-- `due` optional field on the escalate subject, grammar and refusals.
+- `due` optional field on the escalate subject, grammar and refusals,
+  including a `time` value more than 90 days after the recording time,
+  refused as malformed.
+- Each question's raise time printed by `koto decisions open --format v1`.
 - `came_due` lifecycle kind, recordable by a session other than the
   question's raiser (as `moot` is), and refused as a duplicate on a
   question that already has one; both shown by `koto decisions open` and

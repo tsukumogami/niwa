@@ -184,8 +184,10 @@ decision id, written `<session>/<decision id>`.
 
 **R6. Evaluated on the scheduled pass.** The scheduled `niwa watch --once`
 pass evaluates due conditions, for questions held by the review sessions it
-staged in that workspace and by the dispatched sessions whose watched
-markers name that workspace. A time condition is read from the clock, and
+staged in that workspace, by the dispatched sessions whose watched
+markers name that workspace, and by dispatched sessions an earlier pass
+found holding a question with a due condition whose marker has since
+been dropped. A time condition is read from the clock, and
 a merged or tag condition with the GitHub token the pass already uses; no
 new credential is configured.
 
@@ -253,6 +255,7 @@ or anything else a session or a third party wrote.
 **R14. Deferred, not dropped.** A wake waits for a later pass, and is not
 recorded as delivered, when any of these holds for the session at that
 pass:
+- a fact needed for any check below can't be read;
 - a person typed in it within the last 30 minutes;
 - it is standing on a permission prompt or a question dialog;
 - a turn or a background task is still running in it;
@@ -324,7 +327,8 @@ review staging with the outcome it would have had without the due step.
 Two scheduled passes never run the due step at the same time in one
 workspace: the pass lock that already serializes passes covers it. A pass
 evaluates at most 10 questions with a due condition per session, oldest
-raised first; the
+raised first, not counting questions it has already woken the session
+for; the
 rest wait for a later pass and the status counts them as over the cap. A
 workspace can turn the due step off in its configuration, and the status
 then records it as disabled.
