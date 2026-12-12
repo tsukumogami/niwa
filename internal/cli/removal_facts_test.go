@@ -2,6 +2,9 @@ package cli
 
 import (
 	"context"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"strings"
@@ -211,6 +214,71 @@ func TestRemovalActivityKeepsOnlyAKnownTime(t *testing.T) {
 	} {
 		if got := removalActivity(a); !got.IsZero() {
 			t.Errorf("%+v: %v; want zero", a, got)
+		}
+	}
+}
+
+// factReaderCallers is every function outside the readers themselves that
+// may call a session fact reader, and why. Only unitSessionFacts feeds the
+// removal rule; every other caller shows or uses the facts without removing
+// anything. A new caller has to be added here on purpose, which is the point:
+// destroy and reset must never start reading the facts that keep a unit.
+var factReaderCallers = map[string]string{
+	"removal_facts.go:unitSessionFacts":     "the removal rule's facts for the pass and the cleanups",
+	"session_facts.go:buildSessionFacts":    "the facts document niwa session facts prints",
+	"session_facts.go:sessionFactsCommand":  "niwa session facts",
+	"sessions_cmd.go:listWorkspaceSessions": "niwa sessions rows",
+	"observe.go:observerFacts":              "the observer's per-session record",
+	"stop.go:stopCommand":                   "niwa stop reports a wait record it leaves in place",
+	"resume.go:runResume":                   "niwa resume reports a wait record",
+}
+
+var factReaders = map[string]bool{
+	"sessionModeFact":   true,
+	"sessionHold":       true,
+	"sessionActivity":   true,
+	"buildSessionFacts": true,
+}
+
+// Every non-test function in the package that calls a session fact reader
+// is on the list above, and every entry on the list still calls one.
+func TestSessionFactReadersHaveOnlyKnownCallers(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	seen := map[string]bool{}
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				id, ok := n.(*ast.Ident)
+				if !ok || !factReaders[id.Name] || id.Name == fn.Name.Name {
+					return true
+				}
+				key := name + ":" + fn.Name.Name
+				if _, ok := factReaderCallers[key]; !ok {
+					t.Errorf("%s uses %s, a session fact reader, and isn't on factReaderCallers; destroy and reset must never read the facts that keep a unit", key, id.Name)
+				}
+				seen[key] = true
+				return true
+			})
+		}
+	}
+	for key := range factReaderCallers {
+		if !seen[key] {
+			t.Errorf("factReaderCallers lists %s, which no longer calls a session fact reader", key)
 		}
 	}
 }
