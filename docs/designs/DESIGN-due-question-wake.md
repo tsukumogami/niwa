@@ -1565,7 +1565,7 @@ Deliverables:
   session's own anchor (and watch learns the id only after launch). The
   scheduled pass execs no koto for it, so no unpinned koto from `PATH`
   runs on the timer; the only koto the pass runs is the pinned one
-  Phase 3 checks. If the start hook turns out not to create the anchor,
+  Phase 4 checks. If the start hook turns out not to create the anchor,
   the review half of this design comes back for review.
 
 ### Phase 2b: Deferral facts shared with the observer
