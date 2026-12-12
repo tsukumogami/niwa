@@ -1226,7 +1226,7 @@ func CheckLimits(now time.Time, in LimitInput) (DecisionReason, bool)
 // authority-unreadable) without startAct ever counting a host act.
 func DecideDue(now time.Time, class Class, d DueDeferralInput, st UnstickState,
     limits LimitInput, notices []string, owner *OwnerAnswer, auth AuthorityAnswer,
-    orphanActs bool, armed bool) DueDecision
+    orphanActs bool, canAct bool) DueDecision // canAct as main's: armed, not latched, actor wired
 type DueDecision struct {
     Decision Decision        // act | would-act | leave | cant-tell
     Reason   DecisionReason
