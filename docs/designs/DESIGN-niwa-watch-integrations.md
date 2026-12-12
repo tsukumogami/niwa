@@ -210,9 +210,13 @@ one GraphQL query that returns the entries (name and blob oid) of
 `docs/briefs`, `docs/prds`, `docs/designs`, `docs/designs/current` and
 `docs/plans` at the new tip. That covers both the watched documents and the
 next-stage check (R4). For each watched document whose blob oid changed, one
-more GraphQL query returns its text, capped at 64 KiB, and the last commit
-that touched the path with its associated merged pull request's head ref and
-head oid (Decision 4 uses these). A scanner reads the frontmatter block (a
+more GraphQL query returns its text, capped at 64 KiB, and the path's
+history between the previous pass's tip and the new tip (at most two
+commits), each with its associated merged pull request's head ref and head
+oid. Decision 4 uses these only when exactly one commit in that range
+touched the path, so the pull request is the one that made the change the
+pass observed; with two or more, as when a later edit landed in the same
+window, no coordinator is named and only the developer may decide. A scanner reads the frontmatter block (a
 first line of `---` up to the next `---`) and takes the first top-level
 `status:` value, trimmed and unquoted. Anything else is unparseable and
 reported, never staged (R2). Per document, the state keeps the last observed
@@ -229,6 +233,17 @@ entry on every pass, from its stored state, so a document deferred by the
 cap or whose launch failed is staged on a later pass even though the
 repository's tip and the document's blob oid no longer change. That retry
 costs no forge call, which keeps R22's counts as they are.
+
+Before launching, the source writes the entry as `launching` with the
+handle it minted. A pass that finds a `launching` entry whose handle has a
+staged record commits it as `staged` and launches nothing; one with no
+staged record plans it again. So a pass that dies between the launch and
+the commit never leads to a second session for the same acceptance.
+
+A new acceptance of a document whose earlier draft is still live or
+undecided stays `pending`: the source plans it as deferred, reported as
+waiting on the earlier draft, until that draft is decided or cleaned up,
+and then stages it. The state holds one handle per document at a time.
 
 #### Alternatives Considered
 
@@ -274,9 +289,8 @@ survives instance removal. `niwa watch decide` checks the caller first. It
 then stops the session for good and refuses on any sign of tampering (a
 symlink, a hard link, or a file type other than a regular file). Next it
 copies the session directories into a fresh `decided/` store, so no koto
-verb that records runs against a store the session could write; the only
-koto call on `live/` is the read-only `koto status` of the waiting check,
-made before the stop in the fixed environment. There it records a
+verb runs against a store the session could write. Even the waiting check
+runs `koto status` on a snapshot of `live/`, never on `live/` itself. There it records a
 decision (`--by person:<name>`, the developer's koto person name or the coordinator's session, the outcome
 `accepted` or `discarded`, repository, path, commit, with the authority in
 the reason) and
@@ -440,7 +454,9 @@ decide` command.
   pull-request freshness check for document records.
 - **Coordinator lookup (internal/watch/coordinator.go).** Decision 4 against
   the launch store and authority records. A clone may have been written by a
-  session, so the lookup never runs git there: it reads the branch's ref
+  session, so the lookup never runs git there. It first checks the
+  forge-supplied head ref against git's ref-name rules and refuses one with
+  `..`, a leading `/` or `-`, or a control character. It reads the branch's ref
   file and `packed-refs` directly, opening each without following links,
   and compares the oid. It walks only launch records of dispatched
   sessions; instances that `niwa watch` staged, review or document, are
@@ -464,9 +480,13 @@ decide` command.
   2. Print the repository, path and commit from niwa's own staged record,
      never from the store.
   3. Refuse `not-waiting` unless the session is waiting (below). The check
-     runs `koto status`, which is read-only and runs no gate, against
-     `live/` in the same fixed environment as step 7, so a premature decide
-     leaves a draft that's still being written running.
+     copies `live/` into a scratch snapshot with the same rules as step 6
+     (no links followed, regular files only, 4096 files or 64 MiB), then
+     runs `koto status`, which is read-only and runs no gate, on the
+     snapshot in the same fixed environment as step 7, with a 10-second
+     timeout. koto never touches `live/`, and a premature decide leaves a
+     draft that's still being written running. The snapshot is removed
+     afterwards.
   4. Stop the session and confirm no process remains that has its working
      directory or any open file inside the instance or `live/`, killing the
      session's whole process group first; when that can't be confirmed,
@@ -608,8 +628,8 @@ decide, each testable on its own.
 - Check that koto reads a session directory copied into a fresh store and
   can record a decision and an answer there.
 - Check that none of the koto verbs decide runs (`decisions record`,
-  `decisions answer`, `session` pinning, and the `status` read decide's
-  waiting check runs on `live/`) evaluates a gate or runs a
+  `decisions answer`, `session` pinning, and the `status` read of the
+  waiting check's snapshot) evaluates a gate or runs a
   command named in the copied session's template: plant a command gate in a
   copied session and confirm it never runs. Decide never runs `koto next`,
   `init`, `rewind` or `cancel` on the copy.

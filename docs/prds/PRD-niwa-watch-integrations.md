@@ -147,7 +147,9 @@ threw it away and no later pass stages the same acceptance again.
   pull request's head branch and head commit against the clones of the
   sessions its launch records name (a branch of that name whose tip is that
   commit); exactly one match is required, and none or several finds no
-  authoring session. The coordinator recorded as that session's dispatcher
+  authoring session. The pull request is the one behind the only commit
+  that changed the document since the previous pass; when two or more did,
+  there's no authoring session. The coordinator recorded as that session's dispatcher
   is the eligible coordinator.
 - **Handle.** The identifier niwa mints for a staged draft when it stages
   it and prints in that pass's output. `niwa watch decide` takes it. It's
@@ -156,6 +158,10 @@ threw it away and no later pass stages the same acceptance again.
   a watched document: the default branch's tip at the pass that observed
   the acceptance. The prompt, the staged record and the decision record all
   carry this one commit.
+- **Developer.** The person the watcher runs for, acting from a process
+  niwa didn't launch: a terminal, or a chat no dispatch started. A session
+  niwa dispatched acts as a session, never as the developer, even when the
+  developer started it.
 - **Decider.** The party that answers the acceptance question: the developer
   the work was staged for, or the eligible coordinator (R18).
 - **Authority.** The basis a decider acted on, recorded as one of two
