@@ -212,11 +212,15 @@ one GraphQL query that returns the entries (name and blob oid) of
 next-stage check (R4). For each watched document whose blob oid changed, one
 more GraphQL query returns its text, capped at 64 KiB, and the path's
 history between the previous pass's tip and the new tip (at most two
-commits), each with its associated merged pull request's head ref and head
+commits; GraphQL history can't stop at a commit, so the query asks for the
+two newest commits touching the path and counts those newer than the
+previous tip, which over-counts rather than under-counts), each with its associated merged pull request's head ref and head
 oid. Decision 4 uses these only when exactly one commit in that range
 touched the path, so the pull request is the one that made the change the
 pass observed; with two or more, as when a later edit landed in the same
-window, no coordinator is named and only the developer may decide. A scanner reads the frontmatter block (a
+window, no coordinator is named and only the developer may decide. A
+repository with no previous tip is on its baseline pass, which stages
+nothing, so the case never reaches the lookup. A scanner reads the frontmatter block (a
 first line of `---` up to the next `---`) and takes the first top-level
 `status:` value, trimmed and unquoted. Anything else is unparseable and
 reported, never staged (R2). Per document, the state keeps the last observed
@@ -443,9 +447,10 @@ decide` command.
 - **Frontmatter scanner (internal/watch/frontmatter.go).** Reads only the
   `status:` value from a bounded byte slice. It never evaluates anything.
 - **GitHub GraphQL calls (internal/github/docs.go).** Two queries: the
-  directory listing at a commit, and a document read that returns the text,
-  the last commit touching the path, and the associated merged pull
-  request's head ref and oid.
+  directory listing at a commit, and a document read that returns the text
+  and the path's history as Decision 2 describes: up to two commits that
+  touched the path since the previous pass's tip, each with its associated
+  merged pull request's head ref and oid.
 - **Document staging (internal/cli/watch_documents.go).** Provisions the
   instance and writes the root share and review settings exactly as
   `stageReview` does. It checks the installed koto's version against the
@@ -761,7 +766,8 @@ denies for Write and Edit. The key koto signs an answer with stays in
 the developer's koto home and is never placed in `live/`; Phase 0 confirms
 where koto reads it and that the session can't. As a further line, the
 tamper check refuses (`store-tampered`) a copied store that already holds
-an answer, reversal or settlement for the waiting question, so an answer
+a decision record, or an answer, reversal or settlement for the waiting
+question, so an answer
 the session wrote for itself, signed or not, is never carried into
 `decided/`.
 
@@ -809,7 +815,7 @@ signing key. Decide's koto run on session-written state is safe only if
 its recording verbs never evaluate gates, which Phase 0 also checks. With
 the OS sandbox off, containment and self-approval protection are gone, so
 staging refuses to stage a document session on a host whose sandbox isn't
-active. Hard links into `live/` aren't
+active, whatever the `watch_sandbox` posture, as R16 states. Hard links into `live/` aren't
 verified on macOS, so `required` isn't claimed there until they are.
 
 **Residual risk, accepted.** A forged coordinator match needs writes to the

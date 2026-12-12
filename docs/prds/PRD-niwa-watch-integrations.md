@@ -262,7 +262,10 @@ threw it away and no later pass stages the same acceptance again.
   containment a staged review gets under the same `watch_sandbox` posture:
   web fetch and network egress are denied, writes outside its own instance
   are denied, tool-server calls are denied, and under `required` the pass
-  refuses to stage on a host without the OS sandbox. The workflow state the
+  refuses to stage on a host without the OS sandbox. A document session
+  goes further: it's never staged on a host without the OS sandbox,
+  whatever the posture, because the sandbox is what keeps it from deciding
+  its own draft. The workflow state the
   session writes to keep its place, its decision record included, goes
   only to a location containment allows for that session and that removing
   the instance doesn't remove. The workflow reaches its acceptance question
@@ -289,8 +292,9 @@ threw it away and no later pass stages the same acceptance again.
   the workspace's pass lock for more than 60 seconds: the command exits
   non-zero with a refusal and records no decision. A refusal that comes
   after the command has stopped the staged session (it found tampering, or
-  couldn't confirm the stop or copy the session's state) leaves the draft as
-  one closed without an answer (R21).
+  couldn't copy the session's state) leaves the draft as one closed without
+  an answer (R21). A refusal because the stop couldn't be confirmed leaves
+  the session as it is, and the draft stays staged and undecided.
 - **R19. The record.** Every decision on a staged draft is recorded with the
   decider, the authority (one of the two values under Terms), the outcome
   (`accepted` or `discarded`), the document decided on (repository, path,
