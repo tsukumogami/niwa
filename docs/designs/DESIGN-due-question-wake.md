@@ -372,13 +372,16 @@ and owner ask: `DueNotices(m Marker) ([]string, error)` returns the
 validated identities of the marker's session's notices (running the
 store's trust check, so an untrusted store is an error the observer
 records as `store-untrusted`), and `DueKeepFacts(m Marker)
-(observe.KeepFacts, error)` returns the `covered/` stamp's `checked_at`
-and `holds_due`; on an error or an untrusted store it keeps nothing, and
+(observe.KeepFacts, error)` returns the `KeepFacts` struct under Key
+Interfaces (whether a due path runs, the `covered/` stamp's presence,
+`checked_at` and `holds_due`, and the three-way job reading); on an error
+or an untrusted store it keeps nothing, and
 the session drops as on main. `observe` sees identities, times, booleans and the
 three-way job reading (`jobstate.Presence`, from a package that imports
 only the standard library), never a due file. A
 nil function means no due path, so the observer builds and runs as today
-until Issue 12 wires them.
+until Issues 12 and 13 wire them (`DueNotices` in Issue 12,
+`DueKeepFacts` in Issue 13).
 
 **The observer's per-question record.** For a dispatched session the
 record is #786's, on the session's unstick state
@@ -458,7 +461,8 @@ the `covered/` stamp (through `DueKeepFacts`):
 - A `finished` session is kept (left out of the drop list, marker and
   unstick state kept) when its stamp has `checked_at` after
   `due_kept_since` and within the last 24 hours, `holds_due: true`, and
-  the runner still lists it (the three-way job reading is `present`).
+  the runner still lists it (the three-way job reading is `present`, or
+  `unknown` with a fresh stamp, as the last bullet says).
 - With no stamp written since `due_kept_since`, the session is kept for
   at most 24 hours from `due_kept_since`, the time the scheduled pass
   gets to stamp it, but only where a scheduled due step is running:
@@ -1442,7 +1446,7 @@ scheduled pass and the observer's due path, so they are fixed here:
 | `ran.json` | `schema: "niwa.due.ran/v1"`, `at` (RFC 3339 UTC); rewritten by every due step ending `complete` or `timeout`, read by `DueKeepFacts` |
 | `cursor.json` | `schema: "niwa.due.cursor/v1"`, `after` (a session id, checked with `workspace.ValidSessionID` when read and used only as a comparison key, never in a path) |
 | `watch-status.json`, `due` object | `ended` (`complete`, `timeout`, `koto-error`, `koto-absent`, `koto-too-old`, `store-untrusted` or `disabled`); counts `due`, `woken`, `notices_left`, `unreadable`, `cant_be_met`, `holder_gone`, `lost`, `over_cap`; `deferred` (an object from reason word to count); `items` (a list of `{question, outcome, reason}` naming each question the pass reported; `outcome` is one of `woken`, `notice-left`, `deferred`, `refused`, `waiting`, `unreadable`, `cant-be-met`, `holder-gone`, `lost` or `over-cap`) |
-| observer record, due decision | an ordinary `DecisionLine` (`internal/observe/record.go`): `kind: "decision"`, `session` (the bare session id; `parseRecordLine` drops a decision line without `decision` or with a session that isn't a bare name), `decision` (`act`, `would-act`, `leave` or `cant-tell`), `reason` (`due-question` on `act` and `would-act`; the deferral, limit or re-check word on `leave`; the unreadable word, `outcome-lost` or retask's state word on `cant-tell`), `attempts`, `outcome` (`delivered` or retask's state word, on the line that drains an act), and the identities in the `identities` field #786 adds. No other field is added |
+| observer record, due decision | an ordinary `DecisionLine` (`internal/observe/record.go`): `kind: "decision"`, `session` (the bare session id; `parseRecordLine` drops a decision line without `decision` or with a session that isn't a bare name), `decision` (`act`, `would-act`, `leave` or `cant-tell`), `reason` (`due-question` on `act` and `would-act`; the deferral, limit or re-check word on `leave`; the unreadable word, `outcome-lost` or retask's state word on `cant-tell`), `attempts`, `outcome` (`delivered` or retask's state word, on the line that drains an act), and the identities in the `identities` field #786 adds. The existing `class` field carries the pass class, as on main's decision lines, and the drained line carries `actor` as today. No other field is added |
 
 `cant_be_met` and `holder_gone` count questions newly reported on that
 pass, the ones that got a `reported/` record; a question already reported
@@ -1818,8 +1822,9 @@ session's worktree path, which holds an agent-chosen slug; the core takes
 it from validated worktree lifecycle records, with control characters
 excluded, and prints it both shell-quoted and raw in its prose sentence,
 as it does on every retask. A session can fill another session's `told`
-to its 64-identity cap by planting questions under its anchor (about 11
-days at 6 wakes a day), after which due wakes for that session stop with
+to its 64-identity cap by planting questions under its anchor (about 7
+wakes of up to 10 identities each, a little over a day at 6 wakes a day),
+after which due wakes for that session stop with
 `told-full`; that is a lasting denial of the due wake for that session,
 accepted here as #786's cap. The due path
 supplies no question, pull request or tag text and no koto session name,
@@ -2042,8 +2047,10 @@ record as `outcome-lost`, so either is visible without a coordinator.
   show as due in its own reads, but the observer no longer wakes it.
 - The observer stays alive while a finished dispatched session the
   runner still lists holds a question not yet due, which can be days on
-  some hosts; a merged or tag condition has no horizon, so this lasts as
-  long as the question stays open. A gone session doesn't hold the
+  some hosts; a merged or tag condition has no horizon, but the keep
+  lasts only while the runner lists the job, and the removal keep
+  (niwa#777) reaps a finished holder within days, after which the
+  question is named `holder-gone`. A gone session doesn't hold the
   observer, and the pass stops reading it 90 days after the question was
   raised.
 - A wake can be late by up to one scheduled interval, plus one observer
