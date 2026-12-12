@@ -229,12 +229,12 @@ Key assumptions:
 
 #### Chosen: A `niwa watch schedule` command group; the unit runs the ordinary scheduled pass
 
-`niwa watch schedule install [--every <duration>] [--dry-run] [--force] [--allow-uncontained]` runs
-inside a workspace. It writes the unit for the host's driver, records what it
-wrote in `~/.niwa/w-<key>/watch-schedule.json` (the workspace's existing host
+`niwa watch schedule install [--every <duration>] [--dry-run] [--allow-uncontained] [--allow-endpoints]` runs
+inside a workspace. It records the schedule in
+`~/.niwa/w-<key>/watch-schedule.json` (the workspace's existing host
 directory under `internal/hostdir`; `w-<key>` throughout this document is the
-value `hostdir.WorkspaceKey` returns, which already starts with `w-`), and
-proves the setup by running a first real pass in the environment the unit
+value `hostdir.WorkspaceKey` returns, which already starts with `w-`), writes
+and loads the unit for the host's driver, and proves the setup by running a first real pass in the environment the unit
 gives it before the interval starts counting. The unit runs
 `<niwa> watch --once --scheduled` with the workspace root as its working
 directory: the same line a developer can type in the root, so scheduled and
@@ -348,10 +348,12 @@ and its `gh auth token` call has a 20-second timeout, so a keyring prompt
 nobody can see fails with a named reason instead of hanging the pass. A
 misconfiguration exits 78. The preflight reports `gh`'s error itself; the
 token resolution a hand-run pass uses is unchanged here, and its habit of
-dropping `gh`'s error is tracked separately in #733. On Linux, the pass sets
-`XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` to the user's runtime
-directory and bus when they're unset and the socket exists, so a
-keyring-backed `gh` works from cron while the keyring is unlocked.
+dropping `gh`'s error is tracked separately in #733. On Linux, when
+`XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` are unset and the socket
+exists, the preflight sets them to the user's runtime directory and bus in the
+environment of its own `gh auth token` call only, so a keyring-backed `gh`
+works from cron while the keyring is unlocked. The pass's own environment, and
+so the review launch, never gains them.
 
 A scheduled pass never starts a Claude daemon. The last preflight step runs
 `claude daemon status`; when no daemon is running, the pass stops there,
@@ -570,7 +572,7 @@ developer shell                    OS scheduler (between passes: no niwa process
 
 ### Components
 
-**`niwa watch schedule install [--every <duration>] [--dry-run] [--force] [--allow-uncontained]`**
+**`niwa watch schedule install [--every <duration>] [--dry-run] [--allow-uncontained] [--allow-endpoints]`**
 (new, `internal/cli/watch_schedule.go`). Run inside a workspace. It:
 
 1. Resolves the workspace root, its key (`hostdir.WorkspaceKey`) and the
@@ -589,16 +591,19 @@ developer shell                    OS scheduler (between passes: no niwa process
    resolved binaries' real paths, owners and modes. It refuses when no token
    is reachable without an exported variable, naming `gh auth login` as the
    fix, and when `watch_sandbox` resolves to `off` unless
-   `--allow-uncontained` is passed. It prints what it captured.
+   `--allow-uncontained` is passed, and when a non-default GitHub host or any
+   proxy was captured unless `--allow-endpoints` is passed. It prints what it
+   captured.
 5. Writes the install record. It writes no unit file itself: the driver's
    `load` step (Phase 4's driver interface) writes and loads the unit files
    on launchd and systemd, and on cron the block is written only by `arm`,
    after the proof (step 6). One owner per file keeps a failed install's
-   rollback to "unload what `load` loaded, delete what the record lists".
-6. Notes the time just before the proof starts, then runs the proof pass,
-   one mechanism per driver:
-   - launchd: `launchctl bootstrap` with `RunAtLoad`, so launchd itself runs
-     the first pass at load and the interval counts from it.
+   rollback to "`unload` what `load` loaded, delete the files the id names".
+6. Notes the time, then calls `load`, then runs the proof pass, one mechanism
+   per driver. The time is noted before `load` because on launchd `load`
+   itself starts the proof:
+   - launchd: `load` runs `launchctl bootstrap` with `RunAtLoad`, so launchd
+     itself runs the first pass at load and the interval counts from it.
    - systemd: `systemctl --user start --no-block` on the service while its
      timer is still disabled, so install returns at once instead of waiting
      for a oneshot that sets no timeout, then `enable --now` on the timer
@@ -624,7 +629,10 @@ developer shell                    OS scheduler (between passes: no niwa process
      first verdict will show in `status`.
 
 `--dry-run` prints every file and command and changes nothing. Re-running
-install replaces the schedule in place.
+install replaces the schedule in place: it writes a fresh record, so the
+`--allow-uncontained` and `--allow-endpoints` acknowledgements carry over only
+when they're passed again. Neither flag skips a check; each records that the
+developer accepted the one thing it names, and `status` shows both.
 
 **`niwa watch schedule status [--json] [<id>]`** (new). Inside a workspace it
 shows that workspace's schedule, with an id the named one, and outside any
@@ -646,7 +654,7 @@ pass is still running and that the schedule is disarmed (systemd, cron) or
 still loaded (launchd), and exits non-zero; running it again finishes the job.
 With the lock held it deletes the unit files, runs
 `daemon-reload` on systemd, and deletes `watch-schedule.json`,
-`watch.log`, `watch.log.1` and `watch-status.json`, each only after `lstat` shows a regular file at the recorded path. It finds a schedule
+`watch.log`, `watch.log.1` and `watch-status.json`, each at the path it recomputes from the id and key (Security Considerations) and only after `lstat` shows a regular file there. It keeps `crontab.bak`. It finds a schedule
 by id or recorded root after the workspace is gone, and falls back to the
 niwa-named units when no record is left. It never touches staged reviews or
 their instances.
@@ -662,10 +670,17 @@ existing pass body, write the outcome record. Today the function loads config
 and resolves the sandbox before it classifies the directory; the wrapper moves
 the classification ahead of both, since the lock is keyed by the root. That
 reorders no read the pass body makes: config loading, the sandbox check and
-everything after them keep their order. With `--scheduled` on a cron schedule,
-the wrapper's first step, before classification, is to apply the captured
-values from the install record, rechecking each with the same checks install
-ran. The `--scheduled` flag is
+everything after them keep their order. With `--scheduled`, the wrapper's
+first step, before classification, looks up the install record: the crontab
+line and both units start the pass in the workspace root itself, so the key
+is `hostdir.WorkspaceKey` of the working directory and no classification is
+needed to find it. A scheduled pass with no record at that key exits 78,
+naming `niwa watch schedule install` as the fix. On a cron schedule it then
+applies the record's captured values, rechecking each with the same checks
+install ran, before classification and config loading read anything. The
+preflight's sandbox check calls the same resolution the pass body calls; the
+pass body still resolves the sandbox itself, unchanged, and both read the
+same config within one locked pass, so they agree. The `--scheduled` flag is
 documented: it is what the unit runs, and a developer can type it to reproduce
 a scheduled pass.
 
@@ -705,7 +720,7 @@ orphan can be identified without its record.
 **`~/.niwa/w-<key>/watch-schedule.json`** (install record, 0600, written
 atomically in a 0700 key directory): schema version, id, canonical root,
 registry name, driver, interval in seconds, resolved niwa path, every path
-install wrote, the names of the captured variables (their values only on cron, where the pass applies them from here), the resolved binaries' real paths, owners and modes, whether `--allow-uncontained` was given, niwa
+install wrote (for `status` to show; remove recomputes its paths instead of reading these), the names of the captured variables (their values only on cron, where the pass applies them from here), the resolved binaries' real paths, owners and modes, whether `--allow-uncontained` and `--allow-endpoints` were given, niwa
 version, install time. A pass reads `interval` from it for the hung-holder
 threshold.
 
@@ -739,15 +754,17 @@ A scheduled pass, step by step:
 
 1. The scheduler starts `<niwa> watch --once --scheduled` in the root, with the
    captured environment over its own (HOME and USER come from the scheduler).
+   The pass finds the install record by the working directory's key; on cron
+   it applies the record's captured values here, before anything else.
 2. The root pre-run hook runs as for every niwa command: it starts the observer
    when a dispatch marker exists and no observer holds its lock, then prints the
    failure notice if the streak is three or more.
 3. The pass resolves the root and takes the pass lock. Held: print the holder,
    print the skip line (a warning when the holder is past the hung-holder threshold), exit 0 without writing the record.
 4. Preflight: binaries, token (20-second timeout on `gh auth token`),
-   `CLAUDE_CONFIG_DIR`, the sandbox posture and check. On Linux it first sets
-   `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` when unset and the socket
-   exists. A failure prints the reason, writes `failed`, exits 78.
+   `CLAUDE_CONFIG_DIR`, the sandbox posture and check. On Linux the `gh auth
+   token` call alone gets `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS`
+   when they're unset and the socket exists. A failure prints the reason, writes `failed`, exits 78.
 5. Daemon check: `claude daemon status`. With no daemon running, the pass
    prints that it is waiting, writes `waiting`, and exits 75.
 6. The existing pass runs from config loading on, unchanged: poll, prune,
@@ -889,7 +906,8 @@ Deliverables:
   the environment capture (using Phase 2's checks), writing the install
   record, and the proof-and-arm sequence.
 - A small driver interface (`render`, `load`, `prove`, `arm`, `state`,
-  `unload`), called by install in that order. `load` writes and loads the
+  `unload`). Install calls the first four in that order; `state` serves
+  `status`, and `unload` serves `remove` and install's rollback. `load` writes and loads the
   unit files on launchd and systemd and does nothing on cron; `prove` runs
   the proof pass (launchd's load already ran it, so `prove` only waits for
   the verdict); `arm` enables the timer on systemd, writes the crontab block
@@ -932,8 +950,9 @@ loads a unit, or writes under the real `~/Library/LaunchAgents`,
 `~/.config/systemd/user` or `~/.niwa`. The commands themselves are built to be
 run and undone on the machine the developer works on: `install --dry-run`
 shows everything first, install rolls back whatever it wrote when the proof
-fails, and `remove` restores the host to its state before install, touching
-only files the record lists and the crontab lines between its own markers.
+fails, and `remove` takes out what install added, touching only the files
+the schedule id names and the crontab lines between its own markers, with the
+crontab as it was saved in `crontab.bak` before each rewrite.
 The live checks in "How the evidence is met and checked" are therefore run
 by dogfooding the released niwa on the maintainer's own host, not on a
 throwaway one.
@@ -966,14 +985,34 @@ not from writing a misleading draft, which is why drafts stay drafts until the
 developer reads them; that holds for hand-run passes today and scheduling
 doesn't change it.
 
+Scheduling adds files a review session could try to use to persist: the
+install record (whose captured PATH and acknowledgements a cron pass
+applies), the unit directories and the crontab. A contained session can't
+reach any of them. The OS sandbox confines its Bash writes to its instance
+and denies all network, unix sockets included, so it can't reach the session
+bus or a scheduler's socket; the filesystem guard denies the built-in file
+tools an out-of-instance write (under the operator-approval posture that write
+becomes a prompt to the developer instead). Phase 2 adds a test that the
+review settings deny a write to `~/.niwa`, the systemd and launchd unit
+directories, and a `crontab -` call.
+
+The cap bounds how many review sessions are live at once, not how many are
+staged over time: as the developer discards reviews, later passes fill the cap
+again. That is true of a hand-run pass repeated by hand, and on a five-minute
+interval it is at most three new sessions per pass. Bounding staging over
+time belongs to separate work on staging controls; this design doesn't add
+one.
+
 **The frozen environment.** Every captured value is replayed each interval, so
 install checks values, not just names:
 
 - Endpoint values (`NIWA_GITHUB_API_URL`, `GH_HOST`, the proxy variables) send
-  the token or its traffic somewhere. API URLs must be `https`, proxy URLs
-  must not carry a user or password, and install names any non-default GitHub
-  host or any proxy in its output, so the developer sees where scheduled
-  passes will talk before anything is armed.
+  the token or its traffic somewhere. API URLs must be `https` with no user
+  or password in them, `GH_HOST` must be a bare host name, and proxy URLs
+  must not carry a user or password. A non-default GitHub host or any proxy
+  makes install refuse unless `--allow-endpoints` is passed, before any proof
+  pass sends a token there, so the choice is explicit even when nobody reads
+  install's output (an agent ran it, or a directory hook set the values).
 - Path-valued variables (`PATH`'s entries, `CLAUDE_CONFIG_DIR`,
   `CLAUDE_CODE_TMPDIR`, `GH_CONFIG_DIR`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`,
   `SSL_CERT_FILE`, `SSL_CERT_DIR`) get one check: after resolving symlinks,
@@ -986,23 +1025,35 @@ install checks values, not just names:
   an XML encoder. systemd `Environment=` values are quoted per `systemd.exec`,
   with `%` written as `%%` and `$` as `$$`. Nothing is sourced on cron: the
   pass reads the values from the install record and sets them itself, and the
-  crontab line holds only the quoted root and the niwa path, where install
-  refuses any `%` (which cron treats as a newline). Install refuses any value
-  holding a newline, a NUL or another control character.
+  crontab line holds only the root and the niwa path, each single-quoted,
+  where install refuses a `'` or a `%` (which cron treats as a newline). The
+  same systemd quoting and escaping applies to `WorkingDirectory=` and
+  `ExecStart=`, and a unit's comment holds the root only after the same
+  control-character refusal. Install refuses any value or path holding a
+  newline, a NUL or another control character.
 
 **What the timer runs.** The unit runs whatever is at the recorded niwa path,
 and the pass runs the `claude`, `gh` and `git` the captured PATH finds.
 Install records each binary's real path, owner and mode, and the scheduled
-preflight checks them again before every pass: a binary that is now group- or
-world-writable, or owned by someone other than the developer or root, fails
-the pass with exit 78. It doesn't pin a content hash, because the binaries are
+preflight checks them again before every pass: a binary whose real path no
+longer matches the recorded one, that is now group- or world-writable, or
+that is owned by someone other than the developer or root, or whose
+containing directory is group- or world-writable, fails the pass with exit 78. It doesn't pin a content hash, because the binaries are
 supposed to change on upgrade. Unit files are written 0644 in directories the
 developer owns (launchd refuses a plist that is group- or world-writable), and
-the records 0600 in the 0700 key directory. Remove deletes only regular files
-at the recorded paths, checked with `lstat`, so a symlink planted in place of
-a unit can't redirect the delete. In the crontab it deletes only the lines
-between its own begin and end markers, and refuses when it finds a begin
-marker without its end. Anything that can already write the developer's home
+the records 0600 in the 0700 key directory. Remove never takes a path to
+delete from the record: it checks the id against the charset install
+generates (`[a-z0-9-]`, at most 49 characters) and recomputes every path
+from the id, the driver and the key, using the record only to find the key.
+It deletes only regular files at those paths, checked with `lstat`, so a
+symlink planted in place of a unit can't redirect the delete, and a tampered
+record can't name a file outside niwa's own. In the crontab it deletes only
+the lines between its own begin and end markers, and refuses when it finds a
+begin marker without its end. Before any crontab rewrite, install and remove
+read the current crontab with `crontab -l` and refuse unless it succeeded or
+reported that the user has no crontab, so a failed read is never taken for an
+empty crontab; they save what they read to `~/.niwa/w-<key>/crontab.bak`
+(0600) before writing. Anything that can already write the developer's home
 can replace these binaries for interactive use too; scheduling makes such a
 replacement run on a clock, not with more rights.
 
@@ -1036,7 +1087,9 @@ notice or `status`; the `--json` form escapes it as JSON does. An API error
 body can't inject terminal escapes into the developer's next command.
 
 Residual risk: a developer who passes `--allow-uncontained` accepts unattended
-uncontained reviews; a contained review can still be steered into a misleading
+uncontained reviews, so anyone who can request their review can put content
+in front of an uncontained agent on a timer; the flag must be passed on every
+install and `status` shows it; a contained review can still be steered into a misleading
 draft, as a hand-run one can; a non-default GitHub host or proxy captured at
 install keeps being used until install runs again, which `status` shows; a
 crontab edited by hand while install rewrites it can lose the hand edit; and a
