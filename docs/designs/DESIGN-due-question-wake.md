@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   koto's question record has nowhere to keep a due condition, and niwa's two
   unattended passes have no step that asks whether a question a session
@@ -9,14 +9,34 @@ problem: |
   observer acts only on a session stuck on a dialog. A due condition needs a
   home on the question, an evaluator inside a pass that already runs, and a
   wake that reuses each kind of session's existing path exactly once.
+decision: |
+  koto's escalate question gains an optional `due` field in a closed
+  grammar (a UTC minute, a merged pull request, an existing tag), vetted at
+  raise time by `niwa due check`. The scheduled pass runs a due step after
+  its review work that lists each covered session's open questions through
+  koto, evaluates conditions with the clock and its own token, records a
+  `came_due` event, and wakes review sessions through the continuation
+  path. For dispatched sessions it leaves a notice in a per-workspace due
+  store that the observer reads and acts on through its own wake path. One
+  create-only wake record per question, checked by both passes, makes
+  "never twice" hold; caps, a horizon and an off switch bound self-wakes.
+rationale: |
+  It keeps one evaluator and one wake path per kind of session, adds no
+  process, timer or credential, and stores the condition where the
+  question lives. A single store of exclusive-create claims is the only
+  layout that settles once-per-question for both passes across crashes and
+  `niwa resume`. Keeping the condition grammar closed and the prompt fixed
+  turns untrusted text into reads only, and making `came_due` a signal
+  rather than an answer keeps every approval gate intact.
 upstream: docs/prds/PRD-due-question-wake.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: Due-question wake
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
