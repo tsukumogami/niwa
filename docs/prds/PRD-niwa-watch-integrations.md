@@ -144,8 +144,9 @@ threw it away and no later pass stages the same acceptance again.
   outside the staged session. It's the only way a staged draft is decided.
 - **Authoring session.** The niwa-launched session whose branch the
   accepted document was merged from. niwa finds it by matching the merged
-  pull request's head branch and head commit against its own launch
-  records; exactly one match is required, and none or several finds no
+  pull request's head branch and head commit against the clones of the
+  sessions its launch records name (a branch of that name whose tip is that
+  commit); exactly one match is required, and none or several finds no
   authoring session. The coordinator recorded as that session's dispatcher
   is the eligible coordinator.
 - **Handle.** The identifier niwa mints for a staged draft when it stages
@@ -269,7 +270,8 @@ threw it away and no later pass stages the same acceptance again.
   accepted document (the authoring session), and records it. When no such
   coordinator is found, only the developer may decide. Any other caller, the
   staged session itself included, is refused, and so is a second decision on
-  a draft already decided: the command exits non-zero with a refusal and
+  a draft already decided, and so is a decision on a draft not yet waiting
+  on its acceptance question: the command exits non-zero with a refusal and
   records nothing.
 - **R19. The record.** Every decision on a staged draft is recorded with the
   decider, the authority (one of the two values under Terms), the outcome
@@ -281,7 +283,9 @@ threw it away and no later pass stages the same acceptance again.
   kept where removing the instance doesn't remove it (R16). When the decider
   is a coordinator, the decision is also recorded as a milestone verdict in
   that coordinator's own session record, where its workflow already records
-  verdicts, with the same fields. That interim arrangement
+  verdicts, with the same fields. The coordinator's workflow writes that
+  verdict from the record the decision command prints; niwa never writes
+  into a coordinator's session. That interim arrangement
   holds until a richer decision record replaces it; niwa keeps no decision
   store of its own.
 - **R21. Closing is not deciding.** Closing a staged session from the agent
@@ -415,9 +419,10 @@ decision record in the plugin's format.
   the eligible coordinator, exits non-zero with a refusal and writes no
   record. A staged draft whose authoring session had no coordinator found
   refuses every coordinator. A second decision on a draft already decided
-  is refused the same way. Given exactly one fake launch record whose
-  branch and commit match the merged pull request's head and which names a
-  dispatcher, the staged record
+  is refused the same way, and so is a decision on a draft whose session
+  isn't yet waiting on its acceptance question. Given exactly one fake
+  launch record whose session's clone has a branch named as the merged pull
+  request's head, at its head commit, and which names a dispatcher, the staged record
   names that coordinator as eligible.
 - [ ] **AC26 [plugin].** The decision records from AC4 are still readable after the
   staged session is closed and its instance removed.

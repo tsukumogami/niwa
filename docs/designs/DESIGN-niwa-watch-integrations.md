@@ -105,8 +105,8 @@ That sets five technical problems:
 4. **The decision.** `niwa watch decide <handle> accept|discard` is the only
    way to decide a staged draft (R18). The developer may decide any draft; a
    coordinator may decide one only when the staged record names it, found at
-   staging time by matching the merged pull request's head branch against
-   niwa's launch records and taking that session's dispatcher. Any other
+   staging time by matching the merged pull request's head branch and commit against
+   the clones of niwa's launched sessions (Decision 4) and taking that session's dispatcher. Any other
    caller, the staged session included, and a second decision, are refused
    with nothing recorded. Each decision records decider, authority (`owner`
    or `dispatcher:<dispatch id>`), outcome, repository, path, commit and an
@@ -275,7 +275,7 @@ then stops the session for good and refuses on any sign of tampering (a
 symlink, a hard link, or a file type other than a regular file). Next it
 copies the session directories into a fresh `decided/` store, so it never
 runs koto against a store the session could write. There it records a
-decision (`--by person:<handle>` or the coordinator's session, the outcome
+decision (`--by person:<name>`, the developer's koto person name or the coordinator's session, the outcome
 `accepted` or `discarded`, repository, path, commit, with the authority in
 the reason) and
 the answer to the waiting question, citing that decision. It pins both
@@ -370,8 +370,10 @@ criteria that need them run against a stub of the plugin side.
 ### Overview
 
 One pass, two sources. `runWatchPass` takes the pass lock, runs the
-preflight and scope, prunes staged records of both kinds, checks liveness,
-computes the budget, and then asks each enabled source to poll. It hands
+preflight and scope, asks each enabled source to poll, prunes staged
+records of both kinds, checks liveness and computes the budget. Poll stays
+before prune, as today, because the review prune reads the review poll's
+requested set. It hands
 the budget to each source's decide step in a fixed order, reviews first,
 and stages the plans that fit. The review source is today's code behind the interface. The document
 source is new, and so are the per-handle koto store and the `niwa watch
@@ -399,7 +401,15 @@ decide` command.
   workspace from before this feature (AC11). A pass with the source on that
   finds no file is the baseline pass of R5, which is how "the previous pass
   ran with it disabled" is detected without a disabled pass writing
-  anything.
+  anything. The baseline is kept per repository: each repository entry
+  carries `baselined`, set only when that repository's listing and reads
+  succeed on a pass. A repository with no entry or with `baselined` unset,
+  whether its baseline poll failed or it was added to the workspace later,
+  gets a baseline pass of its own on its next successful poll, recording
+  its Accepted documents as observed and staging none. Each per-document
+  entry also keeps the merged pull request's head ref and oid, so a
+  document retried after a deferral or a failed launch still gets its
+  eligible coordinator.
 - **Frontmatter scanner (internal/watch/frontmatter.go).** Reads only the
   `status:` value from a bounded byte slice. It never evaluates anything.
 - **GitHub GraphQL calls (internal/github/docs.go).** Two queries: the
@@ -428,19 +438,28 @@ decide` command.
   the launch store and authority records.
 - **Decision command (internal/cli/watch_decide.go).** `niwa watch decide
   <handle> accept|discard`. It runs these steps in order:
-  1. Check the caller (below).
+  1. Check the caller (below), then refuse `already-decided` when the
+     staged record's `decided` is set or `decided/` already holds a
+     decision for this handle (a decide that crashed after recording; the
+     refusal also sets `decided` so prune treats the draft as decided).
   2. Print the repository, path and commit from niwa's own staged record,
      never from the store.
-  3. Stop the session and confirm no process remains whose working
-     directory is inside the instance.
-  4. Check the store for tampering.
-  5. Copy `live/` to `decided/`, opening each file without following links
+  3. Refuse `not-waiting` unless the session is waiting (below), read from
+     `live/` without running koto on it, so a premature decide leaves a
+     draft that's still being written running.
+  4. Stop the session and confirm no process remains whose working
+     directory is inside the instance; when that can't be confirmed, refuse
+     (`not-waiting`) and record nothing.
+  5. Check the store for tampering.
+  6. Copy `live/` to `decided/`, opening each file without following links
      and stopping at 4096 files or 64 MiB.
-  6. Run koto there with a fixed environment: an absolute path to the koto
+  7. Run koto there with a fixed environment: an absolute path to the koto
      niwa resolved, `HOME`, `KOTO_HOME` set to `decided/`,
      `KOTO_WORKFLOWS_DIR` set to a niwa scratch directory, and nothing else.
-  7. Record the decision and the answer.
-  8. Pin the sessions and seal `live/`.
+  8. Record the decision and the answer, with the time decide takes from
+     the clock in UTC.
+  9. Set the staged record's `decided`, then pin the sessions and seal
+     `live/`.
 
   `accept` records outcome `accepted`, and the waiting question gets the
   answer that releases the draft. `discard` records outcome `discarded`, and
@@ -487,6 +506,8 @@ type Source interface {
 The staged record for a document carries `kind: "document"`, `repo`,
 `path`, `commit`, `topic`, `koto_root`, `eligible_coordinator` (a session
 name and dispatch id, or empty), and `decided` (empty until decide succeeds).
+Document records are keyed by handle, not by pull request number, in the
+live map and in the cap count, so they never collide with review records.
 
 The launch prompt is fixed text plus four identifiers: `/scope <topic>`,
 the repository, the path and the commit. The topic comes from the watched
@@ -555,8 +576,8 @@ decide, each testable on its own.
   `init`, `rewind` or `cancel` on the copy.
 - Check where koto reads the key it signs an answer with, and that the
   sandboxed session can't read it: the developer's default koto home, every
-  other handle's store and this handle's `decided/` are read-denied, and a
-  sandboxed read of each fails.
+  other handle's store and this handle's `decided/` are read-denied for Bash and refused by the read guard hook for Read, Glob and Grep, and a
+  sandboxed Bash read and a Read tool call on each both fail.
 - If any check fails, stop and revisit Decision 3 before Phase 3. Phases
   1 and 2 don't depend on these checks.
 
@@ -655,7 +676,10 @@ its own question.
 
 **Key custody.** A write allowance doesn't stop reads, so the sandbox also
 read-denies the developer's default koto home, every other handle's store
-and this handle's `decided/`. The key koto signs an answer with stays in
+and this handle's `decided/`. The OS sandbox covers Bash only, and Read,
+Glob and Grep run outside it, so a read guard hook on those three tools
+refuses the same paths, the way the file guard hook mirrors the write
+denies for Write and Edit. The key koto signs an answer with stays in
 the developer's koto home and is never placed in `live/`; Phase 0 confirms
 where koto reads it and that the session can't. As a further line, the
 tamper check refuses (`store-tampered`) a copied store that already holds
