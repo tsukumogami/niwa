@@ -435,7 +435,17 @@ decide` command.
   source's state, so it isn't staged again (R21). Prune skips the
   pull-request freshness check for document records.
 - **Coordinator lookup (internal/watch/coordinator.go).** Decision 4 against
-  the launch store and authority records.
+  the launch store and authority records. A clone may have been written by a
+  session, so the lookup never runs git there: it reads the branch's ref
+  file and `packed-refs` directly, opening each without following links,
+  and compares the oid. It walks only launch records of dispatched
+  sessions; instances that `niwa watch` staged, review or document, are
+  skipped, so a staged session can't plant a branch that makes its own
+  dispatcher eligible.
+- **Read guard hook.** A PreToolUse hook on Read, Glob and Grep, beside
+  the file guard hook on Write and Edit, refusing the developer's default
+  koto home, every other handle's store and this handle's `decided/`. It
+  resolves symlinks before matching, as the file guard does.
 - **Decision command (internal/cli/watch_decide.go).** `niwa watch decide
   <handle> accept|discard`. It runs these steps in order:
   1. Check the caller (below), then refuse `already-decided` when the
@@ -444,12 +454,13 @@ decide` command.
      refusal also sets `decided` so prune treats the draft as decided).
   2. Print the repository, path and commit from niwa's own staged record,
      never from the store.
-  3. Refuse `not-waiting` unless the session is waiting (below), read from
-     `live/` without running koto on it, so a premature decide leaves a
-     draft that's still being written running.
+  3. Refuse `not-waiting` unless the session is waiting (below). The check
+     runs `koto status`, which is read-only and runs no gate, against
+     `live/` in the same fixed environment as step 7, so a premature decide
+     leaves a draft that's still being written running.
   4. Stop the session and confirm no process remains whose working
      directory is inside the instance; when that can't be confirmed, refuse
-     (`not-waiting`) and record nothing.
+     (`stop-unconfirmed`) and record nothing.
   5. Check the store for tampering.
   6. Copy `live/` to `decided/`, opening each file without following links
      and stopping at 4096 files or 64 MiB.
@@ -460,6 +471,13 @@ decide` command.
      the clock in UTC.
   9. Set the staged record's `decided`, then pin the sessions and seal
      `live/`.
+
+  Decide holds the pass lock from step 1 to step 9, so no pass prunes the
+  draft between the stop and the `decided` mark. A refusal after step 4
+  (`stop-unconfirmed`, `store-tampered`, or the copy cap) records no
+  decision and leaves the record undecided with its session ended, so the
+  next pass cleans it up as a draft closed without an answer (R21); the
+  refusal is printed, and nothing else is kept.
 
   `accept` records outcome `accepted`, and the waiting question gets the
   answer that releases the draft. `discard` records outcome `discarded`, and
@@ -525,18 +543,19 @@ the plugin change R23 lists.
 
 `niwa watch decide` exits 0 on a recorded decision. It exits non-zero with a
 refusal word on a refused caller (`not-eligible`), a draft already decided
-(`already-decided`), a store showing tampering (`store-tampered`), or a
+(`already-decided`), a stop it couldn't confirm (`stop-unconfirmed`), a
+store showing tampering (`store-tampered`), or a
 session not yet waiting on its question (`not-waiting`).
 
 ### Data Flow
 
 1. The timer fires `niwa watch --once --scheduled`, which takes the pass
    lock.
-2. The pass prunes both kinds of staged record and computes liveness and
-   the budget.
-3. The review source polls as today. The document source checks each
+2. The review source polls as today. The document source checks each
    watched repository's tip with its ETag and, for each moved repository,
    lists the documents and reads the changed ones.
+3. The pass prunes both kinds of staged record and computes liveness and
+   the budget.
 4. Each source decides. The document source plans `fresh` for an observed
    acceptance with no next-stage document and `no-op` otherwise. A baseline
    pass plans no `fresh` at all.
@@ -570,7 +589,8 @@ decide, each testable on its own.
 - Check that koto reads a session directory copied into a fresh store and
   can record a decision and an answer there.
 - Check that none of the koto verbs decide runs (`decisions record`,
-  `decisions answer` and `session` pinning) evaluates a gate or runs a
+  `decisions answer`, `session` pinning, and the `status` read decide's
+  waiting check runs on `live/`) evaluates a gate or runs a
   command named in the copied session's template: plant a command gate in a
   copied session and confirm it never runs. Decide never runs `koto next`,
   `init`, `rewind` or `cancel` on the copy.
@@ -602,11 +622,13 @@ decide, each testable on its own.
 - Add document staging on the review settings path, the per-handle koto
   store and its write allowance and denies, the matching guard-hook root,
   the koto version check, identifier validation and the identifiers-only
-  prompt.
+  prompt, and the read guard hook on Read, Glob and Grep.
 - Add the `[watch] documents` key here, so the switch a user turns on
   always leads to working staging.
 - Add prune of document records.
-- Add the coordinator lookup with launch-record and authority fixtures.
+- Add the coordinator lookup with launch-record and authority fixtures,
+  including a clone with a planted git config and hook that must not run,
+  and a staged instance holding a look-alike branch that must be skipped.
 - Add pre-release checks: hook tests with synthetic tool input for fetch,
   `curl`, out-of-instance writes, tool-server calls and `gh` writes; a
   settings check that the koto store is the only allowed path outside the
@@ -614,7 +636,8 @@ decide, each testable on its own.
 
 ### Phase 4: The decision command
 
-- Add `niwa watch decide` with the caller check, the stop check, tamper
+- Add `niwa watch decide` with handle validation (the form niwa mints handles in,
+  checked before the handle is joined into any path), the caller check, the stop check, tamper
   checks, the bounded `live/`-to-`decided/` copy, koto recording with a
   fixed environment, pinning and sealing. Tests run against a stub of the
   workflow-plugin side until its changes ship.

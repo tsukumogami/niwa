@@ -152,6 +152,10 @@ threw it away and no later pass stages the same acceptance again.
 - **Handle.** The identifier niwa mints for a staged draft when it stages
   it and prints in that pass's output. `niwa watch decide` takes it. It's
   unrelated to the person name a decision record carries.
+- **Document commit.** The commit a decision and a staged session name for
+  a watched document: the default branch's tip at the pass that observed
+  the acceptance. The prompt, the staged record and the decision record all
+  carry this one commit.
 - **Decider.** The party that answers the acceptance question: the developer
   the work was staged for, or the eligible coordinator (R18).
 - **Authority.** The basis a decider acted on, recorded as one of two
@@ -183,7 +187,10 @@ threw it away and no later pass stages the same acceptance again.
   the previous pass for that workspace ran with it disabled or no pass has
   run, is a baseline pass: it records every watched document already
   Accepted as observed and stages nothing. Documents accepted after it are
-  staged.
+  staged. The baseline is per repository: a repository's first successful
+  poll with the source enabled is its baseline, including a repository the
+  workspace declares later and one whose poll failed on the workspace's
+  baseline pass.
 - **R6. Workspace scope.** Only repositories the workspace declares are
   watched, the same set the review source treats as in scope.
 
@@ -367,6 +374,8 @@ decision record in the plugin's format.
   Accepted BRIEFs and PRDs, then running a pass, stages nothing. A BRIEF
   accepted after that pass is staged on the next one. Disabling the source,
   accepting a BRIEF, and re-enabling it stages nothing for that BRIEF.
+  Declaring a new repository that already holds an Accepted BRIEF, then
+  running a pass, stages nothing for it.
 - [ ] **AC11.** With the source not enabled, a pass's staged sessions, state
   files and output are the same as before this feature.
 - [ ] **AC12.** Midway between two scheduled passes, a process listing shows no
