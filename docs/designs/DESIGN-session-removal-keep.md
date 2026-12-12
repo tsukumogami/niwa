@@ -1,20 +1,39 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   The removal rule in internal/removal judges a unit from its instance tree
   and a liveness verdict the caller read; it has no session id, no clock and
   no way to see the mode, wait record or activity niwa#697 records in the
   launch store. Those facts are read only by helpers in package cli, which
   the removal package may not import, and a keeping check carries no date.
+decision: |
+  Each pass reads the clock once onto removal.Policy.Now. For each unit it
+  judges, one cli function, unitSessionFacts, reads every mapped session's
+  mode, wait record and activity with niwa#697's helpers onto a new
+  Unit.Sessions field. Inside Evaluate the existing hold check turns them
+  into keeps: an interactive mode set by a recorded choice, a wait record,
+  activity within a 72-hour window, or an unreadable record. Each keep is its
+  own Check with a reason, a look-again date (set time plus 14 days, or
+  activity plus the window) and a due flag. A deleted Claude session's facts
+  are skipped. Nothing is written.
+rationale: |
+  The hold check is the input niwa#549's keep record also uses, so these keeps
+  land in its review-date, due and listing semantics without a niwa-written
+  record. Reading in package cli reuses niwa#697's strict readers across the
+  removal package's import boundary, the way liveness already arrives. Every
+  decision stays inside the rule, so the preview, the pass and both cleanups
+  agree. The over answer was rejected because it runs before the rule and
+  carries no date.
 upstream: docs/prds/PRD-session-removal-keep.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: session-removal-keep
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
