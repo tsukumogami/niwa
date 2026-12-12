@@ -159,7 +159,7 @@ func TestRenderCarriesNoSecret(t *testing.T) {
 	t.Setenv("GH_TOKEN", "ghp_secretvalue1")
 	t.Setenv("MY_API_KEY", "secretvalue2")
 	spec := testSpec(t)
-	for _, d := range []Driver{Systemd{}, Cron{}} {
+	for _, d := range []Driver{Systemd{}, Cron{}, Launchd{}} {
 		r, err := d.Render(spec)
 		if err != nil {
 			t.Fatal(err)
@@ -266,11 +266,19 @@ func TestRecordFilesMatchWatchPaths(t *testing.T) {
 func TestProbe(t *testing.T) {
 	guardRealBinaries(t)
 	r := &fakeRunner{t: t}
-	if _, err := Probe(context.Background(), "darwin", r); err != ErrLaunchdNotAvailable {
-		t.Errorf("darwin probe: %v", err)
+	if d, err := Probe(context.Background(), "darwin", r); err != nil || d.Name() != watch.DriverLaunchd {
+		t.Errorf("darwin probe: %v %v", d, err)
 	}
 	if len(r.calls) != 0 {
 		t.Errorf("darwin probe ran %v", r.lines())
+	}
+	if _, err := Probe(context.Background(), "windows", r); err == nil {
+		t.Error("windows probe gave a driver")
+	}
+	for _, name := range []watch.ScheduleDriver{watch.DriverLaunchd, watch.DriverSystemd, watch.DriverCron} {
+		if d, err := ForRecord(name, r); err != nil || d.Name() != name {
+			t.Errorf("ForRecord(%s) = %v %v", name, d, err)
+		}
 	}
 	r.handler = func(Command) (Result, error) { return Result{}, nil }
 	if d, _ := Probe(context.Background(), "linux", r); d.Name() != watch.DriverSystemd {

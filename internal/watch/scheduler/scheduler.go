@@ -1,12 +1,13 @@
 // Package scheduler installs, inspects and removes the OS unit that runs
 // `niwa watch --once --scheduled` for one workspace: a systemd user timer or a
-// marked crontab block on Linux, and later a launchd agent on macOS.
+// marked crontab block on Linux, and a launchd agent on macOS.
 //
 // A driver is one scheduler. Install calls Render, Load, Prove and Arm in that
-// order (Install in install.go); State serves status; Disarm and Unload serve
-// remove and install's rollback (Remove in remove.go). The sequences never
-// look at which driver they hold, so a third driver plugs in by implementing
-// Driver and adding a case to Probe and ForRecord.
+// order (Install in install.go); State and LogHint serve status; Disarm and
+// Unload serve remove and install's rollback (Remove in remove.go). The
+// sequences never look at which driver they hold, so another driver plugs in
+// by implementing Driver, adding a case to Probe and ForRecord, and listing
+// its units in FindUnits and FindUnitFiles (find.go).
 //
 // Every scheduler command goes through a Runner, which tests replace with a
 // fake. Every path a driver writes or deletes is computed from the schedule
@@ -15,9 +16,9 @@ package scheduler
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -98,17 +99,23 @@ type Driver interface {
 	// Render checks spec against what the scheduler can carry and returns
 	// what Load, Prove and Arm would write and run. It writes nothing.
 	Render(spec Spec) (Rendered, error)
-	// Load puts the unit in place without arming it (systemd: the unit
-	// files and daemon-reload; cron: nothing).
+	// Load puts the unit in place. systemd: the unit files and
+	// daemon-reload, with the timer left disabled. cron: nothing. launchd:
+	// the plist and `launchctl bootstrap`, which arms the agent and, through
+	// RunAtLoad, starts the proof pass and the agent's own interval.
 	Load(ctx context.Context, spec Spec) error
 	// Prove starts the proof pass, whose outcome record install then waits
-	// for.
+	// for (launchd: nothing, since Load started it).
 	Prove(ctx context.Context, spec Spec) error
 	// Arm makes the scheduler start passes on its own (systemd: enable --now
-	// on the timer; cron: the crontab block).
+	// on the timer; cron: the crontab block; launchd: nothing, since Load
+	// armed it).
 	Arm(ctx context.Context, spec Spec) error
 	// State asks the scheduler whether the schedule is installed and armed.
 	State(ctx context.Context, spec Spec) (State, error)
+	// LogHint says where to read the passes' output, for status and
+	// install's last line. It uses only ID, Key and Home.
+	LogHint(spec Spec) string
 	// Disarm stops the scheduler starting new passes without stopping a
 	// running one. Remove and re-install call it before they take the pass
 	// lock. It is idempotent.
@@ -118,19 +125,13 @@ type Driver interface {
 	Unload(ctx context.Context, spec Spec) error
 }
 
-// ErrLaunchdNotAvailable is Probe's answer on macOS until the launchd driver
-// lands.
-var ErrLaunchdNotAvailable = errors.New("the launchd driver for macOS isn't available in this niwa yet; nothing was installed")
-
-// Probe picks the driver for this host: systemd on Linux when
-// `systemctl --user show-environment` succeeds, cron otherwise. On macOS it
-// returns ErrLaunchdNotAvailable without running anything.
+// Probe picks the driver for this host: launchd on macOS, without running
+// anything; on Linux systemd when `systemctl --user show-environment`
+// succeeds, cron otherwise.
 func Probe(ctx context.Context, goos string, r Runner) (Driver, error) {
 	switch goos {
 	case "darwin":
-		// The one place the macOS refusal lives; the launchd driver replaces
-		// this case.
-		return nil, ErrLaunchdNotAvailable
+		return Launchd{Runner: r, UID: os.Getuid()}, nil
 	case "linux":
 		res, err := r.Run(ctx, Command{Name: "systemctl", Args: []string{"--user", "show-environment"}})
 		if err == nil && res.ExitCode == 0 {
@@ -149,6 +150,8 @@ func ForRecord(d watch.ScheduleDriver, r Runner) (Driver, error) {
 		return Systemd{Runner: r}, nil
 	case watch.DriverCron:
 		return Cron{Runner: r}, nil
+	case watch.DriverLaunchd:
+		return Launchd{Runner: r, UID: os.Getuid()}, nil
 	default:
 		return nil, fmt.Errorf("the %s driver isn't available in this niwa", d)
 	}
@@ -230,7 +233,7 @@ func RecordFiles(home, key string) []string {
 	}
 }
 
-// LogPath is the log the cron (and launchd) unit appends to.
+// LogPath is the log the cron and launchd units append to.
 func LogPath(home, key string) string { return filepath.Join(KeyDir(home, key), LogName) }
 
 // CrontabBackupPath is where install and remove save the crontab they read

@@ -75,8 +75,8 @@ var watchScheduleCmd = &cobra.Command{
 --scheduled in the workspace root on an interval, so review requests are
 staged with nobody running anything. Between passes no niwa process runs.
 
-On Linux the timer is a systemd user timer when systemctl --user answers,
-and a marked block in your crontab otherwise. macOS is not supported yet.`,
+On macOS the timer is a launchd agent. On Linux it is a systemd user timer
+when systemctl --user answers, and a marked block in your crontab otherwise.`,
 }
 
 var watchScheduleInstallCmd = &cobra.Command{
@@ -105,6 +105,9 @@ whether each flag was given; pass them again on every install.
 Then it writes the install record (~/.niwa/w-<key>/watch-schedule.json, 0600)
 and runs the first pass:
 
+  launchd  ~/Library/LaunchAgents/dev.niwa.watch.<id>.plist (0644), then
+           launchctl bootstrap gui/<uid>, which runs the first pass at
+           load. Output is appended to ~/.niwa/w-<key>/watch.log (0600).
   systemd  ~/.config/systemd/user/niwa-watch-<id>.service and .timer (0644),
            daemon-reload, start the service once, then enable --now the
            timer. Output goes to the journal:
@@ -118,7 +121,9 @@ and runs the first pass:
 It waits up to 90 seconds for the first pass. A pass that completes, or that
 finds Claude Code not running, arms the timer; one that fails removes
 everything install wrote, prints the error and exits 1. No verdict within
-90 seconds arms the timer, and the first verdict shows in status.
+90 seconds arms the timer, and the first verdict shows in status. On
+launchd the agent is armed from the bootstrap on, and a failed first pass
+boots it out.
 
 The schedule id is the registry name (the root's base name when the
 workspace isn't registered) lowercased, with characters outside a-z, 0-9 and
@@ -156,14 +161,16 @@ Remove disarms the schedule first (systemd: disable --now on the timer only;
 cron: delete the block), so no new pass starts and a running one is left
 alone. Then it takes the workspace's pass lock, waiting up to 60 seconds for
 a running pass. With the lock held it deletes the unit files (daemon-reload
-on systemd), watch-schedule.json, watch.log, watch.log.1 and
-watch-status.json, each only when it is a regular file at the path computed
-from the id and key. crontab.bak is kept. Staged reviews and their instances
-are never touched.
+on systemd; on launchd it boots the agent out first, which it does only with
+the lock held, since bootout would stop a running pass), watch-schedule.json,
+watch.log, watch.log.1 and watch-status.json, each only when it is a regular
+file at the path computed from the id and key. crontab.bak is kept. Staged
+reviews and their instances are never touched.
 
-If a pass still holds the lock after 60 seconds, remove names it, leaves the
-schedule disarmed and exits 1; run it again once the pass ends. With no
-install record left it removes the niwa-named units for the id.`,
+If a pass still holds the lock after 60 seconds, remove names it and exits 1,
+leaving the schedule disarmed (systemd, cron) or still loaded (launchd); run
+it again once the pass ends. With no install record left it removes the
+niwa-named units for the id.`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: runScheduleRemove,
 }
@@ -240,8 +247,8 @@ func runScheduleInstall(cmd *cobra.Command, _ []string) error {
 	}
 	out := cmd.OutOrStdout()
 
-	// The probe comes first: on macOS it is the whole of install, which
-	// refuses before reading or writing anything.
+	// The probe comes first, so a host niwa can't schedule on is refused
+	// before anything is read or written.
 	driver, err := scheduler.Probe(ctx, scheduleGOOS, scheduleRunner)
 	if err != nil {
 		return fmt.Errorf("niwa watch schedule install: %w", err)
@@ -405,7 +412,7 @@ func replaceOldSchedule(ctx context.Context, cmd *cobra.Command, ws scheduleWork
 	if err != nil {
 		var lt *scheduler.LockTimeoutError
 		if errors.As(err, &lt) {
-			return fmt.Errorf("%v; the old schedule is disarmed. Run install again once the pass ends", err)
+			return fmt.Errorf("%v; the old schedule is %s. Run install again once the pass ends", err, stillArmed(ctx, driver, spec))
 		}
 		return err
 	}
@@ -707,18 +714,16 @@ func scheduleStatusRow(ctx context.Context, home string, f scheduler.Found) clid
 		row.EnvNames = append(row.EnvNames, safeText(n))
 	}
 	spec := scheduler.Spec{ID: rec.ID, Key: f.Key, Home: home}
-	switch rec.Driver {
-	case watch.DriverSystemd:
-		row.Log = "journalctl --user -u " + scheduler.SystemdUnitName(rec.ID) + ".service"
-	default:
-		row.Log = scheduler.LogPath(home, f.Key)
-	}
+	row.Log = scheduler.LogPath(home, f.Key)
 	if driver, err := scheduler.ForRecord(rec.Driver, scheduleRunner); err != nil {
 		row.StateDetail = watch.SanitizeErrorLine(err.Error())
-	} else if st, err := driver.State(ctx, spec); err != nil {
-		row.StateDetail = watch.SanitizeErrorLine(err.Error())
 	} else {
-		row.Installed, row.Armed, row.StateDetail = st.Installed, st.Armed, watch.SanitizeErrorLine(st.Detail)
+		row.Log = driver.LogHint(spec)
+		if st, err := driver.State(ctx, spec); err != nil {
+			row.StateDetail = watch.SanitizeErrorLine(err.Error())
+		} else {
+			row.Installed, row.Armed, row.StateDetail = st.Installed, st.Armed, watch.SanitizeErrorLine(st.Detail)
+		}
 	}
 	if st, err := watch.LoadPassStatusForKey(home, f.Key); err == nil && st != nil {
 		row.LastPass = schedulePassRow(st)
@@ -931,8 +936,8 @@ func removeTargets(ctx context.Context, out, errOut io.Writer, home string, targ
 func removeOne(ctx context.Context, out, errOut io.Writer, home string, t removeTarget) error {
 	driver, err := scheduler.ForRecord(t.driver, scheduleRunner)
 	if err != nil {
-		// No driver to unload with (a launchd record before that driver
-		// lands): the records still go.
+		// No driver to unload with (a record naming a driver this niwa
+		// doesn't have): the records still go.
 		if t.key != "" {
 			if err := scheduler.RemoveRecordFiles(home, t.key); err != nil {
 				fmt.Fprintf(errOut, "niwa watch schedule remove: %s\n", watch.SanitizeErrorLine(err.Error()))
@@ -944,10 +949,11 @@ func removeOne(ctx context.Context, out, errOut io.Writer, home string, t remove
 	if scheduler.ValidKey(t.key) {
 		rm.Lock = scheduler.KeyLocker(home, t.key, scheduleClock.Now)
 	}
-	err = rm.Remove(ctx, scheduler.Spec{ID: t.id, Key: t.key, Home: home})
+	spec := scheduler.Spec{ID: t.id, Key: t.key, Home: home}
+	err = rm.Remove(ctx, spec)
 	var lt *scheduler.LockTimeoutError
 	if errors.As(err, &lt) {
-		return fmt.Errorf("niwa watch schedule remove: %s: %v. The schedule is disarmed, so no new pass starts; run `niwa watch schedule remove %s` again once that pass ends", t.id, err, t.id)
+		return fmt.Errorf("niwa watch schedule remove: %s: %v. The schedule is %s; run `niwa watch schedule remove %s` again once that pass ends", t.id, err, stillArmed(ctx, driver, spec), t.id)
 	}
 	if err != nil {
 		var nr *scheduler.NotRegularError
@@ -962,6 +968,16 @@ func removeOne(ctx context.Context, out, errOut io.Writer, home string, t remove
 	return nil
 }
 
+// stillArmed says, after the lock wait ran out, whether the schedule is
+// still starting passes, as the driver reports it: disarmed on systemd and
+// cron, still loaded on launchd, whose bootout waits for the lock.
+func stillArmed(ctx context.Context, driver scheduler.Driver, spec scheduler.Spec) string {
+	if st, err := driver.State(ctx, spec); err == nil && st.Armed {
+		return "still loaded, so it can start another pass"
+	}
+	return "disarmed, so no new pass starts"
+}
+
 // destroyRemoveSchedule is the removal `niwa destroy` of a whole workspace
 // runs; tests replace it.
 var destroyRemoveSchedule = removeWorkspaceSchedule
@@ -974,6 +990,7 @@ func removeWorkspaceSchedule(ctx context.Context, out, errOut io.Writer, root st
 	}
 	home, err := watchHomeDir()
 	if err != nil {
+		fmt.Fprintf(errOut, "niwa destroy: skipped removing this workspace's watch schedule, since the home directory can't be resolved (%s)\n", watch.SanitizeErrorLine(err.Error()))
 		return nil
 	}
 	gc, _ := config.LoadGlobalConfig()
@@ -983,15 +1000,13 @@ func removeWorkspaceSchedule(ctx context.Context, out, errOut io.Writer, root st
 	ws.id = scheduler.ID(scheduler.IDName(ws.registryName, root), key)
 	var targets []removeTarget
 	if _, err := watch.LoadScheduleRecordForKey(home, key); errors.Is(err, watch.ErrNoScheduleRecord) {
-		// No record: only this workspace's own systemd unit files, found by
-		// the path its id names, without asking any scheduler. A workspace
-		// with no schedule costs two lstat calls. A cron block left with no
-		// record is listed by status and removed by remove with its id.
-		for _, p := range []string{scheduler.SystemdTimerPath(home, ws.id), scheduler.SystemdServicePath(home, ws.id)} {
-			if _, err := os.Lstat(p); err == nil {
-				targets = append(targets, removeTarget{id: ws.id, key: key, driver: watch.DriverSystemd})
-				break
-			}
+		// No record: only this workspace's own unit files (the systemd units
+		// and the launchd plist), found by the paths its id names, without
+		// asking any scheduler. A workspace with no schedule costs a few
+		// lstat calls. A cron block left with no record is listed by status
+		// and removed by remove with its id.
+		for _, u := range scheduler.FindUnitFiles(home, ws.id) {
+			targets = append(targets, removeTarget{id: ws.id, key: key, driver: u.Driver})
 		}
 	} else {
 		targets, err = findRemoveTargets(ctx, gc, ws, "")

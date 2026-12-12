@@ -172,6 +172,7 @@ type fakeDriver struct {
 func (d *fakeDriver) Name() watch.ScheduleDriver                 { return d.name }
 func (d *fakeDriver) Render(Spec) (Rendered, error)              { return Rendered{}, nil }
 func (d *fakeDriver) State(context.Context, Spec) (State, error) { return State{}, nil }
+func (d *fakeDriver) LogHint(Spec) string                        { return "" }
 func (d *fakeDriver) Load(context.Context, Spec) error {
 	d.steps = append(d.steps, "load")
 	return d.failLoad
