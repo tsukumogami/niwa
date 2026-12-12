@@ -587,7 +587,51 @@ Deliverables:
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+**What the controls read from outside.** The pass already reads the GitHub
+search payload; this design stores two more of its values on each staged
+record, `created_at` and `draft`. A PR's author controls its draft state
+but not its creation time, so the most an author can do is mark their PR
+ready, which is the signal the order is meant to honor. Title, body and
+labels are never stored, so no author-written text reaches the order. The
+waiting map and the ledger store the owner, repository and number GitHub
+returned. Those are printed by resume, `niwa watch staged` and discard, so
+the printers pass them through the same control-character stripping the
+pass already uses for PR fields before they reach a terminal.
+
+**Who can write the new files.** The pause file sits in
+`~/.niwa/w-<key>/`, the ledger and its lock in `~/.niwa/`, and the order
+fields in the workspace's `.niwa/watch/` records. A contained review
+session is denied writes to `~/.niwa/` and to the workspace root's
+`.niwa/` already, so a review session can't pause its own workspace, clear
+the ledger to get past the limit, or rewrite a record to move up the list.
+These files are only as trustworthy as the developer's own account, as the
+outcome record and the install record already are. Each is written to a
+temporary file in the same directory and renamed, so a crash leaves the old
+or the new file, never half of one, and a symlink planted at the final path
+is replaced rather than followed.
+
+**Bulk removal.** Discard removes several sessions at once, so it keeps
+every guard a single dismissal has: the workspace's pre-removal check,
+niwa's removal rule, and Claude Code's own refusal to remove a session with
+unpushed work, which discard never overrides. It lists what it will remove
+and asks first unless `--yes` is given, and refuses to run unattended
+without `--yes`. Source names are checked against the registry, and handles
+read from disk are checked with `IsSafeHandle` before they're used in a
+path, as `niwa watch open` already does.
+
+**Bounded state.** The ledger drops entries older than 24 hours on every
+read. The waiting map is capped at 1,000 entries, dropping the least
+recently seen, so a long pause during a flood of requests can't grow the
+file without bound; resume says when the cap was reached.
+
+**Failing closed.** A pause file or ledger that doesn't parse fails the pass
+with the path named and stages nothing, so a damaged file can't turn into
+"not paused" or "no limit". A missing file is the normal empty state.
+
+**Residual risk.** Anything running as the developer can edit these files,
+lift a pause or reset the limit; that's the same exposure as the existing
+config and outcome record and isn't a boundary this design adds. The limit
+bounds how many sessions start, not what each one spends.
 
 ## Consequences
 
