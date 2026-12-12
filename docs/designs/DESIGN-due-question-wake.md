@@ -257,7 +257,8 @@ The observer finds the store through `WorkspaceKey(marker.workspace_root)`
 and trusts from a notice only the question identity, and only when the
 directory name, the file's `session_id` and the marker agree. It keeps a
 finished session's marker while a `held/` stamp written after the finish
-says the session holds a due question, keeps it for up to 24 hours while
+says the session holds a question with a due condition, keeps it for up
+to 24 hours while
 no such stamp exists yet, and drops it as today when a later stamp says
 nothing is held, when no schedule is installed for the workspace, or when
 the pass recorded the due step as skipped.
@@ -265,8 +266,15 @@ the pass recorded the due step as skipped.
 The scheduled pass doesn't depend on that marker to find a dispatched
 holder. It covers every dispatched session that has a watched marker
 naming this workspace and every session whose `held/` stamp says it holds
-a due question. A held session the runner no longer lists, and that has
-no live marker, is the holder-gone case: the pass names its due questions
+a question with a due condition. Two terms stay distinct here and
+throughout: a question with a due condition (raised with one, whether or
+not it has come due) and a question that has come due (its condition
+read as met). The stamp tracks the first: `holds_due` is true while the
+session holds any open question with a due condition, so a finished
+session waiting on a condition months away keeps its marker. The pass
+checks runner liveness for every covered dispatched session, with or
+without a live marker. A covered dispatched session the runner no
+longer lists is the holder-gone case whatever its marker says: the pass names its due questions
 `holder-gone` once (through `reported/`), removes its notices, and stamps
 `held/` with `holds_due: false`, which ends both its coverage and the
 observer's reason to keep it watched.
@@ -315,7 +323,13 @@ A new `internal/due` package does the evaluation; the scheduled pass calls
 it after its staging and continuation work, under one context with a
 30-second deadline that every koto and GitHub read shares. On expiry or a
 koto error the step stops, the conditions not yet evaluated wait for the
-next pass, and the status records `timeout` or `koto-error`.
+next pass, and the status records `timeout` or `koto-error`. The deadline
+also gates the start of each wake: once it has passed, no new claim is
+taken and the remaining due questions wait with `timeout`. A wake whose
+claim was taken before the deadline runs to completion outside it, under
+the retask core's own stop, settle and wake bounds, so the deadline never
+turns a claimed wake into a lost one. The worst-case pass length is the
+30 seconds plus one retask per review session woken on that pass.
 
 The sessions it covers are the review sessions in the staged records
 `<root>/.niwa/watch/<handle>.json`, the dispatched sessions whose
@@ -447,8 +461,11 @@ event in koto. For a review session it then claims the wake record and
 resumes the session through the continuation path; a session the staging
 loop continued for a new head on the same pass has a turn running, so its
 due wake is deferred to the first pass after that turn ends. For a dispatched
-session it leaves a notice in the workspace's due store and stamps that
-the session holds a due question, which keeps the observer watching it.
+session it leaves a notice in the workspace's due store. Separately, on
+every pass and before anything comes due, the pass stamps each covered
+dispatched session with whether it holds a question with a due
+condition, which keeps the observer watching it until that question
+closes.
 The observer's next pass reads the notice, checks the R14 deferral list,
 confirms through koto that the question is still open and held, claims
 the wake record and wakes the session once through the retask core. A
@@ -623,7 +640,8 @@ GitHub reads for due conditions don't follow redirects: a 3xx answer is
 `unreadable`.
 
 Two caps bound what a session can schedule for itself. The due step
-evaluates at most 10 open due questions per session (oldest first; the
+evaluates at most 10 questions with a due condition per session (oldest
+raised first, by koto's raise time; the
 rest report `over-cap`), and a session is woken for due questions at most
 3 times in any 24 hours; a further wake waits with the deferral reason
 `daily-cap`. The count comes from the per-session ledger
@@ -671,7 +689,11 @@ and the deferral words in the closed set under Phase 2b.
 2. A scheduled pass ends its staging work and starts the due step with a
    30-second deadline. For each covered session it runs
    `koto decisions open --at anchor-<sid> --format v1` and keeps the
-   questions with a `due` field.
+   questions with a `due` field. For each covered dispatched session it
+   checks runner liveness (a session the runner no longer lists is
+   holder-gone, step 5) and writes `held/<sid>.json` with `holds_due`
+   true when any open question has a due condition and false otherwise,
+   whether or not anything has come due.
 3. For each, it skips a question with a `woken/` record, reads the
    condition, and records unreadable, can't-be-met or not-due results in
    the pass status (a can't-be-met result only when the question has no
@@ -681,8 +703,8 @@ and the deferral words in the closed set under Phase 2b.
    runs the continuation checks, delivers one resume naming every due
    question, and confirms the record (a session the staging loop
    continued on this pass has a turn running and is deferred); for a
-   dispatched session, writes `notices/<sid>/<qid>.json` and stamps
-   `held/<sid>.json`.
+   dispatched session, writes `notices/<sid>/<qid>.json` (create-only:
+   an existing notice is left as it is and not counted again).
 5. It removes notices for questions that closed or whose holder is gone,
    prunes wake records of closed questions, and writes the counts to
    `watch-status.json`.
@@ -725,9 +747,12 @@ Deliverables:
 - A function in `internal/observe`,
   `DueDeferral(sid string, kind SessionKind, now time.Time) (DecisionReason, bool)`,
   that gathers the facts from the existing sources and returns the first
-  word of the closed set below that applies, or false when none does. The
-  observer's `Decide` keeps its own table and its behavior; the two share
-  the fact readers, not the table.
+  word of the closed set below that applies, or false when none does.
+  `SessionKind` (`dispatched` or `review`) is a new type. The function
+  reads no due store: the caller applies `daily-cap` last, from
+  `Store.WakesSince`, so `internal/observe` doesn't import
+  `internal/due`. The observer's `Decide` keeps its own table and its
+  behavior; the two share the fact readers, not the table.
 
 The closed deferral set for a due wake, in the order it is checked. These
 are the only reasons a due wake is deferred; every word lands in the
@@ -742,7 +767,7 @@ status `deferred` map and in the observer record's `reason` field.
 | a hold-for-person record exists | `held` | no |
 | the runner's daemon isn't running | `daemon-down` | yes |
 | dispatched only: the observer isn't armed on this host | `not-armed` | yes |
-| 3 due wakes in the last 24 hours | `daily-cap` | yes |
+| 3 due wakes in the last 24 hours (applied by the caller from the ledger) | `daily-cap` | yes |
 
 `Decide`'s other rows (`interactive`, `attempts-used`, `daily-limit`,
 `host-limit`, `too-soon`, `nobody-there`) are not due-wake deferrals: a
@@ -865,7 +890,8 @@ have.
 
 **A session can't wake itself without bound.** The asker writes its own
 condition, so a woken session could raise a new question due in minutes.
-The due step evaluates at most 10 open due questions per session, and a
+The due step evaluates at most 10 questions with a due condition per
+session, and a
 session is woken for due questions at most 3 times in 24 hours, counted
 from a per-session ledger pruned only by age, so raising and closing
 questions can't reset the count. A time condition can be at most 90 days

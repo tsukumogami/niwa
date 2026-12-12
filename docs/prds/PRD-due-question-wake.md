@@ -130,6 +130,11 @@ holding a session open.
 
 ## Requirements
 
+Two terms are kept apart throughout. A *question with a due condition* is
+an open question raised with a condition, whether or not the condition
+has been met. A *question that has come due* is one whose condition a
+pass has read as met. "Due question" on its own means the second.
+
 ### Declaring a due condition
 
 **R1. A due condition on a held question.** A session raising a question
@@ -266,8 +271,9 @@ the observer checks it for a dispatched session, and the reason shows in
 the pass's status or the observer's record.
 
 **R15. Holder gone.** When the session holding a due question no longer
-exists (its instance was removed, or the runner no longer lists it),
-nothing is woken. The question stays open with whoever koto has it
+exists (its instance was removed, or the runner no longer lists it,
+whether or not the observer still keeps a marker for it), nothing is
+woken and no due notice is left for it. The question stays open with whoever koto has it
 addressed to, and the pass's status names the question as "holder gone" on
 the first pass that finds it and not again.
 
@@ -305,14 +311,19 @@ by the first scheduled pass that starts at or after its question comes due,
 and a dispatched session by the first observer pass that starts after the
 scheduled pass that left its due notice.
 
-**R21. Bounded cost.** The due step takes at most 30 seconds of a pass in
-total. When the 30 seconds run out, or a koto read fails, the due step ends
-for that pass: conditions not yet evaluated wait for the next pass, and the
-pass's status records why the step ended. The pass still completes its
+**R21. Bounded cost.** The due step's evaluation (its koto and GitHub
+reads) and the start of every wake fall within 30 seconds of a pass. When
+the 30 seconds run out, or a koto read fails, the due step ends for that
+pass: conditions not yet evaluated, and due questions whose wake hasn't
+started, wait for the next pass, and the pass's status records why the
+step ended. A wake already started when the 30 seconds run out runs to
+completion under the review continuation's own time limits, so a wake is
+never cut off between its record and its delivery. The pass still completes its
 review staging with the outcome it would have had without the due step.
 Two scheduled passes never run the due step at the same time in one
 workspace: the pass lock that already serializes passes covers it. A pass
-evaluates at most 10 open due questions per session, oldest first; the
+evaluates at most 10 questions with a due condition per session, oldest
+raised first; the
 rest wait for a later pass and the status counts them as over the cap. A
 workspace can turn the due step off in its configuration, and the status
 then records it as disabled.
@@ -432,7 +443,8 @@ it. The first four criteria are the feature's evidence, one each.
   question listing, a scheduled pass ends its due step within 35 seconds of
   starting it, records why in its status, and still stages a review for a
   newly requested pull request in that same pass. With koto made to exit
-  with an error instead, the same holds.
+  with an error instead, the same holds. No wake starts in either case, so
+  the 35 seconds bound the whole due step.
 - [ ] **AC22 (koto absent or too old).** On a host without koto, and on a
   host with a koto release that can't record due conditions, a scheduled
   pass completes with the outcome it has today and its status records that
@@ -499,7 +511,8 @@ it. The first four criteria are the feature's evidence, one each.
   can only be woken through the observer while the observer still watches
   it. The observer today stops watching a session once it classes it
   finished (its process ended after a clean turn) or gone, so a dispatched
-  session that holds a due question needs to stay in, or return to, the
+  session that holds a question with a due condition needs to stay in, or
+  return to, the
   watched set until the question closes. That is a change to the observer,
   which belongs to the session observer's work. Until it lands, AC2 holds
   only for a session whose process is still alive and idle, as AC2 states.
