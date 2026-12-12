@@ -104,7 +104,7 @@ the reason table the session-watcher guide is rendered from (R15).
   come in through functions `internal/cli` supplies.
 - **Durable, restart-safe state in the place that already holds it.** The
   per-session unstick store under `~/.niwa/observer/unstick/` survives
-  restarts and is written only by the pass.
+  restarts and is written only by the observer process.
 - **Reason words stay single-sourced.** New words go into the observer's
   reason table, and the guide's table is rendered from it and checked by a
   test.
@@ -135,16 +135,24 @@ Key assumptions:
 #### Chosen: A sibling decision function and new fields on the unstick state
 
 `DecideOrphan` sits beside `Decide` in `internal/observe`, and `Watcher.decide`
-calls it for `turn ended waiting on someone, idle` instead of returning. It
-returns a decision word and one reason word, and calls the limits helper
-`Decide` already uses, so the attempt limit (3), the daily wakes (6 per 24
-hours), the host acts (12 per hour) and the 30-minute person window are one
-piece of code for both. Its state goes into three optional fields on
-`UnstickState`: `parent_session`, `parent_gone_since`, and `told`, a map
-from question identity to `{state: pending|told, at}`. The store already
-survives an observer restart and is removed when the watcher drops the
-worker's marker, which is when the worker is reaped; that's the PRD's
-"record goes at reap" for free.
+calls it for `turn ended waiting on someone, idle` at the point where it
+returns today for non-dialog classes, after the in-flight and pending-wake
+recovery has run. It's pure: it takes the same limit inputs the watcher
+passes `Decide` (the worker's attempt count and wake times, the host's act
+history, the last person activity) and applies the same limit checks, so
+the attempt limit (3), the daily wakes (6 per 24 hours), the host acts (12
+per hour) and the 30-minute person window are one piece of code for both.
+It returns a decision word, one reason word and the state update. Its state
+goes into three optional fields on `UnstickState`: `parent_session`,
+`parent_gone_since`, and `told`, a map from question identity to the time
+it was told, holding at most 64 entries (the oldest drops first). An act
+that stopped the worker without waking it already leaves a `PendingWake`;
+that record gains `Kind` and `Identities`, so identities in flight live
+there rather than in a second pending state. The store already survives an
+observer restart and is removed when the watcher drops the worker's marker,
+which is when the worker is reaped; that's the PRD's "record goes at reap"
+for free. A store that can't be read skips the worker for the pass with the
+existing error report, and its line reads `state-unreadable`.
 
 #### Alternatives Considered
 
@@ -173,17 +181,22 @@ Key assumptions:
 
 #### Chosen: A three-state job-entry read, an observed lineage parent, and two readings 10 minutes apart
 
-`jobstate.Presence(jobsDir, sessionID)` returns `present`, `absent` or
-`unknown`. It's `unknown` when `jobsDir` is empty or the directory can't be
-read, `absent` only after a successful read finds no entry by full id or
-prefix (the layouts `Find` already matches), and `present` when an entry
-exists even if its `state.json` doesn't decode. `internal/cli` supplies
+`jobstate.ReadPresence(jobsDir, sessionID)` returns a `jobstate.Presence`:
+`present`, `absent` or `unknown`. It's `present` when `Find` decodes an
+entry whose recorded session id is the parent's, as `SessionListed` checks
+today. It's `absent` only after a successful directory read finds no
+directory named by the full id or by a prefix of it. Everything else is
+`unknown`: an empty `jobsDir`, a directory that can't be read, and a
+matching directory whose `state.json` doesn't decode or names another
+session. A doubtful entry therefore never reads as gone. `jobsDir` is
+`<home>/.claude/jobs`, from the watcher's configured home, the same
+directory reap reads. `internal/cli` supplies
 `ParentFacts` to the watcher: it loads the worker's lineage entry, returns
 the parent's session id only when the `ParentSession` link's source is
 `observed` (otherwise the reason is `parent-unknown`), and the job entry's
 `Presence`. The first `absent` sets `parent_gone_since`; an `absent` at
 least 10 minutes later means gone for good; `present` clears it; `unknown`
-changes nothing. The act calls `Presence` again before the stop and before
+changes nothing. The act calls `ReadPresence` again before the stop and before
 the send.
 
 #### Alternatives Considered
@@ -227,10 +240,18 @@ bound and the decider is `session`, `dispatcher` or `person`, refused with
 usable record, and with `authority-unreadable` when the check can't answer.
 The PreStop and PreDeliver hooks, which already re-check authority, also
 call a supplied `RecheckOrphan` that re-reads the worker's class, the
-parent's `Presence` and the `question-owner` answer, and refuse with
-`not-idle`, `parent-live`, `owner-live` or `no-open-question`. PreStop marks
-the identities `pending` just before the stop; a delivered wake marks them
-`told`; a refusal removes them; a failed stop or send leaves them `pending`.
+parent's presence and the `question-owner` answer, and refuse with
+`not-idle`, `parent-live`, `owner-live` or `no-open-question`. Identities
+are written to `told` only after a delivered wake. Before that they live in
+the act's own crash and retry records. The act's `InFlight` mark is written
+before the stop, and a crash before the stop leaves the identities untold,
+so the next pass may tell them. A stop that settled without a wake leaves a
+`PendingWake` carrying `Kind` and `Identities`. The watcher's existing
+`finishPending` delivers it on a later pass with the orphan prompt, but
+only if `RecheckOrphan` still passes. Otherwise it drops the record and the
+identities stay untold. A refusal at any point writes nothing to `told`.
+Every one of these writes is made by the observer process, in its pass or
+in the act it runs, through the store's existing write function.
 
 #### Alternatives Considered
 
@@ -274,6 +295,18 @@ for `owned` (each a session or anchor id). Anything else reads
 reads `question-owner-unconfigured`. The workspace command reads koto; niwa's
 guide carries a reference script once koto has the reads.
 
+An answer listing more than 32 identities or owners also reads
+`answer-unreadable`. niwa can't check that a listed identity was raised by
+this worker: a koto session id isn't the worker's Claude Code session id.
+The check wouldn't buy much anyway, since a command that wanted to keep a
+worker waiting could just answer `none`. Identities are recorded against
+the one worker they were reported for, so a foreign identity can only
+suppress a message about that same identity to that same worker.
+
+On a pass, the runner asks the dialog questions first and `question-owner`
+after them, so an owner ask only spends what's left of the 30-second
+budget. An owner ask the budget leaves out is asked on the next pass.
+
 #### Alternatives Considered
 
 - **niwa walking lineage upward for a live ancestor.** Rejected: a successor
@@ -285,69 +318,87 @@ guide carries a reference script once koto has the reads.
 ## Decision Outcome
 
 The four choices form one pipeline on each pass. The watcher classes a worker
-idle and, instead of returning, calls `DecideOrphan`. Cheap local reads come
+idle and, where it returns today, calls `DecideOrphan`. Cheap local reads come
 first: the mode answer, the lineage parent (only an `observed` one), and the
 parent's job entry through the three-state read. A present parent ends the
-work for that worker at a file read, an unreadable jobs directory ends it at
-`parent-cant-tell`, and an absent one starts or continues the 10-minute wait
+work for that worker at a file read. An unreadable or doubtful entry ends it
+at `parent-cant-tell`. An absent one starts or continues the 10-minute wait
 recorded on the worker's unstick state. Only a parent absent on readings 10
-minutes apart reaches the contract's runner, which asks `question-owner`, and
-only an `orphaned` answer with an identity not yet told reaches the act. The
+minutes apart reaches the contract's runner, which asks `question-owner`.
+Only an `orphaned` answer with an identity not yet told reaches the act. The
 act is the existing observe act with a request kind that swaps in the fixed
-message, the `observe-orphan-return` authority point and the re-read hooks,
-so the armed gate, the limits, the person window, the ledger entry and the
+message, the `observe-orphan-return` authority point and the re-read hooks.
+The armed gate, the limits, the person window, the ledger entry and the
 question guard all apply unchanged. niwa never decides the question: the
 message is a constant, koto is read only by the workspace's command, and
 nothing is written to koto.
 
-The answers the coordinator asked about. A parent gone for good is told from
-one stopped for a while by its Claude Code job entry: a stopped or idle
-session keeps it, a deleted one loses it, the read is three-state so an
-unreadable directory never counts as gone, and it has to stay gone across
-readings 10 minutes apart and again at the act. "No session above is left to
-own it" is read from koto, through the contract's fourth question, because
-koto's routing is the only place a handover or a live owner above is
-recorded; niwa's own finding is necessary but never enough. The message is
-five fixed statements: the session the question went to is gone with no
-session above to own it; the decision is the worker's again; read the
-question back where it was raised; decide it within your own authority or
-record it as open to a person and ask; nothing was answered, approved or
-withdrawn for you. A worker waiting with no recorded question is never
-covered: the owner answer is `none` and nothing is sent.
+Together the four choices answer the questions this design was asked to
+settle. A parent gone for good is told from one stopped for a while by its
+Claude Code job entry. A stopped or idle session keeps the entry and a
+deleted one loses it. The read is three-state, so an unreadable directory
+or a doubtful entry never counts as gone. The entry has to stay gone across
+readings 10 minutes apart and again at the act. "No session above is left
+to own it" is read from koto, through the contract's fourth question,
+because koto's routing is the only place a handover or a live owner above
+is recorded. niwa's own finding is necessary but never enough. The message
+is five fixed statements:
+
+1. The session the question went to is gone, with no session above to own
+   it.
+2. The decision is the worker's again.
+3. Read the question back where it was raised.
+4. Decide it within your own authority, or record it as open to a person
+   and ask.
+5. Nothing was answered, approved or withdrawn for you.
+
+A worker waiting with no recorded question is never covered: the owner
+answer is `none` and nothing is sent.
 
 ## Solution Architecture
 
 ### Overview
 
 The feature adds an idle branch to the observer's decision step, a
-three-state job-entry read, a parent-facts function supplied from the CLI
-layer, a fourth question on the workspace-answers runner, and a request kind
-on the observe act. No new process, store or delivery route is added.
+three-state job-entry read, two functions the CLI layer supplies to the
+watcher, a fourth question on the workspace-answers runner, and a request
+kind on the observe act. No new process, store or delivery route is added.
 
 ### Components
 
-- **`internal/jobstate` — `Presence`.** Three-state read of a session's job
-  entry: `present`, `absent`, `unknown`.
-- **`internal/cli` — `parentFacts`.** Loads the worker's lineage entry from
-  the marker's workspace root by dispatch id; returns
-  `ParentFacts{SessionID, Source, Presence}`; `SessionID` is empty unless the
-  source is `observed`.
-- **`internal/observe` — `DecideOrphan`.** Pure function over the worker's
-  facts, its `ParentFacts`, its unstick state, the `question-owner` answer
-  (when one was asked) and the clock. Returns a decision, a reason word, and
-  the state update.
-- **`internal/observe` — `UnstickState` fields.** `parent_session`,
-  `parent_gone_since`, `told`.
-- **`internal/observe` — reason table.** New rows: `mode-not-auto`,
+- **`internal/jobstate`: `Presence` and `ReadPresence`.** Three-state read
+  of a session's job entry.
+- **`internal/cli`: `parentFacts`.** Loads the worker's lineage entry from
+  the marker's workspace root by dispatch id, and returns the parent's
+  session id, the link's source and the entry's presence.
+- **`internal/cli`: `askOwner`.** Wraps the answers runner's
+  `question-owner` ask and returns an `OwnerAnswer`.
+- **Watcher configuration.** `ParentFacts` and `AskOwner` join the
+  functions `internal/cli` already passes the watcher, such as the session
+  facts. The `observe` package stays free of `cli` and `workspace` imports.
+- **`internal/observe`: `DecideOrphan`.** A pure function. Its first call
+  covers the mode, the parent and the wait. Its second call covers the
+  owner answer, the told record and the limits.
+- **`internal/observe`: state.** The `UnstickState` fields
+  `parent_session`, `parent_gone_since` and `told`, and the `PendingWake`
+  fields `Kind` and `Identities`.
+- **`internal/observe`: reason table.** New rows: `mode-not-auto`,
   `parent-unknown`, `parent-live`, `parent-cant-tell`, `parent-gone-waiting`,
   `question-owner-unconfigured`, `no-open-question`, `owner-live`, `orphaned`,
-  `already-told`, `not-idle`. The guide's table is rendered from it.
-- **The answers runner (from tsukumogami/niwa#783) — `question-owner`.**
-  Request and answer types, the identity and owner grammars, and the
-  `question-owner-unconfigured` path.
-- **`internal/cli` — the observe act.** `UnstickRequest.Kind` and
-  `Identities`; `observeOrphanPrompt`; the `observe-orphan-return` check;
-  `RecheckOrphan` in PreStop and PreDeliver; the `told` transitions.
+  `already-told`, `not-idle`, `state-unreadable`. Contract failures carry
+  the contract's own words (`answer-failed`, `answer-timeout`,
+  `answer-unreadable`, `answer-undecided`, `answers-config-unreadable`),
+  which the contract's change adds to the same table. `no-open-question`
+  means the same thing in both places it's used: the owner answer says the
+  worker has no open question waiting on a session, at the decision or at a
+  re-read. The guide's table is rendered from this one.
+- **The answers runner (from tsukumogami/niwa#783).** The `question-owner`
+  request and answer types, the identity and owner grammars and caps, the
+  unconfigured path, and dialog questions ordered ahead of owner asks.
+- **`internal/cli`: the observe act.** `UnstickRequest.Kind` and
+  `Identities`, `observeOrphanPrompt`, the `observe-orphan-return` check,
+  `RecheckOrphan` in PreStop, PreDeliver and `finishPending`, and the `told`
+  write after a delivered wake.
 
 ### Key Interfaces
 
@@ -355,55 +406,74 @@ on the observe act. No new process, store or delivery route is added.
 // internal/jobstate
 type Presence int
 const (PresenceUnknown Presence = iota; PresencePresent; PresenceAbsent)
-func Presence(jobsDir, sessionID string) Presence
+func ReadPresence(jobsDir, sessionID string) Presence
 
 // internal/observe
 type ParentFacts struct {
-    SessionID string           // empty unless Source is "observed"
-    Source    string           // lineage link source
+    SessionID string            // empty unless Source is "observed"
+    Source    string            // lineage link source
     Presence  jobstate.Presence
 }
 type OwnerAnswer struct {
     Answer     string   // orphaned | owned | none | undecided
-    Identities []string // orphaned
-    Owners     []string // owned
+    Identities []string // orphaned, at most 32
+    Owners     []string // owned, at most 32
     Failure    string   // contract failure word, when the ask failed
 }
 type OrphanDecision struct {
-    Decision string // leave-alone | ask-owner | act | would-act
+    Decision string       // leave-alone | ask-owner | act | would-act
     Reason   string
-    State    UnstickState
-    Tell     []string // identities to tell when Decision is act
+    State    UnstickState // the update to write
+    Tell     []string     // identities to tell when Decision is act
 }
+// limits is the same value the watcher builds for Decide: the worker's
+// attempts and wake times, the host's act history, the last person activity.
 func DecideOrphan(now time.Time, f Facts, p ParentFacts, st UnstickState,
-    owner *OwnerAnswer, armed bool) OrphanDecision
+    limits Limits, owner *OwnerAnswer, armed bool) OrphanDecision
 
-// internal/observe, UnstickRequest
-Kind       string   // "" (unstick) | "orphan-return"
-Identities []string
+// internal/observe, watcher configuration
+ParentFacts func(m Marker) (ParentFacts, error)
+AskOwner    func(m Marker, p ParentFacts, goneSince time.Time) OwnerAnswer
+
+// internal/observe, act request and pending wake
+UnstickRequest.Kind       string   // "" (unstick) | "orphan-return"
+UnstickRequest.Identities []string
+PendingWake.Kind          string
+PendingWake.Identities    []string
 ```
 
-`DecideOrphan` runs at most twice per worker per pass: once without an owner
-answer, returning `ask-owner` when the parent is gone for good and a command
-is configured, and once with the answer, returning `act`, `would-act` or
-`leave-alone`.
+The watcher calls `DecideOrphan` at most twice per worker per pass. The
+first call has no owner answer and returns `ask-owner` when the parent is
+gone for good and a command is configured. The second call has the answer
+and returns `act`, `would-act` or `leave-alone`.
 
 ### Data Flow
 
-1. The pass classes the worker `turn ended waiting on someone, idle`.
-2. `DecideOrphan` checks the mode answer (`mode-not-auto`), then
-   `ParentFacts` (`parent-unknown`, `parent-cant-tell`, `parent-live`), then
-   the wait on `parent_gone_since` (`parent-gone-waiting`).
-3. Gone for good with no command configured: `question-owner-unconfigured`.
-   Otherwise the runner asks `question-owner` inside the pass budget.
-4. A failure word, `none`, or `owned` ends at that reason. `orphaned`
-   filters out identities already `told`; none left is `already-told`.
-5. The limits and the person window apply; an unarmed host records
+1. The pass classes the worker `turn ended waiting on someone, idle`. After
+   the in-flight and pending-wake recovery, where `Watcher.decide` returns
+   today, it reads the unstick state (`state-unreadable` on failure) and
+   calls `ParentFacts`.
+2. `DecideOrphan` checks, in order:
+   - the mode answer (`mode-not-auto`);
+   - the parent (`parent-unknown`, `parent-cant-tell`, `parent-live`);
+   - the wait on `parent_gone_since` (`parent-gone-waiting`).
+3. If the parent is gone for good and no command is configured, the line
+   reads `question-owner-unconfigured`. Otherwise `AskOwner` runs after this
+   pass's dialog questions, inside what's left of the budget.
+4. A contract failure ends at the contract's word, `undecided` included as
+   `answer-undecided`. `none` ends at `no-open-question` and `owned` at
+   `owner-live`. For `orphaned`, identities already in `told` are filtered
+   out, and if none are left the line reads `already-told`.
+5. The limits and the person window apply. An unarmed host records
    `would-act`.
-6. The act runs with `Kind: orphan-return`: authority check, facts refusal,
-   PreStop (authority, `RecheckOrphan`, mark `pending`), stop and settle,
-   PreDeliver (authority, `RecheckOrphan`), resume with
-   `observeOrphanPrompt`, ledger entry, then mark `told`.
+6. The act runs with `Kind: orphan-return`:
+   - the authority check and the facts refusal;
+   - `InFlight`;
+   - PreStop: authority and `RecheckOrphan`;
+   - the stop and settle;
+   - PreDeliver: authority and `RecheckOrphan`;
+   - the resume with `observeOrphanPrompt` and the ledger entry;
+   - then `told`.
 7. The decision line carries the reason word, the parent's session id, the
    answer, the owners or identities, and the decider.
 
@@ -411,98 +481,167 @@ is configured, and once with the answer, returning `act`, `would-act` or
 
 ### Phase 1: Parent facts
 
-- `internal/jobstate`: `Presence` with tests for an empty jobs dir, an
-  unreadable one, a full-id entry, a prefix entry, an undecodable entry and
-  no entry.
+- `internal/jobstate`: `Presence` and `ReadPresence`, with tests for:
+  - an empty jobs directory and an unreadable one;
+  - an entry under the full id and one under a prefix;
+  - an undecodable entry and one naming another session;
+  - no entry at all.
 - `internal/cli`: `parentFacts` over the lineage store, with tests for each
-  link source and a missing entry.
+  link source and for a missing entry.
 
-### Phase 2: The idle decision
+These come first because every later phase consumes them, and they depend
+on nothing new.
 
-- `internal/observe`: `UnstickState` fields, `DecideOrphan`, the new reason
-  rows and their guide rendering; `Watcher.decide` calling it for the idle
-  class.
-- Unit tests over an injected clock: the 9:59 and 10:00 boundaries, the
-  reset on reappearance, a restart keeping `parent_gone_since`, the
-  unknown read changing nothing, and each reason word.
+### Phase 2: Owner types and a stub runner
 
-### Phase 3: The owner question
+- `internal/observe`: `OwnerAnswer`, the identity and owner grammars and
+  caps, and a stub `AskOwner` that tests can drive with each answer and
+  each contract failure.
 
-- Depends on tsukumogami/niwa#783 landing.
-- The `question-owner` request and answer types, grammars, the unconfigured
-  path, and runner tests with a stub command (each answer, each failure,
-  the pass budget).
+This lets the act and the decision be built and tested before the contract
+lands.
 
-### Phase 4: The act
+### Phase 3: The act
 
-- `UnstickRequest.Kind` and `Identities`, `observeOrphanPrompt`, the
-  `observe-orphan-return` check, `RecheckOrphan`, the `told` transitions.
-- Functional tests with a stub runner and a stub koto behind the command:
-  the PRD's acceptance criteria, including both re-read points, the
-  authority levels, the gates and the once-per-question cases.
+- `UnstickRequest.Kind` and `Identities`, `PendingWake.Kind` and
+  `Identities`, `observeOrphanPrompt`, the `observe-orphan-return` check,
+  `RecheckOrphan` in PreStop, PreDeliver and `finishPending`, and the
+  `told` write.
+- The act is reachable only from tests until phase 4 wires the decision.
 
-### Phase 5: Guide and live check
+### Phase 4: The idle decision
+
+- `internal/observe`: the state fields, `DecideOrphan`, the reason rows and
+  their guide rendering, and `Watcher.decide` calling it for the idle class
+  with the stub `AskOwner`.
+- Unit tests on an injected clock:
+  - the 9:59 and 10:00 boundaries;
+  - the reset when the entry reappears;
+  - a restart that keeps `parent_gone_since`;
+  - an unknown read that changes nothing;
+  - each reason word.
+- Functional tests with a stub runner cover the PRD's acceptance criteria
+  that don't need the contract.
+
+This phase comes after phase 3, so a decision that returns `act` always
+has an act to call.
+
+### Phase 5: The owner question on the contract
+
+- This needs tsukumogami/niwa#783 merged.
+- `question-owner` in the answers runner, with:
+  - its request and answer types;
+  - dialog questions ordered ahead of it;
+  - `askOwner` replacing the stub in the watcher's configuration.
+- Functional tests with a stub koto behind the configured command:
+  - each answer and each failure;
+  - the pass budget;
+  - both re-read points.
+
+### Phase 6: Guide and live check
 
 - The session-watcher guide: the idle branch, the reason rows, the
-  `question-owner` question and a reference command, once koto has the
+  `question-owner` question, and a reference command once koto has its
   reads.
-- The reviewer checks on a real host, after koto's reads exist.
+- The reviewer checks on a real host, which need koto's reads.
 
 ## Security Considerations
 
 **Untrusted command output.** The `question-owner` answer comes from a
-workspace command that reads koto, so its output is untrusted. Three things
-keep it from steering the worker. The message is a constant, so no answer
-text reaches the session. The answer is parsed into a fixed type: an
-`answer` from a closed set, `identities` matching
-`<raiser session id>/<decision id>`, and `owners` matching the contract's id
-grammar. Anything else reads `answer-unreadable` and sends nothing. Output
-is capped at 64 KiB and the command at 20 seconds. Only grammar-checked ids
-reach the decision line, so an answer can't write arbitrary text into the
-record. A command that lies `orphaned` about a worker whose parent is
-present can't cause a send, because niwa's own job-entry read has to find
-the parent gone first, at the pass and again before the stop and the send.
+workspace command that reads koto, so its output is untrusted. The message
+is a constant, so no answer text reaches the session. The answer is parsed
+into a fixed type with these limits:
 
-**Waking a session.** The act stops and resumes a live worker, which is
-the same power the unstick act already has. It runs only on an armed host,
-under the attempt (3), daily (6 per 24 hours) and host (12 per hour)
-limits, outside the 30-minute person window, and not on a worker with a
-hold. Each question identity is told once. The `observe-orphan-return`
-check refuses a worker that isn't its instance's dispatched session or
-whose record can't be read. The difference from the unstick act is
-deliberate: a dispatcher or person decider doesn't refuse the act. The
-message grants nothing. A worker can only do what its own authority
-already allowed, and for anything else it's told to ask a person, so
-waking it can't widen what it may do.
+- `answer` comes from a closed set;
+- `identities` match `<raiser session id>/<decision id>`;
+- `owners` match the contract's id grammar;
+- each list holds at most 32 entries;
+- output is capped at 64 KiB and the command at 20 seconds.
 
-**Forged inputs on the host.** The lineage entry that names the parent is
-a file under the workspace root, which an agent in that workspace could
-write. A forged entry would still need its source to read `observed`, the
-named session's job entry to be absent across 10 minutes, and koto to read
-the question's owner line as ended. Even then, the worst result is a
-worker told to decide or ask a person about its own question. The job
-entries and the unstick store sit under the user's home, which the
-ephemeral-session guide already lists as places to deny agent writes. The
-three-state read treats a directory it can't read as "can't tell", never
-as gone.
+Anything else reads `answer-unreadable` and sends nothing. Only ids that
+pass the grammar reach the decision line, so an answer can't write
+arbitrary text into the record. The `told` record holds at most 64
+identities, so a command can't grow the store without bound. The command
+runs with the environment and output handling the contract gives every
+answers command.
+
+**A false answer.** A command that answers `orphaned` about a worker whose
+parent is present can't cause a send. niwa's own job-entry read has to
+find the parent gone first: at the pass, before the stop and before the
+send. A command that lists identities the worker didn't raise can only
+mark those identities told for that worker. A command that wants a worker
+kept waiting can answer `none` anyway, so identity ownership isn't a
+boundary niwa can or needs to enforce.
+
+**Forged lineage.** The lineage entry that names the parent is a file under
+the workspace root, and an agent in that workspace could write it. It could
+point a worker's parent at a session id that's already absent and mark the
+link `observed`. niwa's own checks can't detect that. The one independent
+check is koto's owner read behind `question-owner`: it reads who the
+worker's questions actually wait on, from koto's store, not from lineage.
+So the koto read is load-bearing. Until the contract and koto's reads
+exist, nothing is asked and nothing is sent. A workspace whose command
+doesn't use koto's owner read gives up that check. The worst result is
+still bounded: a worker told to decide, or to ask a person, about a
+question it raised itself.
+
+**What the message does and doesn't grant.** The message conveys no
+authority from the gone parent. It tells the worker to decide within its
+own authority, which its authority record already sets, or to ask a person.
+The question the worker reads back is one it raised itself, so the text it
+acts on is its own. The authority difference from the unstick act is that
+a dispatcher or person decider doesn't refuse the act. That widens who can
+be woken, not what a woken worker may do, and it's named for the authority
+owner's review.
+
+**Waking a session.** The act stops and resumes a live worker, the same
+power the unstick act already has. It runs only under these conditions:
+
+- on an armed host;
+- within the attempt (3), daily (6 per 24 hours) and host (12 per hour)
+  limits;
+- outside the 30-minute person window;
+- never on a worker with a hold.
+
+It's told at most once per identity. The `observe-orphan-return` check
+refuses a worker that isn't its instance's dispatched session, or whose
+record can't be read.
+
+**State on the host.** The job entries live under the user's home, and the
+unstick store, now holding the told record, lives under `~/.niwa/`. The
+ephemeral-session guide already lists both among the places to deny agent
+writes. The three-state read treats an unreadable directory or a doubtful
+entry as "can't tell", never as gone.
+
+**Races.** A parent whose job entry comes back between the last re-read
+and the send is still told about. That window is the time it takes to
+start the resume. A deleted session that somehow returns after the send
+finds its worker has decided or asked a person, and both are recorded in
+koto, where the parent will read them. A crash after `InFlight` and before
+the stop leaves the identities untold, and they're eligible next pass.
 
 **Data exposure.** Decision lines carry session ids, the parent's session
-id, question identities, owner ids and the authority decider, and never
-question text or command output. The `question-owner` request carries the
-contract's fields plus the parent's session id and a time. These are
-identifiers niwa's record already holds for other questions.
+id, question identities, owner ids and the authority decider. They never
+carry question text or command output. The request carries the contract's
+fields plus the parent's session id and a time.
 
-**Supply chain.** No new dependency. The command is configured in the
-workspace's own `.niwa/workspace.toml`, with the same trust as the
-contract's other commands. It runs with the contract's `path` and `env`
-handling, which puts no credentials on its command line.
+**Supply chain.** There's no new dependency. The command is configured in
+the workspace's own `.niwa/workspace.toml`, with the same trust as the
+contract's other commands.
 
-**Residual risk.** A command that answers `orphaned` falsely, for a parent
-that koto would still read as live, can tell a worker its decision is back
-too early, but only after niwa has seen the parent's session gone for 10
-minutes. The cost is a worker deciding or asking a person sooner than its
-coordinator would have answered. That's accepted and isn't escalated: the
-command is the workspace's own, configured by its maintainer.
+**Residual risk.** Two items are accepted:
+
+- A false `orphaned` answer can tell a worker its decision is back too
+  early, but only after niwa has seen the parent's session gone for 10
+  minutes.
+- A workspace command that skips koto's owner read loses the only check
+  against a forged lineage parent.
+
+Two are escalated to their owners rather than accepted here:
+
+- the feature's dependence on koto's reads, which aren't written yet;
+- the `observe-orphan-return` decider rule, for the authority owner.
+
 ## Consequences
 
 ### Positive
