@@ -531,8 +531,10 @@ when it contains the identity as R5 defines it. The first four criteria are the 
 ## Out of Scope
 
 - **The observer's wake mechanics.** How the observer stops and wakes a
-  dispatched session, its arming, its limits and its prompt rules belong
-  to the session observer's own work and stay as they are. This feature
+  dispatched session, its arming, its limit values and its prompt rules
+  belong to the session observer's own work and stay as they are; this
+  feature lets the scheduled pass count review wakes against those
+  limits, under a lock both writers take. This feature
   adds a due path that uses them: reading the due notice, re-checking the
   question, waking through the observer's existing act, writing its
   record line, and keeping a session that holds a due question watched.
@@ -574,6 +576,12 @@ when it contains the identity as R5 defines it. The first four criteria are the 
   within days, often before a merged or tag condition comes due. Its
   question is then named "holder gone" (R15) and stays open with whoever
   koto has it addressed to; nothing wakes the reaped session.
+- **A session brought back under a new id isn't woken.** When the
+  observer brings back a gone session by resuming it, the session can
+  continue under a new id while its questions stay at the old one's
+  anchor. The scheduled pass reads the old id as gone and names those
+  questions "holder gone" (R15); the resumed session isn't woken for
+  them.
 - **Shared limits.** A due wake draws on the same per-session and
   per-host limits as the observer's other wakes, so a session that has
   spent its daily wakes on dialogs waits for a due wake, and the reverse.
