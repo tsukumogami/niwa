@@ -64,7 +64,8 @@ person never knew it was there.
   the wait clears, whoever cleared it.
 - Nothing on the host approves, answers or dismisses anything for them.
 - A session that is working, idle with nothing open, finished or gone never
-  produces a message.
+  produces an alert; the one message such a session can produce is the
+  cleared message for a wait it was alerted on.
 - When the route to the person is down, the wait is still on the watcher's
   record and nothing acts in the person's place.
 
@@ -152,22 +153,22 @@ wait ends and another starts.
   item.
 - **R7. Bounded, cleaned detail.** Text taken from the session (its label,
   the command or call, the question) has control characters removed, and is
-  cut to 64 characters for the label and 200 for each other item, with a
-  mark showing it was cut. Before a command or call leaves the host, any
+  cut to 64 characters for the label and 200 for each other item; cut text
+  is followed by the mark `[cut]`, which doesn't count toward the limit. Before a command or call leaves the host, any
   value of a `KEY=value` or `--flag value` pair whose name contains `TOKEN`,
   `SECRET`, `PASSWORD`, `PASSWD` or `KEY` (any case), any `Authorization:`
   header value, and any unbroken run of 32 or more letters, digits, `-`, `_`,
   `+`, `/` or `=` is replaced with `[redacted]`. A route setting withholds the
-  session's text altogether, so an alert carries only the label's short id,
-  the host and the kind of wait. None of this text is written to the
+  session's text altogether, so an alert carries only the first 8
+  characters of the session id, the host's name and the kind of wait. None of this text is written to the
   watcher's record or log.
 - **R8. First alert within the set time.** The first alert for a wait is sent
   no later than 3 minutes after the watcher writes the session line that
   first records the session in one of the two dialog classes.
-- **R9. Repeats while the wait stands.** While the wait stands, a repeat is
-  due 15 minutes after the previous alert for that wait and is sent on the
-  first pass at or after that time, so no later than one pass (2 minutes)
-  after it is due. There is no limit on the number of repeats.
+- **R9. Repeats while the wait stands.** While the wait stands, repeats fall
+  due at 15, 30, 45 and so on minutes after the wait's first alert, and
+  each is sent on the first pass at or after its due time, so no later than
+  one pass (2 minutes) after it. There is no limit on the number of repeats.
 - **R10. Clearing.** A wait clears on the first pass that records the session
   in any class other than the two dialog classes and can't tell, or that
   finds no live process for the session in a listing it could read. Once a
@@ -179,8 +180,11 @@ wait ends and another starts.
   restarts its repeat clock. A repeat that falls due during such passes is
   sent on the next pass that records the wait again.
 - **R12. Telling waits apart.** A wait is identified by the session, the
-  dialog class, and the pending call the session waits on when the watcher
-  can read it (its call id, never its text). A pass that records the same
+  dialog class and, for a permission prompt whose pending call the watcher
+  can read, that call's id (never its text). A question dialog, and a
+  permission prompt whose pending call can't be read, is identified by the
+  session and the class alone, so two such waits in a row with no other
+  class recorded between them count as one. A pass that records the same
   session in a dialog class with a different identity ends the old wait and
   starts a new one: the new one gets its own first alert, and no cleared
   message is sent for the old one.
@@ -193,8 +197,8 @@ wait ends and another starts.
 
 ### The route
 
-- **R14. Reaches a person away from the host.** The route niwa documents and
-  supports out of the box delivers alerts as push notifications to a phone
+- **R14. Reaches a person away from the host.** The default route, the one
+  the design names and niwa's guide documents, delivers alerts as push notifications to a phone
   app over the internet. A route that only shows something on the host's own
   screen doesn't meet this.
 - **R15. Independent of the waiting session.** Delivery depends on nothing in
@@ -230,7 +234,8 @@ wait ends and another starts.
 - **R21. Started without a dispatch.** Configuring a route starts the
   watcher, and any niwa command that finds a route configured and no watcher
   running starts it, as today's restart check does for a host with a
-  dispatched session. Removing the route puts the host back on today's start
+  dispatched session. Removing the route (the command or setting that does
+  so is the design's to name) puts the host back on today's start
   and exit rules: the watcher exits after the first pass that leaves no
   dispatched session.
 
@@ -258,6 +263,10 @@ alert it receives.
       the command, sent no later than 3 minutes after the record's first
       "waiting on a permission prompt" line for that session, and that line
       reads `watched: false`.
+- [ ] (R1) A session the listing holds two rows for is recorded can't tell
+      and produces no alert.
+- [ ] (R6) A session whose listing row has neither a name nor a working
+      directory is labelled `unnamed`.
 - [ ] (R6) The same session launched without a name is labelled with the last
       element of its working directory.
 - [ ] (R6) A permission prompt whose pending call can't be read produces an
@@ -304,7 +313,7 @@ alert it receives.
       `--password hunter2`, an `Authorization: Bearer x` header, a 40-character
       run of letters and digits and a control character arrives with each of
       the four values replaced by `[redacted]`, the control character removed,
-      and the text cut at 200 characters with the cut mark; a label of 100
+      and the text cut at 200 characters followed by `[cut]`; a label of 100
       characters arrives cut at 64.
 - [ ] (R7) With the withhold setting on, the alert carries the short id, the
       host and "permission prompt", and none of the label, tool or command.
@@ -323,8 +332,9 @@ alert it receives.
       without the restart; restarting it after a wait cleared sends no second
       cleared message. The watcher's kept state holds no command, question or
       session name.
-- [ ] (R14) The route niwa documents as its default delivers a test alert to
-      a phone with the service's app installed and its Wi-Fi off.
+- [ ] (R14) The default route delivers a test alert to a phone with the
+      service's app installed whose only connection is its mobile data
+      network (Wi-Fi off), checked once by hand at release.
 - [ ] (R16) On a host with no route configured, a session niwa didn't
       dispatch on a prompt produces no outbound request and no record line,
       and the watcher exits after the pass that leaves no dispatched session.
@@ -381,6 +391,12 @@ alert it receives.
 - The command or question text, when not withheld (R7), passes through
   whichever service carries the alert, and that service's operator can read
   it.
+- R7's rule for long unbroken runs also replaces harmless long values, such
+  as file paths or hashes in a command, so an alert can show `[redacted]`
+  where nothing secret stood.
+- Two question dialogs in a row, or two unreadable permission prompts in a
+  row, with nothing else recorded between them count as one wait (R12), so
+  the second gets no first alert of its own; its repeats still come.
 
 ## Decisions and Trade-offs
 
