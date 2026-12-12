@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -73,8 +74,23 @@ func newCapPassGitHub(t *testing.T, n int) string {
 
 type capPassEnv struct {
 	root       string
+	jobsDir    string
 	provisions int
 	launches   int
+}
+
+// jobDir is the job entry the k-th launch wrote (1-based).
+func (e *capPassEnv) jobDir(k int) string {
+	return filepath.Join(e.jobsDir, fmt.Sprintf("job%05d", k))
+}
+
+// endSession removes the k-th launch's job entry, as dismissing that review
+// session does, so the next pass reads it as gone.
+func (e *capPassEnv) endSession(t *testing.T, k int) {
+	t.Helper()
+	if err := os.RemoveAll(e.jobDir(k)); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // newCapPassEnv builds a workspace watching acme with n requested PRs and a
@@ -104,13 +120,12 @@ func newCapPassEnv(t *testing.T, n int, globalBody string) *capPassEnv {
 		fakePRClone(t, checkoutDir)
 		return nil
 	}
-	jobsDir := jobsDirUnder(home)
+	e.jobsDir = jobsDirUnder(home)
 	dispatchLaunch = func(_ context.Context, req launchRequest) error { // installWatchCharFakes restores the original
 		e.launches++
 		writeTestFile(t, filepath.Join(req.InstanceDir, watch.DefaultDraftRelPath), keptRestageDraft)
 		// A running session rooted in the instance: the next pass reads it live.
-		short := fmt.Sprintf("job%05d", e.launches)
-		writeJobStateFile(t, jobsDir, short, fmt.Sprintf("00000000-0000-0000-0000-%012d", e.launches), req.InstanceDir,
+		writeJobStateFile(t, e.jobsDir, filepath.Base(e.jobDir(e.launches)), fmt.Sprintf("00000000-0000-0000-0000-%012d", e.launches), req.InstanceDir,
 			map[string]any{"state": "running"})
 		return nil
 	}
@@ -142,25 +157,58 @@ func (e *capPassEnv) stagedNumbers(t *testing.T) []int {
 		}
 		nums = append(nums, rec.Number)
 	}
-	for i := 1; i < len(nums); i++ {
-		for j := i; j > 0 && nums[j] < nums[j-1]; j-- {
-			nums[j], nums[j-1] = nums[j-1], nums[j]
+	sort.Ints(nums)
+	return nums
+}
+
+// capPassStagedLine is the start of the line a stage prints; the line goes on
+// with the review's write posture.
+func capPassStagedLine(n int) string {
+	return fmt.Sprintf("niwa watch: staged review for acme/widget#%d (handle watch_acme_widget_%d)", n, n)
+}
+
+// stagedInPass returns the PR numbers out says were staged, in order.
+func stagedInPass(out string) []int {
+	var nums []int
+	for _, line := range strings.Split(out, "\n") {
+		var n int
+		if _, err := fmt.Sscanf(line, "niwa watch: staged review for acme/widget#%d ", &n); err == nil {
+			nums = append(nums, n)
 		}
 	}
 	return nums
 }
 
-func capPassStagedLine(n int) string {
-	return fmt.Sprintf("niwa watch: staged review for acme/widget#%d (handle watch_acme_widget_%d)", n, n)
+// handledNumbers returns the PR numbers the handled set records, ascending.
+func (e *capPassEnv) handledNumbers(t *testing.T) []int {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(e.root, ".niwa", "watch-handled"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		t.Fatalf("reading the handled set: %v", err)
+	}
+	var nums []int
+	for _, line := range strings.Split(string(b), "\n") {
+		var n int
+		if _, err := fmt.Sscanf(line, "acme/widget#%d@", &n); err == nil {
+			nums = append(nums, n)
+		}
+	}
+	sort.Ints(nums)
+	return nums
 }
 
 // TestRunWatchOnce_StagesAtMostTheBoundPerPassAndNeverMoreThanTheCapLive
-// pins three passes over seven requested PRs with watch_max_staged = 4 and
-// the per-run bound of 3. Pass 1 stages the three oldest (the bound binds,
-// not the cap). Pass 2, with those three live, stages one more and says the
-// cap leaves the rest pending. Pass 3, at the cap, stages nothing and says
-// so. At no point are more than four reviews staged, and the PRs left over
-// stay out of the handled set, so a later pass can still stage them.
+// pins four passes over seven requested PRs with watch_max_staged = 4 and the
+// per-run bound of 3. Pass 1 stages the three oldest (the bound binds, not the
+// cap). Pass 2, with those three live, stages one more and says the cap leaves
+// the rest pending. Pass 3, at the cap, stages nothing and says so. After
+// PR 1's review session is dismissed, pass 4 discards its record and stages
+// the oldest pending PR, 5, in the freed slot. No more than four reviews are
+// ever staged, and after every pass the handled set records exactly the PRs
+// staged so far, so the pending ones stay unrecorded for a later pass.
 func TestRunWatchOnce_StagesAtMostTheBoundPerPassAndNeverMoreThanTheCapLive(t *testing.T) {
 	const prs, maxStaged = 7, 4
 	if watch.DefaultPerRunBound != 3 {
@@ -168,66 +216,55 @@ func TestRunWatchOnce_StagesAtMostTheBoundPerPassAndNeverMoreThanTheCapLive(t *t
 	}
 	e := newCapPassEnv(t, prs, fmt.Sprintf("watch_max_staged = %d\n", maxStaged))
 
-	type step struct {
-		name       string
-		wantStaged []int
-		wantLines  []string
-		absent     []string
-	}
-	steps := []step{
+	steps := []struct {
+		name        string
+		before      func()
+		wantStaged  []int // staged in this pass, in order
+		wantRecords []int // staged records after the pass
+		wantHandled []int // handled set after the pass
+		wantLine    string
+		launches    int
+	}{
+		{name: "pass 1", wantStaged: []int{1, 2, 3}, wantRecords: []int{1, 2, 3}, wantHandled: []int{1, 2, 3}, launches: 3},
 		{
-			name:       "pass 1",
-			wantStaged: []int{1, 2, 3},
-			wantLines:  []string{capPassStagedLine(1), capPassStagedLine(2), capPassStagedLine(3)},
-			absent:     []string{"staged-agent cap", capPassStagedLine(4)},
+			name: "pass 2", wantStaged: []int{4}, wantRecords: []int{1, 2, 3, 4}, wantHandled: []int{1, 2, 3, 4}, launches: 4,
+			wantLine: "niwa watch: staged-agent cap: staging 1 of 3 eligible fresh review(s) this pass (3 live staged, cap 4); the rest stay pending for a later pass",
 		},
 		{
-			name:       "pass 2",
-			wantStaged: []int{1, 2, 3, 4},
-			wantLines: []string{
-				"niwa watch: staged-agent cap: staging 1 of 3 eligible fresh review(s) this pass (3 live staged, cap 4); the rest stay pending for a later pass",
-				capPassStagedLine(4),
-			},
-			absent: []string{capPassStagedLine(5)},
+			name: "pass 3", wantRecords: []int{1, 2, 3, 4}, wantHandled: []int{1, 2, 3, 4}, launches: 4,
+			wantLine: "niwa watch: staged-agent cap reached (4 live staged, cap 4); 3 eligible fresh review(s) stay pending (unrecorded) for a later pass",
 		},
 		{
-			name:       "pass 3",
-			wantStaged: []int{1, 2, 3, 4},
-			wantLines: []string{
-				"niwa watch: staged-agent cap reached (4 live staged, cap 4); 3 eligible fresh review(s) stay pending (unrecorded) for a later pass",
-			},
-			absent: []string{"staged review for acme/widget#5", "staged review for acme/widget#6", "staged review for acme/widget#7"},
+			name: "pass 4", before: func() { e.endSession(t, 1) },
+			wantStaged: []int{5}, wantRecords: []int{2, 3, 4, 5}, wantHandled: []int{1, 2, 3, 4, 5}, launches: 5,
+			wantLine: "niwa watch: staged-agent cap: staging 1 of 3 eligible fresh review(s) this pass (3 live staged, cap 4); the rest stay pending for a later pass",
 		},
 	}
 	for _, s := range steps {
-		out := e.pass(t)
-		for _, line := range s.wantLines {
-			if !strings.Contains(out, line+"\n") && !strings.Contains(out, line+" ") {
-				t.Errorf("%s: stdout has no line starting %q\nstdout:\n%s", s.name, line, out)
-			}
+		if s.before != nil {
+			s.before()
 		}
-		for _, bad := range s.absent {
-			if strings.Contains(out, bad) {
-				t.Errorf("%s: stdout carries %q\nstdout:\n%s", s.name, bad, out)
-			}
+		out := e.pass(t)
+		if s.wantLine != "" {
+			assertStdoutLine(t, out, s.wantLine)
+		} else if strings.Contains(out, "staged-agent cap") {
+			t.Errorf("%s: printed a cap line with the cap not binding:\n%s", s.name, out)
+		}
+		if got := stagedInPass(out); fmt.Sprint(got) != fmt.Sprint(s.wantStaged) {
+			t.Errorf("%s: staged %v, want %v\nstdout:\n%s", s.name, got, s.wantStaged, out)
 		}
 		got := e.stagedNumbers(t)
-		if fmt.Sprint(got) != fmt.Sprint(s.wantStaged) {
-			t.Errorf("%s: staged PRs = %v, want %v", s.name, got, s.wantStaged)
+		if fmt.Sprint(got) != fmt.Sprint(s.wantRecords) {
+			t.Errorf("%s: staged records for %v, want %v", s.name, got, s.wantRecords)
 		}
 		if len(got) > maxStaged {
 			t.Errorf("%s: %d reviews staged, over the cap of %d", s.name, len(got), maxStaged)
 		}
-		if e.provisions != len(s.wantStaged) || e.launches != len(s.wantStaged) {
-			t.Errorf("%s: %d provisions and %d launches, want %d of each", s.name, e.provisions, e.launches, len(s.wantStaged))
+		if e.provisions != s.launches || e.launches != s.launches {
+			t.Errorf("%s: %d provisions and %d launches, want %d of each", s.name, e.provisions, e.launches, s.launches)
 		}
-	}
-
-	handled := readHandledFile(t, e.root)
-	for n := 1; n <= prs; n++ {
-		recorded := strings.Contains(handled, fmt.Sprintf("acme/widget#%d@", n))
-		if want := n <= maxStaged; recorded != want {
-			t.Errorf("handled set records acme/widget#%d = %v, want %v:\n%s", n, recorded, want, handled)
+		if h := e.handledNumbers(t); fmt.Sprint(h) != fmt.Sprint(s.wantHandled) {
+			t.Errorf("%s: handled set records %v, want %v", s.name, h, s.wantHandled)
 		}
 	}
 }
@@ -235,13 +272,16 @@ func TestRunWatchOnce_StagesAtMostTheBoundPerPassAndNeverMoreThanTheCapLive(t *t
 // TestRunWatchOnce_ARepeatPassAtAnUnchangedHeadStagesNothing pins the plain
 // repeat: a pass stages a review for the one requested PR, and a second pass
 // with the PR at the same head stages nothing, provisions and launches
-// nothing, and leaves the handled set byte for byte as it was.
+// nothing, and leaves the handled set byte for byte as it was. A third pass,
+// after the review session is dismissed, discards the record and still stages
+// nothing: the handled entry at that head is what holds the PR, not only the
+// live session.
 func TestRunWatchOnce_ARepeatPassAtAnUnchangedHeadStagesNothing(t *testing.T) {
 	e := newCapPassEnv(t, 1, "")
 
 	out := e.pass(t)
-	if !strings.Contains(out, capPassStagedLine(1)) {
-		t.Fatalf("pass 1 didn't stage acme/widget#1:\n%s", out)
+	if got := stagedInPass(out); fmt.Sprint(got) != "[1]" {
+		t.Fatalf("pass 1 staged %v, want [1]:\n%s", got, out)
 	}
 	if e.provisions != 1 || e.launches != 1 {
 		t.Fatalf("pass 1: %d provisions and %d launches, want 1 of each", e.provisions, e.launches)
@@ -253,16 +293,34 @@ func TestRunWatchOnce_ARepeatPassAtAnUnchangedHeadStagesNothing(t *testing.T) {
 
 	out = e.pass(t)
 	assertStdoutLine(t, out, "niwa watch: nothing to stage")
-	if strings.Contains(out, "staged review for") {
-		t.Errorf("the repeat pass staged a review:\n%s", out)
+	if got := stagedInPass(out); len(got) != 0 {
+		t.Errorf("the repeat pass staged %v:\n%s", got, out)
 	}
 	if e.provisions != 1 || e.launches != 1 {
 		t.Errorf("the repeat pass provisioned or launched: %d provisions, %d launches; want 1 of each", e.provisions, e.launches)
 	}
 	if got := e.stagedNumbers(t); fmt.Sprint(got) != "[1]" {
-		t.Errorf("staged PRs after the repeat pass = %v, want [1]", got)
+		t.Errorf("staged records after the repeat pass = %v, want [1]", got)
 	}
 	if after := readHandledFile(t, e.root); after != handled {
 		t.Errorf("the repeat pass changed the handled set:\nbefore:\n%s\nafter:\n%s", handled, after)
+	}
+
+	e.endSession(t, 1)
+	out = e.pass(t)
+	if !strings.Contains(out, "niwa watch: discarding staged review for acme/widget#1 (handle watch_acme_widget_1): session no longer live") {
+		t.Errorf("the pass after the session ended didn't discard its record:\n%s", out)
+	}
+	if got := stagedInPass(out); len(got) != 0 {
+		t.Errorf("the pass after the session ended staged %v at the same head:\n%s", got, out)
+	}
+	if e.provisions != 1 || e.launches != 1 {
+		t.Errorf("the pass after the session ended provisioned or launched: %d provisions, %d launches; want 1 of each", e.provisions, e.launches)
+	}
+	if got := e.stagedNumbers(t); len(got) != 0 {
+		t.Errorf("staged records after the discard = %v, want none", got)
+	}
+	if after := readHandledFile(t, e.root); after != handled {
+		t.Errorf("the pass after the session ended changed the handled set:\nbefore:\n%s\nafter:\n%s", handled, after)
 	}
 }
