@@ -280,19 +280,35 @@ the existing hold check. Rendering code learns the two new check fields.
   `Due bool`. `ActivityWindow` (72h) and `KeepReview` (14 days) are declared
   here.
 - `internal/removal/session_keep.go` (new): the `SessionFacts` type and
-  `sessionKeeps(Unit, Policy) []Check`, which `checkHold` calls after the
-  dispatch-retain marker. It holds every rule about which facts keep.
+  `sessionKeeps(Unit, Policy) []Check`. `checkHold` is split so the
+  dispatch-retain marker's result and `sessionKeeps` are both returned:
+  today's early returns (no `.niwa`, an unusable `.niwa`, no marker) end only
+  the marker part, never the session keeps. It holds every rule about which
+  facts keep.
 - `internal/cli/removal_facts.go` (new): `unitSessionFacts(ctx, root,
   instancePath, jobsDir string, now time.Time) ([]removal.SessionFacts, bool)`.
-  It reads mappings, builds the session candidate the way `niwa sessions`
-  does, and calls `sessionModeFact`, `sessionHold` and `sessionActivity`. Its
-  bool is false when the context ended before every session was read.
-- `internal/cli/pass_act.go` and `internal/cli/rollback_rule.go`: call
-  `unitSessionFacts` when building the unit, and set `Policy.Now` once per pass
-  or per cleanup.
+  It lists mappings with `workspace.ListSessionMappings`, niwa's strict
+  mapping reader, and keeps those whose instance path, canonicalized, equals
+  the unit's. A mapping's `Agent` field gives the harness. A mapping marked as
+  a `niwa watch` review is skipped, as `namesWatchReview` does for
+  `niwa sessions`. For each session it builds a `sessionCandidate` with a new
+  `candidateFromMapping`, factored out of `resolveSessionTarget` in
+  `session_target.go` so `niwa sessions` and removal build candidates the
+  same way. It then calls `sessionModeFact`, `sessionHold` and
+  `sessionActivity`. Its bool is false when the context ended before every
+  session was read.
+- `internal/cli/pass_act.go`: `takeUnit` calls `unitSessionFacts` when
+  building the unit. When it returns false, the unit counts as not reached
+  and stays in place. `Policy.Now` is set once per pass.
+- `internal/cli/rollback_rule.go`: `keptByRule` calls `unitSessionFacts` the
+  same way and sets `Policy.Now` once. When the builder returns false, it
+  keeps the unit with the reason "its sessions' facts could not be read". It
+  reports every keeping check from session facts, not only
+  `verdict.First()`.
 - `internal/cli/verdicts.go` and `internal/cli/pass.go`: render `review` and
-  `due` in the text and JSON verdicts, and print one kept-unit line per
-  session hold.
+  `due` in the text and JSON verdicts. `keptUnit` gains the `Check` it reports,
+  so `reportKeptUnit` prints the date and `due`. The pass calls it once per
+  keeping session hold.
 - `internal/cli/removal_facts_test.go` (new): the guard test that lists the
   callers of the fact readers.
 
@@ -320,8 +336,8 @@ type SessionFacts struct {
 ```
 
 `sessionKeeps` goes through `Unit.Sessions` sorted by `ID`, skips a
-`Deleted` session, and appends checks in the order mode, wait, activity,
-unreadable records:
+`Deleted` session, and for each session appends checks in the order mode,
+wait, activity, unreadable records:
 
 - Mode `interactive` with `SetBy` other than `not-recorded`: evidence names
   the session, the mode and who set it. `Review` is `SetAt` plus `KeepReview`,
@@ -334,8 +350,23 @@ unreadable records:
 - `Mode.Unreadable` or `Wait.Unreadable`: evidence names the record that
   couldn't be read. `Review` is zero and `Due` is true.
 
-Every time read later than `Now` counts as `Now`. Each check's `Paths` is
-empty, since the facts live outside the instance. Its `Name` is `CheckHold`.
+Times that can't be trusted for a date don't produce one:
+
+- A set time that is zero, or a mode, wait or activity time more than five
+  minutes after `Now`, makes that fact keep the same way an unreadable record
+  does: no date, and due from the start. Such a time can't come from niwa's
+  own writers, so it is put in front of a person rather than trusted. This
+  replaces a plain clamp, which would let a future-dated activity time keep
+  for good with nothing shown due.
+- A zero `Policy.Now`, from a caller that forgot the clock, keeps for every
+  fact that would keep at any time and marks each due.
+
+Each check's `Paths` is empty, since the facts live outside the instance. Its
+`Name` is `CheckHold`.
+
+`Deleted` is set only when the jobs root reads and the session's job entry
+is plainly absent. A jobs root that can't be read, or an entry that can't be
+read, leaves the session not deleted, so a read fault never costs a keep.
 
 ### Data Flow
 
@@ -390,13 +421,40 @@ and that a session with no recorded mode isn't kept for its mode.
 ## Security Considerations
 
 **External artifact handling.** The facts come from files under the
-workspace's launch store and from the transcript, which an agent in the
-instance can reach. Every read goes through niwa#697's existing strict
-readers. Those refuse a link, a wrong owner, wrong permissions or an
-oversized file, cap the wait reason, and scrub it for display. The builder
-adds no parsing of its own. A forged or broken record can only make the rule
-keep a unit, never remove one: a valid forged fact keeps, and an unreadable
-one keeps and is shown due. That matches the rule's direction of failure.
+workspace's launch store, from session mappings, and from the transcript.
+An agent running as the same user can reach all of them. niwa#697's strict
+readers refuse a link, a wrong owner, wrong permissions or an oversized file,
+but that keeps out only accidents: the agent can write a well-formed record
+of its own. The real control is direction. Every new input can only add a
+keeping check, so a forged or broken record can make the rule keep a unit,
+never remove one. The builder adds no parsing of its own.
+
+**Forged times.** An agent can write a transcript turn that looks
+person-typed, or a set time of its choosing. A plausible forged turn keeps
+the unit for the 72-hour window and is shown with its time. A time more than
+five minutes in the future keeps with no date and is shown due at once. That
+way a forged far-future time can't hide behind a date nobody reaches. A
+forged past time only shortens a keep. An agent that keeps forging fresh
+turns keeps its unit for as long as it does so, and only a person's
+`niwa destroy` ends that. That residual is accepted: the agent can already
+keep its unit indefinitely by setting a wait record, which is shown due after
+14 days.
+
+**Read faults.** A jobs root or job entry that can't be read never marks a
+session deleted. A cleanup whose facts can't be read in time keeps its unit,
+and a pass leaves such a unit unreached. Every read fault falls toward
+keeping.
+
+**Cost as a lever.** A hostile instance could map many sessions or point at
+large transcripts to slow the pass. Each activity read stops at niwa#697's
+8 MiB bound, and the pass's deadline bounds the whole pass. Units the pass
+doesn't reach stay in place, so the worst case is a delayed removal, never a
+wrong one.
+
+**Timing.** Facts are read just before `Evaluate`, and removal follows it.
+A fact set in between is missed by that pass, just as a file written into an
+instance after the walk is. The window is the same one every other check
+already has, and the next pass sees the fact.
 
 **Permission scope.** Nothing new is written, and no new process runs. The
 builder reads the same files `niwa sessions` reads, as the same user.
@@ -406,7 +464,11 @@ gains no import beyond the standard library's `time`.
 
 **Data exposure.** The activity read takes only timestamps and turn origins
 from the transcript, never message text, as niwa#697 already does. The wait
-reason is shown, as `niwa sessions` already shows it, after the same scrub.
+reason is shown as `niwa sessions` already shows it. It passes `clidoc.Clean`,
+which strips control and escape characters, and a reason that fails it
+reads as an unreadable wait record. Keeps from an unreadable state file can
+disappear when a niwa command later sets that state aside and writes a fresh
+one. The next pass then reads the new state, which is the intended result.
 Evidence strings and the JSON verdict carry session ids, which the preview
 already prints.
 
