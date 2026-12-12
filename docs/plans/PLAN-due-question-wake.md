@@ -497,7 +497,7 @@ for shirabe.
 4. Issue 7 -- after the due step and the shared deferral facts (it adds #740's per-session lock itself if #740 hasn't landed)
 5. Issue 8 -- once the review wake's behavior is final
 6. Issues 9 and 10 -- after the koto release; Issue 9 also after the niwa release
-7. Issue 11 -- after Issues 4, 6 and 7, niwa#786 (with the `told` kind key and the `open` list) and niwa#740
+7. Issue 11 -- after Issues 4, 6 and 7, niwa#786 (with the `told` kind key, the `open` list and the decision line's `identities` key) and niwa#740
 8. Issue 12 -- after Issues 7 and 11, niwa#740 and niwa#786 (its `open` list)
 9. Issue 13 -- after Issues 8 and 12
 
@@ -532,7 +532,7 @@ taking the lock per write. The gate for each ask is where it is first
 needed: the three #740 asks are checked before Issue 7 merges if #740
 has landed by then (Issue 7 is the first to commit the lock semantics),
 and again before Issues 11 and 12 start, each of which waits for #740;
-the two #786 asks are checked before Issue 11 starts. If an ask isn't
+the three #786 asks are checked before Issue 11 starts. If an ask isn't
 taken at its gate, the design's observer half goes back for review. Issue 7's
 `CheckLimits` and Issue 6's three-way job reading are each added by
 whichever of this plan and #786 lands first. Until Issues 11 to 13

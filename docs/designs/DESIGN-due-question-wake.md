@@ -245,8 +245,9 @@ Key assumptions:
   identities but doesn't name the key; naming it `identities` is an ask
   of #786) before the observer's due path
   is built. The due path adds a value to each; it doesn't add the fields.
-  Two changes to #786's shapes are asks of #786, made before Issue 11 of
-  the plan starts: `told` is keyed by identity and then by the kind of
+  Besides the `identities` key name above, two changes to #786's shapes
+  are asks of #786 (three asks in all), made before Issue 11 of the plan
+  starts: `told` is keyed by identity and then by the kind of
   the act that told it (`identity -> {kind -> at}`), so one identity can
   hold an `orphan-return` and a `due-wake` entry side by side, with the
   64-entry cap counting identities; and the `question-owner` request
