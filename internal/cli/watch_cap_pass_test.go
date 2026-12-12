@@ -116,12 +116,14 @@ func newCapPassEnv(t *testing.T, n int, globalBody string) *capPassEnv {
 		return prevProvision(ctx, r, cwd, namePrefix, sep, k)
 	}
 	t.Cleanup(func() { provisionInstanceFunc = prevProvision })
-	fetchPRHeadFunc = func(_ context.Context, _, _, checkoutDir, _ string) error { // installWatchCharFakes restores the original
+	// installWatchCharFakes above registered the restore of the head fetch and
+	// the launch, so these two overrides need no cleanup of their own.
+	fetchPRHeadFunc = func(_ context.Context, _, _, checkoutDir, _ string) error {
 		fakePRClone(t, checkoutDir)
 		return nil
 	}
 	e.jobsDir = jobsDirUnder(home)
-	dispatchLaunch = func(_ context.Context, req launchRequest) error { // installWatchCharFakes restores the original
+	dispatchLaunch = func(_ context.Context, req launchRequest) error {
 		e.launches++
 		writeTestFile(t, filepath.Join(req.InstanceDir, watch.DefaultDraftRelPath), keptRestageDraft)
 		// A running session rooted in the instance: the next pass reads it live.
@@ -161,13 +163,9 @@ func (e *capPassEnv) stagedNumbers(t *testing.T) []int {
 	return nums
 }
 
-// capPassStagedLine is the start of the line a stage prints; the line goes on
-// with the review's write posture.
-func capPassStagedLine(n int) string {
-	return fmt.Sprintf("niwa watch: staged review for acme/widget#%d (handle watch_acme_widget_%d)", n, n)
-}
-
-// stagedInPass returns the PR numbers out says were staged, in order.
+// stagedInPass returns the PR numbers out says were staged, in order. A stage
+// prints "niwa watch: staged review for acme/widget#N (handle ...)" and then
+// the review's write posture.
 func stagedInPass(out string) []int {
 	var nums []int
 	for _, line := range strings.Split(out, "\n") {
@@ -216,6 +214,10 @@ func TestRunWatchOnce_StagesAtMostTheBoundPerPassAndNeverMoreThanTheCapLive(t *t
 	}
 	e := newCapPassEnv(t, prs, fmt.Sprintf("watch_max_staged = %d\n", maxStaged))
 
+	// The cap lines' "N eligible" counts the fresh reviews Decide returned,
+	// which the per-run bound of 3 limits: four PRs are pending in pass 2 but
+	// Decide returns three; three (5-7) are pending in pass 3; three of 5-7
+	// again in pass 4.
 	steps := []struct {
 		name        string
 		before      func()
