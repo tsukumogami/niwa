@@ -52,41 +52,82 @@ const (
 	ReasonRecordOtherDispatch = "record-other-dispatch"
 )
 
-// CheckParent is the dispatcher seat above a bound session, as its record
-// names the seat's original occupant: the session that ran the dispatch. It
-// describes where a step or a review can be delivered, never who may settle
-// or review it.
+// CheckParent is the dispatcher seat above a bound session: the session that
+// ran the dispatch, as the session's own lineage entry links it. It describes
+// where a step or a review can be delivered, never who may settle or review
+// it.
 //
-// DispatchID is empty when the dispatcher was itself undispatched (a root
-// session). Instance is empty when there is no dispatch id or the
-// dispatcher's lineage entry no longer exists. SessionID is the record's
-// parent session id, empty when none was recorded. SessionName and
-// AcceptsSessionMessages are set together, and only when the CLI found the
-// dispatcher's own dispatch-written session mapping and it matched the
-// record; a root dispatcher never carries them.
+// The ids and their sources come in pairs from the bound dispatch's lineage
+// entry: DispatchID with DispatchSource from its parent dispatch link,
+// SessionID with SessionSource from its parent session link. A source is set
+// only beside the id it was recorded with, so a link with no id (a stripped
+// or a none link) adds neither. When that entry is missing, unreadable or in
+// a later version, the ids are the authority record's and carry no source.
+//
+// DispatchID is empty when no dispatch is linked as the parent. That is not
+// the same as an undispatched root dispatcher: the record links no dispatch
+// for a worker whose dispatched coordinator ran niwa dispatch from the
+// workspace root without --parent-from, so on the record fallback that
+// worker's dispatcher has a session id and no dispatch id. Instance is empty
+// when there is no dispatch id or the dispatcher's lineage entry no longer
+// exists.
+// SessionName and AcceptsSessionMessages are set together, and only when the
+// CLI found the dispatcher's own dispatch-written session mapping and it
+// matched both ids.
+//
+// A source is in the lineage vocabulary (observed, handed, mapped,
+// unverified). Only observed means niwa saw the link for itself: a consumer
+// reads an absent source, and any value it doesn't know, as not observed.
 type CheckParent struct {
 	DispatchID             string `json:"dispatch_id,omitempty"`
+	DispatchSource         string `json:"dispatch_source,omitempty"`
 	Instance               string `json:"instance,omitempty"`
 	SessionID              string `json:"session_id,omitempty"`
+	SessionSource          string `json:"session_source,omitempty"`
 	SessionName            string `json:"session_name,omitempty"`
 	AcceptsSessionMessages *bool  `json:"accepts_session_messages,omitempty"`
 }
 
+// LinkSourceObserved is the one parent link source that means niwa observed the
+// link. It is the lineage vocabulary's value, repeated here because lineage
+// imports this package.
+const LinkSourceObserved = "observed"
+
 // dispatcherText is what the plain answer's dispatcher line names: the seat's
-// session name when there is one, else its session id, else its dispatch id.
-// It is "" for a parent that carries none of them.
+// session name when there is one, else its session id, else its dispatch id,
+// followed by the source of the id it names, or "no source" when that id
+// carries none. It is "" for a parent that carries none of them.
 func (p *CheckParent) dispatcherText() string {
+	var seat, source string
 	switch {
 	case p == nil:
 		return ""
 	case p.SessionName != "":
-		return "session " + p.SessionName
+		seat, source = "session "+p.SessionName, p.SessionSource
 	case p.SessionID != "":
-		return "session " + p.SessionID
+		seat, source = "session "+p.SessionID, p.SessionSource
 	case p.DispatchID != "":
-		return "dispatch " + p.DispatchID
+		seat, source = "dispatch "+p.DispatchID, p.DispatchSource
+	default:
+		return ""
 	}
-	return ""
+	return seat + " (" + linkSourceText(source) + ")"
+}
+
+// linkSourceText is a parent link source as the plain answer prints it: observed
+// alone, any other value followed by "not observed", and an absent source as
+// "no source, not observed". A value outside the name pattern prints as
+// "unknown", so nothing here can paint the terminal.
+func linkSourceText(source string) string {
+	switch {
+	case source == LinkSourceObserved:
+		return source
+	case source == "":
+		return "no source, not observed"
+	case !namePattern.MatchString(source):
+		return "unknown, not observed"
+	}
+	return source + ", not observed"
 }
 
 // SourceRecordUnusable is a point's source in a record-unusable answer: the

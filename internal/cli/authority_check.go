@@ -72,11 +72,14 @@ author exclusion on. Each point says its source. Points outside bound are
 routing facts: they grant nothing.
 
 A bound answer's parent describes the dispatcher seat above the session as
-its record names the original occupant: its dispatch id when it was itself
-dispatched, its session id when one was recorded, and the name it answers
-to only when its own dispatch-written session mapping matches the record.
-These are delivery facts: they say where a step can go, never who may settle
-or review it, and they are local to this host.
+the session's lineage entry links the original occupant: its dispatch id
+when a dispatch is linked, its session id when one is, each with the source
+its link recorded (observed, handed, mapped or unverified), and the name it
+answers to only when its own dispatch-written session mapping matches both
+ids. With no readable lineage entry the ids are the record's, with no
+source. Only observed means niwa saw the link: read an absent or unknown
+source as not observed. These are delivery facts: they say where a step can
+go, never who may settle or review it, and they are local to this host.
 
 --json prints one ` + authority.CheckSchemaV1 + ` document. Treat an authority as
 held only when this exits 0 and prints a document with that schema, "state":
@@ -389,36 +392,50 @@ func bindToRecord(binding authority.Binding, dispatchID string, found workspace.
 	return authority.CheckBound(binding, rec, checkParent(found.WorkspaceRoot, rec), points), nil
 }
 
-// checkParent describes the dispatcher seat above a bound session as its
-// record names the seat's original occupant, whenever the record names any
-// dispatching session: a dispatched one (a parent dispatch id) or a root one
-// (a parent session id alone). It is nil only when neither was recorded, as
-// for a dispatch run from a plain shell. The instance comes from the parent
-// dispatch's lineage entry while it exists and reads cleanly; the session name
-// from parentAddress. A failed read costs only the fact it would have given,
-// never the lookup.
+// checkParent describes the dispatcher seat above a bound session whenever a
+// dispatching session is linked: a dispatched one (a parent dispatch id) or a
+// root one (a parent session id alone). It is nil only when neither id is
+// linked, as for a dispatch run from a plain shell.
+//
+// The ids come with their sources from the bound dispatch's own lineage
+// entry, each id with the source its link recorded, and a link with no id
+// (stripped, none) gives neither. The authority record can link a key-bound
+// root dispatch's parent differently, so a source is never paired with the
+// record's id. Only when the entry is missing, unreadable or in a later
+// version are the ids the record's, with no source, which a reader takes as
+// not observed. The instance comes from the parent dispatch's lineage entry
+// while it exists and reads cleanly; the session name from parentAddress. A
+// failed read costs only the fact it would have given, never the lookup.
 func checkParent(root string, rec authority.Record) *authority.CheckParent {
-	if rec.ParentDispatchID == "" && rec.ParentSessionID == "" {
-		return nil
-	}
 	parent := &authority.CheckParent{DispatchID: rec.ParentDispatchID, SessionID: rec.ParentSessionID}
-	if rec.ParentDispatchID != "" {
-		// A later-version entry is read for its dispatch id alone, so it has
-		// no instance to give.
-		entry, found, err := workspace.ReadLineageEntry(root, rec.ParentDispatchID)
-		if err == nil && found && !entry.Parsed.LaterVersion {
-			parent.Instance = entry.Parsed.Entry.Instance
+	if e, ok := readLineage(root, rec.DispatchID); ok {
+		parent = &authority.CheckParent{}
+		if e.ParentDispatch.ID != "" {
+			parent.DispatchID, parent.DispatchSource = e.ParentDispatch.ID, e.ParentDispatch.Source
+		}
+		if e.ParentSession.ID != "" {
+			parent.SessionID, parent.SessionSource = e.ParentSession.ID, e.ParentSession.Source
 		}
 	}
-	parent.SessionName, parent.AcceptsSessionMessages = parentAddress(root, rec)
+	if parent.DispatchID == "" && parent.SessionID == "" {
+		return nil
+	}
+	if parent.DispatchID != "" {
+		// A later-version entry is read for its dispatch id alone, so it has
+		// no instance to give.
+		if entry, ok := readLineage(root, parent.DispatchID); ok {
+			parent.Instance = entry.Instance
+		}
+	}
+	parent.SessionName, parent.AcceptsSessionMessages = parentAddress(root, parent.DispatchID, parent.SessionID)
 	return parent
 }
 
-// parentAddress reads the one session mapping keyed by the record's parent
-// session id, and returns the name that session answers to and whether it was
-// launched accepting session messages. It keeps them only when the mapping is
-// the dispatcher's own: written by a dispatch, for that very session id, for
-// the dispatch the record names as its parent, with a name of the shape
+// parentAddress reads the one session mapping keyed by the parent session id,
+// and returns the name that session answers to and whether it was launched
+// accepting session messages. It keeps them only when the mapping is the
+// dispatcher's own: written by a dispatch, for that very session id, for the
+// parent dispatch id the seat carries, with a name of the shape
 // dispatch forwards (dispatchSessionNameRe, the check `niwa list` applies).
 // Anything else (a root dispatcher, which has no parent dispatch id; an id of
 // another shape; a missing or unreadable mapping; a hook's; one for another
@@ -429,15 +446,15 @@ func checkParent(root string, rec authority.Record) *authority.CheckParent {
 // started by hand, or a later one, from being named as the dispatcher by
 // accident; they don't stop someone who edits it, and a forged name can only
 // misdirect a request, never grant anything.
-func parentAddress(root string, rec authority.Record) (string, *bool) {
-	if rec.ParentDispatchID == "" || !workspace.ValidSessionID(rec.ParentSessionID) {
+func parentAddress(root, parentDispatchID, parentSessionID string) (string, *bool) {
+	if parentDispatchID == "" || !workspace.ValidSessionID(parentSessionID) {
 		return "", nil
 	}
-	m, err := authorityReadSessionMapping(root, rec.ParentSessionID)
+	m, err := authorityReadSessionMapping(root, parentSessionID)
 	if err != nil ||
 		m.Origin != workspace.MappingOriginDispatch ||
-		m.SessionID != rec.ParentSessionID ||
-		m.DispatchID != rec.ParentDispatchID ||
+		m.SessionID != parentSessionID ||
+		m.DispatchID != parentDispatchID ||
 		!dispatchSessionNameRe.MatchString(m.SessionName) {
 		return "", nil
 	}
