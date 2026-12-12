@@ -29,6 +29,14 @@ type settingCreate struct {
 // init makes does, so it counts as a workspace root.
 func createWithSetting(t *testing.T, sb borrowSandbox, extra string, names ...string) settingCreate {
 	t.Helper()
+	return createWithSettingOpts(t, sb, extra, nil, names...)
+}
+
+// createWithSettingOpts is createWithSetting through CreateWith, with the
+// options opts returns for the create's home and workspace root (none when
+// opts is nil).
+func createWithSettingOpts(t *testing.T, sb borrowSandbox, extra string, opts func(settingCreate) CreateOptions, names ...string) settingCreate {
+	t.Helper()
 	if len(names) == 0 {
 		names = borrowRepos
 	}
@@ -69,7 +77,12 @@ visibility = "public"
 	applier.DeveloperHome = c.home
 	var out bytes.Buffer
 	applier.Reporter = NewReporterWithTTY(&out, false)
-	c.instanceRoot, c.err = applier.Create(context.Background(), res.Config, niwaDir, c.workspaceRoot, "inst")
+	var createOpts CreateOptions
+	if opts != nil {
+		createOpts = opts(c)
+	}
+	outcome, err := applier.CreateWith(context.Background(), res.Config, niwaDir, c.workspaceRoot, "inst", createOpts)
+	c.instanceRoot, c.err = outcome.InstanceRoot, err
 	c.stderr = out.String()
 	return c
 }
