@@ -147,8 +147,8 @@ held requests are staged.
   the cap and never redefine it.
 - A second staging source, such as Slack threads. The controls are designed
   so one can be added, and the PR source is the only one they act on here.
-- Any resident niwa process or daemon. Controls take effect through state a
-  pass reads at its start; nothing runs between passes.
+- Any resident niwa process or daemon. The controls act when a pass runs,
+  and nothing runs between passes.
 - Reordering Claude Code's own agent view. Priority order is shown by niwa;
   how Claude Code lists sessions isn't niwa's to change.
 - Waking a session when a question it holds comes due. That's separate
@@ -157,12 +157,3 @@ held requests are staged.
   limit counts is the PRD's call, inside what niwa can see locally.
 - Posting, approving or otherwise acting on a review. Staged sessions still
   draft and wait.
-
-## Open Questions
-
-- Which of the four controls ship first, if not all at once.
-- The priority rule: what signals rank one staged session above another.
-- What a cost limit counts (sessions staged in a window, model time, or an
-  estimate of spend) and over what period.
-- Where the settings live: the developer's global config, the workspace,
-  or the install record.
