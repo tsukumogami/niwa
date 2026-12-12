@@ -976,7 +976,8 @@ func stampDispatchRecord(rec authority.Record, auth *dispatchAuthority, dispatch
 	// it as keyed. The record links the same dispatch, so the two agree. The
 	// cap was settled before this, from the same mapping, so nothing it holds
 	// changes; a dispatch whose parent the session variable alone named
-	// (mapped) keeps none.
+	// (mapped) keeps none. A parent found through the working directory or
+	// --parent-from (cwd, anchor) always wins: this runs only when none was.
 	if auth.parentID == "" && auth.parentDispatch.Source == lineage.SourceKeyed && authority.ValidDispatchID(auth.parentDispatch.ID) {
 		rec.ParentDispatchID, rec.ParentDispatchSource = auth.parentDispatch.ID, authority.ParentSourceKeyed
 	}
