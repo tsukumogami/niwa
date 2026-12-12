@@ -73,8 +73,11 @@ func TestDispatchLineage_KeyBoundRootCallerIsKeyed(t *testing.T) {
 			if rec.ParentSessionID != callerSessionID || rec.ParentSessionSource != lineage.SourceKeyed {
 				t.Errorf("record parent session = %q (%q), want %q (keyed)", rec.ParentSessionID, rec.ParentSessionSource, callerSessionID)
 			}
-			if rec.ParentDispatchSource != authority.ParentSourceNone {
-				t.Errorf("record parent_dispatch_source = %q, want %q: keyed is a lineage source, not how the record found a parent", rec.ParentDispatchSource, authority.ParentSourceNone)
+			// The record links the same parent dispatch the lineage entry
+			// does, found the same way: through the caller key's mapping.
+			if rec.ParentDispatchID != e.ParentDispatch.ID || rec.ParentDispatchSource != "keyed" {
+				t.Errorf("record parent dispatch = %q (%q), lineage parent dispatch = %q (%q): the authority record and the lineage entry name different parents for the same link",
+					rec.ParentDispatchID, rec.ParentDispatchSource, e.ParentDispatch.ID, e.ParentDispatch.Source)
 			}
 			if lineage.IsObserved(e.ParentSession.Source) || lineage.IsObserved(e.ParentDispatch.Source) {
 				t.Errorf("a keyed link reads as observed")
