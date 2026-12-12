@@ -699,7 +699,11 @@ A review session has no other observer act, so its file holds only due
 wakes, while the host's `acts` is the one count across every session.
 The pass counts a due act the way the observer counts its own: the act
 goes into `acts` when it begins, and a wake that was sent, confirmed or
-not, adds a `wakes` entry. The pass writes the session's file under
+not, adds a `wakes` entry. A review wake the core refuses before
+anything was sent takes its `acts` entry back out under the host lock,
+matched by the exact time it appended, so a refusal that repeats every
+pass (a settings digest that no longer matches) never reaches
+`HostActs`; the order is the one in data flow step 4. The pass writes the session's file under
 #740's per-session lock, `unstick/<sid>.lock` (added by this work with
 #740's path and semantics if #740 hasn't landed first, so review wakes
 don't wait on #740), and `host.json` under a
@@ -1180,14 +1184,31 @@ type Evaluator struct {
     Repos  []string // workspace's configured repositories; a condition naming another is never read and comes back Unreadable with reason "outside-workspace"
     Budget int      // 50 reads
 }
-func (e *Evaluator) Evaluate(ctx context.Context, c Condition) (Result, string /*reason word*/)
+type SessionConditions struct {                      // one covered session's open due questions, oldest raise first
+    SessionID string
+    Questions []QuestionCondition                    // identity plus its parsed Condition
+}
+type Outcome struct {
+    SessionID, Identity string
+    Result   Result                                  // zero when Skipped
+    Reason   string                                  // reason word
+    Skipped  bool                                    // budget refused the read; never counted unreadable
+}
+// Evaluate spends the read budget round-robin across sessions, starting
+// with the first session after `after` (the cursor), oldest question
+// first within a session, caching each read for the pass. It returns
+// one Outcome per question and the cursor for the next pass. The
+// round-robin and the cursor's meaning belong here; the due step
+// (Issue 6) reads the cursor from the Store, calls Evaluate, and writes
+// the returned cursor back.
+func (e *Evaluator) Evaluate(ctx context.Context, sessions []SessionConditions, after string) (outcomes []Outcome, next string)
 type Koto interface {                                // koto CLI, faked in tests
     Probe(ctx context.Context) error                 // koto-absent / koto-too-old
     OpenQuestions(ctx context.Context, sessionID string) ([]Question, error)
     CameDue(ctx context.Context, identity string) (recorded bool, err error) // no-op if already recorded
 }
 type Store struct { Dir string }                     // ~/.niwa/w-<key>/due
-func (s Store) LeaveNotice(sid, qid string) error
+func (s Store) LeaveNotice(sid, qid string, at time.Time) (created bool, err error) // exclusive create; an existing notice is left unchanged and created is false
 func (s Store) StampCovered(sid string, holds bool, at time.Time) error
 func (s Store) Covered(sid string) (holds bool, checkedAt time.Time, ok bool, err error)
 func (s Store) CoveredSessions() ([]string, error)   // sessions whose stamp says holds_due
@@ -1446,10 +1467,16 @@ and the deferral words in the closed set under Phase 2b.
    the pass status (a can't-be-met result only when the question has no
    `reported/` record yet, and it then writes one).
 4. For each question found due it records `came_due` in koto, then:
-   for a review session, applies the deferral list and the observer's
-   limits, claims `woken/<qid>`, runs the continuation checks, counts the
-   act, delivers one resume naming every due
-   question, and confirms the record (a session the staging loop
+   for a review session, in this one order: the deferral list; the
+   `halted` check (refused, no act); under both `unstick/` locks,
+   `CheckLimits` and the append to `acts`, then both locks released;
+   the `woken/<qid>` claims; the retask core, whose continuation checks
+   run before anything is sent. A wake the core refuses before anything
+   was sent releases its claims and, under `unstick/host.lock`, removes
+   the `acts` entry it appended, matched by the exact time it wrote
+   (no match removes nothing), so a standing refusal never uses up the
+   host's limit. A sent wake delivers one resume naming every due
+   question and confirms the record (a session the staging loop
    continued on this pass has a turn running and is deferred); for a
    dispatched session, writes `notices/<sid>/<qid>.json` (create-only:
    an existing notice is left as it is and not counted again).
