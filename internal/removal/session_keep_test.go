@@ -75,3 +75,219 @@ func TestSessionKeepsOrderAndDue(t *testing.T) {
 		t.Errorf("inside its date: %+v; want not due", keeps[1])
 	}
 }
+
+// keepNow is the fixed clock of the fact tables below.
+var keepNow = time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+
+// judge evaluates a unit holding sessions at now, with nothing else that
+// keeps it, so the session facts alone decide the verdict.
+func judge(t *testing.T, now time.Time, sessions ...SessionFacts) Verdict {
+	t.Helper()
+	u := Unit{InstancePath: t.TempDir(), Liveness: LivenessGone, Sessions: sessions}
+	return Evaluate(context.Background(), u, Policy{Processes: &Listing{}, Now: now})
+}
+
+// baseline is the verdict of the same unit with no session facts at all.
+func baseline(t *testing.T, now time.Time) Kind {
+	t.Helper()
+	return judge(t, now).Kind
+}
+
+// A wait record keeps the unit, naming the session and the reason, dated 14
+// days after it was set; a minute past that it still keeps and is due.
+func TestSessionWaitKeepsWithItsDate(t *testing.T) {
+	set := keepNow.Add(-24 * time.Hour)
+	review := set.Add(KeepReview)
+	s := SessionFacts{ID: "01a50000-0000-7000-8000-0000000000w1", Wait: SessionWait{Present: true, Reason: "needs the release token", SetAt: set}}
+	for _, tc := range []struct {
+		now time.Time
+		due bool
+	}{
+		{review.Add(-time.Minute), false},
+		{review.Add(time.Minute), true},
+	} {
+		v := judge(t, tc.now, s)
+		first, _ := v.First()
+		if v.Kind != Keep || len(v.Checks) != 1 || first.Name != CheckHold {
+			t.Fatalf("at %v: verdict %s %+v; want one hold check", tc.now, v.Kind, v.Checks)
+		}
+		if !strings.Contains(first.Evidence, s.ID) || !strings.Contains(first.Evidence, `"needs the release token"`) {
+			t.Errorf("evidence %q; want the session id and the reason", first.Evidence)
+		}
+		if !first.Review.Equal(review) || first.Due != tc.due {
+			t.Errorf("at %v: review %v due %v; want %v due %v", tc.now, first.Review, first.Due, review, tc.due)
+		}
+	}
+}
+
+// A person's turn keeps for 72 hours after it: a minute inside the window
+// keeps, dated at its end and not due; a minute outside it is the baseline.
+func TestSessionActivityWindow(t *testing.T) {
+	inside := keepNow.Add(-ActivityWindow + time.Minute)
+	v := judge(t, keepNow, SessionFacts{ID: "s", Activity: inside})
+	first, _ := v.First()
+	if v.Kind != Keep || len(v.Checks) != 1 {
+		t.Fatalf("a minute inside: verdict %s %+v; want kept", v.Kind, v.Checks)
+	}
+	if !strings.Contains(first.Evidence, "session s") || !strings.Contains(first.Evidence, inside.Format(time.RFC3339)) {
+		t.Errorf("evidence %q; want the session and the turn's time", first.Evidence)
+	}
+	if want := inside.Add(ActivityWindow); !first.Review.Equal(want) || first.Due {
+		t.Errorf("review %v due %v; want %v, not due", first.Review, first.Due, want)
+	}
+	outside := keepNow.Add(-ActivityWindow - time.Minute)
+	if got, want := judge(t, keepNow, SessionFacts{ID: "s", Activity: outside}).Kind, baseline(t, keepNow); got != want {
+		t.Errorf("a minute outside: verdict %s; want the baseline %s", got, want)
+	}
+}
+
+// Facts that never keep leave the baseline verdict: activity that is none or
+// unknown (zero), an interactive mode nobody recorded, and every fact of a
+// deleted session.
+func TestSessionFactsThatDoNotKeep(t *testing.T) {
+	want := baseline(t, keepNow)
+	for name, s := range map[string]SessionFacts{
+		"no activity":  {ID: "s"},
+		"not-recorded": {ID: "s", Mode: SessionMode{Value: "interactive", SetBy: "not-recorded"}},
+		"deleted": {ID: "s", Deleted: true,
+			Mode:     SessionMode{Value: "interactive", SetBy: "dispatch", SetAt: keepNow.Add(-time.Hour)},
+			Wait:     SessionWait{Present: true, Reason: "r", SetAt: keepNow.Add(-time.Hour)},
+			Activity: keepNow.Add(-time.Hour)},
+	} {
+		if got := judge(t, keepNow, s).Kind; got != want {
+			t.Errorf("%s: verdict %s; want the baseline %s", name, got, want)
+		}
+	}
+}
+
+// A deleted session beside a stopped one holding a wait record: the unit is
+// kept for the second session only.
+func TestSessionDeletedBesideAWaitingSession(t *testing.T) {
+	v := judge(t, keepNow,
+		SessionFacts{ID: "a", Deleted: true, Mode: SessionMode{Value: "interactive", SetBy: "person", SetAt: keepNow.Add(-time.Hour)}, Activity: keepNow.Add(-time.Hour)},
+		SessionFacts{ID: "b", Wait: SessionWait{Present: true, Reason: "r", SetAt: keepNow.Add(-time.Hour)}},
+	)
+	if v.Kind != Keep || len(v.Checks) != 1 || !strings.Contains(v.Checks[0].Evidence, "session b") || strings.Contains(v.Checks[0].Evidence, "session a") {
+		t.Fatalf("verdict %s %+v; want one keep naming only session b", v.Kind, v.Checks)
+	}
+}
+
+// A record that is there but can't be read keeps, names the record, has no
+// date and is due.
+func TestSessionUnreadableRecordsKeep(t *testing.T) {
+	for name, tc := range map[string]struct {
+		s    SessionFacts
+		word string
+	}{
+		"mode": {SessionFacts{ID: "s", Mode: SessionMode{Unreadable: true}}, "mode record"},
+		"wait": {SessionFacts{ID: "s", Wait: SessionWait{Unreadable: true}}, "wait record"},
+	} {
+		v := judge(t, keepNow, tc.s)
+		first, _ := v.First()
+		if v.Kind != Keep || len(v.Checks) != 1 {
+			t.Fatalf("%s: verdict %s %+v; want kept", name, v.Kind, v.Checks)
+		}
+		if !strings.Contains(first.Evidence, tc.word) || !first.Review.IsZero() || !first.Due {
+			t.Errorf("%s: %+v; want the %s named, no date, due", name, first, tc.word)
+		}
+	}
+}
+
+// A wait, mode or activity time more than five minutes after Now, and a zero
+// set time, keep with no date and due; four minutes after Now is clock skew,
+// not a future date.
+func TestSessionUntrustworthyTimes(t *testing.T) {
+	for _, d := range []time.Duration{6 * time.Minute} {
+		at := keepNow.Add(d)
+		for name, s := range map[string]SessionFacts{
+			"wait":     {ID: "s", Wait: SessionWait{Present: true, Reason: "r", SetAt: at}},
+			"mode":     {ID: "s", Mode: SessionMode{Value: "interactive", SetBy: "agent", SetAt: at}},
+			"activity": {ID: "s", Activity: at},
+		} {
+			c := sessionKeeps(Unit{Sessions: []SessionFacts{s}}, Policy{Now: keepNow})
+			if len(c) != 1 || !c[0].Review.IsZero() || !c[0].Due {
+				t.Errorf("%s %v after Now: %+v; want one keep, no date, due", name, d, c)
+			}
+		}
+	}
+	skew := keepNow.Add(4 * time.Minute)
+	for name, s := range map[string]SessionFacts{
+		"wait":     {ID: "s", Wait: SessionWait{Present: true, Reason: "r", SetAt: skew}},
+		"mode":     {ID: "s", Mode: SessionMode{Value: "interactive", SetBy: "agent", SetAt: skew}},
+		"activity": {ID: "s", Activity: skew},
+	} {
+		c := sessionKeeps(Unit{Sessions: []SessionFacts{s}}, Policy{Now: keepNow})
+		if len(c) != 1 || c[0].Review.IsZero() || c[0].Due {
+			t.Errorf("%s 4m after Now: %+v; want a dated keep, not due", name, c)
+		}
+	}
+	for name, s := range map[string]SessionFacts{
+		"wait": {ID: "s", Wait: SessionWait{Present: true, Reason: "r"}},
+		"mode": {ID: "s", Mode: SessionMode{Value: "interactive", SetBy: "dispatch"}},
+	} {
+		c := sessionKeeps(Unit{Sessions: []SessionFacts{s}}, Policy{Now: keepNow})
+		if len(c) != 1 || !c[0].Review.IsZero() || !c[0].Due {
+			t.Errorf("%s with a zero set time: %+v; want one keep, no date, due", name, c)
+		}
+	}
+}
+
+// With a zero Now every fact that would keep at some time keeps, each due:
+// an old activity time included, since it kept once.
+func TestSessionZeroNowKeepsEveryFactDue(t *testing.T) {
+	long := keepNow.Add(-30 * 24 * time.Hour)
+	s := SessionFacts{ID: "s",
+		Mode:     SessionMode{Value: "interactive", SetBy: "dispatch", SetAt: long},
+		Wait:     SessionWait{Present: true, Reason: "r", SetAt: long},
+		Activity: long,
+	}
+	c := sessionKeeps(Unit{Sessions: []SessionFacts{s}}, Policy{})
+	if len(c) != 3 {
+		t.Fatalf("keeps %+v; want mode, wait and activity", c)
+	}
+	for _, k := range c {
+		if !k.Due || !k.Review.IsZero() {
+			t.Errorf("keep %+v; want due with no date", k)
+		}
+	}
+}
+
+// Two sessions list their keeps by session id, each with its own date; a
+// session with no facts adds nothing. One session's keeps come in the order
+// mode, wait, activity, unreadable records.
+func TestSessionKeepsAcrossSessionsAndKinds(t *testing.T) {
+	v := judge(t, keepNow,
+		SessionFacts{ID: "a"},
+		SessionFacts{ID: "b", Wait: SessionWait{Present: true, Reason: "r", SetAt: keepNow.Add(-time.Hour)}},
+	)
+	if v.Kind != Keep || len(v.Checks) != 1 || !strings.Contains(v.Checks[0].Evidence, "session b: waiting") {
+		t.Fatalf("one session with no facts: %s %+v; want one wait keep for b", v.Kind, v.Checks)
+	}
+
+	modeSet, waitSet := keepNow.Add(-2*time.Hour), keepNow.Add(-3*time.Hour)
+	v = judge(t, keepNow,
+		SessionFacts{ID: "b", Wait: SessionWait{Present: true, Reason: "r", SetAt: waitSet}},
+		SessionFacts{ID: "a", Mode: SessionMode{Value: "interactive", SetBy: "person", SetAt: modeSet}},
+	)
+	if len(v.Checks) != 2 || !strings.Contains(v.Checks[0].Evidence, "session a: mode") || !strings.Contains(v.Checks[1].Evidence, "session b: waiting") {
+		t.Fatalf("checks %+v; want a's mode keep, then b's wait keep", v.Checks)
+	}
+	if !v.Checks[0].Review.Equal(modeSet.Add(KeepReview)) || !v.Checks[1].Review.Equal(waitSet.Add(KeepReview)) {
+		t.Errorf("reviews %v, %v; want each session's own date", v.Checks[0].Review, v.Checks[1].Review)
+	}
+
+	all := sessionKeeps(Unit{Sessions: []SessionFacts{{ID: "s",
+		Mode:     SessionMode{Value: "interactive", SetBy: "dispatch", SetAt: modeSet},
+		Wait:     SessionWait{Present: true, Reason: "r", SetAt: waitSet, Unreadable: false},
+		Activity: keepNow.Add(-time.Hour),
+	}, {ID: "t", Mode: SessionMode{Unreadable: true}, Wait: SessionWait{Unreadable: true}}}}, Policy{Now: keepNow})
+	words := []string{"session s: mode", "session s: waiting", "session s: a person was active", "session t: its mode record", "session t: its wait record"}
+	if len(all) != len(words) {
+		t.Fatalf("keeps %+v; want %d", all, len(words))
+	}
+	for i, w := range words {
+		if !strings.Contains(all[i].Evidence, w) {
+			t.Errorf("keep %d %q; want %q", i, all[i].Evidence, w)
+		}
+	}
+}

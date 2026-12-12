@@ -255,7 +255,7 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) (bool, []keptUnit, *un
 	default:
 		unit.Liveness, unit.LivenessReason = rereadLiveness(t.reapTarget, a.jobsDir, time.Now())
 	}
-	sessions, read := unitSessionFacts(a.ctx, a.root, t.InstancePath)
+	sessions, read := unitSessionFacts(a.ctx, a.root, t.InstancePath, a.jobsDir, a.now)
 	if !read {
 		// The deadline ended the read: a unit judged on part of its facts
 		// could lose a keep, so it counts as not reached and stays.

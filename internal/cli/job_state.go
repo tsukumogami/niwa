@@ -259,3 +259,32 @@ func readSavedOptions(jobsDir, sessionID string) ([]string, error) {
 	}
 	return opts, nil
 }
+
+// sessionDeleted reports whether c is a Claude Code session whose job entry
+// is plainly gone: the jobs root reads, and no entry there is c's. An entry
+// named for c (or for a prefix of its id, as Claude Code names them) that
+// can't be decoded is still c's, and a jobs root that can't be read tells
+// nothing, so a read fault never marks a session deleted and never costs a
+// keep. A Codex session, or one whose agent niwa doesn't know, is never
+// deleted: niwa can't tell its deletion from idleness.
+func sessionDeleted(jobsDir string, c sessionCandidate) bool {
+	if a, err := agent.ParseAgent(c.Agent); err != nil || a != agent.AgentClaude || jobsDir == "" {
+		return false
+	}
+	entries, err := os.ReadDir(jobsDir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if name == "" || !strings.HasPrefix(c.SessionID, name) {
+			continue
+		}
+		js, ok := jobstate.Decode(filepath.Join(jobsDir, name, "state.json"))
+		if !ok || js.SessionID == "" || js.SessionID == c.SessionID {
+			return false
+		}
+		// A prefix entry that records another session's id isn't c's.
+	}
+	return true
+}
