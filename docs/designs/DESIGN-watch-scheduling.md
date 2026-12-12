@@ -629,7 +629,10 @@ developer shell                    OS scheduler (between passes: no niwa process
      first verdict will show in `status`.
 
 `--dry-run` prints every file and command and changes nothing. Re-running
-install replaces the schedule in place: it writes a fresh record, so the
+install replaces the schedule in place. It takes the pass lock first, as
+remove does, so replacing a loaded launchd agent (`bootout`, then `bootstrap`)
+never stops a running pass; on systemd and cron it disarms first and leaves a
+running pass alone. It writes a fresh record, so the
 `--allow-uncontained` and `--allow-endpoints` acknowledgements carry over only
 when they're passed again. Neither flag skips a check; each records that the
 developer accepted the one thing it names, and `status` shows both.
@@ -660,8 +663,11 @@ niwa-named units when no record is left. It never touches staged reviews or
 their instances.
 
 **`niwa destroy`** of a whole workspace runs the same removal before it removes
-any instance, so no pass stages into a workspace being torn down. Destroying
-one instance leaves the schedule alone.
+any instance, so no pass stages into a workspace being torn down. When that
+removal can't finish (a pass still holds the lock after 60 seconds), destroy
+stops before removing anything else, names the running pass, and exits
+non-zero; running it again once the pass ends finishes both. Destroying one
+instance leaves the schedule alone.
 
 **The entry guard in `niwa watch --once`** (`internal/cli/watch.go`).
 `runWatchOnce` becomes a thin wrapper: classify the working directory, take the
@@ -670,14 +676,19 @@ existing pass body, write the outcome record. Today the function loads config
 and resolves the sandbox before it classifies the directory; the wrapper moves
 the classification ahead of both, since the lock is keyed by the root. That
 reorders no read the pass body makes: config loading, the sandbox check and
-everything after them keep their order. With `--scheduled`, the wrapper's
-first step, before classification, looks up the install record: the crontab
-line and both units start the pass in the workspace root itself, so the key
-is `hostdir.WorkspaceKey` of the working directory and no classification is
-needed to find it. A scheduled pass with no record at that key exits 78,
-naming `niwa watch schedule install` as the fix. On a cron schedule it then
-applies the record's captured values, rechecking each with the same checks
-install ran, before classification and config loading read anything. The
+everything after them keep their order. With `--scheduled`, the wrapper
+takes the pass lock before classification: the crontab line and both units
+start the pass in the workspace root itself, so the key is
+`hostdir.WorkspaceKey` of the working directory, the same key a hand-run pass
+in that root computes after classifying, and the lock path needs only HOME,
+which every scheduler sets. Holding the lock, it reads the install record at
+that key; on a cron schedule it applies the record's captured values,
+rechecking each with the same checks install ran, before classification and
+config loading read anything. A scheduled pass with no record at that key, or
+whose recheck fails, writes `failed` and exits 78 like any preflight failure,
+naming `niwa watch schedule install` as the fix. Every exit 78 therefore
+happens under the lock and leaves a `failed` record, which is what install's
+proof and the failure notice read. The
 preflight's sandbox check calls the same resolution the pass body calls; the
 pass body still resolves the sandbox itself, unchanged, and both read the
 same config within one locked pass, so they agree. The `--scheduled` flag is
@@ -754,13 +765,15 @@ A scheduled pass, step by step:
 
 1. The scheduler starts `<niwa> watch --once --scheduled` in the root, with the
    captured environment over its own (HOME and USER come from the scheduler).
-   The pass finds the install record by the working directory's key; on cron
-   it applies the record's captured values here, before anything else.
 2. The root pre-run hook runs as for every niwa command: it starts the observer
    when a dispatch marker exists and no observer holds its lock, then prints the
    failure notice if the streak is three or more.
-3. The pass resolves the root and takes the pass lock. Held: print the holder,
-   print the skip line (a warning when the holder is past the hung-holder threshold), exit 0 without writing the record.
+3. The pass takes the pass lock keyed by its working directory. Held: print
+   the holder, print the skip line (a warning when the holder is past the
+   hung-holder threshold), exit 0 without writing the record. Holding it, the
+   pass reads the install record at that key and, on cron, applies and
+   rechecks the captured values; a missing record or a failed recheck writes
+   `failed` and exits 78. Then it classifies the directory.
 4. Preflight: binaries, token (20-second timeout on `gh auth token`),
    `CLAUDE_CONFIG_DIR`, the sandbox posture and check. On Linux the `gh auth
    token` call alone gets `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS`
@@ -889,6 +902,9 @@ Deliverables:
   `gh auth token` timeout, the Linux bus defaults and their ownership check,
   the binary owner and mode recheck, the sandbox posture check), the daemon
   check as the preflight's last step, and exit codes 75 and 78.
+- A test that the review settings a staged session gets deny a write to
+  `~/.niwa`, to the systemd and launchd unit directories, and a `crontab -`
+  call, backing the claim in Security Considerations.
 - Tests with stub `claude` and `gh` binaries and hand-written records for each
   preflight failure and for the waiting state.
 
@@ -900,6 +916,9 @@ Deliverables:
 - A test that a third consecutive failure prints the line and a pass resets it.
 
 ### Phase 4: `niwa watch schedule` with the systemd and cron drivers
+
+Until Phase 5 lands, install on macOS refuses, saying the launchd driver isn't
+available yet, and writes nothing; status and remove work everywhere.
 
 Deliverables:
 - `internal/cli/watch_schedule.go`: install, status, remove, the driver probe,
@@ -996,10 +1015,20 @@ becomes a prompt to the developer instead). Phase 2 adds a test that the
 review settings deny a write to `~/.niwa`, the systemd and launchd unit
 directories, and a `crontab -` call.
 
+The sandbox confines writes and network, not reads. A contained session can
+read files the developer can, the install record and `gh`'s file-based token
+store included, and could echo them into its draft; it has no network to send
+them anywhere, and the draft waits for the developer. That holds for hand-run
+passes today. The bus variables a cron pass sets for its `gh auth token` call
+never enter the pass's own environment, so the review launch doesn't inherit
+them, and the socket denial would block the bus if it did.
+
 The cap bounds how many review sessions are live at once, not how many are
 staged over time: as the developer discards reviews, later passes fill the cap
 again. That is true of a hand-run pass repeated by hand, and on a five-minute
-interval it is at most three new sessions per pass. Bounding staging over
+interval it is at most three new sessions per pass. Each one spends the
+developer's Claude usage without them starting it, and anyone who can request
+their review can cause that. Bounding staging over
 time belongs to separate work on staging controls; this design doesn't add
 one.
 
