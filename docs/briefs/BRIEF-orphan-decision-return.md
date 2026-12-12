@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   A dispatched worker that sends a decision up to the session that dispatched
   it, records the question in koto and ends its turn, waits for an answer. When
@@ -24,7 +24,7 @@ motivating_context: |
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
@@ -126,9 +126,7 @@ The watcher leaves the worker alone, as it leaves every other idle session.
   what they need; the contract's owner makes the change.
 - Interactive sessions, and sessions niwa didn't dispatch.
 
-## Open Questions
-
-- How long, if at all, niwa should wait after a parent's session disappears
-  before it treats the parent as gone for good. Too short, and a parent that's
-  briefly missing gets its decision taken back; too long, and the worker waits
-  for nothing.
+How long niwa waits after a parent's session disappears before it treats the
+parent as gone for good is left to the PRD. Too short, and a parent that's
+briefly missing gets its decision taken back; too long, and the worker waits
+for nothing.
