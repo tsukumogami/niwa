@@ -520,7 +520,9 @@ flag and a carry-on rule to shirabe. Nothing new runs between passes.
   Adds koto to `scheduledBinaries` as an optional entry (a koto missing
   from the filtered PATH is the `koto-absent` case, never a failed pass),
   calls the due step after staging and
-  continuation, applies the deferral list to review sessions, and writes
+  continuation (only in `runScheduledWatchOnce`, under the pass lock; a
+  hand-run `niwa watch --once` without `--scheduled` takes no lock and
+  runs no due step), applies the deferral list to review sessions, and writes
   the due block of `watch-status.json`.
 - **Review continuation (`internal/cli/watch_continue.go`).** A due prompt
   variant; claims, the ledger entry and the confirm around delivery.
@@ -555,7 +557,7 @@ type Result string // "met", "not-met", "cant-be-met", "unreadable"
 type Evaluator struct {
     Clock  func() time.Time
     GitHub Reader
-    Repos  []string // workspace's configured repositories; a condition naming another is "outside-workspace" and never read
+    Repos  []string // workspace's configured repositories; a condition naming another is never read and comes back Unreadable with reason "outside-workspace"
     Budget int      // 50 reads
 }
 func (e *Evaluator) Evaluate(ctx context.Context, c Condition) (Result, string /*reason word*/)

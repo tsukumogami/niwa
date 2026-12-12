@@ -207,7 +207,9 @@ on the next pass after that.
 **R9. Review sessions wake from the scheduled pass.** When a question held
 by a review session that `niwa watch --once` staged comes due, the same
 scheduled pass wakes that session in place, under the same session id,
-after the two checks a review continuation makes today, and only these:
+after the two checks a review continuation makes today, with no new
+check of its own (the continuation's existing record, liveness and
+saved-options refusals still apply and release the wake):
 the review settings are re-applied and their digest matches the one the
 session was staged with, and the session's sandbox setting is kept. When
 either check fails, the session is not woken and the pass's status names
@@ -537,8 +539,10 @@ it. The first four criteria are the feature's evidence, one each.
   it comes due, so a time condition can fire up to one scheduled interval
   late, plus the observer's interval for a dispatched session.
 - **Scheduling must be installed.** On a host where `niwa watch schedule`
-  isn't installed, nothing evaluates due conditions; a person running
-  `niwa watch --once` by hand gets the same evaluation.
+  isn't installed, nothing evaluates due conditions. A pass run by hand
+  with `niwa watch --once` and no `--scheduled` doesn't evaluate them
+  either: the due step runs only on the scheduled pass, under its pass
+  lock.
 - **One condition per question.** A question can't combine a time and a
   piece of evidence. A check that needs both is raised as two questions.
 
