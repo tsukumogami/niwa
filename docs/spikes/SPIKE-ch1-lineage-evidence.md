@@ -96,8 +96,9 @@ against live instances.
 
 ### 1. Tree after reap: holds in part
 
-The B → A link and the principal hold. The link from A to the reviewer's
-session fails on both routes a reviewer can take.
+From a plain terminal, the B → A link and the principal hold. From the
+reviewer's own agent session, B is never created. The link from A to the
+reviewer's session fails on both routes.
 
 **Measured: an A started from the reviewer's own agent session can't
 dispatch B.** This is the clearest gap. niwa was built from main at
@@ -310,19 +311,21 @@ These are proposals only. None has been filed.
    table and reference checks, a corrected `CheckParent` comment (an empty
    dispatch id doesn't mean an undispatched root session), and a rule that a
    consumer treats an absent or unknown source as not observed. Until
-   proposal 5 lands, the parent dispatch source has to come from the lineage
-   entry, not the authority record.
+   proposal 5 lands, the parent dispatch id and its source both come from
+   the lineage entry, never a source without its id.
 
 4. **feat(lineage): record a key-bound root caller as its own source.**
    A related gap, not a failure of the check: the record understates what
    the dispatcher checked. A fix needs dispatch to tell `lineage.Resolve`
    that an actual caller-key match bound the caller, never the session
    variable. The links for that case then get a new value such as `keyed`,
-   documented as advisory like the rest. `observed` is the wrong value: the
-   key is a bearer secret in the session's environment, so a match proves
-   someone held the key, which is weaker than niwa seeing the caller in an
-   instance's own mapping. Whether a `keyed` hop can carry principal trust
-   `observed` is a decision for the same issue.
+   documented as advisory like the rest. Reusing `observed` would blur two
+   different checks. `observed` means a claimed session id and directory
+   matched niwa's records. A key match means someone held a bearer secret
+   whose hash the dispatch recorded. As `dispatch-lineage.md` says of
+   `observed`, a process running as the same user can arrange either one.
+   Whether a `keyed` hop can carry principal trust `observed` is a decision
+   for the same issue.
 
 5. **fix(dispatch): make the authority record's parent dispatch agree with
    lineage for a key-bound root dispatch.** A related gap, not a failure of
