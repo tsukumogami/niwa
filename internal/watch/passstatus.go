@@ -9,8 +9,10 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/scrub"
 )
 
 // PassOutcome is how a pass that held the pass lock ended.
@@ -105,21 +107,34 @@ func NextPassStatus(prev *PassStatus, r PassResult) PassStatus {
 	return next
 }
 
-// SanitizeErrorLine keeps the first line of s and removes every control
-// character from it, so text that came from outside (a GitHub error body)
-// can't put terminal escapes in front of whoever reads the record.
+// SanitizeErrorLine keeps the first line of s and makes it safe to print:
+// text that came from outside (a GitHub error body, a command's stderr, the
+// lock file's holder line) can't put terminal escapes, bidi overrides or
+// zero-width marks in front of whoever reads the record or the pass's
+// stderr. It is the one sanitizer for such text in a pass.
+//
+// It cuts at the first line break, then drops invalid UTF-8 and every
+// control (C0, DEL, C1) and format character (bidi overrides, zero-width
+// marks), the way filelock cleans a holder line, and hands the rest to
+// scrub.StripControls, which turns any remaining white space into single
+// spaces and trims the ends. Controls are dropped rather than turned into
+// spaces so an escape sequence's leftover text stays joined as it was
+// written; tabs, which are white space, still become a space.
 func SanitizeErrorLine(s string) string {
 	if i := strings.IndexAny(s, "\r\n"); i >= 0 {
 		s = s[:i]
 	}
-	var b strings.Builder
-	for _, r := range s {
-		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
-			continue
+	s = strings.ToValidUTF8(s, "")
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return r
 		}
-		b.WriteRune(r)
-	}
-	return strings.TrimSpace(b.String())
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, s)
+	return scrub.StripControls(s)
 }
 
 // LoadPassStatus reads the workspace's outcome record. A missing record is
@@ -143,21 +158,28 @@ func LoadPassStatus(home, workspaceRoot string) (*PassStatus, error) {
 // workspace's host directory (created, or tightened, to a 0700 directory the
 // user owns), renamed over the record.
 func SavePassStatus(home, workspaceRoot string, st PassStatus) error {
-	if err := os.MkdirAll(filepath.Join(home, ".niwa"), 0o700); err != nil {
-		return fmt.Errorf("writing the pass outcome record: %w", err)
-	}
-	dir := hostdir.WorkspaceDir(home, workspaceRoot)
-	if err := hostdir.EnsurePrivateDir(dir); err != nil {
-		return fmt.Errorf("writing the pass outcome record: %w", err)
-	}
 	data, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encoding the pass outcome record: %w", err)
 	}
-	data = append(data, '\n')
-	tmp, err := os.CreateTemp(dir, ".watch-status-*")
+	return writeHostFile(home, workspaceRoot, passStatusName, append(data, '\n'), "the pass outcome record")
+}
+
+// writeHostFile writes data to name in the workspace's host directory
+// atomically: a 0600 temp file in that directory (created, or tightened, to
+// a 0700 directory the user owns), synced and renamed over name. what names
+// the file in errors.
+func writeHostFile(home, workspaceRoot, name string, data []byte, what string) error {
+	if err := os.MkdirAll(filepath.Join(home, ".niwa"), 0o700); err != nil {
+		return fmt.Errorf("writing %s: %w", what, err)
+	}
+	dir := hostdir.WorkspaceDir(home, workspaceRoot)
+	if err := hostdir.EnsurePrivateDir(dir); err != nil {
+		return fmt.Errorf("writing %s: %w", what, err)
+	}
+	tmp, err := os.CreateTemp(dir, "."+strings.TrimSuffix(name, ".json")+"-*")
 	if err != nil {
-		return fmt.Errorf("writing the pass outcome record: %w", err)
+		return fmt.Errorf("writing %s: %w", what, err)
 	}
 	tmpName := tmp.Name()
 	committed := false
@@ -169,21 +191,21 @@ func SavePassStatus(home, workspaceRoot string, st PassStatus) error {
 	// CreateTemp opens 0600 already; Chmod states it rather than relying on it.
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("writing the pass outcome record: %w", err)
+		return fmt.Errorf("writing %s: %w", what, err)
 	}
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("writing the pass outcome record: %w", err)
+		return fmt.Errorf("writing %s: %w", what, err)
 	}
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("writing the pass outcome record: %w", err)
+		return fmt.Errorf("writing %s: %w", what, err)
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("writing the pass outcome record: %w", err)
+		return fmt.Errorf("writing %s: %w", what, err)
 	}
-	if err := os.Rename(tmpName, filepath.Join(dir, passStatusName)); err != nil {
-		return fmt.Errorf("writing the pass outcome record: %w", err)
+	if err := os.Rename(tmpName, filepath.Join(dir, name)); err != nil {
+		return fmt.Errorf("writing %s: %w", what, err)
 	}
 	committed = true
 	return nil

@@ -133,6 +133,16 @@ func Execute() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(xe.code)
 		}
+		// *watchExitError carries a scheduled watch pass's own exit codes:
+		// 75 while waiting for Claude Code, which has already said so and
+		// prints nothing more, and 78 for a preflight failure.
+		var wxe *watchExitError
+		if errors.As(err, &wxe) {
+			if wxe.err != nil {
+				fmt.Fprintln(os.Stderr, wxe.err)
+			}
+			os.Exit(wxe.code)
+		}
 		// A dispatch a signal stopped has run its failure path by the time
 		// its error gets here; niwa then ends by that signal, as it did
 		// before dispatch handled it.
