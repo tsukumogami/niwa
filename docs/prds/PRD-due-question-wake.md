@@ -257,9 +257,15 @@ scheduled passes left them. The one wake names every one of those
 questions, and each question gets its own wake record.
 
 **R13. The question in front of the session.** The prompt a woken session
-receives is fixed wording plus the identities of the questions that came
-due. It carries no text read from a question record, a pull request, a tag,
-or anything else a session or a third party wrote.
+receives is fixed wording plus, for each question that came due, its
+decision id and the woken session's own anchor. It carries no text read
+from a question record, a pull request, a tag, or anything else a session
+or a third party wrote. That rules out the raising koto session's name,
+which a session chooses: niwa uses it to key its own files but never puts
+it in a prompt. A decision id is digits koto generates, and the anchor is
+built from the session id niwa itself records, so neither is text anyone
+else wrote. The woken session reads the questions themselves through koto
+at its own anchor.
 
 **R14. Deferred, not dropped.** A wake waits for a later pass, and is not
 recorded as delivered, when any of these holds for the session at that
@@ -271,21 +277,24 @@ pass:
 - it holds a hold-for-person record;
 - the runner's daemon isn't running;
 - for a dispatched session only, the observer isn't allowed to act on this
-  host;
+  host, or the session's authority doesn't let the observer act on it
+  unasked (the same rule as for the observer's other acts);
 - for a dispatched session only, the session is stopped and left to the
   observer's rules for stopped sessions, or the observer already has
   another act for it queued, running or owed (getting it past a dialog,
   bringing it back from a stop, or telling it its parent is gone), which
   goes first;
-- the observer's own limits are reached for the session or the host: 3
-  attempts, 6 delivered wakes for the session in 24 hours, or 12 acts on
-  the host in an hour. A due wake counts against these together with
-  every other wake the observer makes, which bounds how often a session
-  can schedule its own wake. A wake counts once however many questions it
+- the observer's own limits are reached for the session or the host: 6
+  delivered wakes for the session in 24 hours, 12 acts on the host in an
+  hour, and for a dispatched session 3 attempts without the session
+  moving in between. A due wake counts against these together with every
+  other wake the observer makes, which bounds how often a session can
+  schedule its own wake. A wake counts once however many questions it
   names, and a wake refused before anything was sent doesn't count as
   delivered.
 
-The list is closed. The scheduled pass checks it for a review session and
+The list is closed: a lock not taken in time or a re-check that can't be
+answered is a fact that can't be read. The scheduled pass checks it for a review session and
 the observer checks it for a dispatched session, and the reason shows in
 the pass's status or the observer's record.
 
@@ -362,8 +371,9 @@ today.
 In each criterion, "a session raises a question due at T" means the tester
 has that session run `shirabe question raise` with a due condition. A
 test may control the clock niwa reads in place of waiting on real time.
-"Names the question" means the text contains its identity as R5 defines
-it. The first four criteria are the feature's evidence, one each.
+"Names the question" means the text contains its decision id and the
+woken session's anchor (R13); a record or status "names the question"
+when it contains the identity as R5 defines it. The first four criteria are the feature's evidence, one each.
 
 - [ ] **AC1 (review session woken by the scheduled pass).** A review
   session that `niwa watch --once` staged raises a question with a time
@@ -426,7 +436,9 @@ it. The first four criteria are the feature's evidence, one each.
 - [ ] **AC12 (deferral reasons).** For each reason in R14, a session whose
   question has come due is put in that state before the pass. The pass (or
   the observer, for a dispatched session) records a deferral naming that
-  reason and wakes nothing. Once the state clears (for a person, 30
+  reason and wakes nothing; on a host where the observer isn't allowed to
+  act, its record says it would have woken the session, as it does for
+  every act it can't take there. Once the state clears (for a person, 30
   minutes after their last input), a later pass wakes the session once.
 - [ ] **AC13 (holder gone).** For a review session whose instance was
   removed, and for a dispatched session the runner no longer lists, a held
@@ -454,10 +466,11 @@ it. The first four criteria are the feature's evidence, one each.
 - [ ] **AC16 (no new session).** After a session is woken for a due
   question, the runner's session list holds no new session id, and the
   workspace has no new session mapping and no new dispatch marker.
-- [ ] **AC17 (fixed prompt).** A question whose text, and whose pull
-  request's title and body, contain an instruction-like string produces a
-  wake prompt that contains none of that text, only the fixed wording and
-  the question's identity.
+- [ ] **AC17 (fixed prompt).** A question whose text, whose raising koto
+  session's name, and whose pull request's title and body, contain an
+  instruction-like string produces a wake prompt that contains none of
+  that text, only the fixed wording, the decision id and the woken
+  session's anchor.
 - [ ] **AC18 (shirabe run carries on).** A `/scope` run and a `/work-on`
   run each end waiting on a question with a time condition two minutes
   ahead. Before the time, re-invoking each refuses with the question still
