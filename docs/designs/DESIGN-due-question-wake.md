@@ -517,7 +517,61 @@ Deliverables:
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+**Condition text is untrusted input.** A session writes the condition, and
+a session can be steered by what it read. The condition is never run and
+never fetched as a URL: it is parsed against a closed grammar by
+`niwa due check` at raise time and again by koto when recorded, and the
+only network use is two fixed GitHub GET endpoints (a pull request's state
+and a tag ref). The repository has to be one of the workspace's configured
+repositories, checked at raise time and again when the condition is
+evaluated, so a condition can't be used to probe what else the user's
+token reaches.
+
+**Nothing read reaches a prompt.** A wake prompt, for a review session or
+a dispatched one, is fixed wording plus question identities. Identities
+are validated against a closed character set before they are used,
+whether in a prompt or as a file name, and are encoded before becoming a
+path, so an identity can't traverse out of the due store.
+
+**The due store is a trust boundary.** Notices, held stamps and wake
+records live under `~/.niwa/w-<key>/due/`: 0700, owned by the user, written
+atomically at 0600, and read strictly (no symlinks, no other owner, no
+group or world bits, a size cap). That directory is already on the list of
+places an agent can't write. The observer finds the store through the
+watched marker's own workspace root, never through anything in a notice,
+and trusts from a notice only a validated question identity that agrees
+with the directory name and the marker. Before waking it confirms through
+koto that the question is still open and held by that session. The worst a
+forged notice can do is one early wake, with a fixed prompt, for a question
+koto confirms open and held.
+
+**A wake grants nothing new.** The woken session runs under the authority
+it already had. A review wake passes the continuation's checks (the review
+settings re-applied with a matching digest, the sandbox setting kept). An
+observer wake needs the armed host and the observer's unstick authority,
+as any observer wake does today.
+
+**The `came_due` event is a signal, not an input to waking.** niwa wakes
+only on its own evaluation of the condition, never because a `came_due`
+event exists, and the event records no answer.
+
+**Data exposure is limited to identities.** The due store, the pass status
+and the observer record hold session ids, question identities,
+repositories, times and reason words; never question text, pull request
+titles or bodies. The GitHub token is used as the pass uses it today and
+is never written.
+
+**Rate limit.** Many due questions could spend the user's GitHub rate
+limit. Each condition is read at most once per pass, the step is capped at
+30 seconds, and a pass makes at most 50 GitHub reads for due conditions;
+the rest wait for the next pass.
+
+**Residual risk.** koto can't tell niwa from an agent running as the same
+user, so any process the user runs could record `came_due` on a question;
+the worst case is a waiting shirabe run carrying on early, with no answer
+recorded. And the due store is only as safe as the agent write-deny list
+that covers `~/.niwa/`; a session that can write there can already forge
+the observer's own state.
 
 ## Consequences
 
