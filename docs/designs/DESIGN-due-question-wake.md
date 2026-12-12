@@ -996,7 +996,9 @@ wake the limits stop waits with `attempts-used`, `daily-limit` or
 of the session lock and `host.lock`, so the observer and the scheduled
 pass can't both pass the 12-act check for the same last slot.
 `host.lock` is never held across delivery; the session lock is held
-across a dispatched session's retask run, as #740 holds it, and not
+across a dispatched session's retask run by `observerDueWake` (which
+takes it afresh with a try-lock, after `startAct` released it), as #740
+holds it, and not
 across a review wake's delivery.
 
 **The record line.** Each due decision is an ordinary decision line in
@@ -1145,6 +1147,8 @@ type Reader interface {                              // GitHub, faked in tests
     TagRef(ctx context.Context, owner, repo, tag string) (found bool, err error) // 404 -> found=false, err=nil
 }
 type Result string // "met", "not-met", "cant-be-met", "unreadable"
+// Evaluate also reports Skipped=true, with no Result, for a condition whose
+// read the 50-read budget refused; the due step lists it as waiting/budget.
 // Evaluate owns the tag rule: TagRef found=false is "not-met" only when
 // RepoReadable succeeded for that repository on this pass, else "unreadable".
 // A merged condition whose pull request is closed and not merged is "cant-be-met".
@@ -1230,6 +1234,11 @@ func Keep(now time.Time, class Class, keptSince time.Time, dueActOwed bool, f Ke
 // DueFacts (person activity, hold record, daemon state, each a Fact so an
 // unreadable read is carried; SessionFacts is unchanged); the dialog and
 // running-turn facts come from the pass class. nil means no due path.
+// RemoveDueNotices func(Marker, []string) error removes the named notices
+// (a missing file is success) for the pass's own removals (told filter,
+// question-closed, an identity no longer open); on an error the notice is
+// kept and the next pass retries, with a cant-tell store-untrusted line.
+// DueNotices returns identities sorted by left_at, ties by identity.
 // The open re-check rides #786's owner seam, extended by the ask this
 // design makes of #786 with the list to check:
 //   AskOwner(m Marker, p ParentFacts, goneSince time.Time, open []string) OwnerAnswer
@@ -1249,7 +1258,11 @@ func Keep(now time.Time, class Class, keptSince time.Time, dueActOwed bool, f Ke
 // and writes due_kept_since only in decide's one write, skipping a held
 // session. startAct takes the session lock with a try-lock: a lock held
 // by a hand-run retask or resume skips that session for the pass with
-// act-pending, so a long retask never stalls the observer.
+// act-pending, so a long retask never stalls the observer. startAct
+// releases both locks before enqueue; the actor's observerDueWake then
+// takes the session lock again with a try-lock and holds it for the
+// retask run, and a lock taken in between by a hand-run command ends the
+// act with leave/act-pending, notices kept, so the one actor never waits.
 //
 // DueDeferral checks person-active before the shared limits, the reverse
 // of Decide's order; this is deliberate (a person's activity is the
@@ -1632,8 +1645,13 @@ with no open call, so the block's call list is empty in practice; it can
 still appear with its fixed lost-names wording when the transcript can't
 be read, which the AC17 test covers too. The worktree note names the
 session's worktree path, which holds an agent-chosen slug; the core takes
-it from validated worktree lifecycle records and shell-quotes it, as it
-does on every retask. The due path
+it from validated worktree lifecycle records, with control characters
+excluded, and prints it both shell-quoted and raw in its prose sentence,
+as it does on every retask. A session can fill another session's `told`
+to its 64-identity cap by planting questions under its anchor (about 11
+days at 6 wakes a day), after which due wakes for that session stop with
+`told-full`; that is a lasting denial of the due wake for that session,
+accepted here as #786's cap. The due path
 supplies no question, pull request or tag text and no koto session name,
 which the AC17 test checks over the whole task, with a hostile koto
 session name among its cases. Identities are validated against a closed
