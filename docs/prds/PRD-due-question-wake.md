@@ -13,7 +13,8 @@ goals: |
   covers it, with the question in front of it. A question that isn't due
   stays asleep, a question closed first wakes nothing, no session is woken
   twice for one question, and no new resident process exists.
-upstream: docs/briefs/BRIEF-due-question-wake.md
+absorbed:
+  - docs/briefs/BRIEF-due-question-wake.md
 ---
 
 # PRD: A question that comes due wakes the session that holds it
@@ -21,6 +22,43 @@ upstream: docs/briefs/BRIEF-due-question-wake.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-due-question-wake](docs/briefs/BRIEF-due-question-wake.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+**Why this exists.** Some questions can't be answered when they're asked:
+a production check a week after a release, a re-check once a follow-up
+pull request merges. A session that raises one today ends its turn and
+goes idle, and nothing knows the question has a "later" attached, so it
+wakes only if a person or a coordinator happens to remember it. Holding a
+session open for days to watch the clock, or arming a timer inside it that
+dies with the session, are the only alternatives. niwa already runs two
+passes with nobody present, the scheduled `niwa watch --once` pass and the
+session observer's pass, and neither can tell that a held question has come
+due.
+
+**The outcome a user should get.** A developer, or the reviewer reading a
+staged review, lets a session set a question to come due at a time or when
+a piece of evidence exists, and stops thinking about it. When it comes due,
+the session holding it is woken once, by the pass that already covers it,
+with the question in front of it. A question not yet due stays asleep, one
+answered first wakes nothing, and no two parts of niwa wake a session twice
+for one question.
+
+**Who it serves.** The reviewer of a review session `niwa watch --once`
+staged, the developer who dispatched a worker with `niwa dispatch`, and the
+coordinator who may answer a held question before it comes due.
+
+**Where it ends.** In: attaching a due condition to a held question,
+deciding on an existing pass that it has come due, waking a staged review
+session from the scheduled pass, telling the observer's pass that a
+dispatched session's question is due, waking once with a record, and a
+waiting shirabe run carrying on. Out: the observer's wake path itself, any
+new resident process or timer, answering the question, sessions niwa
+neither dispatched nor staged, lineage and authority of watch-started
+sessions, the next-stage trigger on an accepted artifact, and reminders to
+people.
 
 ## Problem Statement
 
