@@ -188,6 +188,9 @@ type CheckDoc struct {
 	Points           []CheckPoint `json:"points,omitempty"`
 
 	mcpText string
+	// dispatchLine is the bound record's dispatch line as show prints it
+	// (Record.DispatchLine). Only CheckBound sets it.
+	dispatchLine string
 
 	// grant is the bound grant as typed entries, which Text renders through
 	// GrantListText so the plain line reads like show's. Only CheckBound sets
@@ -229,12 +232,13 @@ func CheckBound(binding Binding, rec Record, parent *CheckParent, points []strin
 		Level:              rec.Level.String(),
 		LevelSource:        string(rec.LevelSource),
 		GrantCeilingSource: string(rec.GrantCeilingSource),
-		Dispatch:           DispatchWord(rec.MayDispatch),
+		Dispatch:           rec.DispatchText(),
 		DispatchSource:     string(rec.DispatchSource),
 		MCPServersSource:   string(rec.MCPServersSource),
 		Points:             []CheckPoint{},
 		grant:              rec.Grant,
 		mcpText:            MCPServersText(rec),
+		dispatchLine:       rec.DispatchLine(),
 	}
 	if !rec.HoldsAllMCPServers() {
 		servers := append([]string{}, rec.MCPServers...)
@@ -287,7 +291,7 @@ func (d CheckDoc) Text() string {
 		fmt.Fprintf(&b, "session: bound to dispatch %s (%s)\n", d.DispatchID, d.Binding)
 		fmt.Fprintf(&b, "grant: %s\n", GrantListText(d.grant))
 		fmt.Fprintf(&b, "level: %s from %s\n", d.Level, d.LevelSource)
-		fmt.Fprintf(&b, "dispatch: %s from %s\n", d.Dispatch, d.DispatchSource)
+		fmt.Fprintf(&b, "dispatch: %s\n", d.dispatchLine)
 		fmt.Fprintf(&b, "tool servers: %s from %s\n", d.mcpText, d.MCPServersSource)
 		if s := d.Parent.dispatcherText(); s != "" {
 			fmt.Fprintf(&b, "dispatcher: %s\n", s)
@@ -342,6 +346,10 @@ type DispatcherCap struct {
 	// such record is not refused; its child gets no dispatching.
 	WithheldBy     string
 	WithheldSource Layer
+	// WithheldByInstance says the withholding share is the one recorded
+	// for the instance the dispatch runs in or names (--parent-from), not
+	// the calling session's own, so the refusal names the right record.
+	WithheldByInstance bool
 	// MCPServers are the tool servers the dispatcher's share holds, the
 	// most a child may hold (see RecordMCPServers). A cap built without
 	// them holds none: nil and empty both mean no server, so the zero value
@@ -354,11 +362,13 @@ type DispatcherCap struct {
 
 // RecordDispatch fills the cap's dispatch fields from the dispatcher's
 // record. A record that stores withheld refuses the dispatch; a later-version
-// record, which this build reads as holding nothing, gives the child no
-// dispatching without refusing, as a missing record does.
+// record, which this build reads as holding nothing, and a record whose
+// dispatch word this build doesn't know (UnknownDispatch) give the child no
+// dispatching without refusing, as a missing record does: neither can be
+// read as withholding.
 func (c *DispatcherCap) RecordDispatch(rec Record) {
 	c.MayDispatch = rec.MayDispatch
-	if !rec.MayDispatch && rec.DispatchSource != LayerNewerVersion {
+	if !rec.MayDispatch && rec.DispatchSource != LayerNewerVersion && rec.UnknownDispatch == "" {
 		c.WithheldBy, c.WithheldSource = rec.DispatchID, rec.DispatchSource
 	}
 }
@@ -371,10 +381,13 @@ func (c DispatcherCap) HeldDispatch() bool {
 }
 
 // DispatchWithheldError refuses a dispatch from a session whose share leaves
-// out dispatching, naming that share.
+// out dispatching, naming that share: the calling session's own, or, with
+// Instance, the one recorded for the instance the dispatch runs in or names.
+// Every form contains "share leaves out dispatching".
 type DispatchWithheldError struct {
 	DispatchID string
 	Source     Layer
+	Instance   bool
 }
 
 func (e *DispatchWithheldError) Error() string {
@@ -384,6 +397,9 @@ func (e *DispatchWithheldError) Error() string {
 		how = "it was dispatched with --no-dispatch"
 	case LayerDispatcher:
 		how = "its own dispatcher's share left dispatching out"
+	}
+	if e.Instance {
+		return fmt.Sprintf("the instance's share leaves out dispatching (the share recorded for the instance this dispatch runs in or names: dispatch %s, dispatch withheld: %s), so nothing can dispatch from it; niwa authority show in that instance reads the share back", e.DispatchID, how)
 	}
 	return fmt.Sprintf("the dispatching session's share leaves out dispatching (dispatch %s, dispatch withheld: %s), so it can't dispatch; niwa authority show reads the share back", e.DispatchID, how)
 }
@@ -470,7 +486,7 @@ func CapByDispatcher(resolved Record, req Request, cap *DispatcherCap) (Record, 
 		return resolved, nil
 	}
 	if cap.WithheldBy != "" {
-		return Record{}, &DispatchWithheldError{DispatchID: cap.WithheldBy, Source: cap.WithheldSource}
+		return Record{}, &DispatchWithheldError{DispatchID: cap.WithheldBy, Source: cap.WithheldSource, Instance: cap.WithheldByInstance}
 	}
 	var refusal WiderThanDispatcherError
 	level := cap.HeldLevel()

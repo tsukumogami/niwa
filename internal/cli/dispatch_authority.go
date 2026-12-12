@@ -511,7 +511,7 @@ func callerCap(grants grantResolver, caller callerSession, parent *authority.Rec
 	holdsNone := func(reason string) *authority.DispatcherCap {
 		none := &authority.DispatcherCap{Stripped: reason}
 		if anchored := instanceCap(grants, parent, cwdInstance, cwdInInstance); anchored != nil && anchored.WithheldBy != "" {
-			none.WithheldBy, none.WithheldSource = anchored.WithheldBy, anchored.WithheldSource
+			none.WithheldBy, none.WithheldSource, none.WithheldByInstance = anchored.WithheldBy, anchored.WithheldSource, true
 		}
 		return none
 	}
@@ -645,6 +645,7 @@ func instanceCap(grants grantResolver, parent *authority.Record, cwdInstance wor
 	if parent != nil {
 		cap := &authority.DispatcherCap{DispatchID: parent.DispatchID, Held: authority.HeldAuthorities(grants.grant(*parent)), Level: authority.CapLevel(parent.Level)}
 		cap.RecordDispatch(*parent)
+		cap.WithheldByInstance = cap.WithheldBy != ""
 		cap.RecordMCPServers(*parent)
 		return cap
 	}
@@ -712,7 +713,7 @@ func narrowerCap(anchored, session *authority.DispatcherCap) *authority.Dispatch
 	}
 	if session.Missing || anchored.Missing {
 		return &authority.DispatcherCap{DispatchID: session.DispatchID, Missing: true,
-			WithheldBy: withheld.WithheldBy, WithheldSource: withheld.WithheldSource}
+			WithheldBy: withheld.WithheldBy, WithheldSource: withheld.WithheldSource, WithheldByInstance: withheld.WithheldByInstance}
 	}
 	inAnchored := map[authority.Authority]bool{}
 	for _, a := range anchored.Held {
@@ -733,7 +734,7 @@ func narrowerCap(anchored, session *authority.DispatcherCap) *authority.Dispatch
 	servers, allServers := narrowerMCPServers(anchored, session)
 	return &authority.DispatcherCap{DispatchID: session.DispatchID, Held: held, Level: authority.CapLevel(level),
 		MayDispatch: session.HeldDispatch() && anchored.HeldDispatch(),
-		WithheldBy:  withheld.WithheldBy, WithheldSource: withheld.WithheldSource,
+		WithheldBy:  withheld.WithheldBy, WithheldSource: withheld.WithheldSource, WithheldByInstance: withheld.WithheldByInstance,
 		MCPServers: servers, AllMCPServers: allServers}
 }
 

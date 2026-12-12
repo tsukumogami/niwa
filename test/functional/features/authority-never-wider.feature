@@ -135,7 +135,7 @@ Feature: niwa dispatch never grants a child more than its dispatcher holds, and 
     Given I keep the dispatch instance as the first dispatch
     And I remember the workspace before the next dispatch
     When I dispatch with "" from inside the first dispatch instance
-    Then the dispatch was refused at authority resolution with "the dispatching session's share leaves out dispatching (dispatch "
+    Then the dispatch was refused at authority resolution with "the instance's share leaves out dispatching (the share recorded for the instance this dispatch runs in or names: dispatch "
     Given the dispatching session is the first dispatch's session
     And I remember the workspace before the next dispatch
     When I dispatch with "" from the workspace root

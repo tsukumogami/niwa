@@ -453,10 +453,21 @@ check` print `dispatch: withheld from flag`. Any `niwa dispatch` from that
 session is refused before anything is created, and again at the late
 re-check. That covers its instance, `--parent-from` naming the instance, and
 the workspace root where its session mapping names it. The refusal names the
-session's share:
+share that withholds. When it's the calling session's own share (the session
+the session variable or the caller key identifies):
 
 ```text
 niwa: error: the dispatching session's share leaves out dispatching (dispatch 3c803591-4c01-486f-a927-f96ec399d6a7, dispatch withheld: it was dispatched with --no-dispatch), so it can't dispatch; niwa authority show reads the share back
+```
+
+When it's the share recorded for the instance the dispatch runs in or names
+with `--parent-from`, and not the calling session's (no session is
+identified, or the identified session's own share includes dispatching), the
+refusal names the instance's, so `niwa authority show` run in that instance
+is the record to read:
+
+```text
+niwa: error: the instance's share leaves out dispatching (the share recorded for the instance this dispatch runs in or names: dispatch 3c803591-4c01-486f-a927-f96ec399d6a7, dispatch withheld: it was dispatched with --no-dispatch), so nothing can dispatch from it; niwa authority show in that instance reads the share back
 ```
 
 Every such line contains `share leaves out dispatching`, which no other
@@ -874,6 +885,21 @@ and never treats an unknown authority as held. niwa's own reader lists a
 grant entry whose authority it doesn't know, or whose sources are all of
 kinds it doesn't know, under `unknown_grant`, and plain `show` prints it on a
 separate "not recognised by this niwa" line.
+
+A later niwa may also add a `dispatch` value. A `dispatch` word this niwa
+doesn't know, in the name shape (lowercase letters, digits and hyphens), reads
+as not holding dispatching rather than as malformed: the level, grant and
+every other field read as stored. `show --json` keeps the word as stored, and
+plain `show` and `niwa authority check` print it with how it reads:
+
+```text
+dispatch: delegated from dispatcher (not known to this niwa, read as no dispatching)
+```
+
+Such a share isn't read as withholding, so a dispatch from that session isn't
+refused; its child gets no dispatching, as under a dispatcher whose record is
+in a later schema version. A `dispatch` word outside the name shape is still
+malformed.
 
 Only renaming a field or changing what one means moves the schema to a new
 version. A record written in a later schema version reads as holding no
