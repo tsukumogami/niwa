@@ -303,8 +303,10 @@ pass:
 - the observer's own limits are reached for the session or the host: 6
   delivered wakes for the session in 24 hours, 12 acts on the host in an
   hour, and for a dispatched session 3 attempts without the session
-  moving in between. A due wake counts against these together with every
-  other wake the observer makes, which bounds how often a session can
+  moving in between (the attempt count the observer's dialog and orphan
+  acts keep; bringing a session back from a stop keeps its own). A due
+  wake counts against these together with every other wake the observer
+  makes, which bounds how often a session can
   schedule its own wake. A wake counts once however many questions it
   names, and a wake refused before anything was sent doesn't count as
   delivered.

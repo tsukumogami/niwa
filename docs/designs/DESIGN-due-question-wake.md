@@ -1094,7 +1094,10 @@ one function `Decide`, `DecideOrphan` and the review wake call, with the
 dispatched inputs (the session's attempts and `wakes`, the host's
 `acts`, an act in flight counted as one more wake): `MaxAttempts` 3,
 `DailyWakes` 6 in 24 hours and `HostActs` 12 in an hour, counted
-together with every other observer act. The observer's existing reset
+together with every other observer act. The attempt count is the one
+the dialog and orphan acts keep on the unstick state; niwa#740 keeps its
+stop attempts per cause, so with #740 only the daily and host counts are
+shared. The observer's existing reset
 rules apply: attempts go back to zero when the session moves, so for a
 dispatched session the daily and host counts are the lasting bound. A
 wake the limits stop waits with `attempts-used`, `daily-limit` or
@@ -1449,7 +1452,7 @@ scheduled pass and the observer's due path, so they are fixed here:
 | `ran.json` | `schema: "niwa.due.ran/v1"`, `at` (RFC 3339 UTC); rewritten by every due step ending `complete` or `timeout`, read by `DueKeepFacts` |
 | `cursor.json` | `schema: "niwa.due.cursor/v1"`, `after` (a session id, checked with `workspace.ValidSessionID` when read and used only as a comparison key, never in a path) |
 | `watch-status.json`, `due` object | `ended` (`complete`, `timeout`, `koto-error`, `koto-absent`, `koto-too-old`, `store-untrusted` or `disabled`); counts `due`, `woken`, `notices_left`, `unreadable`, `cant_be_met`, `holder_gone`, `lost`, `over_cap`; `deferred` (an object from reason word to count); `items` (a list of `{question, outcome, reason}` naming each question the pass reported; `outcome` is one of `woken`, `notice-left`, `deferred`, `refused`, `waiting`, `unreadable`, `cant-be-met`, `holder-gone`, `lost` or `over-cap`) |
-| observer record, due decision | an ordinary `DecisionLine` (`internal/observe/record.go`): `kind: "decision"`, `session` (the bare session id; `parseRecordLine` drops a decision line without `decision` or with a session that isn't a bare name), `decision` (`act`, `would-act`, `leave` or `cant-tell`), `reason` (`due-question` on `act` and `would-act`; the deferral, limit or re-check word on `leave`; the unreadable word, `outcome-lost` or retask's state word on `cant-tell`), `attempts`, `outcome` (`delivered` or retask's state word, on the line that drains an act), and the identities in the `identities` field #786 adds. The existing `class` field carries the pass class, as on main's decision lines, and the drained line carries `actor` as today. No other field is added |
+| observer record, due decision | an ordinary `DecisionLine` (`internal/observe/record.go`): `kind: "decision"`, `session` (the bare session id; `parseRecordLine` drops a decision line without `decision` or with a session that isn't a bare name), `decision` (`act`, `would-act`, `leave` or `cant-tell`), `reason` (`due-question` on `act` and `would-act`; the deferral, limit or re-check word on `leave`; the unreadable word, `outcome-lost` or retask's state word on `cant-tell`), `attempts`, `outcome` (`delivered` or retask's state word, on the line that drains an act), and the identities in the `identities` field #786 adds. The existing `class` field carries the pass class: `DecideDue` sets it on its own lines, and sets the `due-wake` request's class to the pass class so the drained line (whose class main takes from the request, `actor.go:376`) carries it too; for a `due-wake` `PendingWake`, `finishPending` keeps the stored class rather than replacing a non-dialog class with `permission-prompt` as it does for a dialog wake (`actor.go:310-312`). The drained line carries `actor` as today. No other field is added |
 
 `cant_be_met` and `holder_gone` count questions newly reported on that
 pass, the ones that got a `reported/` record; a question already reported
