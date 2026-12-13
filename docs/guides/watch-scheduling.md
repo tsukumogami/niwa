@@ -295,7 +295,8 @@ group, the one Ubuntu's default `umask 0002` gives every directory under your
 home: `/etc/group` lists it with no member but you, and no other account in
 `/etc/passwd` has it as its primary group. niwa reads only those two local
 files, so a group it can't find there (one served by LDAP or sssd) is treated
-as shared. For an entry dropped as group- or world-writable, the message
+as shared. A group-writable directory owned by root is refused whatever its
+group. For an entry dropped as group- or world-writable, the message
 names the fix: `chmod g-w <dir>` or `chmod o-w <dir>`.
 
 Credentials are never written to a unit file, the crontab or the install

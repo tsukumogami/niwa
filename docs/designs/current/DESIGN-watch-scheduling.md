@@ -392,7 +392,7 @@ at startup: no shell ever sources a captured value.
 first thing missing on stderr: the captured binaries resolve (a probe of
 well-known directories is used only to say where a moved binary went), a token
 is reachable, with `gh`'s own reason when `gh auth token` fails, the effective
-`CLAUDE_CONFIG_DIR` matches the captured one, the resolved binaries still have the owner and mode install recorded and aren't group- or world-writable, `watch_sandbox` isn't `off` unless the record carries the `--allow-uncontained` acknowledgement, and the sandbox check passes as
+`CLAUDE_CONFIG_DIR` matches the captured one, the resolved binaries are still owned by the developer or root and aren't writable by another user (the rule the path-valued variables get, under Security Considerations), `watch_sandbox` isn't `off` unless the record carries the `--allow-uncontained` acknowledgement, and the sandbox check passes as
 it does today. The preflight runs after the pass lock (Decision 4) is taken,
 and its `gh auth token` call has a 20-second timeout, so a keyring prompt
 nobody can see fails with a named reason instead of hanging the pass. A

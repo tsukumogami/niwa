@@ -146,7 +146,9 @@ func within(p, root string) bool {
 // group-writable by a group someone else can belong to. A group-writable path
 // passes only when uid owns it and its group is one only uid can belong to
 // (userPrivateGroup), which is what Ubuntu's umask 0002 and per-user groups
-// produce under the home directory.
+// produce under the home directory. The exception needs uid as the owner: a
+// group-writable path owned by root (or anyone else) wasn't made by uid's
+// umask, so it's refused even when its group happens to be uid's.
 func checkOwnerMode(path string, uid int) error {
 	info, err := os.Stat(path)
 	if err != nil {
