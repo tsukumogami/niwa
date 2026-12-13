@@ -1515,7 +1515,14 @@ type LimitInput struct {
 func CheckLimits(now time.Time, in LimitInput) (DecisionReason, bool)
 // orphanActs is true when #786's DecideOrphan returned act or would-act
 // this pass; ask-owner, leave-alone and the rest give false.
-// owner is #786's OwnerAnswer for this pass (nil: not asked; Failure set:
+// owner is #786's OwnerAnswer for this pass. The call is two-step:
+// the caller first passes nil, and when every check before the owner
+// ask passes DecideDue returns DueDecision{NeedsOwner: true} with no
+// Decision; only then does the caller (the watcher's decide, or
+// finishPending) run Config.AskOwner and call DecideDue again with the
+// answer. Any earlier check answers in the first call, so no ask runs
+// for it, and the order lives in DecideDue alone. (nil on the second
+// call is never passed; Failure set:
 // that word, decided by #786's own row through refusalDecision, so
 // question-owner-unconfigured is leave and the answer-* words defer; the
 // notices are kept either way; Open: the open list, intersected with
@@ -1557,6 +1564,7 @@ func DecideDue(now time.Time, class Class, d DueDeferralInput, st UnstickState,
     limits LimitInput, notices []string, owner *OwnerAnswer, auth AuthorityAnswer,
     orphanActs bool, canAct bool) DueDecision // canAct as main's: armed, not latched, actor wired
 type DueDecision struct {
+    NeedsOwner bool          // first call only: ask the owner, call again
     Decision Decision        // act | would-act | leave | cant-tell
     Reason   DecisionReason
     Wake     []string         // identities to name when Decision is act
@@ -1631,8 +1639,9 @@ func Keep(now time.Time, class Class, t KeepTimes, canAct, dueActOwed bool, f Ke
 // { Allowed bool; Reason DecisionReason }, filled by a new
 // Config.DueAuthority func(Marker) AuthorityAnswer that internal/cli
 // supplies over the observe-due-wake point.
-// where OwnerAnswer gains Open []string. DecideDue and finishPending call
-// it with the noticed identities; the CLI-supplied AskOwner returns Open
+// where OwnerAnswer gains Open []string. The watcher's decide and
+// finishPending call it with the noticed identities, only after a first
+// DecideDue call returned NeedsOwner; the CLI-supplied AskOwner returns Open
 // already intersected with them and identity-checked, so internal/observe
 // keeps no second identity filter.
 //
@@ -1691,7 +1700,7 @@ scheduled pass and the observer's due path, so they are fixed here:
 | `notices/<sid>/<qid>.json` | `schema: "niwa.due.notice/v1"`, `session_id`, `question`, `left_at` (RFC 3339 UTC) |
 | `covered/<sid>.json` | `schema: "niwa.due.covered/v1"`, `session_id`, `checked_at`, `holds_due` (bool) |
 | `woken/<qid>.json` | `schema: "niwa.due.woken/v1"`, `question`, `session_id`, `kind` (`review` or `dispatched`), `by` (`watch` or `observe`), `started_at`, `confirmed_at` (absent until delivered), `closed_seen_at` (absent until koto first resolves the question closed, cleared by a later open reading; the record is pruned 7 days after it); written by the scheduled pass only |
-| `~/.niwa/observer/unstick/<sid>.json` (observer's, read by the pass) | #786's `told`, keyed by identity and then kind (`identity -> {kind -> at}`, kind `orphan-return` or `due-wake`, the 64 cap counting identities), read strictly and never written by the pass; the due path adds optional fields only the observer reads and writes: `due_kept_since` (RFC 3339 UTC, cleared when the session is classed live, left as it is on `can't tell`), `due_keep_origin` (RFC 3339 UTC, set on the first finished pass and never cleared; it goes only with the unstick state), `due_refused_at` (RFC 3339 UTC) and `due_refused_reason`, set by the drain only for a due act's result with `!Stopped && !Sent && Reason == ""` (so never a PreStop or PreDeliver hook refusal, which carries a `Reason`) and a state of `policy-tightened` or `options-drift`; `unknown` and every other state set no hold; for an hour after `due_refused_at` (a future one holds nothing) `DecideDue` and `finishPending` write `due_refused_reason` again without acting or asking the owner, `due_last_decision` and `due_last_reason`, `in_flight_kind`, `in_flight_identities` (at most 10 validated identities) and `in_flight_turn` (the transcript's last turn id before the stop), all three written atomically with `InFlight` before the stop; and `pending_wake_counted` (bool), set in the same write that rebuilds a due `PendingWake` after a restart, cleared with that `PendingWake`, and absent on a pending wake left by a PreDeliver refusal. The pass writes `wakes` for a review session only, under `unstick/<sid>.lock`, and removes the file with the review |
+| `~/.niwa/observer/unstick/<sid>.json` (observer's, read by the pass) | #786's `told`, keyed by identity and then kind (`identity -> {kind -> at}`, kind `orphan-return` or `due-wake`, the 64 cap counting identities), read strictly and never written by the pass; the due path adds optional fields only the observer reads and writes: `due_kept_since` (RFC 3339 UTC, cleared when the session is classed live, left as it is on `can't tell`), `due_keep_origin` (RFC 3339 UTC, set on the first finished pass and never cleared; it goes only with the unstick state), `due_refused_at` (RFC 3339 UTC) and `due_refused_reason`, set by the drain only for a due act's result with `!Stopped && !Sent && Reason == ""` (so never a PreStop or PreDeliver hook refusal, which carries a `Reason`) and a state of `policy-tightened` or `options-drift`; `state-unknown` (what `observerDueWake` returns on a session-id mismatch), a resolve failure's `refusalWord` word (`unknown-target`, `invalid-record` and the rest) and every other state set no hold; for an hour after `due_refused_at` (a future one holds nothing) `DecideDue` and `finishPending` write `due_refused_reason` again without acting or asking the owner, `due_last_decision` and `due_last_reason`, `in_flight_kind`, `in_flight_identities` (at most 10 validated identities) and `in_flight_turn` (the transcript's last turn id before the stop), all three written atomically with `InFlight` before the stop; and `pending_wake_counted` (bool), set in the same write that rebuilds a due `PendingWake` after a restart, cleared with that `PendingWake`, and absent on a pending wake left by a PreDeliver refusal. The pass writes `wakes` for a review session only, under `unstick/<sid>.lock`, and removes the file with the review |
 | `~/.niwa/observer/unstick/host.json` | the host's `acts`, written by the observer and by the scheduled pass for a review wake, each under `unstick/host.lock`, re-read under the lock before an append |
 | `reported/<qid>.json` | `schema: "niwa.due.reported/v1"`, `question`, `reason` (`cant-be-met` or `holder-gone`), `reported_at` |
 | `ran.json` | `schema: "niwa.due.ran/v1"`, `at` (RFC 3339 UTC); rewritten by every due step ending `complete` or `timeout`, read by `DueKeepFacts` |
@@ -2188,8 +2197,8 @@ that time; before it, a notice left from before can still be woken once
 per identity, within the limits. A standing refusal that gives back its
 `acts` entry and counts no attempt (a result with no hook `Reason`
 and the retask core's state `policy-tightened` or `options-drift`;
-never a hook's deferral, and never `unknown`, which a transient
-failure also gives) is held for an hour: the drain records
+never a hook's deferral, never `state-unknown`, which a session-id
+mismatch gives, and never a resolve failure's word) is held for an hour: the drain records
 `due_refused_at` and `due_refused_reason` on the unstick state, and
 until an hour after it (a future value holds nothing, so a clock set
 back or a forged value can't suppress wakes without end) `DecideDue`
