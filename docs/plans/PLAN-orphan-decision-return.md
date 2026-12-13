@@ -21,7 +21,7 @@ The observer tells an idle dispatched worker, once per koto question, that the d
 
 ## Decomposition Strategy
 
-Walking skeleton. Step 1 runs one observer pass from a gone parent's job entry through the lineage read, the idle decision, a stubbed owner answer and the existing observe act to a delivered message and a told record. Each later step adds one behaviour on that path: the leave-alone branches for a parent that is not gone for good, the owner answers, the act's re-reads, its limits and gates, the real `question-owner` question on the workspace-answers runner (which needs tsukumogami/niwa#783 merged), and the guide. Every step that adds reason words keeps the guide's rendered reason table current.
+Walking skeleton. Step 1 runs one observer pass from a gone parent's job entry through the lineage read, the idle decision, a stubbed owner answer and the existing observe act to a delivered message and a told record. Each later step adds one behaviour on that path: the leave-alone branches for a parent that is not gone for good, the owner answers, the act's re-reads, its limits and gates, the real `question-owner` question on the workspace-answers runner (which needs tsukumogami/niwa#783 merged), and the guide. Every step that adds reason words keeps the guide's rendered reason table current, each word with the decision the design's word table gives it.
 
 ## Steps
 
@@ -33,7 +33,7 @@ Walking skeleton. Step 1 runs one observer pass from a gone parent's job entry t
 
 - [ ] On the first pass, the worker's line in the observer log carries no act: the parent's absence is recorded as `parent_gone_since` in the unstick state, and the decision line reads `parent-gone-waiting`; the worker is not resumed.
 - [ ] On a second pass 10 minutes later on the injected clock, the worker is resumed exactly once with the text of `observeOrphanPrompt`, and the decision line reads reason `orphaned` with the parent's session id and the stub's identity.
-- [ ] After that delivered wake, the identity appears in the `told` list of the worker's unstick state on disk.
+- [ ] After that delivered wake, the identity appears in the `told` record of the worker's unstick state on disk with an `orphan-return` kind entry (`identity -> {kind -> at}`), and the decision line lists it under the key `identities`.
 - [ ] When the worker's marker is then removed (as a reap removes it), the next pass deletes the worker's unstick state, `told` included, so no unstick file for that session is left on disk.
 - [ ] On a third pass, the decision line reads `already-told` and no resume is issued (the stub resume recorder still holds one call).
 - [ ] The resumed text holds the five statements in order (the session the question went to is gone with no session above to own it; the decision is the worker's again; read the question back where it was raised; decide it within your own authority or record it as open to a person and ask; nothing was answered, approved or withdrawn for you), differs from `observeUnstickPrompt`, and carries none of the stub's question text.
@@ -46,7 +46,7 @@ Walking skeleton. Step 1 runs one observer pass from a gone parent's job entry t
 
 **Dependencies**: None
 
-**Files**: `internal/jobstate/jobstate.go`, `internal/cli/` (new `parentFacts`, watcher wiring, observe act with `observeOrphanPrompt`, new `orphan_return_test.go`), `internal/observe/decide.go` (`DecideOrphan`), `internal/observe/watcher.go` (`ParentFacts` and `AskOwner` configuration, call from `Watcher.decide`), `internal/observe/unstick_store.go` (`parent_session`, `parent_gone_since`, `told`, `PendingWake.Kind` and `Identities`), `internal/observe/actor.go` (`UnstickRequest.Kind` and `Identities`), `internal/observe/reasons.go`, `docs/guides/session-watcher.md` (rendered reason table)
+**Files**: `internal/jobstate/jobstate.go`, `internal/cli/` (new `parentFacts`, watcher wiring, observe act with `observeOrphanPrompt`, new `orphan_return_test.go`), `internal/observe/decide.go` (`DecideOrphan`), `internal/observe/watcher.go` (`ParentFacts` and `AskOwner` configuration, call from `Watcher.decide`), `internal/observe/unstick_store.go` (`parent_session`, `parent_gone_since`, `told` keyed by identity then kind, `PendingWake.Kind` and `Identities`), `internal/observe/actor.go` (`UnstickRequest.Kind` and `Identities`), `internal/observe/record.go` (`DecisionLine.Identities` as `identities`), `internal/observe/reasons.go`, `docs/guides/session-watcher.md` (rendered reason table)
 
 ### Step 2: A worker whose parent isn't gone for good is left alone with the reason on its line
 
@@ -72,19 +72,19 @@ Step 1 wired one path: a gone parent leads to a delivered message. This step cov
 
 ### Step 3: A worker whose question has an owner, or no open question, is left alone
 
-`owned`, `none`, `undecided` and each contract failure end at their reason words, and an unconfigured command reads `question-owner-unconfigured`.
+`owned`, `none`, `undecided` and each contract failure end at their reason words, and an unconfigured command reads `question-owner-unconfigured`. An owner ask the pass budget leaves unasked reads `answer-timeout` with the detail `pass budget spent` and is asked first next pass. An answer carrying an `open` list parses as its answer word and changes nothing here; an ask with empty parent facts and a zero gone time takes no orphan decision.
 
 ### Step 4: The act refuses when anything changed before the stop or the send
 
-`RecheckOrphan` in PreStop, PreDeliver and `finishPending` refuses with `not-idle`, `parent-live`, `owner-live`, `no-open-question`, `parent-cant-tell` or a contract word, writes nothing to `told`, keeps a `PendingWake` of kind `orphan-return` after a PreDeliver refusal (delivered, dropped or kept by `finishPending` as the design says), and a full `told` reads `told-full`.
+`RecheckOrphan` in PreStop, PreDeliver and `finishPending` refuses with `not-idle`, `parent-live`, `owner-live`, `no-open-question`, `parent-cant-tell` or a contract word, writes nothing to `told`, keeps a `PendingWake` of kind `orphan-return` after a PreDeliver refusal (delivered, dropped or kept by `finishPending` as the design says), and a full `told` reads `told-full`, counting identities whatever kinds they hold, with an identity that holds only a `due-wake` entry still eligible. A worker owed the message that no longer classes as stopped is dropped by `finishPending`'s existing staleness rule with `wake-stale` before any re-read or ask; `not-idle` comes only from a first act's hooks, and in a finishing act `pendingWakeStale` is the class check.
 
 ### Step 5: The act's limits and gates hold for orphan returns
 
-`mode-not-auto`, the attempt, daily and host limits, the person window, `would-act` on an unarmed host, and the `observe-orphan-return` authority refusals.
+`mode-not-auto`, then the attempt, daily and host limits and the person window, each reading its own word on an armed and an unarmed host alike, then the armed gate last: `would-act` on an unarmed host with no authority check asked. On an armed host, the `observe-orphan-return` authority check when the act starts and in PreStop and PreDeliver, with its refusals, and `disarmed` when acting is turned off mid-act.
 
 ### Step 6: The owner is read through the workspace-answers runner
 
-`question-owner` on the tsukumogami/niwa#783 runner with a stub koto command, its caps, and dialog questions asked ahead of it within the pass budget.
+`question-owner` on the tsukumogami/niwa#783 runner with a stub koto command: the request's `owner` object (`parent_session_id`, `parent_gone_since`, optional `open`), the answer's `open` echo, its caps, and dialog questions asked ahead of it within the pass budget.
 
 ### Step 7: The guide explains the orphan branch and how to configure it
 

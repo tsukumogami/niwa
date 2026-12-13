@@ -165,13 +165,21 @@ the attempt limit (3), the daily wakes (6 per 24 hours), the host acts (12
 per hour) and the 30-minute person window are one piece of code for both.
 It returns a decision word, one reason word and the state update. Its state
 goes into three optional fields on `UnstickState`: `parent_session`,
-`parent_gone_since`, and `told`, a map from question identity to the time
-it was told, holding at most 64 entries. The cap is all or nothing per
+`parent_gone_since`, and `told`, keyed by question identity and then by the
+kind of act that told it, with the time: `identity -> {kind -> at}`. The
+kinds are `orphan-return` (this design) and `due-wake` (the due-question
+wake, tsukumogami/niwa#822), so one identity can hold both entries side by
+side and neither act suppresses the other. This path counts an identity as
+told only when it holds an `orphan-return` entry. Each kind is written at its
+own point: `orphan-return` only after a delivered wake, `due-wake` on any
+sent result, delivered or not (#822 says why the two differ). `told` holds at
+most 64 identities, whatever kinds each holds. The cap is all or nothing per
 answer, and nothing is dropped to make room. If the answer's untold
-identities don't all fit in the space left, the pass sends nothing, records
-none of them, and reads `told-full`. So no question is told twice because an
-old entry was evicted, and none is left half-recorded. Only `told` counts
-toward the 64.
+identities that aren't yet keys in `told` don't all fit in the space left,
+the pass sends nothing, records none of them, and reads `told-full`; an
+identity that already holds a `due-wake` entry takes no new room. So no
+question is told twice because an old entry was evicted, and none is left
+half-recorded. Only `told` counts toward the 64.
 
 **Pending** has one meaning in this design and in the PRD: identities the
 act has taken but not yet confirmed as sent. They're held in two places and
@@ -281,11 +289,27 @@ The PreStop and PreDeliver hooks, which already re-check authority, also
 call a supplied `RecheckOrphan` that re-reads the worker's class, the
 parent's presence and the `question-owner` answer, and refuse with
 `not-idle`, `parent-live`, `owner-live` or `no-open-question`. Identities
-are written to `told` only after a delivered wake. Before that they live in
+are written to `told`, as `orphan-return` entries, only after a delivered
+wake. Before that they live in
 the act's own crash and retry records. The act's `InFlight` mark is written
 before the stop, and a crash before the stop leaves the identities untold,
 so the next pass may tell them. A refusal at any point writes nothing to
 `told`.
+
+**Gate order.** The gates run in the order the dialog path already uses,
+and `DecideOrphan` shares `Decide`'s code for them. After the owner answer
+and the told filter it checks the attempt, daily and host limits, then the
+person window, and its last row picks `act` or `would-act` from the pass's
+`canAct`, exactly as `Decide`'s last row does. So the armed-host gate is
+evaluated in the pass, last, and again inside the act, where the PreStop and
+PreDeliver check refuses with `disarmed` when acting was turned off
+meanwhile. A limit or person-window hit reads its own word
+(`attempts-used`, `daily-limit`, `host-limit`, `person-active`, all
+`leave`) whether the host is armed or not. The authority check runs only in
+the act: when `observerUnstick` starts, before retask reads anything, and
+then in PreStop and PreDeliver. An unarmed host never reaches the act, so it
+asks no authority check, and its `would-act` line names no decider. This
+settles the order PRD R6 and R7 state.
 
 `RecheckOrphan` has two outcomes that aren't a clean answer, and each is
 named:
@@ -296,7 +320,15 @@ named:
   something unreadable or `undecided`, or the pass's 30-second budget is
   spent. The re-check refuses with the contract's word for it
   (`answer-failed`, `answer-timeout`, `answer-unreadable`,
-  `answer-undecided`), and a spent budget reads `answer-timeout`.
+  `answer-undecided`), and a spent budget reads `answer-timeout` with the
+  contract's detail `pass budget spent`.
+
+The same rule names the decision-time case the PRD's R17 describes: an owner
+ask the pass's 30-second budget leaves unasked reads `answer-timeout` with
+the detail `pass budget spent`, sends nothing, counts no attempt, and the
+runner asks it first on the next pass. The contract
+(tsukumogami/niwa#783) already reads every run its pass budget can't fit
+this way, so `question-owner` gets no word of its own for it.
 
 A refusal in PreStop, of any kind, leaves the worker running and untouched,
 and the next pass considers it again from the start.
@@ -305,12 +337,24 @@ A refusal in PreDeliver comes after the stop, so the worker is already
 stopped. The act doesn't drop the wake there. It keeps a `PendingWake` with
 `Kind: orphan-return` and the identities, the same record a stop that settled
 without a wake leaves. On each later pass, the watcher's existing
-`finishPending` runs `RecheckOrphan` for that record, with the stopped class
-standing in for idle:
+`finishPending` first applies its staleness rule, unchanged and for every
+kind: an empty turn id, a wake owed 24 hours, or a class other than stopped
+(or one that's finished or gone) drops the record with `wake-stale`
+(`cant-tell`) before anything is re-read or asked. A worker owed the message
+that no longer classes as stopped was woken by someone else, so the message
+isn't owed any more; `not-idle` is never written here. For a worker still
+stopped, the stopped class stands in for idle, and `finishPending` runs
+`RecheckOrphan` for the parent's entry and the owner answer only. In the
+finishing act, PreStop's existing `pendingWakeStale` (stopped with its job
+entry, on the turn the stop recorded) is the class check, and
+`RecheckOrphan` there and in PreDeliver re-reads the parent and the owner,
+not the class. `not-idle` comes only from a first act's PreStop and
+PreDeliver, where the worker should still be idle. Then:
 
 - **The re-check passes.** `finishPending` delivers the wake with
-  `observeOrphanPrompt`, under the limits and the authority check, and then
-  writes `told`.
+  `observeOrphanPrompt`, under the limits, the armed gate and the authority
+  check in the order above, and then writes the `orphan-return` entries to
+  `told`.
 - **The re-check fails with a settled answer:** `parent-live`, `owner-live`,
   `no-open-question`, or `no-authority`. `finishPending` drops the record,
   the decision line carries that word, and the identities stay untold. The
@@ -358,11 +402,27 @@ configuration (`command`, `timeout` up to 20 seconds and 5 by default,
 `path`, `env`), the same 30-second pass budget and 64 KiB cap, and the same
 failure words as the other three. The request is `niwa.session.question/v1`
 with the common fields plus an `owner` object (`parent_session_id`,
-`parent_gone_since`). The answer is `niwa.session.answer/v1` with `answer`
+`parent_gone_since`, and an optional `open` list of identities). The parent
+facts sit under `owner`, not at the request's top level, because the
+contract already groups a question's own facts in an object (`dialog`,
+`hold`); the same choice goes to the contract change in
+tsukumogami/niwa#783. The answer is `niwa.session.answer/v1` with `answer`
 set to `orphaned`, `owned`, `none` or `undecided`, `identities` for
 `orphaned` (each matching `<raiser session id>/<decision id>`) and `owners`
-for `owned` (each a session or anchor id). Anything else reads
-`answer-unreadable`. With no command configured nothing is asked and the line
+for `owned` (each a session or anchor id). When the request carried `open`,
+every answer word also carries `open`: the listed identities koto still
+shows open, whatever each question's recipient. Anything else reads
+`answer-unreadable`.
+
+`open` exists for the due-question wake (tsukumogami/niwa#822), which shares
+this ask and reads only `open`. This path never puts `open` on a request it
+makes alone and ignores `open` on an answer; when both paths ask about the
+same worker on one pass, the one request carries both the parent facts and
+the `open` list, and each path reads its own part of the answer. An `owner`
+whose `parent_session_id` is empty and whose `parent_gone_since` is absent
+(empty `ParentFacts` and a zero `goneSince`) reads as "not an orphan
+return": the command still answers one of the four words, and no orphan
+decision is taken from it. With no command configured nothing is asked and the line
 reads `question-owner-unconfigured`. The workspace command reads koto; niwa's
 guide carries a reference script once koto has the reads.
 
@@ -453,13 +513,11 @@ kind on the observe act. No new process, store or delivery route is added.
 - **`internal/observe`: state.** The `UnstickState` fields
   `parent_session`, `parent_gone_since` and `told`, and the `PendingWake`
   fields `Kind` and `Identities`.
-- **`internal/observe`: reason table.** New rows: `mode-not-auto`,
-  `parent-unknown`, `parent-live`, `parent-cant-tell`, `parent-gone-waiting`,
-  `question-owner-unconfigured`, `no-open-question`, `owner-live`, `orphaned`,
-  `already-told`, `told-full`, `not-idle`, `state-unreadable`. Contract failures carry
-  the contract's own words (`answer-failed`, `answer-timeout`,
+- **`internal/observe`: reason table.** New rows in `decisionReasons`, listed
+  in the word table below with their decisions. Contract failures carry the
+  contract's own words (`answer-failed`, `answer-timeout`,
   `answer-unreadable`, `answer-undecided`, `answers-config-unreadable`),
-  which the contract's change adds to the same table. `no-open-question`
+  whose rows the contract's change adds to the same table. `no-open-question`
   means the same thing in both places it's used: the owner answer says the
   worker has no open question waiting on a session, at the decision or at a
   re-read. The guide's table is rendered from this one.
@@ -470,6 +528,39 @@ kind on the observe act. No new process, store or delivery route is added.
   `Identities`, `observeOrphanPrompt`, the `observe-orphan-return` check,
   `RecheckOrphan` in PreStop, PreDeliver and `finishPending`, and the `told`
   write after a delivered wake.
+
+### The word table
+
+Every word this feature adds gets a row in `decisionReasons` with its
+decision. The row matters beyond the guide: `refusalDecision` records a
+hook's refusal word as `leave` only when its row says `leave`, and as
+`cant-tell` otherwise, so a word without a row would land as `cant-tell`.
+`cant-tell` is kept for a fact that couldn't be read, as on main; a word
+that says the worker isn't to be told is `leave`.
+
+| Word | Decision | Where it's written |
+|------|----------|--------------------|
+| `mode-not-auto` | `leave` | the decision |
+| `parent-unknown` | `leave` | the decision |
+| `parent-live` | `leave` | the decision, a hook, `finishPending` |
+| `parent-cant-tell` | `cant-tell` | the decision, a hook, `finishPending` |
+| `parent-gone-waiting` | `leave` | the decision |
+| `question-owner-unconfigured` | `leave` | the decision |
+| `no-open-question` | `leave` | the decision, a hook, `finishPending` |
+| `owner-live` | `leave` | the decision, a hook, `finishPending` |
+| `orphaned` | `act` or `would-act` | the decision and the drained act |
+| `already-told` | `leave` | the decision |
+| `told-full` | `leave` | the decision |
+| `not-idle` | `leave` | a first act's PreStop or PreDeliver |
+| `state-unreadable` | `cant-tell` | the decision |
+
+The contract's words (`answer-failed`, `answer-timeout`,
+`answer-unreadable`, `answer-undecided`, `answers-config-unreadable`) keep
+the rows the contract's change gives them, and the main words this path
+reuses (`attempts-used`, `daily-limit`, `host-limit`, `person-active`,
+`disarmed`, `no-authority`, `authority-unreadable`, `wake-stale`,
+`outcome-lost`) keep main's rows. `no-authority`'s meaning is widened to
+name the `observe-orphan-return` point as well as `observe-unstick`.
 
 ### Key Interfaces
 
@@ -489,7 +580,9 @@ type OwnerAnswer struct {
     Answer     string   // orphaned | owned | none | undecided
     Identities []string // orphaned, at most 32
     Owners     []string // owned, at most 32
+    Open       []string // echoed when the request carried open; unread here
     Failure    string   // contract failure word, when the ask failed
+    Detail     string   // the contract's detail, e.g. "pass budget spent"
 }
 type OrphanDecision struct {
     Decision string       // leave-alone | ask-owner | act | would-act
@@ -504,14 +597,26 @@ func DecideOrphan(now time.Time, f Facts, p ParentFacts, st UnstickState,
 
 // internal/observe, watcher configuration
 ParentFacts func(m Marker) (ParentFacts, error)
-AskOwner    func(m Marker, p ParentFacts, goneSince time.Time) OwnerAnswer
+// open is nil from this path; the due-question wake passes its list.
+AskOwner    func(m Marker, p ParentFacts, goneSince time.Time, open []string) OwnerAnswer
 
 // internal/observe, act request and pending wake
 UnstickRequest.Kind       string   // "" (unstick) | "orphan-return"
 UnstickRequest.Identities []string
 PendingWake.Kind          string
 PendingWake.Identities    []string
+
+// internal/observe, kept state
+UnstickState.Told map[string]map[string]time.Time // identity -> kind -> at
+
+// internal/observe, decision line
+DecisionLine.Identities []string // json "identities"
 ```
+
+The kind keys in `told` are the request kinds: `orphan-return` here and
+`due-wake` from tsukumogami/niwa#822. The 64 cap is `len(Told)`. The
+decision line's identity list is the key `identities`, the name the
+due-question wake also writes.
 
 The watcher calls `DecideOrphan` at most twice per worker per pass. The
 first call has no owner answer and returns `ask-owner` when the parent is
@@ -530,26 +635,31 @@ and returns `act`, `would-act` or `leave-alone`.
    - the wait on `parent_gone_since` (`parent-gone-waiting`).
 3. If the parent is gone for good and no command is configured, the line
    reads `question-owner-unconfigured`. Otherwise `AskOwner` runs after this
-   pass's dialog questions, inside what's left of the budget.
+   pass's dialog questions, inside what's left of the budget; an ask the
+   budget can't fit reads `answer-timeout` with the detail
+   `pass budget spent` and goes first next pass.
 4. A contract failure ends at the contract's word, `undecided` included as
    `answer-undecided`. `none` ends at `no-open-question` and `owned` at
-   `owner-live`. For `orphaned`, identities already in `told` are filtered
-   out, and if none are left the line reads `already-told`. If some are
-   left but they don't all fit in `told`'s 64 entries, the line reads
-   `told-full` and none of them is recorded.
-5. The limits and the person window apply. An unarmed host records
-   `would-act`.
-6. The act runs with `Kind: orphan-return`:
+   `owner-live`. For `orphaned`, identities that already hold an
+   `orphan-return` entry in `told` are filtered out, and if none are left
+   the line reads `already-told`. If the ones left that aren't yet keys in
+   `told` don't all fit in its 64 identities, the line reads `told-full` and
+   none of them is recorded.
+5. The attempt, daily and host limits, then the person window, apply, each
+   with its own word on any host. Last, an unarmed host records `would-act`
+   with `orphaned` and goes no further: no authority check, no act.
+6. On an armed host the act runs with `Kind: orphan-return`:
    - the authority check and the facts refusal;
    - `InFlight`;
-   - PreStop: authority and `RecheckOrphan`;
+   - PreStop: armed (`disarmed`), authority and `RecheckOrphan`;
    - the stop and settle;
-   - PreDeliver: authority and `RecheckOrphan` (a refusal here keeps a
-     `PendingWake` of kind `orphan-return` for `finishPending`);
+   - PreDeliver: armed, authority and `RecheckOrphan` (a refusal here keeps
+     a `PendingWake` of kind `orphan-return` for `finishPending`);
    - the resume with `observeOrphanPrompt` and the ledger entry;
-   - then `told`.
+   - then the `orphan-return` entries in `told`.
 7. The decision line carries the reason word, the parent's session id, the
-   answer, the owners or identities, and the decider.
+   answer, the owners or the identities (key `identities`), and the decider
+   when the act ran.
 
 ## Implementation Approach
 
@@ -627,7 +737,7 @@ is a constant, so no answer text reaches the session. The answer is parsed
 into a fixed type with these limits:
 
 - `answer` comes from a closed set;
-- `identities` match `<raiser session id>/<decision id>`;
+- `identities` and `open` entries match `<raiser session id>/<decision id>`;
 - `owners` match the contract's id grammar;
 - each list holds at most 32 entries;
 - output is capped at 64 KiB and the command at 20 seconds.
