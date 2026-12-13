@@ -51,11 +51,13 @@ func init() {
 		"why the stop was wrongly classed, kept on the correction line (optional)")
 	observePlantCmd.Flags().StringVar(&observePlantClass, "class", "",
 		"the class the planted session's first stop should get")
+	observePlantCmd.Flags().StringVar(&observePlantRetire, "retire", "",
+		"retire the planted case of this session (its full id or a leading part of it) instead of planting one")
+	observePlantCmd.Flags().StringVar(&observePlantReason, "reason", "",
+		"why the case is retired, kept on the retired line (required with --retire)")
 	observeSummaryCmd.Flags().BoolVar(&observeSummaryJSON, "json", false,
 		"print the summary as one JSON object")
-	for _, c := range []*cobra.Command{observeCorrectCmd, observePlantCmd} {
-		_ = c.MarkFlagRequired("class")
-	}
+	_ = observeCorrectCmd.MarkFlagRequired("class")
 	_ = observeCorrectCmd.MarkFlagRequired("at")
 }
 
@@ -67,6 +69,8 @@ var (
 	observeCorrectClass string
 	observeCorrectNote  string
 	observePlantClass   string
+	observePlantRetire  string
+	observePlantReason  string
 	observeSummaryJSON  bool
 	observeArmGuard     bool
 )
@@ -203,19 +207,50 @@ record and a longer note, and then writes nothing.`,
 }
 
 var observePlantCmd = &cobra.Command{
-	Use:   "plant <session> --class <class>",
-	Short: "Register a planted case for the accuracy summary",
-	Long: `Register a planted case for the accuracy summary.
+	Use:   "plant <session> --class <class> | plant --retire <session> --reason <text>",
+	Short: "Register or retire a planted case for the accuracy summary",
+	Long: `Register or retire a planted case for the accuracy summary.
 
 A planted case is a session you ran into a known stop on purpose. plant
 appends one line beside the record naming the session's full id and the
 class its first stop should get; niwa observe summary lists the case with
-the class it got. The session needn't have run yet.`,
-	Args: cobra.ExactArgs(1),
+the class it got. The session needn't have run yet.
+
+--retire takes a planted case out of the summary's planted condition, for a
+case whose verdict no longer says anything about the watcher: one planted
+before a fix, or one whose first stop wasn't the stop it was planted for.
+It appends a retired line with --reason, up to 1024 bytes, and leaves the
+earlier lines as they are; summary lists the case as retired with that
+reason. It takes the session's full id or a leading part that names one
+planted case, and refuses a case that isn't planted or is already retired.
+Planting the session again puts the case back.`,
+	Args: func(cmd *cobra.Command, args []string) error {
+		if observePlantRetire != "" {
+			return cobra.NoArgs(cmd, args)
+		}
+		return cobra.ExactArgs(1)(cmd, args)
+	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		home, err := observeHome()
 		if err != nil {
 			return err
+		}
+		if observePlantRetire != "" {
+			if observePlantClass != "" {
+				return errors.New("--retire takes no --class: it retires the case as it was planted")
+			}
+			line, err := observe.Retire(home, observePlantRetire, observePlantReason, time.Now())
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "retired the planted case of %s: %s\n", line.Session, line.Reason)
+			return nil
+		}
+		if observePlantReason != "" {
+			return errors.New("--reason goes with --retire")
+		}
+		if observePlantClass == "" {
+			return errors.New("give the class the planted session's first stop should get with --class")
 		}
 		line, err := observe.Plant(home, args[0], observe.Class(observePlantClass), time.Now())
 		if err != nil {
@@ -236,7 +271,8 @@ counted once under the class it first got. A pass whose listing couldn't be
 read neither starts nor ends a stop, and the lines an older watcher wrote
 for sessions niwa didn't dispatch count toward none. It prints the stops, the can't-tell and corrected counts
 with their shares, each planted case with the class it should get and the
-class it got, and the four conditions, each pass or fail:
+class it got, each retired case with its reason, and the four conditions,
+each pass or fail:
 
   at least 200 stops
   every planted case classed as planted
