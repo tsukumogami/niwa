@@ -3,6 +3,10 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/pem"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,5 +143,162 @@ func TestObserverSendWithNoRouteIsCredentialMissing(t *testing.T) {
 	home := t.TempDir()
 	if f := observerSend(home)(context.Background(), observe.Alert{Body: "b"}); f != observe.FaultCredentialMissing {
 		t.Fatalf("send with no route = %q", f)
+	}
+}
+
+// ntfyStandIn is a local TLS server answering every POST with status, and
+// the route pointing at it.
+func ntfyStandIn(t *testing.T, status int) (observe.AlertRoute, *int) {
+	t.Helper()
+	posts := 0
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			posts++
+		}
+		w.WriteHeader(status)
+	}))
+	t.Cleanup(srv.Close)
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return observe.AlertRoute{Kind: observe.AlertKindNtfy, URL: srv.URL + "/topic-q9z", Token: "tk_q9z", CAFile: ca}, &posts
+}
+
+func runAlertTest(t *testing.T) (string, error) {
+	t.Helper()
+	var out bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	err := observeAlertTestCmd.RunE(cmd, nil)
+	return out.String(), err
+}
+
+func TestAlertTestReportsTheOutcome(t *testing.T) {
+	for _, c := range []struct {
+		status int
+		want   string
+	}{{http.StatusOK, "delivered"}, {http.StatusForbidden, "refused"}, {http.StatusInternalServerError, "refused"}} {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		r, posts := ntfyStandIn(t, c.status)
+		if err := observe.WriteAlertRoute(home, r); err != nil {
+			t.Fatal(err)
+		}
+		out, err := runAlertTest(t)
+		text := out
+		if err != nil {
+			text += err.Error()
+		}
+		if (err == nil) != (c.want == "delivered") || !strings.Contains(text, c.want) {
+			t.Errorf("status %d: %q, %v; want %s", c.status, out, err, c.want)
+		}
+		if *posts != 1 {
+			t.Errorf("status %d: the server got %d posts", c.status, *posts)
+		}
+		if strings.Contains(text, "q9z") {
+			t.Errorf("the output names the route: %q", text)
+		}
+	}
+}
+
+func TestAlertTestOnAnUnreachableRouteNamesNoURL(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	l.Close()
+	if err := observe.WriteAlertRoute(home, observe.AlertRoute{Kind: observe.AlertKindNtfy, URL: "https://" + addr + "/topic-q9z", Token: "tk_q9z"}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runAlertTest(t)
+	if err == nil || !strings.Contains(err.Error(), "unreachable") {
+		t.Fatalf("alert test = %q, %v; want unreachable", out, err)
+	}
+	if strings.Contains(out+err.Error(), "q9z") || strings.Contains(out+err.Error(), addr) {
+		t.Errorf("the output names the route: %q %v", out, err)
+	}
+}
+
+// TestABadRouteFileIsCredentialMissing holds every route file the strict
+// read refuses to credential-missing, with nothing sent.
+func TestABadRouteFileIsCredentialMissing(t *testing.T) {
+	for name, spoil := range map[string]func(t *testing.T, path string){
+		"missing": func(t *testing.T, path string) {
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"symlink": func(t *testing.T, path string) {
+			if err := os.Rename(path, path+".real"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(path+".real", path); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"group readable": func(t *testing.T, path string) {
+			if err := os.Chmod(path, 0o640); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"other readable": func(t *testing.T, path string) {
+			if err := os.Chmod(path, 0o604); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"too large": func(t *testing.T, path string) {
+			if err := os.WriteFile(path, bytes.Repeat([]byte(" "), 64<<10), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			r, posts := ntfyStandIn(t, http.StatusOK)
+			if err := observe.WriteAlertRoute(home, r); err != nil {
+				t.Fatal(err)
+			}
+			spoil(t, hostdir.ObserverAlertRoutePath(home))
+			if f := observerSend(home)(context.Background(), observe.Alert{Body: "b"}); f != observe.FaultCredentialMissing {
+				t.Errorf("send = %q, want credential-missing", f)
+			}
+			if *posts != 0 {
+				t.Errorf("the server got %d posts", *posts)
+			}
+		})
+	}
+}
+
+func TestAlertSetStoresTheProxy(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	stubSpawn(t, func(string) error { return nil })
+	var out bytes.Buffer
+	prevI, prevW := observeAlertInclude, observeAlertWithhold
+	observeAlertInclude, observeAlertWithhold = true, false
+	t.Cleanup(func() { observeAlertInclude, observeAlertWithhold = prevI, prevW })
+	for _, k := range []string{"SSL_CERT_FILE", "SSL_CERT_DIR", "https_proxy", "no_proxy"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("HTTPS_PROXY", "http://proxy.internal:3128")
+	t.Setenv("NO_PROXY", "localhost")
+	cmd := &cobra.Command{}
+	cmd.SetIn(strings.NewReader(testTopic + "\n"))
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	if err := observeAlertSetCmd.RunE(cmd, nil); err != nil {
+		t.Fatal(err)
+	}
+	r, err := observe.ReadAlertRoute(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.HTTPSProxy != "http://proxy.internal:3128" || r.NoProxy != "localhost" {
+		t.Errorf("route = %+v", r)
 	}
 }

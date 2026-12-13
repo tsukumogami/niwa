@@ -30,6 +30,21 @@ func registerObserveAlertSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the ntfy stand-in has received exactly (\d+) alerts?$`, theNtfyStandInHasReceivedExactly)
 	ctx.Step(`^the fake claude stops listing session "([^"]*)"$`, theFakeClaudeStopsListing)
 	ctx.Step(`^the ntfy stand-in's last alert says the wait cleared$`, theLastAlertSaysCleared)
+	ctx.Step(`^the ntfy stand-in answers (\d+)$`, theNtfyStandInAnswers)
+}
+
+func theNtfyStandInAnswers(ctx context.Context, status int) error {
+	_, o, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	if o.ntfy == nil {
+		return fmt.Errorf("no ntfy stand-in is listening")
+	}
+	o.ntfy.mu.Lock()
+	o.ntfy.status = status
+	o.ntfy.mu.Unlock()
+	return nil
 }
 
 // theWatcherIsRestartedAndPasses kills the scenario's watcher, runs a niwa

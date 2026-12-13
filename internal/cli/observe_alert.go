@@ -18,6 +18,7 @@ import (
 func init() {
 	observeCmd.AddCommand(observeAlertCmd)
 	observeAlertCmd.AddCommand(observeAlertSetCmd)
+	observeAlertCmd.AddCommand(observeAlertTestCmd)
 	observeAlertSetCmd.Flags().BoolVar(&observeAlertInclude, "include-text", false,
 		"send the session's label and what it waits on (cleaned, redacted and cut)")
 	observeAlertSetCmd.Flags().BoolVar(&observeAlertWithhold, "withhold-text", false,
@@ -107,6 +108,46 @@ the URL or the token.`,
 		if _, err := ensureWatcher(home); err != nil {
 			fmt.Fprintf(cmd.ErrOrStderr(), "%s%v\n", observerNotStartedLine, err)
 		}
+		return nil
+	},
+}
+
+var observeAlertTestCmd = &cobra.Command{
+	Use:   "test",
+	Short: "Send one test alert over the route",
+	Long: `Send one test alert over the route.
+
+test sends one message through the same sender the session watcher uses,
+with the route's certificate and proxy settings, and prints delivered, or
+what went wrong: unreachable (no answer could be had), refused (the server
+answered with an error or a redirect), timed-out, or credential-missing
+(no route is set, or its file can't be read). It exits non-zero on
+anything but delivered, and never prints the URL or the token.`,
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		home, err := observeHome()
+		if err != nil {
+			return err
+		}
+		host, _ := os.Hostname()
+		if host == "" {
+			host = "this host"
+		}
+		parent := cmd.Context()
+		if parent == nil {
+			parent = context.Background()
+		}
+		ctx, cancel := context.WithTimeout(parent, observe.AlertSendMax)
+		defer cancel()
+		fault := observerSend(home)(ctx, observe.Alert{
+			Title: "niwa: test alert from " + host,
+			Body:  "A test alert from niwa observe alert test on " + host + ". The route works.",
+			Kind:  observe.AlertTest,
+		})
+		if fault != observe.FaultNone {
+			return fmt.Errorf("the test alert wasn't delivered: %s", fault)
+		}
+		fmt.Fprintln(cmd.OutOrStdout(), "delivered")
 		return nil
 	},
 }

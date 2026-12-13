@@ -235,7 +235,11 @@ func (w *Watcher) sendAlerts(ctx context.Context, entries []passEntry, readings 
 		// withholds it; its sends then come back credential-missing anyway.
 		route, err := ReadAlertRoute(w.cfg.Home)
 		withhold := err != nil || route.WithholdText
-		ctx, cancel := context.WithTimeout(ctx, AlertSendBudget)
+		budget, each := w.alertBudget, w.alertSendMax
+		if budget == 0 {
+			budget, each = AlertSendBudget, AlertSendMax
+		}
+		ctx, cancel := context.WithTimeout(ctx, budget)
 		defer cancel()
 		for _, d := range due {
 			if ctx.Err() != nil {
@@ -246,10 +250,19 @@ func (w *Watcher) sendAlerts(ctx context.Context, entries []passEntry, readings 
 				e = entries[i]
 			}
 			a := alertText(d, e, w.cfg.Host, withhold)
-			sendCtx, cancelSend := context.WithTimeout(ctx, AlertSendMax)
+			sendCtx, cancelSend := context.WithTimeout(ctx, each)
 			fault := w.cfg.Send(sendCtx, a)
 			cancelSend()
 			if fault != FaultNone {
+				// The kind only: a send's own error can carry the topic
+				// URL, so none reaches the log.
+				w.reportFault("alert", string(fault), fmt.Sprintf("an alert couldn't be sent: %s; it is sent again on a later pass", fault))
+				if fault != FaultRefused {
+					// The route itself is down: the sends after this one
+					// would meet the same fault, so they wait for the next
+					// pass.
+					break
+				}
 				continue
 			}
 			if st, keep := accept(next[d.session], d, now); keep {

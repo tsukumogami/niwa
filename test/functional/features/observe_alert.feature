@@ -41,6 +41,22 @@ Feature: niwa observe alert: a session waiting on a person reaches the person
     And the ntfy stand-in's last alert says the wait cleared
 
   @critical
+  Scenario: alert test reports delivered, then refused, and never names the topic
+    Given a clean niwa environment
+    And an ntfy stand-in is listening
+    When I set the alert route to the ntfy stand-in with "--include-text"
+    Then the exit code is 0
+    When I run "niwa observe alert test"
+    Then the exit code is 0
+    And the output contains "delivered"
+    And the output does not contain the ntfy stand-in's topic
+    When the ntfy stand-in answers 403
+    And I run "niwa observe alert test"
+    Then the exit code is not 0
+    And the error output contains "refused"
+    And the output does not contain the ntfy stand-in's topic
+
+  @critical
   Scenario: a route set without choosing whether to include the text is refused
     Given a clean niwa environment
     And an ntfy stand-in is listening

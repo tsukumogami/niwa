@@ -206,6 +206,9 @@ type Watcher struct {
 	// alertsLoaded says alerts was read from the alert store, which the
 	// first alerting pass does.
 	alertsLoaded bool
+	// alertBudget and alertSendMax replace AlertSendBudget and AlertSendMax
+	// when set, so a test can time the send step in less than ten seconds.
+	alertBudget, alertSendMax time.Duration
 }
 
 // disarmHost removes the armed marker for the watcher. It is a variable so a

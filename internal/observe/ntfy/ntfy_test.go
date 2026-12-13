@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -165,37 +166,105 @@ func TestSendTrustsACertificateDirectory(t *testing.T) {
 	}
 }
 
-// TestSendGoesThroughTheProxy points the route at a proxy that refuses
-// every request, so a send that reaches it fails, and one NO_PROXY exempts
-// goes straight to the server.
-func TestSendGoesThroughTheProxy(t *testing.T) {
-	var mu sync.Mutex
-	hits := 0
-	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		mu.Lock()
-		hits++
-		mu.Unlock()
-		w.WriteHeader(http.StatusForbidden)
+// connectProxy is a local CONNECT proxy that tunnels every request to the
+// stand-in, whatever host it names, and keeps what each CONNECT asked for.
+type connectProxy struct {
+	*httptest.Server
+	mu      sync.Mutex
+	targets []string
+}
+
+func newConnectProxy(t *testing.T, to string) *connectProxy {
+	t.Helper()
+	p := &connectProxy{}
+	p.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p.mu.Lock()
+		p.targets = append(p.targets, r.Method+" "+r.Host+" "+r.URL.Path)
+		p.mu.Unlock()
+		if r.Method != http.MethodConnect {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		up, err := net.Dial("tcp", to)
+		if err != nil {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		hj, _ := w.(http.Hijacker)
+		conn, buf, err := hj.Hijack()
+		if err != nil {
+			up.Close()
+			return
+		}
+		_, _ = conn.Write([]byte("HTTP/1.1 200 Connection established\r\n\r\n"))
+		go func() { _, _ = io.Copy(up, buf); up.Close() }()
+		go func() { _, _ = io.Copy(conn, up); conn.Close() }()
 	}))
-	defer proxy.Close()
+	t.Cleanup(p.Close)
+	return p
+}
+
+func (p *connectProxy) seen() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.targets...)
+}
+
+// TestSendGoesThroughTheProxy routes a send by a name only the proxy can
+// reach: the proxy sees a CONNECT for the host and port and never the topic
+// path, and the stand-in gets the message.
+func TestSendGoesThroughTheProxy(t *testing.T) {
 	s := newStandIn(t, nil)
+	u, _ := url.Parse(s.URL)
+	proxy := newConnectProxy(t, u.Host)
 	r := s.route()
 	r.HTTPSProxy = proxy.URL
-	// The stand-in is on loopback, which is always reached directly, so the
-	// route names it by a name only the proxy would know.
-	u, _ := url.Parse(s.URL)
 	r.URL = "https://ntfy.example.test:" + u.Port() + "/niwa-topic"
-	if out := Send(context.Background(), r, Message{Body: "b"}); out == Delivered {
-		t.Fatal("a send through a refusing proxy was delivered")
+	// The stand-in's certificate names 127.0.0.1 and example.com only, so
+	// the name in the URL fails verification once the tunnel is up: the
+	// tunnel itself is what this test checks.
+	_ = Send(context.Background(), r, Message{Body: "b"})
+	seen := proxy.seen()
+	if len(seen) != 1 || seen[0] != "CONNECT ntfy.example.test:"+u.Port()+" " {
+		t.Fatalf("the proxy saw %q, want one CONNECT for the host", seen)
 	}
-	mu.Lock()
-	got := hits
-	mu.Unlock()
-	if got != 1 {
-		t.Fatalf("the proxy got %d requests, want 1", got)
+	for _, s := range seen {
+		if strings.Contains(s, "niwa-topic") {
+			t.Errorf("the proxy saw the topic path: %q", s)
+		}
 	}
-	if n := len(s.requests()); n != 0 {
-		t.Errorf("the server got %d requests past the proxy", n)
+}
+
+// TestNoProxyBypassesTheProxy names the host in NoProxy: the proxy sees
+// nothing.
+func TestNoProxyBypassesTheProxy(t *testing.T) {
+	s := newStandIn(t, nil)
+	u, _ := url.Parse(s.URL)
+	proxy := newConnectProxy(t, u.Host)
+	r := s.route()
+	r.HTTPSProxy = proxy.URL
+	r.NoProxy = "ntfy.example.test"
+	r.URL = "https://ntfy.example.test:" + u.Port() + "/niwa-topic"
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if out := Send(ctx, r, Message{Body: "b"}); out != Unreachable && out != TimedOut {
+		t.Errorf("a direct send to a name that doesn't resolve = %q, want unreachable", out)
+	}
+	if seen := proxy.seen(); len(seen) != 0 {
+		t.Errorf("the proxy saw %q for a host NO_PROXY names", seen)
+	}
+}
+
+func TestSendToAServerThatClosesTheConnectionIsUnreachable(t *testing.T) {
+	s := newStandIn(t, func(w http.ResponseWriter, _ *http.Request) {
+		hj, _ := w.(http.Hijacker)
+		conn, _, err := hj.Hijack()
+		if err == nil {
+			conn.Close()
+		}
+	})
+	if out := Send(context.Background(), s.route(), Message{Body: "b"}); out != Unreachable {
+		t.Fatalf("Send = %q, want unreachable", out)
 	}
 }
 
