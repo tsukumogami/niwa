@@ -61,6 +61,10 @@ func TestMain(m *testing.M) {
 	// caller-key tests would see the session's key instead of their own
 	// (niwa#818). Tests that want a key set it themselves with t.Setenv.
 	os.Unsetenv(config.CallerKeyEnv)
+	// Claude Code's jobs root follows CLAUDE_CONFIG_DIR (niwa#791), so a run
+	// from a shell that sets it would read the developer's jobs instead of the
+	// sandbox HOME the tests seed. Tests that want it set it themselves.
+	os.Unsetenv("CLAUDE_CONFIG_DIR")
 	// The suite's files and directories take their modes from the umask,
 	// and niwa's check before claude rm refuses a group-writable job
 	// directory, so under the umask 002 some hosts run with, tests that

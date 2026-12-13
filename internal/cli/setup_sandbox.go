@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/tsukumogami/niwa/internal/sandboxbin"
 )
 
 // setup-sandbox is the ONE opt-in privileged step (design Decision 8B, PRD R19).
@@ -40,7 +43,17 @@ with no sudo.
 
 Run it WITHOUT sudo: 'niwa setup-sandbox'. niwa probes the sandbox as your
 unprivileged user (the only accurate measurement) and elevates only the root-only
-profile install itself, prompting for your password when a terminal is available.`,
+profile install itself, prompting for your password when a terminal is available.
+
+The bwrap it covers is the one niwa runs: the first bwrap on PATH, followed
+through symlinks to the real file. When that file is a tsuku install
+(<tools>/bubblewrap-<version>/bin/bwrap) owned by you and writable by no one
+else, the profile covers every bubblewrap-<version> directory there, so a tsuku
+upgrade of bubblewrap needs no second run. Any other bwrap is covered by its
+exact path only; when it moves, 'niwa watch' names the profile, the binary it
+covers and the one niwa resolved, and this command updates the profile. Run
+again on a host whose profile already covers the current bwrap, it says so and
+changes nothing.`,
 	Args:          cobra.NoArgs,
 	SilenceErrors: true,
 	SilenceUsage:  true,
@@ -65,17 +78,22 @@ func init() {
 	_ = setupSandboxCmd.Flags().MarkHidden("bwrap-path")
 }
 
-const apparmorProfilePath = "/etc/apparmor.d/niwa-bwrap"
+// apparmorProfilePath is a variable so tests can point it at a temp file.
+var apparmorProfilePath = sandboxbin.ProfilePath
 
-// apparmorBwrapProfile returns the AppArmor profile that grants the bwrap binary
-// at bwrapPath the userns capability, which is the least-privilege unlock on a
-// hardened host (a per-binary grant, not the global sysctl hammer that would
-// re-enable unprivileged user namespaces for every binary).
-func apparmorBwrapProfile(bwrapPath string) string {
+// apparmorBwrapProfile returns the AppArmor profile that grants the bwrap
+// binaries attachment names the userns capability, which is the
+// least-privilege unlock on a hardened host (a grant scoped to bwrap, not the
+// global sysctl hammer that would re-enable unprivileged user namespaces for
+// every binary). attachment comes from sandboxbin.Attachment.
+func apparmorBwrapProfile(attachment string) string {
 	return fmt.Sprintf(`# Managed by 'niwa setup-sandbox'. Grants bwrap the userns capability on a
 # hardened kernel (apparmor_restrict_unprivileged_userns=1) so the Claude Code
-# OS sandbox can create its network namespace. Least-privilege: scoped to this
-# one binary, rather than relaxing the kernel restriction for every binary.
+# OS sandbox can create its network namespace. Least-privilege: scoped to the
+# bwrap the attachment below names, rather than relaxing the kernel restriction
+# for every binary. A bubblewrap-* glob covers every version tsuku installs in
+# that directory, so an upgrade stays covered; an exact path covers that one
+# file, and a bwrap that moves needs 'niwa setup-sandbox' again.
 abi <abi/4.0>,
 include <tunables/global>
 
@@ -83,7 +101,13 @@ profile niwa-bwrap %s flags=(unconfined) {
   userns,
   include if exists <local/niwa-bwrap>
 }
-`, bwrapPath)
+`, attachment)
+}
+
+// bwrapAttachment is the attachment setup-sandbox writes for the resolved
+// bwrap (a seam so tests can pin it).
+var bwrapAttachment = func(resolved string) string {
+	return sandboxbin.Attachment(resolved, os.Lstat, sandboxbin.Owner)
 }
 
 func runSetupSandbox(cmd *cobra.Command, _ []string) error {
@@ -123,7 +147,10 @@ func runSetupSandboxLinux(ctx context.Context, cmd *cobra.Command) error {
 		return applyApparmorProfile(ctx, cmd, setupSandboxBwrapPath)
 	}
 
-	bwrapPath, bwrapErr := exec.LookPath("bwrap")
+	// The bwrap niwa runs, resolved the way every sandbox caller resolves it
+	// (sandboxbin.Resolve): first on PATH, symlinks followed, since AppArmor
+	// attaches the profile by the file the kernel executes.
+	bwrapPath, bwrapErr := sandboxbin.Resolve("bwrap", exec.LookPath)
 	_, socatErr := exec.LookPath("socat")
 	bwrapOK := bwrapErr == nil
 	socatOK := socatErr == nil
@@ -152,24 +179,47 @@ func runSetupSandboxLinux(ctx context.Context, cmd *cobra.Command) error {
 		return fmt.Errorf("setup-sandbox: run without sudo; niwa elevates the privileged step itself")
 	}
 
+	attachment := bwrapAttachment(bwrapPath)
+	installed, hasProfile := sandboxbin.Installed(apparmorProfilePath)
+
 	// Probe as the unprivileged user -- the only measurement that reflects how
 	// the Claude Code sandbox actually runs.
-	if probeNetnsOK(ctx, bwrapPath) {
-		fmt.Fprintln(out, "setup-sandbox: already capable; the OS sandbox can create a network namespace here. Nothing to do.")
-		return nil
+	if probeNetns(ctx, bwrapPath) {
+		switch {
+		case !hasProfile:
+			fmt.Fprintln(out, "setup-sandbox: already capable; the OS sandbox can create a network namespace here. Nothing to do.")
+			return nil
+		case installed == attachment:
+			fmt.Fprintf(out, "setup-sandbox: already capable; the AppArmor profile %s already covers %s (attached to %s). Nothing changed.\n", apparmorProfilePath, bwrapPath, installed)
+			return nil
+		}
+		// Capable, but the installed profile's attachment isn't the one niwa
+		// writes now. Either it is narrower (an exact versioned path from an
+		// earlier niwa): rewrite it while the user is here, so the next
+		// bubblewrap upgrade doesn't need this step again. Or it is a glob
+		// whose directories are no longer private: narrow it to the exact
+		// path.
+		if strings.Contains(installed, "*") && !strings.Contains(attachment, "*") {
+			fmt.Fprintf(out, "setup-sandbox: the AppArmor profile %s covers every bwrap matching %s, but those directories are no longer owned by one user and closed to writes by everyone else; narrowing it to %s.\n", apparmorProfilePath, installed, attachment)
+		} else {
+			fmt.Fprintf(out, "setup-sandbox: the AppArmor profile %s is attached to %s; niwa now attaches it to %s, which keeps %s covered across bubblewrap upgrades.\n", apparmorProfilePath, installed, attachment, bwrapPath)
+		}
+	} else {
+		// Remediation is needed. Say why, then show exactly what will run as
+		// root before elevating.
+		note := "bwrap is installed but cannot create a network namespace"
+		if hasProfile && !sandboxbin.Covers(installed, bwrapPath) {
+			note = sandboxbin.Uncovered{Profile: apparmorProfilePath, Attachment: installed, Resolved: bwrapPath}.Error()
+		} else if hardenedUsernsRestricted() {
+			note = "this host restricts unprivileged user namespaces (apparmor_restrict_unprivileged_userns=1)"
+		}
+		fmt.Fprintf(out, "setup-sandbox: %s.\n", note)
 	}
-
-	// Remediation is needed. Show exactly what will run as root before elevating.
-	note := "bwrap is installed but cannot create a network namespace"
-	if hardenedUsernsRestricted() {
-		note = "this host restricts unprivileged user namespaces (apparmor_restrict_unprivileged_userns=1)"
-	}
-	fmt.Fprintf(out, "setup-sandbox: %s.\n", note)
 	fmt.Fprintf(out, "The fix is an AppArmor profile granting bwrap the userns capability. It is root-only.\n\n")
-	fmt.Fprintf(out, "It will write %s with:\n\n%s\n", apparmorProfilePath, apparmorBwrapProfile(bwrapPath))
+	fmt.Fprintf(out, "It will write %s with:\n\n%s\n", apparmorProfilePath, apparmorBwrapProfile(attachment))
 
 	sudoPath, sudoErr := exec.LookPath("sudo")
-	if sudoErr == nil && stdinIsTTY() {
+	if sudoErr == nil && canPromptForSudo() {
 		fmt.Fprintln(out, "Elevating with sudo (you may be prompted for your password)...")
 		self, err := os.Executable()
 		if err != nil {
@@ -183,7 +233,7 @@ func runSetupSandboxLinux(ctx context.Context, cmd *cobra.Command) error {
 			return fmt.Errorf("setup-sandbox: the elevated install step failed: %w", err)
 		}
 		// Confirm as the unprivileged parent -- the child never probed.
-		if probeNetnsOK(ctx, bwrapPath) {
+		if probeNetns(ctx, bwrapPath) {
 			fmt.Fprintln(out, "setup-sandbox: done. The OS sandbox can now create a network namespace; 'niwa watch --once' can enforce no-egress containment.")
 			return nil
 		}
@@ -197,8 +247,10 @@ func runSetupSandboxLinux(ctx context.Context, cmd *cobra.Command) error {
 }
 
 // validateApplyProfileArgs guards the elevated-child branch: the install must run
-// as root, and the parent-resolved bwrap path must name an existing file. It is a
-// pure function so the validation matrix is unit-testable without root or sudo.
+// as root, and the parent-resolved bwrap path must name an existing file by its
+// resolved path, since AppArmor never attaches a profile to a symlink's name. It
+// is a pure function so the validation matrix is unit-testable without root or
+// sudo.
 func validateApplyProfileArgs(isRoot bool, bwrapPath string) error {
 	if !isRoot {
 		return fmt.Errorf("setup-sandbox: --apply-profile must run as root")
@@ -210,8 +262,22 @@ func validateApplyProfileArgs(isRoot bool, bwrapPath string) error {
 	if err != nil || fi.IsDir() {
 		return fmt.Errorf("setup-sandbox: --bwrap-path %q does not name an existing file", bwrapPath)
 	}
+	if !filepath.IsAbs(bwrapPath) {
+		return fmt.Errorf("setup-sandbox: --bwrap-path %q is not an absolute path", bwrapPath)
+	}
+	resolved, err := filepath.EvalSymlinks(bwrapPath)
+	if err != nil {
+		return fmt.Errorf("setup-sandbox: --bwrap-path %q: resolving its symlinks: %v", bwrapPath, err)
+	}
+	if resolved != bwrapPath {
+		return fmt.Errorf("setup-sandbox: --bwrap-path %q goes through a symlink to %s; AppArmor attaches by the resolved path, so pass that", bwrapPath, resolved)
+	}
 	return nil
 }
+
+// canPromptForSudo gates the automatic sudo re-exec (a seam so tests never
+// reach sudo, whatever terminal they run under).
+var canPromptForSudo = stdinIsTTY
 
 // stdinIsTTY reports whether stdin is a terminal, so we only auto-elevate (which
 // may prompt for a password) when there is a human to answer the prompt.
@@ -222,6 +288,9 @@ func stdinIsTTY() bool {
 	}
 	return fi.Mode()&os.ModeCharDevice != 0
 }
+
+// probeNetns is the probe setup-sandbox runs (a seam so tests can substitute it).
+var probeNetns = probeNetnsOK
 
 // probeNetnsOK reports whether bwrap can actually create a network-isolated
 // namespace here. It mirrors the watch preflight's functional probe.
@@ -251,7 +320,10 @@ func hardenedUsernsRestricted() bool {
 // already-loaded profile re-parses harmlessly.
 func applyApparmorProfile(ctx context.Context, cmd *cobra.Command, bwrapPath string) error {
 	out := cmd.OutOrStdout()
-	profile := apparmorBwrapProfile(bwrapPath)
+	// The attachment is worked out again here, as root, from the same resolved
+	// path the parent probed; it reads only file modes and owners.
+	attachment := bwrapAttachment(bwrapPath)
+	profile := apparmorBwrapProfile(attachment)
 
 	if existing, err := os.ReadFile(apparmorProfilePath); err == nil && string(existing) == profile {
 		fmt.Fprintf(out, "setup-sandbox: %s already up to date; reloading.\n", apparmorProfilePath)
@@ -274,6 +346,6 @@ func applyApparmorProfile(ctx context.Context, cmd *cobra.Command, bwrapPath str
 		return fmt.Errorf("setup-sandbox: loading the AppArmor profile failed: %w", err)
 	}
 
-	fmt.Fprintf(out, "setup-sandbox: loaded the AppArmor profile for %s.\n", bwrapPath)
+	fmt.Fprintf(out, "setup-sandbox: loaded the AppArmor profile for %s (attached to %s).\n", bwrapPath, attachment)
 	return nil
 }
