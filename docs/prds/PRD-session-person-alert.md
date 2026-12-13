@@ -164,10 +164,12 @@ under R18. "Delivered" below means the same as sent.
   `SECRET`, `PASSWORD`, `PASSWD` or `KEY` (any case), any `Authorization:`
   header value, and any unbroken run of 32 or more letters, digits, `-`, `_`,
   `+`, `/` or `=` is replaced with `[redacted]`; this replacement runs on the
-  whole text before it is cut. A route setting withholds the
-  session's text altogether, so an alert carries only the first 8
-  characters of the session id, the host's name and the kind of wait. None of this text is written to the
-  watcher's record or log.
+  whole text before it is cut. Whether an alert carries the session's text
+  at all is a route setting with no default: the command that configures a
+  route refuses unless the operator chooses either to include the text or to
+  withhold it. With the text withheld, an alert carries only the first 8
+  characters of the session id, the host's name and the kind of wait. None
+  of this text is written to the watcher's record or log.
 - **R8. First alert within the set time.** The first alert for a wait is sent
   no later than 3 minutes after the watcher writes the session line that
   first records the session in one of the two dialog classes.
@@ -321,7 +323,10 @@ alert it receives.
       the four values replaced by `[redacted]`, the control character removed,
       and the text cut at 200 characters followed by `[cut]`; a label of 100
       characters arrives cut at 64.
-- [ ] (R7) With the withhold setting on, the alert carries the short id, the
+- [ ] (R7) Configuring a route without choosing to include or to withhold
+      the session's text fails, names the missing choice and writes no
+      route.
+- [ ] (R7) With the text withheld, the alert carries the short id, the
       host and "permission prompt", and none of the label, tool or command.
 - [ ] (R7) After the alerts above, no line of the record or the watcher's
       log contains the command, the question or the session's name.
@@ -430,11 +435,15 @@ alert it receives.
 - **A cleared message, sent only after an alert.** Closes the loop so a
   person doesn't walk back to the host for nothing. Alternative: just stop.
   Rejected because silence can't be told from a dropped repeat.
-- **Detail included by default, withholdable.** The evidence a person needs to
-  decide is the command or the question, so alerts carry it by default, cut
-  and with secrets replaced. Alternative: withhold by default. Rejected
-  because an alert that says only "a prompt" makes the person go and look
-  before they can decide anything.
+- **Detail included or withheld by the operator's explicit choice, with no
+  default.** The evidence a person needs to decide is the command or the
+  question, so an alert can carry it, cut and with secrets replaced; but it
+  leaves the host for a third-party service, so configuring a route requires
+  the operator to say which they want. Alternatives: include by default
+  (rejected because session text would reach a third party without anyone
+  having chosen that), and withhold by default (rejected because an alert
+  that says only "a prompt" makes the person go and look before they can
+  decide anything, and a default nobody chose would hide that trade).
 - **The watcher runs with no dispatched session only when alerting is
   configured.** Keeps today's cost and lifetime on hosts that don't use
   alerting.
@@ -453,4 +462,4 @@ alert it receives.
 - **Secrets are found by fixed patterns.** niwa's existing redactor scrubs
   values it was given, and a session's command holds values niwa never saw,
   so R7 names the patterns instead. They catch the common shapes, not every
-  secret; the withhold setting is there for anyone who needs certainty.
+  secret; withholding the text is there for anyone who needs certainty.
