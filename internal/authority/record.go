@@ -288,7 +288,7 @@ func lenientRootShare(raw json.RawMessage) *RootShareDoc {
 		return nil
 	}
 	source, err := asString(m["source"])
-	if err != nil || (source != RootShareWorkspace && source != RootShareDefault) {
+	if err != nil || (source != RootShareWorkspace && source != RootShareDefault && source != RootShareWatchDefault) {
 		return nil
 	}
 	level, err := asString(m["level"])
