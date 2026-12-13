@@ -50,6 +50,8 @@ var removalCallers = map[string]removalCaller{
 		"the rollback after a failed resume launch removes only an instance this same call restored, before the session started in it"},
 	"watch.go:stageReview": {false,
 		"the rollback after a failed watch launch removes the review instance this same call created"},
+	"watch_documents.go:Stage": {false,
+		"the rollback after a failed document launch removes the instance this same call created"},
 	"reset.go:runReset": {false,
 		"niwa reset is run by a person on a named instance, which it rebuilds in place"},
 	"session_lifecycle_cmd.go:destroyOneWorktree": {false,

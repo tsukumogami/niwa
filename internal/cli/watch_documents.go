@@ -204,6 +204,7 @@ func (s *documentSource) recordLive(handle string) bool {
 // at all sends it back to pending.
 func (s *documentSource) settleLaunching() error {
 	changed := false
+	var gate *removalGate
 	for _, key := range s.state.LaunchingDocuments() {
 		e := s.state.Documents[key]
 		changed = true
@@ -222,11 +223,17 @@ func (s *documentSource) settleLaunching() error {
 			e.State = watch.DocStaged
 			continue
 		}
-		if rec.InstancePath != "" && !keptByRule(s.cmd.ErrOrStderr(), s.root, rollbackUnit{InstancePath: rec.InstancePath, Liveness: removal.LivenessGone}) {
-			_ = destroyInstanceFunc(rec.InstancePath)
+		// The instance is one an earlier pass made and no session started in,
+		// so its removal is niwa's own judgment: it goes through the same
+		// gated discard a dead staged review does. When the workspace's
+		// pre-removal command refuses, the record stays and so does the
+		// entry, and the next pass asks again.
+		if gate == nil {
+			gate = newRemovalGate(s.root, removeStepWatchDiscard, s.out)
 		}
-		if err := watch.DeleteStagedRecord(s.root, e.Handle); err != nil {
-			return err
+		discardStagedRecord(s.out, s.root, e.Handle, rec, "its staging was cut short before the session launched", gate)
+		if _, err := watch.LoadStagedRecord(s.root, e.Handle); err == nil {
+			continue
 		}
 		e.State = watch.DocPending
 	}
