@@ -246,8 +246,8 @@ func applyCronEnv(cmd *cobra.Command, rec *watch.ScheduleRecord, root string) er
 		return fmt.Errorf("niwa watch: the schedule's captured environment failed its check (%s); run `niwa watch schedule install` again",
 			strings.ReplaceAll(err.Error(), "\n", "; "))
 	}
-	for _, entry := range checked.Dropped {
-		fmt.Fprintf(cmd.ErrOrStderr(), "niwa watch: dropped PATH entry %s, which failed its check\n", watch.SanitizeErrorLine(entry))
+	for _, d := range checked.Dropped {
+		fmt.Fprintf(cmd.ErrOrStderr(), "niwa watch: dropped PATH entry %s: %s\n", watch.SanitizeErrorLine(d.Entry), watch.SanitizeErrorLine(d.Reason))
 	}
 	for name, value := range checked.Values {
 		if err := os.Setenv(name, value); err != nil {
@@ -263,7 +263,7 @@ var errClaudeNotRunning = errors.New("claude code is not running")
 // preflight runs the scheduled pass's checks in order and names the first
 // thing missing: the binaries resolve to the real paths install recorded and
 // pass watch.CheckBinary's owner and mode rule (owned by the caller or root,
-// not group- or world-writable; the recorded UID and Mode are not compared),
+// not writable by another user; the recorded UID and Mode are not compared),
 // a token is reachable, CLAUDE_CONFIG_DIR matches
 // the captured one, the sandbox posture and check, and last whether Claude
 // Code is running. The binary checks come before the token because getting

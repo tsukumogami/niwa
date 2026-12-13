@@ -656,6 +656,42 @@ func TestScheduleInstall_Refusals(t *testing.T) {
 	}
 }
 
+// TestScheduleInstall_DroppedEntriesSayWhy: each dropped PATH entry's line
+// carries the reason it failed, and when the drop leaves a binary
+// unresolvable the refusal names the dropped entry that held it.
+func TestScheduleInstall_DroppedEntriesSayWhy(t *testing.T) {
+	e := newScheduleTestEnv(t)
+	shared := filepath.Join(e.home, "shared-bin")
+	if err := os.Mkdir(shared, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeExec(t, filepath.Join(shared, "claude"), "#!/bin/sh\nexit 0\n")
+	if err := os.Chmod(shared, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(e.bin, "claude")); err != nil {
+		t.Fatal(err)
+	}
+	e.environ[0] = "PATH=" + e.bin + ":relative/dir:" + shared
+
+	_, stderr, err := runSchedule(t, runScheduleInstall)
+	for _, want := range []string{
+		"dropped PATH entry relative/dir: is not an absolute path\n",
+		"dropped PATH entry " + shared + ": is world-writable (mode drwxrwxrwx)",
+	} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr doesn't say %q:\n%s", want, stderr)
+		}
+	}
+	want := "claude isn't on PATH after dropping " + shared + ", which held it: that entry is world-writable"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("err %v, want it to say %q", err, want)
+	}
+	if files := e.keyDirFiles(t); len(files) != 0 {
+		t.Errorf("wrote %v", files)
+	}
+}
+
 func TestScheduleInstall_FlagsAreRecorded(t *testing.T) {
 	e := newScheduleTestEnv(t)
 	writeTestFile(t, filepath.Join(e.home, "xdg", "niwa", "config.toml"), "[global]\nwatch_sandbox = \"off\"\n")
