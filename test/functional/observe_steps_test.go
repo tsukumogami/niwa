@@ -42,6 +42,9 @@ type observeScenario struct {
 	// decisionAt is the t of the last decision line a step read; see
 	// observe_decision_steps_test.go.
 	decisionAt string
+	// ntfy is the scenario's stand-in ntfy server; see
+	// observe_alert_steps_test.go.
+	ntfy *ntfyFake
 }
 
 type observeRun struct {
