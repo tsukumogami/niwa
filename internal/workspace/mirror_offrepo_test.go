@@ -38,7 +38,7 @@ func (f mirrorFixture) logCount(t *testing.T) int {
 func (f mirrorFixture) ensure(t *testing.T, cfg *config.WorkspaceConfig) {
 	t.Helper()
 	var stderr bytes.Buffer
-	f.applier(&stderr).ensureMirrors(context.Background(), cfg, f.classified, f.instance, "apply")
+	f.applier(&stderr).ensureMirrors(context.Background(), cfg, f.classified, f.instance, "apply", nil)
 }
 
 func TestEnsureMirrors_AnOffRepoWithABorrowerIsCheckedAndRestored(t *testing.T) {

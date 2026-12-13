@@ -38,6 +38,16 @@ func TestCallerCap(t *testing.T) {
 	writeShowRecord(t, wide, showRecord(showDispatchB, authority.Autonomous, authority.LayerWorkspace, authority.MergePR, authority.CloseIssue))
 	checkMapping(t, w.root, showSessionB, wide, workspace.MappingOriginDispatch, showDispatchB)
 	const unmapped = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+	// Each dispatched session carries the caller key its mapping records.
+	keyA, keyB := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	for _, m := range []workspace.SessionMapping{
+		{SessionID: showSessionA, InstancePath: narrow, Origin: workspace.MappingOriginDispatch, DispatchID: showDispatchA, Ephemeral: true, CallerKeySHA256: callerKeyHash(keyA)},
+		{SessionID: showSessionB, InstancePath: wide, Origin: workspace.MappingOriginDispatch, DispatchID: showDispatchB, Ephemeral: true, CallerKeySHA256: callerKeyHash(keyB)},
+	} {
+		if err := workspace.WriteSessionMapping(w.root, m); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	stripped := callerSession{Marker: "CLAUDECODE", varName: "CLAUDE_CODE_SESSION_ID"}
 	mergeOnly := []authority.Authority{authority.MergePR}
@@ -46,6 +56,10 @@ func TestCallerCap(t *testing.T) {
 	// record root names record, with the variable set to v.
 	agent := func(v, record string) callerSession {
 		return callerSession{Var: v, RecordID: record, Marker: "CLAUDE_JOB_DIR", varName: "CLAUDE_CODE_SESSION_ID", recordName: "CLAUDE_JOB_DIR"}
+	}
+	keyed := func(c callerSession, key string) callerSession {
+		c.Key = key
+		return c
 	}
 	for _, tc := range []struct {
 		name, dir, anchor string
@@ -58,9 +72,14 @@ func TestCallerCap(t *testing.T) {
 		{"stripped, inside a granted instance", wide, "", stripped, true, nil, false, ""},
 		{"stripped, at the root with --parent-from a granted instance", w.root, wide, stripped, true, nil, false, ""},
 		{"stripped, at the root", w.root, "", stripped, true, nil, false, ""},
-		{"record verified, variable unset", w.root, "", agent("", showSessionB), false, both, false, showDispatchB},
-		{"record verified, variable agrees", w.root, "", agent(showSessionA, showSessionA), false, mergeOnly, false, showDispatchA},
-		{"record verified, with --parent-from a narrower instance", w.root, narrow, agent("", showSessionB), false, mergeOnly, false, showDispatchB},
+		{"key verified, variable unset", w.root, "", keyed(agent("", showSessionB), keyB), false, both, false, showDispatchB},
+		{"key verified, variable agrees", w.root, "", keyed(agent(showSessionA, showSessionA), keyA), false, mergeOnly, false, showDispatchA},
+		{"key verified, with --parent-from a narrower instance", w.root, narrow, keyed(agent("", showSessionB), keyB), false, mergeOnly, false, showDispatchB},
+		// The key decides, not the variables or the record the caller set.
+		{"key names another session than the record", w.root, "", keyed(agent(showSessionB, showSessionB), keyA), false, mergeOnly, false, showDispatchA},
+		{"record verified, no key", w.root, "", agent("", showSessionB), true, nil, false, ""},
+		{"key unmatched", w.root, "", keyed(agent("", showSessionB), strings.Repeat("c", 64)), true, nil, false, ""},
+		{"key alone, no agent variable", w.root, "", callerSession{Key: keyB}, false, both, false, showDispatchB},
 		// Every other agent-session caller at the root holds none.
 		{"variable and record disagree", w.root, "", agent(showSessionB, showSessionA), true, nil, false, ""},
 		{"variable unmapped, record mapped", w.root, "", agent(unmapped, showSessionA), true, nil, false, ""},

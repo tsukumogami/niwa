@@ -48,15 +48,26 @@ import (
 // decode to their zero value and every reader fails safe on a miss.
 type jobState = jobstate.State
 
-// defaultJobsDir returns the Claude Code jobs directory (~/.claude/jobs). A
-// failure to resolve the home directory yields an empty string, which callers
-// treat as "no job state" (fail safe), so a missing HOME never aborts.
+// defaultJobsDir returns the Claude Code jobs directory as Claude Code resolves
+// it: $CLAUDE_CONFIG_DIR/jobs when the variable is set, ~/.claude/jobs
+// otherwise (removal.ResolveJobsRoot). A root that can't be resolved -- no
+// home directory, or a CLAUDE_CONFIG_DIR that isn't a clean absolute path --
+// yields an empty string, which callers treat as "no job state" (fail safe),
+// so it never aborts.
 func defaultJobsDir() string {
-	home, err := os.UserHomeDir()
+	home, _ := os.UserHomeDir()
+	return jobsDirFor(home)
+}
+
+// jobsDirFor is defaultJobsDir for a given home directory: the session
+// watcher passes the home it keeps its record under, and still reads the
+// jobs where Claude Code writes them when CLAUDE_CONFIG_DIR is set.
+func jobsDirFor(home string) string {
+	root, err := removal.ResolveJobsRoot(os.LookupEnv, home)
 	if err != nil {
 		return ""
 	}
-	return jobsDirUnder(home)
+	return root
 }
 
 // jobsDirUnder is the Claude Code jobs directory under home.

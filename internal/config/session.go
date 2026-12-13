@@ -475,6 +475,14 @@ const (
 	WorkspaceEnv  = "NIWA_WORKSPACE"
 )
 
+// CallerKeyEnv carries a dispatched session's caller key: a random value
+// `niwa dispatch` mints for each worker, whose sha256 the session's mapping
+// records. A dispatch from that session at the workspace root is identified
+// by the mapping its key matches, never by the agent's own session
+// variables, which the caller sets. Only dispatch sets it; every launch
+// removes an inherited value, so a child never carries its dispatcher's key.
+const CallerKeyEnv = "NIWA_CALLER_KEY"
+
 // DispatchProfileEnv marks a launch made with a dispatch profile: `niwa
 // dispatch --profile <name>` sets it to the profile's name. A launch that
 // inherits it removes it, along with every environment name a profile can

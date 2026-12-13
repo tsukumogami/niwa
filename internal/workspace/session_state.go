@@ -97,6 +97,19 @@ const MaxLedgerEntries = 32
 type LedgerEntry struct {
 	At   time.Time `json:"at"`
 	Kind string    `json:"kind"`
+	// By names who put the prompt there, when the writer says: niwa's
+	// observer names its watcher and who armed the host. Other writers leave
+	// it out.
+	By *LedgerActor `json:"by,omitempty"`
+}
+
+// LedgerActor names who put a ledger entry's prompt into the transcript:
+// Watcher names the watcher process, ArmedByUser and ArmedByPrincipal who
+// armed the host it acted on.
+type LedgerActor struct {
+	Watcher          string `json:"watcher,omitempty"`
+	ArmedByUser      string `json:"armed_by_user,omitempty"`
+	ArmedByPrincipal string `json:"armed_by_principal,omitempty"`
 }
 
 // ValidLedgerKind reports whether kind is one of the four ledger kinds.
@@ -384,11 +397,17 @@ func sameTimePtr(a, b *time.Time) bool {
 // no prompt of niwa's reaches a transcript unrecorded; an error wrapping
 // ErrSessionStateBusy says the lock wasn't taken within the timeout.
 func AppendSessionLedger(ctx context.Context, root, sessionID, holder, kind string, at time.Time) error {
+	return AppendSessionLedgerBy(ctx, root, sessionID, holder, kind, at, nil)
+}
+
+// AppendSessionLedgerBy is AppendSessionLedger with the entry naming who put
+// the prompt there; a nil by leaves the entry's by out.
+func AppendSessionLedgerBy(ctx context.Context, root, sessionID, holder, kind string, at time.Time, by *LedgerActor) error {
 	if !ValidLedgerKind(kind) {
 		return fmt.Errorf("%q is not a ledger kind", kind)
 	}
 	_, err := UpdateSessionState(ctx, root, sessionID, holder, func(st *SessionState) error {
-		st.Ledger = append(st.Ledger, LedgerEntry{At: at.UTC(), Kind: kind})
+		st.Ledger = append(st.Ledger, LedgerEntry{At: at.UTC(), Kind: kind, By: by})
 		sort.SliceStable(st.Ledger, func(i, j int) bool { return st.Ledger[i].At.Before(st.Ledger[j].At) })
 		if n := len(st.Ledger); n > MaxLedgerEntries {
 			st.Ledger = slices.Clone(st.Ledger[n-MaxLedgerEntries:])

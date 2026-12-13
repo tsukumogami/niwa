@@ -520,6 +520,10 @@ var excusedAgentNamingFiles = map[string]string{
 	// niwa watch open attaches to the review session watch.go staged, so it
 	// carries the same reason.
 	"watch_open.go": "opens a staged review by attaching to the session watch.go launched through that agent's own attach verb, under the same RemoteControl (row 20) declaration as watch.go; the other agent's harness stages no review session to attach to",
+	// niwa watch --once --scheduled checks, before the pass body, that the
+	// binary watch.go stages reviews through resolves and that its daemon is
+	// running, so it carries the same reason.
+	"watch_scheduled.go": "the scheduled pass's preflight checks the binary and daemon of the harness watch.go stages reviews through, under the same RemoteControl (row 20) declaration as watch.go; the other agent's harness stages no review for a schedule to wait on",
 
 	// Kept to its own file so the excusal covers the launch-record sweep and
 	// not the rest of the reap.

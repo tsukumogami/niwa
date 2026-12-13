@@ -485,6 +485,19 @@ type retaskCaller struct {
 	// refuses after PreWake returned nil, so the caller can undo what PreWake
 	// wrote.
 	PostCommit func(ctx context.Context, s workerSnapshot, r retaskResult) error
+	// Actor names who is acting, for the wake's ledger entry and the
+	// instance lock's holder. Only the observer sets it.
+	Actor *workspace.LedgerActor
+}
+
+// lockHolder is the instance lock's holder name for the caller: the command,
+// and for the observer the user who armed the host.
+func (c retaskCaller) lockHolder() string {
+	h := instanceLockHolder(retaskLockCommand(c.Kind))
+	if c.Actor != nil && c.Actor.ArmedByUser != "" {
+		h += " armed by " + c.Actor.ArmedByUser
+	}
+	return h
 }
 
 // runsOptionChecks reports whether the caller kind runs the saved-options and
@@ -778,7 +791,7 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 	// (1) The lock is taken before anything else is read or run, and held
 	// until the core returns. A platform without flock refuses: retask's stop
 	// and wake must not race a destroy, a reap or a resume.
-	release, err := tryInstanceLockFunc(v.InstancePath, instanceLockHolder(retaskLockCommand(c.Kind)))
+	release, err := tryInstanceLockFunc(v.InstancePath, c.lockHolder())
 	if err != nil {
 		return r.refuse(retaskConcurrency, "%s", instanceLockReason(err))
 	}
@@ -992,7 +1005,7 @@ func retaskLedgerKind(callerKind string) string {
 // transcript.
 func (r *retaskRun) recordWake() (retaskResult, error) {
 	v := r.v
-	err := workspace.AppendSessionLedger(r.ctx, v.Root, v.SessionID, "niwa "+retaskLockCommand(r.c.Kind), retaskLedgerKind(r.c.Kind), time.Now())
+	err := workspace.AppendSessionLedgerBy(r.ctx, v.Root, v.SessionID, "niwa "+retaskLockCommand(r.c.Kind), retaskLedgerKind(r.c.Kind), time.Now(), r.c.Actor)
 	switch {
 	case err == nil:
 		return r.res, nil

@@ -103,7 +103,7 @@ func inReleaseBuild(expr constraint.Expr) bool {
 }
 
 func TestGuard_NoReleaseBuildFileNamesTheTestHookVariables(t *testing.T) {
-	names := []string{"NIWA_TEST_MIRROR_LOCK_WAIT", "NIWA_TEST_GIT_ENV_PROBE"}
+	names := []string{"NIWA_TEST_MIRROR_LOCK_WAIT", "NIWA_TEST_GIT_ENV_PROBE", "NIWA_TEST_ANCESTRY_STOP_PID"}
 	root := moduleRoot(t)
 	tagged := 0
 	for _, path := range goFiles(t, root) {

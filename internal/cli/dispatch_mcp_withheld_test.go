@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/authority"
 )
 
 // Under a capped share the launch disables every server the instance
@@ -115,6 +117,37 @@ func TestDispatchMCPShare_UndisableableWithheldRefusesDispatcherCap(t *testing.T
 				requireUndisableableRefusal(t, f, *pass, tc.want, stderr, err)
 			})
 		}
+	}
+}
+
+// The warning for a held server left out of the approval fires only on an
+// uncapped dispatch. Under a cap every held server is in the record's share,
+// and a share holds only names the launch pattern accepts and at most as many
+// as one launch list carries, so the approval keeps all of them. A dispatcher
+// record holding a name outside the pattern can't be used at all.
+func TestDispatchMCPShare_CappedHeldServersAllFitTheApproval(t *testing.T) {
+	if authority.MaxMCPServers > maxLaunchMCPServers {
+		t.Fatalf("a share holds up to %d servers, but a launch list carries %d", authority.MaxMCPServers, maxLaunchMCPServers)
+	}
+	rec := authority.Record{MCPServers: manyServers(authority.MaxMCPServers), MCPServersSource: authority.LayerFlag}
+	approved := append(manyServers(authority.MaxMCPServers+2), "bad.name")
+	held, _ := shareMCPApproval(approved, rec)
+	if kept, dropped := filterMCPServerNames(held); len(dropped) != 0 || len(kept) != authority.MaxMCPServers {
+		t.Errorf("a capped launch left held servers %q out of the approval", dropped)
+	}
+	for _, name := range []string{"bad.name", "also bad", strings.Repeat("a", 65)} {
+		if authority.ValidMCPServerName(name) || mcpServerNamePattern.MatchString(name) {
+			t.Errorf("%q is accepted by the record or the launch pattern", name)
+		}
+	}
+
+	resetParentFrom(t)
+	plainTerminalEnv(t)
+	f, _ := serverDispatcherWith(t, serverDispatcherRecord(t, []string{"s1", "bad.name"}), levelCapRoutes[0])
+	approveServers(t, []string{"s1", "s2", "bad.name"})
+	_, stderr, err := runDispatchCmd(t, "do a thing")
+	if err == nil || !strings.Contains(err.Error(), "authority record is malformed") || f.launchCalled != 0 {
+		t.Errorf("a dispatcher holding an out-of-pattern server: err %v, launched %d\n%s", err, f.launchCalled, stderr)
 	}
 }
 

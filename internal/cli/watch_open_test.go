@@ -142,6 +142,12 @@ func TestWatchOpenStaleNotOpened(t *testing.T) {
 			if !strings.Contains(err.Error(), "claude rm ab12cd34") {
 				t.Errorf("error %q doesn't say how to dismiss the session", err)
 			}
+			// A continued session stays listed, so no later pass discards
+			// the record on its own: the error names the job entry's going
+			// as the condition, not a later pass.
+			if !strings.Contains(err.Error(), "discarded only once that session's job entry is gone") {
+				t.Errorf("error %q doesn't say the record goes once the session's job entry is gone", err)
+			}
 			if tc.client.calls == 0 {
 				t.Error("open didn't query GitHub: the check didn't run")
 			}

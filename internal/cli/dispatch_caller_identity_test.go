@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -32,9 +33,16 @@ func grantedVictimInstance(t *testing.T, root string) string {
 	t.Helper()
 	inst := installedInstance(t, root, "test-ws-victim", "")
 	writeShowRecord(t, inst, showRecord(victimDispatchID, authority.Supervised, authority.LayerWorkspace, authority.MergePR))
-	checkMapping(t, root, victimSessionID, inst, workspace.MappingOriginDispatch, victimDispatchID)
+	m := workspace.SessionMapping{SessionID: victimSessionID, InstancePath: inst, Origin: workspace.MappingOriginDispatch, DispatchID: victimDispatchID, Ephemeral: true, CallerKeySHA256: callerKeyHash(victimCallerKey)}
+	if err := workspace.WriteSessionMapping(root, m); err != nil {
+		t.Fatal(err)
+	}
 	return inst
 }
+
+// victimCallerKey is the caller key the victim session was dispatched with.
+// Only the victim's own tests set it; a forger doesn't hold it.
+const victimCallerKey = "7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a"
 
 // requireHoldsNone checks a dispatch asking for merge-pr was refused because
 // the dispatcher holds none, saying why in want and naming the way out.
@@ -191,6 +199,7 @@ func TestDispatchCallerIdentity_VerifiedSessionKeepsItsCap(t *testing.T) {
 				root, f := authorityWorkspace(t, r8aExample, "")
 				inst := grantedVictimInstance(t, root)
 				agentSessionEnv(t, callerRecordDir(t, victimSessionID, inst))
+				t.Setenv(config.CallerKeyEnv, victimCallerKey)
 				if varSet {
 					t.Setenv("CLAUDE_CODE_SESSION_ID", victimSessionID)
 				}
@@ -325,6 +334,7 @@ func TestDispatchCallerIdentity_CodexChildOfClaudeCaller(t *testing.T) {
 		root, f := authorityWorkspace(t, r8aExample, "")
 		inst := grantedVictimInstance(t, root)
 		agentSessionEnv(t, callerRecordDir(t, victimSessionID, inst))
+		t.Setenv(config.CallerKeyEnv, victimCallerKey)
 		dispatchHarness = "codex"
 		dispatchGrants = []string{"close-issue"}
 		_, stderr, err := runDispatchCmd(t, "do a thing")

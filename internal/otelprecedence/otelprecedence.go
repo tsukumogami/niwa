@@ -7,7 +7,9 @@
 // because which of those wins is Claude Code's choice, not niwa's, and could
 // change between releases. The tests check the worker's value under each order
 // Claude Code could apply, so a launch missing either copy fails at least one
-// of them. Nothing in the product imports this package.
+// of them. Nothing in the product imports this package, and
+// TestLineage_OnlyDispatchNamesTheVariable in internal/cli fails if anything
+// does: its parser is lenient on purpose, unlike the one niwa composes with.
 package otelprecedence
 
 import (

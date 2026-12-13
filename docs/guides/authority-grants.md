@@ -251,14 +251,13 @@ dispatcher is found the way the parent link is:
   dispatch-written session mapping still names was dispatched and lost its
   record, so it passes on nothing too.
 - At the workspace root there's no instance to read, so the dispatcher is the
-  calling session. Inside an agent session, that session has to be verified
-  first (see [Who is calling](#who-is-calling)), and one that isn't holds
-  the child to none. A verified session's dispatch caps the child, and if
-  its record is missing, can't be read or names another dispatch, the child
-  gets nothing. From a plain terminal, the session id variable, when it
-  names a mapping dispatch wrote, picks the dispatcher the same way. A Codex
-  worker inherits its dispatcher's variable, so this may name an ancestor,
-  whose grant is at least as wide as the caller's.
+  calling session. Inside an agent session, that session is the one its
+  caller key identifies (see [Who is calling](#who-is-calling)), and a
+  caller with no key that identifies one holds the child to none. The
+  identified session's dispatch caps the child, and if its record is
+  missing, can't be read or names another dispatch, the child gets nothing.
+  From a plain terminal, the session id variable, when it names a mapping
+  dispatch wrote, picks the dispatcher the same way.
 - With neither (a plain terminal in no instance with no such mapping, or an
   instance made by `niwa create` that has no record), the dispatch has no
   dispatcher, and the workspace's root share limits it (see [Sessions with
@@ -266,41 +265,71 @@ dispatcher is found the way the parent link is:
 
 #### Who is calling
 
-Every value dispatch reads to find its caller comes from the caller's own
-environment, so outside every instance it only trusts a caller in an agent
-session once the values hold together. A command runs in an agent session
-when any of the launch spec's agent variables is set: for Claude Code,
-`CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT` or `CLAUDE_JOB_DIR`. The caller is
-read through the variables of whichever agent's are set, whatever harness
-the child runs on, so a Claude Code chat that asks for a Codex child is
-still checked as a Claude Code session. Such a caller is verified only when
-all of these hold:
+Outside every instance, dispatch identifies a caller in an agent session by
+its caller key, and by nothing else. `niwa dispatch` mints a random 256-bit
+key for each worker it launches and sets it as `NIWA_CALLER_KEY`, in the
+launch settings document's env for a Claude Code worker and in the process
+environment for a Codex one. The session's mapping records only the key's
+sha256 (`caller_key_sha256`); the key itself isn't in the mapping or the
+lineage entry. Every launch drops an inherited `NIWA_CALLER_KEY`, so a child
+never carries its dispatcher's key, and a resume or a retask wake passes the
+same settings document again, so a Claude Code worker keeps its key. A
+Codex worker has no settings document, so a resume doesn't give it its key
+back; from then on it holds none when it dispatches from the workspace root,
+until it's dispatched again.
 
-- `CLAUDE_JOB_DIR` names a directory directly under the agent's own job
-  root, `~/.claude/jobs`. The home comes from the user database, not
-  `$HOME`, so a caller can't move the root.
-- The `state.json` there, a regular file the user owns read without
-  following a symlink, names a session.
-- That session has a mapping `niwa dispatch` wrote.
-- `CLAUDE_CODE_SESSION_ID`, when it's set, names the same session.
+A caller is in an agent session when any of these holds:
 
-A caller that fails any of them holds no named authority and no tool
-server, and is held to `strict`, the same as a caller whose session can't
-be resolved at all. Its child's record has `parent_session_source:
-"stripped"`, and dispatch prints a warning naming which check failed. That
-covers a made-up session id, a `state.json` the caller wrote in a directory
-of its own outside the job root, and another session's id set in
-`CLAUDE_CODE_SESSION_ID`. A variable and a record that name different
-sessions used to cap the child by both; they now hold it to none, since
-niwa can't tell which of the two is calling.
+- one of an agent's variables is set (for Claude Code, `CLAUDECODE`,
+  `CLAUDE_CODE_ENTRYPOINT` or `CLAUDE_JOB_DIR`), or `NIWA_CALLER_KEY` is;
+- one of niwa's ancestor processes is an agent (`claude` or `codex`, by its
+  executable or its `argv[0]`), or started with one of those variables set;
+- niwa can't read its ancestors: a platform it doesn't read process
+  information on (only Linux and macOS are read), a process that went away
+  during the walk, or a tree deeper than 128 levels.
 
-**Workers dispatched from an interactive chat at the workspace root now get
-no named authority.** No dispatch started that chat, so it has no dispatch
-mapping, and niwa can't tell it apart from a session that names an id it
-doesn't own. A `--role` or `--grant` asked for from there is refused:
+The ancestor walk reads `/proc` on Linux and `sysctl` on macOS. It looks only
+at whether a variable's name is present in an ancestor's starting
+environment; it never reads, keeps or prints a value.
+
+Such a caller is the session whose dispatch-written mapping records its
+key's hash, compared in constant time against every mapping. A key that
+matches none, or more than one, identifies nobody. The session variables
+and the agent's job record confer nothing: a caller can set or point those
+anywhere. A caller that isn't identified holds no named authority and no
+tool server, and is held to `strict`. Its child's record has
+`parent_session_source: "stripped"`, and dispatch prints a warning saying
+why. That closes each way a caller passed as another session or as a
+terminal:
+
+- pointing `CLAUDE_CODE_SESSION_ID` and `CLAUDE_JOB_DIR` at another
+  session's real job directory;
+- creating a directory, or a symlink, of its own under `~/.claude/jobs`
+  holding a record that names a mapped session;
+- unsetting every agent variable, which still leaves the agent's shell, and
+  the agent itself, among its ancestors;
+- a Codex chat at the root, which sets no agent variable but runs under the
+  `codex` process.
+
+**A session dispatched before the binding existed holds none when it
+dispatches from the workspace root.** Its mapping records no key and it
+carries none, so niwa can't verify it, whatever its job record says. The
+warning names the session and the way out:
 
 ```text
-niwa: error: authority merge-pr (requested by --grant) is wider than the dispatcher's grant: the dispatcher holds none: the calling session f6f6f6f6-6666-4666-8666-f6f6f6f6f6f6 wasn't started by niwa dispatch in this workspace (no dispatch-written session mapping names it); a session niwa dispatch didn't start, such as an interactive chat at the workspace root, holds no named authority to pass on; to dispatch a worker that holds one, run niwa dispatch with --role or --grant from a terminal outside any agent session
+niwa dispatch: warning: the calling session isn't verified, so the parent session is recorded as stripped and the dispatch holds no named authority: the calling session e1e1e1e1-1111-4111-8111-e1e1e1e1e1e1 was dispatched before the binding existed, so it carries no caller key and niwa can't verify it; restart the session under this niwa by dispatching it again, or run niwa dispatch from a terminal outside any agent session
+```
+
+After upgrading, restart a live session that dispatches from the root
+(a coordinator, say) by dispatching it again, so it carries a key. Its
+dispatches from inside an instance are unchanged.
+
+**Workers dispatched from an interactive chat at the workspace root get no
+named authority.** No dispatch started that chat, so it carries no key. A
+`--role` or `--grant` asked for from there is refused:
+
+```text
+niwa: error: authority merge-pr (requested by --grant) is wider than the dispatcher's grant: the dispatcher holds none: this runs in an agent session (CLAUDECODE is set) but no calling session resolves (CLAUDE_CODE_SESSION_ID is unset or names no session, and no session record names one); a session niwa dispatch didn't start, such as an interactive chat at the workspace root, holds no named authority to pass on; to dispatch a worker that holds one, run niwa dispatch with --role or --grant from a terminal outside any agent session
 ```
 
 To dispatch a worker that holds a named authority, run the dispatch yourself
@@ -315,22 +344,26 @@ A dispatch from such a chat that asks for no named authority still launches,
 with the warning.
 
 Nothing changes for an operator's own dispatch from a plain terminal, which
-sets none of the agent variables, or for a dispatch from inside an instance,
-which is capped by the instance's record. Session mappings carry nothing new
-either. A session dispatched before this check existed is still verified,
-because its own `state.json` sits under the job root and names it. One whose
-`CLAUDE_JOB_DIR` is unset, or points somewhere else, now holds none, and the
-warning says why.
+sets none of the agent variables, has no agent above it and carries no key,
+or for a dispatch from inside an instance, which is capped by the instance's
+record.
 
-The check rests on values the same user can set, so it isn't an unforgeable
-binding. Three routes are left open, all by a caller running as the same
-user. It can point `CLAUDE_JOB_DIR` at another session's real job
-directory. It can create a directory of its own under `~/.claude/jobs` and
-write a `state.json` there naming a mapped session. Either way, with the
-session variable set to match or left unset, it reads as that session. And
-a caller that unsets every agent variable reads as a plain terminal, which
-is what keeps the operator's own dispatch unchanged. Binding a session to
-something it can't copy is tracked in niwa#770.
+The key is a secret the same user's processes can still reach, so the
+binding holds against a caller that sets values, not one that reads another
+session's files. Three routes are left open, all by a caller running as the
+same user:
+
+- Reading another session's key: from its job record (Claude Code keeps the
+  settings document, env included, in the owner-only `state.json`), from
+  niwa's launch record for it, from the session's process environment, or
+  from the command line niwa launches a Claude Code worker with, which
+  carries the settings document and which `ps` shows.
+- Leaving the agent's process tree: a process that drops the key and every
+  agent variable, then detaches so that no agent is among its ancestors
+  (a double fork reparented to init, say), reads as a plain terminal.
+- Writing niwa's own state: a caller that writes a session mapping can
+  record any hash it likes, and one that writes a launch record chooses
+  the key, and so the hash, the session gets when it's resumed.
 
 A session started by hand inside a dispatched instance runs from that
 instance, so its own dispatches are capped by the instance's record. The
@@ -558,9 +591,33 @@ Command-line overrides aren't used instead. Codex rejects its whole
 configuration when an override names a server no configuration layer defines,
 and niwa can't see every layer the worker reads. A capped Codex dispatch that
 withholds nothing still launches, as in a workspace that declares no servers,
-and an uncapped one launches as before. The cap covers the workspace's servers
-only: a Codex worker still loads every server your own Codex configuration
-(`CODEX_HOME`) defines, which niwa neither sees nor caps.
+and an uncapped one launches as before.
+
+A Codex worker also loads the servers your own Codex configuration defines
+(`config.toml` under `CODEX_HOME`, or `~/.codex`, and a project
+`.codex/config.toml`). Those never reach the instance's state, so a capped Codex dispatch
+asks Codex for them: it runs `codex mcp list --json` in the instance with the
+worker's environment and trust grant, keeps only each server's name and
+`enabled` field, and refuses when an enabled server is outside the share:
+
+```text
+niwa: error: this dispatch's share caps its tool servers (s1, s2 from flag), but the worker's own codex configuration enables "own", which the share doesn't hold, and the codex launch has no settings document to disable them (set enabled = false on them there, for Codex in config.toml under CODEX_HOME or ~/.codex); the capped dispatch is refused
+```
+
+The dispatch is refused too when the listing fails: codex isn't on `PATH`,
+the configuration doesn't load, the listing runs past 30 seconds, or what it
+prints isn't a list of servers. The listing runs with no input and no
+terminal, and its output and error stream are never printed or recorded,
+since a server's command and environment can hold credentials.
+
+The check is only as complete as Codex's own listing, and it was checked
+against the two configuration files above; a server Codex starts without
+listing it there isn't seen. It also runs once, just before the launch, so a
+configuration edited between the two isn't caught.
+
+Today a Codex worker can't be resumed or retasked, since niwa declares neither
+for Codex, so no relaunch skips this check. An agent that gains resume will
+need the check on that path too.
 
 ### Callers that build a dispatch command
 
@@ -579,13 +636,32 @@ from the dispatcher's own record: the instance the dispatcher's working
 directory is in, or the one `--parent-from <abs dir>` names. Dispatch never
 reads the session id variable for this, since a Codex worker inherits its
 dispatcher's. `parent_dispatch_source` says how the parent was found:
-`cwd`, `anchor` (through `--parent-from`) or `none` (no record found, so the
-id is empty).
 
-A dispatch run from the workspace root records its parent only with
-`--parent-from`. A coordinator that changes to the workspace root before
-dispatching passes `--parent-from` with a directory in its own instance;
-without it the child records `parent_dispatch_source: none`.
+| Value | How the parent was found |
+|-------|--------------------------|
+| `cwd` | the dispatcher's working directory is in the parent's instance |
+| `anchor` | `--parent-from` named the parent's instance |
+| `keyed` | from the workspace root, the caller key bound a dispatched session, and the parent is the dispatch that session's mapping names |
+| `none` | no parent was found, so the id is empty |
+
+A dispatch run from the workspace root finds no instance to read. With
+`--parent-from` it records that instance's dispatch as `anchor`. Without it,
+a coordinator that niwa dispatched and whose caller key bound it (see
+[Who is calling](#who-is-calling))
+gets `keyed`: the child records the coordinator's own dispatch, the same
+dispatch that capped it and the one the lineage entry links as `keyed`, so
+the record and the lineage entry name the same parent. Any other root
+caller records `parent_dispatch_source: none`, including a plain terminal
+whose session variable names a dispatched session: lineage links that
+dispatch as `mapped`, but the variable alone isn't something the record
+treats as finding a parent. Where the record and the lineage entry differ
+about a root dispatch's parent, trust the lineage entry for the link and its
+source; [`niwa authority check`](#niwa-authority-check) says why.
+
+`keyed` is new in this record format's vocabulary, and an older niwa reads
+any value it doesn't know as `none` with an empty id. That's what an older
+niwa wrote itself for the same dispatch, and the rest of the record reads as
+usual, so the grant and every cap stay the same on a host running both.
 
 `--parent-from` takes the same checks as `niwa authority show -C`: an empty,
 relative or nonexistent path exits 1 before anything is created. It's
@@ -751,8 +827,8 @@ dispatched from it beyond the grant ceiling.
 | `record` | `true` for a record, `false` for the no-record answer |
 | `dispatch_id` | the dispatch's id, a UUID |
 | `parent_session_id` | the dispatching session's id, empty outside any session |
-| `parent_dispatch_id`, `parent_dispatch_source` | the parent link above |
-| `parent_session_source` | how niwa came by `parent_session_id`: `observed`, `handed`, `mapped`, `unverified` or `none`, as in the lineage record ([Dispatch lineage](dispatch-lineage.md#the-lineage-record)) |
+| `parent_dispatch_id`, `parent_dispatch_source` | the parent link above: the source is `cwd`, `anchor`, `keyed` or `none` |
+| `parent_session_source` | how niwa came by `parent_session_id`: `observed`, `handed`, `keyed`, `unverified`, `stripped` or `none`, as in the lineage record ([Dispatch lineage](dispatch-lineage.md#the-lineage-record)) |
 | `principal` | the person the dispatch acts for, `{"name", "source", "trust"}`, the same value its lineage entry holds |
 | `level`, `level_source` | the resolved level and where it came from (`flag`, `machine`, `overlay`, `workspace`, `built-in`, `root-share`, or `dispatcher` when the dispatcher's level narrowed a child given no `--level`) |
 | `level_ceiling`, `level_ceiling_source` | the level ceiling and its source |
@@ -760,7 +836,7 @@ dispatched from it beyond the grant ceiling.
 | `roles` | the roles granted, in name order |
 | `grant` | each held authority with every source it came from: `dispatch` for `--grant`, `role:<name>` for a role, `root-share:workspace` or `root-share:default` for a review `niwa watch` started, `dispatch` first |
 | `unknown_grant` | entries this niwa can't hold, same shape, never held |
-| `dispatch`, `dispatch_source` | whether the session may dispatch further, `allowed` or `withheld`, and where that came from: `flag` (`--no-dispatch`), `dispatcher`, `root-share`, or `unrecorded` for a record written before the key existed, which reads as `allowed` (see [Leaving out dispatching](#leaving-out-dispatching)) |
+| `dispatch`, `dispatch_source` | whether the session may dispatch further, `allowed` or `withheld`, and where that came from: `flag` (`--no-dispatch`), `dispatcher`, `root-share`, or `unrecorded` for a record written before the key existed, which reads as `allowed` (see [Leaving out dispatching](#leaving-out-dispatching)). Resolving the share starts from a placeholder source, `built-in`, which the dispatcher, the root share or `--no-dispatch` always replaces before the record is written, so a record niwa writes never carries it. A hand-edited record or one another tool wrote can carry it: it's reported as `built-in`, and `dispatch` keeps its own `allowed` or `withheld` |
 | `mcp_servers`, `mcp_servers_source` | the tool servers from `[mcp.servers]` the session holds, in name order, and where they came from: `flag` (`--mcp-server`), `dispatcher`, or `root-share`. A record written before the key existed has no `mcp_servers` and source `unrecorded`, and caps nothing (see [Narrowing the tool servers](#narrowing-the-tool-servers)) |
 | `root_share` | present only when the root share applied: `{"applied_by", "source", "level", "grant"}`, with `applied_by` `watch` or `dispatch`, `source` `workspace` (declared in `[authority.root]`) or `default` (the ceilings), and the root share's level and grant when the record was written |
 
@@ -980,7 +1056,7 @@ session it's decided as `decide` decides it. The answer is one
 
 | State | Meaning | Carries |
 |-------|---------|---------|
-| `bound` | the dispatch's own session, with a usable record | `binding`, `dispatch_id`, `session`, `parent` when the record names a dispatching session (see [The dispatcher seat](#the-dispatcher-seat)), `grant`, `level`, `level_source`, `grant_ceiling_source`, `dispatch`, `dispatch_source`, `mcp_servers` (left out for a record that caps no server), `mcp_servers_source`, `points` |
+| `bound` | the dispatch's own session, with a usable record | `binding`, `dispatch_id`, `session`, `parent` when a dispatching session is linked (see [The dispatcher seat](#the-dispatcher-seat)), `grant`, `level`, `level_source`, `grant_ceiling_source`, `dispatch`, `dispatch_source`, `mcp_servers` (left out for a record that caps no server), `mcp_servers_source`, `points` |
 | `record-unusable` | the dispatch's own session, but its record is missing (`record-missing`), can't be read or used (`record-malformed`) or names another dispatch (`record-other-dispatch`) | `reason`, `dispatch_id`, `session`, an empty `grant`, `points` when `--point` was given |
 | `not-dispatched` | any other session: no mapping (`no-mapping`), a mapping dispatch didn't write (`hook-mapping`), or one for another instance (`other-instance`) | `reason`, `session`, an empty `grant`, `points` when `--point` was given |
 
@@ -1028,12 +1104,15 @@ point merge-pr: decider session, author exclusion off (workspace)
 
 A bound answer with a `parent` adds a `dispatcher:` line after the level
 line, naming the seat's session name when the answer carries one, else its
-session id, else its dispatch id:
+session id, else its dispatch id, followed by the source of the id it names:
 
 ```text
 level: supervised from dispatch
-dispatcher: session plugin_coordinator-1a2b3c4d
+dispatcher: session plugin_coordinator-1a2b3c4d (observed)
 ```
+
+Any source but `observed` is followed by "not observed", as in `(handed, not
+observed)`, and an id with no source prints `(no source, not observed)`.
 
 Asked no `--point`, a non-bound answer is the same as before points were
 answered outside `bound`: the plain text is unchanged in every state, and the
@@ -1109,18 +1188,22 @@ rules keep the final word, as they do for every step.
 
 #### The dispatcher seat
 
-A bound answer's `parent` describes the seat above the session as its
-record names the seat's original occupant: the session that ran the
-dispatch. It's there whenever the record names a dispatching session, a
-dispatched one or a root one, and absent only when none was recorded, as for
-a dispatch run from a plain shell or by an agent that exposes no session id.
-For a worker whose dispatcher was itself dispatched:
+A bound answer's `parent` describes the seat above the session: the session
+that ran the dispatch, as the session's own lineage entry links it
+([Dispatch lineage](dispatch-lineage.md#the-lineage-record)). It's there
+whenever a dispatching session is linked, a dispatched one or a root one, and
+absent only when neither link has an id, as for a dispatch run from a plain
+shell, or by an agent session at the root that niwa recorded as `stripped`.
+For a worker whose dispatcher was itself dispatched, from inside the
+dispatcher's instance:
 
 ```json
 "parent": {
   "dispatch_id": "9f0c2a11-77b2-4d0e-8a51-0c1d2e3f4a5b",
+  "dispatch_source": "observed",
   "instance": "ws+coordinator-1a2b3c4d",
   "session_id": "e0a4d8b2-61c3-4f0e-b7a9-3d2c1f5e8a40",
+  "session_source": "observed",
   "session_name": "plugin_coordinator-1a2b3c4d",
   "accepts_session_messages": true
 }
@@ -1128,20 +1211,53 @@ For a worker whose dispatcher was itself dispatched:
 
 | Member | Present | Meaning |
 |--------|---------|---------|
-| `dispatch_id` | when the dispatcher was itself dispatched | its dispatch; left out for a root dispatcher |
+| `dispatch_id` | when a parent dispatch is linked | the dispatcher's dispatch. Left out when none is linked, which doesn't mean the dispatcher was undispatched: a coordinator that dispatched from the workspace root without `--parent-from` can be linked through its session alone |
+| `dispatch_source` | with `dispatch_id`, when it came from the lineage entry | how niwa came by that dispatch id: `observed`, `handed`, `mapped` or `keyed` |
 | `instance` | while the dispatcher's lineage entry exists | the base name of its instance |
-| `session_id` | when the record has a parent session id | the dispatching session's id |
+| `session_id` | when a parent session is linked | the dispatching session's id |
+| `session_source` | with `session_id`, when it came from the lineage entry | how niwa came by that session id: `observed`, `handed`, `keyed` or `unverified` |
 | `session_name`, `accepts_session_messages` | together, only when the dispatcher's own session mapping matches | the name that session answers to, and whether it was launched accepting session messages (`false` is printed) |
 
-niwa reads one file for the name, the session mapping keyed by the
-record's parent session id, and keeps the name only when that mapping was
-written by a dispatch, for that session id, for the dispatch the record
-names as its parent, with a name of the shape dispatch forwards (the check
+The ids and their sources come in pairs from the lineage entry of the
+session's own dispatch: each id with the source its link recorded, in the
+lineage vocabulary. A link with no id adds nothing, so a `stripped` or `none`
+link never shows up as a source on its own, and a source is never paired with
+an id from anywhere else. The authority record's `parent_dispatch_source`
+(`cwd`, `anchor`, `keyed`, `none`) says how the parent was found, not whether
+the link was observed, and never appears here, even where it shares the word
+`keyed` with the lineage vocabulary.
+
+For a root coordinator's worker whose caller key bound the coordinator, the
+record and the lineage entry name the same parent dispatch: the record as
+`keyed`, the lineage entry as `keyed`. They can still differ in two cases. A
+record written by a niwa from before the record learned `keyed` links no
+parent dispatch there, and a worker dispatched from a plain terminal whose
+session variable names a dispatched session has a record with no parent
+dispatch while its lineage entry links that dispatch as `mapped`. In both,
+trust the lineage entry for the link and its source: it's what `parent`
+follows, and it's what the grant resolver walks; the resolver reads the
+record's parent only to check it names no other dispatch. Only when that entry
+is missing, can't be read or is in a later schema version are the ids the
+record's, and then they carry no source.
+
+Only `observed` means niwa saw the link for itself. `keyed` means a caller
+key bound a root caller, a different check, and reads as not observed too. A
+consumer reads an absent source, and any value it doesn't know (a later niwa
+may add one), as not observed. Like the lineage record's, the sources are
+advisory: a process running as the same user can arrange an observed link,
+and, we infer, a key match too, since it can read another session's key (see
+[Who is calling](#who-is-calling)). No gate grants or refuses anything on a
+source.
+
+niwa reads one file for the name, the session mapping keyed by the parent's
+`session_id`, and keeps the name only when that mapping was written by a
+dispatch, for that session id, for the parent's `dispatch_id`, with a name
+of the shape dispatch forwards (the check
 `niwa list` applies: `^[a-z0-9](?:[a-z0-9_]{0,38}[a-z0-9])?-[0-9a-f]{8}$`).
 Any other outcome (an id of another shape, a missing or unreadable mapping,
 a hook's mapping, one for another dispatch, a name of another shape) leaves
-out the name and the flag, keeps the ids, and never fails the lookup. A root
-dispatcher has no dispatch id, so it never carries a name.
+out the name and the flag, keeps the ids, and never fails the lookup. A
+parent with no dispatch id never carries a name.
 
 These are delivery facts: they say where a step or a review can go, never
 who may settle or review it. A router reads them with each point:
@@ -1262,11 +1378,30 @@ niwa_settles() {
   printf '%s\n' "$out" | grep -qx 'decider=session' || return 1
   printf '%s\n' "$out" | grep -qx 'record=present'
 }
+
+# niwa_parent_observed <absolute-dir> <session-id>: returns 0 only when the
+# session is bound and niwa observed both of its parent ids. An absent or
+# unknown source is not observed. A delivery fact: it grants nothing.
+niwa_parent_observed() {
+  local out
+  out=$(niwa_lookup check --json --session "$2" -C "$1") || return 1
+  printf '%s' "$out" | jq -e '
+    .schema == "niwa.authority.check/v1" and .state == "bound"
+    and (.parent.session_id | type) == "string"
+    and .parent.session_source == "observed"
+    and (.parent.dispatch_id | type) == "string"
+    and .parent.dispatch_source == "observed"' >/dev/null 2>&1
+}
 ```
 
 They're functions that return, never ones that exit. Pasted into a gate
 hook, an `exit 1` is a non-blocking hook error, and it would throw away a
 deny the gate had already reached.
+
+`niwa_parent_observed` is how a reader takes a parent's sources, not a check
+on the grant. A router or a review rule can use it to tell an observed
+dispatcher from a handed one; a gate never lets it widen or narrow a verdict,
+since the held rule and the settle rule above don't read `parent` at all.
 
 ## Writing a gate that honours the grant
 

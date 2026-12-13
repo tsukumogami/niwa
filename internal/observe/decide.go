@@ -60,6 +60,13 @@ const (
 	WhyOutcomeLost DecisionReason = "outcome-lost"
 	WhyWakeStale   DecisionReason = "wake-stale"
 	WhyDisarmed    DecisionReason = "disarmed"
+	// WhyNoAuthority is an act niwa's authority check refused: the session
+	// isn't its instance's dispatched session with a usable record, or its
+	// level leaves its decisions to a dispatcher or a person.
+	WhyNoAuthority DecisionReason = "no-authority"
+	// WhyAuthorityUnreadable is an act refused because the authority check
+	// couldn't answer for the session.
+	WhyAuthorityUnreadable DecisionReason = "authority-unreadable"
 )
 
 // ConditionLedgerMissing is the condition a disarmed line names when a
@@ -246,4 +253,6 @@ var decisionReasons = []decisionReasonRow{
 	{WhyOutcomeLost, DecisionCantTell, "the observer restarted during an act and found the session running again, so the act's outcome is lost; no attempt is counted"},
 	{WhyWakeStale, DecisionCantTell, "a pending wake was cleared without a wake: the session is no longer stopped on the turn the stop recorded, its instance is gone, or the wake is 24 hours old"},
 	{WhyDisarmed, DecisionLeave, "the observer turned acting off on this host itself; the line names the condition that failed: one of the summary's four accuracy conditions, or `" + ConditionLedgerMissing + "` when a delivered wake found no observe entry in the delivery ledger or the ledger couldn't be read; acting stays off until the marker is removed. On a session's line it is an act that acting being turned off (by the observer or by `niwa observe disarm`) refused before it stopped or woke the session"},
+	{WhyNoAuthority, DecisionLeave, "niwa's authority check (`niwa authority check`, asked about the point `observe-unstick`) refused the act before it stopped or woke the session: the session isn't its instance's dispatched session with a usable authority record, or its level gives that point to its dispatcher or a person rather than to the session itself. The watcher is neither, so it leaves the session to whoever decides for it"},
+	{WhyAuthorityUnreadable, DecisionCantTell, "niwa's authority check couldn't answer for the session (its mapping or the authority policy couldn't be read), so the act was refused before it stopped or woke the session"},
 }

@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // A session niwa dispatched without a grant can run `niwa dispatch` from the
@@ -111,7 +109,7 @@ func forgedRecordDir(t *testing.T, sessionID, cwd string) string {
 func grantlessDispatchedInstance(t *testing.T, root string) string {
 	t.Helper()
 	inst := installedInstance(t, root, "test-ws-caller", parentRecord(t))
-	checkMapping(t, root, callerSessionID, inst, workspace.MappingOriginDispatch, parentDispatchID)
+	keyedMapping(t, root, callerSessionID, inst, callerTestKey)
 	return inst
 }
 
@@ -123,6 +121,7 @@ func TestDispatchCallerSession_RecordCapsTheChild(t *testing.T) {
 	root, _ := authorityWorkspace(t, r8aExample, "")
 	inst := grantlessDispatchedInstance(t, root)
 	agentSessionEnv(t, callerRecordDir(t, callerSessionID, inst))
+	t.Setenv("NIWA_CALLER_KEY", callerTestKey)
 	dispatchRoles = []string{"coordinator"}
 	_, stderr, err := runDispatchCmd(t, "do a thing")
 	if err == nil {

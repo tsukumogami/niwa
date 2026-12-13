@@ -53,6 +53,9 @@ func noMarker(t *testing.T, home string) {
 
 var armAt = time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 
+// testArmedBy is who the tests arm their hosts as.
+var testArmedBy = ArmedBy{User: "arming-user", Principal: "arming-principal"}
+
 func TestArmRefusesEachFailingConditionAndWritesNothing(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -83,7 +86,7 @@ func TestArmRefusesEachFailingConditionAndWritesNothing(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			home := t.TempDir()
 			c.seed(t, home)
-			_, err := Arm(home, true, armAt)
+			_, err := Arm(home, true, testArmedBy, armAt)
 			var refusal *ArmRefusal
 			if !errors.As(err, &refusal) {
 				t.Fatalf("arm = %v, want a refusal", err)
@@ -110,7 +113,7 @@ func TestArmRefusalNamesEveryFailingCondition(t *testing.T) {
 		t.Fatal(err)
 	}
 	regress(t, home, armAt)
-	_, err := Arm(home, false, armAt)
+	_, err := Arm(home, false, testArmedBy, armAt)
 	for _, want := range []string{condStops, condPlanted, GuardFlag} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("the refusal doesn't name %q: %v", want, err)
@@ -122,7 +125,7 @@ func TestArmRefusalNamesEveryFailingCondition(t *testing.T) {
 func TestArmRefusesWithoutTheGuardFlag(t *testing.T) {
 	home := t.TempDir()
 	seedRecord(t, home, armAt, 0)
-	_, err := Arm(home, false, armAt)
+	_, err := Arm(home, false, testArmedBy, armAt)
 	var refusal *ArmRefusal
 	if !errors.As(err, &refusal) || !refusal.MissingGuard || len(refusal.Failing) != 0 {
 		t.Fatalf("arm = %v, want a refusal for the missing flag alone", err)
@@ -136,7 +139,7 @@ func TestArmRefusesWithoutTheGuardFlag(t *testing.T) {
 func TestArmWritesAPrivateMarker(t *testing.T) {
 	home := t.TempDir()
 	seedRecord(t, home, armAt, 0)
-	a, err := Arm(home, true, armAt)
+	a, err := Arm(home, true, testArmedBy, armAt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,10 +159,24 @@ func TestArmWritesAPrivateMarker(t *testing.T) {
 	if raw["schema"] != ArmedSchema || raw["guard_ack"] != true || raw["armed_at"] != armAt.Format(time.RFC3339Nano) || summary["pass"] != true || summary["stops"] != float64(MinStops) {
 		t.Fatalf("marker = %s", data)
 	}
+	if by, _ := raw["armed_by"].(map[string]any); by["user"] != testArmedBy.User || by["principal"] != testArmedBy.Principal {
+		t.Fatalf("the marker doesn't name who armed it: %s", data)
+	}
 	got, err := ReadArmed(home)
-	if err != nil || !got.ArmedAt.Equal(a.ArmedAt) {
+	if err != nil || !got.ArmedAt.Equal(a.ArmedAt) || got.ArmedBy != testArmedBy {
 		t.Fatalf("ReadArmed = %+v, %v", got, err)
 	}
+}
+
+// A host is armed only by someone niwa can name: Arm refuses a user it can't
+// name, writing nothing.
+func TestArmRefusesWithNoUserToName(t *testing.T) {
+	home := t.TempDir()
+	seedRecord(t, home, armAt, 0)
+	if _, err := Arm(home, true, ArmedBy{Principal: "p"}, armAt); err == nil {
+		t.Fatal("armed with no user named")
+	}
+	noMarker(t, home)
 }
 
 func TestDisarmRemovesTheMarkerAndIsQuietWithNone(t *testing.T) {
@@ -168,7 +185,7 @@ func TestDisarmRemovesTheMarkerAndIsQuietWithNone(t *testing.T) {
 		t.Fatalf("disarm with no marker: %v", err)
 	}
 	seedRecord(t, home, armAt, 0)
-	if _, err := Arm(home, true, armAt); err != nil {
+	if _, err := Arm(home, true, testArmedBy, armAt); err != nil {
 		t.Fatal(err)
 	}
 	if err := Disarm(home); err != nil {
@@ -182,12 +199,15 @@ func TestDisarmRemovesTheMarkerAndIsQuietWithNone(t *testing.T) {
 
 func TestAMarkerThatIsntWholeReadsAsUnarmed(t *testing.T) {
 	at := `"` + armAt.Format(time.RFC3339Nano) + `"`
+	by := `,"armed_by":{"user":"u"}`
 	for name, body := range map[string]string{
-		"doesn't parse":   `{"schema":`,
-		"another schema":  `{"schema":"niwa.observe.armed/v2","armed_at":` + at + `,"guard_ack":true}`,
-		"no guard_ack":    `{"schema":"` + ArmedSchema + `","armed_at":` + at + `}`,
-		"guard_ack false": `{"schema":"` + ArmedSchema + `","armed_at":` + at + `,"guard_ack":false}`,
-		"no armed_at":     `{"schema":"` + ArmedSchema + `","guard_ack":true}`,
+		"doesn't parse":    `{"schema":`,
+		"another schema":   `{"schema":"niwa.observe.armed/v2","armed_at":` + at + `,"guard_ack":true` + by + `}`,
+		"no guard_ack":     `{"schema":"` + ArmedSchema + `","armed_at":` + at + by + `}`,
+		"guard_ack false":  `{"schema":"` + ArmedSchema + `","armed_at":` + at + `,"guard_ack":false` + by + `}`,
+		"no armed_at":      `{"schema":"` + ArmedSchema + `","guard_ack":true` + by + `}`,
+		"no armed_by":      `{"schema":"` + ArmedSchema + `","armed_at":` + at + `,"guard_ack":true}`,
+		"armed_by no user": `{"schema":"` + ArmedSchema + `","armed_at":` + at + `,"guard_ack":true,"armed_by":{"principal":"p"}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
@@ -207,7 +227,7 @@ func TestAMarkerThatIsntWholeReadsAsUnarmed(t *testing.T) {
 func TestAMarkerOthersCanReachReadsAsUnarmed(t *testing.T) {
 	home := t.TempDir()
 	seedRecord(t, home, armAt, 0)
-	if _, err := Arm(home, true, armAt); err != nil {
+	if _, err := Arm(home, true, testArmedBy, armAt); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chmod(ArmedPath(home), 0o644); err != nil {

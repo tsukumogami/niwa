@@ -97,11 +97,14 @@ func theArmedMarkerIsInPlace(ctx context.Context) error {
 		ArmedAt  string         `json:"armed_at"`
 		Summary  map[string]any `json:"summary"`
 		GuardAck bool           `json:"guard_ack"`
+		ArmedBy  struct {
+			User string `json:"user"`
+		} `json:"armed_by"`
 	}
 	if err := json.Unmarshal(data, &m); err != nil {
 		return fmt.Errorf("the armed marker doesn't parse: %w", err)
 	}
-	if m.Schema != "niwa.observe.armed/v1" || m.ArmedAt == "" || !m.GuardAck || m.Summary["pass"] != true {
+	if m.Schema != "niwa.observe.armed/v1" || m.ArmedAt == "" || !m.GuardAck || m.Summary["pass"] != true || m.ArmedBy.User == "" {
 		return fmt.Errorf("the armed marker reads %s", data)
 	}
 	return nil

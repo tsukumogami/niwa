@@ -19,7 +19,7 @@ func builtMirrorFixture(t *testing.T) mirrorFixture {
 	t.Helper()
 	f := newMirrorFixture(t)
 	var stderr bytes.Buffer
-	f.applier(&stderr).ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, f.instance, "apply")
+	f.applier(&stderr).ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, f.instance, "apply", nil)
 	if _, err := os.Readlink(mirror.StablePath(f.home, f.root, "app")); err != nil {
 		t.Fatalf("the mirror wasn't built: %v\n%s", err, stderr.String())
 	}

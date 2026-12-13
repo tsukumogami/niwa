@@ -554,6 +554,15 @@ func runResume(cmd *cobra.Command, args []string) error {
 		}
 		fmt.Fprintln(restoreOut, "  unpushed work from the destroyed instance isn't restored: each repository is cloned at its current remote state")
 	}
+	// rollback destroys the instance without asking the removal rule, unlike
+	// dispatch's rollback and watch's. That is safe because it only ever
+	// removes an instance this process restored moments ago, whose clones are
+	// at their remote state, and every call comes before a launch succeeded:
+	// a resume command that can't be built, a failed mapping or ledger write,
+	// and a launch whose launcher exited with an error, which starts no
+	// worker. No session has worked there, so nothing in it is unique. A call
+	// added after a successful launch would break that and has to go through
+	// keptByRule first.
 	rollback := func() {
 		if restored {
 			_ = destroyInstanceFunc(instancePath)
@@ -613,6 +622,9 @@ func runResume(cmd *cobra.Command, args []string) error {
 		mapping.Label = prev.Label
 		mapping.ParentSessionID = prev.ParentSessionID
 	}
+	// The relaunch passes the recorded settings document, so the worker keeps
+	// the caller key it was dispatched with, and the mapping keeps its hash.
+	mapping.CallerKeySHA256 = recordedCallerKeyHash(rec.Settings)
 	// unmap undoes the mapping write when the launch doesn't happen: the
 	// mapping that was there before goes back, or none.
 	unmap := func() {
@@ -1071,6 +1083,15 @@ func checkResumeEnv(env map[string]string, allowed func(string) bool, profile di
 			}
 			if v != mode {
 				return fmt.Errorf("environment variable %s is %q, but the record's dispatch mode is %q", n, v, mode)
+			}
+		case n == config.CallerKeyEnv:
+			// The key dispatch minted for this worker. It rides the settings
+			// document alone; the record's Env never holds it.
+			if !inSettings {
+				return fmt.Errorf("environment variable %s is in the record's environment; niwa sets it only in the settings document's env object", n)
+			}
+			if !validCallerKey(v) {
+				return fmt.Errorf("environment variable %s isn't a caller key niwa dispatch mints", n)
 			}
 		case n == config.KotoDispatcherAnchorEnv:
 			if !config.ValidKotoSessionName(v) {

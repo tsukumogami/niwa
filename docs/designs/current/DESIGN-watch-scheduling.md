@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Planned
+status: Current
 absorbed:
   - docs/briefs/BRIEF-watch-scheduling.md
   - docs/prds/PRD-watch-scheduling.md
@@ -45,7 +45,7 @@ rationale: |
 
 ## Status
 
-Planned
+Current
 
 Absorbed [BRIEF-watch-scheduling](docs/briefs/BRIEF-watch-scheduling.md); carried in Absorbed Brief.
 
@@ -392,7 +392,7 @@ at startup: no shell ever sources a captured value.
 first thing missing on stderr: the captured binaries resolve (a probe of
 well-known directories is used only to say where a moved binary went), a token
 is reachable, with `gh`'s own reason when `gh auth token` fails, the effective
-`CLAUDE_CONFIG_DIR` matches the captured one, the resolved binaries still have the owner and mode install recorded and aren't group- or world-writable, `watch_sandbox` isn't `off` unless the record carries the `--allow-uncontained` acknowledgement, and the sandbox check passes as
+`CLAUDE_CONFIG_DIR` matches the captured one, the resolved binaries are still owned by the developer or root and aren't writable by another user (the rule the path-valued variables get, under Security Considerations), `watch_sandbox` isn't `off` unless the record carries the `--allow-uncontained` acknowledgement, and the sandbox check passes as
 it does today. The preflight runs after the pass lock (Decision 4) is taken,
 and its `gh auth token` call has a 20-second timeout, so a keyring prompt
 nobody can see fails with a named reason instead of hanging the pass. A
@@ -1092,9 +1092,10 @@ one.
 install checks values, not just names:
 
 - Endpoint values (`NIWA_GITHUB_API_URL`, `GH_HOST`, the proxy variables) send
-  the token or its traffic somewhere. API URLs must be `https` with no user
-  or password in them, `GH_HOST` must be a bare host name, and proxy URLs
-  must not carry a user or password. A non-default GitHub host or any proxy
+  the token or its traffic somewhere. API URLs must be `https` with no user,
+  password, query or fragment in them, `GH_HOST` must be a bare host name,
+  and proxy URLs, with or without a scheme, must not carry a user, password,
+  query or fragment. A non-default GitHub host or any proxy
   makes install refuse unless `--allow-endpoints` is passed, before any proof
   pass sends a token there, so the choice is explicit even when nobody reads
   install's output (an agent ran it, or a directory hook set the values).
@@ -1102,13 +1103,25 @@ install checks values, not just names:
   `CLAUDE_CODE_TMPDIR`, `GH_CONFIG_DIR`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`,
   `SSL_CERT_FILE`, `SSL_CERT_DIR`) get one check: after resolving symlinks,
   the path must be absolute, outside the workspace (whose contents come from
-  cloned repos), owned by the developer or root, and not group- or
-  world-writable. A `PATH` entry that fails is dropped; any other variable
+  cloned repos), owned by the developer or root, and not writable by another
+  user: not world-writable, and not group-writable unless the developer owns
+  it and its group is one only the developer can belong to. That exception is
+  the user-private group Ubuntu's `umask 0002` puts on every directory under
+  the home: `/etc/group` lists it with no member but the developer, and no
+  other `/etc/passwd` account has it as its primary group. Only those local
+  files are read, and anything they can't vouch for (a missing entry, an NIS
+  `+`/`-` line, a group served by a directory service) counts as shared. A
+  `PATH` entry that fails is dropped, and install prints the entry with its
+  reason; any other variable
   that fails makes install refuse, naming it, since a planted CA file or `gh`
-  config would be worse than a missing one.
+  config would be worse than a missing one. When a drop leaves `niwa`,
+  `claude`, `gh` or `git` unresolvable, the refusal names the dropped entry
+  that held it.
 - Values are encoded for the place they're written. The plist is produced by
   an XML encoder. systemd `Environment=` values are quoted per `systemd.exec`,
-  with `%` written as `%%` and `$` as `$$`. Nothing is sourced on cron: the
+  with `%` written as `%%`; `$` is left as it is there, since `Environment=`
+  gives it no meaning, and is written `$$` only in `ExecStart=`, which expands
+  it. Nothing is sourced on cron: the
   pass reads the values from the install record and sets them itself, and the
   crontab line holds only the root and the niwa path, each single-quoted,
   where install refuses a `'` or a `%` (which cron treats as a newline). The
@@ -1121,9 +1134,10 @@ install checks values, not just names:
 and the pass runs the `claude`, `gh` and `git` the captured PATH finds.
 Install records each binary's real path, owner and mode, and the scheduled
 preflight checks them again before every pass: a binary whose real path no
-longer matches the recorded one, that is now group- or world-writable, or
+longer matches the recorded one, that another user can now write (the same
+rule as the path-valued variables, user-private group included), or
 that is owned by someone other than the developer or root, or whose
-containing directory is group- or world-writable, fails the pass with exit 78. It doesn't pin a content hash, because the binaries are
+containing directory another user can write, fails the pass with exit 78. It doesn't pin a content hash, because the binaries are
 supposed to change on upgrade. Unit files are written 0644 in directories the
 developer owns (launchd refuses a plist that is group- or world-writable), and
 the records 0600 in the 0700 key directory. Remove never takes a path to

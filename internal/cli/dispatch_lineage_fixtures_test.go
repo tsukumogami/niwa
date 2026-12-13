@@ -75,7 +75,7 @@ func dispatchedFixtureSession(t *testing.T, skill string, withBrief bool) lineag
 		t.Fatalf("dispatch: %v\n%s", err, stderr)
 	}
 
-	attrs := otelprecedence.Entries(got.settings)
+	attrs, _ := attributeMap(t, got.settings)
 	id := attrs[attrDispatchID]
 	if !authority.ValidDispatchID(id) {
 		t.Fatalf("%s = %q, want a dispatch id", attrDispatchID, id)
@@ -145,19 +145,13 @@ func TestLineageFixture_WorkspaceNameOnlyOnDispatchedSessions(t *testing.T) {
 		t.Errorf("a dispatched session carries %s=%q, want the workspace name", attrWorkspace, dispatched.ResourceAttributes[attrWorkspace])
 	}
 
-	// A session niwa doesn't launch gets nothing from niwa: its value is
-	// whatever the developer's own layers hold, here none.
-	var notLaunched otelprecedence.Launch
+	// The second session states the invariant rather than observing it: a
+	// session niwa doesn't launch gets no attributes from niwa, so its value
+	// is whatever the developer's own layers hold, here none. Nothing is
+	// launched to produce it, so this half can't fail on its own;
+	// TestLineage_OnlyDispatchNamesTheVariable is what enforces it, by
+	// failing when production code outside dispatch names the variable.
 	other := lineageFixtureSession{LaunchedByNiwa: false, ResourceAttributes: map[string]string{}}
-	for _, mode := range otelprecedence.Modes {
-		value, _ := notLaunched.Effective(mode)
-		for k, v := range otelprecedence.Entries(value) {
-			other.ResourceAttributes[k] = v
-		}
-	}
-	if _, ok := other.ResourceAttributes[attrWorkspace]; ok {
-		t.Errorf("a session niwa didn't launch carries %s", attrWorkspace)
-	}
 	checkLineageFixture(t, "workspace_name_only_on_dispatched_sessions", lineageFixture{Sessions: []lineageFixtureSession{dispatched, other}})
 }
 
@@ -166,6 +160,11 @@ func TestLineageFixture_WorkspaceNameOnlyOnDispatchedSessions(t *testing.T) {
 // launches. A new production file that names it has to be added here, which
 // is the moment to decide whether it gives a session niwa doesn't launch any
 // attributes.
+//
+// It also keeps internal/otelprecedence out of product code. That package's
+// parser is deliberately lenient (it trims spaces and takes the last
+// duplicate), unlike splitInheritedAttributes, so niwa must never compose or
+// check a worker's value with it.
 func TestLineage_OnlyDispatchNamesTheVariable(t *testing.T) {
 	allowed := map[string]bool{
 		"internal/cli/dispatch.go":          true,
@@ -180,7 +179,8 @@ func TestLineage_OnlyDispatchNamesTheVariable(t *testing.T) {
 		"internal/otelprecedence/otelprecedence.go": true,
 	}
 	repo := filepath.Join(packageDir, "..", "..")
-	var found []string
+	const precedenceImport = `"github.com/tsukumogami/niwa/internal/otelprecedence"`
+	var found, importers []string
 	err := filepath.WalkDir(repo, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -199,12 +199,13 @@ func TestLineage_OnlyDispatchNamesTheVariable(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if bytes.Contains(data, []byte(otelprecedence.Variable)) {
-			rel, _ := filepath.Rel(repo, path)
-			rel = filepath.ToSlash(rel)
-			if !allowed[rel] {
-				found = append(found, rel)
-			}
+		rel, _ := filepath.Rel(repo, path)
+		rel = filepath.ToSlash(rel)
+		if bytes.Contains(data, []byte(otelprecedence.Variable)) && !allowed[rel] {
+			found = append(found, rel)
+		}
+		if bytes.Contains(data, []byte(precedenceImport)) && !strings.HasPrefix(rel, "internal/otelprecedence/") {
+			importers = append(importers, rel)
 		}
 		return nil
 	})
@@ -213,6 +214,9 @@ func TestLineage_OnlyDispatchNamesTheVariable(t *testing.T) {
 	}
 	if len(found) > 0 {
 		t.Errorf("production files outside dispatch name %s: %v", otelprecedence.Variable, found)
+	}
+	if len(importers) > 0 {
+		t.Errorf("production files import the test-only internal/otelprecedence: %v", importers)
 	}
 	// The allowlist names files that exist, so a rename can't leave it
 	// vouching for nothing.
@@ -248,7 +252,7 @@ func TestLineageFixtures_HoldNothingPrivate(t *testing.T) {
 	if len(files) != 3 {
 		t.Fatalf("found %d lineage fixtures, want 3: %v", len(files), files)
 	}
-	host, _ := os.Hostname()
+	hostName := hostNamePattern(os.Hostname())
 	sort.Strings(files)
 	for _, file := range files {
 		data, err := os.ReadFile(file)
@@ -272,7 +276,7 @@ func TestLineageFixtures_HoldNothingPrivate(t *testing.T) {
 			if filepath.IsAbs(value) || strings.HasPrefix(value, "~") || regexp.MustCompile(`^[A-Za-z]:[\\/]`).MatchString(value) {
 				t.Errorf("%s: %s holds an absolute path", file, key)
 			}
-			if host != "" && strings.Contains(value, host) {
+			if hostName != nil && hostName.MatchString(value) {
 				t.Errorf("%s: %s holds this host's name", file, key)
 			}
 			if sessionIDShape.MatchString(value) {
@@ -291,6 +295,21 @@ func TestLineageFixtures_HoldNothingPrivate(t *testing.T) {
 			}
 		}
 	}
+}
+
+// hostNamePattern matches this host's name, or its first label, as a whole
+// token: not inside a longer run of letters, digits and dashes. A short host
+// name such as "ws" then doesn't match inside "test-ws" or a digest. It is nil
+// when the name can't be read.
+func hostNamePattern(host string, err error) *regexp.Regexp {
+	if err != nil || host == "" {
+		return nil
+	}
+	names := []string{regexp.QuoteMeta(host)}
+	if label, _, ok := strings.Cut(host, "."); ok && label != "" {
+		names = append(names, regexp.QuoteMeta(label))
+	}
+	return regexp.MustCompile(`(?i)(^|[^A-Za-z0-9-])(` + strings.Join(names, "|") + `)($|[^A-Za-z0-9-])`)
 }
 
 // walkFixture calls visit for every key and string value in v, with the key
@@ -313,4 +332,30 @@ func walkFixture(v any, visit func(key, value string)) {
 		}
 	}
 	walk("", v)
+}
+
+// TestHostNamePatternMatchesWholeTokens: the leak check finds a host name as
+// a token and not inside a longer one, so a host with a short name doesn't
+// fail on the workspace name or a digest.
+func TestHostNamePatternMatchesWholeTokens(t *testing.T) {
+	short := hostNamePattern("ws", nil)
+	for _, v := range []string{"test-ws", "sha256:0ws1", "<dispatch-id>", "news"} {
+		if short.MatchString(v) {
+			t.Errorf("host %q matched inside %q", "ws", v)
+		}
+	}
+	for _, v := range []string{"ws", "WS", "at ws", "/home/ws/x", "ws.local"} {
+		if !short.MatchString(v) {
+			t.Errorf("host %q not found in %q", "ws", v)
+		}
+	}
+	full := hostNamePattern("devbox.example.com", nil)
+	for _, v := range []string{"devbox", "devbox.example.com", "on devbox:1"} {
+		if !full.MatchString(v) {
+			t.Errorf("host %q not found in %q", "devbox.example.com", v)
+		}
+	}
+	if hostNamePattern("", nil) != nil {
+		t.Error("an empty host name must match nothing")
+	}
 }

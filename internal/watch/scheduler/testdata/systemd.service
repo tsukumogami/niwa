@@ -1,0 +1,13 @@
+# niwa watch schedule myws-01234567: root /work/my ws %h $HOME key w-0123456789abcdef0123456789abcdef
+# Written by niwa watch schedule install; niwa watch schedule remove deletes it.
+[Unit]
+Description=niwa watch pass for niwa-watch-myws-01234567
+
+[Service]
+Type=oneshot
+WorkingDirectory=/work/my ws %%h $HOME
+ExecStart="/opt/my \"tools\"/niwa" watch --once --scheduled
+Environment="PATH=/usr/local/bin:/usr/bin"
+Environment="LANG=C.UTF-8"
+Environment="NO_PROXY=a\\b,%%c,$d"
+SuccessExitStatus=75

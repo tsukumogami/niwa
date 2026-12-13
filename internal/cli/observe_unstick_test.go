@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/observe"
 )
@@ -32,6 +33,13 @@ func autoFacts() observe.SessionFacts {
 	}
 }
 
+// withAuthority writes the fixture's instance an authority record for its
+// dispatch at level, so the authority check binds the worker.
+func withAuthority(t *testing.T, rf *retaskFixture, level authority.Level) {
+	t.Helper()
+	writeShowRecord(t, rf.instancePath(), showRecord(resumeTestDispatchID, level, authority.LayerWorkspace))
+}
+
 // withFacts makes the hooks read facts.
 func withFacts(t *testing.T, facts func() observe.SessionFacts) {
 	t.Helper()
@@ -42,6 +50,7 @@ func withFacts(t *testing.T, facts func() observe.SessionFacts) {
 
 func TestObserverUnstickWakesAsTheObserver(t *testing.T) {
 	rf := newRetaskFixture(t, permissionPrompt)
+	withAuthority(t, rf, authority.Autonomous)
 	rf.writeTranscriptLines(t, promptLines()...)
 	withFacts(t, autoFacts)
 	m := unstickMarker(rf)
@@ -95,6 +104,7 @@ func TestObserverUnstickRefusesOnTheFactsItReadsAgain(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rf := newRetaskFixture(t, permissionPrompt)
+			withAuthority(t, rf, authority.Autonomous)
 			rf.writeTranscriptLines(t, promptLines()...)
 			withFacts(t, func() observe.SessionFacts { f := autoFacts(); tc.facts(&f); return f })
 			res := observerUnstick(context.Background(), unstickMarker(rf), observe.UnstickRequest{Class: tc.class, StillArmed: armedNow})
@@ -115,6 +125,7 @@ func TestObserverUnstickRefusesOnTheFactsItReadsAgain(t *testing.T) {
 // result says the session was stopped and wasn't woken.
 func TestObserverUnstickRefusesAWakeAPersonTurnedUpFor(t *testing.T) {
 	rf := newRetaskFixture(t, permissionPrompt)
+	withAuthority(t, rf, authority.Autonomous)
 	rf.writeTranscriptLines(t, promptLines()...)
 	reads := 0
 	withFacts(t, func() observe.SessionFacts {
@@ -150,6 +161,7 @@ func TestObserverUnstickRefusesOnADisarmedHost(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rf := newRetaskFixture(t, permissionPrompt)
+			withAuthority(t, rf, authority.Autonomous)
 			rf.writeTranscriptLines(t, promptLines()...)
 			withFacts(t, autoFacts)
 			req := observe.UnstickRequest{Class: observe.ClassPermissionPrompt}
@@ -174,6 +186,7 @@ func TestObserverUnstickRefusesOnADisarmedHost(t *testing.T) {
 func TestObserverUnstickFinishesOnlyTheWakeItOwes(t *testing.T) {
 	t.Run("on the same turn", func(t *testing.T) {
 		rf := newRetaskFixture(t, stoppedWorker)
+		withAuthority(t, rf, authority.Autonomous)
 		withFacts(t, autoFacts)
 		id := lastTurn(t, rf)
 		res := observerUnstick(context.Background(), unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, StillArmed: armedNow, Finish: true, StoppedAt: time.Now(), TurnID: id})
@@ -183,6 +196,7 @@ func TestObserverUnstickFinishesOnlyTheWakeItOwes(t *testing.T) {
 	})
 	t.Run("on a later turn", func(t *testing.T) {
 		rf := newRetaskFixture(t, stoppedWorker)
+		withAuthority(t, rf, authority.Autonomous)
 		withFacts(t, autoFacts)
 		res := observerUnstick(context.Background(), unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, StillArmed: armedNow, Finish: true, StoppedAt: time.Now(), TurnID: "an-older-turn"})
 		if res.Reason != string(observe.WhyWakeStale) {
@@ -194,6 +208,7 @@ func TestObserverUnstickFinishesOnlyTheWakeItOwes(t *testing.T) {
 	})
 	t.Run("on a running session", func(t *testing.T) {
 		rf := newRetaskFixture(t, nil)
+		withAuthority(t, rf, authority.Autonomous)
 		withFacts(t, autoFacts)
 		res := observerUnstick(context.Background(), unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, StillArmed: armedNow, Finish: true, StoppedAt: time.Now(), TurnID: lastTurn(t, rf)})
 		if res.Reason != string(observe.WhyWakeStale) || res.Stopped {

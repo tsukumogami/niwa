@@ -50,6 +50,10 @@ const (
 type Config struct {
 	// Home is the home directory whose ~/.niwa/observer the watcher keeps.
 	Home string
+	// Host is the name of the host the watcher runs on, which every act's
+	// record names beside the watcher's pid and start. Package cli supplies
+	// it from os.Hostname; empty names no host.
+	Host string
 	// Reader is the runner.
 	Reader runner.Reader
 	// RunnerPath is the resolved runner binary, for the pass line.
@@ -157,10 +161,14 @@ func (c Config) withDefaults() Config {
 // keeps each watched session's transcript size as of its last recorded
 // pass, which a permission-prompt row's growth is read against.
 type Watcher struct {
-	cfg      Config
-	version  string
-	last     map[string]Reading
-	sizes    map[string]int64
+	cfg     Config
+	version string
+	last    map[string]Reading
+	sizes   map[string]int64
+	// seenLive holds each watched session a recorded pass saw with a live
+	// row since its job's last settle (Snapshot.SeenLive). Like sizes, it
+	// moves only once a pass is recorded.
+	seenLive map[string]bool
 	reported map[string]bool
 	// faults holds each kind of listing fault already logged, keyed by the
 	// listing and the kind, so each is logged once per lifetime.
@@ -171,12 +179,38 @@ type Watcher struct {
 	actor *actor
 	// ledgerLatch is set when a delivered wake found no observe entry in its
 	// ledger and stays set until the armed marker is removed: a pass that
-	// can't remove it keeps acting off and tries again on the next pass.
+	// can't remove it keeps acting off and tries again on the next pass. The
+	// latch file beside the marker (LedgerLatchPath) carries it across a
+	// restart.
 	ledgerLatch bool
 	// canActNow is the last pass's canAct. An act checks it, with the armed
 	// marker, before it starts, before its stop and before its wake, so an
 	// act queued before acting was turned off never stops or wakes anyone.
+	// It is stored false before the watcher removes the marker itself, never
+	// after, so no check finds it true with the marker gone.
 	canActNow atomic.Bool
+	// started is when the watcher started (its first pass), which with the
+	// host and the pid names it in the record of every act it takes.
+	started time.Time
+	// armedBy is who armed the host, as the pass that last found it armed
+	// read the marker.
+	armedBy ArmedBy
+}
+
+// disarmHost removes the armed marker for the watcher. It is a variable so a
+// test can fail the removal, or look at the watcher just before it.
+var disarmHost = Disarm
+
+// disarm turns acting off for the host: the cached flag first, then the
+// marker, so an act that checks between the two is refused.
+func (w *Watcher) disarm() error {
+	w.canActNow.Store(false)
+	return disarmHost(w.cfg.Home)
+}
+
+// actorRecord names this watcher and who armed the host, for an act's record.
+func (w *Watcher) actorRecord() Actor {
+	return Actor{Host: w.cfg.Host, PID: w.cfg.PID, Started: w.started, ArmedBy: w.armedBy}
 }
 
 // stillArmed reports whether an act may still go ahead: the last pass could
@@ -198,6 +232,7 @@ func NewWatcher(cfg Config, version string) *Watcher {
 		version:  version,
 		last:     map[string]Reading{},
 		sizes:    map[string]int64{},
+		seenLive: map[string]bool{},
 		reported: map[string]bool{},
 		faults:   map[string]bool{},
 	}
@@ -256,6 +291,9 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	}
 
 	now := w.cfg.Now().UTC()
+	if w.started.IsZero() {
+		w.started = now
+	}
 	pass := PassLine{
 		T:          now,
 		Kind:       kindPass,
@@ -280,7 +318,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		}
 	}
 	for i, m := range markers {
-		snaps[i] = Snapshot{Session: m.SessionID, ListingUnreadable: listErr != nil}
+		snaps[i] = Snapshot{Session: m.SessionID, ListingUnreadable: listErr != nil, SeenLive: w.seenLive[m.SessionID]}
 		if listErr != nil {
 			continue
 		}
@@ -299,7 +337,11 @@ func (w *Watcher) Pass(ctx context.Context) error {
 			snaps[i].Ask, snaps[i].Job = w.readJob(m.SessionID)
 			if NeedsSize(rows) {
 				path, err := w.transcriptPath(m)
+				prev := nextSizes[m.SessionID]
 				snaps[i].Growth = w.readGrowth(m, path, err, nextSizes)
+				if snaps[i].Growth == GrowthGrew && w.last[m.SessionID].Class != ClassProcessDied {
+					snaps[i].Relaunched = w.readRelaunch(m, path, prev)
+				}
 				if NeedsPending(rows) {
 					snaps[i].Pending, questions[i] = w.readPending(m, path, err)
 				}
@@ -338,9 +380,13 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	var values []any
 	var finished []string
 	next := make(map[string]Reading, len(markers))
+	nextSeen := make(map[string]bool, len(markers))
 	for i, m := range markers {
 		r := Classify(snaps[i])
 		next[m.SessionID] = r
+		if seenLiveAfter(snaps[i], r) {
+			nextSeen[m.SessionID] = true
+		}
 		if r.Class == ClassFinished || r.Class == ClassGone {
 			finished = append(finished, m.SessionID)
 		}
@@ -359,11 +405,24 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	values = append(values, settled...)
 	if ledgerMissing {
 		w.ledgerLatch = true
+		// The latch file is set before the marker goes, so a watcher that
+		// restarts after a disarm that fails still finds acting off.
+		if err := writeLedgerLatch(w.cfg.Home, now); err != nil {
+			w.reportOnce(fmt.Sprintf("%v; acting stays off for this watcher", err))
+		}
 	}
 	latched := w.ledgerLatch
+	if onFile, err := ledgerLatched(w.cfg.Home); onFile {
+		if err != nil {
+			w.reportOnce(fmt.Sprintf("%v; acting stays off", err))
+		}
+		latched = true
+	}
 	if latched {
-		if err := Disarm(w.cfg.Home); err != nil {
+		if err := w.disarm(); err != nil {
 			w.reportOnce(fmt.Sprintf("a delivered wake has no observe entry in its ledger, but acting couldn't be turned off: %v; acting stays off", err))
+		} else if err := clearLedgerLatch(w.cfg.Home); err != nil {
+			w.reportOnce(fmt.Sprintf("acting is off, but %v; acting stays off", err))
 		} else {
 			w.ledgerLatch = false
 			values = append(values, DecisionLine{T: now, Kind: kindDecision, Decision: DecisionLeave, Reason: WhyDisarmed, Condition: ConditionLedgerMissing})
@@ -405,6 +464,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	// pass writes these sessions' lines again.
 	w.last = next
 	w.sizes = nextSizes
+	w.seenLive = nextSeen
 	// A finished or gone session's marker goes only once that line is on
 	// the record, so the record never loses a session it stopped watching.
 	// A marker that can't be removed is reported, and the next pass reads
@@ -416,6 +476,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		}
 		delete(w.last, id)
 		delete(w.sizes, id)
+		delete(w.seenLive, id)
 		if err := RemoveUnstickState(w.cfg.Home, id); err != nil {
 			w.reportOnce(err.Error())
 		}
@@ -553,6 +614,7 @@ func (w *Watcher) readArmed(now time.Time) (bool, *DecisionLine) {
 		}
 		return false, nil
 	}
+	w.armedBy = a.ArmedBy
 	if since := now.Sub(lastArmCheck(home, a)); since >= 0 && since < ArmCheckInterval {
 		return true, nil
 	}
@@ -568,7 +630,7 @@ func (w *Watcher) readArmed(now time.Time) (bool, *DecisionLine) {
 		}
 		return true, nil
 	}
-	if err := Disarm(home); err != nil {
+	if err := w.disarm(); err != nil {
 		w.reportOnce(fmt.Sprintf("the record fails %q, but acting couldn't be turned off: %v", failing[0], err))
 		return false, nil
 	}
@@ -791,6 +853,40 @@ func (w *Watcher) readGrowth(m Marker, path string, pathErr error, sizes map[str
 	default:
 		return GrowthSame
 	}
+}
+
+// seenLiveAfter is whether a session is known to have run since its job's
+// last settle once the pass that took snapshot s and reading r is recorded:
+// a live row sets it; a settle the daemon log read for the job, or a stop
+// class other than process died, clears it; anything else, an unreadable
+// listing included, leaves it as the snapshot carried it.
+func seenLiveAfter(s Snapshot, r Reading) bool {
+	if r.Sources.PID > 0 && r.Sources.Status != "" {
+		return true
+	}
+	switch s.Daemon {
+	case sources.DaemonDone, sources.DaemonKilled, sources.DaemonCrashed, sources.DaemonRetired, sources.DaemonUnknownSettle:
+		return false
+	}
+	if r.Class.State() == StateStopped && r.Class != ClassProcessDied {
+		return false
+	}
+	return s.SeenLive
+}
+
+// readRelaunch reports whether m's session's transcript at path gained the
+// runner's relaunch note past from, its size at the last recorded pass. It is
+// read only for a live row whose transcript grew since that pass, and only
+// when the pass before didn't already record the session's process as dead,
+// so one death gives one process died. A transcript that can't be read gives
+// no reading: false, reported once, and the row decides the class.
+func (w *Watcher) readRelaunch(m Marker, path string, from int64) bool {
+	found, err := sources.ReadRelaunchNote(path, from)
+	if err != nil {
+		w.reportOnce(fmt.Sprintf("the transcript of session %s couldn't be read for a relaunch: %v", m.SessionID, err))
+		return false
+	}
+	return found
 }
 
 // transcriptSize is the size of the regular file at path, which the user must

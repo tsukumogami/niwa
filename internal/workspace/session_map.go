@@ -139,6 +139,14 @@ type SessionMapping struct {
 	// existed loads with a count of zero, and omitempty keeps it absent until
 	// a run fails.
 	OnReapFailures int `json:"on_reap_failures,omitempty"`
+	// CallerKeySHA256 is the sha256, hex, of the caller key `niwa dispatch`
+	// minted for this session and set as NIWA_CALLER_KEY in its launch
+	// environment. A dispatch from inside an agent session at the workspace
+	// root is identified as the session whose mapping its key matches. The
+	// key itself is never written here. omitempty keeps mappings written
+	// before dispatch minted keys byte-identical; such a session carries no
+	// key.
+	CallerKeySHA256 string `json:"caller_key_sha256,omitempty"`
 }
 
 // MappingOriginDispatch is the Origin `niwa dispatch` writes. A mapping with

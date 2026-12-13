@@ -6,7 +6,10 @@ classifies each session niwa dispatched, and appends what it found to the
 day's file under `~/.niwa/observer/record/`. The observer records dispatched
 sessions only: a session without a dispatch marker, such as a person's own
 interactive session or a review session `niwa watch` starts, is out of its
-scope, and no line is written for it. It changes nothing, with one exception:
+scope, and no line is written for it. A watch pass, scheduled or by hand,
+writes no dispatch marker, so it never gives the watcher anything to record
+(see [watch-scheduling.md](watch-scheduling.md)).
+It changes nothing, with one exception:
 on a host a person armed, it gets an auto session that stands on a dialog
 with nobody there moving again (see [Acting on an armed
 host](#acting-on-an-armed-host)). Everywhere else each line says what acting
@@ -162,7 +165,9 @@ that programs outside niwa read. The file is
 `$NIWA_SESSION_STATE_DIR/<its session id>.json`. Its schema is
 `niwa.session-state/v1`, and its `ledger` member holds up to 32 `{"at",
 "kind"}` entries, oldest first, whose `kind` is `retask`, `watch-continue`,
-`resume` or `observe`.
+`resume` or `observe`. An `observe` entry niwa's observer writes also has a
+`by` member naming who acted: `watcher` (the watcher's process id, host and
+start), `armed_by_user` and, when one was configured, `armed_by_principal`.
 
 The file is created the first time something is written to it, not at
 dispatch. A missing file reads as the mode the session was dispatched with
@@ -251,22 +256,53 @@ The watcher reads, for each watched session:
 - **The transcript tail**, for a stopped row with a quiet tree. The last
   64 KiB is read for how the last turn ended: cleanly, or on the runner's
   `rate_limit`, `server_error`, `invalid_request` or
-  `authentication_failed` error line. Message text is never read.
-- **The daemon log** (`~/.claude/daemon.log`), for the same rows. The
-  watcher reads its last 4 MiB in a pass that needs it and keeps each
-  watched job's last claim, retire or settle. It saves no offset.
+  `authentication_failed` error line. Message text is never read, with one
+  exception below.
+- **The relaunch note**, for a live row whose transcript grew since the last
+  recorded pass. The runner writes no settle for a session whose process
+  dies mid-run. When it relaunches the session under the same id, it writes
+  one harness line as the session's first: a main-chain `user` line with
+  `isMeta` set and `rowSource` `harness`, whose text begins "Continue from
+  where you left off. Note: this session was automatically restarted after
+  its process exited unexpectedly;" (the wording of Claude Code 2.1.346).
+  Only the bytes the transcript gained since the last recorded pass are read
+  (at most 4 MiB), so a note is counted once, and the observer's first pass
+  over a session reads none. A line of any other shape or wording is no
+  note, and a note that can't be read gives no reading: the row decides the
+  class. The pass that finds it records process died (`runner-relaunched`),
+  unless the pass before already recorded that death from the dead row; the
+  pass after reads the relaunched session afresh.
+- **The daemon log** (`~/.claude/daemon.log`), for the rows the transcript
+  tail is read for. The watcher reads its last 4 MiB in a pass that needs it
+  and keeps each watched job's last claim, retire or settle. It saves no
+  offset.
 
 A row with no live process is checked in a fixed order, because the
 runner's own words overlap: it settles a job `killed` whenever it kills the
 job's process, which happens to jobs that finished and to jobs a usage limit
 stopped as well as to jobs stopped mid-task. In order: a tree that isn't
 quiet, a pid still live, or a daemon log still counting the job as running
-or retiring is can't tell; a crash settle or a missing pid is process died;
+or retiring is can't tell, except that a row still working with no pid and
+no status, a quiet tree, and a claim with no settle after is process died
+when the observer saw the session live since the job's last settle, since
+that is what a process that died mid-run leaves; a crash settle or a missing
+pid is process died;
 the transcript's error line is a usage limit or a failed request, and a
 transcript that couldn't be read is can't tell, since it could hide one; a
 retire then done is retired; and then the row's `state` decides, done with a
 clean turn end being finished and stopped with a kill being stopped on
 purpose.
+
+The live sighting is what tells a death from a launch: a session the runner
+has claimed but not yet given a process, or is relaunching after a stop
+someone made, shows the same row. The observer keeps it in memory: a recorded
+pass that sees the session with a live row sets it, and one that reads a
+settle of the job in the daemon log, or a stop other than process died,
+clears it. So an observer that starts after the death records can't tell
+(`daemon-running`) for that session. One case is left open: a stop and a
+resume that both fall between two passes leave the sighting set, and a pass
+that then lands in the resume's launch, before the runner lists the new
+process, reads process died.
 
 ## Can't tell
 
@@ -301,6 +337,7 @@ In the order the classifier checks them:
 | `instance-gone` | gone | no row, removal's verdict is gone, and the process listing couldn't be read but the instance directory no longer exists, so no process can be working in it |
 | `no-row-live` | can't tell | no row, but removal finds the session live: the sources disagree |
 | `liveness-unreadable` | can't tell | no row, and removal reached no verdict on the session |
+| `runner-relaunched` | process died | a live row whose transcript gained, since the last recorded pass, the runner's note that it restarted the session after its process exited unexpectedly: the stop in between was a process that died |
 | `busy-live-pid` | working | a live process the runner reports busy |
 | `waiting-permission` | waiting on a permission prompt | a live process waiting on a sandbox request, or on a permission prompt whose transcript hasn't grown since the last recorded pass |
 | `prompt-call-running` | working | a live process the listing shows at a permission prompt whose transcript grew since the last recorded pass and holds a tool call with no result yet: it is running that call |
@@ -320,6 +357,7 @@ In the order the classifier checks them:
 | `pid-live` | can't tell | a row with a pid but no status whose pid is still a live process: the sources disagree |
 | `process-unreadable` | can't tell | a row with a pid but no status, and whether the pid lives couldn't be read |
 | `daemon-log-unreadable` | can't tell | the daemon log exists but couldn't be read |
+| `working-no-process` | process died | the row is working with no pid and no status, the tree is quiet, the daemon log last claimed the job with no settle after, and the watcher saw the session live since its last settle: its process died mid-run, which the runner never settles |
 | `daemon-running` | can't tell | the daemon log last claimed the job with no settle after, so it still counts it running: the sources disagree |
 | `daemon-retiring` | can't tell | the daemon log retired the job and hasn't settled it since |
 | `unknown-settle` | can't tell | the daemon log settled the job with a reason the watcher doesn't know |
@@ -356,6 +394,9 @@ host](#acting-on-an-armed-host)). A decision line holds:
   the reason word of a refusal, `held-for-person` or retask's state word.
 - `condition`: on a `disarmed` line about the host only, the condition that turned acting
   off (see [Turning acting on and off](#turning-acting-on-and-off)).
+- `actor`: on the line an act ends with, who took it: the watcher's `host`,
+  `pid` and `started` time, and `armed_by`, who armed the host as the marker
+  the act was taken under names them.
 
 `niwa observe log` prints decision lines after their pass's readings.
 `niwa observe summary` and the record's compaction read session lines only,
@@ -401,6 +442,8 @@ own state word instead of a word listed here.
 | `outcome-lost` | `cant-tell` | the observer restarted during an act and found the session running again, so the act's outcome is lost; no attempt is counted |
 | `wake-stale` | `cant-tell` | a pending wake was cleared without a wake: the session is no longer stopped on the turn the stop recorded, its instance is gone, or the wake is 24 hours old |
 | `disarmed` | `leave` | the observer turned acting off on this host itself; the line names the condition that failed: one of the summary's four accuracy conditions, or `ledger-missing` when a delivered wake found no observe entry in the delivery ledger or the ledger couldn't be read; acting stays off until the marker is removed. On a session's line it is an act that acting being turned off (by the observer or by `niwa observe disarm`) refused before it stopped or woke the session |
+| `no-authority` | `leave` | niwa's authority check (`niwa authority check`, asked about the point `observe-unstick`) refused the act before it stopped or woke the session: the session isn't its instance's dispatched session with a usable authority record, or its level gives that point to its dispatcher or a person rather than to the session itself. The watcher is neither, so it leaves the session to whoever decides for it |
+| `authority-unreadable` | `cant-tell` | niwa's authority check couldn't answer for the session (its mapping or the authority policy couldn't be read), so the act was refused before it stopped or woke the session |
 <!-- decision-reason-table:end -->
 
 The observer keeps what it has to remember across its own restarts under
@@ -436,8 +479,17 @@ names each condition that fails, and writes nothing. It also refuses
 without `--guard-reads-wake-record`. On success it writes
 `~/.niwa/observer/armed`, 0600 in the 0700 observer directory and renamed
 into place, with schema `niwa.observe.armed/v1`: `armed_at`, the summary
-that passed and `guard_ack`. `niwa observe disarm` removes it, and succeeds
-on a host that isn't armed.
+that passed, `guard_ack` and `armed_by`, who armed the host: the
+operating-system `user` who ran `arm` and niwa's configured `principal`, when
+one is set. `arm` refuses when it can't name the user, when niwa's global
+config can't be read, and when the config declares a principal that isn't
+valid; it never arms under a principal it couldn't read. It also removes a
+ledger latch left from an earlier disarm (see [Acting on an armed
+host](#acting-on-an-armed-host)), and refuses when it can't. `niwa observe
+disarm` removes the marker, and succeeds on a host that isn't armed.
+
+A marker written before `armed_by` existed reads as unarmed: run `niwa
+observe arm` again to act on that host.
 
 **The guard flag isn't checked.** `--guard-reads-wake-record` is your
 statement that shirabe's question guard on this host reads niwa's wake
@@ -454,8 +506,8 @@ the workspace root's `.niwa-launch/session-state/` (see the
 [deny list](ephemeral-session-instances.md#what-to-deny-the-agent-writes-to)).
 
 **Every pass reads the marker strictly.** A marker that doesn't parse, has
-another schema, lacks `guard_ack` or isn't a private file of yours reads as
-unarmed, and the pass says so once in the observer's log.
+another schema, lacks `guard_ack`, names no `armed_by` user or isn't a
+private file of yours reads as unarmed, and the pass says so once in the observer's log.
 
 **The daily re-check.** Once a day the pass scores the record again. If a
 condition no longer holds, it removes the marker and writes one decision
@@ -498,6 +550,26 @@ the host was disarmed after the act was queued, by the observer or by
 `niwa observe disarm`, the act is refused `disarmed` before it starts,
 before the stop or before the wake, whichever it reaches first.
 
+**The authority check.** Before retask's path reads anything, and again just before the stop
+and just before the wake, the act asks niwa's authority check about the
+session, the same lookup `niwa authority check` makes, for the decision point
+`observe-unstick`. The act goes ahead only when the session is its instance's
+dispatched session with a usable authority record (state `bound`) and its
+level gives that point to the session itself (decider `session`, the
+`autonomous` level). Anything else refuses the act with `no-authority`: a
+session started by hand, one whose record is missing or unusable, and a
+`supervised` or `strict` session, whose decisions belong to its dispatcher or
+to a person. The watcher is neither, and arming a host doesn't widen what a
+session's own authority allows, so it leaves those sessions to whoever decides
+for them. A check that can't answer (a mapping or policy that can't be read)
+refuses with `authority-unreadable`. The line doesn't say which of these a
+`no-authority` was; `niwa authority check --session <id> --point
+observe-unstick` run in the session's instance gives the answer the act
+read. An act refused
+just before the wake has already stopped the session, which is owed a wake
+like any other stop without one (below): each later try asks the check
+again, and the pending wake is dropped as `wake-stale` once it is a day old.
+
 When the act has an outcome, the next pass, which comes early once it does,
 writes the act's decision line:
 
@@ -507,8 +579,18 @@ writes the act's decision line:
   session's ledger, dated within the act. When it isn't there, or the ledger
   can't be read, the observer turns acting off on the host, as the daily
   re-check does, with a `disarmed` line whose `condition` is
-  `ledger-missing`. When the marker can't be removed, acting stays off in
-  that observer all the same, and each pass tries again until it is gone.
+  `ledger-missing`. Before it removes the marker it writes
+  `~/.niwa/observer/ledger-latch.json` (schema
+  `niwa.observe.ledger-latch/v1`), and it removes that file only once the
+  marker is gone. Every pass reads the file, so when the marker can't be
+  removed, acting stays off, in that observer and in any observer that
+  restarts after it, and each pass tries again until the marker is gone. A
+  latch file that is there but can't be read keeps acting off too. A latch
+  left after its marker went (the observer stopped between the two removals)
+  gets one more `disarmed` line with `ledger-missing` from the next pass,
+  which then removes it; `niwa observe arm` removes one too. While an act
+  holds the instance lock, the lock's holder names the observer and the user
+  who armed the host.
 - **Refused or failed.** `leave` or `cant-tell` with the hook's word, or
   `cant-tell` with retask's state word. No attempt is counted. A wake that
   was sent but couldn't be confirmed (`copy-started`, `copy-left`,

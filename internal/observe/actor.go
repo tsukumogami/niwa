@@ -25,13 +25,40 @@ import (
 // on. StillArmed reports whether acting is still on for the host; the actor
 // checks it before the act starts, and the acting function must check it
 // again just before the stop and just before the wake, refusing with
-// WhyDisarmed when it says no. A nil StillArmed is never armed.
+// WhyDisarmed when it says no. A nil StillArmed is never armed. Actor names
+// the watcher taking the act and who armed the host; the acting function
+// records it with the wake.
 type UnstickRequest struct {
 	Class      Class
 	Finish     bool
 	StoppedAt  time.Time
 	TurnID     string
+	Actor      Actor
 	StillArmed func() bool `json:"-"`
+}
+
+// Actor names who takes an act: the watcher, by the host it runs on, its
+// process id and when it started, and who armed the host it acts on. The
+// decision line of every act's outcome carries it, and the acting function
+// records it in the session's ledger entry for the wake.
+type Actor struct {
+	Host    string    `json:"host,omitempty"`
+	PID     int       `json:"pid"`
+	Started time.Time `json:"started"`
+	ArmedBy ArmedBy   `json:"armed_by"`
+}
+
+// Watcher is the watcher's name in a record that holds one string: its
+// process id, its host when known, and its start.
+func (a Actor) Watcher() string {
+	s := fmt.Sprintf("niwa observe run %d", a.PID)
+	if a.Host != "" {
+		s += " on " + a.Host
+	}
+	if !a.Started.IsZero() {
+		s += " started " + a.Started.UTC().Format(time.RFC3339)
+	}
+	return s
 }
 
 // Armed reports whether r's StillArmed says acting is still on; with none
@@ -243,6 +270,7 @@ func (w *Watcher) startAct(m Marker, req UnstickRequest, st *UnstickState, host 
 		return false
 	}
 	req.StillArmed = w.stillArmed
+	req.Actor = w.actorRecord()
 	w.actor.enqueue(m, req, now)
 	return true
 }
@@ -344,7 +372,8 @@ func (w *Watcher) settleActs(now time.Time) (lines []any, ledgerMissing bool) {
 // with nothing behind it.
 func (w *Watcher) settleAct(o actOutcome, now time.Time) (line DecisionLine, ledgered, ok bool) {
 	m, res := o.m, o.res
-	line = DecisionLine{T: now, Kind: kindDecision, Session: m.SessionID, Class: o.req.Class, Outcome: res.State}
+	actor := o.req.Actor
+	line = DecisionLine{T: now, Kind: kindDecision, Session: m.SessionID, Class: o.req.Class, Outcome: res.State, Actor: &actor}
 	st, err := ReadUnstickState(w.cfg.Home, m.SessionID)
 	if err != nil {
 		w.reportOnce(fmt.Sprintf("the unstick state of session %s couldn't be read to record an act's outcome, which waits for a later pass: %v", m.SessionID, err))

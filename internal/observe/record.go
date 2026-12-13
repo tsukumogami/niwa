@@ -106,6 +106,9 @@ type DecisionLine struct {
 	Attempts  int            `json:"attempts"`
 	Outcome   string         `json:"outcome,omitempty"`
 	Condition string         `json:"condition,omitempty"`
+	// Actor names the watcher that took an act and who armed the host. Only
+	// the line of an act's outcome carries it.
+	Actor *Actor `json:"actor,omitempty"`
 }
 
 // shortID is the part of a session id the pass line keeps.

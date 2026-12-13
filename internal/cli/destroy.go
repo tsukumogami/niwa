@@ -465,6 +465,9 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) error {
 	if err := guard(); err != nil {
 		return fmt.Errorf("nothing was destroyed: %v; run niwa destroy again once it is done", err)
 	}
+	if err := destroyRemoveSchedule(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), workspaceRoot); err != nil {
+		return fmt.Errorf("nothing was destroyed: %v", err)
+	}
 	// An unknown home leaves the plugin store alone.
 	home, _ := os.UserHomeDir()
 	if err := workspace.DestroyWorkspace(workspaceRoot, workspace.DestroyWorkspaceOpts{
@@ -627,6 +630,14 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) erro
 	}
 
 	parent := filepath.Dir(workspaceRoot)
+
+	// The workspace's watch schedule goes before any instance: a pass the
+	// timer started now would run in a workspace being taken apart. A pass
+	// still running after the wait stops the destroy with the schedule
+	// disarmed and every instance kept.
+	if err := destroyRemoveSchedule(ctx, cmd.OutOrStdout(), cmd.ErrOrStderr(), workspaceRoot); err != nil {
+		return fmt.Errorf("nothing was destroyed: %v", err)
+	}
 
 	// The locks above cover only the instances enumerated before the scan
 	// and the prompt. An instance restored or provisioned since (a resume
