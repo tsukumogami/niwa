@@ -83,6 +83,10 @@ const testRecordDigest = `{"v":1,"f":{}}`
 // watchReviewLaunch passes, minus the sandbox's --strict-mcp-config.
 var testRespawn = []any{"--name", "watch_acme_api_42", "--settings", `{"env":{"NIWA_REAP_KEY":"k"}}`}
 
+// testSandboxedRespawn is what a sandboxed review stage saves: its settings
+// document carries the strictAllowlist setting beside env.
+var testSandboxedRespawn = []any{"--name", "watch_acme_api_42", "--strict-mcp-config", "--settings", `{"env":{"NIWA_REAP_KEY":"k"},"sandbox":{"network":{"strictAllowlist":true}}}`}
+
 // idleJob is the job state of a detached-idle review session with saved
 // options respawn.
 func idleJob(respawn []any) map[string]any {
@@ -120,9 +124,18 @@ func TestRecordContinuable(t *testing.T) {
 	})
 
 	t.Run("sandboxed with --strict-mcp-config saved is continuable", func(t *testing.T) {
-		jobsDir, rec := newSetup(t, idleJob(append([]any{"--strict-mcp-config"}, testRespawn...)))
+		jobsDir, rec := newSetup(t, idleJob(testSandboxedRespawn))
 		if !recordContinuable(jobsDir, rec, now, true) {
 			t.Fatal("a sandboxed review saved with --strict-mcp-config must be continuable")
+		}
+	})
+
+	// A review staged before the launch carried strictAllowlist: a wake
+	// would let Claude Code ask about a host off the allowlist.
+	t.Run("sandboxed without strictAllowlist saved is not continuable", func(t *testing.T) {
+		jobsDir, rec := newSetup(t, idleJob(append([]any{"--strict-mcp-config"}, testRespawn...)))
+		if recordContinuable(jobsDir, rec, now, true) {
+			t.Fatal("a sandboxed review whose saved settings lack strictAllowlist must not be continuable")
 		}
 	})
 

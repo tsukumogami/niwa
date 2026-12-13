@@ -49,6 +49,9 @@ const (
 	// [session.dispatch_env]. A fresh stage mints its key from the pinned
 	// random source.
 	watchCharStageSettings = `{"env":{"NIWA_REAP_KEY":"abababab-abab-4bab-abab-abababababab"}}`
+	// A sandboxed stage's document adds the strictAllowlist setting, so a
+	// request to a host off the allowlist is refused rather than asked about.
+	watchCharSandboxedStageSettings = `{"env":{"NIWA_REAP_KEY":"abababab-abab-4bab-abab-abababababab"},"sandbox":{"network":{"strictAllowlist":true}}}`
 )
 
 var watchCharPR = github.PRRef{Owner: "acme", Repo: "widget", Number: 7, URL: watchCharPRURL}
@@ -234,7 +237,7 @@ func TestWatchCharacterization_StageReview(t *testing.T) {
 		{
 			name:            "sandboxed_ask",
 			plan:            reviewPlan{sandbox: true},
-			wantPassthrough: []string{"--name", "watch_acme_widget_7", "--strict-mcp-config", "--settings", watchCharStageSettings},
+			wantPassthrough: []string{"--name", "watch_acme_widget_7", "--strict-mcp-config", "--settings", watchCharSandboxedStageSettings},
 			wantLine:        "niwa watch: staged review for acme/widget#7 (handle watch_acme_widget_7) -- out-of-instance writes surface an operator approval",
 			wantRecorded:    true,
 		},
@@ -242,7 +245,7 @@ func TestWatchCharacterization_StageReview(t *testing.T) {
 			name:            "sandboxed_deny",
 			plan:            reviewPlan{sandbox: true},
 			unparseable:     true,
-			wantPassthrough: []string{"--name", "watch_acme_widget_7", "--strict-mcp-config", "--settings", watchCharStageSettings},
+			wantPassthrough: []string{"--name", "watch_acme_widget_7", "--strict-mcp-config", "--settings", watchCharSandboxedStageSettings},
 			wantLine:        "niwa watch: staged review for acme/widget#7 (handle watch_acme_widget_7) -- out-of-instance writes are hard-denied",
 			wantRecorded:    false,
 		},

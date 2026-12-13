@@ -1186,7 +1186,7 @@ func watchReviewLaunch(instancePath, slug, prompt, model string, sandbox bool, e
 		// is not the only thing standing between an MCP tool and the network.
 		passthrough = append(passthrough, "--strict-mcp-config")
 	}
-	return watchLaunchRequest(instancePath, prompt, passthrough, env)
+	return watchLaunchRequest(instancePath, prompt, passthrough, sandbox, env)
 }
 
 // watchLaunchEnv is the environment shaping a review launch gets: the
@@ -1200,11 +1200,20 @@ func watchLaunchEnv(root, reapKey string) launchEnvShape {
 // watchLaunchRequest is the review stage's launch request: Claude
 // Code, backgrounded, in the review instance. Its environment goes through
 // applyLaunchEnv, the path `niwa dispatch` uses, and the settings document it
-// produces is the only one the launch carries.
-func watchLaunchRequest(instancePath, prompt string, passthrough []string, env launchEnvShape) launchRequest {
+// produces is the only one the launch carries. A sandboxed review's document
+// also carries watch.ReviewLaunchSettings' strictAllowlist, so a request to a
+// host off the allowlist is refused rather than asked about; Claude Code saves
+// the document with the session, and a continuation's saved-options check
+// requires the setting on every wake.
+func watchLaunchRequest(instancePath, prompt string, passthrough []string, sandbox bool, env launchEnvShape) launchRequest {
 	spec := claudeLaunchSpec()
 	settings := map[string]any{}
 	workerEnv := applyLaunchEnv(spec, settings, os.Environ(), env)
+	// The env object the saved-options check requires beside the sandbox key
+	// is always there: a review launch carries its reap key in it.
+	for k, v := range watch.ReviewLaunchSettings(sandbox) {
+		settings[k] = v
+	}
 	if doc, ok := renderLaunchSettings(settings); ok {
 		passthrough = append(passthrough, spec.Flags.Settings, doc)
 	}
