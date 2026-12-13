@@ -420,7 +420,9 @@ read, leaves the session not deleted, so a read fault never costs a keep.
 
 ## Implementation Approach
 
-One pull request, in this order:
+Two pull requests, in this order. The first lands everything below except the
+four Claude-unit criteria, which land in niwa#845 once niwa#549's marked
+removal is on main.
 
 ### Step 1: The rule
 
