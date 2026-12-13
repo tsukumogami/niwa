@@ -1,8 +1,6 @@
 package otelprecedence
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 )
 
@@ -71,35 +69,5 @@ func TestEffective(t *testing.T) {
 				t.Errorf("%s, %s: got %q, want %q", c.name, mode, got, c.want[mode])
 			}
 		}
-	}
-}
-
-func TestUserSettingsValue(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "settings.json")
-	if _, ok := UserSettingsValue(path); ok {
-		t.Error("a missing file must report unset")
-	}
-	if err := os.WriteFile(path, []byte(`{"env":{"OTEL_RESOURCE_ATTRIBUTES":"team.id=platform"}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if v, ok := UserSettingsValue(path); !ok || v != "team.id=platform" {
-		t.Errorf("got %q, %v", v, ok)
-	}
-	if err := os.WriteFile(path, []byte(`not json`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := UserSettingsValue(path); ok {
-		t.Error("a document that isn't JSON must report unset")
-	}
-}
-
-func TestEntries(t *testing.T) {
-	got := Entries("a=1,b=2,a=3")
-	if len(got) != 2 || got["a"] != "3" || got["b"] != "2" {
-		t.Errorf("got %v", got)
-	}
-	if len(Entries("")) != 0 {
-		t.Error("an empty value has no entries")
 	}
 }

@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -355,5 +357,35 @@ func TestDispatch_Lineage_DispatchIDReadFailureProvisionsNothing(t *testing.T) {
 	}
 	if files := sessionMappingFiles(t, root); len(files) != 0 {
 		t.Errorf("a failed id read must leave no session mapping, found %v", files)
+	}
+}
+
+// TestLaunchSettingsEnvHasOneWriter: applyLaunchEnv assigns the settings
+// document's "env" object whole, so a second production line that assigned it
+// would silently drop every entry the first one wrote. A second writer has to
+// merge into the one object instead; this test is where that gets noticed.
+func TestLaunchSettingsEnvHasOneWriter(t *testing.T) {
+	assign := regexp.MustCompile(`\[\s*"env"\s*\]\s*=[^=]`)
+	files, err := filepath.Glob(filepath.Join(packageDir, "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var writers []string
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(data), "\n") {
+			if assign.MatchString(line) {
+				writers = append(writers, fmt.Sprintf("%s:%d", filepath.Base(f), i+1))
+			}
+		}
+	}
+	if len(writers) != 1 || !strings.HasPrefix(writers[0], "dispatch_env.go:") {
+		t.Errorf("want one assignment of a settings \"env\" object, in dispatch_env.go; found %v", writers)
 	}
 }
