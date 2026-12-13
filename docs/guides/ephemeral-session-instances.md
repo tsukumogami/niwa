@@ -452,25 +452,24 @@ reads gone (its job entry is gone, won't decode, or names another session; a
 Codex mapping goes by activity instead), and it spares any instance a job is
 still rooted in.
 
-**The `claude rm` step.** Once a unit has passed liveness (the judged mapping
-reads gone and no rooted-worker guard spares the instance), the removal rule,
-the pre-removal command and the re-read, the reap removes Claude sessions with
-`claude rm`. It takes every stopped session Claude Code still lists that any
-Claude mapping names for the instance and that still has a job directory, not
-only the judged one. A listing that fails, a listed session that is still
-running, an id niwa won't pass to a command, a job directory that fails niwa's
-checks or a `claude rm` that fails keeps the unit. That differs from
-`niwa destroy`, which warns on a failed `claude rm` and still removes the
-instance. The reap decides first and removes after. Every check that can
-still keep the unit runs before anything is removed: the reads of each
+**A session Claude Code still lists keeps its instance.** An instance that
+more than one session mapping names goes only once every one of those
+sessions reads gone; a later mapping naming the same instance doesn't hide an
+earlier one. Once a unit has passed liveness (every mapping naming it reads
+gone and no rooted-worker guard spares the instance), the removal rule, the
+pre-removal command and the re-read, the reap reads Claude Code's sessions
+(`claude agents`). Any Claude session a mapping names for the instance that
+the listing still holds, stopped or running, keeps the unit, with the session
+named: a stopped session still exists and can be resumed, so its instance
+stays until the session is deleted (`claude rm <id>`, or deleting it in Claude
+Code). The reap never removes a Claude session itself. A listing that fails
+keeps the unit too. The reap decides first and removes after. Every check that
+can still keep the unit runs before anything is removed: the reads of each
 worktree inside the instance, `PrepareDestroy`, the tombstone lock, the rename
 to the tombstone, the tombstone re-check, a last read of each worktree's
-repository configuration, and one last listing of Claude Code's sessions with
-every job directory vetted again. A unit any of those keeps is renamed back
-with nothing removed: no worktree, no session, and no on-reap run. Only then
-are the worktrees removed inside the tombstone, followed by the `claude rm`
-calls, each of which lists and vets its session once more right before it
-runs. A `claude rm` that fails keeps the unit and renames back what is left.
+repository configuration, and one last listing of Claude Code's sessions. A
+unit any of those keeps is renamed back with nothing removed: no worktree and
+no on-reap run. Only then are the worktrees removed inside the tombstone.
 Then the tombstone is removed, and the on-reap command runs last, once the
 instance is gone.
 
@@ -499,9 +498,8 @@ say) and run the command again, or check where the link points, then run
 `claude rm <id>` yourself. For a job directory reached through a link: run
 `niwa destroy --keep-session`, check where the link points, then run
 `claude rm <id>` yourself. The way out is printed after the failure's text,
-never cut off by the bound on it. A reap that the check keeps reports the
-failure without the way out and leaves the instance in place, and
-`niwa destroy` on that instance prints it.
+never cut off by the bound on it. The reap runs no `claude rm`, so it makes
+no such check.
 `docs/decisions/DECISION-jobdir-vet-links-2026-12-03.md` records why, and
 `docs/decisions/DECISION-jobdir-vet-system-binary-links-2026-12-03.md` records
 the system-binary shims.
@@ -523,9 +521,9 @@ repository, with its scan's findings, and once the instance name is confirmed
 that worktree goes with the instance directory.
 
 So a finished session you haven't looked at yet keeps its Agent View entry and
-its instance until you delete it, unless the reap takes its instance through
-another mapping that reads gone, or can't decode the session's own job entry.
-Then the reap removes that session too.
+its instance until you delete it. Another mapping naming the same instance
+doesn't change that, and neither does a job entry the reap can't decode:
+while Claude Code lists the session, the instance stays.
 
 `reap` runs on demand and is also invoked opportunistically at the start of
 `niwa create`, and by `niwa dispatch` and `niwa watch`, so session fan-out
@@ -602,11 +600,8 @@ Bash gets past it.
   session store. An agent that can write a mapping chooses which instance a
   mapped reap acts on, a developer instance included, since a mapping's
   `instance_path` with `ephemeral` true is what marks an instance ephemeral;
-  it also chooses which session the reap asks about and where it looks. And
-  it chooses which sessions the reap removes: once a reap takes an
-  instance, it runs `claude rm` on every stopped Claude session Claude Code
-  still lists that any mapping names for that instance, so a written mapping
-  can get another stopped session removed. Deleting a mapping makes its
+  it also chooses which session the reap asks about and where it looks.
+  Deleting a mapping makes its
   instance a backstop candidate, whose liveness then rests only on the
   rooted-worker guards and the TTL. Each mapping also
   carries the count of failed on-reap runs that decides whether a later reap
@@ -695,10 +690,8 @@ Bash gets past it.
   and records that session, so an agent that deletes another session's job
   entry, or rewrites it so it no longer decodes or names a different
   `sessionId`, makes that session read as gone, and its instance becomes
-  reapable while the session is still resumable. A reap of that instance
-  then also removes, with `claude rm`, every other stopped session Claude
-  Code still lists that a mapping names for the instance, so a write here
-  can get another session removed, not only an instance. The entries' `cwd`
+  reapable while the session is still resumable, unless Claude Code's own
+  listing still holds it. The entries' `cwd`
   fields are also the rooted-worker guard: a reap spares any instance a present
   job's `cwd` is at or under. For an unmapped instance the backstop could
   take, that guard and the Codex records below are the only liveness it
@@ -1052,7 +1045,7 @@ idle-grace reclaim, and the reaps `niwa dispatch`, `niwa create` and
 (`worktree-sweep`). In a reap pass it runs after niwa's own checks (the
 ephemeral marker, the liveness rule and the removal rule) and before the
 re-read, the worktree reads, the rename and the tombstone check, and before
-anything is removed: the worktrees, the `claude rm` step, the tombstone and
+anything is removed: the worktrees, the tombstone and
 the on-reap command. In
 the worktree sweep it runs after the unchanged check, right before the
 worktree is removed. `niwa destroy` asks it

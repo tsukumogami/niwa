@@ -440,9 +440,28 @@ func reapTargetName(t reapTarget) string {
 // rooted in the instance by either reading niwa has. The rule carries it
 // unchanged. It is removal.ReadLiveness with no process listing: the rule's
 // own liveness check reads the pass's listing.
-func rereadLiveness(t reapTarget, jobsDir string, at time.Time) (removal.Liveness, string) {
+//
+// Every other mapping that names the instance now, read from the store
+// again, has to be gone too, as selection required: a mapping written since
+// selection counts. A store that can't be read leaves the liveness
+// unreadable.
+func rereadLiveness(workspaceRoot string, t reapTarget, jobsDir string, at time.Time) (removal.Liveness, string) {
 	r := removal.ReadLiveness(context.Background(), livenessEnv(jobsDir, at),
 		removal.LivenessUnit{Agent: t.Agent, SessionID: t.SessionID, InstancePath: t.InstancePath}, nil)
+	if r.Liveness != removal.LivenessGone {
+		return r.Liveness, r.Reason
+	}
+	mappings, err := workspace.ListSessionMappings(workspaceRoot)
+	if err != nil {
+		return removal.LivenessUnreadable, "the session store can't be read again: " + err.Error()
+	}
+	named := mappingsByInstance(mappings)[filepath.Clean(t.InstancePath)]
+	switch v, reason := otherMappingsState(named, t.Mapping, jobsDir, t.InstancePath, at); v {
+	case sessionIsLive:
+		return removal.LivenessLive, "another session mapped to the instance is still there"
+	case sessionIsUnreadable:
+		return removal.LivenessUnreadable, reason
+	}
 	return r.Liveness, r.Reason
 }
 

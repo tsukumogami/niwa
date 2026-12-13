@@ -202,6 +202,11 @@ type callerSession struct {
 	Var      string
 	RecordID string
 	Marker   string
+	// RecordResumeID is the session id the same record says its session now
+	// runs under after a resume, "" when it names none. It is read only to
+	// tell a resumed session from a variable naming some other session when
+	// the reason for a refusal is chosen; it never identifies the caller.
+	RecordResumeID string
 	// RecordDir is the record variable's raw value, "" when it is unset.
 	// RecordElsewhere says it names a directory outside the agent's own
 	// record root (callerRecordsRoot), so its record was not read: the
@@ -269,7 +274,7 @@ func readCallerSession(spec agentplan.LaunchSpec, getenv func(string) string) ca
 			c.RecordDir = dir
 			c.RecordsRoot = callerRecordsRoot(spec.Records)
 			if inRecordsRoot(dir, c.RecordsRoot, spec.Records.Depth) {
-				c.RecordID = readCallerRecordID(dir, spec.Records)
+				c.RecordID, c.RecordResumeID = readCallerRecord(dir, spec.Records)
 			} else {
 				c.RecordElsewhere = true
 			}
@@ -396,34 +401,41 @@ const maxCallerRecordBytes = 1 << 20
 // to. Tests replace it to check that a record someone else owns is not read.
 var callerRecordOwnerUID = os.Getuid
 
-// readCallerRecordID returns the session id in the record held by dir, laid
-// out as r declares, or "" when it can't be read safely. The directory comes
+// readCallerRecordID is readCallerRecord's session id alone.
+func readCallerRecordID(dir string, r agentplan.SessionRecords) string {
+	id, _ := readCallerRecord(dir, r)
+	return id
+}
+
+// readCallerRecord returns the session id in the record held by dir, laid
+// out as r declares, and the id the record says the session was resumed
+// under, when r declares one, or "" for both when it can't be read safely. The directory comes
 // from the environment, so only an absolute path to a real directory is
 // read, the record is opened without following a symlink or blocking on a
 // fifo, and it must be a regular file the current user owns, no larger than
 // maxCallerRecordBytes.
-func readCallerRecordID(dir string, r agentplan.SessionRecords) string {
+func readCallerRecord(dir string, r agentplan.SessionRecords) (id, resumeID string) {
 	if r.FileName == "" || !filepath.IsAbs(dir) {
-		return ""
+		return "", ""
 	}
 	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
-		return ""
+		return "", ""
 	}
 	f, err := os.OpenFile(filepath.Join(dir, r.FileName), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		return ""
+		return "", ""
 	}
 	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != callerRecordOwnerUID() {
-		return ""
+		return "", ""
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxCallerRecordBytes+1))
 	if err != nil || len(data) > maxCallerRecordBytes {
-		return ""
+		return "", ""
 	}
 	if r.FirstLineOnly {
 		if i := strings.IndexByte(string(data), '\n'); i >= 0 {
@@ -432,9 +444,13 @@ func readCallerRecordID(dir string, r agentplan.SessionRecords) string {
 	}
 	var doc map[string]any
 	if err := json.Unmarshal(data, &doc); err != nil {
-		return ""
+		return "", ""
 	}
-	return stringAt(doc, r.IDPath)
+	id = stringAt(doc, r.IDPath)
+	if len(r.ResumeIDPath) > 0 {
+		resumeID = stringAt(doc, r.ResumeIDPath)
+	}
+	return id, resumeID
 }
 
 // validateRequestedSkill checks a --skill value.
