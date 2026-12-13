@@ -124,6 +124,50 @@ func TestReap_AHeldCountReturnsToTheMapping(t *testing.T) {
 	}
 }
 
+// TestReap_AFreshMappingIgnoresAnOldHeldCount: a count held for one mapping
+// isn't read for a fresh mapping written later under the same session id, as
+// resume writes one. The resumed session's command still runs at its next
+// reap, rather than being given up on for runs an earlier mapping failed.
+func TestReap_AFreshMappingIgnoresAnOldHeldCount(t *testing.T) {
+	root := setupHookWorkspace(t, true)
+	captureReapStderr(t)
+	logPath := filepath.Join(t.TempDir(), "runs.log")
+	appendOnReapConfig(t, root, `command = "echo run >> '`+logPath+`'; exit 1"`)
+	writeMapping(t, root, workspace.SessionMapping{SessionID: reapDeadSessionID, InstancePath: filepath.Join(root, "gone"), Ephemeral: true, OnReapFailures: onReapFailureLimit - 1})
+	dir := readOnlySessionsDir(t, root)
+	jobsDir := t.TempDir()
+
+	// The tenth failed run gives up, can't drop the mapping, and holds the
+	// limit for it.
+	if _, err := reapWorkspace(root, jobsDir, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(heldCountDir(t, root), reapDeadSessionID)); err != nil {
+		t.Fatalf("no count was held at the limit: %v", err)
+	}
+
+	// The store comes back and the session is resumed: a fresh mapping with
+	// no failures, created now.
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeMapping(t, root, workspace.SessionMapping{SessionID: reapDeadSessionID, InstancePath: filepath.Join(root, "gone"), Ephemeral: true, Created: time.Now().UTC().Add(time.Minute)})
+
+	if _, err := reapWorkspace(root, jobsDir, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if runs := onReapRuns(t, logPath); len(runs) != 2 {
+		t.Errorf("runs = %d, want 2: the resumed session's command was given up on for an earlier mapping's held count", len(runs))
+	}
+	m, err := workspace.ReadSessionMapping(root, reapDeadSessionID)
+	if err != nil {
+		t.Fatalf("the resumed session's mapping was dropped at its first failed run: %v", err)
+	}
+	if m.OnReapFailures != 1 {
+		t.Errorf("the resumed mapping's count is %d after one failed run, want 1", m.OnReapFailures)
+	}
+}
+
 // TestReap_ASucceededRunRemovesTheHeldCount: a run that succeeds deletes the
 // mapping and the count held for it, so a later session with the same id
 // starts at zero.
