@@ -847,8 +847,15 @@ isn't positive is refused at load.
 The command's standard output, and the warning lines below, go where the
 step's own diagnostics go: niwa's standard error for `niwa reap`, the reaps
 other commands run first, and `niwa destroy`; standard output for `niwa
-watch`'s discard, beside its "discarding staged review" lines. It has the trust
-level of a hook the workspace configuration installs.
+watch`'s discard, beside its "discarding staged review" lines. Each line the
+command prints comes out under a label naming the session it ran for, so output
+from a reap that `niwa dispatch` runs first can't be read as the dispatch's own:
+
+```
+niwa: on-reap for session <session id>: closed=1
+```
+
+It has the trust level of a hook the workspace configuration installs.
 
 **Bounds.** Each run gets its timeout, and on timeout the whole process group is
 killed; a run never waits on a pipe a leftover grandchild still holds, so it ends
