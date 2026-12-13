@@ -1153,7 +1153,7 @@ runner, the seam that reads a question's owner through koto, with the
 noticed identities in the request's `open` list: one ask per session
 with notices whose due decision no earlier check has already answered
 (class routing, `DueDeferral`, `CheckLimits`, `told-full`, the cap,
-authority, or a standing refusal held below), so a session refused
+a standing refusal held below, or authority, in that order), so a session refused
 `no-authority` or deferred runs no workspace command, after the pass's
 dialog questions, inside what is left of
 the runner's 30-second budget. When #786's own decision asks about the
