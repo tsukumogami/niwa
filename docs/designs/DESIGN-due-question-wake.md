@@ -1055,7 +1055,8 @@ PreStop, as it does for every observe retask; the due act keeps its
 notices and its line reads `cant-tell` with `policy-tightened`. That is
 what keeps a woken session under the authority it already had. Because
 these refusals come after `startAct` has appended to `acts` and they
-repeat on every pass while the notice stands, the drain takes the act's
+can repeat while the notice stands (hourly, under the hold below, for
+`policy-tightened` and `options-drift`), the drain takes the act's
 `acts` entry back out, under `unstick/host.lock`: exactly one entry
 with the `InFlight` start time it appended is removed (acts started in
 one pass share that time; no match removes nothing). Only an act that
@@ -1603,7 +1604,7 @@ type KeepTimes struct { KeptSince, Origin, LastDueTold time.Time }
 //     actor wired, the gate behind `niwa observe arm`): drop.
 //  4. factsErr != nil or !f.Enabled: drop.
 //  5. Origin zero (the pass's state write failed, so nothing has been
-//     recorded yet) or !now.Before(Origin + KeepMax):
+//     recorded yet), Origin.After(now), or !now.Before(Origin + KeepMax):
 //     drop, so the 90th day after Origin is the first day dropped. A
 //     session whose try-lock failed never reaches Keep: the drop loop
 //     skips it (Issue 7), so a held slot never drops it here.
@@ -2202,7 +2203,9 @@ holder's marker is kept only on an armed host while the runner still
 lists it, and for at most 90 days from its first finished pass under
 that marker, which no due wake resets. The one exception, on any host,
 is up to 24 hours more to finish an act already in flight or owed, or
-to copy a sent wake's `told` record. Past the cap no new wake starts in
+to copy a sent wake's `told` record, unless a fault (a `told` write
+that keeps failing, below) holds it longer for as long as the fault
+lasts. Past the cap no new wake starts in
 that time; before it, a notice left from before can still be woken once
 per identity, within the limits. A standing refusal that gives back its
 `acts` entry and counts no attempt (a result with no hook `Reason`
@@ -2229,7 +2232,13 @@ a session already stopped, so its refusal stops and sends nothing,
 takes its `acts` entry back and counts no attempt (`settleAct` counts
 an attempt only for a delivered wake). The bound on those reruns is
 the owed wake's 24-hour stale age, and for a fresh decision's PreStop
-refusal the session's life and the 90-day keep. A review
+refusal the session's life and the 90-day keep. The refusals the hold
+leaves out on purpose (`state-unknown` from a session-id mismatch,
+`unknown-target`, `invalid-record` and the other resolve words, as for
+an instance deleted by hand) are often transient, so they rerun on
+every observer pass: one owner ask and one resolve a pass, no host
+act, no model run, bounded by the session's life and, for a finished
+holder, the 90-day keep; the off switch ends it at once. A review
 wake's standing refusal has no hold either: it costs one deferral read
 and one retask core start per scheduled pass, with no owner ask, since
 review wakes never ask the owner. A `gone` session's uncopied `told` is
