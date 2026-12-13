@@ -19,7 +19,8 @@ decision: |
   request on stdin (niwa.session.question/v1) and returns one JSON answer on
   stdout (niwa.session.answer/v1), run by a runner shared with
   before_remove. A command's hold and the dialog's call id live in the
-  existing unstick state; failures and holds become leave with new reason
+  existing unstick state; holds and failed runs become leave, and an
+  unreadable answer or configuration becomes cant-tell, with new reason
   words, and decision lines name the question and command.
 rationale: |
   Placing the gate after every existing row means a command can only turn an
@@ -103,8 +104,10 @@ That creates several technical problems the code doesn't solve today:
 - **Additive only (R5).** A command can add `interactive` or a `leave`
   reason, or drop a reason it gave earlier. Nothing it says can drop niwa's own
   interactive or wait-record hold.
-- **Fail safe (R9).** Every failure reads as "leave alone" with its own
-  reason word, and never as a reason having gone.
+- **Fail safe (R9).** Every failure leaves the session alone with its own
+  reason word, and never reads as a reason having gone. A failed run is
+  `leave`; an answer or configuration that can't be read is `cant-tell`,
+  like every other unreadable word.
 - **Bounded time and output (R14, R15).** 5 s default, 20 s maximum per run,
   30 s per pass, process-group kill, 64 KiB read, 200-byte sanitized quote.
 - **A contract an outsider can implement (R6, R12, R16).** The wire format must
@@ -253,14 +256,20 @@ Key assumptions:
 
 Three tables, `[session.answers.mode]`, `[session.answers.leave_standing]`
 and `[session.answers.reason_gone]`, each with `command`, `timeout`, `path` and
-`env`. They're validated by the existing `checkTimeout` and env-name checks
+`env`. A table key is the question's name with `_` for `-`; the owner
+question (PRD R17), when its first caller adds it, is
+`[session.answers.question_owner]` with the same keys. They're validated by the existing `checkTimeout` and env-name checks
 (timeout above 0 and at most 20 s) and deep-copied as `before_remove` is. The
 observer loads a workspace's configuration at most once per pass, cached by
 workspace root and dropped when the pass ends, so an edit takes effect on the
 next pass. The gate holds a 30-second budget per pass and starts a run only
 when that run's whole time limit fits in what's left. A session refused for
 budget goes onto an in-memory list and is asked first next pass; a restart
-empties the list, which only delays a session. niwa reads answering commands
+empties the list, which only delays a session. The list holds asks of any
+question in the order they were skipped. A pass asks that list first, then
+its new dialog questions, then any new `question-owner` asks, so an owner
+ask only spends what the dialog questions leave but a skipped one isn't
+pushed back behind them again. niwa reads answering commands
 from this file and nowhere else.
 
 #### Alternatives Considered
@@ -283,8 +292,9 @@ session's kept answer hold and asks, in order: `mode`; then `reason-gone`
 when a hold is recorded for this dialog's call, or `leave-standing` when none
 is. Each question goes to the shared runner as a JSON request on stdin, and
 the gate reads one JSON answer back. A leave, an `interactive`, a kept hold or
-any failure turns the decision into `leave` with a reason word, and the
-decision line names the question and the command. A `gone` drops the hold, and
+a failed run turns the decision into `leave` with a reason word, an answer or
+configuration that can't be read turns it into `cant-tell`, and the decision
+line names the question and the command. A `gone` drops the hold, and
 the session goes on to act on that same pass. The act path asks the same gate
 again before the stop and before the wake. Since the gate only ever subtracts
 acts, niwa's own rows, limits and authority check keep their meaning. With
@@ -352,7 +362,8 @@ state.
 - **`internal/observe/decide.go`**: the reason words `workspace-held`,
   `answer-failed`, `answer-timeout`, `answer-unreadable`,
   `answer-undecided` and `answers-config-unreadable`, each with a row in
-  `decisionReasons`, which renders the guide's table.
+  `decisionReasons` carrying the decision in the word table below, which
+  renders the guide's table.
 - **`internal/observe/record.go`**: `DecisionLine` gains `question`,
   `command`, `detail` and `answers` (all `omitempty`). `answers` lists every
   answer word the decision consulted, as `question=word` pairs, so a line
@@ -433,7 +444,72 @@ output over 64 KiB, or anything that isn't one JSON object reads as
 `answer-unreadable`.
 
 Gate verdict: `AnswerVerdict{Leave bool; Reason DecisionReason; Question,
-Command, Detail string; SetHold *AnswerHold; DropHold bool}`.
+Command, Detail string; SetHold *AnswerHold; DropHold bool}`. `Leave` means
+"don't act"; the decision written is the one the reason's row gives, so
+`answer-unreadable` and `answers-config-unreadable` land as `cant-tell`
+and every other verdict word as `leave`. In the hooks the same row decides
+through the existing `refusalDecision`, which returns `leave` only for a
+`leave` row.
+
+### The word table
+
+Every word this feature adds has a row in `decisionReasons`. The rule is
+main's: a word that says a read failed is `cant-tell`, and a word that says
+the session is held back is `leave`. The orphan decision return
+(tsukumogami/niwa#786) and the due-question wake (tsukumogami/niwa#822) read
+these rows as given.
+
+| Word | Decision | Meaning |
+|------|----------|---------|
+| `workspace-held` | `leave` | a command answered `leave` or `interactive`, or a reason it gave hasn't gone |
+| `answer-failed` | `leave` | the command exited non-zero or couldn't be started |
+| `answer-timeout` | `leave` | the command ran past its time limit, or the budget couldn't fit it (detail `pass budget spent`) |
+| `answer-undecided` | `leave` | the command answered `undecided` |
+| `answer-unreadable` | `cant-tell` | the answer couldn't be read: not one JSON object, over 64 KiB, an unknown word, a wrong echo, or a `leave` with no reason |
+| `answers-config-unreadable` | `cant-tell` | the workspace configuration exists but couldn't be read or parsed |
+
+### The owner question's shape
+
+PRD R17 fixes the shape of `question-owner`; its first caller builds it.
+Request:
+
+```json
+{
+  "schema": "niwa.session.question/v1",
+  "question": "question-owner",
+  "session_id": "4b1c...",
+  "dispatch_id": "d-20261212-...",
+  "workspace_root": "/home/me/ws",
+  "instance": "/home/me/ws/ws-3",
+  "owner": {
+    "parent_session_id": "9e2a...",
+    "parent_gone_since": "2026-12-12T03:00:00Z",
+    "open": ["<raiser session id>/<decision id>"]
+  }
+}
+```
+
+There's no `dialog` and no `hold`. `open` is optional. An `owner` whose
+`parent_session_id` is empty and whose `parent_gone_since` is absent reads
+as "not an orphan return". `NIWA_QUESTION` is `question-owner`; the owner
+facts ride the JSON only.
+
+Answer:
+
+```json
+{"schema": "niwa.session.answer/v1", "question": "question-owner",
+ "session_id": "4b1c...", "answer": "orphaned",
+ "identities": ["<raiser session id>/<decision id>"],
+ "open": ["<raiser session id>/<decision id>"]}
+```
+
+`answer` is `orphaned` (with `identities`), `owned` (with `owners`, each a
+session or anchor id), `none` or `undecided`. When the request carried
+`open`, every answer word carries `open`, the listed identities koto still
+shows open. Identities match `<raiser session id>/<decision id>`, and each
+list holds at most 32 entries. The answer echoes `question` and
+`session_id`; there's no call id to echo. Anything else reads
+`answer-unreadable`.
 
 A command that can't be started reads `answer-failed`, as a non-zero exit
 does. A run the pass budget can't fit reads `answer-timeout`, with the detail
@@ -450,13 +526,13 @@ and the answer must echo the empty string.
    configuration, at most once per pass. A parse failure gives
    `answers-config-unreadable`. No `[session.answers]` table gives "carry on".
 3. If `mode` is configured, ask it. `interactive` gives a leave with
-   `workspace-held`. A failure gives a leave with its failure word. `auto`
+   `workspace-held`. A failure gives a leave verdict with its failure word. `auto`
    carries on.
 4. If the kept state holds an `answer_hold` for this call: when `reason_gone`
    is configured, ask it; when it isn't, ask `leave_standing` and read `go` as
    gone. `gone` drops the hold and carries on. `standing` or `leave` keeps
    the hold and gives a leave with `workspace-held` and the recorded reason. A
-   failure keeps the hold and gives a leave with its failure word. When the
+   failure keeps the hold and gives a leave verdict with its failure word. When the
    kept state holds an `answer_hold` and neither `reason_gone` nor
    `leave_standing` is configured any more, the verdict's `DropHold` drops it
    without recording a release, and the pass carries on.
@@ -465,7 +541,9 @@ and the answer must echo the empty string.
    records the hold, with the reason sanitized and cut to 200 bytes, and gives
    a leave with `workspace-held`. `go` carries on. A failure gives a leave with
    its word.
-6. A leave becomes the pass's decision, `leave`, with the reason word, and the
+6. A leave verdict becomes the pass's decision, the one the word table
+   gives its reason word (`cant-tell` for `answer-unreadable` and
+   `answers-config-unreadable`, `leave` for every other), and the
    decision line carries `question`, `command` and `detail`. No attempt is
    counted. "Carry on" keeps `act` or `would-act`, and the act proceeds
    through the existing actor.
@@ -479,8 +557,10 @@ and the answer must echo the empty string.
    goroutine, alongside its pass and possibly after it ends, so it draws on no
    pass budget: each act has its own budget of 20 s across both hooks, and a
    run that can't fit in it reads `answer-timeout` and refuses the act.
-8. When the budget can't fit a run, that run reads `answer-timeout` and the
-   session goes onto the skip-first list for the next pass.
+8. When the budget can't fit a run, that run reads `answer-timeout` with the
+   detail `pass budget spent` and the ask goes onto the skip-first list,
+   which the next pass asks before its new dialog questions and its new
+   owner asks.
 
 ## Implementation Approach
 
@@ -596,7 +676,7 @@ in the command string and to pass one through `env` instead.
 
 **Untrusted output.** At most 64 KiB of stdout is read, and it must parse as
 one JSON object with a closed answer word. Anything else is
-`answer-unreadable`. A reason, and a failure's last stderr line, are
+`answer-unreadable`, a `cant-tell`. A reason, and a failure's last stderr line, are
 sanitized: control and bidirectional-override characters are replaced, the
 text is cut to 200 bytes, and it's quoted as data on the decision line, the
 rule `before_remove` already follows. Nothing a command returns is passed

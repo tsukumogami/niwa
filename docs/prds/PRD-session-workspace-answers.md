@@ -119,7 +119,9 @@ approve or answer a dialog for anyone.
 **R1. Three named questions.** niwa has three questions about a dispatched
 session that a pass classes as standing on a permission prompt or a question
 dialog, and gives each a fixed name used in configuration, in requests and in
-the record. When a command is asked is set by R10 alone.
+the record. When a command is asked is set by R10 alone. The contract also
+fixes the shape of a fourth question, `question-owner`, which isn't about a
+dialog and isn't asked by this feature (R17).
 
 - `mode`: is the session in auto or interactive mode?
 - `leave-standing`: should the dialog it stands on be left standing, and if
@@ -168,7 +170,8 @@ answers. A command's answer is added to niwa's own; it never replaces it.
 goes only when it is cleared. No answer approves, denies or answers a dialog,
 and niwa passes nothing a command returns into the session.
 
-**R6. What a request carries and an answer echoes.** Every request names the
+**R6. What a request carries and an answer echoes.** This is for the three
+dialog questions; R17 gives the owner question's. Every request names the
 contract version, the question, the session (its session id and dispatch id),
 the workspace root and instance, and the dialog the session stands on: its
 kind (permission prompt or question dialog) and the identity of the call it
@@ -205,20 +208,23 @@ pointed at a command, niwa's own answer for a command's reason is to ask
 `go`.
 
 **R9. Anything a command can't settle leaves the session alone.** Each of the
-following is read as "leave the session alone" for that pass, counts no
-attempt, is decided again on the next pass, and is never read as a reason
-having gone. Each has a reason word:
+following leaves the session alone for that pass, counts no attempt, is
+decided again on the next pass, and is never read as a reason having gone.
+Each has a reason word and a decision. A command that ran and didn't give an
+answer niwa can use is `leave`; an answer or a configuration that couldn't be
+read is `cant-tell`, as every unreadable fact on main is:
 
-| What happened | Reason word |
-|---------------|-------------|
-| the command exits non-zero, or can't be started | `answer-failed` |
-| the command runs past its time limit, or the pass's budget can't fit it | `answer-timeout` |
-| the output isn't a readable answer, is over 64 KiB, echoes another question, session or dialog, or is a `leave` with no reason | `answer-unreadable` |
-| the command answers `undecided` | `answer-undecided` |
-| the workspace configuration exists but can't be read or parsed | `answers-config-unreadable` |
+| What happened | Reason word | Decision |
+|---------------|-------------|----------|
+| the command exits non-zero, or can't be started | `answer-failed` | `leave` |
+| the command runs past its time limit, or the pass's budget can't fit it | `answer-timeout` | `leave` |
+| the output isn't a readable answer, is over 64 KiB, echoes another question, session or dialog, or is a `leave` with no reason | `answer-unreadable` | `cant-tell` |
+| the command answers `undecided` | `answer-undecided` | `leave` |
+| the workspace configuration exists but can't be read or parsed | `answers-config-unreadable` | `cant-tell` |
 
 A session left standing by a command's `leave` or `interactive` answer, or by a
-recorded reason that hasn't gone, has the reason word `workspace-held`.
+recorded reason that hasn't gone, has the reason word `workspace-held`, with
+the decision `leave`.
 
 **R10. One decision path.** niwa asks a command only for a session its own
 rows would otherwise get moving: an `act` or `would-act` with reason
@@ -242,7 +248,7 @@ Every decision line that consulted a command also lists each answer it got, as
 `question=word` pairs, so an act a command allowed (`auto`, `go`, `gone`) is on
 the record too.
 The new reason words are rows in the decision-reason table the session-watcher
-guide renders from niwa's own table.
+guide renders from niwa's own table, each with the decision R9 gives it.
 
 **R12. A written contract.** niwa's documentation carries a contract for the
 three questions that a tool author can implement from alone, without reference
@@ -267,8 +273,9 @@ seconds, and any other value is refused when the configuration loads, naming
 the setting, which makes the file unreadable under R9 for the watcher. One pass spends at most 30 seconds running answer commands across
 every session: a command starts only when its whole time limit fits in what is
 left of the budget, and a question that can't start is read as `answer-timeout`.
-The sessions a pass skipped this way are asked first on the next pass, in the
-order they were skipped. The act path's re-asks for one act have a budget of
+The asks a pass skipped this way are asked first on the next pass, in the
+order they were skipped, whatever their question; after them come the pass's
+new dialog questions, and only then any new `question-owner` asks (R17). The act path's re-asks for one act have a budget of
 their own, 20 seconds across both checks, and a run that can't fit refuses the
 act as `answer-timeout`. On timeout niwa stops the whole command, every process
 it started, not only its first process.
@@ -283,6 +290,42 @@ command's answer may carry fields niwa doesn't know, which niwa ignores; an
 answer word niwa doesn't know is unreadable. A later niwa may add fields to a
 request or accept new answers; it never changes what an existing answer means
 within the same version.
+
+### The owner question
+
+**R17. `question-owner`, the fourth question.** The contract fixes the shape
+of one more question, `question-owner`: does a dispatched worker that's idle
+on a koto question have an owner left for it? This feature doesn't ask it.
+The orphan decision return (tsukumogami/niwa#786) asks it about a worker whose
+parent session is gone for good, and the due-question wake
+(tsukumogami/niwa#822) asks it to re-read which questions are still open; each
+asks under its own rules, and R10's rule that a command is asked only for
+`nobody-there` doesn't apply to it. The rest of this PRD does:
+
+- It is configured as `[session.answers.question_owner]`, with the same keys,
+  time limits and refusals as the other three (R4, R13, R14). With nothing
+  configured nothing is asked, and the caller's line reads
+  `question-owner-unconfigured`.
+- The request carries the common fields (version, question, session id,
+  dispatch id, workspace root, instance) and no `dialog`. Its own facts sit in
+  an `owner` object, the way a dialog's sit under `dialog`:
+  `parent_session_id`, `parent_gone_since`, and an optional `open` list of
+  question identities. An `owner` whose `parent_session_id` is empty and whose
+  `parent_gone_since` is absent reads as "not an orphan return".
+- The answers are `orphaned`, with the `identities` of the questions whose
+  owner line has ended; `owned`, with the `owners` koto would reach; `none`,
+  no open question waits on a session; and `undecided`. When the request
+  carried `open`, every answer word also carries `open`: the listed
+  identities koto still shows open. An identity is
+  `<raiser session id>/<decision id>`; each list holds at most 32 entries.
+- The answer echoes the question and the session id; it has no call identity
+  to echo.
+- Failures read as R9 says, with R9's words and decisions.
+- Its asks share the pass budget and come after the pass's dialog questions
+  (R14).
+
+The build that adds the first caller adds this question's configuration key,
+types and guide section; this feature's own build adds none of it.
 
 ## Acceptance Criteria
 
@@ -322,7 +365,9 @@ within the same version.
   more than 64 KiB, prints something that isn't an answer, or echoes another
   session or another dialog's call reads `answer-unreadable`; a workspace
   configuration file that can't be parsed reads `answers-config-unreadable`
-  for every session in that workspace.
+  for every session in that workspace. Those two words carry the decision
+  `cant-tell`; `answer-failed`, `answer-timeout` and `answer-undecided` carry
+  `leave`.
 - [ ] A command that hangs is stopped at its time limit (5 seconds unset, or
   the configured limit), and no process it started is still running
   afterwards.
@@ -364,8 +409,9 @@ within the same version.
   question, the session id, the dispatch id and the dialog's kind and call
   identity; an answer with an extra unknown field is accepted; an answer word
   outside R5's table reads `answer-unreadable`.
-- [ ] The guide's decision-reason table lists every reason word in R9, and the
-  test that checks the rendered table against niwa's own passes.
+- [ ] The guide's decision-reason table lists every reason word in R9 and
+  `workspace-held`, each with the decision R9 gives it, and the test that
+  checks the rendered table against niwa's own passes.
 - [ ] The contract's example command, copied verbatim from the guide into a
   test workspace, is accepted and its answer shows on the decision line; a
   reviewer who hasn't read niwa's code, given only the contract, writes a
@@ -374,8 +420,9 @@ within the same version.
   causes no command start, and decisions match the no-configuration baseline.
 - [ ] With more configured questions due in a pass than fit its budget, total
   command time in that pass is no more than 30 seconds, the questions that
-  couldn't start read `answer-timeout`, and the next pass asks those sessions
-  first.
+  couldn't start read `answer-timeout` with the detail `pass budget spent`,
+  and the next pass asks those sessions first, in the order they were
+  skipped.
 
 ## Out of Scope
 
@@ -389,9 +436,10 @@ within the same version.
   other than by retiring a reason a command itself gave.
 - Changing the authority check, the limits, the person-activity window, the
   dialog wait or the armed-host gate.
-- Questions about sessions that aren't standing on a dialog: idle sessions,
-  sessions stopped for other reasons, and sessions not started by
-  `niwa dispatch`.
+- Deciding anything about sessions that aren't standing on a dialog: idle
+  sessions, sessions stopped for other reasons, and sessions not started by
+  `niwa dispatch`. R17 only fixes the shape of the owner question the orphan
+  return and the due-question wake ask; asking it is theirs.
 - Answering commands declared by installed plugins.
 
 ## Decisions and Trade-offs
@@ -415,12 +463,25 @@ niwa's own wait record would let an outside command undo a record a person or
 an agent set with `niwa wait set`. The wait record keeps its own way out,
 `niwa wait clear`.
 
-**A failure is a leave, not a can't-tell.** Today `cant-tell` means one of
-niwa's own reads failed. A command failing is a workspace answer that didn't
-arrive, and the standing rule says it reads as "leave the session alone". Both
-leave the dialog standing and count no attempt; recording it as `leave` with a
-reason word that names the failure keeps `cant-tell` meaning what it means
-today and tells the reader which command to look at.
+**A failed command is a leave; an unreadable answer is a can't-tell.** On
+main every `*-unreadable` fact word is `cant-tell`, meaning a read failed, and
+every other word that holds a session back is `leave`. A command that exits
+non-zero, times out or answers `undecided` ran and gave no usable answer, so
+it's a `leave` with a word that names the failure. An answer niwa can't read,
+or a configuration it can't parse, is a read that failed, so it's
+`cant-tell` like the rest of the unreadable words. Both leave the dialog
+standing and count no attempt; the split keeps one rule for the decision
+column across niwa's own words and the contract's, and it's the rule the
+orphan return and the due-question wake read the contract's rows by.
+
+**Owner facts sit under `owner`.** The contract groups a question's own facts
+in an object (`dialog`, `hold`), so the owner question's parent facts and
+`open` list do too, rather than sitting at the request's top level.
+
+**Skipped asks go first, whatever their question.** New owner asks only spend
+what the pass's dialog questions leave, but an ask the budget skipped keeps
+its place at the front of the next pass. Putting dialog questions first every
+pass would let a busy host skip an owner ask forever.
 
 **When `reason-gone` isn't configured, niwa re-asks `leave-standing`.** The
 other default was "a command's reason never goes on its own", which would leave

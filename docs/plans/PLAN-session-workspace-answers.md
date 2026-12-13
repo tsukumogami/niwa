@@ -22,8 +22,12 @@ dialog (`mode`, `leave-standing` and `reason-gone`) at its own commands,
 declared under `[session.answers.*]` in `.niwa/workspace.toml`. An answer gate
 runs after `observe.Decide`, only when the decision would get a session
 moving, and again in retask's PreStop and PreDeliver hooks after the
-authority check. A command can only turn an act into a leave; anything it
-can't settle reads as leave. With nothing configured, niwa decides exactly as
+authority check. A command can only turn an act into a leave; a run that
+fails, times out or answers `undecided` reads as `leave`, and an answer or
+configuration that can't be read reads as `cant-tell`. The contract also
+fixes the shape of a fourth question, `question-owner`, for the orphan
+decision return and the due-question wake; no step here builds it, since its
+first caller does. With nothing configured, niwa decides exactly as
 it does today and starts no process. All of it lands in one pull request.
 
 ## Decomposition Strategy
@@ -58,21 +62,22 @@ with its example command and functional scenarios.
 
 ### Step 2: anything a command can't settle reads as leave, and no configuration changes nothing
 
-**Goal**: Every way an answering command can fail to settle a question leaves the session standing with its own reason word on the decision line, a workspace with no `[session.answers]` table decides exactly as it does today and starts no process, and a bad time limit is refused when the configuration loads. A non-zero exit or a program that can't start reads `answer-failed`. A run past its time limit reads `answer-timeout`, and its whole process group is killed. Output that isn't one JSON object, runs over 64 KiB, carries an unknown answer word, or has a missing or mismatched `session_id`, `call_id` or `question` echo reads `answer-unreadable`. An `undecided` answer reads `answer-undecided`. A `workspace.toml` that doesn't parse reads `answers-config-unreadable` for every session in that workspace.
+**Goal**: Every way an answering command can fail to settle a question leaves the session standing with its own reason word on the decision line, with the decision the design's word table gives it (`cant-tell` for `answer-unreadable` and `answers-config-unreadable`, `leave` for the rest), a workspace with no `[session.answers]` table decides exactly as it does today and starts no process, and a bad time limit is refused when the configuration loads. A non-zero exit or a program that can't start reads `answer-failed`. A run past its time limit reads `answer-timeout`, and its whole process group is killed. Output that isn't one JSON object, runs over 64 KiB, carries an unknown answer word, or has a missing or mismatched `session_id`, `call_id` or `question` echo reads `answer-unreadable`. An `undecided` answer reads `answer-undecided`. A `workspace.toml` that doesn't parse reads `answers-config-unreadable` for every session in that workspace.
 
 **Acceptance Criteria**:
 
 - [ ] A `leave_standing` command that exits 1, or names a program that doesn't exist, leaves the session on `leave` with reason `answer-failed`, and the decision line names the question and the command. No attempt is counted.
 - [ ] A command that sleeps past a 1 s limit leaves the session with `answer-timeout`, returns within about a second of that limit, and leaves no process behind, including a child it forked.
-- [ ] Garbage output, output over 64 KiB, an answer word outside the question's set, and an answer that echoes another session's id, another call's id or another question each read `answer-unreadable`. An answer carrying an extra unknown field is still accepted.
+- [ ] Garbage output, output over 64 KiB, an answer word outside the question's set, and an answer that echoes another session's id, another call's id or another question each read `answer-unreadable` with the decision `cant-tell`. An answer carrying an extra unknown field is still accepted.
 - [ ] A command that answers `undecided` leaves the session with `answer-undecided`.
-- [ ] A `workspace.toml` that fails to parse gives every session in that workspace `leave` with `answers-config-unreadable`, and no command starts.
+- [ ] A `workspace.toml` that fails to parse gives every session in that workspace `cant-tell` with `answers-config-unreadable`, and no command starts.
 - [ ] With no `[session.answers]` table, every decision matches the decision niwa gives today for the same snapshot, and the command-start counter reads zero.
 - [ ] A table with no `timeout` runs its command under a 5 s limit, and a table with an unknown key is refused at load, naming the key.
-- [ ] A `leave` answer with a missing or empty `reason` reads `answer-unreadable`.
+- [ ] A `leave` answer with a missing or empty `reason` reads `answer-unreadable`, `cant-tell`.
+- [ ] The guide's rendered reason table gives `workspace-held`, `answer-failed`, `answer-timeout` and `answer-undecided` the decision `leave`, and `answer-unreadable` and `answers-config-unreadable` the decision `cant-tell`.
 - [ ] `timeout = "20s"` loads. `"0s"`, `"-1s"` and `"21s"` are each refused at load with an error that names `session.answers.leave_standing.timeout`.
 
-**Check**: Run `go test ./internal/cli/ -run TestAnswerGateFailureWords -v` and `go test ./internal/config/ -run TestSessionAnswersTimeout -v`. The first is a table-driven test over local fixture scripts written to a temp dir: exit 1, sleep 5 past a 1 s limit (forking a sleeping child), garbage on stdout, 65 KiB of stdout, an unknown word, a wrong `session_id`/`call_id`/`question` echo, `undecided`, a missing program path, an unparseable `workspace.toml`, and a workspace with no answers table. Each row should pass with its reason word on the decision: `answer-failed`, `answer-timeout`, `answer-unreadable`, `answer-undecided`, `answers-config-unreadable`. The timeout row should also find no surviving child pid, and the no-config row should report a start counter of 0 and the same decision as the no-gate baseline. The config test should pass with 20s accepted and 0s, -1s and 21s rejected, each error string containing the key name. Nothing touches the network.
+**Check**: Run `go test ./internal/cli/ -run TestAnswerGateFailureWords -v` and `go test ./internal/config/ -run TestSessionAnswersTimeout -v`. The first is a table-driven test over local fixture scripts written to a temp dir: exit 1, sleep 5 past a 1 s limit (forking a sleeping child), garbage on stdout, 65 KiB of stdout, an unknown word, a wrong `session_id`/`call_id`/`question` echo, `undecided`, a missing program path, an unparseable `workspace.toml`, and a workspace with no answers table. Each row should pass with its reason word and decision: `answer-failed`, `answer-timeout` and `answer-undecided` with `leave`, `answer-unreadable` and `answers-config-unreadable` with `cant-tell`. The timeout row should also find no surviving child pid, and the no-config row should report a start counter of 0 and the same decision as the no-gate baseline. The config test should pass with 20s accepted and 0s, -1s and 21s rejected, each error string containing the key name. Nothing touches the network.
 
 **Dependencies**: Step 1
 
@@ -88,7 +93,7 @@ With a mode command, interactive holds the session with workspace-held and auto 
 PreStop and PreDeliver re-ask the questions after the authority check, and a leave refuses the act with its reason word on the decision line.
 
 ### Step 6: answer commands stay inside a 30 s pass budget
-A pass spends at most 30 s on answer commands, a run that cannot fit reads answer-timeout with pass budget spent, and that session is asked first next pass.
+A pass spends at most 30 s on answer commands, a run that cannot fit reads answer-timeout with pass budget spent, and that ask is asked first next pass, in skip order. The skip-first list holds asks of any question, so when a caller later adds question-owner asks, a pass asks the skipped list, then its new dialog questions, then its new owner asks.
 
 ### Step 7: the written contract's example command works against the gate
 The session-watcher guide carries the contract and a copyable example command that a test runs against the gate, with functional scenarios for leave, the failures and reason-gone.
