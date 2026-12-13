@@ -493,11 +493,13 @@ that ships the controls.
   set and a reviewer can check locally.
 - **Continuations don't count toward the limit.** A continuation reuses a
   session the cap already counts, the same reason the cap doesn't count it.
-  Counting them is a small change if real use shows it's needed.
+  Counting them is a small change if real use shows it's needed. This was
+  decided provisionally during scoping and the owner has since confirmed it.
 - **Pause holds continuations too.** "Nothing new while heads-down" should
   include a review waking up at a new head. Continuations already have a
   "wait for a later pass" path, so holding them adds no new state for the
-  review. Prune keeps running, since it only removes sessions.
+  review. Prune keeps running, since it only removes sessions. This was
+  decided provisionally during scoping and the owner has since confirmed it.
 - **The priority rule uses draft state and age only.** Labels and titles are
   written by the PR's author and could be used to jump the queue. The time
   the review was requested would need one more GitHub call per PR, and the
