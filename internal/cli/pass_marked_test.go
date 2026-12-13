@@ -534,6 +534,49 @@ func TestMarkedUnitKeptByModeUnreadable(t *testing.T) {
 	assertModeKeep(t, f, "held by session "+passSessionID+": its mode record can't be read")
 }
 
+// A session hold on a marked unit reads the same in `niwa reap --verdict-only
+// --json` as in the unit's kept_by in `niwa list --json` after an acting
+// pass: the same check, evidence, review date and due.
+func TestMarkedUnitKeptByHoldMatchesInPreviewAndList(t *testing.T) {
+	f := newMarkedPass(t, 0, true)
+	setAt := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	withSessionMode(t, removal.SessionMode{Value: "interactive", SetBy: "person", SetAt: setAt})
+	review := setAt.Add(removal.KeepReview).Format(time.RFC3339)
+
+	res := f.run(t)
+	f.kept(t, res, "hold check: held by session "+passSessionID+": mode interactive, set by person")
+
+	raw, errOut, err := runReapCommand(t, f.root, "--verdict-only", "--json", filepath.Base(f.inst))
+	if err != nil {
+		t.Fatalf("verdict-only --json: %v\n%s", err, errOut)
+	}
+	doc := decodeVerdictsStrictly(t, strings.NewReader(raw))
+	if len(doc.Units) != 1 || doc.Units[0].Verdict != removal.Keep.String() || !doc.Units[0].Reached {
+		t.Fatalf("preview %+v; want the unit kept", doc.Units)
+	}
+	preview := doc.Units[0].Checks
+	if len(preview) != 1 || preview[0].Check != string(removal.CheckHold) || preview[0].Review != review || preview[0].Due ||
+		!strings.Contains(preview[0].Evidence, "mode interactive, set by person; look again "+review) {
+		t.Fatalf("preview checks %+v; want one hold, review %s, not due", preview, review)
+	}
+
+	unit, ok := overFixture{root: f.root, inst: f.inst}.listedUnit(t)
+	if !ok {
+		t.Fatal("niwa list --json carries no unit object")
+	}
+	kb, _ := unit["kept_by"].([]any)
+	if len(kb) != len(preview) {
+		t.Fatalf("kept_by %v; want %d entries, as the preview", unit["kept_by"], len(preview))
+	}
+	for i, c := range preview {
+		k, _ := kb[i].(map[string]any)
+		if k["check"] != c.Check || k["evidence"] != c.Evidence || k["review"] != c.Review || k["due"] != c.Due {
+			t.Errorf("kept_by[%d] = %v; want the preview's check %q, evidence %q, review %q, due %v",
+				i, k, c.Check, c.Evidence, c.Review, c.Due)
+		}
+	}
+}
+
 // The verdict-only mode judges a stopped, marked unit as the pass would and
 // writes nothing.
 func TestPassMarked_VerdictOnlyJudgesAMarkedUnitAndWritesNothing(t *testing.T) {

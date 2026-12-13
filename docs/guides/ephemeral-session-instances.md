@@ -892,7 +892,9 @@ session id, session name, short id or dispatch id.
 It runs from a shell outside the workspace's instances. It refuses from a
 working directory inside one, with `NIWA_DISPATCH_ID` or `NIWA_REAP_KEY` set,
 and from under a process whose working directory is inside one, so a session
-can't retire the instance it runs in. It refuses an instance no dispatched
+can't retire the instance it runs in. When the process listing can't be read,
+retire skips the check of the processes it runs under, and the environment and
+working-directory checks still apply. It refuses an instance no dispatched
 session is mapped to, and a session that is still working; stop it first with
 `niwa stop`.
 

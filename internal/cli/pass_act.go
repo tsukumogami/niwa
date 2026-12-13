@@ -495,6 +495,13 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	// On a mark, the unit's stopped sessions go next, after every worktree
 	// inside the instance: one claude rm each, after its job-directory vet.
 	// A refusal brings the instance back and is recorded against the mark.
+	// The worktrees are already gone by then, so the instance comes back
+	// without them. That is the specified order (worktrees before the
+	// session), and no work is lost: the walk removes only each worktree's
+	// files and its admin directory under the clone's .git/worktrees/, runs
+	// no git and touches no ref, so the branches and their commits stay in
+	// the clones. Only a worktree's own HEAD and per-worktree refs go with
+	// its admin directory.
 	if marked {
 		if d := a.removeMarkedSessions(chosen); d != nil {
 			r := renameBack(disagreementReason(*d))
