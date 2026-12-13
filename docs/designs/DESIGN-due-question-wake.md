@@ -2045,7 +2045,7 @@ Deliverables, in three pull requests:
   `woken/`.
 - The decision: `Config.DueNotices` and the notice reader (dispatch
   markers only, never #780's unwatched entries or route file),
-  `DecideDue` with Decision 5's order, `CheckLimits`, the held refusal
+  `DecideDue` with Decision 5's order (using Phase 5's `CheckLimits`), the held refusal
   (`due_refused_at`, `due_refused_reason`) and the re-check through
   `question-owner`'s `open` list.
 - The keep rule in the drop of finished markers, with `Config.DueKeepFacts`
