@@ -671,6 +671,25 @@ func ReviewWithheldEnvName(name string) bool {
 	return CredentialShapedName(name) && !slices.Contains(ModelCredentialEnvNames, name)
 }
 
+// ReviewInstanceEnvAllowlist names the only resolved workspace env a niwa watch
+// review instance gets: nothing from [env], [claude.env], [session.env] or a
+// host layer reaches its files unless it is named here. It is an allowlist so
+// that a key with an unexpected name fails closed. Each entry, and why:
+//
+//   - ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN: the
+//     model credentials (ModelCredentialEnvNames). A workspace that supplies
+//     the model key through its settings env would otherwise leave the review
+//     session with no model to run on.
+//
+// Nothing else is on it: a review reads the pull request clone and drafts, and
+// no step of it needs a workspace variable.
+var ReviewInstanceEnvAllowlist = ModelCredentialEnvNames
+
+// ReviewInstanceEnvAllowed reports whether name is on ReviewInstanceEnvAllowlist.
+func ReviewInstanceEnvAllowed(name string) bool {
+	return slices.Contains(ReviewInstanceEnvAllowlist, name)
+}
+
 // validateSessionDeclaration applies the load-time refusals for the
 // dispatch-time and reap-time tables.
 func validateSessionDeclaration(s SessionConfig) error {

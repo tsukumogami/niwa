@@ -267,6 +267,9 @@ type repoMaterializeInputs struct {
 	// SessionEnv, rolled into the settings document's fingerprint alongside
 	// the agent-specific declaration's own.
 	SessionEnvSources []SourceEntry
+	// ReviewEnv is carried to MaterializeContext.ReviewEnv: true for an
+	// instance niwa watch stages a review in.
+	ReviewEnv bool
 	// Context is the run's context, carried to MaterializeContext.Context.
 	// nil reads as context.Background().
 	Context context.Context
@@ -367,6 +370,7 @@ func runRepoMaterializers(materializers []Materializer, in repoMaterializeInputs
 		SessionEnv:             in.SessionEnv,
 		SessionEnvSources:      in.SessionEnvSources,
 		Context:                in.Context,
+		ReviewEnv:              in.ReviewEnv,
 	}
 
 	var written []string
