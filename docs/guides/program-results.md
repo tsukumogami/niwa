@@ -173,7 +173,7 @@ it. `held_for_person` is the one member that is an object.
 | `dispatch_id` | The dispatch's identity, a lowercase version-4 UUID. It survives a resume; the two ids below can change |
 | `session_id` | The agent's id for the session |
 | `short_id` | The handle the agent's own verbs take (`claude stop`, `claude attach`) |
-| `session_name` | The session's display name: letters, digits, spaces and `-_.:/`, at most 128 characters |
+| `session_name` | The session's display name: letters, digits, spaces and `-_.:/`, at most 128 characters. A name a named dispatch gave is the instance slug with hyphens and other separators written as `_`, then `-` and the instance's token, so `niwa dispatch --name fix-it` gives `fix_it-<token>` |
 | `instance_name` | The instance's directory name |
 | `instance_path` | The instance's absolute path, derived from the workspace root and the instance name |
 | `workspace_root` | The workspace root's absolute path. Pass it back to `--workspace` to name the same workspace from anywhere |
