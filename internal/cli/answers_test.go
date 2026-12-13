@@ -38,6 +38,9 @@ type answerFixture struct {
 	w                *observe.Watcher
 	class            observe.Class
 	waitingFor       string
+	// extra are further sessions addSession added, each stuck on its own
+	// question dialog in the same instance.
+	extra []string
 }
 
 // newAnswerFixture builds the fixture. answers is appended to the workspace
@@ -94,9 +97,13 @@ func newAnswerFixture(t *testing.T, answers string) *answerFixture {
 // clock and the fixture's facts.
 func (f *answerFixture) config() observe.Config {
 	cfg := observerConfig(f.home, os.Getenv("PATH"), &strings.Builder{})
-	cfg.Reader = listingRunner{runner.Listing{Rows: []runner.Row{{
+	rows := []runner.Row{{
 		ID: answerTestSession[:8], SessionID: answerTestSession, PID: 4243, Status: "waiting", State: "working", WaitingFor: f.waitingFor,
-	}}}}
+	}}
+	for i, id := range f.extra {
+		rows = append(rows, runner.Row{ID: id[:8], SessionID: id, PID: 5000 + i, Status: "waiting", State: "working", WaitingFor: f.waitingFor})
+	}
+	cfg.Reader = listingRunner{runner.Listing{Rows: rows}}
 	cfg.Now = func() time.Time { return f.now }
 	cfg.Facts = func(observe.Marker, time.Time) observe.SessionFacts { return f.facts }
 	cfg.FillIn = nil
@@ -141,6 +148,12 @@ func (f *answerFixture) pass(t *testing.T) map[string]any {
 // decisionLines reads every decision line the record holds for the session.
 func (f *answerFixture) decisionLines(t *testing.T) []map[string]any {
 	t.Helper()
+	return f.linesFor(t, answerTestSession)
+}
+
+// linesFor reads every decision line the record holds for session.
+func (f *answerFixture) linesFor(t *testing.T, session string) []map[string]any {
+	t.Helper()
 	files, _ := filepath.Glob(filepath.Join(hostdir.ObserverRecordDir(f.home), "*.jsonl"))
 	var out []map[string]any
 	for _, path := range files {
@@ -152,7 +165,7 @@ func (f *answerFixture) decisionLines(t *testing.T) []map[string]any {
 		sc.Buffer(make([]byte, 1<<20), 1<<20)
 		for sc.Scan() {
 			var l map[string]any
-			if json.Unmarshal(sc.Bytes(), &l) == nil && l["kind"] == "decision" && l["session"] == answerTestSession {
+			if json.Unmarshal(sc.Bytes(), &l) == nil && l["kind"] == "decision" && l["session"] == session {
 				out = append(out, l)
 			}
 		}
@@ -634,6 +647,90 @@ func TestActAnswersFinishAsksModeOnly(t *testing.T) {
 	}
 	if after := f.state(t); after.AnswerHold != nil || fmt.Sprint(after) != fmt.Sprint(before) {
 		t.Errorf("the act path wrote the kept state: %+v", after)
+	}
+}
+
+// addSession adds a second dispatched session in the fixture's instance,
+// stuck on its own question dialog as long as the first, and restarts the
+// watcher so its listing shows it.
+func (f *answerFixture) addSession(t *testing.T, id string) {
+	t.Helper()
+	transcript := sessionattach.TranscriptPath(f.home, f.inst, id)
+	body := `{"type":"assistant","message":{"model":"claude-opus-5-5","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_01` + id[:8] + `","name":"AskUserQuestion","input":{}}]}}` + "\n"
+	if err := os.WriteFile(transcript, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := observe.Marker{SessionID: id, DispatchID: "d-" + id[:8], WorkspaceRoot: f.root, Instance: f.inst, DispatchedAt: f.now.Add(-time.Hour)}
+	if err := observe.WriteMarker(hostdir.ObserverWatchedDir(f.home), m); err != nil {
+		t.Fatal(err)
+	}
+	st := observe.UnstickState{Class: f.class, FirstSeen: f.now.Add(-observe.DialogWait - time.Minute), LastDialog: f.now.Add(-2 * time.Minute), Updated: f.now.Add(-2 * time.Minute), CallID: "toolu_01" + id[:8]}
+	if err := observe.WriteUnstickState(f.home, id, st); err != nil {
+		t.Fatal(err)
+	}
+	f.extra = append(f.extra, id)
+	f.restart()
+}
+
+// sessionScript answers every ask with leave and appends the session it
+// was asked about to .niwa/answers/sessions.
+const sessionScript = `req=$(cat)
+echo "$NIWA_SESSION_ID" >> .niwa/answers/sessions
+call=$(printf '%s' "$req" | sed -n 's/.*"call_id":"\([^"]*\)".*/\1/p')
+printf '{"schema":"niwa.session.answer/v1","question":"%s","session_id":"%s","call_id":"%s","answer":"leave","reason":"engine says wait"}\n' "$NIWA_QUESTION" "$NIWA_SESSION_ID" "$call"
+`
+
+// TestAnswerGatePassBudget is step 6: a pass spends no more than its budget
+// on answer commands; a run that can't fit reads answer-timeout with the
+// detail pass budget spent and starts nothing, and the next pass asks the
+// skipped session first.
+func TestAnswerGatePassBudget(t *testing.T) {
+	const second = "4b1c0000-2222-4111-8111-111111111111"
+	prev := answerPassBudget
+	answerPassBudget = time.Second
+	t.Cleanup(func() { answerPassBudget = prev })
+
+	f := newAnswerFixture(t, "")
+	f.addSession(t, second)
+	cmd := f.script(t, "sessions.sh", sessionScript)
+	f.writeConfig(t, answersTable("leave_standing", cmd, `timeout = "1s"`))
+	sessions := func() []string {
+		path := filepath.Join(f.root, ".niwa", "answers", "sessions")
+		data, _ := os.ReadFile(path)
+		_ = os.Remove(path)
+		return strings.Fields(string(data))
+	}
+	last := func(id string) map[string]any {
+		lines := f.linesFor(t, id)
+		if len(lines) == 0 {
+			t.Fatalf("no decision line for %s", id)
+		}
+		return lines[len(lines)-1]
+	}
+
+	// The first pass decides in marker order: the first session's run fits,
+	// the second's can't.
+	f.pass(t)
+	if got := sessions(); fmt.Sprint(got) != "["+answerTestSession+"]" {
+		t.Fatalf("first pass asked about %v", got)
+	}
+	wantLine(t, last(answerTestSession), map[string]any{"decision": "leave", "reason": "workspace-held", "detail": "engine says wait"})
+	wantLine(t, last(second), map[string]any{"decision": "leave", "reason": "answer-timeout", "question": "leave-standing", "command": cmd, "detail": "pass budget spent"})
+	if st, err := observe.ReadUnstickState(f.home, second); err != nil || st.AnswerHold != nil {
+		t.Errorf("a skipped ask recorded a hold: %+v, %v", st.AnswerHold, err)
+	}
+
+	// The next pass asks the skipped session first, and now the first
+	// session's ask is the one that can't fit.
+	f.pass(t)
+	if got := sessions(); fmt.Sprint(got) != "["+second+"]" {
+		t.Fatalf("second pass asked about %v, want the skipped session first", got)
+	}
+	wantLine(t, last(second), map[string]any{"decision": "leave", "reason": "workspace-held", "detail": "engine says wait"})
+	wantLine(t, last(answerTestSession), map[string]any{"decision": "leave", "reason": "answer-timeout", "detail": "pass budget spent"})
+	// A kept hold survives a pass that couldn't ask about it.
+	if st := f.state(t); st.AnswerHold == nil {
+		t.Error("a budget skip dropped the first session's kept hold")
 	}
 }
 

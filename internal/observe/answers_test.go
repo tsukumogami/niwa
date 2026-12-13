@@ -1,6 +1,7 @@
 package observe
 
 import (
+	"fmt"
 	"testing"
 	"time"
 )
@@ -43,5 +44,25 @@ func TestOnDialogDropsAnswersWhenTheCallChanges(t *testing.T) {
 	off, changed := st.offDialog(t0.Add(time.Minute))
 	if !changed || off.CallID != "" || off.AnswerHold != nil || off.AnswerReleased != nil {
 		t.Fatalf("off the dialog = %+v", off)
+	}
+}
+
+// TestDecideOrderPutsSkippedSessionsFirst: the sessions the last pass
+// skipped come first in skip order, then the rest in marker order; a skipped
+// session with no marker any more is passed over.
+func TestDecideOrderPutsSkippedSessionsFirst(t *testing.T) {
+	markers := []Marker{{SessionID: "a"}, {SessionID: "b"}, {SessionID: "c"}, {SessionID: "d"}}
+	for _, c := range []struct {
+		first []string
+		want  string
+	}{
+		{nil, "[0 1 2 3]"},
+		{[]string{"c"}, "[2 0 1 3]"},
+		{[]string{"d", "b"}, "[3 1 0 2]"},
+		{[]string{"gone", "c", "c"}, "[2 0 1 3]"},
+	} {
+		if got := fmt.Sprint(decideOrder(markers, c.first)); got != c.want {
+			t.Errorf("decideOrder(%v) = %s, want %s", c.first, got, c.want)
+		}
 	}
 }
