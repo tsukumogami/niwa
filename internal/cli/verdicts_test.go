@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
 )
@@ -223,6 +226,8 @@ type verdictsDocMirror struct {
 			Check    string   `json:"check"`
 			Paths    []string `json:"paths"`
 			Evidence string   `json:"evidence"`
+			Review   string   `json:"review"`
+			Due      bool     `json:"due"`
 		} `json:"checks"`
 		Paths []struct {
 			Path   string `json:"path"`
@@ -302,6 +307,94 @@ func TestPrintVerdictsJSONDecodesStrictly(t *testing.T) {
 			t.Errorf("unit %d over = %v, present %v; want a null over", i, v, ok)
 		}
 	}
+}
+
+// A check's review time prints as RFC 3339 in UTC with its due flag, and a
+// check with no review time leaves the key out but still carries due.
+func TestPrintVerdictsJSONCarriesReviewAndDue(t *testing.T) {
+	review := time.Date(2026, 12, 25, 9, 30, 0, 0, time.FixedZone("x", 3600))
+	u := unitVerdict{Name: "test-ws-held", Reached: true, Verdict: removal.Verdict{
+		Kind: removal.Keep,
+		Checks: []removal.Check{
+			{Name: removal.CheckHold, Evidence: "held by session a", Review: review},
+			{Name: removal.CheckHold, Evidence: "held by session b", Due: true},
+		},
+	}}
+	var out bytes.Buffer
+	if err := printVerdictsJSON(&out, []unitVerdict{u}); err != nil {
+		t.Fatal(err)
+	}
+	doc := decodeVerdictsStrictly(t, bytes.NewReader(out.Bytes()))
+	checks := doc.Units[0].Checks
+	if len(checks) != 2 {
+		t.Fatalf("%d checks, want 2", len(checks))
+	}
+	if checks[0].Review != "2026-12-25T08:30:00Z" || checks[0].Due {
+		t.Errorf("dated check: review %q, due %v", checks[0].Review, checks[0].Due)
+	}
+	if checks[1].Review != "" || !checks[1].Due {
+		t.Errorf("undated check: review %q, due %v", checks[1].Review, checks[1].Due)
+	}
+	var loose struct {
+		Units []struct {
+			Checks []map[string]any `json:"checks"`
+		} `json:"units"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &loose); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := loose.Units[0].Checks[1]["review"]; ok {
+		t.Error("an undated check carries a review key")
+	}
+	if _, ok := loose.Units[0].Checks[0]["due"]; !ok {
+		t.Error("a check not due leaves out its due key")
+	}
+
+	// The dated check's keys are the fields program-results.md lists for a
+	// check, no more and no fewer.
+	documented := programResultsCheckFields(t)
+	for key := range loose.Units[0].Checks[0] {
+		if !documented[key] {
+			t.Errorf("a check carries %q, which program-results.md doesn't list", key)
+		}
+	}
+	for field := range documented {
+		if _, ok := loose.Units[0].Checks[0][field]; !ok {
+			t.Errorf("program-results.md lists %q for a check, which a dated check doesn't carry", field)
+		}
+	}
+}
+
+// programResultsCheckFields is the field column of program-results.md's
+// "Each check:" table.
+func programResultsCheckFields(t *testing.T) map[string]bool {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", "docs", "guides", "program-results.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	i := strings.Index(s, "\nEach check:\n")
+	if i < 0 {
+		t.Fatal("program-results.md has no \"Each check:\" table")
+	}
+	fields := map[string]bool{}
+	for _, line := range strings.Split(s[i:], "\n")[2:] {
+		if !strings.HasPrefix(line, "|") {
+			if len(fields) > 0 {
+				break
+			}
+			continue
+		}
+		cell := strings.TrimSpace(strings.Split(line, "|")[1])
+		if strings.HasPrefix(cell, "`") && strings.HasSuffix(cell, "`") {
+			fields[strings.Trim(cell, "`")] = true
+		}
+	}
+	if len(fields) == 0 {
+		t.Fatal("program-results.md's check table lists no fields")
+	}
+	return fields
 }
 
 func TestPrintVerdictsJSONWithNoUnits(t *testing.T) {

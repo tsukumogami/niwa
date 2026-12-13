@@ -134,9 +134,11 @@ func changedReason(diffs []string) string {
 // policy, the pass's first process listing, and where kept units are
 // recorded.
 type passActor struct {
-	ctx         context.Context
-	root        string
-	jobsDir     string
+	ctx     context.Context
+	root    string
+	jobsDir string
+	// now is the pass's one clock reading, the rule's Policy.Now.
+	now         time.Time
 	verdictOnly bool
 	lockHolder  string
 	cfg         *config.WorkspaceConfig
@@ -178,6 +180,7 @@ func (a *passActor) setup(ctx context.Context, instances []string) {
 		a.policy = removalPolicy(a.cfg, a.env)
 		a.policy.ConfigError = a.cfgErr
 		a.policy.JobsRoot = a.jobsDir
+		a.policy.Now = a.now
 		a.policy.Processes = listProcessesFunc(ctx, a.env)
 		a.claude = passClaudeCalls(a.env, a.jobsDir)
 		a.sessions = &passSessions{}
@@ -202,9 +205,12 @@ type unitSteps struct {
 }
 
 // takeUnit takes one unit under its instance's lock: it reads liveness
-// again, asks the rule, and for a unit the rule lets go, asks the gate and
-// acts. A verdict-only pass records the verdict and stops there.
-func (a *passActor) takeUnit(t passUnit, steps unitSteps) (bool, *keptUnit, *unitVerdict) {
+// again, reads its sessions' facts, asks the rule, and for a unit the rule
+// lets go, asks the gate and acts. A verdict-only pass records the verdict
+// and stops there. A unit the rule keeps is reported once for the check that
+// decided it and once more for every other hold check, so a unit kept for two
+// sessions shows both.
+func (a *passActor) takeUnit(t passUnit, steps unitSteps) (bool, []keptUnit, *unitVerdict) {
 	release, err := takeInstanceLock(t.InstancePath, a.lockHolder)
 	if err != nil {
 		reportInstanceLockKept(reapStderr, t.InstancePath, err)
@@ -242,6 +248,14 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) (bool, *keptUnit, *uni
 	default:
 		unit.Liveness, unit.LivenessReason = rereadLiveness(a.root, t.reapTarget, a.jobsDir, time.Now())
 	}
+	sessions, read := unitSessionFactsFunc(a.ctx, a.root, t.InstancePath, a.jobsDir, a.now)
+	if !read {
+		// The deadline ended the read: a unit judged on part of its facts
+		// could lose a keep, so it counts as not reached and stays. An
+		// acting pass gets the unreached verdict too, to count it.
+		return false, nil, &unitVerdict{Name: unit.Name}
+	}
+	unit.Sessions = sessions
 	verdict := removal.Evaluate(a.ctx, unit, a.policy)
 	if a.verdictOnly {
 		// A unit the deadline cut short mid-evaluation has a verdict built
@@ -260,9 +274,28 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) (bool, *keptUnit, *uni
 			// failed, and is printed like any other keep.
 			return false, nil, nil
 		}
-		return false, &keptUnit{Name: unit.Name, Check: first}, nil
+		return false, keptUnitLines(unit.Name, verdict), nil
 	}
-	return a.actReap(t, unit, verdict, steps)
+	reclaimed, kept, judged := a.actReap(t, unit, verdict, steps)
+	if kept != nil {
+		return reclaimed, []keptUnit{*kept}, judged
+	}
+	return reclaimed, nil, judged
+}
+
+// keptUnitLines is the kept-unit lines for a keeping verdict: its first keeping
+// check, then every further hold check, so each session hold gets its own
+// line after whatever kept the unit first. The pass and the cleanups
+// (keptByRule) both report through it, so they print the same lines.
+func keptUnitLines(name string, v removal.Verdict) []keptUnit {
+	first, _ := v.First()
+	kept := []keptUnit{{Name: name, Check: first}}
+	for i, c := range v.Checks {
+		if i > 0 && c.Name == removal.CheckHold {
+			kept = append(kept, keptUnit{Name: name, Check: c})
+		}
+	}
+	return kept
 }
 
 // actReap takes a unit the rule let go through the acting steps, in the
@@ -284,6 +317,13 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	reread, diffs := a.reread(t, v)
 	if len(diffs) > 0 {
 		return keep(changedReason(diffs))
+	}
+
+	// The sessions' facts again: a mode or wait record set, or a person's
+	// turn, since the rule read them (while the gate ran, say) keeps the
+	// unit, as does a read that doesn't finish.
+	if reason := a.rereadFacts(t); reason != "" {
+		return keep(reason)
 	}
 
 	// The sessions: a mapped Claude session Claude Code still lists, stopped
@@ -388,12 +428,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	// for it. Both happen before the instance's lock is released, so the
 	// next command to take it finds neither.
 	if steps.onReap != nil && t.Mapping.SessionID != "" {
-		ran := steps.onReap.run(removedSession{
-			SessionID:    t.Mapping.SessionID,
-			ReapKey:      reapKeyFor(t.Mapping),
-			InstancePath: t.Mapping.InstancePath,
-		})
-		steps.onReap.settleMapping(t.Mapping, ran)
+		steps.onReap.settle(t.Mapping)
 	}
 	return true, nil, nil
 }
@@ -478,6 +513,25 @@ func (a *passActor) reread(t passUnit, v removal.Verdict) (removal.Snapshot, []s
 	snap := a.env.TakeSnapshot(a.ctx, v, t.InstancePath, t.InstancePath, nil)
 	diffs = append(diffs, snap.RuleDifferences(v)...)
 	return snap, diffs
+}
+
+// rereadFacts reads the unit's sessions' facts again before removal and
+// returns why they keep it now, or "" when they don't. The rule let the unit
+// go on the facts it read, so any keep here is a fact set since.
+func (a *passActor) rereadFacts(t passUnit) string {
+	sessions, read := unitSessionFactsFunc(a.ctx, a.root, t.InstancePath, a.jobsDir, a.now)
+	if !read {
+		return "its sessions' facts could not be read"
+	}
+	keeps := removal.SessionKeeps(sessions, a.now)
+	if len(keeps) == 0 {
+		return ""
+	}
+	held := make([]string, len(keeps))
+	for i, c := range keeps {
+		held[i] = c.Evidence
+	}
+	return "hold check: " + strings.Join(held, "; ")
 }
 
 // sessionStep is the unit's session step: the unit's mapped Claude

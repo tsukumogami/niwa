@@ -189,9 +189,25 @@ this niwa.
 Run inside a workspace, `niwa authority policy` prints each layer's level and
 ceiling (`not set` where absent), the resolved level ceiling and grant
 ceiling with their sources, every role with its authorities (marking any
-outside the effective ceiling), and what a dispatch with no authority flags
-would resolve to. `--json` prints the same as one document with schema
-`niwa.authority.policy/v1`.
+outside the effective ceiling), what a dispatch with no authority flags
+would resolve to, and the two root shares a session with no parent starts
+from (see [Sessions with no parent: the root
+share](#sessions-with-no-parent-the-root-share)):
+
+```text
+root share: level autonomous; grant merge-pr, close-issue, cut-release; the ceilings default (no [authority.root])
+watch root share: level strict; grant none; the watch default (no [authority.root])
+```
+
+`root share` is what a parentless `niwa dispatch` may hold and `watch root
+share` is what a review `niwa watch` launches holds. Each line gives the
+level, the grant and where the share came from: `declared in
+[authority.root]`, the ceilings default, or the watch default. With
+`[authority.root]` declared both lines show the declared share. `--json`
+prints the same as one document with schema `niwa.authority.policy/v1`,
+where the two shares are the `root_share` and `watch_root_share` objects,
+each with `level`, `grant` and `source` (`workspace`, `default` or
+`watch-default`).
 
 ## Dispatching with a level and a grant
 
@@ -471,10 +487,30 @@ check` print `dispatch: withheld from flag`. Any `niwa dispatch` from that
 session is refused before anything is created, and again at the late
 re-check. That covers its instance, `--parent-from` naming the instance, and
 the workspace root where its session mapping names it. The refusal names the
-session's share:
+share that withholds. When it's the calling session's own share (the session
+the session variable or the caller key identifies):
 
 ```text
 niwa: error: the dispatching session's share leaves out dispatching (dispatch 3c803591-4c01-486f-a927-f96ec399d6a7, dispatch withheld: it was dispatched with --no-dispatch), so it can't dispatch; niwa authority show reads the share back
+```
+
+When it's the share recorded for the instance the dispatch runs in or names
+with `--parent-from`, and not the calling session's (no session is
+identified, or the identified session's own share includes dispatching), the
+refusal names the instance's, so `niwa authority show` run in that instance
+is the record to read:
+
+```text
+niwa: error: the instance's share leaves out dispatching (the share recorded for the instance this dispatch runs in or names: dispatch 3c803591-4c01-486f-a927-f96ec399d6a7, dispatch withheld: it was dispatched with --no-dispatch), so nothing can dispatch from it; niwa authority show in that instance reads the share back
+```
+
+A record whose `dispatch` word this niwa doesn't know (a typo such as
+`witheld`, or a word a later niwa writes) leaves out dispatching too: an
+unknown word fails narrow, so it refuses the dispatch like `withheld`, and the
+refusal names the stored word:
+
+```text
+niwa: error: the dispatching session's share leaves out dispatching (dispatch 3c803591-4c01-486f-a927-f96ec399d6a7, dispatch withheld: its record stores the dispatch word "witheld", which this niwa doesn't know, so it reads as withheld (it was dispatched with --no-dispatch)), so it can't dispatch; niwa authority show reads the share back
 ```
 
 Every such line contains `share leaves out dispatching`, which no other
@@ -719,11 +755,24 @@ level = "supervised"
 grant = ["close-issue"]
 ```
 
-The default, when the workspace declares no `[authority.root]`, is the
-ceilings themselves: the level ceiling and the whole grant ceiling. That's
-what a parentless dispatch could reach before the root share existed, so a
-workspace that declares nothing sees no change in what its dispatches may
-hold; its records now say the default root share applied.
+When the workspace declares no `[authority.root]`, the default depends on
+who starts the session:
+
+- A parentless dispatch starts from the ceilings themselves: the level
+  ceiling and the whole grant ceiling. That's what a parentless dispatch
+  could reach before the root share existed, and a person at a terminal
+  started it. Its record says the default root share applied.
+- A review `niwa watch` launches starts from the watch default: level
+  `strict` and an empty grant. A review reads a pull request's diff, body and
+  comments, content anyone who can open a pull request controls, so with
+  nothing declared it settles no decision point on its own and holds no
+  `merge-pr`, `close-issue` or `cut-release`. It can still dispatch, and
+  every child is capped by that share: no authority and no level wider than
+  `strict`.
+
+To give reviews more, declare `[authority.root]`. A declared root share
+applies to reviews and parentless dispatches alike. `niwa authority policy`
+shows both shares as they resolve now.
 
 The root share only narrows. A `level` wider than the level ceiling starts
 at the ceiling, and a `grant` naming an authority outside the grant ceiling
@@ -741,8 +790,9 @@ after the instance is marked as a review and before the pull request's head
 is fetched or anything of the pull request's reaches the disk. The review
 holds the whole root share: its `level` is the root share's level with
 `level_source` `root-share`, and every authority in the root share's grant
-is in `grant` with the source `root-share:workspace`, or
-`root-share:default` when the workspace declares none. A record can't be
+is in `grant` with the source `root-share:workspace`. When the workspace
+declares none, the review holds the watch default, level `strict` and no
+grant, and its `root_share` source is `watch-default`. A record can't be
 written, or the policy can't be loaded, and the stage fails and its instance
 is removed, so no review runs without a record. `niwa authority show` in the
 review's instance reads it like any other:
@@ -852,11 +902,11 @@ dispatched from it beyond the grant ceiling.
 | `level_ceiling`, `level_ceiling_source` | the level ceiling and its source |
 | `grant_ceiling`, `grant_ceiling_source` | the grant ceiling and its source: `machine`, `overlay`, `workspace` or `none` |
 | `roles` | the roles granted, in name order |
-| `grant` | each held authority with every source it came from: `dispatch` for `--grant`, `role:<name>` for a role, `root-share:workspace` or `root-share:default` for a review `niwa watch` started, `dispatch` first |
+| `grant` | each held authority with every source it came from: `dispatch` for `--grant`, `role:<name>` for a role, `root-share:workspace` for a review `niwa watch` started under a declared `[authority.root]` (a review recorded before the watch default can carry `root-share:default`), `dispatch` first |
 | `unknown_grant` | entries this niwa can't hold, same shape, never held |
-| `dispatch`, `dispatch_source` | whether the session may dispatch further, `allowed` or `withheld`, and where that came from: `flag` (`--no-dispatch`), `dispatcher`, `root-share`, or `unrecorded` for a record written before the key existed, which reads as `allowed` (see [Leaving out dispatching](#leaving-out-dispatching)). Resolving the share starts from a placeholder source, `built-in`, which the dispatcher, the root share or `--no-dispatch` always replaces before the record is written, so a record niwa writes never carries it. A hand-edited record or one another tool wrote can carry it: it's reported as `built-in`, and `dispatch` keeps its own `allowed` or `withheld` |
+| `dispatch`, `dispatch_source` | whether the session may dispatch further, `allowed` or `withheld`, and where that came from: `flag` (`--no-dispatch`), `dispatcher`, `root-share`, or `unrecorded` for a record written before the key existed, which reads as `allowed` (see [Leaving out dispatching](#leaving-out-dispatching)). A dispatch word this build doesn't know, such as a typo or one a later niwa writes, is read as withheld, refuses a dispatch and is reported as stored. Resolving the share starts from a placeholder source, `built-in`, which the dispatcher, the root share or `--no-dispatch` always replaces before the record is written, so a record niwa writes never carries it. A hand-edited record or one another tool wrote can carry it: it's reported as `built-in`, and `dispatch` keeps its own `allowed` or `withheld` |
 | `mcp_servers`, `mcp_servers_source` | the tool servers from `[mcp.servers]` the session holds, in name order, and where they came from: `flag` (`--mcp-server`), `dispatcher`, or `root-share`. A record written before the key existed has no `mcp_servers` and source `unrecorded`, and caps nothing (see [Narrowing the tool servers](#narrowing-the-tool-servers)) |
-| `root_share` | present only when the root share applied: `{"applied_by", "source", "level", "grant"}`, with `applied_by` `watch` or `dispatch`, `source` `workspace` (declared in `[authority.root]`) or `default` (the ceilings), and the root share's level and grant when the record was written |
+| `root_share` | present only when the root share applied: `{"applied_by", "source", "level", "grant"}`, with `applied_by` `watch` or `dispatch`, `source` `workspace` (declared in `[authority.root]`), `default` (the ceilings, for a parentless dispatch) or `watch-default` (level `strict` and no grant, for a review `niwa watch` launched with no `[authority.root]`), and the root share's level and grant when the record was written |
 
 A reader also reports `newer-version` as all five sources (`level_source`,
 `level_ceiling_source`, `grant_ceiling_source`, `dispatch_source` and
@@ -893,6 +943,22 @@ grant entry whose authority it doesn't know, or whose sources are all of
 kinds it doesn't know, under `unknown_grant`, and plain `show` prints it on a
 separate "not recognised by this niwa" line.
 
+A later niwa may also add a `dispatch` value. A `dispatch` word this niwa
+doesn't know, in the name shape (lowercase letters, digits and hyphens), reads
+as withheld rather than as malformed: the level, grant and
+every other field read as stored. `show --json` keeps the word as stored, and
+plain `show` and `niwa authority check` print it with how it reads:
+
+```text
+dispatch: delegated from dispatcher (not known to this niwa, read as withheld)
+```
+
+Such a share withholds dispatching: a dispatch from that session, or from the
+instance it's recorded for, is refused, and the refusal names the word (see
+[Leaving out dispatching](#leaving-out-dispatching)). The word can be a typo
+as easily as a later value, so it fails narrow. A `dispatch` word outside the
+name shape is still malformed.
+
 Only renaming a field or changing what one means moves the schema to a new
 version. A record written in a later schema version reads as holding no
 grant, not as malformed and not as no record: `show` prints
@@ -920,7 +986,9 @@ the workspace config, the overlay and the machine config as they are now:
 - An authority a review holds from the root share stays only while the
   root share's grant still names it: narrow `[authority.root]` and it's gone
   on the next `check`; widen it and nothing is added to a review already
-  running.
+  running. A review recorded before the watch default existed, holding the
+  ceilings under `root-share:default`, holds none of them now unless
+  `[authority.root]` grants them.
 - And only inside what the session's dispatcher holds now, resolved the same
   way, up the lineage. A child never holds more than its parent does today,
   whatever the parent held when it dispatched the child.

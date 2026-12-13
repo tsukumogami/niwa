@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -80,21 +81,36 @@ func keptByRule(w io.Writer, workspaceRoot string, u rollbackUnit) bool {
 		return keep("the workspace configuration can't be read: " + cfgErr.Error())
 	}
 
-	jobsDir, jobDir := "", ""
+	// The jobs root serves two reads. A session the caller names has its job
+	// directory judged with the instance, and a root that can't be resolved
+	// then keeps, as before. The session facts read it only to tell a deleted
+	// Claude Code session, so with no session named an unresolved root reads
+	// no session as deleted, which can only keep more.
+	jobsDir, jobDir, factsJobsDir := "", "", ""
+	if root, err := passJobsRoot(); err == nil {
+		factsJobsDir = root
+	} else if u.SessionID != "" {
+		return keep(jobsRootReason(err))
+	}
 	if u.SessionID != "" {
-		root, err := passJobsRoot()
-		if err != nil {
-			return keep(jobsRootReason(err))
-		}
-		jobsDir, jobDir = root, jobDirFor(root, u.SessionID)
+		jobsDir, jobDir = factsJobsDir, jobDirFor(factsJobsDir, u.SessionID)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), passDeadline)
 	defer cancel()
+	// One clock reading for the facts and the rule, as a pass takes one. The
+	// sessions are every dispatch mapping naming the instance, not only the
+	// session the caller holds, so every path finds the same sessions.
+	now := time.Now()
+	sessions, read := unitSessionFactsFunc(ctx, workspaceRoot, u.InstancePath, factsJobsDir, now)
+	if !read {
+		return keep("its sessions' facts could not be read")
+	}
 	env := newRemovalEnv(workspaceRoot, userHomeDir(), os.Getenv("PATH"))
 	defer env.Close()
 	policy := removalPolicy(cfg, env)
 	policy.JobsRoot = jobsDir
+	policy.Now = now
 	policy.Processes = listProcessesFunc(ctx, env)
 	policy.Processes.Attribute([]string{u.InstancePath}, nil)
 
@@ -104,12 +120,14 @@ func keptByRule(w io.Writer, workspaceRoot string, u rollbackUnit) bool {
 		Liveness:       u.Liveness,
 		LivenessReason: u.LivenessReason,
 		JobDir:         jobDir,
+		Sessions:       sessions,
 	}, policy)
 	if verdict.Kind == removal.Reap {
 		return false
 	}
-	first, _ := verdict.First()
-	reportKeptUnit(w, keptUnit{Name: name, Check: first})
+	for _, k := range keptUnitLines(name, verdict) {
+		reportKeptUnit(w, k)
+	}
 	return true
 }
 
