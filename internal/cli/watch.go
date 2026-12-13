@@ -682,6 +682,12 @@ var stopSessionFunc = realStopSession
 // network fetch. Production wires it to watch.FetchPRHead.
 var fetchPRHeadFunc = watch.FetchPRHead
 
+// fetchPRContextFunc is the seam over watch.FetchPRContext, the network half
+// of a review's prefetched PR context, so tests that drive
+// stageReview/continueReview against a fake GitHub needn't serve the PR's
+// metadata and diff. Production wires it to watch.FetchPRContext.
+var fetchPRContextFunc = watch.FetchPRContext
+
 // realStopSession stops a background review session by its short id (the id
 // `claude stop` accepts; the full UUID is rejected). The short id is charset-
 // validated before it becomes an argument -- defense in depth over the capture-
@@ -991,6 +997,14 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	if cloneURL == "" {
 		cloneURL = fmt.Sprintf("https://github.com/%s/%s.git", pr.Owner, pr.Repo)
 	}
+	// The PR's metadata and diff are read now, before anything is
+	// provisioned, so a GitHub failure fails the stage with nothing on disk
+	// and the PR unrecorded; a later pass tries again. They're written into
+	// the instance once the clone is in place.
+	prContext, err := fetchPRContextFunc(ctx, client, pr, head.SHA)
+	if err != nil {
+		return err
+	}
 
 	slug := sanitizeInstanceSlug(fmt.Sprintf("watch-%s-%s-%d", pr.Owner, pr.Repo, pr.Number))
 	namePrefix, err := dispatchNameSuffix(slug)
@@ -1076,6 +1090,12 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	if err := fetchPRHeadFunc(ctx, cloneURL, head.SHA, cloneDir, token); err != nil {
 		return fmt.Errorf("fetching PR head: %w", err)
 	}
+	// The PR's title, body and diff go into pr-context/ beside the clone, so
+	// a session with no network can read them. They're PR-author text, kept
+	// in files only and never in the prompt.
+	if err := watch.WritePRContext(instancePath, prContext); err != nil {
+		return err
+	}
 
 	// Resolve the out-of-instance-write posture for a sandboxed review. The
 	// operator-approval (ask) posture requires a trusted workspace and an instance
@@ -1102,7 +1122,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		return fmt.Errorf("recording the review instance's settings digest: %w", err)
 	}
 
-	prompt := watch.BuildReviewPrompt(pr, watch.DefaultCloneRelDir, watch.DefaultDraftRelPath)
+	prompt := watch.BuildReviewPrompt(pr, watch.DefaultCloneRelDir, watch.DefaultContextRelDir, watch.DefaultDraftRelPath)
 
 	// The review's reap key, minted here and kept in its staged record: a
 	// review session has no session mapping to recompute it from.

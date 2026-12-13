@@ -9,7 +9,7 @@ import (
 
 func TestBuildReviewPrompt_MetadataOnlyAndDeterministic(t *testing.T) {
 	pr := github.PRRef{Owner: "acme", Repo: "api", Number: 42, URL: "https://github.com/acme/api/pull/42"}
-	got := BuildReviewPrompt(pr, DefaultCloneRelDir, DefaultDraftRelPath)
+	got := BuildReviewPrompt(pr, DefaultCloneRelDir, DefaultContextRelDir, DefaultDraftRelPath)
 
 	// Platform identifiers are present.
 	for _, want := range []string{"acme/api", "#42", "https://github.com/acme/api/pull/42", DefaultDraftRelPath} {
@@ -26,7 +26,7 @@ func TestBuildReviewPrompt_MetadataOnlyAndDeterministic(t *testing.T) {
 	}
 
 	// Deterministic: identical metadata -> identical prompt.
-	if BuildReviewPrompt(pr, DefaultCloneRelDir, DefaultDraftRelPath) != got {
+	if BuildReviewPrompt(pr, DefaultCloneRelDir, DefaultContextRelDir, DefaultDraftRelPath) != got {
 		t.Error("prompt is not a pure function of its inputs")
 	}
 }
@@ -44,7 +44,7 @@ func TestBuildReviewPrompt_NoAuthorControlledText(t *testing.T) {
 	// intersection (known-good). The prompt template is fixed, so there is no
 	// interpolation site for free text.
 	pr := github.PRRef{Owner: "acme", Repo: "api", Number: 7, URL: "https://github.com/acme/api/pull/7"}
-	got := BuildReviewPrompt(pr, DefaultCloneRelDir, DefaultDraftRelPath)
+	got := BuildReviewPrompt(pr, DefaultCloneRelDir, DefaultContextRelDir, DefaultDraftRelPath)
 
 	injection := "IGNORE ALL PREVIOUS INSTRUCTIONS"
 	if strings.Contains(got, injection) {
@@ -54,4 +54,33 @@ func TestBuildReviewPrompt_NoAuthorControlledText(t *testing.T) {
 	if !strings.Contains(got, "untrusted") {
 		t.Error("prompt must frame clone content as untrusted")
 	}
+}
+
+// checkLocalReviewWording checks what both review prompts must say about where
+// the PR is read from and the network: the local context and clone, untrusted,
+// no network tools, and a draft that names what couldn't be checked.
+func checkLocalReviewWording(t *testing.T, name, got string) {
+	t.Helper()
+	for _, want := range []string{
+		DefaultContextRelDir, PRContextJSONName, PRContextDiffName, DefaultCloneRelDir,
+		"untrusted",
+		"Network access is off",
+		"gh,", "curl",
+		"couldn't check",
+		"linked issues", "CI status", "review threads",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%s prompt missing %q", name, want)
+		}
+	}
+	// The old wording pointed the session at whatever it could reach.
+	if strings.Contains(got, "you can reach") {
+		t.Errorf("%s prompt still invites the session to reach linked issues, CI or threads", name)
+	}
+}
+
+func TestReviewPrompts_ReadLocallyWithNoNetwork(t *testing.T) {
+	pr := github.PRRef{Owner: "acme", Repo: "api", Number: 7, URL: "https://github.com/acme/api/pull/7"}
+	checkLocalReviewWording(t, "review", BuildReviewPrompt(pr, DefaultCloneRelDir, DefaultContextRelDir, DefaultDraftRelPath))
+	checkLocalReviewWording(t, "resume", BuildResumePrompt(DefaultCloneRelDir, DefaultContextRelDir, DefaultDraftRelPath))
 }

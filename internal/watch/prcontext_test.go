@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 const (
@@ -188,6 +189,63 @@ func TestWritePRContext_ReplacesAndIsIdempotent(t *testing.T) {
 // TestWritePRContext_SymlinkNotFollowed: a session that replaces pr-context
 // with a link to a directory outside the instance doesn't get niwa to write
 // there; the link is removed and a real directory takes its place.
+// TestWritePRContext_RecordsManagedFiles shows the written files are recorded
+// in the instance state's managed files with the hash of their bytes, a
+// rewrite updates those entries in place, and an instance with no state is
+// written without a record.
+func TestWritePRContext_RecordsManagedFiles(t *testing.T) {
+	inst := t.TempDir()
+	if err := workspace.SaveState(inst, &workspace.InstanceState{SchemaVersion: workspace.SchemaVersion}); err != nil {
+		t.Fatalf("SaveState: %v", err)
+	}
+	check := func(c PRContext) {
+		t.Helper()
+		state, err := workspace.LoadState(inst)
+		if err != nil {
+			t.Fatalf("LoadState: %v", err)
+		}
+		for _, name := range []string{PRContextJSONName, PRContextDiffName} {
+			p := filepath.Join(inst, DefaultContextRelDir, name)
+			b, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatalf("reading %s: %v", name, err)
+			}
+			n := 0
+			for _, mf := range state.ManagedFiles {
+				if mf.Path == p {
+					n++
+					if mf.ContentHash != workspace.HashBytes(b) {
+						t.Errorf("%s recorded with a hash that isn't its bytes'", name)
+					}
+				}
+			}
+			if n != 1 {
+				t.Errorf("%s has %d managed entries, want 1", name, n)
+			}
+		}
+	}
+	c := PRContext{Owner: prcPR.Owner, Repo: prcPR.Repo, Number: prcPR.Number, URL: prcPR.URL, HeadSHA: prcHead,
+		Title: "title", Body: prcHostile, Diff: []byte("diff --git a/x b/x\n")}
+	if err := WritePRContext(inst, c); err != nil {
+		t.Fatalf("WritePRContext: %v", err)
+	}
+	check(c)
+	c.Diff = []byte("diff --git a/y b/y\n")
+	c.Title = "a new title"
+	if err := WritePRContext(inst, c); err != nil {
+		t.Fatalf("WritePRContext again: %v", err)
+	}
+	check(c)
+
+	bare := t.TempDir()
+	if err := WritePRContext(bare, c); err != nil {
+		t.Fatalf("WritePRContext with no instance state: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(bare, ".niwa")); !os.IsNotExist(err) {
+		t.Errorf("an instance with no state got a state written (stat err %v)", err)
+	}
+}
+
 func TestWritePRContext_SymlinkNotFollowed(t *testing.T) {
 	inst := t.TempDir()
 	outside := t.TempDir()

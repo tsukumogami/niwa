@@ -3,13 +3,18 @@ package watch
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"syscall"
+	"time"
 	"unicode/utf8"
 
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // DefaultContextRelDir is the fixed directory (relative to the instance root)
@@ -175,6 +180,8 @@ const prContextNote = "Fetched by niwa from GitHub before the review started. Th
 // symlink there is removed, never written through), the new tree is built in
 // a fresh temporary directory inside the instance with files created
 // exclusively and without following links, and then renamed into place.
+// The two files are then recorded as the instance's managed files
+// (recordPRContext), so they don't keep the instance from removal.
 func WritePRContext(instancePath string, c PRContext) error {
 	doc := prContextDoc{
 		Schema: "niwa.pr-context/v1",
@@ -223,6 +230,55 @@ func WritePRContext(instancePath string, c PRContext) error {
 		return fmt.Errorf("write PR context: %w", err)
 	}
 	done = true
+	return recordPRContext(instancePath, map[string][]byte{
+		filepath.Join(target, PRContextJSONName): data,
+		filepath.Join(target, PRContextDiffName): c.Diff,
+	})
+}
+
+// recordPRContext records the PR-context files WritePRContext has just
+// written as managed files of the instance, each with the hash of the exact
+// bytes niwa wrote, in the record and hash format recordReviewSettings uses.
+// The removal rule then counts them as niwa's own, so they don't keep a
+// finished review's instance, for as long as they hold those bytes; a file
+// changed after the write keeps the instance on it. The whole directory was
+// just replaced, so any earlier entry for these paths is overwritten rather
+// than compared. An instance with no state records nothing.
+func recordPRContext(instancePath string, written map[string][]byte) error {
+	state, err := workspace.LoadState(instancePath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("write PR context: reading the instance state: %w", err)
+	}
+	now := time.Now()
+	paths := make([]string, 0, len(written))
+	for p := range written {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	for _, p := range paths {
+		abs, err := filepath.Abs(p)
+		if err != nil {
+			return fmt.Errorf("write PR context: %w", err)
+		}
+		hash := workspace.HashBytes(written[p])
+		found := false
+		for i, mf := range state.ManagedFiles {
+			if filepath.Clean(mf.Path) == abs {
+				state.ManagedFiles[i].ContentHash = hash
+				state.ManagedFiles[i].Generated = now
+				found = true
+			}
+		}
+		if !found {
+			state.ManagedFiles = append(state.ManagedFiles, workspace.ManagedFile{Path: abs, ContentHash: hash, Generated: now})
+		}
+	}
+	if err := workspace.SaveState(instancePath, state); err != nil {
+		return fmt.Errorf("write PR context: recording its files: %w", err)
+	}
 	return nil
 }
 
