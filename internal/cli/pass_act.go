@@ -397,6 +397,10 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	}
 	releaseTomb()
 
+	// The instance's ledger vouches for records that are gone with it. The
+	// destroy removed it already; this covers a removal made another way.
+	_ = removal.NewLedgerStore(userHomeDir(), a.root).Remove(filepath.Base(t.InstancePath))
+
 	// The session is gone and so is its instance. The on-reap command runs
 	// now, for a mapped unit, given the instance's original path as the
 	// record of where it was. A failed run isn't a refusal: it has printed

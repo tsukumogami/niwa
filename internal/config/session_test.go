@@ -240,6 +240,7 @@ func TestSessionEnvListRefusals(t *testing.T) {
 		"unset":             "[session.dispatch_env]\nunset",
 		"on_reap env":       "[session.on_reap]\nenv",
 		"before_remove env": "[session.before_remove]\nenv",
+		"over env":          "[session.over]\nenv",
 	}
 	for listName, list := range lists {
 		for _, tc := range refused {
@@ -379,6 +380,65 @@ func TestBeforeRemoveTimeoutRefusals(t *testing.T) {
 				t.Errorf("the error does not name the key: %v", err)
 			}
 		})
+	}
+}
+
+// TestOverParse pins the authored shape of [session.over]: every key decodes,
+// an empty timeout reads as the default, and a workspace without the table
+// declares no command.
+func TestOverParse(t *testing.T) {
+	result, err := Parse([]byte(sessionConfigWith(`
+[session.over]
+command = 'exec over-check "$NIWA_REMOVE_PATH"'
+timeout = "5s"
+env = ["STORE_DIR"]
+`)))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(result.Warnings) != 0 {
+		t.Errorf("parsing reported %v; every documented key must decode", result.Warnings)
+	}
+	o := result.Config.Session.Over
+	if !o.Configured() || o.Command != `exec over-check "$NIWA_REMOVE_PATH"` || o.TimeoutDuration() != 5*time.Second {
+		t.Errorf("over = %+v (timeout %s)", o, o.TimeoutDuration())
+	}
+	if len(o.Env) != 1 || o.Env[0] != "STORE_DIR" {
+		t.Errorf("over env = %v", o.Env)
+	}
+	if got := (SessionOverConfig{}).TimeoutDuration(); got != 20*time.Second {
+		t.Errorf("default timeout = %s, want 20s", got)
+	}
+
+	none, err := Parse([]byte(sessionConfigWith("")))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if none.Config.Session.Over.Configured() {
+		t.Errorf("a workspace with no [session.over] declares a command: %+v", none.Config.Session.Over)
+	}
+}
+
+// TestOverRefusalsNameTheField: a refused env name or timeout in
+// [session.over] fails the load with that table's field named.
+func TestOverRefusalsNameTheField(t *testing.T) {
+	for _, name := range []string{"API_TOKEN", "NIWA_THING", "BAD-NAME"} {
+		_, err := Parse([]byte(sessionConfigWith(fmt.Sprintf("[session.over]\ncommand = \"true\"\nenv = [%q]\n", name))))
+		if err == nil {
+			t.Fatalf("env %q loaded without complaint", name)
+		}
+		if !strings.Contains(err.Error(), "session.over.env") {
+			t.Errorf("the error for %q does not name the field: %v", name, err)
+		}
+	}
+	for _, v := range []string{"soon", "10", "0s", "-1s"} {
+		_, err := Parse([]byte(sessionConfigWith(fmt.Sprintf("[session.over]\ncommand = \"true\"\ntimeout = %q\n", v))))
+		if err == nil {
+			t.Fatalf("timeout %q loaded without complaint", v)
+		}
+		if !strings.Contains(err.Error(), "session.over.timeout") {
+			t.Errorf("the error for timeout %q does not name the key: %v", v, err)
+		}
 	}
 }
 

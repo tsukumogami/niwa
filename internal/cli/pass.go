@@ -94,6 +94,10 @@ type passResult struct {
 	// SettingsInvalid is true when the workspace's removal settings are
 	// invalid: the pass printed its removed-nothing line and judged no unit.
 	SettingsInvalid bool
+	// Over is what the over question did for each stopped unit, in the
+	// order the pass took them. Only an acting pass with [session.over]
+	// configured asks.
+	Over []unitOver
 }
 
 // runPass is the one pass every removal niwa makes on its own runs through.
@@ -206,6 +210,26 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		a.setup(ctx, instances)
 	}
 	rand.Shuffle(len(targets), func(i, j int) { targets[i], targets[j] = targets[j], targets[i] })
+
+	// The over question, for an acting pass whose workspace configures
+	// [session.over]: every stopped unit with no valid mark is asked, at
+	// every pass, before the units are judged. It removes nothing.
+	if !verdictOnly && cfg != nil && cfg.Session.Over.Configured() {
+		stopped, err := selectStoppedUnits(workspaceRoot, jobsDir)
+		if err != nil {
+			return res, err
+		}
+		if len(stopped) > 0 {
+			instances := make([]string, 0, len(stopped))
+			for _, u := range stopped {
+				instances = append(instances, u.InstancePath)
+			}
+			a.setup(ctx, instances)
+			seam := newOverSeam(workspaceRoot, cfg.Session.Over, removal.NewLedgerStore(userHomeDir(), workspaceRoot), a.env)
+			seam.deadline, _ = ctx.Deadline()
+			res.Over = a.askStoppedUnits(seam, stopped)
+		}
+	}
 
 	// The pass's deadline bounds the commands it runs too: neither the gate
 	// nor the on-reap command gets more time than the pass has left. A
