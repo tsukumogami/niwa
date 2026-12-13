@@ -557,9 +557,14 @@ fresh unstick state, starts a new one. The rule reads both and the
   `DueKeepFacts` returns `Enabled: false` unless the marker's workspace
   due store's `ran.json`, which every completed due step rewrites,
   shows a due step ran within the last 24 hours. A host with no
-  schedule, or one whose due step stopped, keeps nothing and drops a
-  finished session on its first finished pass as on main. After the
-  window the marker drops as today.
+  schedule, or one whose due step stopped, keeps nothing past the two
+  exceptions below and drops a finished session as on main once they
+  end. While the `told` exception holds a session on an armed host
+  whose due step stopped, `DecideDue` can still wake it for a notice
+  left from before, and that wake's `told` entry renews the exception;
+  each identity is woken once (`told`), so this ends when those notices
+  are used, within the limits and the cap. After the window the marker
+  drops as today.
 - A `finished` or `gone` session with a `due-wake` act in flight or an
   owed `due-wake` `PendingWake` is kept whatever the stamp or job
   reading says, until that act drains (a `gone` one then drops as
@@ -2148,8 +2153,12 @@ holder's marker is kept only on an armed host while the runner still
 lists it, and for at most 90 days from its first finished pass under
 that marker, which no due wake resets. The one exception, on any host,
 is up to 24 hours more to finish an act already in flight or owed, or
-to copy a sent wake's `told` record, and no new wake starts in that
-time. A
+to copy a sent wake's `told` record. Past the cap no new wake starts in
+that time; before it, a notice left from before can still be woken once
+per identity, within the limits. A standing refusal that gives back its
+`acts` entry and counts no attempt (`policy-tightened`, for one) reruns
+the retask core and the owner ask about every 120 seconds while the
+marker stands, at most until the cap: cheap, but not free. A
 holder the removal rule reaps ends its coverage at `holder-gone`. That bounds both model spend and a steered session's
 ability to schedule its own later activity.
 
@@ -2254,7 +2263,9 @@ recommends denying agent writes to koto's session store, since a
 planted question on a review session needs neither arming nor the
 authority check. During an upgrade, an observer process still
 running the old binary rewrites the unstick state from its own struct,
-dropping `told` and the `in_flight_*` fields, and writes `host.json`
+dropping `told`, the `in_flight_*` fields, `due_kept_since` and
+`due_keep_origin` (so the next finished pass starts a fresh 90 days),
+and writes `host.json`
 without `host.lock`; the guide tells an operator to restart the
 observer after upgrading niwa, and until then a due wake can be lost or
 the host count can miss one act. That bound assumes one observer process
