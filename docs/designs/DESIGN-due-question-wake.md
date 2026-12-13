@@ -1172,7 +1172,10 @@ an empty `open` means none of the noticed questions is still open: the
 notices are removed, the line reads `leave` with `question-closed`, and
 nothing is woken; a noticed identity missing from `open` is closed and
 its notice is removed, and the rest go on. The hooks' re-checks
-(PreStop, PreDeliver) remove nothing: an empty `open` there refuses,
+(PreStop, PreDeliver) remove nothing: an empty `open` there refuses
+with reason `question-closed` (so the drained line reads `leave`
+`question-closed`, the row's meaning covering both "notices removed"
+at decision time and "notices kept until the next pass" at a hook),
 the notices stay, and the next pass removes them (through
 `finishPending` with `cant-tell` `wake-stale` for an owed wake, through
 the decision-time ask otherwise). A partly closed set at
@@ -1543,7 +1546,8 @@ func CheckLimits(now time.Time, in LimitInput) (DecisionReason, bool)
 // question-owner-unconfigured is leave and the answer-* words defer; the
 // notices are kept either way; Open: the open list, intersected with
 // notices). An empty intersection is leave question-closed from
-// applyOwner; DecideDue returns that and removes the session's notices.
+// applyOwner; DecideDue returns that (DecideDue is pure) and the watcher
+// removes the session's notices through RemoveDueNotices.
 // finishPending maps it to cant-tell wake-stale, drops the owed wake as
 // Issue 11 does, and removes the same notices through RemoveDueNotices,
 // as the fresh-decision path does.
