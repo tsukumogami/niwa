@@ -1054,6 +1054,10 @@ exists but can't be read or is malformed exits 1 with nothing on stdout. A
 watchdog stops any lookup after about two seconds, also with exit 1 and
 nothing on stdout. With `--json`, stdout carries only the document.
 
+For a record that exists, plain `show` ends with the permission mode the
+dispatch's worker was last launched with, read from its launch record (see
+`permission_mode` under [`niwa authority check`](#niwa-authority-check)).
+
 A dispatched session reads its own record by running `niwa authority show`
 with no selector, from the instance root, a repo inside it or a worktree of
 it, from its first command and after a resume.
@@ -1127,6 +1131,8 @@ session it's decided as `decide` decides it. The answer is one
     "github"
   ],
   "mcp_servers_source": "dispatcher",
+  "permission_mode": "bypassPermissions",
+  "permission_mode_source": "launch-record",
   "points": [
     {
       "point": "merge-pr",
@@ -1142,7 +1148,7 @@ session it's decided as `decide` decides it. The answer is one
 
 | State | Meaning | Carries |
 |-------|---------|---------|
-| `bound` | the dispatch's own session, with a usable record | `binding`, `dispatch_id`, `session`, `parent` when a dispatching session is linked (see [The dispatcher seat](#the-dispatcher-seat)), `grant`, `level`, `level_source`, `grant_ceiling_source`, `dispatch`, `dispatch_source`, `mcp_servers` (left out for a record that caps no server), `mcp_servers_source`, `points` |
+| `bound` | the dispatch's own session, with a usable record | `binding`, `dispatch_id`, `session`, `parent` when a dispatching session is linked (see [The dispatcher seat](#the-dispatcher-seat)), `grant`, `level`, `level_source`, `grant_ceiling_source`, `dispatch`, `dispatch_source`, `mcp_servers` (left out for a record that caps no server), `mcp_servers_source`, `permission_mode` (left out when no launch record was read), `permission_mode_source`, `points` |
 | `record-unusable` | the dispatch's own session, but its record is missing (`record-missing`), can't be read or used (`record-malformed`) or names another dispatch (`record-other-dispatch`) | `reason`, `dispatch_id`, `session`, an empty `grant`, `points` when `--point` was given |
 | `not-dispatched` | any other session: no mapping (`no-mapping`), a mapping dispatch didn't write (`hook-mapping`), or one for another instance (`other-instance`) | `reason`, `session`, an empty `grant`, `points` when `--point` was given |
 
@@ -1150,9 +1156,29 @@ session it's decided as `decide` decides it. The answer is one
 instance niwa resolved it to (the base name of its path). It echoes the
 request. It doesn't prove who is asking, and it isn't the author of anything.
 `level`, `level_source`, `grant_ceiling_source`, `dispatch`,
-`dispatch_source`, `mcp_servers`, `mcp_servers_source` and `parent` stay
-bound-only,
+`dispatch_source`, `mcp_servers`, `mcp_servers_source`, `permission_mode`,
+`permission_mode_source` and `parent` stay bound-only,
 so nothing reads a non-bound answer as if it came from a record.
+
+`permission_mode` is the permission mode the session's worker was last
+launched with: the mode `niwa dispatch` passed (from `--permission-mode`, the
+machine's `[global] dispatch_permission_mode`, or the instance's recorded
+posture), or the stricter one a `niwa resume` launched it with instead. niwa
+passes the mode on the agent's command line, so the settings files in the
+instance and the settings document the launch carries don't hold it, and a
+tool reading only those sees no `defaultMode`. Read the mode from here.
+`permission_mode_source` says where it came from:
+
+| Source | `permission_mode` |
+|--------|-------------------|
+| `launch-record` | the mode the dispatch's launch record (`.niwa-launch/<dispatch id>.json` under the workspace root) holds, or `none` when the launch passed no mode and the agent's own settings decide it |
+| `unrecorded` | left out: no launch record for the dispatch could be read, or it failed the checks `niwa resume` makes before acting on one (a real `0700` store and a `0600` file owned by you, not reached through a symlink), names another dispatch, or holds a mode the agent doesn't take. Read it as unknown, never as the agent's default mode |
+
+The mode is a launch fact, not a grant. It says how the agent asks before it
+runs a tool; what the session may settle is still its `grant`, `level` and
+`points`. Plain `check` and plain `show` print it as `permission mode: <mode>
+from <source>`, or `permission mode: unknown from unrecorded`. `show --json`
+prints the stored record, which doesn't hold the mode, so it isn't there.
 
 A session is bound when the instance's record names the dispatch that one of
 these ties the session to, checked in this order, and `binding` says which:
