@@ -267,12 +267,8 @@ func TestSessionFactReadersHaveOnlyKnownCallers(t *testing.T) {
 		t.Fatal(err)
 	}
 	uses := factReaderUsesIn(t, files)
-	for key := range factReaderUses {
-		for _, bypass := range []string{"destroy", "reset", "cleanup"} {
-			if strings.HasPrefix(key, bypass) {
-				t.Errorf("factReaderUses lists %s; %s must never read the facts that keep a unit", key, bypass)
-			}
-		}
+	for _, key := range bypassReaderEntries(factReaderUses) {
+		t.Errorf("factReaderUses lists %s; destroy, reset and cleanup must never read the facts that keep a unit", key)
 	}
 	for key := range uses {
 		if _, ok := factReaderUses[key]; !ok {
@@ -289,6 +285,48 @@ func TestSessionFactReadersHaveOnlyKnownCallers(t *testing.T) {
 // The guard sees a use wherever it sits: a stray caller of each reader, in a
 // function body, a method, a closure and a package-level value, is reported
 // with its file and function, and nothing on the allowlist covers it.
+// bypassReaderEntries returns the allowlist entries that would let destroy,
+// reset or cleanup read the facts: the file or the function names one of
+// them, in any case.
+func bypassReaderEntries(uses map[string]string) []string {
+	var found []string
+	for key := range uses {
+		parts := strings.SplitN(key, ":", 3)
+		if len(parts) != 3 {
+			found = append(found, key)
+			continue
+		}
+		file, fn := strings.ToLower(parts[0]), strings.ToLower(parts[1])
+		for _, bypass := range []string{"destroy", "reset", "cleanup"} {
+			if strings.HasPrefix(file, bypass) || strings.Contains(fn, bypass) {
+				found = append(found, key)
+				break
+			}
+		}
+	}
+	return found
+}
+
+func TestBypassReaderEntriesNamesTheFunctionNotOnlyTheFile(t *testing.T) {
+	uses := map[string]string{
+		"instance_remove.go:runDestroy:unitSessionFactsFunc": "",
+		"apply.go:resetStale:keptByRule":                     "",
+		"cleanup.go:runCleanup:sessionHold":                  "",
+		"main.go:CleanupAll:sessionModeFact":                 "",
+		"pass_act.go:takeUnit:unitSessionFactsFunc":          "",
+	}
+	got := map[string]bool{}
+	for _, k := range bypassReaderEntries(uses) {
+		got[k] = true
+	}
+	for k := range uses {
+		want := k != "pass_act.go:takeUnit:unitSessionFactsFunc"
+		if got[k] != want {
+			t.Errorf("bypassReaderEntries on %s: reported %v, want %v", k, got[k], want)
+		}
+	}
+}
+
 func TestSessionFactReadersGuardFindsAStrayCaller(t *testing.T) {
 	uses := factReaderUsesIn(t, []string{filepath.Join("testdata", "fact_reader_guard", "stray.go")})
 	stray := filepath.Join("testdata", "fact_reader_guard", "stray.go")
