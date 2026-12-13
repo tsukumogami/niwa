@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   niwa's observer decides what to do about a dispatched session standing on a
   dialog from a mode and a wait record only niwa keeps. Workflows record the
@@ -20,7 +20,7 @@ absorbed:
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-session-mode-in-koto](docs/briefs/BRIEF-session-mode-in-koto.md); carried in Absorbed Brief.
 
