@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   A session's mode lives in niwa and its questions to a person live in koto.
   An auto session standing on the dialog for a question to its owner gets
@@ -21,7 +21,7 @@ motivating_context: |
 
 ## Status
 
-Draft
+Accepted
 
 Framing for making a session's mode a fact koto keeps and niwa reads, and
 for niwa reading the questions a session has open to a person from koto.
