@@ -625,7 +625,11 @@ when it contains the identity as R5 defines it. The first four criteria are the 
   class it gone and attempt no wake, or, if it doesn't, any wake it
   attempts is refused with nothing sent; its host act is given back at
   the next pass, though until then it takes one of the host's hourly
-  act slots. Either
+  act slots. That holds for any standing refusal with nothing stopped
+  that isn't held for an hour: it repeats every pass, so twelve such
+  sessions keep the host at its act limit and refuse other wakes,
+  review wakes included, for those sessions' lives (90 days for a
+  finished holder) until the feature's off switch is set. Either
   way the session isn't woken, and its question stays open with its
   recipient until its job entry goes or the question closes.
 - **A reaped holder isn't woken.** niwa's removal rule keeps a unit for a

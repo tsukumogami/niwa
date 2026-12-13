@@ -2244,8 +2244,9 @@ refusal the session's life and the 90-day keep. The refusals the hold
 leaves out on purpose (`state-unknown` from a session-id mismatch,
 `unknown-target`, `invalid-record` and the other resolve words, as for
 an instance deleted by hand) are often transient, so they rerun on
-every observer pass: one owner ask and one resolve a pass, no host
-act, no model run, bounded by the session's life and, for a finished
+every observer pass: one owner ask and one resolve a pass (or a retask
+core start and its listing reads, for a `state-unknown` the core
+itself returns), no host act counted across passes, no model run, bounded by the session's life and, for a finished
 holder, the 90-day keep. The off switch ends a fresh decision's reruns
 at once, since `DueNotices` returns nothing; an owed due wake has no
 off-switch check in `finishPending` and runs to its 24-hour
