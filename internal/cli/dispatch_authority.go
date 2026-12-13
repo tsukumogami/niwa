@@ -579,7 +579,7 @@ func (c callerSession) atRoot(root string) callerSession {
 		case legacy == "":
 			c.RootReason = why
 		case mappingHasNoKey(root, legacy):
-			c.RootReason = fmt.Sprintf("the calling session %s was dispatched before the binding existed, so it carries no caller key and niwa can't verify it; restart the session under this niwa by dispatching it again, or run niwa dispatch from a terminal outside any agent session", legacy)
+			c.RootReason = legacySessionReason(root, legacy)
 		default:
 			_, reason := callerKeySession(root, "")
 			c.RootReason = reason + "; " + callerWayOut
@@ -597,6 +597,18 @@ func (c callerSession) atRoot(root string) callerSession {
 func mappingHasNoKey(root, sessionID string) bool {
 	m, err := workspace.ReadSessionMapping(root, sessionID)
 	return err == nil && m.CallerKeySHA256 == ""
+}
+
+// legacySessionReason says why sessionID, dispatched before the binding,
+// holds none at the root, and the ways out. Inside an instance the
+// instance's own record caps a dispatch, with no caller key involved, so
+// when its mapping names one the reason points there first.
+func legacySessionReason(root, sessionID string) string {
+	inside := ""
+	if m, err := workspace.ReadSessionMapping(root, sessionID); err == nil && m.InstancePath != "" && filepath.IsAbs(m.InstancePath) {
+		inside = fmt.Sprintf("run niwa dispatch from inside its instance %s, where that instance's record caps the child, ", m.InstancePath)
+	}
+	return fmt.Sprintf("the calling session %s was dispatched before the binding existed, so it carries no caller key and niwa can't verify it at the workspace root; %srestart the session under this niwa by dispatching it again, or run niwa dispatch from a terminal outside any agent session", sessionID, inside)
 }
 
 // verifiedCallerSession is the session a keyless caller's session record
@@ -619,6 +631,12 @@ func mappingHasNoKey(root, sessionID string) bool {
 // there's no id to compare; with no record id there's nothing to look up;
 // and a disagreement is reported before the mapping read, since either id
 // might have a mapping.
+//
+// A resumed session runs under a new id while its record keeps the first
+// one, and records the new one beside it, so a variable naming the record's
+// resume id agrees with the record. The mapping is still read under the
+// record's own id, the one dispatch wrote it for. Nothing here decides a
+// cap, so accepting the pair changes only which reason is printed.
 func verifiedCallerSession(root string, c callerSession) (id, reason string) {
 	switch {
 	case c.RecordElsewhere:
@@ -626,7 +644,7 @@ func verifiedCallerSession(root string, c callerSession) (id, reason string) {
 	case c.RecordID == "":
 		return "", fmt.Sprintf("this runs in an agent session (%s is set) but no session record under the agent's record root names the calling session, so niwa can't verify which session is calling; %s",
 			c.Marker, callerWayOut)
-	case c.Var != "" && c.Var != c.RecordID:
+	case c.Var != "" && c.Var != c.RecordID && !c.resumedAs(c.Var):
 		return "", fmt.Sprintf("%s names session %s but the calling session's own record names %s, so niwa can't tell which session is calling; %s",
 			c.varName, strconv.Quote(c.Var), c.RecordID, callerWayOut)
 	}
@@ -636,6 +654,13 @@ func verifiedCallerSession(root string, c callerSession) (id, reason string) {
 			c.RecordID, callerWayOut)
 	}
 	return c.RecordID, ""
+}
+
+// resumedAs reports whether the caller's own record says its session was
+// resumed under id: a valid session id other than the record's own.
+func (c callerSession) resumedAs(id string) bool {
+	return c.RecordResumeID != "" && c.RecordResumeID != c.RecordID &&
+		c.RecordResumeID == id && authority.ValidSessionID(id)
 }
 
 // instanceCap is the cap of the instance the dispatch runs from or names:
