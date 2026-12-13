@@ -45,8 +45,11 @@ type SessionConfig struct {
 	DispatchEnv  SessionDispatchEnvConfig  `toml:"dispatch_env,omitempty"`
 	OnReap       SessionOnReapConfig       `toml:"on_reap,omitempty"`
 	BeforeRemove SessionBeforeRemoveConfig `toml:"before_remove,omitempty"`
-	Removal      SessionRemovalConfig      `toml:"removal,omitempty"`
-	Admission    SessionAdmissionConfig    `toml:"admission,omitempty"`
+	// Answers is [session.answers.*]: commands the observer asks about a
+	// session it would get moving. See SessionAnswersConfig.
+	Answers   SessionAnswersConfig   `toml:"answers,omitempty"`
+	Removal   SessionRemovalConfig   `toml:"removal,omitempty"`
+	Admission SessionAdmissionConfig `toml:"admission,omitempty"`
 
 	// DispatchProfiles is [session.dispatch_profiles.<name>], keyed by the
 	// profile name. Like DispatchEnv it is read only when `niwa dispatch`
@@ -462,6 +465,72 @@ func (s SessionBeforeRemoveConfig) TimeoutDuration() time.Duration {
 	return DefaultBeforeRemoveTimeout
 }
 
+// DefaultAnswerTimeout bounds one answering run when its table sets no
+// timeout, and MaxAnswerTimeout is the most a table may set.
+const (
+	DefaultAnswerTimeout = 5 * time.Second
+	MaxAnswerTimeout     = 20 * time.Second
+)
+
+// DefaultAnswerPath is the PATH an answering command runs with when its table
+// sets none.
+const DefaultAnswerPath = "/usr/local/bin:/usr/bin:/bin"
+
+// SessionAnswersConfig is [session.answers]: one table per question the
+// observer asks about a session standing on a dialog that nothing else holds
+// back. Each is optional, and a question with no table is answered by niwa
+// alone. A table key is the question's name with _ for -.
+//
+// A command can only hold a session back, or drop a reason it gave itself; it
+// never gets a session moving that niwa would leave. The observer reads these
+// tables per pass, from this file only.
+type SessionAnswersConfig struct {
+	Mode          SessionAnswerCommand `toml:"mode,omitempty"`
+	LeaveStanding SessionAnswerCommand `toml:"leave_standing,omitempty"`
+	ReasonGone    SessionAnswerCommand `toml:"reason_gone,omitempty"`
+}
+
+// SessionAnswerCommand is one question's command. Command runs under sh -c
+// from the workspace root with the request on stdin and a fixed environment:
+// PATH (Path, or DefaultAnswerPath), HOME from the user database, each name
+// in Env that is set in niwa's environment, NIWA_ANSWER_CONTRACT,
+// NIWA_QUESTION, NIWA_SESSION_ID and NIWA_DISPATCH_ID. Timeout bounds one
+// run: DefaultAnswerTimeout when empty, at most MaxAnswerTimeout.
+type SessionAnswerCommand struct {
+	Command string   `toml:"command,omitempty"`
+	Timeout string   `toml:"timeout,omitempty"`
+	Path    string   `toml:"path,omitempty"`
+	Env     []string `toml:"env,omitempty"`
+}
+
+// Configured reports whether the table names a command.
+func (c SessionAnswerCommand) Configured() bool {
+	return strings.TrimSpace(c.Command) != ""
+}
+
+// TimeoutDuration returns the per-run timeout. The load refused a value that
+// doesn't parse, isn't positive or is over the maximum, so anything else reads
+// as the default.
+func (c SessionAnswerCommand) TimeoutDuration() time.Duration {
+	if d, err := time.ParseDuration(strings.TrimSpace(c.Timeout)); err == nil && d > 0 && d <= MaxAnswerTimeout {
+		return d
+	}
+	return DefaultAnswerTimeout
+}
+
+// PathValue is the PATH the command runs with.
+func (c SessionAnswerCommand) PathValue() string {
+	if p := strings.TrimSpace(c.Path); p != "" {
+		return p
+	}
+	return DefaultAnswerPath
+}
+
+// Any reports whether any question names a command.
+func (a SessionAnswersConfig) Any() bool {
+	return a.Mode.Configured() || a.LeaveStanding.Configured() || a.ReasonGone.Configured()
+}
+
 // ReapKeyEnv is the variable niwa sets to a session's reap key: the dispatch
 // id for a session niwa launched, the session id for one a SessionStart hook
 // provisioned an instance for.
@@ -712,6 +781,28 @@ func validateSessionDeclaration(s SessionConfig) error {
 	}
 	if err := checkTimeout("session.before_remove.timeout", s.BeforeRemove.Timeout); err != nil {
 		return err
+	}
+	for _, q := range []struct {
+		key string
+		cmd SessionAnswerCommand
+	}{
+		{"mode", s.Answers.Mode},
+		{"leave_standing", s.Answers.LeaveStanding},
+		{"reason_gone", s.Answers.ReasonGone},
+	} {
+		field := "session.answers." + q.key
+		if err := checkList(field+".env", q.cmd.Env); err != nil {
+			return err
+		}
+		if err := checkTimeout(field+".timeout", q.cmd.Timeout); err != nil {
+			return err
+		}
+		if d, err := time.ParseDuration(strings.TrimSpace(q.cmd.Timeout)); err == nil && d > MaxAnswerTimeout {
+			return fmt.Errorf("%s.timeout: %q is over the %s maximum", field, q.cmd.Timeout, MaxAnswerTimeout)
+		}
+		if strings.ContainsRune(q.cmd.Path, 0) {
+			return fmt.Errorf("%s.path: holds a NUL byte", field)
+		}
 	}
 	if err := validateSessionRemoval(s.Removal); err != nil {
 		return &RemovalSettingsError{Err: err}
