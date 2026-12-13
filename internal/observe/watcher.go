@@ -203,6 +203,9 @@ type Watcher struct {
 	armedBy ArmedBy
 	// alerts is each open wait's alert state, as the last send step left it.
 	alerts map[string]AlertState
+	// alertsLoaded says alerts was read from the alert store, which the
+	// first alerting pass does.
+	alertsLoaded bool
 }
 
 // disarmHost removes the armed marker for the watcher. It is a variable so a

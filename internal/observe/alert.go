@@ -2,6 +2,8 @@ package observe
 
 import (
 	"context"
+	"fmt"
+	"sort"
 	"time"
 )
 
@@ -9,6 +11,13 @@ import (
 // that a session the runner's listing shows waits on a permission prompt or
 // a question dialog. It only ever tells: an alert carries no link and no
 // action, and nothing here approves, answers or acts on a session.
+//
+// A wait is one session's stand on one prompt or dialog: its class and, for
+// a permission prompt whose pending call was read, the call's id. A wait
+// gets one first alert, a repeat at 15, 30 and 45 minutes from that alert
+// while it lasts, and one cleared message when it ends, sent only when its
+// first alert went out. Each open wait's state lives in the alert store
+// (alert_store.go), so a restarted watcher picks it up where it was.
 
 // Alert is one message for the route. Title and Body are already cleaned and
 // cut (alert_text.go); Kind says which message of a wait it is.
@@ -47,18 +56,27 @@ const (
 	AlertSendBudget = 10 * time.Second
 	// AlertSendMax is the most one send may take of what is left.
 	AlertSendMax = 5 * time.Second
+	// AlertRepeatEvery is the time between a wait's repeats, counted from its
+	// first accepted alert.
+	AlertRepeatEvery = 15 * time.Minute
+	// AlertRepeats is how many repeats a wait gets at most.
+	AlertRepeats = 3
 )
 
-// AlertState is what the watcher keeps about one session's open wait: its
-// identity (the class and, for a readable permission prompt, the pending
-// call's id) and the times and counts of what was accepted. It holds nothing
-// the session wrote.
+// AlertState is what the watcher keeps about one session's wait: its
+// identity, when its first alert was accepted, how many repeats were, and
+// whether a cleared message is owed. It holds nothing the session wrote.
 type AlertState struct {
+	Schema string `json:"schema"`
 	Class  Class  `json:"class"`
 	CallID string `json:"call_id,omitempty"`
 	// FirstAlert is when the route accepted the wait's first alert; zero
 	// while none was accepted.
 	FirstAlert time.Time `json:"first_alert,omitzero"`
+	Repeats    int       `json:"repeats,omitempty"`
+	// ClearOwed says the wait ended after its first alert went out, and the
+	// cleared message hasn't been accepted yet.
+	ClearOwed bool `json:"clear_owed,omitempty"`
 }
 
 // alertDue is one send the planner found due.
@@ -67,6 +85,8 @@ type alertDue struct {
 	kind    AlertKind
 	class   Class
 	callID  string
+	// repeats is the repeat count an accepted repeat moves the state to.
+	repeats int
 }
 
 // alertEntry is what the planner reads of one session in a pass.
@@ -81,38 +101,127 @@ func waitClass(class Class) bool {
 	return class == ClassPermissionPrompt || class == ClassQuestionDialog
 }
 
-// planAlerts works out the sends due at now from the pass's entries and the
-// kept state, and the state to keep. It is pure. A session on a wait class
-// with no state kept for that wait, or whose first alert wasn't accepted, is
-// owed a first alert.
+// sameWait reports whether a pass's reading continues the kept wait st: the
+// same class, and the same pending call unless either side couldn't read
+// the call's id.
+func sameWait(st AlertState, class Class, callID string) bool {
+	if st.Class != class {
+		return false
+	}
+	return st.CallID == "" || callID == "" || st.CallID == callID
+}
+
+// planAlerts works out the sends due at now from a pass whose listing was
+// readable, and the state to keep. It is pure.
+//
+// For each entry:
+//   - can't tell holds the wait as it is: it doesn't say the wait ended, and
+//     a repeat that falls due meanwhile waits for a pass that sees the wait;
+//   - a wait class continuing the kept wait owes a first alert until one is
+//     accepted, then a repeat once each AlertRepeatEvery has passed since it,
+//     at most AlertRepeats, and one repeat however many fell due at once;
+//   - a wait class that is a different wait (a new class, or a new pending
+//     call) starts a new wait in place of the kept one, with no cleared
+//     message for the one it replaces;
+//   - any other class ends the kept wait.
+//
+// A kept session the pass didn't read at all has ended its wait too. An
+// ended wait whose first alert went out owes a cleared message; one whose
+// didn't is dropped. Sends are ordered cleared, first, repeat.
 func planAlerts(entries []alertEntry, kept map[string]AlertState, now time.Time) ([]alertDue, map[string]AlertState) {
 	next := make(map[string]AlertState, len(kept))
 	for id, st := range kept {
 		next[id] = st
 	}
-	var due []alertDue
+	end := func(id string) {
+		st, ok := next[id]
+		switch {
+		case !ok || st.ClearOwed:
+		case st.FirstAlert.IsZero():
+			delete(next, id)
+		default:
+			st.ClearOwed = true
+			next[id] = st
+		}
+	}
+	seen := make(map[string]bool, len(entries))
+	var firsts, repeats []alertDue
 	for _, e := range entries {
-		if !waitClass(e.class) {
+		seen[e.session] = true
+		switch {
+		case e.class == ClassCantTell:
+			continue
+		case !waitClass(e.class):
+			end(e.session)
 			continue
 		}
 		st, ok := next[e.session]
-		if !ok || st.Class != e.class || st.CallID != e.callID {
-			st = AlertState{Class: e.class, CallID: e.callID}
-			next[e.session] = st
+		if !ok || st.ClearOwed || !sameWait(st, e.class, e.callID) {
+			st = AlertState{Schema: AlertStateSchema, Class: e.class, CallID: e.callID}
+		} else if st.CallID == "" {
+			st.CallID = e.callID
 		}
+		next[e.session] = st
+		d := alertDue{session: e.session, class: st.Class, callID: st.CallID}
 		if st.FirstAlert.IsZero() {
-			due = append(due, alertDue{session: e.session, kind: AlertFirst, class: e.class, callID: e.callID})
+			d.kind = AlertFirst
+			firsts = append(firsts, d)
+			continue
+		}
+		slots := int(now.Sub(st.FirstAlert) / AlertRepeatEvery)
+		if slots > AlertRepeats {
+			slots = AlertRepeats
+		}
+		if slots > st.Repeats {
+			d.kind, d.repeats = AlertRepeat, slots
+			repeats = append(repeats, d)
 		}
 	}
-	return due, next
+	for id := range kept {
+		if !seen[id] {
+			end(id)
+		}
+	}
+	var clears []alertDue
+	for id, st := range next {
+		if st.ClearOwed {
+			clears = append(clears, alertDue{session: id, kind: AlertCleared, class: st.Class, callID: st.CallID})
+		}
+	}
+	sort.Slice(clears, func(i, j int) bool { return clears[i].session < clears[j].session })
+	due := append(clears, firsts...)
+	return append(due, repeats...), next
+}
+
+// accept moves st for an accepted send d at now. It reports false when the
+// state is to be dropped.
+func accept(st AlertState, d alertDue, now time.Time) (AlertState, bool) {
+	switch d.kind {
+	case AlertFirst:
+		st.FirstAlert = now
+	case AlertRepeat:
+		st.Repeats = d.repeats
+	case AlertCleared:
+		return st, false
+	}
+	return st, true
 }
 
 // sendAlerts plans the pass's alerts and sends those due, under one
 // AlertSendBudget for all of them and at most AlertSendMax each. An accepted
-// send moves the kept state; one that isn't stays due for the next pass.
+// send moves the kept state; one that isn't stays due for the next pass. A
+// pass whose listing couldn't be read changes nothing: it can't tell a wait
+// that ended from one it didn't see. The store is written for what changed.
 func (w *Watcher) sendAlerts(ctx context.Context, entries []passEntry, readings []Reading, readable bool, now time.Time) {
 	if !readable {
 		return
+	}
+	if !w.alertsLoaded {
+		kept, bad := ReadAlertStates(w.cfg.Home)
+		for _, err := range bad {
+			w.reportFault("alert", "store", fmt.Sprintf("an alert state couldn't be read: %v", err))
+		}
+		w.alerts, w.alertsLoaded = kept, true
 	}
 	in := make([]alertEntry, len(entries))
 	byID := make(map[string]int, len(entries))
@@ -121,36 +230,57 @@ func (w *Watcher) sendAlerts(ctx context.Context, entries []passEntry, readings 
 		byID[e.m.SessionID] = i
 	}
 	due, next := planAlerts(in, w.alerts, now)
-	if len(due) == 0 {
-		w.alerts = next
-		return
+	if len(due) > 0 {
+		// The route says whether text goes out. A route that can't be read
+		// withholds it; its sends then come back credential-missing anyway.
+		route, err := ReadAlertRoute(w.cfg.Home)
+		withhold := err != nil || route.WithholdText
+		ctx, cancel := context.WithTimeout(ctx, AlertSendBudget)
+		defer cancel()
+		for _, d := range due {
+			if ctx.Err() != nil {
+				break
+			}
+			var e passEntry
+			if i, ok := byID[d.session]; ok {
+				e = entries[i]
+			}
+			a := alertText(d, e, w.cfg.Host, withhold)
+			sendCtx, cancelSend := context.WithTimeout(ctx, AlertSendMax)
+			fault := w.cfg.Send(sendCtx, a)
+			cancelSend()
+			if fault != FaultNone {
+				continue
+			}
+			if st, keep := accept(next[d.session], d, now); keep {
+				next[d.session] = st
+			} else {
+				delete(next, d.session)
+			}
+		}
 	}
-	// The route says whether text goes out. A route that can't be read
-	// withholds it; its sends then come back credential-missing anyway.
-	route, err := ReadAlertRoute(w.cfg.Home)
-	withhold := err != nil || route.WithholdText
-	ctx, cancel := context.WithTimeout(ctx, AlertSendBudget)
-	defer cancel()
-	for _, d := range due {
-		if ctx.Err() != nil {
-			break
-		}
-		var e passEntry
-		if i, ok := byID[d.session]; ok {
-			e = entries[i]
-		}
-		a := alertText(d, e, w.cfg.Host, withhold)
-		sendCtx, cancelSend := context.WithTimeout(ctx, AlertSendMax)
-		fault := w.cfg.Send(sendCtx, a)
-		cancelSend()
-		if fault != FaultNone {
+	w.storeAlerts(next)
+}
+
+// storeAlerts writes every state that changed from the kept one and removes
+// every one that went, then keeps next. A state that can't be written or
+// removed is reported once, and stays as the pass left it in memory.
+func (w *Watcher) storeAlerts(next map[string]AlertState) {
+	for id, st := range next {
+		if old, ok := w.alerts[id]; ok && old == st {
 			continue
 		}
-		st := next[d.session]
-		if d.kind == AlertFirst {
-			st.FirstAlert = now
+		if err := WriteAlertState(w.cfg.Home, id, st); err != nil {
+			w.reportFault("alert", "store", fmt.Sprintf("an alert state couldn't be written: %v", err))
 		}
-		next[d.session] = st
+	}
+	for id := range w.alerts {
+		if _, ok := next[id]; ok {
+			continue
+		}
+		if err := RemoveAlertState(w.cfg.Home, id); err != nil {
+			w.reportFault("alert", "store", fmt.Sprintf("an alert state couldn't be removed: %v", err))
+		}
 	}
 	w.alerts = next
 }

@@ -296,3 +296,7 @@ func TestArmedHostNeverDecidesForAnUndispatchedSession(t *testing.T) {
 		t.Errorf("decision lines with a route %v, without %v", withD, withoutD)
 	}
 }
+
+func alertPromptRowsFor(session, cwd string) []runner.Row {
+	return []runner.Row{alertPromptRow(session, cwd)}
+}

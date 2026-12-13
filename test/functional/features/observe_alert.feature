@@ -25,6 +25,22 @@ Feature: niwa observe alert: a session waiting on a person reaches the person
     And the session watcher's log records session "0a1e0a1e-0000-4000-8000-0000000000a2" with watched false
 
   @critical
+  Scenario: a restarted watcher sends no second first alert, and a wait that ends sends one cleared message
+    Given a clean niwa environment
+    And a fake claude for dispatch with session "0b5e0b5e-0000-4000-8000-0000000000b1"
+    And an ntfy stand-in is listening
+    And a session niwa didn't dispatch, "0a1e0a1e-0000-4000-8000-0000000000b2", waits on a question dialog in "/work/billing" asking "Merge the migration?"
+    When I set the alert route to the ntfy stand-in with "--withhold-text"
+    Then the exit code is 0
+    And the ntfy stand-in gets an alert containing "0a1e0a1e" and "question dialog"
+    When the session watcher is restarted by a niwa command and makes a pass
+    Then the ntfy stand-in has received exactly 1 alert
+    When the fake claude stops listing session "0a1e0a1e-0000-4000-8000-0000000000b2"
+    And the session watcher is restarted by a niwa command and makes a pass
+    Then the ntfy stand-in has received exactly 2 alerts
+    And the ntfy stand-in's last alert says the wait cleared
+
+  @critical
   Scenario: a route set without choosing whether to include the text is refused
     Given a clean niwa environment
     And an ntfy stand-in is listening

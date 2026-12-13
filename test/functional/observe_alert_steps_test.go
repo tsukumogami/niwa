@@ -26,6 +26,84 @@ func registerObserveAlertSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the alert route file is readable by its owner only$`, theAlertRouteFileIsPrivate)
 	ctx.Step(`^the output does not contain the ntfy stand-in's topic$`, theOutputDoesNotContainTheTopic)
 	ctx.Step(`^the session watcher's log records session "([^"]*)" with watched false$`, theLogRecordsUnwatched)
+	ctx.Step(`^the session watcher is restarted by a niwa command and makes a pass$`, theWatcherIsRestartedAndPasses)
+	ctx.Step(`^the ntfy stand-in has received exactly (\d+) alerts?$`, theNtfyStandInHasReceivedExactly)
+	ctx.Step(`^the fake claude stops listing session "([^"]*)"$`, theFakeClaudeStopsListing)
+	ctx.Step(`^the ntfy stand-in's last alert says the wait cleared$`, theLastAlertSaysCleared)
+}
+
+// theWatcherIsRestartedAndPasses kills the scenario's watcher, runs a niwa
+// command (which starts one, since the alert route needs it), and waits for
+// the new watcher's first pass and the sends after it.
+func theWatcherIsRestartedAndPasses(ctx context.Context) error {
+	s, _, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	if err := killSettledWatcher(s); err != nil {
+		return err
+	}
+	before, err := passesOnDisk(s)
+	if err != nil {
+		return err
+	}
+	if err := runNiwa(s, s.homeDir, "niwa observe log"); err != nil {
+		return err
+	}
+	if s.exitCode != 0 {
+		return fmt.Errorf("niwa observe log exited %d: %s", s.exitCode, s.stderr)
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		n, err := passesOnDisk(s)
+		if err != nil {
+			return err
+		}
+		if n > before {
+			break
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("no pass within thirty seconds of the restart")
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	// The sends follow the pass's record write; a local stand-in answers
+	// them in milliseconds.
+	time.Sleep(2 * time.Second)
+	return nil
+}
+
+func theNtfyStandInHasReceivedExactly(ctx context.Context, n int) error {
+	_, o, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	if got := o.ntfy.received(); len(got) != n {
+		return fmt.Errorf("the stand-in received %d alerts, want %d: %+v", len(got), n, got)
+	}
+	return nil
+}
+
+// theFakeClaudeStopsListing removes the session's job entry, so the next
+// listing doesn't show it.
+func theFakeClaudeStopsListing(ctx context.Context, sessionID string) error {
+	s, _, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	return os.RemoveAll(filepath.Join(s.homeDir, ".claude", "jobs", sessionID[:8]))
+}
+
+func theLastAlertSaysCleared(ctx context.Context) error {
+	_, o, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	got := o.ntfy.received()
+	if len(got) == 0 || !strings.Contains(got[len(got)-1].Body, "no longer waiting") {
+		return fmt.Errorf("the last alert isn't a cleared message: %+v", got)
+	}
+	return nil
 }
 
 func anNtfyStandInIsListening(ctx context.Context) error {
