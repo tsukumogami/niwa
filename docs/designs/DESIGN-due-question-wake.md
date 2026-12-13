@@ -2195,16 +2195,18 @@ until an hour after it (a future value holds nothing, so a clock set
 back or a forged value can't suppress wakes without end) `DecideDue`
 and `finishPending` write that reason again without starting an act
 or asking the owner. A forged hold suppresses that session's due wakes
-for at most an hour at a time, as a forged `told` suppresses one. A
-hook refusal (PreStop or PreDeliver) and a review wake's standing
-refusal have no hold: they rerun on each pass while the condition
-lasts, at the cost of one owner ask and one retask start per pass,
-counting no host act, the same order as the unarmed-host owner ask
-above. A `gone` session's uncopied `told` is not kept, so a wake
-drained just before the session reads gone can repeat after a same-id
-resume; the PRD names that case too. So a
-standing refusal reruns the retask core and the owner ask at most once
-an hour for as long as the session lives, live or finished. A
+for at most an hour at a time, as a forged `told` suppresses one. So a
+held refusal (`policy-tightened` or `options-drift`) reruns the retask
+core and the owner ask at most once an hour for as long as the session
+lives, live or finished. A hook refusal (PreStop or PreDeliver) has no
+hold: it reruns on each observer pass while the condition lasts, at
+the cost of one owner ask and one retask start per pass, counting no
+host act, the same order as the unarmed-host owner ask below. A review
+wake's standing refusal has no hold either: it costs one deferral read
+and one retask core start per scheduled pass, with no owner ask, since
+review wakes never ask the owner. A `gone` session's uncopied `told` is
+not kept, so a wake drained just before the session reads gone can
+repeat after a same-id resume; the PRD names that case too. A
 holder the removal rule reaps ends its coverage at `holder-gone`. That bounds both model spend and a steered session's
 ability to schedule its own later activity.
 
@@ -2300,7 +2302,11 @@ which needs no arming and no authority check, any agent that can write
 koto sessions under `anchor-<review sid>` (those ids are readable under
 `<root>/.niwa/watch/`) can start up to 6 review turns a day that read
 its text; a planted question also sets `holds_due` and so keeps a
-finished autonomous worker's marker on an armed host while the runner
+finished worker's marker, at any authority level (`Keep` doesn't read
+`observe-due-wake`, so the drop loop makes no authority read per
+marker; a supervised, strict or unbound holder is kept and never
+woken, each pass writing `leave no-authority`, which costs a marker
+and a line a pass and no wake), on an armed host while the runner
 keeps listing the job, since the stamp is rewritten on every pass and a
 merged or tag condition has no horizon for a holder that is present,
 but never past 90 days from its first finished pass under that marker
