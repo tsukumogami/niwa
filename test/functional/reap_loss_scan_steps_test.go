@@ -557,6 +557,8 @@ type verdictsDocument struct {
 			Check    string   `json:"check"`
 			Paths    []string `json:"paths"`
 			Evidence string   `json:"evidence"`
+			Review   string   `json:"review"`
+			Due      bool     `json:"due"`
 		} `json:"checks"`
 		Paths []struct {
 			Path   string `json:"path"`
