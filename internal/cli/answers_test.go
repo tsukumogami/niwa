@@ -484,6 +484,37 @@ func TestAnswerGateKeptHold(t *testing.T) {
 	})
 }
 
+// TestAnswerGateMode is step 4: mode is asked first; interactive holds the
+// session with workspace-held and asks nothing else, and auto lets the other
+// questions run.
+func TestAnswerGateMode(t *testing.T) {
+	f := newAnswerFixture(t, "")
+	cmd := f.script(t, "word.sh", wordScript)
+	f.writeConfig(t, answersTable("mode", cmd)+answersTable("leave_standing", cmd))
+	f.setWord(t, "mode", "interactive")
+	f.setWord(t, "leave-standing", "go")
+	wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "workspace-held", "question": "mode", "command": cmd, "detail": "answered interactive", "answers": "[mode=interactive]"})
+	if got := f.asked(t); fmt.Sprint(got) != "[mode]" {
+		t.Errorf("asked %v, want mode alone", got)
+	}
+	if st := f.state(t); st.AnswerHold != nil {
+		t.Errorf("interactive recorded a hold: %+v", st.AnswerHold)
+	}
+
+	f.setWord(t, "mode", "auto")
+	wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[mode=auto leave-standing=go]"})
+	if got := f.asked(t); fmt.Sprint(got) != "[mode leave-standing]" {
+		t.Errorf("asked %v, want mode then leave-standing", got)
+	}
+
+	// niwa's own interactive row comes first: the command isn't asked.
+	f.facts.Mode.Value = observe.ModeInteractive
+	wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "interactive"}, "answers", "question")
+	if got := f.asked(t); len(got) != 0 {
+		t.Errorf("asked %v about a session niwa leaves", got)
+	}
+}
+
 // assertChildGone fails when the pid recorded in path is still a live
 // process: the timeout's kill must take the command's whole process group.
 func assertChildGone(t *testing.T, path string) {
