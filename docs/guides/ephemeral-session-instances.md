@@ -419,8 +419,8 @@ The same keeps apply to the cleanup after a failed `niwa dispatch` and to a
 runs out of time keeps the unit with `its sessions' facts could not be
 read`. `niwa reap --verdict-only` shows each keep without removing anything.
 
-`niwa destroy` and `niwa reset` ignore these keeps. They are a person's
-direct request, and they remove or reset the instance whatever its
+`niwa destroy`, `niwa cleanup` and `niwa reset` ignore these keeps. Each is
+a person's direct request, and removes or resets the instance whatever its
 sessions' facts say. To let the reap take a unit kept for a wait record,
 clear the record with `niwa wait clear --session <id>`. A unit kept for its
 mode goes once the session's mode changes or the session is deleted.

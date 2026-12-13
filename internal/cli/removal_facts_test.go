@@ -267,6 +267,13 @@ func TestSessionFactReadersHaveOnlyKnownCallers(t *testing.T) {
 		t.Fatal(err)
 	}
 	uses := factReaderUsesIn(t, files)
+	for key := range factReaderUses {
+		for _, bypass := range []string{"destroy", "reset", "cleanup"} {
+			if strings.HasPrefix(key, bypass) {
+				t.Errorf("factReaderUses lists %s; %s must never read the facts that keep a unit", key, bypass)
+			}
+		}
+	}
 	for key := range uses {
 		if _, ok := factReaderUses[key]; !ok {
 			t.Errorf("%s uses %s, which reads the session facts that keep a unit, and isn't on factReaderUses; destroy and reset must never read them", key[:strings.LastIndex(key, ":")], key[strings.LastIndex(key, ":")+1:])

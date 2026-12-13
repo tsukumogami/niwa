@@ -16,10 +16,7 @@ import (
 // keeps are the lines a pass prints for the facts they describe, so the
 // guide can't drift from the keep wording.
 func TestGuideKeptLinesMatchThePass(t *testing.T) {
-	guide, err := os.ReadFile(filepath.Join("..", "..", "docs", "guides", "ephemeral-session-instances.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	guide := guideKeepsSection(t)
 	const id = "0a000000-0000-4000-8000-00000000000a"
 	set := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
 	cases := []struct {
@@ -41,11 +38,55 @@ func TestGuideKeptLinesMatchThePass(t *testing.T) {
 		}
 		var line bytes.Buffer
 		reportKeptUnit(&line, keptUnit{Name: u.Name, Check: v.Checks[0]})
-		if !strings.Contains(string(guide), line.String()) {
-			t.Errorf("%s: the guide doesn't show the line a pass prints:\n%s", c.name, line.String())
+		if !strings.Contains(guide, line.String()) {
+			t.Errorf("%s: the guide's keeps section doesn't show the line a pass prints:\n%s", c.name, line.String())
 		}
 	}
-	if !strings.Contains(string(guide), "niwa wait clear --session <id>") {
-		t.Error("the guide doesn't name niwa wait clear --session <id>")
+}
+
+// The keeps section states each point the plan asks of it, in words a reader
+// can hold the code to, and the command it names to let a waiting unit go is
+// one the binary accepts.
+func TestGuideKeepsSectionStatesWhatDoesNotKeep(t *testing.T) {
+	guide := guideKeepsSection(t)
+	for _, anchor := range []string{
+		"A session with no recorded mode (`not-recorded`) isn't\n  kept for its mode.",
+		"A mode record or wait record that's there\n  but can't be read keeps the unit.",
+		"- A deleted Claude Code session's facts.",
+		"A Codex session is never read as\n  deleted",
+		"- A session the session watcher flags `waiting_on_person`",
+		"- The session watcher's own marker for a session.",
+		"`niwa destroy`, `niwa cleanup` and `niwa reset` ignore these keeps.",
+		"niwa wait clear --session <id>",
+	} {
+		if !strings.Contains(guide, anchor) {
+			t.Errorf("the guide's keeps section doesn't say %q", anchor)
+		}
 	}
+	if newWaitClearCmd().Flags().Lookup(waitSessionFlag) == nil || waitSessionFlag != "session" {
+		t.Errorf("niwa wait clear has no --session flag, which the guide names")
+	}
+}
+
+// guideKeepsSection is the guide's "What a session in use keeps" section, up
+// to the next heading of the same or a higher level.
+func guideKeepsSection(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", "docs", "guides", "ephemeral-session-instances.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const heading = "\n### What a session in use keeps\n"
+	s := string(b)
+	i := strings.Index(s, heading)
+	if i < 0 {
+		t.Fatalf("the guide has no %q section", strings.TrimSpace(heading))
+	}
+	s = s[i+len(heading):]
+	for _, next := range []string{"\n### ", "\n## ", "\n# "} {
+		if j := strings.Index(s, next); j >= 0 {
+			s = s[:j]
+		}
+	}
+	return s
 }
