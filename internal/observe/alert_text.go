@@ -43,9 +43,9 @@ var (
 	secretFlag = regexp.MustCompile(`(--?` + secretName + `)(\s+|=)` + secretValue)
 	// secretAssign is a NAME=value pair whose name marks it a secret.
 	secretAssign = regexp.MustCompile(`(` + secretName + `)=` + secretValue)
-	// authHeader is an Authorization header's value, to the end of the line
-	// or the quote that closes it.
-	authHeader = regexp.MustCompile(`(?i)(authorization:\s*)[^\n"']*`)
+	// authHeader is an Authorization header's value: its scheme, when it
+	// names a common one, and the credential after it.
+	authHeader = regexp.MustCompile(`(?i)(authorization:\s*)(?:(?:bearer|basic|token|digest)\s+)?[^\s"']+`)
 	// longRun is any unbroken run of 32 or more characters a key or token is
 	// made of.
 	longRun = regexp.MustCompile(`[A-Za-z0-9\-_+/=]{32,}`)
@@ -61,9 +61,9 @@ func cleanText(s string) string {
 	s = escapeSeq.ReplaceAllString(s, "")
 	s = strings.Map(func(r rune) rune {
 		switch {
-		case r == '\n' || r == '\r' || r == '\t':
+		case r == '\n', r == '\r', r == '\t', r == '\u2028', r == '\u2029':
 			return ' '
-		case unicode.IsControl(r), r == ' ', r == ' ':
+		case unicode.IsControl(r), unicode.Is(unicode.Cf, r):
 			return -1
 		}
 		return r

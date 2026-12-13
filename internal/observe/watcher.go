@@ -1057,7 +1057,7 @@ func (w *Watcher) entryTranscriptPath(e passEntry) (string, error) {
 	if e.watched {
 		return w.transcriptPath(e.m)
 	}
-	if e.cwd == "" {
+	if e.cwd == "" || !filepath.IsAbs(e.cwd) || filepath.Clean(e.cwd) != e.cwd {
 		return "", errors.New("its listing row gives no usable working directory")
 	}
 	path := ""
