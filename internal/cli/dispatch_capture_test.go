@@ -299,8 +299,20 @@ func TestRecordStoreRoot(t *testing.T) {
 		t.Errorf("root under home = %q, want %q", got, want)
 	}
 	// A store with no environment override ignores one that happens to be set.
-	if got, want := recordStoreRoot(claude, "/home/dev", func(string) string { return "/elsewhere" }), filepath.Join("/home/dev", ".claude", "jobs"); got != want {
+	plain := claude
+	plain.HomeEnv = ""
+	if got, want := recordStoreRoot(plain, "/home/dev", func(string) string { return "/elsewhere" }), filepath.Join("/home/dev", ".claude", "jobs"); got != want {
 		t.Errorf("root with an irrelevant override = %q, want %q", got, want)
+	}
+	// Claude's store declares CLAUDE_CONFIG_DIR (niwa#791), where Claude Code
+	// keeps its jobs when the variable is set.
+	if got, want := recordStoreRoot(claude, "/home/dev", func(name string) string {
+		if name == "CLAUDE_CONFIG_DIR" {
+			return "/elsewhere"
+		}
+		return ""
+	}), filepath.Join("/elsewhere", "jobs"); got != want {
+		t.Errorf("claude root under CLAUDE_CONFIG_DIR = %q, want %q", got, want)
 	}
 	// A store that declares an override honors it, keeping everything below the
 	// agent's own directory.

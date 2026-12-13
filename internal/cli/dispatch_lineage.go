@@ -214,6 +214,19 @@ type callerSession struct {
 
 	varName    string // the spec's session variable, for the stripped reason
 	recordName string // the spec's record variable, for the unverified reason
+
+	// Key is NIWA_CALLER_KEY's raw value, "" when it is unset.
+	Key string
+	// RootAgent, KeySession and RootReason are set by atRoot, for a dispatch
+	// outside every instance. RootAgent says the caller runs in an agent
+	// session: an agent variable or a caller key is set, or an ancestor is
+	// an agent process (or the ancestors can't be read). KeySession is the
+	// session its caller key identifies, "" when none does, and RootReason
+	// then says why it holds none.
+	RootAgent  bool
+	KeySession string
+	RootReason string
+	rooted     bool // atRoot has run
 }
 
 // callerLaunchSpec is the launch spec that describes the calling session:
@@ -249,7 +262,7 @@ func callerLaunchSpec(child agentplan.LaunchSpec, getenv func(string) string) ag
 // both are decided from what is here.
 func readCallerSession(spec agentplan.LaunchSpec, getenv func(string) string) callerSession {
 	l := spec.Lineage
-	c := callerSession{Var: parentSessionVar(spec, getenv), varName: l.ParentSessionEnv, recordName: l.SessionRecordEnv}
+	c := callerSession{Var: parentSessionVar(spec, getenv), varName: l.ParentSessionEnv, recordName: l.SessionRecordEnv, Key: getenv(config.CallerKeyEnv)}
 	if l.SessionRecordEnv != "" {
 		if dir := getenv(l.SessionRecordEnv); dir != "" {
 			c.Marker = l.SessionRecordEnv
@@ -438,6 +451,10 @@ func briefDigest(content []byte) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
+// briefBeforeOpen runs between readBriefFile's checks and its open. It does
+// nothing; tests replace it to swap the file in that window.
+var briefBeforeOpen = func(resolved string) {}
+
 // readBriefFile reads a --brief file. It must resolve, symlinks followed, to a
 // regular file inside the workspace root of at most maxLineageFileBytes: the
 // digest of whatever it reads leaves the machine on the worker's telemetry, so
@@ -460,9 +477,12 @@ func readBriefFile(path, workspaceRoot string) ([]byte, error) {
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return nil, fmt.Errorf("--brief %s: the file must be inside the workspace", path)
 	}
-	// Stat before opening, so a FIFO is refused rather than blocking the
-	// open; then check the opened handle again and read through a limit, so
-	// a file swapped or grown after the first check can't slip past either.
+	// Stat before opening, so a FIFO is refused early. The open neither
+	// follows a symlink nor blocks on a FIFO, so a symlink swapped in after
+	// the path was resolved fails the open instead of being followed out of
+	// the workspace. The opened handle must then be the very file that was
+	// checked, a regular file, and it is read through a limit, so a file
+	// swapped or grown after the first check can't slip past either.
 	info, err := os.Stat(resolved)
 	if err != nil {
 		return nil, fmt.Errorf("--brief %s: %w", path, err)
@@ -470,16 +490,21 @@ func readBriefFile(path, workspaceRoot string) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("--brief %s: not a regular file", path)
 	}
-	f, err := os.Open(resolved)
+	briefBeforeOpen(resolved)
+	f, err := os.OpenFile(resolved, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, fmt.Errorf("--brief %s: %w", path, err)
 	}
 	defer f.Close()
-	if info, err = f.Stat(); err != nil {
+	opened, err := f.Stat()
+	if err != nil {
 		return nil, fmt.Errorf("--brief %s: %w", path, err)
 	}
-	if !info.Mode().IsRegular() {
+	if !opened.Mode().IsRegular() {
 		return nil, fmt.Errorf("--brief %s: not a regular file", path)
+	}
+	if !os.SameFile(info, opened) {
+		return nil, fmt.Errorf("--brief %s: the file changed while it was being read", path)
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxLineageFileBytes+1))
 	if err != nil {
@@ -492,23 +517,38 @@ func readBriefFile(path, workspaceRoot string) ([]byte, error) {
 }
 
 // errInheritedAttributes is returned when an inherited value can't be carried
-// safely. Its message names the source and quotes nothing: the value is the
-// developer's own configuration and may hold anything.
-type errInheritedAttributes struct{ source string }
+// safely. Its message names the source and the reason, points to the guide's
+// section on what to do, and quotes nothing: the value is the developer's own
+// configuration and may hold anything.
+type errInheritedAttributes struct{ source, reason string }
+
+// The reasons an inherited value can't be carried. The guide quotes the
+// warning these make, so a change here is a change to it too.
+const (
+	reasonUnreadable    = "the file can't be read"
+	reasonNotRegular    = "the file isn't a regular file"
+	reasonTooLarge      = "the file is larger than 1 MiB"
+	reasonInvalidJSON   = "the file isn't valid JSON"
+	reasonNotString     = "its env.OTEL_RESOURCE_ATTRIBUTES isn't a string"
+	reasonRejectedEntry = "it has an entry the attribute parser rejects"
+)
+
+// lineageGuideWarnings is where the guide says what to do about a warning.
+const lineageGuideWarnings = "docs/guides/dispatch-lineage.md#when-you-see-a-warning"
 
 func (e errInheritedAttributes) Error() string {
-	return fmt.Sprintf("the resource attributes in %s aren't a list niwa can carry; leaving the worker's attributes as they are", e.source)
+	return fmt.Sprintf("the resource attributes in %s can't be carried: %s; leaving the worker's attributes as they are, with no lineage (see %s)", e.source, e.reason, lineageGuideWarnings)
 }
 
 // userSettingsAttributes returns OTEL_RESOURCE_ATTRIBUTES from the env block of
-// the agent's user settings file (located by its launch spec's Lineage), and whether the file set it. Only the env
-// object is decoded, and only that one key is used. A missing file, or a file
-// without the key, is not an error: it contributes nothing. A file that isn't a
-// regular file under the size cap holding valid JSON, or a key that isn't a
-// string, is errInheritedAttributes.
-func userSettingsAttributes(spec agentplan.LaunchSpec, home string, getenv func(string) string) (string, bool, error) {
+// the agent's user settings file, located by its launch spec's Lineage. Only
+// the env object is decoded, and only that one key is used. A missing file, or
+// a file without the key, is not an error: it contributes "". A file that isn't
+// a regular file under the size cap holding valid JSON, or a key that isn't a
+// string, is errInheritedAttributes with the reason.
+func userSettingsAttributes(spec agentplan.LaunchSpec, home string, getenv func(string) string) (string, error) {
 	if spec.Lineage.SettingsFile == "" {
-		return "", false, nil
+		return "", nil
 	}
 	dir := ""
 	if spec.Lineage.SettingsHomeEnv != "" {
@@ -516,39 +556,45 @@ func userSettingsAttributes(spec agentplan.LaunchSpec, home string, getenv func(
 	}
 	if dir == "" {
 		if home == "" || len(spec.Lineage.SettingsHomePath) == 0 {
-			return "", false, nil
+			return "", nil
 		}
 		dir = filepath.Join(append([]string{home}, spec.Lineage.SettingsHomePath...)...)
 	}
 	path := filepath.Join(dir, spec.Lineage.SettingsFile)
-	source := "the user settings file"
+	refuse := func(reason string) (string, error) {
+		return "", errInheritedAttributes{source: "the user settings file", reason: reason}
+	}
 
 	info, err := os.Stat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return "", false, nil
-	}
-	if err != nil || !info.Mode().IsRegular() || info.Size() > maxLineageFileBytes {
-		return "", false, errInheritedAttributes{source}
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return "", nil
+	case err != nil:
+		return refuse(reasonUnreadable)
+	case !info.Mode().IsRegular():
+		return refuse(reasonNotRegular)
+	case info.Size() > maxLineageFileBytes:
+		return refuse(reasonTooLarge)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return "", false, errInheritedAttributes{source}
+		return refuse(reasonUnreadable)
 	}
 	var doc struct {
 		Env map[string]json.RawMessage `json:"env"`
 	}
 	if err := json.Unmarshal(data, &doc); err != nil {
-		return "", false, errInheritedAttributes{source}
+		return refuse(reasonInvalidJSON)
 	}
 	raw, ok := doc.Env["OTEL_RESOURCE_ATTRIBUTES"]
 	if !ok {
-		return "", false, nil
+		return "", nil
 	}
 	var value string
 	if err := json.Unmarshal(raw, &value); err != nil {
-		return "", false, errInheritedAttributes{source}
+		return refuse(reasonNotString)
 	}
-	return value, true, nil
+	return value, nil
 }
 
 // attributeEntry is one inherited `key=value` entry: its key, and the entry
@@ -571,7 +617,7 @@ func splitInheritedAttributes(value, source string) ([]attributeEntry, error) {
 		key, val, found := strings.Cut(raw, "=")
 		if !found || key == "" || strings.Contains(val, "=") || len(key) > 255 || len(val) > 255 ||
 			!attributeParserSafe(key) || !attributeParserSafe(val) {
-			return nil, errInheritedAttributes{source}
+			return nil, errInheritedAttributes{source: source, reason: reasonRejectedEntry}
 		}
 		out = append(out, attributeEntry{key: key, raw: raw})
 	}
@@ -592,10 +638,12 @@ func attributeParserSafe(s string) bool {
 
 // composeResourceAttributes builds the one value the worker gets: the entries
 // from the user settings value in their order, then each entry from niwa's own
-// environment whose key the settings value doesn't hold (user settings are
-// where the owning layer writes, so they win a conflict), with every entry in
-// niwa's namespace removed from both, then niwa's own entries. Inherited
-// entries are carried byte for byte.
+// environment whose key the settings value doesn't hold, with every entry in
+// niwa's namespace removed from both, then niwa's own entries. The settings
+// value wins a conflict because the settings file is where the developer
+// configures the agent on purpose, while the dispatching environment is
+// whatever shell happened to run niwa. Inherited entries are carried byte for
+// byte.
 //
 // It returns "" when there is nothing to send, and errInheritedAttributes when
 // an inherited value can't be carried; the caller then sends nothing at all,
@@ -635,7 +683,7 @@ func composeResourceAttributes(settingsValue, envValue string, own []string) (st
 // worker keeps exactly the attributes it would have had without niwa.
 func composeDispatchLineage(warn io.Writer, spec agentplan.LaunchSpec, in lineageInputs) string {
 	own := lineageEntries(in, warn)
-	settingsValue, _, err := userSettingsAttributes(spec, userHomeDir(), os.Getenv)
+	settingsValue, err := userSettingsAttributes(spec, userHomeDir(), os.Getenv)
 	if err == nil {
 		var value string
 		value, err = composeResourceAttributes(settingsValue, os.Getenv("OTEL_RESOURCE_ATTRIBUTES"), own)

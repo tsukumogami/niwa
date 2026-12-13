@@ -30,7 +30,13 @@ one: with no `--skill` there is no requested skill, and the parent is never
 inferred from the process tree.
 
 Every value must match `^[A-Za-z0-9._:/@-]{1,128}$`. A value that doesn't is
-dropped, and `niwa dispatch` names the attribute (never the value) on stderr.
+dropped, and `niwa dispatch` names the attribute (never the value) on stderr;
+see [When you see a warning](#when-you-see-a-warning). The parent session id
+is the exception: it's left out without a warning. niwa checks it against the
+session id format when it works out who is calling, before the attribute list
+is built, so a malformed `CLAUDE_CODE_SESSION_ID` means the dispatch has no
+parent session at all, and the lineage record says how the link was settled
+(see [How each link was established](#how-each-link-was-established)).
 The workspace attribute is the configured name, the same on every machine and
 every instance; it isn't the instance's directory name or a local alias the
 workspace was initialized under.
@@ -92,10 +98,11 @@ you dispatch from exports it, niwa carries those entries forward:
 4. then niwa's own entries.
 
 niwa reads only that one key of the settings file and never prints it. If the
-inherited value can't be carried safely (the settings file isn't valid JSON,
-the key isn't a string, or an entry isn't a single `key=value` pair of
-printable ASCII without `,`, `;`, `\` or `"`, with key and value at most 255
-characters), niwa sends no attributes at all, prints a warning that quotes
+inherited value can't be carried safely (the settings file can't be read,
+isn't a regular file, is larger than 1 MiB or isn't valid JSON, the key isn't
+a string, or an entry isn't a single `key=value` pair of printable ASCII
+without spaces, `,`, `;`, `\` or `"`, with key and value at most 255 characters), niwa
+sends no attributes at all, prints a warning that names the reason and quotes
 nothing, and the dispatch still goes ahead. The worker then gets exactly what
 it would have had without niwa: your attributes, and no lineage.
 
@@ -106,6 +113,43 @@ What this means for what you set:
   no secret, as they already must for any telemetry.
 - The slug and the workspace name are exported.
 - A managed settings value for `OTEL_RESOURCE_ATTRIBUTES` wins over niwa's.
+- niwa reads only your user settings file and the dispatching environment.
+  Project settings in the new instance and managed settings aren't read, so
+  an entry set only there isn't carried forward, and if Claude Code lets one
+  of them win, its value replaces niwa's list, lineage included.
+
+## When you see a warning
+
+Each warning goes to stderr and quotes no value. The dispatch goes ahead
+either way.
+
+```
+niwa dispatch: niwa.workspace left out: its value doesn't fit the attribute alphabet
+```
+
+The named attribute's value doesn't match `^[A-Za-z0-9._:/@-]{1,128}$`, so the
+worker carries every other attribute but that one. For `niwa.workspace`,
+rename `name` under `[workspace]` in `.niwa/workspace.toml` to 1 to 128 of
+`A-Z a-z 0-9 . _ : / @ -`. The other attributes are checked or built before
+this point, so they don't normally show up here.
+
+```
+niwa dispatch: the resource attributes in the user settings file can't be carried: the file isn't valid JSON; leaving the worker's attributes as they are, with no lineage (see docs/guides/dispatch-lineage.md#when-you-see-a-warning)
+```
+
+niwa couldn't carry your inherited resource attributes, so it sent none of
+its own: the worker gets exactly what it would have had without niwa. The
+source is `the user settings file` or `the dispatching environment`, and the
+reason says what to fix:
+
+| Reason | What to do |
+|---|---|
+| `the file can't be read` | Check the settings file's permissions. |
+| `the file isn't a regular file` | Replace the directory, device or FIFO at that path with the settings file. |
+| `the file is larger than 1 MiB` | Trim the settings file; niwa won't read one past 1 MiB. |
+| `the file isn't valid JSON` | Fix the syntax, such as a trailing comma, in the settings file. |
+| `its env.OTEL_RESOURCE_ATTRIBUTES isn't a string` | Write the value as one quoted string of `key=value` entries joined with `,`. |
+| `it has an entry the attribute parser rejects` | Fix the entry in the settings file's `env` or in the shell's `OTEL_RESOURCE_ATTRIBUTES`: each must be a single `key=value` pair of printable ASCII without spaces, `,`, `;`, `\` or `"`, key and value at most 255 characters. Claude Code would drop the whole list for that entry anyway. |
 
 ## Sessions niwa doesn't launch
 
@@ -123,7 +167,10 @@ attributes either.
 
 `niwa list --json` shows `dispatch_id` and, when there was one,
 `parent_session_id` for an instance whose dispatched session is still mapped.
-Once the instance is gone, the lineage record below still has it.
+Both are part of its output and keep their names and meaning. The worker
+doesn't read them. `parent_session_id` names a session on this machine and is
+there for local display only: `niwa list` prints it and sends it nowhere.
+Once the instance is gone, the lineage record below still has both.
 
 ## The lineage record
 
@@ -150,26 +197,52 @@ by it, and the person the dispatch acts for:
 | `observed` | niwa checked the link against its own records |
 | `handed` | the dispatcher supplied it and niwa took it as given |
 | `mapped` | niwa found it through a session mapping, without checking that the dispatcher owns it |
+| `keyed` | a caller key bound the caller at the workspace root: the key's hash matched the one a dispatch-written session mapping records, and that mapping named the session and its dispatch |
 | `unverified` | the claimed session didn't match the mapping niwa holds for the dispatcher's instance; `mapped_session_id` names the one it does hold |
+| `stripped` | the caller ran in an agent session niwa couldn't verify, so the session it named isn't recorded; the link has no id |
 | `none` | there is no parent |
 
 Only `observed` counts as observed. Treat every other value as not observed,
-including a value this niwa doesn't know yet. `niwa lineage show` prints
+`keyed` included, and so is a value this niwa doesn't know yet. Like the
+rest, every source is advisory. `niwa lineage show` prints
 `(not observed)` after each of them.
 
 What to expect in practice:
 
-- A person's own interactive session has no mapping, so a first-level
-  dispatch's parent session is `handed`. So is the parent session of a
-  dispatch from an imported session, or from a session whose mapping carries
-  no dispatch id; that dispatch's parent dispatch is `none`.
-- `--parent-from` makes both links `handed`; the parent dispatch link is
-  `none` when the anchored instance has no record.
+- An agent session at the workspace root with no caller key that identifies
+  it, such as a person's own interactive chat, an imported session or a
+  session dispatched before niwa minted caller keys, is recorded as
+  `stripped`, with no id (see
+  [Who is calling](authority-grants.md#who-is-calling) for how a caller key
+  identifies a session). niwa can't verify such a caller, so it holds no named
+  authority and the session it dispatches can't dispatch in turn. That
+  dispatch's parent dispatch is `none`.
+- A plain terminal at the root, with no agent session above it, records the
+  parent session as `none` when it names no session, and as `handed` when its
+  session id variable (`CLAUDE_CODE_SESSION_ID` for Claude) names one. The
+  parent dispatch is `mapped`, never `observed`, when that session's mapping
+  names a dispatch, as for an imported session whose id collides with a local
+  one. Otherwise it's `none`.
+- Inside an instance, without `--parent-from`, a calling session niwa has an
+  id for links as `observed` when it is the instance's newest mapped session,
+  `unverified` when another session is, and `handed` when the instance has no
+  mapping. An agent session there that names no session is `stripped`.
+- `--parent-from` makes the parent dispatch link `handed`, or `none` when the
+  anchored instance has no record. The parent session is `handed` when niwa
+  has a calling session id, `none` when the dispatching shell names no
+  session, and `stripped` for an agent session niwa can't verify, as above.
 - A worker a coordinator dispatches from the workspace root links to the
-  coordinator as `mapped`, not observed: the root has no record of its own,
-  so niwa finds the coordinator through the mapping for the session id the
-  variable carries. An imported session whose id collides with a local mapping
-  gets the same `mapped` link, never `observed`.
+  coordinator's session and to its dispatch as `keyed`, not observed: the root
+  has no record of its own, so the coordinator's caller key picks its
+  session, and niwa finds its dispatch through that session's mapping, the
+  one whose recorded hash the key matched. Only an actual key match gives
+  `keyed`; the session id variable is ignored there and never sets it. The
+  worker's authority record links the same dispatch, with
+  `parent_dispatch_source: keyed`, so the two records agree on the parent
+  (see [The parent link](authority-grants.md#the-parent-link-and---parent-from)
+  for the cases where they can still differ, and which to trust). With
+  `--parent-from` the session link is still `keyed` and the dispatch link is
+  `handed`, as above.
 - `unverified` is expected after a resume and for a Codex worker's
   dispatches, since neither keeps the session id niwa mapped. The parent
   dispatch link is the one to follow for the tree.
@@ -180,6 +253,15 @@ What to expect in practice:
 matched niwa's records. A process running as the same user that reads the
 mapping names can arrange both, so `observed` says the records agree, not who
 ran the command.
+
+`keyed` is a different check: someone held a bearer secret whose hash the
+dispatch recorded. It is not a stronger `observed`, and it doesn't carry a
+principal's trust as `observed` would; a principal inherited through a
+`keyed` link has trust `handed`. We infer the same caveat holds for it: a
+process running as the same user can arrange either an observed link or a
+key match, since it can read another session's key (see
+[Who is calling](authority-grants.md#who-is-calling) for where a key can be
+read). So `keyed` says a key matched, not who ran the command.
 
 ### The person a dispatch acts for
 
@@ -194,12 +276,14 @@ principal = "dana@example.com"
 
 A value is 1 to 128 letters, digits, `.`, `_`, `-`, `@` or `+`; any other value
 refuses every dispatch on the machine. A dispatch with no parent dispatch
-records it as `declared` with trust `observed`. A dispatch whose parent entry
+records it as `declared` with trust `observed`, or `handed` when its parent
+session is `stripped`. A dispatch whose parent entry
 can be read inherits the parent's principal, an empty one included, as
 `inherited`. Its trust stays `observed` only when niwa observed every hop: the
 parent dispatch link is `observed`, the parent session isn't `unverified`, and
 the parent's own principal trust is `observed`. Anything else, such as a
-worker a coordinator dispatches from the workspace root (a `mapped` link) or
+worker a coordinator dispatches from the workspace root (a `keyed` or
+`mapped` link) or
 one dispatched with `--parent-from`, gets trust `handed`. A parent link whose
 entry can't be read gives the declared principal with trust `handed`. A
 principal with no name, whichever way it came, has trust `none`: niwa observed

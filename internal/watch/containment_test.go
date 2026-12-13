@@ -692,6 +692,30 @@ func TestReviewSettingsDigest(t *testing.T) {
 		{"pr_clone_new_file", func(t *testing.T, inst, _ string) { putFile(t, inst, "pr-clone/.claude/skills/x/SKILL.md", "x") }, false},
 		{"outside_link_target_edited", func(t *testing.T, _, outside string) { putFile(t, outside, "outside.md", "edited") }, false},
 		{"unlinked_instance_file_edited", func(t *testing.T, inst, _ string) { putFile(t, inst, "shared/unlinked.md", "x") }, false},
+		// Claude Code's own empty .cc-writes directory, made by a sandboxed
+		// Bash command, is left out; anything else at that path counts.
+		{"cc_writes_empty_dir", func(t *testing.T, inst, _ string) {
+			if err := os.Mkdir(filepath.Join(inst, ".claude", ".cc-writes"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		{"cc_writes_dir_with_file", func(t *testing.T, inst, _ string) { putFile(t, inst, ".claude/.cc-writes/settings.json", "{}") }, true},
+		{"cc_writes_dir_with_empty_subdir", func(t *testing.T, inst, _ string) {
+			if err := os.MkdirAll(filepath.Join(inst, ".claude", ".cc-writes", "x"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		{"cc_writes_file", func(t *testing.T, inst, _ string) { putFile(t, inst, ".claude/.cc-writes", "x") }, true},
+		{"cc_writes_link", func(t *testing.T, inst, outside string) {
+			if err := os.Symlink(outside, filepath.Join(inst, ".claude", ".cc-writes")); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		{"empty_dir_elsewhere_in_claude", func(t *testing.T, inst, _ string) {
+			if err := os.Mkdir(filepath.Join(inst, ".claude", ".other"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

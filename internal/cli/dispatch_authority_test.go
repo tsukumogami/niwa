@@ -1194,7 +1194,7 @@ func TestDispatchAuthority_SettingsEnvCarriesAuthorityPassthroughAndReapKey(t *t
 	if !ok {
 		t.Fatal("no settings document in the launch")
 	}
-	wantKeys := []string{"OTEL_RESOURCE_ATTRIBUTES", "PASS_MARK", config.ReapKeyEnv, config.DispatchIDEnv, config.WorkspaceEnv, config.DispatchModeEnv, config.SessionStateDirEnv}
+	wantKeys := []string{"OTEL_RESOURCE_ATTRIBUTES", "PASS_MARK", config.ReapKeyEnv, config.DispatchIDEnv, config.WorkspaceEnv, config.DispatchModeEnv, config.SessionStateDirEnv, config.CallerKeyEnv}
 	if keys := settingsEnvKeys(t, req.Passthrough); !reflect.DeepEqual(keys, wantKeys) {
 		t.Errorf("settings env keys = %v, want %v", keys, wantKeys)
 	}

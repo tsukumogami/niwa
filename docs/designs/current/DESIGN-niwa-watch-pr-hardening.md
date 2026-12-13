@@ -365,7 +365,9 @@ are reviewed against it.
     post-guard, `disableAllHooks` refused), the result is verified from disk, and a
     `.claude/settings.local.json` or `.mcp.json` in the instance refuses the wake.
   - A digest of what Claude Code loads from the instance root (the `.claude/` tree,
-    `CLAUDE.md` and `CLAUDE.local.md`, one hash per path, the PR clone left out) is
+    `CLAUDE.md` and `CLAUDE.local.md`, one hash per path, the PR clone left out, and
+    so is an empty `.claude/.cc-writes` directory, which Claude Code itself creates
+    the first time a sandboxed Bash command runs; anything inside it counts) is
     taken before the re-apply and compared with the digest recorded at stage. Any
     change since stage refuses the wake and names the changed paths, and a record
     with no recorded digest is never woken.

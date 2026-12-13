@@ -35,6 +35,14 @@ func TestResolveParentSession(t *testing.T) {
 			Link{ID: testSession, Source: SourceUnverified, MappedSessionID: testOtherSession}},
 		{"newest mapping differs, non-UUID id", Inputs{SessionVar: testNonUUID, CwdInInstance: true, NewestMappedSession: testSession},
 			Link{ID: testNonUUID, Source: SourceUnverified, MappedSessionID: testSession}},
+		{"root caller bound by its key", Inputs{SessionVar: testSession, CallerKeyMatched: true}, Link{ID: testSession, Source: SourceKeyed}},
+		{"root caller bound by its key, --parent-from given", Inputs{SessionVar: testSession, ParentFromSet: true, CallerKeyMatched: true}, Link{ID: testSession, Source: SourceKeyed}},
+		{"key match with the caller stripped", Inputs{SessionVar: testSession, CallerStripped: true, CallerKeyMatched: true}, Link{Source: SourceStripped}},
+		{"key match with no session id", Inputs{CallerKeyMatched: true}, Link{Source: SourceNone}},
+		{"key match flag inside an instance is ignored", Inputs{SessionVar: testSession, CwdInInstance: true, NewestMappedSession: testSession, CallerKeyMatched: true},
+			Link{ID: testSession, Source: SourceObserved}},
+		{"key match flag inside an instance, mapping differs", Inputs{SessionVar: testSession, CwdInInstance: true, NewestMappedSession: testOtherSession, CallerKeyMatched: true},
+			Link{ID: testSession, Source: SourceUnverified, MappedSessionID: testOtherSession}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -75,6 +83,15 @@ func TestResolveParentDispatch(t *testing.T) {
 		{"instance with no record", Inputs{SessionVar: testSession, CwdInInstance: true, ParentDispatchFrom: authority.ParentSourceNone, RootMappedDispatch: testMappedID},
 			Link{Source: SourceNone}},
 		{"nothing", Inputs{}, Link{Source: SourceNone}},
+		{"root dispatch, caller bound by its key", Inputs{SessionVar: testSession, ParentDispatchFrom: authority.ParentSourceNone, RootMappedDispatch: testMappedID, CallerKeyMatched: true},
+			Link{ID: testMappedID, Source: SourceKeyed}},
+		{"root dispatch, key match with the caller stripped", Inputs{SessionVar: testSession, CallerStripped: true, RootMappedDispatch: testMappedID, CallerKeyMatched: true},
+			Link{ID: testMappedID, Source: SourceMapped}},
+		{"--parent-from, caller bound by its key", Inputs{SessionVar: testSession, ParentFromSet: true, ParentDispatchID: testParentID, ParentDispatchFrom: authority.ParentSourceAnchor, CallerKeyMatched: true},
+			Link{ID: testParentID, Source: SourceHanded}},
+		{"instance record, key match flag ignored", Inputs{SessionVar: testSession, CwdInInstance: true, ParentDispatchID: testParentID, ParentDispatchFrom: authority.ParentSourceCwd, CallerKeyMatched: true},
+			Link{ID: testParentID, Source: SourceObserved}},
+		{"root dispatch, key bound but mapping has no dispatch id", Inputs{SessionVar: testSession, CallerKeyMatched: true}, Link{Source: SourceNone}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

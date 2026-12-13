@@ -125,6 +125,8 @@ func (s *testState) buildEnv() []string {
 			strings.HasPrefix(kv, "CLAUDECODE=") ||
 			strings.HasPrefix(kv, "CLAUDE_CODE_ENTRYPOINT=") ||
 			strings.HasPrefix(kv, "CLAUDE_JOB_DIR=") ||
+			// The key a dispatched session's dispatch minted for it.
+			strings.HasPrefix(kv, "NIWA_CALLER_KEY=") ||
 			// The worktree hooks anchor on this. A suite run from inside a
 			// Claude Code session would otherwise point every hook scenario
 			// at the developer's own project.
@@ -148,6 +150,10 @@ func (s *testState) buildEnv() []string {
 		// operator's store; a scenario may point it elsewhere with iSetEnv.
 		"XDG_STATE_HOME="+sandboxStateHome(s),
 		"TMPDIR="+s.tmpDir,
+		// A dispatch's ancestry walk stops at the suite, so a run started
+		// inside an agent session doesn't read every scenario as that
+		// session. Only the niwa_functional build honors it.
+		"NIWA_TEST_ANCESTRY_STOP_PID="+strconv.Itoa(os.Getpid()),
 	)
 	if overridePath {
 		inherited := os.Getenv("PATH")

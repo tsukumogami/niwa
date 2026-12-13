@@ -63,14 +63,15 @@ import (
 // in them can add a settings key outside it.
 //
 // The second exception is the MCP approval contributor's
-// enabledMcpjsonServers key, an mcpApprovalList that can marshal to nothing
-// but a JSON array of strings. Its names come from the ApprovedMCPServers
-// niwa recorded in the state of the instance this dispatch just provisioned,
-// which the pipeline computed from its own approval decision over
-// [mcp.servers]; they are never read from a .mcp.json or a settings file.
-// Each name must match mcpServerNamePattern and at most
-// maxLaunchMCPServers are sent, so a hand-edited state file can't push a
-// key-like or instruction-like string into the document.
+// enabledMcpjsonServers and disabledMcpjsonServers keys, each an
+// mcpApprovalList that can marshal to nothing but a JSON array of strings.
+// Their names come from the ApprovedMCPServers niwa recorded in the state of
+// the instance this dispatch just provisioned, which the pipeline computed
+// from its own approval decision over [mcp.servers], split by the record's
+// share; they are never read from a .mcp.json or a settings file. Each name
+// must match mcpServerNamePattern and each list holds at most
+// maxLaunchMCPServers, so a hand-edited state file can't push a key-like or
+// instruction-like string into the document.
 //
 // The third exception is the first-read guard's hooks key
 // (firstReadGuardHooks), whose one non-constant value is the hook command's
@@ -112,13 +113,18 @@ func renderLaunchSettings(settings map[string]any) (string, bool) {
 // use for anything outside it.
 var mcpServerNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
-// maxLaunchMCPServers caps how many approved names one launch sends.
+// maxLaunchMCPServers caps how many names one launch list carries. Each of the
+// two lists, enabledMcpjsonServers (the approval) and disabledMcpjsonServers
+// (the servers a capped share withholds), holds at most this many.
 const maxLaunchMCPServers = 64
 
-// filterMCPServerNames splits names into the ones the launch approval may
-// carry and the ones it leaves out, both in their original order. A name is
-// left out when it doesn't match mcpServerNamePattern, or when
-// maxLaunchMCPServers names are already kept.
+// filterMCPServerNames splits names into the ones a launch list may carry and
+// the ones it leaves out, both in their original order. A name is left out
+// when it doesn't match mcpServerNamePattern, or when maxLaunchMCPServers
+// names are already kept. The dispatch runs it over both lists: a held server
+// left out of the approval only prompts, so it warns, while a withheld server
+// left out of the disabled list could still be approved by the instance's own
+// settings, so the capped dispatch is refused.
 func filterMCPServerNames(names []string) (kept, dropped []string) {
 	for _, name := range names {
 		if !mcpServerNamePattern.MatchString(name) || len(kept) >= maxLaunchMCPServers {

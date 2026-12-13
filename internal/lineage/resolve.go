@@ -11,7 +11,7 @@ import (
 // every row of the rules is a table test.
 type Inputs struct {
 	SessionVar          string // the calling session: the launch spec's variable, else the id its session record names
-	CallerStripped      bool   // the caller ran in an agent session, but no calling session resolved
+	CallerStripped      bool   // the caller ran in an agent session niwa couldn't verify: no calling session resolved, or (at the root) no caller key identifies it; see SourceStripped
 	ParentFromSet       bool
 	CwdInInstance       bool
 	NewestMappedSession string // "" when the instance has no mapping, or the instance came from --parent-from
@@ -20,6 +20,12 @@ type Inputs struct {
 	RootMappedDispatch  string // cwd in no instance and no --parent-from: the dispatch id of the mapping keyed by SessionVar (a lowercase UUID), or ""
 	ParentEntry         *Entry // nil when absent, unreadable or a later version
 	DeclaredPrincipal   string // already validated; "" when not declared
+	// CallerKeyMatched is set by dispatch, and only when the caller ran at
+	// the workspace root and its caller key matched exactly one
+	// dispatch-written session mapping, the session SessionVar then names.
+	// Resolve never infers it from SessionVar or anything else here: a
+	// session variable is the caller's to set, a key match is not.
+	CallerKeyMatched bool
 }
 
 // lowercaseUUID is the key shape the session mapping store accepts, the one
@@ -31,8 +37,8 @@ var lowercaseUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 
 // Resolve applies the parent-session, parent-dispatch and principal source
 // rules, each in row order, first match wins. No outcome is a refusal: a
-// handed, mapped, unverified or absent link is recorded as such, and so is a
-// principal niwa couldn't vouch for.
+// handed, mapped, keyed, unverified or absent link is recorded as such, and
+// so is a principal niwa couldn't vouch for.
 func Resolve(in Inputs) (parentSession, parentDispatch Link, p Principal) {
 	parentSession, parentDispatch = resolveParentSession(in), resolveParentDispatch(in)
 	return parentSession, parentDispatch, resolvePrincipal(in, parentSession, parentDispatch)
@@ -42,8 +48,9 @@ func Resolve(in Inputs) (parentSession, parentDispatch Link, p Principal) {
 // is readable passes its principal down, an empty one included; its trust
 // stays observed only when niwa observed every hop that carried it: the
 // parent dispatch link, the parent session link not contradicted by the
-// instance's mapping, and the parent's own principal. Otherwise the declared
-// principal, or none. When a parent link has an id but its entry couldn't
+// instance's mapping, and the parent's own principal. A keyed parent
+// dispatch is not observed, so it passes the principal down as handed.
+// Otherwise the declared principal, or none. When a parent link has an id but its entry couldn't
 // be used, or the caller was stripped of its session, the person should
 // have come from a parent, so the trust is handed. A principal with no name
 // has trust none, whichever row produced it: niwa observed nobody.
@@ -113,6 +120,13 @@ func resolveParentSession(in Inputs) Link {
 		return Link{Source: SourceStripped}
 	case !authority.ValidSessionID(id):
 		return Link{Source: SourceNone}
+	// Ahead of the --parent-from row on purpose: --parent-from chooses the
+	// parent dispatch, never the calling session, and at the root the key,
+	// not the variable, picked that session (callerCap caps by it with or
+	// without --parent-from). So the session link stays keyed while the
+	// anchored dispatch link is handed.
+	case keyBound(in):
+		return Link{ID: id, Source: SourceKeyed}
 	case in.ParentFromSet, !in.CwdInInstance, in.NewestMappedSession == "":
 		return Link{ID: id, Source: SourceHanded}
 	case in.NewestMappedSession == id:
@@ -130,8 +144,23 @@ func resolveParentDispatch(in Inputs) Link {
 		return Link{ID: in.ParentDispatchID, Source: SourceHanded}
 	case !in.CwdInInstance && !in.ParentFromSet && lowercaseUUID.MatchString(in.SessionVar) &&
 		authority.ValidDispatchID(in.RootMappedDispatch):
+		// The mapping keyed by the session the caller key matched is the
+		// one whose recorded hash the key matched, so its dispatch is
+		// keyed too; any other session's mapping is only mapped.
+		if keyBound(in) {
+			return Link{ID: in.RootMappedDispatch, Source: SourceKeyed}
+		}
 		return Link{ID: in.RootMappedDispatch, Source: SourceMapped}
 	default:
 		return Link{Source: SourceNone}
 	}
+}
+
+// keyBound reports whether a caller key match bound the calling session:
+// dispatch said so, the caller wasn't stripped, and the working directory is
+// in no instance, the only place a key picks the caller. Inside an instance
+// the instance's record and mapping decide the links, so the flag is
+// ignored there.
+func keyBound(in Inputs) bool {
+	return in.CallerKeyMatched && !in.CallerStripped && !in.CwdInInstance
 }

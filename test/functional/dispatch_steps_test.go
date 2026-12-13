@@ -27,11 +27,12 @@ var dispatchInstanceNameRe = regexp.MustCompile(`\+[a-z0-9_]*-[0-9a-f]{8}$`)
 // needs WITHOUT a real claude, daemon, or network.
 //
 // The fake claude's `--bg` invocation writes the Claude Code job state that the
-// capture path correlates by cwd: $HOME/.claude/jobs/<short>/state.json carrying
+// capture path correlates by cwd: <jobs>/<short>/state.json carrying
 // the chosen full UUID and cwd == the launch cwd. dispatch sets cmd.Dir to the
 // instance dir, so the fake (which runs with that cwd) records the instance dir
-// as cwd, and dispatch_capture.go matches it. HOME is sandboxed, so the jobs dir
-// is hermetic.
+// as cwd, and dispatch_capture.go matches it. <jobs> is $CLAUDE_CONFIG_DIR/jobs
+// when that is set and $HOME/.claude/jobs otherwise, as Claude Code keeps them.
+// HOME is sandboxed, so the jobs dir is hermetic.
 
 // dispatchFakeClaudeScript is the fake claude that the dispatch scenarios put on
 // PATH. behaviour selects the --bg outcome:
@@ -102,7 +103,7 @@ func dispatchFakeClaudeScript(behaviour string) string {
 	}
 	bg := pickSession + `
   short=$(printf '%s' "$sid" | cut -c1-8)
-  jobdir="$HOME/.claude/jobs/$short"
+  jobdir="$jobs/$short"
   mkdir -p "$jobdir"
   printf '%s\n' "$*" > "$HOME/dispatch-launch-argv"
   printf '%s\0' "$@" > "$HOME/dispatch-launch-argv-elements"
@@ -127,6 +128,7 @@ func dispatchFakeClaudeScript(behaviour string) string {
   exit 1`
 	}
 	return fmt.Sprintf(`#!/bin/sh
+jobs="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/jobs"
 case "$1" in
   --bg)
 %s
@@ -137,7 +139,7 @@ case "$1" in
   stop)
     sid="$2"
     short=$(printf '%%s' "$sid" | cut -c1-8)
-    jobdir="$HOME/.claude/jobs/$short"
+    jobdir="$jobs/$short"
     if [ -f "$jobdir/state.json" ]; then
       printf '{"sessionId":"%%s","template":"bg","state":"done","cwd":""}\n' "$sid" > "$jobdir/state.json"
       rm -f "$jobdir/running"
@@ -156,7 +158,7 @@ case "$1" in
     printf '%%s (cwd %%s)\n' "$*" "$(pwd)" >> "$HOME/claude-agents-calls"
     printf '['
     sep=''
-    for st in "$HOME"/.claude/jobs/*/state.json; do
+    for st in "$jobs"/*/state.json; do
       [ -f "$st" ] || continue
       d=$(dirname "$st")
       id=$(basename "$d")
@@ -177,7 +179,7 @@ case "$1" in
     case "$2" in
       ''|*/*|.*) echo "fake claude: bad rm id" >&2; exit 1 ;;
     esac
-    rm -rf "$HOME/.claude/jobs/$2"
+    rm -rf "$jobs/$2"
     printf 'removed %%s\n' "$2"
     exit 0
     ;;

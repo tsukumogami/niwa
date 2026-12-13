@@ -92,8 +92,16 @@ func installDispatchFakes(t *testing.T, workspaceRoot string) *dispatchFakes {
 	prevCapture := dispatchCapture
 	prevAttach := dispatchAttach
 	prevDestroy := destroyInstanceFunc
+	prevListMCP := dispatchListMCPServers
 
 	lookAgentBinary = func(string) (string, error) { return "/usr/bin/claude", nil }
+
+	// A capped Codex dispatch asks codex which servers its configuration
+	// enables. Here its configuration enables none; a test that wants the
+	// listing run (fakeCodexListing) puts the real runner back.
+	dispatchListMCPServers = func(context.Context, agentplan.LaunchSpec, string, []string) ([]string, error) {
+		return nil, nil
+	}
 
 	provisionInstanceFunc = func(_ context.Context, root, _, namePrefix, sep string, _ int) (provisionResult, error) {
 		f.provisionCalled++
@@ -135,6 +143,7 @@ func installDispatchFakes(t *testing.T, workspaceRoot string) *dispatchFakes {
 		dispatchCapture = prevCapture
 		dispatchAttach = prevAttach
 		destroyInstanceFunc = prevDestroy
+		dispatchListMCPServers = prevListMCP
 	})
 	// The reap a dispatch runs first takes a process listing; none of these
 	// tests starts a process in an instance, so an empty one stands in.
