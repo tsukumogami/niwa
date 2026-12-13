@@ -258,6 +258,12 @@ hand inside an instance has no mapping, and destroy leaves it alone.
   on-reap runs for session 7a920b0c at the first niwa reap after it is removed; to have destroy run it, stop the session first (claude stop 7a920b0c), then destroy
   ```
 
+  `niwa destroy --workspace` removes the workspace root, and the kept mapping
+  and the configuration with it, so no later reap can run the command. A
+  session it keeps (one that started running after its check) gets
+  `on-reap will not run for session <id>: its record goes with the workspace root`
+  in place of the reap promise, with the same stop-first advice.
+
   `niwa destroy --workspace` refuses as a whole when any instance is still
   needed, naming each one, and takes no `--force`. Destroy the others by name,
   or run it again once nothing needs them.

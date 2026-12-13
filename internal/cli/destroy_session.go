@@ -509,7 +509,7 @@ func vetDestroySessions(ctx context.Context, cc *claudeCalls, workspaceRoot stri
 // no-follow walk, so a session is never removed ahead of a worktree removal
 // that could still stop the destroy.
 func removeOwningSessions(reporter *workspace.Reporter, workspaceRoot string, instanceDirs []string) {
-	removeOwningSessionsListed(context.Background(), reporter, workspaceRoot, instanceDirs, listClaudeSessionsFunc)
+	removeOwningSessionsListed(context.Background(), reporter, workspaceRoot, instanceDirs, listClaudeSessionsFunc, false)
 }
 
 // removeOwningSessionsListed is removeOwningSessions reading the sessions
@@ -517,7 +517,11 @@ func removeOwningSessions(reporter *workspace.Reporter, workspaceRoot string, in
 // Claude Code twice. Each claude rm gets ctx, which carries the claudeCalls
 // it runs with; a failure, the job-directory vet's included, is reported
 // with its reason scrubbed and keeps the session and its mapping.
-func removeOwningSessionsListed(ctx context.Context, reporter *workspace.Reporter, workspaceRoot string, instanceDirs []string, list claudeSessionLister) {
+//
+// rootGoes says the workspace root is removed after this step (niwa destroy
+// --workspace), taking the kept mappings and the on-reap configuration with
+// it, so no later reap can run the command for a session kept here.
+func removeOwningSessionsListed(ctx context.Context, reporter *workspace.Reporter, workspaceRoot string, instanceDirs []string, list claudeSessionLister, rootGoes bool) {
 	owners := owningClaudeMappings(reporter, workspaceRoot, instanceDirs)
 	if len(owners) == 0 {
 		return
@@ -557,8 +561,13 @@ func removeOwningSessionsListed(ctx context.Context, reporter *workspace.Reporte
 			reporter.Log("kept Claude session %s: it is still running; once it stops (claude stop %s), remove it with claude rm %s", row.ID, row.ID, row.ID)
 			// The command never runs for a live session. The mapping stays,
 			// so the first reap that finds the session removed runs it
-			// (settleStoredMapping); stopping first lets destroy run it.
-			if onReap.declared() {
+			// (settleStoredMapping), unless the workspace root goes with
+			// this destroy; stopping first lets destroy run it.
+			switch {
+			case !onReap.declared():
+			case rootGoes:
+				reporter.Log("on-reap will not run for session %s: its record goes with the workspace root; to have destroy run it, stop the session first (claude stop %s), then destroy", row.ID, row.ID)
+			default:
 				reporter.Log("on-reap runs for session %s at the first niwa reap after it is removed; to have destroy run it, stop the session first (claude stop %s), then destroy", row.ID, row.ID)
 			}
 			continue

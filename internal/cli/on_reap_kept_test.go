@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -71,5 +72,29 @@ func TestRemoveOwningSessions_KeptSessionSaysWhenOnReapRuns(t *testing.T) {
 				t.Error("the reap's successful run did not drop the kept mapping")
 			}
 		})
+	}
+}
+
+// TestRemoveOwningSessions_KeptSessionUnderWorkspaceDestroy: niwa destroy
+// --workspace removes the workspace root after its session step, and the
+// kept mapping and the on-reap configuration with it, so no later reap runs
+// the command. The note says it won't run instead of promising a reap.
+func TestRemoveOwningSessions_KeptSessionUnderWorkspaceDestroy(t *testing.T) {
+	root := destroyTestSetup(t, []string{"alpha"})
+	instance := filepath.Join(root, "alpha")
+	writeTestMapping(t, root, ownerSID, instance, "")
+	appendOnReapConfig(t, root, `command = "true"`)
+	installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []claudeSessionRow{{ID: "11111111", SessionID: ownerSID, PID: 4242, Status: "idle"}}})
+
+	var out bytes.Buffer
+	removeOwningSessionsListed(context.Background(), workspace.NewReporterWithTTY(&out, false), root, []string{instance}, listClaudeSessionsFunc, true)
+
+	got := out.String()
+	const want = "on-reap will not run for session 11111111: its record goes with the workspace root; to have destroy run it, stop the session first (claude stop 11111111), then destroy"
+	if !strings.Contains(got, want) {
+		t.Errorf("workspace destroy kept a running session and did not say the on-reap command won't run:\ngot:\n%s\nwant a line holding:\n%s", got, want)
+	}
+	if strings.Contains(got, "at the first niwa reap") {
+		t.Errorf("workspace destroy promised a reap that can't happen once the root is gone:\n%s", got)
 	}
 }
