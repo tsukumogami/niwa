@@ -246,3 +246,27 @@ func TestDispatchSucceedsWhenTheWatcherDoesnt(t *testing.T) {
 		})
 	}
 }
+
+// TestObserverEnvCarriesNoAlertTransport pins the watcher's launch
+// environment against the alert route: the certificate and proxy settings
+// ride the route file, read at each send, so the environment is the same
+// with a route as without one and a later route needs no restart.
+func TestObserverEnvCarriesNoAlertTransport(t *testing.T) {
+	environ := []string{"HOME=/h", "PATH=/bin", "SSL_CERT_FILE=/ca.pem", "SSL_CERT_DIR=/certs", "HTTPS_PROXY=http://p:1", "https_proxy=http://p:1", "NO_PROXY=x", "no_proxy=x"}
+	for _, kv := range observerEnv(environ) {
+		k, _, _ := strings.Cut(kv, "=")
+		switch k {
+		case "SSL_CERT_FILE", "SSL_CERT_DIR", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy":
+			t.Errorf("the watcher's environment carries %s", k)
+		}
+	}
+	home := t.TempDir()
+	before := observerEnv(append(environ, "HOME="+home))
+	if err := observe.WriteAlertRoute(home, observe.AlertRoute{Kind: observe.AlertKindNtfy, URL: "https://ntfy.example.test/t-1", WithholdText: true}); err != nil {
+		t.Fatal(err)
+	}
+	after := observerEnv(append(environ, "HOME="+home))
+	if strings.Join(before, "\n") != strings.Join(after, "\n") {
+		t.Errorf("the environment changed with a route:\n%v\n%v", before, after)
+	}
+}

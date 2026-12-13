@@ -409,33 +409,48 @@ func readCallerRecordID(dir string, r agentplan.SessionRecords) string {
 
 // readCallerRecord returns the session id in the record held by dir, laid
 // out as r declares, and the id the record says the session was resumed
-// under, when r declares one, or "" for both when it can't be read safely. The directory comes
-// from the environment, so only an absolute path to a real directory is
+// under, when r declares one, or "" for both when it can't be read safely
+// (readSessionRecordDoc).
+func readCallerRecord(dir string, r agentplan.SessionRecords) (id, resumeID string) {
+	doc, ok := readSessionRecordDoc(dir, r)
+	if !ok {
+		return "", ""
+	}
+	id = stringAt(doc, r.IDPath)
+	if len(r.ResumeIDPath) > 0 {
+		resumeID = stringAt(doc, r.ResumeIDPath)
+	}
+	return id, resumeID
+}
+
+// readSessionRecordDoc decodes the record held by dir, laid out as r
+// declares, or reports false when it can't be read safely. The directory may
+// come from the environment, so only an absolute path to a real directory is
 // read, the record is opened without following a symlink or blocking on a
 // fifo, and it must be a regular file the current user owns, no larger than
 // maxCallerRecordBytes.
-func readCallerRecord(dir string, r agentplan.SessionRecords) (id, resumeID string) {
+func readSessionRecordDoc(dir string, r agentplan.SessionRecords) (map[string]any, bool) {
 	if r.FileName == "" || !filepath.IsAbs(dir) {
-		return "", ""
+		return nil, false
 	}
 	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
-		return "", ""
+		return nil, false
 	}
 	f, err := os.OpenFile(filepath.Join(dir, r.FileName), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return "", ""
+		return nil, false
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		return "", ""
+		return nil, false
 	}
 	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != callerRecordOwnerUID() {
-		return "", ""
+		return nil, false
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxCallerRecordBytes+1))
 	if err != nil || len(data) > maxCallerRecordBytes {
-		return "", ""
+		return nil, false
 	}
 	if r.FirstLineOnly {
 		if i := strings.IndexByte(string(data), '\n'); i >= 0 {
@@ -444,13 +459,9 @@ func readCallerRecord(dir string, r agentplan.SessionRecords) (id, resumeID stri
 	}
 	var doc map[string]any
 	if err := json.Unmarshal(data, &doc); err != nil {
-		return "", ""
+		return nil, false
 	}
-	id = stringAt(doc, r.IDPath)
-	if len(r.ResumeIDPath) > 0 {
-		resumeID = stringAt(doc, r.ResumeIDPath)
-	}
-	return id, resumeID
+	return doc, true
 }
 
 // validateRequestedSkill checks a --skill value.

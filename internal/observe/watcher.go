@@ -19,6 +19,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -124,6 +125,11 @@ type Config struct {
 	// off on the host when no entry is found. Package cli supplies it. Nil
 	// reads as a ledger that can't be read.
 	WakeLedgered func(m Marker, from, to time.Time) (found, ok bool)
+	// Send delivers one alert over the host's alert route and reports how it
+	// went, reduced to a Fault. Package cli supplies it, reading the route
+	// file at each send. Nil turns alerting off: a route file then changes
+	// nothing a pass reads or does.
+	Send func(ctx context.Context, a Alert) Fault
 	// Answers is the answer gate: it asks the commands m's workspace
 	// configures under [session.answers] about a session standing on d, with
 	// its kept state st, and returns its verdict (answers.go). The pass calls
@@ -190,6 +196,9 @@ type Watcher struct {
 	// moves only once a pass is recorded.
 	seenLive map[string]bool
 	reported map[string]bool
+	// sessionReported holds reportSession's messages by session, pruned to
+	// the sessions the last recorded pass read, so it never outgrows them.
+	sessionReported map[string]map[string]bool
 	// faults holds each kind of listing fault already logged, keyed by the
 	// listing and the kind, so each is logged once per lifetime.
 	faults    map[string]bool
@@ -215,6 +224,14 @@ type Watcher struct {
 	// armedBy is who armed the host, as the pass that last found it armed
 	// read the marker.
 	armedBy ArmedBy
+	// alerts is each open wait's alert state, as the last send step left it.
+	alerts map[string]AlertState
+	// alertsLoaded says alerts was read from the alert store, which the
+	// first alerting pass does.
+	alertsLoaded bool
+	// alertBudget and alertSendMax replace AlertSendBudget and AlertSendMax
+	// when set, so a test can time the send step in less than ten seconds.
+	alertBudget, alertSendMax time.Duration
 }
 
 // disarmHost removes the armed marker for the watcher. It is a variable so a
@@ -255,6 +272,7 @@ func NewWatcher(cfg Config, version string) *Watcher {
 		seenLive: map[string]bool{},
 		reported: map[string]bool{},
 		faults:   map[string]bool{},
+		alerts:   map[string]AlertState{},
 	}
 }
 
@@ -289,9 +307,15 @@ func (w *Watcher) prune() {
 // session with a live row at a permission prompt also has its transcript's
 // pending tool calls read, and Classify checks the prompt against them and
 // the size's growth since the last recorded pass. The sizes, like the
-// readings, move only once the pass is recorded. Only sessions with a marker
-// are read: the listing's rows for any other session, one niwa didn't
-// dispatch, are passed over and never recorded.
+// readings, move only once the pass is recorded. With no alert route only
+// sessions with a marker are read: the listing's rows for any other session,
+// one niwa didn't dispatch, are passed over and never recorded. On a host
+// with a route (and a Send function), every live session the listing shows
+// with no marker is read too, through the same classifier, and recorded with
+// watched false; it is never decided about, never acted on, never counted in
+// the pass line's counts, and its marker-only stores are never touched. Once
+// the pass is recorded, the send step (alert.go) tells a person about the
+// sessions waiting on one.
 func (w *Watcher) Pass(ctx context.Context) error {
 	markers, bad := ReadMarkers(hostdir.ObserverWatchedDir(w.cfg.Home))
 	for _, err := range bad {
@@ -300,15 +324,19 @@ func (w *Watcher) Pass(ctx context.Context) error {
 			fmt.Fprintf(w.cfg.Log, "niwa observe: %s\n", msg)
 		}
 	}
+	// A configured route has the pass read every live session the listing
+	// shows, so it reads the listing even with no marker.
+	alerting := w.cfg.Send != nil && AlertRouteConfigured(w.cfg.Home)
 
 	var listing runner.Listing
 	var listErr error
-	if len(markers) > 0 {
+	if len(markers) > 0 || alerting {
 		listing, listErr = w.cfg.Reader.List(ctx)
 		if listErr != nil {
 			w.reportFault("session", runner.FaultKind(listErr), fmt.Sprintf("the session listing couldn't be read: %v", listErr))
 		}
 	}
+	entries := passEntries(markers, listing, alerting && listErr == nil)
 
 	now := w.cfg.Now().UTC()
 	if w.started.IsZero() {
@@ -324,22 +352,27 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		Unchanged:  []string{},
 		Unreadable: listErr != nil,
 	}
-	snaps := make([]Snapshot, len(markers))
-	questions := make([]bool, len(markers))
-	callIDs := make([]string, len(markers))
+	snaps := make([]Snapshot, len(entries))
+	questions := make([]bool, len(entries))
+	callIDs := make([]string, len(entries))
 	var queries []TreeQuery
-	// The sizes the next pass compares with: each still-watched session's
-	// size from the last recorded pass, replaced by the size this pass read.
-	// A session whose marker is gone has none, so a marker written again
-	// starts with no earlier size.
-	nextSizes := make(map[string]int64, len(markers))
-	for _, m := range markers {
-		if size, ok := w.sizes[m.SessionID]; ok {
-			nextSizes[m.SessionID] = size
+	// The sizes the next pass compares with: each still-read session's size
+	// from the last recorded pass, replaced by the size this pass read. A
+	// session no longer read has none, so a marker written again, or an
+	// undispatched session seen again, starts with no earlier size.
+	nextSizes := make(map[string]int64, len(entries))
+	for _, e := range entries {
+		if size, ok := w.sizes[e.m.SessionID]; ok {
+			nextSizes[e.m.SessionID] = size
 		}
 	}
-	for i, m := range markers {
-		snaps[i] = Snapshot{Session: m.SessionID, ListingUnreadable: listErr != nil, SeenLive: w.seenLive[m.SessionID]}
+	for i := range entries {
+		e := &entries[i]
+		m := e.m
+		snaps[i] = Snapshot{Session: m.SessionID, ListingUnreadable: listErr != nil}
+		if e.watched {
+			snaps[i].SeenLive = w.seenLive[m.SessionID]
+		}
 		if listErr != nil {
 			continue
 		}
@@ -347,6 +380,8 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		snaps[i].Rows = rows
 		switch {
 		case NeedsTree(rows):
+			// Only a marker entry gets here: an unwatched entry is made
+			// only for a session with a live row.
 			q := TreeQuery{Session: m.SessionID, Instance: m.Instance}
 			if len(rows) == 1 {
 				q.PID = rows[0].PID
@@ -357,7 +392,10 @@ func (w *Watcher) Pass(ctx context.Context) error {
 			// both are used for every live row.
 			snaps[i].Ask, snaps[i].Job = w.readJob(m.SessionID)
 			if NeedsSize(rows) {
-				path, err := w.transcriptPath(m)
+				path, err := w.entryTranscriptPath(*e)
+				if err == nil {
+					e.transcript = path
+				}
 				prev := nextSizes[m.SessionID]
 				snaps[i].Growth = w.readGrowth(m, path, err, nextSizes)
 				if snaps[i].Growth == GrowthGrew && w.last[m.SessionID].Class != ClassProcessDied {
@@ -365,7 +403,8 @@ func (w *Watcher) Pass(ctx context.Context) error {
 				}
 				if NeedsPending(rows) {
 					snaps[i].Pending, questions[i], callIDs[i] = w.readPending(m, path, err)
-				} else if w.cfg.Answers != nil && waitsOnQuestion(rows) && (w.cfg.AnswersActive == nil || w.cfg.AnswersActive(m)) {
+					e.callID = alertCallID(callIDs[i])
+				} else if e.watched && w.cfg.Answers != nil && waitsOnQuestion(rows) && (w.cfg.AnswersActive == nil || w.cfg.AnswersActive(m)) {
 					callIDs[i] = readQuestionCall(path, err)
 				}
 			}
@@ -373,7 +412,8 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	}
 	trees := w.readTrees(ctx, queries)
 	jobs := map[string]bool{}
-	for i, m := range markers {
+	for i, e := range entries {
+		m := e.m
 		if snaps[i].ListingUnreadable || !NeedsTree(snaps[i].Rows) {
 			continue
 		}
@@ -389,7 +429,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		}
 	}
 	events, daemonErr := w.readDaemonEvents(jobs)
-	for i := range markers {
+	for i := range entries {
 		if snaps[i].ListingUnreadable || !NeedsStopSources(snaps[i].Rows, snaps[i].Tree) {
 			continue
 		}
@@ -402,23 +442,32 @@ func (w *Watcher) Pass(ctx context.Context) error {
 
 	var values []any
 	var finished []string
-	next := make(map[string]Reading, len(markers))
-	nextSeen := make(map[string]bool, len(markers))
-	for i, m := range markers {
+	next := make(map[string]Reading, len(entries))
+	nextSeen := make(map[string]bool, len(entries))
+	readings := make([]Reading, len(entries))
+	for i, e := range entries {
+		m := e.m
 		r := Classify(snaps[i])
+		readings[i] = r
 		next[m.SessionID] = r
-		if seenLiveAfter(snaps[i], r) {
-			nextSeen[m.SessionID] = true
+		if e.watched {
+			if seenLiveAfter(snaps[i], r) {
+				nextSeen[m.SessionID] = true
+			}
+			if r.Class == ClassFinished || r.Class == ClassGone {
+				finished = append(finished, m.SessionID)
+			}
+			// The counts stay the dispatched sessions' alone, so a host
+			// with a route reports the same figures as one without.
+			pass.Counts[string(r.Class)]++
 		}
-		if r.Class == ClassFinished || r.Class == ClassGone {
-			finished = append(finished, m.SessionID)
-		}
-		pass.Counts[string(r.Class)]++
 		if prev, ok := w.last[m.SessionID]; ok && prev == r {
 			pass.Unchanged = append(pass.Unchanged, shortID(m.SessionID))
 			continue
 		}
-		values = append(values, sessionLine(now, m.SessionID, m.WorkspaceRoot, m.Instance, r))
+		line := sessionLine(now, m.SessionID, m.WorkspaceRoot, m.Instance, r)
+		line.Watched = e.watched
+		values = append(values, line)
 	}
 	// The acts that ended since the last pass are drained before anything is
 	// decided, so every decision reads the state they left. A delivered wake
@@ -472,6 +521,9 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	if w.cfg.PassEnd != nil {
 		defer w.cfg.PassEnd()
 	}
+	// Only a session niwa dispatched is ever decided about, so nothing the
+	// watcher does can reach a session it doesn't watch. The markers' entries
+	// come first, in marker order, so a marker's index is its entry's.
 	for _, i := range decideOrder(markers, first) {
 		m := markers[i]
 		r := next[m.SessionID]
@@ -494,6 +546,11 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	// Only a recorded pass moves the baseline: after a failed write the next
 	// pass writes these sessions' lines again.
 	w.last = next
+	for id := range w.sessionReported {
+		if _, ok := next[id]; !ok {
+			delete(w.sessionReported, id)
+		}
+	}
 	w.sizes = nextSizes
 	w.seenLive = nextSeen
 	// A finished or gone session's marker goes only once that line is on
@@ -511,6 +568,11 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		if err := RemoveUnstickState(w.cfg.Home, id); err != nil {
 			w.reportOnce(err.Error())
 		}
+	}
+	// Alerts go out only once the pass is on the record, under their own
+	// time budget, so a route that hangs never holds a reading back.
+	if alerting {
+		w.sendAlerts(ctx, entries, readings, listErr == nil, now)
 	}
 	return nil
 }
@@ -545,7 +607,7 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 		if !standingOnDialog(class) {
 			return nil
 		}
-		w.reportOnce(fmt.Sprintf("the unstick state of session %s couldn't be read: %v", m.SessionID, err))
+		w.reportSession(m.SessionID, fmt.Sprintf("the unstick state of session %s couldn't be read: %v", m.SessionID, err))
 		in := w.decideInput(m, class, question, w.hostFor(host), canAct, now)
 		decision, reason := Decide(in)
 		return []DecisionLine{{T: now, Kind: kindDecision, Session: m.SessionID, Class: class, Decision: decision, Reason: reason}}
@@ -872,10 +934,7 @@ func (w *Watcher) readTurnEnd(m Marker) sources.TurnEnd {
 	}
 	te, err := sources.ReadTurnEnd(path, m.Instance)
 	if err != nil {
-		if msg := fmt.Sprintf("the transcript of session %s couldn't be read: %v", m.SessionID, err); !w.reported[msg] {
-			w.reported[msg] = true
-			fmt.Fprintf(w.cfg.Log, "niwa observe: %s\n", msg)
-		}
+		w.reportSession(m.SessionID, fmt.Sprintf("the transcript of session %s couldn't be read: %v", m.SessionID, err))
 	}
 	return te
 }
@@ -912,7 +971,7 @@ func (w *Watcher) readGrowth(m Marker, path string, pathErr error, sizes map[str
 		size, err = transcriptSize(path)
 	}
 	if err != nil {
-		w.reportOnce(fmt.Sprintf("the transcript size of session %s couldn't be read: %v", m.SessionID, err))
+		w.reportSession(m.SessionID, fmt.Sprintf("the transcript size of session %s couldn't be read: %v", m.SessionID, err))
 		return GrowthUnreadable
 	}
 	prev, had := sizes[m.SessionID]
@@ -955,7 +1014,7 @@ func seenLiveAfter(s Snapshot, r Reading) bool {
 func (w *Watcher) readRelaunch(m Marker, path string, from int64) bool {
 	found, err := sources.ReadRelaunchNote(path, from)
 	if err != nil {
-		w.reportOnce(fmt.Sprintf("the transcript of session %s couldn't be read for a relaunch: %v", m.SessionID, err))
+		w.reportSession(m.SessionID, fmt.Sprintf("the transcript of session %s couldn't be read for a relaunch: %v", m.SessionID, err))
 		return false
 	}
 	return found
@@ -999,7 +1058,7 @@ func (w *Watcher) readPending(m Marker, path string, pathErr error) (Pending, bo
 	}
 	calls, err := sources.ReadPendingCalls(path)
 	if err != nil {
-		w.reportOnce(fmt.Sprintf("the pending tool calls of session %s couldn't be read: %v", m.SessionID, err))
+		w.reportSession(m.SessionID, fmt.Sprintf("the pending tool calls of session %s couldn't be read: %v", m.SessionID, err))
 		return PendingUnreadable, false, ""
 	}
 	question := false
@@ -1012,6 +1071,94 @@ func (w *Watcher) readPending(m Marker, path string, pathErr error) (Pending, bo
 		return PendingYes, question, dialogCall(calls)
 	}
 	return PendingNo, false, ""
+}
+
+// maxCallIDLen bounds a pending call id the alert store keeps. A real one is
+// a few dozen bytes.
+const maxCallIDLen = 128
+
+// alertCallID is the dialog's call id as the alert store keeps it: "" when
+// it isn't a bare name within maxCallIDLen.
+func alertCallID(id string) string {
+	if !runner.BareName(id) || len(id) > maxCallIDLen {
+		return ""
+	}
+	return id
+}
+
+// passEntry is one session a pass reads: a marker's, or, on a host with an
+// alert route, a live session the listing shows that has no marker. An
+// unwatched entry's marker carries only its session id; cwd and name come
+// from its listing row and never reach the record. transcript and callID
+// are filled as the pass reads them.
+type passEntry struct {
+	m          Marker
+	watched    bool
+	cwd, name  string
+	transcript string
+	callID     string
+}
+
+// passEntries is the pass's sessions: one per marker, in marker order, then,
+// when unwatched is set, one per session with a live, usable row in listing
+// that no marker names, sorted by session id. A session with a marker is
+// never also an unwatched entry.
+func passEntries(markers []Marker, listing runner.Listing, unwatched bool) []passEntry {
+	entries := make([]passEntry, 0, len(markers))
+	marked := make(map[string]bool, len(markers))
+	for _, m := range markers {
+		marked[m.SessionID] = true
+		e := passEntry{m: m, watched: true}
+		for _, row := range listing.Matching(m.SessionID) {
+			if e.name == "" {
+				e.name = row.Name
+			}
+			if e.cwd == "" {
+				e.cwd = row.Cwd
+			}
+		}
+		entries = append(entries, e)
+	}
+	if !unwatched {
+		return entries
+	}
+	var extra []passEntry
+	seen := map[string]bool{}
+	for _, row := range listing.Rows {
+		id := row.SessionID
+		if row.Unusable || !live(row) || !runner.BareName(id) || marked[id] || seen[id] {
+			continue
+		}
+		seen[id] = true
+		extra = append(extra, passEntry{m: Marker{SessionID: id}, cwd: row.Cwd, name: row.Name})
+	}
+	sort.Slice(extra, func(i, j int) bool { return extra[i].m.SessionID < extra[j].m.SessionID })
+	return append(entries, extra...)
+}
+
+// entryTranscriptPath is the transcript of e's session. A marker entry's goes
+// through transcriptPath. An unwatched entry has no instance: its transcript
+// is named by the same Config.Transcript function, from its row's working
+// directory, and refused when the row gave none or the path isn't absolute
+// and clean.
+func (w *Watcher) entryTranscriptPath(e passEntry) (string, error) {
+	if e.watched {
+		return w.transcriptPath(e.m)
+	}
+	if e.cwd == "" || !filepath.IsAbs(e.cwd) || filepath.Clean(e.cwd) != e.cwd {
+		return "", errors.New("its listing row gives no usable working directory")
+	}
+	path := ""
+	if w.cfg.Transcript != nil {
+		path = w.cfg.Transcript(Marker{SessionID: e.m.SessionID, Instance: e.cwd})
+	}
+	if path == "" {
+		return "", errors.New("niwa can name no transcript for it")
+	}
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return "", errors.New("the transcript path is not absolute and clean")
+	}
+	return path, nil
 }
 
 // dialogCall is the call a dialog stands on: the first pending question
@@ -1056,7 +1203,26 @@ func (w *Watcher) reportFault(listing, kind, msg string) {
 	fmt.Fprintf(w.cfg.Log, "niwa observe: %s\n", msg)
 }
 
-// reportOnce writes msg to the log the first time the watcher sees it.
+// reportSession writes msg, a message about session, to the log the first
+// time the watcher sees it for that session. What it has written for a
+// session is forgotten once a recorded pass no longer reads the session.
+func (w *Watcher) reportSession(session, msg string) {
+	set := w.sessionReported[session]
+	if set == nil {
+		if w.sessionReported == nil {
+			w.sessionReported = map[string]map[string]bool{}
+		}
+		set = map[string]bool{}
+		w.sessionReported[session] = set
+	}
+	if !set[msg] {
+		set[msg] = true
+		fmt.Fprintf(w.cfg.Log, "niwa observe: %s\n", msg)
+	}
+}
+
+// reportOnce writes msg to the log the first time the watcher sees it. A
+// message about one session goes through reportSession instead.
 func (w *Watcher) reportOnce(msg string) {
 	if !w.reported[msg] {
 		w.reported[msg] = true

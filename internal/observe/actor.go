@@ -385,7 +385,7 @@ func (w *Watcher) settleAct(o actOutcome, now time.Time) (line DecisionLine, led
 		Question: res.Question, Command: res.Command, Detail: res.Detail, Answers: res.Answers}
 	st, err := ReadUnstickState(w.cfg.Home, m.SessionID)
 	if err != nil {
-		w.reportOnce(fmt.Sprintf("the unstick state of session %s couldn't be read to record an act's outcome, which waits for a later pass: %v", m.SessionID, err))
+		w.reportSession(m.SessionID, fmt.Sprintf("the unstick state of session %s couldn't be read to record an act's outcome, which waits for a later pass: %v", m.SessionID, err))
 		return line, true, false
 	}
 	st.InFlight = time.Time{}
@@ -467,6 +467,6 @@ func (w *Watcher) lastTurnID(m Marker) string {
 			return id
 		}
 	}
-	w.reportOnce(fmt.Sprintf("the last turn of session %s couldn't be read: %v", m.SessionID, err))
+	w.reportSession(m.SessionID, fmt.Sprintf("the last turn of session %s couldn't be read: %v", m.SessionID, err))
 	return ""
 }
