@@ -504,7 +504,7 @@ fresh unstick state, starts a new one. The rule reads both and the
   hours from `StoppedAt`), and the class checks (not stopped, `gone`,
   `finished`), of which only `finished` is waived for a due-wake
   pending wake, and a due-wake `StoppedAt` after now counts as stale.
-  The 90-day cap comes next, before `canAct` too, and only when the
+  In `finishPending` the 90-day cap comes next, before `canAct` too, and only when the
   pass classes the session `finished`. `instanceGone` and `pendingWakeStale` aren't among them:
   they run in `observerDueWake`'s rerun of the act, as they do in
   `observerUnstick`'s. And a `finished` session (never a `gone` one)
@@ -1549,7 +1549,9 @@ func CheckLimits(now time.Time, in LimitInput) (DecisionReason, bool)
 // keep-expired here, only in Keep, where it drops; a future origin is
 // keep-expired here as in Keep), a held refusal (due_refused_at within
 // the last hour and not after now: due_refused_reason again, its
-// decision from refusalDecision; a future due_refused_at holds nothing), the authority check, the owner ask's
+// decision from refusalDecision; a future due_refused_at holds nothing,
+// and so does a due_refused_reason read back that isn't exactly
+// policy-tightened or options-drift), the authority check, the owner ask's
 // failure word and the open re-check, then canAct (would-act when
 // false), then act. finishPending runs its staleness checks, then the
 // cap (class finished only), then the held refusal, then canAct, then
@@ -1709,7 +1711,7 @@ scheduled pass and the observer's due path, so they are fixed here:
 | `notices/<sid>/<qid>.json` | `schema: "niwa.due.notice/v1"`, `session_id`, `question`, `left_at` (RFC 3339 UTC) |
 | `covered/<sid>.json` | `schema: "niwa.due.covered/v1"`, `session_id`, `checked_at`, `holds_due` (bool) |
 | `woken/<qid>.json` | `schema: "niwa.due.woken/v1"`, `question`, `session_id`, `kind` (`review` or `dispatched`), `by` (`watch` or `observe`), `started_at`, `confirmed_at` (absent until delivered), `closed_seen_at` (absent until koto first resolves the question closed, cleared by a later open reading; the record is pruned 7 days after it); written by the scheduled pass only |
-| `~/.niwa/observer/unstick/<sid>.json` (observer's, read by the pass) | #786's `told`, keyed by identity and then kind (`identity -> {kind -> at}`, kind `orphan-return` or `due-wake`, the 64 cap counting identities), read strictly and never written by the pass; the due path adds optional fields only the observer reads and writes: `due_kept_since` (RFC 3339 UTC, cleared when the session is classed live, left as it is on `can't tell`), `due_keep_origin` (RFC 3339 UTC, set on the first finished pass and never cleared; it goes only with the unstick state), `due_refused_at` (RFC 3339 UTC) and `due_refused_reason`, set by the drain only for a due act's result with `!Stopped && !Sent && Reason == ""` (so never a PreStop or PreDeliver hook refusal, which carries a `Reason`) and a state of `policy-tightened` or `options-drift`; the hold keys on that state word wherever the refusal came from, so a resolve failure whose `refusalWord` is `policy-tightened` (`applyHostMode` during resolve) holds too; `state-unknown` (what `observerDueWake` returns on a session-id mismatch), every other resolve-failure word (`unknown-target`, `invalid-record` and the rest) and every other state set no hold; for an hour after `due_refused_at` (a future one holds nothing) `DecideDue` and `finishPending` write `due_refused_reason` again without acting or asking the owner, `due_last_decision` and `due_last_reason`, `in_flight_kind`, `in_flight_identities` (at most 10 validated identities) and `in_flight_turn` (the transcript's last turn id before the stop), all three written atomically with `InFlight` before the stop; and `pending_wake_counted` (bool), set in the same write that rebuilds a due `PendingWake` after a restart, cleared with that `PendingWake`, and absent on a pending wake left by a PreDeliver refusal. The pass writes `wakes` for a review session only, under `unstick/<sid>.lock`, and removes the file with the review |
+| `~/.niwa/observer/unstick/<sid>.json` (observer's, read by the pass) | #786's `told`, keyed by identity and then kind (`identity -> {kind -> at}`, kind `orphan-return` or `due-wake`, the 64 cap counting identities), read strictly and never written by the pass; the due path adds optional fields only the observer reads and writes: `due_kept_since` (RFC 3339 UTC, cleared when the session is classed live, left as it is on `can't tell`), `due_keep_origin` (RFC 3339 UTC, set on the first finished pass and never cleared; it goes only with the unstick state), `due_refused_at` (RFC 3339 UTC) and `due_refused_reason`, set by the drain only for a due act's result with `!Stopped && !Sent && Reason == ""` (so never a PreStop or PreDeliver hook refusal, which carries a `Reason`) and a state of `policy-tightened` or `options-drift`; the hold keys on that state word wherever the refusal came from, so a resolve failure whose `refusalWord` is `policy-tightened` (`applyHostMode` during resolve) holds too; `state-unknown` (what `observerDueWake` returns on a session-id mismatch), every other resolve-failure word (`unknown-target`, `invalid-record` and the rest) and every other state set no hold; for an hour after `due_refused_at` (a future one holds nothing, and so does a `due_refused_reason` read back that isn't exactly `policy-tightened` or `options-drift`, so a forged string never reaches a line) `DecideDue` and `finishPending` write `due_refused_reason` again without acting or asking the owner, `due_last_decision` and `due_last_reason`, `in_flight_kind`, `in_flight_identities` (at most 10 validated identities) and `in_flight_turn` (the transcript's last turn id before the stop), all three written atomically with `InFlight` before the stop; and `pending_wake_counted` (bool), set in the same write that rebuilds a due `PendingWake` after a restart, cleared with that `PendingWake`, and absent on a pending wake left by a PreDeliver refusal. The pass writes `wakes` for a review session only, under `unstick/<sid>.lock`, and removes the file with the review |
 | `~/.niwa/observer/unstick/host.json` | the host's `acts`, written by the observer and by the scheduled pass for a review wake, each under `unstick/host.lock`, re-read under the lock before an append |
 | `reported/<qid>.json` | `schema: "niwa.due.reported/v1"`, `question`, `reason` (`cant-be-met` or `holder-gone`), `reported_at` |
 | `ran.json` | `schema: "niwa.due.ran/v1"`, `at` (RFC 3339 UTC); rewritten by every due step ending `complete` or `timeout`, read by `DueKeepFacts` |
@@ -2216,7 +2218,9 @@ came from, so a resolve failure carrying `policy-tightened` from
 `unknown-target`, `invalid-record` or another resolve word) is held for an hour: the drain records
 `due_refused_at` and `due_refused_reason` on the unstick state, and
 until an hour after it (a future value holds nothing, so a clock set
-back or a forged value can't suppress wakes without end) `DecideDue`
+back or a forged value can't suppress wakes without end, and a reason
+read back that isn't exactly `policy-tightened` or `options-drift`
+holds nothing, so a forged string never reaches a line) `DecideDue`
 and `finishPending` write that reason again without starting an act
 or asking the owner. A forged hold suppresses that session's due wakes
 for at most an hour at a time, as a forged `told` suppresses one. So a
