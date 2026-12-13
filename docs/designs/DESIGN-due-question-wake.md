@@ -2232,7 +2232,9 @@ and `finishPending` write that reason again without starting an act
 or asking the owner. A forged hold suppresses that session's due wakes
 for at most an hour at a time, as a forged `told` suppresses one. So a
 held refusal (`policy-tightened` or `options-drift`) reruns the retask
-core and the owner ask at most once an hour for as long as the session
+core and up to two owner asks (the decision's and, for an
+`options-drift` the core returns after PreStop, PreStop's re-check) at
+most once an hour for as long as the session
 lives, live or finished. A hook refusal (PreStop or PreDeliver) has no
 hold: it reruns on each observer pass while the condition lasts, at
 the cost of up to three owner asks (the decision's, PreStop's and
@@ -2247,15 +2249,22 @@ refusal the session's life and the 90-day keep. The refusals the hold
 leaves out on purpose (`state-unknown` from a session-id mismatch,
 `unknown-target`, `invalid-record` and the other resolve words, as for
 an instance deleted by hand) are often transient, so they rerun on
-every observer pass: one owner ask and one resolve a pass (or a retask
-core start and its listing reads, for a `state-unknown` the core
-itself returns), no host act counted across passes, no model run, bounded by the session's life and, for a finished
-holder, the 90-day keep. The off switch ends a fresh decision's reruns
+every observer pass. They fall in two groups. Resolve failures and
+`observerDueWake`'s own session-id mismatch cost one owner ask and one
+resolve a pass. Refusals the retask core returns with nothing stopped
+(its own `state-unknown` before or after PreStop, `agent-unsupported`
+and the like) cost one core start and its listing reads a pass, plus up
+to two owner asks (the decision's and, past PreStop, PreStop's
+re-check). Neither group has a host act counted across passes or a
+model run, and both are bounded by the session's life and, for a
+finished holder, the 90-day keep. A held `options-drift` the core
+returns after PreStop likewise costs up to two owner asks the hour it
+recurs. The off switch ends a fresh decision's reruns
 at once, since `DueNotices` returns nothing; an owed due wake has no
 off-switch check in `finishPending` and runs to its 24-hour
 `wake-stale` age. Each such unheld refusal also holds one host `acts`
 slot from `startAct`'s append to the next pass's drain, every pass, so
-12 sessions in standing resolve refusals keep the host at its 12-act
+12 sessions in standing unheld refusals (hook, resolve or core) keep the host at its 12-act
 limit and later dialog, orphan and review acts read `host-limit`
 between drains. That lasts for those sessions' lives (90 days for a
 finished holder); the off switch ends it, and the guide says so. A
