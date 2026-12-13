@@ -9,12 +9,17 @@ import "context"
 // identity, its dedup state and what it stages.
 //
 // A pass runs Poll on every enabled source, then prunes and reads liveness,
-// then hands each source in a fixed order (reviews first, then documents) to
-// the same loop: Decide returns the source's plans, the pass stages each
-// Fresh plan while the shared budget lasts and calls Commit after each
-// staging it made and for each plan that stages nothing. A Fresh plan the
-// budget doesn't reach is reported and never committed, so the source sees
-// it again on a later pass.
+// then takes the sources in a fixed order, reviews first and then documents.
+// For each, Decide returns its plans; the pass stages each Fresh plan while
+// the shared budget lasts and calls Commit on each plan that stages nothing.
+// A Fresh plan the budget doesn't reach is reported and never committed, so
+// the source sees it again on a later pass.
+//
+// Whether a staged Fresh plan is also committed is the source's own
+// contract: the document source records its staging in Commit, and the review
+// source records it inside Stage (the handled set is written there), so the
+// pass doesn't commit a staged review. Today the pass drives the two sources
+// with one loop each in the cli package rather than through this interface.
 type Source interface {
 	// Name is the source's name in the pass's output.
 	Name() string

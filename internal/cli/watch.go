@@ -358,7 +358,7 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 	if err := review.Poll(ctx); err != nil {
 		return res, err
 	}
-	docs, err := newDocumentSource(cmd, root, cwd, token, client, plan, scope)
+	docs, err := newDocumentSource(cmd, root, cwd, client, plan, scope)
 	if err != nil {
 		return res, fmt.Errorf("niwa watch: %w", err)
 	}

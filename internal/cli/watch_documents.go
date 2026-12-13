@@ -50,8 +50,8 @@ type documentSource struct {
 	state *watch.DocState
 	// failed is set when a repository's poll or a staging failed.
 	failed bool
-	// liveRecords is the pass's view of which staged records have a live
-	// session, read in Decide.
+	// jobsDir is Claude Code's jobs directory, which Decide reads to tell
+	// whether a staged record's session is live.
 	jobsDir string
 }
 
@@ -60,7 +60,7 @@ var _ watch.Source = (*documentSource)(nil)
 // newDocumentSource returns the document source when the workspace turns it
 // on, and nil when it doesn't. A pass with the source off removes the
 // source's state file, so turning it on later starts from a baseline pass.
-func newDocumentSource(cmd *cobra.Command, root, cwd, _ string, client *github.APIClient, plan reviewPlan, scope *watch.WorkspaceScope) (*documentSource, error) {
+func newDocumentSource(cmd *cobra.Command, root, cwd string, client *github.APIClient, plan reviewPlan, scope *watch.WorkspaceScope) (*documentSource, error) {
 	configPath, _, err := config.Discover(cwd)
 	if err != nil {
 		return nil, err
