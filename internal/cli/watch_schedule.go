@@ -268,11 +268,11 @@ func runScheduleInstall(cmd *cobra.Command, _ []string) error {
 		return installRefusal("%v", err)
 	}
 
-	captured, err := captureScheduleEnv(cmd, ws.root)
+	captured, dropped, err := captureScheduleEnv(cmd, ws.root)
 	if err != nil {
 		return installRefusal("%v", err)
 	}
-	binaries, err := resolveScheduleBinaries(captured["PATH"])
+	binaries, err := resolveScheduleBinaries(captured["PATH"], dropped)
 	if err != nil {
 		return installRefusal("%v", err)
 	}
@@ -431,7 +431,7 @@ func lockWait() time.Duration {
 // non-empty, and checks them with the checks a scheduled pass runs again:
 // PATH entries that fail are dropped (and printed), any other failure
 // refuses. A secret-named variable is never read: the allowlist holds none.
-func captureScheduleEnv(cmd *cobra.Command, root string) (map[string]string, error) {
+func captureScheduleEnv(cmd *cobra.Command, root string) (map[string]string, []watch.DroppedEntry, error) {
 	env := map[string]string{}
 	for _, kv := range scheduleEnviron() {
 		name, value, ok := strings.Cut(kv, "=")
@@ -441,27 +441,35 @@ func captureScheduleEnv(cmd *cobra.Command, root string) (map[string]string, err
 		env[name] = value
 	}
 	if env["PATH"] == "" {
-		return nil, errors.New("PATH is empty, so there is nothing to find niwa, claude, gh and git on")
+		return nil, nil, errors.New("PATH is empty, so there is nothing to find niwa, claude, gh and git on")
 	}
 	checked, err := watch.CheckScheduleEnv(env, root, scheduleUID())
 	if err != nil {
-		return nil, fmt.Errorf("the environment failed its check: %s", strings.ReplaceAll(err.Error(), "\n", "; "))
+		return nil, nil, fmt.Errorf("the environment failed its check: %s", strings.ReplaceAll(err.Error(), "\n", "; "))
 	}
-	for _, entry := range checked.Dropped {
-		fmt.Fprintf(cmd.ErrOrStderr(), "niwa watch schedule install: dropped PATH entry %s, which failed its check\n", watch.SanitizeErrorLine(entry))
+	for _, d := range checked.Dropped {
+		fmt.Fprintf(cmd.ErrOrStderr(), "niwa watch schedule install: dropped PATH entry %s: %s\n", watch.SanitizeErrorLine(d.Entry), watch.SanitizeErrorLine(d.Reason))
 	}
-	return checked.Values, nil
+	return checked.Values, checked.Dropped, nil
 }
 
 // resolveScheduleBinaries finds niwa, claude, gh and git on the captured
 // PATH, records each one's real path (and its owner and mode for display),
 // and checks each the way a scheduled pass will, so install refuses what every pass would.
-func resolveScheduleBinaries(pathValue string) ([]watch.ScheduleBinary, error) {
+// dropped is the PATH entries capture dropped: a binary found only in one of
+// them is refused with that entry and the reason it was dropped.
+func resolveScheduleBinaries(pathValue string, dropped []watch.DroppedEntry) ([]watch.ScheduleBinary, error) {
 	uid := scheduleUID()
 	var out []watch.ScheduleBinary
 	for _, name := range scheduledBinaries {
 		path := lookPathIn(name, pathValue)
 		if path == "" {
+			for _, d := range dropped {
+				if lookPathIn(name, d.Entry) != "" {
+					return nil, fmt.Errorf("%s isn't on PATH after dropping %s, which held it: that entry %s",
+						name, watch.SanitizeErrorLine(d.Entry), watch.SanitizeErrorLine(d.Reason))
+				}
+			}
 			return nil, fmt.Errorf("%s isn't on PATH (after dropping the entries that failed their check)", name)
 		}
 		real, err := filepath.EvalSymlinks(path)

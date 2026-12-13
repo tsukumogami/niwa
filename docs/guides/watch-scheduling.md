@@ -284,8 +284,19 @@ HTTPS_PROXY HTTP_PROXY NO_PROXY LANG
 None of them is a secret, and install never reads a variable whose name
 contains `TOKEN`, `KEY`, `SECRET`, `PASSWORD` or `CREDENTIAL`. It drops
 `PATH` entries that other users can write to, and prints each one it
-dropped. It also resolves `niwa`, `claude`, `gh` and `git` on the captured
-`PATH` and records their real paths.
+dropped with the reason. It also resolves `niwa`, `claude`, `gh` and `git` on the captured
+`PATH` and records their real paths. When a drop leaves one of them
+unresolvable, install refuses and names the dropped entry that held it.
+
+"Other users can write to" means: owned by someone other than you or root,
+world-writable, or group-writable by a group someone else can belong to. A
+group-writable directory you own passes when its group is your own private
+group, the one Ubuntu's default `umask 0002` gives every directory under your
+home: `/etc/group` lists it with no member but you, and no other account in
+`/etc/passwd` has it as its primary group. niwa reads only those two local
+files, so a group it can't find there (one served by LDAP or sssd) is treated
+as shared. For an entry dropped as group- or world-writable, the message
+names the fix: `chmod g-w <dir>` or `chmod o-w <dir>`.
 
 Credentials are never written to a unit file, the crontab or the install
 record. Install refuses a `NIWA_GITHUB_API_URL`, `HTTPS_PROXY` or
@@ -299,7 +310,7 @@ Every pass reruns them before it polls GitHub, in this order:
 - on cron only, the captured variables, which the pass then applies itself;
 - each binary: its path must still resolve to the real path install
   recorded, and the file and its directory must be owned by you or root and
-  not be writable by others;
+  not be writable by others, by the same rule as `PATH` entries;
 - the GitHub token;
 - `CLAUDE_CONFIG_DIR`, against the one install recorded;
 - the sandbox posture.

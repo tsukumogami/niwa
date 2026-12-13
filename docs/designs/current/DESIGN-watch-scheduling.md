@@ -1103,10 +1103,20 @@ install checks values, not just names:
   `CLAUDE_CODE_TMPDIR`, `GH_CONFIG_DIR`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`,
   `SSL_CERT_FILE`, `SSL_CERT_DIR`) get one check: after resolving symlinks,
   the path must be absolute, outside the workspace (whose contents come from
-  cloned repos), owned by the developer or root, and not group- or
-  world-writable. A `PATH` entry that fails is dropped; any other variable
+  cloned repos), owned by the developer or root, and not writable by another
+  user: not world-writable, and not group-writable unless the developer owns
+  it and its group is one only the developer can belong to. That exception is
+  the user-private group Ubuntu's `umask 0002` puts on every directory under
+  the home: `/etc/group` lists it with no member but the developer, and no
+  other `/etc/passwd` account has it as its primary group. Only those local
+  files are read, and anything they can't vouch for (a missing entry, an NIS
+  `+`/`-` line, a group served by a directory service) counts as shared. A
+  `PATH` entry that fails is dropped, and install prints the entry with its
+  reason; any other variable
   that fails makes install refuse, naming it, since a planted CA file or `gh`
-  config would be worse than a missing one.
+  config would be worse than a missing one. When a drop leaves `niwa`,
+  `claude`, `gh` or `git` unresolvable, the refusal names the dropped entry
+  that held it.
 - Values are encoded for the place they're written. The plist is produced by
   an XML encoder. systemd `Environment=` values are quoted per `systemd.exec`,
   with `%` written as `%%`; `$` is left as it is there, since `Environment=`
@@ -1124,9 +1134,10 @@ install checks values, not just names:
 and the pass runs the `claude`, `gh` and `git` the captured PATH finds.
 Install records each binary's real path, owner and mode, and the scheduled
 preflight checks them again before every pass: a binary whose real path no
-longer matches the recorded one, that is now group- or world-writable, or
+longer matches the recorded one, that another user can now write (the same
+rule as the path-valued variables, user-private group included), or
 that is owned by someone other than the developer or root, or whose
-containing directory is group- or world-writable, fails the pass with exit 78. It doesn't pin a content hash, because the binaries are
+containing directory another user can write, fails the pass with exit 78. It doesn't pin a content hash, because the binaries are
 supposed to change on upgrade. Unit files are written 0644 in directories the
 developer owns (launchd refuses a plist that is group- or world-writable), and
 the records 0600 in the 0700 key directory. Remove never takes a path to
