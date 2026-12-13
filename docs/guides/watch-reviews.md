@@ -342,7 +342,8 @@ baseline counts.
 
 **What gets staged.** Each accepted document gets one session, in its own
 instance, launched detached, under the same containment and staged cap as a
-review; reviews are offered the pass's budget first. A document accepted while
+review, so with `watch_sandbox = "off"` a document session runs without the OS
+sandbox too. Reviews are offered the pass's budget first. A document accepted while
 the cap is full stays pending and is staged on a later pass. A pass that finds
 it still `Accepted` after its session was staged stages nothing more.
 

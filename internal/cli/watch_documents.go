@@ -75,6 +75,10 @@ func newDocumentSource(cmd *cobra.Command, root, cwd, _ string, client *github.A
 		}
 		return nil, nil
 	}
+	// Only repositories the workspace names are watched. A source that takes
+	// a whole organization would need an org-wide listing on every pass, a
+	// call per repository the developer may never have cloned, so its
+	// repositories are left out; the guide says so.
 	var repos []string
 	for key := range scope.RepoSet() {
 		repos = append(repos, key)
@@ -118,7 +122,7 @@ func (s *documentSource) Poll(ctx context.Context) error {
 			continue
 		}
 		for _, p := range rep.Unparseable {
-			fmt.Fprintf(s.out, "niwa watch: documents: %s:%s has no readable status (%s); nothing staged for it\n", key, p.Path, p.Reason)
+			fmt.Fprintf(s.out, "niwa watch: documents: %s:%s has no readable status (%s); nothing staged for it\n", key, watch.SanitizeErrorLine(p.Path), p.Reason)
 		}
 		if rep.Baseline {
 			fmt.Fprintf(s.out, "niwa watch: documents: recorded the baseline for %s at %s; documents already Accepted there are not staged\n", key, shortSHA(rep.Tip))
@@ -366,7 +370,9 @@ func (s *documentSource) Commit(_ context.Context, sp watch.SourcePlan) error {
 		e.State = watch.DocStaged
 	case watch.Noop:
 		e.State = watch.DocObserved
-		fmt.Fprintf(s.out, "niwa watch: documents: %s:%s is Accepted; %s\n", e.Repo, e.Path, p.reason)
+		// The path came from the forge and may not have passed the identifier
+		// check, so it's printed through the sanitizer.
+		fmt.Fprintf(s.out, "niwa watch: documents: %s:%s is Accepted; %s\n", e.Repo, watch.SanitizeErrorLine(e.Path), p.reason)
 	case watch.Defer:
 		fmt.Fprintf(s.out, "niwa watch: documents: %s:%s is Accepted again; waiting for its earlier session (handle %s) to finish\n", e.Repo, e.Path, e.Handle)
 		return nil
