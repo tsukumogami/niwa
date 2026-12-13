@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   The observer decides a dispatched session from a mode and a wait record that
   only niwa keeps, while workflows keep their questions to people, and the
@@ -8,6 +8,30 @@ problem: |
   session's mode, no way to tie a dialog to an open koto question, and no
   signal that such a question was answered on this host, so it stops workers
   that are waiting on purpose and never tells them an answer arrived.
+decision: |
+  koto keeps each session's mode as a host-local record on its anchor, with
+  who set it, how and when, carried to successors and seeded once at anchor
+  open from the dispatch mode. koto gains `session mode set|get` and an exact
+  `decisions raised` read that ties a pending dialog call to the session's own
+  person questions and says whether each was answered here. niwa reaches all
+  of it through the merged workspace-answer contract, using a hidden `niwa
+  answers koto` adapter named in a `final` mode table. It reads the mode
+  every pass before deciding, sends `niwa mode set` to koto as a `mode-set`
+  question, and adds a `questions` facts block to the two dialog answers. A
+  dialog tied to an answer given here is woken through the observer's
+  existing dialog act as an `answered-wake` kind, under the arm state, the
+  limits, a call-id check and the prompt-owner skip.
+rationale: |
+  The anchor is the record already named after the runner's session id, so
+  the mode needs no new key or scan, and a bare file beside the authority
+  record matches where the observer runs. Reusing the workspace-answer
+  contract avoids a second channel to koto and keeps its runner, budget,
+  limits and failure words. The adapter keeps every niwa name out of koto.
+  Tying questions inside the dialog answers, and waking through the dialog
+  act, reuses the only path that already stops and resumes a standing
+  session, so nothing new can wake an idle one. Scanning reads, a koto-side
+  niwa client and a separate wake channel were each rejected for breaking
+  the speed, independence or single-wake-path requirements.
 upstream: docs/prds/PRD-session-mode-in-koto.md
 ---
 
@@ -15,7 +39,7 @@ upstream: docs/prds/PRD-session-mode-in-koto.md
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
