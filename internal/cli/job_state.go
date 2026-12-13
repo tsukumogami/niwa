@@ -56,6 +56,13 @@ type jobState = jobstate.State
 // so it never aborts.
 func defaultJobsDir() string {
 	home, _ := os.UserHomeDir()
+	return jobsDirFor(home)
+}
+
+// jobsDirFor is defaultJobsDir for a given home directory: the session
+// watcher passes the home it keeps its record under, and still reads the
+// jobs where Claude Code writes them when CLAUDE_CONFIG_DIR is set.
+func jobsDirFor(home string) string {
 	root, err := removal.ResolveJobsRoot(os.LookupEnv, home)
 	if err != nil {
 		return ""

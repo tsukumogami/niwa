@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -32,6 +33,21 @@ func TestDefaultJobsDirHonorsClaudeConfigDir(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", "relative/dir")
 	if got := defaultJobsDir(); got != "" {
 		t.Errorf("relative: defaultJobsDir() = %q, want empty", got)
+	}
+}
+
+// TestObserverJobsDirHonorsClaudeConfigDir covers the session watcher, which
+// is given its home directory and reads liveness and job state from there.
+func TestObserverJobsDirHonorsClaudeConfigDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	if got, want := observerConfig(home, "", io.Discard).JobsDir, filepath.Join(home, ".claude", "jobs"); got != want {
+		t.Errorf("unset: observer JobsDir = %q, want %q", got, want)
+	}
+	config := filepath.Join(t.TempDir(), "claude-config")
+	t.Setenv("CLAUDE_CONFIG_DIR", config)
+	if got, want := observerConfig(home, "", io.Discard).JobsDir, filepath.Join(config, "jobs"); got != want {
+		t.Errorf("set: observer JobsDir = %q, want %q", got, want)
 	}
 }
 
