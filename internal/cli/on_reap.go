@@ -295,8 +295,41 @@ func onReapEnv(declared []string, r removedSession) []string {
 // mapping: deleted when the run succeeds, kept with its failure count raised
 // when it doesn't, and dropped with a final warning once the count reaches
 // onReapFailureLimit.
+//
+// A mapping already at the limit, which an earlier settle gave up on but
+// couldn't remove, gets no run: only its removal is tried again.
 func (s *onReapStep) settle(m workspace.SessionMapping) {
+	if s.pastOnReapLimit(m) {
+		s.giveUp(m.SessionID)
+		return
+	}
 	s.settleMapping(m, s.run(removedSession{SessionID: m.SessionID, ReapKey: reapKeyFor(m), InstancePath: m.InstancePath}))
+}
+
+// pastOnReapLimit reports whether m's failure count, the mapping's or the one
+// held for it, has reached onReapFailureLimit.
+func (s *onReapStep) pastOnReapLimit(m workspace.SessionMapping) bool {
+	return max(m.OnReapFailures, s.heldOnReapFailures(m.SessionID)) >= onReapFailureLimit
+}
+
+// giveUp removes a mapping whose command failed onReapFailureLimit times,
+// with a final warning. When the removal fails too (the store that refused
+// the count refuses the delete), the limit is held for the session, so later
+// reaps run no command for it and only try the removal again.
+func (s *onReapStep) giveUp(sessionID string) {
+	if err := workspace.DeleteSessionMapping(s.workspaceRoot, sessionID); err != nil {
+		s.warn(sessionID, fmt.Sprintf("gave up after %d failed runs; could not drop its session record, so later reaps only retry the removal", onReapFailureLimit))
+		fmt.Fprintf(s.out, "niwa: warning: deleting session mapping %s: %s\n",
+			scrubOnReapText(sessionID, 80), scrubOnReapText(err.Error(), 400))
+		if err := s.holdOnReapFailures(sessionID, onReapFailureLimit); err != nil {
+			fmt.Fprintf(s.out, "niwa: warning: holding the failed on-reap run count for session %s: %s\n",
+				scrubOnReapText(sessionID, 80), scrubOnReapText(err.Error(), 400))
+		}
+		return
+	}
+	s.warn(sessionID, fmt.Sprintf("gave up after %d failed runs; dropped its session record", onReapFailureLimit))
+	s.dropHeldOnReapFailures(sessionID)
+	s.removeLaunchNotes(sessionID)
 }
 
 // settleMapping settles a removed session's mapping once its on-reap run
@@ -320,8 +353,7 @@ func (s *onReapStep) settleMapping(m workspace.SessionMapping, ran bool) {
 	}
 	m.OnReapFailures++
 	if m.OnReapFailures >= onReapFailureLimit {
-		s.warn(m.SessionID, fmt.Sprintf("gave up after %d failed runs; dropped its session record", onReapFailureLimit))
-		s.deleteMapping(m.SessionID)
+		s.giveUp(m.SessionID)
 		return
 	}
 	if err := workspace.WriteSessionMapping(s.workspaceRoot, m); err != nil {

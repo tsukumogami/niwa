@@ -44,9 +44,10 @@ func heldCountDir(t *testing.T, root string) string {
 func TestReap_AFailedMappingWriteStillReachesTheLimit(t *testing.T) {
 	root := setupHookWorkspace(t, true)
 	stderr := captureReapStderr(t)
-	appendOnReapConfig(t, root, `command = "exit 1"`)
+	logPath := filepath.Join(t.TempDir(), "runs.log")
+	appendOnReapConfig(t, root, `command = "echo run >> '`+logPath+`'; exit 1"`)
 	writeMapping(t, root, workspace.SessionMapping{SessionID: reapDeadSessionID, InstancePath: filepath.Join(root, "gone"), Ephemeral: true, OnReapFailures: onReapFailureLimit - 2})
-	readOnlySessionsDir(t, root)
+	dir := readOnlySessionsDir(t, root)
 	jobsDir := t.TempDir()
 
 	if _, err := reapWorkspace(root, jobsDir, time.Now()); err != nil {
@@ -63,7 +64,31 @@ func TestReap_AFailedMappingWriteStillReachesTheLimit(t *testing.T) {
 		}
 	}
 	if !gaveUp {
-		t.Errorf("a failed mapping write loses the raised failure count, so the ten-run limit is never reached: the tenth failed run printed %q", stderr.String())
+		t.Fatalf("a failed mapping write loses the raised failure count, so the ten-run limit is never reached: the tenth failed run printed %q", stderr.String())
+	}
+
+	// The store still refuses the delete, so the mapping stays; the reaps
+	// after the limit run no command and only try the removal again.
+	if _, err := reapWorkspace(root, jobsDir, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if runs := onReapRuns(t, logPath); len(runs) != 2 {
+		t.Errorf("runs = %d, want 2: a reap after the limit ran the command again", len(runs))
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reapWorkspace(root, jobsDir, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if mappingExists(t, root, reapDeadSessionID) {
+		t.Error("the mapping survived once its store took the delete")
+	}
+	if runs := onReapRuns(t, logPath); len(runs) != 2 {
+		t.Errorf("runs = %d, want 2: the reap that dropped the mapping ran the command", len(runs))
+	}
+	if _, err := os.Stat(filepath.Join(heldCountDir(t, root), reapDeadSessionID)); !os.IsNotExist(err) {
+		t.Errorf("the held count outlived its mapping: %v", err)
 	}
 }
 
