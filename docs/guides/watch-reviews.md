@@ -78,7 +78,8 @@ The review session runs under your real `HOME`, environment and Claude Code
 daemon, so it can read the linked issue, CI and review threads. Its
 environment is shaped by the workspace's `[session.dispatch_env]` lists,
 as a `niwa dispatch` worker's is, and then every secret-named variable is
-taken out of it (see [Secret-named variables](#secret-named-variables)). It runs on the model `[global]
+taken out of it. Its instance gets none of the workspace's env beyond the
+model credentials (see [Secret-named variables](#secret-named-variables)). It runs on the model `[global]
 dispatch_model` names, resolved as `niwa dispatch` resolves it. With no
 `dispatch_model`, no `--model` is passed and the session runs on Claude
 Code's default.
@@ -98,40 +99,60 @@ stays unrecorded, and the pass carries on. See
 ### Secret-named variables
 
 A review session reads content the PR author wrote, so it gets no
-credential it doesn't need. A variable whose name looks like a credential
-is kept out of it: one ending `_KEY`, `_APIKEY`, `_SECRET`, `_TOKEN`,
-`_PAT`, `_PASSWORD`, `_PASSWD` or `_CREDENTIALS`, or starting `AWS_`, in
-any letter case. These are the same shapes `[session.dispatch_env]`
-refuses to declare. Three names are kept, because the session can't reach
-the model without one of them: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`
-and `CLAUDE_CODE_OAUTH_TOKEN`.
+credential it doesn't need. Two rules keep them out, one for the review
+instance's files and one for the environment the session launches with.
 
-The rule covers both places a review session takes variables from:
+**The review instance gets no workspace env.** `niwa watch` provisions the
+review instance on an allowlist: nothing your workspace declares in `[env]`,
+`[claude.env]` or `[session.env]`, or a host layer adds, reaches any file in
+it unless its name is on the list. The list holds the three model
+credentials, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and
+`CLAUDE_CODE_OAUTH_TOKEN`, so a workspace that supplies the model key through
+its settings still gives the session a model to run on. Nothing else is on
+it: a review reads the PR clone and drafts, and no step of it needs a
+workspace variable. In particular:
 
-- the environment `niwa watch` launches it with, on the first launch and on
-  every continuation; and
-- the `env` object of the review instance's `.claude/settings.json`, which
-  `niwa apply` fills with the values your workspace promotes. Staging
-  removes the secret-named entries from it before the session starts, and a
-  continuation refuses to wake the session if one has come back.
+- no env-output file is written in any repository of the instance:
+  no `.local.env`, and no custom target in any format;
+- the `env` object of every settings file niwa writes there, the instance
+  root's `.claude/settings.json` and each repository's
+  `.claude/settings.local.json`, holds only allowlisted names, plus
+  `NIWA_BIN`, the path of the niwa that wrote it, which niwa's own hooks
+  fall back to; and
+- a key the allowlist drops is absent on purpose, so it never counts as a
+  shortfall under `strict_secrets`.
+
+The instance state records it as a review instance, so a later `niwa apply`
+there keeps to the same allowlist. As a backstop, staging also removes every
+settings env entry off the list from every settings file in the instance
+before the session starts, and a continuation refuses to wake the session if
+one has come back. Your ordinary instances resolve env exactly as before.
+
+**The launch environment loses every secret-named variable.** The session
+launches from your own environment, which it needs for `PATH`, `HOME` and
+the rest, less any variable whose name looks like a credential: one ending
+`_KEY`, `_APIKEY`, `_SECRET`, `_TOKEN`, `_PAT`, `_PASSWORD`, `_PASSWD` or
+`_CREDENTIALS`, or starting `AWS_`, in any letter case. These are the same
+shapes `[session.dispatch_env]` refuses to declare. The three model
+credentials are kept. The rule holds on the first launch and on every
+continuation.
 
 Each staged review prints the names it kept out, never their values:
 
 ```
-niwa watch: kept 2 secret-named variable(s) from the instance settings out of the review session for acme/widgets#42: GH_TOKEN, KOTO_DECIDER_API_KEY
+niwa watch: kept 1 variable(s) off the review allowlist from the instance settings out of the review session for acme/widgets#42: BUILD_LABEL
 niwa watch: kept 3 secret-named variable(s) from your environment out of the review session for acme/widgets#42: AWS_SECRET_ACCESS_KEY, GH_TOKEN, NPM_TOKEN
 ```
 
-What the rule doesn't cover: a credential under a name with none of those
-shapes (a `DATABASE_URL` with a password in it, say), the login files under
-your `HOME` (`gh`'s own, `~/.netrc`, ssh keys), and the copies `niwa apply`
-writes into each repository's `.claude/settings.local.json` inside the
-review instance. A session started at the instance root doesn't load those
-repository files into its environment, but it can read them.
+What the rules don't cover: a credential in your own environment under a
+name with none of those shapes (a `DATABASE_URL` with a password in it,
+say), the login files under your `HOME` (`gh`'s own, `~/.netrc`, ssh keys),
+and files a workspace distributes verbatim through `[files]` or
+`[instance.files]`.
 
 Claude Code on Amazon Bedrock or Google Vertex AI reads cloud variables
-such as `AWS_PROFILE` or `GOOGLE_APPLICATION_CREDENTIALS`, which the rule
-withholds. A review there reaches the model only through the default
+such as `AWS_PROFILE` or `GOOGLE_APPLICATION_CREDENTIALS`, which the launch
+rule withholds. A review there reaches the model only through the default
 credentials it finds under your `HOME`.
 
 ### When the PR moves

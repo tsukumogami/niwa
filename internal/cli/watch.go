@@ -1019,7 +1019,10 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	}
 	// cloneWorkers is 0: watch takes the [global] clone_workers config or the
 	// built-in default.
-	provRes, err := provisionInstanceFunc(ctx, root, cwd, namePrefix, "+", 0)
+	// The review instance is provisioned on the review allowlist: it gets no
+	// workspace env but the model credentials and no env-output file (see
+	// config.ReviewInstanceEnvAllowlist).
+	provRes, err := provisionInstanceFunc(withReviewProvisioning(ctx), root, cwd, namePrefix, "+", 0)
 	// Watch runs unattended, so this lands in whatever captures its stderr; the
 	// alternative is a review agent working in an instance whose missing keys
 	// nothing recorded. Rendered before the error returns, so a strict refusal
@@ -1086,18 +1089,23 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	// Apply the review-session settings: always the post-guard rule, plus the OS
 	// no-egress sandbox stanza when plan.sandbox. When askPosture is on, the sandboxed
 	// session runs under a non-bypass permission mode so an out-of-instance write
-	// surfaces an operator approval instead of a hard deny. The apply also removes
-	// every secret-named entry provisioning wrote into the settings env, since the
-	// session loads that env from the instance root. The session launches from the
-	// developer's real environment and Claude daemon, less the same secret-named
-	// names (watchLaunchEnv). The agent only ever drafts and waits.
+	// surfaces an operator approval instead of a hard deny. First, as a backstop
+	// to the allowlist the instance was provisioned on, every settings env entry
+	// off that allowlist anywhere in the instance is removed: the session loads
+	// the root's into its environment and can read the rest. The session
+	// launches from the developer's real environment and Claude daemon, less
+	// every secret-named variable but the model credentials (watchLaunchEnv).
+	// The agent only ever drafts and waits.
 	prName := fmt.Sprintf("%s/%s#%d", pr.Owner, pr.Repo, pr.Number)
-	settingsWithheld, err := watch.ApplyReviewSettingsReport(instancePath, plan.sandbox, askPosture)
+	settingsWithheld, err := watch.WithholdReviewSecrets(instancePath)
 	if err != nil {
 		return err
 	}
-	reportWithheldEnv(cmd.ErrOrStderr(), prName, "the instance settings", settingsWithheld)
-	reportWithheldEnv(cmd.ErrOrStderr(), prName, "your environment", withheldEnvNames(os.Environ()))
+	reportWithheldEnv(cmd.ErrOrStderr(), prName, "variable(s) off the review allowlist", "the instance settings", settingsWithheld)
+	reportWithheldEnv(cmd.ErrOrStderr(), prName, "secret-named variable(s)", "your environment", withheldEnvNames(os.Environ()))
+	if err := watch.ApplyReviewSettings(instancePath, plan.sandbox, askPosture); err != nil {
+		return err
+	}
 	// The digest of what Claude Code loads from the instance root, taken right
 	// after the settings are applied and before the session can touch anything.
 	// A continuation compares against it and won't wake a record without one, so
@@ -1205,16 +1213,16 @@ func watchLaunchEnv(root, reapKey string) launchEnvShape {
 	return launchEnvShape{Passthrough: passthrough, Unset: unset, ReapKey: reapKey, WithholdCredentials: true}
 }
 
-// reportWithheldEnv tells the operator which secret-named variables a review
-// session was launched without, by name only. from says where they were
-// (the caller's environment, or the review instance's settings). Nothing is
-// printed when none were withheld.
-func reportWithheldEnv(w io.Writer, pr string, from string, names []string) {
+// reportWithheldEnv tells the operator which variables a review session was
+// launched without, by name only. kind says which rule withheld them, and from
+// where they were (the caller's environment, or the review instance's
+// settings). Nothing is printed when none were withheld.
+func reportWithheldEnv(w io.Writer, pr, kind, from string, names []string) {
 	if len(names) == 0 {
 		return
 	}
-	fmt.Fprintf(w, "niwa watch: kept %d secret-named variable(s) from %s out of the review session for %s: %s\n",
-		len(names), from, pr, strings.Join(names, ", "))
+	fmt.Fprintf(w, "niwa watch: kept %d %s from %s out of the review session for %s: %s\n",
+		len(names), kind, from, pr, strings.Join(names, ", "))
 }
 
 // watchLaunchRequest is the review stage's launch request: Claude

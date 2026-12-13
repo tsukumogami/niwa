@@ -471,6 +471,12 @@ func runReviewWakeGate(stderr io.Writer, inst string, rec watch.StagedRecord, sa
 		return false, "", watchDefer(watchDeferReviewSettings,
 			"the review settings in .claude/settings.json don't verify after re-applying them")
 	}
+	// The stage removed every secret-named settings entry in the instance; one
+	// back since then refuses the wake rather than reach the session. The
+	// refusal names files and variables, never a value.
+	if err := watch.CheckReviewSecrets(inst); err != nil {
+		return false, "", watchDefer(watchDeferReviewSettings, "%s", err.Error())
+	}
 
 	// Claude Code loads these from the session's working directory, and
 	// neither is ever part of a review: their presence means something wrote

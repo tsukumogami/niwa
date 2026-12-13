@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,11 +12,50 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/watch"
 )
 
 // Fake values only. A failure message names variables, never their values,
 // since the test process may hold the developer's own credentials too.
 const watchSecretFake = "fake-value-for-the-withhold-test"
+
+// oddValue is the value of ZEBRA_WIDGET, a variable no credential shape
+// matches, so only the review allowlist keeps it out.
+const oddValue = "odd-value-for-the-allowlist-test"
+
+// instanceFilesHolding lists the files under dir, relative to it, whose bytes
+// hold marker. .git and the PR clone are skipped: niwa writes no env there.
+func instanceFilesHolding(t *testing.T, dir, marker string) []string {
+	t.Helper()
+	var hits []string
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if d.Name() == ".git" || d.Name() == watch.DefaultCloneRelDir {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		if strings.Contains(string(data), marker) {
+			rel, _ := filepath.Rel(dir, p)
+			hits = append(hits, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return hits
+}
 
 // reviewModelCredentials are the names a review session needs to reach the
 // model, which every launch keeps.
@@ -101,24 +141,36 @@ func TestStageReview_WithholdsSecretNamedEnv(t *testing.T) {
 	fakes := installWatchCharFakes(t)
 	prev := provisionInstanceFunc
 	t.Cleanup(func() { provisionInstanceFunc = prev })
+	reviewProvisioning := false
 	provisionInstanceFunc = func(ctx context.Context, root, cwd, namePrefix, sep string, workers int) (provisionResult, error) {
+		reviewProvisioning = isReviewProvisioning(ctx)
 		res, err := prev(ctx, root, cwd, namePrefix, sep, workers)
 		if err != nil {
 			return res, err
 		}
-		doc, _ := json.Marshal(map[string]any{"env": map[string]string{
+		// What an apply that didn't keep to the allowlist would leave: values
+		// in the root settings env and a repository's settings.local.json,
+		// one of them oddly named rather than secret-shaped.
+		writeSettingsEnv := func(rel string, env map[string]string) {
+			doc, _ := json.Marshal(map[string]any{"env": env})
+			p := filepath.Join(res.Path, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, doc, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		writeSettingsEnv(".claude/settings.json", map[string]string{
 			"GH_TOKEN":             watchSecretFake,
 			"KOTO_DECIDER_API_KEY": watchSecretFake,
 			"ANTHROPIC_API_KEY":    watchSecretFake,
-			"BUILD_LABEL":          "plain",
-		}})
-		dir := filepath.Join(res.Path, ".claude")
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "settings.json"), doc, 0o600); err != nil {
-			t.Fatal(err)
-		}
+			"ZEBRA_WIDGET":         oddValue,
+		})
+		writeSettingsEnv("public/app/.claude/settings.local.json", map[string]string{
+			"DEPLOY_SECRET": watchSecretFake,
+			"ZEBRA_WIDGET":  oddValue,
+		})
 		return res, nil
 	}
 	stubWatchTrust(t, home, false)
@@ -133,7 +185,22 @@ func TestStageReview_WithholdsSecretNamedEnv(t *testing.T) {
 	if len(fakes.launches) != 1 {
 		t.Fatalf("launches = %d, want 1", len(fakes.launches))
 	}
+	if !reviewProvisioning {
+		t.Error("the review instance wasn't provisioned on the review allowlist")
+	}
 	launch := fakes.launches[0]
+	for _, kv := range launch.Env {
+		n, v, _ := strings.Cut(kv, "=")
+		if strings.Contains(v, oddValue) || (strings.Contains(v, watchSecretFake) && !slices.Contains(reviewModelCredentials, n)) {
+			t.Errorf("a value off the review allowlist reaches the launch environment as %s", n)
+		}
+	}
+	if hits := instanceFilesHolding(t, fakes.provisioned.path, oddValue); len(hits) > 0 {
+		t.Errorf("an oddly named variable reaches files in the review instance: %s", strings.Join(hits, ", "))
+	}
+	if hits := instanceFilesHolding(t, fakes.provisioned.path, watchSecretFake); len(hits) != 1 || hits[0] != ".claude/settings.json" {
+		t.Errorf("files holding a withheld value = %v, want only the root settings (the kept ANTHROPIC_API_KEY)", hits)
+	}
 	var procNames []string
 	for _, kv := range launch.Env {
 		n, _, _ := strings.Cut(kv, "=")
@@ -168,15 +235,12 @@ func TestStageReview_WithholdsSecretNamedEnv(t *testing.T) {
 	if _, ok := settings.Env["ANTHROPIC_API_KEY"]; !ok {
 		t.Errorf("the instance settings lost ANTHROPIC_API_KEY")
 	}
-	if settings.Env["BUILD_LABEL"] != "plain" {
-		t.Errorf("the instance settings lost BUILD_LABEL")
-	}
 
 	out := stderr.String()
-	if strings.Contains(out, watchSecretFake) {
+	if strings.Contains(out, watchSecretFake) || strings.Contains(out, oddValue) {
 		t.Errorf("the stage printed a withheld value")
 	}
-	wantSettings := "niwa watch: kept 2 secret-named variable(s) from the instance settings out of the review session for acme/widget#7: GH_TOKEN, KOTO_DECIDER_API_KEY\n"
+	wantSettings := "niwa watch: kept 4 variable(s) off the review allowlist from the instance settings out of the review session for acme/widget#7: DEPLOY_SECRET, GH_TOKEN, KOTO_DECIDER_API_KEY, ZEBRA_WIDGET\n"
 	if !strings.Contains(out, wantSettings) {
 		t.Errorf("stderr lacks %q:\n%s", wantSettings, out)
 	}
