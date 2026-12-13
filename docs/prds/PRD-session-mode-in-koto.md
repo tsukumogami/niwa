@@ -14,12 +14,37 @@ goals: |
   on that answer by its next pass. An auto session waiting on a question to a
   person keeps the dialog for it, and is woken and told when the question is
   answered on the same host. koto works the same with niwa absent.
-upstream: docs/briefs/BRIEF-session-mode-in-koto.md
+absorbed:
+  - docs/briefs/BRIEF-session-mode-in-koto.md
 ---
 
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-session-mode-in-koto](docs/briefs/BRIEF-session-mode-in-koto.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+**Why this exists.** The session-watch work gave niwa a mode record and a
+wait record, and the observer now stops a dialog nobody is there to answer.
+Workflows record their questions to people in koto instead, and koto keeps
+its own record of each agent session. So two systems answer "who is this
+session waiting on?" and the observer asks only one. A workspace owner feels
+that three ways: an auto worker that correctly asks its owner and stands on
+the dialog is stopped with a false "nobody answered" note; the owner's
+answer never reaches the worker; and a mode changed where the workflow runs
+changes nothing the observer reads.
+
+**The outcome a user should get.** One answer to "what mode is this
+session in, and who is it waiting on?", acted on by the observer's next pass
+wherever the mode was changed, with its source named. A worker waiting on
+its owner keeps that one dialog while the question is open, and is woken and
+told when the owner answers on the same host; an answer from another host
+wakes nothing and the owner resumes the worker by hand. Someone using koto
+without niwa sets and reads modes and lists open questions with no mention
+of niwa. The journeys behind this are the User Stories below; the scope
+boundary is the Requirements and Out of Scope.
 
 ## Problem Statement
 
