@@ -35,12 +35,14 @@ var (
 	observePromptOwnerNow = observerPromptOwner
 )
 
-// promptOwnerRefusal refuses the stop of a session on a permission prompt
-// whose prompts have another owner, or whose owner can't be read, read again
-// just before the stop. It never refuses a wake: once the session is
-// stopped, the prompt is gone, and a wake left unsent would leave it stopped.
+// promptOwnerRefusal refuses the stop of a session on a dialog whose dialogs
+// have another owner, or whose owner can't be read, read again as the last
+// check before the stop. Both dialog classes are covered, since a
+// PermissionRequest hook with matcher `*` gets question and plan dialogs too.
+// It never refuses a wake: once the session is stopped, the dialog is gone,
+// and a wake left unsent would leave it stopped.
 func promptOwnerRefusal(m observe.Marker, req observe.UnstickRequest) error {
-	if req.Finish || req.Class != observe.ClassPermissionPrompt {
+	if req.Finish {
 		return nil
 	}
 	switch observePromptOwnerNow(m) {
@@ -161,10 +163,12 @@ func observerUnstick(ctx context.Context, m observe.Marker, req observe.UnstickR
 					return err
 				}
 			}
-			if err := promptOwnerRefusal(m, req); err != nil {
+			if err := check(ctx, s); err != nil {
 				return err
 			}
-			return check(ctx, s)
+			// The owner is read after check's re-ask of the workspace
+			// answers, so it is the last read before the stop.
+			return promptOwnerRefusal(m, req)
 		},
 		PreDeliver: check,
 		Actor:      ledgerActor(req.Actor),

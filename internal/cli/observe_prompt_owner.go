@@ -130,8 +130,14 @@ func pluginHoldsPermissionHook(dir string) (bool, error) {
 	return false, nil
 }
 
+// maxManifestHooksPaths bounds the hooks paths a manifest may name. A
+// manifest naming more is read as unreadable, so the session is left alone
+// rather than costing a pass an unbounded number of file reads.
+const maxManifestHooksPaths = 16
+
 // manifestHooks splits a manifest's hooks field into the paths it names and
-// the inline document it holds. An absent or null field names nothing.
+// the inline document it holds. An absent or null field names nothing, and
+// more than maxManifestHooksPaths paths is an error.
 func manifestHooks(raw json.RawMessage) (paths []string, inline []byte, err error) {
 	trimmed := strings.TrimSpace(string(raw))
 	if trimmed == "" || trimmed == "null" {
@@ -143,6 +149,9 @@ func manifestHooks(raw json.RawMessage) (paths []string, inline []byte, err erro
 	}
 	var many []string
 	if json.Unmarshal(raw, &many) == nil {
+		if len(many) > maxManifestHooksPaths {
+			return nil, nil, fmt.Errorf("%s names %d hooks paths, more than the %d read", pluginManifestPath, len(many), maxManifestHooksPaths)
+		}
 		return many, nil, nil
 	}
 	var obj map[string]json.RawMessage

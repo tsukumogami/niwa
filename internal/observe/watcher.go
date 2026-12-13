@@ -113,9 +113,9 @@ type Config struct {
 	// reads every fact as unreadable, so every decision is cant-tell.
 	Facts func(m Marker, now time.Time) SessionFacts
 	// PromptOwner reads whether a PermissionRequest hook among the plugin
-	// directories m's session was dispatched with owns its permission
-	// prompts, or that this couldn't be read. A pass reads it only for a
-	// session it classes as standing on a permission prompt. Package cli
+	// directories m's session was dispatched with owns its dialogs, or that
+	// this couldn't be read. A pass reads it for a session it classes as
+	// standing on a permission prompt or a question dialog. Package cli
 	// supplies it, since launch records aren't the watcher's to read. Nil, as
 	// in the observer's own tests, reads every session as having no owner.
 	PromptOwner func(m Marker) PromptOwner
@@ -716,7 +716,7 @@ func (w *Watcher) decideInput(m Marker, class Class, question bool, host *hostHi
 		facts = w.cfg.Facts(m, now)
 	}
 	owner := PromptOwnerNone
-	if class == ClassPermissionPrompt && w.cfg.PromptOwner != nil {
+	if w.cfg.PromptOwner != nil {
 		owner = w.cfg.PromptOwner(m)
 	}
 	return DecideInput{

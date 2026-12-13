@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -90,6 +91,14 @@ func TestPluginHoldsPermissionHook(t *testing.T) {
 		{"a manifest naming a file outside the plugin", map[string]string{pluginManifestPath: `{"name":"p","hooks":"../x.json"}`}, false, true},
 		{"a manifest naming an absolute file", map[string]string{pluginManifestPath: `{"name":"p","hooks":"/etc/hosts"}`}, false, true},
 		{"a manifest hooks value of an odd shape", map[string]string{pluginManifestPath: `{"name":"p","hooks":3}`}, false, true},
+		{"a manifest naming as many hooks paths as are read", map[string]string{
+			pluginManifestPath: `{"name":"p","hooks":["./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json"]}`,
+			"h.json":           bunkiStyleHooks,
+		}, true, false},
+		{"a manifest naming more hooks paths than are read", map[string]string{
+			pluginManifestPath: `{"name":"p","hooks":["./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json"]}`,
+			"h.json":           bunkiStyleHooks,
+		}, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := writePlugin(t, tc.files)
@@ -229,23 +238,44 @@ func TestObserverUnstickRefusesAnOwnedPromptBeforeTheStop(t *testing.T) {
 	}
 }
 
-// The owner is a permission prompt's alone: an act on a question dialog
-// doesn't read it.
-func TestObserverUnstickIgnoresTheOwnerForAQuestion(t *testing.T) {
+// The owner is the last read before the stop: an act the other pre-stop
+// checks refuse never reads it.
+func TestObserverUnstickReadsTheOwnerAfterTheOtherChecks(t *testing.T) {
 	rf := newRetaskFixture(t, permissionPrompt)
 	withAuthority(t, rf, authority.Autonomous)
 	rf.writeTranscriptLines(t, promptLines()...)
 	withFacts(t, autoFacts)
 	prev := observePromptOwnerNow
+	read := 0
 	observePromptOwnerNow = func(observe.Marker) observe.PromptOwner {
-		t.Error("the owner was read for a question dialog")
+		read++
 		return observe.PromptOwnerOther
 	}
 	t.Cleanup(func() { observePromptOwnerNow = prev })
-	if err := promptOwnerRefusal(unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassQuestionDialog}); err != nil {
-		t.Fatalf("refusal = %v", err)
+	res := observerUnstick(context.Background(), unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, StillArmed: func() bool { return false }})
+	if res.Reason != string(observe.WhyDisarmed) || res.Stopped {
+		t.Fatalf("result = %+v, want a disarmed refusal and no stop", res)
 	}
-	if err := promptOwnerRefusal(unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, Finish: true}); err != nil {
-		t.Fatalf("a finishing wake was refused: %v", err)
+	if read != 0 {
+		t.Fatalf("the owner was read %d times before the other checks passed", read)
+	}
+}
+
+// The owner covers a question dialog too, and only a finishing wake is
+// exempt from it.
+func TestPromptOwnerRefusalCoversEveryDialogButAFinishingWake(t *testing.T) {
+	rf := newRetaskFixture(t, permissionPrompt)
+	withAuthority(t, rf, authority.Autonomous)
+	rf.writeTranscriptLines(t, promptLines()...)
+	withFacts(t, autoFacts)
+	withPromptOwner(t, observe.PromptOwnerOther)
+	var hr *retaskHookRefusal
+	if err := promptOwnerRefusal(unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassQuestionDialog}); !errors.As(err, &hr) || hr.Reason != string(observe.WhyPromptOwned) {
+		t.Fatalf("refusal for a question dialog = %v, want prompt-owned", err)
+	}
+	for _, class := range []observe.Class{observe.ClassPermissionPrompt, observe.ClassQuestionDialog} {
+		if err := promptOwnerRefusal(unstickMarker(rf), observe.UnstickRequest{Class: class, Finish: true}); err != nil {
+			t.Fatalf("a finishing wake on %s was refused: %v", class, err)
+		}
 	}
 }

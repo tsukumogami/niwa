@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/cucumber/godog"
+	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 )
 
@@ -22,6 +23,7 @@ func registerObservePromptOwnerSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^I dispatch the retask worker with the worker plugin directory$`, iDispatchTheRetaskWorkerWithThePluginDirectory)
 	ctx.Step(`^the worker plugin directory's (hooks file stops parsing|directory is removed)$`, theWorkerPluginDirectoryBreaks)
 	ctx.Step(`^the retask worker's launch record is removed$`, theRetaskWorkersLaunchRecordIsRemoved)
+	ctx.Step(`^the retask worker stands on a question dialog$`, theRetaskWorkerStandsOnAQuestionDialog)
 	ctx.Step(`^the session watcher's latest decision for the retask worker carries would "([^"]*)"$`, theLatestDecisionCarriesWould)
 	ctx.Step(`^the retask worker was never stopped or woken$`, theRetaskWorkerWasNeverStoppedOrWoken)
 	ctx.Step(`^the session watcher's last reading of the retask worker is class "([^"]*)" and would have done "([^"]*)"$`, theLastReadingOfTheWorkerIs)
@@ -199,4 +201,26 @@ func theLastReadingOfTheWorkerIs(ctx context.Context, class, would string) error
 		return fmt.Errorf("the last reading of the worker is %v, want class %q and would %q:\n%s", last, class, would, s.stdout)
 	}
 	return nil
+}
+
+// theRetaskWorkerStandsOnAQuestionDialog puts the worker on a question
+// dialog: the stub reports it waiting, and its transcript's last turn ends
+// on an AskUserQuestion call with no result, as the permission-prompt step
+// does with a Bash call.
+func theRetaskWorkerStandsOnAQuestionDialog(ctx context.Context) error {
+	s, rs, err := retaskState(ctx)
+	if err != nil {
+		return err
+	}
+	if err := rs.stub.SetWaitingOn(rs.handle, "input needed"); err != nil {
+		return err
+	}
+	path := sessionattach.TranscriptPath(s.homeDir, rs.instancePath, rs.sessionID)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = f.WriteString(`{"type":"assistant","uuid":"turn-question","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_q","name":"AskUserQuestion","input":{}}]}}` + "\n")
+	return err
 }

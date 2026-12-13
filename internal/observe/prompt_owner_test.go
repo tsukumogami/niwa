@@ -111,16 +111,17 @@ func TestAnActRefusedForTheOwnerCarriesWould(t *testing.T) {
 	}
 }
 
-// A question dialog never reads the owner.
-func TestAQuestionDialogDoesntReadTheOwner(t *testing.T) {
+// A question dialog reads the owner too: a PermissionRequest hook with
+// matcher `*` gets question and plan dialogs as well as permission prompts.
+func TestAQuestionDialogReadsTheOwner(t *testing.T) {
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
-	w := &Watcher{cfg: Config{PromptOwner: func(Marker) PromptOwner {
-		t.Fatal("the owner was read for a question dialog")
-		return PromptOwnerOther
-	}}}
+	w := &Watcher{cfg: Config{PromptOwner: func(Marker) PromptOwner { return PromptOwnerOther }}}
 	in := w.decideInput(Marker{SessionID: sessA}, ClassQuestionDialog, false, &hostHistory{ok: true}, true, now)
-	if in.PromptOwner != PromptOwnerNone {
-		t.Fatalf("owner = %v", in.PromptOwner)
+	if in.PromptOwner != PromptOwnerOther {
+		t.Fatalf("owner = %v, want the owner read", in.PromptOwner)
+	}
+	if d, why := Decide(in); d != DecisionLeave || why != WhyPromptOwned {
+		t.Fatalf("decision = %s %s, want leave prompt-owned", d, why)
 	}
 }
 

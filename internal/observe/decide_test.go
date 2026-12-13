@@ -44,15 +44,16 @@ func TestDecideTakesTheFirstRowThatApplies(t *testing.T) {
 			in.Facts = SessionFacts{}
 			in.CanAct = true
 		}, DecisionCantTell, WhyPromptOwnerUnreadable},
-		{"an owned session on a question dialog goes on", func(in *DecideInput) {
+		{"an owned session on a question dialog is left", func(in *DecideInput) {
 			in.Class = ClassQuestionDialog
 			in.PromptOwner = PromptOwnerOther
-		}, DecisionWouldAct, WhyNobodyThere},
-		{"an unreadable owner on a question dialog goes on", func(in *DecideInput) {
+			in.CanAct = true
+		}, DecisionLeave, WhyPromptOwned},
+		{"an unreadable owner on a question dialog can't tell", func(in *DecideInput) {
 			in.Class = ClassQuestionDialog
 			in.PromptOwner = PromptOwnerUnreadable
 			in.CanAct = true
-		}, DecisionAct, WhyNobodyThere},
+		}, DecisionCantTell, WhyPromptOwnerUnreadable},
 		{"mode unreadable before every other fact", func(in *DecideInput) {
 			in.Facts = SessionFacts{}
 			in.StateOK = false
