@@ -2239,7 +2239,7 @@ held refusal (`policy-tightened` or `options-drift`) reruns the retask
 core and up to two owner asks (the decision's and, for an
 `options-drift` the core returns after PreStop, PreStop's re-check) at
 most once an hour for as long as the session
-lives, live or finished. A hook refusal (PreStop or PreDeliver) has no
+lives, live or finished (90 days for a finished holder). A hook refusal (PreStop or PreDeliver) has no
 hold: it reruns on each observer pass while the condition lasts, at
 the cost of up to three owner asks (the decision's, PreStop's and
 PreDeliver's re-checks) and one retask start per pass, the same order
@@ -2256,8 +2256,8 @@ an instance deleted by hand) are often transient, so they rerun on
 every observer pass. They fall in two groups. Resolve failures and
 `observerDueWake`'s own session-id mismatch cost one owner ask and one
 resolve a pass. Refusals the retask core returns with nothing stopped
-(its own `state-unknown` before or after PreStop, `agent-unsupported`
-and the like) cost one core start and its listing reads a pass, plus up
+(its own `state-unknown` before or after PreStop, `agent-unsupported`,
+`busy` as `running-turn`, `held-for-person` and the like) cost one core start and its listing reads a pass, plus up
 to two owner asks (the decision's and, past PreStop, PreStop's
 re-check). Neither group has a host act counted across passes or a
 model run, and both are bounded by the session's life and, for a
