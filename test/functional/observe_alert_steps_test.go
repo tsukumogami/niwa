@@ -31,6 +31,25 @@ func registerObserveAlertSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the fake claude stops listing session "([^"]*)"$`, theFakeClaudeStopsListing)
 	ctx.Step(`^the ntfy stand-in's last alert says the wait cleared$`, theLastAlertSaysCleared)
 	ctx.Step(`^the ntfy stand-in answers (\d+)$`, theNtfyStandInAnswers)
+	ctx.Step(`^every alert the ntfy stand-in got has priority "([^"]*)" and contains none of "([^"]*)" and "([^"]*)"$`, everyAlertHasPriorityAndLacks)
+}
+
+func everyAlertHasPriorityAndLacks(ctx context.Context, priority, a, b string) error {
+	_, o, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	got := o.ntfy.received()
+	if len(got) == 0 {
+		return fmt.Errorf("the stand-in got no alert")
+	}
+	for _, p := range got {
+		text := p.Title + "\n" + p.Body
+		if p.Priority != priority || strings.Contains(text, a) || strings.Contains(text, b) {
+			return fmt.Errorf("alert %+v: want priority %q and neither %q nor %q", p, priority, a, b)
+		}
+	}
+	return nil
 }
 
 func theNtfyStandInAnswers(ctx context.Context, status int) error {

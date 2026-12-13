@@ -6,7 +6,10 @@ classifies each session niwa dispatched, and appends what it found to the
 day's file under `~/.niwa/observer/record/`. The observer records dispatched
 sessions only: a session without a dispatch marker, such as a person's own
 interactive session or a review session `niwa watch` starts, is out of its
-scope, and no line is written for it. A watch pass, scheduled or by hand,
+scope, and no line is written for it. The one exception is a host with an
+alert route set, where the watcher also reads every other live session so it
+can tell a person when one waits on them (see [Alerting a
+person](#alerting-a-person)). A watch pass, scheduled or by hand,
 writes no dispatch marker, so it never gives the watcher anything to record
 (see [watch-scheduling.md](watch-scheduling.md)).
 It changes nothing, with one exception:
@@ -61,8 +64,12 @@ next command that finds a marker and a free lock starts a watcher and writes
 the time again. Nothing waits on the file or removes it except a watcher
 that has taken the lock.
 
+An alert route, `~/.niwa/observer/watched/alert-route`, counts as a marker
+here: while one is set, the check starts a watcher with no dispatched
+session, and a running watcher doesn't end.
+
 A pass removes the marker of every session it recorded finished or gone.
-After a pass that leaves no marker, the watcher ends:
+After a pass that leaves no marker and no route, the watcher ends:
 
 1. It writes `~/.niwa/observer/exiting`.
 2. It reads the watched directory once more. A marker written since the pass
@@ -101,12 +108,12 @@ pass. It holds:
   non-empty `needs`), `state-blocked` (only a `state` or `tempo` of blocked),
   `none`, `no-entry` or `unreadable`. `ask` is whether the job state holds a
   question open (`needsAsk`), recorded for every live row.
-- `watched`: always true, since the observer records only sessions niwa
-  dispatched. A line written before this field existed reads as true. A
-  record written by an older observer may hold lines with `watched: false`
-  for sessions niwa didn't dispatch; `niwa observe log` and
-  `niwa observe summary` still read them, and the summary counts no stop
-  from them.
+- `watched`: true for a session niwa dispatched. A line written before this
+  field existed reads as true. On a host with an alert route set, a session
+  niwa didn't dispatch gets lines with `watched: false` and an empty
+  `workspace` and `instance`; so may a record written by an older observer.
+  `niwa observe log` and `niwa observe summary` read them, the summary
+  counts no stop from them, and the pass line's `counts` leave them out.
 - `waiting_on_person`: whether the session waits on a person at this pass.
 
 ## Sessions waiting on a person
@@ -136,9 +143,11 @@ A session the listing holds more than one row for is still can't tell
 (`duplicate-rows`), and it gets the flag when any of its live rows waits on
 a person. A change in the flag writes a line.
 
-The listing's rows for any session without a marker are passed over: the
-observer reads no job state or transcript for them and writes no line, and
-a restarted observer takes nothing about them from the record.
+With no alert route set, the listing's rows for any session without a
+marker are passed over: the observer reads no job state or transcript for
+them and writes no line, and a restarted observer takes nothing about them
+from the record. With a route set, they're read and classified the same
+way, as the next section describes.
 
 When the listing can't be read, every dispatched session is recorded as
 can't tell with reason `listing-unreadable`.
@@ -152,6 +161,119 @@ wants to tell a person reads the record for lines where `kind` is
 ```
 niwa observe log | jq -c 'select(.kind == "session" and .waiting_on_person)'
 ```
+
+## Alerting a person
+
+The watcher can send a push alert to a person's phone or desktop when a
+session waits on a permission prompt or a question dialog, through an
+[ntfy](https://ntfy.sh) topic. It's off until someone sets a route.
+
+### Setting a route
+
+```
+niwa observe alert set --withhold-text < route
+niwa observe alert set --include-text --priority 4 < route
+```
+
+`alert set` reads the route from standard input: the topic URL on the first
+line and, optionally, an access token on the second. Neither is ever taken
+from a flag or an environment variable, where it would show in the process
+list, and no niwa command prints either one back. The URL must be `https`,
+with a host and a topic path and no user, query or fragment.
+
+You must name one of two flags, and `alert set` refuses without one:
+
+- `--include-text` sends the session's label (its name, or else its working
+  directory) and what it waits on: the question, or the tool and its
+  command. That text is cleaned of control characters, redacted of common
+  secret shapes (`TOKEN=` and the like, `--password` and similar flags, an
+  `Authorization:` header, and any unbroken run of 32 or more key-like
+  characters), and cut to 200 characters.
+- `--withhold-text` sends only the first 8 characters of the session's id,
+  the host's name and the kind of wait.
+
+Redaction catches common shapes, not every secret. What an alert carries
+reaches the ntfy server's operator, and on Android it also passes through
+Google's push service; ntfy.sh doesn't encrypt it end to end. Choose
+`--withhold-text`, or run your own ntfy server, when a session's commands
+may carry something that shouldn't leave the host.
+
+`--priority` sets ntfy's priority, 1 (min) to 5 (max); without it the
+server's default applies. Any other value is refused and no route is
+written.
+
+The topic is the only secret on a public server: anyone who knows it can
+read every alert and post forged ones. Use a long random topic name, and
+use an access token where the server supports one. `alert set` warns once,
+on standard error, when you give no token. An alert carries no link and no
+action; you act in the session itself, so a forged alert finds nothing to
+do.
+
+The route lands in `~/.niwa/observer/watched/alert-route`, readable by its
+owner only. `alert set` also keeps the certificate and proxy settings it
+finds in its own environment, `SSL_CERT_FILE`, `SSL_CERT_DIR`,
+`HTTPS_PROXY` and `NO_PROXY` (either case), because the watcher runs with a
+fixed environment that carries none of them. Run `alert set` again after
+any of those change. Setting a route starts a watcher if none is running;
+a running one picks the new route up at its next send and is never
+restarted.
+
+### What gets sent
+
+The first alert for a wait goes out on the first pass that classifies the
+session as waiting on a permission prompt (which takes two passes, as
+described above) or a question dialog. While the same wait goes on, a
+repeat goes out 15, 30 and 45 minutes after the first, and then nothing
+more. When a wait that was alerted ends, one cleared message says so. A
+new pending call, or a change between prompt and dialog, starts a new wait
+without a cleared message for the old one. Can't tell, or a listing that
+can't be read, holds a wait as it is: nothing is sent and nothing is
+cleared.
+
+Which alerts went out is kept per session in `~/.niwa/observer/alert/`, so
+a restarted watcher sends no second first alert and still owes the cleared
+message for a wait that ended while it was down.
+
+With a route set the watcher reads every live session the runner's listing
+shows, dispatched or not, and records a session it didn't dispatch with
+`watched: false`. It never acts on such a session, even on an armed host.
+Alerting covers only sessions the runner's listing shows: a Claude Code
+session that isn't in the listing gets no alert.
+
+### Testing and removing the route
+
+```
+niwa observe alert test
+niwa observe alert remove
+```
+
+`alert test` sends one test alert through the same sender the watcher
+uses, with the route's certificate and proxy settings, and prints
+`delivered`. On anything else it prints the fault below and exits
+non-zero.
+
+`alert remove` deletes the route file. The watcher stops reading sessions
+it didn't dispatch and sends nothing more; it ends after its next pass
+when no dispatched session is left. Removing a route that isn't set isn't
+an error.
+
+### Faults
+
+A send that fails is logged once per kind for the watcher's lifetime, on
+`~/.niwa/observer/watcher.log`, as `niwa observe: an alert couldn't be
+sent:` and the kind. The URL and token never reach the log. A failed alert
+stays due and goes out on a later pass once the route works.
+
+| Kind | What happened | What to do |
+|------|---------------|------------|
+| `unreachable` | No answer could be had: the name didn't resolve, the connection was refused or dropped, or the certificate wasn't trusted. | Check the URL with `alert test`. For a private certificate authority or a proxy, set `SSL_CERT_FILE` or `HTTPS_PROXY` and run `alert set` again. |
+| `refused` | The server answered with an error status or a redirect. Redirects are never followed, so a server can't send the token elsewhere. | Check the token and topic. On ntfy.sh's free plan, a host with many sessions waiting all day can reach the daily message limit; an ntfy.sh account or your own server goes past it. |
+| `timed-out` | The server took longer than 5 seconds. | Check the server, or the proxy in between. |
+| `credential-missing` | The route file is missing, a symlink, not yours, readable by anyone else, or too large. | Run `alert set` again. |
+
+A pass spends at most 10 seconds sending, and 5 on any one send. A route
+that is unreachable or timing out ends the sends for that pass, so a
+broken route never holds a pass up for long.
 
 ## Telling niwa's prompts from a person's
 

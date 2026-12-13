@@ -1,6 +1,8 @@
 package observe
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode"
@@ -98,5 +100,35 @@ func TestQuestionOf(t *testing.T) {
 	got := alertDetail(alertDue{class: ClassQuestionDialog}, passEntry{})
 	if got != detailUnreadable {
 		t.Errorf("no transcript: %q", got)
+	}
+}
+
+// TestWithheldPromptNamesOnlyIdHostAndWait sends a withheld permission
+// prompt: the short id, the host and "permission prompt", and nothing of
+// the label, the tool or the command, however readable the transcript.
+func TestWithheldPromptNamesOnlyIdHostAndWait(t *testing.T) {
+	dir := t.TempDir()
+	transcript := filepath.Join(dir, "t.jsonl")
+	if err := os.WriteFile(transcript, []byte(promptTranscript(t, promptCommand)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := passEntry{m: Marker{SessionID: sessU}, cwd: "/home/dev/billing", name: "billing", transcript: transcript}
+	for _, kind := range []AlertKind{AlertFirst, AlertRepeat} {
+		a := alertText(alertDue{session: sessU, kind: kind, class: ClassPermissionPrompt}, e, "box1", true)
+		text := a.Title + "\n" + a.Body
+		for _, want := range []string{sessU[:8], "box1", "permission prompt"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s: %q lacks %q", kind, text, want)
+			}
+		}
+		for _, leak := range []string{"billing", "Bash", "deploy", "API_TOKEN"} {
+			if strings.Contains(text, leak) {
+				t.Errorf("%s: %q holds %q", kind, text, leak)
+			}
+		}
+	}
+	a := alertText(alertDue{session: sessU, kind: AlertFirst, class: ClassPermissionPrompt}, e, "box1", false)
+	if !strings.Contains(a.Title+a.Body, "billing") || !strings.Contains(a.Body, "deploy") {
+		t.Errorf("with text included the alert is %+v", a)
 	}
 }

@@ -23,12 +23,17 @@ const testTopic = "https://ntfy.example.test/niwa-topic-x1"
 // shell's transport variables cleared, and returns what it printed.
 func runAlertSet(t *testing.T, stdin string, include, withhold bool) (string, error) {
 	t.Helper()
+	return runAlertSetPriority(t, stdin, include, withhold, 0)
+}
+
+func runAlertSetPriority(t *testing.T, stdin string, include, withhold bool, priority int) (string, error) {
+	t.Helper()
 	for _, k := range []string{"SSL_CERT_FILE", "SSL_CERT_DIR", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"} {
 		t.Setenv(k, "")
 	}
 	prevI, prevW, prevP := observeAlertInclude, observeAlertWithhold, observeAlertPriority
-	observeAlertInclude, observeAlertWithhold, observeAlertPriority = include, withhold, 0
-	t.Cleanup(func() { observeAlertInclude, observeAlertWithhold, observeAlertPriority = prevI, prevW, prevP })
+	observeAlertInclude, observeAlertWithhold, observeAlertPriority = include, withhold, priority
+	defer func() { observeAlertInclude, observeAlertWithhold, observeAlertPriority = prevI, prevW, prevP }()
 	var out bytes.Buffer
 	cmd := &cobra.Command{}
 	cmd.SetIn(strings.NewReader(stdin))
@@ -328,5 +333,29 @@ func TestAlertRemoveDeletesTheRouteAndNamesNoURL(t *testing.T) {
 	}
 	if spawned != 0 {
 		t.Errorf("alert remove started %d watchers", spawned)
+	}
+}
+
+func TestAlertSetPriority(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	stubSpawn(t, func(string) error { return nil })
+	for _, p := range []int{-1, 6, 9} {
+		_, err := runAlertSetPriority(t, testTopic+"\n", false, true, p)
+		if err == nil || !strings.Contains(err.Error(), "1 to 5") {
+			t.Errorf("--priority %d: err = %v, want a refusal naming 1 to 5", p, err)
+		}
+		if observe.AlertRouteConfigured(home) {
+			t.Fatalf("--priority %d wrote a route", p)
+		}
+	}
+	for _, p := range []int{0, 1, 5} {
+		if _, err := runAlertSetPriority(t, testTopic+"\n", false, true, p); err != nil {
+			t.Fatalf("--priority %d: %v", p, err)
+		}
+		r, err := observe.ReadAlertRoute(home)
+		if err != nil || r.Priority != p {
+			t.Errorf("--priority %d stored %+v, %v", p, r, err)
+		}
 	}
 }

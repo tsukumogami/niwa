@@ -394,7 +394,9 @@ alerting up and read its faults.
 
 **Check**: `go test ./...` and `make test-functional-critical` pass; the
 withheld scenario's stand-in log holds a body with the short id, host and
-"permission prompt" and none of the label or command; the guide's new
+"question dialog" and none of the label or question (a question dialog,
+since a permission prompt takes two passes two minutes apart; the withheld
+permission prompt runs in `internal/observe/alert_text_test.go`); the guide's new
 section names every flag of `alert set`, `alert test` and `alert remove`.
 
 **Dependencies**: Step 6

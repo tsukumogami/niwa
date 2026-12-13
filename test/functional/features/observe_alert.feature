@@ -75,6 +75,18 @@ Feature: niwa observe alert: a session waiting on a person reaches the person
     And the ntfy stand-in has received exactly 0 alerts
 
   @critical
+  Scenario: a withheld route at priority 4 sends the short id, host and kind of wait only
+    Given a clean niwa environment
+    And an ntfy stand-in is listening
+    And a fake claude for dispatch with session "0b5e0b5e-0000-4000-8000-0000000000c1"
+    And a session niwa didn't dispatch, "0c1e0c1e-0000-4000-8000-0000000000c3", waits on a question dialog in "/work/payroll" asking "Rotate the signing key?"
+    When I set the alert route to the ntfy stand-in with "--withhold-text --priority 4"
+    Then the exit code is 0
+    And the error output contains "no access token"
+    And the ntfy stand-in gets an alert containing "0c1e0c1e" and "question dialog"
+    And every alert the ntfy stand-in got has priority "4" and contains none of "payroll" and "signing key"
+
+  @critical
   Scenario: a route set without choosing whether to include the text is refused
     Given a clean niwa environment
     And an ntfy stand-in is listening
