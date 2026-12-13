@@ -1537,7 +1537,11 @@ func CheckLimits(now time.Time, in LimitInput) (DecisionReason, bool)
 // that word, decided by #786's own row through refusalDecision, so
 // question-owner-unconfigured is leave and the answer-* words defer; the
 // notices are kept either way; Open: the open list, intersected with
-// notices).
+// notices). An empty intersection is leave question-closed from
+// applyOwner; DecideDue returns that and removes the session's notices.
+// finishPending maps it to cant-tell wake-stale, drops the owed wake as
+// Issue 11 does, and removes the same notices through RemoveDueNotices,
+// as the fresh-decision path does.
 // Checked in one order, the first that answers wins. First the class
 // routing: a can't tell class gives cant-tell with the class's word; a
 // gone class is never woken; a dialog class gives waiting-on-person; one
