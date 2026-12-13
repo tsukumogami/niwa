@@ -149,6 +149,14 @@ func (s *onReapStep) load() {
 	}
 }
 
+// declared reports whether the workspace declares an on-reap command. A
+// configuration that can't be read reports true: a run would fail on it with
+// a warning rather than succeed with nothing to do.
+func (s *onReapStep) declared() bool {
+	s.load()
+	return s.cfgErr != nil || strings.TrimSpace(s.cfg.Command) != ""
+}
+
 // warn prints the one warning line a run that didn't succeed gets. The
 // session id comes from a mapping and the reason can carry the command's
 // stderr or a configuration error, so both pass scrubOnReapText.
