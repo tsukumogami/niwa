@@ -668,6 +668,13 @@ when it contains the identity as R5 defines it. The first four criteria are the 
   question was woken is kept for 7 days after koto first reads it
   closed, so a reopening inside that window wakes nothing; one after it,
   with the condition still met, can wake the session once more.
+- **A planted question acts like the session's own.** koto doesn't
+  record who created a question, so an agent that can write koto
+  sessions under another session's anchor can get that session woken
+  (an `--interactive` one included) to read its text, or stopped and
+  left stopped by closing the question between the stop and delivery,
+  once per person resume. Denying agents writes to koto's session store,
+  or the off switch, ends both.
 - **A finished session waits for its first stamp.** Where a scheduled
   due step is running, a finished dispatched session stays watched until
   the next scheduled pass stamps whether it holds a due question, at most

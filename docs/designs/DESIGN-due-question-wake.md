@@ -2384,9 +2384,11 @@ without waking it: the core stops an idle live holder before
 PreDeliver's open re-check, so a planted question closed in between
 leaves the session stopped, its owed wake dropped `cant-tell`
 `wake-stale` on the next pass, and the due path then waits with
-`stopped` until a person resumes it. Each such stop is a due act, so it
-counts against the session's 6 a day and the host's 12 an hour, and it
-needs an armed host and the session's own `observe-due-wake` authority;
+`stopped` until a person resumes it. Each such stop keeps its act, so it
+counts one of the host's 12 acts an hour but no delivered wake (the
+session's 6 a day count only delivered wakes); since the due path then
+waits with `stopped`, a planter gets one such stop per person resume.
+It needs an armed host and the session's own `observe-due-wake` authority;
 a same-user agent able to plant could already stop the session with
 `claude stop`, so this adds no reach, and the guide says so with the
 same two remedies. A wake can also repeat for a question koto reopens
