@@ -260,8 +260,13 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		// A verdict-only pass takes the same lock and makes the same re-read
 		// and evaluation, records the verdict, and stops there.
 		reclaimed, kept, judged := a.takeUnit(t, steps)
-		if judged != nil {
+		switch {
+		case judged != nil && verdictOnly:
 			res.Verdicts = append(res.Verdicts, *judged)
+		case judged != nil && !judged.Reached:
+			// An acting pass's unit whose facts read didn't finish: left in
+			// place, unjudged, like a unit the deadline never reached.
+			res.Unreached++
 		}
 		if reclaimed {
 			res.Reaped++
@@ -361,10 +366,13 @@ func (a *passActor) backstop(now time.Time, res *passResult) error {
 		b := *a
 		b.ctx = ctx
 		u := passUnit{reapTarget: reapTarget{InstancePath: t.InstancePath}, backstop: true}
-		reclaimed, kept, _ := b.takeUnit(u, steps)
+		reclaimed, kept, judged := b.takeUnit(u, steps)
 		cancel()
 		if reclaimed {
 			res.Reaped++
+		}
+		if judged != nil && !judged.Reached {
+			res.Unreached++
 		}
 		for _, k := range kept {
 			res.Kept = append(res.Kept, k)

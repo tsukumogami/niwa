@@ -220,16 +220,22 @@ func TestRemovalActivityKeepsOnlyAKnownTime(t *testing.T) {
 
 // factReaders are the functions that read a session's facts, and the ones
 // that turn those facts into a keep: a caller of any of them can keep a unit
-// for its sessions or show what would. Destroy and reset must reach none of
-// them, so every use outside the reader itself is listed below.
+// for its sessions or show what would. The pass's entry points are here too,
+// since every pass reads the facts: a command that runs a pass reaches them
+// indirectly. Destroy, cleanup and reset must reach none of them, so every
+// use outside the reader itself is listed below.
 var factReaders = map[string]bool{
-	"sessionModeFact":      true,
-	"sessionHold":          true,
-	"sessionActivity":      true,
-	"buildSessionFacts":    true,
-	"unitSessionFacts":     true,
-	"unitSessionFactsFunc": true,
-	"keptByRule":           true,
+	"sessionModeFact":       true,
+	"sessionHold":           true,
+	"sessionActivity":       true,
+	"buildSessionFacts":     true,
+	"unitSessionFacts":      true,
+	"unitSessionFactsFunc":  true,
+	"keptByRule":            true,
+	"runPass":               true,
+	"reapWorkspaceResolved": true,
+	"reapOpportunistically": true,
+	"reapBackstop":          true,
 }
 
 // factReaderUses is every use of a fact reader outside the reader itself,
@@ -242,6 +248,16 @@ var factReaderUses = map[string]string{
 	"removal_facts.go:unitSessionFacts:sessionActivity":      "the removal rule's facts for the pass and the cleanups",
 	"removal_facts.go:unitSessionFactsFunc:unitSessionFacts": "the seam a test uses to cut the facts read short",
 	"pass_act.go:takeUnit:unitSessionFactsFunc":              "the reap pass judges each unit with its sessions' facts",
+	"pass_act.go:rereadFacts:unitSessionFactsFunc":           "the reap pass reads the facts again before it removes",
+	"reap.go:reapWorkspace:runPass":                          "the reap pass",
+	"reap.go:reapWorkspaceResolved:runPass":                  "the reap pass",
+	"reap.go:runReapVerdicts:runPass":                        "niwa reap --verdict-only's preview",
+	"reap.go:runReap:reapWorkspaceResolved":                  "niwa reap",
+	"reap.go:reapOpportunistically:reapWorkspaceResolved":    "the reap a create, dispatch or watch runs first",
+	"admission_wayout.go:wayOutBlock:runPass":                "the admission refusal's preview of what a reap would free",
+	"create.go:runCreate:reapOpportunistically":              "niwa create reaps first",
+	"dispatch.go:runDispatch:reapOpportunistically":          "niwa dispatch reaps first",
+	"watch.go:stageReview:reapOpportunistically":             "a watch stage reaps first",
 	"rollback_rule.go:keptByRule:unitSessionFactsFunc":       "the cleanups judge a unit with its sessions' facts",
 	"dispatch.go:runDispatch:keptByRule":                     "a failed dispatch's rollback keeps a unit in use",
 	"watch.go:discardStagedRecord:keptByRule":                "a watch discard keeps a unit in use",

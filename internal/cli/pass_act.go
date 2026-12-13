@@ -258,11 +258,9 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) (bool, []keptUnit, *un
 	sessions, read := unitSessionFactsFunc(a.ctx, a.root, t.InstancePath, a.jobsDir, a.now)
 	if !read {
 		// The deadline ended the read: a unit judged on part of its facts
-		// could lose a keep, so it counts as not reached and stays.
-		if a.verdictOnly {
-			return false, nil, &unitVerdict{Name: unit.Name}
-		}
-		return false, nil, nil
+		// could lose a keep, so it counts as not reached and stays. An
+		// acting pass gets the unreached verdict too, to count it.
+		return false, nil, &unitVerdict{Name: unit.Name}
 	}
 	unit.Sessions = sessions
 	verdict := removal.Evaluate(a.ctx, unit, a.policy)
@@ -326,6 +324,13 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	reread, diffs := a.reread(t, v)
 	if len(diffs) > 0 {
 		return keep(changedReason(diffs))
+	}
+
+	// The sessions' facts again: a mode or wait record set, or a person's
+	// turn, since the rule read them (while the gate ran, say) keeps the
+	// unit, as does a read that doesn't finish.
+	if reason := a.rereadFacts(t); reason != "" {
+		return keep(reason)
 	}
 
 	// The sessions the pass will pass to claude rm, each one's job directory
@@ -560,6 +565,25 @@ func (a *passActor) reread(t passUnit, v removal.Verdict) (removal.Snapshot, []s
 	snap := a.env.TakeSnapshot(a.ctx, v, t.InstancePath, t.InstancePath, nil)
 	diffs = append(diffs, snap.RuleDifferences(v)...)
 	return snap, diffs
+}
+
+// rereadFacts reads the unit's sessions' facts again before removal and
+// returns why they keep it now, or "" when they don't. The rule let the unit
+// go on the facts it read, so any keep here is a fact set since.
+func (a *passActor) rereadFacts(t passUnit) string {
+	sessions, read := unitSessionFactsFunc(a.ctx, a.root, t.InstancePath, a.jobsDir, a.now)
+	if !read {
+		return "its sessions' facts could not be read"
+	}
+	keeps := removal.SessionKeeps(sessions, a.now)
+	if len(keeps) == 0 {
+		return ""
+	}
+	held := make([]string, len(keeps))
+	for i, c := range keeps {
+		held[i] = c.Evidence
+	}
+	return "hold check: " + strings.Join(held, "; ")
 }
 
 // sessionsToRemove is the unit's session step up to its claude rm calls: the

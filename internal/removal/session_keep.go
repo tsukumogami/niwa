@@ -78,6 +78,17 @@ type SessionWait struct {
 	Unreadable bool
 }
 
+// SessionKeeps is the hold checks sessions' facts give at now, the same ones
+// the rule's hold check adds for them. The pass's re-read before removal uses
+// it to see a fact set after the rule read the facts.
+func SessionKeeps(sessions []SessionFacts, now time.Time) []Check {
+	keeps := sessionKeeps(Unit{Sessions: sessions}, Policy{Now: now})
+	for i := range keeps {
+		keeps[i].Name = CheckHold
+	}
+	return keeps
+}
+
 // sessionKeeps is the unit's keeps from its sessions' facts, by session id,
 // and for each session in the order mode, wait, activity, unreadable
 // records. A deleted session keeps nothing. A session whose mode is

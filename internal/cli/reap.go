@@ -939,7 +939,7 @@ func reapBackstop(workspaceRoot, jobsDir string, now time.Time) (int, error) {
 	if removalSettingsInvalid(cfgErr) {
 		return 0, nil
 	}
-	a := &passActor{ctx: ctx, root: workspaceRoot, jobsDir: jobsDir, cfg: cfg, cfgErr: cfgErr, lockHolder: "reap"}
+	a := &passActor{ctx: ctx, root: workspaceRoot, jobsDir: jobsDir, now: now, cfg: cfg, cfgErr: cfgErr, lockHolder: "reap"}
 	defer a.close()
 	var res passResult
 	err := a.backstop(now, &res)
