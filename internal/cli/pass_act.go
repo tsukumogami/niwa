@@ -388,12 +388,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	// for it. Both happen before the instance's lock is released, so the
 	// next command to take it finds neither.
 	if steps.onReap != nil && t.Mapping.SessionID != "" {
-		ran := steps.onReap.run(removedSession{
-			SessionID:    t.Mapping.SessionID,
-			ReapKey:      reapKeyFor(t.Mapping),
-			InstancePath: t.Mapping.InstancePath,
-		})
-		steps.onReap.settleMapping(t.Mapping, ran)
+		steps.onReap.settle(t.Mapping)
 	}
 	return true, nil, nil
 }

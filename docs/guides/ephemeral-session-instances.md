@@ -869,7 +869,17 @@ the reaps `niwa dispatch`, `niwa create` and `niwa watch` run first. `niwa
 destroy` itself never retries one, and `niwa destroy --workspace` removes the
 mapping store with the workspace, so a run that fails there isn't repeated.
 After ten failed runs niwa drops the mapping
-with a final warning line. A mapping whose stored key fails the pattern gets no
+with a final warning line. The count lives on the mapping. When niwa can't write
+the mapping back (the workspace's `.niwa/sessions` is read-only, full or not
+writable by you), it prints a second warning line and holds the count in
+`~/.niwa/w-<key>/on-reap-failures/<session id>` instead, so the ten runs are
+still counted as long as `~/.niwa` is writable. If the mapping can't be removed
+at the tenth run either, the final line says so, and later reaps run no command
+for that session and only try the removal again. The next mapping write that
+succeeds takes the count back and removes the held file, and so does the on-reap
+step's removal of the mapping. A held count belongs to the mapping it was held
+for: a fresh mapping written later under the same session id, as `niwa resume`
+writes one, starts from its own count and never reads an old one. A mapping whose stored key fails the pattern gets no
 command run and one warning line, and counts as a failed run, as does a run
 skipped for lack of budget. A `niwa watch` review session normally has no
 mapping, so when its discard's run fails there is nothing to keep: the warning
