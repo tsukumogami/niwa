@@ -839,6 +839,10 @@ const settingsDigestVersion = 1
 // changes the digest.
 var settingsDigestRoots = []string{".claude", "CLAUDE.md", "CLAUDE.local.md"}
 
+// ccWritesDir is the directory under .claude that ReviewSettingsDigest leaves
+// out while it is empty.
+const ccWritesDir = ".cc-writes"
+
 // digestMaxEntries and digestMaxBytes bound ReviewSettingsDigest's walk, so a
 // tree an agent filled with files can't stall a watch pass. Going over either
 // is an error, which a continuation treats as a refusal. They are variables
@@ -876,6 +880,13 @@ type settingsManifest struct {
 //     opened, so a FIFO can't hang the walk.
 //
 // A .claude that is itself a symlink gets a link entry and isn't descended.
+//
+// One path is left out while it is an empty directory: .claude/.cc-writes,
+// which Claude Code (seen on 2.1.346) creates, mode 0700 and empty, the first
+// time a sandboxed Bash command runs in the session. An empty directory holds
+// nothing Claude Code can load, and counting it would refuse every
+// continuation after the first wake that ran a command. Anything inside it,
+// or the path as a file or a link, is digested as usual.
 func ReviewSettingsDigest(instancePath string) (string, error) {
 	realRoot, err := filepath.EvalSymlinks(instancePath)
 	if err != nil {
@@ -896,6 +907,11 @@ func ReviewSettingsDigest(instancePath string) (string, error) {
 			err = filepath.WalkDir(p, func(path string, de fs.DirEntry, werr error) error {
 				if werr != nil {
 					return werr
+				}
+				if de.IsDir() && path == filepath.Join(p, ccWritesDir) {
+					if ents, err := os.ReadDir(path); err == nil && len(ents) == 0 {
+						return filepath.SkipDir
+					}
 				}
 				return d.add(path, de.Type())
 			})

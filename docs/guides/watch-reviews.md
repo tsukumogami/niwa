@@ -227,7 +227,27 @@ niwa watch: refusing to dispatch: watch_sandbox=required but the OS sandbox cann
 ```
 
 On a hardened Linux host, `niwa setup-sandbox` is the one-time step that
-lets bubblewrap run. Run it without sudo.
+lets bubblewrap run. Run it without sudo. It installs an AppArmor profile,
+`/etc/apparmor.d/niwa-bwrap`, for the bwrap niwa runs: the first `bwrap` on
+`PATH`, followed through symlinks to the real file. For a tsuku install the
+profile covers every `bubblewrap-<version>` directory under tsuku's tools
+directory, so upgrading bubblewrap through tsuku needs no second run. That
+glob is written only when the tools directory and every bubblewrap version
+in it belong to one user and no one else can write them, so at that moment
+it grants the capability to no one who couldn't already replace the binary
+the exact path names. Any other bwrap is covered by its exact path.
+
+AppArmor attaches by path, not by owner, so that check has to keep holding.
+`niwa watch` repeats it on every pass: when a glob profile's directories are
+no longer private (a version installed with a group-writable directory, or a
+directory opened up later), the pass refuses and says to run
+`niwa setup-sandbox`, which narrows the profile to the exact path.
+
+When the profile doesn't cover the bwrap niwa resolves (another bwrap earlier
+on `PATH`, or a profile an older niwa wrote for one bubblewrap version), the
+refusal names the profile, the binary it covers and the one niwa resolved.
+Run `niwa setup-sandbox` again to update it. Run on a host whose profile
+already covers the current bwrap, it says so and changes nothing.
 
 With the sandbox on, a sandboxed review also gets
 `--strict-mcp-config`, so fewer MCP servers load. A write outside the

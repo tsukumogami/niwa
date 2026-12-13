@@ -219,6 +219,14 @@ carries the override, so a resume you copy from `niwa list` is writable in the
 instance directory, the same as the launch turn. Measured against codex-cli
 0.149.0.
 
+Newer Codex releases make the override matter less. By codex-cli 0.177.3 a
+resume restores the sandbox policy the session recorded, so a worker launched
+writable comes back writable with or without the override, and nothing is
+written to your configuration to make it so. That restore never widens a
+session: one that started read-only stays read-only even when the override is
+passed. niwa prints the override anyway, so a resume behaves the same on
+either kind of release. Measured on the `codex exec resume` form.
+
 That per-process shape is deliberate, and it's why the override isn't a line in
 your config instead: a persisted entry would vouch for anything anybody runs in
 that directory afterwards, where the override vouches for the one process it

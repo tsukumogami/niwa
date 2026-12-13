@@ -636,13 +636,32 @@ from the dispatcher's own record: the instance the dispatcher's working
 directory is in, or the one `--parent-from <abs dir>` names. Dispatch never
 reads the session id variable for this, since a Codex worker inherits its
 dispatcher's. `parent_dispatch_source` says how the parent was found:
-`cwd`, `anchor` (through `--parent-from`) or `none` (no record found, so the
-id is empty).
 
-A dispatch run from the workspace root records its parent only with
-`--parent-from`. A coordinator that changes to the workspace root before
-dispatching passes `--parent-from` with a directory in its own instance;
-without it the child records `parent_dispatch_source: none`.
+| Value | How the parent was found |
+|-------|--------------------------|
+| `cwd` | the dispatcher's working directory is in the parent's instance |
+| `anchor` | `--parent-from` named the parent's instance |
+| `keyed` | from the workspace root, the caller key bound a dispatched session, and the parent is the dispatch that session's mapping names |
+| `none` | no parent was found, so the id is empty |
+
+A dispatch run from the workspace root finds no instance to read. With
+`--parent-from` it records that instance's dispatch as `anchor`. Without it,
+a coordinator that niwa dispatched and whose caller key bound it (see
+[Who is calling](#who-is-calling))
+gets `keyed`: the child records the coordinator's own dispatch, the same
+dispatch that capped it and the one the lineage entry links as `keyed`, so
+the record and the lineage entry name the same parent. Any other root
+caller records `parent_dispatch_source: none`, including a plain terminal
+whose session variable names a dispatched session: lineage links that
+dispatch as `mapped`, but the variable alone isn't something the record
+treats as finding a parent. Where the record and the lineage entry differ
+about a root dispatch's parent, trust the lineage entry for the link and its
+source; [`niwa authority check`](#niwa-authority-check) says why.
+
+`keyed` is new in this record format's vocabulary, and an older niwa reads
+any value it doesn't know as `none` with an empty id. That's what an older
+niwa wrote itself for the same dispatch, and the rest of the record reads as
+usual, so the grant and every cap stay the same on a host running both.
 
 `--parent-from` takes the same checks as `niwa authority show -C`: an empty,
 relative or nonexistent path exits 1 before anything is created. It's
@@ -808,7 +827,7 @@ dispatched from it beyond the grant ceiling.
 | `record` | `true` for a record, `false` for the no-record answer |
 | `dispatch_id` | the dispatch's id, a UUID |
 | `parent_session_id` | the dispatching session's id, empty outside any session |
-| `parent_dispatch_id`, `parent_dispatch_source` | the parent link above |
+| `parent_dispatch_id`, `parent_dispatch_source` | the parent link above: the source is `cwd`, `anchor`, `keyed` or `none` |
 | `parent_session_source` | how niwa came by `parent_session_id`: `observed`, `handed`, `keyed`, `unverified`, `stripped` or `none`, as in the lineage record ([Dispatch lineage](dispatch-lineage.md#the-lineage-record)) |
 | `principal` | the person the dispatch acts for, `{"name", "source", "trust"}`, the same value its lineage entry holds |
 | `level`, `level_source` | the resolved level and where it came from (`flag`, `machine`, `overlay`, `workspace`, `built-in`, `root-share`, or `dispatcher` when the dispatcher's level narrowed a child given no `--level`) |
@@ -817,7 +836,7 @@ dispatched from it beyond the grant ceiling.
 | `roles` | the roles granted, in name order |
 | `grant` | each held authority with every source it came from: `dispatch` for `--grant`, `role:<name>` for a role, `root-share:workspace` or `root-share:default` for a review `niwa watch` started, `dispatch` first |
 | `unknown_grant` | entries this niwa can't hold, same shape, never held |
-| `dispatch`, `dispatch_source` | whether the session may dispatch further, `allowed` or `withheld`, and where that came from: `flag` (`--no-dispatch`), `dispatcher`, `root-share`, or `unrecorded` for a record written before the key existed, which reads as `allowed` (see [Leaving out dispatching](#leaving-out-dispatching)) |
+| `dispatch`, `dispatch_source` | whether the session may dispatch further, `allowed` or `withheld`, and where that came from: `flag` (`--no-dispatch`), `dispatcher`, `root-share`, or `unrecorded` for a record written before the key existed, which reads as `allowed` (see [Leaving out dispatching](#leaving-out-dispatching)). Resolving the share starts from a placeholder source, `built-in`, which the dispatcher, the root share or `--no-dispatch` always replaces before the record is written, so a record niwa writes never carries it. A hand-edited record or one another tool wrote can carry it: it's reported as `built-in`, and `dispatch` keeps its own `allowed` or `withheld` |
 | `mcp_servers`, `mcp_servers_source` | the tool servers from `[mcp.servers]` the session holds, in name order, and where they came from: `flag` (`--mcp-server`), `dispatcher`, or `root-share`. A record written before the key existed has no `mcp_servers` and source `unrecorded`, and caps nothing (see [Narrowing the tool servers](#narrowing-the-tool-servers)) |
 | `root_share` | present only when the root share applied: `{"applied_by", "source", "level", "grant"}`, with `applied_by` `watch` or `dispatch`, `source` `workspace` (declared in `[authority.root]`) or `default` (the ceilings), and the root share's level and grant when the record was written |
 
@@ -1204,14 +1223,22 @@ session's own dispatch: each id with the source its link recorded, in the
 lineage vocabulary. A link with no id adds nothing, so a `stripped` or `none`
 link never shows up as a source on its own, and a source is never paired with
 an id from anywhere else. The authority record's `parent_dispatch_source`
-(`cwd`, `anchor`, `none`) says how the parent instance was found, not whether
-the link was observed, and never appears here. The record and the lineage
-entry can disagree about a root coordinator's worker: the record links no
-dispatch unless `--parent-from` was given, while the lineage entry links the
-coordinator's dispatch as `mapped`, or as `keyed` when the coordinator's
-caller key bound it. `parent` follows the lineage entry. Only
-when that entry is missing, can't be read or is in a later schema version are
-the ids the record's, and then they carry no source.
+(`cwd`, `anchor`, `keyed`, `none`) says how the parent was found, not whether
+the link was observed, and never appears here, even where it shares the word
+`keyed` with the lineage vocabulary.
+
+For a root coordinator's worker whose caller key bound the coordinator, the
+record and the lineage entry name the same parent dispatch: the record as
+`keyed`, the lineage entry as `keyed`. They can still differ in two cases. A
+record written by a niwa from before the record learned `keyed` links no
+parent dispatch there, and a worker dispatched from a plain terminal whose
+session variable names a dispatched session has a record with no parent
+dispatch while its lineage entry links that dispatch as `mapped`. In both,
+trust the lineage entry for the link and its source: it's what `parent`
+follows, and it's what the grant resolver walks; the resolver reads the
+record's parent only to check it names no other dispatch. Only when that entry
+is missing, can't be read or is in a later schema version are the ids the
+record's, and then they carry no source.
 
 Only `observed` means niwa saw the link for itself. `keyed` means a caller
 key bound a root caller, a different check, and reads as not observed too. A

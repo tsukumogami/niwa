@@ -126,6 +126,11 @@ func TestWatchReviewLaunchesNeverCarryCrossSessionInbound(t *testing.T) {
 	home := canonicalTempDir(t)
 	t.Setenv("HOME", home)
 	resetDispatchFlags(t)
+	// resetDispatchFlags points CLAUDE_CONFIG_DIR at a scratch directory, but
+	// the stub keeps its jobs under HOME/.claude/jobs, where Claude Code keeps
+	// them with the variable unset; the jobs root follows the variable
+	// (niwa#791), so clear it to match the stub.
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	on := true
 	dispatchAcceptSessionMessages = &on
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -18,8 +19,23 @@ const SchemaV1 = "niwa.authority.record/v1"
 const (
 	ParentSourceAnchor = "anchor" // --parent-from found the parent's record
 	ParentSourceCwd    = "cwd"    // the working directory did
-	ParentSourceNone   = "none"   // no parent record was found
+	// ParentSourceKeyed: no record was found from the working directory or
+	// an anchor, and the parent is the dispatch named by the mapping of the
+	// root session the caller key bound: the parent the lineage entry links
+	// as keyed. A niwa that predates the value reads it as none with an
+	// empty id, which is what it wrote itself for the same dispatch.
+	ParentSourceKeyed = "keyed"
+	ParentSourceNone  = "none" // no parent record was found
 )
+
+// ParentSources is every parent_dispatch_source this niwa writes and reads,
+// the one list ParseRecord checks a stored value against. It is a separate
+// vocabulary from the lineage link sources (internal/linksource): it says how
+// dispatch found the parent's record, not whether niwa observed the link. A
+// value is added to the constants above and here together; the package's
+// tests fail on a constant left out, and on a guide table naming a value this
+// list doesn't hold.
+var ParentSources = []string{ParentSourceCwd, ParentSourceAnchor, ParentSourceKeyed, ParentSourceNone}
 
 // schemaPattern matches every version of the record format. Only v1 is read
 // in full; any later version is read as holding nothing.
@@ -34,7 +50,7 @@ type Record struct {
 	DispatchID           string
 	ParentSessionID      string
 	ParentDispatchID     string
-	ParentDispatchSource string // ParentSourceAnchor, ParentSourceCwd or ParentSourceNone
+	ParentDispatchSource string // ParentSourceAnchor, ParentSourceCwd, ParentSourceKeyed or ParentSourceNone
 	// ParentSessionSource and Principal are advisory: the lineage entry's
 	// parent_session.source and principal, written from the same resolution.
 	// No gate reads them, so a value this build can't read is unrecorded ("",
@@ -398,9 +414,7 @@ func parseV1(m map[string]json.RawMessage, dispatchID string) (Record, error) {
 	if r.ParentDispatchSource, err = field(m, "parent_dispatch_source", asString); err != nil {
 		return Record{}, err
 	}
-	switch r.ParentDispatchSource {
-	case ParentSourceAnchor, ParentSourceCwd, ParentSourceNone:
-	default:
+	if !slices.Contains(ParentSources, r.ParentDispatchSource) {
 		// A later value costs only the parent link.
 		r.ParentDispatchSource, r.ParentDispatchID = ParentSourceNone, ""
 	}
