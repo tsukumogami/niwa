@@ -30,7 +30,13 @@ one: with no `--skill` there is no requested skill, and the parent is never
 inferred from the process tree.
 
 Every value must match `^[A-Za-z0-9._:/@-]{1,128}$`. A value that doesn't is
-dropped, and `niwa dispatch` names the attribute (never the value) on stderr.
+dropped, and `niwa dispatch` names the attribute (never the value) on stderr;
+see [When you see a warning](#when-you-see-a-warning). The parent session id
+is the exception: it's left out without a warning. niwa checks it against the
+session id format when it works out who is calling, before the attribute list
+is built, so a malformed `CLAUDE_CODE_SESSION_ID` means the dispatch has no
+parent session at all, and the lineage record says how the link was settled
+(see [How each link was established](#how-each-link-was-established)).
 The workspace attribute is the configured name, the same on every machine and
 every instance; it isn't the instance's directory name or a local alias the
 workspace was initialized under.
@@ -92,10 +98,11 @@ you dispatch from exports it, niwa carries those entries forward:
 4. then niwa's own entries.
 
 niwa reads only that one key of the settings file and never prints it. If the
-inherited value can't be carried safely (the settings file isn't valid JSON,
-the key isn't a string, or an entry isn't a single `key=value` pair of
-printable ASCII without `,`, `;`, `\` or `"`, with key and value at most 255
-characters), niwa sends no attributes at all, prints a warning that quotes
+inherited value can't be carried safely (the settings file can't be read,
+isn't a regular file, is larger than 1 MiB or isn't valid JSON, the key isn't
+a string, or an entry isn't a single `key=value` pair of printable ASCII
+without spaces, `,`, `;`, `\` or `"`, with key and value at most 255 characters), niwa
+sends no attributes at all, prints a warning that names the reason and quotes
 nothing, and the dispatch still goes ahead. The worker then gets exactly what
 it would have had without niwa: your attributes, and no lineage.
 
@@ -106,6 +113,43 @@ What this means for what you set:
   no secret, as they already must for any telemetry.
 - The slug and the workspace name are exported.
 - A managed settings value for `OTEL_RESOURCE_ATTRIBUTES` wins over niwa's.
+- niwa reads only your user settings file and the dispatching environment.
+  Project settings in the new instance and managed settings aren't read, so
+  an entry set only there isn't carried forward, and if Claude Code lets one
+  of them win, its value replaces niwa's list, lineage included.
+
+## When you see a warning
+
+Each warning goes to stderr and quotes no value. The dispatch goes ahead
+either way.
+
+```
+niwa dispatch: niwa.workspace left out: its value doesn't fit the attribute alphabet
+```
+
+The named attribute's value doesn't match `^[A-Za-z0-9._:/@-]{1,128}$`, so the
+worker carries every other attribute but that one. For `niwa.workspace`,
+rename `name` under `[workspace]` in `.niwa/workspace.toml` to 1 to 128 of
+`A-Z a-z 0-9 . _ : / @ -`. The other attributes are checked or built before
+this point, so they don't normally show up here.
+
+```
+niwa dispatch: the resource attributes in the user settings file can't be carried: the file isn't valid JSON; leaving the worker's attributes as they are, with no lineage (see docs/guides/dispatch-lineage.md#when-you-see-a-warning)
+```
+
+niwa couldn't carry your inherited resource attributes, so it sent none of
+its own: the worker gets exactly what it would have had without niwa. The
+source is `the user settings file` or `the dispatching environment`, and the
+reason says what to fix:
+
+| Reason | What to do |
+|---|---|
+| `the file can't be read` | Check the settings file's permissions. |
+| `the file isn't a regular file` | Replace the directory, device or FIFO at that path with the settings file. |
+| `the file is larger than 1 MiB` | Trim the settings file; niwa won't read one past 1 MiB. |
+| `the file isn't valid JSON` | Fix the syntax, such as a trailing comma, in the settings file. |
+| `its env.OTEL_RESOURCE_ATTRIBUTES isn't a string` | Write the value as one quoted string of `key=value` entries joined with `,`. |
+| `it has an entry the attribute parser rejects` | Fix the entry in the settings file's `env` or in the shell's `OTEL_RESOURCE_ATTRIBUTES`: each must be a single `key=value` pair of printable ASCII without spaces, `,`, `;`, `\` or `"`, key and value at most 255 characters. Claude Code would drop the whole list for that entry anyway. |
 
 ## Sessions niwa doesn't launch
 
@@ -123,7 +167,10 @@ attributes either.
 
 `niwa list --json` shows `dispatch_id` and, when there was one,
 `parent_session_id` for an instance whose dispatched session is still mapped.
-Once the instance is gone, the lineage record below still has it.
+Both are part of its output and keep their names and meaning. The worker
+doesn't read them. `parent_session_id` names a session on this machine and is
+there for local display only: `niwa list` prints it and sends it nowhere.
+Once the instance is gone, the lineage record below still has both.
 
 ## The lineage record
 
