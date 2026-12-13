@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -915,6 +916,14 @@ func recheckDispatchAuthority(auth *dispatchAuthority, workspaceRoot, wsConfigPa
 		return authority.Record{}, policyChangedRefusal(changed,
 			fmt.Sprintf("the grant would now be %s, not the %s printed above", grantAttribute(again), grantAttribute(first)))
 	}
+	// The tool servers too: the launch approves what the provisioned instance
+	// declares, so a record keeping (2e)'s list after provisioning changed
+	// [mcp.servers] could hold a server the instance no longer declares, or
+	// miss one a parentless launch approves.
+	if !slices.Equal(again.MCPServers, first.MCPServers) {
+		return authority.Record{}, policyChangedRefusal(changed,
+			fmt.Sprintf("the tool servers would now be %s, not the %s resolved before provisioning", authority.MCPServersText(again), authority.MCPServersText(first)))
+	}
 	final := first
 	final.LevelCeiling, final.LevelCeilingSource = again.LevelCeiling, again.LevelCeilingSource
 	final.GrantCeiling, final.GrantCeilingSource = again.GrantCeiling, again.GrantCeilingSource
@@ -988,6 +997,9 @@ func changedAuthoritySettings(before, after authority.Policy) []string {
 	}
 	if !reflect.DeepEqual(before.OverlayCeiling, after.OverlayCeiling) {
 		out = append(out, "the "+authority.OverlayCeilingKey)
+	}
+	if !slices.Equal(before.MCPServers, after.MCPServers) {
+		out = append(out, "the workspace's [mcp.servers]")
 	}
 	return out
 }

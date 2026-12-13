@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -347,5 +348,71 @@ func TestDispatchMCPShare_UnreadableStateUncappedWarns(t *testing.T) {
 	requireRecordServers(t, readRecord(t, f), []string{"s1", "s2"}, authority.LayerRootShare)
 	if !strings.Contains(stderr, "could not read "+statePathOf(f.instancePath)) || f.launchCalled != 1 || f.destroyCalled != 0 {
 		t.Errorf("launched %d, destroyed %d; stderr:\n%s", f.launchCalled, f.destroyCalled, stderr)
+	}
+}
+
+// The late re-check compares the tool servers too. Provisioning that leaves
+// the workspace declaring other servers than (2e) resolved against refuses
+// the dispatch, naming [mcp.servers], instead of recording the share (2e)
+// printed: a record holding a server the instance no longer declares, or a
+// launch approving one the record never listed.
+func TestDispatchMCPShare_RecheckRefusesChangedServers(t *testing.T) {
+	for name, after := range map[string]string{
+		"a server dropped": autonomousWorkspace + "\n[mcp.servers.s1]\ncommand = \"s1-mcp\"\n",
+		"a server added":   twoServerWorkspace + "\n[mcp.servers.s3]\ncommand = \"s3-mcp\"\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			resetParentFrom(t)
+			plainTerminalEnv(t)
+			_, f := authorityWorkspace(t, twoServerWorkspace, "")
+			approveBoth(t)
+			provisionThen(t, func(root, _ string) { writeWorkspaceConfig(t, root, after) })
+			_, stderr, err := runDispatchCmd(t, "do a thing")
+			if err == nil {
+				t.Fatalf("dispatch launched after provisioning changed the declared servers\n%s", stderr)
+			}
+			for _, want := range []string{"the workspace's [mcp.servers] changed", "not the s1, s2 resolved before provisioning"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("refusal %q does not contain %q", err, want)
+				}
+			}
+			if f.launchCalled != 0 {
+				t.Errorf("launched %d times", f.launchCalled)
+			}
+		})
+	}
+}
+
+// The late re-check applies the dispatcher's tool-server cap itself, not
+// only (2e): handed a request naming a server outside the dispatcher's
+// share, it refuses, naming the share and the dispatcher.
+func TestRecheckDispatchAuthority_RefusesAServerOutsideTheDispatcher(t *testing.T) {
+	root, _ := authorityWorkspace(t, twoServerWorkspace, "")
+	cfgPath := filepath.Join(root, config.ConfigDir, config.ConfigFile)
+	loaded, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, _, err := config.AuthorityPolicy(loaded.Config, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := authority.Request{MCPServers: []string{"s2"}, MCPServersSet: true}
+	resolved, err := authority.Resolve(policy, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := &dispatchAuthority{
+		request:  req,
+		policy:   policy,
+		resolved: resolved,
+		cap: &authority.DispatcherCap{DispatchID: parentDispatchID, Level: authority.CapLevel(authority.Autonomous),
+			Held: []authority.Authority{}, MCPServers: []string{"s1"}},
+	}
+	_, err = recheckDispatchAuthority(auth, root, cfgPath, root, nil)
+	for _, want := range []string{"tool server s2 (requested by --mcp-server) is outside the dispatcher's share", "dispatch " + parentDispatchID} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want it to contain %q", err, want)
+		}
 	}
 }
