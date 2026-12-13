@@ -665,6 +665,9 @@ timeout over 20s, or an `env` name that's malformed, repeated or also
 declared in `[session.env]` refuses the whole configuration.
 The tables are read from `workspace.toml` once per pass; the overlay and the
 global config don't take part, and nothing else changes when they're edited.
+They're read only for a workspace in the registry `niwa list` reads, at the
+root recorded there: a session whose marker names any other root, a symlink
+to a registered root among them, has no answer commands.
 
 **The order.** `mode` is asked first; `interactive` holds the session with
 `workspace-held` and nothing else is asked. Then, when the session's kept
@@ -682,8 +685,9 @@ call on the same dialog, starts again from nothing. Removing both
 An act asks again just before its stop and just before its wake, after the
 authority check and the facts, with its kept state read and never written; a
 finishing wake asks `mode` only. A leave there refuses the act, and the act's
-decision line names the answer as a pass's would. Each act has 20s for its
-asks across both checks.
+decision line names the answer as a pass's would. Each of the two checks
+has 20s of its own for its asks, so the check before the wake is never left
+without time by the one before the stop.
 
 **The request.** The command gets one JSON object on stdin:
 
@@ -729,7 +733,12 @@ session, or says niwa can't tell; none lets the act go on:
   over 64 KiB, of another schema, a missing or wrong echo, a word the question
   doesn't take, or `leave` with no reason.
 - `answers-config-unreadable` (`cant-tell`): a `workspace.toml` that doesn't
-  load. No command is started.
+  load, or a workspace registry that can't be read. No command is started.
+  This holds even for a workspace with no `[session.answers]` table: when
+  the file doesn't parse, the observer can't tell whether it has one, so a
+  session it would have moved reads `cant-tell` until the file is fixed.
+  That's on purpose, since it fails safe; fix the file to have the session
+  moved again.
 
 A failure keeps any earlier leave. The decision line carries `question`,
 `command` and `detail` for every leave a command gave, and `answers`

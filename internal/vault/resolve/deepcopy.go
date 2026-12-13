@@ -143,14 +143,15 @@ func deepCopyInstance(in config.InstanceConfig) config.InstanceConfig {
 	}
 }
 
-// deepCopySession clones the agent-neutral session declaration down to the
-// value map the walker resolves in place, for the same reason the MCP
-// declaration is cloned: the resolver returns a new config and never mutates
-// the caller's.
+// deepCopyAnswerCommand clones one [session.answers] table.
 func deepCopyAnswerCommand(in config.SessionAnswerCommand) config.SessionAnswerCommand {
 	return config.SessionAnswerCommand{Command: in.Command, Timeout: in.Timeout, Path: in.Path, Env: slices.Clone(in.Env)}
 }
 
+// deepCopySession clones the agent-neutral session declaration down to the
+// value map the walker resolves in place, for the same reason the MCP
+// declaration is cloned: the resolver returns a new config and never mutates
+// the caller's.
 func deepCopySession(in config.SessionConfig) config.SessionConfig {
 	return config.SessionConfig{
 		Env: config.SessionEnvConfig{

@@ -275,9 +275,10 @@ every session: a command starts only when its whole time limit fits in what is
 left of the budget, and a question that can't start is read as `answer-timeout`.
 The asks a pass skipped this way are asked first on the next pass, in the
 order they were skipped, whatever their question; after them come the pass's
-new dialog questions, and only then any new `question-owner` asks (R17). The act path's re-asks for one act have a budget of
-their own, 20 seconds across both checks, and a run that can't fit refuses the
-act as `answer-timeout`. On timeout niwa stops the whole command, every process
+new dialog questions, and only then any new `question-owner` asks (R17). The act path's re-asks have a budget of their own,
+20 seconds for each of the two checks, so a run that takes all of the first
+check's never starves the second after the stop; a run that can't fit refuses
+the act as `answer-timeout`. On timeout niwa stops the whole command, every process
 it started, not only its first process.
 
 **R15. Bounded output.** niwa reads at most 64 KiB of a command's output. A

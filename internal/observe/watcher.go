@@ -132,6 +132,11 @@ type Config struct {
 	// the state; the pass applies the verdict's hold changes to the state it
 	// writes anyway. Package cli supplies it. Nil asks nothing.
 	Answers func(m Marker, d Dialog, st UnstickState, now time.Time) AnswerVerdict
+	// AnswersActive reports whether Answers can do anything for m's session
+	// but carry on: its workspace configures a command, or its configuration
+	// can't be read. The pass reads a question dialog's call from the
+	// transcript only then. Nil with Answers set reads as always active.
+	AnswersActive func(m Marker) bool
 	// PassBegin and PassEnd bracket every pass's decisions, so the answer
 	// gate can reset its per-pass budget and configuration cache. PassBegin
 	// returns the sessions whose asks the last pass skipped for want of
@@ -360,7 +365,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 				}
 				if NeedsPending(rows) {
 					snaps[i].Pending, questions[i], callIDs[i] = w.readPending(m, path, err)
-				} else if w.cfg.Answers != nil && waitsOnQuestion(rows) {
+				} else if w.cfg.Answers != nil && waitsOnQuestion(rows) && (w.cfg.AnswersActive == nil || w.cfg.AnswersActive(m)) {
 					callIDs[i] = readQuestionCall(path, err)
 				}
 			}

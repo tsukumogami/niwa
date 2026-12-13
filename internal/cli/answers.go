@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -33,9 +34,10 @@ import (
 //
 // The pass asks through a gate it builds at its start and drops at its end
 // (observerAnswers), with a 30-second budget for every run in the pass. Each
-// act asks again before its stop and before its wake, through a gate of its
-// own with a 20-second budget, so nothing is shared with a pass the act may
-// outlive.
+// act asks again before its stop and before its wake, each time through a
+// gate of its own with a 20-second budget, so nothing is shared with a pass
+// the act may outlive and the wake's asks never wait on the stop's. Only a
+// workspace root in the registry has its configuration read.
 
 // The contract's document kinds.
 const (
@@ -88,8 +90,15 @@ var (
 // workspace's configuration at most once and holds the budget every run draws
 // on. It is used from one goroutine.
 type answerGate struct {
+	// home locates the workspace registry: only a root registered there has
+	// its answers read.
+	home   string
 	budget time.Duration
 	used   time.Duration
+	// roots are the registry's workspace roots, read on first use, or why
+	// the registry couldn't be read.
+	roots    map[string]bool
+	rootsErr error
 	// finishOnly asks mode alone: a finishing act delivers a wake owed after
 	// a stop that already ended the dialog.
 	finishOnly bool
@@ -106,17 +115,52 @@ type answersLoad struct {
 	err error
 }
 
-func newAnswerGate(budget time.Duration) *answerGate {
-	return &answerGate{budget: budget, configs: map[string]answersLoad{}}
+func newAnswerGate(home string, budget time.Duration) *answerGate {
+	return &answerGate{home: home, budget: budget, configs: map[string]answersLoad{}}
 }
 
-// load reads root's [session.answers] once. A workspace with no
-// configuration file configures no command.
+// answerNow is the gate's clock for the time its runs spend, a variable so a
+// test can make a run cost what it likes.
+var answerNow = time.Now
+
+// registered reports whether root is the root of a workspace in the
+// registry `niwa list` reads. A marker's workspace_root can name any path,
+// so only a registered root's configuration is read and its commands run.
+func (g *answerGate) registered(root string) (bool, error) {
+	if g.roots == nil && g.rootsErr == nil {
+		gc, err := config.LoadGlobalConfigFrom(globalConfigPathUnder(g.home))
+		if err != nil {
+			g.rootsErr = fmt.Errorf("the workspace registry couldn't be read: %w", err)
+		} else {
+			g.roots = map[string]bool{}
+			for _, name := range gc.RegisteredNames() {
+				if r := gc.Registry[name].Root; filepath.IsAbs(r) {
+					g.roots[filepath.Clean(r)] = true
+				}
+			}
+		}
+	}
+	if g.rootsErr != nil {
+		return false, g.rootsErr
+	}
+	return filepath.IsAbs(root) && g.roots[filepath.Clean(root)], nil
+}
+
+// load reads root's [session.answers] once. A root the registry doesn't
+// hold, or a workspace with no configuration file, configures no command; a
+// registry that can't be read reads as a configuration that can't be read,
+// so nothing acts on a session whose workspace can't be told.
 func (g *answerGate) load(root string) answersLoad {
 	if l, ok := g.configs[root]; ok {
 		return l
 	}
 	var l answersLoad
+	ok, err := g.registered(root)
+	if err != nil || !ok {
+		l.err = err
+		g.configs[root] = l
+		return l
+	}
 	cfg, err := loadWorkspaceConfig(root)
 	switch {
 	case err == nil:
@@ -300,7 +344,7 @@ func (g *answerGate) run(v *observe.AnswerVerdict, m observe.Marker, d observe.D
 
 	stdout := &capBuffer{max: maxAnswerOutput}
 	stderr := &tailBuffer{max: maxAnswerStderr}
-	start := time.Now()
+	start := answerNow()
 	r := runConfiguredCommand(configuredCommand{
 		Dir:     m.WorkspaceRoot,
 		Command: strings.TrimSpace(c.Command),
@@ -310,7 +354,7 @@ func (g *answerGate) run(v *observe.AnswerVerdict, m observe.Marker, d observe.D
 		Stdout:  stdout,
 		Stderr:  stderr,
 	})
-	g.used += time.Since(start)
+	g.used += answerNow().Sub(start)
 
 	var exitErr *exec.ExitError
 	switch {
@@ -429,25 +473,28 @@ func (b *capBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// newActAnswerGate is one act's gate: its own configuration load and its own
-// budget, shared by the act's PreStop and PreDeliver. A finishing act asks
-// mode only.
-func newActAnswerGate(finish bool) *answerGate {
-	g := newAnswerGate(answerActBudget)
+// newActAnswerGate is the gate for one of an act's hooks: its own
+// configuration load and its own budget. PreStop and PreDeliver each build
+// one, so a question whose timeout is the whole act budget can be asked by
+// both: a shared budget would let PreStop's run starve PreDeliver's, which
+// would then refuse after the stop and leave the session stopped with no
+// wake. A finishing act asks mode only.
+func newActAnswerGate(home string, finish bool) *answerGate {
+	g := newAnswerGate(home, answerActBudget)
 	g.finishOnly = finish
 	return g
 }
 
-// actAnswers asks the act's gate about m's session, with its kept state read
-// from home's unstick store and never written: the act path sets and drops no
-// hold, and the next pass records what the command says. It returns the
-// verdict and, for a leave, the refusal that stops the act. A workspace with
-// nothing configured reads no state and starts nothing.
-func actAnswers(g *answerGate, home string, m observe.Marker, req observe.UnstickRequest, now time.Time) (observe.AnswerVerdict, error) {
+// actAnswers asks the hook's gate about m's session, with its kept state read
+// from the gate's home's unstick store and never written: the act path sets
+// and drops no hold, and the next pass records what the command says. It
+// returns the verdict and, for a leave, the refusal that stops the act. A
+// workspace with nothing configured reads no state and starts nothing.
+func actAnswers(g *answerGate, m observe.Marker, req observe.UnstickRequest, now time.Time) (observe.AnswerVerdict, error) {
 	if !g.active(m.WorkspaceRoot) {
 		return observe.AnswerVerdict{}, nil
 	}
-	st, err := observe.ReadUnstickState(home, m.SessionID)
+	st, err := observe.ReadUnstickState(g.home, m.SessionID)
 	if err != nil {
 		return observe.AnswerVerdict{}, &retaskHookRefusal{Reason: string(observe.WhyAttemptsUnreadable), Detail: "the session's kept state couldn't be read for the workspace's answers"}
 	}
@@ -462,16 +509,29 @@ func actAnswers(g *answerGate, home string, m observe.Marker, req observe.Unstic
 // and the sessions the last pass skipped for want of time, which the next
 // pass decides first. The watcher calls it from the pass's goroutine only.
 type observerAnswers struct {
+	home string
 	gate *answerGate
 	next []string
 }
 
-// begin starts a pass's gate and returns the sessions to decide first.
+// begin starts a pass's gate and returns the sessions to decide first. A
+// gate that active built while the pass read its sources is replaced, so every
+// pass decides on the configuration as it is when its decisions start.
 func (a *observerAnswers) begin(time.Time) []string {
-	a.gate = newAnswerGate(answerPassBudget)
+	a.gate = newAnswerGate(a.home, answerPassBudget)
 	first := a.next
 	a.next = nil
 	return first
+}
+
+// active is Config.AnswersActive: whether m's workspace configures an answer
+// command or can't be read, so the pass reads the open question's call only
+// for a session the gate can ask about. It spends no budget.
+func (a *observerAnswers) active(m observe.Marker) bool {
+	if a.gate == nil {
+		a.gate = newAnswerGate(a.home, answerPassBudget)
+	}
+	return a.gate.active(m.WorkspaceRoot)
 }
 
 // end keeps the pass's skipped sessions for the next pass and drops its gate.
@@ -485,7 +545,7 @@ func (a *observerAnswers) end() {
 // decide is Config.Answers.
 func (a *observerAnswers) decide(m observe.Marker, d observe.Dialog, st observe.UnstickState, now time.Time) observe.AnswerVerdict {
 	if a.gate == nil {
-		a.gate = newAnswerGate(answerPassBudget)
+		a.gate = newAnswerGate(a.home, answerPassBudget)
 	}
 	return a.gate.decide(m, d, st, now)
 }

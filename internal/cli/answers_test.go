@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -51,6 +52,8 @@ func newAnswerFixture(t *testing.T, answers string) *answerFixture {
 	if err := hostdir.EnsureObserverTree(home); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg-config"))
+	registerAnswerWorkspace(t, home, "ws", filepath.Join(home, "ws"))
 	f := &answerFixture{
 		home:       home,
 		root:       filepath.Join(home, "ws"),
@@ -91,6 +94,25 @@ func newAnswerFixture(t *testing.T, answers string) *answerFixture {
 	}
 	f.w = observe.NewWatcher(f.config(), "v")
 	return f
+}
+
+// registerAnswerWorkspace adds name at root to the workspace registry the
+// gate reads for home. The caller has pointed XDG_CONFIG_HOME at a temporary
+// directory, so nothing reaches this host's own registry.
+func registerAnswerWorkspace(t *testing.T, home, name, root string) {
+	t.Helper()
+	path := globalConfigPathUnder(home)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := fmt.Fprintf(f, "\n[registry.%s]\nsource = \"/dev/null\"\nroot = %q\n", name, root); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // config is the observer's own configuration with a fake listing, a fixed
@@ -545,6 +567,9 @@ func appendAnswersConfig(t *testing.T, root, tables string) {
 	if err := os.WriteFile(path, append(data, []byte("\n"+tables)...), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// The retask fixture points HOME and XDG_CONFIG_HOME at temporary
+	// directories, so this registers the root in the fixture's registry.
+	registerAnswerWorkspace(t, userHomeDir(), "ws", root)
 }
 
 // countingScript answers leave-standing with go on its first run and leave
@@ -621,6 +646,116 @@ func TestAnswerGateRefusesTheAct(t *testing.T) {
 	})
 }
 
+// costEachRun makes every answer run cost d on the gate's clock: each read
+// of the clock moves it on by d, and a run reads it once at its start and
+// once at its end.
+func costEachRun(t *testing.T, d time.Duration) {
+	t.Helper()
+	var mu sync.Mutex
+	clock := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
+	prev := answerNow
+	answerNow = func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		clock = clock.Add(d)
+		return clock
+	}
+	t.Cleanup(func() { answerNow = prev })
+}
+
+// TestActHooksEachHaveTheirOwnBudget: a question whose timeout is the whole
+// act budget is asked before the stop and again before the wake, and a run
+// that takes all of it in PreStop doesn't starve PreDeliver, which would
+// refuse after the stop and leave the session stopped with no wake.
+func TestActHooksEachHaveTheirOwnBudget(t *testing.T) {
+	costEachRun(t, answerActBudget)
+	rf := newRetaskFixture(t, permissionPrompt)
+	withAuthority(t, rf, authority.Autonomous)
+	rf.writeTranscriptLines(t, promptLines()...)
+	withFacts(t, autoFacts)
+	appendAnswersConfig(t, rf.root, answersTable("leave_standing", ".niwa/answers/count.sh", `env = ["LEAVE_FROM"]`, `timeout = "20s"`))
+	if err := os.WriteFile(filepath.Join(rf.root, ".niwa", "answers", "count.sh"), []byte("#!/bin/sh\n"+countingScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LEAVE_FROM", "99")
+
+	res := observerUnstick(context.Background(), unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, CallID: "toolu_01act", StillArmed: armedNow})
+	if res.State != observe.OutcomeDelivered || !res.Stopped || !res.Sent || fmt.Sprint(res.Answers) != "[leave-standing=go leave-standing=go]" {
+		t.Fatalf("result = %+v, want a delivered wake after both hooks' asks", res)
+	}
+
+	// One gate shared by both hooks is what this guards against: its
+	// second ask can't fit once the first took the whole budget.
+	g := newActAnswerGate(userHomeDir(), false)
+	m := unstickMarker(rf)
+	req := observe.UnstickRequest{Class: observe.ClassPermissionPrompt, CallID: "toolu_01act"}
+	if _, err := actAnswers(g, m, req, time.Now()); err != nil {
+		t.Fatalf("first ask on a fresh gate: %v", err)
+	}
+	var hr *retaskHookRefusal
+	if _, err := actAnswers(g, m, req, time.Now()); !errors.As(err, &hr) || hr.Reason != string(observe.WhyAnswerTimeout) || hr.Detail != detailBudgetSpent {
+		t.Fatalf("second ask on a spent gate = %v, want answer-timeout with %q", err, detailBudgetSpent)
+	}
+}
+
+// TestAnswerGateReadsOnlyRegisteredWorkspaces: a marker's workspace_root can
+// name any path, so a root the registry doesn't hold configures nothing,
+// even when its workspace.toml holds [session.answers]; and a registry that
+// can't be read is a configuration that can't be read.
+func TestAnswerGateReadsOnlyRegisteredWorkspaces(t *testing.T) {
+	t.Run("an unregistered root never runs its command", func(t *testing.T) {
+		f := newAnswerFixture(t, "")
+		cmd := f.script(t, "word.sh", wordScript)
+		f.writeConfig(t, answersTable("leave_standing", cmd))
+		f.setWord(t, "leave-standing", "leave")
+		// The registry names another root only.
+		if err := os.WriteFile(globalConfigPathUnder(f.home), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		registerAnswerWorkspace(t, f.home, "elsewhere", filepath.Join(f.home, "elsewhere"))
+		before := configuredCommandStarts.Load()
+
+		wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there"}, "answers", "question")
+		if n := configuredCommandStarts.Load() - before; n != 0 {
+			t.Errorf("%d commands started for an unregistered root", n)
+		}
+		// With nothing to ask, the pass didn't read the question's call.
+		if st := f.state(t); st.CallID != "" {
+			t.Errorf("the pass read the call %q for a workspace with no answers", st.CallID)
+		}
+		v, err := actAnswers(newActAnswerGate(f.home, false), observe.Marker{SessionID: answerTestSession, WorkspaceRoot: f.root, Instance: f.inst}, observe.UnstickRequest{Class: f.class}, f.now)
+		if err != nil || len(v.Answers) != 0 || configuredCommandStarts.Load() != before {
+			t.Errorf("the act path asked an unregistered root: %+v, %v", v, err)
+		}
+	})
+
+	t.Run("a symlink to a registered root isn't the root", func(t *testing.T) {
+		f := newAnswerFixture(t, "")
+		cmd := f.script(t, "word.sh", wordScript)
+		f.writeConfig(t, answersTable("leave_standing", cmd))
+		link := filepath.Join(f.home, "link")
+		if err := os.Symlink(f.root, link); err != nil {
+			t.Fatal(err)
+		}
+		g := newAnswerGate(f.home, answerPassBudget)
+		if g.active(link) || !g.active(f.root) {
+			t.Errorf("active(link) = %v, active(root) = %v", g.active(link), g.active(f.root))
+		}
+	})
+
+	t.Run("a registry that can't be read is can't tell", func(t *testing.T) {
+		f := newAnswerFixture(t, "")
+		if err := os.WriteFile(globalConfigPathUnder(f.home), []byte("not = [toml"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		before := configuredCommandStarts.Load()
+		wantLine(t, f.pass(t), map[string]any{"decision": "cant-tell", "reason": "answers-config-unreadable"})
+		if n := configuredCommandStarts.Load() - before; n != 0 {
+			t.Errorf("%d commands started", n)
+		}
+	})
+}
+
 // TestActAnswersFinishAsksModeOnly: a finishing act's gate asks mode and
 // nothing else, and the act path never writes the kept state.
 func TestActAnswersFinishAsksModeOnly(t *testing.T) {
@@ -632,7 +767,7 @@ func TestActAnswersFinishAsksModeOnly(t *testing.T) {
 	m := observe.Marker{SessionID: answerTestSession, DispatchID: "d-answer-test", WorkspaceRoot: f.root, Instance: f.inst}
 	before := f.state(t)
 
-	v, err := actAnswers(newActAnswerGate(true), f.home, m, observe.UnstickRequest{Class: f.class, Finish: true}, f.now)
+	v, err := actAnswers(newActAnswerGate(f.home, true), m, observe.UnstickRequest{Class: f.class, Finish: true}, f.now)
 	if err != nil || v.Leave || fmt.Sprint(v.Answers) != "[mode=auto]" {
 		t.Fatalf("finish: verdict %+v, err %v", v, err)
 	}
@@ -640,7 +775,7 @@ func TestActAnswersFinishAsksModeOnly(t *testing.T) {
 		t.Errorf("a finishing act asked %v", got)
 	}
 
-	v, err = actAnswers(newActAnswerGate(false), f.home, m, observe.UnstickRequest{Class: f.class, CallID: answerTestCall}, f.now)
+	v, err = actAnswers(newActAnswerGate(f.home, false), m, observe.UnstickRequest{Class: f.class, CallID: answerTestCall}, f.now)
 	var hr *retaskHookRefusal
 	if !errors.As(err, &hr) || !hr.Answer || hr.Reason != string(observe.WhyWorkspaceHeld) || v.SetHold == nil {
 		t.Fatalf("first act: verdict %+v, err %v", v, err)

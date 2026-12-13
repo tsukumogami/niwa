@@ -373,10 +373,13 @@ state.
   `retaskHookRefusal{Reason, Detail, Question, Command}`; `UnstickResult`
   gains `Question`, `Command`, `Detail` and `Answers` (the `question=word`
   pairs the act's gate consulted), and `settleAct` copies them onto the
-  decision line. The hooks don't use the pass gate: each act builds its
-  own act gate on its first hook call, with its own configuration load and
-  its own 20 s budget shared by `PreStop` and `PreDeliver`, and nothing shared
-  with any pass. Acts run on the actor's goroutine, alongside the rest of the
+  decision line. The hooks don't use the pass gate: `PreStop` and
+  `PreDeliver` each build an act gate of their own, with its own
+  configuration load, its own registry read and its own 20 s budget, and
+  nothing shared with any pass. One budget shared by both hooks would let a
+  question whose timeout is the whole 20 s pass `PreStop` and then always
+  fail `PreDeliver` after the session was stopped, leaving it stopped with
+  no wake until `wake-stale`. Acts run on the actor's goroutine, alongside the rest of the
   pass and possibly past its end, so sharing the pass gate would race. `UnstickRequest` gains `CallID`, set
   from the pass's `Dialog`, and the gate loads the session's kept state
   read-only from the unstick store, so the hooks have what the pass had. The
@@ -555,7 +558,7 @@ and the answer must echo the empty string.
    so the pass where a reason went is the pass that moves the session. A
    leave refuses the act with the reason word. The act runs on the actor's
    goroutine, alongside its pass and possibly after it ends, so it draws on no
-   pass budget: each act has its own budget of 20 s across both hooks, and a
+   pass budget: each of the act's two hooks has its own budget of 20 s, and a
    run that can't fit in it reads `answer-timeout`, with the same detail
    `pass budget spent`, and refuses the act.
 8. When the budget can't fit a run, that run reads `answer-timeout` with the
@@ -732,9 +735,14 @@ that one.
 
 ### Mitigations
 
-- The act path's re-reads have their own 20 s budget per act across both
-  hooks, so the lock is held at most 20 s longer, only on an armed host, and
+- The act path's re-reads have their own 20 s budget in each of the two
+  hooks, so the lock is held at most 40 s longer, only on an armed host, and
   only for a session about to be acted on.
+- Answers are read only for a workspace root in the registry `niwa list`
+  reads. A marker's `workspace_root` can name any path, and the
+  configuration load follows symlinks, so an unregistered root (a symlink to
+  a registered one included) has no answer commands, and a registry that
+  can't be read gives `answers-config-unreadable`.
 - The skip-first list keeps a session from being starved across passes.
 - The fallback identity is the one niwa uses today, so the coarser case is no
   worse than now.

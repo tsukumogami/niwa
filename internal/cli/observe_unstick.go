@@ -109,11 +109,10 @@ func observerUnstick(ctx context.Context, m observe.Marker, req observe.UnstickR
 	if v.SessionID != m.SessionID {
 		return observe.UnstickResult{State: retaskStateUnknown}
 	}
-	// The act asks the workspace's commands again through a gate of its own,
-	// built on the first hook that needs it and shared by both hooks, with
-	// its own budget: the act runs on the actor's goroutine and may outlive
-	// the pass that started it.
-	var gate *answerGate
+	// Each hook asks the workspace's commands again through a gate of its
+	// own, with its own budget: the act runs on the actor's goroutine and may
+	// outlive the pass that started it, and PreDeliver's asks must never be
+	// starved by PreStop's once the session is stopped.
 	var answers []string
 	check := func(ctx context.Context, s workerSnapshot) error {
 		// Acting turned off on the host while this act waited or ran
@@ -127,10 +126,7 @@ func observerUnstick(ctx context.Context, m observe.Marker, req observe.UnstickR
 		if err := observeFactsRefusal(observeFactsNow(m), req.Class, time.Now()); err != nil {
 			return err
 		}
-		if gate == nil {
-			gate = newActAnswerGate(req.Finish)
-		}
-		v, err := actAnswers(gate, userHomeDir(), m, req, time.Now())
+		v, err := actAnswers(newActAnswerGate(userHomeDir(), req.Finish), m, req, time.Now())
 		answers = append(answers, v.Answers...)
 		return err
 	}
