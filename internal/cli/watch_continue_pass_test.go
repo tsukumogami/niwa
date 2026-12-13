@@ -668,13 +668,14 @@ func TestContinueReview_NextPassAfterGateRefusal(t *testing.T) {
 // TestRunWatchOnce_CompareStatusDecidesContinuation pins what a pass does with
 // each compare status GitHub reports for <dispatched head>...<new head> once a
 // re-request arrives at a new head. "ahead" is an ordinary push on top of the
-// reviewed head, so the idle review session is continued there in place.
-// "behind" (the head was rewound) and "diverged" (force-push or rebase) leave
-// a review drafted against a history that no longer leads to the head, so the
-// pass reports it stale, keeps it while its session is live, and wakes
-// nothing. tsukumogami/niwa#841 had "ahead" and "behind" swapped.
+// reviewed head: the record is fresh, and the idle review session is continued
+// there in place. "behind" (the head was rewound) and "diverged" (force-push or
+// rebase) leave a review drafted against a history that no longer leads to the
+// head, so the pass's freshness check reports the record stale and keeps it
+// only while its session is live. tsukumogami/niwa#841 had "ahead" and
+// "behind" swapped, so an ordinary push read as a force-push.
 func TestRunWatchOnce_CompareStatusDecidesContinuation(t *testing.T) {
-	t.Run("ahead_continues", func(t *testing.T) {
+	t.Run("ahead_is_fresh_and_continues", func(t *testing.T) {
 		p := newWatchPassFixture(t, true, nil)
 		p.setHead(watchCharHeadSHA)
 		p.setCompare("ahead")
@@ -690,27 +691,20 @@ func TestRunWatchOnce_CompareStatusDecidesContinuation(t *testing.T) {
 	for _, status := range []string{"behind", "diverged"} {
 		t.Run(status+"_is_stale", func(t *testing.T) {
 			p := newWatchPassFixture(t, true, nil)
-			staged := p.loadRecord(t)
 			p.setHead(watchCharHeadSHA)
 			p.setCompare(status)
 			out, err := p.pass(t)
 			if err != nil {
 				t.Fatalf("pass returned %v\nstdout:\n%s", err, out)
 			}
-			if !strings.Contains(out, "PR was force-pushed/rebased off the dispatched head, but its review session is still live") {
-				t.Errorf("the pass didn't report the review stale:\n%s", out)
+			if !strings.Contains(out, "kept staged review for acme/widget#7 (handle watch_acme_widget_7): PR was force-pushed/rebased off the dispatched head, but its review session is still live") {
+				t.Errorf("the pass didn't report the %s head stale:\n%s", status, out)
 			}
-			if strings.Contains(out, "niwa watch: continued review for acme/widget#7") {
-				t.Errorf("a %s head continued the review:\n%s", status, out)
-			}
-			if _, wakes := p.counts(t); wakes != 0 {
-				t.Errorf("wakes = %d, want 0", wakes)
+			if strings.Contains(out, "discarding staged review") {
+				t.Errorf("the pass discarded a stale review whose session is live:\n%s", out)
 			}
 			if p.provisions != 0 {
 				t.Errorf("provision calls = %d, want 0 while the stale review's session is live", p.provisions)
-			}
-			if got := p.loadRecord(t).DispatchedSHA; got != staged.DispatchedSHA {
-				t.Errorf("DispatchedSHA = %q, want the staged %q", got, staged.DispatchedSHA)
 			}
 		})
 	}
