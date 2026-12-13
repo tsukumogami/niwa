@@ -2238,10 +2238,15 @@ leaves out on purpose (`state-unknown` from a session-id mismatch,
 an instance deleted by hand) are often transient, so they rerun on
 every observer pass: one owner ask and one resolve a pass, no host
 act, no model run, bounded by the session's life and, for a finished
-holder, the 90-day keep; the off switch ends it at once. A review
+holder, the 90-day keep. The off switch ends a fresh decision's reruns
+at once, since `DueNotices` returns nothing; an owed due wake has no
+off-switch check in `finishPending` and runs to its 24-hour
+`wake-stale` age. A review
 wake's standing refusal has no hold either: it costs one deferral read
 and one retask core start per scheduled pass, with no owner ask, since
-review wakes never ask the owner. A `gone` session's uncopied `told` is
+review wakes never ask the owner. It reruns until the staged record is
+cleared, the question closes or the holder reads gone, and the off
+switch ends it; the guide carries the same sentence. A `gone` session's uncopied `told` is
 not kept, so a wake drained just before the session reads gone can
 repeat after a same-id resume; the PRD names that case too. A
 holder the removal rule reaps ends its coverage at `holder-gone`. That bounds both model spend and a steered session's
