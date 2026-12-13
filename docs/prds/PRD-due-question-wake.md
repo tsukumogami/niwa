@@ -597,7 +597,7 @@ when it contains the identity as R5 defines it. The first four criteria are the 
   (`niwa observe arm`) stops watching a finished session as it does
   today. The keep doesn't check the session's authority, though: a
   finished holder whose authority refuses the wake is still kept, up to
-  the same 90 days, and each pass records that it won't be woken. The only exception is a wake already started or just sent,
+  the same 90 days, and the observer records once that it won't be woken. The only exception is a wake already started or just sent,
   which holds the session for at most a day so the wake can finish and
   its record can be copied, unless a fault keeps it longer for as long
   as the fault lasts: a finished wake whose result can't be recorded,
