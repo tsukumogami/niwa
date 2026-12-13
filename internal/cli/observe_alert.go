@@ -19,6 +19,7 @@ func init() {
 	observeCmd.AddCommand(observeAlertCmd)
 	observeAlertCmd.AddCommand(observeAlertSetCmd)
 	observeAlertCmd.AddCommand(observeAlertTestCmd)
+	observeAlertCmd.AddCommand(observeAlertRemoveCmd)
 	observeAlertSetCmd.Flags().BoolVar(&observeAlertInclude, "include-text", false,
 		"send the session's label and what it waits on (cleaned, redacted and cut)")
 	observeAlertSetCmd.Flags().BoolVar(&observeAlertWithhold, "withhold-text", false,
@@ -148,6 +149,34 @@ anything but delivered, and never prints the URL or the token.`,
 			return fmt.Errorf("the test alert wasn't delivered: %s", fault)
 		}
 		fmt.Fprintln(cmd.OutOrStdout(), "delivered")
+		return nil
+	},
+}
+
+var observeAlertRemoveCmd = &cobra.Command{
+	Use:   "remove",
+	Short: "Remove the alert route",
+	Long: `Remove the alert route.
+
+remove deletes the route file. The session watcher reads no more sessions
+niwa didn't dispatch and sends nothing more; it exits after its next pass
+if no dispatched session is left to watch. The running watcher isn't
+restarted. Removing a route that isn't set is not an error.`,
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		home, err := observeHome()
+		if err != nil {
+			return err
+		}
+		had := observe.AlertRouteConfigured(home)
+		if err := observe.RemoveAlertRoute(home); err != nil {
+			return err
+		}
+		if had {
+			fmt.Fprintln(cmd.OutOrStdout(), "alert route removed")
+		} else {
+			fmt.Fprintln(cmd.OutOrStdout(), "no alert route was set")
+		}
 		return nil
 	},
 }

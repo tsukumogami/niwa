@@ -302,3 +302,31 @@ func TestAlertSetStoresTheProxy(t *testing.T) {
 		t.Errorf("route = %+v", r)
 	}
 }
+
+func TestAlertRemoveDeletesTheRouteAndNamesNoURL(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	spawned := 0
+	stubSpawn(t, func(string) error { spawned++; return nil })
+	if err := observe.WriteAlertRoute(home, observe.AlertRoute{Kind: observe.AlertKindNtfy, URL: "https://ntfy.example.test/topic-q9z", WithholdText: true}); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"alert route removed", "no alert route was set"} {
+		var out bytes.Buffer
+		cmd := &cobra.Command{}
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		if err := observeAlertRemoveCmd.RunE(cmd, nil); err != nil {
+			t.Fatalf("run %d: %v", i, err)
+		}
+		if !strings.Contains(out.String(), want) || strings.Contains(out.String(), "q9z") {
+			t.Errorf("run %d printed %q, want %q and no URL", i, out.String(), want)
+		}
+	}
+	if observe.AlertRouteConfigured(home) {
+		t.Error("the route is still set")
+	}
+	if spawned != 0 {
+		t.Errorf("alert remove started %d watchers", spawned)
+	}
+}

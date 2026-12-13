@@ -91,7 +91,7 @@ functional suite's fake `claude`.
 
 **Check**: `go test ./internal/observe/... ./internal/cli/... ./internal/hostdir/...`
 passes, then `make test-functional-critical` passes with a new `@critical`
-scenario in `test/functional/features/observe.feature`. The scenario sets a
+scenario in `test/functional/features/observe_alert.feature`. The scenario sets a
 route pointing at a local TLS stand-in (its certificate passed through
 `SSL_CERT_FILE` to `alert set`), has the fake `claude` list one undispatched
 session in the question-dialog state, and finds one POST in the stand-in's
@@ -109,7 +109,7 @@ yet), `internal/observe/ntfy/ntfy.go` (new: sender and transport from the
 route file), `internal/observe/runner/listing.go` (`Row.Cwd`, `Row.Name`),
 `internal/cli/observe.go` (`alert` command group, `Send` in
 `observerConfig`), `internal/cli/observe_alert.go` (new: `alert set`),
-`test/functional/features/observe.feature`,
+`test/functional/features/observe_alert.feature`,
 `test/functional/observe_steps_test.go` (question-dialog variant of the
 undispatched-session step), `test/functional/observe_alert_steps_test.go`
 (new: route and stand-in steps), `test/functional/ntfy_fake_server_test.go`
@@ -234,7 +234,7 @@ cleared.
 `internal/hostdir/observer.go` (alert directory, if step 1 didn't add it);
 tests in `internal/observe/alert_test.go` and
 `internal/observe/alert_store_test.go` (new);
-`test/functional/features/observe.feature` and
+`test/functional/features/observe_alert.feature` and
 `test/functional/observe_alert_steps_test.go`.
 
 ### Step 4: can't-tell passes, unreadable listings and a new pending call follow the wait rules
@@ -314,7 +314,7 @@ accepting (prints `delivered`) and once refusing (prints `refused`).
 `internal/cli/observe_alert.go` (`alert test`),
 `internal/cli/observe.go` (`Send` shared by the watcher and `alert test`);
 tests in `internal/observe/watcher_test.go` and
-`internal/cli/observe_test.go`; `test/functional/features/observe.feature`
+`internal/cli/observe_test.go`; `test/functional/features/observe_alert.feature`
 and `test/functional/observe_alert_steps_test.go`.
 
 ### Step 6: the watcher outlives the last dispatched session with a route and exits after alert remove, while a host with no route keeps today's start, exit, environment and check cost
@@ -348,10 +348,13 @@ returns the host to today's lifecycle exactly.
 **Check**: `go test ./internal/observe/... ./internal/cli/...` passes, with
 the lifecycle cases in `internal/observe/lifecycle_test.go` and the
 environment case in `internal/cli/spawn_detached_test.go`; then
-`make test-functional-critical` passes with a scenario that sets a route,
-dispatches and finishes one session, sees the watcher still running, runs
+`make test-functional-critical` passes with a scenario in
+`test/functional/features/observe_alert.feature` that sets a route with no
+dispatched session, sees the watcher still running after a pass, runs
 `alert remove`, restarts the watcher and sees it exit with a final pass
-line.
+line. The case where the last dispatched session finishes while a route is
+set runs in `internal/observe/lifecycle_test.go`, where the session's end
+can be timed without a real worker.
 
 **Dependencies**: Step 5
 
@@ -361,7 +364,7 @@ line.
 `internal/observe/lifecycle_test.go`,
 `internal/cli/spawn_detached_test.go`,
 `internal/observe/runner/runner_test.go`;
-`test/functional/features/observe.feature` and
+`test/functional/features/observe_alert.feature` and
 `test/functional/observe_alert_steps_test.go`.
 
 ### Step 7: withhold-text, priority and the tokenless warning behave as set, and the guide and functional scenarios cover alerting
@@ -385,7 +388,7 @@ alerting up and read its faults.
   limit, each fault line and what to do about it, rerunning `alert set`
   after a proxy or certificate change, and that alerting covers only
   sessions the runner's listing shows.
-- [ ] `test/functional/features/observe.feature` has `@critical` scenarios
+- [ ] `test/functional/features/observe_alert.feature` has `@critical` scenarios
   for `alert set` (including its refusals), `alert test` and `alert
   remove`, each with its own setup that dispatches no session.
 
@@ -398,7 +401,7 @@ section names every flag of `alert set`, `alert test` and `alert remove`.
 
 **Files**: `internal/cli/observe_alert.go`, `internal/observe/alert_text.go`,
 `internal/observe/ntfy/ntfy.go`, `docs/guides/session-watcher.md`,
-`test/functional/features/observe.feature`,
+`test/functional/features/observe_alert.feature`,
 `test/functional/observe_alert_steps_test.go`; tests in
 `internal/cli/observe_test.go` and `internal/observe/alert_text_test.go`.
 

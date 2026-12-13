@@ -57,6 +57,24 @@ Feature: niwa observe alert: a session waiting on a person reaches the person
     And the output does not contain the ntfy stand-in's topic
 
   @critical
+  Scenario: the route keeps the watcher running with no dispatched session, and alert remove lets it exit
+    Given a clean niwa environment
+    And an ntfy stand-in is listening
+    When I set the alert route to the ntfy stand-in with "--withhold-text"
+    Then the exit code is 0
+    When the session watcher is restarted by a niwa command and makes a pass
+    Then exactly 1 session watcher is running
+    When I run "niwa observe alert remove"
+    Then the exit code is 0
+    And the output contains "alert route removed"
+    And the output does not contain the ntfy stand-in's topic
+    When the session watcher is killed
+    And the session watcher is started by hand
+    Then exactly 0 session watchers are running
+    And the session watcher's record ends with a final pass
+    And the ntfy stand-in has received exactly 0 alerts
+
+  @critical
   Scenario: a route set without choosing whether to include the text is refused
     Given a clean niwa environment
     And an ntfy stand-in is listening
