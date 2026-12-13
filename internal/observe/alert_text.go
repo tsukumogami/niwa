@@ -169,7 +169,7 @@ func alertText(d alertDue, e passEntry, host string, withhold bool) Alert {
 	default:
 		title += " waits on a " + words
 	}
-	return Alert{Title: asciiTitle(title), Body: body, Kind: d.kind}
+	return Alert{Title: asciiTitle(title), Body: body, Kind: d.kind, Withheld: withhold}
 }
 
 // alertDetail is what the session waits on, read from its transcript's

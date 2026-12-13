@@ -68,7 +68,7 @@ func theNtfyStandInAnswers(ctx context.Context, status int) error {
 
 // theWatcherIsRestartedAndPasses kills the scenario's watcher, runs a niwa
 // command (which starts one, since the alert route needs it), and waits for
-// the new watcher's first pass and the sends after it.
+// the new watcher's first pass; the count steps wait for the sends after it.
 func theWatcherIsRestartedAndPasses(ctx context.Context) error {
 	s, _, err := observeState(ctx)
 	if err != nil {
@@ -101,21 +101,32 @@ func theWatcherIsRestartedAndPasses(ctx context.Context) error {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	// The sends follow the pass's record write; a local stand-in answers
-	// them in milliseconds.
-	time.Sleep(2 * time.Second)
 	return nil
 }
 
+// theNtfyStandInHasReceivedExactly waits for the stand-in's count to reach n
+// and hold there for a second, since the sends follow the pass's record
+// write, and fails if it settles anywhere else within ten seconds.
 func theNtfyStandInHasReceivedExactly(ctx context.Context, n int) error {
 	_, o, err := observeState(ctx)
 	if err != nil {
 		return err
 	}
-	if got := o.ntfy.received(); len(got) != n {
-		return fmt.Errorf("the stand-in received %d alerts, want %d: %+v", len(got), n, got)
+	deadline := time.Now().Add(10 * time.Second)
+	last, since := -1, time.Now()
+	for {
+		got := o.ntfy.received()
+		if len(got) != last {
+			last, since = len(got), time.Now()
+		}
+		if last == n && time.Since(since) >= time.Second {
+			return nil
+		}
+		if last > n || time.Now().After(deadline) {
+			return fmt.Errorf("the stand-in received %d alerts, want %d: %+v", last, n, got)
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
-	return nil
 }
 
 // theFakeClaudeStopsListing removes the session's job entry, so the next

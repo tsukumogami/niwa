@@ -25,6 +25,11 @@ type Alert struct {
 	Title string
 	Body  string
 	Kind  AlertKind
+	// Withheld says the alert was built with no session text. The sender
+	// reads the route again and refuses an alert that isn't withheld when
+	// the route now withholds text, so text built under an older route
+	// never goes out under one that says to withhold it.
+	Withheld bool
 }
 
 // AlertKind is which message of a wait an alert is.
@@ -48,6 +53,10 @@ const (
 	FaultRefused           Fault = "refused"
 	FaultTimedOut          Fault = "timed-out"
 	FaultCredentialMissing Fault = "credential-missing"
+	// FaultRouteChanged is an alert built with session text refused because
+	// the route now withholds it. It stays due and is built again, withheld,
+	// on the next pass.
+	FaultRouteChanged Fault = "route-changed"
 )
 
 const (
@@ -211,7 +220,9 @@ func accept(st AlertState, d alertDue, now time.Time) (AlertState, bool) {
 // AlertSendBudget for all of them and at most AlertSendMax each. An accepted
 // send moves the kept state; one that isn't stays due for the next pass. A
 // pass whose listing couldn't be read changes nothing: it can't tell a wait
-// that ended from one it didn't see. The store is written for what changed.
+// that ended from one it didn't see. Each accepted send's state is written
+// before the next send; the rest of what the plan changed is written after
+// the last.
 func (w *Watcher) sendAlerts(ctx context.Context, entries []passEntry, readings []Reading, readable bool, now time.Time) {
 	if !readable {
 		return
@@ -265,14 +276,37 @@ func (w *Watcher) sendAlerts(ctx context.Context, entries []passEntry, readings 
 				}
 				continue
 			}
-			if st, keep := accept(next[d.session], d, now); keep {
+			st, keep := accept(next[d.session], d, now)
+			if keep {
 				next[d.session] = st
 			} else {
 				delete(next, d.session)
 			}
+			// Kept before the next send, so a watcher killed mid-step
+			// never sends an accepted alert again.
+			w.storeAlert(d.session, st, keep)
 		}
 	}
 	w.storeAlerts(next)
+}
+
+// storeAlert writes the state of one session whose send was just accepted,
+// or removes it when the wait is over, and keeps that as stored.
+func (w *Watcher) storeAlert(id string, st AlertState, keep bool) {
+	if !keep {
+		if err := RemoveAlertState(w.cfg.Home, id); err != nil {
+			w.reportFault("alert", "store", fmt.Sprintf("an alert state couldn't be removed: %v", err))
+		}
+		delete(w.alerts, id)
+		return
+	}
+	if err := WriteAlertState(w.cfg.Home, id, st); err != nil {
+		w.reportFault("alert", "store", fmt.Sprintf("an alert state couldn't be written: %v", err))
+	}
+	if w.alerts == nil {
+		w.alerts = map[string]AlertState{}
+	}
+	w.alerts[id] = st
 }
 
 // storeAlerts writes every state that changed from the kept one and removes

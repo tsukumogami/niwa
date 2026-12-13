@@ -359,3 +359,33 @@ func TestAlertSetPriority(t *testing.T) {
 		}
 	}
 }
+
+// TestObserverSendRefusesTextOnceTheRouteWithholds builds an alert under a
+// route that includes text, then sets the route to withhold before the send:
+// the sender refuses it and the server gets nothing, while a withheld alert
+// still goes.
+func TestObserverSendRefusesTextOnceTheRouteWithholds(t *testing.T) {
+	home := t.TempDir()
+	r, posts := ntfyStandIn(t, http.StatusOK)
+	if err := observe.WriteAlertRoute(home, r); err != nil {
+		t.Fatal(err)
+	}
+	withText := observe.Alert{Title: "niwa: payroll waits", Body: "payroll waits on: rotate the key", Kind: observe.AlertFirst}
+	r.WithholdText = true
+	if err := observe.WriteAlertRoute(home, r); err != nil {
+		t.Fatal(err)
+	}
+	send := observerSend(home)
+	if f := send(context.Background(), withText); f != observe.FaultRouteChanged {
+		t.Errorf("an alert with text under a withholding route = %q, want route-changed", f)
+	}
+	if *posts != 0 {
+		t.Fatalf("the server got %d posts", *posts)
+	}
+	if f := send(context.Background(), observe.Alert{Title: "niwa: a1b2c3d4 waits", Body: "b", Kind: observe.AlertFirst, Withheld: true}); f != observe.FaultNone {
+		t.Errorf("a withheld alert = %q, want delivered", f)
+	}
+	if *posts != 1 {
+		t.Errorf("the server got %d posts, want 1", *posts)
+	}
+}

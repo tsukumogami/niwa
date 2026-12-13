@@ -24,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 // Route is where and how to send.
@@ -69,8 +70,11 @@ const caMax = 1 << 20
 
 // Send posts m to r under ctx's deadline.
 func Send(ctx context.Context, r Route, m Message) Outcome {
-	client, err := newClient(r)
+	client, err := newClientWithin(ctx, r)
 	if err != nil {
+		if ctx.Err() != nil {
+			return TimedOut
+		}
 		return Unreachable
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.URL, bytes.NewReader([]byte(m.Body)))
@@ -109,6 +113,27 @@ func isTimeout(err error) bool {
 	}
 	var ne net.Error
 	return errors.As(err, &ne) && ne.Timeout()
+}
+
+// newClientWithin builds the client under ctx: the certificate reads run
+// aside, so a directory on a stalled mount holds up only that reading and
+// never the send past its deadline.
+func newClientWithin(ctx context.Context, r Route) (*http.Client, error) {
+	type built struct {
+		c   *http.Client
+		err error
+	}
+	done := make(chan built, 1)
+	go func() {
+		c, err := newClient(r)
+		done <- built{c, err}
+	}()
+	select {
+	case b := <-done:
+		return b.c, b.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // newClient builds a client for one send: no redirects, no kept-alive
@@ -176,13 +201,22 @@ func rootPool(caFile, caDir string) (*x509.CertPool, error) {
 	return pool, nil
 }
 
-// readBounded reads at most caMax bytes of path.
+// readBounded reads at most caMax bytes of path, which must be a regular
+// file. It opens without blocking, so a FIFO or a device standing where a
+// certificate should be is refused instead of waited on.
 func readBounded(path string) ([]byte, error) {
-	f, err := os.Open(path)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
 	data, err := io.ReadAll(io.LimitReader(f, caMax+1))
 	if err != nil {
 		return nil, err

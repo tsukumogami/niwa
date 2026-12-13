@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -292,5 +293,47 @@ func TestBypassProxy(t *testing.T) {
 		if got := bypassProxy(u, c.noProxy); got != c.want {
 			t.Errorf("bypassProxy(%s, %q) = %v, want %v", c.target, c.noProxy, got, c.want)
 		}
+	}
+}
+
+// TestACertificateFIFOIsNotWaitedOn points the route's certificate file, and
+// an entry of its certificate directory, at a FIFO nobody writes: the send
+// comes back at once instead of waiting on the open.
+func TestACertificateFIFOIsNotWaitedOn(t *testing.T) {
+	s := newStandIn(t, nil)
+	dir := t.TempDir()
+	fifo := filepath.Join(dir, "ca.pem")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Skipf("no FIFO here: %v", err)
+	}
+	for name, r := range map[string]Route{
+		"file": func() Route { r := s.route(); r.CAFile = fifo; return r }(),
+		"dir":  func() Route { r := s.route(); r.CAFile = ""; r.CADir = dir; return r }(),
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		start := time.Now()
+		out := Send(ctx, r, Message{Body: "b"})
+		cancel()
+		if d := time.Since(start); d > 2*time.Second {
+			t.Errorf("%s: the send took %v with a FIFO for a certificate", name, d)
+		}
+		if out == Delivered {
+			t.Errorf("%s: delivered with no trusted certificate", name)
+		}
+	}
+}
+
+// TestAStalledCertificateReadEndsWithTheSend holds the client build past
+// the send's deadline: Send returns timed-out when the deadline passes.
+func TestAStalledCertificateReadEndsWithTheSend(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	<-ctx.Done()
+	start := time.Now()
+	if out := Send(ctx, Route{URL: "https://ntfy.example.test/t"}, Message{Body: "b"}); out != TimedOut {
+		t.Errorf("Send after the deadline = %q, want timed-out", out)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("Send after the deadline took %v", d)
 	}
 }

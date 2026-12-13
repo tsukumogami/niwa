@@ -270,6 +270,12 @@ stays due and goes out on a later pass once the route works.
 | `refused` | The server answered with an error status or a redirect. Redirects are never followed, so a server can't send the token elsewhere. | Check the token and topic. On ntfy.sh's free plan, a host with many sessions waiting all day can reach the daily message limit; an ntfy.sh account or your own server goes past it. |
 | `timed-out` | The server took longer than 5 seconds. | Check the server, or the proxy in between. |
 | `credential-missing` | The route file is missing, a symlink, not yours, readable by anyone else, or too large. | Run `alert set` again. |
+| `route-changed` | The route was set to `--withhold-text` after the watcher built an alert with session text, so that alert was refused before it went out. | Nothing: the next pass builds it again with the text withheld. |
+
+Certificate files named by `SSL_CERT_FILE` or found in `SSL_CERT_DIR` are
+read only when they're regular files; a pipe or device standing in for one
+is skipped, and a certificate read that stalls ends with its send's 5
+seconds.
 
 A pass spends at most 10 seconds sending, and 5 on any one send. A route
 that is unreachable or timing out ends the sends for that pass, so a

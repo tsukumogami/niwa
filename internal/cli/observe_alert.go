@@ -144,6 +144,8 @@ anything but delivered, and never prints the URL or the token.`,
 			Title: "niwa: test alert from " + host,
 			Body:  "A test alert from niwa observe alert test on " + host + ". The route works.",
 			Kind:  observe.AlertTest,
+			// A test alert carries no session text.
+			Withheld: true,
 		})
 		if fault != observe.FaultNone {
 			return fmt.Errorf("the test alert wasn't delivered: %s", fault)
@@ -257,6 +259,12 @@ func observerSend(home string) func(ctx context.Context, a observe.Alert) observ
 		r, err := observe.ReadAlertRoute(home)
 		if err != nil {
 			return observe.FaultCredentialMissing
+		}
+		// The watcher built a from the route as it read it before the
+		// sends; a route set to withhold since then refuses text built
+		// under the old one.
+		if r.WithholdText && !a.Withheld {
+			return observe.FaultRouteChanged
 		}
 		return sendAlert(ctx, r, a)
 	}

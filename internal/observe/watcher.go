@@ -196,6 +196,9 @@ type Watcher struct {
 	// moves only once a pass is recorded.
 	seenLive map[string]bool
 	reported map[string]bool
+	// sessionReported holds reportSession's messages by session, pruned to
+	// the sessions the last recorded pass read, so it never outgrows them.
+	sessionReported map[string]map[string]bool
 	// faults holds each kind of listing fault already logged, keyed by the
 	// listing and the kind, so each is logged once per lifetime.
 	faults    map[string]bool
@@ -543,6 +546,11 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	// Only a recorded pass moves the baseline: after a failed write the next
 	// pass writes these sessions' lines again.
 	w.last = next
+	for id := range w.sessionReported {
+		if _, ok := next[id]; !ok {
+			delete(w.sessionReported, id)
+		}
+	}
 	w.sizes = nextSizes
 	w.seenLive = nextSeen
 	// A finished or gone session's marker goes only once that line is on
@@ -599,7 +607,7 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 		if !standingOnDialog(class) {
 			return nil
 		}
-		w.reportOnce(fmt.Sprintf("the unstick state of session %s couldn't be read: %v", m.SessionID, err))
+		w.reportSession(m.SessionID, fmt.Sprintf("the unstick state of session %s couldn't be read: %v", m.SessionID, err))
 		in := w.decideInput(m, class, question, w.hostFor(host), canAct, now)
 		decision, reason := Decide(in)
 		return []DecisionLine{{T: now, Kind: kindDecision, Session: m.SessionID, Class: class, Decision: decision, Reason: reason}}
@@ -926,10 +934,7 @@ func (w *Watcher) readTurnEnd(m Marker) sources.TurnEnd {
 	}
 	te, err := sources.ReadTurnEnd(path, m.Instance)
 	if err != nil {
-		if msg := fmt.Sprintf("the transcript of session %s couldn't be read: %v", m.SessionID, err); !w.reported[msg] {
-			w.reported[msg] = true
-			fmt.Fprintf(w.cfg.Log, "niwa observe: %s\n", msg)
-		}
+		w.reportSession(m.SessionID, fmt.Sprintf("the transcript of session %s couldn't be read: %v", m.SessionID, err))
 	}
 	return te
 }
@@ -966,7 +971,7 @@ func (w *Watcher) readGrowth(m Marker, path string, pathErr error, sizes map[str
 		size, err = transcriptSize(path)
 	}
 	if err != nil {
-		w.reportOnce(fmt.Sprintf("the transcript size of session %s couldn't be read: %v", m.SessionID, err))
+		w.reportSession(m.SessionID, fmt.Sprintf("the transcript size of session %s couldn't be read: %v", m.SessionID, err))
 		return GrowthUnreadable
 	}
 	prev, had := sizes[m.SessionID]
@@ -1009,7 +1014,7 @@ func seenLiveAfter(s Snapshot, r Reading) bool {
 func (w *Watcher) readRelaunch(m Marker, path string, from int64) bool {
 	found, err := sources.ReadRelaunchNote(path, from)
 	if err != nil {
-		w.reportOnce(fmt.Sprintf("the transcript of session %s couldn't be read for a relaunch: %v", m.SessionID, err))
+		w.reportSession(m.SessionID, fmt.Sprintf("the transcript of session %s couldn't be read for a relaunch: %v", m.SessionID, err))
 		return false
 	}
 	return found
@@ -1053,7 +1058,7 @@ func (w *Watcher) readPending(m Marker, path string, pathErr error) (Pending, bo
 	}
 	calls, err := sources.ReadPendingCalls(path)
 	if err != nil {
-		w.reportOnce(fmt.Sprintf("the pending tool calls of session %s couldn't be read: %v", m.SessionID, err))
+		w.reportSession(m.SessionID, fmt.Sprintf("the pending tool calls of session %s couldn't be read: %v", m.SessionID, err))
 		return PendingUnreadable, false, ""
 	}
 	question := false
@@ -1198,7 +1203,26 @@ func (w *Watcher) reportFault(listing, kind, msg string) {
 	fmt.Fprintf(w.cfg.Log, "niwa observe: %s\n", msg)
 }
 
-// reportOnce writes msg to the log the first time the watcher sees it.
+// reportSession writes msg, a message about session, to the log the first
+// time the watcher sees it for that session. What it has written for a
+// session is forgotten once a recorded pass no longer reads the session.
+func (w *Watcher) reportSession(session, msg string) {
+	set := w.sessionReported[session]
+	if set == nil {
+		if w.sessionReported == nil {
+			w.sessionReported = map[string]map[string]bool{}
+		}
+		set = map[string]bool{}
+		w.sessionReported[session] = set
+	}
+	if !set[msg] {
+		set[msg] = true
+		fmt.Fprintf(w.cfg.Log, "niwa observe: %s\n", msg)
+	}
+}
+
+// reportOnce writes msg to the log the first time the watcher sees it. A
+// message about one session goes through reportSession instead.
 func (w *Watcher) reportOnce(msg string) {
 	if !w.reported[msg] {
 		w.reported[msg] = true
