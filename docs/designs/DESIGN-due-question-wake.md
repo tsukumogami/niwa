@@ -1544,10 +1544,12 @@ func CheckLimits(now time.Time, in LimitInput) (DecisionReason, bool)
 // wake has no told-full check, since its identities are already in told.
 // canAct sits earlier in finishPending than in DecideDue on purpose: an
 // owed wake on a host that can't act writes would-act and keeps the
-// wake without running deferral, limits, authority or the owner ask,
-// as main's finishPending checks canAct before Decide; a fresh due
-// decision reaches canAct last so its would-act line names a wake the
-// host would really have made. The hold's line keeps the PendingWake.
+// wake without running deferral, limits, authority or the owner ask
+// (main's Decide checks CanAct last; the due rerun differs only to spare
+// an unarmed host that work for a wake already owed); a fresh due
+// decision reaches canAct last, as Decide does, so its would-act line
+// names a wake the host would really have made. The hold's line keeps
+// the PendingWake.
 // auth is the observe-due-wake authority answer, read at decision time
 // so a refused session gets leave no-authority (or cant-tell
 // authority-unreadable) without startAct ever counting a host act.
