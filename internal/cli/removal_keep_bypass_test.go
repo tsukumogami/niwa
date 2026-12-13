@@ -188,3 +188,45 @@ func TestBypass_APersonsWordsNeverReachTheOutput(t *testing.T) {
 		}
 	}
 }
+
+// A person's niwa cleanup removes a stopped session's instance whatever its
+// facts say: the same facts keep the unit from the rule, and cleanup reads
+// none of them and prints no kept line.
+func TestBypass_CleanupRemovesAnInstanceItsSessionsKeep(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	m, err := workspace.ReadSessionMapping(f.root, tgtAlpha.sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Origin = workspace.MappingOriginDispatch
+	if err := workspace.WriteSessionMapping(f.root, m); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := workspace.WriteHold(f.root, tgtAlpha.sessionID, "needs the release token"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := workspace.UpdateSessionState(context.Background(), f.root, tgtAlpha.sessionID, "test", func(st *workspace.SessionState) error {
+		st.Mode = &workspace.ModeFact{Value: "interactive", SetBy: workspace.ModeSetByPerson, Via: workspace.ModeViaOutside, SetAt: time.Now().Add(-2 * time.Hour).UTC().Truncate(time.Second)}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now()
+	facts, ok := unitSessionFacts(context.Background(), f.root, f.inst, f.jobs, now)
+	if !ok || len(facts) != 1 || facts[0].Deleted || !facts[0].Wait.Present || facts[0].Mode.Value != "interactive" {
+		t.Fatalf("facts %+v (read %v); want one session the rule keeps for its wait and its mode", facts, ok)
+	}
+
+	out, errOut, err := f.run(t, tgtAlpha.instanceName)
+	if err != nil {
+		t.Fatalf("cleanup refused: %v\n%s%s", err, out, errOut)
+	}
+	if _, err := os.Lstat(f.inst); !os.IsNotExist(err) {
+		t.Fatalf("the instance is still there (%v)", err)
+	}
+	if strings.Contains(out+errOut, "kept "+tgtAlpha.instanceName) || strings.Contains(out+errOut, "held by session") {
+		t.Errorf("cleanup printed a keep:\n%s%s", out, errOut)
+	}
+}

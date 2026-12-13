@@ -266,19 +266,55 @@ func TestSessionFactReadersHaveOnlyKnownCallers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	uses := factReaderUsesIn(t, files)
+	for key := range uses {
+		if _, ok := factReaderUses[key]; !ok {
+			t.Errorf("%s uses %s, which reads the session facts that keep a unit, and isn't on factReaderUses; destroy and reset must never read them", key[:strings.LastIndex(key, ":")], key[strings.LastIndex(key, ":")+1:])
+		}
+	}
+	for key := range factReaderUses {
+		if !uses[key] {
+			t.Errorf("factReaderUses lists %s, which is no longer used", key)
+		}
+	}
+}
+
+// The guard sees a use wherever it sits: a stray caller of each reader, in a
+// function body, a method, a closure and a package-level value, is reported
+// with its file and function, and nothing on the allowlist covers it.
+func TestSessionFactReadersGuardFindsAStrayCaller(t *testing.T) {
+	uses := factReaderUsesIn(t, []string{filepath.Join("testdata", "fact_reader_guard", "stray.go")})
+	stray := filepath.Join("testdata", "fact_reader_guard", "stray.go")
+	for _, key := range []string{
+		stray + ":destroyLike:sessionModeFact",
+		stray + ":destroyLike:sessionHold",
+		stray + ":resetLike:sessionActivity",
+		stray + ":resetLike:buildSessionFacts",
+		stray + ":closureLike:unitSessionFacts",
+		stray + ":strayValue:keptByRule",
+	} {
+		if !uses[key] {
+			t.Errorf("the guard missed %s; it found %v", key, uses)
+		}
+		if _, ok := factReaderUses[key]; ok {
+			t.Errorf("%s is on the allowlist", key)
+		}
+	}
+}
+
+// factReaderUsesIn is every use of a fact reader in files, as
+// "file:user:reader", outside the reader's own declaration.
+func factReaderUsesIn(t *testing.T, files []string) map[string]bool {
+	t.Helper()
 	fset := token.NewFileSet()
-	seen := map[string]bool{}
+	uses := map[string]bool{}
 	check := func(file, user string, node ast.Node) {
 		ast.Inspect(node, func(n ast.Node) bool {
 			id, ok := n.(*ast.Ident)
 			if !ok || !factReaders[id.Name] || id.Name == user {
 				return true
 			}
-			key := file + ":" + user + ":" + id.Name
-			if _, ok := factReaderUses[key]; !ok {
-				t.Errorf("%s uses %s, which reads the session facts that keep a unit, and isn't on factReaderUses; destroy and reset must never read them", file+":"+user, id.Name)
-			}
-			seen[key] = true
+			uses[file+":"+user+":"+id.Name] = true
 			return true
 		})
 	}
@@ -311,9 +347,5 @@ func TestSessionFactReadersHaveOnlyKnownCallers(t *testing.T) {
 			}
 		}
 	}
-	for key := range factReaderUses {
-		if !seen[key] {
-			t.Errorf("factReaderUses lists %s, which is no longer used", key)
-		}
-	}
+	return uses
 }
