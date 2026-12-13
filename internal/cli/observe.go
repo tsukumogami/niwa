@@ -438,6 +438,10 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		DaemonLog: runner.DaemonLog(home),
 		FillIn:    observerFillIn(home),
 		Facts:     observerFacts,
+		// Whether a PermissionRequest hook among the session's recorded
+		// plugin directories owns its permission prompts
+		// (observe_prompt_owner.go).
+		PromptOwner: observerPromptOwner,
 		// The acting function and the ledger read behind it
 		// (observe_unstick.go). The watcher calls Unstick only on an armed
 		// host.

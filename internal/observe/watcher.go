@@ -112,6 +112,13 @@ type Config struct {
 	// supplies it, since those records aren't the watcher's to read. Nil
 	// reads every fact as unreadable, so every decision is cant-tell.
 	Facts func(m Marker, now time.Time) SessionFacts
+	// PromptOwner reads whether a PermissionRequest hook among the plugin
+	// directories m's session was dispatched with owns its permission
+	// prompts, or that this couldn't be read. A pass reads it only for a
+	// session it classes as standing on a permission prompt. Package cli
+	// supplies it, since launch records aren't the watcher's to read. Nil, as
+	// in the observer's own tests, reads every session as having no owner.
+	PromptOwner func(m Marker) PromptOwner
 	// Unstick is the acting function: it gets m's session moving through
 	// retask, as the observer, and reports what came of it. It is the
 	// watcher's only route to retask. A decision can be act only when it is
@@ -610,7 +617,7 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 		w.reportSession(m.SessionID, fmt.Sprintf("the unstick state of session %s couldn't be read: %v", m.SessionID, err))
 		in := w.decideInput(m, class, question, w.hostFor(host), canAct, now)
 		decision, reason := Decide(in)
-		return []DecisionLine{{T: now, Kind: kindDecision, Session: m.SessionID, Class: class, Decision: decision, Reason: reason}}
+		return []DecisionLine{{T: now, Kind: kindDecision, Session: m.SessionID, Class: class, Decision: decision, Reason: reason, Would: promptOwnerWould(reason)}}
 	}
 	var lines []DecisionLine
 	changed := st.resetAttempts(endedFree, now)
@@ -667,6 +674,7 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 		Class:    class,
 		Decision: decision,
 		Reason:   reason,
+		Would:    promptOwnerWould(reason),
 		Attempts: st.Attempts,
 	}
 	if asked {
@@ -707,8 +715,12 @@ func (w *Watcher) decideInput(m Marker, class Class, question bool, host *hostHi
 	if w.cfg.Facts != nil {
 		facts = w.cfg.Facts(m, now)
 	}
+	owner := PromptOwnerNone
+	if class == ClassPermissionPrompt && w.cfg.PromptOwner != nil {
+		owner = w.cfg.PromptOwner(m)
+	}
 	return DecideInput{
-		Class: class, Facts: facts, QuestionPending: question, Now: now,
+		Class: class, PromptOwner: owner, Facts: facts, QuestionPending: question, Now: now,
 		HostOK: host.ok, HostActs: host.acts, CanAct: canAct,
 	}
 }
