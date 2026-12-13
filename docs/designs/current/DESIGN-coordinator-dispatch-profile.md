@@ -416,7 +416,7 @@ only asks the session to run the skill would leave a profiled coordinator
 unable to load it. The dispatcher is
 the coordination skill's own dispatch step, which lives outside this
 repository. It can't pass `--profile` before a niwa release carries the flag,
-so the plan puts that change after the release.
+so that change comes after the release, as step 6 of the order below.
 
 **Docs.** A guide, `docs/guides/dispatch-profiles.md`, covers the table, the
 flag, the refusals, what a profile can't drop, and the three checks below with
@@ -436,7 +436,8 @@ The work goes in dependency order:
    the slash invocation.
 
 All six steps have shipped: steps 1 to 5 in niwa 0.44.0, step 6 in the
-coordination skill. The guide records the live checks and the one still open.
+coordination skill. The guide records the live checks: the third is still
+open, and retask of a profiled worker hasn't passed on Claude Code 2.1.330.
 
 ## Evidence
 
@@ -461,8 +462,10 @@ The transcript shows each call returning without an error.
 
 **2. A dispatch without the profile is unchanged.** Dispatch the same prompt
 without `--profile`. The launch argv and `--settings` document match what
-today's niwa produces for that workspace; the unit test in the plan pins
-this. The worker's turn-0 sum and its reported tool list match a dispatch made
+today's niwa produces for that workspace;
+`TestDispatchProfile_NoProfileMatchesFixtures` in
+`internal/cli/dispatch_profile_test.go` pins this. The worker's turn-0 sum and
+its reported tool list match a dispatch made
 with today's niwa, within the variation that MCP servers still connecting at
 turn 0 produce.
 
