@@ -101,7 +101,7 @@ func (r Record) Text() string {
 	}
 	fmt.Fprintf(&b, "roles: %s\n", roles)
 	fmt.Fprintf(&b, "grant: %s\n", GrantListText(r.Grant))
-	fmt.Fprintf(&b, "dispatch: %s from %s\n", DispatchWord(r.MayDispatch), r.DispatchSource)
+	fmt.Fprintf(&b, "dispatch: %s\n", r.DispatchLine())
 	fmt.Fprintf(&b, "tool servers: %s from %s\n", MCPServersText(r), r.MCPServersSource)
 	if len(r.UnknownGrant) > 0 {
 		parts := make([]string, len(r.UnknownGrant))
@@ -147,4 +147,24 @@ func (r Record) Text() string {
 		fmt.Fprintf(&b, "root share: %s root share applied by %s (level %s, grant %s)\n", rs.Source, rs.AppliedBy, rs.Level, grant)
 	}
 	return b.String()
+}
+
+// DispatchText is the record's dispatch word as stored: allowed or
+// withheld, or the unknown word a later niwa wrote (UnknownDispatch).
+func (r Record) DispatchText() string {
+	if r.UnknownDispatch != "" {
+		return r.UnknownDispatch
+	}
+	return DispatchWord(r.MayDispatch)
+}
+
+// DispatchLine is the dispatch line `niwa authority show` and `niwa
+// authority check` print, without its label: the word and its source, and
+// for a word this build doesn't know, how it reads.
+func (r Record) DispatchLine() string {
+	line := fmt.Sprintf("%s from %s", r.DispatchText(), r.DispatchSource)
+	if r.UnknownDispatch != "" {
+		line += " (not known to this niwa, read as withheld)"
+	}
+	return line
 }

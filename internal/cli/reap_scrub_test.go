@@ -46,7 +46,7 @@ func TestOnReap_WarningAndOutputAreScrubbed(t *testing.T) {
 	if step.run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}) {
 		t.Fatal("a failed run reported success")
 	}
-	want := "closed token=[redacted]\n" +
+	want := "niwa: on-reap for session " + reapDeadSessionID + ": closed token=[redacted]\n" +
 		"niwa: warning: on-reap for session " + reapDeadSessionID + ": exited with status 1: bad Authorization: Bearer [redacted]\n"
 	if buf.String() != want {
 		t.Fatalf("output %q; want %q", buf.String(), want)

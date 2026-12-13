@@ -113,6 +113,12 @@ var printScrubAllow = []printAllow{
 			"encoding/json escapes every control character in it",
 	},
 	{
+		file: "scrub_writer.go", fn: "scrubLineWriter.emit", what: "the line's label",
+		args: []string{"s.prefix"},
+		why: "niwa's own label; its one setter, onReapStep.exec, builds it from fixed words and the session id " +
+			"passed through scrubOnReapText",
+	},
+	{
 		file: "instance_from_hook.go", fn: "writeReapKeyEnvFile", what: "the env file's export line",
 		args: []string{"config.ReapKeyEnv", "key"},
 		why:  "a constant name, and a key validReapKey checked holds only letters, digits, '_' and '-'",

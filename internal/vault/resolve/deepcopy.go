@@ -143,6 +143,11 @@ func deepCopyInstance(in config.InstanceConfig) config.InstanceConfig {
 	}
 }
 
+// deepCopyAnswerCommand clones one [session.answers] table.
+func deepCopyAnswerCommand(in config.SessionAnswerCommand) config.SessionAnswerCommand {
+	return config.SessionAnswerCommand{Command: in.Command, Timeout: in.Timeout, Path: in.Path, Env: slices.Clone(in.Env)}
+}
+
 // deepCopySession clones the agent-neutral session declaration down to the
 // value map the walker resolves in place, for the same reason the MCP
 // declaration is cloned: the resolver returns a new config and never mutates
@@ -166,6 +171,11 @@ func deepCopySession(in config.SessionConfig) config.SessionConfig {
 			Command: in.BeforeRemove.Command,
 			Timeout: in.BeforeRemove.Timeout,
 			Env:     slices.Clone(in.BeforeRemove.Env),
+		},
+		Answers: config.SessionAnswersConfig{
+			Mode:          deepCopyAnswerCommand(in.Answers.Mode),
+			LeaveStanding: deepCopyAnswerCommand(in.Answers.LeaveStanding),
+			ReasonGone:    deepCopyAnswerCommand(in.Answers.ReasonGone),
 		},
 		// DisposablePattern holds only strings, so cloning the slice is a
 		// full copy.

@@ -197,7 +197,7 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 	// The rule's environment and the process listing are taken once for the
 	// pass, and only when there is a unit to judge, so a pass with nothing to
 	// do makes no scratch directory and lists no processes.
-	a := &passActor{ctx: ctx, root: workspaceRoot, jobsDir: jobsDir, verdictOnly: verdictOnly, cfg: cfg, cfgErr: cfgErr, lockHolder: "reap"}
+	a := &passActor{ctx: ctx, root: workspaceRoot, jobsDir: jobsDir, now: now, verdictOnly: verdictOnly, cfg: cfg, cfgErr: cfgErr, lockHolder: "reap"}
 	defer a.close()
 	if verdictOnly {
 		a.lockHolder = "reap --verdict-only"
@@ -284,8 +284,13 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		// A verdict-only pass takes the same lock and makes the same re-read
 		// and evaluation, records the verdict, and stops there.
 		reclaimed, kept, judged := a.takeUnit(t, steps)
-		if judged != nil {
+		switch {
+		case judged != nil && verdictOnly:
 			res.Verdicts = append(res.Verdicts, *judged)
+		case judged != nil && !judged.Reached:
+			// An acting pass's unit whose facts read didn't finish: left in
+			// place, unjudged, like a unit the deadline never reached.
+			res.Unreached++
 		}
 		if reclaimed {
 			res.Reaped++
@@ -297,9 +302,9 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 					removal.ScrubEvidence(t.Notice.Name, 80), removal.ScrubEvidence(t.Notice.Reason, 200))
 			}
 		}
-		if kept != nil {
-			res.Kept = append(res.Kept, *kept)
-			reportKeptUnit(reapStderr, *kept)
+		for _, k := range kept {
+			res.Kept = append(res.Kept, k)
+			reportKeptUnit(reapStderr, k)
 		}
 	}
 	if verdictOnly {
@@ -385,14 +390,17 @@ func (a *passActor) backstop(now time.Time, res *passResult) error {
 		b := *a
 		b.ctx = ctx
 		u := passUnit{reapTarget: reapTarget{InstancePath: t.InstancePath}, backstop: true}
-		reclaimed, kept, _ := b.takeUnit(u, steps)
+		reclaimed, kept, judged := b.takeUnit(u, steps)
 		cancel()
 		if reclaimed {
 			res.Reaped++
 		}
-		if kept != nil {
-			res.Kept = append(res.Kept, *kept)
-			reportKeptUnit(reapStderr, *kept)
+		if judged != nil && !judged.Reached {
+			res.Unreached++
+		}
+		for _, k := range kept {
+			res.Kept = append(res.Kept, k)
+			reportKeptUnit(reapStderr, k)
 		}
 	}
 	return nil
@@ -456,9 +464,28 @@ func reapTargetName(t reapTarget) string {
 // rooted in the instance by either reading niwa has. The rule carries it
 // unchanged. It is removal.ReadLiveness with no process listing: the rule's
 // own liveness check reads the pass's listing.
-func rereadLiveness(t reapTarget, jobsDir string, at time.Time) (removal.Liveness, string) {
+//
+// Every other mapping that names the instance now, read from the store
+// again, has to be gone too, as selection required: a mapping written since
+// selection counts. A store that can't be read leaves the liveness
+// unreadable.
+func rereadLiveness(workspaceRoot string, t reapTarget, jobsDir string, at time.Time) (removal.Liveness, string) {
 	r := removal.ReadLiveness(context.Background(), livenessEnv(jobsDir, at),
 		removal.LivenessUnit{Agent: t.Agent, SessionID: t.SessionID, InstancePath: t.InstancePath}, nil)
+	if r.Liveness != removal.LivenessGone {
+		return r.Liveness, r.Reason
+	}
+	mappings, err := workspace.ListSessionMappings(workspaceRoot)
+	if err != nil {
+		return removal.LivenessUnreadable, "the session store can't be read again: " + err.Error()
+	}
+	named := mappingsByInstance(mappings)[filepath.Clean(t.InstancePath)]
+	switch v, reason := otherMappingsState(named, t.Mapping, jobsDir, t.InstancePath, at); v {
+	case sessionIsLive:
+		return removal.LivenessLive, "another session mapped to the instance is still there"
+	case sessionIsUnreadable:
+		return removal.LivenessUnreadable, reason
+	}
 	return r.Liveness, r.Reason
 }
 

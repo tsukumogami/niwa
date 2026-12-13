@@ -9,12 +9,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -35,8 +37,19 @@ import (
 // timeout or a skip prints one warning line and keeps the session's mapping,
 // so the next reap that finds the session gone runs the command again; after
 // onReapFailureLimit failed runs the mapping is dropped with a final warning.
+// When the mapping can't be written back, the raised count is held in the
+// workspace's host directory instead (heldOnReapFailures), so a command that
+// keeps failing still reaches the limit. A held count belongs to the mapping
+// it was held for, known by its Created time: a fresh mapping written later
+// under the same session id, as resume writes one, starts from its own count.
 
 const (
+	// onReapHeldCountDir is the directory, under the workspace's host
+	// directory (~/.niwa/w-<key>), that holds a failure count the mapping
+	// store couldn't take: one file per session id, holding the count in
+	// decimal and the Created time of the mapping it was held for.
+	onReapHeldCountDir = "on-reap-failures"
+
 	// onReapFailureLimit is the failed run that drops a mapping: it is kept
 	// through the first nine and dropped, with a final warning, on the tenth.
 	onReapFailureLimit = 10
@@ -136,6 +149,14 @@ func (s *onReapStep) load() {
 	}
 }
 
+// declared reports whether the workspace declares an on-reap command. A
+// configuration that can't be read reports true: a run would fail on it with
+// a warning rather than succeed with nothing to do.
+func (s *onReapStep) declared() bool {
+	s.load()
+	return s.cfgErr != nil || strings.TrimSpace(s.cfg.Command) != ""
+}
+
 // warn prints the one warning line a run that didn't succeed gets. The
 // session id comes from a mapping and the reason can carry the command's
 // stderr or a configuration error, so both pass scrubOnReapText.
@@ -206,7 +227,9 @@ func (s *onReapStep) run(r removedSession) bool {
 // group, with stdin at /dev/null. On timeout the whole group is killed. Its
 // standard output goes to s.out a line at a time, each line through
 // removal.ScrubEvidence, since what the command prints about a session can
-// carry what the session's unit holds; its standard error is kept, bounded,
+// carry what the session's unit holds, and under a label naming the session,
+// so the line can't be read as output of the command whose reap ran it (a
+// dispatch, say); its standard error is kept, bounded,
 // so the warning can quote its last line. cmd.WaitDelay stops Wait from
 // waiting on a pipe a grandchild still holds, including one that left the
 // group with setsid and so outlived the kill.
@@ -215,6 +238,7 @@ func (s *onReapStep) exec(command string, timeout time.Duration, r removedSessio
 	defer cancel()
 
 	stdout := newScrubLineWriter(s.out, 400)
+	stdout.prefix = fmt.Sprintf("niwa: on-reap for session %s: ", scrubOnReapText(r.SessionID, 80))
 	defer stdout.Flush()
 	stderr := &tailBuffer{max: maxOnReapStderrBytes}
 	cmd := exec.CommandContext(ctx, onReapShell, "-c", command)
@@ -284,31 +308,77 @@ func onReapEnv(declared []string, r removedSession) []string {
 // mapping: deleted when the run succeeds, kept with its failure count raised
 // when it doesn't, and dropped with a final warning once the count reaches
 // onReapFailureLimit.
+//
+// A mapping already at the limit, which an earlier settle gave up on but
+// couldn't remove, gets no run: only its removal is tried again.
 func (s *onReapStep) settle(m workspace.SessionMapping) {
+	if s.pastOnReapLimit(m) {
+		s.giveUp(m)
+		return
+	}
 	s.settleMapping(m, s.run(removedSession{SessionID: m.SessionID, ReapKey: reapKeyFor(m), InstancePath: m.InstancePath}))
 }
 
-// settleMapping settles a removed session's mapping once its on-reap run
-// is known: deleted when ran is true, kept with its failure count raised
-// when it isn't, and dropped with a final warning once the count reaches
-// onReapFailureLimit. The pass runs the command before it removes the
-// instance and settles the mapping only after the removal, so a unit kept
-// on the way leaves its mapping exactly as it was.
+// pastOnReapLimit reports whether m's failure count, the mapping's or the one
+// held for it, has reached onReapFailureLimit.
+func (s *onReapStep) pastOnReapLimit(m workspace.SessionMapping) bool {
+	return max(m.OnReapFailures, s.heldOnReapFailures(m)) >= onReapFailureLimit
+}
+
+// giveUp removes a mapping whose command failed onReapFailureLimit times,
+// with a final warning. When the removal fails too (the store that refused
+// the count refuses the delete), the limit is held for the mapping, so later
+// reaps run no command for it and only try the removal again.
+func (s *onReapStep) giveUp(m workspace.SessionMapping) {
+	sessionID := m.SessionID
+	if err := workspace.DeleteSessionMapping(s.workspaceRoot, sessionID); err != nil {
+		s.warn(sessionID, fmt.Sprintf("gave up after %d failed runs; could not drop its session record, so later reaps only retry the removal", onReapFailureLimit))
+		fmt.Fprintf(s.out, "niwa: warning: deleting session mapping %s: %s\n",
+			scrubOnReapText(sessionID, 80), scrubOnReapText(err.Error(), 400))
+		m.OnReapFailures = onReapFailureLimit
+		if err := s.holdOnReapFailures(m); err != nil {
+			fmt.Fprintf(s.out, "niwa: warning: holding the failed on-reap run count for session %s: %s\n",
+				scrubOnReapText(sessionID, 80), scrubOnReapText(err.Error(), 400))
+		}
+		return
+	}
+	s.warn(sessionID, fmt.Sprintf("gave up after %d failed runs; dropped its session record", onReapFailureLimit))
+	s.dropHeldOnReapFailures(sessionID)
+	s.removeLaunchNotes(sessionID)
+}
+
+// settleMapping settles a removed session's mapping once settle knows how
+// its on-reap run went: deleted when ran is true, kept with its failure count
+// raised when it isn't, and dropped with a final warning once the count
+// reaches onReapFailureLimit.
+//
+// The count starts from the larger of the mapping's and the one held for
+// this mapping, since a held count is one an earlier settle couldn't write
+// back. A mapping write that fails holds the raised count; one that succeeds
+// removes the held copy.
 func (s *onReapStep) settleMapping(m workspace.SessionMapping, ran bool) {
 	if ran {
 		s.deleteMapping(m.SessionID)
 		return
 	}
+	if held := s.heldOnReapFailures(m); held > m.OnReapFailures {
+		m.OnReapFailures = held
+	}
 	m.OnReapFailures++
 	if m.OnReapFailures >= onReapFailureLimit {
-		s.warn(m.SessionID, fmt.Sprintf("gave up after %d failed runs; dropped its session record", onReapFailureLimit))
-		s.deleteMapping(m.SessionID)
+		s.giveUp(m)
 		return
 	}
 	if err := workspace.WriteSessionMapping(s.workspaceRoot, m); err != nil {
 		fmt.Fprintf(s.out, "niwa: warning: recording the failed on-reap run for session %s: %s\n",
 			scrubOnReapText(m.SessionID, 80), scrubOnReapText(err.Error(), 400))
+		if err := s.holdOnReapFailures(m); err != nil {
+			fmt.Fprintf(s.out, "niwa: warning: holding the failed on-reap run count for session %s: %s\n",
+				scrubOnReapText(m.SessionID, 80), scrubOnReapText(err.Error(), 400))
+		}
+		return
 	}
+	s.dropHeldOnReapFailures(m.SessionID)
 }
 
 func (s *onReapStep) deleteMapping(sessionID string) {
@@ -317,7 +387,99 @@ func (s *onReapStep) deleteMapping(sessionID string) {
 			scrubOnReapText(sessionID, 80), scrubOnReapText(err.Error(), 400))
 		return
 	}
+	// The held count belongs to the mapping: it goes with it, so nothing is
+	// left to read as an earlier count.
+	s.dropHeldOnReapFailures(sessionID)
 	s.removeLaunchNotes(sessionID)
+}
+
+// heldOnReapFailuresPath is the file that holds sessionID's failure count
+// when its mapping can't be written: ~/.niwa/w-<key>/on-reap-failures/<id>.
+// It returns the directory too. The id is validated before any path is
+// built, and a home directory that can't be resolved yields no path.
+func (s *onReapStep) heldOnReapFailuresPath(sessionID string) (dir, path string, err error) {
+	if !workspace.ValidSessionID(sessionID) {
+		return "", "", fmt.Errorf("invalid session id %q", sessionID)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", "", err
+	}
+	dir = filepath.Join(hostdir.WorkspaceDir(home, s.workspaceRoot), onReapHeldCountDir)
+	return dir, filepath.Join(dir, sessionID), nil
+}
+
+// heldOnReapFailures reads the failure count held for m. The file holds the
+// count and the Created time of the mapping it was held for, and a count held
+// for another mapping with the same session id (one a resume has since
+// replaced, say) is not m's. No file, a count held for another mapping, or a
+// file that doesn't hold a non-negative number and a time is zero.
+func (s *onReapStep) heldOnReapFailures(m workspace.SessionMapping) int {
+	_, path, err := s.heldOnReapFailuresPath(m.SessionID)
+	if err != nil {
+		return 0
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0
+	}
+	fields := strings.Fields(string(data))
+	if len(fields) != 2 || fields[1] != heldOnReapCreated(m) {
+		return 0
+	}
+	n, err := strconv.Atoi(fields[0])
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
+}
+
+// heldOnReapCreated is how a held count names the mapping it was held for:
+// the mapping's Created time, in UTC to the nanosecond, as the mapping store
+// keeps it.
+func heldOnReapCreated(m workspace.SessionMapping) string {
+	return m.Created.UTC().Format(time.RFC3339Nano)
+}
+
+// holdOnReapFailures writes m's failure count as the count held for it,
+// with its Created time: into a 0700 directory the user owns, through a temp
+// file renamed into place.
+func (s *onReapStep) holdOnReapFailures(m workspace.SessionMapping) error {
+	dir, path, err := s.heldOnReapFailuresPath(m.SessionID)
+	if err != nil {
+		return err
+	}
+	keyDir := filepath.Dir(dir)
+	if err := os.MkdirAll(filepath.Dir(keyDir), 0o700); err != nil {
+		return err
+	}
+	if err := hostdir.EnsurePrivateDir(keyDir); err != nil {
+		return err
+	}
+	if err := hostdir.EnsurePrivateDir(dir); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(strconv.Itoa(m.OnReapFailures)+" "+heldOnReapCreated(m)+"\n"), 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// dropHeldOnReapFailures removes the count held for sessionID, once the
+// mapping holds the count again or is gone. A file that isn't there is no
+// error, and a removal that fails leaves a count the next settle reads as
+// the floor, never as more failures than there were.
+func (s *onReapStep) dropHeldOnReapFailures(sessionID string) {
+	_, path, err := s.heldOnReapFailuresPath(sessionID)
+	if err != nil {
+		return
+	}
+	_ = os.Remove(path)
 }
 
 // removeLaunchNotes removes the session's hold, its stop note and its state

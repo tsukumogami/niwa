@@ -6,13 +6,11 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
 )
-
-// verdictsSchemaV1 names the document `niwa reap --verdict-only --json`
-// prints.
-const verdictsSchemaV1 = "niwa.verdicts/v1"
 
 // Limits for the unit-sourced strings the verdict printers carry. A name
 // gets the 80 characters the kept line gives it; a path and evidence get
@@ -90,10 +88,15 @@ type verdictUnitJSON struct {
 	Over     *struct{}          `json:"over"`
 }
 
+// verdictCheckJSON is one keeping check. Review is when a person should look
+// at the keep again (RFC 3339), left out when the keep has no date; Due is
+// true once that time has passed or the keep has no date it can trust.
 type verdictCheckJSON struct {
 	Check    string   `json:"check"`
 	Paths    []string `json:"paths"`
 	Evidence string   `json:"evidence"`
+	Review   string   `json:"review,omitempty"`
+	Due      bool     `json:"due"`
 }
 
 type verdictPathJSON struct {
@@ -107,7 +110,7 @@ type verdictPathJSON struct {
 // pass didn't reach carries verdict "keep", since nothing removes it, and
 // reached false.
 func printVerdictsJSON(w io.Writer, vs []unitVerdict) error {
-	doc := verdictsDoc{Schema: verdictsSchemaV1, Units: []verdictUnitJSON{}}
+	doc := verdictsDoc{Schema: clidoc.KindVerdicts, Units: []verdictUnitJSON{}}
 	for _, u := range vs {
 		out := verdictUnitJSON{
 			Instance: removal.ScrubEvidence(u.Name, verdictNameMax),
@@ -123,6 +126,10 @@ func printVerdictsJSON(w io.Writer, vs []unitVerdict) error {
 					Check:    string(c.Name),
 					Paths:    []string{},
 					Evidence: removal.ScrubEvidence(c.Evidence, verdictEvidenceMax),
+					Due:      c.Due,
+				}
+				if !c.Review.IsZero() {
+					jc.Review = c.Review.UTC().Format(time.RFC3339)
 				}
 				for _, p := range c.Paths {
 					jc.Paths = append(jc.Paths, removal.ScrubEvidence(p, verdictPathMax))
