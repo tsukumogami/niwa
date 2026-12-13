@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   niwa's observer decides what to do about a dispatched session standing on a
   dialog from a mode and a wait record only niwa keeps. Workflows record the
@@ -19,7 +19,7 @@ upstream: docs/briefs/BRIEF-session-mode-in-koto.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
