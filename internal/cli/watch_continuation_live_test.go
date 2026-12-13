@@ -32,7 +32,8 @@ import (
 //     watch.ApplyReviewSettings, recording the settings digest as stageReview
 //     does;
 //  2. stop the session and poll `claude agents --json --all` until its row
-//     shows no pid and no status;
+//     shows no pid and no status, both through the run's private supervisor
+//     (liveGateSettle);
 //  3. run the pre-wake gate (runReviewWakeGate) against the job's state file
 //     under the run's CLAUDE_CONFIG_DIR;
 //  4. wake with no flags through resumeWakeDeliverer;
@@ -332,32 +333,63 @@ func (h *liveGateHarness) stage(t *testing.T, ctx context.Context, name string, 
 	}}
 }
 
-// stopAndSettle stops the session through stopSessionFunc and polls the
-// listing until its row shows no pid and no status. The row has to stay
-// listed: a wake needs the job entry. Both go to the run's private
-// supervisor, through the run's environment.
+// stopAndSettle stops the session and polls the listing until its row shows
+// no pid and no status. The row has to stay listed: a wake needs the job
+// entry. Both run the run's own claude with the run's environment, as
+// h.listing does, never through stopSessionFunc or listClaudeSessionsFunc:
+// other test files in this package replace those seams (claude_vet_test.go's
+// init makes the listing return nothing for the whole test binary), and a
+// gate reading a stand-in listing loses the stopped session it is about to
+// wake.
 func (h *liveGateHarness) stopAndSettle(t *testing.T, ctx context.Context, r *liveGateReview) {
 	t.Helper()
-	if err := stopSessionFunc(ctx, r.rec.ShortID); err != nil {
-		t.Fatalf("stopping %s: %v", r.rec.ShortID, err)
+	if !watch.IsSafeHandle(r.rec.ShortID) {
+		t.Fatalf("refusing to stop: unsafe short id %q", r.rec.ShortID)
 	}
-	deadline := time.Now().Add(3 * time.Minute)
+	c, cancel := context.WithTimeout(ctx, claudeListTimeout)
+	cmd := exec.CommandContext(c, filepath.Join(h.run.Root.Bin(), "claude"), "stop", r.rec.ShortID)
+	cmd.Dir = h.run.Root.Path
+	cmd.Env = h.run.Env.List()
+	out, err := cmd.CombinedOutput()
+	cancel()
+	if err != nil {
+		t.Fatalf("stopping %s: %v: %s", r.rec.ShortID, err, strings.TrimSpace(string(out)))
+	}
+	list := func(ctx context.Context) ([]claudeSessionRow, error) {
+		rows, _, err := h.listing(ctx)
+		return rows, err
+	}
+	if err := liveGateSettle(ctx, list, r.rec.SessionID, r.rec.ShortID, 3*time.Minute, 2*time.Second); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// liveGateSettle polls list until the row for sessionID shows no pid and no
+// status, and returns nil then. It fails when a listing fails, when the row
+// isn't listed (a wake needs the job entry), or when bound passes or ctx ends
+// first. It reads only the listing it is given.
+func liveGateSettle(ctx context.Context, list func(context.Context) ([]claudeSessionRow, error), sessionID, shortID string, bound, poll time.Duration) error {
+	deadline := time.Now().Add(bound)
 	for {
-		rows, err := listClaudeSessionsFunc(ctx)
+		rows, err := list(ctx)
 		if err != nil {
-			t.Fatalf("listing sessions while waiting for %s to settle: %v", r.rec.ShortID, err)
+			return fmt.Errorf("listing sessions while waiting for %s to settle: %v", shortID, err)
 		}
-		row, ok := findSessionRow(rows, r.rec.SessionID)
+		row, ok := findSessionRow(rows, sessionID)
 		if !ok {
-			t.Fatalf("%s left the listing after the stop; a wake needs its job entry", r.rec.ShortID)
+			return fmt.Errorf("%s left the run's listing after the stop; a wake needs its job entry", shortID)
 		}
 		if !row.running() {
-			return
+			return nil
 		}
-		if time.Now().After(deadline) || ctx.Err() != nil {
-			t.Fatalf("%s still shows a pid or a status after the stop", r.rec.ShortID)
+		if !time.Now().Before(deadline) {
+			return fmt.Errorf("%s still shows a pid or a status after the stop", shortID)
 		}
-		time.Sleep(2 * time.Second)
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%s still shows a pid or a status after the stop: %v", shortID, ctx.Err())
+		case <-time.After(poll):
+		}
 	}
 }
 
@@ -922,6 +954,69 @@ func liveGateInstFiles(dir string) string {
 		names = append(names, e.Name())
 	}
 	return strings.Join(names, ", ")
+}
+
+// TestLiveGateSettleReadsItsOwnListing pins how the gate finds the stopped
+// session it wakes: from the listing it is handed, the run's private
+// supervisor's, while the package's listing seam lists nothing, as
+// claude_vet_test.go's init leaves it for every test in this package. A gate
+// that went back to the seam would lose the stopped session (#836).
+func TestLiveGateSettleReadsItsOwnListing(t *testing.T) {
+	const sid, short = "4f0c2a7e-1b2d-4c3e-9f8a-0123456789ab", "4f0c2a7e"
+	prev := listClaudeSessionsFunc
+	t.Cleanup(func() { listClaudeSessionsFunc = prev })
+	listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) {
+		t.Error("the settle read the package's listing seam")
+		return nil, nil
+	}
+
+	// scripted returns a lister that hands out one listing per call, repeating
+	// the last, and counts the calls.
+	scripted := func(listings ...[]claudeSessionRow) (func(context.Context) ([]claudeSessionRow, error), *int) {
+		n := 0
+		return func(context.Context) ([]claudeSessionRow, error) {
+			i := n
+			if i >= len(listings) {
+				i = len(listings) - 1
+			}
+			n++
+			return listings[i], nil
+		}, &n
+	}
+	running := []claudeSessionRow{{ID: short, SessionID: sid, PID: 4242, Status: "idle"}}
+	stopped := []claudeSessionRow{{ID: short, SessionID: sid}}
+	other := []claudeSessionRow{{ID: "9a9a9a9a", SessionID: "9a9a9a9a-0000-4000-8000-000000000000"}}
+
+	t.Run("settles once the row shows no pid and no status", func(t *testing.T) {
+		list, calls := scripted(running, running, stopped)
+		if err := liveGateSettle(context.Background(), list, sid, short, time.Minute, time.Millisecond); err != nil {
+			t.Fatalf("liveGateSettle: %v", err)
+		}
+		if *calls != 3 {
+			t.Fatalf("listed %d times, want 3", *calls)
+		}
+	})
+	t.Run("a row gone from the listing fails", func(t *testing.T) {
+		list, _ := scripted(other)
+		err := liveGateSettle(context.Background(), list, sid, short, time.Minute, time.Millisecond)
+		if err == nil || !strings.Contains(err.Error(), "left the run's listing") {
+			t.Fatalf("liveGateSettle = %v, want the left-the-listing failure", err)
+		}
+	})
+	t.Run("a row that never settles times out", func(t *testing.T) {
+		list, _ := scripted(running)
+		err := liveGateSettle(context.Background(), list, sid, short, 5*time.Millisecond, time.Millisecond)
+		if err == nil || !strings.Contains(err.Error(), "still shows a pid or a status") {
+			t.Fatalf("liveGateSettle = %v, want the timeout failure", err)
+		}
+	})
+	t.Run("a failed listing fails", func(t *testing.T) {
+		list := func(context.Context) ([]claudeSessionRow, error) { return nil, errors.New("supervisor gone") }
+		err := liveGateSettle(context.Background(), list, sid, short, time.Minute, time.Millisecond)
+		if err == nil || !strings.Contains(err.Error(), "supervisor gone") {
+			t.Fatalf("liveGateSettle = %v, want the listing error", err)
+		}
+	})
 }
 
 // TestLiveGateCopyCheck runs the live gate's copy check offline. A gate that
