@@ -292,6 +292,8 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 	if !t.backstop && t.never == "" {
 		unit.LaunchRecord, rec = unitLaunchRecord(a.root, t.InstancePath)
 		if unit.Liveness == removal.LivenessLive && observedAgentMapping(t.Agent) {
+			// An act-time re-read under the lock, like the liveness reads
+			// above: it takes the current time, not the pass's clock.
 			if l, reason := stoppedLiveness(a.root, t.reapTarget, a.jobsDir, time.Now()); l == removal.LivenessStopped {
 				if a.readUnitMark(t, sessions).Kind == removal.MarkValid {
 					unit.Liveness, unit.LivenessReason, unit.Marked = l, reason, true

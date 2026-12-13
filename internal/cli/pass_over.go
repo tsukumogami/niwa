@@ -15,8 +15,11 @@ import (
 
 // The pass's over question: each stopped unit with no valid mark is asked,
 // at every pass, whether its work is over (over.go). A unit the over
-// command answers over gets its retire mark. The question decides nothing
-// about removal: a stopped unit is still kept on its liveness, mark or not.
+// command answers over gets its retire mark. The mark is what can let the
+// unit go: the take reads a stopped unit that carries a valid mark as
+// stopped (pass_act.go), and the rule and the gate may then remove it, in the
+// same pass or a later one. A session hold and every other check still keep
+// it, and a stopped unit with no valid mark stays kept on its liveness.
 
 // stoppedUnit is a mapped ephemeral instance whose Claude session is still
 // listed but isn't working: its job entry is there, its state isn't

@@ -14,7 +14,8 @@ func TestEvaluateStoppedLivenessReadsTheTree(t *testing.T) {
 	f := newFixture(t)
 	p := f.policy(t)
 	u := f.unit()
-	u.Liveness = LivenessStopped
+	u.Liveness, u.Marked = LivenessStopped, true
+	u.LaunchRecord = LaunchRecordState{Checked: true, Present: true}
 
 	if v := Evaluate(context.Background(), u, p); v.Kind != Reap {
 		t.Fatalf("no process inside: verdict %s %+v; want reap", v.Kind, v.Checks)
@@ -25,6 +26,45 @@ func TestEvaluateStoppedLivenessReadsTheTree(t *testing.T) {
 	first, _ := v.First()
 	if v.Kind != Keep || first.Name != CheckLiveness {
 		t.Fatalf("a process inside: verdict %s %+v; want keep by liveness", v.Kind, v.Checks)
+	}
+}
+
+// A stopped session passes liveness only on a retire mark: a stopped unit
+// with no mark keeps by liveness, and the same unit marked passes it.
+func TestCheckLivenessStoppedNeedsAMark(t *testing.T) {
+	f := newFixture(t)
+	p := f.policy(t)
+	cases := []struct {
+		name     string
+		marked   bool
+		wantKeep bool
+	}{
+		{name: "stopped, unmarked", marked: false, wantKeep: true},
+		{name: "stopped, marked", marked: true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			u := f.unit()
+			u.Liveness, u.Marked = LivenessStopped, c.marked
+			u.LaunchRecord = LaunchRecordState{Checked: true, Present: true}
+			keeps := checkLiveness(context.Background(), u, p, nil)
+			if !c.wantKeep {
+				if len(keeps) != 0 {
+					t.Fatalf("liveness keeps %+v; want it to pass", keeps)
+				}
+				if v := Evaluate(context.Background(), u, p); v.Kind != Reap {
+					t.Fatalf("verdict %s %+v; want reap", v.Kind, v.Checks)
+				}
+				return
+			}
+			if len(keeps) != 1 || keeps[0].Evidence != EvidenceStoppedUnmarked {
+				t.Fatalf("liveness keeps %+v; want one keep with %q", keeps, EvidenceStoppedUnmarked)
+			}
+			v := Evaluate(context.Background(), u, p)
+			if first, _ := v.First(); v.Kind != Keep || first.Name != CheckLiveness || first.Evidence != EvidenceStoppedUnmarked {
+				t.Fatalf("verdict %s %+v; want keep by liveness with %q", v.Kind, v.Checks, EvidenceStoppedUnmarked)
+			}
+		})
 	}
 }
 

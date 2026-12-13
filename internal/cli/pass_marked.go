@@ -126,10 +126,10 @@ func mergeReach(a, b reach) reach {
 // lock. Every session mapped to the instance must be gone or a Claude
 // session that is listed and not working (its state isn't "working" and its
 // tempo isn't "active"), and no Claude Code job or agent session record other
-// than those sessions' own may be rooted in the instance. Then it is stopped. A session working again, or another one
-// there, reads live; a store or session that can't be read reads
-// unreadable. When every mapped session is gone the unit is a deleted
-// session's, and its liveness is rereadLiveness's.
+// than those sessions' own may be rooted in the instance. Then it is stopped.
+// A session working again, or another one there, reads live; a store or
+// session that can't be read reads unreadable. When every mapped session is
+// gone the unit is a deleted session's, and its liveness is rereadLiveness's.
 func stoppedLiveness(workspaceRoot string, t reapTarget, jobsDir string, at time.Time) (removal.Liveness, string) {
 	mappings, err := workspace.ListSessionMappings(workspaceRoot)
 	if err != nil {

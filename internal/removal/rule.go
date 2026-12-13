@@ -122,8 +122,8 @@ const (
 	LivenessUnreadable
 	// LivenessStopped means the session is still listed but has stopped, and
 	// the unit carries a valid mark saying the work is over. The rule treats
-	// it as it treats LivenessGone: a live process inside the instance still
-	// keeps the unit.
+	// it as it treats LivenessGone only when Unit.Marked is set, and keeps
+	// it otherwise; a live process inside the instance still keeps the unit.
 	LivenessStopped
 )
 
@@ -270,18 +270,27 @@ func Evaluate(ctx context.Context, u Unit, p Policy) Verdict {
 	return v
 }
 
+// EvidenceStoppedUnmarked is the evidence a stopped unit with no retire mark
+// keeps with.
+const EvidenceStoppedUnmarked = "its session is stopped and it carries no retire mark"
+
 // noCheckYet is a check whose records the rule doesn't read yet. It keeps
 // nothing, which removes nothing an earlier reap would have kept: that reap
 // read none of them either.
 func noCheckYet(context.Context, Unit, Policy, *evalState) []Check { return nil }
 
-// checkLiveness keeps a unit whose session isn't proven gone (or, for a
-// marked unit, stopped), and one with a live process whose working
-// directory is inside the instance. A process listing that is missing or
+// checkLiveness keeps a unit whose session isn't proven gone, and one with a
+// live process whose working directory is inside the instance. A stopped
+// session passes only for a unit that carries a valid retire mark (Marked);
+// a stopped unit with no mark keeps. A process listing that is missing or
 // failed keeps every unit it would have cleared.
 func checkLiveness(_ context.Context, u Unit, p Policy, _ *evalState) []Check {
 	switch u.Liveness {
-	case LivenessGone, LivenessStopped:
+	case LivenessGone:
+	case LivenessStopped:
+		if !u.Marked {
+			return []Check{{Evidence: EvidenceStoppedUnmarked}}
+		}
 	case LivenessLive:
 		return []Check{{Evidence: "its session is still there"}}
 	default:
