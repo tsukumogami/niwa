@@ -147,6 +147,15 @@ or reads anything else leaves the session can't tell, not flagged. The
 observer only reads the record; it adds no permission hook of its own and
 never answers the prompt.
 
+The record changes what's recorded, not what's decided past the first pass.
+The line keeps the transcript's own reason in `sources.transcript`. Where
+that reason is `no-earlier-transcript-size`, the prompt is decided like any
+other, so the first pass is `leave`, `too-soon`. Where it's
+`listing-transcript-disagree` or `transcript-unreadable`, the decision line
+is `cant-tell` with `transcript-undecided`: the table isn't run and the
+session's kept state is left alone, just as when the transcript alone left
+the session can't tell.
+
 A dispatched session otherwise keeps its own class and gets the flag: a
 working or idle row whose job state carries a `block` object keeps its
 class with `waiting_on_person: true`.
@@ -593,6 +602,7 @@ own state word instead of a word listed here.
 | `disarmed` | `leave` | the observer turned acting off on this host itself; the line names the condition that failed: one of the summary's four accuracy conditions, or `ledger-missing` when a delivered wake found no observe entry in the delivery ledger or the ledger couldn't be read; acting stays off until the marker is removed. On a session's line it is an act that acting being turned off (by the observer or by `niwa observe disarm`) refused before it stopped or woke the session |
 | `no-authority` | `leave` | niwa's authority check (`niwa authority check`, asked about the point `observe-unstick`) refused the act before it stopped or woke the session: the session isn't its instance's dispatched session with a usable authority record, or its level gives that point to its dispatcher or a person rather than to the session itself. The watcher is neither, so it leaves the session to whoever decides for it |
 | `authority-unreadable` | `cant-tell` | niwa's authority check couldn't answer for the session (its mapping or the authority policy couldn't be read), so the act was refused before it stopped or woke the session |
+| `transcript-undecided` | `cant-tell` | the session is recorded at a permission prompt from Claude Code's status record alone (`status-record-permission`), while its transcript grew with no call pending or couldn't be read; the table isn't run, the session's kept state is left as it is, and the observer decides again once the transcript settles the prompt |
 | `workspace-held` | `leave` | a command the workspace configures under `[session.answers]` held the session: `mode` answered `interactive`, `leave-standing` answered `leave`, or a reason it gave hasn't gone; the line names the question, the command and the reason |
 | `answer-failed` | `leave` | a workspace answering command exited non-zero or couldn't be started; the line names the question and the command, and quotes the last line it wrote to stderr |
 | `answer-timeout` | `leave` | a workspace answering command ran past its time limit and was killed with its process group, or the time left in the pass or act couldn't fit it (detail `pass budget spent`); a skipped ask goes first on the next pass |

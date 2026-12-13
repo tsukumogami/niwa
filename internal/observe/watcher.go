@@ -535,6 +535,15 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		m := markers[i]
 		r := next[m.SessionID]
 		endedFree := r.Class.State() == StateIdle && !r.WaitingOnPerson
+		if DecidesFromRecordAlone(r) {
+			// Recorded as waiting on a person, but decided like the
+			// transcript's can't tell: no table, no kept state touched.
+			// The line says why nothing was decided.
+			if !w.actor.holds(m.SessionID) {
+				values = append(values, DecisionLine{T: now, Kind: kindDecision, Session: m.SessionID, Class: r.Class, Decision: DecisionCantTell, Reason: WhyTranscriptUndecided})
+			}
+			continue
+		}
 		for _, d := range w.decide(m, r.Class, endedFree, questions[i], callIDs[i], &host, canAct, now) {
 			values = append(values, d)
 		}

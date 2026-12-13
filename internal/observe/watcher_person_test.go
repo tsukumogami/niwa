@@ -528,7 +528,72 @@ func TestPromptFirstPassFromTheStatusRecord(t *testing.T) {
 				return
 			}
 			appendTo(t, paths[sessA], growAnswered)
+			l = promptPass(t, w, home)
+			wantReading(t, l, ClassPermissionPrompt, ReasonRecordPermission, true)
+			if src, _ := l["sources"].(map[string]any); src["transcript"] != ReasonListingTranscriptDisagree {
+				t.Fatalf("sources = %v, want the transcript's %q kept", l["sources"], ReasonListingTranscriptDisagree)
+			}
+		})
+	}
+}
+
+// TestRecordDecidedPromptIsDecidedLikeTheTranscript holds the decision on a
+// prompt the status record decided to the transcript's own reading. Over no
+// earlier size (the first pass) it enters the table and is too soon. Ten
+// minutes later, with facts the table would act on, a transcript that grew
+// with nothing pending or that can't be read still records the prompt with
+// the flag set, but the decision is cant-tell, transcript-undecided, and the
+// session's kept state is left as it was.
+func TestRecordDecidedPromptIsDecidedLikeTheTranscript(t *testing.T) {
+	waiting := `{"sessionId":"` + sessA + `","status":"waiting","waitingFor":"permission prompt"}`
+	for name, spoil := range map[string]func(t *testing.T, path string){
+		"listing-transcript-disagree": func(t *testing.T, path string) { appendTo(t, path, growAnswered) },
+		"transcript-unreadable": func(t *testing.T, path string) {
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := testHome(t, sessA)
+			jobs := jobsWith(t, map[string]string{sessA: `,"state":"working"`})
+			clock := &fakeClock{t: time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)}
+			w := NewWatcher(Config{Home: home, Reader: &fakeReader{listing: runner.Listing{Rows: []runner.Row{promptRow()}}},
+				RunnerPath: "/bin/claude", PID: 77, JobsDir: jobs, Now: clock.now, SessionsDir: t.TempDir(),
+				Facts: func(Marker, time.Time) SessionFacts { return readFacts() }}, "v")
+			writeRecord(t, w.cfg.SessionsDir, 4243, waiting)
+			paths := plantTranscript(t, w, map[string]string{sessA: transcriptWithCall})
+
 			wantReading(t, promptPass(t, w, home), ClassPermissionPrompt, ReasonRecordPermission, true)
+			lines := decisionLines(t, home, sessA)
+			if len(lines) != 1 || lines[0]["decision"] != string(DecisionLeave) || lines[0]["reason"] != string(WhyTooSoon) {
+				t.Fatalf("first pass decisions = %v, want leave too-soon", lines)
+			}
+			before, err := os.ReadFile(filepath.Join(UnstickDir(home), sessA+".json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			clock.mu.Lock()
+			clock.t = clock.t.Add(DialogWait)
+			clock.mu.Unlock()
+			spoil(t, paths[sessA])
+			l := promptPass(t, w, home)
+			wantReading(t, l, ClassPermissionPrompt, ReasonRecordPermission, true)
+			if src, _ := l["sources"].(map[string]any); src["transcript"] != name {
+				t.Fatalf("sources = %v, want transcript %q", l["sources"], name)
+			}
+			lines = decisionLines(t, home, sessA)
+			if len(lines) != 2 {
+				t.Fatalf("decision lines = %v", lines)
+			}
+			if d := lines[1]; d["decision"] != string(DecisionCantTell) || d["reason"] != string(WhyTranscriptUndecided) || d["class"] != string(ClassPermissionPrompt) {
+				t.Fatalf("second pass decision = %v, want cant-tell transcript-undecided", d)
+			}
+			after, err := os.ReadFile(filepath.Join(UnstickDir(home), sessA+".json"))
+			if err != nil || string(after) != string(before) {
+				t.Fatalf("kept state changed: %s -> %s (%v)", before, after, err)
+			}
 		})
 	}
 }

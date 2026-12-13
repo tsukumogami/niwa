@@ -183,6 +183,10 @@ type Sources struct {
 	// Record is Snapshot.Record, kept for a live row waiting on a
 	// permission prompt.
 	Record sources.StatusRecord `json:"record,omitempty"`
+	// Transcript is the transcript's own can't tell reason on a reading the
+	// status record decided (ReasonRecordPermission), and empty on every
+	// other reading. The decision path reads it (DecidesFromRecordAlone).
+	Transcript string `json:"transcript,omitempty"`
 	// Relaunched is set when the reading is process died because the
 	// runner relaunched the session (Snapshot.Relaunched).
 	Relaunched bool `json:"relaunched,omitempty"`
@@ -290,6 +294,18 @@ func promptVerdict(s Snapshot) (Class, string) {
 		return ClassPermissionPrompt, ReasonRecordPermission
 	}
 	return class, reason
+}
+
+// DecidesFromRecordAlone reports whether r is a permission prompt the status
+// record decided over a transcript that contradicts the listing
+// (listing-transcript-disagree) or couldn't be read (transcript-unreadable).
+// Such a reading is recorded as waiting on a person, but nothing is decided
+// from it: the decision path treats it as can't tell, as it did before the
+// record was read, and never as a dialog it could act on. Only a record that
+// stood in for a missing earlier size (no-earlier-transcript-size, the first
+// pass over a session) enters the decision table.
+func DecidesFromRecordAlone(r Reading) bool {
+	return r.Reason == ReasonRecordPermission && r.Sources.Transcript != ReasonNoEarlierSize
 }
 
 // transcriptVerdict is promptVerdict's reading of the transcript alone. A
@@ -504,6 +520,9 @@ func running(row runner.Row, s Snapshot, src Sources) Reading {
 		case row.WaitingFor == waitingPermissionPrompt:
 			src.Record = s.Record
 			class, reason := promptVerdict(s)
+			if reason == ReasonRecordPermission {
+				_, src.Transcript = transcriptVerdict(s)
+			}
 			return reading(class, reason, src)
 		case permissionWaits[row.WaitingFor]:
 			return reading(ClassPermissionPrompt, ReasonWaitingPermission, src)

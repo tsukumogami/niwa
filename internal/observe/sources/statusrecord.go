@@ -53,6 +53,8 @@ type statusFields struct {
 // read can't speak for this session. waitingFor counts only beside status
 // waiting from the same read, since it can be left over from an earlier wait.
 //
+// The file is opened close-on-exec, so no child the watcher starts inherits it.
+//
 // The error says why a record was read as unreadable, for the watcher's own
 // log; it never quotes the file.
 func ReadStatusRecord(sessionsDir string, pid int, session string) (StatusRecord, error) {
@@ -63,7 +65,7 @@ func ReadStatusRecord(sessionsDir string, pid int, session string) (StatusRecord
 		return StatusRecordUnreadable, errors.New("no process id")
 	}
 	path := filepath.Join(sessionsDir, fmt.Sprintf("%d.json", pid))
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if errors.Is(err, os.ErrNotExist) {
 		return StatusRecordNone, nil
 	}
