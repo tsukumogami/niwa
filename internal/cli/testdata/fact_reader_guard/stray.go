@@ -20,4 +20,19 @@ func closureLike() {
 	f()
 }
 
+func (destroyer) cleanupLike() {
+	_, _ = unitSessionFactsFunc(nil, "", "", "", nil)
+	_, _ = runPass(nil, "", 0, nil)
+}
+
+func passLike() {
+	g := func() {
+		_, _ = reapWorkspaceResolved("", nil)
+		reapOpportunistically("")
+	}
+	g()
+}
+
 var strayValue = keptByRule
+
+var strayBackstop = reapBackstop

@@ -30,6 +30,7 @@ func TestGuideKeptLinesMatchThePass(t *testing.T) {
 		{"unreadable wait", set, removal.SessionFacts{ID: id, Wait: removal.SessionWait{Unreadable: true}}},
 		{"due wait", set.Add(15 * 24 * time.Hour), removal.SessionFacts{ID: id, Wait: removal.SessionWait{Present: true, Reason: "needs the release token", SetAt: set}}},
 	}
+	printed := map[string]bool{}
 	for _, c := range cases {
 		u := removal.Unit{Name: "test-ws-7", InstancePath: t.TempDir(), Liveness: removal.LivenessGone, Sessions: []removal.SessionFacts{c.facts}}
 		v := removal.Evaluate(context.Background(), u, removal.Policy{Processes: &removal.Listing{}, Now: c.now})
@@ -38,8 +39,17 @@ func TestGuideKeptLinesMatchThePass(t *testing.T) {
 		}
 		var line bytes.Buffer
 		reportKeptUnit(&line, keptUnit{Name: u.Name, Check: v.Checks[0]})
+		printed[strings.TrimSuffix(line.String(), "\n")] = true
 		if !strings.Contains(guide, line.String()) {
 			t.Errorf("%s: the guide's keeps section doesn't show the line a pass prints:\n%s", c.name, line.String())
+		}
+	}
+	// Every example kept line in the section is one of those lines, so an
+	// example that drifts, or one added for facts the cases don't describe,
+	// fails naming the guide's line.
+	for _, l := range strings.Split(guide, "\n") {
+		if strings.HasPrefix(l, "niwa: kept ") && !printed[l] {
+			t.Errorf("the guide's example line isn't one a pass prints for the facts it describes:\n%s", l)
 		}
 	}
 }
@@ -48,12 +58,23 @@ func TestGuideKeptLinesMatchThePass(t *testing.T) {
 // can hold the code to, and the command it names to let a waiting unit go is
 // one the binary accepts.
 func TestGuideKeepsSectionStatesWhatDoesNotKeep(t *testing.T) {
-	guide := guideKeepsSection(t)
+	// Sentences are compared with each run of white space read as one space,
+	// so rewrapping the guide doesn't fail the test and a changed word does.
+	guide := strings.Join(strings.Fields(guideKeepsSection(t)), " ")
 	for _, anchor := range []string{
-		"A session with no recorded mode (`not-recorded`) isn't\n  kept for its mode.",
-		"A mode record or wait record that's there\n  but can't be read keeps the unit.",
+		// The three facts and the unreadable-record keep.
+		"**Mode.** The session's mode is `interactive`. That's true whether dispatch, a person or an agent set it.",
+		"**Wait record.** The session holds a wait record (`niwa wait`).",
+		"**A person's turn.** The session's transcript shows a person typed a prompt or answered a permission prompt within the last 72 hours.",
+		"A mode record or wait record that's there but can't be read keeps the unit.",
+		// The reason, look-again date and due wording.
+		"Each keep prints as its own line, after whatever check kept the unit first, one per session in session-id order:",
+		"The look-again date is when a person should look at the keep again.",
+		"Once it passes, the keep reads `due`: the text line ends `, due`, and the JSON check carries `\"due\": true`",
+		// What doesn't keep.
+		"A session with no recorded mode (`not-recorded`) isn't kept for its mode.",
 		"- A deleted Claude Code session's facts.",
-		"A Codex session is never read as\n  deleted",
+		"A Codex session is never read as deleted",
 		"- A session the session watcher flags `waiting_on_person`",
 		"- The session watcher's own marker for a session.",
 		"`niwa destroy`, `niwa cleanup` and `niwa reset` ignore these keeps.",

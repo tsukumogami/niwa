@@ -352,7 +352,12 @@ func TestSessionFactReadersGuardFindsAStrayCaller(t *testing.T) {
 		stray + ":resetLike:sessionActivity",
 		stray + ":resetLike:buildSessionFacts",
 		stray + ":closureLike:unitSessionFacts",
+		stray + ":cleanupLike:unitSessionFactsFunc",
+		stray + ":cleanupLike:runPass",
+		stray + ":passLike:reapWorkspaceResolved",
+		stray + ":passLike:reapOpportunistically",
 		stray + ":strayValue:keptByRule",
+		stray + ":strayBackstop:reapBackstop",
 	} {
 		if !uses[key] {
 			t.Errorf("the guard missed %s; it found %v", key, uses)

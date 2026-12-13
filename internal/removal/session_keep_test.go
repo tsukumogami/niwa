@@ -79,6 +79,36 @@ func TestSessionKeepsOrderAndDue(t *testing.T) {
 // keepNow is the fixed clock of the fact tables below.
 var keepNow = time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 
+// An interactive mode set by a person and one set by an agent each keep the
+// unit, the reason naming the setter, and a minute past the mode's set time
+// plus 14 days the unit is still kept and the keep is due.
+func TestSessionModeSetByAPersonOrAnAgentKeeps(t *testing.T) {
+	set := keepNow.Add(-24 * time.Hour)
+	review := set.Add(KeepReview)
+	for _, setBy := range []string{"person", "agent"} {
+		s := SessionFacts{ID: "01a50000-0000-7000-8000-0000000000m1", Mode: SessionMode{Value: "interactive", SetBy: setBy, SetAt: set}}
+		for _, tc := range []struct {
+			now time.Time
+			due bool
+		}{
+			{keepNow, false},
+			{review.Add(time.Minute), true},
+		} {
+			v := judge(t, tc.now, s)
+			first, _ := v.First()
+			if v.Kind != Keep || len(v.Checks) != 1 || first.Name != CheckHold {
+				t.Fatalf("set by %s at %v: verdict %s %+v; want one hold check", setBy, tc.now, v.Kind, v.Checks)
+			}
+			if want := "mode interactive, set by " + setBy; !strings.Contains(first.Evidence, want) || !strings.Contains(first.Evidence, s.ID) {
+				t.Errorf("set by %s: evidence %q; want the session id and %q", setBy, first.Evidence, want)
+			}
+			if !first.Review.Equal(review) || first.Due != tc.due {
+				t.Errorf("set by %s at %v: review %v due %v; want %v due %v", setBy, tc.now, first.Review, first.Due, review, tc.due)
+			}
+		}
+	}
+}
+
 // judge evaluates a unit holding sessions at now, with nothing else that
 // keeps it, so the session facts alone decide the verdict.
 func judge(t *testing.T, now time.Time, sessions ...SessionFacts) Verdict {

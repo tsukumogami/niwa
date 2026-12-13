@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -347,6 +349,52 @@ func TestPrintVerdictsJSONCarriesReviewAndDue(t *testing.T) {
 	if _, ok := loose.Units[0].Checks[0]["due"]; !ok {
 		t.Error("a check not due leaves out its due key")
 	}
+
+	// The dated check's keys are the fields program-results.md lists for a
+	// check, no more and no fewer.
+	documented := programResultsCheckFields(t)
+	for key := range loose.Units[0].Checks[0] {
+		if !documented[key] {
+			t.Errorf("a check carries %q, which program-results.md doesn't list", key)
+		}
+	}
+	for field := range documented {
+		if _, ok := loose.Units[0].Checks[0][field]; !ok {
+			t.Errorf("program-results.md lists %q for a check, which a dated check doesn't carry", field)
+		}
+	}
+}
+
+// programResultsCheckFields is the field column of program-results.md's
+// "Each check:" table.
+func programResultsCheckFields(t *testing.T) map[string]bool {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", "docs", "guides", "program-results.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	i := strings.Index(s, "\nEach check:\n")
+	if i < 0 {
+		t.Fatal("program-results.md has no \"Each check:\" table")
+	}
+	fields := map[string]bool{}
+	for _, line := range strings.Split(s[i:], "\n")[2:] {
+		if !strings.HasPrefix(line, "|") {
+			if len(fields) > 0 {
+				break
+			}
+			continue
+		}
+		cell := strings.TrimSpace(strings.Split(line, "|")[1])
+		if strings.HasPrefix(cell, "`") && strings.HasSuffix(cell, "`") {
+			fields[strings.Trim(cell, "`")] = true
+		}
+	}
+	if len(fields) == 0 {
+		t.Fatal("program-results.md's check table lists no fields")
+	}
+	return fields
 }
 
 func TestPrintVerdictsJSONWithNoUnits(t *testing.T) {
