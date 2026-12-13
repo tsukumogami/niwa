@@ -114,7 +114,28 @@ const (
 	LivenessLive
 	// LivenessUnreadable means no conclusion was reached.
 	LivenessUnreadable
+	// LivenessStopped means the session is still listed but has stopped, and
+	// the unit carries a valid mark saying the work is over. The rule treats
+	// it as it treats LivenessGone: a live process inside the instance still
+	// keeps the unit.
+	LivenessStopped
 )
+
+// LaunchRecordState is what the caller found of a marked unit's launch
+// record in the workspace's launch store. The rule doesn't read the store
+// itself; the caller looks the record up by instance and says what it found.
+type LaunchRecordState struct {
+	// Checked says the caller looked. A marked unit whose record nobody
+	// looked for keeps.
+	Checked bool
+	// Present says a record naming the instance was found and read.
+	Present bool
+	// Path is the record's path, when one was found.
+	Path string
+	// Unreadable, when set, is why a record that exists couldn't be read
+	// strictly.
+	Unreadable string
+}
 
 // Unit is one instance the rule is asked about.
 type Unit struct {
@@ -129,6 +150,12 @@ type Unit struct {
 	// JobDir is the unit's job directory, empty when it has none. The rule
 	// judges what is in it as it judges the instance.
 	JobDir string
+	// Marked says the unit is up for removal on a valid mark rather than on
+	// a deleted session. A marked unit needs its launch record.
+	Marked bool
+	// LaunchRecord is what the caller found of the unit's launch record. The
+	// rule reads it only for a marked unit.
+	LaunchRecord LaunchRecordState
 }
 
 // Policy is what the workspace and the pass give the rule.
@@ -237,7 +264,7 @@ func noCheckYet(context.Context, Unit, Policy, *evalState) []Check { return nil 
 // listing that is missing or failed keeps every unit it would have cleared.
 func checkLiveness(_ context.Context, u Unit, p Policy, _ *evalState) []Check {
 	switch u.Liveness {
-	case LivenessGone:
+	case LivenessGone, LivenessStopped:
 	case LivenessLive:
 		return []Check{{Evidence: "its session is still there"}}
 	default:
