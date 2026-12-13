@@ -71,7 +71,7 @@ func TestClaudeListingDecodersAgree(t *testing.T) {
 		in             string
 		destroyRefuses bool
 	}{
-		{`[{"id":"a","cwd":1}]`, true},          // cwd: destroy reads it, the watcher doesn't
+		{`[{"id":"a","cwd":1}]`, true},          // cwd: destroy needs it, the watcher drops a bad one
 		{`[{"id":"a","state":true}]`, false},    // state: the watcher reads it, destroy doesn't
 		{`[{"id":"a","waitingFor":{}}]`, false}, // waitingFor: likewise
 	}

@@ -1,0 +1,180 @@
+package functional
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/cucumber/godog"
+	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+)
+
+// The alert scenarios: `niwa observe alert set` keeps a route, and the
+// session watcher sends a message to it when a session the listing shows
+// waits on a person. The route always points at the scenario's ntfyFake, a
+// local TLS server, never a real ntfy server.
+
+func registerObserveAlertSteps(ctx *godog.ScenarioContext) {
+	ctx.Step(`^an ntfy stand-in is listening$`, anNtfyStandInIsListening)
+	ctx.Step(`^a session niwa didn't dispatch, "([^"]*)", waits on a question dialog in "([^"]*)" asking "([^"]*)"$`, aSessionNiwaDidntDispatchAsks)
+	ctx.Step(`^I set the alert route to the ntfy stand-in with "([^"]*)"$`, iSetTheAlertRouteToTheStandIn)
+	ctx.Step(`^the ntfy stand-in gets an alert containing "([^"]*)" and "([^"]*)"$`, theNtfyStandInGetsAnAlertContaining)
+	ctx.Step(`^the alert route file is readable by its owner only$`, theAlertRouteFileIsPrivate)
+	ctx.Step(`^the output does not contain the ntfy stand-in's topic$`, theOutputDoesNotContainTheTopic)
+	ctx.Step(`^the session watcher's log records session "([^"]*)" with watched false$`, theLogRecordsUnwatched)
+}
+
+func anNtfyStandInIsListening(ctx context.Context) error {
+	s, o, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	f, err := newNtfyFake(s.tmpDir)
+	if err != nil {
+		return err
+	}
+	o.ntfy = f
+	s.cleanups = append(s.cleanups, f.close)
+	return nil
+}
+
+// aSessionNiwaDidntDispatchAsks writes a job entry the fake claude lists as
+// a live row in cwd waiting on a question dialog, and its transcript, where
+// Claude Code would keep it for that cwd, with a pending question.
+func aSessionNiwaDidntDispatchAsks(ctx context.Context, sessionID, cwd, question string) error {
+	s, _, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(s.homeDir, ".claude", "jobs", sessionID[:8])
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	state := fmt.Sprintf(`{"sessionId":%q,"template":"bg","state":"working","cwd":%q}`+"\n", sessionID, cwd)
+	if err := os.WriteFile(filepath.Join(dir, "state.json"), []byte(state), 0o600); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "waiting-for"), []byte("input needed"), 0o600); err != nil {
+		return err
+	}
+	transcript := sessionattach.TranscriptPath(s.homeDir, cwd, sessionID)
+	if err := os.MkdirAll(filepath.Dir(transcript), 0o700); err != nil {
+		return err
+	}
+	body := `{"type":"user","message":{"role":"user","content":"start"}}` + "\n" +
+		fmt.Sprintf(`{"type":"assistant","message":{"stop_reason":"tool_use","content":[{"type":"tool_use","id":"call-q1","name":"AskUserQuestion","input":{"questions":[{"question":%q}]}}]}}`, question) + "\n"
+	return os.WriteFile(transcript, []byte(body), 0o600)
+}
+
+// iSetTheAlertRouteToTheStandIn runs niwa observe alert set with the given
+// flags and the stand-in's topic on standard input, trusting the stand-in's
+// certificate through SSL_CERT_FILE and with no proxy.
+func iSetTheAlertRouteToTheStandIn(ctx context.Context, flags string) error {
+	s, o, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	if o.ntfy == nil {
+		return fmt.Errorf("no ntfy stand-in is listening")
+	}
+	args := append([]string{"observe", "alert", "set"}, strings.Fields(flags)...)
+	cmd := exec.Command(s.binPath, args...)
+	cmd.Dir = s.homeDir
+	env := s.buildEnv()
+	for _, k := range []string{"SSL_CERT_FILE", "SSL_CERT_DIR", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"} {
+		env = append(env, k+"=")
+	}
+	env = append(env, "SSL_CERT_FILE="+o.ntfy.caFile)
+	cmd.Env = env
+	cmd.Stdin = strings.NewReader(o.ntfy.topic() + "\n")
+	var stdout, stderr strings.Builder
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err = cmd.Run()
+	s.stdout, s.stderr = stdout.String(), stderr.String()
+	s.exitCode = 0
+	if err != nil {
+		exitErr, ok := err.(*exec.ExitError)
+		if !ok {
+			return err
+		}
+		s.exitCode = exitErr.ExitCode()
+	}
+	return nil
+}
+
+func theNtfyStandInGetsAnAlertContaining(ctx context.Context, a, b string) error {
+	_, o, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	if o.ntfy == nil {
+		return fmt.Errorf("no ntfy stand-in is listening")
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		for _, p := range o.ntfy.received() {
+			text := p.Title + "\n" + p.Body
+			if strings.Contains(text, a) && strings.Contains(text, b) {
+				return nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("no alert containing %q and %q; got %+v", a, b, o.ntfy.received())
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+func theAlertRouteFileIsPrivate(ctx context.Context) error {
+	s, _, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	info, err := os.Lstat(filepath.Join(s.homeDir, ".niwa", "observer", "watched", "alert-route"))
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
+		return fmt.Errorf("the alert route has mode %v, want a regular file with 0600", info.Mode())
+	}
+	return nil
+}
+
+func theOutputDoesNotContainTheTopic(ctx context.Context) error {
+	s, o, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	if strings.Contains(s.stdout+s.stderr, o.ntfy.topic()) {
+		return fmt.Errorf("the output names the topic:\n%s\n%s", s.stdout, s.stderr)
+	}
+	return nil
+}
+
+// theLogRecordsUnwatched waits for a session line for sessionID with
+// watched false in niwa observe log.
+func theLogRecordsUnwatched(ctx context.Context, sessionID string) error {
+	s, _, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if err := runNiwa(s, s.homeDir, "niwa observe log --session "+sessionID); err != nil {
+			return err
+		}
+		for _, l := range strings.Split(s.stdout, "\n") {
+			if strings.Contains(l, `"kind":"session"`) && strings.Contains(l, `"watched":false`) {
+				return nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("no watched-false line for %s:\n%s", sessionID, s.stdout)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}

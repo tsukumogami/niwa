@@ -1,0 +1,35 @@
+Feature: niwa observe alert: a session waiting on a person reaches the person
+  `niwa observe alert set` keeps an ntfy route in
+  $HOME/.niwa/observer/watched/alert-route, readable by its owner only, and
+  starts a session watcher when none runs. With a route set, the watcher
+  reads every live session the runner's listing shows, dispatched or not,
+  records one it didn't dispatch with watched false, and sends an alert when
+  a session waits on a permission prompt or a question dialog.
+
+  The route points at a local TLS stand-in for an ntfy server, trusted
+  through SSL_CERT_FILE, so no scenario reaches a real one.
+
+  @critical
+  Scenario: a route set with no dispatch alerts on an undispatched session's question
+    Given a clean niwa environment
+    And a fake claude for dispatch with session "0b5e0b5e-0000-4000-8000-0000000000a1"
+    And an ntfy stand-in is listening
+    And a session niwa didn't dispatch, "0a1e0a1e-0000-4000-8000-0000000000a2", waits on a question dialog in "/work/payments-api" asking "Deploy to staging now?"
+    When I set the alert route to the ntfy stand-in with "--include-text"
+    Then the exit code is 0
+    And the output does not contain the ntfy stand-in's topic
+    And the alert route file is readable by its owner only
+    And exactly 1 session watcher is running
+    And the ntfy stand-in gets an alert containing "0a1e0a1e" and "Deploy to staging now?"
+    And the ntfy stand-in gets an alert containing "/work/payments-api" and "question dialog"
+    And the session watcher's log records session "0a1e0a1e-0000-4000-8000-0000000000a2" with watched false
+
+  @critical
+  Scenario: a route set without choosing whether to include the text is refused
+    Given a clean niwa environment
+    And an ntfy stand-in is listening
+    When I set the alert route to the ntfy stand-in with ""
+    Then the exit code is not 0
+    And the error output contains "--include-text"
+    And the error output contains "--withhold-text"
+    And the output does not contain the ntfy stand-in's topic

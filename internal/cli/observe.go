@@ -406,6 +406,9 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		// host.
 		Unstick:      observerUnstick,
 		WakeLedgered: observerWakeLedgered,
+		// The alert sender (observe_alert.go). It reads the route at each
+		// send; with no route the watcher never calls it.
+		Send: observerSend(home),
 	}
 }
 
