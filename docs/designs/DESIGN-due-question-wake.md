@@ -2098,7 +2098,9 @@ to its 64-identity cap by planting questions under its anchor (about 7
 wakes of up to 10 identities each, a little over a day at 6 wakes a day),
 after which due wakes for that session stop with
 `told-full`; that is a lasting denial of the due wake for that session,
-accepted here as #786's cap. The due path
+accepted here as #786's cap; its remedy is the koto store's write-deny
+entry (residual risks, below), which stops the planting, and a fresh
+dispatch, which starts an empty `told`. The due path
 supplies no question, pull request or tag text and no koto session name,
 which the AC17 test checks over the whole task, with a hostile koto
 session name among its cases. Identities are validated against a closed
@@ -2215,8 +2217,12 @@ held refusal (`policy-tightened` or `options-drift`) reruns the retask
 core and the owner ask at most once an hour for as long as the session
 lives, live or finished. A hook refusal (PreStop or PreDeliver) has no
 hold: it reruns on each observer pass while the condition lasts, at
-the cost of one owner ask and one retask start per pass, counting no
-host act, the same order as the unarmed-host owner ask below. A review
+the cost of up to three owner asks (the decision's, PreStop's and
+PreDeliver's re-checks) and one retask start per pass. A PreStop
+refusal counts no host act; a PreDeliver refusal comes after the stop
+and keeps its act, so it also spends the session's attempts and the
+host limit, which end it. The same order as the unarmed-host owner ask
+below. A review
 wake's standing refusal has no hold either: it costs one deferral read
 and one retask core start per scheduled pass, with no owner ask, since
 review wakes never ask the owner. A `gone` session's uncopied `told` is
