@@ -403,7 +403,20 @@ start-at-login; everyone else gets them back at their next niwa command.
 - **R27.** An act runs apart from the pass loop: while an act is in
   progress, every pass still starts on schedule and writes its lines. The
   observer runs at most one act per session at a time, shared with the
-  dialog-unstick work.
+  dialog-unstick work. This feature's own act in flight on a session
+  counts as another act in flight for the due-question-wake work
+  (niwa#822), which leaves such a session alone with `act-pending`.
+  A pass never waits on a session another act holds. While a
+  hand-run `niwa resume` or `niwa retask`, or the due-question-wake
+  work's wake, holds a session, the pass skips that session, records it
+  `leave` `act-pending`, and decides it on the first pass after the hold
+  ends; nothing it would have written for that session is lost. A
+  hand-run `niwa resume` or `niwa retask` on a session the observer is
+  acting on waits for the act to end rather than running beside it.
+  The host's act and boot-time record has more than one
+  writer (the observer and the due-question-wake work's scheduled pass).
+  No write to it, the boot time included, drops an act another writer
+  recorded.
 - **R28.** A failure anywhere in acting (a refusal, a timeout, an
   unreadable fact) leaves the session stopped. It never leaves a copy
   running, a session resumed with other options, or a call approved.
@@ -540,6 +553,14 @@ Limits and failures:
 - [ ] Fake: an observer killed mid-act and restarted records `cant-tell`
       `outcome-lost` for a session that is running and decides again for
       one still stopped; neither counts an attempt.
+- [ ] Fake: a session whose lock a hand-run `niwa resume` holds through
+      a pass is recorded `leave` `act-pending` on that pass, the pass
+      finishes on schedule with every other session decided, and the
+      first pass after the resume ends decides the session from its kept
+      state.
+- [ ] Fake: a boot time written by the observer at the same moment the
+      due-question-wake work's scheduled pass records an act leaves both
+      the boot time and the act in the host's record.
 - [ ] Fake: after an observer restart, a request-failed session's
       backoff, its attempt count and the host's act counts read the same
       as before the restart.

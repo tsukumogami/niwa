@@ -281,9 +281,11 @@ Resolved inline.
 The daily limit counts a session's delivered wakes from both features, and
 the host limit counts both features' acts. The dialog-unstick design keeps
 `wakes` in `~/.niwa/observer/unstick/<session>.json` and `acts` in
-`~/.niwa/observer/unstick/host.json`, both written only by the pass with
-an atomic rename, and runs one actor goroutine with one queue slot per
-session.
+`~/.niwa/observer/unstick/host.json`, each written with an atomic rename,
+and runs one actor goroutine with one queue slot per session. The
+due-question-wake work (niwa#822) adds a second writer: its scheduled due
+pass appends to the same `acts` list from outside the observer, so no
+file here can assume the pass is its only writer.
 
 Key assumptions:
 
@@ -301,13 +303,65 @@ acts it begins to the same `acts` list, so both limits count both features
 without a second reader. The actor, its one-act-per-session rule, the arm
 marker and the `decision` line kind are used unchanged.
 
-The pass stays the only writer of a session's fields. The one other change
-to the store is the move a resume makes when it re-keys a session, and
-that runs under a per-session lock, `unstick/<session>.lock` (an advisory
-`flock`), which the pass takes for each write, the actor holds for a whole
-`BringBack` call, and a hand-run `niwa resume` or `niwa retask` holds for
-its whole run. So a move never lands between a pass's read and its
-rename, and two resumes of one gone entry can't both start a session.
+Every write to a session's file runs under a per-session lock,
+`unstick/<session>.lock` (an advisory `flock`), and every write to
+`host.json` runs under `unstick/host.lock`. Both locks are taken by
+callers in the CLI and the observer, never inside the retask core or
+`resumeCore`: the due-question-wake work's `observerDueWake` already
+holds the session lock around its core call, and a second `flock` on a
+new descriptor inside the core would block on that hold. The holders
+are:
+
+- **The observer pass** takes each session's lock once per pass with a
+  try-lock, and reuses that one hold for every write it makes to the
+  session's state that pass (the drained outcome, the stop block,
+  `startAct`'s `in_flight` write, the finished-marker drop), never a
+  second descriptor or a lock per write. A session whose lock is held,
+  by a hand-run command or by a due act's retask run, is skipped for the
+  pass rather than waited on: the pass decides nothing for it, writes no
+  stop line and no stop-block update, and puts a drained outcome back
+  for the next pass, so its stop-block updates carry over to the first
+  pass that holds the lock. The one line the skip writes, `leave` with
+  `act-pending`, comes with the lock helper and is shared with the
+  due-question-wake work, not a second stop line. `startAct` takes
+  `host.lock` under the session's hold (session lock, then host lock,
+  the one order everywhere) and releases both before it enqueues the
+  act.
+- **The actor's `BringBack`** (in `internal/cli`) takes the session lock
+  with a try-lock before calling the retask core or `resumeCore`, and
+  holds it for the whole call. A lock taken in between, by a hand-run
+  command, ends the act with `leave` `act-pending`: nothing is woken and
+  no attempt is counted.
+- **A hand-run `niwa resume` or `niwa retask`** takes the session lock in
+  its CLI command, blocking, and holds it for its whole run, so it waits
+  out an observer act or a due act on the same session rather than
+  interleaving with it.
+- **Start-up recovery** takes each session's lock with the same try-lock
+  and leaves a held session's `in_flight` entry for the first pass that
+  holds the lock.
+
+Every `host.json` write, `boot_time` included, re-reads the file and
+writes it under `unstick/host.lock`, so the observer can't overwrite an
+`acts` entry the scheduled due pass appended between its read and its
+rename.
+
+So a move never lands between a pass's read and its rename, two resumes
+of one gone entry can't both start a session, and the observer never
+stalls a pass waiting on another act.
+
+This bring-back's own act in flight (`stop.in_flight`, set by
+`startAct` and cleared by the drain or by start-up recovery) counts as
+"another act in flight" for the due-question-wake work's `act-pending`
+check; that needs nothing beyond keeping `in_flight` set for as long as
+the act runs.
+
+The lock helper lives in `internal/observe`, exported for the
+`internal/cli` callers, and takes `unstick/<session>.lock` and
+`unstick/host.lock`. Whichever of this build and niwa#822's lock issue
+lands first adds it, with this path and these semantics (a try-lock for
+the observer, one hold per session per pass), along with
+`unstick/host.lock`, the observer's skip and its `act-pending` reason
+row; the other uses what landed and adds no second copy.
 
 #### Alternatives Considered
 
@@ -497,7 +551,8 @@ gives.
   wakes, 12 acts, 30 minutes, the backoffs, 2 minutes, 8 days) are held
   against the guide by a test.
 - **`internal/observe/unstick_store.go`** (the dialog work's). Gains the
-  `stop` block and `boot_time`, the per-session lock, and
+  `stop` block and `boot_time`, the per-session and host locks (the
+  lock helper, unless niwa#822 has already added it), and
   `MoveSession(old, new)`, which refuses a new id that doesn't match the
   session-id grammar the marker store already checks.
 - **`internal/observe/recover.go`.** At observer start, before the first
@@ -510,13 +565,18 @@ gives.
   refuses a directory under the host's `~/.niwa/observer/`.
 - **`internal/cli/observe_bringback.go`.** `BringBack`: retask's core with
   the `observe` caller, falling back to `resumeCore` on `job-entry-gone`
-  or `instance-gone`.
+  or `instance-gone`. It takes the session lock with a try-lock before the
+  core call and holds it for the whole call; neither core takes an
+  `unstick/` lock.
 - **`internal/cli/resume.go`.** `runResume` splits into argument handling
   and `resumeCore(ctx, rec, resumeCaller)`. The hand-run caller keeps
   today's behavior; the `observe` caller refuses `policy-tightened` and
   `held-for-person` and writes ledger kind `observe`. The re-key step calls
-  `observe.MoveMarker` and the store move.
+  `observe.MoveMarker` and the store move. A hand-run `niwa resume` takes
+  the session lock, blocking, in `runResume`, not in `resumeCore`.
 - **`internal/cli/stop.go` and `retask.go`.** Write the stop note's `by`.
+  A hand-run `niwa retask` takes the session lock, blocking, in its
+  command, never inside the retask core.
 - **`internal/cli/observe_capture.go`.** `niwa observe capture`. It
   copies fields by an allowlist of the recorded-stop schema, never by
   copying a decoded object whole.
@@ -569,9 +629,16 @@ prompt check retask applies to any task.
    the first pass with no attempt counted; a running one (under its old
    id, or the new id its launch record names after a resume) is recorded
    as `cant-tell` with `outcome-lost`, counting no attempt. Either way the
-   act stays in `acts`, so the host limit still counts it.
+   act stays in `acts`, so the host limit still counts it. Recovery takes
+   each session's lock with a try-lock and leaves a held session's entry
+   for the first pass that holds the lock.
 1. The pass classifies each session as today and builds its `Sources`,
    now with the error kind, reset time and queued count where they apply.
+   It writes `boot_time` to `host.json` by re-reading the file under
+   `unstick/host.lock`. Before deciding, it takes each session's lock once
+   with a try-lock and keeps the hold for every write below; a session
+   whose lock is held is skipped for the pass (`leave` `act-pending`), its
+   drained outcome put back and its stop block left for the next pass.
 2. For a live class, it sets `stop.last_live.seen` to this pass, sets
    `class` and `since` when the class changed, and resets attempt counts
    on a turn-ended class.
@@ -580,11 +647,14 @@ prompt check retask applies to any task.
    cause, and runs `decide_stop`. A decision or reason that differs from
    `stop.last_decision`/`last_reason` writes a `decision` line and updates
    the store.
-4. An `act` decision on an armed host goes to the shared actor, which
-   reads every fact again, runs the table again, and calls `BringBack`
+4. An `act` decision on an armed host has `startAct` write
+   `stop.in_flight` under the pass's hold and append to `acts` under
+   `unstick/host.lock`, releasing both before it enqueues; it then goes
+   to the shared actor, which reads every fact again, runs the table again, and calls `BringBack`
    only if it still gives `act`.
-5. The next pass drains the outcome: `delivered` writes an `act` line,
-   counts an attempt, appends to `wakes` and `acts`, and, when resume moved
+5. The next pass drains the outcome under its hold of the session's lock:
+   `delivered` writes an `act` line, counts an attempt, appends to
+   `wakes` (the act entered `acts` when it began), and, when resume moved
    the session, finds the marker and store already moved. Any other state
    writes a `cant-tell` line with that state word.
 
@@ -666,7 +736,8 @@ turn done each time is bounded by the daily and hourly limits alone.
 After a reboot every working session reads `host-restarted` on the same
 pass; the 12-acts-an-hour limit spreads those wakes, and the rest are
 recorded as `host-limit` and taken in later hours. The per-session lock
-held by the actor and by hand-run `niwa resume` and `niwa retask` means
+held by the actor and by hand-run `niwa resume` and `niwa retask` (each
+taking it in its CLI command) means
 two resumes of one gone entry can't both start a session, and a new
 session id is checked against the session-id grammar before it names a
 marker or store file. The remaining risk
