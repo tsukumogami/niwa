@@ -69,7 +69,10 @@ type Record struct {
 	// and DispatchSource where that came from: flag (--no-dispatch), the
 	// dispatcher, the root share, or unrecorded for a record written before
 	// the share recorded it, which reads as allowed. A later-version record
-	// reads as withheld, from newer-version.
+	// reads as withheld, from newer-version. MayDispatch false doesn't by
+	// itself mean the share was stored as withheld: an unknown word
+	// (UnknownDispatch) reads false too and is not refused, so a refusal
+	// goes through RecordDispatch, not a bare !MayDispatch.
 	MayDispatch    bool
 	DispatchSource Layer
 	// UnknownDispatch is read-side: the stored dispatch word when it is one

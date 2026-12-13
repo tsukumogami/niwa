@@ -349,6 +349,8 @@ type DispatcherCap struct {
 	// WithheldByInstance says the withholding share is the one recorded
 	// for the instance the dispatch runs in or names (--parent-from), not
 	// the calling session's own, so the refusal names the right record.
+	// It means something only when WithheldBy is set, and false names the
+	// calling session: every cap built from an instance's record sets it.
 	WithheldByInstance bool
 	// MCPServers are the tool servers the dispatcher's share holds, the
 	// most a child may hold (see RecordMCPServers). A cap built without
