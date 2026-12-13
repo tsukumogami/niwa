@@ -3,6 +3,7 @@ package observe
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -473,6 +474,61 @@ func TestPromptRowAgainstTheTranscript(t *testing.T) {
 				appendTo(t, paths[sessA], tc.grow)
 			}
 			wantReading(t, promptPass(t, w, home), tc.class, tc.reason, tc.flag)
+		})
+	}
+}
+
+// writeRecord writes Claude Code's status record for pid under a sessions
+// directory and returns the directory.
+func writeRecord(t *testing.T, dir string, pid int, body string) string {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.json", pid)), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// TestPromptFirstPassFromTheStatusRecord reads a dispatched session at a
+// permission prompt on the watcher's first pass over it, with no earlier
+// transcript size and no hold in its job state, from Claude Code's status
+// record: a record naming the session and reading waiting on a permission
+// prompt records the prompt with the flag set, the record kept in the
+// sources. A record of another session, another wait, or none leaves the
+// pass can't tell. Through a second pass where the transcript grew with
+// nothing pending, the record still decides.
+func TestPromptFirstPassFromTheStatusRecord(t *testing.T) {
+	waiting := `{"pid":4243,"sessionId":"` + sessA + `","status":"waiting","waitingFor":"permission prompt"}`
+	for name, tc := range map[string]struct {
+		body   string
+		class  Class
+		reason string
+		flag   bool
+		record string
+	}{
+		"waiting on a permission prompt": {waiting, ClassPermissionPrompt, ReasonRecordPermission, true, "waiting-permission"},
+		"another session's record":       {`{"sessionId":"` + sessB + `","status":"waiting","waitingFor":"permission prompt"}`, ClassCantTell, ReasonNoEarlierSize, false, "unreadable"},
+		"busy":                           {`{"sessionId":"` + sessA + `","status":"busy","waitingFor":"permission prompt"}`, ClassCantTell, ReasonNoEarlierSize, false, "other"},
+		"no record":                      {"", ClassCantTell, ReasonNoEarlierSize, false, "none"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := testHome(t, sessA)
+			jobs := jobsWith(t, map[string]string{sessA: `,"state":"working"`})
+			w := personWatcher(home, jobs, &fakeReader{listing: runner.Listing{Rows: []runner.Row{promptRow()}}})
+			w.cfg.SessionsDir = t.TempDir()
+			if tc.body != "" {
+				writeRecord(t, w.cfg.SessionsDir, 4243, tc.body)
+			}
+			paths := plantTranscript(t, w, map[string]string{sessA: transcriptWithCall})
+			l := promptPass(t, w, home)
+			wantReading(t, l, tc.class, tc.reason, tc.flag)
+			if src, _ := l["sources"].(map[string]any); src["record"] != tc.record {
+				t.Fatalf("sources = %v, want record %q", l["sources"], tc.record)
+			}
+			if tc.class != ClassPermissionPrompt {
+				return
+			}
+			appendTo(t, paths[sessA], growAnswered)
+			wantReading(t, promptPass(t, w, home), ClassPermissionPrompt, ReasonRecordPermission, true)
 		})
 	}
 }
