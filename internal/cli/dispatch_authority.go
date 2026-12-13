@@ -157,10 +157,15 @@ func checkMachineAuthority(gc *config.GlobalConfig, cfgPath string) error {
 // value as not set, which is right for config and wrong for a value someone
 // typed, so a given --level that is blank is refused rather than resolving to
 // the level ceiling.
+//
+// Every refusal here is a mistake on the command line alone, so each carries
+// the usage word under --json. Whether a well-formed name is one the policy
+// knows, or a level within the ceiling, is decided later by authority.Resolve
+// and keeps failed.
 func parseDispatchRequest(level string, levelSet bool, grants, roles []string) (authority.Request, error) {
 	var req authority.Request
 	if levelSet && strings.TrimSpace(level) == "" {
-		return req, refuse("--level is empty; accepted values are %s. Leave out --level to take the level ceiling", strings.Join(authority.LevelNames(), ", "))
+		return req, dispatchUsage(refuse("--level is empty; accepted values are %s. Leave out --level to take the level ceiling", strings.Join(authority.LevelNames(), ", ")))
 	}
 	l, err := authority.ParseLevel(level)
 	if err != nil {
@@ -168,19 +173,19 @@ func parseDispatchRequest(level string, levelSet bool, grants, roles []string) (
 		if errors.As(err, &uv) {
 			uv.Key = "--level"
 		}
-		return req, authorityRefusal{err}
+		return req, dispatchUsage(authorityRefusal{err})
 	}
 	req.Level = l
 	g, err := authority.ParseNameList(grants)
 	if err != nil {
-		return req, refuse("--grant: %v", err)
+		return req, dispatchUsage(refuse("--grant: %v", err))
 	}
 	for _, name := range g {
 		req.Grants = append(req.Grants, authority.Authority(name))
 	}
 	r, err := authority.ParseNameList(roles)
 	if err != nil {
-		return req, refuse("--role: %v", err)
+		return req, dispatchUsage(refuse("--role: %v", err))
 	}
 	req.Roles = r
 	return req, nil
