@@ -17,13 +17,21 @@ const DispatchRetainMarker = ".niwa/dispatch-retain"
 // maxReasonBytes bounds how much of a hold's recorded reason is read.
 const maxReasonBytes = 1024
 
-// checkHold keeps a unit carrying the dispatch-retain marker. The marker is
+// checkHold keeps a unit carrying the dispatch-retain marker, and a unit for
+// each keep its sessions' facts give (sessionKeeps), in that order. The
+// marker's own early returns end only the marker part: a unit with no .niwa
+// still gets its session keeps.
+func checkHold(_ context.Context, u Unit, p Policy, s *evalState) []Check {
+	return append(markerHold(s), sessionKeeps(u, p)...)
+}
+
+// markerHold keeps a unit carrying the dispatch-retain marker. The marker is
 // present when anything is at its path, readable or not, so a marker the
 // rule can't read still holds: a link, a FIFO, another user's file or one
 // over its cap is present but unreadable. A .niwa that isn't a real
 // directory of the user's keeps too: the rule won't look for a hold through
 // a link. Every read is made relative to the .niwa the evaluation opened.
-func checkHold(_ context.Context, _ Unit, _ Policy, s *evalState) []Check {
+func markerHold(s *evalState) []Check {
 	if s.niwa.absent {
 		return nil
 	}
