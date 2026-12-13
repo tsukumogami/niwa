@@ -2374,7 +2374,22 @@ chose the due time itself" doesn't cover. The design keeps that reach
 on purpose, since telling a planted question from the session's own
 needs koto to record who created it, which it doesn't; the guide says
 so in its planted-question text and points to the koto store's
-write-deny entry and the off switch. For a review session,
+write-deny entry and the off switch. A planter can also stop a session
+without waking it: the core stops an idle live holder before
+PreDeliver's open re-check, so a planted question closed in between
+leaves the session stopped, its owed wake dropped `cant-tell`
+`wake-stale` on the next pass, and the due path then waits with
+`stopped` until a person resumes it. Each such stop is a due act, so it
+counts against the session's 6 a day and the host's 12 an hour, and it
+needs an armed host and the session's own `observe-due-wake` authority;
+a same-user agent able to plant could already stop the session with
+`claude stop`, so this adds no reach, and the guide says so with the
+same two remedies. A wake can also repeat for a question koto reopens
+more than 7 days after it first read it closed (a readdress or the
+answering session's removal, both agent-triggerable): the `woken`
+record has aged out by then, so the question can be woken once per such
+reopening, within the same per-session and host limits; the guide
+names it beside the lost-record repeat. For a review session,
 which needs no arming and no authority check, any agent that can write
 koto sessions under `anchor-<review sid>` (those ids are readable under
 `<root>/.niwa/watch/`) can start up to 6 review turns a day that read

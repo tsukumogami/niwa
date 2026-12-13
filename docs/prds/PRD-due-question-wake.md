@@ -250,9 +250,10 @@ at most once, whichever path wakes it. Whoever wakes the session (the
 scheduled pass for a review session, the observer for a dispatched one)
 records the wake against the question's identity before delivering it, and
 a question with a recorded wake is never woken again by either pass, apart
-from the one case Known Limitations names (a dispatched session's record
+from the two cases Known Limitations names (a dispatched session's record
 lost with its observer state before it is copied, then the session planted
-again under the same id). A crash mid-wake loses the wake rather than
+again under the same id; and a question reopened more than 7 days after
+koto first read it closed, which can be woken once per such reopening). A crash mid-wake loses the wake rather than
 repeating it.
 
 **R12. One wake for several questions.** Whoever wakes a session wakes it
@@ -653,7 +654,8 @@ when it contains the identity as R5 defines it. The first four criteria are the 
   The record shows the wake as started and not confirmed, and the pass's
   status counts it on every pass until its question closes, so a person can
   see it, but nothing retries it.
-- **One way a dispatched wake can repeat.** The observer records a
+- **Two ways a wake can repeat.** This one and the reopened question
+  below are the only repeats. The observer records a
   dispatched session's wake in its own state for that session, and the
   scheduled pass copies it to the workspace's record on its next pass. If
   the observer drops that state first, for a reason other than the
