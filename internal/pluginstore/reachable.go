@@ -16,9 +16,10 @@ const maxCompareCalls = 20
 // never does.
 type RefTips func(ctx context.Context, owner, repo string) (map[string]string, error)
 
-// Behind reports whether commit is identical to or behind the ref tip base,
-// by the compare endpoint (APIClient.CompareCommits with base and head).
-type Behind func(ctx context.Context, owner, repo, base, commit string) (bool, error)
+// Behind reports whether commit is identical to or behind the ref tip, that
+// is, an ancestor of it, by the compare endpoint (the workspace adapter calls
+// APIClient.CompareCommits with commit as base and tip as head).
+type Behind func(ctx context.Context, owner, repo, tip, commit string) (bool, error)
 
 // NewReachable builds the check Ensure and Repair run before fetching a
 // commit taken from a link. The commit passes when it equals a tag or branch
