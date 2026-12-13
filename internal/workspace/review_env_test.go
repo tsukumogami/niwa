@@ -155,6 +155,71 @@ func TestReviewInstance_GetsOnlyAllowlistedEnv(t *testing.T) {
 	assertReviewInstanceEnv(t, instanceRoot)
 }
 
+// reviewFixtureWorktree applies a worktree of the fixture's repository inside
+// the instance, as niwa worktree create or the WorktreeCreate hook does, and
+// returns its path. A failed apply is reported and the caller still checks
+// what the apply wrote before it failed: a review instance has no env output
+// for a worktree to inherit, so a worktree path that misses the review marker
+// fails there, after its settings file is written.
+func reviewFixtureWorktree(t *testing.T, cfg *config.WorkspaceConfig, niwaDir, instanceRoot string) string {
+	t.Helper()
+	worktreePath := filepath.Join(instanceRoot, "default", "app-wt")
+	if err := os.MkdirAll(worktreePath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitInit(t, worktreePath)
+	var stderr bytes.Buffer
+	if _, err := ApplyToWorktree(cfg, niwaDir, instanceRoot, worktreePath, "default", "app", "p", "b",
+		WorktreeApplyOptions{Stderr: &stderr}); err != nil {
+		t.Errorf("ApplyToWorktree: %v\n%s", err, stderr.String())
+	}
+	return worktreePath
+}
+
+// TestReviewInstance_WorktreeGetsOnlyAllowlistedEnv: a worktree made inside a
+// review instance gets the instance's allowlist. No file in it holds a
+// declared value off the list, and it has no env-output file. The worktree
+// path reads the review marker from the instance state, so no caller has to
+// pass it.
+func TestReviewInstance_WorktreeGetsOnlyAllowlistedEnv(t *testing.T) {
+	cfg, niwaDir, workspaceRoot, instanceRoot := reviewEnvFixture(t, "review-wt")
+	applier, _ := strictApplier(t, false)
+	applier.ReviewInstance = true
+	if _, err := applier.Create(context.Background(), cfg, niwaDir, workspaceRoot, cfg.Workspace.Name); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	worktreePath := reviewFixtureWorktree(t, cfg, niwaDir, instanceRoot)
+	for name, marker := range reviewEnvMarkers {
+		if hits := filesContaining(t, worktreePath, marker); len(hits) > 0 {
+			t.Errorf("%s, off the review allowlist, reaches files in a worktree of the review instance: %s", name, strings.Join(hits, ", "))
+		}
+	}
+	for _, rel := range envOutputPaths {
+		if _, err := os.Lstat(filepath.Join(worktreePath, filepath.FromSlash(rel))); err == nil {
+			t.Errorf("a worktree of the review instance has the env-output file %s", rel)
+		}
+	}
+}
+
+// TestOrdinaryInstance_WorktreeEnvUnchanged is the worktree control: in an
+// ordinary instance the same worktree carries the declared session env, so
+// the review worktree test is exercising a real writer.
+func TestOrdinaryInstance_WorktreeEnvUnchanged(t *testing.T) {
+	cfg, niwaDir, workspaceRoot, instanceRoot := reviewEnvFixture(t, "plain-wt")
+	applier, _ := strictApplier(t, false)
+	if _, err := applier.Create(context.Background(), cfg, niwaDir, workspaceRoot, cfg.Workspace.Name); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	worktreePath := reviewFixtureWorktree(t, cfg, niwaDir, instanceRoot)
+	for _, name := range []string{"ODD_THING", "SESSION_ODD"} {
+		if len(filesContaining(t, worktreePath, reviewEnvMarkers[name])) == 0 {
+			t.Errorf("%s reaches no file in a worktree of an ordinary instance, so the review worktree test proves nothing for it", name)
+		}
+	}
+}
+
 func assertReviewInstanceEnv(t *testing.T, instanceRoot string) {
 	t.Helper()
 	for name, marker := range reviewEnvMarkers {

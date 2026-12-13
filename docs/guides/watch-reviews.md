@@ -123,7 +123,7 @@ workspace variable. In particular:
   shortfall under `strict_secrets`.
 
 The instance state records it as a review instance, so a later `niwa apply`
-there keeps to the same allowlist. As a backstop, staging also removes every
+there, and any worktree made in it, keep to the same allowlist. As a backstop, staging also removes every
 settings env entry off the list from every settings file in the instance
 before the session starts, and a continuation refuses to wake the session if
 one has come back. Your ordinary instances resolve env exactly as before.

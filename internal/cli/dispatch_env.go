@@ -122,6 +122,12 @@ type launchEnvShape struct {
 	// continuation, which read untrusted pull request content. The values
 	// niwa sets itself (the reap key and the rest) are added after the
 	// removal, so it never touches them.
+	//
+	// It's a name rule rather than the allowlist a review instance's files
+	// get, because base is the caller's own environment: the session needs
+	// PATH, HOME, the locale, the terminal and whatever else the caller's
+	// tools read, a set no list here could name in advance. Workspace values
+	// never enter base, so they are held to the allowlist on the file side.
 	WithholdCredentials bool
 }
 
