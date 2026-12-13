@@ -8,8 +8,9 @@ import (
 // The root share is the share a session with no parent session starts with:
 // the level and grant niwa watch gives every session it launches, and the
 // most a parentless niwa dispatch may hold. A workspace declares it in its
-// base config's [authority.root] table; with no table it is the default
-// root share, the effective level ceiling and grant ceiling. Either way it
+// base config's [authority.root] table. With no table, a parentless dispatch
+// gets the default root share, the effective level ceiling and grant
+// ceiling, and niwa watch gets the watch default below. Either way it
 // never reaches past the effective ceilings: a declared level wider than the
 // level ceiling is narrowed to it, and a declared grant is intersected with
 // the grant ceiling.
@@ -35,7 +36,8 @@ const (
 )
 
 // rootSharePrefix starts the grant source of an authority a root share
-// gave: "root-share:workspace" or "root-share:default".
+// gave: "root-share:workspace", "root-share:default" (a review recorded
+// before the watch default existed) or "root-share:watch-default".
 const rootSharePrefix = "root-share:"
 
 // RootShareSource is the grant source of an authority the root share from
@@ -100,9 +102,9 @@ func (s RootShare) doc(appliedBy string) *RootShareDoc {
 }
 
 // RootRecord is the record of a session niwa watch starts: it holds the
-// watch root share (WatchRootShare), the level with source root-share and every authority of the
-// grant with source root-share:<origin>, under the effective ceilings. The
-// caller stamps the dispatch id.
+// watch root share (WatchRootShare), the level with source root-share and
+// every authority of the grant with source root-share:<origin>, under the
+// effective ceilings. The caller stamps the dispatch id.
 func RootRecord(p Policy) Record {
 	e := EffectivePolicy(p)
 	share := WatchRootShare(p)
@@ -164,6 +166,8 @@ func (e *WiderThanRootShareError) Error() string {
 // With no --level, a root share narrower than the level ceiling sets the
 // level, with source root-share. The record gains root_share, applied by
 // dispatch, so a reader can tell a root dispatch from a capped child.
+// share is EffectiveRootShare's; the refusal's wording knows only the
+// workspace and default sources, not the watch default.
 func CapByRootShare(resolved Record, req Request, share RootShare) (Record, error) {
 	var refusal WiderThanRootShareError
 	if req.Level != nil && *req.Level < share.Level {

@@ -864,7 +864,7 @@ dispatched from it beyond the grant ceiling.
 | `level_ceiling`, `level_ceiling_source` | the level ceiling and its source |
 | `grant_ceiling`, `grant_ceiling_source` | the grant ceiling and its source: `machine`, `overlay`, `workspace` or `none` |
 | `roles` | the roles granted, in name order |
-| `grant` | each held authority with every source it came from: `dispatch` for `--grant`, `role:<name>` for a role, `root-share:workspace` or `root-share:default` for a review `niwa watch` started, `dispatch` first |
+| `grant` | each held authority with every source it came from: `dispatch` for `--grant`, `role:<name>` for a role, `root-share:workspace` for a review `niwa watch` started under a declared `[authority.root]` (a review recorded before the watch default can carry `root-share:default`), `dispatch` first |
 | `unknown_grant` | entries this niwa can't hold, same shape, never held |
 | `dispatch`, `dispatch_source` | whether the session may dispatch further, `allowed` or `withheld`, and where that came from: `flag` (`--no-dispatch`), `dispatcher`, `root-share`, or `unrecorded` for a record written before the key existed, which reads as `allowed` (see [Leaving out dispatching](#leaving-out-dispatching)) |
 | `mcp_servers`, `mcp_servers_source` | the tool servers from `[mcp.servers]` the session holds, in name order, and where they came from: `flag` (`--mcp-server`), `dispatcher`, or `root-share`. A record written before the key existed has no `mcp_servers` and source `unrecorded`, and caps nothing (see [Narrowing the tool servers](#narrowing-the-tool-servers)) |
