@@ -1518,11 +1518,16 @@ func CheckLimits(now time.Time, in LimitInput) (DecisionReason, bool)
 // owner is #786's OwnerAnswer for this pass. The call is two-step:
 // the caller first passes nil, and when every check before the owner
 // ask passes DecideDue returns DueDecision{NeedsOwner: true} with no
-// Decision; only then does the caller (the watcher's decide, or
-// finishPending) run Config.AskOwner and call DecideDue again with the
-// answer. Any earlier check answers in the first call, so no ask runs
-// for it, and the order lives in DecideDue alone. (nil on the second
-// call is never passed; Failure set:
+// Decision; only then does the watcher's decide run Config.AskOwner and
+// call DecideDue again with the answer. Any earlier check answers in the
+// first call, so no ask runs for it, and a fresh decision's order lives
+// in DecideDue alone. finishPending is not a DecideDue caller: an owed
+// wake's order lives in finishPending, which runs Config.AskOwner itself
+// only once every check before the open re-check in its own order
+// passes. Both read the answer through one shared helper,
+// applyOwner(owner *OwnerAnswer, ids []string) DueDecision, which does
+// the failure-word handling and the open-list intersection. (nil on the
+// second call is never passed; Failure set:
 // that word, decided by #786's own row through refusalDecision, so
 // question-owner-unconfigured is leave and the answer-* words defer; the
 // notices are kept either way; Open: the open list, intersected with
