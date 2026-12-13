@@ -656,6 +656,14 @@ event doesn't carry is left out.
 | `reason` | With outcome `failed`: a clone reason word (see [Clone reasons](#clone-reasons)) |
 | `detail` | Optional, with outcome `failed`: one line of display text, not part of the contract |
 
+A repository's `repo-started` line is written when niwa starts fetching it.
+For a new clone that borrows history from the workspace's host mirror
+(see [reference clones](reference-clones.md)), that is when the mirror is
+checked or first filled, which is where most of the download happens, not
+when the clone into the instance begins. So `repo-started` lines can come
+well before their `repo-finished` lines, and the lines between them say
+which repositories are still downloading.
+
 A make run that clones two repositories prints:
 
 ```

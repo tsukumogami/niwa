@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -26,6 +27,15 @@ const (
 	ParentSourceKeyed = "keyed"
 	ParentSourceNone  = "none" // no parent record was found
 )
+
+// ParentSources is every parent_dispatch_source this niwa writes and reads,
+// the one list ParseRecord checks a stored value against. It is a separate
+// vocabulary from the lineage link sources (internal/linksource): it says how
+// dispatch found the parent's record, not whether niwa observed the link. A
+// value is added to the constants above and here together; the package's
+// tests fail on a constant left out, and on a guide table naming a value this
+// list doesn't hold.
+var ParentSources = []string{ParentSourceCwd, ParentSourceAnchor, ParentSourceKeyed, ParentSourceNone}
 
 // schemaPattern matches every version of the record format. Only v1 is read
 // in full; any later version is read as holding nothing.
@@ -404,9 +414,7 @@ func parseV1(m map[string]json.RawMessage, dispatchID string) (Record, error) {
 	if r.ParentDispatchSource, err = field(m, "parent_dispatch_source", asString); err != nil {
 		return Record{}, err
 	}
-	switch r.ParentDispatchSource {
-	case ParentSourceAnchor, ParentSourceCwd, ParentSourceKeyed, ParentSourceNone:
-	default:
+	if !slices.Contains(ParentSources, r.ParentDispatchSource) {
 		// A later value costs only the parent link.
 		r.ParentDispatchSource, r.ParentDispatchID = ParentSourceNone, ""
 	}

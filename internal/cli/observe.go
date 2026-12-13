@@ -397,7 +397,7 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		Transcript: func(m observe.Marker) string {
 			return sessionattach.TranscriptPath(home, m.Instance, m.SessionID)
 		},
-		JobsDir:   jobsDirUnder(home),
+		JobsDir:   jobsDirFor(home),
 		DaemonLog: runner.DaemonLog(home),
 		FillIn:    observerFillIn(home),
 		Facts:     observerFacts,
@@ -703,7 +703,7 @@ func observerTrees(home, pathEnv string) func(context.Context, []observe.TreeQue
 			return nil
 		}
 		procs := listProcessesFunc(ctx, removal.NewProcessEnv(pathEnv, hostdir.ObserverDir(home)))
-		env := livenessEnv(jobsDirUnder(home), time.Now())
+		env := livenessEnv(jobsDirFor(home), time.Now())
 		failure := observeListFailure(procs)
 		out := make(map[string]observe.TreeReading, len(queries))
 		for _, q := range queries {

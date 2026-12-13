@@ -1394,19 +1394,30 @@ Feature: prepare every instance for both agents
     # The negative control comes first on purpose. This is the command niwa
     # printed before the fix -- the verb and the handle, nothing else -- and it
     # is what the defect looked like from the inside.
+    #
+    # Which posture it records depends on the Codex release, not on niwa, so
+    # the cell below resolves to one exact policy for the release on PATH.
+    # Through 0.149.0 a resume re-derived its posture from trust, so with no
+    # grant it came up read-only. By 0.177.3 a resume restores the sandbox
+    # policy the session recorded, so this one comes back with the launch
+    # turn's posture with no grant and no trust entry. On that release the
+    # grant is no longer what carries the posture, and the turn after this one
+    # shows only that niwa still prints it; on the older ones this control is
+    # the defect, measured.
     When I resume the dispatched session without the grant
     Then the dispatched session recorded these postures in order:
-      | sandbox         |
-      | workspace-write |
-      | read-only       |
+      | sandbox                        |
+      | workspace-write                |
+      | <plain resume on this release> |
     # And the same resume carrying the grant niwa now prints, lifted verbatim
-    # out of its own output: the posture is the launch turn's again.
+    # out of its own output: the posture is the launch turn's again, on every
+    # release.
     When I resume the dispatched session with the grant niwa printed
     Then the dispatched session recorded these postures in order:
-      | sandbox         |
-      | workspace-write |
-      | read-only       |
-      | workspace-write |
+      | sandbox                        |
+      | workspace-write                |
+      | <plain resume on this release> |
+      | workspace-write                |
     # Measured on the same runs, not separately: the elevation left the Codex
     # configuration alone, which is the property the per-invocation grant exists
     # for and the one a persisted trust entry would have traded away.
