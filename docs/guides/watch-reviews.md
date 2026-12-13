@@ -233,9 +233,15 @@ lets bubblewrap run. Run it without sudo. It installs an AppArmor profile,
 profile covers every `bubblewrap-<version>` directory under tsuku's tools
 directory, so upgrading bubblewrap through tsuku needs no second run. That
 glob is written only when the tools directory and every bubblewrap version
-in it belong to you and no one else can write them, so it grants the
-capability to no one who couldn't already replace the binary the exact path
-names. Any other bwrap is covered by its exact path.
+in it belong to one user and no one else can write them, so at that moment
+it grants the capability to no one who couldn't already replace the binary
+the exact path names. Any other bwrap is covered by its exact path.
+
+AppArmor attaches by path, not by owner, so that check has to keep holding.
+`niwa watch` repeats it on every pass: when a glob profile's directories are
+no longer private (a version installed with a group-writable directory, or a
+directory opened up later), the pass refuses and says to run
+`niwa setup-sandbox`, which narrows the profile to the exact path.
 
 When the profile doesn't cover the bwrap niwa resolves (another bwrap earlier
 on `PATH`, or a profile an older niwa wrote for one bubblewrap version), the

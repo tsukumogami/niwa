@@ -207,6 +207,57 @@ func TestCheckCovered(t *testing.T) {
 // TestResolvePrefersPathOrderAndFollowsLinks is the host with both a distro
 // bwrap and tsuku's: whichever PATH finds first is the one resolved, followed
 // through tsuku's current/ link to the versioned file a profile covers.
+// TestCheckPrivate covers a glob profile whose tree stops being private after
+// setup: a later bubblewrap version that another user's group can write.
+func TestCheckPrivate(t *testing.T) {
+	tools := tsukuTree(t, "0.13.1")
+	resolved := filepath.Join(tools, "bubblewrap-0.13.1", "bin", "bwrap")
+	glob := Attachment(resolved, os.Lstat, Owner)
+	profile := filepath.Join(t.TempDir(), "niwa-bwrap")
+	if err := CheckPrivate(profile, resolved, os.Lstat, Owner); err != nil {
+		t.Fatalf("no profile installed: got %v, want nil", err)
+	}
+	if err := os.WriteFile(profile, []byte("profile niwa-bwrap "+glob+" flags=(unconfined) {\n  userns,\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckPrivate(profile, resolved, os.Lstat, Owner); err != nil {
+		t.Fatalf("private tree: got %v, want nil", err)
+	}
+
+	// An upgrade lands with a group-writable bin directory.
+	bin := filepath.Join(tools, "bubblewrap-0.14.0", "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	upgraded := filepath.Join(bin, "bwrap")
+	writeExe(t, upgraded)
+	if err := os.Chmod(bin, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	err := CheckPrivate(profile, upgraded, os.Lstat, Owner)
+	if err == nil {
+		t.Fatal("a loosened tree under a glob profile got no error")
+	}
+	for _, want := range []string{profile, glob, upgraded, "niwa setup-sandbox"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the error %q doesn't name %q", err, want)
+		}
+	}
+	// The older version is covered by the same glob, so it is refused too:
+	// the exposure is the profile's, whichever version niwa runs.
+	if err := CheckPrivate(profile, resolved, os.Lstat, Owner); err == nil {
+		t.Error("the older version under a loosened glob got no error")
+	}
+
+	// An exact-path profile widens nothing, so it is never refused here.
+	if err := os.WriteFile(profile, []byte("profile niwa-bwrap "+upgraded+" flags=(unconfined) {\n  userns,\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckPrivate(profile, upgraded, os.Lstat, Owner); err != nil {
+		t.Errorf("exact-path profile: got %v, want nil", err)
+	}
+}
+
 func TestResolvePrefersPathOrderAndFollowsLinks(t *testing.T) {
 	tools := tsukuTree(t, "0.13.1")
 	current := filepath.Join(tools, "current")

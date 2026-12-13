@@ -193,11 +193,17 @@ func runSetupSandboxLinux(ctx context.Context, cmd *cobra.Command) error {
 			fmt.Fprintf(out, "setup-sandbox: already capable; the AppArmor profile %s already covers %s (attached to %s). Nothing changed.\n", apparmorProfilePath, bwrapPath, installed)
 			return nil
 		}
-		// Capable, but the installed profile was written for a narrower
-		// attachment (an exact versioned path from an earlier niwa): rewrite it
-		// now, while the user is here, so the next bubblewrap upgrade doesn't
-		// need this step again.
-		fmt.Fprintf(out, "setup-sandbox: the AppArmor profile %s is attached to %s; niwa now attaches it to %s, which keeps %s covered across bubblewrap upgrades.\n", apparmorProfilePath, installed, attachment, bwrapPath)
+		// Capable, but the installed profile's attachment isn't the one niwa
+		// writes now. Either it is narrower (an exact versioned path from an
+		// earlier niwa): rewrite it while the user is here, so the next
+		// bubblewrap upgrade doesn't need this step again. Or it is a glob
+		// whose directories are no longer private: narrow it to the exact
+		// path.
+		if strings.Contains(installed, "*") && !strings.Contains(attachment, "*") {
+			fmt.Fprintf(out, "setup-sandbox: %s.\n", sandboxbin.Loosened{Profile: apparmorProfilePath, Attachment: installed, Resolved: attachment}.Error())
+		} else {
+			fmt.Fprintf(out, "setup-sandbox: the AppArmor profile %s is attached to %s; niwa now attaches it to %s, which keeps %s covered across bubblewrap upgrades.\n", apparmorProfilePath, installed, attachment, bwrapPath)
+		}
 	} else {
 		// Remediation is needed. Say why, then show exactly what will run as
 		// root before elevating.

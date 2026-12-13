@@ -77,6 +77,11 @@ type FileOwner func(fi os.FileInfo) (uint32, bool)
 // be writable by no group or other user. When anything fails that check, or
 // the path isn't a tsuku layout, or it holds a character AppArmor would read
 // specially, the attachment is the exact resolved path, as before.
+//
+// The check holds at the moment it runs. AppArmor can't make an attachment
+// depend on ownership, so a version directory added later with looser
+// permissions would match the glob too; CheckPrivate repeats the check
+// against an installed glob, and the watch preflight refuses when it fails.
 func Attachment(resolved string, lstat func(string) (os.FileInfo, error), owner FileOwner) string {
 	glob, ok := tsukuGlob(resolved)
 	if !ok || !plainPath.MatchString(resolved) {
@@ -203,6 +208,44 @@ type Uncovered struct {
 func (u Uncovered) Error() string {
 	return fmt.Sprintf("the AppArmor profile %s covers %s, but niwa resolved bwrap to %s, which it doesn't cover; run '%s' to update the profile for this binary",
 		u.Profile, u.Attachment, u.Resolved, FixCommand)
+}
+
+// Loosened describes an installed glob profile whose directories no longer
+// pass the check Attachment made before it widened: a bubblewrap version
+// added later with looser permissions, or a directory opened up after setup.
+// AppArmor attaches by path alone, so the profile now lets whoever can write
+// there run a binary with the userns capability.
+type Loosened struct {
+	// Profile is the profile file's path.
+	Profile string
+	// Attachment is the glob the profile covers.
+	Attachment string
+	// Resolved is the bwrap niwa resolved, and the exact path a rerun of
+	// FixCommand narrows the profile to.
+	Resolved string
+}
+
+// Error says what the profile covers, that its directories are no longer
+// private, and the command that narrows it.
+func (l Loosened) Error() string {
+	return fmt.Sprintf("the AppArmor profile %s covers every bwrap matching %s, but those directories are no longer owned by one user and closed to writes by everyone else; run '%s' to narrow the profile to %s",
+		l.Profile, l.Attachment, FixCommand, l.Resolved)
+}
+
+// CheckPrivate returns a Loosened error when the profile installed at path is
+// a glob covering resolved that Attachment, run now, would no longer write:
+// the ownership and permission check that justified the glob has stopped
+// holding since setup. It returns nil when there is no profile, the profile
+// is an exact path, or the glob still holds.
+func CheckPrivate(path, resolved string, lstat func(string) (os.FileInfo, error), owner FileOwner) error {
+	attachment, ok := Installed(path)
+	if !ok || !strings.Contains(attachment, "*") || !Covers(attachment, resolved) {
+		return nil
+	}
+	if Attachment(resolved, lstat, owner) == attachment {
+		return nil
+	}
+	return Loosened{Profile: path, Attachment: attachment, Resolved: resolved}
 }
 
 // CheckCovered returns an Uncovered error when the profile installed at path

@@ -192,6 +192,76 @@ func TestSetupSandboxUpdatesANarrowerProfile(t *testing.T) {
 	}
 }
 
+// TestWatchPreflightRefusesALoosenedGlob covers a glob profile whose tsuku
+// tree stops being private after setup-sandbox wrote it: the preflight
+// refuses and names the command that narrows it, and setup-sandbox, run
+// again, offers the exact path.
+func TestWatchPreflightRefusesALoosenedGlob(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("setup-sandbox's AppArmor path is Linux-only")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("setup-sandbox refuses to run as root")
+	}
+	prevPath, prevProbe, prevPrompt := apparmorProfilePath, probeNetns, canPromptForSudo
+	apparmorProfilePath = filepath.Join(t.TempDir(), "niwa-bwrap")
+	canPromptForSudo = func() bool { return false }
+	probeNetns = func(context.Context, string) bool { return true }
+	t.Cleanup(func() { apparmorProfilePath, probeNetns, canPromptForSudo = prevPath, prevProbe, prevPrompt })
+
+	tools := filepath.Join(t.TempDir(), "tools")
+	bin := filepath.Join(tools, "bubblewrap-0.13.1", "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{tools, filepath.Dir(bin), bin} {
+		if err := os.Chmod(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"bwrap", "socat"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin)
+	bwrap, err := filepath.EvalSymlinks(filepath.Join(bin, "bwrap"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	glob := bwrapAttachment(bwrap)
+	if !strings.Contains(glob, "*") {
+		t.Fatalf("a private tsuku tree got the exact path %q", glob)
+	}
+	if err := os.WriteFile(apparmorProfilePath, []byte(apparmorBwrapProfile(glob)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkSandboxCapability(context.Background()); err != nil {
+		t.Fatalf("private tree under a glob profile: %v", err)
+	}
+
+	if err := os.Chmod(bin, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	err = checkSandboxCapability(context.Background())
+	if err == nil {
+		t.Fatal("the preflight passed a glob profile over a group-writable tree")
+	}
+	for _, want := range []string{apparmorProfilePath, glob, "no longer owned by one user", "niwa setup-sandbox"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal doesn't name %q: %v", want, err)
+		}
+	}
+
+	out, err := runSetupSandboxForTest(t)
+	if err == nil {
+		t.Fatal("setup-sandbox without a terminal installed a profile")
+	}
+	if !strings.Contains(out, "narrow the profile to "+bwrap) || !strings.Contains(out, apparmorBwrapProfile(bwrap)) {
+		t.Errorf("setup-sandbox didn't offer the exact path:\n%s", out)
+	}
+}
+
 // TestWatchPreflightNamesAStaleProfile: the `niwa watch` preflight probes the
 // bwrap setup-sandbox resolves, and when that probe fails under a profile
 // written for another binary, its refusal names the profile, the binary it

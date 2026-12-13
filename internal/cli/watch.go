@@ -1453,6 +1453,13 @@ func checkSandboxCapability(ctx context.Context) error {
 		if _, err := exec.LookPath("socat"); err != nil {
 			return fmt.Errorf("the OS sandbox dependency 'socat' is not on PATH; the harness cannot enable the sandbox without it")
 		}
+		// A glob profile was written only because the bubblewrap tree was
+		// private to one user; if that stopped holding after setup, the
+		// profile grants the capability more widely than setup-sandbox
+		// agreed to. Refuse and name the command that narrows it.
+		if loosened := sandboxbin.CheckPrivate(apparmorProfilePath, bwrap, os.Lstat, sandboxbin.Owner); loosened != nil {
+			return loosened
+		}
 		// Functional probe: can a network-isolated namespace actually be created
 		// here? On a locked-down/nested container that denies user namespaces,
 		// bwrap exits non-zero and we refuse.
