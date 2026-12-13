@@ -134,8 +134,10 @@ on it.
   in. An answer is given on the same host when koto wrote the answer into
   that store on that machine, rather than receiving it from another machine.
 - **Shielding question**: a question that is open in koto, was raised by the
-  session's agent session record, is addressed to a person, and is tied to the
-  dialog the session stands on (R12).
+  session's agent session record (or, when the dialog names the question's
+  identity, by a workflow session koto records that agent session as
+  running), is addressed to a person, and is tied to the dialog the session
+  stands on (R12).
 - **Question end states**: koto closes a question as answered, settled,
   withdrawn or moot. Only "answered by a person" counts as answered below;
   every other closing counts as closed without an answer.
@@ -180,14 +182,34 @@ runs during its passes on this feature's behalf.
 **R6. koto has the final say.** In a connected workspace, the mode the
 command reports is the session's mode for every niwa decision and view that
 reads one: the observer's decision, its act-time re-checks, the orphan and
-due-question features' mode gates, and niwa's own session view. niwa's
-recorded mode is used only as the starting value (R7).
+due-question features' mode gates, the removal rule that decides whether an
+instance may be removed (in every pass and cleanup that applies it, and in its
+re-read just before removing), and niwa's own session view. niwa's recorded
+mode is used only as the starting value (R7).
 
-**R7. niwa supplies the starting value.** When niwa dispatches a session in
-a connected workspace, it hands koto the dispatch mode in koto's own terms,
-and koto records it as the session's mode with origin `launch`, who
-`person`, how `outside`, and the time the record was opened, unless a mode
-was already recorded.
+**R6a. Removal never goes against koto's mode.** In a connected workspace, an
+instance whose session koto records as `attended`, or whose mode can't be read
+from koto, is never removed, whatever else would allow it: a deleted session,
+a mark saying its work is over, or a workspace command answering that it is
+over. For a session koto has no mode for yet, removal keeps the instance
+whenever niwa's own record would keep it, and lets nothing go that niwa's
+record alone would keep.
+
+**R7. niwa supplies the starting value.** When niwa dispatches, resumes or
+retasks a session in a connected workspace, it hands koto niwa's current
+recorded mode for that session in koto's own terms. For a fresh dispatch
+that is the dispatch mode. Where a person or agent has switched the mode
+through niwa since, it is that switch. koto records it as the session's mode
+with origin `launch`, who `person`, how `outside`, and the time the record
+was opened, unless a mode was already recorded. A session dispatched before its workspace was
+connected, which koto holds no mode for, is given niwa's recorded mode the
+first time a pass reads it, as a set with niwa's who and how.
+
+**R7a. A final setting that can't take effect is named.** When a session's
+dispatch recorded that its workspace marks the mode answer final, but the
+workspace's root isn't one niwa reads answers for, the observer leaves the
+session alone under its own reason word rather than deciding on niwa's own
+record, and niwa's dispatch and mode commands warn with the same word.
 
 **R8. A mode switched through niwa reaches koto.** In a connected workspace,
 a switch made with niwa's mode command after dispatch is sent to koto over the
@@ -280,7 +302,11 @@ returns in under two seconds.
 **R21. Bounded pass cost.** Mode reads draw on the observer's 30-second
 per-pass budget for workspace commands. A session whose read doesn't fit in
 what is left is left alone that pass with the budget reason, and the next pass
-asks it before any session that wasn't skipped.
+asks it before any session that wasn't skipped. niwa's session list spends at
+most 30 seconds on koto reads per invocation, and one session's view at most
+20; a session past the budget shows its mode as unavailable with the budget
+reason, never niwa's own value. A removal read that runs out of time keeps
+the instance.
 
 **R22. Existing shapes kept.** The orphan decision return and due-question
 wake features keep their request, answer, record and kept-state shapes. This
@@ -336,6 +362,22 @@ niwa reading the mode:
 - [ ] In a workspace without the final setting, every existing observer test
       passes unchanged and a process trace of a pass shows no koto command.
       (R5)
+- [ ] An instance whose session was deleted, or which carries a mark saying
+      its work is over, is kept by the removal pass when koto records its
+      session `attended`, including when the mode was set in koto after the
+      last observer pass, and the keep names koto as the source. The same
+      instance is kept when the mode command fails or times out during the
+      removal read, and when the mode changes to `attended` between the
+      removal rule's first read and its re-read before removing. (R6, R6a)
+- [ ] A session dispatched in auto mode whose mode a person then switched to
+      interactive through niwa, and which is then resumed, reads as
+      `interactive` from koto, not as the dispatch mode. A session dispatched
+      before its workspace was connected, with an interactive switch in
+      niwa's record, reads from koto as `attended` after the first pass. (R7)
+- [ ] A session dispatched while its workspace marked the mode answer final,
+      in a workspace whose root isn't registered, is left alone by the
+      observer with its own reason word, and niwa's dispatch warns with that
+      word. (R7a)
 
 Switching through niwa:
 
