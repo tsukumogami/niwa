@@ -248,6 +248,22 @@ hand inside an instance has no mapping, and destroy leaves it alone.
   kept Claude session 7a920b0c: it is still running; once it stops (claude stop 7a920b0c), remove it with claude rm 7a920b0c
   ```
 
+  The workspace's on-reap command never runs for a session that is still
+  running, so destroy doesn't run it for a kept one. When the workspace declares
+  a command, destroy says when it will run: the session's mapping is kept, and
+  the first reap after the session is removed runs it (see "Kept mappings"
+  below). To have destroy run it, stop the session before destroying:
+
+  ```
+  on-reap runs for session 7a920b0c at the first niwa reap after it is removed; to have destroy run it, stop the session first (claude stop 7a920b0c), then destroy
+  ```
+
+  `niwa destroy --workspace` removes the workspace root, and the kept mapping
+  and the configuration with it, so no later reap can run the command. A
+  session it keeps (one that started running after its check) gets
+  `on-reap will not run for session <id>: its record goes with the workspace root`
+  in place of the reap promise, with the same stop-first advice.
+
   `niwa destroy --workspace` refuses as a whole when any instance is still
   needed, naming each one, and takes no `--force`. Destroy the others by name,
   or run it again once nothing needs them.
@@ -347,6 +363,88 @@ session id the entry-present liveness rule can't run. The backstop never takes
 a developer instance under its usual name, since that name lacks the dispatch
 form, but an instance renamed into that form is a backstop candidate once it's
 past the TTL.
+
+### What a session in use keeps
+
+A unit can still be in use when the session a removal acts on is gone.
+Another session that dispatch mapped to the same instance may be a worker
+made interactive at dispatch, may be waiting for its person, or may have
+taken a person's prompt an hour ago. A Codex session is never read as
+deleted. Before the reap removes a unit, the removal rule's hold check reads
+what niwa records about each session that dispatch mapped to the unit, and
+keeps the unit for any of these:
+
+- **Mode.** The session's mode is `interactive`. That's true whether
+  dispatch, a person or an agent set it. The keep is reviewed 14 days after
+  the mode was set. A session with no recorded mode (`not-recorded`) isn't
+  kept for its mode.
+- **Wait record.** The session holds a wait record (`niwa wait`). The keep
+  names the record's reason and is reviewed 14 days after the record was
+  set.
+- **A person's turn.** The session's transcript shows a person typed a
+  prompt or answered a permission prompt within the last 72 hours. This keep
+  ends with the window and is never shown due. The transcript read is
+  bounded: a person's turn earlier than the last 8 MiB of the transcript
+  isn't seen, unless a writing command saved a checkpoint the read reaches.
+- **A record niwa can't read.** A mode record or wait record that's there
+  but can't be read keeps the unit. That keep has no date and is due at
+  once.
+
+Each keep prints as its own line, after whatever check kept the unit first,
+one per session in session-id order:
+
+```
+niwa: kept test-ws-7: hold check: held by session 0a000000-0000-4000-8000-00000000000a: mode interactive, set by dispatch; look again 2026-12-26T12:00:00Z
+niwa: kept test-ws-7: hold check: held by session 0a000000-0000-4000-8000-00000000000a: waiting on a person: "needs the release token"; look again 2026-12-26T12:00:00Z
+niwa: kept test-ws-7: hold check: held by session 0a000000-0000-4000-8000-00000000000a: a person was active at 2026-12-12T11:00:00Z; look again 2026-12-15T11:00:00Z
+niwa: kept test-ws-7: hold check: held by session 0a000000-0000-4000-8000-00000000000a: its wait record can't be read; no date to look again, due
+```
+
+The look-again date is when a person should look at the keep again. Once it
+passes, the keep reads `due`: the text line ends `, due`, and the JSON
+check carries `"due": true` (see
+[program-results.md](program-results.md)):
+
+```
+niwa: kept test-ws-7: hold check: held by session 0a000000-0000-4000-8000-00000000000a: waiting on a person: "needs the release token"; look again 2026-12-26T12:00:00Z, due
+```
+
+Only a hold check from a session's facts has a look-again date or can be
+due. Every other check, liveness and the repository checks among them,
+carries `"due": false` and no `review` in the JSON, and its text line has
+no look-again part.
+
+A due keep still keeps. Nothing
+is removed until the fact that keeps it goes away. A keep whose recorded
+time niwa can't trust, because it's missing or more than five minutes in the
+future, has no date and is due at once.
+
+What doesn't keep:
+
+- A deleted Claude Code session's facts. Its job entry is gone, so nothing
+  of its own will act on the unit again. A Codex session is never read as
+  deleted, because niwa can't tell its deletion from idleness.
+- A `niwa watch` review session. It records no facts.
+- Text a person typed. The keep carries only the time of the turn, never
+  its words.
+- A session the session watcher flags `waiting_on_person`, on a permission
+  prompt or a question dialog. The keep's "waiting on a person" means a wait
+  record set with `niwa wait`, not the watcher's flag, so a prompt nobody
+  answers keeps the unit only while a person's last turn is inside the 72
+  hours, or while the session is interactive or holds a wait record.
+- The session watcher's own marker for a session. Whatever keeps the
+  watcher watching a session doesn't keep its unit.
+
+The same keeps apply to the cleanup after a failed `niwa dispatch` and to a
+`niwa watch` stage that fails or is discarded. A cleanup whose facts read
+runs out of time keeps the unit with `its sessions' facts could not be
+read`. `niwa reap --verdict-only` shows each keep without removing anything.
+
+`niwa destroy`, `niwa cleanup` and `niwa reset` ignore these keeps. Each is
+a person's direct request, and removes or resets the instance whatever its
+sessions' facts say. To let the reap take a unit kept for a wait record,
+clear the record with `niwa wait clear --session <id>`. A unit kept for its
+mode goes once the session's mode changes or the session is deleted.
 
 ### Never reap a live instance, mapped or not
 
@@ -603,6 +701,14 @@ Bash gets past it.
   each program by absolute path and deny writes to those programs. A
   replaced pre-removal program can approve a removal the workspace's own
   check would refuse.
+- **The program a configured answer command runs, and every file it
+  reads.** The `[session.answers]` commands run under `/bin/sh -c` from the
+  workspace root, with the table's `path` (or `/usr/local/bin:/usr/bin:/bin`),
+  each time the session watcher would get a session moving (see "Workspace
+  answers" in `session-watcher.md`). An agent that can rewrite the program,
+  a directory on that `PATH`, or a file the program decides from can hold
+  its own or another session on a dialog for as long as it likes, or let
+  the watcher move one the workspace meant to hold.
 - **Claude Code's jobs root**, `jobs/` in Claude Code's config directory.
   A Claude Code session is live exactly while its job entry there is present
   and records that session, so an agent that deletes another session's job
@@ -839,8 +945,15 @@ isn't positive is refused at load.
 The command's standard output, and the warning lines below, go where the
 step's own diagnostics go: niwa's standard error for `niwa reap`, the reaps
 other commands run first, and `niwa destroy`; standard output for `niwa
-watch`'s discard, beside its "discarding staged review" lines. It has the trust
-level of a hook the workspace configuration installs.
+watch`'s discard, beside its "discarding staged review" lines. Each line the
+command prints comes out under a label naming the session it ran for, so output
+from a reap that `niwa dispatch` runs first can't be read as the dispatch's own:
+
+```
+niwa: on-reap for session <session id>: closed=1
+```
+
+It has the trust level of a hook the workspace configuration installs.
 
 **Bounds.** Each run gets its timeout, and on timeout the whole process group is
 killed; a run never waits on a pipe a leftover grandchild still holds, so it ends
@@ -861,7 +974,17 @@ the reaps `niwa dispatch`, `niwa create` and `niwa watch` run first. `niwa
 destroy` itself never retries one, and `niwa destroy --workspace` removes the
 mapping store with the workspace, so a run that fails there isn't repeated.
 After ten failed runs niwa drops the mapping
-with a final warning line. A mapping whose stored key fails the pattern gets no
+with a final warning line. The count lives on the mapping. When niwa can't write
+the mapping back (the workspace's `.niwa/sessions` is read-only, full or not
+writable by you), it prints a second warning line and holds the count in
+`~/.niwa/w-<key>/on-reap-failures/<session id>` instead, so the ten runs are
+still counted as long as `~/.niwa` is writable. If the mapping can't be removed
+at the tenth run either, the final line says so, and later reaps run no command
+for that session and only try the removal again. The next mapping write that
+succeeds takes the count back and removes the held file, and so does the on-reap
+step's removal of the mapping. A held count belongs to the mapping it was held
+for: a fresh mapping written later under the same session id, as `niwa resume`
+writes one, starts from its own count and never reads an old one. A mapping whose stored key fails the pattern gets no
 command run and one warning line, and counts as a failed run, as does a run
 skipped for lack of budget. A `niwa watch` review session normally has no
 mapping, so when its discard's run fails there is nothing to keep: the warning

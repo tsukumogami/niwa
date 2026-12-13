@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -11,7 +10,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/config"
@@ -170,37 +168,27 @@ func (g *removalGate) ask(path string, sessionIDs []string) bool {
 	return allowed
 }
 
-// exec runs command once. It returns true when the command exited 0, and
-// otherwise false with the reason the spare line prints.
-//
-// The command runs under sh -c from the workspace root, in its own process
-// group, with stdin at /dev/null. On timeout the whole group is killed.
-// cmd.WaitDelay stops Wait from waiting on a pipe a grandchild still holds.
+// exec runs command once through runConfiguredCommand. It returns true when
+// the command exited 0, and otherwise false with the reason the spare line
+// prints. Stdin is /dev/null, and stdout and stderr share one bounded tail.
 func (g *removalGate) exec(command string, timeout time.Duration, path string, sessionIDs []string) (bool, string) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-
 	output := &tailBuffer{max: maxRemovalGateOutputBytes}
-	cmd := exec.CommandContext(ctx, onReapShell, "-c", command)
-	cmd.Dir = g.workspaceRoot
-	cmd.Env = removalGateEnv(g.cfg.Env, path, g.step, sessionIDs)
-	cmd.Stdout = output
-	cmd.Stderr = output
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error {
-		// The group id is the shell's pid (Setpgid with Pgid 0).
-		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-	}
-	cmd.WaitDelay = onReapWaitDelay
-
-	err := cmd.Run()
+	run := runConfiguredCommand(configuredCommand{
+		Dir:     g.workspaceRoot,
+		Command: command,
+		Env:     removalGateEnv(g.cfg.Env, path, g.step, sessionIDs),
+		Timeout: timeout,
+		Stdout:  output,
+		Stderr:  output,
+	})
+	err := run.Err
 	var exitErr *exec.ExitError
 	switch {
 	case err == nil:
 		return true, ""
-	case ctx.Err() != nil:
+	case run.TimedOut:
 		return false, fmt.Sprintf("before_remove timed out after %s", timeout)
-	case errors.Is(err, exec.ErrWaitDelay):
+	case exitedZeroHoldingPipe(err):
 		// The shell exited 0 and something it started kept a pipe open. The
 		// answer is the exit status, and it was 0: the command finished
 		// deciding before the wait gave up on the pipe, so this is an allow,

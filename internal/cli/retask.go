@@ -348,6 +348,11 @@ func retaskLockCommand(kind string) string {
 type retaskHookRefusal struct {
 	Reason string // the caller's reason word
 	Detail string
+	// Answer marks a refusal the observer's answer gate gave (answers.go):
+	// its decision line names Question and Command, and quotes Detail.
+	Answer   bool
+	Question string
+	Command  string
 }
 
 func (e *retaskHookRefusal) Error() string {

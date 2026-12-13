@@ -124,17 +124,85 @@ func TestRootRecord(t *testing.T) {
 	}
 }
 
+// With no [authority.root], a session niwa watch starts holds the watch
+// default: level strict, no grant, and a source that names it. It can still
+// dispatch, capped by that share.
 func TestRootRecord_Default(t *testing.T) {
-	rec := RootRecord(Policy{BaseLevel: lvl(Supervised), BaseCeiling: ceil(MergePR)})
-	if rec.RootShare == nil || rec.RootShare.Source != RootShareDefault || rec.LevelSource != LayerRootShare {
+	rec := RootRecord(Policy{BaseLevel: lvl(Autonomous), BaseCeiling: ceil(all...)})
+	if rec.RootShare == nil || rec.RootShare.Source != RootShareWatchDefault || rec.LevelSource != LayerRootShare {
 		t.Fatalf("root share %+v from %s", rec.RootShare, rec.LevelSource)
 	}
-	if !reflect.DeepEqual(rec.Grant, []GrantEntry{{Authority: MergePR, Sources: []Source{"root-share:default"}}}) {
-		t.Errorf("grant %v", rec.Grant)
+	if rec.Level != Strict || len(rec.Grant) != 0 || !rec.MayDispatch {
+		t.Errorf("level %s grant %v may dispatch %v, want strict, none, true", rec.Level, rec.Grant, rec.MayDispatch)
+	}
+	if rec.LevelCeiling != Autonomous || !reflect.DeepEqual(rec.GrantCeiling, all) {
+		t.Errorf("ceilings %s %v, want them unchanged", rec.LevelCeiling, rec.GrantCeiling)
 	}
 	rec.DispatchID = "0b1f7c2e-4d5a-4f6b-8c7d-9e0f1a2b3c4d"
-	if text := rec.Text(); !strings.Contains(text, "root share: default root share applied by watch (level supervised, grant merge-pr)\n") {
+	b, err := rec.MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	back := mustParse(t, b)
+	if !reflect.DeepEqual(back.RootShare, rec.RootShare) {
+		t.Errorf("round trip root share %+v, want %+v", back.RootShare, rec.RootShare)
+	}
+	if text := back.Text(); !strings.Contains(text, "root share: watch-default root share applied by watch (level strict, grant none)\n") {
 		t.Errorf("text:\n%s", text)
+	}
+}
+
+func TestWatchRootShare(t *testing.T) {
+	cases := []struct {
+		name       string
+		p          Policy
+		wantSource string
+		wantLevel  Level
+		wantGrant  []Authority
+	}{
+		{"no [authority.root] is the watch default", Policy{BaseLevel: lvl(Autonomous), BaseCeiling: ceil(all...)},
+			RootShareWatchDefault, Strict, []Authority{}},
+		{"nothing declared at all", Policy{}, RootShareWatchDefault, Strict, []Authority{}},
+		{"declared share applies as declared", Policy{BaseLevel: lvl(Autonomous), BaseCeiling: ceil(all...), RootDeclared: true, RootLevel: lvl(Supervised), RootGrant: ceil(CloseIssue)},
+			RootShareWorkspace, Supervised, []Authority{CloseIssue}},
+		{"declared table with no keys takes the ceilings", Policy{BaseLevel: lvl(Supervised), BaseCeiling: ceil(MergePR), RootDeclared: true},
+			RootShareWorkspace, Supervised, []Authority{MergePR}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := WatchRootShare(c.p)
+			if s.Source != c.wantSource || s.Level != c.wantLevel || !reflect.DeepEqual(s.Grant, c.wantGrant) {
+				t.Errorf("got %+v, want source %s level %s grant %v", s, c.wantSource, c.wantLevel, c.wantGrant)
+			}
+		})
+	}
+	// A parentless dispatch keeps the ceilings default.
+	if s := EffectiveRootShare(Policy{BaseCeiling: ceil(all...)}); s.Source != RootShareDefault || !reflect.DeepEqual(s.Grant, all) {
+		t.Errorf("dispatch root share %+v, want the ceilings", s)
+	}
+}
+
+// A child dispatched from a watch-default review can hold none of merge-pr,
+// close-issue or cut-release, and no level wider than strict.
+func TestRootRecord_DefaultCapsChildren(t *testing.T) {
+	p := Policy{BaseLevel: lvl(Autonomous), BaseCeiling: ceil(all...), Roles: map[string][]Authority{"coordinator": all}}
+	parent := RootRecord(p)
+	cap := &DispatcherCap{Level: CapLevel(parent.Level), Held: HeldAuthorities(CurrentGrant(p, parent, nil))}
+	for _, a := range all {
+		resolved, err := Resolve(p, Request{Grants: []Authority{a}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := CapByDispatcher(resolved, Request{Grants: []Authority{a}}, cap); err == nil {
+			t.Errorf("a child asking for %s was not refused", a)
+		}
+	}
+	resolved, err := Resolve(p, Request{Roles: []string{"coordinator"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CapByDispatcher(resolved, Request{Roles: []string{"coordinator"}}, cap); err == nil {
+		t.Error("a child with role coordinator was not refused")
 	}
 }
 
@@ -233,9 +301,23 @@ func TestParseRecord_RootShareSources(t *testing.T) {
 	if !reflect.DeepEqual(r.Grant, []GrantEntry{{Authority: CloseIssue, Sources: []Source{"root-share:default"}}}) {
 		t.Errorf("grant %v", r.Grant)
 	}
+	r = mustParse(t, doc(t, map[string]any{"grant": grantJSON([]string{"close-issue", "root-share:watch-default"})}))
+	if !reflect.DeepEqual(r.Grant, []GrantEntry{{Authority: CloseIssue, Sources: []Source{"root-share:watch-default"}}}) {
+		t.Errorf("watch-default source: grant %v", r.Grant)
+	}
 	r = mustParse(t, doc(t, map[string]any{"grant": grantJSON([]string{"close-issue", "root-share:overlay"})}))
 	if len(r.Grant) != 0 || len(r.UnknownGrant) != 1 {
 		t.Errorf("unknown origin: grant %v unknown %v", r.Grant, r.UnknownGrant)
+	}
+}
+
+// A review recorded under the old ceilings default holds nothing from the
+// root share once the watch default applies.
+func TestCurrentGrant_OldDefaultReview(t *testing.T) {
+	p := Policy{BaseCeiling: ceil(all...)}
+	rec := mustParse(t, doc(t, map[string]any{"grant": grantJSON([]string{"merge-pr", "root-share:default"})}))
+	if got := HeldAuthorities(CurrentGrant(p, rec, nil)); len(got) != 0 {
+		t.Errorf("old default review holds %v, want nothing", got)
 	}
 }
 
@@ -270,5 +352,21 @@ func TestRecordMarshalJSON_NoRootShareKeyOnChild(t *testing.T) {
 	}
 	if _, ok := m["root_share"]; ok {
 		t.Error("a record the root share didn't apply to carries root_share")
+	}
+}
+
+// A child asking for a level wider than strict is refused under the watch
+// default too.
+func TestRootRecord_DefaultCapsChildLevel(t *testing.T) {
+	p := Policy{BaseLevel: lvl(Autonomous), BaseCeiling: ceil(all...)}
+	parent := RootRecord(p)
+	cap := &DispatcherCap{Level: CapLevel(parent.Level), Held: []Authority{}}
+	req := Request{Level: lvl(Supervised)}
+	resolved, err := Resolve(p, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CapByDispatcher(resolved, req, cap); err == nil {
+		t.Error("a child at supervised was not refused under a strict parent")
 	}
 }
