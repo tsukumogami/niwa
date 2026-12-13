@@ -1516,8 +1516,12 @@ func CheckLimits(now time.Time, in LimitInput) (DecisionReason, bool)
 // queued, in flight or owed, gives act-pending; a working class gives
 // running-turn. Then, for a finished or idle session: DueDeferral,
 // CheckLimits, told-full, the 90-day cap (class finished only: leave
-// keep-expired, from st's due_keep_origin; a live session resumed after
-// a finish is never capped), the authority check, the owner ask's
+// keep-expired once !now.Before(origin + KeepMax), from st's
+// due_keep_origin; a live session resumed after a finish is never
+// capped; decide sets due_kept_since and due_keep_origin on the
+// in-memory st before it calls finishPending and DecideDue, so the
+// first finished pass sees its own origin, and a zero origin is never
+// keep-expired here, only in Keep, where it drops), the authority check, the owner ask's
 // failure word and the open re-check, then canAct (would-act when
 // false), then act. finishPending runs its staleness checks, then the
 // cap (class finished only), then canAct, then DueDeferral,
