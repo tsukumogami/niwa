@@ -679,20 +679,41 @@ sessions niwa didn't dispatch count toward no stop.
   a session someone ran into a known stop on purpose, and the class its
   first stop should get. It appends one line to `planted.jsonl`. The session
   needn't have run yet.
+- `niwa observe plant --retire <session> --reason <text>` retires a planted
+  case, for one whose verdict no longer says anything about the watcher: a
+  case planted before a fix to the class it tests, or a dead-process probe
+  that ended a real turn before it was killed, so its first stop isn't the
+  kill. It appends a line of kind `retired` with the reason to
+  `planted.jsonl` and leaves the case's earlier lines as they are. It takes
+  the session's full id or a leading part that names one planted case, and
+  refuses an empty reason, one over 1024 bytes or not UTF-8, a session with
+  no planted case, a part that names more than one and a case already
+  retired, writing nothing. Planting the session again puts the case back.
 - `niwa observe summary` scores the record. It prints the stops, the
   can't-tell and corrected counts with their shares of all stops, each
   planted case with the class it should get and the class its first stop
-  got (or "no stop recorded yet, not judged"), and four conditions, each
-  pass or fail:
+  got (or "no stop recorded yet, not judged"), each retired case with the
+  class it was planted with and the reason it was retired, and four
+  conditions, each pass or fail:
   at least 200 stops; every planted case classed as planted; fewer than
   1 in 100 stops corrected; no more than 1 in 5 stops can't tell. The
   record passes only when all four do. A stop corrected more than once
   counts once. A planted case with no stop recorded is not judged, and it
   fails its condition until it is: the case's stop may not have happened
   yet, its session id may be mistyped, or niwa may not have dispatched the
-  session, whose stops no count includes. `--json` prints the same as one
-  object whose `schema` is `niwa.observe.summary/v1`, each planted case
-  carrying `judged` and `right`.
+  session, whose stops no count includes. A retired case isn't scored: it
+  stays out of the planted condition and is listed apart. `--json` prints
+  the same as one object whose `schema` is `niwa.observe.summary/v1`, each
+  planted case carrying `judged` and `right`, and the retired cases in
+  `retired`, each with `session`, `want`, `got` when its session has a
+  stop, and `reason`.
+
+A planted case is always scored by its session's first stop. A
+dead-process probe whose session ends a turn before it is killed scores
+that turn end, and has to be retired. Planting it earlier doesn't help, as
+the turn end is still its first stop: dispatch a task that keeps the
+session working from its first turn, plant it before the first pass, and
+kill it only after a pass has recorded it working.
 
 Only these commands write the two files; the watcher's pass never opens
 either. They're written and read under the same checks as the day files: a

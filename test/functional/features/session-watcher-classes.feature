@@ -152,3 +152,6 @@ Feature: the session watcher records every stop class, and can't tell for what i
     When session "a6a6a6a6-0000-4000-8000-000000000006" is planted as "finished"
     Then the accuracy summary scores session "a6a6a6a6-0000-4000-8000-000000000006" as planted "finished", not judged
     And the accuracy summary's planted condition fails
+    When the planted case of session "a6a6a6a6-0000-4000-8000-000000000006" is retired because "planted by mistake"
+    Then the accuracy summary lists session "a6a6a6a6-0000-4000-8000-000000000006" as retired because "planted by mistake"
+    And the accuracy summary's planted condition passes
