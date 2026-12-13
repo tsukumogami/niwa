@@ -685,6 +685,14 @@ Bash gets past it.
   each program by absolute path and deny writes to those programs. A
   replaced pre-removal program can approve a removal the workspace's own
   check would refuse.
+- **The program a configured answer command runs, and every file it
+  reads.** The `[session.answers]` commands run under `/bin/sh -c` from the
+  workspace root, with the table's `path` (or `/usr/local/bin:/usr/bin:/bin`),
+  each time the session watcher would get a session moving (see "Workspace
+  answers" in `session-watcher.md`). An agent that can rewrite the program,
+  a directory on that `PATH`, or a file the program decides from can hold
+  its own or another session on a dialog for as long as it likes, or let
+  the watcher move one the workspace meant to hold.
 - **Claude Code's jobs root**, `jobs/` in Claude Code's config directory.
   A Claude Code session is live exactly while its job entry there is present
   and records that session, so an agent that deletes another session's job
