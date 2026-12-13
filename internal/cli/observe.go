@@ -388,6 +388,7 @@ func runObserver(ctx context.Context, home, pathEnv string, log io.Writer) error
 // the watcher's one route to retask.
 func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 	host, _ := os.Hostname()
+	answers := &observerAnswers{}
 	return observe.Config{
 		Home:  home,
 		Host:  host,
@@ -406,6 +407,11 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		// host.
 		Unstick:      observerUnstick,
 		WakeLedgered: observerWakeLedgered,
+		// The workspace's answering commands (answers.go), asked only
+		// about a session the table would get moving.
+		Answers:   answers.decide,
+		PassBegin: answers.begin,
+		PassEnd:   answers.end,
 	}
 }
 

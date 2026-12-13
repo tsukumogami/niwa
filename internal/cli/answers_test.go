@@ -1,0 +1,283 @@
+package cli
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/observe/runner"
+)
+
+// The answer gate's tests run real observer passes over a temporary home and
+// workspace, with a fake runner listing and fixture scripts written under the
+// workspace's .niwa/. Nothing touches the network or this host's own
+// workspaces.
+
+const (
+	answerTestSession = "4b1c0000-1111-4111-8111-111111111111"
+	answerTestCall    = "toolu_01answertest"
+)
+
+// answerFixture is one workspace with one dispatched session stuck on a
+// question dialog that has stood past the dialog wait, with nobody there.
+type answerFixture struct {
+	home, root, inst string
+	now              time.Time
+	facts            observe.SessionFacts
+	w                *observe.Watcher
+	class            observe.Class
+	waitingFor       string
+}
+
+// newAnswerFixture builds the fixture. answers is appended to the workspace
+// configuration as is; "" declares no [session.answers] table.
+func newAnswerFixture(t *testing.T, answers string) *answerFixture {
+	t.Helper()
+	home := t.TempDir()
+	if err := hostdir.EnsureObserverTree(home); err != nil {
+		t.Fatal(err)
+	}
+	f := &answerFixture{
+		home:       home,
+		root:       filepath.Join(home, "ws"),
+		inst:       filepath.Join(home, "ws", "ws-1"),
+		now:        time.Date(2026, 12, 12, 3, 30, 0, 0, time.UTC),
+		class:      observe.ClassQuestionDialog,
+		waitingFor: "input needed",
+		facts: observe.SessionFacts{
+			Mode:               observe.Fact[string]{Value: observe.ModeAuto, OK: true},
+			Wait:               observe.Fact[bool]{OK: true},
+			LastPersonActivity: observe.Fact[time.Time]{OK: true},
+		},
+	}
+	for _, d := range []string{f.inst, filepath.Join(f.root, ".niwa", "answers")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.writeConfig(t, answers)
+	transcript := sessionattach.TranscriptPath(home, f.inst, answerTestSession)
+	if err := os.MkdirAll(filepath.Dir(transcript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"type":"user","message":{"role":"user","content":"go"}}` + "\n" +
+		`{"type":"assistant","message":{"model":"claude-opus-5-5","stop_reason":"tool_use","content":[{"type":"tool_use","id":"` + answerTestCall + `","name":"AskUserQuestion","input":{}}]}}` + "\n"
+	if err := os.WriteFile(transcript, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := observe.Marker{SessionID: answerTestSession, DispatchID: "d-answer-test", WorkspaceRoot: f.root, Instance: f.inst, DispatchedAt: f.now.Add(-time.Hour)}
+	if err := observe.WriteMarker(hostdir.ObserverWatchedDir(home), m); err != nil {
+		t.Fatal(err)
+	}
+	// The dialog has stood past the wait, so niwa's own table says
+	// nobody-there.
+	st := observe.UnstickState{Class: f.class, FirstSeen: f.now.Add(-observe.DialogWait - time.Minute), LastDialog: f.now.Add(-2 * time.Minute), Updated: f.now.Add(-2 * time.Minute), CallID: answerTestCall}
+	if err := observe.WriteUnstickState(home, answerTestSession, st); err != nil {
+		t.Fatal(err)
+	}
+	f.w = observe.NewWatcher(f.config(), "v")
+	return f
+}
+
+// config is the observer's own configuration with a fake listing, a fixed
+// clock and the fixture's facts.
+func (f *answerFixture) config() observe.Config {
+	cfg := observerConfig(f.home, os.Getenv("PATH"), &strings.Builder{})
+	cfg.Reader = listingRunner{runner.Listing{Rows: []runner.Row{{
+		ID: answerTestSession[:8], SessionID: answerTestSession, PID: 4243, Status: "waiting", State: "working", WaitingFor: f.waitingFor,
+	}}}}
+	cfg.Now = func() time.Time { return f.now }
+	cfg.Facts = func(observe.Marker, time.Time) observe.SessionFacts { return f.facts }
+	cfg.FillIn = nil
+	cfg.Unstick = nil
+	return cfg
+}
+
+// writeConfig replaces the workspace configuration.
+func (f *answerFixture) writeConfig(t *testing.T, answers string) {
+	t.Helper()
+	body := "[workspace]\nname = \"ws\"\n\n" + answers
+	if err := os.WriteFile(filepath.Join(f.root, ".niwa", "workspace.toml"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// script writes an executable fixture script under the workspace's
+// .niwa/answers/ and returns the command that runs it, relative to the
+// workspace root.
+func (f *answerFixture) script(t *testing.T, name, body string) string {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(f.root, ".niwa", "answers", name), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return ".niwa/answers/" + name
+}
+
+// pass runs one observer pass and returns its decision line for the session.
+func (f *answerFixture) pass(t *testing.T) map[string]any {
+	t.Helper()
+	if err := f.w.Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	lines := f.decisionLines(t)
+	if len(lines) == 0 {
+		t.Fatal("the pass wrote no decision line")
+	}
+	f.now = f.now.Add(2 * time.Minute)
+	return lines[len(lines)-1]
+}
+
+// decisionLines reads every decision line the record holds for the session.
+func (f *answerFixture) decisionLines(t *testing.T) []map[string]any {
+	t.Helper()
+	files, _ := filepath.Glob(filepath.Join(hostdir.ObserverRecordDir(f.home), "*.jsonl"))
+	var out []map[string]any
+	for _, path := range files {
+		file, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sc := bufio.NewScanner(file)
+		sc.Buffer(make([]byte, 1<<20), 1<<20)
+		for sc.Scan() {
+			var l map[string]any
+			if json.Unmarshal(sc.Bytes(), &l) == nil && l["kind"] == "decision" && l["session"] == answerTestSession {
+				out = append(out, l)
+			}
+		}
+		file.Close()
+	}
+	return out
+}
+
+// state reads the session's kept state.
+func (f *answerFixture) state(t *testing.T) observe.UnstickState {
+	t.Helper()
+	st, err := observe.ReadUnstickState(f.home, answerTestSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+// answerLine is a printf line answering question with word and reason,
+// echoing the fixture's session and call.
+func answerLine(question, word, reason string) string {
+	return fmt.Sprintf(`printf '%%s\n' '{"schema":"niwa.session.answer/v1","question":"%s","session_id":"%s","call_id":"%s","answer":"%s","reason":"%s"}'`+"\n",
+		question, answerTestSession, answerTestCall, word, reason)
+}
+
+// answersTable is a [session.answers.<key>] table running command.
+func answersTable(key, command string, extra ...string) string {
+	return fmt.Sprintf("[session.answers.%s]\ncommand = %q\n%s\n", key, command, strings.Join(extra, "\n"))
+}
+
+// wantLine fails unless line carries every field in want and none of the
+// fields in absent.
+func wantLine(t *testing.T, line map[string]any, want map[string]any, absent ...string) {
+	t.Helper()
+	for k, v := range want {
+		if fmt.Sprint(line[k]) != fmt.Sprint(v) {
+			t.Errorf("%s = %v, want %v (line %v)", k, line[k], v, line)
+		}
+	}
+	for _, k := range absent {
+		if _, ok := line[k]; ok {
+			t.Errorf("the line carries %s: %v", k, line)
+		}
+	}
+}
+
+// TestAnswerGateLeaveStandingPass is step 1's path end to end: a
+// leave_standing command answering leave holds the session with
+// workspace-held, its request and environment are the contract's, and with
+// no table the pass decides as it did before and starts nothing.
+func TestAnswerGateLeaveStandingPass(t *testing.T) {
+	t.Run("leave holds the session", func(t *testing.T) {
+		f := newAnswerFixture(t, "")
+		cmd := f.script(t, "leave.sh", "cat > .niwa/answers/request.json\nenv > .niwa/answers/env.txt\n"+
+			answerLine("leave-standing", "leave", "engine waits on a review"))
+		f.writeConfig(t, answersTable("leave_standing", cmd, `env = ["ANSWER_TEST_PASSED"]`))
+		t.Setenv("ANSWER_TEST_PASSED", "yes")
+		t.Setenv("ANSWER_TEST_HIDDEN", "no")
+
+		line := f.pass(t)
+		wantLine(t, line, map[string]any{
+			"decision": "leave", "reason": "workspace-held", "question": "leave-standing",
+			"command": cmd, "detail": "engine waits on a review", "answers": "[leave-standing=leave]",
+			"class": string(observe.ClassQuestionDialog), "attempts": 0,
+		})
+
+		data, err := os.ReadFile(filepath.Join(f.root, ".niwa", "answers", "request.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var req map[string]any
+		if err := json.Unmarshal(data, &req); err != nil {
+			t.Fatalf("the request isn't one JSON document: %s", data)
+		}
+		dialog, _ := req["dialog"].(map[string]any)
+		if req["schema"] != "niwa.session.question/v1" || req["question"] != "leave-standing" || req["session_id"] != answerTestSession ||
+			req["dispatch_id"] != "d-answer-test" || req["workspace_root"] != f.root || req["instance"] != f.inst ||
+			dialog["kind"] != "question" || dialog["call_id"] != answerTestCall || req["hold"] != nil {
+			t.Fatalf("request = %s", data)
+		}
+
+		env, err := os.ReadFile(filepath.Join(f.root, ".niwa", "answers", "env.txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		for _, l := range strings.Split(strings.TrimSpace(string(env)), "\n") {
+			k, v, _ := strings.Cut(l, "=")
+			got[k] = v
+		}
+		// The shell adds PWD (and some shells SHLVL and _) to what it was
+		// given; everything else must be the contract's.
+		for _, shellOwn := range []string{"PWD", "SHLVL", "_", "OLDPWD"} {
+			delete(got, shellOwn)
+		}
+		want := map[string]string{
+			"PATH": "/usr/local/bin:/usr/bin:/bin", "NIWA_ANSWER_CONTRACT": "1", "NIWA_QUESTION": "leave-standing",
+			"NIWA_SESSION_ID": answerTestSession, "NIWA_DISPATCH_ID": "d-answer-test", "ANSWER_TEST_PASSED": "yes",
+		}
+		home := got["HOME"]
+		delete(got, "HOME")
+		if home == "" {
+			t.Errorf("the command got no HOME")
+		}
+		if fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Errorf("environment = %v, want %v and HOME", got, want)
+		}
+		if st := f.state(t); st.AnswerHold == nil || st.AnswerHold.Reason != "engine waits on a review" || st.AnswerHold.CallID != answerTestCall {
+			t.Errorf("kept hold = %+v", st.AnswerHold)
+		}
+	})
+
+	t.Run("no table decides as before and starts nothing", func(t *testing.T) {
+		f := newAnswerFixture(t, "")
+		before := configuredCommandStarts.Load()
+		line := f.pass(t)
+		wantLine(t, line, map[string]any{"decision": "would-act", "reason": "nobody-there"}, "question", "command", "detail", "answers")
+		if n := configuredCommandStarts.Load() - before; n != 0 {
+			t.Fatalf("%d commands started with no [session.answers] table", n)
+		}
+	})
+
+	t.Run("go carries on", func(t *testing.T) {
+		f := newAnswerFixture(t, "")
+		cmd := f.script(t, "go.sh", answerLine("leave-standing", "go", ""))
+		f.writeConfig(t, answersTable("leave_standing", cmd))
+		line := f.pass(t)
+		wantLine(t, line, map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[leave-standing=go]"}, "question", "command", "detail")
+	})
+}

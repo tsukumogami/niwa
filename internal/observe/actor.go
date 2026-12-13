@@ -30,6 +30,7 @@ import (
 // records it with the wake.
 type UnstickRequest struct {
 	Class      Class
+	CallID     string
 	Finish     bool
 	StoppedAt  time.Time
 	TurnID     string
@@ -406,6 +407,7 @@ func (w *Watcher) settleAct(o actOutcome, now time.Time) (line DecisionLine, led
 		// The dialog the act was for went with the stop: a dialog the session
 		// stands on later is a new one and waits its own time.
 		st.Class, st.FirstSeen = "", time.Time{}
+		st.clearAnswers()
 	}
 	switch {
 	case delivered || res.Sent:

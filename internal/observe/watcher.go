@@ -124,6 +124,21 @@ type Config struct {
 	// off on the host when no entry is found. Package cli supplies it. Nil
 	// reads as a ledger that can't be read.
 	WakeLedgered func(m Marker, from, to time.Time) (found, ok bool)
+	// Answers is the answer gate: it asks the commands m's workspace
+	// configures under [session.answers] about a session standing on d, with
+	// its kept state st, and returns its verdict (answers.go). The pass calls
+	// it only when the table's result is act or would-act with
+	// nobody-there, so it can only turn an act into a leave. It never writes
+	// the state; the pass applies the verdict's hold changes to the state it
+	// writes anyway. Package cli supplies it. Nil asks nothing.
+	Answers func(m Marker, d Dialog, st UnstickState, now time.Time) AnswerVerdict
+	// PassBegin and PassEnd bracket every pass's decisions, so the answer
+	// gate can reset its per-pass budget and configuration cache. PassBegin
+	// returns the sessions whose asks the last pass skipped for want of
+	// time; the pass decides them first, in that order. Nil for either does
+	// nothing.
+	PassBegin func(now time.Time) []string
+	PassEnd   func()
 }
 
 // TreeQuery names one session whose reading a pass needs, the instance it ran
@@ -306,6 +321,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	}
 	snaps := make([]Snapshot, len(markers))
 	questions := make([]bool, len(markers))
+	callIDs := make([]string, len(markers))
 	var queries []TreeQuery
 	// The sizes the next pass compares with: each still-watched session's
 	// size from the last recorded pass, replaced by the size this pass read.
@@ -343,7 +359,9 @@ func (w *Watcher) Pass(ctx context.Context) error {
 					snaps[i].Relaunched = w.readRelaunch(m, path, prev)
 				}
 				if NeedsPending(rows) {
-					snaps[i].Pending, questions[i] = w.readPending(m, path, err)
+					snaps[i].Pending, questions[i], callIDs[i] = w.readPending(m, path, err)
+				} else if w.cfg.Answers != nil && waitsOnQuestion(rows) {
+					callIDs[i] = readQuestionCall(path, err)
 				}
 			}
 		}
@@ -442,10 +460,18 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	// The host's act history is read once a pass, and only when a session
 	// stands on a dialog or is owed a wake.
 	var host *hostHistory
-	for i, m := range markers {
+	var first []string
+	if w.cfg.PassBegin != nil {
+		first = w.cfg.PassBegin(now)
+	}
+	if w.cfg.PassEnd != nil {
+		defer w.cfg.PassEnd()
+	}
+	for _, i := range decideOrder(markers, first) {
+		m := markers[i]
 		r := next[m.SessionID]
 		endedFree := r.Class.State() == StateIdle && !r.WaitingOnPerson
-		for _, d := range w.decide(m, r.Class, endedFree, questions[i], &host, canAct, now) {
+		for _, d := range w.decide(m, r.Class, endedFree, questions[i], callIDs[i], &host, canAct, now) {
 			values = append(values, d)
 		}
 	}
@@ -505,7 +531,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 // pass read. canAct says the host is armed and has an acting function; only
 // then is the table's last row act, which starts the act and writes no line
 // until its outcome is drained.
-func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, host **hostHistory, canAct bool, now time.Time) []DecisionLine {
+func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID string, host **hostHistory, canAct bool, now time.Time) []DecisionLine {
 	if w.actor.holds(m.SessionID) || class == ClassCantTell {
 		return nil
 	}
@@ -540,14 +566,26 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, host *
 		}
 		return lines
 	}
-	st = st.onDialog(class, now)
+	st = st.onDialog(class, callID, now)
 	in := w.decideInput(m, class, question, w.hostFor(host), canAct, now)
 	st.resetAttemptsOnActivity(in.Facts.LastPersonActivity)
 	in.StateOK, in.FirstSeen = true, st.FirstSeen
 	in.Attempts, in.Wakes, in.InFlight = st.Attempts, st.Wakes, st.InFlight
 	decision, reason := Decide(in)
+	// The answer gate is asked only about a session the table would get
+	// moving, and can only turn that into a leave.
+	var verdict AnswerVerdict
+	asked := false
+	if (decision == DecisionAct || decision == DecisionWouldAct) && reason == WhyNobodyThere && w.cfg.Answers != nil {
+		verdict = w.cfg.Answers(m, DialogFor(class, st.CallID, st.FirstSeen), st, now)
+		asked = true
+		st.applyAnswer(verdict)
+		if verdict.Leave {
+			decision, reason = refusalDecision(verdict.Reason), verdict.Reason
+		}
+	}
 	if decision == DecisionAct {
-		if w.startAct(m, UnstickRequest{Class: class}, &st, *host, now) {
+		if w.startAct(m, UnstickRequest{Class: class, CallID: st.CallID}, &st, *host, now) {
 			return lines
 		}
 		// The act couldn't be recorded as begun, so it doesn't start.
@@ -555,7 +593,7 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, host *
 	} else {
 		w.writeState(m, st)
 	}
-	return append(lines, DecisionLine{
+	line := DecisionLine{
 		T:        now,
 		Kind:     kindDecision,
 		Session:  m.SessionID,
@@ -563,7 +601,36 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, host *
 		Decision: decision,
 		Reason:   reason,
 		Attempts: st.Attempts,
-	})
+	}
+	if asked {
+		line.Answers = verdict.Answers
+		if verdict.Leave && reason == verdict.Reason {
+			line.Question, line.Command, line.Detail = verdict.Question, verdict.Command, verdict.Detail
+		}
+	}
+	return append(lines, line)
+}
+
+// decideOrder is the order a pass decides its markers in: the sessions first
+// names, in its order, then the rest in marker order.
+func decideOrder(markers []Marker, first []string) []int {
+	order := make([]int, 0, len(markers))
+	taken := make([]bool, len(markers))
+	for _, id := range first {
+		for i, m := range markers {
+			if !taken[i] && m.SessionID == id {
+				order = append(order, i)
+				taken[i] = true
+				break
+			}
+		}
+	}
+	for i := range markers {
+		if !taken[i] {
+			order = append(order, i)
+		}
+	}
+	return order
 }
 
 // decideInput is the table's input for m's session from everything but its
@@ -918,14 +985,17 @@ func IsQuestionTool(name string) bool { return questionTools[name] }
 // holds a tool call with no result yet, and whether one of those calls is a
 // question tool. A path refused (pathErr), a transcript that can't be read,
 // and one whose last turn starts before the part read are unreadable.
-func (w *Watcher) readPending(m Marker, path string, pathErr error) (Pending, bool) {
+//
+// callID is the dialog's call: a question tool's call when one is pending,
+// otherwise the first pending call, "" when none is or they couldn't be read.
+func (w *Watcher) readPending(m Marker, path string, pathErr error) (Pending, bool, string) {
 	if pathErr != nil {
-		return PendingUnreadable, false
+		return PendingUnreadable, false, ""
 	}
 	calls, err := sources.ReadPendingCalls(path)
 	if err != nil {
 		w.reportOnce(fmt.Sprintf("the pending tool calls of session %s couldn't be read: %v", m.SessionID, err))
-		return PendingUnreadable, false
+		return PendingUnreadable, false, ""
 	}
 	question := false
 	for _, c := range calls {
@@ -934,9 +1004,38 @@ func (w *Watcher) readPending(m Marker, path string, pathErr error) (Pending, bo
 		}
 	}
 	if len(calls) > 0 {
-		return PendingYes, question
+		return PendingYes, question, dialogCall(calls)
 	}
-	return PendingNo, false
+	return PendingNo, false, ""
+}
+
+// dialogCall is the call a dialog stands on: the first pending question
+// tool's call, otherwise the first pending call.
+func dialogCall(calls []sources.PendingCall) string {
+	for _, c := range calls {
+		if questionTools[c.Name] {
+			return c.ID
+		}
+	}
+	if len(calls) > 0 {
+		return calls[0].ID
+	}
+	return ""
+}
+
+// readQuestionCall reads the call a session on a question dialog stands on,
+// for the answer gate's request only: nothing classifies from it, and a
+// transcript that can't be read gives "" without a report, since the dialog
+// is then known by its class and first-seen time, as it was before.
+func readQuestionCall(path string, pathErr error) string {
+	if pathErr != nil {
+		return ""
+	}
+	calls, err := sources.ReadPendingCalls(path)
+	if err != nil {
+		return ""
+	}
+	return dialogCall(calls)
 }
 
 // reportFault writes msg to the log the first time the watcher sees a fault
