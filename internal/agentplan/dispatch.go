@@ -461,6 +461,9 @@ var launchSpecs = map[agent.Agent]LaunchSpec{
 		},
 		KnownModels: []string{"fable", "opus", "sonnet", "haiku"},
 		Records: SessionRecords{
+			// Claude Code keeps its jobs under $CLAUDE_CONFIG_DIR/jobs when
+			// the variable is set, and ~/.claude/jobs otherwise.
+			HomeEnv:  "CLAUDE_CONFIG_DIR",
 			HomePath: []string{".claude", "jobs"},
 			Depth:    1,
 			FileName: "state.json",
