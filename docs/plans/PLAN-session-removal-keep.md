@@ -23,6 +23,9 @@ is kept by an ordinary hold that names its reason, carries a date to look
 again and shows in the preview, the pass and the cleanups. The facts are read
 in one place and only the hold check decides from them.
 
+Steps 1 to 4 ship in the pull request that adds this plan. Step 5 ships in
+niwa#845, once niwa#549's marked removal is on main.
+
 ## Decomposition Strategy
 
 Walking skeleton. Step 1 crosses every integration the design adds on one
@@ -136,6 +139,8 @@ Confirmed against the code before building: `removal.Evaluate` has exactly two n
 
 ### Step 5: The four stopped Claude units are judged as the PRD evidence describes
 
+This step ships in niwa#845, not in the pull request that ships steps 1 to 4.
+
 **Goal**: Once niwa#549's marked removal is on main, a stopped Claude unit carrying a valid retire mark is judged by the rule past its liveness, so this plan's hold check is what keeps a marked unit whose session is in use. Four such units, one interactive, one waiting, one recently typed in and one with no facts, give three keeps and one removal, the same in the preview, the pass and niwa#549's listing. Nothing in this step changes the keep rule; it checks that niwa#549's path reaches it.
 
 <!-- decision:start id="step5-fact-order" status="confirmed" -->
@@ -176,5 +181,6 @@ Confirmed against the code before building: `removal.Evaluate` has exactly two n
 
 ## Implementation Sequence
 
-The steps run in order, each on the one before. Step 5 also waits on
-niwa#549's marked removal reaching main.
+The steps run in order, each on the one before. Steps 1 to 4 merge
+together. Step 5 waits on niwa#549's marked removal reaching main and ships
+on its own in niwa#845.
