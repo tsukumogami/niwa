@@ -52,6 +52,9 @@ const (
 
 	// KindWatchScheduleStatus is the result of niwa watch schedule status.
 	KindWatchScheduleStatus = "niwa.watch.schedule.status/v1"
+
+	// KindWatchStaged is the result of niwa watch staged.
+	KindWatchStaged = "niwa.watch.staged/v1"
 )
 
 // Kinds returns every kind the package defines, reserved ones included, in
@@ -74,6 +77,7 @@ func Kinds() []string {
 		KindWorkspaceMake,
 		KindWorkspaceRetry,
 		KindWatchScheduleStatus,
+		KindWatchStaged,
 	}
 }
 
@@ -274,6 +278,26 @@ type WatchScheduleOrphan struct {
 type WatchScheduleUnreadable struct {
 	Key   string `json:"key"`
 	Error string `json:"error"`
+}
+
+// WatchStaged is the niwa.watch.staged/v1 document: the workspace's staged
+// reviews in priority order. Sessions is present, empty when nothing is
+// staged.
+type WatchStaged struct {
+	Schema   string               `json:"schema"`
+	Sessions []WatchStagedSession `json:"sessions"`
+}
+
+// WatchStagedSession is one staged review: the six columns the text form
+// prints, field for field. Request, Handle and Reason are display text that
+// passed the pass's sanitizer; a reader must not treat them as trusted.
+type WatchStagedSession struct {
+	Source  string `json:"source"`
+	Request string `json:"request"`
+	Handle  string `json:"handle"`
+	State   string `json:"state"`
+	Reason  string `json:"reason"`
+	Open    string `json:"open"`
 }
 
 // Encode writes doc as one JSON object followed by one newline. HTML escaping

@@ -196,6 +196,47 @@ part.
 When you no longer need a review, dismiss its session in `claude agents` or
 with `claude rm <short id>`. The next pass cleans up after it.
 
+## Listing staged reviews
+
+`niwa watch staged` lists the workspace's staged reviews, the one to look
+at first on top:
+
+```
+$ niwa watch staged
+SOURCE  REQUEST          HANDLE                 STATE  REASON                              OPEN
+github  acme/widgets#42  watch_acme_widgets_42  fresh  ready, opened 2026-12-02T09:00:00Z  niwa watch open watch_acme_widgets_42
+github  acme/widgets#45  watch_acme_widgets_45  stale  ready, opened 2026-12-03T14:10:00Z  niwa watch open watch_acme_widgets_45
+github  acme/api#7       watch_acme_api_7       fresh  draft, opened 2026-12-01T08:00:00Z  niwa watch open watch_acme_api_7
+```
+
+Ready pull requests come before drafts. Within each group the one that has
+waited longest comes first, by when the pull request was opened rather than
+when watch noticed it, then by repository and number. A pull request's
+title, body and labels are never read, so nothing its author writes can move
+it up the list. Each pass refreshes the draft flag and open time from its
+poll, so a pull request that leaves draft moves into the ready group on the
+next pass.
+
+The state is what the last pass found when it checked the review:
+
+- `fresh`: still open, still requesting your review, and its head hasn't
+  been force-pushed off the reviewed commit.
+- `stale`: no longer worth reviewing, kept because its session is still
+  listed. Dismiss the session and the next pass discards it.
+- `halted`: its continuation halted. Dismiss the session and a later pass
+  stages a fresh review.
+
+A review staged before niwa recorded these details lists as source `github`,
+last among the ready reviews with `opened unknown`, and as `halted` if its
+continuation halted or `fresh` otherwise. The next pass fills them in.
+
+The list reads only the staged records in `.niwa/watch/`: it makes no
+network call, needs no GitHub token and no installed schedule, and takes no
+lock, so it works offline and while a pass is running. With nothing staged
+it prints `nothing staged`. `--json` prints the same rows as one
+`niwa.watch.staged/v1` document; see
+[program results](program-results.md#niwawatchstagedv1).
+
 ## Containment: watch_sandbox
 
 `watch_sandbox` in `[global]` is the one containment switch. It decides
@@ -329,7 +370,10 @@ it checks each staged record:
 - **Another niwa command holds its instance's lock.** A resume, destroy or
   reap is acting on it. It's kept this pass, and the next pass asks again.
 
-A live, fresh review is left alone. Watch never discards a review whose
+A live, fresh review is kept as it is. Every review the pass keeps after
+checking it gets the state it found (`fresh`, `stale` or `halted`) and the
+pull request's current draft flag and open time written to its record, for
+[`niwa watch staged`](#listing-staged-reviews). Watch never discards a review whose
 session is still listed, so a pass never stages a second review beside one
 you can still open.
 

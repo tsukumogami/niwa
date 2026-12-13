@@ -1,0 +1,49 @@
+Feature: staging controls for niwa watch
+  A watch pass records each staged review's source, draft flag, open time
+  and state on its staged record, and niwa watch staged lists the records
+  in priority order without a network call: ready before draft, oldest
+  first, then by repository and number.
+
+  Runs offline: GitHub is a local fake, the pull requests' heads come from
+  the local git server's bare repository, and Claude Code is a fake that
+  records a running job per launch.
+
+  @critical
+  Scenario: a pass stages a ready and a draft PR and niwa watch staged lists the ready one first
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "acme/widget" exists with a commit
+    And a config repo "ws" exists with body:
+      """
+      [workspace]
+      name = "ws"
+
+      [repos.widget]
+      url = "{repo:acme/widget}"
+      """
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    Given the niwa machine config global table contains:
+      """
+      watch_sandbox = "off"
+      """
+    And a fake claude for dispatch that mints a new session per launch
+    And a fake GitHub requests my review on "acme/widget" PRs:
+      | number | created_at           | draft |
+      | 1      | 2026-12-01T09:00:00Z | true  |
+      | 2      | 2026-12-02T09:00:00Z | false |
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    And the output contains "staged review for acme/widget#1"
+    And the output contains "staged review for acme/widget#2"
+    When I run "niwa watch staged" from the workspace root
+    Then the exit code is 0
+    And the output contains "github"
+    And the output lists "acme/widget#2" before "acme/widget#1"
+    And the output contains "ready, opened 2026-12-02T09:00:00Z"
+    And the output contains "draft, opened 2026-12-01T09:00:00Z"
+    And the output contains "niwa watch open "
+    When I run "niwa watch staged --json" from the workspace root
+    Then the exit code is 0
+    And the output is one JSON document of kind "niwa.watch.staged/v1"
+    And the staged JSON lists "acme/widget#2" then "acme/widget#1"

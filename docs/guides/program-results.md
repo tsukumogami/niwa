@@ -159,7 +159,8 @@ Each kind carries its own version, so a change to one never moves another.
 | `niwa.workspace.make/v1` | `niwa workspace make --json`, as the stream's last line |
 | `niwa.workspace.retry/v1` | `niwa workspace retry --json`, as the stream's last line |
 | `niwa.watch.schedule.status/v1` | `niwa watch schedule status --json` |
-| `niwa.refusal/v1` | Every command above but `niwa watch schedule status`, when it refuses |
+| `niwa.watch.staged/v1` | `niwa watch staged --json` |
+| `niwa.refusal/v1` | Every command above but `niwa watch schedule status` and `niwa watch staged`, when it refuses |
 
 ### The session object
 
@@ -827,6 +828,39 @@ passed through the same sanitizer as error lines, so a record edited by hand
 can't put a control character on the page. Status prints no refusal
 document: an id outside the charset is an error line on standard error and
 exit 1.
+
+### niwa.watch.staged/v1
+
+| Field | Value |
+|---|---|
+| `schema` | `niwa.watch.staged/v1` |
+| `sessions` | One row per staged review in the workspace, in priority order; present, and empty when nothing is staged |
+
+Each row of `sessions` holds the six columns the text form prints, in the
+same order and with the same values:
+
+| Field | Value |
+|---|---|
+| `source` | Where the review came from: `github` for now. A record written before niwa recorded the source reads as `github` |
+| `request` | The request, `owner/repo#number` for `github` |
+| `handle` | The staged review's handle |
+| `state` | What the last watch pass found: `fresh` (still requested, head not force-pushed away), `stale` (no longer worth reviewing, kept because its session is live) or `halted` (its continuation halted). A record no pass has written a state to yet reads as `halted` when its continuation is halted and `fresh` otherwise |
+| `reason` | `ready` or `draft`, then `, opened ` and when the pull request was opened, RFC 3339 in UTC, or `, opened unknown` when the record doesn't say |
+| `open` | The command that opens it: `niwa watch open <handle>` |
+
+The order is ready before draft, then oldest first by when the request was
+opened, with an unknown open time last within its group, then by repository
+(case-insensitive) and number, then by handle. The draft flag and open time
+are what the last pass's poll said, so a pull request that left draft moves
+up after the next pass. A pull request's title, body and labels are never
+read, so they can't move a row.
+
+The list reads the staged records only: no network, no token, no lock, and
+no schedule needed. `request`, `handle` and `reason` are display text passed
+through the same sanitizer as the pass's lines; don't treat them as trusted.
+The list prints no refusal document: outside a workspace it prints an error
+line on standard error and exits 1, and with nothing staged it prints an
+empty `sessions` (or `nothing staged` without `--json`) and exits 0.
 
 ### niwa.refusal/v1
 
