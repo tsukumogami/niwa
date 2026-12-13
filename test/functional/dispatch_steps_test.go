@@ -166,6 +166,10 @@ case "$1" in
       live=''
       [ -f "$d/running" ] && live=',"pid":4242,"status":"busy"'
       [ -f "$d/waiting-for" ] && live=',"pid":4243,"status":"waiting","waitingFor":"'"$(cat "$d/waiting-for")"'"'
+      # The row's working directory, as Claude Code lists it, from the job's
+      # state; the alert scenarios read it for the label and the transcript.
+      wd=$(sed -n 's/.*"cwd":"\([^"]*\)".*/\1/p' "$st")
+      [ -n "$wd" ] && live="$live"',"cwd":"'"$wd"'"'
       printf '%%s{"id":"%%s","sessionId":"%%s","kind":"background","state":"done"%%s}' "$sep" "$id" "$sid" "$live"
       sep=','
     done

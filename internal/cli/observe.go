@@ -449,6 +449,9 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		AnswersActive: answers.active,
 		PassBegin:     answers.begin,
 		PassEnd:       answers.end,
+		// The alert sender (observe_alert.go). It reads the route at each
+		// send; with no route the watcher never calls it.
+		Send: observerSend(home),
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/lineage"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -47,9 +48,14 @@ order ("binding" in the answer says which):
   records   before dispatch has recorded the session id, and only while its
             capture is under way, the agent's own session records, with this
             session the only one claiming the instance
+  resumed   a session the agent resumed under a new id: the one session
+            record under the user's home naming this id as its resume id
+            was started in the instance, and its own id has a session
+            mapping dispatch wrote naming this instance
 
 A worker's binding moves from records to lineage to mapping as dispatch
-goes on, so a gate decides on the state and the grant, never on which
+goes on, and to resumed if the agent resumes it under a new id,
+so a gate decides on the state and the grant, never on which
 binding it reads. The answer's state is one of:
 
   bound            the dispatch's own session; the grant and points apply
@@ -241,7 +247,78 @@ func bindBeforeMapping(sessionID string, found workspace.FoundInstance, points [
 	if capturePending && boundByRecords(sessionID, found, pending) {
 		return bindToRecord(authority.BindingRecords, pending.DispatchID, found, points)
 	}
+	if dispatchID, ok := resumedDispatch(sessionID, found); ok {
+		return bindToRecord(authority.BindingResumed, dispatchID, found, points)
+	}
 	return notDispatched(authority.ReasonNoMapping, found, points)
+}
+
+// resumedDispatch is the dispatch of the session sessionID resumes, when
+// the agent's own record ties the two. An agent that resumes a session under
+// a new id keeps the id it started under in its record and names the new one
+// beside it (SessionRecords.ResumeIDPath), so the dispatched session's
+// mapping, keyed by the first id, is out of reach of a lookup by the new one.
+//
+// The tie holds only when all of these do:
+//
+//   - exactly one record in the agent's record root, under the home the user
+//     database names (callerRecordsRoot: never $HOME or the agent's
+//     relocation variable), names sessionID as its resume id. A record is
+//     read only as readSessionRecordDoc allows: a real directory, a regular
+//     file opened without following a symlink, owned by the current user,
+//     no larger than maxCallerRecordBytes. Two records naming it identify
+//     nobody;
+//   - that record's own id is a different, valid session id, and its working
+//     directory is at or under the instance;
+//   - that id's dispatch-written session mapping names the instance.
+//
+// The dispatch is the mapping's, and bindToRecord still requires the
+// instance's record to name it. A bare session id with no record behind it
+// ties to nothing. Any read that fails ties to nothing.
+func resumedDispatch(sessionID string, found workspace.FoundInstance) (string, bool) {
+	original := ""
+	for _, ag := range agent.All() {
+		spec, ok := dispatchLaunchSpec(ag)
+		if !ok {
+			continue
+		}
+		r := spec.Records
+		if len(r.ResumeIDPath) == 0 || r.FileName == "" {
+			continue
+		}
+		root := callerRecordsRoot(r)
+		if root == "" {
+			continue
+		}
+		dirs, err := descend(root, r.Depth)
+		if err != nil {
+			return "", false
+		}
+		for _, dir := range dirs {
+			doc, ok := readSessionRecordDoc(dir, r)
+			if !ok || stringAt(doc, r.ResumeIDPath) != sessionID {
+				continue
+			}
+			if original != "" {
+				return "", false
+			}
+			id := stringAt(doc, r.IDPath)
+			cwd := stringAt(doc, r.CwdPath)
+			if id == sessionID || !workspace.ValidSessionID(id) || cwd == "" || !filepath.IsAbs(cwd) ||
+				!removal.PathWithin(normalizePath(cwd), found.Instance) {
+				return "", false
+			}
+			original = id
+		}
+	}
+	if original == "" {
+		return "", false
+	}
+	m, err := authorityReadSessionMapping(found.WorkspaceRoot, original)
+	if err != nil || m.Origin != workspace.MappingOriginDispatch || !mappingNamesInstance(m, found.Instance) {
+		return "", false
+	}
+	return m.DispatchID, true
 }
 
 // notDispatched answers for a session that isn't its instance's dispatched

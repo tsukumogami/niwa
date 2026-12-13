@@ -44,11 +44,13 @@ func isMarkerName(name string) bool {
 	return !strings.HasPrefix(name, ".") && strings.HasSuffix(name, markerSuffix)
 }
 
-// HasMarkers reports whether watchedDir holds a marker. It counts names only,
-// so a marker the watcher can't use still counts: the watcher and the
-// command-side check use this same test, and they never disagree about
-// whether a watcher is needed. A missing directory, or a path that isn't a
-// directory, holds none. It stops at the first marker it finds.
+// HasMarkers reports whether watchedDir holds a marker or the alert route
+// (hostdir.AlertRouteName), each a reason for a watcher to run. It counts
+// names only, so a marker the watcher can't use, or a route file it won't
+// trust, still counts: the watcher and the command-side check use this same
+// test, and they never disagree about whether a watcher is needed. A missing
+// directory, or a path that isn't a directory, holds none. It stops at the
+// first name it counts, in the one directory read it always made.
 func HasMarkers(watchedDir string) (bool, error) {
 	f, err := os.OpenFile(watchedDir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
@@ -61,7 +63,7 @@ func HasMarkers(watchedDir string) (bool, error) {
 	for {
 		names, err := f.Readdirnames(64)
 		for _, n := range names {
-			if isMarkerName(n) {
+			if isMarkerName(n) || n == hostdir.AlertRouteName {
 				return true, nil
 			}
 		}

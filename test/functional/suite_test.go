@@ -628,6 +628,7 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	registerDispatchSteps(ctx)
 	registerObserveSteps(ctx)
 	registerObserveFinishedSteps(ctx)
+	registerObserveAlertSteps(ctx)
 	registerObserveRestartSteps(ctx)
 	registerObserveClassesSteps(ctx)
 	registerObserveDecisionSteps(ctx)
