@@ -318,7 +318,13 @@ the existing hold check. Rendering code learns the two new check fields.
   session was read.
 - `internal/cli/pass_act.go`: `takeUnit` calls `unitSessionFacts` when
   building the unit. When it returns false, the unit counts as not reached
-  and stays in place. `Policy.Now` is set once per pass.
+  and stays in place, in an acting pass as in the preview. `Policy.Now` is
+  set once per pass, the backstop's included. After the gate, the re-read
+  before removal (`actReap`) reads the facts again through
+  `removal.SessionKeeps`: a mode or wait record set, or a person's turn,
+  since the rule's read keeps the unit, and so does a read that doesn't
+  finish. Reading the stores once per pass rather than per unit is
+  niwa#852.
 - `internal/cli/rollback_rule.go`: `keptByRule` calls `unitSessionFacts` the
   same way and sets `Policy.Now` once. When the builder returns false, it
   keeps the unit with the reason "its sessions' facts could not be read". It

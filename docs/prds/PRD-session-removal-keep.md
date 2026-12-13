@@ -15,8 +15,6 @@ goals: |
   and listing with its reason and a date when niwa looks again, a real pass
   agrees with the preview, and a session with no recorded mode is not kept for
   its mode. Keeps are still decided in one place.
-absorbed:
-  - docs/briefs/BRIEF-session-removal-keep.md
 ---
 
 # PRD: removal keeps a session in use or waiting on purpose
@@ -25,9 +23,7 @@ absorbed:
 
 In Progress
 
-Absorbed [BRIEF-session-removal-keep](docs/briefs/BRIEF-session-removal-keep.md); carried in Absorbed Brief.
-
-## Absorbed Brief
+## Background
 
 **Why this exists.** niwa now records, for each dispatched session, whether a
 person or the session chose interactive mode, whether it waits on a person,

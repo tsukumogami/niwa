@@ -814,8 +814,8 @@ Each check:
 | `check` | The check that keeps the unit: `liveness`, `hold`, `records`, `repository`, `outside` or `named files` |
 | `paths` | The paths it names, relative to the instance; `job:` starts a path in the unit's job directory |
 | `evidence` | What it saw, as human text. Show it to a person; never parse it |
-| `review` | When a person should look at the keep again (RFC 3339, UTC). Left out when the keep has no date |
-| `due` | `true` once `review` has passed, or when the keep has no date niwa can trust; `false` otherwise. A due keep still keeps |
+| `review` | When a person should look at the keep again (RFC 3339, UTC). Only a hold check from a session's facts can have one; left out when the keep has no date |
+| `due` | For a hold check from a session's facts: `true` once `review` has passed, or when the keep has no date niwa can trust. `false` otherwise, and always `false` on every other check, liveness and the repository checks included. A due keep still keeps |
 
 A `hold` check comes from the dispatch-retain marker or from a session mapped
 to the unit. A session whose mode is `interactive`, set by dispatch, a person

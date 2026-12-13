@@ -393,6 +393,11 @@ check carries `"due": true` (see
 niwa: kept test-ws-7: hold check: held by session 0a000000-0000-4000-8000-00000000000a: waiting on a person: "needs the release token"; look again 2026-12-26T12:00:00Z, due
 ```
 
+Only a hold check from a session's facts has a look-again date or can be
+due. Every other check, liveness and the repository checks among them,
+carries `"due": false` and no `review` in the JSON, and its text line has
+no look-again part.
+
 A due keep still keeps. Nothing
 is removed until the fact that keeps it goes away. A keep whose recorded
 time niwa can't trust, because it's missing or more than five minutes in the
