@@ -376,11 +376,11 @@ func checkLaunchRecord(r LaunchRecordState) (Check, bool) {
 	case !r.Checked:
 		return Check{Evidence: "the launch record was not looked up"}, true
 	case r.Unreadable != "":
-		var paths []string
-		if r.Path != "" {
-			paths = []string{r.Path}
+		// The kept line names the record, so the person can find it.
+		if r.Path == "" {
+			return Check{Evidence: "launch record could not be read: " + r.Unreadable}, true
 		}
-		return Check{Paths: paths, Evidence: "launch record could not be read: " + r.Unreadable}, true
+		return Check{Paths: []string{r.Path}, Evidence: "launch record " + r.Path + " could not be read: " + r.Unreadable}, true
 	case !r.Present:
 		return Check{Evidence: EvidenceNoLaunchRecord}, true
 	}

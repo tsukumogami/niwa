@@ -44,7 +44,7 @@ func TestEvaluateMarkedUnitLaunchRecord(t *testing.T) {
 		{name: "marked with no record", marked: true, rec: LaunchRecordState{Checked: true}, wantKeep: true, evidence: EvidenceNoLaunchRecord},
 		{name: "marked, record not looked up", marked: true, wantKeep: true, evidence: "not looked up"},
 		{name: "marked, unreadable record", marked: true, rec: LaunchRecordState{Checked: true, Path: recPath, Unreadable: "unknown field"},
-			wantKeep: true, evidence: "launch record could not be read: unknown field", wantPaths: []string{recPath}},
+			wantKeep: true, evidence: "launch record " + recPath + " could not be read: unknown field", wantPaths: []string{recPath}},
 		{name: "unmarked needs no record", marked: false},
 	}
 	for _, c := range cases {

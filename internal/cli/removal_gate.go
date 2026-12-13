@@ -48,6 +48,9 @@ const (
 	removeStepDestroyWorkspace = "destroy-workspace"
 	removeStepWatchDiscard     = "watch-discard"
 	removeStepWorktreeSweep    = "worktree-sweep"
+	// removeStepRetire is a person's retire of one unit, through
+	// reapOneUnit.
+	removeStepRetire = "retire"
 )
 
 const (

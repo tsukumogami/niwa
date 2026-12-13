@@ -28,7 +28,7 @@ var removalCallers = map[string]removalCaller{
 	// Gated: niwa removes these on its own judgment that nothing needs them,
 	// so the workspace's command gets the last word.
 	"pass_act.go:actReap": {true,
-		"the reap removes a unit through its tombstone after asking the gate: with step reap and the instance's mapped session ids for a mapped unit, with step reap-backstop and no session ids for an unmapped dispatch instance the backstop found"},
+		"the reap removes a unit through its tombstone after asking the gate: with step reap and the instance's mapped session ids for a mapped unit, with step reap-backstop and no session ids for an unmapped dispatch instance the backstop found, with the step reapOneUnit is given (retire) for one named unit; a unit on its mark treats a refusal as a disagreement with the mark"},
 	"watch.go:discardStagedRecord": {true,
 		"niwa watch's discard of a staged review asks with step watch-discard; a kept review keeps its instance and its record"},
 	"destroy.go:runDestroyInstance": {true,

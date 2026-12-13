@@ -18,9 +18,13 @@ import (
 
 // niwaGenerated are the entries niwa itself writes directly under an
 // instance's .niwa directory: its state and records, the plugin and
-// marketplace trees it links there, and its locks and spill files. Anything
-// else found there is unique, like any other loose file.
+// marketplace trees it links there, its locks and spill files, and the
+// retire mark. Anything else found there is unique, like any other loose
+// file. The mark is niwa's record of an answer, not work: whether it counts
+// is the mark reader's question, and a unit holding one is no less
+// disposable for it.
 var niwaGenerated = map[string]bool{
+	MarkName:               true,
 	"instance.json":        true,
 	"launch-plugins.json":  true,
 	"authority.json":       true,

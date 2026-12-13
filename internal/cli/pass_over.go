@@ -175,8 +175,17 @@ func (a *passActor) askStoppedUnit(seam *overSeam, u stoppedUnit) unitOver {
 		return rec
 	}
 
+	// A session active after the mark voids it: the activity the sessions'
+	// facts record where there is one, and the job state and transcript
+	// times. The facts don't decide whether the unit is asked: a unit a
+	// session holds is asked all the same, and the rule keeps it after.
+	facts, read := unitSessionFactsFunc(a.ctx, a.root, u.InstancePath, a.jobsDir, a.now)
+	if !read {
+		rec.Skipped = "the pass's time ran out"
+		return rec
+	}
 	void := &removal.VoidInput{
-		LastActivity: u.LastActivity,
+		LastActivity: lastActivity(facts, u.LastActivity),
 		Branches: func() ([]removal.BasisBranch, error) {
 			return a.env.ReadBranches(a.ctx, u.InstancePath)
 		},

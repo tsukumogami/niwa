@@ -249,6 +249,8 @@ var factReaderUses = map[string]string{
 	"removal_facts.go:unitSessionFactsFunc:unitSessionFacts": "the seam a test uses to cut the facts read short",
 	"pass_act.go:takeUnit:unitSessionFactsFunc":              "the reap pass judges each unit with its sessions' facts",
 	"pass_act.go:rereadFacts:unitSessionFactsFunc":           "the reap pass reads the facts again before it removes",
+	"pass_act.go:reread:unitSessionFactsFunc":                "a reap on a mark reads the mark again, voided by session activity",
+	"pass_over.go:askStoppedUnit:unitSessionFactsFunc":       "the over question's mark is voided by session activity",
 	"reap.go:reapWorkspace:runPass":                          "the reap pass",
 	"reap.go:reapWorkspaceResolved:runPass":                  "the reap pass",
 	"reap.go:runReapVerdicts:runPass":                        "niwa reap --verdict-only's preview",
