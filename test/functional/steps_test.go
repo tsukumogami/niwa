@@ -127,6 +127,11 @@ func (s *testState) buildEnv() []string {
 			strings.HasPrefix(kv, "CLAUDE_JOB_DIR=") ||
 			// The key a dispatched session's dispatch minted for it.
 			strings.HasPrefix(kv, "NIWA_CALLER_KEY=") ||
+			// A dispatched session and a reap's on-reap command carry these;
+			// niwa retire refuses to run under either, so a suite run from
+			// inside a dispatched session would refuse every retire.
+			strings.HasPrefix(kv, "NIWA_DISPATCH_ID=") ||
+			strings.HasPrefix(kv, "NIWA_REAP_KEY=") ||
 			// The worktree hooks anchor on this. A suite run from inside a
 			// Claude Code session would otherwise point every hook scenario
 			// at the developer's own project.

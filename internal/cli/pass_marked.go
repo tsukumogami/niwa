@@ -385,6 +385,13 @@ type retireResult struct {
 	Outcome unitOutcome
 }
 
+// oneUnitJobsRoot is the Claude Code jobs root a one-unit command reads: the
+// one reapOneUnit and niwa retire check liveness against. A test points it
+// at its own directory.
+var oneUnitJobsRoot = func() (string, error) {
+	return removal.ResolveJobsRoot(os.LookupEnv, userHomeDir())
+}
+
 // reapOneUnit takes one instance through the pass's acting path outside an
 // all-unit pass, for a command that names the unit itself. It reads the unit
 // as stopped and marked, or as a deleted session's, makes the same
@@ -401,8 +408,7 @@ func reapOneUnit(ctx context.Context, workspaceRoot, instancePath, step string, 
 	if errors.As(cfgErr, &settingsErr) {
 		return res, fmt.Errorf("the workspace's removal settings are invalid: %s", removal.ScrubEvidence(cfgErr.Error(), 400))
 	}
-	home := userHomeDir()
-	jobsDir, jobsErr := removal.ResolveJobsRoot(os.LookupEnv, home)
+	jobsDir, jobsErr := oneUnitJobsRoot()
 	if jobsErr != nil {
 		return res, fmt.Errorf("the jobs root can't be resolved: %w", jobsErr)
 	}

@@ -81,7 +81,7 @@ error and nothing to standard output.
 |---|---|
 | 0 | Success, including work already done: a stop of a session that was already stopped, a cleanup that found nothing left to remove |
 | 1 | A refusal; standard output holds a `niwa.refusal/v1` document |
-| 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa sessions`, `niwa workspace list`, `niwa workspace check`, `niwa workspace make` and `niwa workspace retry`: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or a flag whose value is missing or empty. Under `--json` standard output holds a refusal whose reason is `usage`, except for a flag error where `--json` comes after the flag that failed (below), and except for `niwa workspace make` and `niwa workspace retry`, whose standard output stays empty on every usage error |
+| 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa retire`, `niwa sessions`, `niwa workspace list`, `niwa workspace check`, `niwa workspace make` and `niwa workspace retry`: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or a flag whose value is missing or empty. Under `--json` standard output holds a refusal whose reason is `usage`, except for a flag error where `--json` comes after the flag that failed (below), and except for `niwa workspace make` and `niwa workspace retry`, whose standard output stays empty on every usage error |
 | 7 | `niwa workspace make` and `niwa workspace retry` only: the workspace was made, or the retry ran, but at least one repository isn't cloned. The last line is the command's result, which names each repository's outcome |
 
 Exit 7 is the lowest value no niwa command already uses. 3 to 6 mean other
@@ -103,7 +103,7 @@ The exit code is the same either way.
 
 ## Naming a session and a workspace
 
-`niwa stop` and `niwa cleanup` take one target, and so do `niwa sessions
+`niwa stop`, `niwa cleanup` and `niwa retire` take one target, and so do `niwa sessions
 <target>` and `niwa mode set --session <target>`. It names a session in the
 workspace by any of six identifiers, matched exactly and never by prefix: the
 instance name, the instance's full path, the session id, the session name, the
@@ -159,6 +159,7 @@ Each kind carries its own version, so a change to one never moves another.
 | `niwa.workspace.make/v1` | `niwa workspace make --json`, as the stream's last line |
 | `niwa.workspace.retry/v1` | `niwa workspace retry --json`, as the stream's last line |
 | `niwa.verdicts/v1` | `niwa reap --verdict-only --json` |
+| `niwa.retire/v1` | `niwa retire --json` |
 | `niwa.watch.schedule.status/v1` | `niwa watch schedule status --json` |
 | `niwa.refusal/v1` | Every command above but `niwa reap` and `niwa watch schedule status`, when it refuses |
 
@@ -872,6 +873,37 @@ the pass never started keeps its earlier record with `not_reached` set and
 `reached_at` unchanged, so the next pass takes it first: each pass takes the
 units no pass has reached first, then the ones reached longest ago.
 
+### niwa.retire/v1
+
+| Field | Value |
+|---|---|
+| `schema` | `niwa.retire/v1` |
+| `session` | The session whose instance was retired |
+| `removed` | `true` when the instance was removed. `false` when something kept it; the mark stays and the next `niwa reap` carries on from it |
+| `kept_by` | Every check that kept the unit, in rule order, each with the fields of a `niwa.verdicts/v1` check: `check`, `paths`, `evidence`, `review` and `due`. Empty when the unit was removed or a step after the rule kept it. Never `null` |
+| `kept_reason` | Why the unit was kept when no check kept it: an acting step's refusal, or that the removal didn't reach it. Left out otherwise |
+| `disagreement` | A step after the rule that refused the removal on the mark: `step`, `message` and `at`. Left out when there was none |
+
+A kept unit is a success, exit 0: retire did what it does, which is write the
+mark and try. The strings in `kept_by`, `kept_reason` and `disagreement` came
+from the unit or a command and were scrubbed; show them to a person and never
+parse them.
+
+Before it writes anything, retire refuses from inside the workspace's
+instances (`inside-instance`): a working directory inside one,
+`NIWA_DISPATCH_ID` or `NIWA_REAP_KEY` set, or a process it runs under whose
+working directory is inside one. It refuses an instance no dispatched session
+is mapped to (`not-dispatched`) and one that is gone (`instance-gone`). It then
+takes the instance's lock without waiting: a lock another niwa command holds
+refuses with `concurrency` and writes no mark. Under the lock a session that is
+working refuses with `session-running`, whose `detail` names the `niwa stop`
+command to run, and a liveness niwa can't read refuses with `state-unknown`.
+When the over command's last answer for the unit was not over, retire refuses
+with `not-over` unless `--override-not-over` was given. With it, retire asks
+the person at the controlling terminal to type a code; no flag gives that
+answer. No terminal refuses with `no-terminal`, and a code that doesn't match
+with `not-confirmed`. None of these refusals writes a mark.
+
 ### niwa.watch.schedule.status/v1
 
 | Field | Value |
@@ -917,7 +949,7 @@ exit 1.
 | Field | Value |
 |---|---|
 | `schema` | `niwa.refusal/v1` |
-| `command` | The command that refused: `retask`, `resume`, `stop`, `cleanup`, `workspace list`, `sessions`, `workspace check`, `dispatch`, `workspace make`, `workspace retry`, `wait set` or `wait clear` |
+| `command` | The command that refused: `retask`, `resume`, `stop`, `cleanup`, `retire`, `workspace list`, `sessions`, `workspace check`, `dispatch`, `workspace make`, `workspace retry`, `wait set` or `wait clear` |
 | `request` | What you asked for, as you gave it, with the keys listed below. Always an object; a value niwa can't print safely is left out |
 | `reason` | A word from the closed set below |
 | `detail` | Human text; not part of the contract |
@@ -933,6 +965,7 @@ The keys each command puts in `request`, every value a string:
 | `retask`, `resume` | `target`, the first argument |
 | `stop` | `target`, the argument; `workspace`, the `--workspace` value, when the flag was given |
 | `cleanup` | `target`, the argument; `workspace`, the `--workspace` value, when the flag was given; `discard_unpushed`, always `"true"`, when `--discard-unpushed` was given |
+| `retire` | `target`, the argument; `workspace`, the `--workspace` value, when the flag was given; `override_not_over`, always `"true"`, when `--override-not-over` was given |
 | `workspace check` | `folder`, the argument |
 | `workspace list`, `sessions` | none |
 | `dispatch` | none; the prompt is never echoed |
@@ -1162,21 +1195,21 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 
 | Word | Printed by | Meaning |
 |---|---|---|
-| `unknown-target` | retask, resume, stop, cleanup, sessions, mode set | No session in the workspace in scope matches the target exactly. This includes a session's old id after `niwa resume` re-keyed it, since the re-key leaves nothing under the old id |
-| `ambiguous-target` | retask, resume, stop, cleanup, sessions, mode set | More than one session matches the target |
-| `not-dispatched` | sessions, mode set | The session wasn't started by `niwa dispatch`, such as a `niwa watch` review session, so it has no recorded mode or facts. A reaped or destroyed session gets this too: its launch record is kept for resume, but no session record written by dispatch is left |
-| `invalid-record` | retask, resume, stop, cleanup, sessions, mode set | The launch record or the session record fails a check, or holds an id niwa won't pass to a command |
-| `instance-gone` | retask | The instance directory is gone |
+| `unknown-target` | retask, resume, stop, cleanup, retire, sessions, mode set | No session in the workspace in scope matches the target exactly. This includes a session's old id after `niwa resume` re-keyed it, since the re-key leaves nothing under the old id |
+| `ambiguous-target` | retask, resume, stop, cleanup, retire, sessions, mode set | More than one session matches the target |
+| `not-dispatched` | sessions, mode set, retire | The session wasn't started by `niwa dispatch`, such as a `niwa watch` review session, so it has no recorded mode or facts. A reaped or destroyed session gets this too: its launch record is kept for resume, but no session record written by dispatch is left |
+| `invalid-record` | retask, resume, stop, cleanup, retire, sessions, mode set | The launch record or the session record fails a check, or holds an id niwa won't pass to a command |
+| `instance-gone` | retask, retire | The instance directory is gone |
 | `instance-occupied` | retask, resume | Something other than the instance occupies its path |
 | `transcript-gone` | retask, resume | The session's transcript is gone |
 | `job-entry-gone` | retask | Claude Code no longer lists the session |
-| `state-unknown` | retask, resume, stop, cleanup | niwa can't tell what state the session is in |
+| `state-unknown` | retask, resume, stop, cleanup, retire | niwa can't tell what state the session is in |
 | `held-for-person` | retask | The session set a hold with `niwa wait set`, or its hold record can't be read; retask leaves it alone until the hold is lifted |
 | `busy` | retask | The worker is in the middle of a turn |
 | `policy-tightened` | retask, resume | The recorded permission mode is looser than the one current policy gives a new dispatch, or the current policy's mode can't be ordered against it |
 | `options-drift` | retask | The options Claude Code saved for the job differ from the launch record, or hold a --model retask can't carry into the wake |
 | `stray-session` | retask | Another session is rooted in the instance |
-| `concurrency` | retask, resume, stop, cleanup, mode set | Another niwa command holds the instance's lock or the session's state lock, or the platform has no file locking |
+| `concurrency` | retask, resume, stop, cleanup, retire, mode set | Another niwa command holds the instance's lock or the session's state lock, or the platform has no file locking |
 | `agent-unsupported` | retask, resume, stop, cleanup | The session's agent declares no way to do what was asked, or isn't one niwa knows |
 | `build-forks` | retask | The Claude Code build is too old to continue a session in place, or can't be read |
 | `stop-failed` | retask, stop | `claude stop` failed |
@@ -1188,13 +1221,17 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `usage` | every command | The command line is wrong: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or one whose value is missing or empty, or a prompt retask or resume can't pass on |
 | `failed` | every command | An error with no word of its own; `detail` carries the message |
 | `short-id-shared` | stop, cleanup | Another listed session shares the short id the stop or the removal would use |
-| `session-running` | cleanup | The session is still running; stop it first with `niwa stop` |
+| `session-running` | cleanup, retire | The session is still running; stop it first with `niwa stop` |
 | `instance-shared` | cleanup | Another session that exists, or might, uses the same instance |
 | `instance-in-use` | cleanup | A live process is still using the instance |
 | `removal-gate` | cleanup | The workspace's before-removal gate refused, or its setting couldn't be read |
 | `unpushed-work` | cleanup | The instance holds unpushed work; the refusal's `losses` lists it |
 | `cleanup-incomplete` | cleanup | A removal step failed partway through; the refusal's `records` says what happened to each record, and under `--discard-unpushed`, once the instance's removal has started, its `losses` names the work the scan found |
-| `workspace-unknown` | stop, cleanup, workspace retry, sessions, mode set | The workspace named with `--workspace` isn't in the registry, or its root isn't usable |
+| `inside-instance` | retire | `niwa retire` was run from inside an instance of the workspace, from a dispatched session or a reap's on-reap command, or under a process whose working directory is inside one |
+| `not-over` | retire | The over command's last answer for the unit was not over, and `--override-not-over` wasn't given |
+| `no-terminal` | retire | `--override-not-over` needs a person to type a confirmation code, and niwa has no controlling terminal to ask on |
+| `not-confirmed` | retire | The code typed at the confirmation prompt didn't match, or nothing was typed |
+| `workspace-unknown` | stop, cleanup, retire, workspace retry, sessions, mode set | The workspace named with `--workspace` isn't in the registry, or its root isn't usable |
 | `unbound-session` | wait set, wait clear, mode set | `CLAUDE_CODE_SESSION_ID` is unset, malformed or names no session that niwa dispatch mapped |
 | `has-dependants` | wait set | Sessions this one dispatched are still listed, so it hands its question up instead of holding |
 | `reason-invalid` | wait set | The hold's reason is empty, over 512 bytes, or holds a control, line-break or format character |
@@ -1209,7 +1246,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `folder-missing` | workspace check | The folder doesn't exist or isn't a directory |
 | `mid-refresh` | workspace check | The workspace was left partway through a configuration refresh |
 | `not-workspace-root` | workspace check | The folder is inside a workspace but isn't its root; the refusal's `root` names the root |
-| `not-in-workspace` | workspace check, retask, resume, stop, cleanup, dispatch, workspace retry | The folder, or for the other commands the working directory, isn't in any workspace; stop and cleanup give it only when `--workspace` wasn't given |
+| `not-in-workspace` | workspace check, retask, resume, stop, cleanup, retire, dispatch, workspace retry | The folder, or for the other commands the working directory, isn't in any workspace; stop and cleanup give it only when `--workspace` wasn't given |
 | `config-unreadable` | workspace check | The workspace configuration can't be read |
 | `config-syntax` | workspace check | The workspace configuration isn't valid TOML |
 | `config-invalid` | workspace check | The workspace configuration fails niwa's checks |
