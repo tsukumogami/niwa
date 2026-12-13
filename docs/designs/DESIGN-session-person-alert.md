@@ -152,8 +152,9 @@ ntfy.sh or a self-hosted ntfy server, with `Title` and `Priority` headers
 and redirects refused. An optional access token goes as `Authorization:
 Bearer`. The person installs the free ntfy app and subscribes to the topic.
 `niwa observe alert set` reads the topic URL, and an optional token, from
-standard input and writes them with the withhold setting and the priority
-to `~/.niwa/observer/watched/alert-route`, mode 0600. The operator picks the
+standard input and writes them with the withhold setting, the priority and
+the caller's certificate and proxy settings (Decision 5) to
+`~/.niwa/observer/watched/alert-route`, mode 0600. The operator picks the
 topic; niwa never generates it, so it creates no credential. That file is
 both the route and the "route configured" signal the restart check sees.
 
@@ -260,8 +261,16 @@ change and every caller (the restart check, `WatcherNeeded`, `leave()`)
 agrees on the answer. The name has no `.json` suffix, so `ReadMarkers`
 already passes over it and the pass never treats it as a session.
 `niwa observe alert set` starts the watcher the way dispatch does after
-writing a marker; `alert remove` deletes the file, and the watcher then
-exits after the first pass that finds neither a marker nor the route.
+writing a marker (`ensureWatcher`: start one if none holds the lock); a
+watcher already running reads the new route at its next send, so nothing
+restarts it (Decision 5). `alert remove` deletes the file, and the watcher
+then exits after the first pass that finds neither a marker nor the route.
+
+The name `alert-route` is also what the due-question-wake design
+(niwa#822) relies on: its notice reader reads due notices only for
+sessions `ReadMarkers` returns, so it never reads this file as a marker and
+never looks up an unwatched entry. Neither the name nor the "no `.json`
+suffix" rule may change without changing that reader too.
 
 #### Alternatives Considered
 
@@ -297,7 +306,25 @@ fields it drops today. The classifier and its class table are unchanged.
 Unwatched entries skip the removal tree read (a row with no live process
 isn't added at all), never reach the decide step or the unstick store, and
 their lines carry `watched: false`, which `niwa observe summary` already
-leaves out.
+leaves out. A session with any marker, including one niwa#822 keeps for a
+session holding a due question, is a marker entry and is never also added
+as an unwatched entry.
+
+Every line this adds to the record is an ordinary session line that
+`parseRecordLine` in `record.go` already accepts: `kind: "session"`, a
+non-zero `t`, a `session` that passes `runner.BareName` (the entry is only
+built from such an id), a non-empty `class` from the class table, and
+`watched: false` written explicitly (the parser defaults a missing field to
+true). `workspace` and `instance` are empty, as on the older unwatched lines
+the parser's comment describes. The design adds no new line kind and writes
+no decision line for an unwatched entry, so the decision-line rule (a
+non-empty `decision`, and a bare session id unless the line is the host's
+`disarmed` line) is never exercised by this feature. On the pass line,
+`unchanged` lists unwatched sessions' short ids like watched ones, so a pass
+can still be rebuilt, while `counts` stays a count of watched entries only,
+so a host with a route reports the same figures for its dispatched sessions
+as one without. The `SessionLine` comment that says every line is watched
+is updated to say when a line isn't.
 
 #### Alternatives Considered
 
@@ -308,14 +335,62 @@ leaves out.
   drive acting, retention and the start-up fill-in, which would put these
   sessions on the acting path.
 
+### Decision 5: How a set or removed route reaches a running watcher
+
+Delegated to /decision.
+
+The sender needs the caller's certificate settings to trust a self-hosted
+server and the caller's proxy settings to get out of a proxied network. The
+watcher runs with a fixed allowlist of environment variables
+(`observerEnvKeys` in `internal/cli/spawn_detached.go`), and a host with no
+route must keep exactly that list (R16, R23). Go reads `SSL_CERT_FILE`,
+`SSL_CERT_DIR` and the proxy variables once per process. On main nothing
+stops a running watcher: the start check only starts one when none holds
+the lifetime lock, `leave()` exits only when no marker is left, and no pid
+is kept for a command to signal. The runner hands `claude` the watcher's
+whole environment (`cmd.Env = os.Environ()` in
+`internal/observe/runner/runner.go`).
+
+Key assumptions:
+
+- An operator whose proxy or private certificate changes runs `alert set`
+  again. If not, sends fail as `unreachable`, logged once, until they do.
+
+#### Chosen: the route file carries the transport settings, and the watcher's environment never changes
+
+`alert set` copies the caller's `SSL_CERT_FILE` and `SSL_CERT_DIR` (as
+extra trusted roots, added to the system pool rather than replacing it) and
+`HTTPS_PROXY` and `NO_PROXY` (either case) into the route file beside the
+URL and token. The ntfy sender builds its own `http.Transport` from those
+fields at each send: `RootCAs` from the system pool plus the named roots,
+`Proxy` from the stored values, never from the process environment. The
+watcher's environment is today's on every host, so the runner's `claude`
+processes see no new variable, and a set, changed or removed route takes
+effect at the watcher's next send with no restart. `alert set` runs the
+usual start check; `alert remove` deletes the file, and a watcher with no
+marker leaves after its next pass.
+
+#### Alternatives Considered
+
+- **Widen the watcher's allowlist when a route exists and restart the
+  watcher from `alert set` and `alert remove`**: rejected because it needs
+  a stop path main doesn't have (a pid file, a signal, a bounded wait for the
+  lock, a watcher stopped mid-pass), it can send a first alert twice when
+  the restart lands before the alert store exists, and the runner would
+  still have to strip the proxy variables from every `claude` it starts.
+- **The watcher re-executes itself when the route file appears or goes**:
+  rejected because its own environment lacks the caller's certificate and
+  proxy values, so it has nothing to widen with.
+
 ## Decision Outcome
 
-The four choices fit together around one new file and one new step. The
+The five choices fit together around one new file and one new step. The
 operator runs `niwa observe alert set` once, handing it an ntfy topic URL
 on standard input. That writes `~/.niwa/observer/watched/alert-route`,
-which is at once the route, its credential and the reason the watcher
-keeps running; the restart check sees it in the directory read it already
-makes. While the file is there, each pass also picks up live sessions niwa
+which is at once the route, its credential, its certificate and proxy
+settings and the reason the watcher keeps running; the restart check sees
+it in the directory read it already makes, and a running watcher reads it
+at its next send. While the file is there, each pass also picks up live sessions niwa
 didn't dispatch and classes them with the same code, recording them as
 `watched: false`. After the record lines are written, a send step compares
 each session's class with its kept alert state, works out what's due (a
@@ -335,8 +410,8 @@ starts, runs, records and exits exactly as it does today.
 ### Overview
 
 The change sits in `internal/observe`, a new leaf package
-`internal/observe/ntfy` for the sender, `internal/cli` for the commands and
-wiring, and the watcher's launch environment. The pass gains
+`internal/observe/ntfy` for the sender, and `internal/cli` for the commands
+and wiring. The watcher's launch environment doesn't change. The pass gains
 two things: unwatched entries before classification, and a send step after
 the record is written. Nothing in the decide step, the acting path or the
 summary changes.
@@ -346,7 +421,9 @@ summary changes.
 - **Route file** (`~/.niwa/observer/watched/alert-route`, 0600, owned by the
   user, in the watched directory niwa creates 0700). JSON with `schema`,
   `kind` (`ntfy`), `url` (must be `https`), optional `token`,
-  `withhold_text` and `priority`. Written by `alert set`, removed by `alert
+  `withhold_text`, `priority`, and the optional transport fields
+  `ca_file`, `ca_dir`, `https_proxy` and `no_proxy` copied from the
+  caller's environment (Decision 5). Written by `alert set`, removed by `alert
   remove`, read at each send with the same strict checks as other private
   files (regular file, not a symlink, owned by the user, no group or other
   access, size bound).
@@ -357,8 +434,15 @@ summary changes.
   present, the listing is read even with no marker, and every row with a
   live process and no marker becomes an entry with `Watched: false`.
 - **Listing rows** (`runner/listing.go`). `Row` keeps `Cwd` and `Name`.
-- **Transcript path for unwatched entries.** Built in `observe` from the
-  row's `cwd` and session id with the same rule `sessionattach` uses. A row
+- **Transcript path for unwatched entries.** Named through the existing
+  `Config.Transcript` function, which cli fills with
+  `sessionattach.TranscriptPath(home, cwd, session id)`: the pass hands it
+  a marker value built only for this call, carrying the row's session id
+  and its `cwd` as the instance path, so `observe` neither imports nor
+  copies the rule. `transcriptPath`'s absolute-and-clean check still
+  applies; its inside-the-instance refusal doesn't, since an unwatched
+  session has no instance and one started in the home directory would
+  otherwise never have its transcript read. A row
   whose `cwd` isn't an absolute, clean path, or whose session id fails
   `runner.BareName`, gets no transcript read and is classed on what
   remains; the transcript is opened without following a symlink and read
@@ -393,23 +477,24 @@ summary changes.
 - **ntfy sender** (`internal/observe/ntfy`). `net/http`
   POST with the deadline from its context, redirects refused, errors
   reduced to a fault kind before anything is logged, response body
-  discarded.
-- **Watcher environment.** The watcher's launch allowlist
-  (`internal/cli/spawn_detached.go`) gains `SSL_CERT_FILE`, `SSL_CERT_DIR`,
-  `HTTPS_PROXY` and `NO_PROXY` only when a route is configured, so a host
-  with no route launches the watcher exactly as today; the runner strips
-  the proxy variables from the `claude` processes it starts, so they see
-  what they see today. Because the environment is fixed at launch, `alert
-  set` and `alert remove` restart a running watcher (the stop and start
-  path niwa already uses) so the change takes effect.
-- **Fault log**. The watcher's existing once-per-kind reporting, keyed by
-  fault kind, so each kind is logged once per watcher lifetime.
+  discarded. Its `http.Transport` is built per send from the route file's
+  transport fields, never from the process environment (Decision 5).
+- **Watcher environment.** Unchanged. `observerEnvKeys` in
+  `internal/cli/spawn_detached.go` stays today's list on every host, and
+  the runner's `cmd.Env` stays the watcher's environment, so neither the
+  watcher nor the `claude` processes it starts gain a variable. Nothing
+  restarts a running watcher when a route is set or removed.
+- **Fault log**. The watcher's existing once-per-kind reporting
+  (`reportFault` in `watcher.go`, keyed by a source and a kind), with
+  `alert` as the source and the fault kind as the kind, so each kind is
+  logged once per watcher lifetime.
 - **Commands** (`internal/cli/observe_alert.go`). `niwa observe alert set
   --include-text|--withhold-text [--priority 1-5]` (reads the URL and an
   optional token from standard input; refuses a missing, malformed or
   non-`https` URL, and a call naming neither text flag, naming the file;
-  warns once for a topic with no token, on any server; writes the file; starts the
-  watcher), `alert test` (one send
+  warns once for a topic with no token, on any server; writes the file with
+  the caller's certificate and proxy settings; starts a watcher if none
+  runs), `alert test` (one send
   through the same function, prints `delivered` or the fault kind), `alert
   remove`.
 
@@ -480,12 +565,13 @@ listing, no cleared message without an accepted alert, can't tell and
 unreadable passes, a new pending call id, and a restart in the middle of a
 wait and after a clear.
 
-### Phase 4: Alert text, sender, send step and environment
+### Phase 4: Alert text, sender, send step and transport
 
-The `Send` wiring in `observerConfig`, `alert test` through it, the watcher
-environment allowlist change (with a test that the `claude` processes the
-runner starts carry no proxy variable, and one that a host with no route
-launches the watcher with today's environment), the text builder with its redaction and cut tests, the ntfy sender against
+The `Send` wiring in `observerConfig`, `alert test` through it, the
+sender's transport built from the route file's certificate and proxy fields
+(with a test that the watcher's launch environment is today's list with or
+without a route, and one that a sender trusts a test server only through
+the route file's `ca_file`), the text builder with its redaction and cut tests, the ntfy sender against
 a local test server (accepting, refusing, never answering, closing the
 connection), the send step's 10-second budget with 20 alerts due and a
 server that never answers, the fault-log-once tests, and a test that a
@@ -534,11 +620,12 @@ while the route file exists; with no route it makes no request (R16).
 `alert set` refuses a URL that isn't `https`, so the topic and token never
 cross the network in the clear. A private or loopback host is allowed,
 since a self-hosted server is often on the local network and the operator,
-not a session, chose it. On a host with a route the watcher honors
-`HTTPS_PROXY`; through a proxy the request is a TLS tunnel, so the proxy
+not a session, chose it. The sender uses the proxy `alert set` copied into
+the route file; through a proxy the request is a TLS tunnel, so the proxy
 sees the ntfy host name but not the topic path, the token or the text. The
-proxy variables are kept out of the sessions the runner starts. It
-keeps running with no dispatched session on a host with a route, with the
+watcher's own environment doesn't change, so the sessions the runner starts
+see no new variable. A proxy URL holding a password is kept like the token:
+in the 0600 route file, never printed. The watcher keeps running with no dispatched session on a host with a route, with the
 permissions it has today. It never stops, wakes or retasks a session niwa
 didn't dispatch: unwatched entries never reach the decide step, and that is
 covered by a test. Two new private stores live under `~/.niwa/observer/`,
@@ -629,9 +716,9 @@ third, and the release check by hand runs on both phone systems.
   leaked ntfy.sh topic URL lets its holder read alerts.
 - ntfy.sh's free daily limit and its weaker iOS delivery can drop alerts on
   busy hosts or on iPhones.
-- On hosts with a route the watcher's environment widens a little, with
-  the certificate and proxy variables, and setting or removing a route
-  restarts the watcher.
+- The route file holds a copy of the caller's certificate and proxy
+  settings, so a later change to either on the host needs `alert set` run
+  again before alerts follow it.
 
 ### Mitigations
 
@@ -643,6 +730,7 @@ third, and the release check by hand runs on both phone systems.
   topic with no token; the guide covers tokens and self-hosting.
 - The release check is run on an iPhone as well as Android; a second route
   behind the same send function is the fallback.
-- The proxy variables reach only the watcher, never the sessions the
-  runner starts, and a proxy sees only the ntfy host name, not the topic
-  path, since the request is HTTPS.
+- The guide says to rerun `alert set` after a proxy or certificate change,
+  and `alert test` shows the fault kind if the copied settings no longer
+  work. A proxy sees only the ntfy host name, not the topic path, since the
+  request is HTTPS.
