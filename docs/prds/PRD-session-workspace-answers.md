@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: In Progress
+status: Done
 problem: |
   niwa's session watcher decides alone whether a dispatched auto session
   standing on a permission prompt or a question dialog is left standing or got
@@ -24,7 +24,7 @@ absorbed:
 
 ## Status
 
-In Progress
+Done
 
 Absorbed [BRIEF-session-workspace-answers](docs/briefs/BRIEF-session-workspace-answers.md); carried in Absorbed Brief.
 
