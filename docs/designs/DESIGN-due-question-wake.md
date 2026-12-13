@@ -413,8 +413,8 @@ and what a restart does with a lost act):
   `retaskWakeSent`: `wake-unconfirmed`, `copy-started`, `copy-left` and
   `woke-with-drift`), the pass that drains the act's outcome
   writes each identity to `told` with kind `due-wake`. This is the first
-  difference: #786 writes `orphan-return` entries only after a confirmed
-  or delivered send, while the due path writes on any sent result, so a
+  difference: #786 writes `orphan-return` entries only after a delivered
+  send, while the due path writes on any sent result, so a
   sent-but-unconfirmed wake is never sent again. A second orphan message
   is harmless and a second due wake is what R11 forbids, which is why the
   two differ. Because `told` is #786's field, the difference is one of
@@ -503,7 +503,8 @@ fresh unstick state, starts a new one. The rule reads both and the
   (`actor.go:315-316`): an empty turn id, `PendingWakeMaxAge` (24
   hours from `StoppedAt`), and the class checks (not stopped, `gone`,
   `finished`), of which only `finished` is waived for a due-wake
-  pending wake. `instanceGone` and `pendingWakeStale` aren't among them:
+  pending wake, and a due-wake `StoppedAt` after now counts as stale.
+  The 90-day cap comes next, before `canAct` too. `instanceGone` and `pendingWakeStale` aren't among them:
   they run in `observerDueWake`'s rerun of the act, as they do in
   `observerUnstick`'s. And a `finished` session (never a `gone` one)
   whose `told` holds a `due-wake`
@@ -996,13 +997,15 @@ act already counted, not a new one: `finishPending` sends it without the
 `told` filter (its identities are in `told` because of this very act),
 after main's own `finishPending` staleness checks (an empty turn id,
 the 24-hour age and the class checks, with only the `finished` clause
-waived), the armed check (`canAct`: armed, not ledger-latched, and an
-actor wired; with it false the branch writes `would-act` with
-`due-question`, keeps the pending wake and never calls `startAct`, so a
-disarmed or latched host acts on nothing and a restart on one never
-reaches a nil actor), then `DueDeferral`, `CheckLimits`, the 90-day cap
+waived; for a due-wake pending wake a `StoppedAt` after now is stale
+too, so a clock set back can't stretch the age), then the 90-day cap
 (past it the pending wake is dropped with `leave` and `keep-expired`,
-so no wake is sent past the cap), the authority check and the `open`
+on any host, so no wake is sent past the cap), then the armed check
+(`canAct`: armed, not ledger-latched, and an actor wired; with it false
+the branch writes `would-act` with `due-question`, keeps the pending
+wake and never calls `startAct`, so a disarmed or latched host acts on
+nothing and a restart on one never reaches a nil actor), then
+`DueDeferral`, `CheckLimits`, the authority check and the `open`
 re-check. `instanceGone` and `pendingWakeStale` run in
 `observerDueWake`'s rerun of the act, as in `observerUnstick`'s.
 Identities no longer open are dropped from it, and
@@ -1505,6 +1508,12 @@ func CheckLimits(now time.Time, in LimitInput) (DecisionReason, bool)
 // question-owner-unconfigured is leave and the answer-* words defer; the
 // notices are kept either way; Open: the open list, intersected with
 // notices).
+// Checked in one order, the first that answers wins: DueDeferral,
+// CheckLimits, told-full, the 90-day cap (leave keep-expired, from
+// st's due_keep_origin), the authority check, the owner ask's failure
+// word and the open re-check, then canAct (would-act when false), then
+// act. finishPending runs its staleness checks, then the cap, then
+// canAct, then the rest of these checks in this order.
 // auth is the observe-due-wake authority answer, read at decision time
 // so a refused session gets leave no-authority (or cant-tell
 // authority-unreadable) without startAct ever counting a host act.
@@ -2116,7 +2125,11 @@ the observer removes with the marker; a session whose marker drops and
 is planted again starts a fresh count, as it does for dialog wakes
 today. The host count is shared, so one workspace's sessions waking
 themselves can use up the 12 host acts in an hour and delay a dialog
-unstick elsewhere by up to an hour; the guide says so. A time condition can be at most 90 days ahead, a finished
+unstick elsewhere by up to an hour, and since review wakes need no
+arming, an agent planting questions under enough review anchors can
+repeat that every hour for as long as the planting goes on; the guide
+says so, and the off switch and the koto store's write-deny entry
+stop it. A time condition can be at most 90 days ahead, a finished
 holder's marker is kept only on an armed host while the runner still
 lists it, and for at most 90 days from its first finished pass under
 that marker, which no due wake resets. The one exception, on any host,
@@ -2179,7 +2192,12 @@ makes the pass skip that session, its drop included, so the marker
 outlives every keep bound for as long as the process holds the lock;
 that needs a process kept alive, which is already unbounded resource
 use of its own, and the guide names a held lock as a reason a marker
-stays. The trust check catches a wrong owner or mode, not a same-user
+stays. A session the actor still holds is skipped by the drop loop the
+same way: a drained outcome whose state can't be read is put back with
+`actor.retain`, and a `told` write that keeps failing keeps `InFlight`,
+so either keeps the marker past every keep level for as long as the
+fault lasts. That costs what a forged marker costs on main, and the
+guide names it too. The trust check catches a wrong owner or mode, not a same-user
 write. The same holds for a forged `covered/` stamp, which could keep the
 observer watching a finished session longer than it should; it grants no
 wake. A same-user process that writes the observer's `told` could

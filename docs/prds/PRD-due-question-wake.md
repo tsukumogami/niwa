@@ -598,7 +598,8 @@ when it contains the identity as R5 defines it. The first four criteria are the 
   today. The only exception is a wake already started or just sent,
   which holds the session for at most a day so the wake can finish and
   its record can be copied. On an armed host the keep lasts at most 90
-  days from the first time the observer sees the session finished,
+  days, plus that same day at most for a wake already sent or started,
+  from the first time the observer sees the session finished,
   whatever the question's condition, and a later wake doesn't restart
   that count. So a merged or tag condition that never resolves, or a
   chain of questions someone plants for the session, can't keep the
