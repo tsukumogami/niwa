@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Accepted
+status: Done
 problem: |
   A session on a host can stand on a permission prompt or a question dialog
   for hours when nobody is at that host. The watcher can see the wait, but
@@ -23,7 +23,7 @@ motivating_context: |
 
 ## Status
 
-Accepted
+Done
 
 ## Problem Statement
 

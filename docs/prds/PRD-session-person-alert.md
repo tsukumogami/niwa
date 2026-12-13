@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: In Progress
+status: Done
 problem: |
   A session on a niwa host can stand on a permission prompt or a question
   dialog for hours while the person who could answer is away. The session
@@ -20,7 +20,7 @@ upstream: docs/briefs/BRIEF-session-person-alert.md
 
 ## Status
 
-In Progress
+Done
 
 ## Problem Statement
 
