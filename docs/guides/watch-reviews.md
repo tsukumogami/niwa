@@ -60,21 +60,39 @@ Staging a review:
 - creates a new instance in the workspace, named for the PR;
 - marks it as a review instance before any of the PR's code is on disk;
 - fetches the PR head into `pr-clone/` inside it;
+- writes the PR's title, body, author, base branch and diff into
+  `pr-context/` inside it (see below);
 - writes the review's Claude settings (containment hooks, plus the sandbox
   when it's required);
 - launches a background Claude Code session there.
 
+The PR's metadata and diff are read from GitHub by niwa itself, before the
+instance is created, so a GitHub failure stages nothing and leaves the PR
+unrecorded for a later pass. They're written as two files:
+`pr-context/pr.json`, which keeps the repository, number, URL and commit
+SHAs apart from the PR author's own text, and `pr-context/diff.patch`. The
+author's text is capped (1 KiB for the title, 64 KiB for the body, 2 MiB
+for the diff), and a cut field ends with a visible
+`[niwa: truncated at N bytes]` marker, which `pr.json` also flags.
+
 The session's prompt carries only the repository, the PR number and its
 URL. No title, body or diff text from the PR goes into it. The session
-reads the PR from the clone, treats everything in it as untrusted, writes
-its draft to `watch-review-draft.md` at the instance root and stops. In
-every mode it's told not to post, comment, approve or push. A hook in its
-instance also refuses the `gh` commands that post a review or comment,
-merge or close. The session holds your real credentials, so that hook is
-accident prevention, not a security boundary.
+reads the PR from `pr-context/` and the clone, treats everything in them as
+untrusted, writes its draft to `watch-review-draft.md` at the instance root
+and stops. In every mode it's told not to post, comment, approve or push. A
+hook in its instance also refuses the `gh` commands that post a review or
+comment, merge or close. The session holds your real credentials, so that
+hook is accident prevention, not a security boundary.
+
+The prompt also tells the session, in every mode, that network access is
+off: no `gh`, `curl` or other network tool, and no web pages. It works only
+from the local files, and its draft says what it couldn't check from them,
+such as linked issues, CI status and existing review threads. Check those
+yourself before you submit. With `watch_sandbox` required, the sandbox
+enforces that; with it off, it's an instruction only.
 
 The review session runs under your real `HOME`, environment and Claude Code
-daemon, so it can read the linked issue, CI and review threads. Its
+daemon. Its
 environment is shaped by the workspace's `[session.dispatch_env]` lists,
 as a `niwa dispatch` worker's is. It runs on the model `[global]
 dispatch_model` names, resolved as `niwa dispatch` resolves it. With no
@@ -96,9 +114,13 @@ stays unrecorded, and the pass carries on. See
 ### When the PR moves
 
 When the PR gets a new head and its review session is still live and idle,
-the pass continues the review in that same session. It stops the session,
-fetches the new head into `pr-clone/`, and wakes it with a fixed prompt:
-re-read the updated PR and overwrite the draft with a revised review. The
+the pass continues the review in that same session. It reads the PR's
+refreshed metadata and diff from GitHub first, so a GitHub failure leaves
+the session running and the pass tries again later. Then it stops the
+session, fetches the new head into `pr-clone/`, replaces `pr-context/`
+with the refreshed files, and wakes it with a fixed prompt: re-read the
+updated PR from those local files and overwrite the draft with a revised
+review. The
 session keeps everything it learned from the earlier revision. The pass
 prints the same open command after its line:
 
@@ -250,7 +272,22 @@ Run `niwa setup-sandbox` again to update it. Run on a host whose profile
 already covers the current bwrap, it says so and changes nothing.
 
 With the sandbox on, a sandboxed review also gets
-`--strict-mcp-config`, so fewer MCP servers load. A write outside the
+`--strict-mcp-config`, so fewer MCP servers load. A network request to any
+host is refused outright, never asked about: the launch's settings set
+`sandbox.network.strictAllowlist`, so Claude Code refuses a host off the
+sandbox's (empty) allowlist instead of raising a prompt nobody is there to
+answer, and the review's own settings deny `WebFetch` for every domain.
+Both postures get these, and a continuation keeps them: before each wake
+the pass checks that the options Claude Code saved with the session still
+carry `strictAllowlist`.
+
+A sandboxed review staged by an older niwa, whose saved options lack that
+setting, can't be continued. Its pass defers it with the `saved-options`
+reason every time the PR moves. Dismiss the session with
+`claude rm <short id>`; the next pass discards the old review and stages a
+fresh one under the new settings.
+
+A write outside the
 review instance either asks you for approval in `claude agents` or is
 denied outright. The staged line says which. Approval needs Claude Code to
 trust the instance, which niwa grants itself when it can.
