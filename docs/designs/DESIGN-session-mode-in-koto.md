@@ -104,6 +104,11 @@ build on them:
   wake need it.
 - **#786 and #822.** Their `told` map, act kinds and decision lines are kept
   unchanged and shared.
+- **koto's half**, filed as tsukumogami/koto#945 (anchor mode record and
+  `koto session mode set|get`), tsukumogami/koto#946 (help names no other
+  tool), tsukumogami/koto#947 (seed at anchor open) and tsukumogami/koto#948
+  (`koto decisions raised` and the dialog tie). Each ships in a koto release
+  before the niwa phase that needs it.
 
 The technical problem is to make koto the final word on a session's mode
 without niwa reading koto's store or koto knowing niwa exists, to read it on

@@ -191,9 +191,18 @@ would-act lines on an unarmed host.
 
 ### koto issues to file
 
-These koto changes are prerequisites. File each in tsukumogami/koto before
-the niwa step that needs it, and land it in a koto release first. None of
-them names niwa.
+These koto changes are prerequisites, each landed in a koto release before
+the niwa step that needs it. None of them names niwa. Items 1 to 4 are filed
+as tsukumogami/koto#945, #946, #947 and #948; item 5 isn't filed, since no
+step waits on it.
+
+| Item | koto issue | Needed before |
+|------|-----------|---------------|
+| 1 | tsukumogami/koto#945 | step 1 |
+| 2 | tsukumogami/koto#946 | step 1 |
+| 3 | tsukumogami/koto#947 | step 3 |
+| 4 | tsukumogami/koto#948 | step 5 |
+| 5 | not filed | none |
 
 1. **Anchor mode record and `koto session mode set|get`** (before step 1).
    This is a host-local `koto/anchor/mode` file beside the authority record,
