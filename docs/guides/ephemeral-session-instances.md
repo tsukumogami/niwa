@@ -248,6 +248,16 @@ hand inside an instance has no mapping, and destroy leaves it alone.
   kept Claude session 7a920b0c: it is still running; once it stops (claude stop 7a920b0c), remove it with claude rm 7a920b0c
   ```
 
+  The workspace's on-reap command never runs for a session that is still
+  running, so destroy doesn't run it for a kept one. When the workspace declares
+  a command, destroy says when it will run: the session's mapping is kept, and
+  the first reap after the session is removed runs it (see "Kept mappings"
+  below). To have destroy run it, stop the session before destroying:
+
+  ```
+  on-reap runs for session 7a920b0c at the first niwa reap after it is removed; to have destroy run it, stop the session first (claude stop 7a920b0c), then destroy
+  ```
+
   `niwa destroy --workspace` refuses as a whole when any instance is still
   needed, naming each one, and takes no `--force`. Destroy the others by name,
   or run it again once nothing needs them.

@@ -555,6 +555,12 @@ func removeOwningSessionsListed(ctx context.Context, reporter *workspace.Reporte
 		}
 		if row.running() {
 			reporter.Log("kept Claude session %s: it is still running; once it stops (claude stop %s), remove it with claude rm %s", row.ID, row.ID, row.ID)
+			// The command never runs for a live session. The mapping stays,
+			// so the first reap that finds the session removed runs it
+			// (settleStoredMapping); stopping first lets destroy run it.
+			if onReap.declared() {
+				reporter.Log("on-reap runs for session %s at the first niwa reap after it is removed; to have destroy run it, stop the session first (claude stop %s), then destroy", row.ID, row.ID)
+			}
 			continue
 		}
 		out, err := removeClaudeSessionFunc(withRemovalSession(ctx, row.SessionID), row.ID)
