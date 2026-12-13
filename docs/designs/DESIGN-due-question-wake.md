@@ -504,7 +504,8 @@ fresh unstick state, starts a new one. The rule reads both and the
   hours from `StoppedAt`), and the class checks (not stopped, `gone`,
   `finished`), of which only `finished` is waived for a due-wake
   pending wake, and a due-wake `StoppedAt` after now counts as stale.
-  The 90-day cap comes next, before `canAct` too. `instanceGone` and `pendingWakeStale` aren't among them:
+  The 90-day cap comes next, before `canAct` too, and only when the
+  pass classes the session `finished`. `instanceGone` and `pendingWakeStale` aren't among them:
   they run in `observerDueWake`'s rerun of the act, as they do in
   `observerUnstick`'s. And a `finished` session (never a `gone` one)
   whose `told` holds a `due-wake`
@@ -998,8 +999,8 @@ act already counted, not a new one: `finishPending` sends it without the
 after main's own `finishPending` staleness checks (an empty turn id,
 the 24-hour age and the class checks, with only the `finished` clause
 waived; for a due-wake pending wake a `StoppedAt` after now is stale
-too, so a clock set back can't stretch the age), then the 90-day cap
-(past it the pending wake is dropped with `leave` and `keep-expired`,
+too, so a clock set back can't stretch the age), then, when the pass
+classes the session `finished`, the 90-day cap (past it the pending wake is dropped with `leave` and `keep-expired`,
 on any host, so no wake is sent past the cap), then the armed check
 (`canAct`: armed, not ledger-latched, and an actor wired; with it false
 the branch writes `would-act` with `due-question`, keeps the pending
@@ -1509,11 +1510,14 @@ func CheckLimits(now time.Time, in LimitInput) (DecisionReason, bool)
 // notices are kept either way; Open: the open list, intersected with
 // notices).
 // Checked in one order, the first that answers wins: DueDeferral,
-// CheckLimits, told-full, the 90-day cap (leave keep-expired, from
-// st's due_keep_origin), the authority check, the owner ask's failure
-// word and the open re-check, then canAct (would-act when false), then
-// act. finishPending runs its staleness checks, then the cap, then
-// canAct, then the rest of these checks in this order.
+// CheckLimits, told-full, the 90-day cap (class finished only: leave
+// keep-expired, from st's due_keep_origin; a live session resumed after
+// a finish is never capped), the authority check, the owner ask's
+// failure word and the open re-check, then canAct (would-act when
+// false), then act. finishPending runs its staleness checks, then the
+// cap (class finished only), then canAct, then DueDeferral,
+// CheckLimits, the authority check and the open re-check; a rebuilt
+// wake has no told-full check, since its identities are already in told.
 // auth is the observe-due-wake authority answer, read at decision time
 // so a refused session gets leave no-authority (or cant-tell
 // authority-unreadable) without startAct ever counting a host act.
@@ -1552,8 +1556,8 @@ type KeepTimes struct { KeptSince, Origin, LastDueTold time.Time }
 //  3. !canAct (the pass's one canAct value: armed, not ledger-latched,
 //     actor wired, the gate behind `niwa observe arm`): drop.
 //  4. factsErr != nil or !f.Enabled: drop.
-//  5. Origin zero (the pass's one write was skipped for a held session,
-//     so nothing has been kept yet) or !now.Before(Origin + KeepMax):
+//  5. Origin zero (the pass's state write failed, so nothing has been
+//     recorded yet) or !now.Before(Origin + KeepMax):
 //     drop, so the 90th day after Origin is the first day dropped. A
 //     session whose try-lock failed never reaches Keep: the drop loop
 //     skips it (Issue 7), so a held slot never drops it here.
