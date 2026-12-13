@@ -257,7 +257,7 @@ func TestWatchPreflightRefusesALoosenedGlob(t *testing.T) {
 	if err == nil {
 		t.Fatal("setup-sandbox without a terminal installed a profile")
 	}
-	if !strings.Contains(out, "narrow the profile to "+bwrap) || !strings.Contains(out, apparmorBwrapProfile(bwrap)) {
+	if !strings.Contains(out, "narrowing it to "+bwrap) || !strings.Contains(out, apparmorBwrapProfile(bwrap)) {
 		t.Errorf("setup-sandbox didn't offer the exact path:\n%s", out)
 	}
 }

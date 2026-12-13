@@ -462,6 +462,12 @@ func (r *Run) probe(ctx context.Context, ch Channel, token string, observe func(
 // quoting the job's own detail. Claude Code records a session that exits
 // before init as state "crashed" (while it respawns) and then "failed", with
 // the error in "detail".
+//
+// "crashed" ends the probe too, on purpose: the verdict is inconclusive,
+// never a pass, so a crash the respawn would have recovered from costs a
+// rerun, while waiting it out costs the whole first-request timeout on every
+// host where the session can't start. A run's root holds the one session the
+// probe waits on, so any job under it is that session's.
 func deadJob(root Root) (string, bool) {
 	if root.Path == "" {
 		return "", false

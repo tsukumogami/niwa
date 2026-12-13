@@ -200,7 +200,7 @@ func runSetupSandboxLinux(ctx context.Context, cmd *cobra.Command) error {
 		// whose directories are no longer private: narrow it to the exact
 		// path.
 		if strings.Contains(installed, "*") && !strings.Contains(attachment, "*") {
-			fmt.Fprintf(out, "setup-sandbox: %s.\n", sandboxbin.Loosened{Profile: apparmorProfilePath, Attachment: installed, Resolved: attachment}.Error())
+			fmt.Fprintf(out, "setup-sandbox: the AppArmor profile %s covers every bwrap matching %s, but those directories are no longer owned by one user and closed to writes by everyone else; narrowing it to %s.\n", apparmorProfilePath, installed, attachment)
 		} else {
 			fmt.Fprintf(out, "setup-sandbox: the AppArmor profile %s is attached to %s; niwa now attaches it to %s, which keeps %s covered across bubblewrap upgrades.\n", apparmorProfilePath, installed, attachment, bwrapPath)
 		}
@@ -262,8 +262,15 @@ func validateApplyProfileArgs(isRoot bool, bwrapPath string) error {
 	if err != nil || fi.IsDir() {
 		return fmt.Errorf("setup-sandbox: --bwrap-path %q does not name an existing file", bwrapPath)
 	}
-	if resolved, err := filepath.EvalSymlinks(bwrapPath); err != nil || resolved != bwrapPath || !filepath.IsAbs(bwrapPath) {
-		return fmt.Errorf("setup-sandbox: --bwrap-path %q is not an absolute path with its symlinks resolved; AppArmor attaches by the resolved path (%s)", bwrapPath, resolved)
+	if !filepath.IsAbs(bwrapPath) {
+		return fmt.Errorf("setup-sandbox: --bwrap-path %q is not an absolute path", bwrapPath)
+	}
+	resolved, err := filepath.EvalSymlinks(bwrapPath)
+	if err != nil {
+		return fmt.Errorf("setup-sandbox: --bwrap-path %q: resolving its symlinks: %v", bwrapPath, err)
+	}
+	if resolved != bwrapPath {
+		return fmt.Errorf("setup-sandbox: --bwrap-path %q goes through a symlink to %s; AppArmor attaches by the resolved path, so pass that", bwrapPath, resolved)
 	}
 	return nil
 }

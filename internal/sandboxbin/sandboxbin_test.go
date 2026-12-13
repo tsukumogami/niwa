@@ -204,9 +204,6 @@ func TestCheckCovered(t *testing.T) {
 	}
 }
 
-// TestResolvePrefersPathOrderAndFollowsLinks is the host with both a distro
-// bwrap and tsuku's: whichever PATH finds first is the one resolved, followed
-// through tsuku's current/ link to the versioned file a profile covers.
 // TestCheckPrivate covers a glob profile whose tree stops being private after
 // setup: a later bubblewrap version that another user's group can write.
 func TestCheckPrivate(t *testing.T) {
@@ -258,6 +255,9 @@ func TestCheckPrivate(t *testing.T) {
 	}
 }
 
+// TestResolvePrefersPathOrderAndFollowsLinks is the host with both a distro
+// bwrap and tsuku's: whichever PATH finds first is the one resolved, followed
+// through tsuku's current/ link to the versioned file a profile covers.
 func TestResolvePrefersPathOrderAndFollowsLinks(t *testing.T) {
 	tools := tsukuTree(t, "0.13.1")
 	current := filepath.Join(tools, "current")
