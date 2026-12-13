@@ -86,36 +86,35 @@ grant = ["close-issue"]
 }
 
 // A workspace that declares no root share gives a watch-started session the
-// documented default, the ceilings, and the record names it as the default.
+// watch default, level strict and no grant, under ceilings that would allow
+// more, and the record names the watch default as its source.
 func TestWatchStage_RecordsDefaultRootShare(t *testing.T) {
 	_, inst, _ := stageWatchReview(t, `
 [authority]
-level = "supervised"
-ceiling = ["close-issue"]
+level = "autonomous"
+ceiling = ["merge-pr", "close-issue", "cut-release"]
 `)
 	rec := readReviewRecord(t, inst)
-	if rec.Level != authority.Supervised || rec.LevelSource != authority.LayerRootShare {
-		t.Errorf("level %s from %s", rec.Level, rec.LevelSource)
+	if rec.Level != authority.Strict || rec.LevelSource != authority.LayerRootShare {
+		t.Errorf("level %s from %s, want strict from root-share", rec.Level, rec.LevelSource)
 	}
-	want := []authority.GrantEntry{{Authority: authority.CloseIssue, Sources: []authority.Source{"root-share:default"}}}
-	if !reflect.DeepEqual(rec.Grant, want) {
-		t.Errorf("grant %v, want %v", rec.Grant, want)
+	if len(rec.Grant) != 0 {
+		t.Errorf("grant %v, want none", rec.Grant)
 	}
-	if rec.RootShare == nil || rec.RootShare.Source != authority.RootShareDefault {
-		t.Errorf("root share %+v, want the default", rec.RootShare)
+	if rec.RootShare == nil || rec.RootShare.Source != authority.RootShareWatchDefault {
+		t.Errorf("root share %+v, want the watch default", rec.RootShare)
 	}
 	show := runAuthorityCmd(t, inst, "show").mustSucceed(t)
-	if !strings.Contains(show.stdout, "root share: default root share applied by watch (level supervised, grant close-issue)\n") {
+	if !strings.Contains(show.stdout, "root share: watch-default root share applied by watch (level strict, grant none)\n") {
 		t.Errorf("niwa authority show:\n%s", show.stdout)
 	}
 }
 
-// A workspace with no [authority] at all still gets a record: the built-in
-// level and no grant, from the default root share.
+// A workspace with no [authority] at all gets the watch default too.
 func TestWatchStage_RecordsRootShareWithNoAuthorityConfig(t *testing.T) {
 	_, inst, _ := stageWatchReview(t, "")
 	rec := readReviewRecord(t, inst)
-	if rec.Level != authority.Autonomous || len(rec.Grant) != 0 || rec.RootShare == nil || rec.RootShare.Source != authority.RootShareDefault {
+	if rec.Level != authority.Strict || len(rec.Grant) != 0 || rec.RootShare == nil || rec.RootShare.Source != authority.RootShareWatchDefault {
 		t.Errorf("record %+v", rec)
 	}
 }

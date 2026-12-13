@@ -13,12 +13,19 @@ import (
 // never reaches past the effective ceilings: a declared level wider than the
 // level ceiling is narrowed to it, and a declared grant is intersected with
 // the grant ceiling.
+//
+// niwa watch starts from a narrower default. A review it launches runs over
+// a pull request's untrusted content, so with no [authority.root] declared it
+// holds the watch default: level strict and an empty grant. A declared
+// [authority.root] applies to watch as it does to a parentless dispatch.
 
 // Where a root share came from: the root_share.source of a record and the
 // name after "root-share:" in a grant source.
 const (
 	RootShareWorkspace = "workspace" // the workspace's [authority.root]
 	RootShareDefault   = "default"   // no [authority.root]: the ceilings
+	// no [authority.root], for a session niwa watch starts: strict, no grant
+	RootShareWatchDefault = "watch-default"
 )
 
 // What applied a root share: the root_share.applied_by of a record.
@@ -37,7 +44,7 @@ func RootShareSource(origin string) Source { return Source(rootSharePrefix + ori
 
 // RootShare is the root share as the policy resolves it now.
 type RootShare struct {
-	Source string // RootShareWorkspace or RootShareDefault
+	Source string // RootShareWorkspace, RootShareDefault or RootShareWatchDefault
 	Level  Level
 	Grant  []Authority // R3 order, never nil
 }
@@ -61,6 +68,18 @@ func EffectiveRootShare(p Policy) RootShare {
 	return share
 }
 
+// WatchRootShare resolves the root share niwa watch gives a review: the
+// declared [authority.root] when there is one, resolved as EffectiveRootShare
+// resolves it, and otherwise the watch default, level strict and an empty
+// grant. Strict is the narrowest level, so it never reaches past the level
+// ceiling.
+func WatchRootShare(p Policy) RootShare {
+	if p.RootDeclared {
+		return EffectiveRootShare(p)
+	}
+	return RootShare{Source: RootShareWatchDefault, Level: Strict, Grant: []Authority{}}
+}
+
 // RootShareDoc is a record's root_share: that the root share applied to the
 // dispatch, what applied it, where it came from, and what it was at the
 // time. A record with none was dispatched by another session (or written
@@ -81,12 +100,12 @@ func (s RootShare) doc(appliedBy string) *RootShareDoc {
 }
 
 // RootRecord is the record of a session niwa watch starts: it holds the
-// root share, the level with source root-share and every authority of the
+// watch root share (WatchRootShare), the level with source root-share and every authority of the
 // grant with source root-share:<origin>, under the effective ceilings. The
 // caller stamps the dispatch id.
 func RootRecord(p Policy) Record {
 	e := EffectivePolicy(p)
-	share := EffectiveRootShare(p)
+	share := WatchRootShare(p)
 	grant := []GrantEntry{}
 	for _, a := range share.Grant {
 		grant = append(grant, GrantEntry{Authority: a, Sources: []Source{RootShareSource(share.Source)}})
@@ -190,5 +209,5 @@ func CapByRootShare(resolved Record, req Request, share RootShare) (Record, erro
 // isRootShareSource reports whether s is a root share's grant source.
 func isRootShareSource(s string) bool {
 	origin, ok := strings.CutPrefix(s, rootSharePrefix)
-	return ok && (origin == RootShareWorkspace || origin == RootShareDefault)
+	return ok && (origin == RootShareWorkspace || origin == RootShareDefault || origin == RootShareWatchDefault)
 }

@@ -189,9 +189,25 @@ this niwa.
 Run inside a workspace, `niwa authority policy` prints each layer's level and
 ceiling (`not set` where absent), the resolved level ceiling and grant
 ceiling with their sources, every role with its authorities (marking any
-outside the effective ceiling), and what a dispatch with no authority flags
-would resolve to. `--json` prints the same as one document with schema
-`niwa.authority.policy/v1`.
+outside the effective ceiling), what a dispatch with no authority flags
+would resolve to, and the two root shares a session with no parent starts
+from (see [Sessions with no parent: the root
+share](#sessions-with-no-parent-the-root-share)):
+
+```text
+root share: level autonomous; grant merge-pr, close-issue, cut-release; the ceilings default (no [authority.root])
+watch root share: level strict; grant none; the watch default (no [authority.root])
+```
+
+`root share` is what a parentless `niwa dispatch` may hold and `watch root
+share` is what a review `niwa watch` launches holds. Each line gives the
+level, the grant and where the share came from: `declared in
+[authority.root]`, the ceilings default, or the watch default. With
+`[authority.root]` declared both lines show the declared share. `--json`
+prints the same as one document with schema `niwa.authority.policy/v1`,
+where the two shares are the `root_share` and `watch_root_share` objects,
+each with `level`, `grant` and `source` (`workspace`, `default` or
+`watch-default`).
 
 ## Dispatching with a level and a grant
 
@@ -701,11 +717,24 @@ level = "supervised"
 grant = ["close-issue"]
 ```
 
-The default, when the workspace declares no `[authority.root]`, is the
-ceilings themselves: the level ceiling and the whole grant ceiling. That's
-what a parentless dispatch could reach before the root share existed, so a
-workspace that declares nothing sees no change in what its dispatches may
-hold; its records now say the default root share applied.
+When the workspace declares no `[authority.root]`, the default depends on
+who starts the session:
+
+- A parentless dispatch starts from the ceilings themselves: the level
+  ceiling and the whole grant ceiling. That's what a parentless dispatch
+  could reach before the root share existed, and a person at a terminal
+  started it. Its record says the default root share applied.
+- A review `niwa watch` launches starts from the watch default: level
+  `strict` and an empty grant. A review reads a pull request's diff, body and
+  comments, content anyone who can open a pull request controls, so with
+  nothing declared it settles no decision point on its own and holds no
+  `merge-pr`, `close-issue` or `cut-release`. It can still dispatch, and
+  every child is capped by that share: no authority and no level wider than
+  `strict`.
+
+To give reviews more, declare `[authority.root]`. A declared root share
+applies to reviews and parentless dispatches alike. `niwa authority policy`
+shows both shares as they resolve now.
 
 The root share only narrows. A `level` wider than the level ceiling starts
 at the ceiling, and a `grant` naming an authority outside the grant ceiling
@@ -723,8 +752,9 @@ after the instance is marked as a review and before the pull request's head
 is fetched or anything of the pull request's reaches the disk. The review
 holds the whole root share: its `level` is the root share's level with
 `level_source` `root-share`, and every authority in the root share's grant
-is in `grant` with the source `root-share:workspace`, or
-`root-share:default` when the workspace declares none. A record can't be
+is in `grant` with the source `root-share:workspace`. When the workspace
+declares none, the review holds the watch default, level `strict` and no
+grant, and its `root_share` source is `watch-default`. A record can't be
 written, or the policy can't be loaded, and the stage fails and its instance
 is removed, so no review runs without a record. `niwa authority show` in the
 review's instance reads it like any other:
@@ -838,7 +868,7 @@ dispatched from it beyond the grant ceiling.
 | `unknown_grant` | entries this niwa can't hold, same shape, never held |
 | `dispatch`, `dispatch_source` | whether the session may dispatch further, `allowed` or `withheld`, and where that came from: `flag` (`--no-dispatch`), `dispatcher`, `root-share`, or `unrecorded` for a record written before the key existed, which reads as `allowed` (see [Leaving out dispatching](#leaving-out-dispatching)) |
 | `mcp_servers`, `mcp_servers_source` | the tool servers from `[mcp.servers]` the session holds, in name order, and where they came from: `flag` (`--mcp-server`), `dispatcher`, or `root-share`. A record written before the key existed has no `mcp_servers` and source `unrecorded`, and caps nothing (see [Narrowing the tool servers](#narrowing-the-tool-servers)) |
-| `root_share` | present only when the root share applied: `{"applied_by", "source", "level", "grant"}`, with `applied_by` `watch` or `dispatch`, `source` `workspace` (declared in `[authority.root]`) or `default` (the ceilings), and the root share's level and grant when the record was written |
+| `root_share` | present only when the root share applied: `{"applied_by", "source", "level", "grant"}`, with `applied_by` `watch` or `dispatch`, `source` `workspace` (declared in `[authority.root]`), `default` (the ceilings, for a parentless dispatch) or `watch-default` (level `strict` and no grant, for a review `niwa watch` launched with no `[authority.root]`), and the root share's level and grant when the record was written |
 
 A reader also reports `newer-version` as all five sources (`level_source`,
 `level_ceiling_source`, `grant_ceiling_source`, `dispatch_source` and
@@ -902,7 +932,9 @@ the workspace config, the overlay and the machine config as they are now:
 - An authority a review holds from the root share stays only while the
   root share's grant still names it: narrow `[authority.root]` and it's gone
   on the next `check`; widen it and nothing is added to a review already
-  running.
+  running. A review recorded before the watch default existed, holding the
+  ceilings under `root-share:default`, holds none of them now unless
+  `[authority.root]` grants them.
 - And only inside what the session's dispatcher holds now, resolved the same
   way, up the lineage. A child never holds more than its parent does today,
   whatever the parent held when it dispatched the child.
