@@ -876,7 +876,9 @@ still counted as long as `~/.niwa` is writable. If the mapping can't be removed
 at the tenth run either, the final line says so, and later reaps run no command
 for that session and only try the removal again. The next mapping write that
 succeeds takes the count back and removes the held file, and so does the on-reap
-step's removal of the mapping. A mapping whose stored key fails the pattern gets no
+step's removal of the mapping. A held count belongs to the mapping it was held
+for: a fresh mapping written later under the same session id, as `niwa resume`
+writes one, starts from its own count and never reads an old one. A mapping whose stored key fails the pattern gets no
 command run and one warning line, and counts as a failed run, as does a run
 skipped for lack of budget. A `niwa watch` review session normally has no
 mapping, so when its discard's run fails there is nothing to keep: the warning
