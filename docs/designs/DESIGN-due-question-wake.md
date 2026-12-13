@@ -1566,9 +1566,10 @@ type KeepTimes struct { KeptSince, Origin, LastDueTold time.Time }
 // same pass, under the session hold kept through the drop loop, never
 // from a second file read.
 // A time after now (a clock set back, a hand edit) never extends a
-// bound: a told entry dated in the future doesn't count at step 2, and a
-// future Origin drops at step 5, as readArmed treats a future check time
-// as stale.
+// bound: a told entry dated in the future doesn't count at step 2, a
+// future Origin drops at step 5, and at step 6 a future KeptSince,
+// covered/ checked_at or ran.json time counts as stale, as readArmed
+// treats a future check time as stale.
 func Keep(now time.Time, class Class, t KeepTimes, canAct, dueActOwed bool, f KeepFacts, factsErr error) bool
 // Config gains DueNotices func(Marker) ([]string, error) and
 // DueKeepFacts func(Marker) (KeepFacts, error) and DueFacts func(Marker)
@@ -2201,7 +2202,15 @@ same way: a drained outcome whose state can't be read is put back with
 `actor.retain`, and a `told` write that keeps failing keeps `InFlight`,
 so either keeps the marker past every keep level for as long as the
 fault lasts. That costs what a forged marker costs on main, and the
-guide names it too. The trust check catches a wrong owner or mode, not a same-user
+guide names it too. The staged review record under `<root>/.niwa/watch/`
+is a trust input as well: a forged one naming a dispatched session, with
+a question planted at that session's anchor, would send its wake down
+the review path, which has no arming or authority check. `<root>/.niwa/`
+is on the write-deny list, and main already takes the same exposure
+through a pushed pull request head. On an unarmed host `DecideDue`
+still runs the workspace's `question-owner` command for a session with
+notices before it reaches `canAct` and writes `would-act`; that is
+bounded by the runner's 30-second budget, and the guide says so. The trust check catches a wrong owner or mode, not a same-user
 write. The same holds for a forged `covered/` stamp, which could keep the
 observer watching a finished session longer than it should; it grants no
 wake. A same-user process that writes the observer's `told` could

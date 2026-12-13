@@ -597,7 +597,9 @@ when it contains the identity as R5 defines it. The first four criteria are the 
   (`niwa observe arm`) stops watching a finished session as it does
   today. The only exception is a wake already started or just sent,
   which holds the session for at most a day so the wake can finish and
-  its record can be copied. On an armed host the keep lasts at most 90
+  its record can be copied, unless a fault (a state file that can't be
+  read or written, or a held lock) keeps it longer, for as long as the
+  fault lasts. On an armed host the keep lasts at most 90
   days, plus that same day at most for a wake already sent or started,
   from the first time the observer sees the session finished,
   whatever the question's condition, and a later wake doesn't restart
