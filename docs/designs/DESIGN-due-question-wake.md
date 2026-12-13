@@ -1509,7 +1509,12 @@ func CheckLimits(now time.Time, in LimitInput) (DecisionReason, bool)
 // question-owner-unconfigured is leave and the answer-* words defer; the
 // notices are kept either way; Open: the open list, intersected with
 // notices).
-// Checked in one order, the first that answers wins: DueDeferral,
+// Checked in one order, the first that answers wins. First the class
+// routing: a can't tell class gives cant-tell with the class's word; a
+// gone class is never woken; a dialog class gives waiting-on-person; one
+// of the five stop classes gives stopped; orphanActs, or any other act
+// queued, in flight or owed, gives act-pending; a working class gives
+// running-turn. Then, for a finished or idle session: DueDeferral,
 // CheckLimits, told-full, the 90-day cap (class finished only: leave
 // keep-expired, from st's due_keep_origin; a live session resumed after
 // a finish is never capped), the authority check, the owner ask's
@@ -1904,8 +1909,8 @@ does for its other acts.
 | a hold-for-person record exists | `held` | `DueDeferral` | no |
 | the runner's daemon isn't running | `daemon-down` | `DueDeferral` | yes |
 | dispatched only: the session's authority doesn't let the observer act unasked | `no-authority`, `authority-unreadable` | the authority check, in `DecideDue` before any act and again in PreStop | no |
-| dispatched only: the session is stopped and left to #740's stop table | `stopped` | `DecideDue` | yes |
-| dispatched only: another observer act is queued, in flight or owed, or #786's orphan decision wants the session | `act-pending` | `DecideDue` | yes |
+| dispatched only: the session is stopped and left to #740's stop table | `stopped` | `DecideDue`'s class routing, ahead of `DueDeferral` | yes |
+| dispatched only: another observer act is queued, in flight or owed, or #786's orphan decision wants the session | `act-pending` | `DecideDue`'s class routing, ahead of `DueDeferral` | yes |
 | the observer's limits: 6 delivered wakes in 24 hours, 12 host acts in an hour, and for a dispatched session 3 attempts | `daily-limit`, `host-limit`, `attempts-used` | `CheckLimits` | no |
 
 `Decide`'s other rows (`interactive`, `too-soon`, `nobody-there`) are not
