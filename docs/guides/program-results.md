@@ -388,7 +388,8 @@ beside a non-empty `--profile`, an empty `--environment` value, and a
 `--first-read` that is under 1, has no `--brief` or covers the whole brief
 give `usage`. An
 unknown agent named by `NIWA_DISPATCH_HARNESS` or a config file isn't on the
-command line, so it gives `failed`. Run outside a workspace, dispatch gives
+command line, so it gives `failed`. `--no-mcp-server` beside `--mcp-server`
+gives `usage` too. Run outside a workspace, dispatch gives
 `not-in-workspace`; free
 disk under this machine's launch floor gives `disk-floor`, and
 `--skip-admission` launches anyway. An `--environment` document niwa can't

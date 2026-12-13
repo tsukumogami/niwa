@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 )
 
@@ -414,5 +416,64 @@ func TestRecheckDispatchAuthority_RefusesAServerOutsideTheDispatcher(t *testing.
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("err = %v, want it to contain %q", err, want)
 		}
+	}
+}
+
+// --no-mcp-server asks for a share with no tool server: the record holds
+// none, from the flag, and the launch approves none and disables every
+// server the instance approves. Under a dispatcher it's inside any share.
+func TestDispatchMCPShare_NoServer(t *testing.T) {
+	t.Run("no dispatcher", func(t *testing.T) {
+		resetParentFrom(t)
+		plainTerminalEnv(t)
+		_, f := authorityWorkspace(t, twoServerWorkspace, "")
+		approveBoth(t)
+		var pass []string
+		captureLaunchPassthrough(f, &pass)
+		dispatchNoMCPServer = true
+		if _, stderr, err := runDispatchCmd(t, "do a thing"); err != nil {
+			t.Fatalf("dispatch: %v\n%s", err, stderr)
+		}
+		requireRecordServers(t, readRecord(t, f), []string{}, authority.LayerFlag)
+		requireLaunchedShare(t, pass, nil, []string{"s1", "s2"})
+		show := runAuthorityCmd(t, f.instancePath, "show").mustSucceed(t)
+		if !strings.Contains(show.stdout, "tool servers: none from flag\n") {
+			t.Errorf("niwa authority show in the child:\n%s", show.stdout)
+		}
+	})
+	for _, route := range levelCapRoutes {
+		t.Run(route.name, func(t *testing.T) {
+			f, pass := serverDispatcherWith(t, serverDispatcherRecord(t, []string{"s1"}), route)
+			dispatchNoMCPServer = true
+			if _, stderr, err := runDispatchCmd(t, "do a thing"); err != nil {
+				t.Fatalf("dispatch: %v\n%s", err, stderr)
+			}
+			requireRecordServers(t, readRecord(t, f), []string{}, authority.LayerFlag)
+			requireLaunchedShare(t, *pass, nil, []string{"s1", "s2"})
+		})
+	}
+}
+
+// --no-mcp-server beside --mcp-server is a command-line mistake: refused
+// before anything exists, with the usage word under --json.
+func TestDispatchMCPShare_NoServerWithServerRefused(t *testing.T) {
+	resetParentFrom(t)
+	plainTerminalEnv(t)
+	_, f := authorityWorkspace(t, twoServerWorkspace, "")
+	dispatchNoMCPServer = true
+	dispatchMCPServers = []string{"s1"}
+	_, stderr, err := runDispatchCmd(t, "do a thing")
+	if err == nil {
+		t.Fatalf("dispatch launched with --no-mcp-server and --mcp-server\n%s", stderr)
+	}
+	if want := "--no-mcp-server and --mcp-server can't be used together"; !strings.Contains(err.Error(), want) {
+		t.Errorf("refusal %q does not contain %q", err, want)
+	}
+	var du *dispatchRefusal
+	if !errors.As(err, &du) || du.reason != clidoc.ReasonUsage {
+		t.Errorf("refusal %#v is not a usage refusal", err)
+	}
+	if f.provisionCalled != 0 || f.launchCalled != 0 {
+		t.Errorf("provisioned %d, launched %d times", f.provisionCalled, f.launchCalled)
 	}
 }

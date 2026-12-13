@@ -208,6 +208,9 @@ func resetDispatchFlags(t *testing.T) {
 	prevMCPServers := dispatchMCPServers
 	dispatchMCPServers = nil
 	t.Cleanup(func() { dispatchMCPServers = prevMCPServers })
+	prevNoMCPServer := dispatchNoMCPServer
+	dispatchNoMCPServer = false
+	t.Cleanup(func() { dispatchNoMCPServer = prevNoMCPServer })
 	prevFirstRead := dispatchFirstRead
 	dispatchFirstRead = 0
 	t.Cleanup(func() { dispatchFirstRead = prevFirstRead })
