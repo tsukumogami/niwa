@@ -340,7 +340,9 @@ the binding gets the reason above, not a report that its variable names
 another session. It never grants anything, because a keyless caller at the
 root holds none either way. A variable naming a session that is neither the
 record's `sessionId` nor its `resumeSessionId` is still reported as naming
-another session.
+another session. `niwa authority check` follows a resume too: a gate asking
+about the resumed id gets the dispatched session's answer, with `binding`
+`resumed` (see [the bindings](#niwa-authority-check) below).
 
 **Workers dispatched from an interactive chat at the workspace root get no
 named authority.** No dispatch started that chat, so it carries no key. A
@@ -1099,10 +1101,23 @@ these ties the session to, checked in this order, and `binding` says which:
    with `.niwa/capture-pending.json` from just before launch until capture
    has an outcome, and the records count only while the dispatch process that
    wrote it is still running.
+4. `resumed`: a dispatched session the agent resumed under a new id. Claude
+   Code keeps the id a job started under in its record's `sessionId` and
+   records the id it was resumed under in `resumeSessionId`, so the mapping
+   dispatch wrote for the first id doesn't answer a lookup by the new one.
+   The new id binds when exactly one job record under the user's own home
+   (read from the user database, not `$HOME` or `CLAUDE_CONFIG_DIR`) names
+   it as `resumeSessionId`, that record's `sessionId` is a different
+   session id, its working directory is at or under the instance, and that
+   `sessionId` has a session mapping dispatch wrote naming this instance.
+   The record must be a regular file the user owns, no larger than 1 MiB,
+   in a real directory, and is opened without following a symlink. A second
+   record naming the same resume id, or any read that fails, binds nothing.
 
 So a worker is bound from its first command, and its `binding` moves from
-`records` to `lineage` to `mapping` as dispatch goes on; decide on the state
-and the grant, never on the binding. A session someone starts by hand in the
+`records` to `lineage` to `mapping` as dispatch goes on, and to `resumed`
+when the agent resumes it; decide on the state and the grant, never on the
+binding. A session someone starts by hand in the
 instance is never bound: it has no dispatch mapping, no lineage entry names
 it, and it can match the records only while capture runs, beside the worker,
 where the match is ambiguous and binds neither. A dispatched session whose

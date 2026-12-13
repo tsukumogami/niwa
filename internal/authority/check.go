@@ -41,6 +41,11 @@ const (
 	// BindingMapping is the session mapping dispatch writes once it has
 	// captured the worker's session id.
 	BindingMapping Binding = "mapping"
+	// BindingResumed is the agent's own record of a resumed session: the
+	// session runs under a new id, and the one record naming it as its
+	// resume id names the dispatched session, whose mapping names this
+	// instance.
+	BindingResumed Binding = "resumed"
 )
 
 // The reason codes for a state other than bound. They are machine-stable: a
