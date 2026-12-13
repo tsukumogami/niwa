@@ -345,7 +345,7 @@ func TestDiskFloorRefusalKeepsTheAdmissionError(t *testing.T) {
 	if orig == nil {
 		t.Fatal("admission didn't refuse under the floor")
 	}
-	wrapped := diskFloorRefusal(orig)
+	wrapped := diskFloorRefusal(orig, "")
 	if !bytes.Equal([]byte(wrapped.Error()), []byte(orig.Error())) {
 		t.Errorf("wrapped text %q differs from admission's %q", wrapped.Error(), orig.Error())
 	}
@@ -381,13 +381,49 @@ func TestDispatchJSONReachesTheDiskFloor(t *testing.T) {
 		t.Errorf("%s, want exit: 1", exit)
 	}
 	// Admission's text names the volume by the workspace root, which the
-	// golden text shows as $ROOT.
-	if !strings.HasSuffix(stderr, strings.ReplaceAll(err.Error(), root, "$ROOT")+"\n") || strings.Contains(stderr, authorityLinePrefix) {
-		t.Errorf("stderr = %q, want admission's text and no authority line", stderr)
+	// golden text shows as $ROOT. The dispatch line follows it.
+	if !strings.HasSuffix(stderr, strings.ReplaceAll(err.Error(), root, "$ROOT")+"\n"+dr.after+"\n") || strings.Contains(stderr, authorityLinePrefix) {
+		t.Errorf("stderr = %q, want admission's text, the dispatch line and no authority line", stderr)
 	}
 	doc := decodeRefusal(t, []byte(stdout))
 	if doc.Command != verbDispatch || doc.Reason != clidoc.ReasonDiskFloor || doc.Detail != diskFloorDetail {
 		t.Errorf("refusal = %+v, want a disk-floor refusal with its detail", doc)
+	}
+	if f.provisionCalled != 0 {
+		t.Errorf("provisioned %d times under the floor", f.provisionCalled)
+	}
+}
+
+// A dispatch admission refuses says so first: its stderr opens with the
+// refusal, the way-out block follows, and the dispatch line comes last, once.
+// Without --json stdout stays empty.
+func TestDispatchRefusedPrintsTheRefusalBeforeTheDispatchLine(t *testing.T) {
+	c := dispatchGoldenCase{name: "disk_floor_order", args: []string{"--detach", "do a thing"}, setup: func(t *testing.T, _ *dispatchFakes) {
+		recordHome(t)
+		setHostConfig(t, "[global.admission]\ndisk_floor_gib = 1000000\n")
+		stubFree(t, 10<<30, nil)
+	}}
+	root, f, got, err := runDispatchGoldenCase(t, c)
+	var dr *dispatchRefusal
+	if !errors.As(err, &dr) || dr.reason != clidoc.ReasonDiskFloor {
+		t.Fatalf("error %T %v isn't the disk-floor refusal", err, err)
+	}
+	if !strings.HasPrefix(dr.after, "niwa: 0 stopped units not retired, 0 B; ") {
+		t.Fatalf("the refusal carries %q, want the dispatch line", dr.after)
+	}
+	exit, stdout, stderr := splitDispatchGolden(t, got)
+	if exit != "exit: 1" || stdout != "" {
+		t.Errorf("%s with stdout %q, want exit: 1 and no stdout", exit, stdout)
+	}
+	refusal := strings.ReplaceAll(err.Error(), root, "$ROOT")
+	if !strings.HasPrefix(refusal, "niwa: refused: free disk is under this machine's launch floor; nothing was created\n") {
+		t.Fatalf("refusal text %q doesn't open with the refusal line", refusal)
+	}
+	if want := refusal + "\n" + dr.after + "\n"; stderr != want {
+		t.Errorf("stderr = %q, want the refusal and its way-out block, then the dispatch line:\n%q", stderr, want)
+	}
+	if n := strings.Count(stderr, "stopped units not retired"); n != 1 {
+		t.Errorf("the dispatch line is printed %d times, want once", n)
 	}
 	if f.provisionCalled != 0 {
 		t.Errorf("provisioned %d times under the floor", f.provisionCalled)

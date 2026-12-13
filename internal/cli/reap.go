@@ -1030,13 +1030,15 @@ func reapOpportunistically(workspaceRoot string) {
 }
 
 // reapBeforeDispatch is reapOpportunistically for niwa dispatch: the same
-// pass and sweep, never failing the dispatch, and then the dispatch line,
-// which tells the person what the unit records say is waiting on them. The
-// line is printed after every pass that ran, with or without an over
-// command.
-func reapBeforeDispatch(workspaceRoot string) {
+// pass and sweep, never failing the dispatch. It returns the dispatch line,
+// which tells the person what the unit records say is waiting on them, for
+// the caller to print: every pass that ran has one, with or without an over
+// command, and it is empty when no pass ran. The caller prints it, not this,
+// because a dispatch admission refuses prints the refusal first and this line
+// after it.
+func reapBeforeDispatch(workspaceRoot string) string {
 	if workspaceRoot == "" {
-		return
+		return ""
 	}
 	res, err := reapWorkspacePass(workspaceRoot, time.Now())
 	if err == nil && res.Reaped > 0 {
@@ -1044,6 +1046,7 @@ func reapBeforeDispatch(workspaceRoot string) {
 	}
 	sweepHookWorktrees(workspaceRoot, defaultJobsDir(), time.Now(), os.Stderr)
 	if err == nil && !res.SettingsInvalid {
-		fmt.Fprintln(os.Stderr, countPass(workspaceRoot, res).dispatchLine())
+		return countPass(workspaceRoot, res).dispatchLine()
 	}
+	return ""
 }
