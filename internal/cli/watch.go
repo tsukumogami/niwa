@@ -179,6 +179,10 @@ requests your review and wasn't force-pushed off the reviewed commit, and only
 then attaches to the review session; a stale review is reported and not opened.
 Attaching through Claude Code directly skips that check.
 
+niwa watch staged lists the staged reviews, ready before draft and oldest
+first, with each one's state as the last pass found it. It reads only the
+staged records: no network call, no token and no lock.
+
 It is a stateless single-shot verb -- no daemon, no resident process. A staged
 session you no longer want is dismissed from the Claude Code agents view.
 See docs/guides/watch-reviews.md.`,
@@ -370,7 +374,7 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 	// per-record failure is skipped, not fatal: one bad record must not abort the
 	// pass (fail-safe), matching the shipped skip-malformed contract.
 	requested := requestedIdentities(prs)
-	pruneStagedRecords(ctx, cmd.OutOrStdout(), root, client, requested)
+	pruneStagedRecords(ctx, cmd.OutOrStdout(), root, client, requested, polledRequests(prs))
 
 	handled, err := watch.LoadHandledSet(root)
 	if err != nil {
@@ -722,6 +726,17 @@ func requestedIdentities(prs []github.PRRef) map[string]bool {
 	return set
 }
 
+// polledRequests indexes the poll results by PR identity so the prune can
+// refresh a staged record's open time and draft flag from this poll: a PR that
+// left draft moves up the staged list on the next pass.
+func polledRequests(prs []github.PRRef) map[string]github.PRRef {
+	m := make(map[string]github.PRRef, len(prs))
+	for _, pr := range prs {
+		m[watch.HandledIdentity(pr.Owner, pr.Repo, pr.Number)] = pr
+	}
+	return m
+}
+
 // recordAncestry resolves the ancestry of a staged record's dispatched SHA against
 // its PR's current head, on the trusted GitHub API. An identical head short-circuits
 // to Ancestor without a compare call. Any API error yields AncestryUnknown -- an
@@ -770,7 +785,12 @@ func evalRecordFreshness(ctx context.Context, client prFreshnessClient, requeste
 // is reported but does not stop the sweep -- one bad record must not block pruning
 // the rest, matching the shipped skip-malformed contract. It is best-effort by
 // design (the next pass re-runs it), so it returns nothing.
-func pruneStagedRecords(ctx context.Context, out io.Writer, root string, client prFreshnessClient, requested map[string]bool) {
+//
+// polled is this pass's poll indexed by PR identity (polledRequests). Each
+// record the prune keeps gets the state it found and, when its PR is in the
+// poll, the PR's current open time and draft flag. nil refreshes the state
+// only.
+func pruneStagedRecords(ctx context.Context, out io.Writer, root string, client prFreshnessClient, requested map[string]bool, polled map[string]github.PRRef) {
 	handles, err := watch.ListStagedHandles(root)
 	if err != nil {
 		// Listing failed (e.g. an unreadable store): nothing to prune this pass, and
@@ -785,7 +805,7 @@ func pruneStagedRecords(ctx context.Context, out io.Writer, root string, client 
 		if err != nil {
 			continue // skip-and-continue: a bad record is not fatal to the pass
 		}
-		pruneStagedRecord(ctx, out, root, h, rec, client, requested, jobsDir, onReap, gate)
+		pruneStagedRecord(ctx, out, root, h, rec, client, requested, polled, jobsDir, onReap, gate)
 	}
 }
 
@@ -808,7 +828,13 @@ func pruneStagedRecords(ctx context.Context, out io.Writer, root string, client 
 // freshness check: discarding it on a force-push would let a later pass stage
 // a second review beside the job entry still there. Once the job entry is
 // gone, it is discarded as dead and the on-reap command runs.
-func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec watch.StagedRecord, client prFreshnessClient, requested map[string]bool, jobsDir string, onReap *onReapStep, gate *removalGate) {
+//
+// Every record the prune keeps after checking it gets what the prune found
+// written to it (recordPruneState), under the instance lock when it names an
+// instance, so niwa watch staged can show the state without a network call. A
+// discarded record, and one kept because another command holds its lock, is
+// left as it is.
+func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec watch.StagedRecord, client prFreshnessClient, requested map[string]bool, polled map[string]github.PRRef, jobsDir string, onReap *onReapStep, gate *removalGate) {
 	if rec.InstancePath != "" {
 		release, err := takeInstanceLock(rec.InstancePath, "watch")
 		if err != nil {
@@ -829,6 +855,7 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 	if rec.ContinuationHalted != "" {
 		fmt.Fprintf(out, "niwa watch: kept staged review for %s/%s#%d (handle %s): its continuation is halted; %s and a later pass stages a fresh review\n",
 			rec.Owner, rec.Repo, rec.Number, h, dismissReviewHint(rec))
+		recordPruneState(out, root, h, rec, watch.StateHalted, polled)
 		return
 	}
 
@@ -841,8 +868,36 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 	if ok, reason := evalRecordFreshness(ctx, client, requested, rec); !ok {
 		fmt.Fprintf(out, "niwa watch: kept staged review for %s/%s#%d (handle %s): %s, but its review session is still live; the record is discarded only once that session's job entry is gone, so %s\n",
 			rec.Owner, rec.Repo, rec.Number, h, reason, dismissReviewHint(rec))
+		recordPruneState(out, root, h, rec, watch.StateStale, polled)
+		return
 	}
-	// live + fresh: keep the record and its session untouched.
+	// live + fresh: keep the record and its session; only the order inputs
+	// and the state are brought up to date.
+	recordPruneState(out, root, h, rec, watch.StateFresh, polled)
+}
+
+// recordPruneState writes what the prune found onto a kept record: the state,
+// the source when a record written before the field existed has none, and the
+// open time and draft flag from this pass's poll when the PR is in it. A PR
+// that left the poll keeps its last values. The record is saved only when
+// something changed, so a quiet pass rewrites nothing. A failed save is a
+// warning: the prune never aborts the pass, and the next pass tries again.
+func recordPruneState(out io.Writer, root, h string, rec watch.StagedRecord, state string, polled map[string]github.PRRef) {
+	nr := rec
+	nr.State = state
+	if nr.Source == "" {
+		nr.Source = watch.SourceGitHub
+	}
+	if pr, ok := polled[watch.HandledIdentity(rec.Owner, rec.Repo, rec.Number)]; ok {
+		nr.CreatedAt = pr.CreatedAt
+		nr.Draft = pr.Draft
+	}
+	if nr == rec {
+		return
+	}
+	if err := saveStagedRecordFunc(root, nr); err != nil {
+		fmt.Fprintf(out, "niwa watch: warning: could not update staged record %s: %v\n", h, err)
+	}
 }
 
 // dismissReviewHint is how a kept-record line tells the user to dismiss the
@@ -1146,6 +1201,10 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		ShortID:        shortID,
 		ReapKey:        reapKey,
 		SettingsDigest: settingsDigest,
+		Source:         watch.SourceGitHub,
+		CreatedAt:      pr.CreatedAt,
+		Draft:          pr.Draft,
+		State:          watch.StateFresh,
 	}
 	if err := saveStagedRecordFunc(root, rec); err != nil {
 		return err
