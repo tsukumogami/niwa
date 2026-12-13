@@ -88,7 +88,9 @@ already installed.
 Install resolves niwa, claude, gh and git on your PATH and records each
 one's real path. Every scheduled pass checks again that each binary still has
 that real path, and that it and its directory are owned by you or root and
-not writable by group or others. It
+not writable by another user: not world-writable, and not group-writable
+unless you own it and its group is your own private group (in /etc/group
+with no other member, and no other account's primary group). It
 captures a fixed set of non-secret variables (PATH, CLAUDE_CONFIG_DIR,
 CLAUDE_CODE_TMPDIR, XDG_CONFIG_HOME, XDG_STATE_HOME, NIWA_GITHUB_API_URL,
 GH_HOST, GH_CONFIG_DIR, SSL_CERT_FILE, SSL_CERT_DIR, HTTPS_PROXY, HTTP_PROXY,
