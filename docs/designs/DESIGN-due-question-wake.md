@@ -1070,7 +1070,11 @@ which appends a new act as main does for a dialog pending wake, so its
 any result with nothing stopped and nothing sent (`!Stopped && !Sent`),
 the same rule the review wake follows. A standing `policy-tightened`,
 saved-options or session-id refusal therefore never fills `HostActs`
-for the rest of the host. It then
+across passes. Within a pass it does: `startAct` appends before the
+actor resolves, and the take-back runs at the next pass's drain, so
+each session in an unheld standing refusal holds one `acts` slot from
+its append to that drain, every pass (Security Considerations states
+the bound). It then
 builds a `retaskCaller` with:
 
 - `Kind: observe`, so the delivery ledger, the question guard and the
@@ -2245,7 +2249,14 @@ act, no model run, bounded by the session's life and, for a finished
 holder, the 90-day keep. The off switch ends a fresh decision's reruns
 at once, since `DueNotices` returns nothing; an owed due wake has no
 off-switch check in `finishPending` and runs to its 24-hour
-`wake-stale` age. A review
+`wake-stale` age. Each such unheld refusal also holds one host `acts`
+slot from `startAct`'s append to the next pass's drain, every pass, so
+12 sessions in standing resolve refusals keep the host at its 12-act
+limit and later dialog, orphan and review acts read `host-limit`
+between drains. That lasts for those sessions' lives (90 days for a
+finished holder); the off switch ends it, and the guide says so. A
+pre-flight resolve before `startAct` would close it and is left for a
+later change. A review
 wake's standing refusal has no hold either: it costs one deferral read
 and one retask core start per scheduled pass, with no owner ask, since
 review wakes never ask the owner. It reruns until the staged record is

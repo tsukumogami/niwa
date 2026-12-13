@@ -623,7 +623,9 @@ when it contains the identity as R5 defines it. The first four criteria are the 
   instance directory, leaving the job entry listed, leaves a dispatched
   holder the scheduled pass doesn't name `holder-gone`. The observer may
   class it gone and attempt no wake, or, if it doesn't, any wake it
-  attempts is refused with nothing sent and counts no host act. Either
+  attempts is refused with nothing sent; its host act is given back at
+  the next pass, though until then it takes one of the host's hourly
+  act slots. Either
   way the session isn't woken, and its question stays open with its
   recipient until its job entry goes or the question closes.
 - **A reaped holder isn't woken.** niwa's removal rule keeps a unit for a
