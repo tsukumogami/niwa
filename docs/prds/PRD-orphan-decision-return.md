@@ -336,7 +336,9 @@ the decision-reason table the session-watcher guide renders from niwa's own
 table, each with its decision: `parent-cant-tell` and `state-unreadable` are
 `cant-tell`, because a fact couldn't be read; `orphaned` is `act` or
 `would-act`; every other new word is `leave`. The contract's words keep the
-rows the contract gives them.
+rows the contract gives them: `answer-failed`, `answer-timeout` and
+`answer-undecided` are `leave`, and `answer-unreadable` and
+`answers-config-unreadable` are `cant-tell`.
 
 **R16. Contract and koto changes this needs.** The contract and koto's draft
 reads don't yet carry what R3 and R4 need. This PRD names the changes; their

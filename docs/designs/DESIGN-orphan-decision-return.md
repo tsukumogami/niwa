@@ -397,7 +397,7 @@ Key assumptions:
 
 #### Chosen: A fourth question on the contract's runner, with a typed answer
 
-`question-owner` uses the same `[session.answers.question-owner]`
+`question-owner` uses the same `[session.answers.question_owner]`
 configuration (`command`, `timeout` up to 20 seconds and 5 by default,
 `path`, `env`), the same 30-second pass budget and 64 KiB cap, and the same
 failure words as the other three. The request is `niwa.session.question/v1`
@@ -556,7 +556,10 @@ that says the worker isn't to be told is `leave`.
 
 The contract's words (`answer-failed`, `answer-timeout`,
 `answer-unreadable`, `answer-undecided`, `answers-config-unreadable`) keep
-the rows the contract's change gives them, and the main words this path
+the rows the contract (tsukumogami/niwa#783) gives them: `answer-failed`,
+`answer-timeout` and `answer-undecided` are `leave`, and `answer-unreadable`
+and `answers-config-unreadable` are `cant-tell`. So a re-ask that can't be
+read refuses the act as `cant-tell` through `refusalDecision`, and the main words this path
 reuses (`attempts-used`, `daily-limit`, `host-limit`, `person-active`,
 `disarmed`, `no-authority`, `authority-unreadable`, `wake-stale`,
 `outcome-lost`) keep main's rows. `no-authority`'s meaning is widened to
