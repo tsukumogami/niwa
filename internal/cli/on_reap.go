@@ -206,7 +206,9 @@ func (s *onReapStep) run(r removedSession) bool {
 // group, with stdin at /dev/null. On timeout the whole group is killed. Its
 // standard output goes to s.out a line at a time, each line through
 // removal.ScrubEvidence, since what the command prints about a session can
-// carry what the session's unit holds; its standard error is kept, bounded,
+// carry what the session's unit holds, and under a label naming the session,
+// so the line can't be read as output of the command whose reap ran it (a
+// dispatch, say); its standard error is kept, bounded,
 // so the warning can quote its last line. cmd.WaitDelay stops Wait from
 // waiting on a pipe a grandchild still holds, including one that left the
 // group with setsid and so outlived the kill.
@@ -215,6 +217,7 @@ func (s *onReapStep) exec(command string, timeout time.Duration, r removedSessio
 	defer cancel()
 
 	stdout := newScrubLineWriter(s.out, 400)
+	stdout.prefix = fmt.Sprintf("niwa: on-reap for session %s: ", scrubOnReapText(r.SessionID, 80))
 	defer stdout.Flush()
 	stderr := &tailBuffer{max: maxOnReapStderrBytes}
 	cmd := exec.CommandContext(ctx, onReapShell, "-c", command)
