@@ -281,3 +281,108 @@ func TestAnswerGateLeaveStandingPass(t *testing.T) {
 		wantLine(t, line, map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[leave-standing=go]"}, "question", "command", "detail")
 	})
 }
+
+// answerJSON is a printf line writing one answer document with the given
+// fields, in order.
+func answerJSON(fields string) string {
+	return `printf '%s\n' '{"schema":"niwa.session.answer/v1",` + fields + `}'` + "\n"
+}
+
+// TestAnswerGateFailureWords is step 2: every way a command can fail to
+// settle a question gives its own reason word with the decision the word
+// table gives it, counts no attempt and records no hold.
+func TestAnswerGateFailureWords(t *testing.T) {
+	echo := fmt.Sprintf(`"question":"leave-standing","session_id":"%s","call_id":"%s"`, answerTestSession, answerTestCall)
+	cases := []struct {
+		name     string
+		script   string
+		extra    string
+		decision string
+		reason   string
+		detail   string
+	}{
+		{"exit 1", "echo 'engine is down' >&2\nexit 1\n", "", "leave", "answer-failed", "engine is down"},
+		{"exit 1 silent", "exit 3\n", "", "leave", "answer-failed", "exited with status 3"},
+		{"garbage", "echo 'not json at all'\n", "", "cant-tell", "answer-unreadable", ""},
+		{"two objects", answerJSON(echo+`,"answer":"go"`) + answerJSON(echo+`,"answer":"go"`), "", "cant-tell", "answer-unreadable", "the answer is more than one JSON value"},
+		{"over 64 KiB", "head -c 66560 /dev/zero | tr '\\0' ' '\n" + answerJSON(echo+`,"answer":"go"`), "", "cant-tell", "answer-unreadable", "the answer is over 64 KiB"},
+		{"unknown word", answerJSON(echo + `,"answer":"maybe"`), "", "cant-tell", "answer-unreadable", ""},
+		{"another session", answerJSON(`"question":"leave-standing","session_id":"other","call_id":"` + answerTestCall + `","answer":"go"`), "", "cant-tell", "answer-unreadable", "the answer doesn't echo the session id"},
+		{"another call", answerJSON(`"question":"leave-standing","session_id":"` + answerTestSession + `","call_id":"toolu_other","answer":"go"`), "", "cant-tell", "answer-unreadable", "the answer doesn't echo the call id"},
+		{"no call echo", answerJSON(`"question":"leave-standing","session_id":"` + answerTestSession + `","answer":"go"`), "", "cant-tell", "answer-unreadable", "the answer doesn't echo the call id"},
+		{"another question", answerJSON(`"question":"mode","session_id":"` + answerTestSession + `","call_id":"` + answerTestCall + `","answer":"go"`), "", "cant-tell", "answer-unreadable", "the answer doesn't echo the question"},
+		{"leave with no reason", answerJSON(echo + `,"answer":"leave","reason":" "`), "", "cant-tell", "answer-unreadable", "a leave answer gives no reason"},
+		{"undecided", answerJSON(echo + `,"answer":"undecided"`), "", "leave", "answer-undecided", ""},
+		{"missing program", "", "", "leave", "answer-failed", ""},
+		{"timeout", "sleep 30 &\necho $! > .niwa/answers/child.pid\nsleep 5\n", `timeout = "1s"`, "leave", "answer-timeout", "timed out after 1s"},
+		{"default timeout", "sleep 7\n", "", "leave", "answer-timeout", "timed out after 5s"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newAnswerFixture(t, "")
+			cmd := ".niwa/answers/no-such-program"
+			if c.name != "missing program" {
+				cmd = f.script(t, "answer.sh", c.script)
+			}
+			f.writeConfig(t, answersTable("leave_standing", cmd, c.extra))
+			start := time.Now()
+			line := f.pass(t)
+			want := map[string]any{"decision": c.decision, "reason": c.reason, "question": "leave-standing", "command": cmd, "attempts": 0}
+			if c.detail != "" {
+				want["detail"] = c.detail
+			}
+			wantLine(t, line, want)
+			if st := f.state(t); st.AnswerHold != nil || st.Attempts != 0 {
+				t.Errorf("state after a failure = %+v", st)
+			}
+			if c.name == "timeout" {
+				if took := time.Since(start); took > 3*time.Second {
+					t.Errorf("a 1s limit returned after %s", took)
+				}
+				assertChildGone(t, filepath.Join(f.root, ".niwa", "answers", "child.pid"))
+			}
+		})
+	}
+
+	t.Run("an unknown field is accepted", func(t *testing.T) {
+		f := newAnswerFixture(t, "")
+		cmd := f.script(t, "answer.sh", answerJSON(echo+`,"answer":"go","engine":{"run":7}`))
+		f.writeConfig(t, answersTable("leave_standing", cmd))
+		wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[leave-standing=go]"})
+	})
+
+	t.Run("an unparseable configuration", func(t *testing.T) {
+		f := newAnswerFixture(t, "")
+		f.script(t, "answer.sh", answerJSON(echo+`,"answer":"leave","reason":"x"`))
+		f.writeConfig(t, answersTable("leave_standing", ".niwa/answers/answer.sh")+"\nthis is not toml [[\n")
+		before := configuredCommandStarts.Load()
+		line := f.pass(t)
+		wantLine(t, line, map[string]any{"decision": "cant-tell", "reason": "answers-config-unreadable", "attempts": 0}, "question", "command")
+		if n := configuredCommandStarts.Load() - before; n != 0 {
+			t.Errorf("%d commands started under an unreadable configuration", n)
+		}
+	})
+}
+
+// assertChildGone fails when the pid recorded in path is still a live
+// process: the timeout's kill must take the command's whole process group.
+func assertChildGone(t *testing.T, path string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("the child's pid wasn't recorded: %v", err)
+	}
+	pid := strings.TrimSpace(string(data))
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		status, err := os.ReadFile("/proc/" + pid + "/stat")
+		// A killed child that init hasn't reaped yet shows as a zombie.
+		if err != nil || strings.Contains(string(status), ") Z ") {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the forked child %s outlived the timeout", pid)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
