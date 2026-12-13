@@ -113,19 +113,728 @@ What the requirements ask, in the terms this design answers:
 
 ## Considered Options
 
-Not written yet: a later /design phase replaces this line.
+### Decision 1: Where koto keeps the mode, and how the starting value arrives
+
+Delegated to /decision.
+
+The observer needs one session's mode on every pass, from koto, without koto
+naming niwa. The mode has to carry its value, who set it, how, when and its
+origin; a successor record has to carry it with its original provenance; a
+read may touch only the session's own records and must come back in under two
+seconds at 5,000 sessions; and niwa's dispatch mode has to arrive as the
+starting value, stamped with the time the record opened, unless a mode is
+already there.
+
+koto already has most of the pieces. The start hook runs `koto session anchor
+open --harness-session <id>`, which creates `anchor-<id>`, continues it, or
+opens a successor (`-sN` for a closed or migrated anchor, a new
+`anchor-<new id>` after a clear or a resume under a new id), always under the
+family lock and always knowing the predecessor. `KOTO_AUTHORITY` is read by
+that open and kept as `koto/anchor/authority`, a bare host-local file written
+by rename and read with an lstat and a bounded read that tells a missing
+record from an unreadable one. A store-backed context key, by contrast, is
+pushed under the cloud backend, primes the remote manifest on a plain read,
+and is copied by `koto session import`. Claude Code re-applies the settings
+environment on every start, a clear included, and nothing orders niwa's
+SessionStart hook against koto's.
+
+Key assumptions:
+
+- Nothing needs to read the mode from another machine. If a reader off the
+  host appears, the record moves to a store key, and the import guard below
+  already covers that side.
+- koto's start hook sees variables niwa puts in the settings environment, as
+  it does `KOTO_DISPATCHER_ANCHOR` today. niwa sets the new variable in both
+  the settings and the process environment either way.
+- Copying a mode across a resume matched only by the transcript-stem fallback
+  is acceptable: a wrong mode does less harm than a wrong close marker, which
+  is the case koto refuses to copy.
+
+#### Chosen: Host-local anchor record, copied at successor open, seeded inside anchor open
+
+Each anchor keeps its mode at the reserved path `koto/anchor/mode` as a bare
+host-local file, written and read exactly as the authority record is:
+`{v: 1, value, by, via, at, origin}`, with `value` `attended` or
+`unattended`, `by` `person` or `agent`, `via` `outside` or `in-session`, and
+`origin` `launch` or `set`. Any other word, another version, or an oversized
+body reads as unreadable. The path joins `dropped_on_import`.
+
+`koto session mode set --harness-session <id> attended|unattended [--by
+person|agent] [--via outside|in-session]` resolves the family's current member
+and writes origin `set` and the time. Who and how default from observation (a
+`KOTO_ANCHOR` naming this family gives `agent`/`in-session`, anything else
+`person`/`outside`). There's no `--origin` flag, so only anchor open can write
+`launch`. Any other value is refused without touching the record, and each
+set appends a `mode_set` event to the anchor's log. `koto session mode get
+--harness-session <id> --json` resolves the current member the same way and
+reads one file. It exits 0 with the record or an explicit absent state, 4 for
+an unknown family and 3 for an unreadable record.
+
+Every successor open copies the predecessor's record unchanged, under the
+family lock, through the branch that already carries the observed marker. A
+carried record beats the starting value. An unreadable predecessor record or a
+failed copy leaves the successor absent: the open still succeeds and no seed
+is applied, so a failed carry never quietly becomes the launch value.
+
+`anchor open --record-mode` reads `KOTO_SESSION_MODE`. Only when the open ends
+with no record (nothing recorded, nothing carried) does it write the value
+with origin `launch`, `by` `person`, `via` `outside` and the open's own time.
+An invalid value records nothing. koto's start hook passes the flag, retrying
+without it for an older koto, and unsets the variable in the session's
+shells, as it does `KOTO_AUTHORITY`.
+
+This reuses a record shape koto already ships and trusts. Its reader already
+separates missing from unreadable, which is the line a failed read has to
+draw, and the bare file never reaches a bucket or an import, so a read is a
+few exact-name probes and one file on every backend, with no scan. Copying at
+open adds no mechanism, because the open already holds the lock, knows the
+predecessor, and copies the observed marker. Seeding inside the same locked
+open makes origin `launch` a fact about which code path wrote it, not a public
+flag koto has to police. It leaves no window where a fresh auto session reads
+as having no mode. Because it applies only when nothing was recorded or
+carried, the re-applied settings environment can't reset a mode changed
+mid-run.
+
+#### Alternatives Considered
+
+- **Read back through the predecessor chain, with no copy.** Each hop is a log
+  scan on every pass, a predecessor removed by hand turns into a failed read,
+  and every reader has to repeat the walk, all to save a copy that costs
+  nothing extra in an open that already copies the observed marker.
+- **A store-backed context key.** As an ordinary key it's pushed under the
+  cloud backend, reads prime the bucket, and import copies it. Registering it
+  host-local makes a session key into a new kind of record, and a store read
+  can't tell missing from unreadable in one call. Its change event and import
+  guard were kept.
+- **A record keyed by harness id outside the anchor.** It has no precedent and
+  sits outside retention, so it needs its own sweep and a delete-on-reopen
+  rule. It still needs a copy for clears and new-id resumes, and the probe it
+  saves is a handful of stats.
+- **niwa runs `koto session mode set --origin launch` after dispatch or from
+  its own hook.** Nothing orders niwa's hook against koto's, so the set can run
+  before the anchor exists, and a fresh auto session would read as absent in
+  between. It also puts `--origin launch` on a public command with a
+  back-dated time.
+
+### Decision 2: How niwa reads and writes the mode through koto
+
+Delegated to /decision.
+
+The workspace-answer contract is on main (`internal/cli/answers.go`,
+`internal/cli/workspace_command.go`, `internal/observe/answers.go`,
+`internal/config/session.go`). It asks `mode`, `leave-standing` and
+`reason-gone` through one gate per pass, with a 30-second budget, a run
+started only while its whole limit fits, and skipped sessions decided first
+next pass. Each act hook gets its own gate with 20 seconds. It runs `sh -c`
+from the workspace root with only `PATH`, `HOME`, `NIWA_ANSWER_CONTRACT`,
+`NIWA_QUESTION`, `NIWA_SESSION_ID`, `NIWA_DISPATCH_ID` and the names a table
+lists. The answer has to echo the schema, question, session id and call id.
+`undecided` reads as `answer-undecided` and its reason is ignored. `mode` is
+asked only after `Decide` returns act or would-act with `nobody-there`, where
+`interactive` holds and `auto` carries on without overriding niwa's record.
+The loader refuses an unknown key under `[session.answers]`.
+
+The requirements this decision answers: koto never names niwa; niwa reaches
+koto only by running a koto command, through this one contract, widened in
+four named places; a connected workspace is one whose mode table is marked
+final; there the mode is read every pass for every watched session and is
+the mode for every decision and view; a failed read leaves the session alone
+under its own word and never falls back; and `niwa mode set` after dispatch
+reaches koto or exits non-zero.
+
+Key assumptions:
+
+- koto ships `mode get` and `mode set` as Decision 1 describes, with the
+  explicit absent state and the exit codes 4 and 3.
+- koto may resolve the family from the working directory, as its anchor reads
+  do. The adapter runs koto from the request's instance directory after
+  checking it lies under the workspace root.
+- A session not on a dialog is sent the existing request with an empty
+  `dialog`, and the answer echoes the empty call id. The guide documents this
+  as the mode question's form for a session with no dialog.
+
+#### Chosen: A niwa adapter subcommand behind the contract, with `final` on the mode table and a `mode-set` question
+
+A hidden subcommand, `niwa answers koto`, reads a contract request on stdin,
+runs koto, and prints a contract answer. A connected workspace names it as
+the command of its mode table and marks the table final. The adapter treats
+the request's `question` as authoritative and refuses when `NIWA_QUESTION`
+disagrees. It validates `session_id`, builds koto's argv as a slice with `--`
+before positionals, and refuses ids that start with `-`. It requires an
+absolute koto path whose owner and mode it checks, probes `koto version
+--json` and fails closed below the release that ships the mode commands, and
+passes koto only `PATH` and `HOME`. Like `niwa observe run`, it skips the
+root pre-run hook, so it never starts a watcher or prints a notice that
+`answer-failed` would then quote.
+
+The contract widens in the four places the PRD allows:
+
+1. The mode answer gains optional `source`, `set_by`, `via`, `set_at` and
+   `origin`, plus one reserved reason value: under a final table, `undecided`
+   with reason exactly `no-record` reads as the new word `mode-no-record`
+   (decision leave). Every other `undecided` stays `answer-undecided`.
+2. `[session.answers.mode]` gains `final`, accepted only on the mode table and
+   refused without a `command`.
+3. A new `mode-set` question goes to the mode table's command when `final` is
+   set. Its request carries an empty dialog and a `mode_set` object (`mode`,
+   `set_by`, `via`). It's answered `recorded` (with the stored record in the
+   optional fields), `refused` (reason `no-record` for a session with no
+   record) or `undecided`.
+4. The answer about a dialog's questions belongs to Decision 3.
+
+In a final workspace the pass reads the mode for every watched, live session
+after `PassBegin` and before the decide loop, in the order that puts skipped
+sessions first. An OK snapshot replaces `Facts.Mode` before `Decide`, so
+koto's `auto` overrides niwa's `interactive`. A failed snapshot writes a
+decision line under its own word, counts no attempt, and moves on. The gate's
+own late `mode` ask is skipped, since the snapshot already answered it. The act
+hooks keep asking `mode` through their own act gates and read it with final
+semantics.
+
+`niwa mode set` in a final workspace runs the person-turn check under the
+state lock as today, releases the lock, and sends `mode-set` through a one-off
+gate. It bypasses the no-change shortcut, so koto decides. On `recorded` it
+copies koto's record into niwa's own and prints it with source koto. If that
+copy fails it still exits 0, warning and reporting `mirrored: false`, because
+koto has the switch. On any refusal or failure it exits non-zero with a
+`niwa.refusal/v1` word, leaves niwa's record unchanged, and names the koto
+command a person can run directly.
+
+This is the only option that keeps all the binding requirements. The
+translation lives in niwa's binary, so koto never sees niwa's names, and the
+merged runner, limits, budgets, skip-first list, failure words and
+decision-line fields are reused unchanged. The adapter shares Go types with
+the contract's own reader, so it can't drift from it.
+
+#### Alternatives Considered
+
+- **A built-in koto reader in niwa, with niwa calling koto for the write.** It
+  isn't a configured command exchanging the contract's documents, which the
+  requirements ask for, and both the orphan-return and due-wake drafts
+  rejected the observer calling koto directly. Its strengths (a pinned koto, a
+  version probe, a stripped environment) are folded into the adapter.
+- **A koto subcommand that speaks the contract.** koto would print
+  `niwa.session.*` kinds and read `NIWA_*` variables. Neutral-name variants
+  break the one-contract rule or the small-koto-surface driver, and none can
+  carry `niwa mode set`.
+- **A shipped shell-script adapter.** It has to parse koto's JSON without
+  `jq`, which would be a system dependency. Otherwise koto needs a line format
+  added only for niwa. A copy versioned with the workspace config breaks on
+  any change to koto's output until someone edits it.
+- **Refusing `niwa mode set` in a connected workspace.** It fails the "owner
+  changes the mode through niwa" story outright. Its hint survives in the
+  refusal text.
+- **Not copying koto's record into niwa's.** Dropping `final` later would then
+  revert a person's interactive switch to the dispatch `auto`, and the
+  observer could stop that session.
+
+### Decision 3: Tying a dialog to a person question, and waking on an answer given here
+
+Delegated to /decision.
+
+The observer has to recognise a question dialog as belonging to an open koto
+question addressed to a person and raised by the session's own anchor family.
+The tie is that the dialog names the question's identity or its text equals
+the question's text exactly. The observer has to leave a tied dialog standing
+and, on a later pass, learn how the question ended: answered by a person on
+this host, answered elsewhere, or closed without a person's answer. Only an
+answer given here may wake the session, through the observer's existing wake
+path.
+
+On the koto side, a question's identity is `<raiser session UUID>/<12-digit
+id>`. A dialog koto prepares for a question carries a header of `#` plus 11
+hex characters of the identity's SHA-256, and its text equals the question
+byte for byte. Every person answer needs `--prompt`, and writes the
+host-sealed note `koto-verified-here`, which is never synced. A store-wide
+history read is a scan. The bounded index read is exact on the local backend,
+and under the cloud backend it falls back to a scan when the aimed index is
+incomplete. On the niwa side, the merged contract's request carries the
+dialog's kind, call id and first-seen time but not its text. A `go` or `gone`
+drops the hold and lets the ordinary "nobody answered" act run on that same
+pass.
+
+Key assumptions:
+
+- Agents raise person questions in their own anchor family. A question raised
+  from a workflow session doesn't tie, so its dialog gets no shield and no
+  answered wake, and nothing wakes wrongly.
+- Under the cloud backend the raiser's aimed index is complete. When it isn't,
+  the koto read refuses rather than scanning, niwa records `answer-failed` (a
+  leave), and the session stands with no answered wake.
+- `koto-verified-here` fully answers "answered by a person on this host",
+  because a person answer can't be recorded without `--prompt`.
+- A question reopened between a pass's decision and the wake's stop is an
+  accepted small race, bounded by the stop's call-id check and the act-time
+  mode check.
+
+#### Chosen: koto ties the pending call, the answers carry per-question facts under the holding word, and the answered wake is a new kind of the existing dialog act
+
+koto gains one exact read, `koto decisions raised --harness-session <id>
+[--prompt <harness session>/<call id>]`. It walks the whole anchor family by
+exact-name probes, collecting every member, and reads through the bounded
+index, refusing rather than falling back to a scan. Without `--prompt` it
+lists the family's open person questions with identity, text and addressee.
+With `--prompt` it reads the pending question call through the pre-result
+half of koto's existing prompt check and returns only the questions that call
+ties to, in any state. The tie is the either-or rule: the header naming the
+identity, the identity in the dialog text, or text exactly equal to the
+question. The call also has to come after the raise. Each returned question
+carries its identity, recipient, state (open, answered, settled, withdrawn,
+moot, carried, settled-on-intent), the decider's kind (person or session),
+and `here` from the sealed note. koto needs no new write.
+
+The contract's request doesn't change, since it already carries the session
+and call id. The kept hold gains optional `identities`. The `leave-standing`
+and `reason-gone` answers gain an optional `questions` facts block, one entry
+per tied question with identity, state, decider kind and `here`. The adapter
+answers with the holding word (`leave` or `standing`) whenever the session
+should stand or be woken: a tied question still open, a person answer given
+elsewhere, or a person answer given here. It answers `go` or `gone` only to
+lift the hold, when every tied question closed without a person's answer. An
+answer whose word contradicts its facts, or whose identities fail the shape
+check, the 10-entry limit, or (for `reason-gone`) being a subset of the hold's,
+reads as `answer-unreadable`. When facts are present niwa derives the reason
+word from them and ignores the command's reason.
+
+From the facts, the pass decides:
+
+- **A tied question is open.** The session stands, with reason `question-open`.
+- **None open, and a person answered here.** If the session hasn't been told
+  about that answer, it gets the answered wake.
+- **None open, none answered here, and a person answered elsewhere.** The
+  session stands, with reason `answered-elsewhere`.
+- **Anything else.** The hold lifts through the merged drop-and-release path,
+  and the dialog is decided like any other.
+
+The answered wake replaces the act the pass was already about to start. It is
+`UnstickRequest{Kind: "answered-wake", Identities}` through `observerUnstick`,
+under the `observe-unstick` authority point and every existing limit (the
+10-minute dwell, attempts, the daily and hourly caps) and the arm state. On a
+host that isn't armed it's a would-act line. The prompt is fixed text plus one
+line per identity, carrying nothing the agent wrote. The stop checks that the
+session still stands on the same call id. The kind's hooks ask `mode` only,
+as the merged finish act does. Any sent result records
+`told[identity]["answered-wake"]`, and identities already told are filtered
+out before a wake is chosen. The in-flight record keeps the kind and
+identities, so recovering a lost act never rebuilds it as a "nobody answered"
+wake.
+
+This is the only option inside the four widenings: the facts ride the two
+questions the contract already asks. Sending the holding word for every
+outcome that should stand or wake makes it safe against an older niwa. An
+older niwa ignores the facts block, holds on `leave` or `standing`, and never
+sends "nobody answered" to a session a person just answered; it only loses
+the wake. Putting the tie in koto keeps the rule in one place, next to the code
+that writes the dialog's header and text, and spares niwa the dialog text the
+contract doesn't carry. Because the tie returns questions in any state, a
+question answered during the 10-minute dwell is still tied. Taking `here` from
+the sealed note uses a fact koto already records for every person answer,
+which a sync can't fake.
+
+#### Alternatives Considered
+
+- **koto lists open person questions, niwa matches them, and the answer gets a
+  synced host field.** An open-only list loses the dwell race: a question
+  answered during the dwell vanishes and the dialog is acted on as "nobody
+  answered". Learning how a question closed needs a history scan across the
+  store, a synced host field means nothing after a pull, and the matching
+  rule would be duplicated in niwa.
+- **niwa matches against the pending call's input itself.** This has the same
+  dwell race, unless the list includes closed questions, which grow with the
+  session and press on the 64 KiB answer cap. It also puts a second and third
+  copy of koto's rule in niwa, and a drifted copy stops a session a person was
+  about to answer.
+- **A new contract question with its own table.** It would exceed the four
+  widenings. Older niwa binaries refuse an unknown `[session.answers.*]` table
+  while parsing the config, so a workspace declaring one couldn't load.
+- **A scheduled scan writing notices, or polling koto's wake file.** The
+  due-question path defers sessions on a dialog, asks outside the contract,
+  costs a scan each run and leaves gaps between runs. The wake file carries no
+  content, doesn't follow successors, and can't say how a question closed.
+
+### Decision 4: Keeping the moved pointer
+
+Resolved inline.
+
+Decision 1 left one choice open. When a clear or a new-id resume opens a
+successor in another family, koto can leave a small pointer in the
+predecessor naming the live anchor, so a set or get aimed at the old id
+refuses with its own exit code. Without the pointer, a set on a stale id
+lands in a family nobody reads, and a get reports a mode nobody acts on.
+
+#### Chosen: Keep the pointer
+
+The pointer is the fail-safe choice. A stale id becomes a failed read, which
+leaves the session alone, rather than a silent write to a dead family. It
+costs one small file written under the lock the open already holds.
+
+#### Alternatives Considered
+
+- **Drop the pointer and rely on niwa always addressing the live id.** It
+  saves one write into a predecessor anchor, which no successor path does
+  today, but a mismatch then fails silently.
+
+### Decision 5: The cloud backend's incomplete index
+
+Resolved inline.
+
+Decision 3's exact read refuses when the bucket's aimed index for the raiser
+is incomplete. One validator proposed reporting answered-here from local
+holders and leaving elsewhere unknown.
+
+#### Chosen: Refuse, and stand
+
+A refused read is `answer-failed`, a leave: the session stands and gets no
+answered wake until the read can be made. That fails toward standing, which is
+the outcome a missed wake already has.
+
+#### Alternatives Considered
+
+- **Report answered-here from local holders.** It isn't verified against the
+  cloud layout, and a wrong `here` would wake a session for an answer the host
+  didn't see. It's left as a later refinement.
 
 ## Decision Outcome
 
-Not written yet: a later /design phase replaces this line.
+koto keeps each session's mode as a host-local record on its anchor, carried
+to every successor and seeded once from `KOTO_SESSION_MODE` when the anchor
+opens. Two new commands set and read it, and one new exact read lists a
+session's own person questions and ties a pending dialog call to them. None
+of it names niwa: a koto user can export the variable, set and read modes, and
+list questions with no niwa installed.
+
+niwa reaches all of that through one hidden adapter, `niwa answers koto`,
+which a workspace names as the command behind its answer tables. Marking the
+mode table `final` is what connects the workspace. From then on every pass
+reads every watched session's mode from koto before deciding it, and koto's
+answer is the mode for the decision, the act-time checks and the session view.
+`niwa mode set` sends a `mode-set` question through the same adapter, and
+copies what koto recorded only after koto has it.
+
+The same adapter answers `leave-standing` and `reason-gone` with a facts block
+built from koto's tie read. A dialog tied to an open person question stands. A
+question answered by a person here turns the act the pass was already
+starting into an answered wake: same path, same arm state, same limits, with a
+fixed message naming the question. An answer given elsewhere keeps the dialog
+standing. A question closed without a person's answer lifts the shield.
+
+The pieces fit because they share one channel and one failure rule. Every
+koto read is an exact read that refuses instead of scanning, and every refusal
+or timeout becomes a contract failure word that leaves the session alone. The
+only new wake is the one the PRD asks for, and it is reached only through a
+path that would have acted anyway.
 
 ## Solution Architecture
 
-Not written yet: a later /design phase replaces this line.
+### Overview
+
+The feature has a koto half and a niwa half that meet only at koto's command
+line. koto gains a mode record on each anchor, two commands that set and read
+it, a seed read at anchor open, and one exact read of a session's own person
+questions that can tie a pending dialog call to them. niwa gains a hidden
+adapter that turns contract requests into those koto commands, a `final`
+setting that makes the mode answer authoritative, a mode read at the top of
+every pass, a `mode-set` question behind `niwa mode set`, a facts block on the
+two dialog answers, and an `answered-wake` kind of the existing dialog act.
+
+### Components
+
+koto (filed as koto issues; nothing here builds them):
+
+- **`src/session/anchor.rs`**: the `koto/anchor/mode` bare file beside
+  `koto/anchor/authority`, using the same writer and bounded reader; the copy
+  of the record in every successor branch of anchor open; the moved pointer
+  left in a predecessor when a clear or new-id resume opens a successor in
+  another family; `--record-mode` reading `KOTO_SESSION_MODE`; the path added
+  to `dropped_on_import`.
+- **`koto session mode set` / `koto session mode get`**: new subcommands
+  beside `koto session anchor`, resolving the family's current member, with
+  the exit codes in Key Interfaces and a `mode_set` log event on each set.
+- **`koto decisions raised`**: the exact family read, with the `--prompt` tie
+  built on the pre-result half of the existing prompt check, factored out so
+  the check and the read share it.
+- **The start hook script**: passes `--record-mode`, retries without it for an
+  older koto, and unsets `KOTO_SESSION_MODE` in session shells.
+- **Help text**: `koto session anchor correct` drops its mention of niwa, so
+  that no koto help names niwa.
+
+niwa:
+
+- **`internal/cli/answers_koto.go`** (new): the hidden `niwa answers koto`
+  subcommand. It parses a `niwa.session.question/v1` request with the
+  contract's own types, checks the koto binary and version, runs `koto session
+  mode get|set` or `koto decisions raised`, and prints one
+  `niwa.session.answer/v1`. It's registered without the root pre-run hook.
+- **`internal/config/session.go`**: `SessionAnswerCommand.Final bool`, accepted
+  on the mode table only and refused without `command`; deep copy in
+  `internal/vault/resolve/deepcopy.go`.
+- **`internal/cli/answers.go`**: reads the optional mode fields, the reserved
+  `no-record` reason under a final table, and the `questions` facts block on
+  `leave-standing` and `reason-gone`, with their validation. Under a final
+  table the late `mode` ask is skipped and the act gates read `mode` with
+  final semantics. A `ModeSnapshot` method runs one mode ask for the pass's
+  read.
+- **`internal/observe/watcher.go`**: `Config.Mode func(Marker, time.Time)
+  ModeSnapshot`, called after `PassBegin` and before the decide loop for every
+  watched, live session in `decideOrder`. An OK snapshot replaces
+  `Facts.Mode`. A failed one writes the decision line and skips the session.
+  The facts outcome from the answer gate picks between stand, lift and
+  `answered-wake`.
+- **`internal/observe/decide.go`**: the reason words `mode-no-record`,
+  `question-open` and `answered-elsewhere`, each a `leave` row in
+  `decisionReasons`.
+- **`internal/observe/unstick_store.go`**: `AnswerHold.Identities`, the
+  `Told` map and `UnstickRequest.Kind`/`Identities` (shared with the
+  orphan-return and due-wake changes, added by whichever lands first, with the
+  same shape), and the act's kind and identities in the in-flight record.
+- **`internal/observe/record.go`**: `DecisionLine` gains optional
+  `mode_source`, `mode_set_by`, `mode_via`, `mode_set_at` and `questions`
+  (identity and last-read outcome).
+- **`internal/cli/observe_unstick.go` and `retask.go`**: the `answered-wake`
+  kind, `observeAnsweredPrompt`, the stop's call-id check, and mode-only hooks
+  for the kind.
+- **`internal/cli/mode.go`**: in a final workspace, the `mode-set` path, the
+  copy into niwa's record, `mirrored` in `--json`, and the refusal words
+  `mode-refused` and `mode-no-record`.
+- **`internal/cli/dispatch_env.go` and `resume.go`**: in a final workspace,
+  `KOTO_SESSION_MODE` (`attended` for interactive, `unattended` for auto) in
+  the settings and process environment, kept in the launch record and
+  restored on resume.
+- **`internal/cli/session_facts.go`**: `niwa sessions` and `niwa sessions
+  <target>` ask the mode through a one-off gate in a final workspace and show
+  source, who, how and when, with `not-recorded` for a field koto left out.
+  `clidoc.ModeFact` gains optional `source` and `origin`.
+- **`docs/guides/session-watcher.md`, `dispatch-interactive-mode.md`,
+  `program-results.md`**: the connected-workspace setup, the new words and
+  fields, and the disconnect notice.
+
+### Key Interfaces
+
+A connected workspace's configuration:
+
+```toml
+[session.answers.mode]
+command = "/abs/path/niwa answers koto --koto /abs/path/koto"
+final   = true
+
+[session.answers.leave_standing]
+command = "/abs/path/niwa answers koto --koto /abs/path/koto"
+
+[session.answers.reason_gone]
+command = "/abs/path/niwa answers koto --koto /abs/path/koto"
+```
+
+koto's commands:
+
+```
+koto session mode set --harness-session <id> attended|unattended [--by person|agent] [--via outside|in-session]
+koto session mode get --harness-session <id> --json
+koto decisions raised --harness-session <id> [--prompt <harness session>/<call id>] --json
+koto session anchor open --harness-session <id> --record-mode   # reads KOTO_SESSION_MODE
+```
+
+`mode get` exits 0 with `{"state": "recorded", "value", "by", "via", "at",
+"origin"}` or `{"state": "absent"}`, 4 for an unknown family, 3 for an
+unreadable record, and its own code for a moved family. `decisions raised`
+returns `{"questions": [{"identity", "text", "recipient", "state",
+"decider", "here"}]}` and refuses with a non-zero exit when its index read
+would have to scan.
+
+The mode answer in a final workspace:
+
+```json
+{"schema": "niwa.session.answer/v1", "question": "mode",
+ "session_id": "4b1c...", "call_id": "",
+ "answer": "interactive", "source": "koto", "set_by": "person",
+ "via": "outside", "set_at": "2026-12-13T10:02:00Z", "origin": "set"}
+```
+
+The `mode-set` request and answer:
+
+```json
+{"schema": "niwa.session.question/v1", "question": "mode-set",
+ "session_id": "4b1c...", "dispatch_id": "d-...", "workspace_root": "...",
+ "instance": "...", "dialog": {"kind": "", "call_id": "", "first_seen": null},
+ "mode_set": {"mode": "interactive", "set_by": "person", "via": "outside"}}
+
+{"schema": "niwa.session.answer/v1", "question": "mode-set",
+ "session_id": "4b1c...", "call_id": "", "answer": "recorded",
+ "source": "koto", "set_by": "person", "via": "outside",
+ "set_at": "2026-12-13T10:05:00Z", "origin": "set"}
+```
+
+The facts block on `leave-standing` and `reason-gone`:
+
+```json
+{"schema": "niwa.session.answer/v1", "question": "reason-gone",
+ "session_id": "4b1c...", "call_id": "toolu_01...", "answer": "standing",
+ "reason": "question answered here",
+ "questions": [{"identity": "<raiser UUID>/000000000042",
+                "state": "answered", "decider": "person", "here": true}]}
+```
+
+The word rule the adapter follows, and the check niwa applies to it:
+
+| Tied questions | Word | niwa's outcome |
+|---|---|---|
+| any open | `leave` / `standing` | stand, `question-open` |
+| none open, a person answered here, not yet told | `leave` / `standing` | `answered-wake` |
+| none open, none here, a person answered elsewhere | `leave` / `standing` | stand, `answered-elsewhere` |
+| all closed with no person answer | `go` / `gone` | lift, decided as any dialog |
+| none tied | `go` | carry on as today |
+
+A word that disagrees with the table for its facts reads `answer-unreadable`.
+
+### Data Flow
+
+1. **Dispatch.** In a final workspace niwa sets `KOTO_SESSION_MODE` from the
+   dispatch mode. koto's start hook opens the anchor with `--record-mode`,
+   which records it with origin `launch` unless a mode was already recorded or
+   carried.
+2. **A pass begins.** `PassBegin` resets the budget and returns the skip-first
+   list. For each watched, live session, in that order, the pass asks `mode`.
+   The adapter runs `koto session mode get` and answers with the mapped value
+   and its provenance. The snapshot replaces `Facts.Mode` for this pass only.
+3. **Mode read fails.** A non-zero exit, a timeout, a bad answer, `undecided`
+   or `no-record` writes a decision line with that word. No attempt is
+   counted, and the session is asked again next pass.
+4. **Decide.** `Decide` runs on facts carrying koto's mode. Interactive gives
+   leave. Auto on a question dialog past its dwell reaches act or would-act,
+   and the answer gate runs.
+5. **The dialog's questions.** With no hold, the gate asks `leave-standing`.
+   The adapter runs `koto decisions raised --prompt <sid>/<call id>` and
+   answers with the word and facts. A tie records a hold with the identities,
+   and the session stands. With a hold, later passes ask `reason-gone` with
+   the hold's identities, and the facts decide the outcome per the table
+   above.
+6. **Answered here.** The pass queues `UnstickRequest{Kind: "answered-wake",
+   Identities}` in place of the plain act, under the arm state and limits. A
+   session whose prompt has another owner is skipped first, as for every
+   armed dialog act (see "Prompts with another owner" below). The
+   stop checks the call id, the hooks re-ask `mode`, the session is resumed
+   with the fixed message naming each identity, and `told` records each
+   identity. A host that isn't armed writes would-act.
+7. **Answered elsewhere.** The session stands, with `answered-elsewhere`, on
+   every pass until the dialog ends.
+8. **Closed without an answer.** The hold drops and the release is recorded.
+   The dialog is decided as any other, and no wake names the question.
+9. **`niwa mode set`.** It sends `mode-set`. The adapter runs `koto session
+   mode set` and reads the record back. niwa copies the record and prints it,
+   or exits non-zero and leaves its record alone.
+
+### Prompts with another owner
+
+A session can be dispatched with its own PermissionRequest hook, installed
+through `niwa dispatch --environment`'s `plugin_dirs`. A desktop app that
+holds each request on a card until a person answers it is the case in mind.
+The prompt then has another owner, and an armed observer must not dismiss it
+or retask into it. That rule is tracked as tsukumogami/niwa#861 for every
+armed dialog act: the observer still records the session as waiting, never
+acts, and writes `leave` with reason `prompt-owned`. The answered wake is an
+armed dialog act, so it honours the same skip. The check runs before the wake
+is chosen, and again in the stop hook with the other act-time re-checks. A
+session whose prompt has another owner is never woken by this feature, even
+when its question was answered here. Its line names `prompt-owned`, and the
+`told` map is left untouched, so the answer is still owed if the owner is
+later removed. If #861 hasn't landed when this feature is built, the answered
+wake carries the check itself, in the shape #861 describes.
+
+### Kept unchanged
+
+This feature adds an act kind and reads, and changes no surface another tool
+depends on. These stay exactly as they are:
+
+- `niwa dispatch --environment` and its `plugin_dirs`, carried on resume and
+  retask.
+- `--permission-mode default`.
+- `niwa retask --json --interrupt` and its refusal reasons `unknown-target`,
+  `job-entry-gone`, `instance-gone`, `transcript-gone` and
+  `environment-unusable`. The answered wake goes through `retaskCore` as the
+  existing dialog act does, so it adds no refusal reason of its own.
+- `niwa sessions --json`'s `exists`, `short_id` and `id`. The mode's source,
+  who, how and when are added as new optional fields beside them.
 
 ## Implementation Approach
 
-Not written yet: a later /design phase replaces this line.
+koto's work comes first, because niwa's adapter can't be tested end to end
+without it. Each koto step is its own koto issue; the niwa steps land in niwa.
+
+### Phase 1: koto mode record and commands
+
+The record, its reader and writer, the successor copy, the moved pointer,
+`koto session mode set|get`, the `mode_set` event, the import guard, and the
+removal of niwa from `anchor correct`'s help.
+
+Deliverables:
+- koto: anchor mode record, `session mode set|get`, tests for carry, absent,
+  unreadable, moved and the 5,000-session read
+
+### Phase 2: koto seed at anchor open
+
+`--record-mode` and `KOTO_SESSION_MODE`, and the start hook's flag, retry and
+unset.
+
+Deliverables:
+- koto: anchor open seed, start hook change, tests for seed versus carried
+  versus already set
+
+### Phase 3: koto question read and tie
+
+`koto decisions raised`, the shared pre-result half of the prompt check, the
+`here` fact from the sealed note, and the refusal in place of a scan.
+
+Deliverables:
+- koto: `decisions raised` with and without `--prompt`, tests for each tie
+  form, each closed state, here versus elsewhere, and the refusal
+
+### Phase 4: niwa adapter and `final`
+
+The hidden subcommand with its binary check, version probe and environment;
+the `final` key; the mode fields and the `no-record` reason. This depends on
+Phase 1.
+
+Deliverables:
+- `internal/cli/answers_koto.go`, `internal/config/session.go`, contract tests
+
+### Phase 5: niwa mode read every pass and the session view
+
+`Config.Mode`, the snapshot replacing `Facts.Mode`, the failure lines, the
+decision-line mode fields, the act gates' final semantics, `niwa sessions`,
+and the dispatch seed variable with resume. This depends on Phases 2 and 4.
+
+Deliverables:
+- `internal/observe/watcher.go`, `internal/cli/answers.go`,
+  `internal/cli/session_facts.go`, `internal/cli/dispatch_env.go`, tests
+
+### Phase 6: niwa mode switch
+
+The `mode-set` question, the copy into niwa's record, the refusal words, the
+disconnect notice. This depends on Phase 4.
+
+Deliverables:
+- `internal/cli/mode.go`, `internal/clidoc`, the program-results guide, tests
+
+### Phase 7: niwa dialog tie and the answered wake
+
+The facts block and its validation, the hold's identities, the reason words,
+and the `answered-wake` kind with its prompt, call-id check, mode-only hooks,
+`told` entry and in-flight fields. This depends on Phases 3 and 4. It reuses
+`Told` and `Kind` if the orphan-return or due-wake change has landed, and adds
+them in the same shape if not.
+
+Deliverables:
+- `internal/cli/answers.go`, `internal/observe/*`,
+  `internal/cli/observe_unstick.go`, `internal/cli/retask.go`, tests
+
+### Phase 8: guides and end-to-end checks
+
+The guide sections, and functional scenarios with a fake koto that cover the
+milestone's evidence: a mode switched in koto shown after one pass; a tied
+dialog left standing and woken when answered here; nothing woken when
+answered elsewhere; a mode change between two passes acted on at the second.
+
+Deliverables:
+- `docs/guides/*`, `test/functional/features/session-watcher-koto.feature`
 
 ## Security Considerations
 
@@ -133,4 +842,56 @@ Not written yet: a later /design phase replaces this line.
 
 ## Consequences
 
-Not written yet: a later /design phase replaces this line.
+### Positive
+
+- An auto worker that asks its owner through koto is no longer stopped with a
+  false "nobody answered" message, and when the owner answers on the same host
+  it's woken and told.
+- One mode, kept where workflows already run, with who set it and when.
+  Switching it through koto or through niwa gives the same answer to every
+  reader.
+- koto's new commands are useful on their own. A koto user can set, seed and
+  read modes and list a session's questions with no niwa installed.
+- No second channel to koto. Unconnected workspaces run exactly as today and
+  start no koto process. Any other engine can be final by answering the same
+  contract.
+- Every new read is exact and refuses rather than scanning, so cost stays flat
+  as the store grows.
+
+### Negative
+
+- Every watched session costs a koto process and a niwa adapter process every
+  pass in a connected workspace, and mode reads spend the pass budget before
+  the dialog questions. On a slow host, some dialog asks slip a pass.
+- The mode is invisible from other hosts, and a migrated anchor arrives with no
+  mode, since import drops the record.
+- A question raised outside the session's own anchor family, a tie that misses
+  (a dialog naming neither identity nor exact text), and a refused read under
+  an incomplete cloud index all leave the dialog unshielded or unwoken.
+- An answer given on another host leaves the dialog standing until a person
+  resumes the session.
+- A workspace must give absolute paths to niwa and koto, or a `path`, in its
+  answer tables.
+- The answered wake depends on three changes that aren't all on main: the
+  `told` map and act kinds (shared with the orphan-return and due-wake drafts),
+  and the prompt-owner skip (#861).
+- Dropping `final` later hands the mode back to niwa's record, which misses
+  switches made directly in koto or by an agent inside its turn.
+
+### Mitigations
+
+- The read cost is bounded by the 30-second budget and the skip-first list,
+  and the 5-second default limit fits at least six reads even when every read
+  runs to its limit. Exact reads keep each one well under that.
+- The host-local mode matches where the observer runs. A reader off the host
+  would move it to a store key, and the import guard is already in place.
+- Every miss fails toward standing or toward today's behaviour, never toward a
+  wrong wake. Each case writes its own reason word, so a person reading the
+  record can see why.
+- The `answered-elsewhere` line names the question on every pass, so the owner
+  can see which session to resume.
+- The guide gives a copyable configuration with both paths.
+- Phase 7 reuses the shared fields if they've landed and adds them in the same
+  shape if not, and it carries the prompt-owner check itself until #861 lands.
+- Dropping `final` while sessions are live prints a one-time notice that names
+  `niwa mode set` as the way to put each session's mode back.

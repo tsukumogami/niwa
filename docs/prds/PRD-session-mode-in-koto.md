@@ -254,10 +254,12 @@ from koto by running a koto command. It never opens a file in koto's store.
 **R17. One contract.** niwa's questions to koto use the question and answer
 contract niwa already uses to ask a workspace command about a session. This
 feature widens it in four places and no others: the mode answer gains
-optional who, how, when and source fields; the mode question's table gains
-the final setting (R5); a mode switch is a new question on the same contract
-(R8); and the answer about a dialog's question says whether a tied question
-is open and, once closed, how it closed and whether on the same host.
+optional who, how, when, origin and source fields and one reserved reason
+value for a session with no record; the mode question's table gains the final
+setting (R5); a mode switch is a new question on the same contract (R8); and
+the answer about a dialog's question says whether a tied question is open
+and, once closed, how it closed and whether on the same host, with the
+identities of the tied questions kept alongside the hold.
 
 **R18. koto reports what niwa needs.** koto's commands report, for a question,
 whether it is open, how it closed, who closed it, and whether the closing was
