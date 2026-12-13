@@ -101,7 +101,7 @@ niwa reads only that one key of the settings file and never prints it. If the
 inherited value can't be carried safely (the settings file can't be read,
 isn't a regular file, is larger than 1 MiB or isn't valid JSON, the key isn't
 a string, or an entry isn't a single `key=value` pair of printable ASCII
-without `,`, `;`, `\` or `"`, with key and value at most 255 characters), niwa
+without spaces, `,`, `;`, `\` or `"`, with key and value at most 255 characters), niwa
 sends no attributes at all, prints a warning that names the reason and quotes
 nothing, and the dispatch still goes ahead. The worker then gets exactly what
 it would have had without niwa: your attributes, and no lineage.
@@ -169,7 +169,7 @@ attributes either.
 `parent_session_id` for an instance whose dispatched session is still mapped.
 Both are part of its output and keep their names and meaning. The worker
 doesn't read them. `parent_session_id` names a session on this machine and is
-there for local display; niwa doesn't send it anywhere through `niwa list`.
+there for local display only: `niwa list` prints it and sends it nowhere.
 Once the instance is gone, the lineage record below still has both.
 
 ## The lineage record
