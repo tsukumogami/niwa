@@ -1167,11 +1167,16 @@ dialog questions, inside what is left of
 the runner's 30-second budget. When #786's own decision asks about the
 same session on the pass, the two are one ask: the request carries #786's
 parent facts and the `open` list, and both paths read the one answer.
-Only the answer's `open` field matters here. An empty `open` means none
-of the noticed questions is still open: the notices are removed, the
-line reads `leave` with `question-closed`, and nothing is woken. A
-noticed identity missing from `open` is closed and its notice is
-removed; the rest go on. A failed ask defers with the runner's word
+Only the answer's `open` field matters here. At the decision-time ask,
+an empty `open` means none of the noticed questions is still open: the
+notices are removed, the line reads `leave` with `question-closed`, and
+nothing is woken; a noticed identity missing from `open` is closed and
+its notice is removed, and the rest go on. The hooks' re-checks
+(PreStop, PreDeliver) remove nothing: an empty `open` there refuses,
+the notices stay, and the next pass removes them (through
+`finishPending` with `cant-tell` `wake-stale` for an owed wake, through
+the decision-time ask otherwise). A partly closed set at
+PreDeliver still delivers the fixed prompt already built. A failed ask defers with the runner's word
 (`answer-failed`, `answer-timeout`, `answer-unreadable`,
 `answer-undecided`; `answer-unreadable` is `cant-tell` and the other
 three `leave`, as the word table under The record line says) and keeps
