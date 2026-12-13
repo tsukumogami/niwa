@@ -2315,7 +2315,9 @@ due store is only as safe as the agent write-deny list that covers
 silently suppress one wake, as it could already forge the observer's own
 state, including the fields this design adds there (`in_flight_kind`,
 `in_flight_identities`, `in_flight_turn`, `pending_wake_counted`,
-`due_kept_since`, `due_keep_origin`, a `due-wake` `PendingWake`): a forged pending wake is
+`due_kept_since`, `due_keep_origin`, `due_refused_at`,
+`due_refused_reason`, `due_last_decision`, `due_last_reason`, a
+`due-wake` `PendingWake`): a forged pending wake is
 still gated by arming, authority, the `open` re-check and the limits,
 its identities pass the identity check before any prompt is built, and
 a forged `pending_wake_counted` can at most skip one act's count. A
