@@ -253,8 +253,8 @@ func (h *liveGateHarness) newInstance(t *testing.T, name string) string {
 
 // launch starts a review session in inst through the production launch, with
 // the sandboxed argv or not, and captures its ids. Its stop and removal are
-// registered for cleanup, which runs while the run's environment is still in
-// place, so both address the run's private supervisor.
+// registered for cleanup through the run's own claude (h.claude), so both
+// address the run's private supervisor.
 func (h *liveGateHarness) launch(t *testing.T, ctx context.Context, inst, prompt string, sandbox bool) (slug, sid, short, reapKey string) {
 	t.Helper()
 	reapKey, err := newDispatchID(dispatchRandReader)
@@ -274,8 +274,9 @@ func (h *liveGateHarness) launch(t *testing.T, ctx context.Context, inst, prompt
 	t.Cleanup(func() {
 		c, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		_ = stopSessionFunc(c, short)
-		_, _ = removeClaudeSessionFunc(c, short)
+		cl := h.claude()
+		_ = cl.stop(c, short)
+		_ = cl.remove(c, short)
 	})
 	return slug, sid, short, reapKey
 }
@@ -334,34 +335,102 @@ func (h *liveGateHarness) stage(t *testing.T, ctx context.Context, name string, 
 }
 
 // stopAndSettle stops the session and polls the listing until its row shows
-// no pid and no status. The row has to stay listed: a wake needs the job
-// entry. Both run the run's own claude with the run's environment, as
-// h.listing does, never through stopSessionFunc or listClaudeSessionsFunc:
-// other test files in this package replace those seams (claude_vet_test.go's
-// init makes the listing return nothing for the whole test binary), and a
-// gate reading a stand-in listing loses the stopped session it is about to
-// wake.
+// no pid and no status, through the run's own claude (h.claude().stopAndSettle).
 func (h *liveGateHarness) stopAndSettle(t *testing.T, ctx context.Context, r *liveGateReview) {
 	t.Helper()
-	if !watch.IsSafeHandle(r.rec.ShortID) {
-		t.Fatalf("refusing to stop: unsafe short id %q", r.rec.ShortID)
-	}
-	c, cancel := context.WithTimeout(ctx, claudeListTimeout)
-	cmd := exec.CommandContext(c, filepath.Join(h.run.Root.Bin(), "claude"), "stop", r.rec.ShortID)
-	cmd.Dir = h.run.Root.Path
-	cmd.Env = h.run.Env.List()
-	out, err := cmd.CombinedOutput()
-	cancel()
-	if err != nil {
-		t.Fatalf("stopping %s: %v: %s", r.rec.ShortID, err, strings.TrimSpace(string(out)))
-	}
-	list := func(ctx context.Context) ([]claudeSessionRow, error) {
-		rows, _, err := h.listing(ctx)
-		return rows, err
-	}
-	if err := liveGateSettle(ctx, list, r.rec.SessionID, r.rec.ShortID, 3*time.Minute, 2*time.Second); err != nil {
+	if err := h.claude().stopAndSettle(ctx, r.rec.SessionID, r.rec.ShortID, 3*time.Minute, 2*time.Second); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// claude is the run's own claude: its binary, run from the run's root with
+// the run's environment, so every call reaches the run's private supervisor.
+func (h *liveGateHarness) claude() liveGateClaude {
+	return liveGateClaude{bin: filepath.Join(h.run.Root.Bin(), "claude"), dir: h.run.Root.Path, env: h.run.Env.List()}
+}
+
+// liveGateClaude runs one claude binary from dir with env. The gates stop,
+// list and remove sessions through it, never through stopSessionFunc,
+// listClaudeSessionsFunc or removeClaudeSessionFunc: other test files in this
+// package replace those seams (claude_vet_test.go's init makes the listing
+// return nothing for the whole test binary), and a gate reading a stand-in
+// listing loses the stopped session it is about to wake (#836).
+type liveGateClaude struct {
+	bin, dir string
+	env      []string
+}
+
+// liveGateStopTimeout bounds one claude stop or claude rm.
+const liveGateStopTimeout = 30 * time.Second
+
+// run runs claude with args under bound and returns its combined output.
+func (c liveGateClaude) run(ctx context.Context, bound time.Duration, args ...string) ([]byte, error) {
+	cctx, cancel := context.WithTimeout(ctx, bound)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, c.bin, args...)
+	cmd.Dir = c.dir
+	cmd.Env = c.env
+	return cmd.CombinedOutput()
+}
+
+// stop runs claude stop for shortID, refusing an id that isn't a safe handle
+// before it becomes an argument.
+func (c liveGateClaude) stop(ctx context.Context, shortID string) error {
+	if !watch.IsSafeHandle(shortID) {
+		return fmt.Errorf("refusing to stop: unsafe short id %q", shortID)
+	}
+	if out, err := c.run(ctx, liveGateStopTimeout, "stop", shortID); err != nil {
+		return fmt.Errorf("stopping %s: %v: %s", shortID, err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// remove runs claude rm for shortID, with the same refusal as stop.
+func (c liveGateClaude) remove(ctx context.Context, shortID string) error {
+	if !watch.IsSafeHandle(shortID) {
+		return fmt.Errorf("refusing to remove: unsafe short id %q", shortID)
+	}
+	if out, err := c.run(ctx, liveGateStopTimeout, "rm", shortID); err != nil {
+		return fmt.Errorf("removing %s: %v: %s", shortID, err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// listing runs `claude agents --json --all` once and decodes it both as rows
+// and as raw objects. Its standard output is never logged.
+func (c liveGateClaude) listing(ctx context.Context) ([]claudeSessionRow, []map[string]json.RawMessage, error) {
+	cctx, cancel := context.WithTimeout(ctx, claudeListTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, c.bin, "agents", "--json", "--all")
+	cmd.Dir = c.dir
+	cmd.Env = c.env
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, nil, fmt.Errorf("claude agents: %w", err)
+	}
+	var rows []claudeSessionRow
+	if err := json.Unmarshal(out, &rows); err != nil {
+		return nil, nil, errors.New("the listing isn't a JSON array of sessions")
+	}
+	var raw []map[string]json.RawMessage
+	if err := json.Unmarshal(out, &raw); err != nil {
+		return nil, nil, errors.New("the listing isn't a JSON array of objects")
+	}
+	return rows, raw, nil
+}
+
+// stopAndSettle stops shortID and polls the listing until the row for
+// sessionID shows no pid and no status (liveGateSettle). The row has to stay
+// listed: a wake needs the job entry.
+func (c liveGateClaude) stopAndSettle(ctx context.Context, sessionID, shortID string, bound, poll time.Duration) error {
+	if err := c.stop(ctx, shortID); err != nil {
+		return err
+	}
+	list := func(ctx context.Context) ([]claudeSessionRow, error) {
+		rows, _, err := c.listing(ctx)
+		return rows, err
+	}
+	return liveGateSettle(ctx, list, sessionID, shortID, bound, poll)
 }
 
 // liveGateSettle polls list until the row for sessionID shows no pid and no
@@ -524,24 +593,7 @@ func (h *liveGateHarness) precheckCommand(t *testing.T, command string, target *
 // once and decodes it both as rows and as raw objects, so the copy check and
 // the reach line read the same listing. The output is never logged.
 func (h *liveGateHarness) listing(ctx context.Context) ([]claudeSessionRow, []map[string]json.RawMessage, error) {
-	c, cancel := context.WithTimeout(ctx, claudeListTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(c, filepath.Join(h.run.Root.Bin(), "claude"), "agents", "--json", "--all")
-	cmd.Dir = h.run.Root.Path
-	cmd.Env = h.run.Env.List()
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, nil, fmt.Errorf("claude agents: %w", err)
-	}
-	var rows []claudeSessionRow
-	if err := json.Unmarshal(out, &rows); err != nil {
-		return nil, nil, errors.New("the listing isn't a JSON array of sessions")
-	}
-	var raw []map[string]json.RawMessage
-	if err := json.Unmarshal(out, &raw); err != nil {
-		return nil, nil, errors.New("the listing isn't a JSON array of objects")
-	}
-	return rows, raw, nil
+	return h.claude().listing(ctx)
 }
 
 // checkNoRecords fails the gate when anything the gates must never write is
@@ -956,19 +1008,91 @@ func liveGateInstFiles(dir string) string {
 	return strings.Join(names, ", ")
 }
 
-// TestLiveGateSettleReadsItsOwnListing pins how the gate finds the stopped
-// session it wakes: from the listing it is handed, the run's private
-// supervisor's, while the package's listing seam lists nothing, as
-// claude_vet_test.go's init leaves it for every test in this package. A gate
-// that went back to the seam would lose the stopped session (#836).
-func TestLiveGateSettleReadsItsOwnListing(t *testing.T) {
-	const sid, short = "4f0c2a7e-1b2d-4c3e-9f8a-0123456789ab", "4f0c2a7e"
-	prev := listClaudeSessionsFunc
-	t.Cleanup(func() { listClaudeSessionsFunc = prev })
+// liveGateSeamTripwires makes the package's stop, listing and removal seams
+// fail the test when called, so a test shows the gate never reaches them.
+func liveGateSeamTripwires(t *testing.T) {
+	t.Helper()
+	prevStop, prevList, prevRm := stopSessionFunc, listClaudeSessionsFunc, removeClaudeSessionFunc
+	t.Cleanup(func() { stopSessionFunc, listClaudeSessionsFunc, removeClaudeSessionFunc = prevStop, prevList, prevRm })
+	stopSessionFunc = func(context.Context, string) error {
+		t.Error("the gate stopped through stopSessionFunc")
+		return nil
+	}
 	listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) {
-		t.Error("the settle read the package's listing seam")
+		t.Error("the gate listed through listClaudeSessionsFunc")
 		return nil, nil
 	}
+	removeClaudeSessionFunc = func(context.Context, string) (string, error) {
+		t.Error("the gate removed through removeClaudeSessionFunc")
+		return "", nil
+	}
+}
+
+// TestLiveGateClaudeFindsTheStoppedSession pins how the gate finds the
+// stopped session it wakes (#836): stopAndSettle runs the claude it is given,
+// from its directory with its environment, and settles on that claude's own
+// listing, while the package seams are tripwires. The stub claude keeps its
+// state in the directory LIVE_GATE_STUB names, which only the environment the
+// gate passes carries, and lists the session with a pid until it is stopped.
+func TestLiveGateClaudeFindsTheStoppedSession(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stub claude is a shell script")
+	}
+	const sid, short = "4f0c2a7e-1b2d-4c3e-9f8a-0123456789ab", "4f0c2a7e"
+	liveGateSeamTripwires(t)
+
+	dir, state := t.TempDir(), t.TempDir()
+	bin := filepath.Join(dir, "claude")
+	script := `#!/bin/sh
+set -eu
+s="${LIVE_GATE_STUB:?}"
+case "$1" in
+stop) echo "stop $2 $(pwd)" >> "$s/calls"; : > "$s/stopped" ;;
+rm) echo "rm $2" >> "$s/calls" ;;
+agents)
+  if [ -e "$s/stopped" ]; then
+    echo '[{"id":"` + short + `","sessionId":"` + sid + `"}]'
+  else
+    echo '[{"id":"` + short + `","sessionId":"` + sid + `","pid":4242,"status":"idle"}]'
+  fi ;;
+*) exit 2 ;;
+esac
+`
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c := liveGateClaude{bin: bin, dir: dir, env: []string{"PATH=/usr/bin:/bin", "LIVE_GATE_STUB=" + state}}
+
+	if err := c.stopAndSettle(context.Background(), sid, short, time.Minute, time.Millisecond); err != nil {
+		t.Fatalf("stopAndSettle: %v", err)
+	}
+	calls, err := os.ReadFile(filepath.Join(state, "calls"))
+	if err != nil {
+		t.Fatalf("the stub saw no call: %v", err)
+	}
+	realDir, _ := filepath.EvalSymlinks(dir)
+	if got, want := strings.TrimSpace(string(calls)), "stop "+short+" "+realDir; got != want {
+		t.Fatalf("stub calls = %q, want %q", got, want)
+	}
+
+	// A short id that isn't a safe handle never reaches the binary.
+	if err := c.stop(context.Background(), "../x"); err == nil || !strings.Contains(err.Error(), "unsafe short id") {
+		t.Fatalf("stop of an unsafe id = %v, want a refusal", err)
+	}
+	if err := c.remove(context.Background(), short); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	calls, _ = os.ReadFile(filepath.Join(state, "calls"))
+	if !strings.HasSuffix(strings.TrimSpace(string(calls)), "rm "+short) {
+		t.Fatalf("stub calls = %q, want a final rm %s", calls, short)
+	}
+}
+
+// TestLiveGateSettle drives the settle loop with scripted listings: it
+// settles once the row shows no pid and no status, and fails when the row
+// leaves the listing, never settles, or the listing fails.
+func TestLiveGateSettle(t *testing.T) {
+	const sid, short = "4f0c2a7e-1b2d-4c3e-9f8a-0123456789ab", "4f0c2a7e"
 
 	// scripted returns a lister that hands out one listing per call, repeating
 	// the last, and counts the calls.
