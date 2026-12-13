@@ -558,7 +558,8 @@ fresh unstick state, starts a new one. The rule reads both and the
   due store's `ran.json`, which every completed due step rewrites,
   shows a due step ran within the last 24 hours. A host with no
   schedule, or one whose due step stopped, keeps nothing past the two
-  exceptions below and drops a finished session as on main once they
+  exceptions (an owed or in-flight act, and an uncopied `told` entry)
+  and drops a finished session as on main once they
   end. While the `told` exception holds a session on an armed host
   whose due step stopped, `DecideDue` can still wake it for a notice
   left from before, and that wake's `told` entry renews the exception;
@@ -1676,7 +1677,8 @@ func Keep(now time.Time, class Class, t KeepTimes, canAct, dueActOwed bool, f Ke
 // act-pending (a drained outcome is put back with actor.retain and no
 // line is written), so a long retask never stalls the observer. Every
 // pass write for that session (the drain, startAct's InFlight write,
-// due_kept_since, due_keep_origin) runs under that hold; none takes a second descriptor
+// due_last_decision, due_last_reason, due_refused_at,
+// due_refused_reason, due_kept_since, due_keep_origin) runs under that hold; none takes a second descriptor
 // or a second try-lock. startAct takes only host.lock under the session
 // hold and, for a session it enqueues, releases both before enqueue and
 // marks the hold released, so the watcher never unlocks that descriptor
