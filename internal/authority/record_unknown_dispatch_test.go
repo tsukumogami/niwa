@@ -1,13 +1,14 @@
 package authority
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
 
 // A dispatch word this build doesn't know (one a later niwa might write)
 // doesn't void the record: the level and grant read as usual, the share is
-// read as not holding dispatching, and the stored word is kept and reported.
+// read as withholding dispatching, and the stored word is kept and reported.
 func TestParseRecord_UnknownDispatchWordReadsTheRest(t *testing.T) {
 	r, err := ParseRecord(doc(t, map[string]any{"dispatch": "sometimes", "dispatch_source": "dispatcher"}))
 	if err != nil {
@@ -22,7 +23,7 @@ func TestParseRecord_UnknownDispatchWordReadsTheRest(t *testing.T) {
 	if r.DispatchSource != LayerDispatcher {
 		t.Errorf("dispatch source %q, want the stored dispatcher", r.DispatchSource)
 	}
-	if want := "dispatch: sometimes from dispatcher (not known to this niwa, read as no dispatching)\n"; !strings.Contains(r.Text(), want) {
+	if want := "dispatch: sometimes from dispatcher (not known to this niwa, read as withheld)\n"; !strings.Contains(r.Text(), want) {
 		t.Errorf("text does not report the stored word; want %q in:\n%s", want, r.Text())
 	}
 	out, err := r.MarshalJSON()
@@ -38,24 +39,35 @@ func TestParseRecord_UnknownDispatchWordReadsTheRest(t *testing.T) {
 	}
 }
 
-// A dispatcher whose record holds an unknown dispatch word isn't read as
-// withholding: the dispatch isn't refused, and the child gets no
-// dispatching, as with a later-version record. check reports the word too.
-func TestRecordDispatchUnknownWordDoesNotRefuse(t *testing.T) {
-	r, err := ParseRecord(doc(t, map[string]any{"dispatch": "sometimes", "dispatch_source": "flag"}))
+// A dispatcher whose record holds an unknown dispatch word, a typo such as
+// "witheld" or a word a later niwa writes, fails narrow: the share is read as
+// withholding dispatching, the dispatch is refused, and the refusal names the
+// stored word. check still reads the rest of the record and reports the word.
+func TestRecordDispatchUnknownWordWithholds(t *testing.T) {
+	r, err := ParseRecord(doc(t, map[string]any{"dispatch": "witheld", "dispatch_source": "flag"}))
 	if err != nil {
 		t.Fatalf("an unknown dispatch word got the whole record rejected as a malformed record: %v", err)
 	}
 	c := &DispatcherCap{DispatchID: r.DispatchID, Level: CapLevel(r.Level)}
 	c.RecordDispatch(r)
-	if c.WithheldBy != "" || c.HeldDispatch() {
-		t.Errorf("cap = %+v, want no refusal and no dispatching", c)
+	if c.WithheldBy != r.DispatchID || c.HeldDispatch() {
+		t.Errorf("cap = %+v, want the share read as withholding dispatching", c)
+	}
+	_, err = CapByDispatcher(Record{}, Request{}, c)
+	var withheld *DispatchWithheldError
+	if !errors.As(err, &withheld) {
+		t.Fatalf("CapByDispatcher err = %v, want a refusal for an unknown dispatch word", err)
+	}
+	for _, want := range []string{"share leaves out dispatching", `"witheld"`, "dispatch " + r.DispatchID} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("refusal %q does not name %q", err.Error(), want)
+		}
 	}
 	check := CheckBound(BindingMapping, r, nil, nil)
-	if check.Dispatch != "sometimes" {
+	if check.Dispatch != "witheld" {
 		t.Errorf("check reports dispatch %q, want the stored word", check.Dispatch)
 	}
-	if want := "dispatch: sometimes from flag (not known to this niwa, read as no dispatching)\n"; !strings.Contains(check.Text(), want) {
+	if want := "dispatch: witheld from flag (not known to this niwa, read as withheld)\n"; !strings.Contains(check.Text(), want) {
 		t.Errorf("check text; want %q in:\n%s", want, check.Text())
 	}
 }

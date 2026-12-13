@@ -71,3 +71,41 @@ func TestDispatchShare_InstanceWithholdingNamesTheInstance(t *testing.T) {
 		}
 	})
 }
+
+// A dispatcher record whose dispatch word this build doesn't know, such as
+// the typo "witheld", withholds dispatching as a stored withheld does: the
+// dispatch is refused, whichever share carries the word, and the refusal
+// names the stored word.
+func TestDispatchShare_UnknownDispatchWordRefuses(t *testing.T) {
+	unknown := func(t *testing.T) string {
+		rec := dispatcherRecord(t, false, authority.LayerFlag)
+		if !strings.Contains(rec, `"withheld"`) {
+			t.Fatalf("dispatcher record has no withheld dispatch word:\n%s", rec)
+		}
+		return strings.Replace(rec, `"withheld"`, `"witheld"`, 1)
+	}
+	for _, tc := range []struct {
+		name  string
+		route int
+		share string
+	}{
+		{"inside the instance", 0, "the share recorded for the instance this dispatch runs in or names"},
+		{"the mapped caller's own share", 1, "the dispatching session's share"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := dispatcherWith(t, unknown(t), levelCapRoutes[tc.route])
+			_, stderr, err := runDispatchCmd(t, "do a thing")
+			if err == nil {
+				t.Fatalf("dispatch launched under a share whose dispatch word is unknown\n%s", stderr)
+			}
+			for _, want := range []string{"share leaves out dispatching", tc.share, `"witheld"`} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("refusal %q does not name %q", err.Error(), want)
+				}
+			}
+			if f.provisionCalled != 0 || f.launchCalled != 0 {
+				t.Errorf("provisioned %d, launched %d times", f.provisionCalled, f.launchCalled)
+			}
+		})
+	}
+}
