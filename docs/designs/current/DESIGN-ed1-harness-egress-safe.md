@@ -614,9 +614,13 @@ stop runs `claude daemon stop --any` with the root's `CLAUDE_CONFIG_DIR` and
 runs with the developer's environment. Offline tests of the sweep and the
 scan work on a private directory and on processes they start themselves,
 never on the real `os.TempDir()`. The started processes' `PATH` is the stub
-directory, holding `gh` and links to `claude`, `git` and `sh` only, then the
-system directories, so a session doesn't inherit the rest of the
-developer's tool directories.
+directory, holding `gh` and links to `claude`, `git` and `sh`, plus `bwrap`
+and `socat` when the developer's `PATH` has them, then the system
+directories, so a session doesn't inherit the rest of the developer's tool
+directories. `bwrap` and `socat` are resolved the way `niwa setup-sandbox`
+resolves bwrap (first on `PATH`, symlinks followed), so a sandboxed session
+runs the bwrap its AppArmor profile covers rather than a distro
+`/usr/bin/bwrap` the system directories would otherwise supply.
 
 **Supply chain or dependency trust.** No new dependency: the package uses
 the standard library. The `claude` binary is whatever the developer has
@@ -625,7 +629,7 @@ installed, found with `exec.LookPath`, exactly as the gates use it today.
 **Data exposure.** This is where the design changes the most. The developer's
 credentials, config, transcripts and tokens are never read, because the
 environment is a closed allowlist and nothing under the real HOME is opened
-(the one lookup is `exec.LookPath` for three binaries). The stand-in holds
+(the one lookup is `exec.LookPath` for the binaries the bin directory links). The stand-in holds
 only the fake token and the session's requests, which carry the test's own
 prompts. Logs are limited: the recorder logs host and port only, the run
 never prints `claude agents --json` output (today's watch gate logs the
