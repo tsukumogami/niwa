@@ -68,6 +68,11 @@ from any terminal on the host, so that by the observer's next pass niwa shows
 it as interactive with koto as the source, stops treating its dialogs as
 abandoned, and koto can tell me afterwards who set the mode and when.
 
+**A worker sets its own mode.** As an agent running in a session whose
+workflow tells it a person will now drive, I want to record that in koto
+from inside my turn, so that the record says an agent set it from inside the
+session and the observer reads the same mode everyone else does.
+
 **Auto worker asks its owner and waits.** As a worker running in auto mode
 that reaches a decision reserved for my owner, I want to raise the question
 in koto and stand on its dialog without being stopped, so that when the
@@ -91,177 +96,277 @@ on it.
 
 ## Requirements
 
+### Terms
+
+- **Connected workspace**: a workspace whose niwa configuration points
+  niwa's mode question at a command and marks that command's answer as
+  final (R5).
+- **Agent session record**: the record koto keeps of one agent session,
+  named after the runner's session id. When the runner resumes or clears a
+  session under the same id, koto may open a **successor record** for it;
+  the successor belongs to the same agent session.
+- **Same host**: the machine whose koto store the session's own record lives
+  in. An answer is given on the same host when koto wrote the answer into
+  that store on that machine, rather than receiving it from another machine.
+- **Shielding question**: a question that is open in koto, was raised by the
+  session's agent session record, is addressed to a person, and is tied to the
+  dialog the session stands on (R12).
+- **Question end states**: koto closes a question as answered, settled,
+  withdrawn or moot. Only "answered by a person" counts as answered below;
+  every other closing counts as closed without an answer.
+- **The observer's limits**: a pass every 120 seconds; a dialog must stand 10
+  minutes before an act; at most 3 attempts per dialog, 6 wakes per session per
+  24 hours and 12 acts per host per hour; a 5-second default time limit per
+  workspace command (at most 20 seconds); a 30-second budget per pass for
+  workspace commands. These are today's values and this feature doesn't
+  change them.
+
 ### Functional
 
 **R1. koto keeps a session's mode.** koto records a mode for each agent
-session it keeps a record of, keyed by the runner's session id. Each
-recorded mode carries its value, who set it (a person or an agent), how
-(from outside the session or from a turn inside it), when, and where the
-value came from. A mode can be set and read through koto's own commands. The
-mode follows the session across koto's successor records for the same runner
-session, so a session resumed under the same id keeps its mode.
+session record. A recorded mode carries its value (R2), who set it
+(`person` or `agent`), how (`outside`, from outside the session, or
+`in-session`, from a turn inside it), when, and its origin: `launch` when it
+is the starting value (R7) or `set` when a command set it. koto's own
+commands set and read it. An agent may set its own session's mode from inside
+its turn, and the record says so.
 
-**R2. Mode values.** A mode is one of two values meaning "a person drives
-this session" and "nobody is expected to answer this session's dialogs".
-niwa reads them as `interactive` and `auto`.
+**R2. Mode values.** koto stores and prints a mode as `attended` (a person
+drives this session) or `unattended` (nobody is expected to answer its
+dialogs), the words koto already uses for run mode. niwa reads `attended` as
+`interactive` and `unattended` as `auto`. Any other value is refused when
+set and is a failed read (R11) when read.
 
-**R3. Reading one session's mode.** koto answers a read of one session's
-mode, with who set it and when, without scanning every session it keeps.
+**R3. The mode follows successor records.** A successor record carries the
+mode of the record it succeeds, with the original who, how, when and origin,
+until the mode is set again.
 
-**R4. Connected workspace.** A workspace connects niwa's questions to koto
-through its own configuration, by pointing niwa's mode question at a command
-and marking that command's answer as final. A workspace that doesn't is
-unchanged by everything below, including R5 to R12.
+**R4. Reading one session's mode.** koto answers a read of one session's
+mode, with who set it, how, when and its origin, by reading that session's
+own record and its successor chain only, never by scanning every session
+koto keeps.
 
-**R5. koto has the final say.** In a connected workspace, the mode koto
-reports is the session's mode for every niwa decision and view that reads
-one: the observer's decision, its act-time re-checks, and niwa's own
-display of the session. niwa's recorded mode is used only as the value koto
-starts from (R6).
+**R5. Connected workspace.** A workspace connects through its own niwa
+configuration, using the existing per-question command tables, with a
+setting on the mode question's table that marks its answer as final. A
+workspace without that setting is unchanged by R6 to R16, and no koto command
+runs during its passes on this feature's behalf.
 
-**R6. niwa supplies the starting value.** When niwa dispatches a session in
-a connected workspace, the mode it records at dispatch becomes the value koto
-reports until something sets the mode in koto. koto records that the value
-came from the launch.
+**R6. koto has the final say.** In a connected workspace, the mode the
+command reports is the session's mode for every niwa decision and view that
+reads one: the observer's decision, its act-time re-checks, the orphan and
+due-question features' mode gates, and niwa's own session view. niwa's
+recorded mode is used only as the starting value (R7).
 
-**R7. A mode switched through niwa reaches koto.** In a connected workspace,
-a mode switch made with niwa's mode command after dispatch is recorded in
-koto, with niwa's own who-and-how for the switch. If koto refuses or can't
-be reached, niwa's command fails and says so rather than reporting a switch
-koto doesn't hold.
+**R7. niwa supplies the starting value.** When niwa dispatches a session in
+a connected workspace, it hands koto the dispatch mode in koto's own terms,
+and koto records it as the session's mode with origin `launch`, who
+`person`, how `outside`, and the time the record was opened, unless a mode
+was already recorded.
 
-**R8. Re-read on every pass.** In a connected workspace, the observer reads
-each watched session's mode from koto on every pass, and treats what it read
-as a snapshot for that pass only. A mode change in koto between two passes is
-acted on at the second pass.
+**R8. A mode switched through niwa reaches koto.** In a connected workspace,
+a switch made with niwa's mode command after dispatch is sent to koto over the
+same contract (R17), with niwa's own who and how for the switch. niwa
+reports the switch only once koto has recorded it. If koto refuses the value,
+the session has no record, or the command fails or times out, niwa's
+command exits non-zero, names the failure, and leaves niwa's own record
+unchanged.
 
-**R9. The source is named.** Wherever niwa shows a session's mode in a
+**R9. Re-read on every pass.** In a connected workspace, the observer asks
+each watched, live session's mode on every pass, before deciding it, and
+treats the answer as a snapshot for that pass only. Nothing read on one pass
+is reused on the next.
+
+**R10. The source is named.** Wherever niwa shows a session's mode in a
 connected workspace (its session view and the observer's decision record),
-it names the source the answer gave, so a mode read from koto shows koto as
-its source, and shows who set it and when.
+it shows the mode, the source the answer names, who set it, how, and when.
+koto's answer names koto as its source.
 
-**R10. A failed read decides nothing.** When the mode can't be read from koto
-(the command fails, times out, or answers something niwa can't read), the
-observer leaves the session alone for that pass with a reason naming the
-failure, counts no attempt, and asks again next pass. niwa never falls back
-to its own recorded mode in a connected workspace.
+**R11. A failed read decides nothing.** When the mode can't be read (the
+command exits non-zero, runs past its time limit, prints something that
+isn't one valid answer, answers `undecided`, or reports that the session has
+no record), the observer leaves the session alone for that pass with a
+reason word naming which of those happened, counts no attempt, and asks
+again next pass. niwa never falls back to its own recorded mode in a
+connected workspace.
 
-**R11. A dialog for an open question to a person stands.** In a connected
-workspace, an auto session standing on a question dialog is treated as
-waiting on purpose when that dialog is the one for a question the session
-has open in koto to a person. The observer leaves it standing, with a reason
-naming the question. An open question shields only its own dialog: a
-permission prompt, or a question dialog that isn't the one for an open
-question, is decided as it is today.
+**R12. A dialog for an open question to a person stands.** In a connected
+workspace, when an auto session stands on a question dialog and a shielding
+question exists for it, the observer leaves the dialog standing with a
+reason naming that question's identity. A question is tied to the dialog
+when the dialog's text names the question's identity or its question text is
+exactly the question's text. A permission prompt, a question dialog with no
+tied question, and a question addressed to an agent or a session are
+decided as they are today. Interactive sessions are unaffected: their
+dialogs are already left alone.
 
-**R12. Answered on the same host: wake and tell.** When a question that
-shields a standing dialog (R11) is answered, and the answer was given on the
-same host the session runs on, the observer's pass wakes the session through
-the observer's existing wake path and tells it which question was answered.
-The wake follows the same arming, authority, and rate limits as the
-observer's other acts, and each answered question is told at most once.
+**R13. Answered on the same host: wake and tell.** When a shielding question
+is answered by a person on the same host, the next pass on which the
+observer's limits allow an act wakes the session through the observer's
+existing wake path. The message it receives names the question's identity
+and says it was answered. On a host where the observer isn't armed, the pass
+records that it would have woken the session and wakes nothing. Each answered
+question is told at most once.
 
-**R13. Answered elsewhere: nothing wakes.** When a shielding question is
-answered on another host, nothing on this host wakes the session for it. The
-dialog stays standing, the observer doesn't stop it, and its record says the
-question was answered elsewhere.
+**R14. Answered elsewhere: nothing wakes.** When a shielding question is
+answered on another host, nothing on this host wakes or stops the session
+for it. The dialog stays standing on every pass until it ends, and each
+decision record names the question as answered elsewhere.
 
-**R14. Closed without an answer.** When a shielding question is withdrawn or
-settled without a person's answer, the shield lifts and the dialog is
-decided as any other dialog from the next pass, with no wake owed for the
-question.
+**R15. Closed without an answer.** When a shielding question is closed
+without a person's answer, it stops shielding. From the next pass the dialog
+is decided as any other dialog, and no wake names that question.
 
-**R15. niwa asks through a koto command.** niwa learns everything it reads
-from koto by running a koto command. It never reads koto's files.
+**R16. niwa asks through a koto command.** niwa learns everything it reads
+from koto by running a koto command. It never opens a file in koto's store.
 
-**R16. One contract.** niwa's question to koto uses the same question and
-answer contract niwa already uses to ask a workspace command about a session,
-widened where this feature needs it, rather than a second contract.
+**R17. One contract.** niwa's questions to koto use the question and answer
+contract niwa already uses to ask a workspace command about a session. This
+feature widens it in four places and no others: the mode answer gains
+optional who, how, when and source fields; the mode question's table gains
+the final setting (R5); a mode switch is a new question on the same contract
+(R8); and the answer about a dialog's question says whether a tied question
+is open and, once closed, how it closed and whether on the same host.
 
-**R17. koto stands alone.** With koto installed and niwa absent, setting and
-reading a session's mode and listing its open questions all work. koto holds
-no reference to niwa: none of koto's commands, help text, or output names
-niwa, and none of them reads a niwa file or variable.
+**R18. koto reports what niwa needs.** koto's commands report, for a question,
+whether it is open, how it closed, who closed it, and whether the closing was
+written on the same host, and list one session's open questions with their
+identity, text and addressee. Each works with niwa absent.
+
+**R19. koto stands alone.** With koto installed and niwa absent, setting and
+reading a session's mode and listing its open questions all work. None of
+koto's commands, help text, or output contains the word "niwa", and none
+reads a niwa file or environment variable.
 
 ### Non-functional
 
-**R18. Fast single-session mode read.** On a host where koto keeps several
-thousand sessions, reading one session's mode through koto returns in under
-two seconds.
+**R20. Fast single-session mode read.** On a host where koto keeps 5,000
+sessions, each of ten consecutive reads of one session's mode through koto
+returns in under two seconds.
 
-**R19. Bounded pass cost.** Reading modes on every pass stays inside the
-observer's existing per-pass budget for workspace commands. A session whose
-read didn't fit is left alone with the budget reason and asked first next
-pass.
+**R21. Bounded pass cost.** Mode reads draw on the observer's 30-second
+per-pass budget for workspace commands. A session whose read doesn't fit in
+what is left is left alone that pass with the budget reason, and the next pass
+asks it before any session that wasn't skipped.
 
-**R20. Existing shapes kept.** The orphan decision return and due-question
-wake features keep their request, answer, record, and kept-state shapes. This
-feature adds to them only by new values and new optional fields.
+**R22. Existing shapes kept.** The orphan decision return and due-question
+wake features keep their request, answer, record and kept-state shapes. This
+feature adds to them only new values and new optional fields.
 
 ## Acceptance Criteria
 
-Unless a criterion says otherwise, it runs in a connected workspace (R4) on
-one host with the observer armed.
+Unless a criterion says otherwise, it runs in a connected workspace on one
+host with the observer armed and koto's start hook installed.
 
-- [ ] Setting a dispatched session's mode to interactive through koto, then
-      letting one observer pass run, makes niwa's session view show
-      `interactive` with koto as the source, and the pass's decision record
-      for that session names koto as the mode's source. (R5, R8, R9)
-- [ ] Reading that session's mode through koto afterwards shows who set it,
-      how, and the time it was set. (R1)
-- [ ] With the session in auto mode in koto and interactive in niwa's own
-      record, the observer decides it as auto. With the two reversed, it
-      decides it as interactive. (R5)
-- [ ] A session dispatched in auto mode, with no mode ever set in koto,
-      reads as auto from koto, with the launch named as the value's origin.
-      (R6)
-- [ ] Switching that session's mode with niwa's mode command makes koto
-      report the new value, set by a person from outside the session. With
-      koto unavailable, the niwa command exits non-zero and niwa's view still
-      shows the old mode. (R7)
+Mode in koto:
+
+- [ ] Setting a session's mode to `attended` through koto from outside the
+      session, then reading it, prints `attended`, `person`, `outside`, origin
+      `set`, and the time of the set. (R1)
+- [ ] An agent setting its own session's mode from inside its turn reads back
+      with who `agent` and how `in-session`. (R1)
+- [ ] Setting a mode to any word other than `attended` or `unattended` is
+      refused with a non-zero exit and leaves the recorded mode unchanged.
+      (R2)
+- [ ] After a mode is set and the runner session is resumed so that koto
+      opens a successor record, reading the mode returns the same value, who,
+      how, time and origin. (R3)
+- [ ] Reading one session's mode on a store of 5,000 sessions opens no other
+      session's record, shown by a file-open trace. (R4)
+- [ ] On a host with 5,000 koto sessions, each of ten consecutive reads of one
+      session's mode takes under two seconds. (R20)
+
+niwa reading the mode:
+
+- [ ] Setting a dispatched session's mode to `attended` through koto, then
+      letting one pass run, makes niwa's session view show `interactive`,
+      source koto, who, how and time, and the pass's decision record for that
+      session names the same. (R6, R9, R10)
+- [ ] With the session `unattended` in koto and `interactive` in niwa's own
+      record, the pass decides it as auto; reversed, it decides it as
+      interactive. (R6)
+- [ ] A session dispatched in auto mode, with no mode ever set in koto, reads
+      as `unattended` from koto with origin `launch`. (R7)
 - [ ] When the mode is changed in koto after one pass has read it and before
-      the next, the next pass's decision uses the new mode. (R8)
-- [ ] When the mode command exits non-zero, times out, or prints an unknown
-      word, the session is left alone with a reason naming that failure, no
-      attempt is counted, and the next pass asks again. (R10)
-- [ ] An auto session that raises a question to its owner in koto and stands
-      on the dialog for it for longer than the observer's dialog wait is left
-      standing, with a reason naming the question. (R11)
-- [ ] The same session standing on a permission prompt while that question
-      is open is decided exactly as it would be with no question open. (R11)
-- [ ] Answering that question on the same host leads, at the next pass, to
-      the session being woken, and the message it receives names the
-      question as answered. A further pass doesn't wake it again for the same
-      question. (R12)
-- [ ] Answering that question from another host wakes nothing: over the next
-      three passes the dialog stays standing and the decision record names the
-      question as answered elsewhere. (R13)
-- [ ] Withdrawing the question lifts the shield: the next pass decides the
-      dialog with no reason naming the question, and no wake names it. (R14)
-- [ ] On a host with no niwa binary and no niwa files, koto can set a
-      session's mode, read it back with who and when, and list that session's
-      open questions. (R17)
+      the next, the next pass's decision uses the new mode. (R9)
+- [ ] When the mode command exits non-zero, when it runs past its time limit,
+      when it prints an unknown word, when it answers `undecided`, and when the
+      session has no koto record, each case leaves the session alone with its
+      own reason word, counts no attempt, and the next pass asks again. (R11)
+- [ ] With twenty watched sessions, all mode reads finish inside the 30-second
+      pass budget. With a command slowed so the budget runs out, the
+      sessions not asked are left alone with the budget reason and are the
+      first asked on the next pass. (R21)
+- [ ] In a workspace without the final setting, every existing observer test
+      passes unchanged and a process trace of a pass shows no koto command.
+      (R5)
+
+Switching through niwa:
+
+- [ ] Switching a session's mode with niwa's mode command from outside the
+      session makes koto report the new value with who `person`, how
+      `outside`. (R8)
+- [ ] With koto refusing the switch, and separately with the koto command
+      missing from the path, niwa's command exits non-zero, names the failure,
+      and niwa's view still shows the old mode. (R8)
+
+Questions and dialogs:
+
+- [ ] An auto session that raises a question to its owner in koto, then
+      stands on a dialog whose text names the question's identity for more
+      than 10 minutes, is left standing with a reason naming that identity.
+      (R12)
+- [ ] The same, with the dialog's question text equal to the question's text
+      and no identity, is also left standing. (R12)
+- [ ] The same session standing on a permission prompt while that question is
+      open is decided exactly as with no question open. (R12)
+- [ ] A question dialog whose text matches no open question, and one tied to a
+      question addressed to an agent, are each decided as with no question
+      open. (R12)
+- [ ] Answering the shielding question as a person on the same host leads, at
+      the next pass on which no limit applies, to the session being woken
+      with a message naming the question's identity as answered. Later passes
+      don't wake it again for the same question. (R13)
+- [ ] With the host disarmed, the same answer produces a would-act decision
+      record and no wake. (R13)
+- [ ] With the session's 6 wakes for the day already used, the same answer
+      produces no wake and a decision record naming the limit. (R13)
+- [ ] Answering the shielding question on another host and syncing the answer
+      here wakes nothing: on every pass until the dialog ends it stays
+      standing and the decision record names the question as answered
+      elsewhere. (R14)
+- [ ] Withdrawing the shielding question, and separately settling it, lifts
+      the shield: the next pass decides the dialog with no reason naming the
+      question, and no wake names it. (R15)
+- [ ] A file-open trace of niwa during a pass that reads modes and questions
+      shows nothing opened under koto's session store. (R16)
+- [ ] The existing workspace-answer contract tests pass unchanged, and the
+      mode answer, the mode switch and the question answer are each carried
+      in that contract's request and answer documents. (R17)
+
+koto on its own:
+
+- [ ] On a host with no niwa binary and no niwa files, koto sets a session's
+      mode, reads it back with who and when, lists that session's open
+      questions, and reports a closed question's closing, closer and whether
+      it closed on this host. (R18, R19)
 - [ ] Searching the output and help text of every koto command for "niwa"
-      finds nothing. (R17)
-- [ ] On a host with at least 5,000 koto sessions, reading one session's mode
-      through koto takes under two seconds, measured over ten reads. (R18)
-- [ ] With twenty watched sessions in a connected workspace, a pass finishes
-      its mode reads inside the existing per-pass budget for workspace
-      commands. (R19)
-- [ ] In a workspace that doesn't connect niwa's questions to koto, every
-      existing observer test passes unchanged and no koto command runs during
-      a pass. (R4)
+      finds nothing. (R19)
+- [ ] With niwa's environment variables set and a niwa session-state file
+      present for the session, koto's mode read returns the same result as
+      without them. (R19)
+
+Existing features:
+
 - [ ] The orphan decision return and due-question wake contract tests pass
-      unchanged. (R20)
-- [ ] A trace of niwa's file opens during a pass that reads mode and
-      questions shows none under koto's session store. (R15)
+      unchanged. (R22)
 
 ## Out of Scope
 
 - **Waking an idle session with nothing armed to wake it.** That area is
   paused by its owner. This feature only wakes a session standing on a
   dialog whose shielding question was answered.
-- **Waking for an answer given on another host.** R13 says what happens
+- **Waking for an answer given on another host.** R14 says what happens
   instead.
 - **Changing how questions are raised, answered, or stored in koto.** The
   feature reuses the question records koto already keeps and reads them.
@@ -278,17 +383,27 @@ one host with the observer armed.
 
 ## Known Limitations
 
-- **A dialog answered elsewhere stands until a person resumes it.** R13
+- **A dialog answered elsewhere stands until a person resumes it.** R14
   trades a session that waits longer for a wake that never comes from an
   answer this host didn't see.
-- **Matching a dialog to its question can miss.** If a worker puts up a
-  dialog that can't be tied to the question it raised, R11 doesn't shield it
-  and the dialog is decided as today. The design says how the tie is made.
-- **Every pass costs a koto command per watched session.** R18 and R19 bound
-  it; a host with many watched sessions in a connected workspace may see some
-  sessions asked a pass late.
+- **A dialog that isn't tied to its question isn't shielded.** A worker that
+  puts up a dialog naming neither the question's identity nor its exact text
+  is decided as today (R12).
+- **A connected workspace needs koto's record of every session.** A session
+  whose start hook never opened a koto record is never acted on (R11) until it
+  has one.
+- **Every pass costs a koto command per watched session.** With the 5-second
+  default limit, a pass fits at least six reads even if every read runs to its
+  limit; a host with more watched sessions than that in a slow store may see
+  some sessions asked one pass late (R21).
 
 ## Decisions and Trade-offs
+
+**koto uses its own words for the mode.** koto already prints `attended` and
+`unattended` as a decision's run mode. Reusing them keeps koto's vocabulary
+its own and lets koto work alone; niwa maps them to its `interactive` and
+`auto`. The alternative, koto storing niwa's words, would make koto's output
+carry another tool's vocabulary.
 
 **An answer given on another host leaves the dialog standing.** The
 alternatives were to lift the shield so the ordinary dialog act stops it,
@@ -296,6 +411,18 @@ or to wake it anyway. The ordinary act resumes the session saying nobody
 answered, which is false and is itself a wake; waking anyway contradicts the
 milestone. Leaving it standing is the only choice that keeps the message
 true and wakes nothing.
+
+**A dialog is tied to its question by identity or exact text.** Looser
+matching (any open question to a person shields any question dialog) would
+let one open question shield every later dialog, which the milestone rules
+out. Tying by call id isn't possible: the question is raised before the
+dialog exists. Identity or exact text is checkable and fails safe, since an
+untied dialog is decided as today.
+
+**An agent may set its own session's mode in koto.** koto records it as an
+agent, from inside the session, so the record never passes for a person's
+choice. An agent that sets itself `attended` only makes the observer leave
+its dialogs alone, which approves nothing.
 
 **A workspace opts in through its own configuration.** niwa could instead
 switch to koto whenever a koto binary is on the path. Opting in keeps the
@@ -311,5 +438,5 @@ koto says is interactive. Leaving it alone costs at most a pass.
 **The mode is re-read on every pass for every watched session, not only
 when an act is about to run.** The existing workspace-answer contract asks
 the mode question only when an act is due, which can't show a koto-side
-switch in niwa's view or let an `auto` from koto override niwa's
+switch in niwa's view or let an `unattended` from koto override niwa's
 `interactive`. Reading every pass is what lets koto have the final say.
