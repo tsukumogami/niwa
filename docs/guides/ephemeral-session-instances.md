@@ -406,6 +406,13 @@ What doesn't keep:
 - A `niwa watch` review session. It records no facts.
 - Text a person typed. The keep carries only the time of the turn, never
   its words.
+- A session the session watcher flags `waiting_on_person`, on a permission
+  prompt or a question dialog. The keep's "waiting on a person" means a wait
+  record set with `niwa wait`, not the watcher's flag, so a prompt nobody
+  answers keeps the unit only while a person's last turn is inside the 72
+  hours, or while the session is interactive or holds a wait record.
+- The session watcher's own marker for a session. Whatever keeps the
+  watcher watching a session doesn't keep its unit.
 
 The same keeps apply to the cleanup after a failed `niwa dispatch` and to a
 `niwa watch` stage that fails or is discarded. A cleanup whose facts read

@@ -329,10 +329,18 @@ the existing hold check. Rendering code learns the two new check fields.
   so `reportKeptUnit` prints the date and `due`. The pass calls it once per
   keeping session hold.
 - `internal/cli/removal_facts_test.go` (new): the guard test that lists the
-  callers of the fact readers. Its allowlist is `unitSessionFacts` plus the
-  existing `niwa sessions` and `niwa session facts` callers; any other caller
-  fails it. A review of any new removal check still has to confirm it doesn't
-  read the facts by another route, since the test only sees these readers.
+  callers of the fact readers. Its allowlist names each caller by file and
+  function: `unitSessionFacts` and the pass and cleanup paths that call it
+  (`takeUnit`, `keptByRule` and `keptByRule`'s three callers in dispatch and
+  watch), plus the existing readers that report facts without deciding a
+  keep: `niwa sessions`, `niwa session facts`, the observer's per-session
+  record, and the wait-record notes `niwa stop` and `niwa resume` print. Any
+  other caller fails it, and so does an allowlist entry with no call site
+  left. A second test runs the same scan over a fixture file that calls each
+  reader from a function, a method, a closure and a package-level value, and
+  fails unless every one is reported. A review of any new removal check still
+  has to confirm it doesn't read the facts by another route, since the test
+  only sees these readers.
 
 ### Key Interfaces
 
@@ -433,12 +441,50 @@ print one kept-unit line per session hold in the pass report.
 Add Gherkin scenarios in `test/functional/features/` for the PRD's acceptance
 criteria that need the binary. These cover Codex units idle past the grace
 with an interactive mode, a wait record or no facts, preview against pass,
-the cleanups, destroy, the write-free preview and the transcript marker. The
-four Claude-unit criteria are added once niwa#549's marked removal exists.
+the cleanups, destroy, cleanup and reset, the write-free preview and the
+transcript marker. The four Claude-unit criteria are added once niwa#549's
+marked removal exists.
 Update `docs/guides/ephemeral-session-instances.md`, the guide that covers
 reap and the removal rule, with which facts keep a unit and how the reason,
 date and `due` read. It also says that a deleted session's facts don't keep
 and that a session with no recorded mode isn't kept for its mode.
+
+## Relation to Work in Flight
+
+Two other drafts touch the same session facts and the watcher's markers.
+Neither changes what this design keeps, and this design changes neither of
+theirs.
+
+**niwa#822 (due-question wake).** It keeps a finished dispatched session's
+observer marker (`~/.niwa/observer/watched/<id>`) for up to 90 days so the
+watcher can wake the session when a due question comes due. That is a
+marker, not a unit: this design's keeps never read observer markers or due
+questions, so a kept marker doesn't keep the instance, and a unit with no
+mode, wait or recent-activity fact is removed whatever the watcher holds.
+niwa#822 says the same from its side: a due question is deliberately not a
+keep fact, removing the unit ends its marker keep through its `absent` job
+reading, and its summary of this design's keeps (interactive mode by a
+recorded choice or a wait record, due for review after 14 days; a person's
+turn in the last 72 hours) matches the code. Its summary leaves out two
+things this design adds: a mode or wait record that can't be read keeps,
+undated and due at once, and a mode set by `not-recorded` never keeps.
+Neither changes niwa#822's conclusions. One difference in reading the job
+listing: niwa#822 plans a three-way reading (`present`, `absent`,
+`unknown`, `jobstate.ReadPresence` from niwa#786) where `sessionDeleted`
+here returns a bool. The two agree on every case (only a readable root with
+no entry for the session is deleted or absent; an unreadable root or entry
+is never deleted), and `sessionDeleted` should move onto `ReadPresence`
+once it lands.
+
+**niwa#780 (person alerts).** It alerts a person while the watcher records a
+session waiting on a permission prompt or a question dialog, and lets a
+route file keep the watcher running with no marker. None of that is a keep
+fact here. A session the watcher flags `waiting_on_person` is kept only if it
+also holds a wait record, is interactive, or had a person's turn in the
+last 72 hours; a prompt nobody answered for three days keeps nothing. The
+guide says so, because this design's wait keep reads "waiting on a person"
+in its evidence and the two are easy to confuse. niwa#780's unwatched
+entries skip the removal tree read and change nothing the rule sees.
 
 ## Security Considerations
 

@@ -248,6 +248,10 @@ record, no wait record and no transcript.
 These three criteria need niwa#549's removal of stopped units marked over,
 which is what makes the preview remove a stopped Claude unit at all. Until it
 lands, the criteria after them check the same keeps on units judged today.
+niwa#549 voids a retire mark when a session is active after it was written,
+so each unit's facts are in place before its mark: a mark written first and
+then voided leaves the unit unmarked, kept by niwa#549 rather than by these
+keeps.
 
 - [ ] Four stopped Claude units, each with one session and a retire mark,
       which the preview shows removed: after a person sets the first one's
