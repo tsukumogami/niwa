@@ -6,7 +6,7 @@ split_mode_source: intent
 split_rationale: |
   Hard Constraint. The work lands in two repositories (tsukumogami/niwa and
   tsukumogami/shirabe), shirabe's posture work must wait for the session-id
-  pull request from shirabe branch fix/2622-posture-grant-read, and two items
+  pull request tsukumogami/shirabe#2688 (branch fix/2622-posture-grant-read), and two items
   wait on owner decisions, so one pull request is impossible.
 tracking_level: none
 upstream: docs/designs/DESIGN-session-grant-knowledge.md
@@ -233,7 +233,7 @@ Tests:
 
 **Before**: Issue 6
 
-**Condition**: the session-id pull request from tsukumogami/shirabe branch `fix/2622-posture-grant-read` has merged to shirabe's default branch.
+**Condition**: the session-id pull request tsukumogami/shirabe#2688 (branch `fix/2622-posture-grant-read`, which reads the caller id from the anchor `KOTO_ANCHOR`) has merged to shirabe's default branch.
 
 ### Issue 6: feat(coordinate): read the posture grant-first at each finishing step
 
@@ -243,7 +243,7 @@ Tests:
 
 **Complexity**: critical
 
-**Goal**: Cover what the fix/2622-posture-grant-read pull request leaves of the grant-first posture read: hook text not read for a bound step, decider routing, the skipped-lookup note, the remaining unsealing of bl_merge_posture, the own-worker teardown rule, and a start-report notice.
+**Goal**: Cover what tsukumogami/shirabe#2688 (the fix/2622-posture-grant-read pull request) leaves of the grant-first posture read: hook text not read for a bound step, decider routing, the skipped-lookup note, the remaining unsealing of bl_merge_posture, the own-worker teardown rule, and a start-report notice.
 
 **Acceptance Criteria**:
 

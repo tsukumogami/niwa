@@ -338,7 +338,8 @@ applies only where niwa is present and answers; R19 covers the rest.
   lookup skipped:` followed by one of `niwa not found`, `no session id`, `no
   instance root` or `niwa error`, so a person can tell a real reservation from a lookup
   that never ran. Finding the session id when the environment doesn't carry
-  it is separate work (tsukumogami/shirabe#2622, #1744).
+  it is separate work (tsukumogami/shirabe#2622, #1744), in
+  tsukumogami/shirabe#2688, which reads the caller id from the anchor.
 - **R21. Policy is keyed by grant names.** Every rule this feature adds is
   stated in terms of named authorities and the dispatch record. No code path
   it adds reads a GitHub token, an account login or `gh auth` state to decide
@@ -530,7 +531,8 @@ Non-functional:
   way open; building it is a separate effort.
 - New named authorities, a teardown authority among them, and new levels.
 - Finding the coordinator's session id when its environment doesn't carry it
-  (tsukumogami/shirabe#2622, #1744). Another unit owns it; this PRD's
+  (tsukumogami/shirabe#2622, #1744), in tsukumogami/shirabe#2688. Another unit
+  owns it; this PRD's
   posture changes are sequenced after it.
 - Moving lasting inferred rules into shared tooling, and carrying a lane's
   rules up to the coordinator above it. R13 makes them reviewable; promotion

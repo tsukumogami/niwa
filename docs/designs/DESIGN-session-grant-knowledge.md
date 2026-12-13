@@ -90,7 +90,8 @@ point and `need-check.sh` reserves it for a person. Brief intake splits
 trailing citations into their own rows and turns brief sentences into
 inferred standing rules that hold steps. The lookup is skipped entirely when
 `CLAUDE_CODE_SESSION_ID` is unset, which another unit is fixing
-(tsukumogami/shirabe#2622, #1744); this design sequences its posture changes
+(tsukumogami/shirabe#2622, #1744) in tsukumogami/shirabe#2688, which reads
+the caller id from the anchor (`KOTO_ANCHOR`) instead; this design sequences its posture changes
 after that work rather than overlapping it.
 
 Two choices are the owner's and stay open: where a grant's reason is written
@@ -571,9 +572,10 @@ note.
 
 ### Phase 5: Posture read and unsealing (shirabe)
 
-Depends on the session-id unit's pull request (shirabe branch
-`fix/2622-posture-grant-read`). That pull request makes the session id
-visible to `posture-read.sh`, lets a bound grant beat settings silence, reads
+Depends on the session-id unit's pull request, tsukumogami/shirabe#2688
+(branch `fix/2622-posture-grant-read`). That pull request gives
+`posture-read.sh` the caller id from the anchor (`KOTO_ANCHOR`) rather than
+`CLAUDE_CODE_SESSION_ID`, lets a bound grant beat settings silence, reads
 teardown under bypass mode, and stops the sealed start from pinning a
 confirm that came only from settings silence. This phase covers what it
 leaves, and needs Phase 6's narrowing row type.
@@ -619,8 +621,9 @@ leaves, and needs Phase 6's narrowing row type.
 
 ### Sequencing against the session-id unit
 
-The session-id unit (tsukumogami/shirabe#2622, #1744) is being fixed on
-shirabe branch `fix/2622-posture-grant-read`. It owns the session-id lookup
+The session-id unit (tsukumogami/shirabe#2622, #1744) is being fixed in
+tsukumogami/shirabe#2688 (branch `fix/2622-posture-grant-read`), which reads
+the caller id from the anchor (`KOTO_ANCHOR`). It owns the session-id lookup
 in `posture-read.sh` and already covers part of this design's posture work:
 a bound grant beating settings silence, teardown under bypass mode, and a
 start posture no longer pinned by settings silence alone. The order is:
