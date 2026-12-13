@@ -638,6 +638,152 @@ The unstick state lives in `~/.niwa/observer/unstick/<session id>.json` and
 the host's act history in `host.json` beside it, both 0600 in a 0700
 directory.
 
+## Workspace answers
+
+A workspace can tell the observer to leave a stuck session alone for reasons
+niwa can't see, such as a workflow engine that knows the worker is waiting on
+a review. It does that with commands in `[session.answers]` in the
+workspace's own `.niwa/workspace.toml`. The observer asks them only after its
+own table has said `act`, or `would-act` with `nobody-there`, so a command can
+hold a session niwa would have moved and never moves one niwa would have
+left. Nothing a command answers approves a call or answers a question.
+
+Three questions can each have a command:
+
+| Table | Asks | Words |
+|-------|------|-------|
+| `mode` | should niwa treat this session as attended? | `interactive`, `auto`, `undecided` |
+| `leave_standing` | should this dialog be left standing? | `leave`, `go`, `undecided` |
+| `reason_gone` | has the reason for an earlier leave gone? | `gone`, `standing`, `undecided` |
+
+Each table takes `command` (run with `sh -c` from the workspace root),
+`timeout` (5s when left out, above 0 and at most 20s), `path` (the command's
+`PATH`, `/usr/local/bin:/usr/bin:/bin` when left out) and `env` (names of
+variables to pass through from niwa's environment, each listed once). A table
+with no `command` is the same as no table. A key the observer doesn't know, a
+timeout over 20s, or an `env` name that's malformed, repeated or also
+declared in `[session.env]` refuses the whole configuration.
+The tables are read from `workspace.toml` once per pass; the overlay and the
+global config don't take part, and nothing else changes when they're edited.
+
+**The order.** `mode` is asked first; `interactive` holds the session with
+`workspace-held` and nothing else is asked. Then, when the session's kept
+state holds an earlier leave for this same dialog call, `reason_gone` is
+asked about it (or, with no `reason_gone`, `leave_standing` again, whose `go`
+counts as gone). `gone` drops the leave; `standing` keeps it, and the line
+reads `workspace-held` with the reason the leave was given. With no earlier
+leave, `leave_standing` is asked: `leave` records the leave with its reason,
+cut to 200 bytes, and the line reads `workspace-held`; `go` lets the act go
+on. Once a leave's reason has gone, that dialog call isn't asked about
+again, so a command can't hold the same call twice. A new dialog, or a new
+call on the same dialog, starts again from nothing. Removing both
+`leave_standing` and `reason_gone` drops a kept leave on the next pass.
+
+An act asks again just before its stop and just before its wake, after the
+authority check and the facts, with its kept state read and never written; a
+finishing wake asks `mode` only. A leave there refuses the act, and the act's
+decision line names the answer as a pass's would. Each act has 20s for its
+asks across both checks.
+
+**The request.** The command gets one JSON object on stdin:
+
+```json
+{"schema":"niwa.session.question/v1","question":"leave-standing",
+ "session_id":"…","dispatch_id":"…","workspace_root":"…","instance":"…",
+ "dialog":{"kind":"question","call_id":"toolu_…","first_seen":"2026-12-12T03:19:00Z"},
+ "hold":null}
+```
+
+`question` is `mode`, `leave-standing` or `reason-gone`. `dialog.kind` is
+`permission` or `question`, and `call_id` is the open call's id, or `""` when
+the transcript couldn't show it. `hold` is the earlier leave
+(`question`, `command`, `reason`) when `reason-gone` asks about one, and
+`null` otherwise. The command's whole environment is `PATH`, `HOME` from the
+user database, the names its `env` lists that niwa has, and
+`NIWA_ANSWER_CONTRACT=1`, `NIWA_QUESTION`, `NIWA_SESSION_ID` and
+`NIWA_DISPATCH_ID`; nothing else from niwa's environment reaches it.
+
+**The answer.** The command prints one JSON object, at most 64 KiB, on
+stdout and exits 0:
+
+```json
+{"schema":"niwa.session.answer/v1","question":"leave-standing",
+ "session_id":"…","call_id":"toolu_…","answer":"leave","reason":"review pending"}
+```
+
+It must echo `question`, `session_id` and `call_id` from the request
+(`call_id` as the empty string when the request's was empty), give a word
+its question takes, and give a `reason` with `leave`.
+
+**When a command doesn't answer.** Every way a command can fail leaves the
+session, or says niwa can't tell; none lets the act go on:
+
+- `answer-failed` (`leave`): a non-zero exit or a command that couldn't
+  start. The detail is the last line of its stderr, or its exit status.
+- `answer-timeout` (`leave`): a run past its timeout, killed with its whole
+  process group, or a run the time left couldn't fit. A pass has 30s for
+  every ask it makes; an ask that can't fit reads detail `pass budget spent`,
+  starts nothing, and the next pass asks that session first.
+- `answer-undecided` (`leave`): the command answered `undecided`.
+- `answer-unreadable` (`cant-tell`): output that isn't one answer object,
+  over 64 KiB, of another schema, a missing or wrong echo, a word the question
+  doesn't take, or `leave` with no reason.
+- `answers-config-unreadable` (`cant-tell`): a `workspace.toml` that doesn't
+  load. No command is started.
+
+A failure keeps any earlier leave. The decision line carries `question`,
+`command` and `detail` for every leave a command gave, and `answers`
+(`question=word` pairs) for every answer the pass or act read.
+
+**An example.** This command holds a session while a file named
+`.niwa/answers/hold` exists in the workspace, with the file's first line as
+the reason, and lets it go once the file is removed. The `call_id` is read
+from the request with `sed`, since no variable carries it.
+
+<!-- example: workspace-answers-config -->
+```toml
+[session.answers.leave_standing]
+command = ".niwa/answers/hold.sh"
+
+[session.answers.reason_gone]
+command = ".niwa/answers/hold.sh"
+```
+
+<!-- example: workspace-answers-command -->
+```sh
+#!/bin/sh
+# .niwa/answers/hold.sh: hold a session while .niwa/answers/hold exists.
+req=$(cat)
+call=$(printf '%s' "$req" | sed -n 's/.*"call_id":"\([^"]*\)".*/\1/p')
+if [ -f .niwa/answers/hold ]; then
+  case $NIWA_QUESTION in
+    leave-standing) word=leave ;;
+    *) word=standing ;;
+  esac
+  reason=$(head -n 1 .niwa/answers/hold | tr -d '"\\')
+  reason=${reason:-held by .niwa/answers/hold}
+else
+  case $NIWA_QUESTION in
+    leave-standing) word=go ;;
+    *) word=gone ;;
+  esac
+  reason=
+fi
+printf '{"schema":"niwa.session.answer/v1","question":"%s","session_id":"%s","call_id":"%s","answer":"%s","reason":"%s"}\n' \
+  "$NIWA_QUESTION" "$NIWA_SESSION_ID" "$call" "$word" "$reason"
+```
+
+Make the script executable. A test in `internal/cli` runs this example
+against the observer's gate, so it stays in step with the contract.
+
+Commit the tables and the command to the workspace's config repo: niwa
+refreshes `.niwa/` from that source, so a local edit to `workspace.toml`
+lasts only until the next refresh.
+
+A command runs with the person's own account and the environment above, so
+treat it as code that person runs: review changes to it, and don't point it
+at a file a dispatched session can write.
+
 ## How long the record keeps
 
 The record directory holds at most 64 MiB, its day files and the

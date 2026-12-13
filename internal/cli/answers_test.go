@@ -734,6 +734,65 @@ func TestAnswerGatePassBudget(t *testing.T) {
 	}
 }
 
+// guideExample returns the fenced block that follows the marker
+// "<!-- example: name -->" in the session-watcher guide.
+func guideExample(t *testing.T, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "docs", "guides", "session-watcher.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, after, ok := strings.Cut(string(data), "<!-- example: "+name+" -->\n")
+	if !ok {
+		t.Fatalf("the guide has no example %s", name)
+	}
+	fence, rest, ok := strings.Cut(after, "\n")
+	if !ok || !strings.HasPrefix(fence, "```") {
+		t.Fatalf("example %s isn't followed by a fenced block", name)
+	}
+	body, _, ok := strings.Cut(rest, "\n```\n")
+	if !ok {
+		t.Fatalf("example %s's block isn't closed", name)
+	}
+	return body + "\n"
+}
+
+// TestAnswerGuideExampleWorks is step 7: the guide's example configuration
+// and command, copied as written, hold a session while the hold file exists
+// and let it go once the file is removed.
+func TestAnswerGuideExampleWorks(t *testing.T) {
+	f := newAnswerFixture(t, "")
+	f.writeConfig(t, guideExample(t, "workspace-answers-config"))
+	script := filepath.Join(f.root, ".niwa", "answers", "hold.sh")
+	if err := os.WriteFile(script, []byte(guideExample(t, "workspace-answers-command")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hold := filepath.Join(f.root, ".niwa", "answers", "hold")
+	if err := os.WriteFile(hold, []byte(`waiting on the "release" review`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "workspace-held", "question": "leave-standing",
+		"command": ".niwa/answers/hold.sh", "detail": "waiting on the release review", "answers": "[leave-standing=leave]"})
+	wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "workspace-held", "question": "reason-gone",
+		"detail": "waiting on the release review", "answers": "[reason-gone=standing]"})
+
+	// An empty hold file still gives a reason.
+	if err := os.WriteFile(hold, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "workspace-held", "answers": "[reason-gone=standing]"})
+
+	if err := os.Remove(hold); err != nil {
+		t.Fatal(err)
+	}
+	wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[reason-gone=gone]"}, "question")
+
+	// A new call with no hold file goes straight on.
+	f.setCall(t, "toolu_01guide")
+	wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[leave-standing=go]"})
+}
+
 // assertChildGone fails when the pid recorded in path is still a live
 // process: the timeout's kill must take the command's whole process group.
 func assertChildGone(t *testing.T, path string) {
