@@ -39,9 +39,10 @@ type watchPassFixture struct {
 	*watchContinueFixture
 
 	pmu sync.Mutex
-	// compare is the status the compare endpoint reports: "behind" (the
-	// dispatched head is an ancestor of the new one) unless a test sets
-	// "diverged" for a force-push.
+	// compare is the status the compare endpoint reports for
+	// <dispatched>...<new head>: "ahead" (the new head is an ordinary push on
+	// top of the dispatched one) unless a test sets "behind" for a rewound head
+	// or "diverged" for a force-push.
 	compare string
 	// provisions counts provisionInstanceFunc calls, one per fresh stage.
 	provisions int
@@ -55,7 +56,7 @@ type watchPassFixture struct {
 // set holds the old head, as the fixture leaves it.
 func newWatchPassFixture(t *testing.T, sandbox bool, mod func(*watchContinueFixture, *watchContinueSetup)) *watchPassFixture {
 	t.Helper()
-	p := &watchPassFixture{watchContinueFixture: newWatchContinueFixture(t, sandbox, mod), compare: "behind"}
+	p := &watchPassFixture{watchContinueFixture: newWatchContinueFixture(t, sandbox, mod), compare: "ahead"}
 	f := p.watchContinueFixture
 
 	appendWorkspaceConfig(t, f.root, "\n[[sources]]\norg = \"acme\"\n")
@@ -664,6 +665,57 @@ func TestContinueReview_NextPassAfterGateRefusal(t *testing.T) {
 // Both passes wake the same session with the flagless wake, the record's ids
 // never change, exactly one job entry is rooted at the review instance after
 // each pass, and the handled set and DispatchedSHA follow the heads.
+// TestRunWatchOnce_CompareStatusDecidesContinuation pins what a pass does with
+// each compare status GitHub reports for <dispatched head>...<new head> once a
+// re-request arrives at a new head. "ahead" is an ordinary push on top of the
+// reviewed head, so the idle review session is continued there in place.
+// "behind" (the head was rewound) and "diverged" (force-push or rebase) leave
+// a review drafted against a history that no longer leads to the head, so the
+// pass reports it stale, keeps it while its session is live, and wakes
+// nothing. tsukumogami/niwa#841 had "ahead" and "behind" swapped.
+func TestRunWatchOnce_CompareStatusDecidesContinuation(t *testing.T) {
+	t.Run("ahead_continues", func(t *testing.T) {
+		p := newWatchPassFixture(t, true, nil)
+		p.setHead(watchCharHeadSHA)
+		p.setCompare("ahead")
+		out, err := p.pass(t)
+		p.assertDelivered(t, out, err, 1, watchCharHeadSHA)
+		if strings.Contains(out, "force-pushed/rebased") {
+			t.Errorf("an ordinary push was read as a force-push:\n%s", out)
+		}
+		if p.provisions != 0 {
+			t.Errorf("provision calls = %d, want 0: the review continues in place", p.provisions)
+		}
+	})
+	for _, status := range []string{"behind", "diverged"} {
+		t.Run(status+"_is_stale", func(t *testing.T) {
+			p := newWatchPassFixture(t, true, nil)
+			staged := p.loadRecord(t)
+			p.setHead(watchCharHeadSHA)
+			p.setCompare(status)
+			out, err := p.pass(t)
+			if err != nil {
+				t.Fatalf("pass returned %v\nstdout:\n%s", err, out)
+			}
+			if !strings.Contains(out, "PR was force-pushed/rebased off the dispatched head, but its review session is still live") {
+				t.Errorf("the pass didn't report the review stale:\n%s", out)
+			}
+			if strings.Contains(out, "niwa watch: continued review for acme/widget#7") {
+				t.Errorf("a %s head continued the review:\n%s", status, out)
+			}
+			if _, wakes := p.counts(t); wakes != 0 {
+				t.Errorf("wakes = %d, want 0", wakes)
+			}
+			if p.provisions != 0 {
+				t.Errorf("provision calls = %d, want 0 while the stale review's session is live", p.provisions)
+			}
+			if got := p.loadRecord(t).DispatchedSHA; got != staged.DispatchedSHA {
+				t.Errorf("DispatchedSHA = %q, want the staged %q", got, staged.DispatchedSHA)
+			}
+		})
+	}
+}
+
 func TestContinueReview_ChainsAcrossTwoPushes(t *testing.T) {
 	p := newWatchPassFixture(t, true, nil)
 	staged := p.loadRecord(t)
