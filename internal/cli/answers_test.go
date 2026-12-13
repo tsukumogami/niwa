@@ -364,6 +364,126 @@ func TestAnswerGateFailureWords(t *testing.T) {
 	})
 }
 
+// wordScript answers whatever question it's asked with the word in
+// .niwa/answers/<question>.word, echoing the request's session and call. It
+// appends the question to .niwa/answers/asked and keeps the request in
+// .niwa/answers/last-<question>.json.
+const wordScript = `req=$(cat)
+printf '%s\n' "$req" > ".niwa/answers/last-$NIWA_QUESTION.json"
+echo "$NIWA_QUESTION" >> .niwa/answers/asked
+call=$(printf '%s' "$req" | sed -n 's/.*"call_id":"\([^"]*\)".*/\1/p')
+word=$(cat ".niwa/answers/$NIWA_QUESTION.word")
+printf '{"schema":"niwa.session.answer/v1","question":"%s","session_id":"%s","call_id":"%s","answer":"%s","reason":"held by %s"}\n' "$NIWA_QUESTION" "$NIWA_SESSION_ID" "$call" "$word" "$NIWA_QUESTION"
+`
+
+// setWord sets the word question's wordScript answers with.
+func (f *answerFixture) setWord(t *testing.T, question, word string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(f.root, ".niwa", "answers", question+".word"), []byte(word+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// asked returns the questions wordScript was asked, in order, and forgets
+// them.
+func (f *answerFixture) asked(t *testing.T) []string {
+	t.Helper()
+	path := filepath.Join(f.root, ".niwa", "answers", "asked")
+	data, _ := os.ReadFile(path)
+	_ = os.Remove(path)
+	return strings.Fields(string(data))
+}
+
+// setCall rewrites the transcript so the question dialog stands on call id.
+func (f *answerFixture) setCall(t *testing.T, id string) {
+	t.Helper()
+	body := `{"type":"user","message":{"role":"user","content":"go"}}` + "\n" +
+		`{"type":"assistant","message":{"model":"claude-opus-5-5","stop_reason":"tool_use","content":[{"type":"tool_use","id":"` + id + `","name":"AskUserQuestion","input":{}}]}}` + "\n"
+	if err := os.WriteFile(sessionattach.TranscriptPath(f.home, f.inst, answerTestSession), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// restart replaces the watcher, as a restarted observer does.
+func (f *answerFixture) restart() {
+	f.w = observe.NewWatcher(f.config(), "v")
+}
+
+// TestAnswerGateKeptHold is step 3: a leave's reason is kept per dialog call
+// across passes and a restart, is released when its reason has gone, and is
+// dropped when the call changes or both commands are removed.
+func TestAnswerGateKeptHold(t *testing.T) {
+	t.Run("reason_gone releases the hold", func(t *testing.T) {
+		f := newAnswerFixture(t, "")
+		cmd := f.script(t, "word.sh", wordScript)
+		f.writeConfig(t, answersTable("leave_standing", cmd)+answersTable("reason_gone", cmd))
+		f.setWord(t, "leave-standing", "leave")
+		f.setWord(t, "reason-gone", "standing")
+		wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "workspace-held", "question": "leave-standing", "detail": "held by leave-standing"})
+
+		f.restart()
+		line := f.pass(t)
+		wantLine(t, line, map[string]any{"decision": "leave", "reason": "workspace-held", "question": "reason-gone", "detail": "held by leave-standing", "answers": "[reason-gone=standing]"})
+		if got := f.asked(t); fmt.Sprint(got) != "[leave-standing reason-gone]" {
+			t.Errorf("asked %v", got)
+		}
+		var req struct {
+			Hold struct{ Question, Command, Reason string }
+		}
+		data, _ := os.ReadFile(filepath.Join(f.root, ".niwa", "answers", "last-reason-gone.json"))
+		if err := json.Unmarshal(data, &req); err != nil || req.Hold.Question != "leave-standing" || req.Hold.Command != cmd || req.Hold.Reason != "held by leave-standing" {
+			t.Errorf("reason-gone request = %s", data)
+		}
+
+		f.setWord(t, "reason-gone", "gone")
+		wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[reason-gone=gone]"}, "question")
+		if st := f.state(t); st.AnswerHold != nil || st.AnswerReleased == nil || st.AnswerReleased.CallID != answerTestCall {
+			t.Errorf("after gone: hold %+v, release %+v", st.AnswerHold, st.AnswerReleased)
+		}
+		// The release sticks for this call: leave-standing isn't asked again.
+		wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there"}, "answers")
+		if got := f.asked(t); fmt.Sprint(got) != "[reason-gone]" {
+			t.Errorf("asked %v after the release, want the one reason-gone", got)
+		}
+
+		// A new call is a new dialog for answers: leave-standing is asked
+		// again, and niwa's own first-seen time stays.
+		before := f.state(t).FirstSeen
+		f.setCall(t, "toolu_01next")
+		wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "workspace-held", "question": "leave-standing"})
+		if st := f.state(t); st.CallID != "toolu_01next" || st.AnswerHold == nil || st.AnswerHold.CallID != "toolu_01next" || !st.FirstSeen.Equal(before) {
+			t.Errorf("after a new call: %+v", st)
+		}
+	})
+
+	t.Run("leave_standing go releases when reason_gone is unset", func(t *testing.T) {
+		f := newAnswerFixture(t, "")
+		cmd := f.script(t, "word.sh", wordScript)
+		f.writeConfig(t, answersTable("leave_standing", cmd))
+		f.setWord(t, "leave-standing", "leave")
+		f.pass(t)
+		wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "workspace-held", "question": "leave-standing", "detail": "held by leave-standing"})
+		f.setWord(t, "leave-standing", "go")
+		wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[leave-standing=go]"})
+		if st := f.state(t); st.AnswerHold != nil || st.AnswerReleased == nil {
+			t.Errorf("after go: %+v", st)
+		}
+	})
+
+	t.Run("removing both commands drops the hold", func(t *testing.T) {
+		f := newAnswerFixture(t, "")
+		cmd := f.script(t, "word.sh", wordScript)
+		f.writeConfig(t, answersTable("leave_standing", cmd))
+		f.setWord(t, "leave-standing", "leave")
+		f.pass(t)
+		f.writeConfig(t, answersTable("mode", f.script(t, "auto.sh", answerJSON(`"question":"mode","session_id":"`+answerTestSession+`","call_id":"`+answerTestCall+`","answer":"auto"`))))
+		wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[mode=auto]"})
+		if st := f.state(t); st.AnswerHold != nil || st.AnswerReleased != nil {
+			t.Errorf("after removing the commands: %+v", st)
+		}
+	})
+}
+
 // assertChildGone fails when the pid recorded in path is still a live
 // process: the timeout's kill must take the command's whole process group.
 func assertChildGone(t *testing.T, path string) {
