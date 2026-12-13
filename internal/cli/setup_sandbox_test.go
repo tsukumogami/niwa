@@ -15,7 +15,9 @@ import (
 )
 
 func TestValidateApplyProfileArgs(t *testing.T) {
-	realFile := filepath.Join(t.TempDir(), "bwrap")
+	// Canonical, since the elevated child refuses a path through a link and
+	// macOS's temp dir lives under /var, a link to /private/var.
+	realFile := filepath.Join(canonicalTempDir(t), "bwrap")
 	if err := os.WriteFile(realFile, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatalf("seeding temp bwrap: %v", err)
 	}
