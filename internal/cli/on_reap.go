@@ -332,12 +332,10 @@ func (s *onReapStep) giveUp(sessionID string) {
 	s.removeLaunchNotes(sessionID)
 }
 
-// settleMapping settles a removed session's mapping once its on-reap run
-// is known: deleted when ran is true, kept with its failure count raised
-// when it isn't, and dropped with a final warning once the count reaches
-// onReapFailureLimit. The pass runs the command before it removes the
-// instance and settles the mapping only after the removal, so a unit kept
-// on the way leaves its mapping exactly as it was.
+// settleMapping settles a removed session's mapping once settle knows how
+// its on-reap run went: deleted when ran is true, kept with its failure count
+// raised when it isn't, and dropped with a final warning once the count
+// reaches onReapFailureLimit.
 //
 // The count starts from the larger of the mapping's and the one held for the
 // session, since a held count is one an earlier settle couldn't write back.
@@ -374,6 +372,8 @@ func (s *onReapStep) deleteMapping(sessionID string) {
 			scrubOnReapText(sessionID, 80), scrubOnReapText(err.Error(), 400))
 		return
 	}
+	// The held count belongs to the mapping: it goes with it, so nothing is
+	// left to read as an earlier count.
 	s.dropHeldOnReapFailures(sessionID)
 	s.removeLaunchNotes(sessionID)
 }
