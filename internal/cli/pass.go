@@ -226,19 +226,25 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 			return res, err
 		}
 		ledger := removal.NewLedgerStore(userHomeDir(), workspaceRoot)
-		asked := false
-		if len(stopped) > 0 && cfg != nil && cfg.Session.Over.Configured() {
+		// The units a pass reached longest ago go first, so a unit the
+		// deadline cuts off is first in line at the next pass.
+		orderByReached(ledger, stopped, func(u stoppedUnit) string { return u.InstancePath })
+		if len(stopped) > 0 {
+			// Every stopped unit is read for its mark and recorded, asked or
+			// not: with no [session.over] command its answer is recorded as
+			// no command.
 			instances := make([]string, 0, len(stopped))
 			for _, u := range stopped {
 				instances = append(instances, u.InstancePath)
 			}
 			a.setup(ctx, instances)
-			asked = true
-			seam := newOverSeam(workspaceRoot, cfg.Session.Over, ledger, a.env)
-			seam.deadline, _ = ctx.Deadline()
+			var seam *overSeam
+			if cfg != nil && cfg.Session.Over.Configured() {
+				seam = newOverSeam(workspaceRoot, cfg.Session.Over, ledger, a.env)
+				seam.deadline, _ = ctx.Deadline()
+			}
 			res.Over = a.askStoppedUnits(seam, stopped)
 		}
-		var marked []string
 		for _, u := range stopped {
 			if !markLooksValid(ledger, u.InstancePath, time.Now()) {
 				continue
@@ -249,13 +255,11 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 				Agent:        u.Mapping.Agent,
 				Mapping:      u.Mapping,
 			}})
-			marked = append(marked, u.InstancePath)
 		}
-		if len(marked) > 0 && !asked {
-			a.setup(ctx, marked)
-		}
+		orderByReached(ledger, targets, func(t passUnit) string { return t.InstancePath })
+	} else {
+		rand.Shuffle(len(targets), func(i, j int) { targets[i], targets[j] = targets[j], targets[i] })
 	}
-	rand.Shuffle(len(targets), func(i, j int) { targets[i], targets[j] = targets[j], targets[i] })
 
 	// The pass's deadline bounds the commands it runs too: neither the gate
 	// nor the on-reap command gets more time than the pass has left. A
@@ -284,7 +288,8 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 				if verdictOnly {
 					res.Verdicts = append(res.Verdicts, unitVerdict{Name: name})
 				}
-				res.Outcomes = append(res.Outcomes, unitOutcome{Name: name, InstancePath: left.InstancePath, Kind: outcomeUnreached, Reason: "the pass's time ran out"})
+				res.Outcomes = append(res.Outcomes, unitOutcome{Name: name, InstancePath: left.InstancePath, Kind: outcomeUnreached,
+					Reason: "the pass's time ran out", SessionID: left.SessionID, Reach: reachNone})
 			}
 			break
 		}
@@ -343,6 +348,9 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		// and the backstop all act, and this mode acts on nothing.
 		return res, nil
 	}
+	// Each unit still in place gets its record, after its take, so the
+	// rule's re-read never sees one change.
+	a.recordUnits(res.Outcomes)
 
 	// After the mapped units, the deadline decides what starts, not how long
 	// it runs. Every stored mapping is still visited, but its on-reap run gets
@@ -422,6 +430,7 @@ func (a *passActor) backstop(now time.Time, res *passResult) error {
 		b.ctx = ctx
 		u := passUnit{reapTarget: reapTarget{InstancePath: t.InstancePath}, backstop: true}
 		take := b.takeUnit(u, steps)
+		b.recordUnit(take.outcome)
 		cancel()
 		reclaimed, kept, judged := take.reaped, take.kept, take.judged
 		res.Outcomes = append(res.Outcomes, take.outcome)

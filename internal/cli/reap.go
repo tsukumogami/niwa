@@ -276,13 +276,16 @@ func runReap(cmd *cobra.Command, args []string) error {
 		return runReapVerdicts(cmd, class.WorkspaceRoot, instance)
 	}
 
-	n, err := reapWorkspaceResolved(class.WorkspaceRoot, time.Now())
+	res, err := reapWorkspacePass(class.WorkspaceRoot, time.Now())
 	if err != nil {
 		return err
 	}
-	if n > 0 {
+	if n := res.Reaped; n > 0 {
 		fmt.Fprintf(cmd.OutOrStdout(), "Reaped %d orphaned ephemeral instance(s)\n", n)
 	}
+	// The pass's counts, with what the unit records say is stopped and not
+	// retired: one line on standard error, every run.
+	fmt.Fprintln(cmd.ErrOrStderr(), countPass(class.WorkspaceRoot, res).reapLine())
 	if m := sweepHookWorktrees(class.WorkspaceRoot, defaultJobsDir(), time.Now(), cmd.ErrOrStderr()); m > 0 {
 		fmt.Fprintf(cmd.OutOrStdout(), "Removed %d unchanged worktree(s) whose session has ended\n", m)
 	}
@@ -804,9 +807,15 @@ func passJobsRoot() (string, error) {
 // the pass. A root that can't be resolved keeps every unit and removes
 // nothing.
 func reapWorkspaceResolved(workspaceRoot string, now time.Time) (int, error) {
-	jobsDir, jobsErr := passJobsRoot()
-	res, err := runPass(context.Background(), workspaceRoot, passActAll, passScope{JobsDir: jobsDir, JobsErr: jobsErr, Now: now})
+	res, err := reapWorkspacePass(workspaceRoot, now)
 	return res.Reaped, err
+}
+
+// reapWorkspacePass is reapWorkspaceResolved returning the whole pass
+// result, for the callers that print its counts.
+func reapWorkspacePass(workspaceRoot string, now time.Time) (passResult, error) {
+	jobsDir, jobsErr := passJobsRoot()
+	return runPass(context.Background(), workspaceRoot, passActAll, passScope{JobsDir: jobsDir, JobsErr: jobsErr, Now: now})
 }
 
 // backstopTarget is an instance the marker+TTL backstop has selected. Unlike a
@@ -1018,4 +1027,23 @@ func reapOpportunistically(workspaceRoot string) {
 	}
 	// The worktree sweep prints a line per worktree it removes.
 	sweepHookWorktrees(workspaceRoot, defaultJobsDir(), time.Now(), os.Stderr)
+}
+
+// reapBeforeDispatch is reapOpportunistically for niwa dispatch: the same
+// pass and sweep, never failing the dispatch, and then the dispatch line,
+// which tells the person what the unit records say is waiting on them. The
+// line is printed after every pass that ran, with or without an over
+// command.
+func reapBeforeDispatch(workspaceRoot string) {
+	if workspaceRoot == "" {
+		return
+	}
+	res, err := reapWorkspacePass(workspaceRoot, time.Now())
+	if err == nil && res.Reaped > 0 {
+		fmt.Fprintf(os.Stderr, "niwa: reaped %d orphaned ephemeral instance(s)\n", res.Reaped)
+	}
+	sweepHookWorktrees(workspaceRoot, defaultJobsDir(), time.Now(), os.Stderr)
+	if err == nil && !res.SettingsInvalid {
+		fmt.Fprintln(os.Stderr, countPass(workspaceRoot, res).dispatchLine())
+	}
 }

@@ -61,11 +61,30 @@ type unitOutcome struct {
 	// pass, when a step after the rule refused a reap on the mark.
 	Disagreement *removal.Disagreement
 	Over         *unitOver
+	// SessionID is the session the unit was taken for, empty for a backstop
+	// unit.
+	SessionID string
+	// Marked is set when the rule judged the unit stopped on a valid mark,
+	// and Judged when the rule ran at all.
+	Marked bool
+	Judged bool
+	// Reach is how far the pass got with the unit; NoRecord is set when its
+	// lock was held or it was gone, so no unit record is written for it.
+	Reach    reach
+	NoRecord bool
+}
+
+// notReached reports whether the pass didn't reach the unit, or was cut
+// short in it. A unit whose lock was held or that is gone isn't counted.
+func (o unitOutcome) notReached() bool {
+	return !o.NoRecord && o.Reach != reachDone
 }
 
 // mergeOver attaches each over result to the outcome of the same instance,
 // and adds a kept outcome for a stopped unit the pass asked about but didn't
-// take (it carries no valid mark, so its liveness keeps it).
+// take (it carries no valid mark, so its liveness keeps it). A unit the over
+// step reached and the take didn't, or the other way round, was started and
+// not finished: it reads as cut short.
 func mergeOver(outcomes []unitOutcome, over []unitOver) []unitOutcome {
 	byPath := make(map[string]int, len(outcomes))
 	for i, o := range outcomes {
@@ -75,6 +94,7 @@ func mergeOver(outcomes []unitOutcome, over []unitOver) []unitOutcome {
 		o := over[i]
 		if j, ok := byPath[o.InstancePath]; ok {
 			outcomes[j].Over = &o
+			outcomes[j].Reach = mergeReach(outcomes[j].Reach, o.Reach)
 			continue
 		}
 		outcomes = append(outcomes, unitOutcome{
@@ -83,9 +103,23 @@ func mergeOver(outcomes []unitOutcome, over []unitOver) []unitOutcome {
 			Kind:         outcomeKept,
 			Reason:       "its session is stopped and it carries no valid mark",
 			Over:         &o,
+			Reach:        o.Reach,
+			NoRecord:     o.NoRecord,
 		})
 	}
 	return outcomes
+}
+
+// mergeReach is how far the pass got with a unit two steps took: done when
+// both finished, never started when neither started, cut short otherwise.
+func mergeReach(a, b reach) reach {
+	switch {
+	case a == reachDone && b == reachDone:
+		return reachDone
+	case a == reachNone && b == reachNone:
+		return reachNone
+	}
+	return reachCut
 }
 
 // stoppedLiveness is a stopped unit's liveness, read under its instance's
@@ -391,6 +425,8 @@ func reapOneUnit(ctx context.Context, workspaceRoot, instancePath, step string, 
 	}
 	u := passUnit{reapTarget: reapTarget{SessionID: m.SessionID, InstancePath: instancePath, Agent: m.Agent, Mapping: m}}
 	take := a.takeUnit(u, steps)
+	// A unit kept on the way gets its record, as a pass's would.
+	a.recordUnit(take.outcome)
 	res.Removed = take.reaped
 	res.Outcome = take.outcome
 	return res, nil

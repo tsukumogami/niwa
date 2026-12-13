@@ -497,10 +497,13 @@ func TestPassOver_AsksOnlyStoppedUnitsAndOnlyWhenConfigured(t *testing.T) {
 			}
 		})
 	}
+	// With no command nothing is asked; the stopped unit is still read and
+	// recorded, its answer no command.
 	t.Run("not configured", func(t *testing.T) {
 		f := newOverPass(t, "done", "idle")
 		writeTestFile(t, filepath.Join(f.root, config.ConfigDir, config.ConfigFile), "[workspace]\nname = \"test-ws\"\n")
-		if res := f.run(t); len(res.Over) != 0 || f.asked() != 0 {
+		res := f.run(t)
+		if f.asked() != 0 || len(res.Over) != 1 || res.Over[0].Asked || res.Over[0].Answer != overAnswerNoCommand {
 			t.Errorf("asked %d, results %+v", f.asked(), res.Over)
 		}
 		f.noMark(t)

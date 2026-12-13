@@ -828,6 +828,50 @@ The preview takes the same locks and reads the same records a `niwa reap`
 would at that moment, and writes nothing. Settings it can't read print no
 document; the message goes to standard error and the exit code is non-zero.
 
+### The unit object in niwa list --json
+
+`niwa list --json` prints an array of instance records, not a document with a
+`schema`, and keeps its fields; it follows the versioning rules above all the
+same. An instance a removal pass has reached carries a `unit` object read from
+the unit record the pass left in the instance (`.niwa/unit.json`). An instance
+with no record has no `unit` key. A record niwa didn't write, or one it can't
+read, is never read as a state: the object then holds only `unreadable`,
+`not_reached` (`true`), `retired` (`false`) and an empty `kept_by`.
+
+Every string in it came from the unit or a command and was scrubbed. Show it
+to a person; never parse it. A field niwa doesn't know is left out.
+
+| Field | Value |
+|---|---|
+| `state` | One of the unit states below |
+| `unreadable` | Why the record doesn't count. Only on an unreadable record |
+| `reached_at` | When a pass last reached the unit (RFC 3339, UTC) |
+| `not_reached` | `true` when the last pass didn't reach the unit, or was cut short in it |
+| `stopped_since` | When the unit's session was last active, from its transcript and job entry |
+| `stopped_seconds` | Seconds since `stopped_since`, worked out when the listing is read |
+| `size_bytes` | The unit's size on disk, in bytes, as the last pass measured it |
+| `size_measured_at` | When it was measured |
+| `answer` | The over command's last answer: `over`, `not_over`, `unknown`, or `no_command` when the workspace has no `[session.over]` command |
+| `exit` | The over command's exit status; left out when it had none |
+| `reason` | The over command's own reason line |
+| `note` | niwa's note on an unknown answer |
+| `asked_at` | When the over command was last asked |
+| `skipped` | Why the last pass didn't ask the over question |
+| `retired` | `true` when a valid mark retires the unit |
+| `mark_voided` | Why the unit's mark was voided |
+| `mark_note` | Why a mark in the unit doesn't count |
+| `verdict` | The removal rule's last verdict, `keep` or `reap`; left out when the rule didn't judge the unit |
+| `kept_by` | Every check that kept the unit, in rule order, each with the fields of a `niwa.verdicts/v1` check: `check`, `paths`, `evidence`, `review` and `due`. `due` is worked out when the listing is read. Never `null` |
+| `kept_reason` | An acting step's refusal after the rule let the unit go |
+| `disagreement` | A refusal recorded against a valid mark: `step`, `message` and `at` |
+| `held` | Reserved for a later release; always left out |
+
+The pass writes the record only when it acts, never on `--verdict-only`, and
+only under the instance's lock. A unit it removes has no record left. A unit
+the pass never started keeps its earlier record with `not_reached` set and
+`reached_at` unchanged, so the next pass takes it first: each pass takes the
+units no pass has reached first, then the ones reached longest ago.
+
 ### niwa.watch.schedule.status/v1
 
 | Field | Value |
@@ -1211,6 +1255,21 @@ a row in any of them doesn't fail the listing.
 | `mid-refresh` | The workspace was left partway through a configuration refresh; niwa reports it and doesn't restore it |
 | `not-a-workspace` | The root no longer holds a workspace |
 | `sessions-unreadable` | The workspace's session records can't be read; its sessions are missing from the listing |
+
+## Unit states
+
+A `unit` object's `state` in `niwa list --json` is one of these. The first
+four are a stopped unit nobody retired, the ones the dispatch line counts.
+
+| Word | Meaning |
+|---|---|
+| `not-over` | The session stopped and the over command said the work isn't over |
+| `unknown` | The session stopped and the over command's answer was unknown, or it said over and no mark could be written |
+| `no-command` | The session stopped and the workspace has no `[session.over]` command to ask |
+| `not-asked` | The session stopped and the pass didn't ask, for the reason in `skipped` |
+| `retired` | A valid mark retires the unit and something kept it; `kept_by` or `disagreement` says what |
+| `kept` | The unit's session is gone, or it has none, and a check or step kept it |
+| `not-reached` | No pass has reached the unit yet in time |
 
 ## Steps
 

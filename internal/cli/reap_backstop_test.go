@@ -1447,7 +1447,7 @@ func TestOnReap_CallSites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"newOnReapStep(", "reapWorkspace(", "reapOpportunistically(", "removeOwningSessions(", "pruneStagedRecords(", "reapDiscardedReview("} {
+	for _, path := range []string{"newOnReapStep(", "reapWorkspace(", "reapWorkspacePass(", "reapOpportunistically(", "reapBeforeDispatch(", "removeOwningSessions(", "pruneStagedRecords(", "reapDiscardedReview("} {
 		if strings.Contains(string(reset), path) {
 			t.Errorf("reset.go calls %s, which can run the on-reap command", path)
 		}

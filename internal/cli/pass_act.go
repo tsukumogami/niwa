@@ -235,12 +235,12 @@ type unitTake struct {
 // left alone as before.
 func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 	name := reapTargetName(t.reapTarget)
-	out := unitTake{outcome: unitOutcome{Name: name, InstancePath: t.InstancePath, Kind: outcomeUnreached}}
+	out := unitTake{outcome: unitOutcome{Name: name, InstancePath: t.InstancePath, Kind: outcomeUnreached, SessionID: t.SessionID}}
 	if !a.lockHeld {
 		release, err := takeInstanceLock(t.InstancePath, a.lockHolder)
 		if err != nil {
 			reportInstanceLockKept(reapStderr, t.InstancePath, err)
-			out.outcome.Kind, out.outcome.Reason = outcomeKept, instanceLockReason(err)
+			out.outcome.Kind, out.outcome.Reason, out.outcome.NoRecord = outcomeKept, instanceLockReason(err), true
 			if a.verdictOnly {
 				out.judged = &unitVerdict{Name: name}
 			}
@@ -252,7 +252,7 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 	if _, err := os.Lstat(t.InstancePath); errors.Is(err, fs.ErrNotExist) {
 		// Another pass or command removed the instance since selection:
 		// there is nothing left to judge or act on, and nothing to report.
-		out.outcome.Reason = "the instance is gone"
+		out.outcome.Reason, out.outcome.NoRecord = "the instance is gone", true
 		if a.verdictOnly {
 			out.judged = &unitVerdict{Name: name}
 		}
@@ -261,7 +261,7 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 	if t.backstop && backstopMapped(a.root, t.InstancePath) {
 		// A mapping that names the instance appeared since selection: the
 		// mapped sweep owns it now, and the backstop leaves it alone.
-		out.outcome.Reason = "a session mapping names it now"
+		out.outcome.Reason, out.outcome.NoRecord = "a session mapping names it now", true
 		return out
 	}
 
@@ -283,7 +283,7 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 		// The deadline ended the read: a unit judged on part of its facts
 		// could lose a keep, so it counts as not reached and stays. An
 		// acting pass gets the unreached verdict too, to count it.
-		out.outcome.Reason = "its sessions' facts could not be read in time"
+		out.outcome.Reason, out.outcome.Reach = "its sessions' facts could not be read in time", reachCut
 		out.judged = &unitVerdict{Name: name}
 		return out
 	}
@@ -301,6 +301,13 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 	}
 	verdict := removal.Evaluate(a.ctx, unit, a.policy)
 	out.outcome.Checks = verdict.Checks
+	out.outcome.Marked = unit.Marked
+	out.outcome.Judged = true
+	if a.ctx.Err() != nil && verdict.Kind != removal.Reap {
+		// The deadline cut the evaluation short: the unit keeps, and counts
+		// as cut short in its unit record and the not-reached count.
+		out.outcome.Reach = reachCut
+	}
 	if a.verdictOnly {
 		// A unit the deadline cut short mid-evaluation has a verdict built
 		// from checks that didn't finish: it counts as not reached.

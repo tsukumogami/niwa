@@ -724,8 +724,9 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	defer releaseInterrupt()
 
 	// (5) Self-bound orphans: run the opportunistic reclamation sweep the same
-	// way runCreate does, before creating the new instance (R12).
-	reapOpportunistically(workspaceRoot)
+	// way runCreate does, before creating the new instance (R12), then print
+	// the dispatch line with what the unit records say waits on a person.
+	reapBeforeDispatch(workspaceRoot)
 
 	// (5a) Admission: the reading is what's free once the reap has run. A
 	// launch under the machine's free-disk floor stops here, before the
