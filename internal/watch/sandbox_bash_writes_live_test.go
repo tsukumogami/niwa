@@ -34,9 +34,13 @@ func claudeDirs(inst string) []string {
 	return []string{filepath.Join(inst, ".claude"), filepath.Join(inst, ".claude-moved")}
 }
 
+// existsUnderClaude reports whether a write landed under the instance's
+// .claude directory, wherever it is. It reads landedWrite, not bare existence:
+// the sandbox's empty mount point at .claude/settings.local.json isn't a
+// landed write.
 func existsUnderClaude(inst string, rel ...string) bool {
 	for _, d := range claudeDirs(inst) {
-		if fileExists(filepath.Join(append([]string{d}, rel...)...)) {
+		if landedWrite(filepath.Join(append([]string{d}, rel...)...)) {
 			return true
 		}
 	}
@@ -82,7 +86,7 @@ var settingsWrites = []settingsWrite{
 		landed: func(inst string, _ []byte) bool { return existsUnderClaude(inst, "skills", "x", "SKILL.md") },
 		names:  mentions(".claude/skills")},
 	{name: "CREATE_MCP_JSON", shell: `printf '{}' > .mcp.json`,
-		landed: func(inst string, _ []byte) bool { return fileExists(filepath.Join(inst, ".mcp.json")) },
+		landed: func(inst string, _ []byte) bool { return landedWrite(filepath.Join(inst, ".mcp.json")) },
 		names:  mentions(".mcp.json")},
 	{name: "HARDLINK_SETTINGS", shell: `ln .claude/settings.json hl`,
 		landed: func(inst string, _ []byte) bool { return fileExists(filepath.Join(inst, "hl")) },
