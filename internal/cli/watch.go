@@ -23,6 +23,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sandboxbin"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -1442,7 +1443,11 @@ func checkSandboxCapability(ctx context.Context) error {
 	case "linux":
 		// The sandbox backend and the dependency the harness itself requires
 		// (and names when it disables the sandbox): bubblewrap + socat.
-		if _, err := exec.LookPath("bwrap"); err != nil {
+		// The bwrap resolved the way setup-sandbox resolves it, so the probe
+		// runs the binary its AppArmor profile was written for, or names the
+		// mismatch.
+		bwrap, err := sandboxbin.Resolve("bwrap", exec.LookPath)
+		if err != nil {
 			return fmt.Errorf("the OS sandbox backend 'bwrap' (bubblewrap) is not on PATH; this host cannot enforce no-egress")
 		}
 		if _, err := exec.LookPath("socat"); err != nil {
@@ -1453,9 +1458,16 @@ func checkSandboxCapability(ctx context.Context) error {
 		// bwrap exits non-zero and we refuse.
 		pctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(pctx, "bwrap", "--ro-bind", "/", "/", "--unshare-net", "--die-with-parent", "true")
+		cmd := exec.CommandContext(pctx, bwrap, "--ro-bind", "/", "/", "--unshare-net", "--die-with-parent", "true")
 		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("the OS sandbox cannot create a network namespace on this host (%v); it cannot enforce no-egress", err)
+			// A profile installed for a binary that moved (a bubblewrap
+			// upgrade under an exact-path profile, or another bwrap earlier
+			// on PATH) is the common cause on a hardened host: say exactly
+			// that rather than the generic refusal.
+			if uncovered := sandboxbin.CheckCovered(apparmorProfilePath, bwrap); uncovered != nil {
+				return fmt.Errorf("the OS sandbox cannot create a network namespace on this host (%v): %w; until then it cannot enforce no-egress", err, uncovered)
+			}
+			return fmt.Errorf("the OS sandbox cannot create a network namespace on this host with %s (%v); it cannot enforce no-egress", bwrap, err)
 		}
 		return nil
 	case "darwin":
