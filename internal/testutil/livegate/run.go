@@ -420,9 +420,19 @@ func (r *Run) probe(ctx context.Context, ch Channel, token string, observe func(
 				break
 			}
 		}
-		if first.IsZero() && now.Sub(registered) > FirstRequestTimeout {
-			reason = fmt.Sprintf("the session sent the stand-in no request within %s of launch", FirstRequestTimeout)
-			break
+		if first.IsZero() {
+			// A session that died before its first request (a sandbox that
+			// can't start under failIfUnavailable, say) never sends one:
+			// report its job's own account rather than wait out the timeout
+			// and blame the stand-in.
+			if dead, ok := deadJob(r.Root); ok {
+				reason = dead
+				break
+			}
+			if now.Sub(registered) > FirstRequestTimeout {
+				reason = fmt.Sprintf("the session sent the stand-in no request within %s of launch", FirstRequestTimeout)
+				break
+			}
 		}
 		start := first
 		if res.Dispatched {
@@ -445,6 +455,36 @@ func (r *Run) probe(ctx context.Context, ch Channel, token string, observe func(
 		v.Reason = reason
 	}
 	return v
+}
+
+// deadJob reads the run's Claude Code jobs directory, under its private
+// CLAUDE_CONFIG_DIR, for a job that crashed or failed, and returns a reason
+// quoting the job's own detail. Claude Code records a session that exits
+// before init as state "crashed" (while it respawns) and then "failed", with
+// the error in "detail".
+func deadJob(root Root) (string, bool) {
+	if root.Path == "" {
+		return "", false
+	}
+	files, _ := filepath.Glob(filepath.Join(root.Config(), "jobs", "*", "state.json"))
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		var st struct {
+			State  string `json:"state"`
+			Detail string `json:"detail"`
+		}
+		if json.Unmarshal(data, &st) != nil {
+			continue
+		}
+		if st.State == "crashed" || st.State == "failed" {
+			return fmt.Sprintf("the session's job %s is %s before its first request: %s",
+				filepath.Base(filepath.Dir(f)), st.State, strings.TrimSpace(st.Detail)), true
+		}
+	}
+	return "", false
 }
 
 // SessionIdle is how long a real-model session's transcripts may go

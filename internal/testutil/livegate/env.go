@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/tsukumogami/niwa/internal/sandboxbin"
 )
 
 // Env is a started process's whole environment: a closed set of names and
@@ -122,18 +124,43 @@ func BuildEnv(root Root, snapshot []string, opts EnvOptions) (Env, error) {
 	return env, nil
 }
 
+// sandboxBinaries are the Linux OS sandbox's binaries, which BuildPath links
+// whenever the test process's PATH has them.
+var sandboxBinaries = []string{"bwrap", "socat"}
+
 // BuildPath fills root's bin directory with links to the named binaries,
 // found with exec.LookPath on the test process's PATH, so a started process
 // reaches those and nothing else from their directories. Call it before the
 // process environment is reduced.
+//
+// It also links bwrap and socat when the test process's PATH has them,
+// resolved as niwa's sandbox resolves them (sandboxbin.Resolve), so a session
+// the gate starts runs the bwrap `niwa setup-sandbox` covered rather than
+// whichever one the system directories after the bin directory hold, such as
+// a distro /usr/bin/bwrap the AppArmor profile doesn't cover. A host without
+// them gets no link; the session's own sandbox check reports that.
 func BuildPath(root Root, names ...string) error {
+	linked := map[string]bool{}
 	for _, name := range names {
+		linked[name] = true
 		p, err := exec.LookPath(name)
 		if err != nil {
 			return fmt.Errorf("finding %s for the run's PATH: %w", name, err)
 		}
 		if p, err = filepath.Abs(p); err != nil {
 			return fmt.Errorf("finding %s for the run's PATH: %w", name, err)
+		}
+		if err := os.Symlink(p, filepath.Join(root.Bin(), name)); err != nil {
+			return fmt.Errorf("linking %s into the run's PATH: %w", name, err)
+		}
+	}
+	for _, name := range sandboxBinaries {
+		if linked[name] {
+			continue
+		}
+		p, err := sandboxbin.Resolve(name, exec.LookPath)
+		if err != nil {
+			continue // not on this host
 		}
 		if err := os.Symlink(p, filepath.Join(root.Bin(), name)); err != nil {
 			return fmt.Errorf("linking %s into the run's PATH: %w", name, err)
