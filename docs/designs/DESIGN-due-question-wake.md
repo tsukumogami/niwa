@@ -1645,8 +1645,9 @@ func Keep(now time.Time, class Class, t KeepTimes, canAct, dueActOwed bool, f Ke
 // Config.DueAuthority func(Marker) AuthorityAnswer that internal/cli
 // supplies over the observe-due-wake point.
 // where OwnerAnswer gains Open []string. The watcher's decide and
-// finishPending call it with the noticed identities, only after a first
-// DecideDue call returned NeedsOwner; the CLI-supplied AskOwner returns Open
+// finishPending call it with the noticed identities: decide only after a
+// first DecideDue call returned NeedsOwner, finishPending only past its
+// own earlier checks; the CLI-supplied AskOwner returns Open
 // already intersected with them and identity-checked, so internal/observe
 // keeps no second identity filter.
 //
