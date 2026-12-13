@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Planned
+status: Current
 problem: |
   A coordinator that niwa dispatches starts with every tool, skill listing,
   account connector and MCP server the host offers, and its turn-0 context is
@@ -43,7 +43,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Planned
+Current
 
 ## Context and Problem Statement
 
@@ -435,7 +435,8 @@ The work goes in dependency order:
 6. The coordinator's dispatcher passes the profile and leads its prompt with
    the slash invocation.
 
-`docs/plans/PLAN-coordinator-dispatch-profile.md` has the issues.
+All six steps have shipped: steps 1 to 5 in niwa 0.44.0, step 6 in the
+coordination skill. The guide records the live checks and the one still open.
 
 ## Evidence
 
