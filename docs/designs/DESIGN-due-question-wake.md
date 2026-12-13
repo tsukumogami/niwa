@@ -1949,7 +1949,10 @@ Deliverables:
   rows of `decisionReasons`, so the rendered reason table in the session
   watcher guide grows by those rows and its table test stays green.
 
-The closed deferral set for a due wake, in the order it is checked. These
+The closed deferral set for a due wake. The `DueDeferral` rows are in
+the order `DueDeferral` checks them; the dispatched-only rows
+(authority, `stopped`, `act-pending`, the limits and the rest) are
+checked in `DecideDue`'s order (Key Interfaces), not this table's. These
 are the only conditions under which a due wake waits; every word lands in
 the status `deferred` map or in the `reason` of the observer's decision
 line. A lock not taken in time (`timeout`), an unreadable owner answer
