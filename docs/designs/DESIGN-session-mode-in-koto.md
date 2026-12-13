@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Accepted
+status: Planned
 problem: |
   The observer decides a dispatched session from a mode and a wait record that
   only niwa keeps, while workflows keep their questions to people, and the
@@ -39,7 +39,7 @@ upstream: docs/prds/PRD-session-mode-in-koto.md
 
 ## Status
 
-Accepted
+Planned
 
 ## Context and Problem Statement
 
