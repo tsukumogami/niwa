@@ -82,6 +82,13 @@ type UnstickResult struct {
 	StoppedAt time.Time
 	TurnID    string
 	Sent      bool
+	// Question, Command and Detail name the workspace answer that refused
+	// the act, and Answers every answer word the act's hooks consulted, as
+	// question=word pairs; the act's decision line carries them.
+	Question string
+	Command  string
+	Detail   string
+	Answers  []string
 }
 
 // OutcomeDelivered is the outcome of an act whose wake the same session took.
@@ -374,7 +381,8 @@ func (w *Watcher) settleActs(now time.Time) (lines []any, ledgerMissing bool) {
 func (w *Watcher) settleAct(o actOutcome, now time.Time) (line DecisionLine, ledgered, ok bool) {
 	m, res := o.m, o.res
 	actor := o.req.Actor
-	line = DecisionLine{T: now, Kind: kindDecision, Session: m.SessionID, Class: o.req.Class, Outcome: res.State, Actor: &actor}
+	line = DecisionLine{T: now, Kind: kindDecision, Session: m.SessionID, Class: o.req.Class, Outcome: res.State, Actor: &actor,
+		Question: res.Question, Command: res.Command, Detail: res.Detail, Answers: res.Answers}
 	st, err := ReadUnstickState(w.cfg.Home, m.SessionID)
 	if err != nil {
 		w.reportOnce(fmt.Sprintf("the unstick state of session %s couldn't be read to record an act's outcome, which waits for a later pass: %v", m.SessionID, err))

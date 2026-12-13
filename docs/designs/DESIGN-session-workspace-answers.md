@@ -556,7 +556,8 @@ and the answer must echo the empty string.
    leave refuses the act with the reason word. The act runs on the actor's
    goroutine, alongside its pass and possibly after it ends, so it draws on no
    pass budget: each act has its own budget of 20 s across both hooks, and a
-   run that can't fit in it reads `answer-timeout` and refuses the act.
+   run that can't fit in it reads `answer-timeout`, with the same detail
+   `pass budget spent`, and refuses the act.
 8. When the budget can't fit a run, that run reads `answer-timeout` with the
    detail `pass budget spent` and the ask goes onto the skip-first list,
    which the next pass asks before its new dialog questions and its new

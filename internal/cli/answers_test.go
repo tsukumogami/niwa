@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe"
@@ -512,6 +514,126 @@ func TestAnswerGateMode(t *testing.T) {
 	wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "interactive"}, "answers", "question")
 	if got := f.asked(t); len(got) != 0 {
 		t.Errorf("asked %v about a session niwa leaves", got)
+	}
+}
+
+// appendAnswersConfig adds tables to the workspace configuration under root,
+// writing one with a [workspace] table when there's none.
+func appendAnswersConfig(t *testing.T, root, tables string) {
+	t.Helper()
+	path := filepath.Join(root, ".niwa", "workspace.toml")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		data = []byte("[workspace]\nname = \"ws\"\n")
+	}
+	if err := os.MkdirAll(filepath.Join(root, ".niwa", "answers"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(data, []byte("\n"+tables)...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// countingScript answers leave-standing with go on its first run and leave
+// from its second on, echoing the request's session and call.
+const countingScript = `req=$(cat)
+n=$(cat .niwa/answers/n 2>/dev/null || echo 0)
+n=$((n+1))
+echo "$n" > .niwa/answers/n
+word=go
+[ "$n" -ge "$LEAVE_FROM" ] && word=leave
+call=$(printf '%s' "$req" | sed -n 's/.*"call_id":"\([^"]*\)".*/\1/p')
+printf '{"schema":"niwa.session.answer/v1","question":"%s","session_id":"%s","call_id":"%s","answer":"%s","reason":"engine says wait"}\n' "$NIWA_QUESTION" "$NIWA_SESSION_ID" "$call" "$word"
+`
+
+// TestAnswerGateRefusesTheAct is step 5: retask's PreStop and PreDeliver ask
+// the questions again after the authority check and the facts, and a leave
+// refuses the act with its reason word, question and command.
+func TestAnswerGateRefusesTheAct(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		leaveFrom string
+		stopped   bool
+		runs      string
+	}{
+		{"before the stop", "1", false, "1"},
+		{"before the wake", "2", true, "2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rf := newRetaskFixture(t, permissionPrompt)
+			withAuthority(t, rf, authority.Autonomous)
+			rf.writeTranscriptLines(t, promptLines()...)
+			withFacts(t, autoFacts)
+			script := filepath.Join(rf.root, ".niwa", "answers", "count.sh")
+			appendAnswersConfig(t, rf.root, answersTable("leave_standing", ".niwa/answers/count.sh", `env = ["LEAVE_FROM"]`))
+			if err := os.WriteFile(script, []byte("#!/bin/sh\n"+countingScript), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("LEAVE_FROM", tc.leaveFrom)
+
+			res := observerUnstick(context.Background(), unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, CallID: "toolu_01act", StillArmed: armedNow})
+			if res.Reason != string(observe.WhyWorkspaceHeld) || res.Question != "leave-standing" || res.Command != ".niwa/answers/count.sh" ||
+				res.Detail != "engine says wait" || res.Sent || res.Stopped != tc.stopped {
+				t.Fatalf("result = %+v", res)
+			}
+			if _, _, wakes := actionCount(rf.stubCalls(t)); wakes != 0 {
+				t.Errorf("a refused act made %d wake calls", wakes)
+			}
+			if n, _ := os.ReadFile(filepath.Join(rf.root, ".niwa", "answers", "n")); strings.TrimSpace(string(n)) != tc.runs {
+				t.Errorf("the command ran %s times, want %s", n, tc.runs)
+			}
+			want := "[leave-standing=leave]"
+			if tc.stopped {
+				want = "[leave-standing=go leave-standing=leave]"
+			}
+			if fmt.Sprint(res.Answers) != want {
+				t.Errorf("answers = %v, want %s", res.Answers, want)
+			}
+		})
+	}
+
+	t.Run("nothing configured starts nothing", func(t *testing.T) {
+		rf := newRetaskFixture(t, permissionPrompt)
+		withAuthority(t, rf, authority.Autonomous)
+		rf.writeTranscriptLines(t, promptLines()...)
+		withFacts(t, autoFacts)
+		before := configuredCommandStarts.Load()
+		res := observerUnstick(context.Background(), unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, StillArmed: armedNow})
+		if res.State != observe.OutcomeDelivered || res.Question != "" || len(res.Answers) != 0 {
+			t.Fatalf("result = %+v", res)
+		}
+		if n := configuredCommandStarts.Load() - before; n != 0 {
+			t.Errorf("%d commands started", n)
+		}
+	})
+}
+
+// TestActAnswersFinishAsksModeOnly: a finishing act's gate asks mode and
+// nothing else, and the act path never writes the kept state.
+func TestActAnswersFinishAsksModeOnly(t *testing.T) {
+	f := newAnswerFixture(t, "")
+	cmd := f.script(t, "word.sh", wordScript)
+	f.writeConfig(t, answersTable("mode", cmd)+answersTable("leave_standing", cmd))
+	f.setWord(t, "mode", "auto")
+	f.setWord(t, "leave-standing", "leave")
+	m := observe.Marker{SessionID: answerTestSession, DispatchID: "d-answer-test", WorkspaceRoot: f.root, Instance: f.inst}
+	before := f.state(t)
+
+	v, err := actAnswers(newActAnswerGate(true), f.home, m, observe.UnstickRequest{Class: f.class, Finish: true}, f.now)
+	if err != nil || v.Leave || fmt.Sprint(v.Answers) != "[mode=auto]" {
+		t.Fatalf("finish: verdict %+v, err %v", v, err)
+	}
+	if got := f.asked(t); fmt.Sprint(got) != "[mode]" {
+		t.Errorf("a finishing act asked %v", got)
+	}
+
+	v, err = actAnswers(newActAnswerGate(false), f.home, m, observe.UnstickRequest{Class: f.class, CallID: answerTestCall}, f.now)
+	var hr *retaskHookRefusal
+	if !errors.As(err, &hr) || !hr.Answer || hr.Reason != string(observe.WhyWorkspaceHeld) || v.SetHold == nil {
+		t.Fatalf("first act: verdict %+v, err %v", v, err)
+	}
+	if after := f.state(t); after.AnswerHold != nil || fmt.Sprint(after) != fmt.Sprint(before) {
+		t.Errorf("the act path wrote the kept state: %+v", after)
 	}
 }
 

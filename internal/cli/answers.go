@@ -74,7 +74,8 @@ var answerWords = map[string][]string{
 	observe.QuestionReasonGone:    {answerGone, answerStanding, answerUndecided},
 }
 
-// detailBudgetSpent is the detail of an ask the budget couldn't fit.
+// detailBudgetSpent is the detail of an ask the budget couldn't fit, a
+// pass's or an act's: the word table names the one detail for both.
 const detailBudgetSpent = "pass budget spent"
 
 // The budgets, variables so a test can shorten them.
@@ -426,6 +427,35 @@ func (b *capBuffer) Write(p []byte) (int, error) {
 	}
 	b.buf = append(b.buf, p...)
 	return len(p), nil
+}
+
+// newActAnswerGate is one act's gate: its own configuration load and its own
+// budget, shared by the act's PreStop and PreDeliver. A finishing act asks
+// mode only.
+func newActAnswerGate(finish bool) *answerGate {
+	g := newAnswerGate(answerActBudget)
+	g.finishOnly = finish
+	return g
+}
+
+// actAnswers asks the act's gate about m's session, with its kept state read
+// from home's unstick store and never written: the act path sets and drops no
+// hold, and the next pass records what the command says. It returns the
+// verdict and, for a leave, the refusal that stops the act. A workspace with
+// nothing configured reads no state and starts nothing.
+func actAnswers(g *answerGate, home string, m observe.Marker, req observe.UnstickRequest, now time.Time) (observe.AnswerVerdict, error) {
+	if !g.active(m.WorkspaceRoot) {
+		return observe.AnswerVerdict{}, nil
+	}
+	st, err := observe.ReadUnstickState(home, m.SessionID)
+	if err != nil {
+		return observe.AnswerVerdict{}, &retaskHookRefusal{Reason: string(observe.WhyAttemptsUnreadable), Detail: "the session's kept state couldn't be read for the workspace's answers"}
+	}
+	v := g.decide(m, observe.DialogFor(req.Class, req.CallID, st.FirstSeen), st, now)
+	if !v.Leave {
+		return v, nil
+	}
+	return v, &retaskHookRefusal{Reason: string(v.Reason), Detail: v.Detail, Answer: true, Question: v.Question, Command: v.Command}
 }
 
 // observerAnswers is the pass's side of the gate: a fresh gate every pass,

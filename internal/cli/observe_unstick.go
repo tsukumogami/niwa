@@ -109,6 +109,12 @@ func observerUnstick(ctx context.Context, m observe.Marker, req observe.UnstickR
 	if v.SessionID != m.SessionID {
 		return observe.UnstickResult{State: retaskStateUnknown}
 	}
+	// The act asks the workspace's commands again through a gate of its own,
+	// built on the first hook that needs it and shared by both hooks, with
+	// its own budget: the act runs on the actor's goroutine and may outlive
+	// the pass that started it.
+	var gate *answerGate
+	var answers []string
 	check := func(ctx context.Context, s workerSnapshot) error {
 		// Acting turned off on the host while this act waited or ran
 		// refuses it before the stop and before the wake.
@@ -118,7 +124,15 @@ func observerUnstick(ctx context.Context, m observe.Marker, req observe.UnstickR
 		if err := observeAuthorityCheck(m); err != nil {
 			return err
 		}
-		return observeFactsRefusal(observeFactsNow(m), req.Class, time.Now())
+		if err := observeFactsRefusal(observeFactsNow(m), req.Class, time.Now()); err != nil {
+			return err
+		}
+		if gate == nil {
+			gate = newActAnswerGate(req.Finish)
+		}
+		v, err := actAnswers(gate, userHomeDir(), m, req, time.Now())
+		answers = append(answers, v.Answers...)
+		return err
 	}
 	c := retaskCaller{
 		Kind:            retaskCallerObserve,
@@ -137,7 +151,9 @@ func observerUnstick(ctx context.Context, m observe.Marker, req observe.UnstickR
 		Actor:      ledgerActor(req.Actor),
 	}
 	res, err := observeRetaskCore(ctx, v, c)
-	return unstickResult(res, err)
+	out := unstickResult(res, err)
+	out.Answers = answers
+	return out
 }
 
 // unstickResult is what the observer records of a retask run: its state word,
@@ -155,6 +171,9 @@ func unstickResult(res retaskResult, err error) observe.UnstickResult {
 		out.Sent = true
 	case errors.As(err, &hr):
 		out.State, out.Reason = hr.Reason, hr.Reason
+		if hr.Answer {
+			out.Question, out.Command, out.Detail = hr.Question, hr.Command, hr.Detail
+		}
 	default:
 		out.State = res.State
 		if out.State == "" {
