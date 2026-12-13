@@ -30,13 +30,12 @@ import (
 //     repository the walk found read again and compared with what the rule
 //     read, then a snapshot of each one's refs, HEADs and stashes and a
 //     hash of every record under .niwa;
-//  3. the sessions the pass will pass to claude rm: the unit's mapped
-//     Claude sessions that the pass's shared claude agents listing (taken
-//     once, for every unit) holds, each with its job directory vetted. A
-//     listing that failed, a listed session that is still running, or a
-//     vet that fails keeps the unit. A unit with a mapped session is
-//     listed again later, by step 9b's fresh listing and by claude rm's
-//     guard before each call in step 11;
+//  3. the sessions: the unit's mapped Claude sessions against the pass's
+//     shared claude agents listing (taken once, for every unit). A listing
+//     that failed, or a mapped session the listing holds, keeps the unit:
+//     a session Claude Code lists still exists, stopped or running, and
+//     its instance goes only once the session is deleted. The reap removes
+//     no Claude session itself;
 //  4. the worktrees inside the instance, each linked worktree niwa's walk
 //     found there, read on the instance's own path with nothing removed:
 //     its repository's configuration (Env.RecheckConfig), its HEAD and
@@ -53,33 +52,27 @@ import (
 //  9. each worktree's repository configuration read again at its tombstone
 //     path (Env.RecheckConfig): the last git call before the removal;
 //  9b. the last full read before the first removal, which starts no git:
-//     the session store read again, a fresh claude agents listing, and the
-//     job-directory vet of every session the pass will pass to claude rm.
-//     A session newly listed, now running or no longer listed, a listing
-//     or store that can't be read, or a vet that fails keeps the unit;
+//     the session store read again and a fresh claude agents listing. A
+//     mapped session the listing now holds, or a listing or store that
+//     can't be read, keeps the unit;
 //  10. each worktree removed inside the tombstone by the no-follow walk
 //     alone, with no git call: the tree with its .git file last (matched
 //     against the admin directory under the instance's original path,
 //     mapped onto the tombstone), then the admin directory, then worktrees/
 //     when it is empty;
-//  11. the sessions: claude rm on each, through removeClaudeSessionFunc,
-//     which lists the sessions again and vets the session's job directory
-//     again right before the call; those two reads are the step's own
-//     guard. A session absent from the listing gets no call;
-//  12. the removal of the tombstone;
-//  13. the release of the tombstone lock;
-//  14. the on-reap command, for a mapped unit, given the instance's
+//  11. the removal of the tombstone;
+//  12. the release of the tombstone lock;
+//  13. the on-reap command, for a mapped unit, given the instance's
 //     original path as the record of where it was, its result held;
-//  15. the mapping's settlement.
+//  14. the mapping's settlement.
 //
 // A refusal at any step keeps the unit with one "niwa: kept" line naming
 // the step and why, and the tombstone, once there is one, is renamed back.
 // A keep from step 4 to step 9b removes nothing at all. A failure at steps
-// 10 to 12 (a walk that stops, a claude rm that fails, a tombstone removal
-// that fails) keeps the unit and renames back what is left; what is gone by
-// then are worktrees every read found clean and pushed. No Claude session
-// is removed and no on-reap command runs for a unit any of these keeps, and
-// a kept unit's mapping is left exactly as it was.
+// 10 and 11 (a walk that stops, a tombstone removal that fails) keeps the
+// unit and renames back what is left; what is gone by then are worktrees
+// every read found clean and pushed. No on-reap command runs for a unit any
+// of these keeps, and a kept unit's mapping is left exactly as it was.
 
 // worktreeRemover removes a linked worktree inside an instance for niwa
 // destroy: the removal package's no-follow walk.
@@ -247,7 +240,7 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) (bool, *keptUnit, *uni
 	case t.backstop:
 		unit.Liveness, unit.LivenessReason = guardLiveness(a.jobsDir, t.InstancePath, time.Now())
 	default:
-		unit.Liveness, unit.LivenessReason = rereadLiveness(t.reapTarget, a.jobsDir, time.Now())
+		unit.Liveness, unit.LivenessReason = rereadLiveness(a.root, t.reapTarget, a.jobsDir, time.Now())
 	}
 	verdict := removal.Evaluate(a.ctx, unit, a.policy)
 	if a.verdictOnly {
@@ -293,10 +286,9 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 		return keep(changedReason(diffs))
 	}
 
-	// The sessions the pass will pass to claude rm, each one's job directory
-	// vetted. They are removed only once every keep check below has passed.
-	sessions, reason := a.sessionsToRemove(t)
-	if reason != "" {
+	// The sessions: a mapped Claude session Claude Code still lists, stopped
+	// or running, still exists, and its instance stays.
+	if reason := a.sessionStep(t); reason != "" {
 		return keep(reason)
 	}
 
@@ -357,9 +349,9 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 		}
 	}
 
-	// The last full read before the first removal: the sessions listed and
-	// vetted again. It starts no git.
-	if reason := a.lastSessionCheck(t, sessions); reason != "" {
+	// The last full read before the first removal: the sessions listed
+	// again. It starts no git.
+	if reason := a.lastSessionCheck(t); reason != "" {
 		return renameBack(reason)
 	}
 
@@ -370,15 +362,6 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 		moved := w.Moved(t.InstancePath, tomb)
 		if err := removeMovedWorktreeFunc(tomb, forms, moved.WorkTree, moved.AdminDir); err != nil {
 			return renameBack("worktree " + w.Rel + " was not removed: " + err.Error())
-		}
-	}
-
-	// The sessions. Each claude rm goes through removeClaudeSessionFunc,
-	// which lists the sessions and vets the session's job directory again
-	// right before the call and makes none when either fails.
-	for _, s := range sessions {
-		if out, err := removeClaudeSessionFunc(withRemovalSession(withClaudeCalls(a.ctx, a.claude), s.SessionID), s.ID); err != nil {
-			return renameBack(fmt.Sprintf("Claude session %s was not removed: %s", s.ID, firstLine(out, err)))
 		}
 	}
 
@@ -443,56 +426,26 @@ func (a *passActor) checkWorktrees(t passUnit, v removal.Verdict, snap removal.S
 }
 
 // lastSessionCheck is the last full read before the pass's first removal:
-// the session store read again, a fresh claude agents listing, and the
-// job-directory vet of every session the pass will pass to claude rm. It
-// keeps the unit when the sessions it would remove now differ from the ones
-// sessionsToRemove chose (a session newly listed, one no longer listed, one
-// now running or listed under another id), when the store or the listing
-// can't be read, or when a vet fails. It starts no git. A unit with no
-// mapped Claude session then or now asks for no listing. A session mapped
-// after this read is harmless: claudeOwners keeps only mappings at the
-// unit's original path, and nothing maps a session to a tombstone.
-func (a *passActor) lastSessionCheck(t passUnit, chosen []claudeSessionRow) string {
+// the session store read again and a fresh claude agents listing. It keeps
+// the unit when Claude Code now lists one of its mapped Claude sessions, or
+// when the store or the listing can't be read. It starts no git. A unit
+// with no mapped Claude session asks for no listing. A session mapped after
+// this read is harmless: claudeOwners keeps only mappings at the unit's
+// original path, and nothing maps a session to a tombstone.
+func (a *passActor) lastSessionCheck(t passUnit) string {
 	mappings, err := workspace.ListSessionMappings(a.root)
 	if err != nil {
 		return "the session store can't be read again before the first removal: " + err.Error()
 	}
 	owners := claudeOwners(mappings, []string{t.InstancePath})
-	if len(owners) == 0 && len(chosen) == 0 {
+	if len(owners) == 0 {
 		return ""
 	}
 	rows, err := listClaudeSessionsFunc(withClaudeCalls(a.ctx, a.claude))
 	if err != nil {
 		return "Claude Code's sessions could not be listed again before the first removal: " + err.Error()
 	}
-	remove, refused := listedRemovals(owners, rows)
-	if len(refused) > 0 {
-		return refused[0]
-	}
-	was := make(map[string]string, len(chosen))
-	for _, s := range chosen {
-		was[s.SessionID] = s.ID
-	}
-	now := make(map[string]bool, len(remove))
-	for _, s := range remove {
-		now[s.SessionID] = true
-		id, ok := was[s.SessionID]
-		switch {
-		case !ok:
-			return fmt.Sprintf("Claude session %s is newly listed since the pass listed the sessions", s.ID)
-		case id != s.ID:
-			return fmt.Sprintf("Claude Code lists session %s under %s now, not %s", s.SessionID, s.ID, id)
-		}
-	}
-	for _, s := range chosen {
-		if !now[s.SessionID] {
-			return fmt.Sprintf("Claude Code no longer lists session %s, which the pass listed", s.ID)
-		}
-	}
-	if err := vetBeforeRemoval(a.ctx, a.claude, remove); err != nil {
-		return err.Error()
-	}
-	return ""
+	return listedSessionReason(owners, rows)
 }
 
 // worktreeConfigReason is the keep reason for a configuration read that
@@ -514,7 +467,7 @@ func (a *passActor) reread(t passUnit, v removal.Verdict) (removal.Snapshot, []s
 			diffs = append(diffs, "session: "+reason)
 		}
 	} else {
-		if l, reason := rereadLiveness(t.reapTarget, a.jobsDir, time.Now()); l != removal.LivenessGone {
+		if l, reason := rereadLiveness(a.root, t.reapTarget, a.jobsDir, time.Now()); l != removal.LivenessGone {
 			if reason == "" {
 				reason = "it is no longer read as gone"
 			}
@@ -527,35 +480,54 @@ func (a *passActor) reread(t passUnit, v removal.Verdict) (removal.Snapshot, []s
 	return snap, diffs
 }
 
-// sessionsToRemove is the unit's session step up to its claude rm calls: the
-// unit's mapped Claude sessions, read from the session store now, that the
-// pass's one claude agents listing holds, each with its job directory
-// vetted under the pass's deadline. It returns those sessions, or the reason
-// the unit keeps: a store or listing that can't be read, a listed session
-// that is still running or listed under an unusable id, or a vet that
-// fails. A unit with no mapped Claude session has none to remove and asks
-// for no listing.
-func (a *passActor) sessionsToRemove(t passUnit) ([]claudeSessionRow, string) {
+// sessionStep is the unit's session step: the unit's mapped Claude
+// sessions, read from the session store now, against the pass's one claude
+// agents listing. It returns the reason the unit keeps: a store or listing
+// that can't be read, or a mapped session Claude Code still lists. A
+// session Claude Code lists still exists, stopped or running, and the reap
+// takes an instance only once its session is deleted; it never removes a
+// session itself. A unit with no mapped Claude session asks for no listing.
+func (a *passActor) sessionStep(t passUnit) string {
 	mappings, err := workspace.ListSessionMappings(a.root)
 	if err != nil {
-		return nil, "the session store can't be read, so the sessions to remove are unknown: " + err.Error()
+		return "the session store can't be read, so whether its sessions still exist is unknown: " + err.Error()
 	}
 	owners := claudeOwners(mappings, []string{t.InstancePath})
 	if len(owners) == 0 {
-		return nil, ""
+		return ""
 	}
 	rows, err := a.claudeListing()
 	if err != nil {
-		return nil, "Claude Code's sessions could not be listed: " + err.Error()
+		return "Claude Code's sessions could not be listed: " + err.Error()
 	}
-	remove, refused := listedRemovals(owners, rows)
-	if len(refused) > 0 {
-		return nil, refused[0]
+	return listedSessionReason(owners, rows)
+}
+
+// listedSessionReason is the keep reason for the first of owners that rows,
+// a claude agents listing, holds, or "" when it holds none of them. The
+// session is named by its mapped id, not by an id read from the listing.
+func listedSessionReason(owners []workspace.SessionMapping, rows []claudeSessionRow) string {
+	byID := make(map[string]claudeSessionRow, len(rows))
+	for _, r := range rows {
+		if r.SessionID != "" {
+			byID[r.SessionID] = r
+		}
 	}
-	if err := vetBeforeRemoval(a.ctx, a.claude, remove); err != nil {
-		return nil, err.Error()
+	for _, m := range owners {
+		row, listed := byID[m.SessionID]
+		if !listed {
+			continue
+		}
+		short := m.SessionID
+		if len(short) > 8 {
+			short = short[:8]
+		}
+		if row.running() {
+			return fmt.Sprintf("Claude session %s is still running", short)
+		}
+		return fmt.Sprintf("Claude session %s still exists: Claude Code lists it, stopped; the instance goes once the session is removed (claude rm %s)", short, short)
 	}
-	return remove, ""
+	return ""
 }
 
 // claudeListing is the pass's one claude agents listing, taken on the first

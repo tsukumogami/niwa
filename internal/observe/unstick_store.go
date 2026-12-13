@@ -49,6 +49,15 @@ type UnstickState struct {
 	InFlight    time.Time    `json:"in_flight,omitzero"`
 	PendingWake *PendingWake `json:"pending_wake,omitempty"`
 	Updated     time.Time    `json:"updated"`
+	// CallID is the pending call of the dialog the session stands on, ""
+	// when it couldn't be read. A changed call is a new dialog for the
+	// workspace's answers only; FirstSeen, and so niwa's own dialog wait,
+	// doesn't move with it. AnswerHold is a hold a leave-standing command
+	// gave for this dialog, and AnswerReleased the dialog whose hold a gone
+	// answer dropped (answers.go). All three go when the dialog does.
+	CallID         string         `json:"call_id,omitempty"`
+	AnswerHold     *AnswerHold    `json:"answer_hold,omitempty"`
+	AnswerReleased *AnswerRelease `json:"answer_released,omitempty"`
 }
 
 // PendingWake is the wake still owed to a session an act stopped without
@@ -208,10 +217,19 @@ func RemoveUnstickState(home, sessionID string) error {
 // class at now: the same dialog keeps its first-seen time, and a new one, or
 // one the state has no time for, starts it at now. Either way now is the
 // latest dialog pass.
-func (st UnstickState) onDialog(class Class, now time.Time) UnstickState {
+//
+// callID is the dialog's pending call as this pass read it. A new dialog, or
+// a call that changed under the same one, drops the answers' hold and
+// release, since they were given about another dialog.
+func (st UnstickState) onDialog(class Class, callID string, now time.Time) UnstickState {
 	if st.Class != class || st.FirstSeen.IsZero() {
 		st.Class = class
 		st.FirstSeen = now
+		st.AnswerHold, st.AnswerReleased = nil, nil
+	}
+	if st.CallID != callID {
+		st.CallID = callID
+		st.AnswerHold, st.AnswerReleased = nil, nil
 	}
 	st.LastDialog = now
 	st.Updated = now
@@ -252,11 +270,12 @@ func (st *UnstickState) resetAttemptsOnActivity(activity Fact[time.Time]) {
 // dialog: the dialog and its time are dropped, so the next one counts from
 // its own first pass. changed is false when there was nothing to drop.
 func (st UnstickState) offDialog(now time.Time) (UnstickState, bool) {
-	if st.Class == "" && st.FirstSeen.IsZero() {
+	if st.Class == "" && st.FirstSeen.IsZero() && st.CallID == "" && st.AnswerHold == nil && st.AnswerReleased == nil {
 		return st, false
 	}
 	st.Class = ""
 	st.FirstSeen = time.Time{}
+	st.clearAnswers()
 	st.Updated = now
 	return st, true
 }

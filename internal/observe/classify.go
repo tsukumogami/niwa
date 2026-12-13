@@ -357,6 +357,17 @@ func NeedsSize(rows []runner.Row) bool {
 	return NeedsJob(rows)
 }
 
+// waitsOnQuestion reports whether any usable row with a live process waits
+// on a question dialog.
+func waitsOnQuestion(rows []runner.Row) bool {
+	for _, row := range rows {
+		if !row.Unusable && live(row) && questionWaits[row.WaitingFor] {
+			return true
+		}
+	}
+	return false
+}
+
 // NeedsPending reports whether a pass has to read the transcript's pending
 // tool calls for a watched session: any usable row with a live process that
 // waits on a permission prompt.

@@ -13,31 +13,32 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// The order of a reap's last steps: no Claude session is removed and no
-// on-reap command runs until every keep check has passed, and each unforced
-// worktree removal waits on a fresh read of its repository's configuration.
+// The order of a reap's last steps: no on-reap command runs until every keep
+// check has passed, the reap never removes a Claude session itself, and each
+// unforced worktree removal waits on a fresh read of its repository's
+// configuration.
 
-// laterKeepFixture is the pass fixture with its session listed, its job
-// directory in place and an on-reap command that logs each run. It returns
-// the fixture, the claude fake and the on-reap log.
+// laterKeepFixture is the pass fixture with a claude agents listing that
+// doesn't hold its session (the session was deleted, so the session steps
+// let the unit through) and an on-reap command that logs each run. It
+// returns the fixture, the home, the claude fake and the on-reap log.
 func laterKeepFixture(t *testing.T) (passFixture, string, *fakeClaudeSessions, string) {
 	t.Helper()
 	f := newPassFixture(t)
 	home := lockTestHome(t)
-	passJobDir(t, f)
 	log := filepath.Join(t.TempDir(), "on-reap.log")
 	appendOnReapConfig(t, f.root, fmt.Sprintf(`command = "echo ran >> '%s'"`, log))
-	fake := &fakeClaudeSessions{rows: []claudeSessionRow{passRow()}}
+	fake := &fakeClaudeSessions{rows: []claudeSessionRow{unrelatedRow()}}
 	installFakeClaudeSessions(t, fake)
 	return f, home, fake, log
 }
 
-// assertNoSessionStep checks that no claude rm was made and no on-reap
-// command ran.
+// assertNoSessionStep checks that removeClaudeSessionFunc was never called
+// and no on-reap command ran.
 func assertNoSessionStep(t *testing.T, fake *fakeClaudeSessions, log string) {
 	t.Helper()
 	if len(fake.removed) != 0 {
-		t.Errorf("claude rm ran for a unit a later check kept: %q", fake.removed)
+		t.Errorf("the reap ran claude rm: %q", fake.removed)
 	}
 	if b, err := os.ReadFile(log); err == nil {
 		t.Errorf("the on-reap command ran for a unit a later check kept: %q", b)
@@ -76,15 +77,15 @@ func TestPassOrder_ALaterKeepRemovesNoSessionAndRunsNoOnReap(t *testing.T) {
 	})
 }
 
-// A clean unit has its session removed and then its on-reap command run,
-// once the instance is gone, with the instance's original path.
+// A clean unit whose session was deleted is removed, with no claude rm,
+// and then its on-reap command runs, once the instance is gone, with the
+// instance's original path.
 func TestPassOrder_OnReapRunsAfterTheRemovalWithTheOriginalPath(t *testing.T) {
 	f := newPassFixture(t)
 	lockTestHome(t)
-	passJobDir(t, f)
 	log := filepath.Join(t.TempDir(), "on-reap.log")
 	appendOnReapConfig(t, f.root, fmt.Sprintf(`command = "test ! -e \"$NIWA_INSTANCE_PATH\" && echo \"$NIWA_INSTANCE_PATH\" >> '%s'"`, log))
-	fake := &fakeClaudeSessions{rows: []claudeSessionRow{passRow()}}
+	fake := &fakeClaudeSessions{rows: []claudeSessionRow{unrelatedRow()}}
 	installFakeClaudeSessions(t, fake)
 	removed := realRemoval(t)
 	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
@@ -94,8 +95,8 @@ func TestPassOrder_OnReapRunsAfterTheRemovalWithTheOriginalPath(t *testing.T) {
 	if res.Reaped != 1 || len(*removed) != 1 {
 		t.Fatalf("reaped %d, removed %v; want the unit removed\nstderr:\n%s", res.Reaped, *removed, f.stderr.String())
 	}
-	if strings.Join(fake.removed, ",") != passSessionID[:8] {
-		t.Fatalf("claude rm calls %q; want one for %s", fake.removed, passSessionID[:8])
+	if len(fake.removed) != 0 {
+		t.Fatalf("the reap ran claude rm: %q", fake.removed)
 	}
 	if b, err := os.ReadFile(log); err != nil || string(b) != f.inst+"\n" {
 		t.Fatalf("on-reap log = %q (%v); want one run, after the removal, given %s\nstderr:\n%s", b, err, f.inst, f.stderr.String())
@@ -140,15 +141,16 @@ var configPlants = []struct {
 
 // A key that names a program, or a configuration read that fails, planted
 // after the re-read keeps the unit before its worktree is removed: the
-// worktree is still there, and no session was removed.
+// worktree is still there, and no claude rm ran.
 func TestPassOrder_AConfigurationReasonKeepsTheUnitBeforeItsWorktreeGoes(t *testing.T) {
 	for _, c := range configPlants {
 		t.Run(c.name, func(t *testing.T) {
 			f := newPassFixture(t)
 			lockTestHome(t)
 			wt := worktreeUnit(t, f)
-			passJobDir(t, f)
-			fake := &fakeClaudeSessions{rows: []claudeSessionRow{passRow()}}
+			// A listing that doesn't hold the unit's session: the session was
+			// deleted, so the session step lets the unit through.
+			fake := &fakeClaudeSessions{rows: []claudeSessionRow{unrelatedRow()}}
 			installFakeClaudeSessions(t, fake)
 			// The pass's one listing is taken at the session step, after the
 			// re-read and before the worktree step.
@@ -169,7 +171,7 @@ func TestPassOrder_AConfigurationReasonKeepsTheUnitBeforeItsWorktreeGoes(t *test
 				t.Fatalf("kept %+v; want one unit kept with %q\nstderr:\n%s", res.Kept, c.want, f.stderr.String())
 			}
 			if len(fake.removed) != 0 {
-				t.Errorf("claude rm ran for a unit its worktree's configuration kept: %q", fake.removed)
+				t.Errorf("the reap ran claude rm: %q", fake.removed)
 			}
 			if _, err := os.Stat(filepath.Join(wt, "README")); err != nil {
 				t.Errorf("the worktree is gone: %v", err)

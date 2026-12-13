@@ -481,6 +481,13 @@ func passRow() claudeSessionRow {
 	return claudeSessionRow{ID: passSessionID[:8], SessionID: passSessionID}
 }
 
+// unrelatedRow is a listing row for a session nothing in the pass fixture
+// maps. A listing holding only it doesn't hold the fixture's session, so the
+// session reads deleted and the pass goes on past its session steps.
+func unrelatedRow() claudeSessionRow {
+	return claudeSessionRow{ID: "99999999", SessionID: "99999999-9999-4999-8999-999999999999"}
+}
+
 // passJobDir makes the pass fixture's session's job directory, 0700, under
 // its jobs root.
 func passJobDir(t *testing.T, f passFixture) string {
@@ -522,48 +529,13 @@ func TestPassSessionStep_ARunningListedSessionKeepsTheUnit(t *testing.T) {
 	}
 }
 
-func TestPassSessionStep_AFailingVetKeepsTheUnitWithNothingRemoved(t *testing.T) {
+// A unit whose mapped session the listings don't hold is reaped with two
+// listings, no more, each given the pass's checked directory: the session
+// step's, shared by every unit, and the last session check's, the pass's
+// last read before the first removal. The reap removes no Claude session.
+func TestPassSessionStep_ListsTwiceAndRemovesNoSession(t *testing.T) {
 	f := newPassFixture(t)
 	lockTestHome(t)
-	dir := passJobDir(t, f)
-	// Group and other write: the rule's walk doesn't judge modes, so the
-	// vet before the first removal step is what keeps.
-	if err := os.Chmod(dir, 0o757); err != nil {
-		t.Fatal(err)
-	}
-	fake := fakeClaudeSessions{rows: []claudeSessionRow{passRow()}}
-	installFakeClaudeSessions(t, &fake)
-	keptAtActing(t, f, filepath.Base(dir)+" is writable by group or others")
-	if !names(f.stderr.String(), dir) {
-		t.Fatalf("the kept line doesn't name %s:\n%s", dir, f.stderr.String())
-	}
-	if len(fake.removed) != 0 {
-		t.Fatalf("claude rm ran: %q", fake.removed)
-	}
-}
-
-func TestPassSessionStep_AFailingClaudeRmKeepsTheUnit(t *testing.T) {
-	f := newPassFixture(t)
-	lockTestHome(t)
-	passJobDir(t, f)
-	log := filepath.Join(t.TempDir(), "on-reap.log")
-	appendOnReapConfig(t, f.root, fmt.Sprintf(`command = "echo ran >> '%s'"`, log))
-	fake := fakeClaudeSessions{rows: []claudeSessionRow{passRow()}, rmOut: "error: the worktree holds changes\n", rmErr: errors.New("exit status 1")}
-	installFakeClaudeSessions(t, &fake)
-	keptAtActing(t, f, "Claude session "+passSessionID[:8]+" was not removed: error: the worktree holds changes")
-	if len(fake.removed) != 1 {
-		t.Fatalf("claude rm calls %q; want one", fake.removed)
-	}
-	if _, err := os.Stat(log); !os.IsNotExist(err) {
-		t.Fatalf("the on-reap command ran after a failed claude rm: %v", err)
-	}
-}
-
-func TestPassSessionStep_RemovesEachListedSessionThroughTheVettedCall(t *testing.T) {
-	f := newPassFixture(t)
-	lockTestHome(t)
-	passJobDir(t, f)
-	var vetted []string
 	prevList, prevRemove := listClaudeSessionsFunc, removeClaudeSessionFunc
 	listCalls := 0
 	listClaudeSessionsFunc = func(ctx context.Context) ([]claudeSessionRow, error) {
@@ -571,18 +543,12 @@ func TestPassSessionStep_RemovesEachListedSessionThroughTheVettedCall(t *testing
 		if claudeCallsFrom(ctx) == nil {
 			t.Error("the pass listed sessions without its checked directory")
 		}
-		return []claudeSessionRow{passRow()}, nil
+		return []claudeSessionRow{unrelatedRow()}, nil
 	}
-	removeClaudeSessionFunc = func(ctx context.Context, id string) (string, error) {
-		cc := claudeCallsFrom(ctx)
-		if cc == nil {
-			return "", errors.New("no claude calls on the context")
-		}
-		if err := cc.vet(ctx, id, id); err != nil {
-			return "", err
-		}
-		vetted = append(vetted, id)
-		return "removed", nil
+	var rmCalls []string
+	removeClaudeSessionFunc = func(_ context.Context, id string) (string, error) {
+		rmCalls = append(rmCalls, id)
+		return "", nil
 	}
 	t.Cleanup(func() { listClaudeSessionsFunc, removeClaudeSessionFunc = prevList, prevRemove })
 	removed := realRemoval(t)
@@ -594,22 +560,18 @@ func TestPassSessionStep_RemovesEachListedSessionThroughTheVettedCall(t *testing
 	if res.Reaped != 1 || len(*removed) != 1 {
 		t.Fatalf("reaped %d, removed %v; want the unit removed\nstderr:\n%s", res.Reaped, *removed, f.stderr.String())
 	}
-	if len(vetted) != 1 || vetted[0] != passSessionID[:8] {
-		t.Fatalf("claude rm calls %q; want one for %s", vetted, passSessionID[:8])
+	if len(rmCalls) != 0 {
+		t.Fatalf("the reap ran claude rm: %q", rmCalls)
 	}
-	// Two listings, no more: the session step's, which picks the sessions
-	// and vets their job directories, and the last full vet's, the pass's
-	// last read before the first worktree removal. The re-listing inside
-	// each claude rm belongs to removeClaudeSessionFunc, faked here.
 	if listCalls != 2 {
-		t.Fatalf("listed %d times; want twice: the session step's and the last full vet's before the removals", listCalls)
+		t.Fatalf("listed %d times; want twice: the session step's and the last session check's before the removals", listCalls)
 	}
 }
 
 func TestPassSessionStep_ASessionAbsentFromTheListingGetsNoCall(t *testing.T) {
 	f := newPassFixture(t)
 	lockTestHome(t)
-	fake := fakeClaudeSessions{rows: []claudeSessionRow{{ID: "99999999", SessionID: "99999999-9999-4999-8999-999999999999"}}}
+	fake := fakeClaudeSessions{rows: []claudeSessionRow{unrelatedRow()}}
 	installFakeClaudeSessions(t, &fake)
 	removed := realRemoval(t)
 	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})

@@ -314,15 +314,33 @@ terminal:
 **A session dispatched before the binding existed holds none when it
 dispatches from the workspace root.** Its mapping records no key and it
 carries none, so niwa can't verify it, whatever its job record says. The
-warning names the session and the way out:
+warning names the session, its instance and the ways out:
 
 ```text
-niwa dispatch: warning: the calling session isn't verified, so the parent session is recorded as stripped and the dispatch holds no named authority: the calling session e1e1e1e1-1111-4111-8111-e1e1e1e1e1e1 was dispatched before the binding existed, so it carries no caller key and niwa can't verify it; restart the session under this niwa by dispatching it again, or run niwa dispatch from a terminal outside any agent session
+niwa dispatch: warning: the calling session isn't verified, so the parent session is recorded as stripped and the dispatch holds no named authority: the calling session e1e1e1e1-1111-4111-8111-e1e1e1e1e1e1 was dispatched before the binding existed, so it carries no caller key and niwa can't verify it at the workspace root; run niwa dispatch from inside its instance /home/dev/ws/ws-caller, where that instance's record caps the child, restart the session under this niwa by dispatching it again, or run niwa dispatch from a terminal outside any agent session
 ```
 
 After upgrading, restart a live session that dispatches from the root
 (a coordinator, say) by dispatching it again, so it carries a key. Its
-dispatches from inside an instance are unchanged.
+dispatches from inside an instance are unchanged: there the instance's
+authority record caps the child and no key is read, so such a session can
+still pass on what its own dispatch holds by running `niwa dispatch` from
+its instance directory.
+
+**A resumed session is still the same session.** When Claude Code resumes a
+background job, the session runs under a new id: `CLAUDE_CODE_SESSION_ID`
+holds the new one, while the job record keeps the id the session was
+dispatched under in `sessionId` and records the new one in
+`resumeSessionId`. A keyed session is unaffected, since its key, not its
+id, identifies it: the key rides the settings document the job resumes
+with, so a resumed session holds what its dispatch holds. For a keyless
+caller, the record agreeing with the variable through `resumeSessionId` only
+decides which reason the warning gives: a resumed session dispatched before
+the binding gets the reason above, not a report that its variable names
+another session. It never grants anything, because a keyless caller at the
+root holds none either way. A variable naming a session that is neither the
+record's `sessionId` nor its `resumeSessionId` is still reported as naming
+another session.
 
 **Workers dispatched from an interactive chat at the workspace root get no
 named authority.** No dispatch started that chat, so it carries no key. A

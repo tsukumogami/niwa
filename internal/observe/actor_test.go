@@ -3,6 +3,7 @@ package observe
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -181,6 +182,36 @@ func TestARefusedActIsRecordedWithItsWord(t *testing.T) {
 				t.Fatalf("outcome line = %v", l)
 			}
 			if st := h.state(t); st.Attempts != 0 || len(st.Wakes) != 0 || st.PendingWake != nil {
+				t.Fatalf("a refused act moved the state: %+v", st)
+			}
+		})
+	}
+}
+
+// An act a workspace answer refused records the answer's question, command
+// and reason on its line, with every answer its hooks consulted.
+func TestAnActAWorkspaceAnswerRefusedNamesTheAnswer(t *testing.T) {
+	for _, c := range []struct {
+		reason   DecisionReason
+		decision Decision
+	}{
+		{WhyWorkspaceHeld, DecisionLeave},
+		{WhyAnswerFailed, DecisionLeave},
+		{WhyAnswerUnreadable, DecisionCantTell},
+	} {
+		t.Run(string(c.reason), func(t *testing.T) {
+			res := UnstickResult{State: string(c.reason), Reason: string(c.reason), Question: QuestionLeaveStanding, Command: "./hold.sh",
+				Detail: "engine says wait", Answers: []string{"leave-standing=go", "leave-standing=leave"}}
+			h := newActHarness(t, func(UnstickRequest) UnstickResult { return res }, nil)
+			pass(t, h.w)
+			h.waitAct(t)
+			pass(t, h.w)
+			l := lineWithOutcome(t, h.home)
+			if l["decision"] != string(c.decision) || l["reason"] != string(c.reason) || l["question"] != QuestionLeaveStanding ||
+				l["command"] != "./hold.sh" || l["detail"] != "engine says wait" || fmt.Sprint(l["answers"]) != "[leave-standing=go leave-standing=leave]" {
+				t.Fatalf("outcome line = %v", l)
+			}
+			if st := h.state(t); st.Attempts != 0 || st.AnswerHold != nil {
 				t.Fatalf("a refused act moved the state: %+v", st)
 			}
 		})
