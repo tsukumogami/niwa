@@ -69,9 +69,17 @@ type Record struct {
 	// and DispatchSource where that came from: flag (--no-dispatch), the
 	// dispatcher, the root share, or unrecorded for a record written before
 	// the share recorded it, which reads as allowed. A later-version record
-	// reads as withheld, from newer-version.
+	// reads as withheld, from newer-version, and isn't refused. An unknown
+	// word (UnknownDispatch) reads false too and is refused like withheld,
+	// so a refusal goes through RecordDispatch, not a bare !MayDispatch.
 	MayDispatch    bool
 	DispatchSource Layer
+	// UnknownDispatch is read-side: the stored dispatch word when it is one
+	// this build doesn't know, such as a typo or a value a later niwa
+	// writes. The share is then read as withholding (MayDispatch false),
+	// DispatchSource keeps the stored source, and the word is written back
+	// as stored. A record this build writes never has one.
+	UnknownDispatch string
 	// MCPServers are the tool servers the session's share holds, in name
 	// order, and MCPServersSource where they came from: flag
 	// (--mcp-server), the dispatcher, the root share, or unrecorded for a
@@ -163,7 +171,7 @@ func (r Record) MarshalJSON() ([]byte, error) {
 		Roles:                []string{},
 		Grant:                []grantDoc{},
 		UnknownGrant:         []grantDoc{},
-		Dispatch:             DispatchWord(r.MayDispatch),
+		Dispatch:             r.DispatchText(),
 		DispatchSource:       string(r.DispatchSource),
 		MCPServersSource:     string(r.MCPServersSource),
 		RootShare:            r.RootShare,
@@ -497,7 +505,7 @@ func parseV1(m map[string]json.RawMessage, dispatchID string) (Record, error) {
 	sort.SliceStable(r.UnknownGrant, func(i, j int) bool {
 		return r.UnknownGrant[i].Authority < r.UnknownGrant[j].Authority
 	})
-	if r.MayDispatch, r.DispatchSource, err = dispatchField(m); err != nil {
+	if r.MayDispatch, r.DispatchSource, r.UnknownDispatch, err = dispatchField(m); err != nil {
 		return Record{}, err
 	}
 	if r.MCPServers, r.MCPServersSource, err = mcpServersField(m); err != nil {
@@ -510,30 +518,39 @@ func parseV1(m map[string]json.RawMessage, dispatchID string) (Record, error) {
 // dispatch was written before the share recorded dispatching, when every
 // session could dispatch: it reads as allowed, from unrecorded. With
 // dispatch present its source is required, read like a level source.
-func dispatchField(m map[string]json.RawMessage) (bool, Layer, error) {
+//
+// A dispatch word of the name shape that this build doesn't know (a value a
+// later niwa might add) doesn't void the record: the share reads as not
+// holding dispatching, and the word comes back as the third value so the
+// record keeps and reports it. A word outside the name shape is malformed.
+func dispatchField(m map[string]json.RawMessage) (bool, Layer, string, error) {
 	if _, ok := m["dispatch"]; !ok {
-		return true, LayerUnrecorded, nil
+		return true, LayerUnrecorded, "", nil
 	}
 	word, err := field(m, "dispatch", asString)
 	if err != nil {
-		return false, "", err
+		return false, "", "", err
 	}
 	var may bool
+	unknown := ""
 	switch word {
 	case DispatchAllowed:
 		may = true
 	case DispatchWithheld:
 	default:
-		return false, "", malformed("dispatch %s is neither %s nor %s", quote(word), DispatchAllowed, DispatchWithheld)
+		if !ValidName(word) {
+			return false, "", "", malformed("dispatch %s is neither %s nor %s, nor a name a later niwa could write", quote(word), DispatchAllowed, DispatchWithheld)
+		}
+		unknown = word
 	}
 	if _, ok := m["dispatch_source"]; !ok {
-		return false, "", malformed("missing field dispatch_source")
+		return false, "", "", malformed("missing field dispatch_source")
 	}
 	source, err := sourceField(m, "dispatch_source", false)
 	if err != nil {
-		return false, "", err
+		return false, "", "", err
 	}
-	return may, source, nil
+	return may, source, unknown, nil
 }
 
 // knownSources keeps the sources this build knows, dispatch first, then the
