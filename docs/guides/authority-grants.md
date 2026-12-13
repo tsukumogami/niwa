@@ -470,6 +470,15 @@ is the record to read:
 niwa: error: the instance's share leaves out dispatching (the share recorded for the instance this dispatch runs in or names: dispatch 3c803591-4c01-486f-a927-f96ec399d6a7, dispatch withheld: it was dispatched with --no-dispatch), so nothing can dispatch from it; niwa authority show in that instance reads the share back
 ```
 
+A record whose `dispatch` word this niwa doesn't know (a typo such as
+`witheld`, or a word a later niwa writes) leaves out dispatching too: an
+unknown word fails narrow, so it refuses the dispatch like `withheld`, and the
+refusal names the stored word:
+
+```text
+niwa: error: the dispatching session's share leaves out dispatching (dispatch 3c803591-4c01-486f-a927-f96ec399d6a7, dispatch withheld: its record stores the dispatch word "witheld", which this niwa doesn't know, so it reads as withheld (it was dispatched with --no-dispatch)), so it can't dispatch; niwa authority show reads the share back
+```
+
 Every such line contains `share leaves out dispatching`, which no other
 refusal does. With two dispatchers (`--parent-from` from outside every
 instance, under a session whose own mapping names a dispatch), either one
@@ -847,7 +856,7 @@ dispatched from it beyond the grant ceiling.
 | `roles` | the roles granted, in name order |
 | `grant` | each held authority with every source it came from: `dispatch` for `--grant`, `role:<name>` for a role, `root-share:workspace` or `root-share:default` for a review `niwa watch` started, `dispatch` first |
 | `unknown_grant` | entries this niwa can't hold, same shape, never held |
-| `dispatch`, `dispatch_source` | whether the session may dispatch further, `allowed` or `withheld`, and where that came from: `flag` (`--no-dispatch`), `dispatcher`, `root-share`, or `unrecorded` for a record written before the key existed, which reads as `allowed` (see [Leaving out dispatching](#leaving-out-dispatching)). A dispatch word this build doesn't know, such as one a later niwa writes, is read as not holding dispatching and reported as stored. Resolving the share starts from a placeholder source, `built-in`, which the dispatcher, the root share or `--no-dispatch` always replaces before the record is written, so a record niwa writes never carries it. A hand-edited record or one another tool wrote can carry it: it's reported as `built-in`, and `dispatch` keeps its own `allowed` or `withheld` |
+| `dispatch`, `dispatch_source` | whether the session may dispatch further, `allowed` or `withheld`, and where that came from: `flag` (`--no-dispatch`), `dispatcher`, `root-share`, or `unrecorded` for a record written before the key existed, which reads as `allowed` (see [Leaving out dispatching](#leaving-out-dispatching)). A dispatch word this build doesn't know, such as a typo or one a later niwa writes, is read as withheld, refuses a dispatch and is reported as stored. Resolving the share starts from a placeholder source, `built-in`, which the dispatcher, the root share or `--no-dispatch` always replaces before the record is written, so a record niwa writes never carries it. A hand-edited record or one another tool wrote can carry it: it's reported as `built-in`, and `dispatch` keeps its own `allowed` or `withheld` |
 | `mcp_servers`, `mcp_servers_source` | the tool servers from `[mcp.servers]` the session holds, in name order, and where they came from: `flag` (`--mcp-server`), `dispatcher`, or `root-share`. A record written before the key existed has no `mcp_servers` and source `unrecorded`, and caps nothing (see [Narrowing the tool servers](#narrowing-the-tool-servers)) |
 | `root_share` | present only when the root share applied: `{"applied_by", "source", "level", "grant"}`, with `applied_by` `watch` or `dispatch`, `source` `workspace` (declared in `[authority.root]`) or `default` (the ceilings), and the root share's level and grant when the record was written |
 
@@ -888,18 +897,19 @@ separate "not recognised by this niwa" line.
 
 A later niwa may also add a `dispatch` value. A `dispatch` word this niwa
 doesn't know, in the name shape (lowercase letters, digits and hyphens), reads
-as not holding dispatching rather than as malformed: the level, grant and
+as withheld rather than as malformed: the level, grant and
 every other field read as stored. `show --json` keeps the word as stored, and
 plain `show` and `niwa authority check` print it with how it reads:
 
 ```text
-dispatch: delegated from dispatcher (not known to this niwa, read as no dispatching)
+dispatch: delegated from dispatcher (not known to this niwa, read as withheld)
 ```
 
-Such a share isn't read as withholding, so a dispatch from that session isn't
-refused; its child gets no dispatching, as under a dispatcher whose record is
-in a later schema version. A `dispatch` word outside the name shape is still
-malformed.
+Such a share withholds dispatching: a dispatch from that session, or from the
+instance it's recorded for, is refused, and the refusal names the word (see
+[Leaving out dispatching](#leaving-out-dispatching)). The word can be a typo
+as easily as a later value, so it fails narrow. A `dispatch` word outside the
+name shape is still malformed.
 
 Only renaming a field or changing what one means moves the schema to a new
 version. A record written in a later schema version reads as holding no

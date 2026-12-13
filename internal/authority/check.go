@@ -352,6 +352,10 @@ type DispatcherCap struct {
 	// It means something only when WithheldBy is set, and false names the
 	// calling session: every cap built from an instance's record sets it.
 	WithheldByInstance bool
+	// WithheldWord is the stored dispatch word when the withholding share's
+	// record holds one this build doesn't know (UnknownDispatch), so the
+	// refusal names it.
+	WithheldWord string
 	// MCPServers are the tool servers the dispatcher's share holds, the
 	// most a child may hold (see RecordMCPServers). A cap built without
 	// them holds none: nil and empty both mean no server, so the zero value
@@ -363,15 +367,16 @@ type DispatcherCap struct {
 }
 
 // RecordDispatch fills the cap's dispatch fields from the dispatcher's
-// record. A record that stores withheld refuses the dispatch; a later-version
-// record, which this build reads as holding nothing, and a record whose
-// dispatch word this build doesn't know (UnknownDispatch) give the child no
-// dispatching without refusing, as a missing record does: neither can be
-// read as withholding.
+// record. A record that stores withheld refuses the dispatch, and so does one
+// whose dispatch word this build doesn't know (UnknownDispatch): a typo such
+// as "witheld" must fail narrow, never let the session dispatch, so the word
+// is read as withholding and the refusal names it. A later-version record,
+// which this build reads as holding nothing, gives the child no dispatching
+// without refusing, as a missing record does.
 func (c *DispatcherCap) RecordDispatch(rec Record) {
 	c.MayDispatch = rec.MayDispatch
-	if !rec.MayDispatch && rec.DispatchSource != LayerNewerVersion && rec.UnknownDispatch == "" {
-		c.WithheldBy, c.WithheldSource = rec.DispatchID, rec.DispatchSource
+	if !rec.MayDispatch && rec.DispatchSource != LayerNewerVersion {
+		c.WithheldBy, c.WithheldSource, c.WithheldWord = rec.DispatchID, rec.DispatchSource, rec.UnknownDispatch
 	}
 }
 
@@ -390,6 +395,9 @@ type DispatchWithheldError struct {
 	DispatchID string
 	Source     Layer
 	Instance   bool
+	// Word is the stored dispatch word this build doesn't know, when that is
+	// what withholds.
+	Word string
 }
 
 func (e *DispatchWithheldError) Error() string {
@@ -399,6 +407,9 @@ func (e *DispatchWithheldError) Error() string {
 		how = "it was dispatched with --no-dispatch"
 	case LayerDispatcher:
 		how = "its own dispatcher's share left dispatching out"
+	}
+	if e.Word != "" {
+		how = fmt.Sprintf("its record stores the dispatch word %q, which this niwa doesn't know, so it reads as withheld (%s)", e.Word, how)
 	}
 	if e.Instance {
 		return fmt.Sprintf("the instance's share leaves out dispatching (the share recorded for the instance this dispatch runs in or names: dispatch %s, dispatch withheld: %s), so nothing can dispatch from it; niwa authority show in that instance reads the share back", e.DispatchID, how)
@@ -488,7 +499,7 @@ func CapByDispatcher(resolved Record, req Request, cap *DispatcherCap) (Record, 
 		return resolved, nil
 	}
 	if cap.WithheldBy != "" {
-		return Record{}, &DispatchWithheldError{DispatchID: cap.WithheldBy, Source: cap.WithheldSource, Instance: cap.WithheldByInstance}
+		return Record{}, &DispatchWithheldError{DispatchID: cap.WithheldBy, Source: cap.WithheldSource, Instance: cap.WithheldByInstance, Word: cap.WithheldWord}
 	}
 	var refusal WiderThanDispatcherError
 	level := cap.HeldLevel()

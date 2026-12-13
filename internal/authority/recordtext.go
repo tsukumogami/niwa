@@ -164,7 +164,7 @@ func (r Record) DispatchText() string {
 func (r Record) DispatchLine() string {
 	line := fmt.Sprintf("%s from %s", r.DispatchText(), r.DispatchSource)
 	if r.UnknownDispatch != "" {
-		line += " (not known to this niwa, read as no dispatching)"
+		line += " (not known to this niwa, read as withheld)"
 	}
 	return line
 }

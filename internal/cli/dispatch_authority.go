@@ -511,7 +511,7 @@ func callerCap(grants grantResolver, caller callerSession, parent *authority.Rec
 	holdsNone := func(reason string) *authority.DispatcherCap {
 		none := &authority.DispatcherCap{Stripped: reason}
 		if anchored := instanceCap(grants, parent, cwdInstance, cwdInInstance); anchored != nil && anchored.WithheldBy != "" {
-			none.WithheldBy, none.WithheldSource, none.WithheldByInstance = anchored.WithheldBy, anchored.WithheldSource, true
+			none.WithheldBy, none.WithheldSource, none.WithheldByInstance, none.WithheldWord = anchored.WithheldBy, anchored.WithheldSource, true, anchored.WithheldWord
 		}
 		return none
 	}
@@ -713,7 +713,8 @@ func narrowerCap(anchored, session *authority.DispatcherCap) *authority.Dispatch
 	}
 	if session.Missing || anchored.Missing {
 		return &authority.DispatcherCap{DispatchID: session.DispatchID, Missing: true,
-			WithheldBy: withheld.WithheldBy, WithheldSource: withheld.WithheldSource, WithheldByInstance: withheld.WithheldByInstance}
+			WithheldBy: withheld.WithheldBy, WithheldSource: withheld.WithheldSource, WithheldByInstance: withheld.WithheldByInstance,
+			WithheldWord: withheld.WithheldWord}
 	}
 	inAnchored := map[authority.Authority]bool{}
 	for _, a := range anchored.Held {
@@ -735,7 +736,8 @@ func narrowerCap(anchored, session *authority.DispatcherCap) *authority.Dispatch
 	return &authority.DispatcherCap{DispatchID: session.DispatchID, Held: held, Level: authority.CapLevel(level),
 		MayDispatch: session.HeldDispatch() && anchored.HeldDispatch(),
 		WithheldBy:  withheld.WithheldBy, WithheldSource: withheld.WithheldSource, WithheldByInstance: withheld.WithheldByInstance,
-		MCPServers: servers, AllMCPServers: allServers}
+		WithheldWord: withheld.WithheldWord,
+		MCPServers:   servers, AllMCPServers: allServers}
 }
 
 // narrowerMCPServers is the tool servers both caps hold: a cap that caps no

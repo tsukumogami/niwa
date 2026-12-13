@@ -69,15 +69,14 @@ type Record struct {
 	// and DispatchSource where that came from: flag (--no-dispatch), the
 	// dispatcher, the root share, or unrecorded for a record written before
 	// the share recorded it, which reads as allowed. A later-version record
-	// reads as withheld, from newer-version. MayDispatch false doesn't by
-	// itself mean the share was stored as withheld: an unknown word
-	// (UnknownDispatch) reads false too and is not refused, so a refusal
-	// goes through RecordDispatch, not a bare !MayDispatch.
+	// reads as withheld, from newer-version, and isn't refused. An unknown
+	// word (UnknownDispatch) reads false too and is refused like withheld,
+	// so a refusal goes through RecordDispatch, not a bare !MayDispatch.
 	MayDispatch    bool
 	DispatchSource Layer
 	// UnknownDispatch is read-side: the stored dispatch word when it is one
-	// this build doesn't know, such as a value a later niwa writes. The
-	// share is then read as not holding dispatching (MayDispatch false),
+	// this build doesn't know, such as a typo or a value a later niwa
+	// writes. The share is then read as withholding (MayDispatch false),
 	// DispatchSource keeps the stored source, and the word is written back
 	// as stored. A record this build writes never has one.
 	UnknownDispatch string
