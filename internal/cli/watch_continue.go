@@ -169,6 +169,8 @@ func continueReview(cmd *cobra.Command, root, _, token string, client *github.AP
 		Root:         root,
 		Spec:         claudeLaunchSpec(),
 		Unset:        unset,
+		// A continuation is withheld the credentials its stage was.
+		WithholdCredentials: true,
 	}
 	res, err := retaskCore(ctx, v, retaskCaller{
 		Kind:       retaskCallerWatch,

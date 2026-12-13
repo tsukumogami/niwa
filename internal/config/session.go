@@ -627,17 +627,48 @@ func ValidateSessionEnvName(name string) error {
 			return fmt.Errorf("niwa sets %s itself", n)
 		}
 	}
+	if shape := credentialShape(name); shape != "" {
+		return fmt.Errorf("it looks like a credential (%s); these lists never carry credentials", shape)
+	}
+	return nil
+}
+
+// credentialShape returns which credential shape name has, as "ends _TOKEN"
+// or "starts AWS_", or "" when it has none. The upper-cased name is compared,
+// so letter case never rescues a name.
+func credentialShape(name string) string {
+	upper := strings.ToUpper(name)
 	for _, s := range credentialSuffixes {
 		if strings.HasSuffix(upper, s) {
-			return fmt.Errorf("it looks like a credential (ends %s); these lists never carry credentials", s)
+			return "ends " + s
 		}
 	}
 	for _, p := range credentialPrefixes {
 		if strings.HasPrefix(upper, p) {
-			return fmt.Errorf("it looks like a credential (starts %s); these lists never carry credentials", p)
+			return "starts " + p
 		}
 	}
-	return nil
+	return ""
+}
+
+// CredentialShapedName reports whether name has the shape of a variable that
+// usually holds a credential: it ends _KEY, _APIKEY, _SECRET, _TOKEN, _PAT,
+// _PASSWORD, _PASSWD or _CREDENTIALS, or starts AWS_, in any letter case.
+func CredentialShapedName(name string) bool {
+	return credentialShape(name) != ""
+}
+
+// ModelCredentialEnvNames are the variables Claude Code reads to reach the
+// model. A niwa watch review session keeps them: without one it has no model
+// to run on.
+var ModelCredentialEnvNames = []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"}
+
+// ReviewWithheldEnvName reports whether name is kept out of a niwa watch
+// review session's environment: a credential-shaped name that isn't one of
+// ModelCredentialEnvNames. A review reads untrusted pull request content and
+// only drafts, so it gets no credential but the model's.
+func ReviewWithheldEnvName(name string) bool {
+	return CredentialShapedName(name) && !slices.Contains(ModelCredentialEnvNames, name)
 }
 
 // validateSessionDeclaration applies the load-time refusals for the

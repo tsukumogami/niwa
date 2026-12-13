@@ -1,6 +1,10 @@
 package cli
 
 import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -84,5 +88,166 @@ func TestWatchReviewWithholdsSecretNamedEnv(t *testing.T) {
 	}
 	if v, _ := envLookup(req.Env, config.ReapKeyEnv); v != "watch-reap-key" {
 		t.Errorf("the review session lost its reap key")
+	}
+}
+
+// TestStageReview_WithholdsSecretNamedEnv drives a whole stage: provisioning
+// leaves promoted secrets in the review instance's settings env, the caller's
+// environment holds secret-named variables, and the launched session gets
+// neither, keeps its model credentials, and the operator is told the names
+// withheld from each place, never a value.
+func TestStageReview_WithholdsSecretNamedEnv(t *testing.T) {
+	root, home := setupWatchCharEnv(t)
+	fakes := installWatchCharFakes(t)
+	prev := provisionInstanceFunc
+	t.Cleanup(func() { provisionInstanceFunc = prev })
+	provisionInstanceFunc = func(ctx context.Context, root, cwd, namePrefix, sep string, workers int) (provisionResult, error) {
+		res, err := prev(ctx, root, cwd, namePrefix, sep, workers)
+		if err != nil {
+			return res, err
+		}
+		doc, _ := json.Marshal(map[string]any{"env": map[string]string{
+			"GH_TOKEN":             watchSecretFake,
+			"KOTO_DECIDER_API_KEY": watchSecretFake,
+			"ANTHROPIC_API_KEY":    watchSecretFake,
+			"BUILD_LABEL":          "plain",
+		}})
+		dir := filepath.Join(res.Path, ".claude")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "settings.json"), doc, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return res, nil
+	}
+	stubWatchTrust(t, home, false)
+	client := newPullHeadServer(t)
+	cmd, _, stderr := newWatchCharCmd()
+	stubDispatchRand(t, constByteReader(0xab))
+	setReviewCallerEnv(t)
+
+	if err := stageReview(cmd, root, root, "", client, watchCharPR, reviewPlan{}); err != nil {
+		t.Fatalf("stageReview: %v\nstderr:\n%s", err, stderr.String())
+	}
+	if len(fakes.launches) != 1 {
+		t.Fatalf("launches = %d, want 1", len(fakes.launches))
+	}
+	launch := fakes.launches[0]
+	var procNames []string
+	for _, kv := range launch.Env {
+		n, _, _ := strings.Cut(kv, "=")
+		procNames = append(procNames, n)
+	}
+	if got := withheldNamesIn(procNames); len(got) > 0 {
+		t.Errorf("a secret-named variable reaches the review session's process environment: %s", strings.Join(got, ", "))
+	}
+	for _, n := range reviewModelCredentials {
+		if _, ok := envLookup(launch.Env, n); !ok {
+			t.Errorf("the review session lost %s, which it needs to reach the model", n)
+		}
+	}
+
+	data, err := os.ReadFile(filepath.Join(fakes.provisioned.path, ".claude", "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		Env map[string]string `json:"env"`
+	}
+	if err := json.Unmarshal(data, &settings); err != nil {
+		t.Fatal(err)
+	}
+	var settingsNames []string
+	for n := range settings.Env {
+		settingsNames = append(settingsNames, n)
+	}
+	if got := withheldNamesIn(settingsNames); len(got) > 0 {
+		t.Errorf("a secret-named variable reaches the review session through the instance settings: %s", strings.Join(got, ", "))
+	}
+	if _, ok := settings.Env["ANTHROPIC_API_KEY"]; !ok {
+		t.Errorf("the instance settings lost ANTHROPIC_API_KEY")
+	}
+	if settings.Env["BUILD_LABEL"] != "plain" {
+		t.Errorf("the instance settings lost BUILD_LABEL")
+	}
+
+	out := stderr.String()
+	if strings.Contains(out, watchSecretFake) {
+		t.Errorf("the stage printed a withheld value")
+	}
+	wantSettings := "niwa watch: kept 2 secret-named variable(s) from the instance settings out of the review session for acme/widget#7: GH_TOKEN, KOTO_DECIDER_API_KEY\n"
+	if !strings.Contains(out, wantSettings) {
+		t.Errorf("stderr lacks %q:\n%s", wantSettings, out)
+	}
+	envLine := ""
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, "from your environment out of the review session for acme/widget#7: ") {
+			envLine = line
+		}
+	}
+	for _, n := range []string{"GH_TOKEN", "GITHUB_TOKEN", "DEPLOY_SECRET", "AWS_ACCESS_KEY_ID", "OPENAI_API_KEY", "db_password"} {
+		if !strings.Contains(envLine, n) {
+			t.Errorf("the environment line doesn't name %s: %q", n, envLine)
+		}
+	}
+	for _, n := range reviewModelCredentials {
+		if strings.Contains(envLine, " "+n) {
+			t.Errorf("the environment line names the kept %s: %q", n, envLine)
+		}
+	}
+}
+
+// TestContinueReview_WithholdsSecretNamedEnv: a review's continuation wake is
+// withheld the secret-named variables its stage was, and keeps the model
+// credentials.
+func TestContinueReview_WithholdsSecretNamedEnv(t *testing.T) {
+	f := newWatchContinueFixture(t, true, nil)
+	setReviewCallerEnv(t)
+	out, _, err := f.run(t)
+	if err != nil {
+		t.Fatalf("continueReview: %v\nstdout:\n%s", err, out)
+	}
+	if len(f.wakeEnvs) != 1 {
+		t.Fatalf("wake environments recorded = %d, want 1", len(f.wakeEnvs))
+	}
+	var names []string
+	for _, kv := range f.wakeEnvs[0] {
+		n, _, _ := strings.Cut(kv, "=")
+		names = append(names, n)
+	}
+	if got := withheldNamesIn(names); len(got) > 0 {
+		t.Errorf("a secret-named variable reaches the review session's wake: %s", strings.Join(got, ", "))
+	}
+	for _, n := range reviewModelCredentials {
+		if _, ok := envValue(t, f.wakeEnvs[0], n); !ok {
+			t.Errorf("the wake lost %s, which the session needs to reach the model", n)
+		}
+	}
+}
+
+// TestLaunchEnv_WithholdOnlyWhenAsked: only watch withholds. A CLI wake
+// (resume, retask, the observer) and a dispatch keep the caller's environment
+// as before, and the report lists each withheld name once, letter case kept.
+func TestLaunchEnv_WithholdOnlyWhenAsked(t *testing.T) {
+	base := []string{"GH_TOKEN=" + watchSecretFake, "ANTHROPIC_API_KEY=" + watchSecretFake, "HOME=/h"}
+	if v, _ := envLookup(resumeEnv(base, nil, nil), "GH_TOKEN"); v != watchSecretFake {
+		t.Errorf("resumeEnv withheld GH_TOKEN without being asked")
+	}
+	proc, _ := shapeLaunchEnv(base, launchEnvShape{})
+	if _, ok := envLookup(proc, "GH_TOKEN"); !ok {
+		t.Errorf("a dispatch's shaping withheld GH_TOKEN without being asked")
+	}
+	proc, _ = shapeLaunchEnv(base, launchEnvShape{WithholdCredentials: true, ReapKey: "watch-reap-key"})
+	if _, ok := envLookup(proc, "GH_TOKEN"); ok {
+		t.Errorf("WithholdCredentials kept GH_TOKEN")
+	}
+	for _, n := range []string{"ANTHROPIC_API_KEY", "HOME", config.ReapKeyEnv} {
+		if _, ok := envLookup(proc, n); !ok {
+			t.Errorf("WithholdCredentials removed %s", n)
+		}
+	}
+	if got := withheldEnvNames(append(base, "GH_TOKEN=again", "aws_region=x")); !slices.Equal(got, []string{"GH_TOKEN", "aws_region"}) {
+		t.Errorf("withheldEnvNames = %q", got)
 	}
 }

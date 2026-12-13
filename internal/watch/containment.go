@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -500,6 +501,30 @@ const postGuardCommand = `grep -qE '"command":.*gh[[:space:]]+([^"'"'"'&;|\\]*[[
 // (see recordReviewSettings), so the removal rule doesn't keep the instance on a
 // file only niwa has written.
 func ApplyReviewSettings(instancePath string, sandbox, ask bool) error {
+	_, err := ApplyReviewSettingsReport(instancePath, sandbox, ask)
+	return err
+}
+
+// ApplyReviewSettingsReport is ApplyReviewSettings, and also returns the names
+// of the settings env entries it removed, sorted, for the stage to report.
+//
+// Provisioning writes promoted, resolved values into the instance root's
+// settings env, and a review session started at the instance root loads it.
+// Every entry config.ReviewWithheldEnvName matches (a credential-shaped name
+// other than the model's) is removed, so a review gets no credential through
+// its settings that its launch environment withholds; an env left empty is
+// removed with it. Only names are returned, never a value.
+func ApplyReviewSettingsReport(instancePath string, sandbox, ask bool) ([]string, error) {
+	var withheld []string
+	if err := applyReviewSettings(instancePath, sandbox, ask, &withheld); err != nil {
+		return nil, err
+	}
+	return withheld, nil
+}
+
+// applyReviewSettings is ApplyReviewSettingsReport's body. It sets *withheld
+// to the settings env names it removed.
+func applyReviewSettings(instancePath string, sandbox, ask bool, withheld *[]string) error {
 	claudeDir := filepath.Join(instancePath, ".claude")
 	settingsPath := filepath.Join(claudeDir, "settings.json")
 	settings := map[string]any{}
@@ -531,6 +556,8 @@ func ApplyReviewSettings(instancePath string, sandbox, ask bool) error {
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("apply review settings: reading %s: %w", localPath, err)
 	}
+
+	*withheld = withholdSettingsEnv(settings)
 
 	if sandbox {
 		// The sandbox stanza is fully owned -- overwrite it so no pre-existing
@@ -592,6 +619,39 @@ func ApplyReviewSettings(instancePath string, sandbox, ask bool) error {
 		return fmt.Errorf("apply review settings: re-parsing settings: %w", err)
 	}
 	return VerifyReviewSettings(merged, instancePath, sandbox, ask)
+}
+
+// withholdSettingsEnv removes every entry of settings' env object that
+// config.ReviewWithheldEnvName matches, removes an env left empty, and
+// returns the removed names, sorted. A settings document with no env object,
+// or one that isn't an object, is left as it is.
+func withholdSettingsEnv(settings map[string]any) []string {
+	removed := withheldSettingsEnvNames(settings)
+	if len(removed) == 0 {
+		return nil
+	}
+	env := settings["env"].(map[string]any)
+	for _, name := range removed {
+		delete(env, name)
+	}
+	if len(env) == 0 {
+		delete(settings, "env")
+	}
+	return removed
+}
+
+// withheldSettingsEnvNames lists, sorted, the entries of settings' env object
+// that config.ReviewWithheldEnvName matches, without changing anything.
+func withheldSettingsEnvNames(settings map[string]any) []string {
+	env, _ := settings["env"].(map[string]any)
+	var names []string
+	for name := range env {
+		if config.ReviewWithheldEnvName(name) {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
 }
 
 // recordReviewSettings records the review settings file ApplyReviewSettings
@@ -729,6 +789,9 @@ func refuseDisableAllHooks(doc map[string]any) error {
 func VerifyReviewSettings(merged map[string]any, instancePath string, sandbox, ask bool) error {
 	if err := refuseDisableAllHooks(merged); err != nil {
 		return err
+	}
+	if names := withheldSettingsEnvNames(merged); len(names) > 0 {
+		return fmt.Errorf("review settings check: the settings env holds secret-named variables a review session must not get: %s", strings.Join(names, ", "))
 	}
 	if sandbox {
 		sb, ok := merged["sandbox"].(map[string]any)
