@@ -2271,7 +2271,8 @@ slot from `startAct`'s append to the next pass's drain, every pass, so
 12 sessions in standing unheld refusals (hook, resolve or core) keep the host at its 12-act
 limit and later dialog, orphan and review acts read `host-limit`
 between drains. That lasts for those sessions' lives (90 days for a
-finished holder); the off switch ends it, and the guide says so. A
+finished holder); the off switch ends fresh decisions' slots at once
+and an owed wake's within its 24-hour stale age, and the guide says so. A
 pre-flight resolve before `startAct` would close it and is left for a
 later change. A review
 wake's standing refusal has no hold either: it costs one deferral read
