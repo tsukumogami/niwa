@@ -661,10 +661,6 @@ func TestContinueReview_NextPassAfterGateRefusal(t *testing.T) {
 	}
 }
 
-// TestContinueReview_ChainsAcrossTwoPushes: two pushes, a pass after each.
-// Both passes wake the same session with the flagless wake, the record's ids
-// never change, exactly one job entry is rooted at the review instance after
-// each pass, and the handled set and DispatchedSHA follow the heads.
 // TestRunWatchOnce_CompareStatusDecidesContinuation pins what a pass does with
 // each compare status GitHub reports for <dispatched head>...<new head> once a
 // re-request arrives at a new head. "ahead" is an ordinary push on top of the
@@ -710,6 +706,10 @@ func TestRunWatchOnce_CompareStatusDecidesContinuation(t *testing.T) {
 	}
 }
 
+// TestContinueReview_ChainsAcrossTwoPushes: two pushes, a pass after each.
+// Both passes wake the same session with the flagless wake, the record's ids
+// never change, exactly one job entry is rooted at the review instance after
+// each pass, and the handled set and DispatchedSHA follow the heads.
 func TestContinueReview_ChainsAcrossTwoPushes(t *testing.T) {
 	p := newWatchPassFixture(t, true, nil)
 	staged := p.loadRecord(t)
