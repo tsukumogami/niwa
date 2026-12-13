@@ -2204,9 +2204,11 @@ to copy a sent wake's `told` record. Past the cap no new wake starts in
 that time; before it, a notice left from before can still be woken once
 per identity, within the limits. A standing refusal that gives back its
 `acts` entry and counts no attempt (a result with no hook `Reason`
-and the retask core's state `policy-tightened` or `options-drift`;
-never a hook's deferral, never `state-unknown`, which a session-id
-mismatch gives, and never a resolve failure's word) is held for an hour: the drain records
+and the state word `policy-tightened` or `options-drift`, wherever it
+came from, so a resolve failure carrying `policy-tightened` from
+`applyHostMode` holds too; never a hook's deferral, never
+`state-unknown`, which a session-id mismatch gives, and never
+`unknown-target`, `invalid-record` or another resolve word) is held for an hour: the drain records
 `due_refused_at` and `due_refused_reason` on the unstick state, and
 until an hour after it (a future value holds nothing, so a clock set
 back or a forged value can't suppress wakes without end) `DecideDue`
@@ -2218,11 +2220,14 @@ core and the owner ask at most once an hour for as long as the session
 lives, live or finished. A hook refusal (PreStop or PreDeliver) has no
 hold: it reruns on each observer pass while the condition lasts, at
 the cost of up to three owner asks (the decision's, PreStop's and
-PreDeliver's re-checks) and one retask start per pass. A PreStop
-refusal counts no host act; a PreDeliver refusal comes after the stop
-and keeps its act, so it also spends the session's attempts and the
-host limit, which end it. The same order as the unarmed-host owner ask
-below. A review
+PreDeliver's re-checks) and one retask start per pass, the same order
+as the unarmed-host owner ask below. Only the first PreDeliver refusal,
+the one after the core's own stop, keeps its act; every rerun acts on
+a session already stopped, so its refusal stops and sends nothing,
+takes its `acts` entry back and counts no attempt (`settleAct` counts
+an attempt only for a delivered wake). The bound on those reruns is
+the owed wake's 24-hour stale age, and for a fresh decision's PreStop
+refusal the session's life and the 90-day keep. A review
 wake's standing refusal has no hold either: it costs one deferral read
 and one retask core start per scheduled pass, with no owner ask, since
 review wakes never ask the owner. A `gone` session's uncopied `told` is
