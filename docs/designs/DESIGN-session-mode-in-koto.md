@@ -838,7 +838,69 @@ Deliverables:
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+**The answered wake is a new reason to stop and resume a session.** It is the
+one place this feature can change a running session, so it gets every control
+the existing dialog act has, plus three more:
+
+- the arm state and the `observe-unstick` authority point;
+- the 10-minute dwell, the 3 attempts per dialog, 6 wakes per session per day
+  and 12 acts per host per hour;
+- the act-time mode re-check;
+- a check in the stop hook that the session still stands on the same call id;
+- the prompt-owner skip, tracked in #861. A session whose prompt has another
+  owner (a PermissionRequest hook installed through its dispatch
+  `plugin_dirs`) is recorded as `prompt-owned` and never woken.
+
+The wake can't reach an idle session. It only replaces an act the pass was
+already starting on a standing dialog.
+
+**Inputs are checked twice.** The adapter validates the request's session id,
+refuses ids starting with `-`, puts `--` before koto's positionals, builds
+argv as a slice, and checks that the instance directory lies under the
+workspace root. niwa then checks the answer:
+
+- the merged echo checks and the 64 KiB cap;
+- each word against its facts, per the table in Key Interfaces;
+- each identity against the `<UUID>/<12 digits>` shape, at most 10 per answer;
+- for `reason-gone`, that every identity is one the hold already named.
+
+Anything that fails reads `answer-unreadable`, which is can't-tell, with no
+act.
+
+**No agent-written text reaches the woken session through niwa.** An agent
+writes its own question, so the wake message carries fixed text and validated
+identities only, never question text, answer text or a command's reason. When
+a facts block is present, niwa writes its own reason word rather than the
+command's. Otherwise the merged sanitize-and-cut-to-200-bytes rule applies.
+
+**The koto binary is pinned.** The adapter requires an absolute koto path,
+refuses a binary others can write, and fails closed below the koto release
+that ships the mode commands. It passes koto only `PATH` and `HOME`. Without
+the absolute path, the default command `PATH` doesn't hold koto, so no lookup
+can pick up a planted binary.
+
+**Who can change a mode.** An agent can set its own session's mode in koto,
+and the record says `agent`, `in-session`. Setting `attended` only makes the
+observer leave its dialogs alone. Setting `unattended` makes it eligible for
+the act an auto session already gets. Neither approves a prompt or grants
+authority. Switching to interactive through niwa from inside a session still
+needs a person's turn. `KOTO_SESSION_MODE` only supplies the starting value:
+it's ignored once a mode is recorded or carried, an invalid value records
+nothing, and koto unsets it in session shells, so a tool call can't use it to
+reseed a successor.
+
+**What's exposed.** Decision lines and `niwa sessions` now show who set a
+mode, how and when, plus question identities and their last-read outcome.
+Identities are opaque, and no question or answer text is copied into niwa's
+records. The mode record stays on its host and is never pushed or imported.
+
+**Residual risk.** A person with write access to the koto store can forge the
+host-sealed note that marks an answer as given here. That person can already
+answer the question directly, so it grants nothing new. Anyone who can edit
+the workspace configuration can already name any command for any question,
+and the merged contract's advice still applies: keep the program outside
+every instance. A race between an answer and the stop is bounded by the
+call-id check; at worst the session is told about an answer it already has.
 
 ## Consequences
 
