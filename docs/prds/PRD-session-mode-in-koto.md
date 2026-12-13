@@ -166,7 +166,8 @@ was already recorded.
 
 **R8. A mode switched through niwa reaches koto.** In a connected workspace,
 a switch made with niwa's mode command after dispatch is sent to koto over the
-same contract (R17), with niwa's own who and how for the switch. niwa
+same contract (R17), with niwa's own who (`person` or `agent`) and how
+(`outside` or `in-session`) for the switch, which koto records as given. niwa
 reports the switch only once koto has recorded it. If koto refuses the value,
 the session has no record, or the command fails or times out, niwa's
 command exits non-zero, names the failure, and leaves niwa's own record
@@ -180,7 +181,8 @@ is reused on the next.
 **R10. The source is named.** Wherever niwa shows a session's mode in a
 connected workspace (its session view and the observer's decision record),
 it shows the mode, the source the answer names, who set it, how, and when.
-koto's answer names koto as its source.
+koto's answer names koto as its source. A field the answer leaves out is
+shown as `not-recorded`, never filled in from niwa's own record.
 
 **R11. A failed read decides nothing.** When the mode can't be read (the
 command exits non-zero, runs past its time limit, prints something that
@@ -206,7 +208,11 @@ observer's limits allow an act wakes the session through the observer's
 existing wake path. The message it receives names the question's identity
 and says it was answered. On a host where the observer isn't armed, the pass
 records that it would have woken the session and wakes nothing. Each answered
-question is told at most once.
+question is told at most once. When more than one shielding question is tied
+to the dialog, the dialog stands while any is open, and the wake names every
+tied question answered on the same host. If the session has left the dialog
+by the pass that sees the answer, nothing wakes it: this feature never wakes
+a session that isn't standing on the dialog.
 
 **R14. Answered elsewhere: nothing wakes.** When a shielding question is
 answered on another host, nothing on this host wakes or stops the session
@@ -286,15 +292,18 @@ niwa reading the mode:
       record, the pass decides it as auto; reversed, it decides it as
       interactive. (R6)
 - [ ] A session dispatched in auto mode, with no mode ever set in koto, reads
-      as `unattended` from koto with origin `launch`. (R7)
+      as `unattended` from koto with origin `launch`, who `person`, how
+      `outside`, and the time koto opened its record. (R7)
+- [ ] When a mode was set in koto before the starting value arrives, the
+      starting value doesn't replace it. (R7)
 - [ ] When the mode is changed in koto after one pass has read it and before
       the next, the next pass's decision uses the new mode. (R9)
 - [ ] When the mode command exits non-zero, when it runs past its time limit,
       when it prints an unknown word, when it answers `undecided`, and when the
       session has no koto record, each case leaves the session alone with its
       own reason word, counts no attempt, and the next pass asks again. (R11)
-- [ ] With twenty watched sessions, all mode reads finish inside the 30-second
-      pass budget. With a command slowed so the budget runs out, the
+- [ ] With twenty watched sessions whose mode reads each take under one
+      second, all mode reads finish inside the 30-second pass budget. With a command slowed so the budget runs out, the
       sessions not asked are left alone with the budget reason and are the
       first asked on the next pass. (R21)
 - [ ] In a workspace without the final setting, every existing observer test
@@ -331,11 +340,19 @@ Questions and dialogs:
       record and no wake. (R13)
 - [ ] With the session's 6 wakes for the day already used, the same answer
       produces no wake and a decision record naming the limit. (R13)
-- [ ] Answering the shielding question on another host and syncing the answer
-      here wakes nothing: on every pass until the dialog ends it stays
+- [ ] Answering the shielding question when the session has already left
+      its dialog wakes nothing, on every later pass. (R13)
+- [ ] With two shielding questions tied to one dialog, answering one keeps
+      the dialog standing until the pass that sees it answered, and the wake
+      names that question; the other question doesn't shield a later dialog
+      it isn't tied to. (R12, R13)
+- [ ] Answering the shielding question on another machine, then bringing the
+      answer into this host's koto store through koto's own sync, wakes
+      nothing: on every pass until the dialog ends it stays
       standing and the decision record names the question as answered
       elsewhere. (R14)
-- [ ] Withdrawing the shielding question, and separately settling it, lifts
+- [ ] Withdrawing the shielding question, settling it, and closing it as moot
+      each lift
       the shield: the next pass decides the dialog with no reason naming the
       question, and no wake names it. (R15)
 - [ ] A file-open trace of niwa during a pass that reads modes and questions
