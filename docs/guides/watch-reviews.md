@@ -295,6 +295,68 @@ niwa config set watch-max-staged 8
 niwa config unset watch-max-staged   # back to the default of 5
 ```
 
+## Accepted documents: [watch] documents
+
+A pass can also watch the documents a workflow moves through. Set this in the
+workspace config:
+
+```toml
+[watch]
+documents = true
+```
+
+It's off by default. With it unset or `false`, a pass makes no document calls
+at all and keeps no document state; turning it off removes
+`.niwa/watch/documents.json`, so turning it back on later starts over with a
+baseline.
+
+With it on, each pass reads the default branch of every repository the
+workspace lists by name: a `[repos.<name>]` entry with a `url`, or a source
+that lists its `repos`. A source that takes a whole organization isn't
+enumerated, so its repositories aren't watched for documents. Per repository,
+the pass asks for the branch tip with an ETag and stops there when it hasn't
+moved. When it has, one listing call reads the document directories, and the
+pass reads only the documents whose content changed.
+
+**What counts as acceptance.** A pass watches `docs/briefs/BRIEF-<topic>.md`
+and `docs/prds/PRD-<topic>.md`. It reads the `status:` line at the top level
+of each document's frontmatter, the block between the opening `---` line and
+the next one. A document is accepted when that status becomes `Accepted` on
+the default branch: a move from any other status, or a new document that
+arrives already `Accepted`. A document whose frontmatter has no block, no
+top-level `status:` line, or a block that never closes is named in the pass's
+output and stages nothing:
+
+```
+niwa watch: documents: acme/app:docs/briefs/BRIEF-beta.md has no readable status (the frontmatter block never closes); nothing staged for it
+```
+
+An accepted document whose next stage already exists stages nothing either.
+For a BRIEF that's a PRD, DESIGN or PLAN with the same topic; for a PRD, a
+DESIGN or PLAN.
+
+**The baseline pass.** The first pass that reads a repository records every
+document's status and stages nothing, so documents that were `Accepted`
+before you turned the key on are never staged. Only a change seen after the
+baseline counts.
+
+**What gets staged.** Each accepted document gets one session, in its own
+instance, launched detached, under the same containment and staged cap as a
+review; reviews are offered the pass's budget first. A document accepted while
+the cap is full stays pending and is staged on a later pass. A pass that finds
+it still `Accepted` after its session was staged stages nothing more.
+
+**The prompt carries identifiers only.** The session's prompt is fixed text
+plus `/scope <topic>`, the repository, the path and the commit at which the
+document was seen `Accepted`. No text from the document is in it; the session
+reads the document from its own clone and treats it as untrusted. The topic
+must be lowercase letters, digits and hyphens, and a document whose identifiers
+don't fit their form is reported and not staged.
+
+Open a document session with `niwa watch open <handle>`, as you would a
+review. There's no pull request to check, so open attaches to it while it's
+live.
+
 ## Pruning and keeping staged reviews
 
 Watch keeps two kinds of state in the workspace's `.niwa/`. `.niwa/watch-handled`

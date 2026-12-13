@@ -364,6 +364,9 @@ type WorkspaceConfig struct {
 	// runs with belongs to the prepared workspace rather than to one
 	// repository in it.
 	Session SessionConfig `toml:"session,omitempty"`
+	// Watch is the workspace-level [watch] table: the opt-in switches for
+	// what `niwa watch` stages in this workspace beyond review requests.
+	Watch WatchConfig `toml:"watch,omitempty"`
 	// Authority is the [authority] table: the workspace's authority level,
 	// grant ceiling and roles. MergeWorkspaceOverlay never touches it; the
 	// overlay's own [authority] is resolved beside it (AuthorityPolicy).

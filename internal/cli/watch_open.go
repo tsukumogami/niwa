@@ -157,6 +157,19 @@ func openStagedReview(ctx context.Context, out io.Writer, root, handle string, c
 		return fmt.Errorf("watch open: the review session for %s is gone; nothing to open", pr)
 	}
 
+	// A document session has no pull request whose freshness could retire
+	// it: a live one is opened as it is.
+	if rec.IsDocument() {
+		release()
+		label := rec.Owner + "/" + rec.Repo + ":" + rec.Path
+		if !safeShortID(rec.ShortID) {
+			fmt.Fprintf(out, "niwa watch: the document session for %s is live; its session id wasn't captured, so open it from claude agents\n", label)
+			return nil
+		}
+		fmt.Fprintf(out, "niwa watch: the document session for %s is live; attaching to %s\n", label, rec.ShortID)
+		return watchOpenAttachFunc(ctx, rec.ShortID)
+	}
+
 	if rec.ContinuationHalted != "" {
 		return fmt.Errorf("watch open: not opening the staged review for %s (handle %s): its continuation is halted; %s and a later pass stages a fresh review",
 			pr, handle, dismissReviewHint(rec))

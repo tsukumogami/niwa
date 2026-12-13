@@ -25,6 +25,8 @@ import (
 // has to be added here on purpose.
 var resolveAskPostureCallers = map[string]string{
 	"watch.go:stageReview": "a fresh review stage resolves its write posture before it applies the review settings",
+	"watch_documents.go:Stage": "a document stage resolves its write posture before it applies the review settings, " +
+		"as a fresh review stage does",
 	"watch_continue.go:runReviewWakeGate": "the pre-wake gate of a review continuation resolves the posture again " +
 		"before it re-applies the review settings, under the instance lock after the stop settled",
 }

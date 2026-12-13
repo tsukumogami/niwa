@@ -1,0 +1,428 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"sort"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/keyreport"
+	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/watch"
+)
+
+// documentSourceName is the document source's name in the pass's output.
+const documentSourceName = "documents"
+
+// errDocumentSourceFailed is the pass's error when the document source
+// reported a failure (a repository it couldn't poll, a staging it couldn't
+// finish) after the rest of the pass ran. The lines naming each failure were
+// already printed.
+var errDocumentSourceFailed = errors.New("niwa watch: the document source reported a failure; see the lines above")
+
+// documentLiveKey is a document record's key in the pass's liveness map. It
+// can't collide with a review's owner/repo#N identity.
+func documentLiveKey(handle string) string { return "document:" + handle }
+
+// documentForge is the forge the document source reads through, a seam for
+// tests. Production uses the pass's API client.
+var documentForge = func(c *github.APIClient) watch.DocForge { return c }
+
+// documentSource stages a contained session for a BRIEF or PRD merged as
+// Accepted on the default branch of a repository the workspace lists. It is
+// off unless the workspace config sets [watch] documents = true.
+type documentSource struct {
+	cmd    *cobra.Command
+	out    io.Writer
+	root   string
+	cwd    string
+	client *github.APIClient
+	forge  watch.DocForge
+	plan   reviewPlan
+	repos  []string // sorted owner/repo keys the source polls
+
+	state *watch.DocState
+	// failed is set when a repository's poll or a staging failed.
+	failed bool
+	// liveRecords is the pass's view of which staged records have a live
+	// session, read in Decide.
+	jobsDir string
+}
+
+var _ watch.Source = (*documentSource)(nil)
+
+// newDocumentSource returns the document source when the workspace turns it
+// on, and nil when it doesn't. A pass with the source off removes the
+// source's state file, so turning it on later starts from a baseline pass.
+func newDocumentSource(cmd *cobra.Command, root, cwd, _ string, client *github.APIClient, plan reviewPlan, scope *watch.WorkspaceScope) (*documentSource, error) {
+	configPath, _, err := config.Discover(cwd)
+	if err != nil {
+		return nil, err
+	}
+	res, err := config.Load(configPath)
+	if err != nil {
+		return nil, err
+	}
+	if !res.Config.Watch.Documents {
+		if err := watch.RemoveDocState(root); err != nil {
+			return nil, err
+		}
+		return nil, nil
+	}
+	var repos []string
+	for key := range scope.RepoSet() {
+		repos = append(repos, key)
+	}
+	sort.Strings(repos)
+	return &documentSource{
+		cmd:     cmd,
+		out:     cmd.OutOrStdout(),
+		root:    root,
+		cwd:     cwd,
+		client:  client,
+		forge:   documentForge(client),
+		plan:    plan,
+		repos:   repos,
+		jobsDir: defaultJobsDir(),
+	}, nil
+}
+
+func (s *documentSource) Name() string { return documentSourceName }
+
+// Poll polls each listed repository in turn. One repository's failure is
+// reported and leaves that repository's state as it was; the others are
+// polled and saved. Poll returns an error only when no state can be read or
+// written at all, or when any repository failed.
+func (s *documentSource) Poll(ctx context.Context) error {
+	st, err := watch.LoadDocState(s.root)
+	if err != nil {
+		return err
+	}
+	if st == nil {
+		st = watch.NewDocState()
+	}
+	s.state = st
+	var failed []string
+	for _, key := range s.repos {
+		owner, repo, _ := strings.Cut(key, "/")
+		rep, err := watch.PollDocRepo(ctx, s.forge, st, owner, repo)
+		if err != nil {
+			fmt.Fprintf(s.out, "niwa watch: documents: couldn't poll %s: %s\n", key, watch.SanitizeErrorLine(err.Error()))
+			failed = append(failed, key)
+			continue
+		}
+		for _, p := range rep.Unparseable {
+			fmt.Fprintf(s.out, "niwa watch: documents: %s:%s has no readable status (%s); nothing staged for it\n", key, p.Path, p.Reason)
+		}
+		if rep.Baseline {
+			fmt.Fprintf(s.out, "niwa watch: documents: recorded the baseline for %s at %s; documents already Accepted there are not staged\n", key, shortSHA(rep.Tip))
+		}
+	}
+	if err := watch.SaveDocState(s.root, st); err != nil {
+		return err
+	}
+	if len(failed) > 0 {
+		s.failed = true
+		return fmt.Errorf("documents: %d repositor%s couldn't be polled", len(failed), plural(len(failed), "y", "ies"))
+	}
+	return nil
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+// docPlan is a document plan's payload.
+type docPlan struct {
+	key   string
+	entry watch.DocEntry
+	topic string
+	// reason is why a Noop stages nothing, printed when it's committed.
+	reason string
+}
+
+// Decide settles any staging an earlier pass cut short, then plans every
+// pending document: Noop when a later stage's document already exists or an
+// identifier fails its form, Defer while an earlier session for the same
+// document is still live, and Fresh otherwise.
+func (s *documentSource) Decide(_ context.Context) ([]watch.SourcePlan, error) {
+	if s.state == nil {
+		return nil, nil
+	}
+	if err := s.settleLaunching(); err != nil {
+		return nil, err
+	}
+	var plans []watch.SourcePlan
+	for _, key := range s.state.PendingDocuments() {
+		e := *s.state.Documents[key]
+		p := docPlan{key: key, entry: e}
+		kind := watch.Fresh
+		topic, problem := watch.ValidDocumentIdentifiers(e.Repo, e.Path, e.Commit)
+		p.topic = topic
+		switch {
+		case problem != "":
+			kind = watch.Noop
+			p.reason = fmt.Sprintf("not staged: %s", problem)
+		case e.NextStage:
+			kind = watch.Noop
+			p.reason = "not staged: a later stage's document for this topic already exists"
+		case e.Handle != "" && s.recordLive(e.Handle):
+			kind = watch.Defer
+		}
+		plans = append(plans, watch.SourcePlan{Source: documentSourceName, Key: key, Kind: kind, Item: p})
+	}
+	return plans, nil
+}
+
+// recordLive reports whether a staged record exists for handle and its
+// session is live.
+func (s *documentSource) recordLive(handle string) bool {
+	rec, err := watch.LoadStagedRecord(s.root, handle)
+	if err != nil {
+		return false
+	}
+	return instanceHasLiveJob(s.jobsDir, rec.InstancePath)
+}
+
+// settleLaunching resolves every entry an earlier pass left launching: a
+// record whose launch returned (or whose session is running) makes it
+// staged; a record whose launch never returned and has no session is
+// removed with its instance, and the entry goes back to pending; no record
+// at all sends it back to pending.
+func (s *documentSource) settleLaunching() error {
+	changed := false
+	for _, key := range s.state.LaunchingDocuments() {
+		e := s.state.Documents[key]
+		changed = true
+		rec, err := watch.LoadStagedRecord(s.root, e.Handle)
+		if err != nil {
+			e.State = watch.DocPending
+			continue
+		}
+		if rec.Launched || instanceHasLiveJob(s.jobsDir, rec.InstancePath) {
+			if !rec.Launched {
+				rec.Launched = true
+				if err := saveStagedRecordFunc(s.root, rec); err != nil {
+					return err
+				}
+			}
+			e.State = watch.DocStaged
+			continue
+		}
+		if rec.InstancePath != "" && !keptByRule(s.cmd.ErrOrStderr(), s.root, rollbackUnit{InstancePath: rec.InstancePath, Liveness: removal.LivenessGone}) {
+			_ = destroyInstanceFunc(rec.InstancePath)
+		}
+		if err := watch.DeleteStagedRecord(s.root, e.Handle); err != nil {
+			return err
+		}
+		e.State = watch.DocPending
+	}
+	if changed {
+		return watch.SaveDocState(s.root, s.state)
+	}
+	return nil
+}
+
+// Stage provisions a contained instance for one accepted document and
+// launches a detached session in it whose prompt carries only identifiers.
+// The entry is marked launching, and the staged record saved, before the
+// launch, so a pass cut short mid-stage is settled by the next one rather
+// than staged twice.
+func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) error {
+	p := sp.Item.(docPlan)
+	cmd := s.cmd
+	stderr := cmd.ErrOrStderr()
+	owner, repo, _ := strings.Cut(p.entry.Repo, "/")
+
+	slug := sanitizeInstanceSlug("doc-" + p.topic)
+	namePrefix, err := dispatchNameSuffix(slug)
+	if err != nil {
+		return fmt.Errorf("generating instance name: %w", err)
+	}
+	reapOpportunistically(s.root)
+	gc, err := config.LoadGlobalConfig()
+	if err != nil {
+		return fmt.Errorf("error: loading %s: %w", globalConfigPathForError(), err)
+	}
+	if err := admitWatchStage(stderr, gc, s.root); err != nil {
+		return err
+	}
+	model, modelWarning := resolveDispatchModel(claudeLaunchSpec(), gc.Global.DispatchModel)
+	if modelWarning != "" {
+		fmt.Fprintf(stderr, "niwa watch: %s\n", modelWarning)
+	}
+
+	// The handle is the instance's name, so it is unique per staging. Record
+	// it on the entry, marked launching, before anything is provisioned.
+	handle := namePrefix
+	entry := s.state.Documents[p.key]
+	entry.State = watch.DocLaunching
+	entry.Handle = handle
+	if err := watch.SaveDocState(s.root, s.state); err != nil {
+		return err
+	}
+	success := false
+	recordSaved := false
+	var instancePath string
+	defer func() {
+		if success {
+			return
+		}
+		// Nothing launched: drop the record, put the entry back to pending,
+		// and remove the instance unless the removal rule keeps it.
+		if recordSaved {
+			_ = watch.DeleteStagedRecord(s.root, handle)
+		}
+		entry.State = watch.DocPending
+		_ = watch.SaveDocState(s.root, s.state)
+		if instancePath != "" && !keptByRule(stderr, s.root, rollbackUnit{InstancePath: instancePath, Liveness: removal.LivenessGone}) {
+			_ = destroyInstanceFunc(instancePath)
+		}
+	}()
+
+	provRes, err := provisionInstanceFunc(ctx, s.root, s.cwd, namePrefix, "+", 0)
+	fmt.Fprint(stderr, keyreport.RenderText(provRes.Keys))
+	renderNotices(stderr, provRes.Notices)
+	if err != nil {
+		return fmt.Errorf("provisioning contained instance: %w", err)
+	}
+	instancePath = provRes.Path
+
+	if err := markReviewInstance(stderr, instancePath); err != nil {
+		return err
+	}
+	if err := writeWatchAuthorityRecordFunc(stderr, s.root, instancePath); err != nil {
+		return err
+	}
+	askPosture := resolveAskPosture(stderr, instancePath, s.plan.sandbox)
+	if err := watch.ApplyReviewSettings(instancePath, s.plan.sandbox, askPosture); err != nil {
+		return err
+	}
+	settingsDigest, err := watch.ReviewSettingsDigest(instancePath)
+	if err != nil {
+		return fmt.Errorf("recording the document instance's settings digest: %w", err)
+	}
+	prompt := watch.BuildDocumentPrompt(p.topic, p.entry.Repo, p.entry.Path, p.entry.Commit)
+	reapKey, err := newDispatchID(dispatchRandReader)
+	if err != nil {
+		return fmt.Errorf("generating the document session's reap key: %w", err)
+	}
+
+	rec := watch.StagedRecord{
+		Handle:         handle,
+		Owner:          owner,
+		Repo:           repo,
+		InstancePath:   instancePath,
+		ReapKey:        reapKey,
+		SettingsDigest: settingsDigest,
+		Kind:           watch.RecordKindDocument,
+		Path:           p.entry.Path,
+		Commit:         p.entry.Commit,
+		Topic:          p.topic,
+	}
+	if err := saveStagedRecordFunc(s.root, rec); err != nil {
+		return err
+	}
+	recordSaved = true
+
+	if err := dispatchLaunch(ctx, watchReviewLaunch(instancePath, slug, prompt, model, s.plan.sandbox, watchLaunchEnv(s.root, reapKey))); err != nil {
+		return fmt.Errorf("launching document session: %w", err)
+	}
+	success = true
+
+	rec.SessionID, rec.ShortID = captureReviewSession(instancePath)
+	rec.Launched = true
+	if err := saveStagedRecordFunc(s.root, rec); err != nil {
+		// The session is running; the next pass settles the entry from the
+		// record written before the launch and the live session.
+		fmt.Fprintf(stderr, "niwa watch: warning: the document session for %s:%s launched, but its record couldn't be updated: %v\n", p.entry.Repo, p.entry.Path, err)
+	}
+	fmt.Fprintf(s.out, "niwa watch: staged document session for %s:%s at %s (handle %s)%s\n",
+		p.entry.Repo, p.entry.Path, shortSHA(p.entry.Commit), handle, reviewWritePosture(s.plan.sandbox, askPosture))
+	printOpenHint(s.out, handle)
+	return nil
+}
+
+// Commit records a plan in the document state: a staged Fresh plan's entry
+// becomes staged, a Noop's becomes observed (with its reason printed), and a
+// Defer is reported and stays pending.
+func (s *documentSource) Commit(_ context.Context, sp watch.SourcePlan) error {
+	p := sp.Item.(docPlan)
+	e := s.state.Documents[p.key]
+	if e == nil {
+		return nil
+	}
+	switch sp.Kind {
+	case watch.Fresh:
+		e.State = watch.DocStaged
+	case watch.Noop:
+		e.State = watch.DocObserved
+		fmt.Fprintf(s.out, "niwa watch: documents: %s:%s is Accepted; %s\n", e.Repo, e.Path, p.reason)
+	case watch.Defer:
+		fmt.Fprintf(s.out, "niwa watch: documents: %s:%s is Accepted again; waiting for its earlier session (handle %s) to finish\n", e.Repo, e.Path, e.Handle)
+		return nil
+	}
+	return watch.SaveDocState(s.root, s.state)
+}
+
+// docPassResult is what the document plans did to the pass.
+type docPassResult struct {
+	capBlocked bool
+	failed     bool
+}
+
+// runDocumentPlans runs the document source's plans against what the
+// reviews left of the budget, adding its stagings to res.
+func runDocumentPlans(ctx context.Context, out io.Writer, docs *documentSource, budget int, res *watchPassResult) docPassResult {
+	var dr docPassResult
+	dr.failed = docs.failed
+	plans, err := docs.Decide(ctx)
+	if err != nil {
+		fmt.Fprintf(out, "niwa watch: documents: %s\n", watch.SanitizeErrorLine(err.Error()))
+		dr.failed = true
+		return dr
+	}
+	for _, p := range plans {
+		if p.Kind != watch.Fresh {
+			if err := docs.Commit(ctx, p); err != nil {
+				fmt.Fprintf(out, "niwa watch: documents: %s\n", watch.SanitizeErrorLine(err.Error()))
+				dr.failed = true
+			}
+			continue
+		}
+		dp := p.Item.(docPlan)
+		if res.staged >= budget {
+			fmt.Fprintf(out, "niwa watch: documents: %s:%s is Accepted; the staged-agent cap leaves it pending for a later pass\n", dp.entry.Repo, dp.entry.Path)
+			dr.capBlocked = true
+			continue
+		}
+		if err := docs.Stage(ctx, p); err != nil {
+			var def *admissionDeferred
+			if errors.Is(err, errAdmissionDeferred) && errors.As(err, &def) {
+				v := def.Verdict
+				fmt.Fprintf(out, "niwa watch: documents: deferred %s:%s: %s %.1f GiB available, floor %d GiB\n",
+					dp.entry.Repo, dp.entry.Path, v.Input, v.AvailableGiB(), v.FloorGiB)
+				res.deferred++
+				continue
+			}
+			fmt.Fprintf(out, "niwa watch: documents: staging %s:%s failed: %s\n", dp.entry.Repo, dp.entry.Path, watch.SanitizeErrorLine(err.Error()))
+			dr.failed = true
+			continue
+		}
+		res.staged++
+		if err := docs.Commit(ctx, p); err != nil {
+			fmt.Fprintf(out, "niwa watch: documents: %s\n", watch.SanitizeErrorLine(err.Error()))
+			dr.failed = true
+		}
+	}
+	return dr
+}

@@ -353,7 +353,30 @@ type StagedRecord struct {
 	// loads from the instance root changed. Empty in a record written before the
 	// field existed; such a record is never continued.
 	SettingsDigest string `json:"settings_digest,omitempty"`
+	// Kind is what the record stages: empty for a review (every record written
+	// before the field existed is one) and RecordKindDocument for a watched
+	// document's session. A document record carries Owner and Repo, no Number,
+	// and the fields below.
+	Kind string `json:"kind,omitempty"`
+	// Path, Commit and Topic identify a document record's document: its path
+	// in the repository, the commit at which it was seen Accepted, and the
+	// topic its file name gives. They are the identifiers its prompt carries.
+	Path   string `json:"path,omitempty"`
+	Commit string `json:"commit,omitempty"`
+	Topic  string `json:"topic,omitempty"`
+	// Launched is set on a document record once its session's launch
+	// returned. The record is written before the launch with it unset, so a
+	// pass that finds a record without it knows a staging was cut short and
+	// settles it (the document source does; prune leaves such a record alone).
+	Launched bool `json:"launched,omitempty"`
 }
+
+// RecordKindDocument is StagedRecord.Kind for a watched document's session.
+const RecordKindDocument = "document"
+
+// IsDocument reports whether the record stages a watched document rather
+// than a review.
+func (r StagedRecord) IsDocument() bool { return r.Kind == RecordKindDocument }
 
 // SaveStagedRecord writes a staged-review record keyed by handle. The write is
 // atomic (a temp file in the same directory, then a rename): a torn record
@@ -362,6 +385,9 @@ type StagedRecord struct {
 func SaveStagedRecord(workspaceRoot string, rec StagedRecord) error {
 	if !isSafeHandle(rec.Handle) {
 		return fmt.Errorf("refusing to save record with unsafe handle %q", rec.Handle)
+	}
+	if rec.Handle+".json" == documentsStateName {
+		return fmt.Errorf("refusing to save record with handle %q: the name is the document source's state file", rec.Handle)
 	}
 	dir := filepath.Join(workspaceRoot, stagedRecordsRelDir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -456,6 +482,9 @@ func ListStagedHandles(workspaceRoot string) ([]string, error) {
 			continue
 		}
 		name := e.Name()
+		if name == documentsStateName {
+			continue // the document source's state, not a staged record
+		}
 		if strings.HasSuffix(name, ".json") {
 			handles = append(handles, strings.TrimSuffix(name, ".json"))
 		}
