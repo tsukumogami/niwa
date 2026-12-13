@@ -341,15 +341,48 @@ func readRecordAt(d *niwaDir, name string, max int64, schema string, v any) erro
 // under .niwa, so a .niwa the rule can't use keeps the unit with it named,
 // and so does a .niwa/pids that is a link, not a directory, or another
 // user's. Nothing under .niwa/pids is read here.
-func checkRecords(_ context.Context, _ Unit, _ Policy, s *evalState) []Check {
+//
+// A unit up for removal on a mark also needs its launch record, the record a
+// later restore starts from: a marked unit with none keeps with "no launch
+// record", and one whose record exists but can't be read strictly keeps with
+// the record named. A unit whose session was deleted needs no record.
+func checkRecords(_ context.Context, u Unit, _ Policy, s *evalState) []Check {
+	var keeps []Check
+	if u.Marked {
+		if c, ok := checkLaunchRecord(u.LaunchRecord); ok {
+			keeps = append(keeps, c)
+		}
+	}
 	if s.niwa.absent {
-		return nil
+		return keeps
 	}
 	if err := s.niwa.usable(); err != nil {
-		return []Check{{Paths: []string{niwaDirName}, Evidence: "records could not be read: " + errText(err)}}
+		return append(keeps, Check{Paths: []string{niwaDirName}, Evidence: "records could not be read: " + errText(err)})
 	}
 	if err := s.niwa.checkDir("pids"); err != nil {
-		return []Check{{Paths: []string{niwaDirName + "/pids"}, Evidence: "records could not be read: " + errText(err)}}
+		return append(keeps, Check{Paths: []string{niwaDirName + "/pids"}, Evidence: "records could not be read: " + errText(err)})
 	}
-	return nil
+	return keeps
+}
+
+// EvidenceNoLaunchRecord is the evidence a marked unit with no launch record
+// keeps with.
+const EvidenceNoLaunchRecord = "no launch record"
+
+// checkLaunchRecord is the keeping result for a marked unit's launch record,
+// and false when the record lets the unit go.
+func checkLaunchRecord(r LaunchRecordState) (Check, bool) {
+	switch {
+	case !r.Checked:
+		return Check{Evidence: "the launch record was not looked up"}, true
+	case r.Unreadable != "":
+		var paths []string
+		if r.Path != "" {
+			paths = []string{r.Path}
+		}
+		return Check{Paths: paths, Evidence: "launch record could not be read: " + r.Unreadable}, true
+	case !r.Present:
+		return Check{Evidence: EvidenceNoLaunchRecord}, true
+	}
+	return Check{}, false
 }
