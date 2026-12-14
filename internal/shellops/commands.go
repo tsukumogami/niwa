@@ -288,6 +288,11 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		w.val = w.val[1:]
 		w.base = path.Base(w.val)
 	}
+	if w.glob && w.val == "[" {
+		// A lone [ is the test builtin, not a pattern: an unclosed
+		// bracket matches only itself in bash and zsh.
+		w.glob, w.literal, w.qual, w.hasQual = false, true, "", false
+	}
 	nameVia := pickVia(via, w.via)
 	name := w.val
 	if !w.literal {

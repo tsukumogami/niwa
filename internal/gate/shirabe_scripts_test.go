@@ -126,17 +126,6 @@ func ackFor(op shellops.Operation) string {
 	return ""
 }
 
-// bracketTestMisread reports the classifier reading the test command
-// `[ ... ]` as a command word that is a glob pattern: unresolved glob-word
-// with the whole catalog as could_be. It is a classifier bug (a lone [ is
-// no pattern in bash or zsh), not something these scripts do, so the test
-// sets these operations aside; it fails once none is left, so the filter
-// goes when the bug is fixed.
-func bracketTestMisread(op shellops.Operation) bool {
-	n := len(op.Argv)
-	return op.Reason == shellops.ReasonGlobWord && n > 0 && op.Argv[0] == shellops.NonLiteral && op.Argv[n-1] == "]"
-}
-
 // shirabeAcknowledged lists the scripts outside [gate.scripts] that could
 // reach an operation the grant decides, each with the reviewed reasons. The
 // test checks each entry against the script: the reasons must be exactly
@@ -262,7 +251,7 @@ func TestShirabeScriptsReachOnlyListedGatedOperations(t *testing.T) {
 	}
 
 	seen := map[string]bool{}
-	sawMerge, sawBracket := false, false
+	sawMerge := false
 	var suggest []string
 	for _, rel := range readShirabeManifest(t) {
 		data, err := os.ReadFile(filepath.Join(shirabeFixture, filepath.FromSlash(rel)))
@@ -293,10 +282,6 @@ func TestShirabeScriptsReachOnlyListedGatedOperations(t *testing.T) {
 		for _, op := range ops {
 			if op.Reason == shellops.ReasonLimit {
 				t.Errorf("%s trips the classifier's work limit; acknowledge it and file an issue", rel)
-			}
-			if bracketTestMisread(op) {
-				sawBracket = true
-				continue
 			}
 			if !gated(op) {
 				continue
@@ -340,9 +325,6 @@ func TestShirabeScriptsReachOnlyListedGatedOperations(t *testing.T) {
 	}
 	if !sawMerge {
 		t.Error("the fixture holds no merge-exec.sh; the positive control is missing")
-	}
-	if !sawBracket {
-		t.Error("the classifier no longer reads [ ... ] as a glob command word; drop bracketTestMisread")
 	}
 	for rel, why := range shirabeAcknowledged {
 		if strings.TrimSpace(why) == "" {

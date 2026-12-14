@@ -289,6 +289,25 @@ func TestUnresolved(t *testing.T) {
 	})
 }
 
+// TestBracketTestCommand: a lone [ is the POSIX test builtin, no glob (an
+// unclosed bracket matches itself in bash and zsh), so its operands are
+// data like test's. A real glob command word stays unresolved.
+func TestBracketTestCommand(t *testing.T) {
+	runCases(t, []tcase{
+		{cmd: `[ -n "$X" ] && echo y`, want: ""},
+		{cmd: `if [ -f a ]; then echo; fi`, want: ""},
+		{cmd: `[ "$A" = merge ] || exit 1`, want: ""},
+		{cmd: `test -n "$X" && echo y`, want: ""},
+		{cmd: `[[ -n "$X" ]] && echo y`, want: ""},
+		{cmd: `[ -n "$X" ] && gh pr merge 12`, want: "pr-merge"},
+		{cmd: `./merge-*.sh`, want: "?script"},
+		{cmd: `./scr*pt`, want: ""}, // matches nothing gated: an unknown command
+		{cmd: `gh* pr merge 1`, want: ghAll},
+		{cmd: `[g]h pr merge 1`, want: ghAll},
+		{cmd: `[ pr merge 1`, want: ""},
+	})
+}
+
 func TestWrites(t *testing.T) {
 	type wcase struct {
 		cmd  string
