@@ -854,6 +854,116 @@ func TestReviewSettingsDigestChanges(t *testing.T) {
 	}
 }
 
+// TestReviewSettingsDigestKeepsFile: a file passes only when both digests hold
+// it as the same regular file.
+func TestReviewSettingsDigestKeepsFile(t *testing.T) {
+	const rel = ".claude/settings.local.json"
+	inst, _ := newDigestInstance(t)
+	putFile(t, inst, rel, `{"enabledPlugins":{"p@m":true}}`)
+	recorded := mustDigest(t, inst)
+
+	if ok, err := ReviewSettingsDigestKeepsFile(recorded, recorded, rel); err != nil || !ok {
+		t.Fatalf("unchanged file: got %v, %v; want true", ok, err)
+	}
+
+	putFile(t, inst, rel, `{"enabledPlugins":{"p@m":true},"hooks":{}}`)
+	if ok, err := ReviewSettingsDigestKeepsFile(recorded, mustDigest(t, inst), rel); err != nil || ok {
+		t.Errorf("changed file: got %v, %v; want false", ok, err)
+	}
+
+	// Same bytes behind a link inside the instance: a link entry, not the
+	// regular file the stage recorded.
+	putFile(t, inst, "copy.json", `{"enabledPlugins":{"p@m":true}}`)
+	p := filepath.Join(inst, filepath.FromSlash(rel))
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(inst, "copy.json"), p); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := ReviewSettingsDigestKeepsFile(recorded, mustDigest(t, inst), rel); err != nil || ok {
+		t.Errorf("linked file: got %v, %v; want false", ok, err)
+	}
+
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := ReviewSettingsDigestKeepsFile(recorded, mustDigest(t, inst), rel); err != nil || ok {
+		t.Errorf("removed file: got %v, %v; want false", ok, err)
+	}
+
+	// Not recorded at all: a file that appeared later never passes.
+	fresh, _ := newDigestInstance(t)
+	before := mustDigest(t, fresh)
+	putFile(t, fresh, rel, `{"enabledPlugins":{"p@m":true}}`)
+	if ok, err := ReviewSettingsDigestKeepsFile(before, mustDigest(t, fresh), rel); err != nil || ok {
+		t.Errorf("unrecorded file: got %v, %v; want false", ok, err)
+	}
+
+	// A directory is recorded as "d", never as a file.
+	if ok, err := ReviewSettingsDigestKeepsFile(recorded, recorded, ".claude"); err != nil || ok {
+		t.Errorf("directory: got %v, %v; want false", ok, err)
+	}
+
+	for _, bad := range []string{"", "not json", `{"v":2,"f":{}}`, `{"v":1}`} {
+		if _, err := ReviewSettingsDigestKeepsFile(bad, recorded, rel); err == nil {
+			t.Errorf("recorded %q was accepted", bad)
+		}
+	}
+	if _, err := ReviewSettingsDigestKeepsFile(recorded, "not json", rel); err == nil {
+		t.Error("an unreadable current digest was accepted")
+	}
+}
+
+// TestCheckReviewSettingsSources: the refusals ApplyReviewSettings makes
+// before writing, made without writing.
+func TestCheckReviewSettingsSources(t *testing.T) {
+	cases := []struct {
+		name    string
+		files   map[string]string
+		refused bool
+	}{
+		{"none", nil, false},
+		{"plain", map[string]string{".claude/settings.json": `{"hooks":{}}`, ".claude/settings.local.json": `{"enabledPlugins":{"p@m":true}}`}, false},
+		{"disable_false", map[string]string{".claude/settings.local.json": `{"disableAllHooks":false}`}, false},
+		{"settings_disable", map[string]string{".claude/settings.json": `{"disableAllHooks":true}`}, true},
+		{"local_disable", map[string]string{".claude/settings.local.json": `{"disableAllHooks":true}`}, true},
+		{"settings_unparseable", map[string]string{".claude/settings.json": `{`}, true},
+		{"local_unparseable", map[string]string{".claude/settings.local.json": `nope`}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			inst := t.TempDir()
+			for rel, body := range tc.files {
+				putFile(t, inst, rel, body)
+			}
+			before := map[string]string{}
+			for rel := range tc.files {
+				data, err := os.ReadFile(filepath.Join(inst, filepath.FromSlash(rel)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				before[rel] = string(data)
+			}
+			err := CheckReviewSettingsSources(inst)
+			if (err != nil) != tc.refused {
+				t.Fatalf("CheckReviewSettingsSources = %v, refused want %v", err, tc.refused)
+			}
+			for rel, body := range before {
+				data, err := os.ReadFile(filepath.Join(inst, filepath.FromSlash(rel)))
+				if err != nil || string(data) != body {
+					t.Errorf("%s changed: %q, %v", rel, data, err)
+				}
+			}
+			// The same instance refuses ApplyReviewSettings exactly when the
+			// check does.
+			if applyErr := ApplyReviewSettings(inst, true, false); (applyErr != nil) != tc.refused {
+				t.Errorf("ApplyReviewSettings = %v, but the check refused = %v", applyErr, tc.refused)
+			}
+		})
+	}
+}
+
 func TestCheckReviewSavedOptions(t *testing.T) {
 	// The secret-looking marker stands in for an environment value: no
 	// refusal may print it.
