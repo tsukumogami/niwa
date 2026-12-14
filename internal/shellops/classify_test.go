@@ -124,10 +124,11 @@ func TestSubstitutionsAreWalked(t *testing.T) {
 		{cmd: "cat <<EOF\n$(gh pr merge 1)\nEOF", want: "pr-merge"},
 		{cmd: `case $(gh pr merge 1) in x) ;; esac`, want: "pr-merge"},
 		{cmd: `case x in $(gh pr merge 1)) ;; esac`, want: "pr-merge"},
-		// The substitution runs, and its output is evaluated as an
-		// expression, which may run more.
-		{cmd: `echo $(( $(gh pr merge 1) + 1 ))`, want: "pr-merge " + all},
-		{cmd: `a[$(gh pr merge 1)]=x`, want: "pr-merge " + all},
+		// The substitution runs. Its output is then evaluated as an
+		// expression, but a program's output is the opaque route the
+		// design accepts, so only the substitution itself is gated.
+		{cmd: `echo $(( $(gh pr merge 1) + 1 ))`, want: "pr-merge"},
+		{cmd: `a[$(gh pr merge 1)]=x`, want: "pr-merge"},
 		{cmd: `f() { gh pr merge 1; }`, want: "pr-merge"},
 		{cmd: `[[ -n $(gh pr merge 1) ]]`, want: "pr-merge"},
 		{cmd: `echo ${(e)x}`, want: all},

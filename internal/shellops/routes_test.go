@@ -161,10 +161,11 @@ func TestContainerCommandForms(t *testing.T) {
 		})
 	}
 	// An option the walker doesn't know may take the next word, so where
-	// the command starts is unknown.
+	// the command starts is unknown: the command is read both ways, and
+	// what either reading runs is unresolved.
 	runCases(t, []tcase{
-		{name: "unknown exec option", cmd: `docker exec --some-opt v c gh pr merge 1`, want: all},
-		{name: "unknown run option", cmd: `docker run --some-opt v img gh pr merge 1`, want: all},
+		{name: "unknown exec option", cmd: `docker exec --some-opt v c gh pr merge 1`, want: "?pr-merge"},
+		{name: "unknown run option", cmd: `docker run --some-opt v img gh pr merge 1`, want: "?pr-merge"},
 		// Controls: commands that run nothing in a container.
 		{name: "docker ps", cmd: `docker ps -a`, want: ""},
 		{name: "docker run no command", cmd: `docker run --rm img`, want: ""},
@@ -181,7 +182,8 @@ func TestExecVariablesMore(t *testing.T) {
 		{name: "ZDOTDIR", cmd: `ZDOTDIR=/tmp/x zsh -c true`, want: all},
 		{name: "PROMPT_COMMAND", cmd: `PROMPT_COMMAND='gh pr merge 1' bash -i`, want: "pr-merge"},
 		{name: "BASH_ENV", cmd: `BASH_ENV=<(echo gh pr merge 1) bash -c true`, want: all},
-		{name: "ENV", cmd: `ENV=<(echo gh pr merge 1) sh -c true`, want: all},
+		// sh reads ENV only when interactive; sh -c isn't.
+		{name: "ENV", cmd: `ENV=<(echo gh pr merge 1) sh -c true`, want: ""},
 		// Control: a plain prompt.
 		{name: "plain PS4", cmd: `PS4='+ '; set -x; true`, want: ""},
 	})

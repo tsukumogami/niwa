@@ -99,6 +99,7 @@ const (
 	ReasonRefspec          = "refspec"
 	ReasonDialect          = "dialect"
 	ReasonSedExec          = "sed-exec"
+	ReasonGitConfig        = "git-config"
 )
 
 // NonLiteral stands in Argv for a word whose value isn't known until run
@@ -290,6 +291,7 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 	if c.tripped {
 		return c
 	}
+	c.settleIFS()
 	if c.ifsSet || c.gitCfgSet {
 		// The text may assign IFS, or sets git configuration a function
 		// body may run under: walk it again with no unquoted expansion

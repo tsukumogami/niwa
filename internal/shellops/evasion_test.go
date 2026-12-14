@@ -151,17 +151,25 @@ func TestUnknownValueInArithmeticOrNameSlot(t *testing.T) {
 		{name: "read then arithmetic", cmd: `read v <<< ` + sub + `; echo $((v))`, want: all},
 		{name: "function indirect", cmd: `x=` + sub + `; f() { echo ${!x}; }; f`, want: all},
 		{name: "function [[ -eq ]]", cmd: `v=` + sub + `; f() { [[ $v -eq 1 ]]; }; f`, want: all},
-		{name: "substitution value", cmd: `v=$(cat f); echo $((v))`, want: all},
-		{name: "substitution in arithmetic", cmd: `echo $(( $(cat f) ))`, want: all},
-		{name: "declare -i substitution", cmd: `declare -i x="$(cat f)"`, want: all},
-		{name: "environment name", cmd: `echo $((COLUMNS - 1))`, want: all},
-		{name: "positional -eq", cmd: `[[ $1 -eq 1 ]]`, want: all},
-		{name: "test -v positional", cmd: `f() { test -v "$1"; }; f`, want: all},
-		{name: "printf -v run-time name", cmd: `printf -v "$n" x`, want: all},
-		{name: "read run-time name", cmd: `read "$n" <<< 1`, want: all},
-		{name: "let run-time text", cmd: `let "x=$e"`, want: all},
-		{name: "seq loop word", cmd: `for i in $(seq 1 3); do echo $((i)); done`, want: all},
 		{name: "assigned text later", cmd: `echo $((v)); v=` + sub, want: all},
+		{name: "default assignment", cmd: `: ${v:=` + sub + `}; echo $((v))`, want: all},
+		{name: "through another name", cmd: `v=w; w=` + sub + `; echo $((v))`, want: all},
+		{name: "quoted declare", cmd: `declare "v=a[\$(gh pr merge 12)]"; echo $((v))`, want: all},
+		{name: "array element", cmd: `v=(` + sub + `); echo $((v))`, want: all},
+		{name: "read heredoc", cmd: "read v <<'E'\na[$(gh pr merge 12)]\nE\necho $((v))", want: all},
+		// A value from a program's output, read input or the environment
+		// is the opaque route the design accepts: only text the line
+		// itself writes is read for a substitution.
+		{name: "substitution value", cmd: `v=$(cat f); echo $((v))`, want: ""},
+		{name: "substitution in arithmetic", cmd: `echo $(( $(cat f) ))`, want: ""},
+		{name: "declare -i substitution", cmd: `declare -i x="$(cat f)"`, want: ""},
+		{name: "environment name", cmd: `echo $((COLUMNS - 1))`, want: ""},
+		{name: "positional -eq", cmd: `[[ $1 -eq 1 ]]`, want: ""},
+		{name: "test -v positional", cmd: `f() { test -v "$1"; }; f`, want: ""},
+		{name: "printf -v run-time name", cmd: `printf -v "$n" x`, want: ""},
+		{name: "read run-time name", cmd: `read "$n" <<< 1`, want: ""},
+		{name: "let run-time text", cmd: `let "x=$e"`, want: ""},
+		{name: "seq loop word", cmd: `for i in $(seq 1 3); do echo $((i)); done`, want: ""},
 		// Controls: names whose every assignment can only give digits.
 		{name: "literal loop words", cmd: `for i in 1 2 3; do echo $((i+1)); done`, want: ""},
 		{name: "brace sequence", cmd: `for i in {1..5}; do echo $((i*2)); done`, want: ""},
@@ -229,6 +237,12 @@ func TestIFSAssignmentMakesExpansionsUnresolved(t *testing.T) {
 		{name: "default expansion", cmd: `: ${IFS:=_}; X=gh_pr_merge_12; $X`, want: all},
 		{name: "bash -c", cmd: `bash -c 'IFS=_; X=gh_pr_merge_12; $X'`, want: all},
 		// Controls: no IFS write, or a quoted expansion, still resolves.
+		// Arithmetic evaluates a value as an expression, which can assign
+		// IFS (v=IFS=_; $((v))). Only a read whose value names IFS counts.
+		{name: "arithmetic assigns IFS", cmd: `v=IFS=_; echo $((v)); X=gh_pr_merge_12; $X`, want: all},
+		{name: "arithmetic IFS from function", cmd: `f() { v=IFS=_; }; f; echo $((v)); X=gh_pr_merge_12; $X`, want: all},
+		{name: "arithmetic IFS through a name", cmd: `v=w; w=IFS=_; echo $((v)); X=gh_pr_merge_12; $X`, want: all},
+		{name: "arithmetic number read", cmd: `n=$(wc -l < f); echo $((n + 1)); X=gh; $X pr merge 12`, want: "pr-merge"},
 		{name: "no IFS", cmd: `X=gh; $X pr merge 12`, want: "pr-merge"},
 		{name: "quoted after IFS", cmd: `IFS=_; X=gh; "$X" pr merge 12`, want: "pr-merge"},
 	})
@@ -240,7 +254,10 @@ func TestIFSAssignmentMakesExpansionsUnresolved(t *testing.T) {
 // top-level line.
 func TestRemoteAndProbedTextFullClassification(t *testing.T) {
 	const ifs = `X=gh_pr_merge_1; IFS=_; $X`
+	// v from the environment is data (see substNames); text the remote
+	// line assigns itself is read.
 	const arith = `echo $((v))`
+	const arithText = `v="a[\$(gh pr merge 1)]"; echo $((v))`
 	var cases []tcase
 	for _, pre := range []struct{ name, cmd string }{
 		{"ssh", `ssh h `},
@@ -257,8 +274,12 @@ func TestRemoteAndProbedTextFullClassification(t *testing.T) {
 		}
 		cases = append(cases,
 			tcase{name: pre.name + " IFS", cmd: pre.cmd + `'` + ifs + `'` + suffix, want: all},
-			tcase{name: pre.name + " arithmetic", cmd: pre.cmd + `'` + arith + `'` + suffix, want: all},
+			tcase{name: pre.name + " arithmetic text", cmd: pre.cmd + `'` + arithText + `'` + suffix, want: all},
 		)
+		if !strings.HasPrefix(pre.name, "probe") {
+			cases = append(cases,
+				tcase{name: pre.name + " arithmetic", cmd: pre.cmd + `'` + arith + `'`, want: ""})
+		}
 	}
 	cases = append(cases,
 		// Controls.

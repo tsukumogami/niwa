@@ -187,7 +187,7 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 	if inv.cfgUnknown {
 		// Configuration the walker can't read may set any key, an alias
 		// for this name among them: what inv.cfg holds isn't the last word.
-		c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, dsc, ViaExecSlot)
+		c.unresolved(ReasonGitConfig, c.catalog(), argvW, dsc, ViaExecSlot)
 		if !gitSubcommands[name] {
 			return
 		}
