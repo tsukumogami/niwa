@@ -661,18 +661,27 @@ the `niwa reap` rule, as it is niwa's own command.
 
 ### Verdicts
 
-An operation mapped to an authority is decided by the binding. A dispatched
-session runs with nobody at a prompt, so it never gets ask:
+An operation mapped to an authority is decided by the binding, by the PRD's
+table:
 
-| `check` answer | Verdict | Reason |
-|----------------|---------|--------|
-| `bound`, held, decider `session`, author exclusion `off` | allow | |
-| `bound`, not held | deny | `holds <list or none>; needs <authority>` |
-| `bound`, held, decider `dispatcher` | deny | `level <level>; <authority> settled by dispatcher` |
-| `bound`, held, decider `person` | deny | `level <level>; <authority> settled by person` |
-| `bound`, held, author exclusion `on` | deny | `author exclusion on for <authority>` |
-| `record-unusable` | deny | `record unusable (<reason>)` |
-| `not-dispatched` | the operation's undispatched verdict | today's |
+| `check` answer | Merge | Close | Release | Reason |
+|----------------|-------|-------|---------|--------|
+| `bound`, held, decider `session`, author exclusion `off` | allow | allow | allow | |
+| `bound`, not held | deny | deny | ask | `holds <list or none>; needs <authority>` |
+| `bound`, held, decider `dispatcher` | deny | deny | deny | `level <level>; <authority> settled by dispatcher` |
+| `bound`, held, decider `person` | deny | ask | ask | `level <level>; <authority> settled by person` |
+| `bound`, held, author exclusion `on` | deny | ask | ask | `author exclusion on for <authority>` |
+| `record-unusable` | deny | ask | ask | `record unusable (<reason>)` |
+| `not-dispatched` | undispatched verdict | undispatched verdict | undispatched verdict | today's |
+
+Claude Code treats a hook's ask as allow under `bypassPermissions`, the mode
+detached workers run in, so an ask there would be an allow nobody approved.
+An ask cell for a `bound` or `record-unusable` session therefore stays ask
+only when the `check` answer's `permission_mode` is one that prompts
+(`default`, `acceptEdits` or `plan`), as an interactive dispatch can be. Any
+other mode, or none recorded, turns it into deny with the same reason. Today's
+deployed gate already denies every one of these cells; this keeps the deny
+where nobody is at the prompt and gives the ask back where someone is.
 
 Undispatched verdicts, defaulting to today's: `pr-merge` deny (allow in an
 instance named by `gate_exempt_instances`, unless the operation carries a
@@ -691,7 +700,8 @@ Each row is a Bash payload as the shim receives it. "Holds" is a session
 bound at level `autonomous` holding the authority; "lacks" is one bound
 without it; "unusable" is `record-unusable`; "hand" is a session niwa didn't
 dispatch in an instance the exemption doesn't name; "no niwa" is a
-dispatched session whose gate can't run niwa.
+dispatched session whose gate can't run niwa. Dispatched sessions run under
+`bypassPermissions`, so the table's ask cells show as deny for them.
 
 Commands that only look gated:
 
@@ -872,9 +882,11 @@ says the record bounds what niwa hands a session, not what the session could
 do to its own files. The ephemeral-session guide's deny-write list covers
 those paths for hosts that run Claude Code's sandbox.
 
-Three widening routes are closed by construction. A dispatched session never
-gets ask, because Claude Code under `bypassPermissions` treats a hook's ask as
-allow; the shim turns every deny into exit 2, which blocks. The overlay and
+Three widening routes are closed by construction. A dispatched session gets
+ask only when its recorded permission mode is one that prompts, because Claude
+Code under `bypassPermissions` treats a hook's ask as allow; an unresolved
+operation or a failed niwa never asks a dispatched session, and the shim turns
+every deny into exit 2, which blocks. The overlay and
 machine layers can only narrow `[gate]`. The one widening key,
 `gate_exempt_instances`, lives in the machine config the session's instance
 doesn't carry, applies only to sessions niwa didn't dispatch, lifts only
