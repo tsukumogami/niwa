@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Proposed
+status: Accepted
 problem: |
   niwa cleanup removes a worker's Claude Code entry with claude rm before it
   removes the instance directory, and claude rm keeps a session while the
@@ -35,7 +35,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context and Problem Statement
 
