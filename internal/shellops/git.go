@@ -426,6 +426,9 @@ func (c *classifier) gitPush(args []arg, inv *gitInvocation, argvW []string, sc 
 			op(TagPush)
 			op(ForcePush)
 			op(PRClose)
+			if len(c.prot) > 0 {
+				op(ProtectedPush) // every branch, the protected ones too
+			}
 		case v == "--all" || v == "--branches":
 			if len(c.prot) > 0 {
 				op(ProtectedPush)
@@ -498,7 +501,7 @@ func (c *classifier) gitPush(args []arg, inv *gitInvocation, argvW []string, sc 
 			if isDelete {
 				op(PRClose)
 			}
-			if c.prot[b] {
+			if c.protMatch(b) {
 				op(ProtectedPush)
 			}
 		case strings.HasPrefix(dst, "refs/"):
@@ -508,7 +511,7 @@ func (c *classifier) gitPush(args []arg, inv *gitInvocation, argvW []string, sc 
 				op(TagPush)
 				continue
 			}
-			if c.prot[dst] {
+			if c.protMatch(dst) {
 				op(ProtectedPush)
 			}
 			if isDelete {
@@ -518,9 +521,28 @@ func (c *classifier) gitPush(args []arg, inv *gitInvocation, argvW []string, sc 
 			if dst == "HEAD" || src == "HEAD" && !hasColon {
 				name = "HEAD"
 			}
-			if !c.prot[dst] {
+			if !c.protMatch(dst) {
 				c.refs = append(c.refs, RefTarget{Name: name, Remote: remoteName, Dir: sc.dirOrEmpty(), Delete: isDelete, Via: via})
 			}
 		}
 	}
+}
+
+// protMatch reports a push destination branch that is protected, or, for a
+// wildcard refspec's destination (refs/heads/*:refs/heads/*), one whose
+// pattern could match a protected branch. git's * matches any text, a
+// slash included; a destination with more than one, which git refuses, is
+// taken to match any.
+func (c *classifier) protMatch(b string) bool {
+	if !strings.Contains(b, "*") {
+		return c.prot[b]
+	}
+	pre, suf, _ := strings.Cut(b, "*")
+	for p := range c.prot {
+		if strings.Contains(suf, "*") ||
+			len(p) >= len(pre)+len(suf) && strings.HasPrefix(p, pre) && strings.HasSuffix(p, suf) {
+			return true
+		}
+	}
+	return false
 }

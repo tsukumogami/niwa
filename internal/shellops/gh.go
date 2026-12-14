@@ -444,6 +444,8 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 	n := len(segs)
 	isRepo := n >= 3 && segs[0] == "repos"
 	at := func(i int, s string) bool { return i < n && segs[i] == s }
+	// GitHub takes POST for an update as it takes PATCH.
+	update := method == "PATCH" || method == "POST"
 	switch {
 	case isRepo && n == 3:
 		switch method {
@@ -456,13 +458,13 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		op(PRMerge)
 	case isRepo && n == 4 && at(3, "merges"):
 		op(PRMerge)
-	case isRepo && n == 5 && at(3, "pulls") && method == "PATCH":
+	case isRepo && n == 5 && at(3, "pulls") && update:
 		if yes, maybe := fieldIs("state", "closed"); yes {
 			op(PRClose)
 		} else if maybe {
 			unres(ReasonAPIFields, PRClose)
 		}
-	case isRepo && n == 5 && at(3, "issues") && method == "PATCH":
+	case isRepo && n == 5 && at(3, "issues") && update:
 		if yes, maybe := fieldIs("state", "closed"); yes {
 			op(IssueClose)
 		} else if maybe {
@@ -472,7 +474,7 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		op(Posting)
 	case isRepo && n == 4 && at(3, "releases") && method == "POST":
 		op(ReleaseCreate)
-	case isRepo && n == 5 && at(3, "releases") && method == "PATCH":
+	case isRepo && n == 5 && at(3, "releases") && update:
 		if yes, maybe := fieldIs("draft", "false"); yes {
 			op(ReleaseCreate)
 		} else if maybe {

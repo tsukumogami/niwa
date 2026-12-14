@@ -1930,8 +1930,13 @@ func (c *classifier) dblValue(parts []syntax.WordPart, sc *scope) (string, wordI
 }
 
 // paramValue resolves a plain $NAME or ${NAME} to an earlier literal
-// assignment.
+// assignment. zsh's ${=NAME}, ${~NAME} and ${^NAME} split, glob or
+// distribute the value, so it doesn't stand for one word: they are
+// non-literal, like any other expansion with an operator.
 func (c *classifier) paramValue(p *syntax.ParamExp, sc *scope) (string, bool) {
+	if p.Split == syntax.OptOn || p.GlobSubst == syntax.OptOn || p.RcExpand == syntax.OptOn {
+		return "", false
+	}
 	if p.Param == nil || p.Excl || p.Length || p.Width || p.IsSet || p.Flags != nil ||
 		p.Index != nil || p.Slice != nil || p.Repl != nil || p.Names != 0 || p.Exp != nil || len(p.Modifiers) > 0 {
 		return "", false

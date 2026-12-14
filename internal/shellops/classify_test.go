@@ -232,11 +232,51 @@ func TestClosesAndReleases(t *testing.T) {
 	})
 }
 
+// TestWildcardPushToProtected checks a wildcard destination against a
+// protected branch the pattern can match.
+func TestWildcardPushToProtected(t *testing.T) {
+	opts := testOpts()
+	opts.ProtectedBranches = []string{"feat/locked"}
+	for _, tc := range []struct{ cmd, want string }{
+		{`git push origin 'refs/heads/feat/*:refs/heads/feat/*'`, "protected-push"},
+		{`git push origin 'refs/heads/main:refs/heads/main'`, ""},
+		{`git push origin 'refs/heads/fix/*:refs/heads/fix/*'`, ""},
+	} {
+		if got := summary(Classify(tc.cmd, opts)); got != tc.want {
+			t.Errorf("Classify(%q) = %q, want %q", tc.cmd, got, tc.want)
+		}
+	}
+}
+
+// TestPostUpdatesAndZshWordOperators covers gh api updates sent with POST,
+// which GitHub takes as PATCH, and zsh's ${=x}, ${~x} and ${^x}, which
+// split, glob or distribute a value, so it doesn't stand for one word.
+func TestPostUpdatesAndZshWordOperators(t *testing.T) {
+	runCases(t, []tcase{
+		{name: "POST closes a PR", cmd: `gh api -X POST repos/o/r/pulls/12 -f state=closed`, want: "pr-close"},
+		{name: "--method POST", cmd: `gh api --method POST repos/o/r/pulls/12 -f state=closed`, want: "pr-close"},
+		{name: "-XPOST issue", cmd: `gh api -XPOST repos/o/r/issues/12 -f state=closed`, want: "issue-close"},
+		{name: "fields imply POST", cmd: `gh api repos/o/r/issues/12 -f state=closed`, want: "issue-close"},
+		{name: "POST publishes a release", cmd: `gh api -X POST repos/o/r/releases/5 -f draft=false`, want: "release-create"},
+		{name: "POST retitles a PR", cmd: `gh api -X POST repos/o/r/pulls/12 -f title=x`, want: ""},
+		{name: "split", cmd: `x='gh pr merge 12'; ${=x}`, want: all},
+		{name: "glob subst", cmd: `x='gh pr merge 12'; ${~x}`, want: all},
+		{name: "rc expand", cmd: `x='gh pr merge 12'; ${^x}`, want: all},
+		{name: "split forced off", cmd: `x='gh pr merge 12'; ${==x}`, want: ""},
+	})
+}
+
 func TestPushes(t *testing.T) {
 	runCases(t, []tcase{
 		{cmd: `git push --tags`, want: "tag-push"},
 		{cmd: `git push --follow-tags`, want: "tag-push"},
-		{cmd: `git push --mirror`, want: "force-push pr-close tag-push"},
+		{cmd: `git push --mirror`, want: "force-push pr-close protected-push tag-push"},
+		// A wildcard destination pushes every branch it matches.
+		{cmd: `git push origin 'refs/heads/*:refs/heads/*'`, want: "protected-push"},
+		{cmd: `git push origin 'refs/heads/m*:refs/heads/m*'`, want: "protected-push"},
+		{cmd: `git push origin '+refs/heads/*:refs/heads/*'`, want: "force-push protected-push"},
+		{cmd: `git push origin 'ma*:ma*'`, want: "protected-push"},
+		{cmd: `git push origin 'refs/heads/feat/*:refs/heads/feat/*'`, want: ""},
 		{cmd: `git tag x && git push origin x`, want: "tag-push"},
 		{cmd: `git push origin :refs/tags/v1.2.3`, want: "tag-push"},
 		{cmd: `git push origin "$TAG"`, want: gitAll},
