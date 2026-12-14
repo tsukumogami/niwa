@@ -194,6 +194,13 @@ func newWatchContinueFixture(t *testing.T, sandbox bool, mod func(*watchContinue
 			h(w, r)
 			return
 		}
+		// Without a test's own handler, the new head is an ordinary push on
+		// top of the dispatched one, so the continuation goes ahead.
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/acme/widget/compare/") {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"status":"ahead"}`)
+			return
+		}
 		t.Errorf("unexpected GitHub request %s %s", r.Method, r.URL.Path)
 		http.NotFound(w, r)
 	}))
