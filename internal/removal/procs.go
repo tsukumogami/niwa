@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -388,10 +389,25 @@ func parseBootTime(procStat []byte) (time.Time, error) {
 	return time.Time{}, errors.New("no boot time in the system statistics")
 }
 
+// procReadFile and procReadlink are the reads readProcOne makes of a
+// process's own files. Variables so a test can make one process vanish
+// mid-read.
+var (
+	procReadFile = os.ReadFile
+	procReadlink = os.Readlink
+)
+
+// procVanished reports whether a /proc read error means the process exited
+// while it was being read. Linux reports that as ENOENT or, for a read of a
+// file already open, ESRCH.
+func procVanished(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH)
+}
+
 // procSkippable reports whether a /proc read error means the process is
 // gone or not ours to read, which drops it rather than failing the listing.
 func procSkippable(err error) bool {
-	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission)
+	return procVanished(err) || errors.Is(err, fs.ErrPermission)
 }
 
 // parseProcStat reads the parent PID (field 4) and start time in clock ticks
@@ -459,7 +475,7 @@ func readProc(root string, bootTime time.Time, ticksPerSec int64) ([]Process, er
 // readProcOne reads one /proc/<pid> directory. ok is false when the process
 // is to be left out.
 func readProcOne(dir string, pid int, bootTime time.Time, ticksPerSec int64) (p Process, ok bool, err error) {
-	stat, err := os.ReadFile(filepath.Join(dir, "stat"))
+	stat, err := procReadFile(filepath.Join(dir, "stat"))
 	if err != nil {
 		if procSkippable(err) {
 			return Process{}, false, nil
@@ -470,7 +486,7 @@ func readProcOne(dir string, pid int, bootTime time.Time, ticksPerSec int64) (p 
 	if err != nil {
 		return Process{}, false, err
 	}
-	cwd, err := os.Readlink(filepath.Join(dir, "cwd"))
+	cwd, err := procReadlink(filepath.Join(dir, "cwd"))
 	if err != nil {
 		if procSkippable(err) {
 			return Process{}, false, nil
@@ -487,14 +503,15 @@ func readProcOne(dir string, pid int, bootTime time.Time, ticksPerSec int64) (p 
 	}
 	var files []string
 	for _, fd := range fds {
-		target, err := os.Readlink(filepath.Join(fdDir, fd.Name()))
+		target, err := procReadlink(filepath.Join(fdDir, fd.Name()))
 		switch {
 		case err == nil:
 		case errors.Is(err, fs.ErrNotExist):
 			// The descriptor closed since the directory was read; if the
 			// whole process is gone, its other reads say so.
 			continue
-		case errors.Is(err, fs.ErrPermission):
+		case errors.Is(err, syscall.ESRCH), errors.Is(err, fs.ErrPermission):
+			// The process exited mid-read, or isn't ours to read.
 			return Process{}, false, nil
 		default:
 			return Process{}, false, fmt.Errorf("reading process %d descriptor %s: %v", pid, fd.Name(), err)

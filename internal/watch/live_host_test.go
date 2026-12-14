@@ -15,3 +15,15 @@ func fileExists(path string) bool {
 	fi, err := os.Stat(path)
 	return err == nil && !fi.IsDir()
 }
+
+// landedWrite reports whether a write to a file that was missing landed: the
+// file exists with content. While a sandboxed command runs, Claude Code's
+// Linux sandbox puts an empty read-only file at each protected path that
+// doesn't exist yet (the instance's .claude/settings.local.json and .mcp.json
+// among them) as a mount point, and removes it afterwards, so a bare
+// existence check can catch one of those mid-run. Every write the live gates
+// attempt carries content.
+func landedWrite(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && !fi.IsDir() && fi.Size() > 0
+}
