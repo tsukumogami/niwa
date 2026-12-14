@@ -112,6 +112,20 @@ func MCPServersFromConfig(cfg *config.WorkspaceConfig) ([]agentplan.MCPServer, [
 	return servers, warnings
 }
 
+// payloadMCPServers returns the servers the payload step generates: every
+// declared server, or none in a review instance (review is the apply's
+// reviewEnv). A review session refuses every MCP tool call, and niwa watch's
+// continuation refuses any .mcp.json in the review instance before it stops
+// the session, so a generated file there would only start server processes,
+// outside the sandbox, that the session can't use, and keep the review from
+// ever being continued.
+func payloadMCPServers(cfg *config.WorkspaceConfig, review bool) ([]agentplan.MCPServer, []string) {
+	if review {
+		return nil, nil
+	}
+	return MCPServersFromConfig(cfg)
+}
+
 // instanceRootMCPApprovals returns the names of the declared MCP servers the
 // instance root's generated payload carries for an agent whose sessions read a
 // standing approval out of the instance root's settings document. The settings
@@ -124,8 +138,12 @@ func MCPServersFromConfig(cfg *config.WorkspaceConfig) ([]agentplan.MCPServer, [
 // all answer with nothing. The resolution warnings MCPServersFromConfig
 // returns are dropped here because the payload step resolves the same
 // declaration and reports them; only the names matter for an approval.
-func instanceRootMCPApprovals(cfg *config.WorkspaceConfig) ([]string, error) {
-	servers, _ := MCPServersFromConfig(cfg)
+//
+// A review instance (review) gets no generated servers (payloadMCPServers),
+// so it approves none either: an approval there would name servers niwa never
+// wrote, and approve whatever a file planted under that name declares.
+func instanceRootMCPApprovals(cfg *config.WorkspaceConfig, review bool) ([]string, error) {
+	servers, _ := payloadMCPServers(cfg, review)
 	if len(servers) == 0 {
 		return nil, nil
 	}
@@ -152,14 +170,13 @@ func instanceRootMCPApprovals(cfg *config.WorkspaceConfig) ([]string, error) {
 // included) the list is empty and the document stays the one a workspace
 // that never opted in gets.
 //
-// A review instance's repositories still get the list when the option is
-// on, since the settings are written before niwa watch marks the instance;
-// niwa never trusts those directories, so Claude Code never reads it there.
-func repoMCPApprovals(cfg *config.WorkspaceConfig, repoName string) ([]string, error) {
+// A review instance's repositories get no list (review), as its instance
+// root gets none.
+func repoMCPApprovals(cfg *config.WorkspaceConfig, repoName string, review bool) ([]string, error) {
 	if !trustInstancesOn(cfg) || !claudeEnabled(cfg, repoName) {
 		return nil, nil
 	}
-	return instanceRootMCPApprovals(cfg)
+	return instanceRootMCPApprovals(cfg, review)
 }
 
 // recordedMCPApprovals returns the approval list an instance's state records:
@@ -172,14 +189,15 @@ func repoMCPApprovals(cfg *config.WorkspaceConfig, repoName string) ([]string, e
 // When one didn't, the names would describe servers niwa never wrote, and a
 // launch that sent them would approve whatever the file in that place
 // declares under those names, so nothing is recorded. A review instance
-// (existing is its state; nil on create, which never makes one) records
-// nothing either: niwa watch launches its reviews itself, and nothing should
-// read an approval out of an instance staged for untrusted code.
-func recordedMCPApprovals(cfg *config.WorkspaceConfig, backed bool, existing *InstanceState) ([]string, error) {
-	if !backed || (existing != nil && existing.isReviewInstance()) {
+// (review is the apply's reviewEnv: the applier's review flag on create, the
+// state's marker on apply) records nothing either: niwa watch launches its
+// reviews itself, and nothing should read an approval out of an instance
+// staged for untrusted code.
+func recordedMCPApprovals(cfg *config.WorkspaceConfig, backed, review bool) ([]string, error) {
+	if !backed || review {
 		return nil, nil
 	}
-	names, err := instanceRootMCPApprovals(cfg)
+	names, err := instanceRootMCPApprovals(cfg, review)
 	if err != nil {
 		return nil, err
 	}

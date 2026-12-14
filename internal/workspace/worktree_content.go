@@ -855,15 +855,17 @@ func ApplyToWorktree(cfg *config.WorkspaceConfig, configDir, instanceRoot, workt
 	//     value this path could not resolve is left out with a report rather
 	//     than written as the reference it still is -- see the unresolved note
 	//     in step 2 for why cfg here can carry one.
-	mcpServers, payloadReports := MCPServersFromConfig(cfg)
+	//
+	//     A worktree in a review instance gets the instance's env allowlist: the
+	//     payload, the settings file and the env inherit below all see only
+	//     allowlisted names. It gets no MCP servers, as its instance doesn't
+	//     (payloadMCPServers).
+	opts.reviewEnv = worktreeInReviewInstance(instanceRoot)
+	mcpServers, payloadReports := payloadMCPServers(cfg, opts.reviewEnv)
 	sessionEnv, _, err := SessionEnvVars(cfg, MergeInstanceOverrides(cfg), configDir)
 	if err != nil {
 		return nil, err
 	}
-	// A worktree in a review instance gets the instance's env allowlist: the
-	// payload, the settings file and the env inherit below all see only
-	// allowlisted names.
-	opts.reviewEnv = worktreeInReviewInstance(instanceRoot)
 	if opts.reviewEnv {
 		sessionEnv = reviewEnvKeep(sessionEnv)
 	}

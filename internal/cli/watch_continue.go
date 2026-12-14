@@ -570,7 +570,10 @@ const (
 // or .mcp.json in the review instance. cur is the instance's digest as the
 // caller took it; recorded is the staged record's.
 //
-// .mcp.json is never part of a review, so it refuses on existence.
+// .mcp.json is never part of a review, so it refuses on existence: niwa
+// writes none into a review instance, even for a workspace that declares
+// [mcp.servers] (the apply generates no MCP servers there), so any .mcp.json
+// in one is a file something else wrote.
 //
 // .claude/settings.local.json is niwa's own when the instance was
 // provisioned with plugins to pre-warm: `claude plugin install --scope
