@@ -2,6 +2,8 @@ package functional
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io/fs"
 	"os"
@@ -11,8 +13,10 @@ import (
 
 	"github.com/cucumber/godog"
 
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/watch"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // Steps for niwa watch decide: a planted staged document session (its
@@ -36,6 +40,10 @@ func registerWatchDecideSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the draft export of "([^"]*)" in workspace "([^"]*)" holds "([^"]*)"$`, theDraftExportHolds)
 	ctx.Step(`^the live store of "([^"]*)" in workspace "([^"]*)" is read-only$`, theLiveStoreIsReadOnly)
 	ctx.Step(`^the stub koto recorded (\d+) decisions?$`, theStubKotoRecordedDecisions)
+	ctx.Step(`^the staged document "([^"]*)" in workspace "([^"]*)" names session "([^"]*)" of dispatch "([^"]*)" as its eligible coordinator$`, theStagedDocumentNamesACoordinator)
+	ctx.Step(`^session "([^"]*)" in workspace "([^"]*)" was dispatched holding caller key "([^"]*)"$`, sessionWasDispatchedHoldingCallerKey)
+	ctx.Step(`^I run "([^"]*)" from workspace "([^"]*)" holding caller key "([^"]*)"$`, iRunFromWorkspaceHoldingCallerKey)
+	ctx.Step(`^the staged document "([^"]*)" in workspace "([^"]*)" was decided by "([^"]*)" with authority "([^"]*)"$`, theStagedDocumentWasDecidedBy)
 	ctx.After(func(ctx context.Context, _ *godog.Scenario, err error) (context.Context, error) {
 		s := getState(ctx)
 		decideStoresMu.Lock()
@@ -224,6 +232,65 @@ func theLiveStoreIsReadOnly(ctx context.Context, handle, ws string) error {
 	}
 	if fi.Mode().Perm() != 0o500 {
 		return fmt.Errorf("live/ mode is %v, want 0500", fi.Mode().Perm())
+	}
+	return nil
+}
+
+func theStagedDocumentNamesACoordinator(ctx context.Context, handle, ws, session, dispatch string) error {
+	s := getState(ctx)
+	root := decideWorkspaceRoot(s, ws)
+	rec, err := watch.LoadStagedRecord(root, handle)
+	if err != nil {
+		return err
+	}
+	rec.EligibleCoordinator = &watch.EligibleCoordinator{SessionID: session, DispatchID: dispatch}
+	return watch.SaveStagedRecord(root, rec)
+}
+
+// sessionWasDispatchedHoldingCallerKey writes the dispatch mapping niwa
+// dispatch writes for a session, with the hash of the caller key it minted,
+// so a niwa run holding that key is bound to the session.
+func sessionWasDispatchedHoldingCallerKey(ctx context.Context, session, ws, key string) error {
+	s := getState(ctx)
+	sum := sha256.Sum256([]byte(key))
+	return workspace.WriteSessionMapping(decideWorkspaceRoot(s, ws), workspace.SessionMapping{
+		SessionID: session, InstanceName: ws, InstancePath: decideWorkspaceRoot(s, ws),
+		Origin: workspace.MappingOriginDispatch, CallerKeySHA256: hex.EncodeToString(sum[:]),
+	})
+}
+
+// iRunFromWorkspaceHoldingCallerKey runs a command from the workspace the
+// way a dispatched session's command runs: with the caller key its dispatch
+// minted, for this one command.
+func iRunFromWorkspaceHoldingCallerKey(ctx context.Context, command, ws, key string) (context.Context, error) {
+	s := getState(ctx)
+	prev, had := s.envOverrides[config.CallerKeyEnv]
+	s.envOverrides[config.CallerKeyEnv] = key
+	defer func() {
+		if had {
+			s.envOverrides[config.CallerKeyEnv] = prev
+		} else {
+			delete(s.envOverrides, config.CallerKeyEnv)
+		}
+	}()
+	return iRunFromWorkspace(ctx, command, ws)
+}
+
+func theStagedDocumentWasDecidedBy(ctx context.Context, handle, ws, decider, auth string) error {
+	s := getState(ctx)
+	rec, err := watch.LoadStagedRecord(decideWorkspaceRoot(s, ws), handle)
+	if err != nil {
+		return err
+	}
+	if rec.Decided == nil || rec.Decided.Decider != decider || rec.Decided.Authority != auth {
+		return fmt.Errorf("the record of %s was decided as %+v, want %s with authority %s", handle, rec.Decided, decider, auth)
+	}
+	data, err := os.ReadFile(filepath.Join(s.homeDir, "koto-stub-calls.log"))
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(string(data), "--by "+decider+" ") {
+		return fmt.Errorf("koto didn't record %s as the decider; calls:\n%s", decider, data)
 	}
 	return nil
 }

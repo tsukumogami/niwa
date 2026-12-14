@@ -499,13 +499,41 @@ niwa watch decide doc_briefs_alpha-0a1b2c3d accept
 niwa watch decide doc_briefs_alpha-0a1b2c3d discard
 ```
 
-This is the only way a staged document's question gets answered, and only you
-can do it. Decide refuses a process that carries `NIWA_STAGED_SESSION` or
-descends from one, a working directory inside any staged instance, and any
-session a niwa launch started. A Claude Code chat niwa provisioned an instance
-for is refused too. Run decide from a plain terminal, or from a chat no niwa
-command started or provisioned. When niwa can't tell which of these the
-caller is, it refuses.
+This is the only way a staged document's question gets answered. Two callers
+may decide:
+
+- **You, the developer, from a plain terminal** or from a chat no niwa command
+  started or provisioned.
+- **The one eligible coordinator** niwa's records tie to the session that
+  authored the document. When a pass sees a document become Accepted, its
+  read of the document also returns the path's newest commits and each one's
+  merged pull request. If exactly one commit since the previous pass touched
+  the path, and it has exactly one merged pull request, niwa takes that pull
+  request's head branch and head commit. At staging it walks the workspace's
+  launch records (sessions `niwa dispatch` started, never instances `niwa
+  watch` staged) and looks in each instance's clone of the repository for a
+  branch of that name at that commit. It reads the branch's ref file and
+  `packed-refs` without following links and never runs git in a clone. On
+  exactly one match it reads that session's dispatcher from its authority
+  record and writes it to the staged record as `eligible_coordinator`, with
+  the session's dispatch id. That dispatcher, as `niwa authority check` binds
+  it, may decide.
+
+Anything but exactly one match names no coordinator: two or more commits on
+the path since the previous pass, a baseline pass, a pull request niwa can't
+read a head from, no clone or several clones with the branch at that commit, a
+removed instance, or a session that names no dispatcher. Then only you may
+decide. A pass says on its error output which coordinator it named, or why it
+named none.
+
+Decide refuses a process that carries `NIWA_STAGED_SESSION` or descends from
+one, a working directory inside any staged instance, and any session a niwa
+launch started other than the eligible coordinator. A Claude Code chat niwa
+provisioned an instance for is refused too. When niwa can't tell which of
+these the caller is, it refuses. A coordinator's decision is recorded with
+`person:<session name>` as the decider (its session id when it has no name)
+and authority `dispatcher:<dispatch id>`; yours keeps `person:owner` and
+authority `owner`. `--json` prints the same document either way.
 
 Decide takes the workspace's watch lock, the one every pass takes, and holds
 it to the end. If a pass is running, decide waits up to 60 seconds and then
@@ -536,7 +564,7 @@ works in this order:
 5. It records the decision and the answer in `decided/`. koto runs with only
    `HOME`, `KOTO_HOME` set to `decided/` and `KOTO_WORKFLOWS_DIR` set to a
    scratch directory. The decision is koto's `accept` kind, recorded by
-   `person:owner` from the `terminal` surface, with the document's
+   `person:owner` (or the coordinator) from the `terminal` surface, with the document's
    repository, path and commit. koto's `accept` kind only knows `accepted`
    and `rejected`, so a discard is recorded in koto as `rejected`, while
    niwa's own record says `discarded`. The answer ending the staged workflow
@@ -568,7 +596,7 @@ one of these words, as the `reason` of a `niwa.refusal/v1` document under
 
 | Word | What it means | What to do |
 |---|---|---|
-| `not-eligible` | The caller is a staged session, is inside a staged instance, is a session a niwa launch started, or can't be told apart from one | Run decide from a plain terminal outside the instance |
+| `not-eligible` | The caller is a staged session, is inside a staged instance, is a session a niwa launch started that isn't the record's eligible coordinator, or can't be told apart from one | Run decide from a plain terminal outside the instance |
 | `busy` | A pass held the watch lock for the whole 60 seconds | Run decide again when the pass finishes |
 | `not-waiting` | No open question is addressed to the staged session, or koto couldn't read one | Wait for the session to ask, or open it with `niwa watch open` |
 | `stop-unconfirmed` | The process listing failed, or a process still uses the instance or the store after five rounds. Nothing was recorded and the session was left as it is | Find and end the process, then run decide again |

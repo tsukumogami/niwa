@@ -36,3 +36,25 @@ Feature: niwa watch decide accepts or discards a staged document's draft
     And the output contains "already-decided"
     And the staged document "doc_briefs_alpha-0a1b2c3d" in workspace "ws" is marked "accepted"
     And the stub koto recorded 1 decision
+
+  # The staged record names an eligible coordinator. Each session is bound
+  # the way niwa dispatch binds one: a dispatch mapping holding the hash of
+  # the caller key the command runs with.
+  @critical
+  Scenario: the eligible coordinator accepts with dispatcher authority, and another session is refused
+    Given a clean niwa environment
+    And a registered workspace "ws" exists
+    And a staged document session "doc_briefs_alpha-0a1b2c3d" in workspace "ws" waits on its question under a stub koto
+    And the staged document "doc_briefs_alpha-0a1b2c3d" in workspace "ws" names session "c3c3c3c3-3333-4333-8333-c3c3c3c3c3c3" of dispatch "3c803591-4c01-486f-a927-f96ec399d6a7" as its eligible coordinator
+    And session "c3c3c3c3-3333-4333-8333-c3c3c3c3c3c3" in workspace "ws" was dispatched holding caller key "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    And session "d4d4d4d4-4444-4444-8444-d4d4d4d4d4d4" in workspace "ws" was dispatched holding caller key "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    When I run "niwa watch decide doc_briefs_alpha-0a1b2c3d accept" from workspace "ws" holding caller key "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    Then the exit code is not 0
+    And the error output contains "niwa watch decide: not-eligible:"
+    And the stub koto recorded 0 decisions
+    When I run "niwa watch decide doc_briefs_alpha-0a1b2c3d accept" from workspace "ws" holding caller key "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    Then the exit code is 0
+    And the output contains "accepted acme/app:docs/briefs/BRIEF-alpha.md"
+    And the staged document "doc_briefs_alpha-0a1b2c3d" in workspace "ws" is marked "accepted"
+    And the staged document "doc_briefs_alpha-0a1b2c3d" in workspace "ws" was decided by "person:c3c3c3c3-3333-4333-8333-c3c3c3c3c3c3" with authority "dispatcher:3c803591-4c01-486f-a927-f96ec399d6a7"
+    And the stub koto recorded 1 decision
