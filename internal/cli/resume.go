@@ -29,6 +29,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/lineage"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -660,6 +661,15 @@ func runResume(cmd *cobra.Command, args []string) error {
 	}
 
 	env := resumeEnv(os.Environ(), unset, resumeRecordedEnv(root, rec.Env))
+	if prompt != "" {
+		// Claude Code picks the id the resumed session runs under at launch,
+		// and niwa learns it only from the capture below, after the prompt is
+		// already in the session. Until the state file moves to that id, the
+		// entry just written is readable only under the recorded id, so the
+		// session is told which id that is. resumeEnv dropped any inherited
+		// value, and the record check refuses a record that carries one.
+		env = append(env, config.ResumedFromEnv+"="+rec.SessionID)
+	}
 	if err := resumeLaunchFunc(cmd.Context(), bin, argv, instancePath, env); err != nil {
 		unmap()
 		rollback()
@@ -688,7 +698,6 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// it. A capture that fails leaves the session mapped under the recorded
 	// id, since the worker was started either way.
 	recordedID := rec.SessionID
-	stateMoveFailed := false
 	sessionID := rec.SessionID
 	// shortID is the short id this resume's capture returned. A capture that
 	// fails leaves it empty, so the document leaves short_id out rather than
@@ -699,6 +708,30 @@ func runResume(cmd *cobra.Command, args []string) error {
 	if id, handle, err := dispatchCapture(spec.Records, recordsRoot, instancePath, resumeCaptureTimeout, nil, 0); err != nil {
 		fmt.Fprintf(stderr, "niwa: warning: could not confirm the resumed session's id, so it stays mapped as %s: %v\n", rec.SessionID, err)
 	} else {
+		if id != rec.SessionID {
+			// The session's state file follows it to the new id before
+			// anything else is re-keyed, so its mode, ledger and checkpoint
+			// read the same under the id it now runs as. A move that can't be
+			// made would leave the ledger, the resume's own entry included,
+			// under an id the session no longer has for the rest of its life,
+			// so the resume fails closed instead: the job it just started is
+			// stopped and removed, the mapping and the launch record keep the
+			// recorded id, and the session can be resumed again.
+			ctx := cmd.Context()
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			if err := workspace.MoveSessionState(ctx, root, rec.SessionID, id, "niwa resume"); err != nil {
+				// The mapping that was there before goes back. With none
+				// before (a restored instance, say), the one written above
+				// stays, under the recorded id, so the instance is still
+				// mapped and the next resume finds it.
+				if prevErr == nil {
+					unmap()
+				}
+				return refuse(withdrawResumedJob(ctx, root, arg, rec.SessionID, id, handle, err))
+			}
+		}
 		mapping.Handle = handle
 		shortID = handle
 		if id != rec.SessionID {
@@ -709,18 +742,9 @@ func runResume(cmd *cobra.Command, args []string) error {
 			fmt.Fprintf(stderr, "niwa: warning: could not update the session mapping for %s: %v\n", id, err)
 		} else if id != rec.SessionID {
 			_ = workspace.DeleteSessionMapping(root, rec.SessionID)
-			// The session's state file and hold follow it to the new id, so
-			// its mode, ledger and wait read the same under the id it now
-			// has and nothing is left under the old one. The worker is
-			// running either way, so a move that fails only warns.
-			ctx := cmd.Context()
-			if ctx == nil {
-				ctx = context.Background()
-			}
-			if err := workspace.MoveSessionState(ctx, root, rec.SessionID, id, "niwa resume"); err != nil {
-				fmt.Fprintf(stderr, "niwa: warning: could not move session %s's state to %s: %v\n", rec.SessionID, id, err)
-				stateMoveFailed = true
-			}
+			// The hold follows the state file to the new id. A hold left
+			// under the old id is still read below, so a move that fails
+			// only warns.
 			if _, err := workspace.MoveHold(root, rec.SessionID, id); err != nil {
 				fmt.Fprintf(stderr, "niwa: warning: could not move session %s's hold to %s: %v\n", rec.SessionID, id, err)
 			}
@@ -746,17 +770,14 @@ func runResume(cmd *cobra.Command, args []string) error {
 		hold = sessionHold(root, recordedID)
 		holdID = recordedID
 	}
-	// The checkpoint is saved only where the ledger is: when the state move
-	// failed, the ledger is still under the old id, and a refresh under the
-	// new one would read none and could save niwa's own resume prompt as a
-	// person's turn.
-	if !stateMoveFailed {
-		refreshCtx := cmd.Context()
-		if refreshCtx == nil {
-			refreshCtx = context.Background()
-		}
-		refreshActivityCheckpointByID(refreshCtx, root, sessionID, "resume", stderr)
+	// The checkpoint is saved where the ledger is. A state move that failed
+	// refused the resume above, so here the ledger is always under sessionID,
+	// and the refresh can't save niwa's own resume prompt as a person's turn.
+	refreshCtx := cmd.Context()
+	if refreshCtx == nil {
+		refreshCtx = context.Background()
 	}
+	refreshActivityCheckpointByID(refreshCtx, root, sessionID, "resume", stderr)
 	if jsonOut {
 		doc := resumeDoc{
 			Schema: clidoc.KindResume,
@@ -1413,6 +1434,56 @@ func resumeEnvShaped(base []string, shape launchEnvShape, recorded map[string]st
 		out = append(out, n+"="+recorded[n])
 	}
 	return out
+}
+
+// withdrawResumedJob stops and removes the job a resume just started under
+// newID, whose state couldn't follow it from recordedID (moveErr), and
+// returns the refusal that says so. The resume fails either way. When the job
+// can't be withdrawn the refusal says what is left running and gives the
+// claude lines that stop and remove it.
+//
+// The job is stopped by the short id the capture returned, waited on until
+// Claude Code shows it stopped, then removed through the same checked
+// claude rm every niwa removal uses, and the listing is read once more to
+// confirm it's gone.
+func withdrawResumedJob(ctx context.Context, root, arg, recordedID, newID, handle string, moveErr error) error {
+	why := fmt.Sprintf("Claude Code resumed session %s as %s, and its state couldn't be moved to the new id (%v)", recordedID, newID, moveErr)
+	if errors.Is(moveErr, workspace.ErrSessionStateBusy) {
+		why = fmt.Sprintf("Claude Code resumed session %s as %s, and another niwa command held the session's state lock, so its state couldn't be moved to the new id", recordedID, newID)
+	}
+	left := func(reason string) error {
+		detail := fmt.Sprintf("%s; the resumed job was left running because %s. Stop and remove it, then resume again", why, reason)
+		if safeRetaskHandle(handle) {
+			detail += fmt.Sprintf(": claude stop %s; claude rm %s", handle, handle)
+		}
+		return resumeRefusal(verbResume, arg, "%s", detail)
+	}
+	if !safeRetaskHandle(handle) || !workspace.ValidSessionID(newID) {
+		return left("Claude Code reported it under an id niwa won't pass to a command")
+	}
+	cc := newClaudeCalls(root)
+	defer cc.close()
+	ctx = withClaudeCalls(ctx, cc)
+	if err := stopSessionFunc(ctx, handle); err != nil {
+		return left("claude stop failed on it")
+	}
+	list := func(ctx context.Context) ([]claudeSessionRow, error) { return listClaudeSessionsFunc(ctx) }
+	switch waitSessionStopped(ctx, list, newID, handle, retaskSettleBound, retaskSettlePoll) {
+	case waitTimedOut:
+		return left("its stop didn't settle")
+	case waitSettled:
+		if out, err := removeClaudeSessionFunc(withRemovalSession(ctx, newID), handle); err != nil {
+			return left("claude rm failed on it: " + removal.ScrubEvidence(firstLine(out, err), 400))
+		}
+	}
+	rows, err := listClaudeSessionsFunc(ctx)
+	if err != nil {
+		return left("Claude Code's sessions could not be listed after claude rm")
+	}
+	if _, still := findSessionRow(rows, newID); still {
+		return left("Claude Code still lists it after claude rm")
+	}
+	return resumeRefusal(verbResume, arg, "%s; the resumed job was stopped and removed, and the session stays resumable under %s", why, recordedID)
 }
 
 // restoredCommits lists each repository of a restored instance with the

@@ -697,6 +697,16 @@ var LaunchSettingsEnvNames = []string{"OTEL_RESOURCE_ATTRIBUTES", ReapKeyEnv, Di
 // directory. It is a contract other programs read, so the name is fixed.
 const SessionStateDirEnv = "NIWA_SESSION_STATE_DIR"
 
+// ResumedFromEnv is the session id a session niwa resume relaunched with a
+// prompt was resumed from: the id the resume's ledger entry was written under
+// before the launch. Claude Code picks the resumed session's id at launch, so
+// until niwa resume moves the state file to that id, a reader that finds no
+// file under its own id reads the file this names. Only niwa resume sets it,
+// in the process environment of that one launch; every launch removes an
+// inherited value, so it never reaches a session from its dispatcher. It is a
+// contract other programs read, so the name is fixed.
+const ResumedFromEnv = "NIWA_RESUMED_FROM"
+
 // credentialSuffixes and credentialPrefixes are the shapes of a variable name
 // that usually holds a credential, matched against the upper-cased name.
 var (

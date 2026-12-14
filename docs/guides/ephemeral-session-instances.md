@@ -1202,10 +1202,16 @@ given. It prints the session id and the permission mode it launched with. If
 Claude Code reports the conversation under a new id, the mapping and the
 launch record follow it, and so do the session's state file (its mode and
 prompt ledger) and its hold, so `niwa mode set` and `niwa wait clear` work on
-the new id and nothing is left under the old one. A move that can't be made
-(a file already under the new id, a lock another writer holds, an old file
-that can't be read) only warns on standard error; the resume itself still
-succeeds. `niwa stop` leaves the state file and the hold alone.
+the new id and nothing is left under the old one. The state file moves first,
+and a move that can't be made (a file already under the new id, a lock
+another writer holds, an old file that can't be read) fails the resume: it
+stops and removes the job it just launched, puts the mapping back, leaves the
+launch record under the recorded id and exits non-zero, so the session can be
+resumed again. A hold that can't move only warns. A resume with a prompt also
+sets `NIWA_RESUMED_FROM` to the recorded id, so the session can read the
+resume's ledger entry before the move; the session-state section of the
+program results guide has the read order. `niwa stop` leaves the state file
+and the hold alone.
 
 The permission mode is never more permissive than current policy. Resume
 works out the mode a new dispatch into the instance would get with no flag

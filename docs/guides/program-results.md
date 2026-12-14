@@ -1141,16 +1141,52 @@ levels above it, the workspace root, no longer holds `.niwa/workspace.toml`;
 a session in a workspace that was moved keeps the old value until it's
 resumed.
 
+**A session resumed under a new id.** Claude Code picks the id a resumed
+session runs under when it launches it, and `niwa resume` learns that id only
+afterwards, while the prompt it passed may already be producing a turn. The
+prompted resume's ledger entry is written under the recorded id before the
+launch, and moved to the new id once resume learns it, so for that window
+the entry is readable only under the recorded id. A session `niwa resume`
+launches with a prompt therefore also gets `NIWA_RESUMED_FROM`, the recorded
+id the entry was written under, in its process environment. niwa sets it on
+no other launch, never records it, and removes an inherited value from every
+launch's environment and settings env, so it never comes from the
+dispatcher; a launch record that carries it is refused. A reader inside the
+session reads in this order:
+
+1. Its own id's file. When that file exists, it wins, whatever it holds: a
+   file that fails a check reads as unreadable, never as a reason to read the
+   next one.
+2. When its own id's file is missing and `NIWA_RESUMED_FROM` is set,
+   `$NIWA_SESSION_STATE_DIR/<NIWA_RESUMED_FROM>.json`. It gets every check
+   the own-id read has, and its `session_id` must equal `NIWA_RESUMED_FROM`.
+   A value that isn't a valid session id reads as unreadable. A missing file
+   here moves on to the next step.
+3. Its own id's file again, since resume may have moved the file between the
+   two reads. A file still missing reads as missing.
+
+Once resume has moved the file, the first read finds it. A resume under the
+same id reads its own file at the first step, and the variable changes
+nothing.
+
 **Over the session's life.** `niwa stop` leaves the file alone, and a resume
 under the same session id, a resume that rebuilds a destroyed instance
 included, reads it as it was. When Claude Code reports a resumed session under
 a new id, `niwa resume` moves the file, and the session's hold with it, to the
 new id: the mode, its set time, the ledger and the activity checkpoint are
 unchanged, the prompted resume's own entry included, and nothing is left under
-the old id. The two moves are separate. Neither overwrites a file already
-under the new id; then, and when the state lock isn't taken or the old state
-file can't be read, resume warns on standard error and leaves that file where
-it was, and the other move still goes ahead. Afterwards nothing resolves the
+the old id. The file moves first, before anything else is re-keyed, and a move
+that can't be made fails the resume closed. That happens when a file is
+already under the new id (the move never overwrites one), when the state lock
+isn't taken, or when the old file can't be read. resume then stops and
+removes the job it just launched, puts back the session record it replaced,
+leaves the launch record and both state files as they were, and exits
+non-zero with a refusal that says so. When the job can't be stopped and
+removed, the refusal says it was left running and gives the `claude stop`
+and `claude rm` lines that finish the job. Either way the session can be
+resumed again under the recorded id. The hold moves after the file, and a
+hold that can't move only warns, since resume reads it under either id.
+After a re-key nothing resolves the
 old id: the re-key rewrote the launch record and dropped the old session
 record, so a command naming it refuses with `unknown-target`. Reap and destroy
 remove the file and its lock file with the session's hold and stop note, so a
@@ -1216,7 +1252,7 @@ state lock, resolves the activity with the ledger and the checkpoint already
 saved, and saves the result as the checkpoint when it is a time or `none`; an
 `unknown` result leaves the saved one. Only a Claude session that
 `niwa dispatch` started gets one, and a resume whose state move failed saves
-none, since the ledger is still under the old id. Saving it never fails the command: a busy
+none, since it refuses before the checkpoint. Saving it never fails the command: a busy
 lock, an unreadable state file or a failed write is one warning line on
 standard error, and an unreadable file is left as it is rather than set aside,
 since reading past it would count niwa's own prompts as a person's. A
