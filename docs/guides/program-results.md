@@ -391,7 +391,8 @@ list give `usage`. A `--grant` or `--role` name the workspace's policy doesn't
 know, and a level or grant over its ceiling, depend on more than the command
 line, so they give `failed`. An
 unknown agent named by `NIWA_DISPATCH_HARNESS` or a config file isn't on the
-command line, so it gives `failed`. Run outside a workspace, dispatch gives
+command line, so it gives `failed`. `--no-mcp-server` beside `--mcp-server`
+gives `usage` too. Run outside a workspace, dispatch gives
 `not-in-workspace`; free
 disk under this machine's launch floor gives `disk-floor`, and
 `--skip-admission` launches anyway. An `--environment` document niwa can't

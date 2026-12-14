@@ -23,6 +23,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
@@ -1171,7 +1172,7 @@ func checkResumeEnv(env map[string]string, allowed func(string) bool, profile di
 // checkResumeSettings refuses a settings document holding anything dispatch
 // doesn't emit: the remote-control key (true), the cross-session acceptance
 // key ("accept"), the MCP approval list (names matching
-// mcpServerNamePattern) and the env object (checked like the record's own
+// authority.MCPServerNamePattern) and the env object (checked like the record's own
 // environment). Any other key, a hook or a permission rule, refuses it.
 //
 // A dispatch profile's keys are admitted only as profile resolves now, and
@@ -1217,8 +1218,8 @@ func checkResumeSettings(doc string, allowed func(string) bool, profile dispatch
 				return fmt.Errorf("%s holds more than %d names", k, maxLaunchMCPServers)
 			}
 			for _, n := range list {
-				if !mcpServerNamePattern.MatchString(n) {
-					return fmt.Errorf("%s name %q must match %s", k, n, mcpServerNamePattern)
+				if !authority.MCPServerNamePattern.MatchString(n) {
+					return fmt.Errorf("%s name %q must match %s", k, n, authority.MCPServerNamePattern)
 				}
 			}
 		case "env":

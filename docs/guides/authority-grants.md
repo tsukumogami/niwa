@@ -572,6 +572,13 @@ github from flag`. Its launch settings document approves only `github` in
 even where the instance's own settings approve them. A name the workspace
 doesn't declare is refused before anything is created.
 
+`--no-mcp-server` asks for no tool server at all. The record reads
+`"mcp_servers": []` with `"mcp_servers_source": "flag"`, `show` and `check`
+print `tool servers: none from flag`, and the launch approves no server and
+disables every one the instance approves. It's inside any dispatcher's share.
+Given beside `--mcp-server` it's refused before anything is created, with the
+`usage` reason under `--json`.
+
 Under a dispatcher the cap works the way the grant cap does, refusing rather
 than trimming. The dispatcher is found the same three ways: from inside its
 instance, through the calling session's mapping at the workspace root, and
@@ -597,6 +604,16 @@ through `--parent-from`.
   starts.
 
 So a child never approves or starts a server its dispatcher doesn't hold.
+
+The late re-check compares the servers as well. When provisioning leaves the
+workspace declaring other servers than the dispatch resolved against (an
+overlay that changed in between, say), the servers would resolve differently,
+so the dispatch is refused and its instance removed rather than recording a
+list the instance no longer declares:
+
+```text
+niwa: error: the authority policy changed while the instance was provisioned (the workspace's [mcp.servers] changed): the tool servers would now be s1, not the s1, s2 resolved before provisioning; the instance was removed and nothing launched, so dispatch again to resolve against the new policy
+```
 
 The list of servers to disable comes from the state niwa records in the new
 instance's `.niwa/instance.json`, which can name servers from outside
