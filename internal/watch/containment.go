@@ -324,12 +324,19 @@ func mcpResourceDenyHook() map[string]any {
 // fsGuardCommand, names this instance and posture and is part of the hook's
 // identity.
 func fsGuardHook(instancePath string, ask bool) map[string]any {
+	return fsGuardHookStore(instancePath, ask, "")
+}
+
+// fsGuardHookStore is fsGuardHook for a session that may also write one koto
+// store's live/ directory outside its instance (see KotoStore); storeLive is
+// "" for a review.
+func fsGuardHookStore(instancePath string, ask bool, storeLive string) map[string]any {
 	return map[string]any{
 		"matcher": fsGuardMatcher,
 		"hooks": []any{
 			map[string]any{
 				"type":    "command",
-				"command": fsGuardCommand(instancePath, ask),
+				"command": fsGuardCommandStore(instancePath, ask, storeLive),
 			},
 		},
 	}
@@ -340,7 +347,17 @@ func fsGuardHook(instancePath string, ask bool) map[string]any {
 // from the instance path and posture: an entry whose --root names another
 // directory, or that was built for the other posture, is not niwa's guard.
 func fsGuardCommand(instancePath string, ask bool) string {
+	return fsGuardCommandStore(instancePath, ask, "")
+}
+
+// fsGuardCommandStore is fsGuardCommand with the koto store's live/ directory
+// a document session may write, passed as --store. The store is part of the
+// hook's identity, as the root is.
+func fsGuardCommandStore(instancePath string, ask bool, storeLive string) string {
 	guard := fmt.Sprintf(`%s watch guard-fs --root %s`, shellQuote(guardBinPath()), shellQuote(instancePath))
+	if storeLive != "" {
+		guard += " --store " + shellQuote(storeLive)
+	}
 	if ask {
 		guard += " --ask-outside"
 	}
@@ -502,6 +519,24 @@ const postGuardCommand = `grep -qE '"command":.*gh[[:space:]]+([^"'"'"'&;|\\]*[[
 // (see recordReviewSettings), so the removal rule doesn't keep the instance on a
 // file only niwa has written.
 func ApplyReviewSettings(instancePath string, sandbox, ask bool) error {
+	return applyContainedSettings(instancePath, sandbox, ask, nil)
+}
+
+// ApplyDocumentSettings writes a staged document session's settings: the
+// review settings under the OS sandbox, always, with one write path outside
+// the instance, the handle's koto store (see KotoStore). The sandbox stanza
+// carries the store's filesystem block, and the filesystem guard hook is
+// given the same live/ directory and the same denied names, so Write and Edit
+// match what the sandbox allows Bash. A document session is never staged
+// without the sandbox, so there is no sandbox flag.
+func ApplyDocumentSettings(instancePath string, ask bool, store KotoStore) error {
+	if err := store.validate(); err != nil {
+		return fmt.Errorf("apply document settings: %w", err)
+	}
+	return applyContainedSettings(instancePath, true, ask, &store)
+}
+
+func applyContainedSettings(instancePath string, sandbox, ask bool, store *KotoStore) error {
 	claudeDir := filepath.Join(instancePath, ".claude")
 	settingsPath := filepath.Join(claudeDir, "settings.json")
 	settings := map[string]any{}
@@ -542,7 +577,11 @@ func ApplyReviewSettings(instancePath string, sandbox, ask bool) error {
 	if sandbox {
 		// The sandbox stanza is fully owned -- overwrite it so no pre-existing
 		// sandbox config can relax the no-egress posture.
-		settings["sandbox"] = noEgressSandboxStanza()
+		stanza := noEgressSandboxStanza()
+		if store != nil {
+			stanza["filesystem"] = store.filesystemStanza()
+		}
+		settings["sandbox"] = stanza
 	}
 
 	// In the operator-approval posture niwa owns permissions.defaultMode so a hook's
@@ -567,7 +606,7 @@ func ApplyReviewSettings(instancePath string, sandbox, ask bool) error {
 
 	// Add each review hook this mode needs, deduped by matcher AND command so a
 	// same-matcher entry running something else can't stand in for it.
-	for _, h := range reviewHooks(instancePath, sandbox, ask) {
+	for _, h := range containedHooks(instancePath, sandbox, ask, store) {
 		if !preToolUseHasHook(preToolUse, h.matcher, h.command) {
 			preToolUse = append(preToolUse, h.build())
 		}
@@ -598,7 +637,7 @@ func ApplyReviewSettings(instancePath string, sandbox, ask bool) error {
 	if err := json.Unmarshal(data, &merged); err != nil {
 		return fmt.Errorf("apply review settings: re-parsing settings: %w", err)
 	}
-	return VerifyReviewSettings(merged, instancePath, sandbox, ask)
+	return verifyContainedSettings(merged, instancePath, sandbox, ask, store)
 }
 
 // reviewSettingsEnvKept reports whether a settings env entry named name may
@@ -842,6 +881,17 @@ type reviewHook struct {
 // mode; the egress deny and the filesystem guard in sandbox mode; the auto-allow
 // in the sandboxed operator-approval posture.
 func reviewHooks(instancePath string, sandbox, ask bool) []reviewHook {
+	return containedHooks(instancePath, sandbox, ask, nil)
+}
+
+// containedHooks is reviewHooks for a session that may also hold a koto store
+// (a staged document session); its filesystem guard names the store's live/
+// directory. store is nil for a review.
+func containedHooks(instancePath string, sandbox, ask bool, store *KotoStore) []reviewHook {
+	storeLive := ""
+	if store != nil {
+		storeLive = store.Live
+	}
 	hooks := []reviewHook{
 		{"post-guard", postGuardMatcher, hookCommand(postGuardHook()), postGuardHook},
 		{"session-reach deny", sessionReachDenyMatcher, sessionReachDenyCommand(), sessionReachDenyHook},
@@ -854,8 +904,8 @@ func reviewHooks(instancePath string, sandbox, ask bool) []reviewHook {
 		if ask {
 			hooks = append(hooks, reviewHook{"auto-allow", autoAllowMatcher, hookCommand(autoAllowHook()), autoAllowHook})
 		}
-		fs := func() map[string]any { return fsGuardHook(instancePath, ask) }
-		hooks = append(hooks, reviewHook{"filesystem-guard", fsGuardMatcher, fsGuardCommand(instancePath, ask), fs})
+		fs := func() map[string]any { return fsGuardHookStore(instancePath, ask, storeLive) }
+		hooks = append(hooks, reviewHook{"filesystem-guard", fsGuardMatcher, fsGuardCommandStore(instancePath, ask, storeLive), fs})
 	}
 	return hooks
 }
@@ -898,6 +948,17 @@ func refuseDisableAllHooks(doc map[string]any) error {
 // failIfUnavailable, no unsandboxed escape hatch) and, when ask is true, a
 // permissions.defaultMode other than "default".
 func VerifyReviewSettings(merged map[string]any, instancePath string, sandbox, ask bool) error {
+	return verifyContainedSettings(merged, instancePath, sandbox, ask, nil)
+}
+
+// VerifyDocumentSettings is VerifyReviewSettings for a staged document
+// session: the sandbox is required, and its filesystem block must be exactly
+// the one store's (see KotoStore.filesystemStanza).
+func VerifyDocumentSettings(merged map[string]any, instancePath string, ask bool, store KotoStore) error {
+	return verifyContainedSettings(merged, instancePath, true, ask, &store)
+}
+
+func verifyContainedSettings(merged map[string]any, instancePath string, sandbox, ask bool, store *KotoStore) error {
 	if err := refuseDisableAllHooks(merged); err != nil {
 		return err
 	}
@@ -932,6 +993,12 @@ func VerifyReviewSettings(merged map[string]any, instancePath string, sandbox, a
 		if allow, _ := sb["allowUnsandboxedCommands"].(bool); allow {
 			return fmt.Errorf("review settings check: sandbox.allowUnsandboxedCommands must be false")
 		}
+		// The filesystem block is the only write path outside the instance a
+		// contained session can hold: none for a review, the one koto store
+		// for a document session.
+		if err := verifyFilesystemStanza(sb["filesystem"], store); err != nil {
+			return err
+		}
 		// The operator-approval posture additionally requires the non-bypass permission
 		// mode, so a hook ask is honored.
 		if ask {
@@ -944,7 +1011,7 @@ func VerifyReviewSettings(merged map[string]any, instancePath string, sandbox, a
 			}
 		}
 	}
-	for _, h := range reviewHooks(instancePath, sandbox, ask) {
+	for _, h := range containedHooks(instancePath, sandbox, ask, store) {
 		if !hasPreToolUseHook(merged, h.matcher, h.command) {
 			return fmt.Errorf("review settings check: %s PreToolUse hook (matcher %q) missing", h.name, h.matcher)
 		}

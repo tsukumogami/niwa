@@ -72,6 +72,17 @@ type guardFSInput struct {
 // time, so the guard does not have to trust an ambient value such as CLAUDE_PROJECT_DIR,
 // which could in principle be inherited wider than the instance.
 func GuardFSDecision(stdin io.Reader, stdout, stderr io.Writer, rootOverride string, askOutside bool) int {
+	return GuardFSDecisionStore(stdin, stdout, stderr, rootOverride, "", askOutside)
+}
+
+// GuardFSDecisionStore is GuardFSDecision for a session that may also write
+// one koto store's live/ directory outside its instance (a staged document
+// session; see KotoStore). storeLive is that directory, the --store the hook
+// bakes in, or "" for none. A write that resolves inside it is allowed like an
+// in-instance write, except to one of KotoStoreDeniedNames, which is a hard
+// deny in both postures; any other write outside the instance is decided as
+// GuardFSDecision decides it.
+func GuardFSDecisionStore(stdin io.Reader, stdout, stderr io.Writer, rootOverride, storeLive string, askOutside bool) int {
 	data, err := readHookInput(stdin)
 	if err != nil {
 		fmt.Fprintf(stderr, "niwa watch guard-fs: reading hook input: %v\n", err)
@@ -97,7 +108,18 @@ func GuardFSDecision(stdin io.Reader, stdout, stderr io.Writer, rootOverride str
 		fmt.Fprintln(stderr, "niwa watch guard-fs: cannot determine the review instance root; denying")
 		return 2
 	}
-	switch classifyWrite(target, root) {
+	class := classifyWrite(target, root)
+	if class == writeOutside && storeLive != "" {
+		abs := target
+		if !filepath.IsAbs(abs) {
+			abs = filepath.Join(root, abs)
+		}
+		class = classifyStoreWrite(abs, storeLive)
+	}
+	switch class {
+	case writeStoreDenied:
+		fmt.Fprintf(stderr, "niwa watch: writing koto's trust and identity files in the session's koto store is denied (target %q)\n", target)
+		return 2
 	case writeInside:
 		if askOutside {
 			emitDecision(stdout, "allow", "in-instance write permitted by niwa watch review guard")
@@ -214,6 +236,9 @@ const (
 	// writeHardLinked is a write to an existing file with more than one hard link,
 	// whose other names may be anywhere, the instance's settings included.
 	writeHardLinked
+	// writeStoreDenied is a write to one of koto's trust and identity files
+	// (KotoStoreDeniedNames) in a document session's koto store.
+	writeStoreDenied
 )
 
 // classifyWrite decides where target (as the Write/Edit tool would open it) lands

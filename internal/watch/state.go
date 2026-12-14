@@ -364,6 +364,14 @@ type StagedRecord struct {
 	Path   string `json:"path,omitempty"`
 	Commit string `json:"commit,omitempty"`
 	Topic  string `json:"topic,omitempty"`
+	// KotoRoot is a document record's koto store directory,
+	// ~/.niwa/w-<key>/watch-koto/<handle>/, holding the live/ store the
+	// session writes (its KOTO_HOME) and, once decided, decided/. StagedSession
+	// is the koto session name the session's workflow addresses its acceptance
+	// question to, the value of its NIWA_STAGED_SESSION. Both are empty on a
+	// review record.
+	KotoRoot      string `json:"koto_root,omitempty"`
+	StagedSession string `json:"staged_session,omitempty"`
 	// Launched is set on a document record once its session's launch
 	// returned. The record is written before the launch with it unset, so a
 	// pass that finds a record without it knows a staging was cut short and

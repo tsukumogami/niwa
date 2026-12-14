@@ -1028,22 +1028,10 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	if modelWarning != "" {
 		fmt.Fprintf(cmd.ErrOrStderr(), "niwa watch: %s\n", modelWarning)
 	}
-	// cloneWorkers is 0: watch takes the [global] clone_workers config or the
-	// built-in default.
-	// The review instance is provisioned on the review allowlist: it gets no
-	// workspace env but the model credentials and no env-output file (see
-	// config.ReviewInstanceEnvAllowlist).
-	provRes, err := provisionInstanceFunc(withReviewProvisioning(ctx), root, cwd, namePrefix, "+", 0)
-	// Watch runs unattended, so this lands in whatever captures its stderr; the
-	// alternative is a review agent working in an instance whose missing keys
-	// nothing recorded. Rendered before the error returns, so a strict refusal
-	// leaves the same enumeration behind that a partial provision does.
-	fmt.Fprint(cmd.ErrOrStderr(), keyreport.RenderText(provRes.Keys))
-	renderNotices(cmd.ErrOrStderr(), provRes.Notices)
+	instancePath, err := provisionContainedInstance(ctx, cmd.ErrOrStderr(), root, cwd, namePrefix)
 	if err != nil {
-		return fmt.Errorf("provisioning contained instance: %w", err)
+		return err
 	}
-	instancePath := provRes.Path
 
 	// A failed stage's instance is destroyed only when the removal rule passes
 	// it; the destroy also withdraws the Claude trust grant its state records.
@@ -1108,12 +1096,9 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	// every secret-named variable but the model credentials (watchLaunchEnv).
 	// The agent only ever drafts and waits.
 	prName := fmt.Sprintf("%s/%s#%d", pr.Owner, pr.Repo, pr.Number)
-	settingsWithheld, err := watch.WithholdReviewSecrets(instancePath)
-	if err != nil {
+	if err := withholdContainedSecrets(cmd.ErrOrStderr(), instancePath, prName); err != nil {
 		return err
 	}
-	reportWithheldEnv(cmd.ErrOrStderr(), prName, "variable(s) off the review allowlist", "the instance settings", settingsWithheld)
-	reportWithheldEnv(cmd.ErrOrStderr(), prName, "secret-named variable(s)", "your environment", withheldEnvNames(os.Environ()))
 	if err := watch.ApplyReviewSettings(instancePath, plan.sandbox, askPosture); err != nil {
 		return err
 	}
@@ -1183,6 +1168,43 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		"niwa watch: staged review for %s/%s#%d (handle %s)%s\n",
 		pr.Owner, pr.Repo, pr.Number, slug, reviewWritePosture(plan.sandbox, askPosture))
 	printOpenHint(cmd.OutOrStdout(), slug)
+	return nil
+}
+
+// provisionContainedInstance provisions the instance a watch session (a
+// review or a staged document) runs in, on the review allowlist: it gets no
+// workspace env but the model credentials and no env-output file (see
+// config.ReviewInstanceEnvAllowlist). Both sources go through it, so a change
+// to how a contained instance is provisioned reaches both.
+func provisionContainedInstance(ctx context.Context, stderr io.Writer, root, cwd, namePrefix string) (string, error) {
+	// cloneWorkers is 0: watch takes the [global] clone_workers config or the
+	// built-in default.
+	provRes, err := provisionInstanceFunc(withReviewProvisioning(ctx), root, cwd, namePrefix, "+", 0)
+	// Watch runs unattended, so this lands in whatever captures its stderr; the
+	// alternative is an agent working in an instance whose missing keys
+	// nothing recorded. Rendered before the error returns, so a strict refusal
+	// leaves the same enumeration behind that a partial provision does.
+	fmt.Fprint(stderr, keyreport.RenderText(provRes.Keys))
+	renderNotices(stderr, provRes.Notices)
+	if err != nil {
+		return "", fmt.Errorf("provisioning contained instance: %w", err)
+	}
+	return provRes.Path, nil
+}
+
+// withholdContainedSecrets removes, as a backstop to the allowlist the
+// instance was provisioned on, every settings env entry off that allowlist
+// anywhere in a contained instance (the session loads the root's into its
+// environment and can read the rest), and reports by name what it removed and
+// what the launch will withhold from the caller's environment. label names the
+// session's subject in the report.
+func withholdContainedSecrets(stderr io.Writer, instancePath, label string) error {
+	settingsWithheld, err := watch.WithholdReviewSecrets(instancePath)
+	if err != nil {
+		return err
+	}
+	reportWithheldEnv(stderr, label, "variable(s) off the review allowlist", "the instance settings", settingsWithheld)
+	reportWithheldEnv(stderr, label, "secret-named variable(s)", "your environment", withheldEnvNames(os.Environ()))
 	return nil
 }
 

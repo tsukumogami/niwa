@@ -116,6 +116,15 @@ type launchEnvShape struct {
 	// not from the process niwa starts. launchEnvValues leaves it out of the
 	// launch record's Env.
 	CallerKey string
+	// StagedSession and KotoHome are a staged document session's marker
+	// (config.StagedSessionEnv) and its koto store (config.KotoHomeEnv). Only
+	// niwa watch fills them, for a document session. An inherited marker is
+	// removed on every launch, so no other session carries one; an inherited
+	// KOTO_HOME is removed when KotoHome is set. Each is set in both halves
+	// only when it has its shape: a koto session name, and an absolute, clean
+	// path.
+	StagedSession string
+	KotoHome      string
 	// WithholdCredentials removes every inherited name
 	// config.ReviewWithheldEnvName matches: a credential-shaped name other
 	// than the model's. Only niwa watch sets it, for a review session and its
@@ -326,7 +335,10 @@ func launchEnvValues(base []string, shape launchEnvShape) map[string]string {
 
 // shapeLaunchEnv computes both halves of applyLaunchEnv. See there.
 func shapeLaunchEnv(base []string, shape launchEnvShape) ([]string, launchEnv) {
-	drop := map[string]bool{config.ReapKeyEnv: true, config.DispatchIDEnv: true, config.WorkspaceEnv: true, config.DispatchModeEnv: true, config.DispatchPurposeEnv: true, config.SessionStateDirEnv: true, config.CallerKeyEnv: true}
+	drop := map[string]bool{config.ReapKeyEnv: true, config.DispatchIDEnv: true, config.WorkspaceEnv: true, config.DispatchModeEnv: true, config.DispatchPurposeEnv: true, config.SessionStateDirEnv: true, config.CallerKeyEnv: true, config.StagedSessionEnv: true}
+	if shape.KotoHome != "" {
+		drop[config.KotoHomeEnv] = true
+	}
 	for _, n := range shape.Unset {
 		drop[n] = true
 	}
@@ -420,6 +432,14 @@ func shapeLaunchEnv(base []string, shape launchEnvShape) ([]string, launchEnv) {
 	if validCallerKey(shape.CallerKey) {
 		proc = append(proc, config.CallerKeyEnv+"="+shape.CallerKey)
 		env.Set(config.CallerKeyEnv, shape.CallerKey)
+	}
+	if config.ValidKotoSessionName(shape.StagedSession) {
+		proc = append(proc, config.StagedSessionEnv+"="+shape.StagedSession)
+		env.Set(config.StagedSessionEnv, shape.StagedSession)
+	}
+	if shape.KotoHome != "" && filepath.IsAbs(shape.KotoHome) && filepath.Clean(shape.KotoHome) == shape.KotoHome {
+		proc = append(proc, config.KotoHomeEnv+"="+shape.KotoHome)
+		env.Set(config.KotoHomeEnv, shape.KotoHome)
 	}
 	if shape.KotoDispatcher && config.ValidKotoSessionName(shape.DispatcherAnchor) {
 		proc = append(proc, config.KotoDispatcherAnchorEnv+"="+shape.DispatcherAnchor)
