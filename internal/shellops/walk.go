@@ -58,9 +58,10 @@ type classifier struct {
 	ifsSet   bool
 	ifsTaint bool
 	// noHelp turns off the shortcuts that read a command asked for its
-	// help as running nothing (gh, git), for text that swallowed a
-	// run-time word (see classifyRejoined). Every help shortcut must
-	// check it, a new one included.
+	// help as running nothing (gh, git). Text that may not be what runs
+	// walks with help off: classifyText sets it, and only classifyExact,
+	// for text a shell runs as written, leaves it as it was. Every help
+	// shortcut must check it, a new one included.
 	noHelp bool
 	// expanded counts the bytes the walk has built so far; the
 	// MaxExpansion comment lists what is charged.
@@ -579,8 +580,29 @@ func (s *scope) lookup(name string) (string, bool) {
 	return v, ok
 }
 
-// classifyText parses text in the given dialect and walks every reading.
+// classifyText parses text in the given dialect and walks every reading,
+// with the help shortcuts off (noHelp). That is the rule for text a route
+// builds: text that may not be exactly what runs (a program may rewrite
+// it, as vim, sqlite3, fd and tmux do, or the walker approximates it, as
+// it does a pipe's output) walks with help off, so a gated command in it
+// still counts. Only a route whose program hands the text to a shell as
+// it stands uses classifyExact, and says so.
 func (c *classifier) classifyText(text string, d dialect, sc *scope, depth int, via string) {
+	outer := c.noHelp
+	c.noHelp = true
+	c.walkText(text, d, sc, depth, via)
+	c.noHelp = outer
+}
+
+// classifyExact is classifyText for text a shell runs exactly as written:
+// the line itself, eval, sh -c and the like. The help shortcuts stay as
+// the caller has them (off still, when an outer route turned them off).
+func (c *classifier) classifyExact(text string, d dialect, sc *scope, depth int, via string) {
+	c.walkText(text, d, sc, depth, via)
+}
+
+// walkText parses text in the given dialect and walks every reading.
+func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via string) {
 	if c.tripped || !c.step() {
 		return
 	}
@@ -1721,8 +1743,14 @@ func (c *classifier) execVar(name, v string, info wordInfo, sc *scope, depth int
 				// own markers before the command.
 				v = strings.TrimPrefix(strings.TrimLeft(v, "|"), "-")
 			}
-			// The program that runs the value is a new process.
-			c.classifyText(v, dialectBash, c.child(sc), depth+1, ViaExecSlot)
+			// The program that runs the value is a new process. git
+			// hands a GIT_* command to sh as written; any other program
+			// may rewrite it.
+			if strings.HasPrefix(name, "GIT_") {
+				c.classifyExact(v, dialectBash, c.child(sc), depth+1, ViaExecSlot)
+			} else {
+				c.classifyText(v, dialectBash, c.child(sc), depth+1, ViaExecSlot)
+			}
 		} else {
 			c.unresolved(ReasonNonLiteralText, c.catalog(), nil, sc, ViaExecSlot)
 		}

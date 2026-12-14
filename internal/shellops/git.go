@@ -226,7 +226,9 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 		if strings.HasPrefix(al.val, "!") {
 			text = al.val[1:]
 		}
-		c.classifyJoined(text, args, dialectBash, c.child(dsc), depth+1, ViaExecSlot)
+		// A ! alias is handed to sh as it stands: exact. git splits any
+		// other alias itself.
+		c.classifyJoined(text, args, strings.HasPrefix(al.val, "!"), dialectBash, c.child(dsc), depth+1, ViaExecSlot)
 		return
 	}
 	if !gitSubcommands[name] {
@@ -236,6 +238,9 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 	if !c.noHelp && gitHelp(args) {
 		return
 	}
+	// git hands the text of rebase -x, filter-branch's filters, difftool
+	// and mergetool -x, fetch's --upload-pack and grep -O to sh as it
+	// stands: exact (exactShellTextArg).
 	switch name {
 	case "push":
 		c.gitPush(args, &inv, argvW, dsc, via)
@@ -244,12 +249,12 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 	case "rebase":
 		for j := 0; j < len(args); j++ {
 			if (args[j].val == "-x" || args[j].val == "--exec") && j+1 < len(args) {
-				c.shellTextArg(args[j+1], dsc, depth, ViaExecSlot)
+				c.exactShellTextArg(args[j+1], dsc, depth, ViaExecSlot)
 				j++
 			} else if strings.HasPrefix(args[j].val, "--exec=") {
-				c.shellTextArg(arg{val: strings.TrimPrefix(args[j].val, "--exec="), literal: args[j].literal}, dsc, depth, ViaExecSlot)
+				c.exactShellTextArg(arg{val: strings.TrimPrefix(args[j].val, "--exec="), literal: args[j].literal}, dsc, depth, ViaExecSlot)
 			} else if strings.HasPrefix(args[j].val, "-x") && len(args[j].val) > 2 {
-				c.shellTextArg(arg{val: args[j].val[2:], literal: args[j].literal}, dsc, depth, ViaExecSlot)
+				c.exactShellTextArg(arg{val: args[j].val[2:], literal: args[j].literal}, dsc, depth, ViaExecSlot)
 			}
 		}
 	case "submodule":
@@ -269,7 +274,7 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 		for j := 0; j < len(args); j++ {
 			v := args[j].val
 			if strings.HasPrefix(v, "--") && strings.HasSuffix(v, "-filter") && j+1 < len(args) {
-				c.shellTextArg(args[j+1], dsc, depth, ViaExecSlot)
+				c.exactShellTextArg(args[j+1], dsc, depth, ViaExecSlot)
 				j++
 			}
 		}
@@ -277,10 +282,10 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 		for j := 0; j < len(args); j++ {
 			v := args[j].val
 			if (v == "-x" || v == "--extcmd") && j+1 < len(args) {
-				c.shellTextArg(args[j+1], dsc, depth, ViaExecSlot)
+				c.exactShellTextArg(args[j+1], dsc, depth, ViaExecSlot)
 				j++
 			} else if strings.HasPrefix(v, "--extcmd=") {
-				c.shellTextArg(arg{val: strings.TrimPrefix(v, "--extcmd="), literal: args[j].literal}, dsc, depth, ViaExecSlot)
+				c.exactShellTextArg(arg{val: strings.TrimPrefix(v, "--extcmd="), literal: args[j].literal}, dsc, depth, ViaExecSlot)
 			}
 		}
 	case "config":
@@ -294,23 +299,23 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 			v, lit := args[j].val, args[j].literal
 			switch {
 			case (v == "--upload-pack" || v == "--exec" || (shortU && v == "-u")) && j+1 < len(args):
-				c.shellTextArg(args[j+1], dsc, depth, ViaExecSlot)
+				c.exactShellTextArg(args[j+1], dsc, depth, ViaExecSlot)
 				j++
 			case strings.HasPrefix(v, "--upload-pack=") || strings.HasPrefix(v, "--exec="):
 				_, cmd, _ := strings.Cut(v, "=")
-				c.shellTextArg(arg{val: cmd, literal: lit}, dsc, depth, ViaExecSlot)
+				c.exactShellTextArg(arg{val: cmd, literal: lit}, dsc, depth, ViaExecSlot)
 			case shortU && strings.HasPrefix(v, "-u") && len(v) > 2:
-				c.shellTextArg(arg{val: v[2:], literal: lit}, dsc, depth, ViaExecSlot)
+				c.exactShellTextArg(arg{val: v[2:], literal: lit}, dsc, depth, ViaExecSlot)
 			}
 		}
 	case "grep":
 		// -O and --open-files-in-pager take the pager only attached.
 		for _, a := range args {
 			if strings.HasPrefix(a.val, "-O") && len(a.val) > 2 {
-				c.shellTextArg(arg{val: a.val[2:], literal: a.literal}, dsc, depth, ViaExecSlot)
+				c.exactShellTextArg(arg{val: a.val[2:], literal: a.literal}, dsc, depth, ViaExecSlot)
 			} else if strings.HasPrefix(a.val, "--open-files-in-pager=") {
 				_, cmd, _ := strings.Cut(a.val, "=")
-				c.shellTextArg(arg{val: cmd, literal: a.literal}, dsc, depth, ViaExecSlot)
+				c.exactShellTextArg(arg{val: cmd, literal: a.literal}, dsc, depth, ViaExecSlot)
 			}
 		}
 	}
@@ -390,7 +395,7 @@ func (c *classifier) gitConfig(inv *gitInvocation, key string, val arg, depth in
 			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, inv.dir, ViaExecSlot)
 			return
 		}
-		c.classifyText(val.val, dialectBash, c.child(inv.dir), depth+1, ViaExecSlot)
+		c.classifyExact(val.val, dialectBash, c.child(inv.dir), depth+1, ViaExecSlot) // git runs it with sh as written
 	}
 }
 
@@ -452,12 +457,14 @@ func (c *classifier) gitConfigCommand(args []arg, argvW []string, sc *scope, dep
 			return
 		}
 		if strings.HasPrefix(val.val, "!") {
-			c.classifyText(val.val[1:], dialectBash, c.child(sc), depth+1, ViaExecSlot)
+			// sh runs a ! alias as written; git splits any other
+			// alias itself.
+			c.classifyExact(val.val[1:], dialectBash, c.child(sc), depth+1, ViaExecSlot)
 		} else {
 			c.classifyText("git "+val.val, dialectBash, c.child(sc), depth+1, ViaExecSlot)
 		}
 	case gitCommandKey(key):
-		c.shellTextArg(val, sc, depth, ViaExecSlot)
+		c.exactShellTextArg(val, sc, depth, ViaExecSlot)
 	case gitIncludeKey(key):
 		// Every later git reads a file the walker can't.
 		c.unresolved(ReasonGitConfig, c.catalog(), argvW, sc, ViaExecSlot)

@@ -92,7 +92,9 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 				c.unresolved(ReasonNonLiteralText, c.catalog(), words(argv), sc, ViaAlias)
 				return
 			}
-			c.classifyJoined(text, rest, dialectHost, env, depth+1, ViaAlias)
+			// The shell itself puts the alias text in place of the word:
+			// exact.
+			c.classifyJoined(text, rest, true, dialectHost, env, depth+1, ViaAlias)
 			if c.tripped {
 				return
 			}
@@ -633,7 +635,8 @@ func (c *classifier) defineAliases(argv []arg, sc *scope, depth int, via string)
 		}
 		sc.aliases[name] = &alias{value: value, literal: true}
 		taintAlias(sc.up, name)
-		c.classifyText(value, dialectHost, c.copy(sc), depth+1, ViaExecSlot)
+		// The shell puts the value in place as written: exact.
+		c.classifyExact(value, dialectHost, c.copy(sc), depth+1, ViaExecSlot)
 	}
 }
 
@@ -900,13 +903,14 @@ func (c *classifier) joinShell(text string, argv []arg) (out string, at []int, o
 // classifyJoined joins argv to text (see joinShell) and classifies the
 // result in d, through classifyRejoined. Joining and classifying in one
 // call keeps the grammar the expansions are checked in the one the text
-// is walked in.
-func (c *classifier) classifyJoined(text string, argv []arg, d dialect, sc *scope, depth int, via string) {
+// is walked in. exact is true only where a shell runs the joined text as
+// it stands (an alias, a git ! alias); see classifyText.
+func (c *classifier) classifyJoined(text string, argv []arg, exact bool, d dialect, sc *scope, depth int, via string) {
 	joined, at, ok := c.joinShell(text, argv)
 	if !ok {
 		return // the budget ran out: the line is unresolved
 	}
-	c.classifyRejoined(joined, at, d, sc, depth, via)
+	c.classifyRejoined(joined, at, exact, d, sc, depth, via)
 }
 
 // classifyRejoined classifies text holding run-time words written back as
@@ -915,30 +919,19 @@ func (c *classifier) classifyJoined(text string, argv []arg, d dialect, sc *scop
 // trailing backslash. The run-time word is then gone from what the walk
 // reads, and a reading that only looks harmless because every word is
 // known (a help flag) could be wrong. So when an expansion isn't kept
-// (see expansionsKept), the text is classified with the help shortcuts
-// off: a gated command in it still counts, and an ordinary one
-// (alias ll='ls -la # long'; ll "$d") still gives nothing.
-func (c *classifier) classifyRejoined(text string, at []int, d dialect, sc *scope, depth int, via string) {
+// (see expansionsKept), the text isn't exact: it is walked with the help
+// shortcuts off, where a gated command in it still counts, and an
+// ordinary one (alias ll='ls -la # long'; ll "$d") still gives nothing.
+func (c *classifier) classifyRejoined(text string, at []int, exact bool, d dialect, sc *scope, depth int, via string) {
 	kept := c.expansionsKept(text, at, d)
 	if c.tripped {
 		return
 	}
-	if !kept {
-		c.classifyApprox(text, d, sc, depth, via)
+	if exact && kept {
+		c.classifyExact(text, d, sc, depth, via)
 		return
 	}
 	c.classifyText(text, d, sc, depth, via)
-}
-
-// classifyApprox classifies text that may not be exactly what runs (text
-// built by approximating a program's output, or that lost a run-time
-// word) with the help shortcuts off (noHelp): a gated command in it still
-// counts, and an ordinary one still gives nothing.
-func (c *classifier) classifyApprox(text string, d dialect, sc *scope, depth int, via string) {
-	outer := c.noHelp
-	c.noHelp = true
-	c.classifyText(text, d, sc, depth, via)
-	c.noHelp = outer
 }
 
 // remoteText joins the words ssh sends, unquoted as ssh joins them, for
@@ -1113,6 +1106,17 @@ func quoteWord(s string) string {
 		return "''"
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// fdPlaceholder reports a word holding one of fd's -x/-X placeholders
+// ({}, {/}, {//}, {.}, {/.}) anywhere in it.
+func fdPlaceholder(s string) bool {
+	for _, p := range []string{"{}", "{/}", "{//}", "{.}", "{/.}"} {
+		if strings.Contains(s, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // runtimeArg is a word that only exists at run time (xargs input, find's {}).
@@ -1500,7 +1504,8 @@ func (c *classifier) eval(rest []arg, sc *scope, depth int, via string) {
 		}
 		parts[i] = a.val
 	}
-	c.classifyText(strings.Join(parts, " "), dialectHost, c.copy(sc), depth+1, ViaShellText)
+	// eval joins its words with spaces and runs the result as written.
+	c.classifyExact(strings.Join(parts, " "), dialectHost, c.copy(sc), depth+1, ViaShellText)
 }
 
 // trap reads trap [-lp] [--] [handler sigspec...]: the handler is shell
@@ -1524,7 +1529,7 @@ func (c *classifier) trap(rest []arg, sc *scope, depth int) {
 	}
 	// The handler runs at the signal, with the values then, which the
 	// text may change after the trap call: walk it as a function body.
-	c.textArg(rest[0], c.funcScope(sc), depth, ViaExecSlot)
+	c.textArg(rest[0], true, c.funcScope(sc), depth, ViaExecSlot) // the shell runs the handler as written
 }
 
 // hash -p path name (bash) and hash name=path (zsh) bind a command name to
@@ -1576,7 +1581,7 @@ func (c *classifier) mapfileCallback(rest []arg, sc *scope, depth int) {
 			}
 			if v[k] == 'C' {
 				// The callback runs in this shell, as mapfile reads.
-				c.textArg(val, c.copy(sc), depth, ViaExecSlot)
+				c.textArg(val, true, c.copy(sc), depth, ViaExecSlot) // run as written, as eval does
 			}
 			break
 		}
@@ -1584,15 +1589,30 @@ func (c *classifier) mapfileCallback(rest []arg, sc *scope, depth int) {
 }
 
 // shellTextArg re-parses one word as shell text a new process runs, which
-// sees only exported names.
+// sees only exported names. The program may rewrite the text before a
+// shell runs it, so it walks with the help shortcuts off (classifyText);
+// exactShellTextArg is for a program that hands it to sh as it stands.
 func (c *classifier) shellTextArg(a arg, sc *scope, depth int, via string) {
-	c.textArg(a, c.child(sc), depth, via)
+	c.textArg(a, false, c.child(sc), depth, via)
 }
 
-// textArg re-parses one word as shell text, walked in sc.
-func (c *classifier) textArg(a arg, sc *scope, depth int, via string) {
+// exactShellTextArg is shellTextArg for text a shell runs exactly as
+// written (sh -c, su -c, git rebase -x and the like): the help shortcuts
+// stay on (classifyExact).
+func (c *classifier) exactShellTextArg(a arg, sc *scope, depth int, via string) {
+	c.textArg(a, true, c.child(sc), depth, via)
+}
+
+// textArg re-parses one word as shell text, walked in sc: exactly as
+// written (classifyExact) when exact is set, else with the help shortcuts
+// off (classifyText).
+func (c *classifier) textArg(a arg, exact bool, sc *scope, depth int, via string) {
 	if !a.literal {
 		c.unresolved(ReasonNonLiteralText, c.catalog(), []string{NonLiteral}, sc, via)
+		return
+	}
+	if exact {
+		c.classifyExact(a.val, dialectHost, sc, depth+1, via)
 		return
 	}
 	c.classifyText(a.val, dialectHost, sc, depth+1, via)
@@ -1649,7 +1669,7 @@ func (c *classifier) shell(base string, rest []arg, argvW []string, sc *scope, d
 			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, via)
 			return
 		}
-		c.classifyText(text.val, d, c.child(sc), depth+1, ViaShellText)
+		c.classifyExact(text.val, d, c.child(sc), depth+1, ViaShellText) // -c text runs as written
 		return
 	}
 	if i < len(rest) && !stdinFlag && !isStdinPath(rest[i]) {
@@ -1660,12 +1680,14 @@ func (c *classifier) shell(base string, rest []arg, argvW []string, sc *scope, d
 }
 
 // stdinText reads commands a shell takes on standard input, walked in sc:
-// a child scope for a new shell, a copy for source in this one. The text
-// is walked with the help shortcuts off (see classifyApprox): pipeOutput
-// only approximates echo and printf (it joins the words with spaces and
+// a child scope for a new shell, a copy for source in this one. All of it
+// is walked with the help shortcuts off (classifyText), on purpose, even
+// a quoted here-doc that is exactly what runs: pipeOutput only
+// approximates echo and printf (it joins the words with spaces and
 // converts only \n, where printf '%s\n' a --help puts --help on a line of
 // its own and zsh's echo stops at \c), so a help flag in it may not be on
-// the line it seems to be.
+// the line it seems to be, and one rule for every standard input keeps
+// the exact cases from needing to be told apart.
 func (c *classifier) stdinText(in *stdin, d dialect, argvW []string, sc *scope, depth int) {
 	if in == nil {
 		return
@@ -1674,7 +1696,7 @@ func (c *classifier) stdinText(in *stdin, d dialect, argvW []string, sc *scope, 
 		c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, ViaShellText)
 		return
 	}
-	c.classifyApprox(in.text, d, sc, depth+1, ViaShellText)
+	c.classifyText(in.text, d, sc, depth+1, ViaShellText)
 }
 
 // scriptOperand matches a script operand (of a shell, source or .) against
@@ -1896,12 +1918,12 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 			// from being read by the shell as a reserved word, an
 			// assignment or !, which env would take as a program name,
 			// a setting or an argument.
-			c.classifyJoined("command env "+text, rest[i+1:], dialectBash, c.child(sc), depth+1, ViaShellText)
+			c.classifyJoined("command env "+text, rest[i+1:], false, dialectBash, c.child(sc), depth+1, ViaShellText)
 			return
 		}
 		if base == "flock" && (v == "-c" || v == "--command") {
 			if i+1 < len(rest) {
-				c.shellTextArg(rest[i+1], sc, depth, ViaShellText)
+				c.exactShellTextArg(rest[i+1], sc, depth, ViaShellText) // flock hands it to sh -c
 			}
 			return
 		}
@@ -2141,7 +2163,9 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 					if a.val == ";" {
 						break
 					}
-					if strings.HasPrefix(a.val, "{") && strings.HasSuffix(a.val, "}") {
+					if fdPlaceholder(a.val) {
+						// fd fills a placeholder in anywhere in a word,
+						// as find does {}.
 						cmd = append(cmd, runtimeArg)
 					} else {
 						cmd = append(cmd, a)
@@ -2238,7 +2262,9 @@ func (c *classifier) remote(base string, rest []arg, argvW []string, sc *scope, 
 				if !ok {
 					return // the budget ran out: the line is unresolved
 				}
-				sub.classifyRejoined(text, at, dialectBash, sub.remoteCopy(sc), depth+1, ViaShellText)
+				// Not exact: the remote login shell, which may not be
+				// sh, reads the text.
+				sub.classifyRejoined(text, at, false, dialectBash, sub.remoteCopy(sc), depth+1, ViaShellText)
 			} else {
 				sub.dispatch(cmd, nil, sub.remoteCopy(sc), depth+1, via, nil)
 			}
@@ -2652,12 +2678,13 @@ func (c *classifier) shellTextWrapper(base string, rest []arg, argvW []string, s
 			// -c alone or in a cluster (script -qc, su -lc).
 			isC := a.val == "-c" || a.val == "--command" ||
 				a.literal && len(a.val) > 2 && a.val[0] == '-' && a.val[1] != '-' && strings.HasSuffix(a.val, "c")
+			// script and su hand -c text to the shell as written.
 			if isC && i+1 < len(rest) {
-				c.shellTextArg(rest[i+1], sc, depth, ViaShellText)
+				c.exactShellTextArg(rest[i+1], sc, depth, ViaShellText)
 				return
 			}
 			if strings.HasPrefix(a.val, "--command=") {
-				c.shellTextArg(arg{val: strings.TrimPrefix(a.val, "--command="), literal: a.literal}, sc, depth, ViaShellText)
+				c.exactShellTextArg(arg{val: strings.TrimPrefix(a.val, "--command="), literal: a.literal}, sc, depth, ViaShellText)
 				return
 			}
 		}
@@ -2725,7 +2752,7 @@ func (c *classifier) joinedText(cmd []arg, argvW []string, sc *scope, depth int,
 	// tmux, git submodule foreach and watch don't all join their words
 	// with a space and hand the result to sh (tmux runs several words
 	// directly, send-keys types them), so the text is approximate.
-	c.classifyApprox(text, dialectBash, c.child(sc), depth+1, via)
+	c.classifyText(text, dialectBash, c.child(sc), depth+1, via)
 }
 
 // literalText joins words into one text with sep. It reports false for no

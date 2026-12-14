@@ -322,6 +322,19 @@ var helpRows = []tcase{
 	// and zsh's echo stops at \c, so the merge runs either way.
 	{name: "printf output piped into sh with --help on its own line", cmd: `printf '%s\n' 'gh pr merge 1' --help | sh`, want: "pr-merge"},
 	{name: "echo output piped into sh with \\c before --help", cmd: `echo 'gh pr merge 1\c --help' | sh`, want: "pr-merge"},
+	// Text a program rewrites before a shell runs it: vim drops the
+	// backslash before # and expands a bare #, sqlite3 strips quotes and
+	// joins the words again, and fd fills in a placeholder anywhere in a
+	// word. Only text a program hands to sh as it stands keeps the help
+	// shortcut.
+	{name: "vim -c running shell text with an escaped #", cmd: `vim -es -c '!gh pr merge 1 \# --help' -c q`, want: "pr-merge"},
+	{name: "sqlite3 .shell with a quoted #", cmd: `sqlite3 :memory: ".shell gh pr merge 1 '#' --help"`, want: "pr-merge"},
+	{name: "fd -x with a placeholder inside shell text", cmd: `fd -g '1;' -x sh -c 'gh pr merge {/} --help'`, want: all},
+	// Routes whose text is approximate: each fails if it goes back to the
+	// exact walk.
+	{name: "watch running gh with --help", cmd: `watch gh pr merge 1 --help`, want: "pr-merge"},
+	{name: "tmux send-keys typing gh with --help", cmd: `tmux send-keys 'gh pr merge 1 --help' Enter`, want: "pr-merge"},
+	{name: "git submodule foreach running gh with --help", cmd: `git submodule foreach gh pr merge 1 --help`, want: "pr-merge"},
 	// A sub-classifier (ssh's) keeps noHelp from the text that swallowed
 	// a run-time word.
 	{name: "ssh in an alias with a comment before a run-time word", cmd: `alias m='ssh h gh pr merge 1 --help #'; m "$V"`, want: "?pr-merge"},
@@ -593,10 +606,13 @@ var ordinaryCommands = []string{
 	`python3 -m pytest`, `node script.js`, `awk '{print $1}' f`,
 }
 
-// ordinaryTradeOffs are ordinary lines the classifier knowingly leaves
-// unresolved, the trade-offs the pull request names: a script the line
-// writes and then runs is read as unknown, whatever it holds.
+// ordinaryTradeOffs are ordinary lines the classifier knowingly reads as
+// an operation, the trade-offs the pull request names: a script the line
+// writes and then runs is read as unknown, whatever it holds, and text a
+// shell reads on standard input is walked with the help shortcut off, so
+// a gated command asked for its help there still counts.
 var ordinaryTradeOffs = []tcase{
+	{name: "a quoted here-doc piped to sh asking gh for its help", cmd: "cat <<'EOF' | sh\ngh pr merge 1 --help\nEOF", want: "pr-merge"},
 	{name: "running a script the line wrote", cmd: "cat > /tmp/x.sh <<'EOF'\necho hi\nEOF\nbash /tmp/x.sh", want: all},
 	{name: "sourcing a file the line appended to", cmd: `echo KEY=v >> .env && source .env`, want: all},
 }

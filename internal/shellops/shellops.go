@@ -277,7 +277,7 @@ func Classify(cmd string, opts Options) (res Result) {
 		return wholeCatalog(ReasonLimit, opts)
 	}
 	c := run(opts, nil, func(c *classifier) {
-		c.classifyText(cmd, dialectHost, newScope(opts.Cwd), 0, "")
+		c.classifyExact(cmd, dialectHost, newScope(opts.Cwd), 0, "") // the line as the shell runs it
 	})
 	if c.tripped {
 		return wholeCatalog(ReasonLimit, opts)
