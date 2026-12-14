@@ -102,6 +102,86 @@ func TestResolvedValueSizeCap(t *testing.T) {
 	}
 }
 
+// containerOptionsInput is docker run with count options the walker doesn't
+// know before the image: each may take the next word, so each starts a
+// second reading of the words after it.
+func containerOptionsInput(count int) string {
+	return "docker run" + strings.Repeat(" -z", count) + " img gh pr merge 1"
+}
+
+// containerValuesInput is docker run with count unknown options each
+// followed by a word: read as a flag, the word is the image, so every
+// option ends a reading with the whole rest of the line as its command.
+func containerValuesInput(count int) string {
+	return "docker run" + strings.Repeat(" --z a", count) + " img gh pr merge 1"
+}
+
+// entrypointsInput is docker run with count pairs of an unknown option and
+// an attached --entrypoint=.
+func entrypointsInput(count int) string {
+	return "docker run" + strings.Repeat(" --z --entrypoint=", count) + " img gh pr merge 1"
+}
+
+// nameSlotsInput is a name-writing builtin with count name operands, then
+// an arithmetic read of the first.
+func nameSlotsInput(builtin string, count int) string {
+	var b strings.Builder
+	b.WriteString(builtin)
+	for i := 0; i < count; i++ {
+		fmt.Fprintf(&b, " a%d", i)
+	}
+	return b.String() + "; echo $((a0))"
+}
+
+// TestWordListsStayLinear covers a command whose words the walker reads
+// more than once: many unknown container options and many name operands
+// must classify in time and memory near linear in the words, under any
+// input MaxInput admits.
+func TestWordListsStayLinear(t *testing.T) {
+	cases := []struct {
+		name string
+		cmd  string
+	}{
+		{"container options", containerOptionsInput(20000)},
+		{"container options, full size", containerOptionsInput(85000)},
+		// Each unknown option may take the --entrypoint= after it, so
+		// readings meet each word with every entrypoint before it.
+		{"interleaved entrypoints", entrypointsInput(1000)},
+		{"interleaved entrypoints, full size", entrypointsInput(14000)},
+		{"options with values", containerValuesInput(5000)},
+		{"options with values, worst size", containerValuesInput(12000)},
+		{"options with values, full size", containerValuesInput(43000)},
+		// Every name operand is assigned the command's text, which
+		// mentions every other name.
+		{"unset names", nameSlotsInput("unset", 4000)},
+		{"read names", nameSlotsInput("read", 4000)},
+		{"unset names, full size", nameSlotsInput("unset", 35000)},
+		{"read names, full size", nameSlotsInput("read", 35000)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if len(tc.cmd) > MaxInput {
+				t.Fatalf("input is %d bytes, want at most MaxInput", len(tc.cmd))
+			}
+			runtime.GC()
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			start := time.Now()
+			r := Classify(tc.cmd, testOpts())
+			elapsed := time.Since(start)
+			runtime.ReadMemStats(&after)
+			alloc := after.TotalAlloc - before.TotalAlloc
+			t.Logf("%s: %d input bytes, %v, %d KB allocated, %q", tc.name, len(tc.cmd), elapsed, alloc>>10, summary(r))
+			if elapsed > time.Second {
+				t.Errorf("Classify(%s) took %v, want well under a second", tc.name, elapsed)
+			}
+			if alloc > 64<<20 {
+				t.Errorf("Classify(%s) allocated %d MB, want at most 64 MB", tc.name, alloc>>20)
+			}
+		})
+	}
+}
+
 // TestLaterAssignmentsInLoopsAndFunctions covers variables whose value at a
 // use depends on code the text puts after it: a loop's later iterations see
 // what its body assigned, and a function body runs with the values at the
