@@ -304,6 +304,15 @@ func ParseToolEntry(s string) (ToolEntry, bool) {
 	return e, true
 }
 
+// IsRelease reports whether the entry matches a call by a field naming a
+// [gate.release] workflow: its value is @release, compared without case as
+// every tool-entry value is. Config validation and the narrowing rules read
+// release entries through this method, so the tool-call matcher must
+// recognise them through it too; a second test could disagree with them.
+func (e ToolEntry) IsRelease() bool {
+	return e.Field != "" && strings.EqualFold(e.Value, ReleaseValue)
+}
+
 // OperationDecision returns what the policy maps a catalog operation to.
 // Script and kinds outside the catalog give false; a script's authority comes
 // from ScriptAuthorities.

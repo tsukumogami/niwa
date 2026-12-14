@@ -352,6 +352,20 @@ func (v *validator) tools(raw any, key string, d *layerDecl) {
 			}
 		case name == "read":
 			d.read = v.toolEntries(m, name, key+" read")
+			// A read entry matching a release workflow would let a run of
+			// any workflow a later layer lists through as read, so it is
+			// invalid in either layer.
+			if d.read != nil {
+				kept := []ToolEntry{}
+				for _, e := range *d.read {
+					if e.IsRelease() {
+						v.invalid(key+" read entry", e.Text, "a read entry with no @release condition; file a release workflow tool under release-workflow")
+						continue
+					}
+					kept = append(kept, e)
+				}
+				*d.read = kept
+			}
 		case shellops.Kind(name) == shellops.Script:
 			v.invalid(key+" key", name, "forge_servers, read or a catalog operation other than script")
 		case !Mappable(shellops.Kind(name)):
@@ -480,7 +494,7 @@ func (d *layerDecl) applyOverlay(p *Policy, v *validator) {
 	// whatever it is mapped to.
 	for _, k := range shellops.Catalog {
 		for _, e := range d.tools[k] {
-			if containsTool(p.Tools.Operations[k], e.Text) {
+			if containsTool(p.Tools.Operations[k], e) {
 				continue
 			}
 			if why := overlayBlocks(p, k); why != "" {
@@ -498,7 +512,7 @@ func (d *layerDecl) applyOverlay(p *Policy, v *validator) {
 	// already has changes nothing.
 	if d.read != nil {
 		for _, e := range *d.read {
-			if containsTool(p.Tools.Read, e.Text) {
+			if containsTool(p.Tools.Read, e) {
 				continue
 			}
 			v.warnings = append(v.warnings, fmt.Sprintf(
@@ -513,7 +527,9 @@ func (d *layerDecl) applyOverlay(p *Policy, v *validator) {
 	// the gate resolves (a tag's name being tag-push). Each moves a command
 	// to the operations' decisions, which narrows only when every one of
 	// them is deny and none is pr-merge, which the machine exemption lifts.
-	// Workflow names compare with case folded, as the gate matches them.
+	// Read entries never hold @release: validation refuses one in either
+	// layer. Workflow names compare with case folded, as the gate matches
+	// them.
 	if d.workflows != nil {
 		kinds := []shellops.Kind{shellops.ReleaseWorkflow}
 		for _, k := range shellops.Catalog {
@@ -521,7 +537,7 @@ func (d *layerDecl) applyOverlay(p *Policy, v *validator) {
 				continue
 			}
 			for _, e := range p.Tools.Operations[k] {
-				if e.Value == ReleaseValue {
+				if e.IsRelease() {
 					kinds = append(kinds, k)
 					break
 				}
@@ -563,14 +579,23 @@ func (d *layerDecl) appendIfDenied(p *Policy, v *validator, kinds []shellops.Kin
 			break
 		}
 	}
+	// pr-merge is among kinds only through an @release tool entry filed
+	// under it, and the exemption lifts it at any decision, so no
+	// decision lets the entry in.
+	tail := fmt.Sprintf("the overlay may add it only while %s is decided \"deny\"", kindList(kinds))
+	for _, k := range kinds {
+		if k == shellops.PRMerge {
+			tail = "it can't be added while an @release entry sits under pr-merge"
+		}
+	}
 	for _, s := range entries {
 		if has(list, s) {
 			continue
 		}
 		if why != "" {
 			v.warnings = append(v.warnings, fmt.Sprintf(
-				"%s.%s entry %q would widen (%s) and is dropped; the overlay may add it only while %s is decided \"deny\", so the lower layer's list stands",
-				d.prefix, key, s, why, kindList(kinds)))
+				"%s.%s entry %q would widen (%s) and is dropped; %s, so the lower layer's list stands",
+				d.prefix, key, s, why, tail))
 			continue
 		}
 		list = append(list, s)
@@ -634,9 +659,19 @@ func appendTool(list []ToolEntry, e ToolEntry) []ToolEntry {
 	return append(list, e)
 }
 
-func containsTool(list []ToolEntry, text string) bool {
+// containsTool reports whether list holds an entry equivalent to e: the
+// same parsed tool, field and value, compared with case folded, so
+// "run_workflow:@release" and "run_workflow:workflow_id=@release" are one
+// entry. An entry with no parsed tool falls back to its text.
+func containsTool(list []ToolEntry, e ToolEntry) bool {
 	for _, x := range list {
-		if x.Text == text {
+		if x.Tool == "" || e.Tool == "" {
+			if x.Text == e.Text {
+				return true
+			}
+			continue
+		}
+		if strings.EqualFold(x.Tool, e.Tool) && strings.EqualFold(x.Field, e.Field) && strings.EqualFold(x.Value, e.Value) {
 			return true
 		}
 	}

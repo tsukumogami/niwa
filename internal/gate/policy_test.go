@@ -322,6 +322,27 @@ func TestParseToolEntry(t *testing.T) {
 	}
 }
 
+// TestToolEntry_IsRelease: the short and spelled-out @release forms, in any
+// case, are release entries; a plain entry or another value isn't.
+func TestToolEntry_IsRelease(t *testing.T) {
+	for s, want := range map[string]bool{
+		"run_workflow:@release":             true,
+		"run_workflow:workflow_id=@release": true,
+		"trigger_*:workflow=@RELEASE":       true,
+		"run_workflow":                      false,
+		"update_issue:state=closed":         false,
+		"run_workflow:workflow_id=release":  false,
+	} {
+		e, ok := ParseToolEntry(s)
+		if !ok {
+			t.Fatalf("ParseToolEntry(%q) refused", s)
+		}
+		if got := e.IsRelease(); got != want {
+			t.Errorf("%q IsRelease = %v, want %v", s, got, want)
+		}
+	}
+}
+
 // table builds a decoded TOML table the way the config loader hands it over.
 func table(kv ...any) map[string]any {
 	m := map[string]any{}
@@ -417,6 +438,13 @@ func TestValidateConfig_Invalid(t *testing.T) {
 		{"unknown branches key", table("branches", table("main", true)), nil, MachineLayer{}, "[gate.branches] key"},
 		{"bad tool entry", table("tools", table("pr-merge", list("merge_["))), nil, MachineLayer{}, "[gate.tools] pr-merge entry"},
 		{"bad forge server", table("tools", table("forge_servers", list("Git Hub"))), nil, MachineLayer{}, "[gate.tools] forge_servers entry"},
+		// A read entry matching a release workflow would let a run of any
+		// workflow an overlay lists through as read.
+		{"release read entry", table("tools", table("read", list("trigger_*:@release"))), nil, MachineLayer{}, "[gate.tools] read entry"},
+		{"release field read entry", table("tools", table("read", list("trigger_*:workflow=@RELEASE"))), nil, MachineLayer{}, "[gate.tools] read entry"},
+		{"overlay release read entry", nil, table("tools", table("read", list("trigger_*:@release"))), MachineLayer{}, "overlay [gate.tools] read entry"},
+		{"overlay over a release read entry", table("tools", table("read", list("trigger_*:@release"))),
+			table("operations", table("release-workflow", "deny"), "release", table("workflows", list("deploy.yml"))), MachineLayer{}, "[gate.tools] read entry"},
 		{"overlay bad value", nil, table("operations", table("force-push", "never")), MachineLayer{}, "overlay [gate.operations] force-push"},
 		{"overlay unknown key", nil, table("exempt", list("x")), MachineLayer{}, "overlay [gate] key"},
 		{"machine wrong type", nil, nil, MachineLayer{ExemptInstances: "tsuku-3"}, MachineExemptKey},
@@ -632,7 +660,9 @@ func TestValidateConfig_OverlayListWidening(t *testing.T) {
 			base:    releaseIn(shellops.PRMerge),
 			overlay: table("operations", table("release-workflow", "deny", "pr-merge", "deny"), "release", table("workflows", list("deploy.yml"))),
 			ok:      not(hasWorkflow("deploy.yml")),
-			warns:   []string{`overlay [gate.release] workflows entry "deploy.yml"`},
+			warns: []string{
+				`overlay [gate.release] workflows entry "deploy.yml" would widen (a command naming it would be pr-merge, which the machine exemption lifts even at deny) and is dropped; it can't be added while an @release entry sits under pr-merge, so the lower layer's list stands`,
+			},
 		},
 		{
 			name:    "release workflow with an @release tool under a denied issue-close",
@@ -668,6 +698,12 @@ func TestValidateConfig_OverlayListWidening(t *testing.T) {
 			name:    "tool already listed under authority pr-merge",
 			overlay: table("tools", table("pr-merge", list("merge_pull_request"))),
 			ok:      func(p Policy) bool { return reflect.DeepEqual(p.Tools.Operations, Floor().Tools.Operations) },
+		},
+		{
+			// The same entry spelled out and in another case is no addition.
+			name:    "tool already listed under cut-release, other spelling",
+			overlay: table("tools", table("release-workflow", list("Run_Workflow:Workflow_ID=@RELEASE"), "read", list("GET_*"))),
+			ok:      func(p Policy) bool { return reflect.DeepEqual(p.Tools, Floor().Tools) },
 		},
 		{
 			// Only the new read entry is named, once.
