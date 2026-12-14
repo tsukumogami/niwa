@@ -81,7 +81,7 @@ error and nothing to standard output.
 |---|---|
 | 0 | Success, including work already done: a stop of a session that was already stopped, a cleanup that found nothing left to remove |
 | 1 | A refusal; standard output holds a `niwa.refusal/v1` document |
-| 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa sessions`, `niwa workspace list`, `niwa workspace check`, `niwa workspace make` and `niwa workspace retry`: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or a flag whose value is missing or empty. Under `--json` standard output holds a refusal whose reason is `usage`, except for a flag error where `--json` comes after the flag that failed (below), and except for `niwa workspace make` and `niwa workspace retry`, whose standard output stays empty on every usage error |
+| 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa sessions`, `niwa workspace list`, `niwa workspace check`, `niwa workspace make`, `niwa workspace retry` and `niwa watch decide` (where a verb other than `accept` or `discard`, or a handle niwa doesn't mint, is one too): a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or a flag whose value is missing or empty. Under `--json` standard output holds a refusal whose reason is `usage`, except for a flag error where `--json` comes after the flag that failed (below), and except for `niwa workspace make` and `niwa workspace retry`, whose standard output stays empty on every usage error |
 | 7 | `niwa workspace make` and `niwa workspace retry` only: the workspace was made, or the retry ran, but at least one repository isn't cloned. The last line is the command's result, which names each repository's outcome |
 
 Exit 7 is the lowest value no niwa command already uses. 3 to 6 mean other
@@ -160,6 +160,7 @@ Each kind carries its own version, so a change to one never moves another.
 | `niwa.workspace.retry/v1` | `niwa workspace retry --json`, as the stream's last line |
 | `niwa.verdicts/v1` | `niwa reap --verdict-only --json` |
 | `niwa.watch.schedule.status/v1` | `niwa watch schedule status --json` |
+| `niwa.watch.decide/v1` | `niwa watch decide --json` |
 | `niwa.refusal/v1` | Every command above but `niwa reap` and `niwa watch schedule status`, when it refuses |
 
 ### The session object
@@ -872,12 +873,38 @@ can't put a control character on the page. Status prints no refusal
 document: an id outside the charset is an error line on standard error and
 exit 1.
 
+### niwa.watch.decide/v1
+
+`niwa watch decide <handle> accept|discard --json` prints this once the
+decision and the answer are recorded. The lines decide prints for a person go
+to standard error under `--json`, so standard output holds only this document.
+Every refusal, `already-decided` included, prints `niwa.refusal/v1` instead.
+
+| Field | Value |
+|---|---|
+| `schema` | `niwa.watch.decide/v1` |
+| `handle` | The staged document's handle |
+| `repository`, `path`, `commit` | The document, as `owner/repo`, its path in the repository and the commit it was staged at, from niwa's own staged record |
+| `outcome` | `accepted` or `discarded` |
+| `koto_outcome` | The outcome koto recorded: `accepted`, or `rejected` for a discard |
+| `decider`, `authority`, `surface` | `person:owner`, `owner` and `terminal` |
+| `decided_at` | When, RFC 3339 in UTC to the millisecond |
+| `koto_session` | The staged session name the decision and the answer are recorded in, `niwa-staged-<handle>` |
+| `raiser` | The koto session that asked the question |
+| `question_identity` | The question's identity in koto |
+| `decision_id`, `answer_id` | The ids koto gave the decision and the answer |
+| `export_path` | Where the draft's `docs/` tree was exported; left out for a discard |
+| `decided_dir` | The store copy the decision is kept in |
+
+A value niwa can't print safely is printed as an empty string, or left out
+where the field is optional.
+
 ### niwa.refusal/v1
 
 | Field | Value |
 |---|---|
 | `schema` | `niwa.refusal/v1` |
-| `command` | The command that refused: `retask`, `resume`, `stop`, `cleanup`, `workspace list`, `sessions`, `workspace check`, `dispatch`, `workspace make`, `workspace retry`, `wait set` or `wait clear` |
+| `command` | The command that refused: `retask`, `resume`, `stop`, `cleanup`, `workspace list`, `sessions`, `workspace check`, `dispatch`, `workspace make`, `workspace retry`, `wait set`, `wait clear` or `watch decide` |
 | `request` | What you asked for, as you gave it, with the keys listed below. Always an object; a value niwa can't print safely is left out |
 | `reason` | A word from the closed set below |
 | `detail` | Human text; not part of the contract |
@@ -900,6 +927,7 @@ The keys each command puts in `request`, every value a string:
 | `workspace retry` | `instance` and `repo`, the arguments |
 | `wait set` | none; the reason is never echoed |
 | `wait clear` | `session`, the `--session` value, when the flag was given |
+| `watch decide` | `handle` and `verb`, the arguments |
 
 A key is left out when its argument wasn't given, as in a usage refusal for a
 missing target. A flag error niwa reports before it reads the arguments (an
@@ -1132,7 +1160,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `job-entry-gone` | retask | Claude Code no longer lists the session |
 | `state-unknown` | retask, resume, stop, cleanup | niwa can't tell what state the session is in |
 | `held-for-person` | retask | The session set a hold with `niwa wait set`, or its hold record can't be read; retask leaves it alone until the hold is lifted |
-| `busy` | retask | The worker is in the middle of a turn |
+| `busy` | retask, watch decide | The worker is in the middle of a turn |
 | `policy-tightened` | retask, resume | The recorded permission mode is looser than the one current policy gives a new dispatch, or the current policy's mode can't be ordered against it |
 | `options-drift` | retask | The options Claude Code saved for the job differ from the launch record, or hold a --model retask can't carry into the wake |
 | `stray-session` | retask | Another session is rooted in the instance |
@@ -1193,6 +1221,16 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `repo-unknown` | workspace retry | The instance's configuration lists no repository of that name |
 | `repo-cloned` | workspace retry | The repository is already cloned |
 | `repo-path-occupied` | workspace retry | The repository's directory exists and isn't empty, or it or its group directory is a symlink |
+| `not-eligible` | watch decide | The caller isn't the developer at a terminal: it runs in a staged session or inside a staged instance, in a session a niwa launch started, or niwa can't tell |
+| `not-waiting` | watch decide | The staged session has no open question addressed to it, or koto can't read one |
+| `stop-unconfirmed` | watch decide | niwa can't confirm the staged session stopped: the process listing failed, or a process still uses its instance or koto store |
+| `store-tampered` | watch decide | The staged instance's settings changed, or its koto store holds a link, a hard-linked or non-regular file, a denied name, or a decision or answer niwa didn't record |
+| `copy-limit` | watch decide | The koto store or the exported docs/ tree is over 4096 entries or 64 MiB |
+| `koto-failed` | watch decide | koto is missing or outside the supported versions, or a koto command failed, timed out or printed what niwa can't read |
+| `already-decided` | watch decide | The staged document was decided already; decide finished any step left undone and recorded no new decision |
+
+From `watch decide`, `busy` means a watcher pass held the workspace's watch
+lock for the whole 60 seconds decide waits for it; nothing was recorded.
 
 The name grammar, for a workspace name, a repository name and a group: letters,
 digits, `.`, `_` and `-`, starting with a letter or a digit, and never `.git`
