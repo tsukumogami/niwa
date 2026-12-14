@@ -29,6 +29,7 @@ func registerObserveFinishedSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the session watcher is restarted$`, theSessionWatcherIsRestarted)
 	ctx.Step(`^the session watcher is stopped and its markers removed$`, theSessionWatcherIsStopped)
 	ctx.Step(`^the session watcher's next pass records session "([^"]*)" as "([^"]*)" with reason "([^"]*)"$`, theNextPassRecords)
+	ctx.Step(`^the session watcher's next pass records session "([^"]*)" as "([^"]*)" with reason "([^"]*)", waiting on a person$`, theNextPassRecordsWaitingOnAPerson)
 	ctx.Step(`^the session watcher's next pass completes within (\d+) seconds$`, theNextPassCompletesWithin)
 	ctx.Step(`^no pass of the session watcher has recorded session "([^"]*)" as finished$`, noPassRecordedFinished)
 	ctx.Step(`^the session watcher has no marker for session "([^"]*)"$`, theSessionWatcherHasNoMarker)
@@ -164,6 +165,8 @@ type loggedReading struct {
 	pass   int
 	class  string
 	reason string
+	// line is the whole session line, for a step that checks more of it.
+	line map[string]any
 }
 
 func recordedPasses(s *testState, sessionID string) (int, []loggedReading, error) {
@@ -190,7 +193,7 @@ func recordedPasses(s *testState, sessionID string) (int, []loggedReading, error
 			if m["session"] == sessionID {
 				class, _ := m["class"].(string)
 				reason, _ := m["reason"].(string)
-				readings = append(readings, loggedReading{pass: passes, class: class, reason: reason})
+				readings = append(readings, loggedReading{pass: passes, class: class, reason: reason, line: m})
 			}
 		}
 	}
@@ -227,15 +230,49 @@ func theSessionWatcherIsRestarted(ctx context.Context) error {
 // theNextPassRecords waits up to thirty seconds for a pass after the restart
 // whose reading of the session has the class and reason.
 func theNextPassRecords(ctx context.Context, sessionID, class, reason string) error {
-	s, o, err := observeState(ctx)
+	s, newest, err := nextPassReading(ctx, sessionID)
 	if err != nil {
 		return err
+	}
+	if newest.class != class || newest.reason != reason {
+		return fmt.Errorf("the pass after the restart recorded session %s as %q with reason %q, want %q with %q:\n%s",
+			sessionID, newest.class, newest.reason, class, reason, s.stdout)
+	}
+	return nil
+}
+
+// theNextPassRecordsWaitingOnAPerson is theNextPassRecords for a reading that
+// must also carry waiting_on_person true, set by the dialog alone: its
+// sources hold no open question and no block record or need from the job
+// state.
+func theNextPassRecordsWaitingOnAPerson(ctx context.Context, sessionID, class, reason string) error {
+	s, newest, err := nextPassReading(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if newest.class != class || newest.reason != reason || newest.line["waiting_on_person"] != true {
+		return fmt.Errorf("the pass after the restart recorded session %s as %q with reason %q and waiting_on_person %v, want %q with %q and true:\n%s",
+			sessionID, newest.class, newest.reason, newest.line["waiting_on_person"], class, reason, s.stdout)
+	}
+	src, _ := newest.line["sources"].(map[string]any)
+	if block := src["job_block"]; block == "block" || block == "needs" || src["ask"] == "asked" {
+		return fmt.Errorf("the job state, not the dialog, set the flag for session %s: sources %v", sessionID, src)
+	}
+	return nil
+}
+
+// nextPassReading waits up to thirty seconds for a pass after the restart
+// that read the session, and returns its reading.
+func nextPassReading(ctx context.Context, sessionID string) (*testState, *loggedReading, error) {
+	s, o, err := observeState(ctx)
+	if err != nil {
+		return nil, nil, err
 	}
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		_, readings, err := recordedPasses(s, sessionID)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		var newest *loggedReading
 		for i := range readings {
@@ -244,14 +281,10 @@ func theNextPassRecords(ctx context.Context, sessionID, class, reason string) er
 			}
 		}
 		if newest != nil {
-			if newest.class != class || newest.reason != reason {
-				return fmt.Errorf("the pass after the restart recorded session %s as %q with reason %q, want %q with %q:\n%s",
-					sessionID, newest.class, newest.reason, class, reason, s.stdout)
-			}
-			return nil
+			return s, newest, nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("no pass after the restart read session %s within thirty seconds:\n%s", sessionID, s.stdout)
+			return nil, nil, fmt.Errorf("no pass after the restart read session %s within thirty seconds:\n%s", sessionID, s.stdout)
 		}
 		time.Sleep(300 * time.Millisecond)
 	}

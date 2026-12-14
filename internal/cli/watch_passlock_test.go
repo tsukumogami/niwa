@@ -280,7 +280,16 @@ func TestRunWatchOnce_RecordWriteFailureKeepsPassResult(t *testing.T) {
 		t.Fatalf("a record-write failure turned an ok pass into %v", err)
 	}
 	assertStdoutLine(t, stdout, watchAdmissionStaged)
-	if stderr != "niwa watch: warning: planted record failure\n" {
+	// The stage's report of the variables it kept out of the review depends
+	// on the host's environment, so it is set aside; the warning must be the
+	// only other line.
+	var rest strings.Builder
+	for _, line := range strings.SplitAfter(stderr, "\n") {
+		if !strings.HasPrefix(line, "niwa watch: kept ") {
+			rest.WriteString(line)
+		}
+	}
+	if rest.String() != "niwa watch: warning: planted record failure\n" {
 		t.Errorf("stderr = %q", stderr)
 	}
 }
