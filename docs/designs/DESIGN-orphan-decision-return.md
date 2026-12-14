@@ -621,8 +621,92 @@ never a would-send.
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+**What it does to sessions.** Nothing. The path reads files and runs one
+workspace command, and its strongest outcome is a line on the observer's
+record. It holds no reference to `Config.Unstick` and takes no `CanAct`, so
+an armed host behaves exactly as an unarmed one for this path; a test pins
+that. A forged "orphaned" today costs a misleading record line, not an act.
+
+**Untrusted input from the workspace command.** The `question-owner` answer
+is a workspace program's output and is read under the contract's existing
+rules: at most 64 KiB, exactly one JSON object, a closed set of answer words,
+echoed `question` and `session_id`. This path adds its own checks: at most 32
+identities or owners, each identity matching `<session id>/<decision id>`,
+each owner a bare name. Anything else reads `answer-unreadable` and leaves
+the worker alone. Identities and owners reach the record as data, shown and
+never acted on, and never reach the worker: the message is a constant with
+no fields. The command runs on the existing runner with its fixed
+environment, per-command limit and pass budget, so a hanging or flooding
+command costs at most the budget and a leave.
+
+**Files a worker could write.** The parent check and the walk read the
+lineage store under the workspace root and Claude Code's jobs directory.
+Both are on the session-watcher guide's list of places to deny agent writes
+to, and on a host that doesn't deny them a worker could delete or forge an
+entry. Deleting its parent's job entry makes the parent read gone; that
+alone records nothing, because koto must also answer `orphaned` and every
+ancestor must read gone. Forging an entry only makes a session read live,
+which leaves the worker alone. The worst case today is a would-send line for
+a worker whose parent still lives. When delivery returns, the message
+carries no authority: it tells the worker to decide within the authority
+niwa's record already gives it, which no file this path reads can widen, and
+the acting path re-reads every fact and asks the authority check before it
+sends.
+
+**Paths built from recorded values.** The parent's and ancestors' session
+and dispatch ids come from lineage entries. They're used only after the
+existing bare-name checks (`lineage` validation, `jobstate.ReadChecked`'s
+refusal of separators and dot names), so no recorded value can name a path
+outside the jobs directory or the lineage store. The walk stops at 32 levels
+and on a repeated dispatch id.
+
+**Data exposure.** The request to the workspace command carries the
+worker's and parent's session ids, the dispatch id, the workspace and
+instance paths and a time, the same kind of facts the other three questions
+already send. No question text is read or recorded; the record holds
+identities and owner names. The record and the unstick state keep their
+existing private permissions.
+
+**Residual risk.** On a host that doesn't deny workers writes to the jobs
+directory and the lineage store, the record can be made to say niwa would
+tell a worker something untrue. Nothing reads that line to act until the
+acting path returns, and that path's own re-reads and authority check are
+where it has to be closed.
 
 ## Consequences
 
-Not written yet: a later /design phase replaces this line.
+### Positive
+
+- A worker abandoned by a deleted coordinator shows up on the record, with
+  its parent and the questions involved, for the first time.
+- The common case costs one directory read and no line, so the record and
+  the pass budget stay as they are.
+- Each tool answers only what it records. niwa never reads koto's store, and
+  koto gains a read that knows nothing of niwa.
+- The acting path inherits a finished decision, a fixed message and a request
+  type; it adds only the sending and its gates.
+
+### Negative
+
+- In a workspace without koto, or before the koto read and the workspace's
+  bridge command exist, nothing is ever recorded as a would-send.
+- A coordinator that koto still reads as open, such as one dispatched from a
+  person's chat whose anchor nobody closes, keeps its workers waiting.
+- A long-lived ancestor that koto no longer routes to keeps the worker
+  waiting for that ancestor's lifetime.
+- A parent whose lineage link is `handed`, `mapped`, `unverified` or
+  `stripped`, or that isn't a Claude session, is never checked.
+- For a worker whose parent is gone for good, the workspace command runs
+  every pass until something changes.
+
+### Mitigations
+
+- `question-owner-unconfigured` is recorded once per worker whose parent is
+  gone for good, so a workspace can see the feature is idle and why.
+- `owner-live` and `ancestor-live` lines name the session holding the worker,
+  so a person can close or remove it.
+- `parent-unknown` is written only when it changes from a kept note, and the
+  guide says which sources are checked.
+- The command runs inside the existing 30-second pass budget, where a
+  skipped run is a leave. If that budget comes under pressure, the next step
+  is to reuse the last answer while niwa's facts are unchanged.
