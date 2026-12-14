@@ -99,8 +99,13 @@ func (s KotoStore) validate() error {
 // Dir is the handle's store directory, holding live/ and decided/.
 func (s KotoStore) Dir() string { return filepath.Dir(s.Live) }
 
-// Create makes the store's directories, each private to the developer.
+// Create makes the store's directories, each private to the developer. A
+// missing ~/.niwa is created 0700 first; an existing one is left as it is.
 func (s KotoStore) Create() error {
+	niwaDir := filepath.Dir(filepath.Dir(s.StoresRoot))
+	if err := os.MkdirAll(niwaDir, 0o700); err != nil {
+		return fmt.Errorf("creating the koto store: %w", err)
+	}
 	for _, d := range []string{filepath.Dir(s.StoresRoot), s.StoresRoot, s.Dir(), s.Live} {
 		if err := hostdir.EnsurePrivateDir(d); err != nil {
 			return fmt.Errorf("creating the koto store: %w", err)

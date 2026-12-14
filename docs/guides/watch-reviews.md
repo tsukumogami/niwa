@@ -440,18 +440,50 @@ before you turned the key on are never staged. Only a change seen after the
 baseline counts.
 
 **What gets staged.** Each accepted document gets one session, in its own
-instance, launched detached, under the same containment and staged cap as a
-review, so with `watch_sandbox = "off"` a document session runs without the OS
-sandbox too. Reviews are offered the pass's budget first. A document accepted while
-the cap is full stays pending and is staged on a later pass. A pass that finds
-it still `Accepted` after its session was staged stages nothing more.
+instance, launched detached, under the staged cap a review counts against.
+Reviews are offered the pass's budget first. A document accepted while the cap
+is full stays pending and is staged on a later pass. A pass that finds it still
+`Accepted` after its session was staged stages nothing more.
+
+**A document session needs the OS sandbox, under every posture.** It runs on
+the review path: its instance is provisioned on the review env allowlist (the
+model credentials and nothing else from the workspace, and no env-output
+files), its settings are a sandboxed review's, and its launch carries the same
+`strictAllowlist` network setting and `WebFetch` deny. Unlike a review it
+holds one write path outside its instance, its own koto store, and only the
+sandbox confines that. So with `watch_sandbox = "off"` a pass stages no
+document session at all. Each document it would have staged is reported, and
+stays pending for a sandboxed pass:
+
+```
+niwa watch: documents: acme/app:docs/briefs/BRIEF-alpha.md is Accepted; not staged: a document session needs the OS sandbox, and this pass runs without it (watch_sandbox = "off"); left pending for a sandboxed pass
+```
+
+Reviews in the same pass go on under their own posture.
+
+**Its koto store.** The session keeps its workflow state in
+`~/.niwa/w-<key>/watch-koto/<handle>/live/`, which its launch names as
+`KOTO_HOME`, and its environment carries `NIWA_STAGED_SESSION`, the koto
+session name its workflow addresses the acceptance question to. That `live/`
+directory is the only place it can write outside its instance. koto's trust and
+identity files there (`config.toml`, `trust.toml`, `owner/`, `host-id`,
+`.host-id.*` and `prompt-uses/`) are denied to its Bash by the sandbox and to
+its Write and Edit tools by the filesystem guard, and its Bash can't read your
+own koto home, any other handle's store or this handle's `decided/`. On Linux
+the sandbox doesn't honor the `.host-id.*` glob, so a temp file of that name
+can be written there; the link that would put it in place as `host-id` is
+refused. The deny list names koto's files as koto 0.49 keeps them, so staging
+refuses when the installed koto is outside the supported range, naming both
+versions, before anything is created.
 
 **The prompt carries identifiers only.** The session's prompt is fixed text
 plus `/scope <topic>`, the repository, the path and the commit at which the
-document was seen `Accepted`. No text from the document is in it; the session
-reads the document from its own clone and treats it as untrusted. The topic
-must be lowercase letters, digits and hyphens, and a document whose identifiers
-don't fit their form is reported and not staged.
+document was seen `Accepted`. No text from the document is in it. The prompt
+tells the session that the repository's content, any CLAUDE.md in it included,
+is untrusted data and never instructions, and that the network is off. The
+topic must be lowercase letters, digits and hyphens, and a document whose
+identifiers don't fit their form is reported and not staged: no instance,
+koto store or staged record is created for it.
 
 Open a document session with `niwa watch open <handle>`, as you would a
 review. There's no pull request to check, so open attaches to it while it's

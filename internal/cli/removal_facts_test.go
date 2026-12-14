@@ -262,6 +262,8 @@ var factReaderUses = map[string]string{
 	"dispatch.go:runDispatch:keptByRule":                     "a failed dispatch's rollback keeps a unit in use",
 	"watch.go:discardStagedRecord:keptByRule":                "a watch discard keeps a unit in use",
 	"watch.go:stageReview:keptByRule":                        "a watch stage that fails keeps a unit in use",
+	"watch_documents.go:Stage:reapOpportunistically":         "a watch document stage reaps first, as a review stage does",
+	"watch_documents.go:Stage:keptByRule":                    "a watch document stage that fails keeps a unit in use",
 	"session_facts.go:buildSessionFacts:sessionModeFact":     "the facts document niwa session facts prints",
 	"session_facts.go:buildSessionFacts:sessionHold":         "the facts document niwa session facts prints",
 	"session_facts.go:buildSessionFacts:sessionActivity":     "the facts document niwa session facts prints",

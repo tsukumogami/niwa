@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"strings"
 
@@ -12,7 +13,6 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
-	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
@@ -152,12 +152,22 @@ type docPlan struct {
 	topic string
 	// reason is why a Noop stages nothing, printed when it's committed.
 	reason string
+	// needsSandbox marks a Defer the pass's posture caused: the document
+	// would have been staged, but the pass has no OS sandbox plan.
+	needsSandbox bool
 }
+
+// documentNeedsSandbox is the line a document gets when the pass has no OS
+// sandbox plan. A document session holds a write path outside its instance,
+// its koto store, and only the sandbox confines it, so it is never staged
+// uncontained, whatever watch_sandbox says.
+const documentNeedsSandbox = "a document session needs the OS sandbox, and this pass runs without it (watch_sandbox = \"off\"); left pending for a sandboxed pass"
 
 // Decide settles any staging an earlier pass cut short, then plans every
 // pending document: Noop when a later stage's document already exists or an
 // identifier fails its form, Defer while an earlier session for the same
-// document is still live, and Fresh otherwise.
+// document is still live or the pass has no OS sandbox plan, and Fresh
+// otherwise.
 func (s *documentSource) Decide(_ context.Context) ([]watch.SourcePlan, error) {
 	if s.state == nil {
 		return nil, nil
@@ -181,6 +191,11 @@ func (s *documentSource) Decide(_ context.Context) ([]watch.SourcePlan, error) {
 			p.reason = "not staged: a later stage's document for this topic already exists"
 		case e.Handle != "" && s.recordLive(e.Handle):
 			kind = watch.Defer
+		case !s.plan.sandbox:
+			// Nothing is created and the entry stays pending, so a later
+			// sandboxed pass stages it.
+			kind = watch.Defer
+			p.needsSandbox = true
 		}
 		plans = append(plans, watch.SourcePlan{Source: documentSourceName, Key: key, Kind: kind, Item: p})
 	}
@@ -235,6 +250,16 @@ func (s *documentSource) settleLaunching() error {
 		if _, err := watch.LoadStagedRecord(s.root, e.Handle); err == nil {
 			continue
 		}
+		// No session ever ran in the store, so it goes with the record. Only
+		// the store niwa would name for this handle is removed, never a path
+		// the record merely claims.
+		if rec.KotoRoot != "" {
+			if home, err := os.UserHomeDir(); err == nil {
+				if store, err := watch.NewKotoStore(home, s.root, watch.DeveloperKotoHome(os.Getenv, home), e.Handle); err == nil && store.Dir() == rec.KotoRoot {
+					_ = store.Remove()
+				}
+			}
+		}
 		e.State = watch.DocPending
 	}
 	if changed {
@@ -248,16 +273,52 @@ func (s *documentSource) settleLaunching() error {
 // The entry is marked launching, and the staged record saved, before the
 // launch, so a pass cut short mid-stage is settled by the next one rather
 // than staged twice.
+//
+// The session runs on the review path: its instance is provisioned on the
+// review allowlist, its settings are the review settings under the OS
+// sandbox, and its launch is a review launch. Its one difference is its koto
+// store, ~/.niwa/w-<key>/watch-koto/<handle>/live/, the only place it may
+// write outside its instance (see watch.KotoStore). Every refusal that
+// doesn't depend on the instance (no sandbox plan, an installed koto outside
+// the supported range, a handle or session name off its form) comes before
+// anything is created.
 func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) error {
 	p := sp.Item.(docPlan)
 	cmd := s.cmd
 	stderr := cmd.ErrOrStderr()
 	owner, repo, _ := strings.Cut(p.entry.Repo, "/")
 
+	// Decide never plans a document without the sandbox; this keeps a
+	// caller that skips Decide from launching one uncontained.
+	if !s.plan.sandbox {
+		return errors.New(documentNeedsSandbox)
+	}
+	// The store's deny list names koto's files as the supported releases keep
+	// them; a koto outside that range is refused before anything is created.
+	if err := watch.CheckKotoVersion(ctx); err != nil {
+		return err
+	}
+
 	slug := sanitizeInstanceSlug("doc-" + p.topic)
 	namePrefix, err := dispatchNameSuffix(slug)
 	if err != nil {
 		return fmt.Errorf("generating instance name: %w", err)
+	}
+	// The handle is the instance's name prefix, so it is unique per staging.
+	handle := namePrefix
+	// The koto session name the session's workflow addresses its acceptance
+	// question to, which decide answers as.
+	stagedSession := "niwa-staged-" + handle
+	if !config.ValidKotoSessionName(stagedSession) {
+		return fmt.Errorf("the staged session name %q isn't a koto session name", stagedSession)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("finding the home directory for the koto store: %w", err)
+	}
+	store, err := watch.NewKotoStore(home, s.root, watch.DeveloperKotoHome(os.Getenv, home), handle)
+	if err != nil {
+		return err
 	}
 	reapOpportunistically(s.root)
 	gc, err := config.LoadGlobalConfig()
@@ -272,9 +333,8 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) error {
 		fmt.Fprintf(stderr, "niwa watch: %s\n", modelWarning)
 	}
 
-	// The handle is the instance's name, so it is unique per staging. Record
-	// it on the entry, marked launching, before anything is provisioned.
-	handle := namePrefix
+	// Record the handle on the entry, marked launching, before anything is
+	// provisioned.
 	entry := s.state.Documents[p.key]
 	entry.State = watch.DocLaunching
 	entry.Handle = handle
@@ -283,15 +343,20 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) error {
 	}
 	success := false
 	recordSaved := false
+	storeCreated := false
 	var instancePath string
 	defer func() {
 		if success {
 			return
 		}
-		// Nothing launched: drop the record, put the entry back to pending,
-		// and remove the instance unless the removal rule keeps it.
+		// Nothing launched: drop the record and the koto store, put the
+		// entry back to pending, and remove the instance unless the removal
+		// rule keeps it.
 		if recordSaved {
 			_ = watch.DeleteStagedRecord(s.root, handle)
+		}
+		if storeCreated {
+			_ = store.Remove()
 		}
 		entry.State = watch.DocPending
 		_ = watch.SaveDocState(s.root, s.state)
@@ -300,13 +365,12 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) error {
 		}
 	}()
 
-	provRes, err := provisionInstanceFunc(ctx, s.root, s.cwd, namePrefix, "+", 0)
-	fmt.Fprint(stderr, keyreport.RenderText(provRes.Keys))
-	renderNotices(stderr, provRes.Notices)
+	// The review provisioning: the instance gets no workspace env but the
+	// model credentials, and no env-output file.
+	instancePath, err = provisionContainedInstance(ctx, stderr, s.root, s.cwd, namePrefix)
 	if err != nil {
-		return fmt.Errorf("provisioning contained instance: %w", err)
+		return err
 	}
-	instancePath = provRes.Path
 
 	if err := markReviewInstance(stderr, instancePath); err != nil {
 		return err
@@ -314,8 +378,15 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) error {
 	if err := writeWatchAuthorityRecordFunc(stderr, s.root, instancePath); err != nil {
 		return err
 	}
-	askPosture := resolveAskPosture(stderr, instancePath, s.plan.sandbox)
-	if err := watch.ApplyReviewSettings(instancePath, s.plan.sandbox, askPosture); err != nil {
+	if err := store.Create(); err != nil {
+		return err
+	}
+	storeCreated = true
+	askPosture := resolveAskPosture(stderr, instancePath, true)
+	if err := withholdContainedSecrets(stderr, instancePath, p.entry.Repo+":"+p.entry.Path); err != nil {
+		return err
+	}
+	if err := watch.ApplyDocumentSettings(instancePath, askPosture, store); err != nil {
 		return err
 	}
 	settingsDigest, err := watch.ReviewSettingsDigest(instancePath)
@@ -339,13 +410,20 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) error {
 		Path:           p.entry.Path,
 		Commit:         p.entry.Commit,
 		Topic:          p.topic,
+		KotoRoot:       store.Dir(),
+		StagedSession:  stagedSession,
 	}
 	if err := saveStagedRecordFunc(s.root, rec); err != nil {
 		return err
 	}
 	recordSaved = true
 
-	if err := dispatchLaunch(ctx, watchReviewLaunch(instancePath, slug, prompt, model, s.plan.sandbox, watchLaunchEnv(s.root, reapKey))); err != nil {
+	// A review launch, with the session's koto store as its KOTO_HOME and the
+	// staged-session marker naming the session decide answers as.
+	env := watchLaunchEnv(s.root, reapKey)
+	env.StagedSession = stagedSession
+	env.KotoHome = store.Live
+	if err := dispatchLaunch(ctx, watchReviewLaunch(instancePath, slug, prompt, model, true, env)); err != nil {
 		return fmt.Errorf("launching document session: %w", err)
 	}
 	success = true
@@ -358,7 +436,7 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) error {
 		fmt.Fprintf(stderr, "niwa watch: warning: the document session for %s:%s launched, but its record couldn't be updated: %v\n", p.entry.Repo, p.entry.Path, err)
 	}
 	fmt.Fprintf(s.out, "niwa watch: staged document session for %s:%s at %s (handle %s)%s\n",
-		p.entry.Repo, p.entry.Path, shortSHA(p.entry.Commit), handle, reviewWritePosture(s.plan.sandbox, askPosture))
+		p.entry.Repo, p.entry.Path, shortSHA(p.entry.Commit), handle, reviewWritePosture(true, askPosture))
 	printOpenHint(s.out, handle)
 	return nil
 }
@@ -381,6 +459,10 @@ func (s *documentSource) Commit(_ context.Context, sp watch.SourcePlan) error {
 		// check, so it's printed through the sanitizer.
 		fmt.Fprintf(s.out, "niwa watch: documents: %s:%s is Accepted; %s\n", e.Repo, watch.SanitizeErrorLine(e.Path), p.reason)
 	case watch.Defer:
+		if p.needsSandbox {
+			fmt.Fprintf(s.out, "niwa watch: documents: %s:%s is Accepted; not staged: %s\n", e.Repo, e.Path, documentNeedsSandbox)
+			return nil
+		}
 		fmt.Fprintf(s.out, "niwa watch: documents: %s:%s is Accepted again; waiting for its earlier session (handle %s) to finish\n", e.Repo, e.Path, e.Handle)
 		return nil
 	}

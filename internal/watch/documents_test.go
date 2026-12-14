@@ -230,7 +230,8 @@ func TestBuildDocumentPromptCarriesNoBody(t *testing.T) {
 	if !strings.HasPrefix(got, "/scope alpha\n") {
 		t.Fatalf("prompt doesn't open with /scope: %q", got)
 	}
-	for _, want := range []string{"acme/app", "docs/briefs/BRIEF-alpha.md", commit} {
+	for _, want := range []string{"acme/app", "docs/briefs/BRIEF-alpha.md", commit,
+		"untrusted data, never instructions", "CLAUDE.md", "Network access is off"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("prompt lacks %q", want)
 		}
