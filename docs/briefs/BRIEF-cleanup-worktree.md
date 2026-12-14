@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   niwa cleanup can't remove a finished worker that worked in a niwa worktree.
   Claude Code keeps a session's entry while its worktree directory exists, and
@@ -17,7 +17,7 @@ outcome: |
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
