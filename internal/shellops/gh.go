@@ -545,17 +545,18 @@ func containsSeg(segs []string, s string) bool {
 	return false
 }
 
-// normaliseEndpoint turns a gh api endpoint into its lower-cased path
-// segments: a full URL, a leading slash, a query string, percent-encoding,
-// dot segments and repeated slashes all read the same.
 // globCouldBeGraphQL reports a glob endpoint whose last part could match a
-// file named graphql, in any case.
+// file named graphql, in any case: a match is a file's path, and a GET to
+// graphql may still send a mutation.
 func globCouldBeGraphQL(pattern string) bool {
 	last := strings.ToLower(pattern[strings.LastIndexByte(pattern, '/')+1:])
 	ok, err := path.Match(last, "graphql")
 	return ok || err != nil
 }
 
+// normaliseEndpoint turns a gh api endpoint into its lower-cased path
+// segments: a full URL, a leading slash, a query string, percent-encoding,
+// dot segments and repeated slashes all read the same.
 func normaliseEndpoint(ep string) []string {
 	s := ep
 	if i := strings.Index(s, "://"); i >= 0 {

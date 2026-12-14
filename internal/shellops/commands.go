@@ -2186,7 +2186,42 @@ func (c *classifier) sed(rest []arg, argvW []string, sc *scope, via string) {
 		a := rest[i]
 		v := a.val
 		switch {
-		case a.literal && (v == "-i" || strings.HasPrefix(v, "-i") || v == "--in-place" || strings.HasPrefix(v, "--in-place=") || (strings.HasPrefix(v, "-") && !strings.HasPrefix(v, "--") && strings.ContainsRune(v, 'i') && len(v) <= 4)):
+		case a.literal && strings.HasPrefix(v, "--expression="):
+			scripts = append(scripts, arg{val: strings.TrimPrefix(v, "--expression="), literal: true})
+			haveScriptOpt = true
+		case a.literal && strings.HasPrefix(v, "--file="):
+			haveScriptOpt = true
+		case a.literal && len(v) > 2 && v[0] == '-' && v[1] != '-':
+			// A cluster of short options (-ne, -eSCRIPT, -i.bak): -e, -f
+			// and -l take the rest of the word or the next one, and -i
+			// takes the rest as its backup suffix.
+		letters:
+			for k := 1; k < len(v); k++ {
+				attached := v[k+1:]
+				switch v[k] {
+				case 'i':
+					inPlace = true
+					break letters
+				case 'e':
+					if attached != "" {
+						scripts = append(scripts, arg{val: attached, literal: true})
+					} else if i+1 < len(rest) {
+						scripts = append(scripts, rest[i+1])
+						i++
+					}
+					haveScriptOpt = true
+					break letters
+				case 'f', 'l':
+					if v[k] == 'f' {
+						haveScriptOpt = true
+					}
+					if attached == "" {
+						i++
+					}
+					break letters
+				}
+			}
+		case a.literal && (v == "-i" || v == "--in-place" || strings.HasPrefix(v, "--in-place=")):
 			inPlace = true
 			if v == "-i" && i+1 < len(rest) && rest[i+1].val == "" {
 				i++
@@ -2250,9 +2285,7 @@ func sedInnerGlob(s arg) bool {
 // substitution with the e flag.
 func sedRunsShell(script string) bool {
 	for _, cmd := range strings.FieldsFunc(script, func(r rune) bool { return r == ';' || r == '\n' }) {
-		t := strings.TrimSpace(cmd)
-		// Strip an address.
-		t = strings.TrimLeft(t, "0123456789,$/!^ ")
+		t := sedSkipAddress(strings.TrimSpace(cmd))
 		if t == "e" || strings.HasPrefix(t, "e ") {
 			return true
 		}
@@ -2265,6 +2298,39 @@ func sedRunsShell(script string) bool {
 		}
 	}
 	return false
+}
+
+// sedSkipAddress strips a sed command's address and the braces and ! around
+// it: line numbers, $, first~step, addr,+N, a /regex/ or \cregexc with its
+// I or M flags, and a second address after a comma.
+func sedSkipAddress(t string) string {
+	for {
+		t = strings.TrimLeft(t, "0123456789,$!~+ \t{}")
+		var delim byte
+		switch {
+		case strings.HasPrefix(t, "/"):
+			delim, t = '/', t[1:]
+		case len(t) >= 2 && t[0] == '\\':
+			delim, t = t[1], t[2:]
+		default:
+			return t
+		}
+		end := -1
+		for k := 0; k < len(t); k++ {
+			if t[k] == '\\' {
+				k++
+				continue
+			}
+			if t[k] == delim {
+				end = k
+				break
+			}
+		}
+		if end < 0 {
+			return "" // an unterminated regex: sed refuses the script
+		}
+		t = strings.TrimLeft(t[end+1:], "IM")
+	}
 }
 
 // execSlots reads the options of known programs that take a string they run.
