@@ -243,7 +243,7 @@ func runGateUnderWatchdog(cmd *cobra.Command, call string, work func() ([]byte, 
 			fmt.Fprintln(cmd.ErrOrStderr(), gatePanicNotice)
 			return printGateFailure(cmd, call, gate.FailurePanic)
 		case r.err != nil:
-			return printGateFailure(cmd, call, gate.FailurePanic)
+			return printGateFailure(cmd, call, gate.FailureInternal)
 		}
 		if _, err := cmd.OutOrStdout().Write(r.out); err != nil {
 			return readError("writing the verdict: %v", err)

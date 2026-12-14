@@ -18,6 +18,9 @@ const (
 	FailurePanic   = "panic"
 	FailurePolicy  = "policy"
 	FailurePayload = "payload"
+	// FailureInternal is an error the decision returned, such as a
+	// verdict that couldn't be encoded: not a panic, so it's named apart.
+	FailureInternal = "internal"
 )
 
 // HookDoc is the niwa.gate/v1 document niwa gate hook prints: one line, the

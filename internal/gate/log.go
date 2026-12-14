@@ -87,8 +87,10 @@ func AppendLog(path string, e LogEntry) {
 	_ = f.Close()
 }
 
-// encodeLogLine renders e as one newline-terminated line under MaxLogLine,
-// dropping the operations and then shortening the reason if it must.
+// encodeLogLine renders e as one newline-terminated line under MaxLogLine.
+// A line too long drops its operations, then blanks its rule and reason;
+// one still too long, or one that can't be encoded, gives nil and is not
+// logged.
 func encodeLogLine(e LogEntry) []byte {
 	t := e.Time
 	if t.IsZero() {

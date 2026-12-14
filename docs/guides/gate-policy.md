@@ -153,8 +153,8 @@ and the like are unresolved operations, covered by the unresolved rule.
 
 ### Protected paths
 
-A write to the gate's own surface is `gate-write`, denied to every session
-without a binding. The surface is matched by pattern, so no repo, worktree or
+A write to the gate's own surface is `gate-write`, denied to every session,
+bound or not, with no binding read. The surface is matched by pattern, so no repo, worktree or
 instance is missed:
 
 - any `.claude/settings*.json` and anything under a `.claude/hooks/`,
@@ -206,7 +206,7 @@ niwa binds the session to its dispatch only when an operation needs it.
 | `verdict` | `none`, `ask` or `deny` |
 | `reason` | Built only from niwa's own vocabularies (operation and authority names, the matched entry), never from the command's text; at most 300 bytes |
 | `operations` | The operation kinds found, sorted |
-| `failure` | Present only on a failure document: `timeout`, `panic`, `policy` or `payload` |
+| `failure` | Present only on a failure document: `timeout`, `panic`, `internal`, `policy` or `payload` |
 
 `none` adds no restriction: Claude Code's own permissions decide. The hook
 script should never answer allow for it; printing nothing leaves Claude Code
@@ -341,7 +341,8 @@ why:
 | `failure` | Cause |
 |---|---|
 | `timeout` | The decision ran past the 1.5 s watchdog (a stalled read, a slow disk) |
-| `panic` | An internal error; stderr gets a fixed line, never the panic's text |
+| `panic` | The decision panicked; stderr gets a fixed line, never the panic's text |
+| `internal` | The decision returned an error, such as a verdict it couldn't encode |
 | `policy` | The `[gate]` policy can't load and the call could be gated |
 | `payload` | The payload is over 1 MiB, isn't a JSON object, has no `tool_name`, or its `tool_input` isn't an object |
 

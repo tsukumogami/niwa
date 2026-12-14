@@ -290,6 +290,10 @@ func Decide(in Input, p Policy, bind func() (Binding, error), mode Mode) Verdict
 			if it.sev != sevAsk {
 				continue
 			}
+			// Order matters: under explain (ModeUnknown) an ask whose
+			// launch mode would let it stand is only flagged; every
+			// other ModeUnknown ask, and any ask in a mode that
+			// doesn't prompt, becomes deny.
 			switch {
 			case mode == ModeUnknown && recorded:
 				out.AskNeedsPromptingMode = true

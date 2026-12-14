@@ -61,6 +61,8 @@ func authorityCell(a authority.Authority, k shellops.Kind, b Binding, s session,
 	case authority.Person.String():
 		return cellPerson[col], settledReason(b.Level, a, authority.Person.String())
 	case authority.Session.String():
+		// The session decides: the author-exclusion switch below picks
+		// the cell.
 	default:
 		return sevDeny, noPointReason(b.Level, a)
 	}
