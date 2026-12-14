@@ -12,6 +12,8 @@ import (
 	"sync"
 
 	"github.com/cucumber/godog"
+
+	"github.com/tsukumogami/niwa/internal/watch"
 )
 
 // Steps for the watch document source: a fake forge that answers the calls a
@@ -43,6 +45,9 @@ func registerWatchDocumentSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the workspace has no document state$`, theWorkspaceHasNoDocumentState)
 	ctx.Step(`^(\d+) document sessions? (?:was|were) staged$`, documentSessionsWereStaged)
 	ctx.Step(`^the fake document forge received no document requests$`, theFakeDocumentForgeReceivedNoDocumentRequests)
+	ctx.Step(`^stand-ins for the OS sandbox and a koto in the document session range are on PATH$`, standInsForTheSandboxAndKotoAreOnPath)
+	ctx.Step(`^a live staged review session for "([^"]*)" holds a place$`, aLiveStagedReviewSessionHoldsAPlace)
+	ctx.Step(`^the staged review session for "([^"]*)" has ended$`, theStagedReviewSessionHasEnded)
 	ctx.After(func(ctx context.Context, _ *godog.Scenario, err error) (context.Context, error) {
 		s := getState(ctx)
 		docForgesMu.Lock()
@@ -293,4 +298,93 @@ func theFakeDocumentForgeReceivedNoDocumentRequests(ctx context.Context) error {
 		return fmt.Errorf("the forge got %d GraphQL and %d tip requests, want none", f.graphql, f.headReqs)
 	}
 	return nil
+}
+
+// standInsForTheSandboxAndKotoAreOnPath puts a bwrap and a socat that
+// succeed, and a koto that reports a version in the document session range,
+// in the scenario's fake-binary directory, so a watch_sandbox = "required"
+// pass gets past its capability probe and stages documents with no real OS
+// sandbox. Nothing the fake claude runs uses them. The fake claude must be
+// installed first: its directory is the one on PATH.
+func standInsForTheSandboxAndKotoAreOnPath(ctx context.Context) error {
+	s := getState(ctx)
+	if s == nil || s.pathPrefix == "" {
+		return fmt.Errorf("a fake claude must be installed first")
+	}
+	scripts := map[string]string{
+		"bwrap": "#!/bin/sh\nexit 0\n",
+		"socat": "#!/bin/sh\nexit 0\n",
+		"koto": `#!/bin/sh
+if [ "$1" = version ] && [ "$2" = --json ]; then
+  printf '{"version":"0.49.0","commit":"stub","built_at":"stub"}\n'
+  exit 0
+fi
+if [ "$1" = version ]; then
+  printf 'koto 0.49.0 (stub)\n'
+  exit 0
+fi
+echo "koto: stubbed by the functional suite" >&2
+exit 3
+`,
+	}
+	for name, body := range scripts {
+		if err := os.WriteFile(filepath.Join(s.pathPrefix, name), []byte(body), 0o755); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// stagedReviewHandle is the handle a planted review for owner/repo#n takes.
+func stagedReviewHandle(ref string) (handle string, owner, repo string, n int, err error) {
+	owner, rest, ok := strings.Cut(ref, "/")
+	if !ok {
+		return "", "", "", 0, fmt.Errorf("%q isn't owner/repo#n", ref)
+	}
+	repo, num, ok := strings.Cut(rest, "#")
+	if !ok {
+		return "", "", "", 0, fmt.Errorf("%q isn't owner/repo#n", ref)
+	}
+	if _, err := fmt.Sscanf(num, "%d", &n); err != nil {
+		return "", "", "", 0, fmt.Errorf("%q isn't owner/repo#n", ref)
+	}
+	return fmt.Sprintf("watch_%s_%s_%d", owner, repo, n), owner, repo, n, nil
+}
+
+// aLiveStagedReviewSessionHoldsAPlace plants a staged review record for ref
+// whose instance has a running Claude Code job, as a review an earlier pass
+// staged and the developer hasn't dismissed. It counts toward
+// watch_max_staged on every pass until it ends.
+func aLiveStagedReviewSessionHoldsAPlace(ctx context.Context, ref string) error {
+	s := getState(ctx)
+	handle, owner, repo, n, err := stagedReviewHandle(ref)
+	if err != nil {
+		return err
+	}
+	inst := filepath.Join(s.workspaceRoot, "ws+"+handle)
+	if err := os.MkdirAll(inst, 0o755); err != nil {
+		return err
+	}
+	rec := watch.StagedRecord{Handle: handle, Owner: owner, Repo: repo, Number: n, InstancePath: inst, Launched: true}
+	if err := watch.SaveStagedRecord(s.workspaceRoot, rec); err != nil {
+		return err
+	}
+	jobDir := filepath.Join(s.homeDir, ".claude", "jobs", "plant"+fmt.Sprint(n))
+	if err := os.MkdirAll(jobDir, 0o755); err != nil {
+		return err
+	}
+	state := fmt.Sprintf(`{"sessionId":"00000000-0000-4000-8000-%012d","template":"bg","state":"running","cwd":%q}`+"\n", n, inst)
+	return os.WriteFile(filepath.Join(jobDir, "state.json"), []byte(state), 0o644)
+}
+
+// theStagedReviewSessionHasEnded marks the planted review's job done, as
+// dismissing the session does, so the next pass reads it as gone.
+func theStagedReviewSessionHasEnded(ctx context.Context, ref string) error {
+	s := getState(ctx)
+	_, _, _, n, err := stagedReviewHandle(ref)
+	if err != nil {
+		return err
+	}
+	state := fmt.Sprintf(`{"sessionId":"00000000-0000-4000-8000-%012d","template":"bg","state":"done","cwd":""}`+"\n", n)
+	return os.WriteFile(filepath.Join(s.homeDir, ".claude", "jobs", "plant"+fmt.Sprint(n), "state.json"), []byte(state), 0o644)
 }

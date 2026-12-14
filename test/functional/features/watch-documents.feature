@@ -85,6 +85,56 @@ Feature: niwa watch stages a session for a newly accepted BRIEF
     And 0 document sessions were staged
     And the document state records "docs/briefs/BRIEF-alpha.md" as "pending"
 
+  # The one scenario that stages a document runs with watch_sandbox =
+  # "required" and stand-ins that pass the capability probe: a document
+  # session needs the OS sandbox, and the fake claude runs nothing in it.
+  @critical
+  Scenario: a review that fills the cap defers an accepted document, and the next pass stages it
+    Given stand-ins for the OS sandbox and a koto in the document session range are on PATH
+    And the niwa machine config global table contains:
+      """
+      watch_sandbox = "required"
+      watch_max_staged = 1
+      """
+    And a config repo "ws" exists with body:
+      """
+      [workspace]
+      name = "ws"
+
+      [groups.tools]
+
+      [repos.app]
+      url = "{repo:acme/app}"
+      group = "tools"
+
+      [watch]
+      documents = true
+      """
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    And the output contains "recorded the baseline for acme/app"
+    Given a live staged review session for "acme/app#1" holds a place
+    And the repo "acme/app" has the file "docs/briefs/BRIEF-alpha.md" with:
+      """
+      ---
+      status: Accepted
+      ---
+      # Alpha
+      """
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    And the output contains "niwa watch: documents: deferred acme/app:docs/briefs/BRIEF-alpha.md: the staged-agent cap and the per-pass bound leave no room this pass; left pending for a later pass"
+    And 0 document sessions were staged
+    And the document state records "docs/briefs/BRIEF-alpha.md" as "pending"
+    Given the staged review session for "acme/app#1" has ended
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    And the output contains "niwa watch: staged document session for acme/app:docs/briefs/BRIEF-alpha.md"
+    And 1 document session was staged
+    And the document state records "docs/briefs/BRIEF-alpha.md" as "staged"
+
   @critical
   Scenario: a document whose file name isn't a topic is reported and not staged
     Given a config repo "ws" exists with body:
