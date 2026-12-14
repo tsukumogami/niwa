@@ -118,7 +118,8 @@ credential that can't perform the operation.
   data, whatever they say.
 - **Policy declared once, in niwa's configuration.** The workspace says which
   operations need which authority, or are denied or asked; the hook carries no
-  rule of its own.
+  rule of its own, except today's classification frozen as the fallback it
+  runs only when niwa fails for a session niwa didn't dispatch.
 - **Never more permissive, except where the grant allows or the old reading
   was wrong.** A dispatched session must not gain a route. Measured against
   today's deployed gate, the only verdicts that loosen are a bound session's
@@ -479,8 +480,11 @@ Key assumptions:
 
 #### Chosen: a thin workspace shim that calls `niwa gate hook` on every call and fails closed by session marker
 
-dot-niwa's `gate-online.sh` becomes a bash shim of about 70 lines with no
-rule, no jq program and no text matching. It sets an ERR/EXIT trap, finds
+dot-niwa's `gate-online.sh` becomes a bash shim whose normal path, about 70
+lines, holds no rule, no jq program and no text matching. Beside it the
+shim carries today's classification, the awk scanner and the jq it needs,
+frozen as the failure fallback; that code runs only when niwa fails and the
+session isn't dispatched (below), and never otherwise. It sets an ERR/EXIT trap, finds
 niwa (`NIWA_BIN` when set and absolute, then `command -v niwa` when that
 is absolute), calls only shell builtins and absolute paths itself, and pipes the
 payload to `niwa gate hook -C <directory of $0>`, so the instance comes from
@@ -505,7 +509,17 @@ today's code, given the same payload. The fallback is frozen: it takes no
 fixes and no new patterns, it runs only when niwa can't answer, and it is
 never consulted for a dispatched session, so it isn't the text-pattern gate
 coming back. Its known false positives (the two refused poll loops) recur
-only while niwa is down, as they do today. The shim calls a session dispatched
+only while niwa is down, as they do today. Today's gate makes its own niwa
+call for the grant lookup, which must not spend the hook's limit a second
+time: the shim runs the fallback with niwa made unreachable to it (the
+`NIWA_BIN` it was given cleared and the niwa it found kept off the
+fallback's lookup), so that call fails at once and the scanner takes its
+no-niwa path, the one R14's pinned payloads are checked against; the
+fallback gets whatever remains of the 5 s whole-hook bound, and running out
+gives deny, never ask. Exactly how to hide niwa from the unchanged script
+without hiding the `jq` and other tools on the same `PATH` directory is an
+open implementation point for Phase 5, checked by the R14 payload tests.
+The shim calls a session dispatched
 when `NIWA_DISPATCH_MODE` is non-empty or the instance holds
 `.niwa/authority.json`; the record test catches a dispatched session resumed
 by hand, which loses the variable. That closes dot-niwa#92. niwa applies the
@@ -697,7 +711,8 @@ niwa, and uses either for a `bound` session, plus merge under
 `record-unusable`, which reads `deny`. Every other case (`not-dispatched`,
 a failed lookup, close and release under `record-unusable`, no niwa) keeps
 today's reading under today's hook and reports `confirm` under the shim,
-which holds no rules to read.
+which holds no rules to read (its frozen failure fallback isn't policy and
+isn't read).
 
 #### Alternatives Considered
 
@@ -903,7 +918,7 @@ merge-exec.sh           -> niwa authority check --point merge-pr --session -C <i
   close and release under `record-unusable` (merge there is `deny`), it
   keeps today's reading: the hook-text reading while today's hook is
   installed, and `confirm` once the shim is, since the shim holds no rules
-  to read. With no niwa at all it gives the same: today's reading under
+  to read (its frozen failure fallback isn't policy and isn't read). With no niwa at all it gives the same: today's reading under
   today's hook, `confirm` under the shim.
 
 ### Key Interfaces
