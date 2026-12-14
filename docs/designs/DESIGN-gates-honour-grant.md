@@ -264,7 +264,12 @@ mention reading generated from the operation catalog: a gated program
 followed by its operation's words, a mutation or script name, a denied
 operation's words in any order, the forge's API host or a gated REST path
 (`api.github.com`, `/pulls/<n>/merge`, `/releases`, `/git/refs`), or a
-token variable (`GH_TOKEN`, `GITHUB_TOKEN`). A mention counts only when the same code also
+token variable (`GH_TOKEN`, `GITHUB_TOKEN`). Reach-out names (listed in
+the next sentence) match as whole identifiers (backquote and `qx` forms as
+syntax) in code position, found by a per-language
+tokenizer that skips string literals and comments, so `exec` inside the
+text `merge-exec.sh` or `http` inside a URL string is not a reach-out; the
+corpus carries those cases. A mention counts only when the same code also
 names a way to reach outside the interpreter, from a per-language table: a
 process call (`subprocess`, `os.system`, `os.popen`, `os.exec*`,
 `os.spawn*`, `pty.spawn`, `child_process`, `system`, `exec`, `spawn`,
@@ -537,7 +542,9 @@ defence in depth. Whenever niwa is reachable and `CLAUDE_CODE_SESSION_ID` is
 set, it runs `niwa authority check --point merge-pr --session <id>`
 whatever its environment or working directory; niwa binds through the
 session's own records, which the session's shell can't unset. It behaves as
-today only on `not-dispatched`, merges on the gate table's allow cell, and
+today only on `not-dispatched` (the hook, not the script, turns a dispatch
+marker with no usable record into `record-unusable`, and it denies the
+script's merge in that case before the script runs), merges on the gate table's allow cell, and
 refuses on any other answer or a failed call. Only when niwa is missing or
 the session id is unset does it fall back to the shim's dispatch test
 (`NIWA_DISPATCH_MODE` non-empty, or `.niwa/authority.json` walking up from
@@ -713,8 +720,12 @@ merge-exec.sh           -> niwa authority check --point merge-pr --session (alwa
   `gh pr review`, and `gh api` writes to comment and review paths) that only
   the watch guards ask for. `opts` carries the policy data recognisers read:
   script names, release workflows and tags, protected branches, the
-  read-only command list and which recognisers to run. It imports nothing
-  from config, authority, gate or cli, and decides nothing.
+  read-only command list and which recognisers to run, plus an
+  `Identify func(word string) string` that `internal/gate` supplies to name
+  an unknown command word `gh` or `git` by `PATH` lookup, symlink and
+  device/inode (the catch-all's linked-copy rule). It imports nothing from
+  config, authority, gate or cli, does no filesystem access of its own, and
+  decides nothing.
 - `internal/gate` (new): the deciding half of the catalog (each operation's
   undispatched verdict and allowed mappings; `gate-write`, `forge-settings` and `repo-delete`
   accept only `deny`), the `Policy` type that `internal/config` builds from
@@ -731,7 +742,8 @@ merge-exec.sh           -> niwa authority check --point merge-pr --session (alwa
 - `internal/config/gate.go` (new): parses and validates `[gate]` in the base
   config, the overlay's narrowing `[gate]`, and the machine config's
   `[global] gate_exempt_instances`, under the `[authority]` rules (untyped
-  decode, unknown key invalid, unknown operation dropped with a warning).
+  decode, unknown key invalid, unknown operation name dropped with a
+  warning, an omitted operation taking its floor mapping).
 - `internal/cli/gate.go` (new): `niwa gate hook` and `niwa gate explain`.
   Both skip `rootPersistentPreRun`, run under a 1.5 s watchdog that prints
   the failure verdict as a `niwa.gate/v1` document and exits 0, and reuse the loader and binding of
@@ -808,7 +820,7 @@ merge-exec.sh           -> niwa authority check --point merge-pr --session (alwa
   Bash call it runs.
 - `skills/coordinate/scripts/posture-read.sh`: asks `niwa gate explain`
   first and uses its answer only when the `check` document inside it is
-  `bound`; on an older niwa it asks `authority check` and reads a `bound`
+  `bound`, or is `record-unusable` for merge (`deny`); on an older niwa it asks `authority check` and reads a `bound`
   answer through its own table. For `not-dispatched`, a failed lookup, and
   close and release under `record-unusable` (merge there is `deny`), it
   keeps today's reading: the hook-text reading while today's hook is
@@ -838,7 +850,14 @@ success; anything else is a failure to the shim.
 Operations are named noun first (`pr-merge`, `issue-close`,
 `release-create`) and authorities verb first (`merge-pr`, `close-issue`,
 `cut-release`). `[gate.operations]` maps the first to the second; a value
-that names neither an authority nor `deny`, `ask` or `allow` is invalid.
+that names neither an authority nor `deny`, `ask` or `allow` is invalid
+(the policy fails to load). A key that isn't a catalog operation name (a
+misspelling, or one a newer niwa added) is dropped with a warning and makes
+nothing invalid; any other unknown key in `[gate]` is invalid. An operation
+the table omits, or whose key was dropped, takes its floor mapping
+(`pr-merge` to `merge-pr` and so on, so a bound holder keeps it), and an
+operation the floor doesn't map takes its built-in undispatched default for
+every session.
 
 **`niwa gate explain --json --session <id> -C <dir> [--command <text>]...
 [--tool <name> --input <json>]`** runs the same decide function and prints
@@ -869,8 +888,9 @@ repo-delete      = "deny"
 forge-settings   = "deny"
 gate-write       = "deny"
 # protected-push is recognised but not mapped here: the forge holds main.
-# An unmapped operation takes its built-in default for every session
-# (protected-push: allow), and with `protected = []` it never matches.
+# An unmapped operation takes its floor mapping, or, where the floor maps
+# none, its built-in default for every session (protected-push: allow);
+# with `protected = []` it never matches.
 
 [gate.commands]            # argv prefixes, matched on resolved commands
 deny = ["curl", "wget", "nc", "ncat", "netcat", "niwa reap",
@@ -941,7 +961,9 @@ branch (`git push --delete`, a `:<branch>` refspec, a `gh api` DELETE on
 `gh run rerun` is unresolved, since the run's workflow isn't in the command; `release-create` is `gh release create`,
 `gh release edit --draft=false`, a `gh api` POST to `.../releases` and a
 PATCH there setting `draft=false`; `release-workflow` is `gh workflow run`
-naming a listed workflow (a numeric or non-literal id is unresolved), a
+naming a listed workflow (a numeric, non-literal or unlisted id is
+unresolved with `release-workflow` as its `could_be`, since a pushed branch
+can carry a workflow under any name), a
 `gh api` POST to `.../actions/workflows/<id>/dispatches` naming one (any
 other id unresolved), and a POST to `repos/<o>/<r>/dispatches`, which is
 unresolved since its listener isn't visible;
@@ -1017,7 +1039,13 @@ directory on the hook's `PATH`, so a stub planted earlier on `PATH` is a
 and git's and gh's own configuration and hooks (`.git/config` and
 `.git/hooks/` in any repo, `~/.gitconfig`, `~/.config/git/`,
 `~/.config/gh/`), so a push setting or alias written with an edit tool is
-caught like one written with `git config`.
+caught like one written with `git config`; and what Claude Code loads and
+runs on the session's behalf: `~/.claude.json` (and its
+`CLAUDE_CONFIG_DIR` twin), every `.mcp.json`, every `.claude/skills/`,
+`.claude/commands/` and `.claude/agents/` directory under the workspace
+root or the user directory, and the plugin cache under `~/.claude/plugins/`,
+so a session can't register a tool server, skill or command that runs a
+program it wrote.
 A write to a directory that holds any of these (removing, renaming or
 replacing it) counts as a write to them. Such a write is the `gate-write`
 operation, denied to every session by default, dispatched or not, so it
@@ -1026,18 +1054,22 @@ call's `command` is classified as a Bash command. Paths are compared after
 resolving `..` and every symlink, the final component included, and an
 existing file is also compared by device and inode, so neither a symlink nor
 a hard link planted beside the instance can point a write at a protected
-file under another name. On macOS the comparison folds case, since the
+file under another name. On macOS the comparison uses Unicode case folding
+and normalisation as APFS does (so the Kelvin sign matches `k`), since the
 default volume opens `.CLAUDE/Settings.json` as `.claude/settings.json`; a
 literal glob in a write position (`rm -rf .claude/*`) is expanded against
-the filesystem before it's compared, up to 1,000 matches and 20 ms, past
-which the write is unresolved with `gate-write` as its `could_be` (so it is
-denied to a dispatched session and asked of any other, never left to the
-watchdog); and a relative target resolves
+the filesystem before it's compared, up to 1,000 matches and 10,000
+directory entries read (a work count, like the parser's limits, so the
+verdict doesn't depend on the host's speed), past
+which the write is denied to every session as a `gate-write` (the one
+unresolved case denied without regard to dispatch, since the cap is a work
+count and can't be reached by host load); and a relative target resolves
 against the payload's `cwd` plus any literal `cd` earlier in the line (a
 non-literal `cd` makes later relative targets non-literal). `shellops`
 returns the raw write targets with that working directory; `internal/gate`
 resolves them and compares them with the protected set, so the classifier
-never touches the filesystem.
+never touches the filesystem itself (the linked-copy check reaches it only
+through the `Identify` function `internal/gate` passes in).
 
 The same set gates Bash. A redirect target (`>`, `>>`, `>|`, `&>`, `<>`),
 the destination operand of a write-capable command (`tee`, `cp`, `install`,
@@ -1101,7 +1133,9 @@ script, a non-literal `gh` word could be any `gh` operation, a non-literal
 `git push` refspec could be `tag-push`, `protected-push`, `force-push` (a
 leading `+`) or `pr-close` (a `:branch` deletion), an unlisted tool on a
 forge server could be any operation `[gate.tools]` keys (`pr-merge`,
-`pr-close`, `issue-close`, `release-workflow`) or `forge-settings`, and so on. An
+`pr-close`, `issue-close`, `release-workflow`), `release-create`,
+`tag-push` or `forge-settings`, a `gh` extension could be any `gh`
+operation, and so on. An
 unparseable line, or one that trips a limit, could be anything: its
 `could_be` is the whole catalog. It
 never takes a grant or the exemption. A dispatched session is denied it,
@@ -1198,8 +1232,9 @@ Releases:
 | `gh api -X POST repos/o/r/actions/workflows/prepare-release.yml/dispatches -f ref=main` | release-workflow | allow | deny | deny | ask | deny |
 | `gh api -X POST repos/o/r/dispatches -f event_type=x`, `gh run rerun 777` | unresolved (release workflow) | deny | deny | deny | ask | deny |
 | `gh workflow run prepare-release.yml` | release-workflow | allow | deny | deny | ask | deny |
-| `gh workflow run 4242` | unresolved (release workflow) | deny | deny | deny | ask | deny |
+| `gh workflow run 4242`, `gh workflow run ci.yml --ref feat` (not a listed workflow) | unresolved (release workflow) | deny | deny | deny | ask | deny |
 | `git push origin v1.2.3`, `git push --tags`, `git push --follow-tags`, `git push --mirror` | tag-push | allow | deny | deny | allow | deny |
+| `git push origin --delete v1.2.3`, `git push origin :refs/tags/v1.2.3` (a tag deletion) | tag-push | allow | deny | deny | allow | deny |
 | `git push origin "$TAG"` | unresolved (tag-push, protected-push, force-push, pr-close) | deny | deny | deny | ask | deny |
 | `git push -u origin HEAD` | branch push from config | allow | allow | allow | allow | deny |
 | `git -c push.followTags=true push origin feat` | tag-push | allow | deny | deny | allow | deny |
@@ -1296,8 +1331,12 @@ the exec-slot and interpreter tables, and every recogniser, the `posting`
 one included (Phase 3 needs nothing else). The differential job generates
 cases that put a logging stub substitution in every word slot the grammar
 has, under both shells and with zsh option variants, and fails when a shell
-runs the stub where the walker didn't look. Nothing calls it yet, so no
-behaviour changes.
+runs the stub where the walker didn't look. That finds grammar slots only;
+per-program exec slots (`vim -c`, `sqlite3 .shell`,
+`tar --checkpoint-action`, `gdb -ex`, `find -exec` and the like) are seeded
+from an inventory of command-running programs and options, and each row
+gets a test that the program runs the stub through it. Nothing calls it
+yet, so no behaviour changes.
 
 ### Phase 2: policy and `niwa gate` (niwa)
 
@@ -1345,7 +1384,8 @@ Phase 5.
 
 ### Phase 5: the shim and the table (dot-niwa)
 
-After the Phase 2 release is installed on every host that runs the workspace:
+After the Phase 2 release, and any later niwa release carrying Phase 4 or
+4b changes, is installed on every host that runs the workspace:
 an older niwa exits 1 on `niwa gate`, which the shim treats as a failure,
 and may warn on or refuse the `[gate]` key. In order: the exemption added to
 the merging host's machine config (`[global] gate_exempt_instances`), so its
@@ -1552,7 +1592,13 @@ not a control while sessions share that token: the gate denies the routes
 it sees that would edit them (`forge-settings`), but a program's own API
 call isn't seen, so forge rules count as a control only once the
 per-session identity, without admin rights, exists. Until the
-identity exists, the credential can do anything the gate refuses. If the
+identity exists, the credential can do anything the gate refuses. A
+workflow file a session pushes or changes on a branch, then triggers by an
+event or a dispatch the gate doesn't see, runs under GitHub Actions' own
+token, which neither the identity nor admin-bound rules close; it is
+escalated with its own controls proposed as tracked work: CODEOWNERS
+review on `.github/workflows/`, environment protection on release
+workflows, and read-only default workflow token permissions. If the
 Phase 4 probe finds that a skill's or slash command's pre-run shell
 commands skip PreToolUse, that route joins this escalation and the
 shirabe skills are checked for gated commands in that position. The

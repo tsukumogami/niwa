@@ -460,8 +460,10 @@ gate adds no restriction and Claude Code's own permissions decide.
   denies a write to the gate's own files (any hook or settings document
   under the workspace or Claude Code's user directory, the dispatch record,
   niwa's configuration and state, the niwa binary and any file named `niwa`
-  in a `PATH` directory, the shell's startup files, and git's and gh's own
-  configuration and hooks). On macOS names compare with case folded. A Bash redirect or a
+  in a `PATH` directory, the shell's startup files, git's and gh's own
+  configuration and hooks, and what Claude Code loads on the session's
+  behalf: its user config, `.mcp.json`, skill, command and agent
+  directories, and the plugin cache). On macOS names compare with case folded. A Bash redirect or a
   listed write-capable command whose literal target is one of those files,
   or a directory holding one, is denied the same way. Every such write is
   denied to every session, dispatched or not, with paths
@@ -476,7 +478,7 @@ gate adds no restriction and Claude Code's own permissions decide.
   `NIWA_BIN`) and Claude Code reports the session in
   `CLAUDE_CODE_SESSION_ID`. It behaves as today on `not-dispatched`, merges
   when the answer is `bound` with `merge-pr` held, decider `session` and
-  author exclusion `off`, and refuses on any other answer. When niwa is
+  author exclusion `off`, and refuses on any other answer or a failed call. When niwa is
   missing or `CLAUDE_CODE_SESSION_ID` is unset, it refuses if the session is
   dispatched (`NIWA_DISPATCH_MODE` non-empty, or the instance's
   `.niwa/authority.json` present) and behaves as today otherwise, so
