@@ -54,8 +54,8 @@ stops it with nothing removed, and an entry Claude Code keeps for any reason
 stops it with nothing removed.
 
 No run, failed or interrupted, leaves a worktree somewhere the person can't
-find. A failure names where each moved worktree is, and the next cleanup run
-puts it back.
+find. A failure names where each moved worktree is, or the journal that
+records it, and the next cleanup run puts it back.
 
 ## User Stories
 
@@ -76,129 +76,175 @@ puts it back.
 
 ## Requirements
 
+Terms used below. The *short id* is the session id cleanup already passes to
+`claude rm` (the one the session record holds). The *checks* are the ones
+cleanup runs today before removing anything, in this order: the workspace's
+before-removal gate, a process listing, the unpushed-work scan, the linked
+worktrees' recheck, a second process listing, and the job-directory vet. The
+*instance lock* is the lock cleanup already takes on the instance before it
+reads the agent entry. A *pair* is one worktree's original path and the path
+it is moved to.
+
 ### Functional
 
-- **R1. Checks first, unchanged.** cleanup runs every check it runs today, in
-  the same order and with the same refusals: the before-removal gate, the
-  first process listing, the unpushed-work scan, the worktree recheck, the
-  second process listing and the job-directory vet. Nothing is moved or
-  removed until all of them pass.
-- **R2. Worktrees set aside for claude rm.** When the agent entry is to be
-  removed and the instance is on disk, cleanup moves each linked worktree it
-  would remove to a new name in the same parent directory after every check
-  has passed and before it runs `claude rm`. Worktrees cleanup isn't going to
-  remove itself (those it leaves to go with the instance directory) are not
-  moved.
-- **R3. Names never collide.** The name a worktree is moved to is one no file
-  or directory has at the moment of the move, and the move never replaces an
-  existing entry. A move that would replace one is not made.
+- **R1. Checks first, unchanged.** cleanup runs every check, in the same
+  order and with the same refusals as today. No worktree is moved aside and
+  nothing is removed until all of them pass. The only move that happens
+  earlier is recovery of a previous run's moves (R10).
+- **R2. When worktrees are moved.** cleanup moves worktrees aside only when
+  it is going to run `claude rm` (the agent entry isn't already gone or not
+  applicable) and the instance directory exists. Otherwise no worktree is
+  moved and no journal is written. It moves each linked worktree it will
+  remove itself; a worktree it leaves to go with the instance directory (one
+  niwa won't remove on its own, or whose status couldn't be read) stays where
+  it is.
+- **R3. Names never collide.** Each worktree moves within its own parent
+  directory. The first name tried is `<original name>.cleanup-aside`; while
+  that name is taken by a file, directory or symlink, cleanup tries
+  `<original name>.cleanup-aside-2`, `-3`, and so on. A move never replaces an
+  existing entry: if the chosen name is taken at the moment of the move, the
+  move isn't made and the next name is tried.
 - **R4. Journal before the first move.** Before moving any worktree, cleanup
-  writes a journal file in the instance's `.niwa` directory that lists every
-  original path and the name it is about to be moved to. The journal is
-  complete on disk before the first move.
-- **R5. Always put back.** After `claude rm` returns, however it returned
-  (entry removed, entry kept, an error, or its time limit reached), cleanup
-  moves every worktree back to its original path. It tries every pair even
-  when an earlier one fails, and the move back doesn't depend on a context
-  that may already have ended. Once every pair is back, cleanup removes the
-  journal.
-- **R6. Entry removed: removal goes on.** When `claude rm` removed the entry
-  and every worktree is back, removal carries on as today: the linked
-  worktrees, then the instance directory, then the session record, with the
-  same outcomes and refusals as today.
-- **R7. Entry kept: refuse with nothing removed.** When `claude rm` didn't
-  remove the entry (it kept it, failed, or ran out of time) and every
-  worktree is back, cleanup refuses `cleanup-incomplete` with the agent entry
-  `failed` and the instance and session record `not-attempted`. Its message
-  says the worktrees are back in place and names the way out: run `claude rm
-  <short id>` by hand to see why it kept the entry, settle that, then run
-  `niwa cleanup` again.
-- **R8. A worktree that can't be put back.** When any worktree can't be moved
-  back, cleanup refuses `cleanup-incomplete` and removes nothing more, whatever
-  `claude rm` did. The message names, for each worktree not back, the path it
-  is at now and its original path. The journal stays.
-- **R9. Recovery on the next run.** When cleanup starts on an instance whose
-  `.niwa` directory holds a journal, it moves back every listed worktree whose
-  original path is free and whose moved-aside path exists, while holding the
-  instance lock and before any check in R1. When every pair is back, it removes
-  the journal and goes on with a normal run. When any pair can't be put back
-  (its original path is taken or its moved-aside path is missing), cleanup
-  refuses `cleanup-incomplete` with nothing removed, keeps the journal, and
-  names both paths of each such pair.
-- **R10. Only listed paths.** Recovery acts only on journal entries whose two
-  paths both lie in the same parent directory inside that instance. An entry
-  naming any other path is not acted on, and cleanup refuses with nothing
-  removed, naming the journal.
+  writes a journal file in the instance's `.niwa` directory listing every
+  pair. The journal is complete and flushed to disk before the first move.
+- **R5. Failure before `claude rm`.** If the journal can't be written,
+  cleanup moves nothing, doesn't run `claude rm`, and refuses
+  `cleanup-incomplete` with nothing removed. If any move aside fails, cleanup
+  doesn't run `claude rm`, puts back every worktree it already moved (R6),
+  and refuses `cleanup-incomplete` with nothing removed.
+- **R6. Always put back.** After `claude rm` returns, however it returned
+  (entry removed, entry kept, an error, or niwa's time limit on it reached,
+  60 seconds today), cleanup moves every worktree back to its original path,
+  including when the time limit or a cancelled run context ended the call. It
+  tries every pair even when an earlier one fails. Once every pair is back,
+  it removes the journal; if the journal can't be removed, cleanup refuses
+  `cleanup-incomplete` with nothing further removed and names the journal's
+  path.
+- **R7. Entry removed: removal goes on.** When `claude rm` exited
+  successfully and every worktree is back, removal carries on as today: the
+  linked worktrees, then the instance directory, then the session record,
+  with the same outcomes and refusals as today.
+- **R8. Entry kept: refuse with nothing removed.** When `claude rm` didn't
+  exit successfully (it kept the entry, failed, or hit the time limit) and
+  every worktree is back, cleanup refuses `cleanup-incomplete` with the agent
+  entry `failed` and the instance and session record `not-attempted`. The
+  detail text says the worktrees are back in place and names the way out:
+  run `claude rm <short id>` by hand to see why it kept the entry, settle
+  that, then run `niwa cleanup` again.
+- **R9. A worktree that can't be put back.** When any worktree can't be
+  moved back, cleanup refuses `cleanup-incomplete` and removes nothing more.
+  The agent entry is `removed` if `claude rm` exited successfully and
+  `failed` otherwise; the instance is `failed` when the entry was removed and
+  `not-attempted` otherwise; the session record is `not-attempted`. The
+  detail text names, for each worktree not back, the path it is at now and
+  its original path. The journal stays, listing the pairs not back.
+- **R10. Recovery on the next run.** When cleanup starts on an instance whose
+  `.niwa` directory holds a journal, it handles each pair while holding the
+  instance lock and before any check:
+  - moved-aside path exists, original path free: move it back;
+  - original path exists, moved-aside path absent: already back, nothing to
+    do;
+  - both exist: the original path is taken, so the pair can't be put back;
+  - neither exists: the worktree is missing, so the pair can't be put back.
+  When every pair is back, cleanup removes the journal and goes on with a
+  normal run. When any pair can't be put back, cleanup still moves back the
+  pairs it can, rewrites the journal to list only the pairs not back, and
+  refuses `cleanup-incomplete` with nothing removed and `claude rm` not run.
+  The detail text names both paths of each pair not back and says to clear
+  the original path or find the worktree, then run `niwa cleanup` again.
+- **R11. Only safe journals are acted on.** A journal that can't be parsed,
+  or holds a pair whose two paths don't share one parent directory under the
+  instance directory, or whose path goes through a symlink, is not acted on:
+  cleanup moves nothing, refuses `cleanup-incomplete` with nothing removed,
+  and names the journal's path.
 
 ### Non-functional
 
-- **R11. Public behaviour only changes where stated.** The success output of
-  `niwa cleanup` (human lines and the `--json` document) is unchanged. The
-  refusal document gains no new members; moved paths appear in the refusal's
-  detail text.
-- **R12. Docs match.** The command's help text and the program-results guide's
-  description of cleanup's order and outcomes describe the new behaviour.
-- **R13. Tested against a stand-in for Claude Code.** The tests fake `claude
+- **R12. Output changes only where stated.** The success output of `niwa
+  cleanup` (human lines and the `--json` document) is unchanged. The refusal
+  document gains no new members; paths appear in its detail text.
+- **R13. Docs match.** `niwa cleanup --help` and the program-results guide's
+  account of cleanup's order and outcomes cover moving worktrees aside for
+  `claude rm`, putting them back, and the recovery a rerun makes.
+- **R14. Tested against a stand-in for Claude Code.** The tests fake `claude
   rm` with Claude Code's measured rule: it keeps a session while that
   session's worktree path exists, removes the entry once the path is gone,
-  and never touches the moved-aside directory.
+  and doesn't touch the moved-aside directory.
 
 ## Acceptance Criteria
 
+Unless a criterion says otherwise, "the fake" is a `claude rm` stand-in that
+fails (keeps the entry) while the worker's original worktree path exists and
+succeeds once it is gone.
+
 - [ ] With a finished worker whose clean, pushed linked worktree is at
-      `<instance>/.niwa/worktrees/<repo>-<id>`, and a fake `claude rm` that
-      fails (keeps the entry) whenever that path exists and succeeds
-      otherwise, `niwa cleanup <worker>` succeeds and reports the agent entry,
-      the instance and the session record removed; the instance directory no
-      longer exists.
-- [ ] The test in the previous criterion fails on the base commit (cleanup
-      refuses `cleanup-incomplete` at the agent entry) and passes with the
-      fix.
-- [ ] With a linked worktree holding an uncommitted change, and separately
-      one holding an unpushed commit, cleanup refuses `unpushed-work`, the
-      fake `claude rm` is never called, and the worktree, the instance
-      directory and the session record all still exist at their original
-      paths.
-- [ ] With a fake `claude rm` that keeps the entry whether or not the
-      worktree exists, cleanup refuses `cleanup-incomplete`; the agent entry
-      is `failed`, the instance and session record are `not-attempted`; the
+      `<instance>/.niwa/worktrees/<repo>-<id>`, `niwa cleanup <worker>`
+      succeeds with the fake and reports the agent entry, the instance and the
+      session record `removed`; the instance directory no longer exists.
+- [ ] The test in the previous criterion is committed, and run against the
+      code before the fix it fails with a `cleanup-incomplete` refusal at the
+      agent entry.
+- [ ] With a linked worktree holding an uncommitted change, and separately one
+      holding an unpushed commit, cleanup refuses `unpushed-work`, the fake is
+      never called, no journal is written, and the worktree, the instance
+      directory and the session record still exist at their original paths.
+- [ ] With a before-removal gate that refuses, cleanup refuses as today, the
+      fake is never called, and no worktree is moved.
+- [ ] Inside the fake: the original worktree path doesn't exist, the path
+      `<original>.cleanup-aside` exists in the same parent directory, and a
+      journal in `<instance>/.niwa/` lists both paths.
+- [ ] With two linked worktrees, inside the fake both original paths are gone
+      and the journal lists both pairs; after a successful run both are
+      removed with the instance.
+- [ ] A worktree cleanup leaves to go with the instance directory is still at
+      its original path inside the fake.
+- [ ] With a fake that always fails, cleanup refuses `cleanup-incomplete`;
+      agent entry `failed`, instance and session record `not-attempted`; the
       worktree is at its original path with its files unchanged; no journal
-      remains; and the detail text contains `claude rm <short id>` and
-      `niwa cleanup`.
-- [ ] With a fake `claude rm` that returns a time-limit error, the outcome is
-      the same as the previous criterion: refusal, worktree back, journal
-      gone.
-- [ ] Inside the fake `claude rm`, the original worktree path does not exist,
-      a journal in `<instance>/.niwa/` lists the original path and the
-      moved-aside path, and the moved-aside path exists in the same parent
-      directory.
-- [ ] When a fake `claude rm` creates a file at the original worktree path (so
-      the move back can't happen), cleanup refuses `cleanup-incomplete`, the
-      instance directory and session record still exist, the moved-aside
-      directory still exists, the journal still exists, and the detail text
-      names both the moved-aside path and the original path.
-- [ ] When a directory already exists at the name cleanup would first choose
-      for the moved-aside worktree, cleanup moves the worktree to a different
-      name and that existing directory's contents are unchanged after the run.
+      remains; the detail text contains "back in place", `claude rm <short
+      id>` and `niwa cleanup`.
+- [ ] With a fake that returns a time-limit error after cancelling the run
+      context, the outcome matches the previous criterion.
+- [ ] With a fake that removes the entry and then creates a file at the
+      original worktree path, cleanup refuses `cleanup-incomplete`; agent
+      entry `removed`, instance `failed`, session record `not-attempted`; the
+      instance directory, the moved-aside directory and the journal still
+      exist; the detail text names the moved-aside path and the original
+      path.
+- [ ] With two worktrees and a fake that blocks only the first one's original
+      path, the second worktree is back at its original path, the journal
+      lists only the first pair, and the detail text names the first pair's
+      two paths.
+- [ ] When the instance's `.niwa` directory can't be written, cleanup refuses
+      `cleanup-incomplete`, the fake is never called, and every worktree is at
+      its original path.
+- [ ] When a file already exists at `<original>.cleanup-aside`, and in a
+      separate case a symlink, the worktree is moved to
+      `<original>.cleanup-aside-2` and the existing entry is unchanged after
+      the run.
 - [ ] With an instance seeded with a journal and a moved-aside worktree whose
-      original path is free, `niwa cleanup <worker>` moves it back, removes
-      the journal, and goes on to succeed when the fake `claude rm` succeeds
-      once the path is gone.
-- [ ] With an instance seeded with a journal whose original path is taken,
-      cleanup refuses `cleanup-incomplete`, the fake `claude rm` is never
-      called, nothing is removed, the journal still exists, and the detail
-      text names both paths.
-- [ ] With an instance seeded with a journal whose moved-aside path is
-      missing, cleanup refuses `cleanup-incomplete` with nothing removed, the
-      journal still exists, and the detail text names both paths.
-- [ ] With a journal entry naming a path outside the instance, cleanup
-      refuses with nothing removed, moves nothing, and the detail text names
-      the journal.
-- [ ] Every existing cleanup test passes unchanged, apart from tests that
-      assert the old wording of the agent-entry refusal.
-- [ ] `niwa cleanup --help` and the program-results guide describe moving the
-      worktrees aside for `claude rm`, putting them back, and the recovery a
-      rerun makes.
+      original path is free, cleanup moves it back, removes the journal and
+      succeeds with the fake.
+- [ ] With a seeded journal and a before-removal gate that refuses, the
+      worktree is back at its original path and the refusal is the gate's.
+- [ ] With a seeded journal whose pair is already back (original exists,
+      moved-aside absent), cleanup removes the journal and succeeds.
+- [ ] With a seeded journal whose original path is taken, and separately one
+      whose two paths are both absent, cleanup refuses `cleanup-incomplete`,
+      the fake is never called, nothing is removed, the journal still exists,
+      and the detail text names both paths.
+- [ ] With a seeded journal that can't be parsed, one with a path outside the
+      instance, one with a path containing `..`, and one whose path goes
+      through a symlink, cleanup refuses `cleanup-incomplete`, moves nothing,
+      and the detail text contains the journal's path.
+- [ ] In every refusal above, the `--json` refusal document carries only the
+      members it carries today.
+- [ ] The existing cleanup tests for successful removals pass with their
+      assertions on output unchanged; the only existing tests whose
+      assertions change are those on the agent-entry refusal's detail text.
+- [ ] `niwa cleanup --help` and the program-results guide each mention moving
+      worktrees aside for `claude rm`, putting them back, and that a rerun
+      puts back worktrees a previous run left moved aside.
 
 ## Out of Scope
 
@@ -210,7 +256,7 @@ puts it back.
 - **`niwa destroy` and the reap path.** They aren't where the failure was
   reported; this PRD covers `niwa cleanup`.
 - **Signal handling during the move window.** An interrupt is recovered by the
-  journal and the next run (R9); catching signals isn't required.
+  journal and the next run (R10); catching signals isn't required.
 - **Releasing niwa with the fix.**
 
 ## Known Limitations
@@ -218,14 +264,14 @@ puts it back.
 - A worktree cleanup leaves to go with the instance directory (one niwa won't
   remove on its own, or whose status can't be read) isn't moved aside (R2).
   When such a worktree is the session's worktree, `claude rm` still keeps the
-  entry and cleanup refuses as in R7, with nothing removed.
+  entry and cleanup refuses as in R8, with nothing removed.
 - Between the move and the move back, git reports the moved worktree as
-  prunable. Nothing in cleanup runs git in that window, and recovery (R9) runs
+  prunable. Nothing in cleanup runs git in that window, and recovery (R10) runs
   before any check, so a rerun never scans or removes a worktree while it is
   moved aside.
 - `claude rm`'s exit status is the only signal of whether it removed the
   entry. A kept entry, an error and a time-out all lead to the same refusal
-  (R7), which is safe because nothing has been removed.
+  (R8), which is safe because nothing has been removed.
 
 ## Decisions and Trade-offs
 
