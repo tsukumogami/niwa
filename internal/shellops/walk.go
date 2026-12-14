@@ -200,7 +200,9 @@ func (c *classifier) chargeCopy(sc *scope) bool {
 }
 
 // grow counts n bytes the walk adds to a word already holding cur bytes
-// (the MaxExpansion comment lists what is charged), and trips the limit
+// (the MaxExpansion comment lists what is charged: resolved references,
+// copied input text, brace alternatives, directory and file paths, the
+// text joined to be parsed again, and alias-chain values), and trips the limit
 // when the word would pass MaxValue or the call's bytes would pass
 // MaxExpansion. It reports whether the bytes may be added.
 func (c *classifier) grow(cur, n int) bool {
@@ -417,9 +419,8 @@ type scope struct {
 }
 
 // setVar records a literal value for name. runTimeVar never gets one: a
-// run-time word is written back as it, so it must always read as unknown,
-// however the line spelled the assignment (niwa_run\<newline>time=1 is
-// one word to the parser, which no search of the text sees).
+// run-time word is written back as it, so it must always read as unknown.
+// lookup enforces that rule; storing nothing here keeps the scope honest.
 func (s *scope) setVar(name, v string) {
 	if name == runTimeVar {
 		s.unsetVar(name)

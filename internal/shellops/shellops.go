@@ -236,16 +236,19 @@ const (
 	MaxOperations = 1000
 	MaxSteps      = 200000
 	// MaxValue caps the bytes one word may hold once its $NAME references
-	// are resolved. MaxSteps counts nodes and the names each new scope
-	// copies (a subshell, pipeline stage, substitution or child process),
-	// not bytes, so without it a few
+	// are resolved. MaxSteps counts nodes (those of text joined and parsed
+	// again to check its run-time words included) and the names each new
+	// scope copies (a subshell, pipeline stage, substitution or child
+	// process), not bytes, so without it a few
 	// hundred bytes of v1="$v0$v0" v2="$v1$v1" ... build a value of
 	// gigabytes. MaxExpansion caps the bytes the walk builds over one
 	// Classify call, remote and probed text included: resolved references,
 	// input text copied into a word (literals, quoted strings, extended
 	// glob patterns, here-document bodies), brace alternatives, the
-	// directory strings cd and git -C build, and the paths cleaned to
-	// record and look up the files the line wrote. Without
+	// directory strings cd and git -C build, the paths cleaned to record
+	// and look up the files the line wrote, the text joined with its words
+	// to be parsed again (an alias, env -S, a git alias, ssh), and each
+	// value an alias chain adds to that text. Without
 	// it many references to a value just under MaxValue, or nested loops
 	// that walk a long literal again and again, can do the same. Past
 	// either the walk stops and the line is unresolved with ReasonLimit.

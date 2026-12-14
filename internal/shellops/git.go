@@ -226,9 +226,13 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 		if strings.HasPrefix(al.val, "!") {
 			text = al.val[1:]
 		}
-		joined, ok := c.joinShell(text, args)
+		joined, ok := c.joinShell(text, args, dialectBash)
 		if !ok {
-			return // the budget ran out: the line is unresolved
+			if !c.tripped {
+				// The alias swallowed a run-time word (see joinShell).
+				c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, dsc, ViaExecSlot)
+			}
+			return
 		}
 		c.classifyText(joined, dialectBash, c.child(dsc), depth+1, ViaExecSlot)
 		return

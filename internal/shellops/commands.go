@@ -52,13 +52,10 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		c.execVar(a.Name.Value, v, info, env, depth, via)
 		// The command, and any process it starts, sees the value.
 		env.exported[a.Name.Value] = true
-		if info.literal {
+		// runTimeVar never holds a known value (see setVar).
+		if info.literal && a.Name.Value != runTimeVar {
 			assigns = append(assigns, a.Name.Value+"="+v)
 			env.vars[a.Name.Value] = v
-			if a.Name.Value == runTimeVar {
-				// runTimeVar never holds a known value (see setVar).
-				delete(env.vars, a.Name.Value)
-			}
 		} else {
 			assigns = append(assigns, a.Name.Value+"="+NonLiteral)
 			delete(env.vars, a.Name.Value)
@@ -774,12 +771,14 @@ func taintLookup(s *scope) {
 // alias's value ends in a blank, the shell alias-expands the next word too
 // (alias a='gh pr '; alias view='merge 1'; a view runs gh pr merge 1), so
 // such words join the text unquoted. ok is false when a word in the chain
-// is an alias with an unknown value, or the budget ran out.
+// is an alias with an unknown value, joinShell can't write the words back,
+// or the budget ran out.
 //
-// Each word in the chain adds its alias's value, so the text is built in
-// one buffer and every value is charged before it is added: a chain of
-// one long alias repeated trips the budget instead of copying the text
-// on every word.
+// Each later word in the chain adds its alias's value, so the text is
+// built in one buffer and every added value is charged before it is
+// added: a chain of one long alias repeated trips the budget instead of
+// copying the text on every word. The first alias's value is charged
+// with the rest of the text inside joinShell.
 func (c *classifier) aliasText(al *alias, argv []arg, sc *scope) (string, bool) {
 	var b strings.Builder
 	b.WriteString(al.value)
@@ -805,7 +804,7 @@ func (c *classifier) aliasText(al *alias, argv []arg, sc *scope) (string, bool) 
 		}
 		i++
 	}
-	return c.joinShell(b.String(), argv[i:])
+	return c.joinShell(b.String(), argv[i:], dialectHost)
 }
 
 // patterns returns, per word, the glob pattern of a word whose only
@@ -845,10 +844,14 @@ func words(argv []arg) []string {
 // assigns. A glob word goes out unquoted when it can, so it is still a glob
 // (and a gate rule is still matched by its pattern).
 //
-// The text is a new copy: an upper bound of its size is charged to the
-// expansion budget before it is built, and false (the walk has tripped)
-// means the budget ran out.
-func (c *classifier) joinShell(text string, argv []arg) (string, bool) {
+// Text before the words can swallow an expansion written after it: a #
+// comment, an open quote, a trailing backslash. The joined text is parsed
+// in each grammar d is walked in (see expansionsKept), and when a written
+// expansion isn't read as one, joinShell reports false with the walk not
+// tripped: the caller is unresolved. The text is a new copy: an upper
+// bound of its size is charged to the expansion budget before it is built,
+// and false with the walk tripped means the budget ran out.
+func (c *classifier) joinShell(text string, argv []arg, d dialect) (string, bool) {
 	expansion := `"${` + runTimeVar + `}"`
 	// An upper bound on the text built: each word quoted, every ' in it
 	// written as four bytes, and every run-time part, or the whole word,
@@ -864,6 +867,11 @@ func (c *classifier) joinShell(text string, argv []arg) (string, bool) {
 	var b strings.Builder
 	b.Grow(n)
 	b.WriteString(text)
+	var at []int // where each written expansion's $ is
+	write := func() {
+		at = append(at, b.Len()+1)
+		b.WriteString(expansion)
+	}
 	for _, a := range argv {
 		b.WriteByte(' ')
 		switch {
@@ -874,11 +882,11 @@ func (c *classifier) joinShell(text string, argv []arg) (string, bool) {
 		case !strings.Contains(a.val, NonLiteral):
 			// A glob word that holds a character the parser would read
 			// as syntax: it can't be written back as the same pattern.
-			b.WriteString(expansion)
+			write()
 		default:
 			for i, piece := range strings.Split(a.val, NonLiteral) {
 				if i > 0 {
-					b.WriteString(expansion)
+					write()
 				}
 				if piece != "" {
 					b.WriteString(quoteWord(piece))
@@ -886,14 +894,20 @@ func (c *classifier) joinShell(text string, argv []arg) (string, bool) {
 			}
 		}
 	}
-	return b.String(), true
+	out := b.String()
+	if !c.expansionsKept(out, at, d) {
+		return "", false
+	}
+	return out, true
 }
 
 // remoteText joins the words ssh sends, unquoted as ssh joins them, for
 // the remote shell to parse. A run-time part goes out as an unquoted
 // expansion of runTimeVar (see joinShell): its value is spliced into the
-// text, so it may be any number of words. The output's size is charged
-// before it is built; false means the budget ran out, as for joinShell.
+// text, so it may be any number of words. The words are the line's own
+// text, so a literal one can swallow an expansion after it (a #, a quote
+// the word holds); remoteText then reports false as joinShell does. The
+// output's size is charged before it is built.
 func (c *classifier) remoteText(cmd []arg) (string, bool) {
 	expansion := "${" + runTimeVar + "}"
 	n := 0
@@ -903,14 +917,116 @@ func (c *classifier) remoteText(cmd []arg) (string, bool) {
 	if !c.grow(0, n) {
 		return "", false
 	}
-	parts := make([]string, len(cmd))
+	var b strings.Builder
+	b.Grow(n)
+	var at []int
 	for i, a := range cmd {
-		parts[i] = a.val
-		if !a.literal {
-			parts[i] = strings.ReplaceAll(a.val, NonLiteral, expansion)
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		if a.literal {
+			b.WriteString(a.val)
+			continue
+		}
+		for k, piece := range strings.Split(a.val, NonLiteral) {
+			if k > 0 {
+				at = append(at, b.Len())
+				b.WriteString(expansion)
+			}
+			b.WriteString(piece)
 		}
 	}
-	return strings.Join(parts, " "), true
+	out := b.String()
+	if !c.expansionsKept(out, at, dialectBash) {
+		return "", false
+	}
+	return out, true
+}
+
+// expansionsKept reports whether every expansion of runTimeVar written at
+// the offsets in at (each its $) is read as a parameter expansion of that
+// name in every grammar the text is walked in for d. A grammar that can't
+// parse the text is skipped: classifyText makes that unresolved itself.
+// Each node visited is charged to the step budget; a tripped walk reports
+// false.
+func (c *classifier) expansionsKept(text string, at []int, d dialect) bool {
+	if len(at) == 0 {
+		return true
+	}
+	langs := []syntax.LangVariant{syntax.LangBash}
+	switch d {
+	case dialectZsh:
+		langs = []syntax.LangVariant{syntax.LangZsh}
+	case dialectHost:
+		langs = []syntax.LangVariant{syntax.LangZsh, syntax.LangBash}
+	}
+	for _, lang := range langs {
+		f, err := parse(text, lang)
+		if err != nil {
+			continue
+		}
+		found := map[int]bool{}
+		syntax.Walk(f, func(n syntax.Node) bool {
+			if !c.step() {
+				return false
+			}
+			if p, ok := n.(*syntax.ParamExp); ok && p.Param != nil && p.Param.Value == runTimeVar {
+				found[int(p.Dollar.Offset())] = true
+			}
+			return true
+		})
+		if c.tripped {
+			return false
+		}
+		for _, off := range at {
+			if !found[off] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// envSplitDiffers reports env -S text whose end GNU env reads differently
+// from a shell reading it with more words after it: a # that starts a word
+// begins a comment, which env ends at the end of its own string (the words
+// after it still reach the command), and an open quote or a trailing
+// backslash, which env refuses. The joined text would swallow the words
+// after it in each case.
+func envSplitDiffers(s string) bool {
+	inWord := false
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		switch {
+		case quote == '\'':
+			if ch == '\'' {
+				quote = 0
+			}
+		case quote == '"':
+			if ch == '\\' {
+				i++
+			} else if ch == '"' {
+				quote = 0
+			}
+		case ch == '\\':
+			if i+1 >= len(s) {
+				return true
+			}
+			i++
+			inWord = true
+		case ch == '\'' || ch == '"':
+			quote = ch
+			inWord = true
+		case ch == ' ' || ch == '\t' || ch == '\n':
+			inWord = false
+		case ch == '#' && !inWord:
+			return true
+		default:
+			inWord = true
+		}
+	}
+	return quote != 0
 }
 
 // runTimeVar is the variable a run-time word is written back as in text
@@ -1713,9 +1829,18 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 				}
 				text = rest[i].val
 			}
-			joined, ok := c.joinShell(text, rest[i+1:])
+			if envSplitDiffers(text) {
+				// env ends a comment, a quote or an escape with its own
+				// string; the shell reading the joined text wouldn't.
+				c.unresolved(ReasonNonLiteralText, c.catalog(), nil, sc, via)
+				return
+			}
+			joined, ok := c.joinShell(text, rest[i+1:], dialectBash)
 			if !ok {
-				return // the budget ran out: the line is unresolved
+				if !c.tripped {
+					c.unresolved(ReasonNonLiteralText, c.catalog(), nil, sc, via)
+				}
+				return
 			}
 			c.classifyText(joined, dialectBash, c.child(sc), depth+1, ViaShellText)
 			return
@@ -2057,7 +2182,11 @@ func (c *classifier) remote(base string, rest []arg, argvW []string, sc *scope, 
 			if base == "ssh" {
 				text, ok := sub.remoteText(cmd)
 				if !ok {
-					return // the budget ran out: the line is unresolved
+					if !sub.tripped {
+						// A word swallowed a run-time word (see remoteText).
+						sub.unresolved(ReasonNonLiteralText, sub.catalog(), nil, sc, via)
+					}
+					return
 				}
 				sub.classifyText(text, dialectBash, sub.remoteCopy(sc), depth+1, ViaShellText)
 			} else {

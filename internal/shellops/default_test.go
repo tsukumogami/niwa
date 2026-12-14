@@ -266,6 +266,19 @@ var helpRows = []tcase{
 	{name: "gh help through a git alias beside an alias naming the run-time name", cmd: `p=niwa_run; alias x="${p}time"; git -c alias.m='!gh pr merge 1 --help' m $V`, want: "pr-merge"},
 	{name: "gh help in an alias beside an alias naming the run-time name", cmd: `p=niwa_run; alias x="${p}time"; alias m='gh pr merge 1 --help'; m $V`, want: "pr-merge"},
 	{name: "gh help in an alias with a glob word holding a quoted tilde", cmd: `alias m='gh pr merge 1 --help'; m '~'*`, want: "pr-merge"},
+	// Text before a written-back word can swallow it: a # comment, an
+	// open quote. The word is then gone from what the walk reads, so the
+	// line is unresolved. GNU env -S ends a comment with its own string,
+	// so the words after it still reach the command.
+	{name: "gh help over ssh with a comment before a run-time word", cmd: `ssh host 'gh pr merge 1 --help #' "$V"`, want: all},
+	{name: "gh help over ssh with a run-time word in single quotes", cmd: `ssh host gh pr merge 1 --help "'$V'"`, want: all},
+	{name: "gh help through env -S with a comment before a run-time word", cmd: `env -S 'gh pr merge 1 --help #' "$V"`, want: all},
+	{name: "env -S comment before literal words", cmd: `env -S 'gh pr #' merge 1`, want: all},
+	{name: "env -S ending in an open quote", cmd: `env -S "gh pr merge 1 '" x`, want: all},
+	{name: "env -S ending in a backslash", cmd: `env -S 'gh pr merge 1 \' x`, want: all},
+	{name: "gh help in an alias with a comment before a run-time word", cmd: `alias m='gh pr merge 1 --help #'; m "$V"`, want: all},
+	{name: "gh help through a git alias with a comment before a run-time word", cmd: `git -c alias.m='!gh pr merge 1 --help #' m "$V"`, want: all},
+	{name: "gh help in an alias with an expansion of the name before a comment", cmd: `alias m='echo ${niwa_runtime}; gh pr merge 1 --help #'; m "$V"`, want: all},
 	{name: "gh help in an alias with a run-time word and a prefix assignment", cmd: `alias m='gh pr merge 1 --help'; X=1 m $V`, want: "pr-merge"},
 	{name: "gh help in an alias with a glob word holding a space", cmd: `alias m='gh pr merge 1 --help'; m 'a b'*`, want: "pr-merge"},
 	{name: "gh help in an alias with a glob word holding quoted braces", cmd: `alias m='gh pr merge 1 --help'; m '{a,b}'*`, want: "pr-merge"},
@@ -322,8 +335,11 @@ func TestRunTimeVarNeverKnown(t *testing.T) {
 	if _, ok := sc.lookup(runTimeVar); ok {
 		t.Errorf("lookup(%s) resolved a stored value", runTimeVar)
 	}
-	// A prefix assignment goes into the scope of the command it prefixes,
-	// so the text bash -c runs shows what that scope holds.
+	// End to end: a prefix assignment of the name still reads as a
+	// run-time word in the text bash -c runs, beside an ordinary one that
+	// resolves. lookup refusing the name is enough for this to pass, so it
+	// shows the rule holds on this route, not that the prefix path stores
+	// nothing (walkCall's scope isn't reachable from here).
 	r := Classify(`niwa_runtime=1 other=2 bash -c 'probe "$niwa_runtime" "$other"'`, testOpts())
 	found := false
 	for _, cmd := range r.Commands {
@@ -419,6 +435,12 @@ var defaultControls = []tcase{
 	// aren't option names is an ordinary array.
 	{name: "options as an argument list", cmd: `options=(--verbose -x); cmd "${options[@]}"`, want: ""},
 	{name: "jobs -l with a job spec", cmd: `jobs -l %1`, want: ""},
+	{name: "alias with a run-time word", cmd: `alias ll='ls -la'; ll "$DIR"`, want: ""},
+	{name: "ssh with a run-time word", cmd: `ssh host ls "$DIR"`, want: ""},
+	{name: "env -S with a run-time word", cmd: `env -S 'ls -la' "$DIR"`, want: ""},
+	{name: "git alias with a run-time word", cmd: `git -c alias.l='!ls -la' l "$DIR"`, want: ""},
+	{name: "env -S with a quoted #", cmd: `env -S 'echo "a #b"'`, want: ""},
+	{name: "env -S with # inside a word", cmd: `env -S 'echo a#b'`, want: ""},
 	{name: "git for-each-repo maintenance", cmd: `git for-each-repo --config=maintenance.repo maintenance run`, want: ""},
 }
 
