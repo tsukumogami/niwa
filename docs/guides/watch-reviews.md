@@ -364,9 +364,10 @@ detail.
 ## The staged cap: watch_max_staged
 
 `watch_max_staged` in `[global]` caps how many staged review sessions may be
-live at once, across runs. A session counts while a Claude Code job is
-still rooted in its instance. Dismissing one frees its place on the next
-pass.
+live at once, across runs. A staged document session (see [Accepted
+documents](#accepted-documents-watch-documents)) counts against the same cap.
+A session counts while a Claude Code job is still rooted in its instance.
+Dismissing one frees its place on the next pass.
 
 | Value | Cap |
 |---|---|
@@ -409,13 +410,29 @@ at all and keeps no document state; turning it off removes
 `.niwa/watch/documents.json`, so turning it back on later starts over with a
 baseline.
 
-With it on, each pass reads the default branch of every repository the
-workspace lists by name: a `[repos.<name>]` entry with a `url`, or a source
-that lists its `repos`. A source that takes a whole organization isn't
-enumerated, so its repositories aren't watched for documents. Per repository,
-the pass asks for the branch tip with an ETag and stops there when it hasn't
-moved. When it has, one listing call reads the document directories, and the
-pass reads only the documents whose content changed.
+**Which repositories.** With it on, each pass reads the default branch of
+every repository the workspace lists by name (a `[repos.<name>]` entry with a
+`url`, or a source that lists its `repos`) and of every repository a
+whole-organization source brought into an instance. The second set comes from
+the `repos` each instance's `.niwa/instance.json` records from its last
+apply, never from an organization listing, so it costs no call. Only the
+repositories the workspace's sources still cover are kept, and a repository
+named both ways is read once. A repository of the organization that no
+instance has applied isn't watched until one does. An instance whose
+`instance.json` can't be read or parsed is skipped, and the pass says so and
+goes on:
+
+```
+niwa watch: documents: skipped an instance's repositories: ws-2: <why>
+```
+
+The instances niwa watch staged itself, for reviews and documents, are left
+out: a session can write its own instance's state.
+
+Per repository, the pass asks for the branch tip with an ETag and stops there
+when it hasn't moved, so a quiet repository costs one call. When it has, one
+listing call reads the document directories, and the pass reads only the
+documents whose content changed.
 
 **What counts as acceptance.** A pass watches `docs/briefs/BRIEF-<topic>.md`
 and `docs/prds/PRD-<topic>.md`. It reads the `status:` line at the top level
@@ -440,10 +457,29 @@ before you turned the key on are never staged. Only a change seen after the
 baseline counts.
 
 **What gets staged.** Each accepted document gets one session, in its own
-instance, launched detached, under the staged cap a review counts against.
-Reviews are offered the pass's budget first. A document accepted while the cap
-is full stays pending and is staged on a later pass. A pass that finds it still
-`Accepted` after its session was staged stages nothing more.
+instance, launched detached. Reviews and documents share one cap: a live
+document session counts toward `watch_max_staged` as a live review does, and
+the pass's budget (the smaller of 3 and the cap minus the live sessions) covers
+both. Reviews are offered the budget first, oldest PR first, and documents get
+exactly what the reviews left, in repository and then path order. A document
+that finds no room is deferred: it's said in the output, nothing is created for
+it, and its entry stays pending with the merged pull request's head it was
+seen with:
+
+```
+niwa watch: documents: deferred acme/app:docs/briefs/BRIEF-alpha.md: the staged-agent cap and the per-pass bound leave no room this pass; left pending for a later pass
+```
+
+The next pass with room stages it from that entry, without reading the
+document again. A pass that finds it still `Accepted` after its session was
+staged stages nothing more.
+
+**One source's failure doesn't stop the other.** A review search or a review
+staging that fails still lets the document source run, and a repository the
+document source can't poll, or a document it can't stage, neither stops the
+reviews nor undoes the ones already staged. A failure charges no budget, so
+the other source gets the place it would have used. Each failure is reported
+once, and the pass exits non-zero.
 
 **A document session needs the OS sandbox, under every posture.** It runs on
 the review path: its instance is provisioned on the review env allowlist (the
