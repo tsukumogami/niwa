@@ -1176,7 +1176,10 @@ matched, exactly and never by prefix, against six identifiers in this order,
 and the first that matches anything decides: the instance name, the full
 instance path (an absolute path whose parent is the workspace root), the
 session id, the session name, the short id (the handle `niwa dispatch`
-printed and recorded in the session mapping) and the dispatch id.
+printed and recorded in the session mapping) and the dispatch id. A worker
+Claude Code resumed under a new session id is matched by that id too, and its
+row under that id counts as the worker's, through the same job-record tie
+[`niwa retask`](#niwa-retask) follows.
 
 Resume owns a worker whose job entry Claude Code no longer lists, or whose
 instance is gone. A worker whose instance is there and whose job entry is
@@ -1278,6 +1281,28 @@ the instance name, the full instance path, the session id, the session name,
 the short id and the dispatch id, never by prefix; a target that matches more
 than one record refuses and lists them. A prompt that begins with a dash goes
 after `--`: `niwa retask <target> -- "--a prompt"`.
+
+Claude Code can resume a worker's background job under a new session id. Its
+job record then keeps the id the job started under in `sessionId` and names
+the new one in `resumeSessionId`, while the listing, the transcript and the
+session itself use the new id, and niwa's launch record and session mapping
+still name the first. Retask follows that tie the way
+[`niwa authority check`](authority-grants.md) binds a resumed session: exactly
+one record under `~/.claude/jobs` (the home the user database names) has the
+recorded id as its `sessionId` and a different `resumeSessionId`, exactly one
+record names that id as its `resumeSessionId`, its working directory is in the
+instance, and the recorded id's session mapping was written by dispatch and
+names the instance. Each record must be a regular file you own, opened without
+following a symlink, in a real directory, and no larger than 1 MiB. When all of
+that holds, the new id is a target too (it is tried only when none of the six
+identifiers matches), and retask reads the worker's row, transcript and hold
+under the new id, wakes it with `--resume <new id>`, and appends the wake's
+ledger entry under the new id, while the job state, the launch record and the
+mapping are still read under the first. When any part of it fails, retask
+acts on the recorded id alone, as it did before, so the new id is
+`unknown-target` and a worker listed under it is refused `state-unknown`; the
+tie is read again under the instance's lock, and a change refuses
+`invalid-record`.
 
 Retask owns a worker whose instance is there and whose job entry Claude Code
 still lists, whether its process is live and idle or stopped. A stopped

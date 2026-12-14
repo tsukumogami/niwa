@@ -81,7 +81,15 @@ func (r *retaskRun) heldPromptAdmissible() bool {
 // heldPromptAdmissible says no question is open.
 func (r *retaskRun) checkHold(after bool) (retaskResult, error) {
 	v := r.v
-	hold, err := readHoldFunc(v.Root, v.SessionID)
+	// A session sets its hold under the id it runs under, which for a
+	// session its agent resumed under a new id isn't the recorded one, so
+	// both are read.
+	holdID := v.SessionID
+	hold, err := readHoldFunc(v.Root, holdID)
+	if err != nil && errors.Is(err, fs.ErrNotExist) && v.running() != v.SessionID {
+		holdID = v.running()
+		hold, err = readHoldFunc(v.Root, holdID)
+	}
 	if err != nil && errors.Is(err, fs.ErrNotExist) {
 		return r.res, nil
 	}
@@ -93,14 +101,14 @@ func (r *retaskRun) checkHold(after bool) (retaskResult, error) {
 		return r.res, nil
 	}
 	if err != nil {
-		path := filepath.Join(workspace.HoldDir(v.Root), v.SessionID+".json")
+		path := filepath.Join(workspace.HoldDir(v.Root), holdID+".json")
 		r.res.State = retaskHeldForPerson
 		return r.res, &workerRefusal{
 			Verb:   verbRetask,
 			Target: r.target,
 			State:  retaskHeldForPerson,
 			Detail: fmt.Sprintf("the session's hold record %s can't be read (%v), so retask can't tell whether it asked not to be woken. %s%s.",
-				path, err, holdClear(v.SessionID, v.ShortID), left),
+				path, err, holdClear(holdID, v.ShortID), left),
 			DocDetail: "the session's hold record can't be read, so retask can't tell whether it asked not to be woken",
 		}
 	}
@@ -110,5 +118,5 @@ func (r *retaskRun) checkHold(after bool) (retaskResult, error) {
 	reason := strconv.Quote(sanitizeRemovalGateText(hold.Reason, workspace.MaxHoldReasonBytes))
 	setAt := hold.SetAt.UTC().Format(time.RFC3339)
 	return r.refuse(retaskHeldForPerson, "the session set a hold at %s (%s ago): %s. %s%s.",
-		setAt, holdAge(hold.SetAt, time.Now()), reason, holdClear(v.SessionID, v.ShortID), left)
+		setAt, holdAge(hold.SetAt, time.Now()), reason, holdClear(holdID, v.ShortID), left)
 }
