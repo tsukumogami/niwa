@@ -67,6 +67,12 @@ func TestResolvedValueSizeCap(t *testing.T) {
 		{"remote calls share the budget", remoteBudgetInput(100)},
 		{"nested loops copy a long literal", nestedLoopsInput(10)},
 		{"nested loops copy a long extglob", nestedExtglobInput(12)},
+		{"scope copies per pipeline stage", scopeCopyInput(25000, 2000, pipeStages)},
+		{"scope copies per command substitution", scopeCopyInput(25000, 2000, cmdSubsts)},
+		{"nested subshells keep their copies", scopeCopyInput(25000, 300, nestedSubshells)},
+		{"scope copies per pipeline stage, full size", scopeCopyInput(25000, 28000, pipeStages)},
+		{"scope copies per command substitution, full size", scopeCopyInput(20000, 28000, cmdSubsts)},
+		{"nested subshells keep their copies, full size", scopeCopyInput(25000, 28000, nestedSubshells)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -357,6 +363,40 @@ func nestedExtglobInput(levels int) string {
 	open := strings.Repeat("for i in 1; do ", levels)
 	shut := strings.Repeat("; done", levels)
 	return "bash -c '" + open + "echo @(" + strings.Repeat("x", 250<<10) + ")" + shut + "'"
+}
+
+// Shapes for scopeCopyInput: each opens a new scope per unit.
+const (
+	pipeStages      = iota // : | : | ... | :
+	cmdSubsts              // echo $(:) $(:) ...
+	nestedSubshells        // ( ( ... : ) )
+)
+
+// scopeCopyInput assigns vars distinct short names, then opens a new scope
+// units times in the given shape. Each new scope copies every name, so
+// the copies cost vars*units map inserts while the line stays far under
+// MaxSteps in nodes.
+func scopeCopyInput(vars, units, shape int) string {
+	const digits = "abcdefghijklmnopqrstuvwxyz0123456789"
+	var b strings.Builder
+	for i := 0; i < vars; i++ {
+		n := len(digits)
+		b.WriteByte('q')
+		b.WriteByte(digits[i/(n*n)%n])
+		b.WriteByte(digits[i/n%n])
+		b.WriteByte(digits[i%n])
+		b.WriteString("= ")
+	}
+	b.WriteString("; ")
+	switch shape {
+	case pipeStages:
+		b.WriteString(strings.Repeat(":|", units) + ":")
+	case cmdSubsts:
+		b.WriteString("echo" + strings.Repeat(" $(:)", units))
+	case nestedSubshells:
+		b.WriteString(strings.Repeat("( ", units) + ":" + strings.Repeat(" )", units))
+	}
+	return b.String()
 }
 
 // TestUnmatchedBracesLinear covers a line of unmatched { up to MaxInput:

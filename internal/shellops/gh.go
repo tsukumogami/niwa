@@ -336,10 +336,10 @@ func (c *classifier) ghAlias(r ghReading, argvW []string, sc *scope, depth int, 
 		exp.val = exp.val[1:]
 	}
 	if shell {
-		c.classifyText(exp.val, dialectBash, sc.child(), depth+1, ViaExecSlot)
+		c.classifyText(exp.val, dialectBash, c.child(sc), depth+1, ViaExecSlot)
 		return
 	}
-	c.classifyText("gh "+exp.val, dialectBash, sc.child(), depth+1, ViaExecSlot)
+	c.classifyText("gh "+exp.val, dialectBash, c.child(sc), depth+1, ViaExecSlot)
 }
 
 // apiField is one -f/-F field of a gh api call.

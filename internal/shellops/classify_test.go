@@ -305,6 +305,16 @@ func TestWrites(t *testing.T) {
 		{`mv .claude/hooks /tmp/h`, []string{".claude/hooks@/w", "/tmp/h@/w"}},
 		{`sed -i s/a/b/ .claude/hooks/gate-online.sh`, []string{".claude/hooks/gate-online.sh@/w"}},
 		{`dd if=a of=b`, []string{"b@/w"}},
+		// perl and ruby edit in place only for the cluster's own -i: an i
+		// inside an option's value (-Ilib, -Mstrict) is not one.
+		{`perl -Ilib -e 'print 1' f`, nil},
+		{`perl -Mstrict -e 'print 1' f`, nil},
+		{`ruby -rjson -e 'p 1' f`, nil},
+		{`perl -i -pe 's/a/b/' f`, []string{"f@/w"}},
+		{`perl -pi -e 's/a/b/' f`, []string{"f@/w"}},
+		{`perl -pi.bak -e 's/a/b/' f`, []string{"f@/w"}},
+		{`perl -i.bak -pe 's/a/b/' f`, []string{"f@/w"}},
+		{`ruby -i -pe '$_.upcase!' f`, []string{"f@/w"}},
 		{`echo x > "$F"`, nil},
 		{`echo x 2>&1`, nil},
 	} {

@@ -21,7 +21,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 	// Prefix assignments apply to the command's environment only, but a
 	// variable git or a shell runs as a command is read either way.
 	var assigns []string
-	env := sc.copy()
+	env := c.copy(sc)
 	for _, a := range call.Assigns {
 		if a.Name != nil && a.Name.Value == "IFS" {
 			// IFS=_ eval '$X' splits at _ inside the eval.
@@ -397,7 +397,7 @@ func (c *classifier) defineAliases(argv []arg, sc *scope, depth int, via string)
 		}
 		sc.aliases[name] = &alias{value: value, literal: true}
 		taintAlias(sc.up, name)
-		c.classifyText(value, dialectHost, sc.copy(), depth+1, ViaExecSlot)
+		c.classifyText(value, dialectHost, c.copy(sc), depth+1, ViaExecSlot)
 	}
 }
 
@@ -714,7 +714,7 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		c.eval(rest, sc, depth, nameVia)
 	case base == "source" || base == ".":
 		if len(rest) > 0 && isStdinPath(rest[0]) {
-			c.stdinText(in, dialectHost, argvW, sc.copy(), depth)
+			c.stdinText(in, dialectHost, argvW, c.copy(sc), depth)
 			return
 		}
 		c.scriptOperand(rest, argvW, sc, nameVia, false)
@@ -830,7 +830,7 @@ func (c *classifier) eval(rest []arg, sc *scope, depth int, via string) {
 		}
 		parts[i] = a.val
 	}
-	c.classifyText(strings.Join(parts, " "), dialectHost, sc.copy(), depth+1, ViaShellText)
+	c.classifyText(strings.Join(parts, " "), dialectHost, c.copy(sc), depth+1, ViaShellText)
 }
 
 // trap reads trap [-lp] [--] [handler sigspec...]: the handler is shell
@@ -906,7 +906,7 @@ func (c *classifier) mapfileCallback(rest []arg, sc *scope, depth int) {
 			}
 			if v[k] == 'C' {
 				// The callback runs in this shell, as mapfile reads.
-				c.textArg(val, sc.copy(), depth, ViaExecSlot)
+				c.textArg(val, c.copy(sc), depth, ViaExecSlot)
 			}
 			break
 		}
@@ -916,7 +916,7 @@ func (c *classifier) mapfileCallback(rest []arg, sc *scope, depth int) {
 // shellTextArg re-parses one word as shell text a new process runs, which
 // sees only exported names.
 func (c *classifier) shellTextArg(a arg, sc *scope, depth int, via string) {
-	c.textArg(a, sc.child(), depth, via)
+	c.textArg(a, c.child(sc), depth, via)
 }
 
 // textArg re-parses one word as shell text, walked in sc.
@@ -979,14 +979,14 @@ func (c *classifier) shell(base string, rest []arg, argvW []string, sc *scope, d
 			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, via)
 			return
 		}
-		c.classifyText(text.val, d, sc.child(), depth+1, ViaShellText)
+		c.classifyText(text.val, d, c.child(sc), depth+1, ViaShellText)
 		return
 	}
 	if i < len(rest) && !stdinFlag && !isStdinPath(rest[i]) {
 		c.scriptOperand(rest[i:], argvW, sc, via, true)
 		return
 	}
-	c.stdinText(in, d, argvW, sc.child(), depth)
+	c.stdinText(in, d, argvW, c.child(sc), depth)
 }
 
 // stdinText reads commands a shell takes on standard input, walked in sc:
@@ -1133,7 +1133,7 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 				}
 				text = rest[i].val
 			}
-			c.classifyText(text+" "+joinShell(rest[i+1:]), dialectBash, sc.child(), depth+1, ViaShellText)
+			c.classifyText(text+" "+joinShell(rest[i+1:]), dialectBash, c.child(sc), depth+1, ViaShellText)
 			return
 		}
 		if base == "flock" && (v == "-c" || v == "--command") {
@@ -1458,9 +1458,9 @@ func (c *classifier) remote(base string, rest []arg, argvW []string, sc *scope, 
 			for i, a := range cmd {
 				parts[i] = a.val
 			}
-			sub.classifyText(strings.Join(parts, " "), dialectBash, sc.remote(), depth+1, ViaShellText)
+			sub.classifyText(strings.Join(parts, " "), dialectBash, sub.remoteCopy(sc), depth+1, ViaShellText)
 		} else {
-			sub.dispatch(cmd, nil, sc.remote(), depth+1, via, nil)
+			sub.dispatch(cmd, nil, sub.remoteCopy(sc), depth+1, via, nil)
 		}
 	})
 	c.absorb(sub)
@@ -1564,7 +1564,7 @@ func (c *classifier) sshConfigOption(o arg, argvW []string, sc *scope, depth int
 	val = strings.TrimLeft(strings.TrimPrefix(val, "="), " \t")
 	switch {
 	case sshCommandKeys[key]:
-		c.classifyText(val, dialectBash, sc.child(), depth+1, ViaExecSlot)
+		c.classifyText(val, dialectBash, c.child(sc), depth+1, ViaExecSlot)
 	case key == "match" || key == "remotecommand" || key == "include":
 		// Match exec runs a command; RemoteCommand is text the remote
 		// shell runs; Include reads a file the walker can't.
@@ -1765,25 +1765,36 @@ func (c *classifier) shellTextWrapper(base string, rest []arg, argvW []string, s
 			}
 		}
 	case "at", "batch":
-		c.stdinText(in, dialectBash, argvW, sc.child(), depth)
+		c.stdinText(in, dialectBash, argvW, c.child(sc), depth)
 	}
 }
 
 // joinedText re-parses words as one shell text a new process runs (watch,
 // tmux send-keys, git submodule foreach), read with the given via.
 func (c *classifier) joinedText(cmd []arg, argvW []string, sc *scope, depth int, via string) {
-	if len(cmd) == 0 {
+	text, ok := c.literalText(cmd, " ", argvW, sc, via)
+	if !ok {
 		return
 	}
-	parts := make([]string, 0, len(cmd))
-	for _, a := range cmd {
+	c.classifyText(text, dialectBash, c.child(sc), depth+1, via)
+}
+
+// literalText joins words into one text with sep. It reports false for no
+// words, and for a word only known at run time, which it records as
+// unresolved with the whole catalog.
+func (c *classifier) literalText(words []arg, sep string, argvW []string, sc *scope, via string) (string, bool) {
+	if len(words) == 0 {
+		return "", false
+	}
+	parts := make([]string, 0, len(words))
+	for _, a := range words {
 		if !a.literal {
 			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, via)
-			return
+			return "", false
 		}
 		parts = append(parts, a.val)
 	}
-	c.classifyText(strings.Join(parts, " "), dialectBash, sc.child(), depth+1, via)
+	return strings.Join(parts, sep), true
 }
 
 // writer records the literal targets of a write-capable command.
@@ -2103,7 +2114,7 @@ func (c *classifier) catchAll(argv []arg, argvW []string, sc *scope, via string)
 // found, resolved or could-be.
 func (c *classifier) probe(argv []arg, sc *scope) []Kind {
 	sub := run(c.opts, c, func(sub *classifier) {
-		sub.dispatch(argv, nil, sc.copy(), MaxDepth, "", nil)
+		sub.dispatch(argv, nil, sub.copy(sc), MaxDepth, "", nil)
 	})
 	c.absorb(sub)
 	set := map[Kind]bool{}

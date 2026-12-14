@@ -46,8 +46,8 @@ type classifier struct {
 	// later in the text.
 	ifsSet   bool
 	ifsTaint bool
-	// expanded counts the bytes resolved $NAME references added (see
-	// MaxExpansion).
+	// expanded counts the bytes the walk has built so far; the
+	// MaxExpansion comment lists what is charged.
 	expanded int
 	// gitCfgSet records that the line sets a GIT_CONFIG_* variable. A
 	// function body runs with the git configuration of its call, which may
@@ -130,17 +130,53 @@ func dedupe[T any](xs []T, key func(T) string) []T {
 
 // step counts one unit of work and reports whether the budget still holds.
 func (c *classifier) step() bool {
-	c.steps++
+	return c.charge(1)
+}
+
+// charge counts n units of work and reports whether the budget still holds.
+func (c *classifier) charge(n int) bool {
+	c.steps += n
 	if c.steps > MaxSteps {
 		c.tripped = true
 	}
 	return !c.tripped
 }
 
-// grow counts n bytes a resolved reference adds to a word already holding
-// cur bytes, and trips the limit when the word would pass MaxValue or the
-// call's references would pass MaxExpansion. It reports whether the bytes
-// may be added.
+// copy, child and remoteCopy build a new scope from sc and charge the step
+// budget for every name the copy holds, so a line can't buy a large copy
+// with every pipeline stage, subshell or substitution it opens. Once the
+// budget trips they return an empty scope that resolves nothing: the
+// result is discarded then, and the empty scope keeps the rest of the walk
+// from copying anything.
+func (c *classifier) copy(sc *scope) *scope {
+	if !c.chargeCopy(sc) {
+		return sc.spent()
+	}
+	return sc.clone()
+}
+
+func (c *classifier) child(sc *scope) *scope {
+	if !c.chargeCopy(sc) {
+		return sc.spent()
+	}
+	return sc.childScope()
+}
+
+func (c *classifier) remoteCopy(sc *scope) *scope {
+	if !c.chargeCopy(sc) {
+		return sc.spent()
+	}
+	return sc.remoteScope()
+}
+
+func (c *classifier) chargeCopy(sc *scope) bool {
+	return c.charge(1 + len(sc.vars) + len(sc.aliases) + len(sc.gitCfg) + len(sc.exported))
+}
+
+// grow counts n bytes the walk adds to a word already holding cur bytes
+// (the MaxExpansion comment lists what is charged), and trips the limit
+// when the word would pass MaxValue or the call's bytes would pass
+// MaxExpansion. It reports whether the bytes may be added.
 func (c *classifier) grow(cur, n int) bool {
 	c.expanded += n
 	if cur+n > MaxValue || c.expanded > MaxExpansion {
@@ -325,8 +361,8 @@ func newScope(cwd string) *scope {
 // unknown, as at the start of a line (never empty: its value in the new
 // process comes from the environment, which the walker can't see). The
 // parent's aliases don't reach a new process.
-func (s *scope) child() *scope {
-	n := s.copy()
+func (s *scope) childScope() *scope {
+	n := s.clone()
 	n.vars = map[string]string{}
 	for k, v := range s.vars {
 		if s.exported[k] {
@@ -339,16 +375,33 @@ func (s *scope) child() *scope {
 
 // remote is the scope of text another machine or a container runs: none
 // of the line's variables reach it, and its directory is unknown.
-func (s *scope) remote() *scope {
-	n := s.child()
+func (s *scope) remoteScope() *scope {
+	n := s.childScope()
 	n.vars = map[string]string{}
 	n.exported = map[string]bool{}
 	n.dirKnown = false
 	return n
 }
 
-// copy returns a scope for a subshell: changes in it don't leak back.
-func (s *scope) copy() *scope {
+// spent is the scope copy, child and remoteCopy return once the budget has
+// tripped: nothing in it resolves, and building it copies nothing.
+func (s *scope) spent() *scope {
+	return &scope{
+		vars:          map[string]string{},
+		broken:        true,
+		aliases:       map[string]*alias{},
+		tags:          s.tags,
+		gitCfg:        map[string]string{},
+		cfgUnknown:    true,
+		exported:      map[string]bool{},
+		lookupUnknown: true,
+		up:            s,
+	}
+}
+
+// clone returns a scope for a subshell: changes in it don't leak back.
+// Callers go through classifier.copy, which charges the budget for it.
+func (s *scope) clone() *scope {
 	n := &scope{
 		vars:     make(map[string]string, len(s.vars)),
 		broken:   s.broken,
@@ -439,7 +492,7 @@ func (c *classifier) classifyText(text string, d dialect, sc *scope, depth int, 
 		bf, berr := parse(text, syntax.LangBash)
 		switch {
 		case zerr == nil && berr == nil:
-			walk(zf, true, sc.copy())
+			walk(zf, true, c.copy(sc))
 			walk(bf, false, sc)
 		case zerr == nil:
 			walk(zf, true, sc)
@@ -563,7 +616,7 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 	case *syntax.Block:
 		c.walkStmts(cmd.Stmts, sc, depth, via)
 	case *syntax.Subshell:
-		c.walkStmts(cmd.Stmts, sc.copy(), depth, via)
+		c.walkStmts(cmd.Stmts, c.copy(sc), depth, via)
 	case *syntax.IfClause:
 		for cl := cmd; cl != nil; cl = cl.Else {
 			c.walkStmts(cl.Cond, sc, depth, via)
@@ -625,7 +678,7 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		c.walkDecl(cmd, sc, depth, via)
 	case *syntax.TestDecl:
 		if cmd.Body != nil {
-			c.walkStmt(cmd.Body, sc.copy(), depth, via, nil)
+			c.walkStmt(cmd.Body, c.copy(sc), depth, via, nil)
 		}
 	case *syntax.ArithmCmd, *syntax.TestClause, *syntax.LetClause:
 		// Their substitutions ran in the sweep.
@@ -642,8 +695,8 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 // allowlist in the body (a function call, eval, read, source) breaks the
 // variables, as it does outside a loop.
 func (c *classifier) loop(sc *scope, body func(*scope)) {
-	entry := sc.copy()
-	probe := sc.copy()
+	entry := c.copy(sc)
+	probe := c.copy(sc)
 	probe.written = map[string]bool{}
 	body(probe)
 	forgetChanges(sc, entry, probe)
@@ -717,7 +770,7 @@ func (c *classifier) digitItems(wi *syntax.WordIter, sc *scope) bool {
 // definition's scope resolves and the directory is unknown. Assignments in
 // the body itself still resolve for later uses in the body.
 func (c *classifier) funcScope(sc *scope) *scope {
-	n := sc.copy()
+	n := c.copy(sc)
 	n.vars = map[string]string{}
 	n.broken = false
 	n.dirKnown = false
@@ -731,9 +784,9 @@ func (c *classifier) funcScope(sc *scope) *scope {
 func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via string, in *stdin) {
 	switch b.Op {
 	case syntax.Pipe, syntax.PipeAll:
-		c.walkStmt(b.X, sc.copy(), depth, via, in)
+		c.walkStmt(b.X, c.copy(sc), depth, via, in)
 		out := c.pipeOutput(b.X, sc)
-		c.walkStmt(b.Y, sc.copy(), depth, via, out)
+		c.walkStmt(b.Y, c.copy(sc), depth, via, out)
 		if !c.allowlisted(b.X, sc) || !c.allowlisted(b.Y, sc) {
 			sc.breakVars()
 		}
@@ -810,10 +863,10 @@ func (c *classifier) sweep(s *syntax.Stmt, sc *scope, depth int, via string) {
 		case *syntax.Stmt:
 			return x == s
 		case *syntax.CmdSubst:
-			c.walkStmts(x.Stmts, sc.copy(), depth, via)
+			c.walkStmts(x.Stmts, c.copy(sc), depth, via)
 			return false
 		case *syntax.ProcSubst:
-			c.walkStmts(x.Stmts, sc.copy(), depth, via)
+			c.walkStmts(x.Stmts, c.copy(sc), depth, via)
 			return false
 		case *syntax.ParamExp:
 			if x.Flags != nil && strings.Contains(x.Flags.Value, "e") {
@@ -1304,7 +1357,7 @@ func (c *classifier) execVar(name, v string, info wordInfo, sc *scope, depth int
 				v = strings.TrimPrefix(strings.TrimLeft(v, "|"), "-")
 			}
 			// The program that runs the value is a new process.
-			c.classifyText(v, dialectBash, sc.child(), depth+1, ViaExecSlot)
+			c.classifyText(v, dialectBash, c.child(sc), depth+1, ViaExecSlot)
 		} else {
 			c.unresolved(ReasonNonLiteralText, c.catalog(), nil, sc, ViaExecSlot)
 		}
@@ -1316,7 +1369,7 @@ func (c *classifier) execVar(name, v string, info wordInfo, sc *scope, depth int
 			c.unresolved(ReasonNonLiteralText, c.catalog(), nil, sc, ViaExecSlot)
 			return
 		}
-		c.classifyText(": <<"+promptDelim+"\n"+v+"\n"+promptDelim+"\n", dialectBash, sc.child(), depth+1, ViaExecSlot)
+		c.classifyText(": <<"+promptDelim+"\n"+v+"\n"+promptDelim+"\n", dialectBash, c.child(sc), depth+1, ViaExecSlot)
 	case startupDirVars[name]:
 		c.unresolved(ReasonRunTime, c.catalog(), nil, sc, ViaExecSlot)
 	case strings.HasPrefix(name, "GIT_CONFIG_KEY_") || strings.HasPrefix(name, "GIT_CONFIG_VALUE_") || name == "GIT_CONFIG_COUNT" || name == "GIT_CONFIG_PARAMETERS":
@@ -1446,7 +1499,7 @@ func (c *classifier) appendExpanded(out []arg, v string, active []bool, info wor
 			}
 			out = append(out, finishArg(a.s, a.active, info))
 		}
-	case alts == nil && hasBraceExpansion(v, active):
+	case hasBraceExpansion(v, active):
 		info.literal = false
 		out = append(out, arg{val: v, glob: true, via: info.via})
 	default:
@@ -1619,7 +1672,7 @@ func (c *classifier) globQualifiers(a arg, sc *scope, depth int) {
 				// The parser keeps the qualifier as raw text, quotes and
 				// all; zsh removes the quotes and runs the result, which
 				// is what eval does with its words.
-				c.classifyText("eval "+code, dialectZsh, sc.copy(), depth+1, ViaShellText)
+				c.classifyText("eval "+code, dialectZsh, c.copy(sc), depth+1, ViaShellText)
 			}
 			i += 2 + j
 		case q[i] == '+' && i+1 < len(q) && (isLetter(q[i+1]) || q[i+1] == '_'):
