@@ -36,8 +36,9 @@ func init() {
 
 // watchDecideCmd closes a staged document session: the developer accepts or
 // discards the draft it wrote. It is the one way a staged document's
-// acceptance question is answered, and only the developer, from a terminal,
-// may run it.
+// acceptance question is answered. The developer may run it, and so may the
+// one eligible coordinator the staged record names, with dispatcher
+// authority (classifyDecideCaller); every other session is refused.
 var watchDecideCmd = &cobra.Command{
 	Use:   "decide <handle> accept|discard",
 	Short: "Accept or discard the draft a staged document session wrote",
@@ -52,8 +53,11 @@ accept, the instance clone's docs/ tree is exported to
 ~/.niwa/w-<key>/watch-drafts/<handle>/ first. live/ is sealed read-only
 afterwards.
 
-Only the developer may decide: decide refuses a process inside a staged
-session or its instance, and any session a niwa launch started.
+The developer may decide, and so may the eligible coordinator: the one
+dispatched session whose clone holds the merged pull request that accepted
+the BRIEF, when the staged record names it. decide refuses a process inside
+a staged session or its instance, and any other session a niwa launch
+started.
 
 decide never runs git or an agent in the staged instance, and neither
 should you: publish the exported draft from your own clone.`,
