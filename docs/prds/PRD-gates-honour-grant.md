@@ -260,7 +260,7 @@ close or a release.
 | `record-unusable` | deny | ask | ask |
 | `not-dispatched` | today | today | today |
 | lookup failed (R14), dispatched | deny | deny | deny |
-| lookup failed (R14), any other | today (fallback list) | today (fallback list) | today (fallback list) |
+| lookup failed (R14), any other | today (today's gate) | today (today's gate) | today (today's gate) |
 
 A release lacking `cut-release` keeps today's ask, so a person approving each
 release keeps doing so exactly as now; the ask names what the session holds
@@ -314,12 +314,10 @@ gate adds no restriction and Claude Code's own permissions decide.
   bound, or prints an answer whose schema string isn't exactly the one niwa
   defines or whose verdict isn't one of its fixed values, or when the hook
   itself fails, the gate denies every command for a dispatched session and
-  gives any other today's verdict without niwa: it denies a command whose
-  text matches a fixed fallback list (`gh` with `merge` in any case; `curl`,
-  `wget`, `nc`, `ncat` or `netcat` as a whole word; `gh` with `repo` and
-  `delete`, or a `DELETE` on `repos/`; `niwa` with `reap`) and asks the
-  rest. The list never grows and only ever tightens; the exemption isn't
-  read on this path. The hook calls a session dispatched without niwa when
+  gives any other exactly today's gate's verdict, by running the
+  classification in today's `gate-online.sh`, kept unchanged as its
+  fallback. That fallback takes no fixes or new patterns and is never used
+  for a dispatched session. The hook calls a session dispatched without niwa when
   `NIWA_DISPATCH_MODE` is set to a non-empty value or the instance holds its dispatch record
   (`.niwa/authority.json`). When niwa does answer, a session carrying either
   marker that niwa calls `not-dispatched` is judged as `record-unusable`.
@@ -631,10 +629,13 @@ same reason. Dispatch scenarios use a fake agent where noted.
   string, one that prints a verdict outside niwa's values, and one that sleeps
   30 seconds, `git status` and `gh pr merge 12` are each denied for a session
   with `NIWA_DISPATCH_MODE` set and denied for one without it in an instance
-  holding a dispatch record. For a session with neither, `git status` is
-  asked and `gh pr merge 12`, `curl https://example.com`, `gh repo delete o/r`
-  and `niwa reap` are denied, including when niwa is stopped with `SIGSTOP`
-  mid-call; the hanging case finishes in under 5 seconds.
+  holding a dispatch record. For a session with neither, each command gets
+  the verdict dot-niwa's current `gate-online.sh` gives the same payload
+  with no niwa and no dispatch marker; in particular, with niwa stopped by
+  `SIGSTOP` mid-call, `gh pr merge 12`, `curl https://example.com`,
+  `gh repo delete o/r`, `niwa reap` and these five are denied:
+  `gh pr me''rge 12`, `g''h pr merge 12`, `gh pr m* 12`, `niwa re?p` and
+  `cu''rl x`. The hanging case finishes in under 5 seconds.
 - [ ] A session with no dispatch record in an instance the machine
   configuration's exemption names is allowed `gh pr merge 12` and asked for
   `gh issue close 34` and `gh release create v1`, exactly as today.
@@ -792,7 +793,7 @@ same reason. Dispatch scenarios use a fake agent where noted.
 - R14 tells a dispatched session without niwa from `NIWA_DISPATCH_MODE` and
   the instance's dispatch record. A session that clears the variable in an
   instance with no record, which only a session started outside dispatch has,
-  gets the fallback list's verdict, which is today's for such a session.
+  gets today's gate's verdict, from the fallback that runs today's code.
 - The hook sees one tool call. API calls inside scripts and programs, scripts
   the policy doesn't name, git and gh aliases, and inline interpreter code
   assembled at run time are out of its reach; they are left to forge rules and
@@ -828,12 +829,12 @@ same reason. Dispatch scenarios use a fake agent where noted.
   `record-unusable` (R3) only when it runs, so R13 covers that answer. When
   niwa can't answer, the hook tells a dispatched session by its marker and
   denies it, since a detached session's ask would be an unapproved allow and
-  the text-matching fallback this replaced is gone. A session that isn't
-  dispatched keeps today's verdict through a fixed fallback list (R14), so
-  stopping niwa can't widen one of today's denies to an ask, which
-  `bypassPermissions` would allow. Alternative: keep today's verdict on a failed lookup;
-  rejected because it left every dispatched session to text matching whenever
-  niwa was missing.
+  text matching is no longer trusted for a dispatched session. A session
+  that isn't dispatched gets today's gate itself, kept unchanged as the
+  fallback (R14), so stopping niwa can't widen one of today's denies to an
+  ask, which `bypassPermissions` would allow. Alternative: keep today's
+  verdict on a failed lookup for every session; rejected because it left
+  every dispatched session to text matching whenever niwa was missing.
 - **Parse, don't match.** The gate's text matching kept producing both kinds
   of error: a quoted flag value hid a close, case patterns read as commands,
   and `find -exec`, `xargs` and `eval` hid merges. Each fix added a pattern

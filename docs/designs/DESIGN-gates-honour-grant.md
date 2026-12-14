@@ -23,7 +23,8 @@ decision: |
   rules. The workspace hook becomes a shim that calls niwa gate hook, which
   binds the session through its own records and returns one verdict; any
   failure is denied for a dispatched session and gets today's verdict for
-  any other through a fixed fallback list in the shim, and a command niwa
+  any other by running today's gate, kept unchanged as the shim's fallback,
+  and a command niwa
   can't parse is denied for a dispatched session and asked of any other. Script entry points are matched by file name,
   every tag push is gated, GitHub tool-server calls go through the same
   table, and shirabe's merge script checks the grant itself.
@@ -494,26 +495,17 @@ Every way of not getting a valid answer ends the same way: a dispatched
 session is denied, and any other gets today's verdict, which the shim
 reproduces without niwa. That keeps PRD R12 for an undispatched session
 whatever stops niwa answering, a `SIGSTOP` the session sends itself
-included. Today's gate denies such a session a literal merge, the network
-commands, `gh repo delete` and `niwa reap` without calling anything, so
-the shim carries a fixed fallback list and denies a command whose text
-matches it:
-
-- `gh` together with `merge` anywhere in the command, any case (covering
-  `gh pr merge`, the REST merge paths and the GraphQL merge mutations,
-  inside `bash -c` or `eval` text too);
-- `curl`, `wget`, `nc`, `ncat` or `netcat` as a whole word;
-- `gh` together with `repo` and `delete`, or a `DELETE` on `repos/`;
-- `niwa` together with `reap`.
-
-Every other command is asked. The list is a coarse word test, not a
-classifier: it runs only when niwa can't answer, it only ever tightens
-(a command that merely mentions a merge is denied while niwa is down,
-where today's gate might have asked or allowed), and it never grows, so it
-isn't the text-pattern gate coming back. The exemption isn't read on this
-path, so the owner's merging session is denied merges while niwa is down
-too, which is more restrictive than today and lasts only as long as the
-failure. The shim calls a session dispatched
+included. The shim gets there by running today's gate: it keeps the
+classification in dot-niwa's current `gate-online.sh` (the awk scanner,
+with its quote stripping and its reading of glob words as matches) as its
+fallback path, unchanged, and an undispatched session gets exactly the
+verdict that code gives, deny, ask or none. So the claim that such a
+session gets nothing it wouldn't get today holds by construction: it is
+today's code, given the same payload. The fallback is frozen: it takes no
+fixes and no new patterns, it runs only when niwa can't answer, and it is
+never consulted for a dispatched session, so it isn't the text-pattern gate
+coming back. Its known false positives (the two refused poll loops) recur
+only while niwa is down, as they do today. The shim calls a session dispatched
 when `NIWA_DISPATCH_MODE` is non-empty or the instance holds
 `.niwa/authority.json`; the record test catches a dispatched session resumed
 by hand, which loses the variable. That closes dot-niwa#92. niwa applies the
@@ -777,7 +769,7 @@ Claude Code PreToolUse (Bash, Monitor, Edit, Write, MultiEdit, NotebookEdit, ^mc
            is unresolved, or the verdict would be ask
          -> niwa.gate/v1 {verdict: none|ask|deny, reason}
        validate; deny -> exit 2; ask -> fixed JSON; none -> no output
-       any failure -> dispatched ? deny : (fallback list ? deny : ask)
+       any failure -> dispatched ? deny : today's gate-online.sh verdict
 
 niwa watch guard-bash   -> shellops.Classify -> fixed review rules
 niwa gate explain --json -> same decide function -> posture-read.sh
@@ -1399,8 +1391,8 @@ Today's gate measures 16.5 ms and 34 ms p50 for the first two. niwa's
 watchdog stops at 1.5 s and prints the failure verdict; the shim kills niwa
 at 3 s; the whole hook ends within 5 s. A missed percentile, or a first
 run over 300 ms, fails CI and changes no verdict. A hard bound reached gives the failure verdict: deny for
-a dispatched session, and otherwise today's verdict through the shim's
-fallback list.
+a dispatched session, and otherwise today's gate's verdict through the
+shim's fallback.
 
 ### Data Flow
 
@@ -1420,8 +1412,8 @@ fallback list.
    shim), and nothing for none.
 5. On any failure the shim checks `NIWA_DISPATCH_MODE` and
    `<instance>/.niwa/authority.json`: either present, deny; neither, it
-   applies its fixed fallback list (Decision 3), deny on a match and ask
-   otherwise, which is today's verdict for that session.
+   runs today's `gate-online.sh` classification, kept unchanged as its
+   fallback (Decision 3), and returns that verdict.
 
 ## Implementation Approach
 
@@ -1496,8 +1488,9 @@ an older niwa exits 1 on `niwa gate`, which the shim treats as a failure,
 and may warn on or refuse the `[gate]` key. In order: the exemption added to
 the merging host's machine config (`[global] gate_exempt_instances`), so its
 owner session doesn't lose merging when the env value goes; then, in one
-commit, the shim, the `[gate]` table, the matcher list and the rewritten
-tests. Running coordinators are re-dispatched with `--role coordinator`
+commit, the shim (carrying today's `gate-online.sh` classification
+unchanged as its failure fallback for undispatched sessions), the `[gate]`
+table, the matcher list and the rewritten tests. Running coordinators are re-dispatched with `--role coordinator`
 first, as in the first version.
 
 ### Phase 6: shirabe
@@ -1596,8 +1589,9 @@ output. The shim's trap and its bounds (niwa's watchdog at 1.5 s, the kill
 at 3 s, the whole hook within 5 s, well under the harness's own hook
 timeout) turn every failure into a verdict: deny for a dispatched session,
 identified by `NIWA_DISPATCH_MODE` or the instance's authority record, and
-for any other today's verdict through the shim's fallback list (Decision
-3): deny where the command matches it, ask otherwise. A session that stops
+for any other the verdict of today's gate, whose `gate-online.sh`
+classification the shim keeps unchanged as its fallback (Decision 3). A
+session that stops
 niwa on purpose therefore gets nothing it wouldn't get today; a session
 that also clears its markers in an instance with no record is the
 started-outside-dispatch case, whose verdict is today's. An old niwa exits 1 on the unknown `gate` command, which is a
@@ -1789,10 +1783,9 @@ identity scoped to that grant slots in under the same table.
 ### Mitigations
 
 - The budget is a CI check with percentile targets and hard bounds, and the
-  failure verdict for an undispatched session is today's, not a blanket
-  ask: the shim's fixed fallback list keeps today's denies (a merge, the
-  network commands, `gh repo delete`, `niwa reap`) and asks the rest, so
-  stopping niwa can't turn one of those denies into an ask.
+  failure verdict for an undispatched session is today's gate itself: the
+  shim keeps today's `gate-online.sh` classification unchanged as its
+  fallback, so stopping niwa can't turn one of today's denies into an ask.
 - The Go bump moves niwa onto a supported release; the mvdan pin moves only
   when the corpus and the differential job both pass.
 - Every unresolved refusal names what to rewrite: write the script path
