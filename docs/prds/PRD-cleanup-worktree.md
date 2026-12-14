@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   niwa cleanup can't remove a finished worker that worked in a niwa worktree.
   It removes the agent entry first through claude rm, and claude rm keeps a
@@ -20,7 +20,7 @@ source_issue: 689
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
