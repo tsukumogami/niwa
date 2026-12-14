@@ -166,6 +166,11 @@ func TestMerges(t *testing.T) {
 		{cmd: `find . -name merge-exec.sh -exec bash {} \;`, want: "?script"},
 		{cmd: `echo merge-exec.sh | xargs bash`, want: "?script"},
 		{cmd: `python3 -c 'import subprocess; subprocess.run(["gh","pr","merge","12"])'`, want: "?pr-merge"},
+		// The design's named residual: a reach-out with no gated mention
+		// isn't counted, so a name assembled at run time goes unseen. A
+		// change that closes it updates these rows.
+		{cmd: `python3 -c 'import subprocess; subprocess.run(["g"+"h","pr","merge","12"])'`, want: ""},
+		{cmd: `python3 -c 'import subprocess; subprocess.run(["ls"])'`, want: ""},
 		{cmd: `git push origin HEAD:main`, want: "protected-push"},
 		{cmd: `GH_PAGER='gh pr merge 1' gh pr view 1`, want: "pr-merge"},
 		{cmd: `sudo -u x gh pr merge 1`, want: "pr-merge"},

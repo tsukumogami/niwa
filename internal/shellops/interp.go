@@ -16,6 +16,12 @@ import (
 // out, and a counted mention is always unresolved: the classifier can't say
 // what the code would run, only that it could. Code that mentions a merge
 // script while only editing a file is data.
+//
+// The limit follows from that rule: code that reaches out but names nothing
+// gated is not counted, so a name assembled or decoded at run time
+// (["g"+"h", "pr", "merge"], base64, a file read and exec'd) goes unseen.
+// The design names this under "Residual risk"; the gate's other layers, not
+// the classifier, are what stand against it.
 
 // interpreterFamily names an interpreter's language family, or "".
 func interpreterFamily(base string) string {
