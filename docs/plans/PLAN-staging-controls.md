@@ -110,7 +110,28 @@ What steps 1 and 2 left: `watch.Order` (`internal/watch/order.go`) gives the ord
 
 ### Step 4: a daily staging limit holds new staging past the rolling 24-hour count
 
-`niwa config set watch-daily-stage-limit <n>` caps new staging across workspaces per rolling 24 hours, the pass line names what it held and when the next place frees, and status and the outcome record carry the held count.
+**Goal**: `niwa config set watch-daily-stage-limit <n>` (and `niwa config unset watch-daily-stage-limit`) sets `[global].watch_daily_stage_limit`, a non-negative integer that caps new stagings across every workspace on the host in any rolling 24 hours. A pass with the limit set takes `~/.niwa/locks/watch-ledger.lock` just before its staging switch, reads `~/.niwa/watch-ledger.json` (mode 0600), drops entries 24 hours old or older, and stages at most `min(StageBudget, limit - count)`; it reserves a ledger entry before each launch and removes it if the launch fails. Requests it leaves over count as `held_by_limit` when the limit's room was smaller than the cap's, and as `deferred` otherwise (equal included). The pass prints a `staging limit` line naming what it held and when the next place frees (the oldest counted entry plus 24 hours), and `held_by_limit` lands in the outcome record and in `niwa watch schedule status`, text and `--json`. With no limit set the ledger isn't read or written and the pass does exactly what it does today. Continuations never count.
+
+What steps 1 to 3 left: `watch.StageBudget(watch.DefaultPerRunBound, maxStaged, liveCount)` is computed in `runWatchPass` (`internal/cli/watch.go`); the pause step runs after the prune and before staging and returns early, so the limit step goes after the pause check and only bounds the new-staging branch, not the continuation branch. `PassStatus` (`internal/watch/passstatus.go`) already carries `deferred` and the pause fields step 2 added; `held_by_limit` is one more field omitted when zero, and the status text printer gains `held by limit <n>` on the last-pass line. `watch.SourceOf` and `watch.RequestIdentity` (`internal/watch/source.go`) give the ledger entry's source and identity. Build the config pair beside `watch-max-staged` in `internal/cli/config_watch.go`, and the ledger lock with the same `filelock` helper `internal/watch/passlock.go` uses. A staging that `niwa watch discard` (step 3) later removes still counts, since discard doesn't touch the ledger; keep it that way.
+
+**Acceptance Criteria**:
+
+- [ ] `niwa config set watch-daily-stage-limit 2` writes the key; a negative or non-integer value is refused naming the key; `niwa config unset watch-daily-stage-limit` removes it.
+- [ ] With the clock fixed, a limit whose room (limit minus ledger entries in the last 24 hours) is below the cap's room stages exactly that many, reports the rest as `held_by_limit`, and prints the `staging limit` line with the time the next place frees.
+- [ ] When the cap's room is below or equal to the limit's room, leftovers count as `deferred`, not `held_by_limit`.
+- [ ] A limit of `0` holds every new staging; only an absent key means no limit.
+- [ ] An entry exactly 24 hours old no longer counts; one dated more than five minutes in the future is treated as made now.
+- [ ] Two workspaces sharing one ledger never stage more than the limit between them; a pass that can't get the ledger lock within the 60-second wait stages nothing new, counts its eligible requests as held by the limit, prints `staging limit: ledger busy (<holder>)`, and still continues reviews.
+- [ ] A launch that fails removes its reservation, so the count doesn't grow; a ledger that can't be written stages nothing new and says so; a ledger file that doesn't parse fails the pass naming its path.
+- [ ] Continuations run and don't add ledger entries when the limit is reached.
+- [ ] With the limit unset, the ledger file isn't created and the pass output matches today's.
+- [ ] `niwa watch schedule status`, text and `--json`, reads `held_by_limit` back for the last pass, and the field is absent when zero.
+
+**Check**: run `go test ./internal/watch/... ./internal/cli/...` and a limit `@critical` scenario in `test/functional/features/watch-staging-controls.feature`: set `watch-daily-stage-limit 1`, request reviews on two PRs from the local git server, run a pass and see one staged review and the `staging limit` line, then read `niwa watch schedule status --json` and see `held_by_limit: 1`.
+
+**Dependencies**: Step 3
+
+**Files**: `internal/watch/ledger.go`, `internal/cli/config_watch.go`, `internal/config`, `internal/cli/watch.go`, `internal/watch/passstatus.go`, `internal/cli/watch_schedule.go`, `internal/clidoc`, `docs/guides/watch-reviews.md`, `docs/guides/watch-scheduling.md`, `docs/guides/program-results.md`, `test/functional/features/watch-staging-controls.feature`
 
 ## Implementation Sequence
 
