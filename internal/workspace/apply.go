@@ -12,7 +12,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agent"
@@ -77,7 +76,8 @@ type Applier struct {
 	// not on the same result. A mirror whose restore or seed failed or was
 	// busy is not retried by a later instance in the same command: the next
 	// command tries again. It is written without a lock, since the pipeline
-	// runs one instance at a time.
+	// runs one instance at a time and only its own goroutine writes it
+	// (mirrorPlan).
 	mirrorsChecked map[string]mirrorCheck
 
 	// pluginStoresRepaired holds the plugin store directories this Applier
@@ -449,8 +449,9 @@ type cloneJob struct {
 	targetDir     string
 	defaultBranch string
 	noPull        bool
-	// borrow is ensureMirrors' choice for a new clone of the repo: borrow
-	// from a host mirror, or clone in full with a reason (see cloneNew).
+	// borrow is the mirror step's choice (mirrorPlan) for a new clone of
+	// the repo: borrow from a host mirror, or clone in full with a reason
+	// (see cloneNew).
 	borrow borrowChoice
 	// announce makes the worker send a started message before it clones,
 	// so the orchestrator can report the repository as started. Set only
@@ -3655,33 +3656,45 @@ func repoAlreadyCloned(dir string) bool {
 	return err == nil
 }
 
-// ensureMirrors checks the host mirror of each classified repo that has one,
-// or that a clone in any of the workspace's instances borrows from, restores
-// a broken one and refreshes a healthy one from its remote, pruning nothing
-// (every command that reaches here builds instances, so each brings its
-// mirrors up to date once). Every clone on disk is passed, not just this
-// instance's, because a mirror serves the whole workspace: the lenient walk
-// (hostdir.Clones), with kept and half-created instances and repos the config
-// doesn't name, for the check and the probe, and the strict walk
-// (hostdir.StrictClones) as the scan that alone can authorize removing a
-// retired store. Every result
-// that isn't a healthy mirror, and a healthy one whose refresh or mirror log
-// write failed, becomes a warning (ReportMirrorResult); none fails the
-// command, which carries on whatever the result.
+// mirrorPlan is the pipeline's mirror step. It checks the host mirror of each
+// classified repo that has one, or that a clone in any of the workspace's
+// instances borrows from, restores a broken one and refreshes a healthy one
+// from its remote, pruning nothing (every command that reaches here builds
+// instances, so each brings its mirrors up to date once). Every clone on disk
+// is passed, not just this instance's, because a mirror serves the whole
+// workspace: the lenient walk (hostdir.Clones), with kept and half-created
+// instances and repos the config doesn't name, for the check and the probe,
+// and the strict walk (hostdir.StrictClones) as the scan that alone can
+// authorize removing a retired store. Every result that isn't a healthy
+// mirror, and a healthy one whose refresh or mirror log write failed, becomes
+// a warning (ReportMirrorResult); none fails the command, which carries on
+// whatever the result.
 //
 // A repo borrowEnabled turns off is checked only while a clone on disk
 // borrows from its stable path (checksMirrorOf): once its last borrower is
 // dissociated, apply neither checks nor restores its mirror (PRD R6).
 //
-// It then decides, for each repo this pipeline will clone new, whether the
-// clone borrows (mirrorPlan.choice), seeding the mirror of a borrowing repo
-// that has none, and returns the choices by repo name.
+// It also decides, for each repo this pipeline will clone new, whether the
+// clone borrows (choice), seeding the mirror of a borrowing repo that has
+// none.
 //
-// ensureMirrors does every repo's mirror work before it returns. The
-// pipeline doesn't call it: it runs the same mirrorPlan one repo at a time
-// alongside the clones, so each clone starts when its own mirror is ready.
-// ensureMirrors runs the tasks at once too, and reports their results in repo
-// order, the checks before the seeds.
+// The work is split per repository so that each repository's clone can start
+// the moment its own mirror is ready rather than once every mirror is, and so
+// a program reading the progress stream sees each repository finish as its
+// clone ends (tsukumogami/niwa#880). planMirrors builds the plan from the
+// pipeline goroutine, run does one task's work and may run on any goroutine,
+// and finish records and reports one task's result, from the pipeline
+// goroutine only: the Applier's mirrorsChecked, the Reporter and
+// MirrorResults are touched by planMirrors and finish alone.
+//
+// The tasks of different repositories run at once, the checks of existing
+// mirrors included, which used to run one after another. That is what the
+// split needs: a check refreshes its mirror from the remote, so a check
+// waiting behind another repository's refresh would hold its clone, and its
+// finish, behind that repository's download. Different repositories' mirrors
+// are different mirrors under their own locks, and seeds already ran at once
+// through the same code. A repository's clone still starts only after its own
+// task ends.
 //
 // A layout with no workspace root still runs the check, keyed by the
 // directory above the instance; only planMirrors stops it borrowing or
@@ -3698,59 +3711,9 @@ func repoAlreadyCloned(dir string) bool {
 // only, so the command logs one check line per mirror, and the later passes
 // skip it and choose on the first pass's result.
 //
-// command is the pipeline's own name for the log; MirrorCommand replaces it
-// when set, and MirrorLockWait and MirrorResults pass through as described on
-// the Applier.
-//
-// started, when not nil, is called with each repo's name that has mirror
-// work, from the calling goroutine, just before that work starts, so a
-// progress stream reports the repo started while its mirror fills rather
-// than after.
-func (a *Applier) ensureMirrors(ctx context.Context, cfg *config.WorkspaceConfig, classified []ClassifiedRepo, instanceRoot, command string, started func(name string)) map[string]borrowChoice {
-	p := a.planMirrors(cfg, classified, instanceRoot, command)
-	if p == nil {
-		return nil
-	}
-	if started != nil {
-		for _, t := range p.tasks {
-			started(t.repo.ID)
-		}
-	}
-	done := make([]mirrorDone, len(p.tasks))
-	var wg sync.WaitGroup
-	for i, t := range p.tasks {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			done[i] = p.run(ctx, t)
-		}()
-	}
-	wg.Wait()
-	// The checks' warnings come before the seeds' lines, each in repo order.
-	for _, d := range done {
-		if !d.seeded {
-			p.finish(d)
-		}
-	}
-	for _, d := range done {
-		if d.seeded {
-			p.finish(d)
-		}
-	}
-	return p.choices
-}
-
-// mirrorPlan is the mirror work one pipeline does before its clones, split
-// per repository so that each repository's clone can start the moment its own
-// mirror is ready rather than once every mirror is (tsukumogami/niwa#880).
-// planMirrors builds it from the calling goroutine, run does one task's work
-// and may run on any goroutine, and finish records and reports one task's
-// result, from the calling goroutine only: the Applier's mirrorsChecked, the
-// Reporter and MirrorResults are touched by planMirrors and finish alone.
-//
-// Different repositories' mirrors are different mirrors under their own
-// locks, so their tasks run at once; a repository's clone always starts after
-// its own task ends, as it did when every task ended first.
+// The command named in the log is the pipeline's own; MirrorCommand replaces
+// it when set, and MirrorLockWait and MirrorResults pass through as described
+// on the Applier.
 type mirrorPlan struct {
 	a    *Applier
 	opts mirror.Options
@@ -3943,8 +3906,8 @@ func (p *mirrorPlan) choice(name string) borrowChoice {
 	}
 }
 
-// checksMirrorOf reports whether ensureMirrors passes repo's mirror to the
-// check. A repo with borrowing on (on) keeps the check it always had, which
+// checksMirrorOf reports whether the mirror step (mirrorPlan) passes repo's
+// mirror to the check. A repo with borrowing on (on) keeps the check it always had, which
 // mirror.Mirrored narrows to repos with a mirror on disk or a borrower. A repo
 // with borrowing off gets no mirror of its own, so it's checked only while a
 // clone among clones still borrows from its stable path, through its
