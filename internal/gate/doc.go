@@ -1,0 +1,123 @@
+package gate
+
+import (
+	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/shellops"
+)
+
+// The schema strings of the two documents niwa gate prints. Fields added
+// later are additive and don't change them.
+const (
+	HookSchemaV1    = "niwa.gate/v1"
+	ExplainSchemaV1 = "niwa.gate.explain/v1"
+)
+
+// The failures a failure document names.
+const (
+	FailureTimeout = "timeout"
+	FailurePanic   = "panic"
+	FailurePolicy  = "policy"
+	FailurePayload = "payload"
+)
+
+// HookDoc is the niwa.gate/v1 document niwa gate hook prints: one line, the
+// verdict, a reason from closed vocabularies and the operation kinds.
+// Failure is set only on a failure document.
+type HookDoc struct {
+	Schema     string   `json:"schema"`
+	Verdict    string   `json:"verdict"`
+	Reason     string   `json:"reason"`
+	Operations []string `json:"operations"`
+	Failure    string   `json:"failure,omitempty"`
+}
+
+// NewHookDoc is the hook document for a decision.
+func NewHookDoc(v Verdict) HookDoc {
+	return HookDoc{Schema: HookSchemaV1, Verdict: v.Verdict, Reason: capReason(v.Reason), Operations: kindNames(v.Operations)}
+}
+
+// FailureDoc is the document printed when niwa can't decide: verdict deny
+// for every session, with failure naming why (one of the Failure
+// constants; anything else reads as panic). Denying every session never
+// widens; an undispatched session loses an allow only while niwa fails.
+func FailureDoc(failure string) HookDoc {
+	switch failure {
+	case FailureTimeout, FailurePanic, FailurePolicy, FailurePayload:
+	default:
+		failure = FailurePanic
+	}
+	return HookDoc{
+		Schema:     HookSchemaV1,
+		Verdict:    VerdictDeny,
+		Reason:     "the gate failed (" + failure + ")",
+		Operations: []string{},
+		Failure:    failure,
+	}
+}
+
+// ExplainDoc is the niwa.gate.explain/v1 document niwa gate explain prints.
+// Check is the check answer used, null when no call needed the binding.
+type ExplainDoc struct {
+	Schema  string              `json:"schema"`
+	Session string              `json:"session"`
+	Check   *authority.CheckDoc `json:"check"`
+	Results []ExplainResult     `json:"results"`
+}
+
+// ExplainResult is one command's or one tool call's decision.
+type ExplainResult struct {
+	Command               string      `json:"command,omitempty"`
+	Tool                  string      `json:"tool,omitempty"`
+	Operations            []ExplainOp `json:"operations"`
+	Verdict               string      `json:"verdict"`
+	Rule                  string      `json:"rule"`
+	Reason                string      `json:"reason"`
+	AskNeedsPromptingMode bool        `json:"ask_needs_prompting_mode,omitempty"`
+}
+
+// ExplainOp is one operation in an explain result. Argv is the command it
+// came from; a word only known at run time is shellops.NonLiteral. Reason is
+// an unresolved operation's shellops reason.
+type ExplainOp struct {
+	Kind     string   `json:"kind"`
+	Resolved bool     `json:"resolved"`
+	CouldBe  []string `json:"could_be"`
+	Via      string   `json:"via"`
+	Argv     []string `json:"argv"`
+	Reason   string   `json:"reason"`
+}
+
+// NewExplainDoc starts an explain document for a session.
+func NewExplainDoc(session string) ExplainDoc {
+	return ExplainDoc{Schema: ExplainSchemaV1, Session: session, Results: []ExplainResult{}}
+}
+
+// Add appends a decision for command (or tool, for a tool call) and keeps
+// the first check answer any decision used.
+func (d *ExplainDoc) Add(command, tool string, ops []shellops.Operation, v Verdict) {
+	r := ExplainResult{
+		Command: command, Tool: tool, Operations: []ExplainOp{},
+		Verdict: v.Verdict, Rule: v.Rule, Reason: capReason(v.Reason),
+		AskNeedsPromptingMode: v.AskNeedsPromptingMode,
+	}
+	for _, op := range ops {
+		e := ExplainOp{
+			Kind: string(op.Kind), Resolved: op.Resolved(), CouldBe: kindNames(op.CouldBe),
+			Via: op.Via, Argv: append([]string{}, op.Argv...), Reason: op.Reason,
+		}
+		r.Operations = append(r.Operations, e)
+	}
+	d.Results = append(d.Results, r)
+	if d.Check == nil && v.Check != nil {
+		c := *v.Check
+		d.Check = &c
+	}
+}
+
+func kindNames(ks []shellops.Kind) []string {
+	out := make([]string, len(ks))
+	for i, k := range ks {
+		out[i] = string(k)
+	}
+	return out
+}

@@ -1,0 +1,213 @@
+package gate
+
+import (
+	"strings"
+	"unicode/utf8"
+
+	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/shellops"
+)
+
+// MaxReason caps a reason's length in bytes.
+const MaxReason = 300
+
+// The rule names a verdict reports. A rule with a prefix carries the
+// operation kind, the script file name, the command rule or the tool entry
+// after it.
+const (
+	RuleOperationPrefix = "operation:"
+	RuleScriptPrefix    = "script:"
+	RuleCommandPrefix   = "command:"
+	RuleToolPrefix      = "tool:"
+	RuleGateWrite       = "gate-write"
+	RuleUnresolved      = "unresolved"
+	// RuleMarker is the rule for a not-dispatched answer judged as
+	// record-unusable because the session carries a dispatch marker.
+	RuleMarker = "marker"
+	// RuleFloor is the rule for an authority-mapped operation a session
+	// niwa didn't dispatch gets at its built-in undispatched verdict.
+	RuleFloor = "floor"
+)
+
+// Unresolved reasons the gate adds to shellops' vocabulary.
+const (
+	// ReasonRef: a bare-name push whose name the repository's refs don't
+	// settle as a branch or a tag.
+	ReasonRef = "ref"
+	// ReasonForgeTool: a tool on a forge server that matches no gated and
+	// no read entry.
+	ReasonForgeTool = "forge-tool"
+)
+
+// Fixed reasons.
+const (
+	reasonBindFailed      = "binding failed; the session's dispatch can't be read"
+	reasonGateWrite       = "gate-write: a write to the gate's own files"
+	reasonDispatchHarness = "niwa dispatch with a harness other than claude, which runs no gate"
+)
+
+// rewriteHints says what to write instead of an unresolved operation, by its
+// reason. Every hint is fixed text.
+var rewriteHints = map[string]string{
+	shellops.ReasonUnparseable:      "rewrite the line so bash and zsh both parse it",
+	shellops.ReasonLimit:            "split the line into shorter commands",
+	shellops.ReasonDepth:            "run the inner command directly",
+	shellops.ReasonNonLiteralWord:   "write the command name literally",
+	shellops.ReasonGlobWord:         "write the command name without glob characters",
+	shellops.ReasonRunTime:          "run the listed script by its path",
+	shellops.ReasonNonLiteralText:   "pass the shell literal text, or run the command directly",
+	shellops.ReasonForeignShell:     "run the command in bash or zsh",
+	shellops.ReasonParseOption:      "drop the shell option change",
+	shellops.ReasonEvalSink:         "run the listed script by its path",
+	shellops.ReasonCatchAll:         "run gh directly, not through an unlisted wrapper",
+	shellops.ReasonRemote:           "run the command locally",
+	shellops.ReasonInterpreter:      "run gh or git directly, not from an interpreter",
+	shellops.ReasonGhExtension:      "use a built-in gh command",
+	shellops.ReasonGhSubcommand:     "use a gh subcommand the gate knows",
+	shellops.ReasonGitSubcommand:    "use a built-in git command, not an alias",
+	shellops.ReasonUnlistedWorkflow: "name a listed release workflow literally",
+	shellops.ReasonGraphQLInput:     "put the query inline in -f query=",
+	shellops.ReasonAPIFields:        "pass gh api fields as literal -f values",
+	shellops.ReasonRefspec:          "write the refspec literally",
+	shellops.ReasonDialect:          "use syntax bash and zsh both parse",
+	shellops.ReasonSedExec:          "drop sed's e command",
+	ReasonRef:                       "push a full refs/heads/ or refs/tags/ refspec",
+	ReasonForgeTool:                 "use a tool the gate lists",
+}
+
+// knownCheckReasons is the closed vocabulary a record-unusable reason is
+// printed from.
+var knownCheckReasons = map[string]bool{
+	authority.ReasonNoMapping:           true,
+	authority.ReasonHookMapping:         true,
+	authority.ReasonOtherInstance:       true,
+	authority.ReasonRecordMissing:       true,
+	authority.ReasonRecordMalformed:     true,
+	authority.ReasonRecordOtherDispatch: true,
+}
+
+// vocab returns s when ok holds, else "unknown": a value from outside a
+// closed vocabulary never reaches a reason.
+func vocab(s string, ok bool) string {
+	if ok {
+		return s
+	}
+	return "unknown"
+}
+
+func levelName(l string) string {
+	for _, n := range authority.LevelNames() {
+		if l == n {
+			return l
+		}
+	}
+	return "unknown"
+}
+
+func kindName(k shellops.Kind) string {
+	if k == shellops.Unresolved || k == shellops.Posting {
+		return string(k)
+	}
+	for _, c := range shellops.Catalog {
+		if k == c {
+			return string(k)
+		}
+	}
+	return "unknown"
+}
+
+// authorityList joins known authority names with commas and no space, or
+// gives "none".
+func authorityList(as []authority.Authority) string {
+	var names []string
+	for _, a := range as {
+		names = append(names, vocab(string(a), a.Known()))
+	}
+	if len(names) == 0 {
+		return "none"
+	}
+	return strings.Join(names, ",")
+}
+
+func notHeldReason(held []authority.Authority, a authority.Authority, k shellops.Kind) string {
+	return "holds " + authorityList(held) + "; needs " + vocab(string(a), a.Known()) + " (" + kindName(k) + ")"
+}
+
+func settledReason(level string, a authority.Authority, decider string) string {
+	return "level " + levelName(level) + "; " + vocab(string(a), a.Known()) + " settled by " + decider
+}
+
+func exclusionReason(a authority.Authority) string {
+	return "author exclusion on for " + vocab(string(a), a.Known())
+}
+
+func noPointReason(level string, a authority.Authority) string {
+	return "level " + levelName(level) + "; no answer for " + vocab(string(a), a.Known())
+}
+
+func unusableReason(reason string, fromMarker bool) string {
+	if fromMarker {
+		return "record unusable (dispatch marker)"
+	}
+	return "record unusable (" + vocab(reason, knownCheckReasons[reason]) + ")"
+}
+
+func undispatchedReason(k shellops.Kind, d Decision) string {
+	return kindName(k) + " is " + string(d) + " for a session niwa didn't dispatch"
+}
+
+func fixedReason(k shellops.Kind, d Decision) string {
+	return kindName(k) + " is mapped to " + string(d)
+}
+
+// commandReason names the matched rule. The rule text is a [gate.commands]
+// entry, never the command.
+func commandReason(m CommandMatch) string {
+	if m.Possible {
+		return "command could match " + string(m.Decision) + " rule " + m.Rule
+	}
+	return "command matches " + string(m.Decision) + " rule " + m.Rule
+}
+
+// unresolvedReason names what an unresolved operation could be and, for a
+// dispatched session, what to write instead.
+func unresolvedReason(op shellops.Operation, hint bool) string {
+	why := op.Reason
+	h, known := rewriteHints[why]
+	r := "unresolved (" + vocab(why, known) + "); could be " + couldBeText(op.CouldBe)
+	if hint {
+		if !known {
+			h = "run the command directly"
+		}
+		r += "; " + h
+	}
+	return r
+}
+
+// couldBeText lists the kinds, or says "any gated operation" for the whole
+// catalog.
+func couldBeText(ks []shellops.Kind) string {
+	if len(ks) >= len(shellops.Catalog) {
+		return "any gated operation"
+	}
+	if len(ks) == 0 {
+		return "unknown"
+	}
+	names := make([]string, len(ks))
+	for i, k := range ks {
+		names[i] = kindName(k)
+	}
+	return strings.Join(names, ",")
+}
+
+// capReason cuts s to MaxReason bytes without splitting a UTF-8 sequence.
+func capReason(s string) string {
+	if len(s) <= MaxReason {
+		return s
+	}
+	s = s[:MaxReason]
+	for len(s) > 0 && !utf8.ValidString(s) {
+		s = s[:len(s)-1]
+	}
+	return s
+}

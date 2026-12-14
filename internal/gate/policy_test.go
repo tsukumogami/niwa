@@ -62,8 +62,8 @@ func TestParseDecision(t *testing.T) {
 // values it accepts.
 func TestCatalogDefaults(t *testing.T) {
 	want := map[shellops.Kind]Decision{
-		shellops.PRMerge: Ask, shellops.PRClose: Ask, shellops.IssueClose: Ask,
-		shellops.ReleaseCreate: Ask, shellops.ReleaseWorkflow: Ask, shellops.TagPush: Ask,
+		shellops.PRMerge: Deny, shellops.PRClose: Allow, shellops.IssueClose: Ask,
+		shellops.ReleaseCreate: Ask, shellops.ReleaseWorkflow: Ask, shellops.TagPush: Allow,
 		shellops.ProtectedPush: Allow, shellops.ForcePush: Ask,
 		shellops.RepoDelete: Deny, shellops.ForgeSettings: Deny, shellops.GateWrite: Deny,
 		shellops.Script: Allow,

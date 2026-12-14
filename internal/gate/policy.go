@@ -86,8 +86,10 @@ func Narrows(lower, upper Decision) bool {
 
 // catalogEntry is the deciding half of one catalog operation.
 type catalogEntry struct {
-	// def is the verdict a session niwa didn't dispatch gets when the
-	// policy doesn't map the operation to an authority.
+	// def is the operation's undispatched verdict: what a session niwa
+	// didn't dispatch gets when the policy maps the operation to an
+	// authority. An operation the floor maps to no authority has its
+	// floor equal to def, so every session gets it.
 	def Decision
 	// floor is the floor's mapping: an authority, or def.
 	floor Decision
@@ -96,14 +98,18 @@ type catalogEntry struct {
 }
 
 // catalog covers every shellops.Catalog kind except Script, whose authority
-// comes from the [gate.scripts] key that lists the matched file name.
+// comes from the [gate.scripts] key that lists the matched file name. The
+// defaults are today's gate's verdicts for a session niwa didn't dispatch
+// (the design's Verdicts section): it denies every merge outside an exempt
+// instance, asks before an issue close or a release, and leaves a pull
+// request close and a tag push to the session's own permissions.
 var catalog = map[shellops.Kind]catalogEntry{
-	shellops.PRMerge:         {def: Ask, floor: Decision(authority.MergePR)},
-	shellops.PRClose:         {def: Ask, floor: Decision(authority.CloseIssue)},
+	shellops.PRMerge:         {def: Deny, floor: Decision(authority.MergePR)},
+	shellops.PRClose:         {def: Allow, floor: Decision(authority.CloseIssue)},
 	shellops.IssueClose:      {def: Ask, floor: Decision(authority.CloseIssue)},
 	shellops.ReleaseCreate:   {def: Ask, floor: Decision(authority.CutRelease)},
 	shellops.ReleaseWorkflow: {def: Ask, floor: Decision(authority.CutRelease)},
-	shellops.TagPush:         {def: Ask, floor: Decision(authority.CutRelease)},
+	shellops.TagPush:         {def: Allow, floor: Decision(authority.CutRelease)},
 	shellops.ProtectedPush:   {def: Allow, floor: Allow},
 	shellops.ForcePush:       {def: Ask, floor: Ask},
 	shellops.RepoDelete:      {def: Deny, floor: Deny, denyOnly: true},
@@ -123,9 +129,9 @@ func Mappable(k shellops.Kind) bool {
 }
 
 // Default returns the operation's built-in undispatched verdict: what a
-// session niwa didn't dispatch gets when the operation isn't mapped to an
-// authority. Script gives ScriptDefault. A kind outside the catalog gives
-// false.
+// session niwa didn't dispatch gets for an operation mapped to an
+// authority, before the merge exemption. Script gives ScriptDefault. A kind
+// outside the catalog gives false.
 func Default(k shellops.Kind) (Decision, bool) {
 	if k == shellops.Script {
 		return ScriptDefault, true
