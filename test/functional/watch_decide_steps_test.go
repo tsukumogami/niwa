@@ -74,15 +74,23 @@ func decideStore(s *testState, ws, handle string) (watch.KotoStore, error) {
 
 func aStagedDocumentSessionWaitsUnderAStubKoto(ctx context.Context, handle, ws string) (context.Context, error) {
 	s := getState(ctx)
-	root := decideWorkspaceRoot(s, ws)
+	return ctx, plantStagedDocument(s, decideWorkspaceRoot(s, ws), ws, handle)
+}
+
+// plantStagedDocument plants a launched staged document session for handle
+// in the workspace at root, named ws: its record, its instance (with an
+// instance state file, so niwa can destroy it as an instance), its document
+// settings and docs/ tree, and its koto store waiting on the acceptance
+// question, and puts the stub koto on PATH.
+func plantStagedDocument(s *testState, root, ws, handle string) error {
 	staged := "niwa-staged-" + handle
 
-	store, err := decideStore(s, ws, handle)
+	store, err := watch.NewKotoStore(s.homeDir, root, filepath.Join(s.homeDir, ".koto"), handle)
 	if err != nil {
-		return ctx, err
+		return err
 	}
 	if err := store.Create(); err != nil {
-		return ctx, err
+		return err
 	}
 	decideStoresMu.Lock()
 	decideStores[s] = append(decideStores[s], store.Dir())
@@ -95,28 +103,33 @@ func aStagedDocumentSessionWaitsUnderAStubKoto(ctx context.Context, handle, ws s
 	files[filepath.Join(inst, "tools", "app", "docs", "briefs", "BRIEF-alpha.md")] = "# Alpha\n\nThe accepted draft.\n"
 	for path, body := range files {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			return ctx, err
+			return err
 		}
 		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-			return ctx, err
+			return err
 		}
+	}
+	if err := workspace.SaveState(inst, &workspace.InstanceState{
+		SchemaVersion: workspace.SchemaVersion, InstanceName: filepath.Base(inst), Root: inst,
+	}); err != nil {
+		return err
 	}
 	// The guard hooks name the niwa binary that wrote them; decide checks
 	// them against itself, so they must name the binary under test, not
 	// this test executable.
 	bin, err := filepath.EvalSymlinks(s.binPath)
 	if err != nil {
-		return ctx, err
+		return err
 	}
 	restore := watch.SetGuardBinPath(bin)
 	err = watch.ApplyDocumentSettings(inst, false, store)
 	restore()
 	if err != nil {
-		return ctx, err
+		return err
 	}
 	digest, err := watch.ReviewSettingsDigest(inst)
 	if err != nil {
-		return ctx, err
+		return err
 	}
 	rec := watch.StagedRecord{
 		Handle: handle, Owner: "acme", Repo: "app", InstancePath: inst, SettingsDigest: digest,
@@ -124,9 +137,9 @@ func aStagedDocumentSessionWaitsUnderAStubKoto(ctx context.Context, handle, ws s
 		Topic: "briefs-alpha", KotoRoot: store.Dir(), StagedSession: staged, Launched: true,
 	}
 	if err := watch.SaveStagedRecord(root, rec); err != nil {
-		return ctx, err
+		return err
 	}
-	return ctx, writeDecideKotoStub(s.sharedBinDir, staged)
+	return writeDecideKotoStub(s.sharedBinDir, staged)
 }
 
 // writeDecideKotoStub replaces the suite's koto with one that answers what

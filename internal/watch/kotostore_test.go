@@ -48,6 +48,89 @@ func TestNewKotoStore_PathsAndRefusals(t *testing.T) {
 	}
 }
 
+// RemoveLive removes live/ whether decide sealed it or not, and leaves
+// decided/ and everything in it as it was. A missing live/ is no error, and a
+// link planted as live/ is removed without touching what it points at.
+func TestKotoStore_RemoveLive(t *testing.T) {
+	for _, sealed := range []bool{false, true} {
+		t.Run(map[bool]string{false: "unsealed", true: "sealed"}[sealed], func(t *testing.T) {
+			s := testKotoStore(t)
+			write := func(p, body string) {
+				t.Helper()
+				if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(filepath.Join(s.Live, "sessions", "w", "koto-w.state.jsonl"), "live state\n")
+			write(filepath.Join(s.Live, "cache", "t.json"), "{}")
+			write(filepath.Join(s.Decided(), "sessions", "w", "koto-w.state.jsonl"), "decided state\n")
+			if sealed {
+				if err := SealTree(s.Live); err != nil {
+					t.Fatal(err)
+				}
+				if err := SealTree(s.Decided()); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					_ = filepath.WalkDir(s.Dir(), func(p string, d os.DirEntry, err error) error {
+						if err == nil {
+							_ = os.Chmod(p, 0o700)
+						}
+						return nil
+					})
+				})
+			}
+			if err := s.RemoveLive(); err != nil {
+				t.Fatalf("RemoveLive: %v", err)
+			}
+			if _, err := os.Lstat(s.Live); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("live/ is still there (%v)", err)
+			}
+			got, err := os.ReadFile(filepath.Join(s.Decided(), "sessions", "w", "koto-w.state.jsonl"))
+			if err != nil || string(got) != "decided state\n" {
+				t.Errorf("decided/ changed: %q, %v", got, err)
+			}
+			if sealed {
+				fi, err := os.Stat(s.Decided())
+				if err != nil || fi.Mode().Perm()&0o200 != 0 {
+					t.Errorf("decided/ was unsealed: %v, %v", fi.Mode(), err)
+				}
+			}
+			if err := s.RemoveLive(); err != nil {
+				t.Errorf("a second RemoveLive on a missing live/: %v", err)
+			}
+		})
+	}
+	t.Run("link", func(t *testing.T) {
+		s := testKotoStore(t)
+		target := filepath.Join(t.TempDir(), "elsewhere")
+		if err := os.MkdirAll(target, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(target, "keep"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(s.Live); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, s.Live); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.RemoveLive(); err != nil {
+			t.Fatalf("RemoveLive: %v", err)
+		}
+		if _, err := os.Lstat(s.Live); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the live/ link is still there (%v)", err)
+		}
+		if _, err := os.Stat(filepath.Join(target, "keep")); err != nil {
+			t.Errorf("the link's target was touched: %v", err)
+		}
+	})
+}
+
 // The document settings hold exactly one write path outside the instance,
 // the store's live/ directory, with each of koto's trust and identity files
 // denied under it, and the rest of the review settings.

@@ -298,6 +298,257 @@ func TestPruneStagedRecords_BadRecordSkipped(t *testing.T) {
 	}
 }
 
+// The prune tests for staged document drafts run on decide's fixture: a
+// launched document record, its instance and its koto store, with koto
+// stood in for by the fake that keeps decisions as marker files.
+
+const pruneDocLabel = "staged document session for acme/app:docs/briefs/BRIEF-alpha.md"
+
+// prunePass runs one prune over the fixture's workspace with the document
+// session live or not, and returns what it printed.
+func (f *watchDecideFixture) prunePass(t *testing.T, live bool) string {
+	t.Helper()
+	orig := stagedInstanceLiveFunc
+	stagedInstanceLiveFunc = func(_, p string) bool { return live && p == f.inst }
+	defer func() { stagedInstanceLiveFunc = orig }()
+	var out bytes.Buffer
+	pruneStagedRecords(context.Background(), &out, f.root, &fakeFreshnessClient{}, map[string]bool{})
+	return out.String()
+}
+
+func (f *watchDecideFixture) hasRecord(t *testing.T) bool {
+	t.Helper()
+	handles, err := watch.ListStagedHandles(f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return containsString(handles, decideTestHandle)
+}
+
+func pathGone(p string) bool {
+	_, err := os.Lstat(p)
+	return errors.Is(err, os.ErrNotExist)
+}
+
+// assertDecisionKept checks decided/ still holds the decision decide left.
+func (f *watchDecideFixture) assertDecisionKept(t *testing.T, outcome string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(f.store.Decided(), "stub-decision"))
+	if err != nil || !strings.HasSuffix(string(data), " "+outcome) {
+		t.Errorf("decided/ lost its %s decision: %q, %v", outcome, data, err)
+	}
+}
+
+// A decided draft's live/ is removed whether decide sealed it or not, and its
+// decided/ copy is kept as it was; the store as a whole is never removed.
+func TestPruneDocument_DecidedRemovesLiveKeepsDecided(t *testing.T) {
+	for _, sealed := range []bool{true, false} {
+		t.Run(map[bool]string{true: "sealed", false: "unsealed"}[sealed], func(t *testing.T) {
+			f := setupDecide(t)
+			destroyed := stubDestroyAll(t)
+			if _, _, err := runDecide(t, false, decideTestHandle, "accept"); err != nil {
+				t.Fatalf("decide: %v", err)
+			}
+			fi, err := os.Stat(f.store.Live)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fi.Mode().Perm()&0o200 != 0 {
+				t.Fatalf("decide didn't seal live/ (%v)", fi.Mode())
+			}
+			if !sealed {
+				unsealDecide(f.store.Live)
+			}
+			out := f.prunePass(t, false)
+			if !pathGone(f.store.Live) {
+				t.Errorf("live/ is still there:\n%s", out)
+			}
+			f.assertDecisionKept(t, "accepted")
+			if pathGone(f.store.Dir()) {
+				t.Errorf("the whole store was removed")
+			}
+			assertStdoutLine(t, out, "niwa watch: removed the live koto store of "+pruneDocLabel+" (handle "+decideTestHandle+"); its decision stays in "+f.store.Decided())
+			if len(*destroyed) != 0 {
+				t.Errorf("an accepted draft's instance was destroyed: %v", *destroyed)
+			}
+		})
+	}
+}
+
+// A discarded draft's record and instance go with the next pass, through the
+// removal gate; its decided/ copy stays. A pass that left the instance in
+// place fails here.
+func TestPruneDocument_DiscardedDraftRemoved(t *testing.T) {
+	f := setupDecide(t)
+	destroyed := stubDestroyAll(t)
+	if _, _, err := runDecide(t, false, decideTestHandle, "discard"); err != nil {
+		t.Fatalf("decide: %v", err)
+	}
+	out := f.prunePass(t, false)
+	if f.hasRecord(t) {
+		t.Errorf("the discarded draft's record is still there:\n%s", out)
+	}
+	if !containsString(*destroyed, f.inst) {
+		t.Errorf("the discarded draft's instance %s was left in place (destroyed %v):\n%s", f.inst, *destroyed, out)
+	}
+	if !pathGone(f.store.Live) {
+		t.Errorf("live/ is still there")
+	}
+	f.assertDecisionKept(t, "rejected")
+	assertStdoutLine(t, out, "niwa watch: discarding "+pruneDocLabel+" (handle "+decideTestHandle+"): its draft was discarded; its decision stays in "+f.store.Decided())
+}
+
+// An accepted draft keeps its instance and its record while the instance is
+// there; once the developer removed it, the next pass removes the record and
+// leaves decided/ and the export for the developer.
+func TestPruneDocument_AcceptedDraftKeptUntilInstanceRemoved(t *testing.T) {
+	f := setupDecide(t)
+	destroyed := stubDestroyAll(t)
+	if _, _, err := runDecide(t, false, decideTestHandle, "accept"); err != nil {
+		t.Fatalf("decide: %v", err)
+	}
+	out := f.prunePass(t, false)
+	if !f.hasRecord(t) || pathGone(f.inst) || len(*destroyed) != 0 {
+		t.Fatalf("an accepted draft lost its record or instance (destroyed %v):\n%s", *destroyed, out)
+	}
+	assertStdoutLine(t, out, "niwa watch: kept "+pruneDocLabel+" (handle "+decideTestHandle+"): its draft was accepted; the instance "+f.inst+" stays until you remove it with niwa destroy")
+
+	// A second pass keeps it the same way.
+	if out := f.prunePass(t, false); !f.hasRecord(t) {
+		t.Fatalf("a second pass removed the accepted record:\n%s", out)
+	}
+
+	if err := os.RemoveAll(f.inst); err != nil {
+		t.Fatal(err)
+	}
+	out = f.prunePass(t, false)
+	if f.hasRecord(t) {
+		t.Errorf("the record outlived its removed instance:\n%s", out)
+	}
+	f.assertDecisionKept(t, "accepted")
+	if pathGone(f.exportDir(t)) {
+		t.Errorf("the export was removed")
+	}
+	assertStdoutLine(t, out, "niwa watch: removing the record of "+pruneDocLabel+" (handle "+decideTestHandle+"): its accepted draft's instance was removed; "+f.store.Decided()+" and the export stay for you to remove")
+}
+
+// A draft whose session is still live is waiting on its question: its
+// record, instance and store are left as they are.
+func TestPruneDocument_WaitingDraftLeftAlone(t *testing.T) {
+	f := setupDecide(t)
+	destroyed := stubDestroyAll(t)
+	out := f.prunePass(t, true)
+	if !f.hasRecord(t) || pathGone(f.inst) || pathGone(f.store.Live) || len(*destroyed) != 0 {
+		t.Errorf("a waiting draft was touched (destroyed %v):\n%s", *destroyed, out)
+	}
+	if n := len(f.koto.calls); n != 0 {
+		t.Errorf("prune ran koto %d times on a waiting draft", n)
+	}
+	assertStdoutLine(t, out, "niwa watch: kept "+pruneDocLabel+" (handle "+decideTestHandle+"): its session is waiting on its acceptance question")
+}
+
+// A draft whose session ended without an answer goes as a dead review does:
+// through the removal gate and the on-reap step, its store with it, with no
+// decision recorded and the document still staged in documents.json.
+func TestPruneDocument_EndedDraftRemoved(t *testing.T) {
+	f := setupDecide(t)
+	destroyed := stubDestroyAll(t)
+	command, logPath := onReapLogCommand(t)
+	appendOnReapConfig(t, f.root, fmt.Sprintf("command = %q", command))
+	f.rec.SessionID, f.rec.ReapKey = reapDeadSessionID, onReapDispatchID
+	if err := watch.SaveStagedRecord(f.root, f.rec); err != nil {
+		t.Fatal(err)
+	}
+	st := watch.NewDocState()
+	key := watch.DocKey("acme/app", f.rec.Path)
+	st.Documents[key] = &watch.DocEntry{Repo: "acme/app", Path: f.rec.Path, Status: "Accepted", Blob: "b1", State: watch.DocStaged, Commit: f.rec.Commit, Handle: decideTestHandle}
+	if err := watch.SaveDocState(f.root, st); err != nil {
+		t.Fatal(err)
+	}
+	// The fixture's instance is no real instance, so the removal rule would
+	// keep it on its outside check; a dead session's instance is often gone
+	// already, which is the case the rule passes. The rule's own judgment
+	// of a real instance is its tests' to cover.
+	if err := os.RemoveAll(f.inst); err != nil {
+		t.Fatal(err)
+	}
+
+	out := f.prunePass(t, false)
+	if f.hasRecord(t) {
+		t.Errorf("the ended draft's record is still there:\n%s", out)
+	}
+	if !containsString(*destroyed, f.inst) {
+		t.Errorf("the ended draft's instance wasn't destroyed: %v", *destroyed)
+	}
+	if !pathGone(f.store.Dir()) {
+		t.Errorf("the ended draft's koto store is still there")
+	}
+	if n := len(f.koto.callsOf("decisions record")) + len(f.koto.callsOf("decisions answer")); n != 0 {
+		t.Errorf("prune recorded %d decisions or answers", n)
+	}
+	if runs := onReapRuns(t, logPath); len(runs) != 1 || runs[0] != reapDeadSessionID+" "+onReapDispatchID+" "+f.inst {
+		t.Errorf("on-reap runs = %q, want one for the ended session", runs)
+	}
+	got, err := watch.LoadDocState(f.root)
+	if err != nil || got == nil || got.Documents[key] == nil || got.Documents[key].State != watch.DocStaged {
+		t.Errorf("the document isn't staged in documents.json any more: %+v, %v", got, err)
+	}
+	assertStdoutLine(t, out, "niwa watch: discarding "+pruneDocLabel+" (handle "+decideTestHandle+"): its session ended without an answer")
+}
+
+// A decide that recorded its decision and stopped before marking the record
+// leaves a decided draft: prune removes live/, keeps decided/, the record and
+// the instance, and the next decide finishes it as already-decided.
+func TestPruneDocument_CrashAfterRecordingKeptAsDecided(t *testing.T) {
+	f := setupDecide(t)
+	destroyed := stubDestroyAll(t)
+	writeDecideFile(t, filepath.Join(f.store.Decided(), "stub-decision"), "0000000004 rejected")
+
+	out := f.prunePass(t, false)
+	if !f.hasRecord(t) || len(*destroyed) != 0 {
+		t.Fatalf("a recorded decision's draft was cleaned up (destroyed %v):\n%s", *destroyed, out)
+	}
+	if !pathGone(f.store.Live) {
+		t.Errorf("live/ is still there")
+	}
+	f.assertDecisionKept(t, "rejected")
+	if calls := f.koto.callsOf("decisions list"); len(calls) != 1 || calls[0].Env.KotoHome != f.store.Decided() {
+		t.Errorf("prune's decision read = %+v, want one list in decided/", calls)
+	}
+	f.assertKotoEnv(t)
+	assertStdoutLine(t, out, "niwa watch: kept "+pruneDocLabel+" (handle "+decideTestHandle+"): "+f.store.Decided()+" holds decision 0000000004, but the record isn't marked decided; run niwa watch decide "+decideTestHandle+" to finish it")
+
+	_, _, err := runDecide(t, false, decideTestHandle, "discard")
+	if decideWord(err) != decideAlreadyDecided {
+		t.Fatalf("decide after prune = %v, want %s", err, decideAlreadyDecided)
+	}
+	if rec := f.loadRec(t); rec.Decided == nil || rec.Decided.DecisionID != "0000000004" {
+		t.Errorf("decide didn't mark the record with the recorded decision: %+v", rec.Decided)
+	}
+	// Now marked, the next pass cleans the discarded draft up.
+	out = f.prunePass(t, false)
+	if f.hasRecord(t) || !containsString(*destroyed, f.inst) {
+		t.Errorf("the finished discarded draft wasn't cleaned up:\n%s", out)
+	}
+}
+
+// When decided/ is there but koto can't say what it holds, nothing is
+// removed.
+func TestPruneDocument_UnreadableDecidedKeepsEverything(t *testing.T) {
+	f := setupDecide(t)
+	destroyed := stubDestroyAll(t)
+	writeDecideFile(t, filepath.Join(f.store.Decided(), "stub-decision"), "0000000004 rejected")
+	f.koto.fail["decisions list"] = 3
+
+	out := f.prunePass(t, false)
+	if !f.hasRecord(t) || pathGone(f.store.Live) || len(*destroyed) != 0 {
+		t.Errorf("an unreadable decided/ let prune remove something (destroyed %v):\n%s", *destroyed, out)
+	}
+	if !strings.Contains(out, "niwa watch: kept "+pruneDocLabel+" (handle "+decideTestHandle+"): its session ended, but whether "+f.store.Decided()+" holds a decision can't be read") {
+		t.Errorf("no kept line for the unreadable decided/:\n%s", out)
+	}
+}
+
 func equalStrings(a, b []string) bool {
 	if len(a) != len(b) {
 		return false

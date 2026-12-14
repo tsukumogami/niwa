@@ -380,8 +380,9 @@ type StagedRecord struct {
 	// Decided is set on a document record by niwa watch decide once the
 	// decision and the answer are recorded in the store's decided/, before
 	// the sessions are pinned and live/ is sealed. It is the record decide
-	// prints. Empty until then; a record carrying it is never pruned, since
-	// its instance is the one the decider looks at.
+	// prints. Empty until then. Once it is set, prune removes live/ and keeps
+	// decided/; a discarded draft's record and instance go, and an accepted
+	// draft's are kept until the developer removes the instance.
 	Decided *DocumentDecision `json:"decided,omitempty"`
 	// EligibleCoordinator is set on a document record at staging when
 	// exactly one dispatched session's clone holds the merged pull request's

@@ -832,10 +832,8 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 	if rec.IsDocument() && !rec.Launched {
 		return
 	}
-	// A decided document's session was stopped by niwa watch decide, so it
-	// reads as dead, but its instance is what the decider publishes from.
-	// It is kept until the decided-document retention replaces this.
-	if rec.IsDocument() && rec.Decided != nil {
+	if rec.IsDocument() {
+		pruneStagedDocument(ctx, out, root, h, rec, jobsDir, onReap, gate)
 		return
 	}
 	if rec.InstancePath != "" {
@@ -852,12 +850,6 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 		if discardStagedRecord(out, root, h, rec, "session no longer live", gate) {
 			reapDiscardedReview(onReap, root, rec)
 		}
-		return
-	}
-
-	// A live document session is kept as it is: it has no pull request whose
-	// freshness could retire it, and it is never continued.
-	if rec.IsDocument() {
 		return
 	}
 
@@ -884,6 +876,185 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 			rec.Owner, rec.Repo, rec.Number, h, reason, dismissReviewHint(rec))
 	}
 	// live + fresh: keep the record and its session untouched.
+}
+
+// pruneStagedDocument cleans up one launched staged document session by the
+// state its draft is in, under its instance's lock. It never runs the pull
+// request freshness check: a document has no pull request.
+//
+//   - Decided: see pruneDecidedDocument.
+//   - Waiting on its question (its session is live): left alone.
+//   - Ended without an answer: before anything is removed, decided/ is read
+//     for a decision. One there is a decide that recorded and then stopped
+//     before marking the record; it is kept as decided, with live/ removed,
+//     for niwa watch decide to finish. With none, the record and instance go
+//     the way a dead review's do, through discardStagedRecord's removal gate
+//     and the on-reap step, and the store goes with the record. No decision
+//     is written, and the document's entry in documents.json stays staged,
+//     so it isn't staged again. When decided/ can't be read, nothing is
+//     removed until it can.
+func pruneStagedDocument(ctx context.Context, out io.Writer, root, h string, rec watch.StagedRecord, jobsDir string, onReap *onReapStep, gate *removalGate) {
+	label := stagedLabel(rec)
+	if rec.InstancePath != "" {
+		release, err := takeInstanceLock(rec.InstancePath, "watch")
+		if err != nil {
+			fmt.Fprintf(out, "niwa watch: kept %s (handle %s): %s\n", label, h, instanceLockReason(err))
+			return
+		}
+		defer release()
+	}
+	home, store, storeOK := documentStoreFor(root, h, rec)
+
+	if rec.Decided != nil {
+		pruneDecidedDocument(out, root, h, rec, store, storeOK, rec.Decided.Outcome, onReap, gate)
+		return
+	}
+	if stagedInstanceLiveFunc(jobsDir, rec.InstancePath) {
+		fmt.Fprintf(out, "niwa watch: kept %s (handle %s): its session is waiting on its acceptance question\n", label, h)
+		return
+	}
+	if storeOK {
+		listed, holds, why := pruneReadDecided(ctx, home, root, store, rec.StagedSession)
+		switch holds {
+		case decidedHoldsUnknown:
+			fmt.Fprintf(out, "niwa watch: kept %s (handle %s): its session ended, but whether %s holds a decision can't be read (%s); nothing is removed until it can\n",
+				label, h, store.Decided(), watch.SanitizeErrorLine(why))
+			return
+		case decidedHoldsDecision:
+			if !removeDocumentLive(out, label, h, store) {
+				return
+			}
+			fmt.Fprintf(out, "niwa watch: kept %s (handle %s): %s holds decision %s, but the record isn't marked decided; run niwa watch decide %s to finish it\n",
+				label, h, store.Decided(), listed.ID, h)
+			return
+		}
+	}
+	if discardStagedRecord(out, root, h, rec, "its session ended without an answer", gate) {
+		reapDiscardedReview(onReap, root, rec)
+	}
+	if _, err := watch.LoadStagedRecord(root, h); err == nil {
+		return // the pre-removal command kept it; the next pass asks again
+	}
+	// The record is gone and no decision was recorded, so nothing in the
+	// store is worth keeping.
+	if storeOK {
+		if err := store.Remove(); err != nil {
+			fmt.Fprintf(out, "niwa watch: warning: could not remove the koto store of %s (handle %s): %v\n", label, h, err)
+		}
+	}
+}
+
+// pruneDecidedDocument cleans up a document record niwa watch decide marked
+// decided. Its live/ store is removed, sealed or not, and its decided/ copy
+// is kept, since the decision and the answer are recorded there; the whole
+// store is never removed. Then, by the outcome: a discarded draft's record
+// and instance go through discardDecidedDraft, and an
+// accepted draft's instance is kept, with its record, because the decider
+// publishes from it. Once the developer removed that instance with niwa
+// destroy, the record goes too.
+func pruneDecidedDocument(out io.Writer, root, h string, rec watch.StagedRecord, store watch.KotoStore, storeOK bool, outcome string, onReap *onReapStep, gate *removalGate) {
+	label := stagedLabel(rec)
+	if !storeOK {
+		fmt.Fprintf(out, "niwa watch: kept %s (handle %s): its record names koto store %s, not the one niwa names for the handle; nothing is removed\n",
+			label, h, rec.KotoRoot)
+		return
+	}
+	if fi, err := os.Lstat(store.Decided()); err != nil || !fi.IsDir() {
+		fmt.Fprintf(out, "niwa watch: kept %s (handle %s): it was decided, but %s is missing, so its live/ store is kept\n",
+			label, h, store.Decided())
+		return
+	}
+	if !removeDocumentLive(out, label, h, store) {
+		return
+	}
+	switch outcome {
+	case watch.DecisionDiscarded:
+		if discardDecidedDraft(out, root, h, rec, "its draft was discarded; its decision stays in "+store.Decided(), gate) {
+			reapDiscardedReview(onReap, root, rec)
+		}
+	case watch.DecisionAccepted:
+		if _, err := os.Lstat(rec.InstancePath); err == nil || !errors.Is(err, fs.ErrNotExist) {
+			fmt.Fprintf(out, "niwa watch: kept %s (handle %s): its draft was accepted; the instance %s stays until you remove it with niwa destroy\n",
+				label, h, rec.InstancePath)
+			return
+		}
+		fmt.Fprintf(out, "niwa watch: removing the record of %s (handle %s): its accepted draft's instance was removed; %s and the export stay for you to remove\n",
+			label, h, store.Decided())
+		if err := watch.DeleteStagedRecord(root, h); err != nil {
+			fmt.Fprintf(out, "niwa watch: warning: could not delete staged record %s: %v\n", h, err)
+		}
+	default:
+		fmt.Fprintf(out, "niwa watch: kept %s (handle %s): its record holds an outcome niwa doesn't know (%q)\n",
+			label, h, watch.SanitizeErrorLine(outcome))
+	}
+}
+
+// discardDecidedDraft tears down a draft its decider discarded: the
+// instance is destroyed and the record deleted. The workspace's pre-removal
+// command is asked first, as for every staged instance, and when it keeps
+// the instance nothing is torn down and the next pass asks again. The
+// removal rule isn't asked. Its repository check keeps an instance holding
+// work no remote has, and the draft is exactly that, uncommitted in the
+// clone; the decider has already judged that work and discarded it, through
+// niwa watch decide, which stopped the session and kept the decision.
+func discardDecidedDraft(out io.Writer, root, handle string, rec watch.StagedRecord, reason string, gate *removalGate) bool {
+	if rec.InstancePath != "" {
+		var ids []string
+		if workspace.ValidSessionID(rec.SessionID) {
+			ids = []string{rec.SessionID}
+		}
+		if !gate.ask(rec.InstancePath, ids) {
+			return false
+		}
+	}
+	if rec.InstancePath != "" {
+		if err := destroyInstanceFunc(rec.InstancePath); err != nil {
+			// A destroy that failed with the instance still there keeps the
+			// record, so the next pass tries again rather than forgetting it.
+			if _, lerr := os.Lstat(rec.InstancePath); !errors.Is(lerr, fs.ErrNotExist) {
+				fmt.Fprintf(out, "niwa watch: kept %s (handle %s): its draft was discarded, but its instance couldn't be destroyed (%v); the next pass tries again\n",
+					stagedLabel(rec), handle, err)
+				return false
+			}
+		}
+	}
+	fmt.Fprintf(out, "niwa watch: discarding %s (handle %s): %s\n", stagedLabel(rec), handle, reason)
+	if err := watch.DeleteStagedRecord(root, handle); err != nil {
+		fmt.Fprintf(out, "niwa watch: warning: could not delete staged record %s: %v\n", handle, err)
+	}
+	return true
+}
+
+// documentStoreFor names the koto store niwa would make for a document
+// record's handle. ok is false when the home directory can't be resolved or
+// the record names any other store: only the store niwa names for the handle
+// is ever removed, never a path the record merely claims.
+func documentStoreFor(root, h string, rec watch.StagedRecord) (string, watch.KotoStore, bool) {
+	home, err := watchHomeDir()
+	if err != nil {
+		return "", watch.KotoStore{}, false
+	}
+	store, err := watch.NewKotoStore(home, root, watch.DeveloperKotoHome(os.Getenv, home), h)
+	if err != nil || rec.KotoRoot == "" || store.Dir() != rec.KotoRoot {
+		return home, watch.KotoStore{}, false
+	}
+	return home, store, true
+}
+
+// removeDocumentLive removes a document store's live/ directory, printing
+// one line when it removed one. It reports false, after a warning line, when
+// live/ couldn't be removed; the next pass tries again.
+func removeDocumentLive(out io.Writer, label, h string, store watch.KotoStore) bool {
+	if _, err := os.Lstat(store.Live); errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	if err := store.RemoveLive(); err != nil {
+		fmt.Fprintf(out, "niwa watch: warning: could not remove the live koto store of %s (handle %s): %v\n", label, h, err)
+		return false
+	}
+	fmt.Fprintf(out, "niwa watch: removed the live koto store of %s (handle %s); its decision stays in %s\n",
+		label, h, store.Decided())
+	return true
 }
 
 // stagedLabel names a staged record in the pass's output: a review by its

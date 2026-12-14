@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -170,8 +171,58 @@ func (s KotoStore) Create() error {
 }
 
 // Remove deletes the handle's store directory, live/ and decided/ with it.
+// It is never called on a decided handle: the decision lives in decided/.
 func (s KotoStore) Remove() error {
 	return os.RemoveAll(s.Dir())
+}
+
+// RemoveLive deletes the store's live/ directory and nothing else, so a
+// decided handle keeps its decided/ copy. niwa watch decide seals live/
+// read-only once a decision is recorded, so the owner's write bits are put
+// back on live/ and every directory under it first; links are never
+// followed. A missing live/ is already removed and is no error.
+func (s KotoStore) RemoveLive() error {
+	if err := s.validate(); err != nil {
+		return err
+	}
+	fi, err := os.Lstat(s.Live)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("removing %s: %w", s.Live, err)
+	}
+	if fi.Mode()&fs.ModeSymlink != 0 || !fi.IsDir() {
+		// Not the directory Create made: remove the entry itself, never what
+		// a link points at.
+		if err := os.Remove(s.Live); err != nil {
+			return fmt.Errorf("removing %s: %w", s.Live, err)
+		}
+		return nil
+	}
+	// A sealed directory can't be listed or emptied until its owner can
+	// write and search it again, so each directory is opened up before the
+	// walk descends into it.
+	err = filepath.WalkDir(s.Live, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type()&fs.ModeSymlink != 0 || !d.IsDir() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		return os.Chmod(path, info.Mode().Perm()|0o700)
+	})
+	if err != nil {
+		return fmt.Errorf("restoring write access to %s: %w", s.Live, err)
+	}
+	if err := os.RemoveAll(s.Live); err != nil {
+		return fmt.Errorf("removing %s: %w", s.Live, err)
+	}
+	return nil
 }
 
 // deniedPaths is KotoStoreDeniedNames under Live, without the directory

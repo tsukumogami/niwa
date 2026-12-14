@@ -649,8 +649,35 @@ answer, the mark, the pins, the seal) and reports `already-decided`. A
 `decided/` that holds no decision is an unfinished run's: decide removes it,
 with any export, and starts over.
 
-A pass leaves a decided document's record and instance alone, and
-`niwa watch open` refuses it, since its session is over.
+`niwa watch open` refuses a decided document, since its session is over.
+
+### What a pass removes and keeps of a staged draft
+
+Each pass checks every staged document record that launched, under its
+instance's lock, and prints one line naming the document and the handle for
+each thing it removes or keeps. It never runs the pull request freshness
+check on a document.
+
+| The draft | What the pass does |
+|---|---|
+| Waiting on its question (its session is live) | Leaves the record, the instance and the koto store alone |
+| Decided, either way | Removes `live/`, putting its write bits back first since decide sealed it, and keeps `decided/` as it is. The handle's store as a whole is never removed |
+| Discarded | Also destroys the instance and deletes the record. The workspace's pre-removal command is asked first, and when it keeps the instance nothing is torn down until a later pass. niwa's removal rule isn't asked: the draft is uncommitted work in the clone, which the rule would keep, and you've already discarded it |
+| Accepted | Keeps the instance, and the record with it, because you publish from that draft. Once you remove the instance with `niwa destroy`, the next pass deletes the record |
+| Ended without an answer | Goes the way a dead review does: the record is discarded and the instance destroyed through the pre-removal command and the removal rule, then the on-reap command runs. Its koto store goes with the record. No decision is recorded, and the document stays `staged` in `.niwa/watch/documents.json`, so it isn't staged again |
+
+Before it removes an undecided draft whose session ended, the pass asks koto,
+as decide does, whether `decided/` holds a decision. One there means a decide
+recorded the decision and stopped before marking the record. The pass then
+treats the draft as decided: it removes `live/`, keeps `decided/`, the record
+and the instance, and says to run `niwa watch decide <handle>` again, which
+finishes the run and reports `already-decided`. When koto can't say, nothing
+is removed until a later pass can.
+
+These are yours to remove by hand once you've published: an accepted draft's
+instance (with `niwa destroy`), the handle's `decided/` under
+`~/.niwa/w-<key>/watch-koto/<handle>/`, and the export under
+`~/.niwa/w-<key>/watch-drafts/<handle>/`.
 
 ## Pruning and keeping staged reviews
 

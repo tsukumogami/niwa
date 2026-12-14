@@ -992,15 +992,92 @@ func parseListedDecisions(out []byte) ([]listedDecision, bool) {
 // listedDecision reads the person's accept decision in a decided/ an
 // earlier run left. A list that fails holds no decision.
 func (d *decideRun) listedDecision(decided string) (listedDecision, bool) {
-	out, code, err := d.kotoIn(decided, "decisions", "list", d.rec.StagedSession, "--format", "v1", "--kind", "accept", "--decider", "person")
-	if err != nil || code != 0 {
+	listed, found, err := readDecidedDecision(d.ctx, d.koto, kotoEnv{Home: d.home, KotoHome: decided, WorkflowsDir: d.workflow}, d.rec.StagedSession)
+	if err != nil {
 		return listedDecision{}, false
+	}
+	return listed, found
+}
+
+// readDecidedDecision asks koto, at the absolute path bin and in env (a
+// decided/ copy as its KotoHome), for the person's accept decision on the
+// staged session. found is false when koto lists none; err is a list that
+// didn't run, failed or printed a document niwa can't read, so whether
+// decided/ holds a decision is unknown.
+func readDecidedDecision(ctx context.Context, bin string, env kotoEnv, staged string) (listedDecision, bool, error) {
+	out, code, err := decideRunKoto(ctx, bin, env, "decisions", "list", staged, "--format", "v1", "--kind", "accept", "--decider", "person")
+	if err != nil {
+		return listedDecision{}, false, err
+	}
+	if code != 0 {
+		return listedDecision{}, false, fmt.Errorf("koto decisions list exited %d", code)
 	}
 	got, ok := parseListedDecisions(out)
-	if !ok || len(got) == 0 || !kotoArgForm.MatchString(got[0].ID) {
-		return listedDecision{}, false
+	if !ok {
+		return listedDecision{}, false, fmt.Errorf("koto decisions list printed a document niwa can't read")
 	}
-	return got[0], true
+	if len(got) == 0 {
+		return listedDecision{}, false, nil
+	}
+	if !kotoArgForm.MatchString(got[0].ID) {
+		return listedDecision{}, false, fmt.Errorf("koto decisions list named a decision id niwa can't use")
+	}
+	return got[0], true, nil
+}
+
+// decidedHolds is what prune finds in a handle's decided/ copy.
+type decidedHolds int
+
+const (
+	decidedHoldsNothing  decidedHolds = iota // no decided/, or one koto lists no decision in
+	decidedHoldsDecision                     // koto lists the person's decision
+	decidedHoldsUnknown                      // decided/ is there but couldn't be read
+)
+
+// pruneReadDecided reads the decision a handle's decided/ copy holds, for
+// prune. It runs koto as decide does: an absolute koto in range, exactly
+// HOME, KOTO_HOME (the decided/ copy, never live/) and a fresh scratch
+// KOTO_WORKFLOWS_DIR, removed afterwards. The string is why an unknown
+// answer is unknown.
+func pruneReadDecided(ctx context.Context, home, root string, store watch.KotoStore, staged string) (listedDecision, decidedHolds, string) {
+	decided := store.Decided()
+	fi, err := os.Lstat(decided)
+	if errors.Is(err, fs.ErrNotExist) {
+		return listedDecision{}, decidedHoldsNothing, ""
+	}
+	if err != nil {
+		return listedDecision{}, decidedHoldsUnknown, err.Error()
+	}
+	if !fi.IsDir() {
+		return listedDecision{}, decidedHoldsUnknown, decided + " isn't a directory"
+	}
+	if !config.ValidKotoSessionName(staged) {
+		return listedDecision{}, decidedHoldsUnknown, "the record names no staged session"
+	}
+	bin, err := lookKoto()
+	if err != nil || !filepath.IsAbs(bin) {
+		return listedDecision{}, decidedHoldsUnknown, "koto isn't on PATH as an absolute path"
+	}
+	if err := watch.CheckKotoVersion(ctx); err != nil {
+		return listedDecision{}, decidedHoldsUnknown, err.Error()
+	}
+	scratch := watch.ScratchDir(home, root)
+	if err := os.MkdirAll(scratch, 0o700); err != nil {
+		return listedDecision{}, decidedHoldsUnknown, err.Error()
+	}
+	wf, err := os.MkdirTemp(scratch, "workflows-")
+	if err != nil {
+		return listedDecision{}, decidedHoldsUnknown, err.Error()
+	}
+	defer os.RemoveAll(wf)
+	listed, found, err := readDecidedDecision(ctx, bin, kotoEnv{Home: home, KotoHome: decided, WorkflowsDir: wf}, staged)
+	switch {
+	case err != nil:
+		return listedDecision{}, decidedHoldsUnknown, err.Error()
+	case found:
+		return listed, decidedHoldsDecision, ""
+	}
+	return listedDecision{}, decidedHoldsNothing, ""
 }
 
 // kotoV1Write is what koto decisions record and answer print.
@@ -1106,6 +1183,11 @@ func (d *decideRun) pinAndSeal(raiser string) {
 		if _, code, err := d.kotoIn(d.store.Decided(), "session", "pin", "--reason", reason, s); err != nil || code != 0 {
 			fmt.Fprintf(d.errOut, "niwa watch decide: warning: koto couldn't pin %s (%s); run niwa watch decide %s again to finish\n", s, kotoOutcome(code, err), d.handle)
 		}
+	}
+	// A live/ prune already removed (its decided/ held the decision) has
+	// nothing left to seal.
+	if _, err := os.Lstat(d.store.Live); errors.Is(err, fs.ErrNotExist) {
+		return
 	}
 	if err := watch.SealTree(d.store.Live); err != nil {
 		fmt.Fprintf(d.errOut, "niwa watch decide: warning: live/ couldn't be sealed (%v); run niwa watch decide %s again to finish\n", err, d.handle)

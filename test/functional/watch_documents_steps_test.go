@@ -48,6 +48,8 @@ func registerWatchDocumentSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^stand-ins for the OS sandbox and a koto in the document session range are on PATH$`, standInsForTheSandboxAndKotoAreOnPath)
 	ctx.Step(`^a live staged review session for "([^"]*)" holds a place$`, aLiveStagedReviewSessionHoldsAPlace)
 	ctx.Step(`^the staged review session for "([^"]*)" has ended$`, theStagedReviewSessionHasEnded)
+	ctx.Step(`^a staged document session "([^"]*)" in the workspace waits on its question under a stub koto$`, aStagedDocumentSessionInTheWorkspaceWaits)
+	ctx.Step(`^the discarded draft "([^"]*)" in the workspace has no record, instance or live store, and its decided store remains$`, theDiscardedDraftIsCleanedUp)
 	ctx.After(func(ctx context.Context, _ *godog.Scenario, err error) (context.Context, error) {
 		s := getState(ctx)
 		docForgesMu.Lock()
@@ -387,4 +389,41 @@ func theStagedReviewSessionHasEnded(ctx context.Context, ref string) error {
 	}
 	state := fmt.Sprintf(`{"sessionId":"00000000-0000-4000-8000-%012d","template":"bg","state":"done","cwd":""}`+"\n", n)
 	return os.WriteFile(filepath.Join(s.homeDir, ".claude", "jobs", "plant"+fmt.Sprint(n), "state.json"), []byte(state), 0o644)
+}
+
+// aStagedDocumentSessionInTheWorkspaceWaits plants a launched staged
+// document session in the workspace niwa init made at the workspace root,
+// named "ws", the way the decide steps plant one.
+func aStagedDocumentSessionInTheWorkspaceWaits(ctx context.Context, handle string) (context.Context, error) {
+	s := getState(ctx)
+	return ctx, plantStagedDocument(s, s.workspaceRoot, "ws", handle)
+}
+
+// theDiscardedDraftIsCleanedUp checks what a pass leaves of a discarded
+// draft: no staged record, no instance and no live/ store, and a decided/
+// copy still holding the decision.
+func theDiscardedDraftIsCleanedUp(ctx context.Context, handle string) error {
+	s := getState(ctx)
+	if _, err := watch.LoadStagedRecord(s.workspaceRoot, handle); err == nil {
+		return fmt.Errorf("the staged record of %s is still there", handle)
+	}
+	inst := filepath.Join(s.workspaceRoot, "ws+"+handle)
+	if _, err := os.Lstat(inst); !os.IsNotExist(err) {
+		return fmt.Errorf("the instance %s is still there (%v)", inst, err)
+	}
+	store, err := watch.NewKotoStore(s.homeDir, s.workspaceRoot, filepath.Join(s.homeDir, ".koto"), handle)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Lstat(store.Live); !os.IsNotExist(err) {
+		return fmt.Errorf("live/ is still there (%v)", err)
+	}
+	data, err := os.ReadFile(filepath.Join(store.Decided(), "stub-decision"))
+	if err != nil {
+		return fmt.Errorf("decided/ lost its decision: %w", err)
+	}
+	if !strings.HasSuffix(strings.TrimSpace(string(data)), " rejected") {
+		return fmt.Errorf("decided/ holds %q, not the discard", data)
+	}
+	return nil
 }

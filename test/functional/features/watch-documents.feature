@@ -239,3 +239,34 @@ Feature: niwa watch stages a session for a newly accepted BRIEF
     And the fake document forge received no document requests
     And the workspace has no document state
     And 0 document sessions were staged
+
+  # The planted draft is discarded with niwa watch decide under a stub koto,
+  # which seals its live/ store. The next pass removes live/, destroys the
+  # instance and deletes the record, and keeps decided/ with the decision.
+  @critical
+  Scenario: a discarded draft's instance and live store are gone after the next pass, and its decided copy remains
+    Given a config repo "ws" exists with body:
+      """
+      [workspace]
+      name = "ws"
+
+      [groups.tools]
+
+      [repos.app]
+      url = "{repo:acme/app}"
+      group = "tools"
+
+      [watch]
+      documents = true
+      """
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    Given a staged document session "doc_briefs_alpha-0a1b2c3d" in the workspace waits on its question under a stub koto
+    When I run "niwa watch decide doc_briefs_alpha-0a1b2c3d discard" from the workspace root
+    Then the exit code is 0
+    And the output contains "discarded acme/app:docs/briefs/BRIEF-alpha.md"
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    And the output contains "niwa watch: removed the live koto store of staged document session for acme/app:docs/briefs/BRIEF-alpha.md (handle doc_briefs_alpha-0a1b2c3d)"
+    And the output contains "niwa watch: discarding staged document session for acme/app:docs/briefs/BRIEF-alpha.md (handle doc_briefs_alpha-0a1b2c3d): its draft was discarded"
+    And the discarded draft "doc_briefs_alpha-0a1b2c3d" in the workspace has no record, instance or live store, and its decided store remains

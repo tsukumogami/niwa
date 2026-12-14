@@ -31,6 +31,8 @@ var removalCallers = map[string]removalCaller{
 		"the reap removes a unit through its tombstone after asking the gate: with step reap and the instance's mapped session ids for a mapped unit, with step reap-backstop and no session ids for an unmapped dispatch instance the backstop found"},
 	"watch.go:discardStagedRecord": {true,
 		"niwa watch's discard of a staged review asks with step watch-discard; a kept review keeps its instance and its record"},
+	"watch.go:discardDecidedDraft": {true,
+		"niwa watch's discard of a draft its decider discarded asks with step watch-discard; a kept draft keeps its instance and its record"},
 	"destroy.go:runDestroyInstance": {true,
 		"niwa destroy asks through destroyPreflight with step destroy before any prompt; --force overrides a refusal and names it"},
 	"destroy.go:runDestroyWorkspace": {true,
