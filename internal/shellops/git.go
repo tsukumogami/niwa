@@ -87,15 +87,11 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 		a := arg{val: val, literal: ok && val != NonLiteral}
 		c.gitConfig(&inv, v, a, depth, argvW)
 	}
-	if p, ok := sc.gitCfg["GIT_CONFIG_PARAMETERS"]; ok {
-		if p == NonLiteral {
-			inv.cfgUnknown = true
-		} else {
-			for _, kv := range strings.Fields(strings.ReplaceAll(p, "'", " ")) {
-				k, v, _ := strings.Cut(kv, "=")
-				c.gitConfig(&inv, k, arg{val: v, literal: true}, depth, argvW)
-			}
-		}
+	if _, ok := sc.gitCfg["GIT_CONFIG_PARAMETERS"]; ok {
+		// git's own quoting ('key'='value', values with spaces and
+		// escaped quotes) isn't parsed here: any value set on the line or
+		// exported leaves the configuration unknown.
+		inv.cfgUnknown = true
 	}
 	i := 0
 	for i < len(rest) {
@@ -124,9 +120,17 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 		case v == "-C" && i+1 < len(rest):
 			c.cd([]arg{{val: "cd", literal: true}, rest[i+1]}, inv.dir)
 			i += 2
+		case v == "--config-env" || strings.HasPrefix(v, "--config-env="):
+			// --config-env=<key>=<VAR> sets key from the variable VAR, whose
+			// value the walker may not hold: the configuration is unknown.
+			inv.cfgUnknown = true
+			if v == "--config-env" {
+				i++
+			}
+			i++
 		case gitGlobalValue[v]:
 			i += 2
-		case strings.HasPrefix(v, "--exec-path="), strings.HasPrefix(v, "--git-dir="), strings.HasPrefix(v, "--work-tree="), strings.HasPrefix(v, "--namespace="), strings.HasPrefix(v, "--config-env="):
+		case strings.HasPrefix(v, "--exec-path="), strings.HasPrefix(v, "--git-dir="), strings.HasPrefix(v, "--work-tree="), strings.HasPrefix(v, "--namespace="):
 			i++
 		default:
 			i++
@@ -149,9 +153,9 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 			return
 		}
 		if strings.HasPrefix(al.val, "!") {
-			c.classifyText(al.val[1:]+" "+joinShell(args), dialectBash, dsc.copy(), depth+1, ViaExecSlot)
+			c.classifyText(al.val[1:]+" "+joinShell(args), dialectBash, dsc.child(), depth+1, ViaExecSlot)
 		} else {
-			c.classifyText("git "+al.val+" "+joinShell(args), dialectBash, dsc.copy(), depth+1, ViaExecSlot)
+			c.classifyText("git "+al.val+" "+joinShell(args), dialectBash, dsc.child(), depth+1, ViaExecSlot)
 		}
 		return
 	}
@@ -253,7 +257,7 @@ func (c *classifier) joinedTextVia(cmd []arg, argvW []string, sc *scope, depth i
 		}
 		parts = append(parts, a.val)
 	}
-	c.classifyText(strings.Join(parts, " "), dialectBash, sc.copy(), depth+1, via)
+	c.classifyText(strings.Join(parts, " "), dialectBash, sc.child(), depth+1, via)
 }
 
 // gitConfig records one configuration key for this git run and reads a key
@@ -269,7 +273,7 @@ func (c *classifier) gitConfig(inv *gitInvocation, key string, val arg, depth in
 			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, inv.dir, ViaExecSlot)
 			return
 		}
-		c.classifyText(val.val, dialectBash, inv.dir.copy(), depth+1, ViaExecSlot)
+		c.classifyText(val.val, dialectBash, inv.dir.child(), depth+1, ViaExecSlot)
 	}
 }
 
@@ -309,9 +313,9 @@ func (c *classifier) gitConfigCommand(args []arg, argvW []string, sc *scope, dep
 			return
 		}
 		if strings.HasPrefix(val.val, "!") {
-			c.classifyText(val.val[1:], dialectBash, sc.copy(), depth+1, ViaExecSlot)
+			c.classifyText(val.val[1:], dialectBash, sc.child(), depth+1, ViaExecSlot)
 		} else {
-			c.classifyText("git "+val.val, dialectBash, sc.copy(), depth+1, ViaExecSlot)
+			c.classifyText("git "+val.val, dialectBash, sc.child(), depth+1, ViaExecSlot)
 		}
 	case gitCommandKey(key):
 		c.shellTextArg(val, sc, depth, ViaExecSlot)

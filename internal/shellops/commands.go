@@ -34,10 +34,14 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		c.noteAssign(a.Name.Value, c.digitWord(a.Value, sc))
 		v, info := c.wordValue(a.Value, sc)
 		c.execVar(a.Name.Value, v, info, env, depth, via)
+		// The command, and any process it starts, sees the value.
 		if info.literal {
 			assigns = append(assigns, a.Name.Value+"="+v)
+			env.vars[a.Name.Value] = v
+			env.exported[a.Name.Value] = true
 		} else {
 			assigns = append(assigns, a.Name.Value+"="+NonLiteral)
+			delete(env.vars, a.Name.Value)
 		}
 	}
 	argv := c.evalArgs(call.Args, sc)
@@ -550,7 +554,7 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		c.eval(rest, sc, depth, nameVia)
 	case base == "source" || base == ".":
 		if len(rest) > 0 && isStdinPath(rest[0]) {
-			c.stdinText(in, dialectHost, argvW, sc, depth)
+			c.stdinText(in, dialectHost, argvW, sc.copy(), depth)
 			return
 		}
 		c.scriptOperand(rest, argvW, sc, nameVia, false)
@@ -688,7 +692,9 @@ func (c *classifier) trap(rest []arg, sc *scope, depth int) {
 	if len(rest) < 2 || rest[0].literal && rest[0].val == "-" {
 		return
 	}
-	c.shellTextArg(rest[0], sc, depth, ViaExecSlot)
+	// The handler runs at the signal, with the values then, which the
+	// text may change after the trap call: walk it as a function body.
+	c.textArg(rest[0], c.funcScope(sc), depth, ViaExecSlot)
 }
 
 // hash -p path name (bash) and hash name=path (zsh) bind a command name to
@@ -739,20 +745,27 @@ func (c *classifier) mapfileCallback(rest []arg, sc *scope, depth int) {
 				return
 			}
 			if v[k] == 'C' {
-				c.shellTextArg(val, sc, depth, ViaExecSlot)
+				// The callback runs in this shell, as mapfile reads.
+				c.textArg(val, sc.copy(), depth, ViaExecSlot)
 			}
 			break
 		}
 	}
 }
 
-// shellTextArg re-parses one word as shell text.
+// shellTextArg re-parses one word as shell text a new process runs, which
+// sees only exported names.
 func (c *classifier) shellTextArg(a arg, sc *scope, depth int, via string) {
+	c.textArg(a, sc.child(), depth, via)
+}
+
+// textArg re-parses one word as shell text, walked in sc.
+func (c *classifier) textArg(a arg, sc *scope, depth int, via string) {
 	if !a.literal {
 		c.unresolved(ReasonNonLiteralText, c.catalog(), []string{NonLiteral}, sc, via)
 		return
 	}
-	c.classifyText(a.val, dialectHost, sc.copy(), depth+1, via)
+	c.classifyText(a.val, dialectHost, sc, depth+1, via)
 }
 
 // shellOptsWithValue are shell options that take the next word.
@@ -806,17 +819,18 @@ func (c *classifier) shell(base string, rest []arg, argvW []string, sc *scope, d
 			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, via)
 			return
 		}
-		c.classifyText(text.val, d, sc.copy(), depth+1, ViaShellText)
+		c.classifyText(text.val, d, sc.child(), depth+1, ViaShellText)
 		return
 	}
 	if i < len(rest) && !stdinFlag && !isStdinPath(rest[i]) {
 		c.scriptOperand(rest[i:], argvW, sc, via, true)
 		return
 	}
-	c.stdinText(in, d, argvW, sc, depth)
+	c.stdinText(in, d, argvW, sc.child(), depth)
 }
 
-// stdinText reads commands a shell takes on standard input.
+// stdinText reads commands a shell takes on standard input, walked in sc:
+// a child scope for a new shell, a copy for source in this one.
 func (c *classifier) stdinText(in *stdin, d dialect, argvW []string, sc *scope, depth int) {
 	if in == nil {
 		return
@@ -825,7 +839,7 @@ func (c *classifier) stdinText(in *stdin, d dialect, argvW []string, sc *scope, 
 		c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, ViaShellText)
 		return
 	}
-	c.classifyText(in.text, d, sc.copy(), depth+1, ViaShellText)
+	c.classifyText(in.text, d, sc, depth+1, ViaShellText)
 }
 
 // scriptOperand matches a script operand (of a shell, source or .) against
@@ -933,7 +947,7 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 				}
 				text = rest[i].val
 			}
-			c.classifyText(text+" "+joinShell(rest[i+1:]), dialectBash, sc.copy(), depth+1, ViaShellText)
+			c.classifyText(text+" "+joinShell(rest[i+1:]), dialectBash, sc.child(), depth+1, ViaShellText)
 			return
 		}
 		if base == "flock" && (v == "-c" || v == "--command") {
@@ -1230,7 +1244,7 @@ func (c *classifier) remote(base string, rest []arg, argvW []string, sc *scope, 
 				if v == "" {
 					_, v, _ = strings.Cut(rest[i+1].val, " ")
 				}
-				c.classifyText(v, dialectBash, sc.copy(), depth+1, ViaExecSlot)
+				c.classifyText(v, dialectBash, sc.child(), depth+1, ViaExecSlot)
 			}
 			if valueOpts[rest[i].val] {
 				i++
@@ -1269,15 +1283,17 @@ func (c *classifier) remote(base string, rest []arg, argvW []string, sc *scope, 
 	if len(cmd) == 0 {
 		return
 	}
+	// The text runs on another host or in a container: none of this
+	// line's variables reach it.
 	sub := run(c.opts, c, func(sub *classifier) {
 		if base == "ssh" {
 			parts := make([]string, len(cmd))
 			for i, a := range cmd {
 				parts[i] = a.val
 			}
-			sub.classifyText(strings.Join(parts, " "), dialectBash, sc.copy(), depth+1, ViaShellText)
+			sub.classifyText(strings.Join(parts, " "), dialectBash, sc.remote(), depth+1, ViaShellText)
 		} else {
-			sub.dispatch(cmd, nil, sc.copy(), depth+1, via, nil)
+			sub.dispatch(cmd, nil, sc.remote(), depth+1, via, nil)
 		}
 	})
 	c.absorb(sub)
@@ -1322,7 +1338,7 @@ func (c *classifier) shellTextWrapper(base string, rest []arg, argvW []string, s
 			for _, a := range rest[i:] {
 				parts = append(parts, a.val)
 			}
-			c.classifyText(strings.Join(parts, " "), dialectBash, sc.copy(), depth+1, ViaShellText)
+			c.classifyText(strings.Join(parts, " "), dialectBash, sc.child(), depth+1, ViaShellText)
 		}
 	case "script", "su":
 		for i, a := range rest {
@@ -1388,7 +1404,7 @@ func (c *classifier) shellTextWrapper(base string, rest []arg, argvW []string, s
 			}
 		}
 	case "at", "batch":
-		c.stdinText(in, dialectBash, argvW, sc, depth)
+		c.stdinText(in, dialectBash, argvW, sc.child(), depth)
 	}
 }
 
@@ -1404,7 +1420,7 @@ func (c *classifier) joinedText(cmd []arg, argvW []string, sc *scope, depth int)
 		}
 		parts = append(parts, a.val)
 	}
-	c.classifyText(strings.Join(parts, " "), dialectBash, sc.copy(), depth+1, ViaShellText)
+	c.classifyText(strings.Join(parts, " "), dialectBash, sc.child(), depth+1, ViaShellText)
 }
 
 // writer records the literal targets of a write-capable command.

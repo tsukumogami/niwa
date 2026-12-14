@@ -262,6 +262,41 @@ func TestRemoteAndProbedTextFullClassification(t *testing.T) {
 	runCases(t, cases)
 }
 
+// TestLateAndChildProcessScopes covers text that runs later (a trap
+// handler) or in a new process (a shell's -c text, text piped into a
+// shell, a variable or git setting a program runs as a command, remote
+// text). A trap handler sees the values at the signal, and a new process
+// sees only exported names, so the parent's other names are unknown there.
+// It also covers git configuration read from a variable.
+func TestLateAndChildProcessScopes(t *testing.T) {
+	runCases(t, []tcase{
+		{name: "trap runs later", cmd: `X=echo; trap '$X gh pr merge 1' EXIT; X=`, want: all},
+		{name: "bash -c", cmd: `X=echo; bash -c '$X gh pr merge 1'`, want: all},
+		{name: "piped into bash", cmd: `X=echo; echo '$X gh pr merge 1' | bash`, want: all},
+		{name: "GIT_SSH_COMMAND", cmd: `X=echo; GIT_SSH_COMMAND='$X gh pr merge 1 #' git fetch`, want: all},
+		{name: "core.sshCommand", cmd: `X=echo; git -c core.sshCommand='$X gh pr merge 1 #' fetch`, want: all},
+		{name: "PAGER", cmd: `X=echo; PAGER='$X gh pr merge 1 #' git log`, want: all},
+		{name: "EDITOR", cmd: `X=echo; EDITOR='$X gh pr merge 1 #' git commit`, want: all},
+		{name: "xargs shell", cmd: `X=echo; echo a | xargs bash -c '$X gh pr merge 1'`, want: all},
+		{name: "find -exec shell", cmd: `X=echo; find . -exec bash -c '$X gh pr merge 1' \;`, want: all},
+		{name: "ssh exported", cmd: `export X=echo; ssh h '$X gh pr merge 1'`, want: all},
+		{name: "docker exec exported", cmd: `export X=echo; docker exec c bash -c '$X gh pr merge 1'`, want: all},
+		{name: "config-env", cmd: `V='gh pr merge 1' git --config-env=core.fsmonitor=V status`, want: all},
+		{name: "GIT_CONFIG_PARAMETERS quoted", cmd: `GIT_CONFIG_PARAMETERS="'core.fsmonitor'='gh pr merge 1'" git status`, want: all},
+		{name: "unexported harmless value", cmd: `X=gh; bash -c '$X pr merge 1'`, want: all},
+		{name: "export -n", cmd: `export X=echo; export -n X; bash -c '$X gh pr merge 1'`, want: all},
+		{name: "declare +x", cmd: `declare -x X=echo; declare +x X; bash -c '$X gh pr merge 1'`, want: all},
+		// Controls: exported and prefix-assigned names reach the child.
+		{name: "exported", cmd: `export X=gh; bash -c '$X pr merge 1'`, want: "pr-merge"},
+		{name: "declare -x", cmd: `declare -x X=gh; bash -c '$X pr merge 1'`, want: "pr-merge"},
+		{name: "export after assign", cmd: `X=gh; export X; bash -c '$X pr merge 1'`, want: "pr-merge"},
+		{name: "prefix", cmd: `X=gh bash -c '$X pr merge 1'`, want: "pr-merge"},
+		{name: "trap literal", cmd: `trap 'gh pr merge 1' EXIT`, want: "pr-merge"},
+		{name: "same shell", cmd: `X=gh; $X pr merge 1`, want: "pr-merge"},
+		{name: "plain config", cmd: `git -c core.pager=less log`, want: ""},
+	})
+}
+
 // remoteBudgetInput sends text that expands close to MaxExpansion through
 // ssh count times: each call is under the budget, the line is far past it.
 func remoteBudgetInput(count int) string {

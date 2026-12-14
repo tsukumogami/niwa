@@ -273,6 +273,9 @@ type scope struct {
 	// written, when set, records every variable the walk assigns or
 	// forgets in this scope (see loop). copy doesn't carry it.
 	written map[string]bool
+	// exported holds the names the line exports (export, declare -x) or
+	// prefix-assigns: the only ones a new process sees (see child).
+	exported map[string]bool
 	// up is the scope this one was copied from. An alias defined here
 	// (in eval text, a function body, a subshell) may reach later
 	// commands there, so defineAliases marks it unknown up the chain.
@@ -308,7 +311,36 @@ func newScope(cwd string) *scope {
 		dirKnown: true,
 		tags:     map[string]bool{},
 		gitCfg:   map[string]string{},
+		exported: map[string]bool{},
 	}
+}
+
+// child is the scope of text a new process reads: a shell's -c text or
+// stdin, a variable or git setting a program runs as a command. Only
+// exported and prefix-assigned names keep their values; every other name is
+// unknown, as at the start of a line (never empty: its value in the new
+// process comes from the environment, which the walker can't see). The
+// parent's aliases don't reach a new process.
+func (s *scope) child() *scope {
+	n := s.copy()
+	n.vars = map[string]string{}
+	for k, v := range s.vars {
+		if s.exported[k] {
+			n.vars[k] = v
+		}
+	}
+	n.aliases = map[string]*alias{}
+	return n
+}
+
+// remote is the scope of text another machine or a container runs: none
+// of the line's variables reach it, and its directory is unknown.
+func (s *scope) remote() *scope {
+	n := s.child()
+	n.vars = map[string]string{}
+	n.exported = map[string]bool{}
+	n.dirKnown = false
+	return n
 }
 
 // copy returns a scope for a subshell: changes in it don't leak back.
@@ -325,7 +357,11 @@ func (s *scope) copy() *scope {
 		tags:       s.tags,
 		gitCfg:     make(map[string]string, len(s.gitCfg)),
 		cfgUnknown: s.cfgUnknown,
+		exported:   make(map[string]bool, len(s.exported)),
 		up:         s,
+	}
+	for k := range s.exported {
+		n.exported[k] = true
 	}
 	for k, v := range s.vars {
 		n.vars[k] = v
@@ -1054,12 +1090,39 @@ func (c *classifier) walkDecl(d *syntax.DeclClause, sc *scope, depth int, via st
 	// Under -i, -a or -A a value is evaluated as arithmetic or as a
 	// compound assignment, whose subscripts run a $(...) in them.
 	evals, integer := false, false
+	// export: 1 marks the names exported, -1 takes the mark off (export -n,
+	// declare +x).
+	export := 0
+	if d.Variant != nil && d.Variant.Value == "export" {
+		export = 1
+	}
 	for _, a := range d.Args {
 		if a.Name == nil && a.Value != nil {
-			if v, info := c.wordValue(a.Value, sc); info.literal && len(v) > 1 && (v[0] == '-' || v[0] == '+') && strings.ContainsAny(v[1:], "iaA") {
+			v, info := c.wordValue(a.Value, sc)
+			if !info.literal || len(v) < 2 || (v[0] != '-' && v[0] != '+') {
+				continue
+			}
+			if strings.ContainsAny(v[1:], "iaA") {
 				evals = true
 				integer = integer || strings.Contains(v[1:], "i")
 			}
+			switch {
+			case export == 1 && strings.Contains(v[1:], "n"), v[0] == '+' && strings.Contains(v[1:], "x"):
+				export = -1
+			case v[0] == '-' && strings.Contains(v[1:], "x"):
+				export = 1
+			}
+		}
+	}
+	for _, a := range d.Args {
+		if a.Name == nil {
+			continue
+		}
+		switch export {
+		case 1:
+			sc.exported[a.Name.Value] = true
+		case -1:
+			delete(sc.exported, a.Name.Value)
 		}
 	}
 	for _, a := range d.Args {
@@ -1177,7 +1240,8 @@ func (c *classifier) execVar(name, v string, info wordInfo, sc *scope, depth int
 				// own markers before the command.
 				v = strings.TrimPrefix(strings.TrimLeft(v, "|"), "-")
 			}
-			c.classifyText(v, dialectBash, sc.copy(), depth+1, ViaExecSlot)
+			// The program that runs the value is a new process.
+			c.classifyText(v, dialectBash, sc.child(), depth+1, ViaExecSlot)
 		} else {
 			c.unresolved(ReasonNonLiteralText, c.catalog(), nil, sc, ViaExecSlot)
 		}
