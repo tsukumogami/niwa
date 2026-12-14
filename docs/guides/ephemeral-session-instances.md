@@ -1297,12 +1297,21 @@ following a symlink, in a real directory, and no larger than 1 MiB. When all of
 that holds, the new id is a target too (it is tried only when none of the six
 identifiers matches), and retask reads the worker's row, transcript and hold
 under the new id, wakes it with `--resume <new id>`, and appends the wake's
-ledger entry under the new id, while the job state, the launch record and the
-mapping are still read under the first. When any part of it fails, retask
-acts on the recorded id alone, as it did before, so the new id is
-`unknown-target` and a worker listed under it is refused `state-unknown`; the
-tie is read again under the instance's lock, and a change refuses
-`invalid-record`.
+ledger entry and refreshes the activity checkpoint under the new id. A hold
+under either id refuses, each on its own. The job state, the launch record,
+the mapping and retask's own stop note stay under the first id. When any part
+of the tie fails, retask acts on the recorded id alone, as it did before, so
+the new id is `unknown-target` and a worker listed under it is refused
+`state-unknown`. The tie is read again under the instance's lock, and a change
+refuses `invalid-record`.
+
+This adds one refusal. Suppose a record for the recorded id names a
+different `resumeSessionId` and ties back (a leftover from an earlier resume,
+say), while Claude Code still lists the worker under the recorded id. Retask
+now refuses it `state-unknown` instead of retasking it, because the record and
+the listing disagree on which id the session runs under, and retask doesn't
+guess. A review `niwa watch` continues never follows the tie, and continues as
+before.
 
 Retask owns a worker whose instance is there and whose job entry Claude Code
 still lists, whether its process is live and idle or stopped. A stopped

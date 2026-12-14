@@ -1,13 +1,17 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -262,4 +266,91 @@ func TestResumeSeesAResumedWorkerRunning(t *testing.T) {
 			rf.assertStoresUnchanged(t)
 		})
 	}
+}
+
+// TestRetaskResumedTieChangedUnderLock: an agent record that changes between
+// the view and the re-read under the instance's lock refuses invalid-record,
+// and nothing is stopped or woken.
+func TestRetaskResumedTieChangedUnderLock(t *testing.T) {
+	rf := newRetaskFixture(t, resumedRetaskSetup(t))
+	prev := tryInstanceLockFunc
+	tryInstanceLockFunc = func(inst, holder string) (func(), error) {
+		rf.editJobState(t, func(doc map[string]any) { delete(doc, "resumeSessionId") })
+		return prev(inst, holder)
+	}
+	t.Cleanup(func() { tryInstanceLockFunc = prev })
+	_, _, err := rf.run(t, retaskTestShort, retaskTestPrompt)
+	msg := assertRefusal(t, err, retaskTestShort, retaskInvalidRecord)
+	if !strings.Contains(msg, "changed while retask was reading it") {
+		t.Errorf("refusal %q doesn't say the running id changed", msg)
+	}
+	rf.assertNoAction(t)
+	for _, id := range []string{resumeTestSessionID, retaskResumedSID} {
+		if got := ledgerKinds(t, rf.root, id); len(got) != 0 {
+			t.Errorf("ledger under %s holds %q, want nothing", id, got)
+		}
+	}
+}
+
+// TestRetaskResumedWorkerCheckpointUnderRunningID: the activity checkpoint
+// retask refreshes after the wake is saved under the running id, beside the
+// wake's ledger entry, and nothing is written under the recorded id.
+func TestRetaskResumedWorkerCheckpointUnderRunningID(t *testing.T) {
+	rf := newRetaskFixture(t, resumedRetaskSetup(t))
+	if _, stderr, err := rf.run(t, retaskTestShort, retaskTestPrompt); err != nil {
+		t.Fatalf("retask: %v\nstderr:\n%s", err, stderr)
+	}
+	st, err := workspace.ReadSessionState(rf.root, retaskResumedSID)
+	if err != nil {
+		t.Fatalf("reading the state under the running id: %v", err)
+	}
+	if st.Checkpoint == nil {
+		t.Errorf("the state under the running id holds no checkpoint")
+	}
+	if _, err := workspace.ReadSessionState(rf.root, resumeTestSessionID); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("reading the state under the recorded id: %v, want none there", err)
+	}
+}
+
+// TestRetaskResumedWorkerHoldsUnderBothIDs: for a caller that admits a held
+// prompt, a hold under the recorded id it admits doesn't stand in for the
+// hold under the running id: one that can't be read there still refuses.
+// Readable holds under both are admitted.
+func TestRetaskResumedWorkerHoldsUnderBothIDs(t *testing.T) {
+	setup := func(t *testing.T) *retaskFixture {
+		resumed := resumedRetaskSetup(t)
+		rf := newRetaskFixture(t, func(rf *retaskFixture, s *retaskSetup) {
+			resumed(rf, s)
+			permissionPrompt(rf, s)
+		})
+		p := sessionattach.TranscriptPath(rf.home, rf.instancePath(), retaskResumedSID)
+		if err := os.WriteFile(p, []byte(strings.Join(promptLines(), "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		writeHoldRecord(t, rf.root, resumeTestSessionID, "waiting on the owner's answer", holdTestSetAt)
+		return rf
+	}
+	admit := func() retaskCaller { c := observeCaller(); c.AdmitHeldPrompt = true; return c }
+
+	t.Run("an unreadable hold under the running id refuses", func(t *testing.T) {
+		rf := setup(t)
+		if err := os.WriteFile(filepath.Join(workspace.HoldDir(rf.root), retaskResumedSID+".json"), []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := retaskCore(context.Background(), observeView(t, rf), admit())
+		msg := assertRefusal(t, err, resumeTestSessionID, retaskHeldForPerson)
+		if !strings.Contains(msg, retaskResumedSID+".json") {
+			t.Errorf("refusal %q doesn't name the running id's hold record", msg)
+		}
+		rf.assertNoAction(t)
+	})
+
+	t.Run("readable holds under both are admitted", func(t *testing.T) {
+		rf := setup(t)
+		writeHoldRecord(t, rf.root, retaskResumedSID, "waiting on the owner's answer", holdTestSetAt)
+		res, err := retaskCore(context.Background(), observeView(t, rf), admit())
+		if err != nil || res.Outcome != retaskDelivered {
+			t.Fatalf("core = %+v, %v; want delivered", res, err)
+		}
+	})
 }

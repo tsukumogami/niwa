@@ -80,16 +80,26 @@ func (r *retaskRun) heldPromptAdmissible() bool {
 // A caller that sets AdmitHeldPrompt passes a readable hold when
 // heldPromptAdmissible says no question is open.
 func (r *retaskRun) checkHold(after bool) (retaskResult, error) {
-	v := r.v
 	// A session sets its hold under the id it runs under, which for a
 	// session its agent resumed under a new id isn't the recorded one, so
-	// both are read.
-	holdID := v.SessionID
-	hold, err := readHoldFunc(v.Root, holdID)
-	if err != nil && errors.Is(err, fs.ErrNotExist) && v.running() != v.SessionID {
-		holdID = v.running()
-		hold, err = readHoldFunc(v.Root, holdID)
+	// the holds under both are read, and either one refuses unless it is
+	// admitted on its own.
+	ids := []string{r.v.SessionID}
+	if r.v.running() != r.v.SessionID {
+		ids = append(ids, r.v.running())
 	}
+	for _, id := range ids {
+		if res, err := r.checkHoldUnder(id, after); err != nil {
+			return res, err
+		}
+	}
+	return r.res, nil
+}
+
+// checkHoldUnder is checkHold for the hold recorded under holdID.
+func (r *retaskRun) checkHoldUnder(holdID string, after bool) (retaskResult, error) {
+	v := r.v
+	hold, err := readHoldFunc(v.Root, holdID)
 	if err != nil && errors.Is(err, fs.ErrNotExist) {
 		return r.res, nil
 	}

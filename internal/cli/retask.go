@@ -385,9 +385,11 @@ type workerView struct {
 	// RunningID is the id the session runs under now, when its agent resumed
 	// it under a new id (resumedRunningID); empty means SessionID. The agent
 	// lists the session, writes its transcript and runs its commands under
-	// it, so the listing, the transcript, the wake, the ledger entry and a
-	// hold the session set read it, while the launch record, the session
-	// mapping and the job state stay under SessionID. Use running().
+	// it, so the listing, the transcript, the wake, the ledger entry, the
+	// activity checkpoint and a hold the session set read it, while the
+	// launch record, the session mapping, the job state and retask's own stop
+	// note stay under SessionID. Only a view built from a launch record sets
+	// it: watch's staged view leaves it empty. Use running().
 	RunningID    string
 	InstancePath string                    // derived by niwa, never read raw
 	Record       *workspace.LaunchRecord   // CLI only
@@ -606,7 +608,7 @@ func runRetask(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return emitRefusalIfJSON(jsonOut, cmd.OutOrStdout(), verbRetask, request, err)
 	}
-	refreshActivityCheckpointByID(ctx, v.Root, v.SessionID, verbRetask, cmd.ErrOrStderr())
+	refreshActivityCheckpointAs(ctx, v.Root, v.SessionID, v.running(), verbRetask, cmd.ErrOrStderr())
 	out := cmd.OutOrStdout()
 	if jsonOut {
 		return clidoc.Encode(out, retaskDoc{
