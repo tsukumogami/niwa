@@ -1569,6 +1569,16 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		a.Reporter.DeferWarn("%s", w)
 	}
 
+	// Gate policy problems are reported the same way: an invalid [gate]
+	// value, an unknown key, an overlay value that would widen and is
+	// dropped, or no [gate] table at all (the built-in floor stands). The
+	// gate itself treats a policy it can't load as a failure for any
+	// command that could be gated; apply only warns. MergeWorkspaceOverlay
+	// leaves the base [gate] table as it was.
+	for _, w := range config.GateWarnings(cfg, authorityOverlay, a.authorityMachineConfig()) {
+		a.Reporter.DeferWarn("%s", w)
+	}
+
 	// Step 1: Discover repos from all sources (base + overlay after merge).
 	// An overlay repo (e.g. <workspace>-overlay) picked up by org auto-scan
 	// is treated as a normal workspace repo here. Do not re-introduce a

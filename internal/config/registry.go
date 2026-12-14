@@ -30,6 +30,9 @@ type GlobalConfig struct {
 	// this build doesn't know. They're invalid values for the authority
 	// policy, since a misspelt narrowing key would leave policy wider.
 	authorityUnknownKeys []string
+	// gateUnknownKeys are the gate_-prefixed keys under [global] this build
+	// doesn't know: invalid values for the gate policy.
+	gateUnknownKeys []string
 }
 
 // GlobalConfigSource records the registered global config repo. The local clone
@@ -170,6 +173,12 @@ type GlobalSettings struct {
 	// value (the key absent) is not written.
 	AuthorityLevel   any `toml:"authority_level,omitempty"`
 	AuthorityCeiling any `toml:"authority_ceiling"`
+	// GateExemptInstances lists instance directory names whose merges the
+	// gate lifts for sessions niwa didn't dispatch: the one widening gate
+	// key, and a machine key only, since it names the coordinator that
+	// merges on this host. Stored untyped and validated by GatePolicy, so a
+	// wrong type is an invalid value instead of failing the decode.
+	GateExemptInstances any `toml:"gate_exempt_instances,omitempty"`
 	// Principal names the person dispatches on this machine act for, as the
 	// lineage entry records it when no parent passes one down. It is opt-in
 	// and read from here only: no workspace or overlay key, OS account or
@@ -472,6 +481,7 @@ func decodeGlobalConfig(data []byte) (*GlobalConfig, error) {
 		return nil, fmt.Errorf("parsing global config: %w", err)
 	}
 	cfg.authorityUnknownKeys = globalAuthorityKeys(md.Undecoded())
+	cfg.gateUnknownKeys = globalGateKeys(md.Undecoded())
 	return &cfg, nil
 }
 
