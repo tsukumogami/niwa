@@ -203,7 +203,7 @@ func (c *classifier) interpreter(family string, rest []arg, argvW []string, sc *
 		}
 		for _, o := range operands[start:] {
 			if o.literal {
-				c.addWrite(o.val, sc, via)
+				c.addContentWrite(o.val, sc, via)
 			}
 		}
 	}

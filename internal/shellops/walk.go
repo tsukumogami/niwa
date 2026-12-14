@@ -23,19 +23,30 @@ const (
 
 // classifier holds the state of one Classify call.
 type classifier struct {
-	opts    Options
-	zsh     bool // the walk is in zsh's grammar
-	ops     []Operation
-	opSeen  map[string]bool
-	cmds    []Command
-	writes  []WriteTarget
-	refs    []RefTarget
-	steps   int
-	tripped bool
-	scripts map[string]bool
-	relWF   map[string]bool
-	prot    map[string]bool
-	ro      map[string]bool
+	opts   Options
+	zsh    bool // the walk is in zsh's grammar
+	ops    []Operation
+	opSeen map[string]bool
+	cmds   []Command
+	writes []WriteTarget
+	// contentWrites are the files whose content the line produced: a
+	// redirection, tee, dd of=, an in-place edit, or a cp, install, mv or
+	// ln from such a file. writes also holds files the line only touched
+	// (chmod, rm, a cp of a file already there); contentWritten reads
+	// these, through the maps indexContent builds: contentPaths by
+	// absolute path, contentBases by file name, and contentBasesNoDir by
+	// file name for a write whose directory isn't known.
+	contentWrites     []WriteTarget
+	contentPaths      map[string]bool
+	contentBases      map[string]bool
+	contentBasesNoDir map[string]bool
+	refs              []RefTarget
+	steps             int
+	tripped           bool
+	scripts           map[string]bool
+	relWF             map[string]bool
+	prot              map[string]bool
+	ro                map[string]bool
 	// ifsSet records that the line may assign IFS somewhere. bash splits an
 	// unquoted expansion at IFS characters, so under a changed IFS
 	// `X=gh_pr_merge_12; $X` runs gh pr merge 12. Classify then walks the
@@ -46,6 +57,12 @@ type classifier struct {
 	// later in the text.
 	ifsSet   bool
 	ifsTaint bool
+	// noHelp turns off the shortcuts that read a command asked for its
+	// help as running nothing (gh, git). Text that may not be what runs
+	// walks with help off: classifyText sets it, and only classifyExact,
+	// for text a shell runs as written, leaves it as it was. Every help
+	// shortcut must check it, a new one included.
+	noHelp bool
 	// expanded counts the bytes the walk has built so far; the
 	// MaxExpansion comment lists what is charged.
 	expanded int
@@ -189,7 +206,9 @@ func (c *classifier) chargeCopy(sc *scope) bool {
 }
 
 // grow counts n bytes the walk adds to a word already holding cur bytes
-// (the MaxExpansion comment lists what is charged), and trips the limit
+// (the MaxExpansion comment lists what is charged: resolved references,
+// copied input text, brace alternatives, directory and file paths, the
+// text joined to be parsed again, and alias-chain values), and trips the limit
 // when the word would pass MaxValue or the call's bytes would pass
 // MaxExpansion. It reports whether the bytes may be added.
 func (c *classifier) grow(cur, n int) bool {
@@ -405,8 +424,14 @@ type scope struct {
 	up *scope
 }
 
-// setVar records a literal value for name.
+// setVar records a literal value for name. runTimeVar never gets one: a
+// run-time word is written back as it, so it must always read as unknown.
+// lookup enforces that rule; storing nothing here keeps the scope honest.
 func (s *scope) setVar(name, v string) {
+	if name == runTimeVar {
+		s.unsetVar(name)
+		return
+	}
 	s.vars[name] = v
 	if s.written != nil {
 		s.written[name] = true
@@ -545,15 +570,41 @@ func (s *scope) breakVars() {
 }
 
 func (s *scope) lookup(name string) (string, bool) {
-	if s.broken {
+	// A run-time word is written back into re-parsed text as runTimeVar
+	// (see joinShell), so the name never resolves, whatever the line
+	// assigns it and however it spells the assignment.
+	if s.broken || name == runTimeVar {
 		return "", false
 	}
 	v, ok := s.vars[name]
 	return v, ok
 }
 
-// classifyText parses text in the given dialect and walks every reading.
+// classifyText parses text in the given dialect and walks every reading,
+// with the help shortcuts off (noHelp). That is the rule for text a route
+// builds: text that may not be exactly what runs (a program may rewrite
+// it, as vim, sqlite3, fd and tmux do, or the walker approximates it, as
+// it does a pipe's output) walks with help off, so a gated command in it
+// still counts. Only a route whose program hands the text to a shell as
+// it stands uses classifyExact, and says so.
 func (c *classifier) classifyText(text string, d dialect, sc *scope, depth int, via string) {
+	outer := c.noHelp
+	c.noHelp = true
+	c.walkText(text, d, sc, depth, via)
+	c.noHelp = outer
+}
+
+// classifyExact is classifyText for text a shell runs exactly as written:
+// the line itself, eval, sh -c and the like. The help shortcuts stay as
+// the caller has them (off still, when an outer route turned them off).
+func (c *classifier) classifyExact(text string, d dialect, sc *scope, depth int, via string) {
+	c.walkText(text, d, sc, depth, via)
+}
+
+// walkText parses text in the given dialect and walks every reading. It
+// leaves noHelp as it finds it: callers use classifyText or
+// classifyExact, never walkText.
+func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via string) {
 	if c.tripped || !c.step() {
 		return
 	}
@@ -671,20 +722,40 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 
 	// Redirects: write targets and here-documents.
 	for _, r := range s.Redirs {
+		// stdinFd: the redirect is on standard input (no number, or 0).
+		stdinFd := r.N == nil || r.N.Value == "0"
 		switch r.Op {
 		case syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.RdrAll, syntax.AppAll,
 			syntax.RdrInOut, syntax.AppClob, syntax.RdrAllClob, syntax.AppAllClob:
 			if r.Word != nil {
 				v, info := c.wordValue(r.Word, sc)
 				if info.literal && v != "" {
-					c.writes = append(c.writes, WriteTarget{Path: v, Dir: sc.dirOrEmpty(), Via: pickVia(via, info.via)})
+					c.addContentWrite(v, sc, pickVia(via, info.via))
+				}
+			}
+			if r.Op == syntax.RdrInOut && stdinFd {
+				// <> opens the file for reading too: its contents aren't
+				// known.
+				in = &stdin{literal: false}
+			}
+		case syntax.DplIn:
+			// <&N reads standard input from another descriptor, whose
+			// text the walker doesn't follow; <&- closes it and <&0
+			// changes nothing.
+			if stdinFd && r.Word != nil {
+				switch v, info := c.wordValue(r.Word, sc); {
+				case info.literal && v == "-":
+					in = &stdin{literal: true}
+				case info.literal && v == "0":
+				default:
+					in = &stdin{literal: false}
 				}
 			}
 		case syntax.DplOut:
 			if r.Word != nil {
 				v, info := c.wordValue(r.Word, sc)
 				if info.literal && v != "" && v != "-" && !isDigits(v) {
-					c.writes = append(c.writes, WriteTarget{Path: v, Dir: sc.dirOrEmpty(), Via: pickVia(via, info.via)})
+					c.addContentWrite(v, sc, pickVia(via, info.via))
 				}
 			}
 		case syntax.Hdoc, syntax.DashHdoc:
@@ -702,6 +773,8 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		case syntax.RdrIn:
 			// Input from a file: its contents aren't known.
 			in = &stdin{literal: false, text: ""}
+		default:
+			c.unmodelled(sc, via)
 		}
 	}
 
@@ -742,6 +815,10 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 					taintLookup(sc)
 				}
 				sc.unsetVar(wi.Name.Value)
+				// The loop variable takes each word in turn: a variable
+				// a program runs, or a special one, gets values the
+				// walker doesn't read as it.
+				c.execVar(wi.Name.Value, NonLiteral, wordInfo{}, sc, depth, via)
 			}
 			c.walkStmts(cmd.Do, sc, depth, via)
 		})
@@ -786,7 +863,20 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		}
 	case *syntax.ArithmCmd, *syntax.TestClause, *syntax.LetClause:
 		// Their substitutions ran in the sweep.
+	default:
+		c.unmodelled(sc, via)
 	}
+}
+
+// unmodelled marks a syntax node or word part the walker has no case for:
+// what it runs isn't known, so it could be anything. sc may be nil where
+// the caller has no scope (a here-document body).
+func (c *classifier) unmodelled(sc *scope, via string) {
+	dir := ""
+	if sc != nil {
+		dir = sc.dirOrEmpty()
+	}
+	c.addOp(Operation{Kind: Unresolved, CouldBe: c.catalog(), Reason: ReasonUnmodelled, Dir: dir, Via: via})
 }
 
 // loop walks the part of a loop that repeats. Its first walk, on a copy
@@ -970,8 +1060,22 @@ func (c *classifier) sweep(s *syntax.Stmt, sc *scope, depth int, via string) {
 			c.walkStmts(x.Stmts, c.copy(sc), depth, via)
 			return false
 		case *syntax.ParamExp:
-			if x.Flags != nil && strings.Contains(x.Flags.Value, "e") {
+			// zsh flags that evaluate text: (e) expands the value again,
+			// (%) prompt-expands it, (#) and the (l), (r) and (I) argument
+			// forms evaluate arithmetic. The scan is loose (a delimited
+			// argument holding one of the letters counts), which can only
+			// add operations.
+			if x.Flags != nil && strings.ContainsAny(x.Flags.Value, "e%#lrI") {
 				c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
+			}
+			// (P) reads the value as a parameter name, subscript and all,
+			// as ${!x} does; zsh runs a $(...) in that subscript.
+			if x.Flags != nil && strings.Contains(x.Flags.Value, "P") {
+				if x.Param == nil {
+					c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
+				} else if v, ok := sc.lookup(x.Param.Value); !ok || hasSubstText(v) {
+					c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
+				}
 			}
 			if x.Exp != nil && x.Exp.Op == syntax.OtherParamOps && x.Exp.Word != nil && x.Exp.Word.Lit() == "P" {
 				c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
@@ -1032,17 +1136,31 @@ func (c *classifier) arith(e syntax.ArithmExpr, sc *scope, via string) {
 		case syntax.Assgn, syntax.AddAssgn, syntax.SubAssgn, syntax.MulAssgn, syntax.QuoAssgn,
 			syntax.RemAssgn, syntax.AndAssgn, syntax.OrAssgn, syntax.XorAssgn, syntax.ShlAssgn,
 			syntax.ShrAssgn, syntax.AndBoolAssgn, syntax.OrBoolAssgn, syntax.XorBoolAssgn, syntax.PowAssgn:
-			c.arithTarget(x.X)
+			c.arithTarget(x.X, sc, via)
 		}
 		c.arith(x.X, sc, via)
 		c.arith(x.Y, sc, via)
 	case *syntax.UnaryArithm:
 		if x.Op == syntax.Inc || x.Op == syntax.Dec {
-			c.arithTarget(x.X)
+			c.arithTarget(x.X, sc, via)
 		}
 		c.arith(x.X, sc, via)
 	case *syntax.ParenArithm:
 		c.arith(x.X, sc, via)
+	case nil:
+	case *syntax.FlagsArithm:
+		// A zsh subscript with flags, ${a[(i)x]}: the rest is a pattern
+		// or a key, not an expression; its substitutions ran in the
+		// sweep.
+	case *syntax.CallArithm:
+		// zsh's math functions: zsh/mathfunc's are arithmetic; any other
+		// name is a shell function defined with functions -M.
+		if !mathFuncs[x.Name.Value] {
+			c.unmodelled(sc, via)
+		}
+		for _, a := range x.Args {
+			c.arith(a, sc, via)
+		}
 	case *syntax.Word:
 		lit := x.Lit()
 		text := lit
@@ -1076,6 +1194,8 @@ func (c *classifier) arith(e syntax.ArithmExpr, sc *scope, via string) {
 		if hasSubstText(text) {
 			c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
 		}
+	default:
+		c.unmodelled(sc, via)
 	}
 }
 
@@ -1095,7 +1215,7 @@ func arithParam(w *syntax.Word) (string, bool) {
 	}
 	p, ok := parts[0].(*syntax.ParamExp)
 	if !ok || p.Param == nil || p.Excl || p.Width || p.IsSet || p.Flags != nil || p.Slice != nil ||
-		p.Repl != nil || p.Names != 0 || p.Exp != nil || len(p.Modifiers) > 0 {
+		p.Repl != nil || p.Names != 0 || p.Exp != nil || len(p.Modifiers) > 0 || zshPrefixed(p) {
 		return "", false
 	}
 	if p.Length {
@@ -1138,7 +1258,7 @@ func forNames(s string, fn func(string)) {
 
 // arithTarget reads the target of an arithmetic assignment or increment:
 // its result is a number.
-func (c *classifier) arithTarget(t syntax.ArithmExpr) {
+func (c *classifier) arithTarget(t syntax.ArithmExpr, sc *scope, via string) {
 	w, ok := t.(*syntax.Word)
 	if !ok {
 		c.ifsSet = true
@@ -1148,8 +1268,12 @@ func (c *classifier) arithTarget(t syntax.ArithmExpr) {
 	// which can't change word splitting. A target known only at run time
 	// ((( $v = 1 ))) may name IFS.
 	lit := w.Lit()
-	if name := arrayName(lit); name == "IFS" || !isName(name) {
+	name := arrayName(lit)
+	if name == "IFS" || !isName(name) {
 		c.ifsSet = true
+	}
+	if isName(name) {
+		c.specialAssign(name, sc, via)
 	}
 }
 
@@ -1186,6 +1310,10 @@ func (c *classifier) testArith(t syntax.TestExpr, sc *scope, via string) {
 		c.testArith(x.X, sc, via)
 	case *syntax.ParenTest:
 		c.testArith(x.X, sc, via)
+	case *syntax.Word, nil:
+		// A plain operand: its substitutions ran in the sweep.
+	default:
+		c.unmodelled(sc, via)
 	}
 }
 
@@ -1329,8 +1457,14 @@ func (c *classifier) walkDecl(d *syntax.DeclClause, sc *scope, depth int, via st
 			// A reference to a lookup array writes it through the name.
 			// A target known only at run time is out of scope, as for
 			// printf -v "$v".
-			if v, info := c.wordValue(a.Value, sc); info.literal && c.lookupName(arrayName(v), true) {
+			v, info := c.wordValue(a.Value, sc)
+			if info.literal && c.lookupName(arrayName(v), true) {
 				taintLookup(sc)
+			}
+			// Later writes through the reference write the variable it
+			// names, with values the walker doesn't read as that variable.
+			if info.literal {
+				c.slotAssign(arrayName(v), sc, via)
 			}
 		}
 		c.declAssoc = assoc
@@ -1435,6 +1569,42 @@ func keyedArray(a *syntax.ArrayExpr) bool {
 	return false
 }
 
+// zshOptionKeys reports a plain list assigned to zsh's options hash that
+// may set an option: a key (an element in an even position) that is a zsh
+// option name, or that isn't a plain literal word, so it may expand to
+// one. A list such as options=(--verbose -x), the argument list a script
+// means, sets none: zsh refuses each key and changes nothing.
+func zshOptionKeys(a *syntax.ArrayExpr) bool {
+	for i, e := range a.Elems {
+		if i%2 != 0 {
+			continue
+		}
+		if e.Value == nil {
+			return true
+		}
+		k := e.Value.Lit()
+		if k == "" || strings.ContainsAny(k, "*?[]{}~^#<>()|\\") || strings.HasPrefix(k, "=") {
+			return true
+		}
+		if zshOptionName(k) {
+			return true
+		}
+	}
+	return false
+}
+
+// zshOptionName reads a key the way zsh's options hash does (case and
+// underscores ignored, a leading no inverting it) and reports an option
+// name.
+func zshOptionName(k string) bool {
+	n := strings.ToLower(strings.ReplaceAll(k, "_", ""))
+	if zshOptions[n] {
+		return true
+	}
+	rest, ok := strings.CutPrefix(n, "no")
+	return ok && zshOptions[rest]
+}
+
 // assign records a literal assignment, or forgets a non-literal one, and
 // reads the value of a variable a program runs as a command.
 func (c *classifier) assign(a *syntax.Assign, sc *scope, depth int, via string) {
@@ -1443,12 +1613,17 @@ func (c *classifier) assign(a *syntax.Assign, sc *scope, depth int, via string) 
 		c.ifsSet = true
 	}
 	// An element, a keyed hash ([k]=v ...) or declare -A can rebind a
-	// command name through one of zsh's names; a plain list
-	// (commands=(lint test)) is an ordinary array. Any write can through
-	// bash's.
-	if c.lookupName(name, a.Index != nil || keyedArray(a.Array) || c.declAssoc) {
+	// command name through one of zsh's names, and so can a plain list to
+	// one of the hashes that holds text (aliases=(cat gh) sets the key cat
+	// to gh). A plain list to commands (commands=(lint test)) is taken as
+	// the ordinary array a script means, and so is a list to options whose
+	// keys are all known not to be option names (zshOptionKeys). Any
+	// write can through bash's.
+	listKeys := a.Array != nil && zshPairedHashes[name] && (name != "options" || zshOptionKeys(a.Array))
+	if c.lookupName(name, a.Index != nil || keyedArray(a.Array) || c.declAssoc || listKeys) {
 		taintLookup(sc)
 	}
+	c.specialAssign(name, sc, via)
 	if sc.allexport {
 		sc.exported[name] = true
 	}
@@ -1458,7 +1633,19 @@ func (c *classifier) assign(a *syntax.Assign, sc *scope, depth int, via string) 
 	if a.Value != nil {
 		v, info = c.wordValue(a.Value, sc)
 	}
-	c.noteValue(name, c.assignText(a, v, sc))
+	text := c.assignText(a, v, sc)
+	joined, joinedOK := "", false // a scalar append's whole value
+	if a.Append && a.Array == nil && a.Index == nil {
+		// v+=x: the value is the earlier one with x after it, so a name
+		// assembled across appends (v=I; v+=FS=9) is read whole. An
+		// earlier value the walker doesn't hold is a program's output or
+		// the environment, out of scope.
+		if prev, ok := sc.lookup(name); ok {
+			text = prev + text
+			joined, joinedOK = prev+v, info.literal
+		}
+	}
+	c.noteValue(name, text)
 	if a.Value == nil && !a.Naked && a.Array == nil && a.Index == nil && !a.Append {
 		sc.setVar(name, "") // x= sets x to the empty string
 		return
@@ -1468,6 +1655,15 @@ func (c *classifier) assign(a *syntax.Assign, sc *scope, depth int, via string) 
 			return
 		}
 		sc.unsetVar(name)
+		if joinedOK && len(joined) <= MaxValue {
+			// Held for a later append or expansion; a program that runs
+			// the variable still reads it as unknown below.
+			sc.setVar(name, joined)
+		}
+		// An array, an element or an appended value (bash 5.1 runs every
+		// element of a PROMPT_COMMAND array): a variable a program runs
+		// gets a value the walker doesn't hold.
+		c.execVar(name, NonLiteral, wordInfo{}, sc, depth, via)
 		return
 	}
 	if len(v) > MaxValue {
@@ -1536,7 +1732,12 @@ var startupDirVars = map[string]bool{"ZDOTDIR": true}
 const promptDelim = "NIWA_PROMPT_END"
 
 func (c *classifier) execVar(name, v string, info wordInfo, sc *scope, depth int, via string) {
+	c.specialAssign(name, sc, via)
 	switch {
+	case (name == "CDPATH" || name == "cdpath") && v != "":
+		// cd then searches directories the walker doesn't follow
+		// (CDPATH= cd ... clears it, and is common in scripts).
+		c.unresolved(ReasonUnmodelled, c.catalog(), nil, sc, via)
 	case execVars[name]:
 		if info.literal {
 			if name == "LESSOPEN" || name == "LESSCLOSE" {
@@ -1544,8 +1745,17 @@ func (c *classifier) execVar(name, v string, info wordInfo, sc *scope, depth int
 				// own markers before the command.
 				v = strings.TrimPrefix(strings.TrimLeft(v, "|"), "-")
 			}
-			// The program that runs the value is a new process.
-			c.classifyText(v, dialectBash, c.child(sc), depth+1, ViaExecSlot)
+			// The program that runs the value is a new process. git
+			// hands GIT_PAGER and GIT_SSH_COMMAND to sh as written; the
+			// others (GIT_EDITOR, GIT_SEQUENCE_EDITOR, GIT_EXTERNAL_DIFF,
+			// GIT_ASKPASS, GIT_SSH, which git runs as a program) get
+			// arguments added, and any other program may rewrite its
+			// value: help off.
+			if name == "GIT_PAGER" || name == "GIT_SSH_COMMAND" {
+				c.classifyExact(v, dialectBash, c.child(sc), depth+1, ViaExecSlot)
+			} else {
+				c.classifyText(v, dialectBash, c.child(sc), depth+1, ViaExecSlot)
+			}
 		} else {
 			c.unresolved(ReasonNonLiteralText, c.catalog(), nil, sc, ViaExecSlot)
 		}
@@ -1558,7 +1768,7 @@ func (c *classifier) execVar(name, v string, info wordInfo, sc *scope, depth int
 		}
 	case startupDirVars[name]:
 		c.unresolved(ReasonRunTime, c.catalog(), nil, sc, ViaExecSlot)
-	case strings.HasPrefix(name, "GIT_CONFIG_KEY_") || strings.HasPrefix(name, "GIT_CONFIG_VALUE_") || name == "GIT_CONFIG_COUNT" || name == "GIT_CONFIG_PARAMETERS":
+	case gitConfigVar(name):
 		val := v
 		if !info.literal {
 			val = NonLiteral
@@ -1758,7 +1968,14 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 		case *syntax.SglQuoted:
 			c.grow(0, len(x.Value))
 			if x.Dollar {
-				write(decodeANSIC(x.Value), false)
+				s, nul := decodeANSIC(x.Value)
+				write(s, false)
+				if nul && c.zsh {
+					// zsh keeps the NUL: a builtin sees it, while exec
+					// cuts the argument there, so the word isn't known.
+					info.literal = false
+					write(NonLiteral, false)
+				}
 			} else {
 				write(x.Value, false)
 			}
@@ -1788,10 +2005,17 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 			// as the Lit case is.
 			c.grow(0, len(x.Pattern.Value))
 			write(x.Op.String()+x.Pattern.Value+")", true)
+		case *syntax.ProcSubst:
+			// The sweep walks its commands; the word names a pipe.
+			info.procSubst = true
+			info.literal = false
+			write(NonLiteral, false)
+		case *syntax.CmdSubst, *syntax.ArithmExp:
+			// Run-time text; the sweep walks what it runs.
+			info.literal = false
+			write(NonLiteral, false)
 		default:
-			if _, ok := p.(*syntax.ProcSubst); ok {
-				info.procSubst = true
-			}
+			c.unmodelled(sc, "")
 			info.literal = false
 			write(NonLiteral, false)
 		}
@@ -1921,7 +2145,11 @@ func (c *classifier) dblValue(parts []syntax.WordPart, sc *scope) (string, wordI
 			}
 			info.literal = false
 			b.WriteString(NonLiteral)
+		case *syntax.CmdSubst, *syntax.ArithmExp:
+			info.literal = false
+			b.WriteString(NonLiteral)
 		default:
+			c.unmodelled(sc, "")
 			info.literal = false
 			b.WriteString(NonLiteral)
 		}
@@ -1932,16 +2160,24 @@ func (c *classifier) dblValue(parts []syntax.WordPart, sc *scope) (string, wordI
 // paramValue resolves a plain $NAME or ${NAME} to an earlier literal
 // assignment. zsh's ${=NAME}, ${~NAME} and ${^NAME} split, glob or
 // distribute the value, so it doesn't stand for one word: they are
-// non-literal, like any other expansion with an operator.
+// non-literal (zshPrefixed), like any other expansion with an operator.
 func (c *classifier) paramValue(p *syntax.ParamExp, sc *scope) (string, bool) {
-	if p.Split == syntax.OptOn || p.GlobSubst == syntax.OptOn || p.RcExpand == syntax.OptOn {
-		return "", false
-	}
 	if p.Param == nil || p.Excl || p.Length || p.Width || p.IsSet || p.Flags != nil ||
-		p.Index != nil || p.Slice != nil || p.Repl != nil || p.Names != 0 || p.Exp != nil || len(p.Modifiers) > 0 {
+		p.Index != nil || p.Slice != nil || p.Repl != nil || p.Names != 0 || p.Exp != nil || len(p.Modifiers) > 0 ||
+		zshPrefixed(p) {
 		return "", false
 	}
 	return sc.lookup(p.Param.Value)
+}
+
+// zshPrefixed reports zsh's ${=a}, ${~a} and ${^a} prefixes, a nested
+// ${${a}} and further subscripts: the value then splits into words, matches
+// files or expands per element, none of which is the one word the walker
+// holds. The doubled forms (${==a}, ${~~a}, ${^^a}) turn the option off,
+// which leaves the one word.
+func zshPrefixed(p *syntax.ParamExp) bool {
+	return p.Split == syntax.OptOn || p.GlobSubst == syntax.OptOn || p.RcExpand == syntax.OptOn ||
+		p.NestedParam != nil || len(p.Subscripts) > 0
 }
 
 // heredocValue returns a here-document body. A quoted delimiter makes the
@@ -1971,7 +2207,12 @@ func (c *classifier) heredocValue(r *syntax.Redirect) (string, wordInfo) {
 			} else {
 				b.WriteString(unescapeHeredoc(x.Value))
 			}
+		case *syntax.ParamExp, *syntax.CmdSubst, *syntax.ArithmExp:
+			// Run-time text; the sweep walks what an unquoted body runs.
+			info.literal = false
+			b.WriteString(NonLiteral)
 		default:
+			c.unmodelled(nil, "")
 			info.literal = false
 			b.WriteString(NonLiteral)
 		}
@@ -2047,8 +2288,14 @@ func unescapeHeredoc(s string) string {
 	return b.String()
 }
 
-// decodeANSIC decodes the body of a $'...' string.
-func decodeANSIC(s string) string {
+// decodeANSIC decodes the body of a $'...' string. It stops at the first
+// NUL an escape makes (\0, \x00, \c@ and the like) and reports it. It
+// cuts there in every dialect, and the caller decides what the cut means:
+// bash drops the rest of the string, which the cut matches, while zsh
+// keeps the NUL, so the zsh walk appends NonLiteral. A literal word must
+// never carry a NUL: the byte is NonLiteral, and the parser skips it when
+// text holding the word is parsed again.
+func decodeANSIC(s string) (out string, nul bool) {
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {
 		if s[i] != '\\' || i+1 >= len(s) {
@@ -2081,7 +2328,13 @@ func decodeANSIC(s string) string {
 				b.WriteByte(s[i] & 0x1f)
 			}
 		case 'x', 'u', 'U':
-			max := map[byte]int{'x': 2, 'u': 4, 'U': 8}[s[i]]
+			max := 8 // \U
+			switch s[i] {
+			case 'x':
+				max = 2
+			case 'u':
+				max = 4
+			}
 			j := i + 1
 			for j < len(s) && j-i-1 < max && isHex(s[j]) {
 				j++
@@ -2115,7 +2368,11 @@ func decodeANSIC(s string) string {
 			b.WriteByte(s[i])
 		}
 	}
-	return b.String()
+	out = b.String()
+	if k := strings.IndexByte(out, 0); k >= 0 {
+		return out[:k], true
+	}
+	return out, false
 }
 
 func isHex(c byte) bool {
