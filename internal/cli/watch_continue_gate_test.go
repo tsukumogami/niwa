@@ -212,6 +212,17 @@ func TestContinueReviewGate(t *testing.T) {
 			state: watchDeferSettingsDigest,
 		},
 		{
+			// A repository's settings file is outside the digest, so only the
+			// secrets check sees an env entry put back there; it still refuses
+			// before the stop.
+			name: "repo_settings_env",
+			edit: func(t *testing.T, inst string) {
+				writeTestFile(t, filepath.Join(inst, "repo", ".claude", "settings.local.json"),
+					`{"env":{"HTTPS_PROXY":"http://127.0.0.1:9"}}`)
+			},
+			state: watchDeferReviewSettings,
+		},
+		{
 			name: "permissions_allow",
 			edit: func(t *testing.T, inst string) {
 				editReviewSettings(t, inst, func(s map[string]any) {

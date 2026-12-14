@@ -633,16 +633,18 @@ func checkStagedDigest(rec watch.StagedRecord, cur reviewSettingsSnapshot) error
 // reviewWakePrecheck runs, before anything is stopped or fetched, every
 // check of the wake gate that only reads the instance: the settings sources
 // the re-apply would refuse, .claude/settings.local.json and .mcp.json, and
-// the staged digest. Each refuses in the state the gate would give the same
+// the staged digest, and the secrets check over every settings file in the
+// instance. Each refuses in the state the gate would give the same
 // instance, so a review that can't be woken keeps its running session and
 // its clone at the old head. The gate runs them all again after the stop,
 // since a process can still write into the instance in between; it alone
 // re-applies the settings and verifies them, which writes.
 //
-// The gate's secrets check isn't repeated here: the re-apply that runs
-// before it in the gate drops a settings.json env entry off the allowlist,
-// so the gate refuses that edit in the digest comparison, and so does this
-// precheck. Any env entry added since the stage changes the digest.
+// The secrets check comes last. In the gate the re-apply drops an env entry
+// off the allowlist from the root's .claude/settings.json before that check
+// runs, so the gate refuses such an edit in the digest comparison; running
+// the digest first here gives the same state. A repository's settings file
+// is outside the digest, and both refuse an entry there as review-settings.
 func reviewWakePrecheck(inst string, rec watch.StagedRecord) error {
 	if err := watch.CheckReviewSettingsSources(inst); err != nil {
 		return watchDefer(watchDeferReviewSettings,
@@ -652,7 +654,13 @@ func reviewWakePrecheck(inst string, rec watch.StagedRecord) error {
 	if err := checkReviewSettingsFiles(inst, rec.SettingsDigest, cur); err != nil {
 		return err
 	}
-	return checkStagedDigest(rec, cur)
+	if err := checkStagedDigest(rec, cur); err != nil {
+		return err
+	}
+	if err := watch.CheckReviewSecrets(inst); err != nil {
+		return watchDefer(watchDeferReviewSettings, "%s", err.Error())
+	}
+	return nil
 }
 
 // digestMaxNamed caps how many changed paths a digest refusal names.
