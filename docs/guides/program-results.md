@@ -851,6 +851,8 @@ Each unit:
 | `reached` | `false` for a unit the 30-second deadline left unjudged or cut short, or whose instance lock another command held |
 | `checks` | Every check that keeps the unit, in rule order, each an object with the fields below. Empty for a unit the rule lets go |
 | `paths` | The class of every path in the unit, directories whose entries share a class collapsed into one entry: `path`, `class`, and `notice`, empty when there is none |
+| `trim` | The idle build trees an acting pass would trim from a unit that stays, each relative to the instance and ending in `/`, in path order. Empty when there is none, and always empty for a unit the rule lets go or didn't reach |
+| `trim_kept` | The build trees of a unit that stays that the trim would leave, each `tree` and `reason` (human text, such as a process using it, a write within `trim_after`, or a repository inside it with its path). Never `null` |
 | `over` | Always `null` in this release. It is the one field this page's rule against `null` doesn't cover |
 
 Each check:

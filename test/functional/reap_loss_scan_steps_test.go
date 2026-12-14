@@ -45,6 +45,7 @@ func registerReapLossScanSteps(ctx *godog.ScenarioContext) {
 	registerReapTombstoneSteps(ctx)
 	registerReapProofRemoteSteps(ctx)
 	registerReapConfigSteps(ctx)
+	registerReapTrimSteps(ctx)
 }
 
 func theFirstDispatchInstanceStillExists(ctx context.Context) error {
@@ -578,6 +579,11 @@ type verdictsDocument struct {
 			Class  string `json:"class"`
 			Notice string `json:"notice"`
 		} `json:"paths"`
+		Trim     []string `json:"trim"`
+		TrimKept []struct {
+			Tree   string `json:"tree"`
+			Reason string `json:"reason"`
+		} `json:"trim_kept"`
 		Over json.RawMessage `json:"over"`
 	} `json:"units"`
 }

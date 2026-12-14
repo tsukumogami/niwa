@@ -30,7 +30,10 @@ func TestPassJobsRoot_ReadsLivenessUnderTheConfigDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(text, "test-ws-pass: keep\n") || !strings.Contains(text, "its session is still there") {
+	// The entry, found, keeps the unit on its liveness: live, or stopped
+	// with no retire mark, which the verdict-only mode shows as the acting
+	// pass judges it.
+	if !strings.Contains(text, "test-ws-pass: keep\n") || !strings.Contains(text, "liveness check: its session is ") {
 		t.Errorf("verdict-only output:\n%s\nwant the unit kept as live, read under %s", text, cfg)
 	}
 	n, err := reapWorkspaceResolved(f.root, time.Now())

@@ -162,6 +162,10 @@ type passActor struct {
 	// shared by every copy of the actor.
 	claude   *claudeCalls
 	sessions *passSessions
+
+	// trim is the acting pass's trim of kept units' idle build trees
+	// (pass_trim.go); nil when the pass doesn't trim.
+	trim *trimStep
 }
 
 // passSessions is a pass's one `claude agents --json --all` listing, taken
@@ -188,6 +192,12 @@ func (a *passActor) setup(ctx context.Context, instances []string) {
 		a.policy.ConfigError = a.cfgErr
 		a.policy.JobsRoot = a.jobsDir
 		a.policy.Now = a.now
+		if a.cfg != nil {
+			// The rule names a kept unit's idle build trees, which the
+			// acting pass trims and the verdict-only mode shows.
+			a.policy.Trim = a.cfg.Session.Removal.TrimEnabled()
+			a.policy.TrimAfter = a.cfg.Session.Removal.TrimAfterDuration()
+		}
 		a.policy.Processes = listProcessesFunc(ctx, a.env)
 		a.claude = passClaudeCalls(a.env, a.jobsDir)
 		a.sessions = &passSessions{}
@@ -219,6 +229,8 @@ type unitTake struct {
 	kept    []keptUnit
 	judged  *unitVerdict
 	outcome unitOutcome
+	// trimmed counts the build trees the trim removed from a unit kept.
+	trimmed int
 }
 
 // takeUnit takes one unit under its instance's lock: it reads liveness
@@ -297,6 +309,11 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 			if l, reason := stoppedLiveness(a.root, t.reapTarget, a.jobsDir, time.Now()); l == removal.LivenessStopped {
 				if a.readUnitMark(t, sessions).Kind == removal.MarkValid {
 					unit.Liveness, unit.LivenessReason, unit.Marked = l, reason, true
+				} else if a.verdictOnly {
+					// The verdict-only mode shows a stopped unit as the
+					// acting pass judges it: kept as stopped and unmarked,
+					// with the build trees its trim would remove.
+					unit.Liveness, unit.LivenessReason = l, reason
 				}
 			}
 		}
@@ -331,6 +348,9 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 			return out
 		}
 		out.kept = keptUnitLines(name, verdict)
+		// A unit the rule keeps loses its idle build trees, under the
+		// same lock.
+		out.trimmed = a.trimUnit(name, t.InstancePath, verdict)
 		return out
 	}
 	return a.actReap(t, unit, verdict, steps, rec, out)

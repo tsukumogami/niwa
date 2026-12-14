@@ -446,6 +446,90 @@ sessions' facts say. To let the reap take a unit kept for a wait record,
 clear the record with `niwa wait clear --session <id>`. A unit kept for its
 mode goes once the session's mode changes or the session is deleted.
 
+### Trimming idle build trees
+
+A unit the rule keeps still holds its build output, which a build can make
+again and which often takes most of the unit's space. When the unit's
+session is gone or stopped, an acting reap (and the pass before a dispatch)
+removes each of its idle build trees and leaves everything else: the
+instance directory, its clones, every other file and the session itself. A
+person can resume the session afterwards; the next build makes the tree
+again.
+
+Two `[session.removal]` keys control it:
+
+```toml
+[session.removal]
+trim = true          # the default; false turns the trim off
+trim_after = "24h"   # the default; how long a tree must go unwritten
+```
+
+`trim_after` takes a Go duration (`36h`, `90m`). A value that doesn't parse,
+or isn't positive, fails the configuration load with a message naming
+`session.removal.trim_after`, and the pass removes nothing.
+
+A build tree is a git-ignored directory in a clone that carries a
+`CACHEDIR.TAG` file starting with the standard signature line
+(`Signature: 8a477f597d28d172789f06886806bc55`), or a directory a repository
+declares as an exact path with a trailing slash:
+
+```toml
+[repos.app]
+build_trees = ["dist/"]
+```
+
+A directory with neither the tag nor a declaration is never trimmed. A build
+tree is idle, and the trim may remove it, only when all of these hold:
+
+- No process uses it as its working directory or holds a file in it open.
+  This uses the pass's one process listing (`/proc` on Linux, `lsof` on
+  macOS), and the trim takes a fresh listing again just before it removes
+  the tree. If a listing fails, nothing is trimmed.
+- No repository is anywhere inside it: no `.git` directory or file, and no
+  directory that is a git directory by its structure (a `HEAD` beside
+  `objects/` and `refs/`). A tree holding one stays, and the verdict names
+  the repository's path.
+- Nothing in it, the tree's own directory included, was written within
+  `trim_after` of the pass's start.
+
+Before each tree, the trim tries the workspace's apply lock (see below)
+without waiting, then asks the pre-removal command, when there is one, with
+`NIWA_REMOVE_STEP=trim` and the tree's path in `NIWA_REMOVE_PATH`. A refusal
+keeps the whole tree. The removal itself walks the tree from a descriptor for
+the instance, opening every directory `O_DIRECTORY|O_NOFOLLOW` and removing
+each entry relative to its parent, so a directory swapped for a link sends
+nothing outside the instance. If a `.git` entry or git directory appears in
+the tree after the checks, the walk stops there with the path named, and a
+directory on another device stops it with `another filesystem at <path>`.
+What it removed stays removed and the rest of the tree stays; the unit stays
+too, and the pass carries on to the next unit.
+
+Each tree prints one line on standard error:
+
+```
+niwa: trimmed tools/app/target/ in test-ws-7
+niwa: kept build tree tools/app/dist/ in test-ws-7: process 4242 is using it
+```
+
+and `niwa reap`'s count line carries the number trimmed:
+
+```
+niwa: reaped 0 units, trimmed 1 build tree, kept 1; 1 stopped unit not retired, 812 MiB; 0 kept-set entries due; 0 units not reached (niwa list)
+```
+
+`niwa reap --verdict-only` shows each tree the trim would remove on a
+`trim:` line, and each it would keep on a `build tree kept:` line with why;
+the JSON form carries the same in `trim` and `trim_kept` (see
+[program-results.md](program-results.md)). It removes nothing.
+
+**The apply lock.** A root `niwa apply` rewrites what the workspace's
+instances hold, so it holds an exclusive lock at
+`~/.niwa/locks/a-<workspace key>.lock` for its whole run, waiting up to ten
+minutes for another holder. The trim tries the same lock, shared and without
+waiting, before each tree. While an apply holds it, the pass trims nothing in
+that workspace, removes no file under any build tree and doesn't wait; the
+next pass tries again. An apply from inside one instance doesn't take it.
+
 ### Never reap a live instance, mapped or not
 
 Above the mapping-keyed rule sits a second, mapping-**independent** liveness

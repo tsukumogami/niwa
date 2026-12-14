@@ -179,6 +179,14 @@ prints one "niwa: kept <instance>: ..." line saying why. The next reap asks
 again. The command's own output is never printed; only its last line is
 quoted, as the reason.
 
+An instance reap keeps whose session is gone or stopped loses its idle build
+trees: git-ignored directories carrying a CACHEDIR.TAG, or ones a repository
+declares in build_trees, with no process in them, no repository inside and
+no write within [session.removal] trim_after (24h by default). Each trim asks
+the pre-removal command with NIWA_REMOVE_STEP=trim, and none runs while a
+root niwa apply holds the workspace's apply lock. trim = false turns it off.
+The count line on stderr says how many trees were trimmed.
+
 reap runs on demand and is also invoked opportunistically at the start of
 niwa create, niwa dispatch, and niwa watch so session fan-out self-bounds.
 
@@ -186,7 +194,8 @@ With --verdict-only, reap removes nothing. It judges every instance of the
 workspace, or only the <instance> named, under the same lock and with the
 same checks a reap would use at that moment, and prints each one's verdict
 (keep or reap), every check that keeps it with the paths and evidence it
-names, and the class of every path. An instance reap would never remove is
+names, the build trees a trim would remove or keep, and the class of every
+path. An instance reap would never remove is
 listed too, kept by its liveness. It runs no pre-removal or on-reap command,
 settles no session record and sweeps no worktree; one it doesn't reach
 within the 30 seconds is printed as not reached. --json prints the same as a

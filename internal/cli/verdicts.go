@@ -56,6 +56,13 @@ func printVerdictsText(w io.Writer, vs []unitVerdict) {
 				fmt.Fprintf(w, "    %s\n", removal.ScrubEvidence(p, verdictPathMax))
 			}
 		}
+		for _, tree := range u.Verdict.Trim {
+			fmt.Fprintf(w, "  trim: %s (idle build tree)\n", removal.ScrubEvidence(tree, verdictPathMax))
+		}
+		for _, k := range u.Verdict.TrimKept {
+			fmt.Fprintf(w, "  build tree kept: %s: %s\n",
+				removal.ScrubEvidence(k.Tree, verdictPathMax), removal.ScrubEvidence(k.Reason, verdictEvidenceMax))
+		}
 		paths := collapsePaths(u.Verdict.Paths)
 		if len(paths) == 0 {
 			continue
@@ -85,7 +92,16 @@ type verdictUnitJSON struct {
 	Reached  bool               `json:"reached"`
 	Checks   []verdictCheckJSON `json:"checks"`
 	Paths    []verdictPathJSON  `json:"paths"`
+	Trim     []string           `json:"trim"`
+	TrimKept []verdictTrimJSON  `json:"trim_kept"`
 	Over     *struct{}          `json:"over"`
+}
+
+// verdictTrimJSON is one build tree of a unit that stays that the trim
+// leaves in place, and why.
+type verdictTrimJSON struct {
+	Tree   string `json:"tree"`
+	Reason string `json:"reason"`
 }
 
 // verdictCheckJSON is one keeping check. Review is when a person should look
@@ -118,6 +134,8 @@ func printVerdictsJSON(w io.Writer, vs []unitVerdict) error {
 			Reached:  u.Reached,
 			Checks:   []verdictCheckJSON{},
 			Paths:    []verdictPathJSON{},
+			Trim:     []string{},
+			TrimKept: []verdictTrimJSON{},
 		}
 		if u.Reached {
 			out.Verdict = u.Verdict.Kind.String()
@@ -141,6 +159,15 @@ func printVerdictsJSON(w io.Writer, vs []unitVerdict) error {
 					Path:   removal.ScrubEvidence(pc.Path, verdictPathMax),
 					Class:  string(pc.Class),
 					Notice: string(pc.Notice),
+				})
+			}
+			for _, tree := range u.Verdict.Trim {
+				out.Trim = append(out.Trim, removal.ScrubEvidence(tree, verdictPathMax))
+			}
+			for _, k := range u.Verdict.TrimKept {
+				out.TrimKept = append(out.TrimKept, verdictTrimJSON{
+					Tree:   removal.ScrubEvidence(k.Tree, verdictPathMax),
+					Reason: removal.ScrubEvidence(k.Reason, verdictEvidenceMax),
 				})
 			}
 		}

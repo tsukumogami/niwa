@@ -234,6 +234,11 @@ type verdictsDocMirror struct {
 			Class  string `json:"class"`
 			Notice string `json:"notice"`
 		} `json:"paths"`
+		Trim     []string `json:"trim"`
+		TrimKept []struct {
+			Tree   string `json:"tree"`
+			Reason string `json:"reason"`
+		} `json:"trim_kept"`
 		Over json.RawMessage `json:"over"`
 	} `json:"units"`
 }
@@ -395,6 +400,63 @@ func programResultsCheckFields(t *testing.T) map[string]bool {
 		t.Fatal("program-results.md's check table lists no fields")
 	}
 	return fields
+}
+
+// trimUnitVerdict is a unit kept by its liveness with one idle build tree the trim
+// would remove and one it leaves, the reason carrying a secret.
+func trimUnitVerdict() unitVerdict {
+	return unitVerdict{Name: "test-ws-trim", Reached: true, Verdict: removal.Verdict{
+		Kind:   removal.KeepAndTrim,
+		Checks: []removal.Check{{Name: removal.CheckLiveness, Evidence: "session stopped"}},
+		Trim:   []string{"tools/app/target/"},
+		TrimKept: []removal.TrimKept{{
+			Tree:   "tools/app/dist/",
+			Reason: "a repository at tools/app/dist/vendor/.git AKIAIOSFODNN7EXAMPLE",
+		}},
+	}}
+}
+
+func TestPrintVerdictsShowTheTrim(t *testing.T) {
+	var text bytes.Buffer
+	printVerdictsText(&text, []unitVerdict{trimUnitVerdict()})
+	for _, want := range []string{
+		"test-ws-trim: keep\n",
+		"  trim: tools/app/target/ (idle build tree)\n",
+		"  build tree kept: tools/app/dist/: a repository at tools/app/dist/vendor/.git",
+	} {
+		if !strings.Contains(text.String(), want) {
+			t.Errorf("text output lacks %q:\n%s", want, text.String())
+		}
+	}
+	var out bytes.Buffer
+	if err := printVerdictsJSON(&out, []unitVerdict{trimUnitVerdict()}); err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{text.String(), out.String()} {
+		if strings.Contains(raw, "AKIAIOSFODNN7EXAMPLE") {
+			t.Errorf("output carries the key:\n%s", raw)
+		}
+	}
+	doc := decodeVerdictsStrictly(t, bytes.NewReader(out.Bytes()))
+	u := doc.Units[0]
+	if u.Verdict != "keep" || !reflect.DeepEqual(u.Trim, []string{"tools/app/target/"}) {
+		t.Errorf("unit verdict %q, trim %v; want keep with tools/app/target/", u.Verdict, u.Trim)
+	}
+	if len(u.TrimKept) != 1 || u.TrimKept[0].Tree != "tools/app/dist/" ||
+		!strings.Contains(u.TrimKept[0].Reason, "a repository at tools/app/dist/vendor/.git") {
+		t.Errorf("trim_kept %+v", u.TrimKept)
+	}
+
+	// A unit with nothing to trim carries both lists, empty.
+	out.Reset()
+	if err := printVerdictsJSON(&out, verdictPrinterUnits()); err != nil {
+		t.Fatal(err)
+	}
+	for i, u := range decodeVerdictsStrictly(t, bytes.NewReader(out.Bytes())).Units {
+		if u.Trim == nil || u.TrimKept == nil || len(u.Trim)+len(u.TrimKept) != 0 {
+			t.Errorf("unit %d trim %v, trim_kept %v; want two empty lists", i, u.Trim, u.TrimKept)
+		}
+	}
 }
 
 func TestPrintVerdictsJSONWithNoUnits(t *testing.T) {

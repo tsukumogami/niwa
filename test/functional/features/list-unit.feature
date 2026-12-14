@@ -41,7 +41,7 @@ Feature: niwa list shows what the last removal pass found for each unit
     When I run niwa reap from the workspace root
     Then the exit code is 0
     And the dispatch instance still exists
-    And the error output contains "niwa: reaped 0 units, kept 0; 1 stopped unit not retired"
+    And the error output contains "niwa: reaped 0 units, trimmed 0 build trees, kept 0; 1 stopped unit not retired"
     And the error output contains "0 kept-set entries due; 0 units not reached (niwa list)"
     When I run "niwa list" from the workspace root
     Then the exit code is 0
