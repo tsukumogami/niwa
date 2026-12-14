@@ -283,8 +283,9 @@ gate adds no restriction and Claude Code's own permissions decide.
   `gh pr close`, `gh issue transfer`, `gh api` writes and GraphQL mutations
   that close an issue or pull request, and deleting a remote branch, which
   closes its open pull request), and to releases (`gh release create`, a dispatch of a release
-  workflow the policy names, and a push of a tag the policy names as a release
-  tag). It applies the same table to GitHub tool-server calls that merge, close
+  workflow the policy names, and a push of any tag, whatever its name, a
+  bare name the repository can't place as a branch or tag being treated as
+  a gated command the gate can't read). It applies the same table to GitHub tool-server calls that merge, close
   or run a release workflow (R33). The exemption list
   plays no part in a bound or record-unusable session's verdict. A command
   holding several gated actions gets the most restrictive of their verdicts

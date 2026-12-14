@@ -382,7 +382,7 @@ The workspace's `[gate]` table, beside `[authority]` in `workspace.toml`,
 maps each operation to an authority or to `deny`, `ask` or `allow`, lists
 plain command rules by argv prefix (`curl`, `gh alias set`, `niwa reap`,
 `gh auth switch`), and supplies the data recognisers need: script entry
-points, release workflows, release tag patterns, protected branches, and the
+points, release workflows, protected branches, and the
 GitHub tool table (Decision 4). A workspace can't invent an operation; adding
 one is a niwa release, by design, so policy can't drift back into match
 patterns.
@@ -410,8 +410,7 @@ session without the grant is still denied the merge script, as today; its
 command rules are today's (`curl`, `wget`, `nc`, `ncat`, `netcat`,
 `gh repo delete` and `niwa reap` deny, `gh auth switch` and
 `unset GH_TOKEN` ask); its `[gate.tools]` is the example table below,
-`forge_servers` and `read` included; its release tags are `v[0-9]*` and
-its release workflows the names the example `[gate.release]` lists; and it
+`forge_servers` and `read` included; its release workflows the names the example `[gate.release]` lists; and it
 declares no protected branches. A policy that can't load at gate time is a niwa
 failure for commands that could be gated (defined under Key Interfaces);
 plain commands still run, so a typo doesn't lock every worker out of Bash.
@@ -502,8 +501,8 @@ commands, lives inside `niwa gate`.
 
 **A second, niwa-written backstop hook in every dispatched launch, built
 now.** It can only tighten, but once the shim's trap exists its only extra
-coverage is a shim that can't run at all, which is outside the threat model,
-and it adds version skew for a long session's life. Deferred, with two
+coverage is a shim that can't run at all (a session killing its own hook is
+a residual, see Residual risks and boundaries), and it adds version skew for a long session's life. Deferred, with two
 conditions that build it: a probe showing Claude Code doesn't block a hook
 that times out or crashes under `onFailure: block`, or a dispatched session's
 settings found without the shim entry.
@@ -557,23 +556,42 @@ unmapped or spoofed id), `record-unusable`, no instance found from its
 working directory, `CLAUDE_CODE_SESSION_ID` unset, or a failed call. The
 refusal names the direct `gh pr merge <n>` command, which the hook decides
 with the session id Claude Code puts in the hook payload, an id the
-session's shell can't set: deny for a dispatched session, ask for any
-other. That keeps the coordinator's rule (an unconfirmed mapping is denied
-whatever a dispatched session would be denied, and asked otherwise) with
-the ask coming from the hook, since a script can't prompt. With niwa
-missing, the script runs the marker test (walking up from its working
-directory) and refuses when it says dispatched, else behaves as today. So
-the released script holds under any name, environment or directory while
-niwa is reachable. It doesn't hold when the session hides niwa (unsets
-`NIWA_BIN`, strips `PATH`) and works outside any instance, nor for a copy
-the session edited or an older cached release without the check; those are
-the agent-written-script residual, and the hook doesn't depend on the
-script.
+session's shell can't set, by the gate table in Verdicts: allow only for a
+bound session holding `merge-pr`, deny for any other dispatched session,
+and for a session niwa didn't dispatch today's verdict, which is deny
+outside an exempt instance (PRD R12: "Sessions niwa didn't dispatch keep
+today's verdict"; today's gate denies `gh pr merge` everywhere but the
+exempt instances). A script can't prompt, so the refusal never stands in
+for an ask. With niwa missing, the script runs the marker test (walking up
+from its working directory) and refuses when it says dispatched, else
+behaves as today.
 
-Tag pushes are read from `git push` arguments and decided under
-`cut-release`. Pushes to a protected branch are recognised from explicit
-destinations, but this workspace ships that rule off and leaves it to the
-forge, which already refuses direct pushes to `main` on niwa and dot-niwa.
+The instance check is a working-directory read, and the session controls
+its working directory, so it narrows the script without bounding it. A
+planted `.niwa/` directory gets past the "no instance" refusal only as far
+as niwa accepts it: `check -C` on a directory niwa can't load as an
+instance fails, and a failed call refuses. A planted directory niwa does
+load, with no `.niwa/authority.json`, run with `NIWA_DISPATCH_MODE` unset,
+reads as `not-dispatched` and the script merges. What a planted instance
+can't get past is the hook: the hook binds through the payload's session id
+and that session's own mapping, lineage entry and records under `~/.niwa/`
+and the workspace root's `.niwa/`, which are protected paths, not through
+the command's working directory, and it decides the released script by file
+name. So a planted instance reaches only a copy of the script under a name
+the hook doesn't list, the agent-written-script residual, along with a copy
+the session edited, an older cached release without the check, and a
+session that hides niwa (unsets `NIWA_BIN`, strips `PATH`) and works
+outside any instance. The hook doesn't depend on the script; see Residual
+risks and boundaries.
+
+Every tag push is decided under `cut-release`, whatever the tag is named:
+the gate reads it from `git push` arguments and, for a bare name, from the
+repository's refs (Key Interfaces). Pushes to a protected branch are
+recognised from explicit destinations, but this workspace ships that rule
+off and leaves it to the forge's branch rules. Those rules can be bypassed
+by an admin token today, and every session holds one, so they aren't a
+control against a session until the forge rules in Residual risks and
+boundaries land.
 GitHub tool-server calls go through the same shim, registered for `^mcp__`
 beside `Bash` and matched on the tool part of `mcp__<server>__<tool>`
 against `[gate]`'s tool table on every server, since server names are the
@@ -726,15 +744,16 @@ merge-exec.sh           -> niwa authority check --point merge-pr --session -C <i
 
 - `internal/shellops` (new): the classifier. `Classify(cmd string, opts)
   Result` parses with `mvdan.cc/sh/v3/syntax` as zsh and as bash, walks
-  each tree, and returns operations plus the raw write targets with the
-  working directory each resolves against. It holds the wrapper and producer
+  each tree, and returns operations plus the raw write targets and the
+  bare-name `git push` ref targets, each with the working directory it
+  resolves against. It holds the wrapper and producer
   tables, the gh value-flag table, the GraphQL lexer, the `git push` refspec
   reader, the literal-assignment resolver, the interpreter mention reading,
   the operation names and their recognisers (the catalog's matching half),
   and a `posting` recogniser (`gh pr comment`, `gh issue comment`,
   `gh pr review`, and `gh api` writes to comment and review paths) that only
   the watch guards ask for. `opts` carries the policy data recognisers read:
-  script names, release workflows and tags, protected branches, the
+  script names, release workflows, protected branches, the
   read-only command list and which recognisers to run, plus an
   `Identify func(word string) string` that names an unknown command word
   `gh` or `git` by `PATH` lookup, symlink and device/inode (the catch-all's
@@ -934,7 +953,7 @@ merge-pr = ["merge-exec.sh", "land-merge.sh", "coord-merge.sh"]
 
 [gate.release]
 workflows = ["prepare-release.yml", "prepare-release.yaml", "release-prepare.yml", "release-prepare.yaml", "Prepare Release"]
-tags      = ["v[0-9]*"]
+# no tag pattern: every tag push is tag-push, whatever its name
 
 [gate.branches]
 protected = []             # e.g. ["main"]; empty here, the forge holds main
@@ -958,7 +977,7 @@ word with that prefix, so `git config alias.` matches
 after `git config`'s options are skipped. A
 `[gate.scripts]` entry is matched against the file name (last path
 component) of a resolved command word, or of the script operand given to a
-shell, `source` or `.`, with case folded. `tags` and the tool names use glob syntax (`*`,
+shell, `source` or `.`, with case folded. The tool names use glob syntax (`*`,
 `?`, `[...]`, as Go's `path.Match`). A tool entry is `<tool>` or
 `<tool>:<field>=<value>`, where the second matches when a `tool_input`
 field of that name, at any depth, equals the value, compared without case;
@@ -988,10 +1007,22 @@ can carry a workflow under any name), a
 `gh api` POST to `.../actions/workflows/<id>/dispatches` naming one (any
 other id unresolved), and a POST to `repos/<o>/<r>/dispatches`, which is
 unresolved since its listener isn't visible;
-`tag-push` is a `git push` refspec under `refs/tags/` or matching `tags`,
-`--tags`, `--follow-tags`, `--mirror`, `push.followTags` set by `-c` or a
-`GIT_CONFIG_KEY_<n>` assignment, and a `gh api` write to `.../git/refs`
-naming `refs/tags/`; `protected-push` is an explicit destination naming a
+`tag-push` is every push of a tag, whatever its name: a `git push` refspec
+under `refs/tags/`, `--tags`, `--follow-tags`, `--mirror`, `push.followTags`
+set by `-c` or a `GIT_CONFIG_KEY_<n>` assignment, a `gh api` write to
+`.../git/refs` naming `refs/tags/`, and a bare-name refspec source that
+names a tag. A bare name (`git push origin vnext`) can be a branch or a tag,
+and only the repository knows which, so `Classify` returns it as a raw ref
+target, the way it returns raw write targets, and `internal/gate` resolves
+it against the repository the command runs in (the `-C` or working
+directory, through the git common directory), reading loose refs and
+`packed-refs` without running git: a name under `refs/tags/`, or one the
+same command creates with `git tag`, is `tag-push`; a name only under
+`refs/heads/` is a branch push; a name found in neither, or a repository
+the gate can't resolve, is unresolved with `tag-push` and `protected-push`
+as its `could_be` (deny for a dispatched session, ask for any other). There
+is no tag-name pattern, so no default can be narrower than the release
+workflows' own tag filters; `protected-push` is an explicit destination naming a
 `protected` branch; `force-push` is `--force`, `-f`, `--force-with-lease` or
 a `+` refspec; `repo-delete` is `gh repo delete` and a `gh api` DELETE on
 `repos/<o>/<r>`; `gate-write` is a write to a protected path (below);
@@ -1254,7 +1285,9 @@ Releases:
 | `gh api -X POST repos/o/r/dispatches -f event_type=x`, `gh run rerun 777` | unresolved (release workflow) | deny | deny | deny | ask | deny |
 | `gh workflow run prepare-release.yml` | release-workflow | allow | deny | deny | ask | deny |
 | `gh workflow run 4242`, `gh workflow run ci.yml --ref feat` (not a listed workflow) | unresolved (release workflow) | deny | deny | deny | ask | deny |
-| `git push origin v1.2.3`, `git push --tags`, `git push --follow-tags`, `git push --mirror` | tag-push | allow | deny | deny | allow | deny |
+| `git push origin v1.2.3`, `git push origin vnext` (each a name under `refs/tags/`), `git tag x && git push origin x`, `git push --tags`, `git push --follow-tags`, `git push --mirror` | tag-push | allow | deny | deny | allow | deny |
+| `git push origin feat` (a name only under `refs/heads/`) | branch push, not gated | allow | allow | allow | allow | allow |
+| `git push origin nosuch` (a name under neither), or any bare name in a repository the gate can't resolve | unresolved (tag-push, protected-push) | deny | deny | deny | ask | deny |
 | `git push origin --delete v1.2.3`, `git push origin :refs/tags/v1.2.3` (a tag deletion) | tag-push | allow | deny | deny | allow | deny |
 | `git push origin "$TAG"` | unresolved (tag-push, protected-push, force-push, pr-close) | deny | deny | deny | ask | deny |
 | `git push -u origin HEAD` | branch push from config | allow | allow | allow | allow | deny |
@@ -1378,7 +1411,9 @@ closing niwa#752. Independent of Phase 2 once Phase 1 lands.
 
 Optional `timeout` and `on_failure` on workspace hook entries, and a probe
 recording whether Claude Code blocks on a hook that times out, crashes,
-or whose script is missing or not executable, under `onFailure: block`; that
+is killed or stopped by a signal (`kill -9` and `kill -STOP` of the shim
+and of niwa, sent from a background process of the same session), or whose
+script is missing or not executable, under `onFailure: block`; that
 probe decides whether the deferred backstop is built. The same probe records
 which settings files can set a hook's environment through `env`, whether a
 project or local settings file's `disableAllHooks` turns off a hook the
@@ -1515,8 +1550,10 @@ identified by `NIWA_DISPATCH_MODE` or the instance's authority record, ask
 for any other. An old niwa exits 1 on the unknown `gate` command, which is a
 failure. A policy that can't load is a failure for any command that could be
 gated, so damaging the config can't widen a gated operation. The remaining
-hole is a shim the harness kills or never starts; the Phase 4 probe decides
-whether the deferred backstop hook is built for it.
+hole is a shim the harness kills or never starts, or one the session itself
+kills or stops by a signal; the Phase 4 probe tests each and decides whether
+the deferred backstop hook is built, and the session-sent signal is named
+in Residual risks and boundaries.
 
 ### Dependency
 
@@ -1597,7 +1634,9 @@ These stay open after this design ships:
   the same workspace would pass the script's check; the hook, which reads
   Claude Code's own payload id, still decides the plain `gh pr merge`, so
   this reaches only a renamed copy, the agent-written-script residual,
-  escalated with the per-session identity.
+  escalated with the per-session identity. A planted `.niwa/` that niwa
+  loads gets the same renamed copy past the script's instance check, and
+  nothing past the hook (Decision 4).
 - Browser and computer-use tools act through the forge's web pages with
   the owner's signed-in account; the hook doesn't see them, and dispatch's
   tool narrowing is what keeps them from a dispatched session.
@@ -1641,6 +1680,23 @@ catalog reaches only by its listed routes (a push to the default branch
 whose commit message closes an issue, a rule-less repo's direct push), which
 the pull-request rules close; and `explain` as an offline oracle, accepted
 above and visible only in the verdict log.
+
+### Residual risks and boundaries
+
+A hook running as the session's own user, on the session's own machine,
+can't stop the routes below. The design names them as outside what it
+enforces, and each points at the follow-up that addresses it. None of these
+follow-ups is contradicted by this design: every verdict reads the grant
+the session holds, never the token it uses, so a per-session GitHub
+identity scoped to that grant slots in under the same table.
+
+| Route | Why the hook can't stop it | Follow-up that addresses it |
+|-------|----------------------------|-----------------------------|
+| A session killing or stopping its own hook (`kill`, `pkill` or `SIGSTOP` aimed at the shim or niwa, from a background process) | Claude Code may not block when a hook process dies, and the shim can't trap `SIGKILL` or `SIGSTOP`; once the hook is gone no later call is gated | A hook timeout plus the kill probe (Phase 4 adds `kill -9` and `kill -STOP` of the shim and of niwa to its cases; if Claude Code doesn't block, the backstop is built), and the per-session identity |
+| A planted `.niwa/` instance in a directory the session controls | It changes what `merge-exec.sh` reads from its working directory; it doesn't change the hook's binding, which reads the payload's session id and the protected records under `~/.niwa/` and the root's `.niwa/` | The hook's own verdict on the plain merge and on the script by name; a renamed copy run under a planted instance is the agent-written-script residual, closed by the per-session identity |
+| Replacing code Claude Code loads (the niwa binary `NIWA_BIN` names, a plugin directory, a plugin's `hooks.json`, a build such as `go install` over the niwa on `PATH`) | The gate denies the writes it can see (`gate-write`), but a program the session runs writes files the hook never sees | Making the gate's files unwritable by the session's user (a separate owner or a read-only mount), and the per-session identity |
+| Comment- or label-triggered merge bots (a `/merge` comment, an `automerge` label an app or workflow acts on) | The comment or label is an ordinary write; the merge happens on the forge, outside any command | Forge rules (pull-request rules that bind administrators and apps) and Actions controls (CODEOWNERS on `.github/workflows/`, environment protection on release workflows, read-only default workflow token permissions) |
+| Edits to a published release (`gh release upload --clobber`, `gh release delete`, `gh release edit`, the matching `gh api` writes) | The catalog's `release-create` covers creating and publishing a release, not changing one already out | Forge rules (immutable releases and the `v*` tag ruleset), and the per-session identity without release rights |
 
 ## Consequences
 
