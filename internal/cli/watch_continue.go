@@ -36,6 +36,12 @@ const (
 	watchDeferSettingsDigest = "settings-digest"
 	watchDeferMissingDigest  = "missing-digest"
 	watchDeferMarkerWrite    = "marker-write"
+	// The PR's new head didn't advance from the dispatched one: it was
+	// rewound behind it, or force-pushed or rebased off it.
+	watchDeferStaleHead = "stale-head"
+	// The compare that would show the new head advanced from the dispatched
+	// one failed, so the pass can't tell.
+	watchDeferUnconfirmedHead = "unconfirmed-head"
 )
 
 // watchDeferError is a refusal by one of watch's continuation hooks. It is not
@@ -156,6 +162,27 @@ func continueReview(cmd *cobra.Command, root, _, token string, client *github.AP
 	head, err := client.GetPullHead(ctx, pr.Owner, pr.Repo, pr.Number)
 	if err != nil {
 		return err
+	}
+	// Only a head that advanced from the one the session was dispatched at
+	// continues the session. A head rewound behind it or moved off it by a
+	// force-push or rebase leaves the review drafted against history that no
+	// longer leads to the head: nothing is stopped or woken, and the record
+	// stays at its dispatched head, so the pass's freshness check keeps
+	// reporting it stale until its session is gone and a later pass stages a
+	// fresh review. A compare that fails defers too, and a later pass asks
+	// again. The check reads the same head the wake would use.
+	if head.SHA != rec.DispatchedSHA {
+		ancestry, err := client.CompareCommits(ctx, pr.Owner, pr.Repo, rec.DispatchedSHA, head.SHA)
+		switch {
+		case err != nil || ancestry == github.AncestryUnknown:
+			fmt.Fprintf(cmd.OutOrStdout(), "niwa watch: deferring continuation of %s/%s#%d: %s: couldn't confirm that the new head %s advanced from the reviewed head %s; a later pass checks again\n",
+				pr.Owner, pr.Repo, pr.Number, watchDeferUnconfirmedHead, shortSHA(head.SHA), shortSHA(rec.DispatchedSHA))
+			return nil
+		case ancestry != github.AncestryAncestor:
+			fmt.Fprintf(cmd.OutOrStdout(), "niwa watch: deferring continuation of %s/%s#%d: %s: the new head %s didn't advance from the reviewed head %s, so the review session isn't continued there\n",
+				pr.Owner, pr.Repo, pr.Number, watchDeferStaleHead, shortSHA(head.SHA), shortSHA(rec.DispatchedSHA))
+			return nil
+		}
 	}
 	// The PR's refreshed metadata and diff are read before anything is
 	// stopped, so a GitHub failure is a plain pass error that leaves the

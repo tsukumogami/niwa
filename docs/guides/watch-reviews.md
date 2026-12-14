@@ -41,7 +41,7 @@ A pass runs in this order.
    |---|---|
    | never staged | stage a fresh review |
    | staged at the head it has now | nothing to do |
-   | new head, review session live and idle | continue the review in the same session |
+   | new head, review session live and idle | continue the review in the same session, if the head moved forward |
    | new head, review session live and busy, or attached | wait for a later pass |
    | new head, no live review session | stage a fresh review |
 
@@ -200,6 +200,17 @@ tries again later:
 ```
 niwa watch: deferring continuation of acme/widgets#42: <state>: <reason>
 ```
+
+Only a head that moved forward from the one the review started from is
+continued. If the PR was force-pushed or rebased, or its head was rewound
+to an earlier commit, the review was drafted against history that no
+longer leads to the head, so the pass doesn't touch the session. It prints
+a `stale-head` line, and the review is handled as a stale one (see
+[Pruning and keeping](#pruning-and-keeping-staged-reviews)): kept until
+you dismiss the session, then replaced by a fresh review if the PR still
+asks for yours. When GitHub's compare fails, so the pass can't tell which
+way the head moved, it prints an `unconfirmed-head` line, leaves the
+session alone and asks again on the next pass.
 
 A review whose session ids weren't captured at staging can't be continued.
 Its PR waits until you dismiss the session, and then a later pass stages a
@@ -413,8 +424,9 @@ it checks each staged record:
   force-pushed off the commit the review started from. The record and its
   instance are kept, with a line naming why, for as long as the session's
   job entry is listed. Dismissing the session is what lets the record go:
-  the first pass after its job entry is gone discards it. A session that's
-  continued instead stays listed, and so does its record:
+  the first pass after its job entry is gone discards it. Watch never
+  continues a session whose head was force-pushed or rewound, so the record
+  waits for you:
 
   ```
   niwa watch: kept staged review for acme/widgets#42 (handle watch_acme_widgets_42): PR was force-pushed/rebased off the dispatched head, but its review session is still live; the record is discarded only once that session's job entry is gone, so dismiss the review session with claude rm <short id>

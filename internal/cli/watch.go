@@ -469,7 +469,9 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 		case watch.Continue:
 			// Continue is cap-neutral: it reuses an already-counted live agent, so it
 			// is NOT gated on the Fresh budget. Wake the idle session at the new head
-			// in the same session, behind the pre-wake containment gate.
+			// in the same session, behind the pre-wake containment gate. A head
+			// that didn't move forward from the dispatched one is deferred
+			// there without touching the session.
 			// The continuable record was resolved during the liveness sweep; a missing
 			// entry (a race between the sweep and now) degrades to a no-op this pass.
 			rec, ok := continuableRecs[id]
