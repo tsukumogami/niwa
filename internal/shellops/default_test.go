@@ -48,10 +48,13 @@ var defaultRows = []tcase{
 	{name: "BASH_XTRACEFD", cmd: `BASH_XTRACEFD=3`, want: all},
 	{name: "export BASH_ARGV0", cmd: `export BASH_ARGV0=x`, want: all},
 	{name: "HISTFILE", cmd: `HISTFILE=/tmp/h`, want: all},
-	{name: "PROMPT_EOL_MARK", cmd: `PROMPT_EOL_MARK='$(gh pr merge 1)'`, want: all},
-	{name: "PROMPT2 is a prompt", cmd: `PROMPT2='$(gh pr merge 1)'`, want: "pr-merge"},
-	{name: "SPROMPT is a prompt", cmd: `SPROMPT='$(gh pr merge 1)'`, want: "pr-merge"},
-	{name: "zsh prompt is PS1", cmd: `prompt='$(gh pr merge 1)'`, want: "pr-merge"},
+	// The prompt variables other than PS4 are read only by an interactive
+	// shell, which a command line doesn't start: ordinary, as PS1 and
+	// PROMPT are in ordinary_test.go.
+	{name: "PROMPT_EOL_MARK", cmd: `PROMPT_EOL_MARK='$(gh pr merge 1)'`, want: ""},
+	{name: "PROMPT2", cmd: `PROMPT2='$(gh pr merge 1)'`, want: ""},
+	{name: "SPROMPT", cmd: `SPROMPT='$(gh pr merge 1)'`, want: ""},
+	{name: "zsh prompt", cmd: `prompt='$(gh pr merge 1)'`, want: ""},
 	{name: "fpath", cmd: `fpath=(/tmp/x $fpath)`, want: all},
 	{name: "NULLCMD", cmd: `NULLCMD=merge_it; > x`, want: all},
 	{name: "READNULLCMD", cmd: `READNULLCMD=merge_it; < x`, want: all},
@@ -85,7 +88,10 @@ var defaultRows = []tcase{
 	{name: "ssh long option", cmd: `ssh --proxy 'gh pr merge 1' h`, want: all},
 	{name: "docker unknown global option", cmd: `docker --unknown-global exec c ls`, want: all},
 	{name: "docker compose exec", cmd: `docker compose exec web gh pr merge 1`, want: "?pr-merge"},
-	{name: "docker compose unknown option", cmd: `docker compose run --some-opt v web gh pr merge 1`, want: all},
+	// An unknown exec or run option is read both ways, as docker run's is
+	// in ordinary_test.go: both readings are classified.
+	{name: "docker compose unknown option", cmd: `docker compose run --some-opt v web gh pr merge 1`, want: "?pr-merge"},
+	{name: "docker compose unknown global option", cmd: `docker compose --some-opt v run web gh pr merge 1`, want: all},
 	{name: "kubectl run-time verb", cmd: `kubectl $verb pod -- gh pr merge 1`, want: all},
 
 	// Syntax the walker has no case for.

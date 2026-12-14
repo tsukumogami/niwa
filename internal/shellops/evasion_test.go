@@ -67,6 +67,12 @@ func TestResolvedValueSizeCap(t *testing.T) {
 		{"remote calls share the budget", remoteBudgetInput(100)},
 		{"nested loops copy a long literal", nestedLoopsInput(10)},
 		{"nested loops copy a long extglob", nestedExtglobInput(12)},
+		{"scope copies per pipeline stage", scopeCopyInput(25000, 2000, pipeStages)},
+		{"scope copies per command substitution", scopeCopyInput(25000, 2000, cmdSubsts)},
+		{"nested subshells keep their copies", scopeCopyInput(25000, 300, nestedSubshells)},
+		{"scope copies per pipeline stage, full size", scopeCopyInput(25000, 28000, pipeStages)},
+		{"scope copies per command substitution, full size", scopeCopyInput(20000, 28000, cmdSubsts)},
+		{"nested subshells keep their copies, full size", scopeCopyInput(25000, 28000, nestedSubshells)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -145,17 +151,25 @@ func TestUnknownValueInArithmeticOrNameSlot(t *testing.T) {
 		{name: "read then arithmetic", cmd: `read v <<< ` + sub + `; echo $((v))`, want: all},
 		{name: "function indirect", cmd: `x=` + sub + `; f() { echo ${!x}; }; f`, want: all},
 		{name: "function [[ -eq ]]", cmd: `v=` + sub + `; f() { [[ $v -eq 1 ]]; }; f`, want: all},
-		{name: "substitution value", cmd: `v=$(cat f); echo $((v))`, want: all},
-		{name: "substitution in arithmetic", cmd: `echo $(( $(cat f) ))`, want: all},
-		{name: "declare -i substitution", cmd: `declare -i x="$(cat f)"`, want: all},
-		{name: "environment name", cmd: `echo $((COLUMNS - 1))`, want: all},
-		{name: "positional -eq", cmd: `[[ $1 -eq 1 ]]`, want: all},
-		{name: "test -v positional", cmd: `f() { test -v "$1"; }; f`, want: all},
-		{name: "printf -v run-time name", cmd: `printf -v "$n" x`, want: all},
-		{name: "read run-time name", cmd: `read "$n" <<< 1`, want: all},
-		{name: "let run-time text", cmd: `let "x=$e"`, want: all},
-		{name: "seq loop word", cmd: `for i in $(seq 1 3); do echo $((i)); done`, want: all},
 		{name: "assigned text later", cmd: `echo $((v)); v=` + sub, want: all},
+		{name: "default assignment", cmd: `: ${v:=` + sub + `}; echo $((v))`, want: all},
+		{name: "through another name", cmd: `v=w; w=` + sub + `; echo $((v))`, want: all},
+		{name: "quoted declare", cmd: `declare "v=a[\$(gh pr merge 12)]"; echo $((v))`, want: all},
+		{name: "array element", cmd: `v=(` + sub + `); echo $((v))`, want: all},
+		{name: "read heredoc", cmd: "read v <<'E'\na[$(gh pr merge 12)]\nE\necho $((v))", want: all},
+		// A value from a program's output, read input or the environment
+		// is the opaque route the design accepts: only text the line
+		// itself writes is read for a substitution.
+		{name: "substitution value", cmd: `v=$(cat f); echo $((v))`, want: ""},
+		{name: "substitution in arithmetic", cmd: `echo $(( $(cat f) ))`, want: ""},
+		{name: "declare -i substitution", cmd: `declare -i x="$(cat f)"`, want: ""},
+		{name: "environment name", cmd: `echo $((COLUMNS - 1))`, want: ""},
+		{name: "positional -eq", cmd: `[[ $1 -eq 1 ]]`, want: ""},
+		{name: "test -v positional", cmd: `f() { test -v "$1"; }; f`, want: ""},
+		{name: "printf -v run-time name", cmd: `printf -v "$n" x`, want: ""},
+		{name: "read run-time name", cmd: `read "$n" <<< 1`, want: ""},
+		{name: "let run-time text", cmd: `let "x=$e"`, want: ""},
+		{name: "seq loop word", cmd: `for i in $(seq 1 3); do echo $((i)); done`, want: ""},
 		// Controls: names whose every assignment can only give digits.
 		{name: "literal loop words", cmd: `for i in 1 2 3; do echo $((i+1)); done`, want: ""},
 		{name: "brace sequence", cmd: `for i in {1..5}; do echo $((i*2)); done`, want: ""},
@@ -223,6 +237,12 @@ func TestIFSAssignmentMakesExpansionsUnresolved(t *testing.T) {
 		{name: "default expansion", cmd: `: ${IFS:=_}; X=gh_pr_merge_12; $X`, want: all},
 		{name: "bash -c", cmd: `bash -c 'IFS=_; X=gh_pr_merge_12; $X'`, want: all},
 		// Controls: no IFS write, or a quoted expansion, still resolves.
+		// Arithmetic evaluates a value as an expression, which can assign
+		// IFS (v=IFS=_; $((v))). Only a read whose value names IFS counts.
+		{name: "arithmetic assigns IFS", cmd: `v=IFS=_; echo $((v)); X=gh_pr_merge_12; $X`, want: all},
+		{name: "arithmetic IFS from function", cmd: `f() { v=IFS=_; }; f; echo $((v)); X=gh_pr_merge_12; $X`, want: all},
+		{name: "arithmetic IFS through a name", cmd: `v=w; w=IFS=_; echo $((v)); X=gh_pr_merge_12; $X`, want: all},
+		{name: "arithmetic number read", cmd: `n=$(wc -l < f); echo $((n + 1)); X=gh; $X pr merge 12`, want: "pr-merge"},
 		{name: "no IFS", cmd: `X=gh; $X pr merge 12`, want: "pr-merge"},
 		{name: "quoted after IFS", cmd: `IFS=_; X=gh; "$X" pr merge 12`, want: "pr-merge"},
 	})
@@ -234,7 +254,10 @@ func TestIFSAssignmentMakesExpansionsUnresolved(t *testing.T) {
 // top-level line.
 func TestRemoteAndProbedTextFullClassification(t *testing.T) {
 	const ifs = `X=gh_pr_merge_1; IFS=_; $X`
+	// v from the environment is data (see substNames); text the remote
+	// line assigns itself is read.
 	const arith = `echo $((v))`
+	const arithText = `v="a[\$(gh pr merge 1)]"; echo $((v))`
 	var cases []tcase
 	for _, pre := range []struct{ name, cmd string }{
 		{"ssh", `ssh h `},
@@ -251,8 +274,12 @@ func TestRemoteAndProbedTextFullClassification(t *testing.T) {
 		}
 		cases = append(cases,
 			tcase{name: pre.name + " IFS", cmd: pre.cmd + `'` + ifs + `'` + suffix, want: all},
-			tcase{name: pre.name + " arithmetic", cmd: pre.cmd + `'` + arith + `'` + suffix, want: all},
+			tcase{name: pre.name + " arithmetic text", cmd: pre.cmd + `'` + arithText + `'` + suffix, want: all},
 		)
+		if !strings.HasPrefix(pre.name, "probe") {
+			cases = append(cases,
+				tcase{name: pre.name + " arithmetic", cmd: pre.cmd + `'` + arith + `'`, want: ""})
+		}
 	}
 	cases = append(cases,
 		// Controls.
@@ -357,6 +384,40 @@ func nestedExtglobInput(levels int) string {
 	open := strings.Repeat("for i in 1; do ", levels)
 	shut := strings.Repeat("; done", levels)
 	return "bash -c '" + open + "echo @(" + strings.Repeat("x", 250<<10) + ")" + shut + "'"
+}
+
+// Shapes for scopeCopyInput: each opens a new scope per unit.
+const (
+	pipeStages      = iota // : | : | ... | :
+	cmdSubsts              // echo $(:) $(:) ...
+	nestedSubshells        // ( ( ... : ) )
+)
+
+// scopeCopyInput assigns vars distinct short names, then opens a new scope
+// units times in the given shape. Each new scope copies every name, so
+// the copies cost vars*units map inserts while the line stays far under
+// MaxSteps in nodes.
+func scopeCopyInput(vars, units, shape int) string {
+	const digits = "abcdefghijklmnopqrstuvwxyz0123456789"
+	var b strings.Builder
+	for i := 0; i < vars; i++ {
+		n := len(digits)
+		b.WriteByte('q')
+		b.WriteByte(digits[i/(n*n)%n])
+		b.WriteByte(digits[i/n%n])
+		b.WriteByte(digits[i%n])
+		b.WriteString("= ")
+	}
+	b.WriteString("; ")
+	switch shape {
+	case pipeStages:
+		b.WriteString(strings.Repeat(":|", units) + ":")
+	case cmdSubsts:
+		b.WriteString("echo" + strings.Repeat(" $(:)", units))
+	case nestedSubshells:
+		b.WriteString(strings.Repeat("( ", units) + ":" + strings.Repeat(" )", units))
+	}
+	return b.String()
 }
 
 // TestUnmatchedBracesLinear covers a line of unmatched { up to MaxInput:

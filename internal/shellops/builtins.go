@@ -170,10 +170,10 @@ func setSafeName(name string) bool {
 
 // specialVars are shell-special variables (and the ones git and gh read as
 // a place to find code) the walker doesn't model: assigning one is
-// unresolved with the whole catalog. The names IFS, the exec, prompt and
+// unresolved with the whole catalog. IFS, PS4, the exec and
 // startup-directory variables and the GIT_CONFIG_* pairs are modelled
-// where they are assigned (assign, execVar); BASH_*, ZSH_*, HIST*,
-// PROMPT*, PSn, dis_* and *_functions are matched by unmodelledVar.
+// where they are assigned (assign, execVar); BASH_*, ZSH_*, HIST*, dis_*
+// and *_functions are matched by unmodelledVar.
 var specialVars = opts(
 	// bash: options a child shell reads from its environment, command
 	// lookup, and mail messages expanded like a prompt.
@@ -202,7 +202,7 @@ func gitConfigVar(name string) bool {
 // the variables a program runs or expands as code, ZDOTDIR and the
 // GIT_CONFIG_* pairs.
 func modelledVar(name string) bool {
-	return name == "IFS" || execVars[name] || promptVars[name] || startupDirVars[name] || gitConfigVar(name)
+	return name == "IFS" || name == "PS4" || execVars[name] || startupDirVars[name] || gitConfigVar(name)
 }
 
 // unmodelledVar reports a shell-special variable the walker doesn't model.
@@ -210,16 +210,20 @@ func modelledVar(name string) bool {
 // not.
 func unmodelledVar(name string) bool {
 	switch {
-	case modelledVar(name):
+	case modelledVar(name), bashLookupArrays[name], zshLookupArrays[name]:
+		// The lookup arrays are read by lookupName: a write that can
+		// rebind a command name taints lookup, and a plain list assigned
+		// to zsh's commands or functions is an ordinary array.
 		return false
-	case lookupArrays[name], specialVars[name]:
+	case specialVars[name]:
 		return true
 	case strings.HasPrefix(name, "BASH_"), strings.HasPrefix(name, "ZSH_"), strings.HasPrefix(name, "HIST"),
-		strings.HasPrefix(name, "PROMPT"), strings.HasPrefix(name, "dis_"), strings.HasSuffix(name, "_functions"):
-		return true
-	case len(name) > 2 && strings.HasPrefix(name, "PS") && isDigits(name[2:]):
+		strings.HasPrefix(name, "dis_"), strings.HasSuffix(name, "_functions"):
 		return true
 	}
+	// The prompt variables other than PS4 (PS1, PROMPT, RPROMPT, SPROMPT,
+	// PROMPT_EOL_MARK, ...) are read only by an interactive shell, which a
+	// command line doesn't start: they stay ordinary.
 	return false
 }
 
@@ -236,7 +240,7 @@ func (c *classifier) specialAssign(name string, sc *scope, via string) {
 // modelled or not, is unresolved, since the value it gets is unknown. IFS is
 // left to noteIFS and the lookup arrays to lookupWrites.
 func (c *classifier) slotAssign(name string, sc *scope, via string) {
-	if name == "IFS" || lookupArrays[name] {
+	if name == "IFS" || bashLookupArrays[name] || zshLookupArrays[name] {
 		return
 	}
 	if modelledVar(name) || unmodelledVar(name) || name == "CDPATH" || name == "cdpath" {
