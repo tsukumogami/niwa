@@ -531,8 +531,16 @@ session name its workflow addresses the acceptance question to. That `live/`
 directory is the only place it can write outside its instance. koto's trust and
 identity files there (`config.toml`, `trust.toml`, `owner/`, `host-id`,
 `.host-id.*` and `prompt-uses/`) are denied to its Bash by the sandbox and to
-its Write and Edit tools by the filesystem guard, and its Bash can't read your
-own koto home, any other handle's store or this handle's `decided/`. On Linux
+its Write and Edit tools by the filesystem guard. It can't read your own koto
+home, any other handle's store or this handle's `decided/`: the sandbox denies
+them to its Bash, and a read guard hook denies them to its Read, Glob and Grep
+tools, which run outside the sandbox. The read guard resolves symlinks first,
+and it refuses a path, a search root or the fixed leading part of a Glob
+pattern that is one of those paths, lies inside one, or holds one, so a Grep
+of your home directory or of `~/.niwa`, or a Glob for `~/**`, is refused too.
+Reads elsewhere, the instance and this handle's own `live/` included, go on.
+Like the session's other hooks, it's part of what the settings check requires
+before a document session launches. On Linux
 the sandbox doesn't honor the `.host-id.*` glob, so a temp file of that name
 can be written there; the link that would put it in place as `host-id` is
 refused. The deny list names koto's files as koto 0.49 keeps them, so staging
