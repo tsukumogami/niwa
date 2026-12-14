@@ -1971,6 +1971,14 @@ readings:
 			continue
 		}
 		cmd := rest[i+1:]
+		// Every reading's command is classified word by word, so it is
+		// charged in full here: an unknown option before each image word
+		// (--z a --z a ... img) ends a reading at every option, each with
+		// the rest of the line as its command. That charge covers the
+		// entrypoint prepend's copy too.
+		if len(cmd) > 0 && !c.charge(len(cmd)+1) {
+			return nil, guessed
+		}
 		if entry >= 0 {
 			// --entrypoint=X, or --entrypoint X in the next word.
 			e := rest[entry]
@@ -1982,10 +1990,6 @@ readings:
 				e = arg{literal: true}
 			}
 			if e.val != "" || !e.literal {
-				// The prepend copies the command's words.
-				if !c.charge(len(cmd)) {
-					return nil, guessed
-				}
 				cmd = append([]arg{e}, cmd...)
 			}
 		}

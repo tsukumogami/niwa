@@ -109,6 +109,13 @@ func containerOptionsInput(count int) string {
 	return "docker run" + strings.Repeat(" -z", count) + " img gh pr merge 1"
 }
 
+// containerValuesInput is docker run with count unknown options each
+// followed by a word: read as a flag, the word is the image, so every
+// option ends a reading with the whole rest of the line as its command.
+func containerValuesInput(count int) string {
+	return "docker run" + strings.Repeat(" --z a", count) + " img gh pr merge 1"
+}
+
 // entrypointsInput is docker run with count pairs of an unknown option and
 // an attached --entrypoint=.
 func entrypointsInput(count int) string {
@@ -141,6 +148,9 @@ func TestWordListsStayLinear(t *testing.T) {
 		// readings meet each word with every entrypoint before it.
 		{"interleaved entrypoints", entrypointsInput(1000)},
 		{"interleaved entrypoints, full size", entrypointsInput(14000)},
+		{"options with values", containerValuesInput(5000)},
+		{"options with values, worst size", containerValuesInput(12000)},
+		{"options with values, full size", containerValuesInput(43000)},
 		// Every name operand is assigned the command's text, which
 		// mentions every other name.
 		{"unset names", nameSlotsInput("unset", 4000)},
