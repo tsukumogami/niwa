@@ -118,19 +118,300 @@ on its own:
 
 ## Considered Options
 
-Not written yet: a later /design phase replaces this line.
+Resolved inline. All three questions are standard-tier: the options are
+known and the trade-offs aren't contested, so `/design` weighed them itself
+under `/scope`.
+
+### Decision 1: How the worktree path is made absent during `claude rm`
+
+`claude rm` decides by whether the session's recorded worktree path exists.
+cleanup has to make that path absent for the length of one call, and be able
+to undo it exactly whatever the call does.
+
+Key assumptions:
+
+- `claude rm` checks only the recorded path; it doesn't follow a renamed
+  directory, call the WorktreeRemove hook, or touch anything else (measured).
+- A linked worktree renamed and then renamed back to the same path is the
+  same worktree to git: its `.git` file and git's admin directory refer to
+  each other by path, and neither path changed once it's back.
+
+#### Chosen: Rename aside within the same parent directory
+
+After every check has passed, cleanup renames each linked worktree it will
+remove itself to `<name>.cleanup-aside` (then `-2`, `-3` and so on) in the
+same parent directory, using a no-replace rename. It runs `claude rm`, then
+renames every worktree back. A rename in one directory is one atomic
+operation on one filesystem, so a worktree is always wholly at one of its two
+paths, and undoing it is the same operation in reverse. Nothing is deleted
+until `claude rm` has succeeded and everything is back, so the current
+guarantee holds: when `claude rm` fails, nothing is removed.
+
+#### Alternatives Considered
+
+**Remove the worktrees before `claude rm`.** Swap the order: remove the
+checked worktrees, then run `claude rm`, then the instance. It's the smallest
+code change and fixes the common case. Rejected because when `claude rm`
+fails for any other reason (it times out, the job directory fails its own
+vet, Claude Code changes its rule) the worktrees are already gone, so a
+refusal that used to mean "nothing removed" would now mean "your worktrees
+are gone but the worker is still listed". The PRD's third acceptance
+criterion forbids that.
+
+**Move the worktrees into a holding directory under the instance's
+`.niwa`.** One known place for every moved worktree would make recovery a
+directory listing. Rejected because a linked worktree can sit on a different
+mount from `.niwa` (a bind-mounted repo, for one), and then the move is a
+copy and delete rather than one rename, which can be cut off halfway. It also
+needs its own naming scheme to keep two worktrees with the same base name
+apart, and it moves the worktree further from where a person looking for it
+would expect it.
+
+**`git worktree move`.** git's own command keeps its admin files pointing at
+the new path, so the worktree stays valid while it's away. Rejected because
+the worktree only needs to be away for one call, so its validity in between
+buys nothing. It rewrites git's admin files twice, and if it fails between
+the move and the metadata update it leaves a worktree that git and niwa both
+misread. A plain rename touches nothing inside the worktree.
+
+**Change how `claude rm` is invoked, or teach it about niwa worktrees.**
+Settled out of scope: niwa can't change Claude Code, and the PRD treats its
+measured rule as fixed.
+
+### Decision 2: What records the moves for a crashed run
+
+git sees a renamed worktree as prunable (its recorded path is gone), and
+niwa's worktree discovery skips prunable worktrees, so a run that starts
+after a crash can't find a moved worktree through git. Something else has to
+remember where each one went.
+
+Key assumptions:
+
+- The instance's `.niwa` directory is writable whenever cleanup is able to
+  remove the instance at all.
+
+#### Chosen: A JSON journal in the instance's `.niwa` directory
+
+Before the first rename, cleanup writes `<instance>/.niwa/cleanup-aside.json`
+listing every pair (original path, moved-aside path). It writes a temporary
+file in the same directory, flushes it to disk, and renames it into place, so
+the journal is either absent or complete. When some pairs can't be put back,
+it rewrites the journal the same way with only those pairs. When every pair
+is back, it removes the journal. The format carries a version number so a
+later niwa can refuse a journal it doesn't understand instead of guessing.
+
+#### Alternatives Considered
+
+**Find moved worktrees by name.** A rerun could look for directories ending
+in `.cleanup-aside` and rename them back. Rejected because a name alone can't
+tell cleanup's directory from someone else's directory of the same name, and
+it loses which original a `-2` suffix belonged to when the original name
+itself is ambiguous. It also gives a crash between two renames no record of
+which worktrees were meant to move.
+
+**Keep the pairs in the session record.** The session record already
+belongs to this worker. Rejected because the record lives outside the
+instance and is removed by a later cleanup step, and an instance without a
+session record (an orphaned instance) would have nowhere to keep its
+journal. Keeping the journal inside the instance ties its life to the thing
+it describes.
+
+### Decision 3: Where the moves, the restore and the recovery sit
+
+The moves must come after every check and only when `claude rm` will run.
+The recovery must come before any check that reads worktrees, because the
+checks can't see a moved worktree.
+
+Key assumptions:
+
+- `cleanupSession` holds the instance lock from before it reads the agent
+  entry until it returns (the release is deferred).
+
+#### Chosen: Recover after the lock, wrap only the `claude rm` call
+
+`cleanupSession` runs the recovery right after it takes the instance lock and
+before `cleanupReadEntry`, when the instance is on disk. `cleanupInstance`
+does the moves after the job-directory vet, immediately around the
+`removeClaudeSessionFunc` call, and puts everything back in a step that runs
+however that call returns. Every other step, and the success output, stays
+as it is.
+
+#### Alternatives Considered
+
+**Recover inside `cleanupInstance`.** Keeping all the new code in one
+function is tidier. Rejected because `cleanupInstance` runs the worktree scan
+first, and the scan would already have missed the moved worktrees: the
+unpushed-work check would pass over work it should have seen, and the
+removal step wouldn't know the worktrees exist.
+
+**A separate recovery command.** A `niwa cleanup --recover` would keep
+recovery out of the normal path. Rejected because a person whose run crashed
+would have to know the command exists; the PRD asks that rerunning `niwa
+cleanup` is enough.
 
 ## Decision Outcome
 
-Not written yet: a later /design phase replaces this line.
+The three choices fit together as one bracket around `claude rm`. The
+recovery at the start of a run, under the instance lock, puts the instance
+back to the layout the checks expect, so the checks run on exactly what they
+run on today. Once they've all passed and `claude rm` is about to run,
+cleanup writes the journal, renames the removable linked worktrees aside in
+their own directories, runs `claude rm`, and renames them back. The journal
+is the only record of a move, written before the first one and removed after
+the last restore, so any crash in between leaves a journal the next run's
+recovery reads.
+
+The outcomes follow from where the bracket ends. Entry removed and every
+worktree back: the existing removal steps run unchanged. Entry kept and
+every worktree back: refuse with nothing removed and the way out named. Any
+worktree not back: refuse, remove nothing more, name both paths, keep the
+journal. In every case the worker's files are at a path the output names,
+and in all but the crash case they're at their original path.
 
 ## Solution Architecture
 
-Not written yet: a later /design phase replaces this line.
+### Overview
+
+The change adds one small unit, the aside set, and calls it from two places
+in cleanup. The aside set owns the journal and the renames: it plans the
+pairs, writes the journal, moves the worktrees aside, puts them back, and
+recovers from a journal a previous run left. `cleanupSession` calls its
+recovery; `cleanupInstance` calls its move and restore around `claude rm`.
+
+### Components
+
+- **`internal/cli/cleanup_aside.go`** (new). The aside set:
+  - `type asidePair struct { Original, Aside string }`.
+  - `type asideSet struct { instance string; journal string; pairs []asidePair }`.
+  - `planAside(instance string, worktrees []removal.Worktree) (*asideSet, error)`
+    picks each pair's aside name: `<base>.cleanup-aside`, then `-2`, `-3`,
+    up to a fixed cap, skipping any name an `os.Lstat` finds taken.
+  - `(*asideSet) moveAside() error` writes the journal, then renames each
+    pair with the no-replace rename. If a rename finds its target taken at
+    that moment, it tries the next suffix and rewrites the journal before
+    the rename. On any failure it calls `restore` and returns an error that
+    says which step failed.
+  - `(*asideSet) restore() []asidePair` renames each pair back, tries every
+    pair, and returns the pairs not back. With none left it removes the
+    journal; with some left it rewrites the journal to list only those.
+  - `recoverAside(instance string) ([]asidePair, error)` reads a journal if
+    one exists, validates it, and handles each pair by the four cases below.
+- **The no-replace rename.** `renameNoReplace` in `internal/workspace` is
+  unexported today. Export a thin wrapper (`workspace.RenameNoReplace`) so
+  cleanup uses the same `renameat2(RENAME_NOREPLACE)` on Linux and
+  `renamex_np(RENAME_EXCL)` on macOS, with the checked fallback elsewhere.
+- **`internal/cli/cleanup.go`.** `cleanupSession` calls `recoverAside` after
+  `tryInstanceLockFunc` and before `cleanupReadEntry`, when `onDisk`.
+  `cleanupInstance` builds the aside set from `worktrees.toRemove()` after
+  the job-directory vet, when `p.removeEntry && p.onDisk`, and brackets the
+  `removeClaudeSessionFunc` call with `moveAside` and `restore`.
+- **`internal/cli/destroy_worktrees.go`.** No change to its logic.
+  `toRemove()` already excludes the worktrees left to go with the instance,
+  so those never enter the aside set, and `removeChecked` works on original
+  paths, which are where the worktrees are again by the time it runs.
+- **Help and guide.** The `newCleanupCmd` long help and
+  `docs/guides/program-results.md` describe the move, the restore and the
+  recovery. The `cleanup-incomplete` text in `reasons.go` covers the new
+  causes.
+
+### Key Interfaces
+
+The journal, `<instance>/.niwa/cleanup-aside.json`:
+
+```json
+{
+  "version": 1,
+  "pairs": [
+    {"original": "/abs/instance/.niwa/worktrees/niwa-1a2b",
+     "aside": "/abs/instance/.niwa/worktrees/niwa-1a2b.cleanup-aside"}
+  ]
+}
+```
+
+A journal is acted on only when it parses, its version is 1, and every pair
+passes three checks: both paths are absolute and clean, they share one parent
+directory, and that parent is inside the instance directory with no symlink
+anywhere between the instance and the parent (checked with `os.Lstat` on
+each element). Anything else refuses `cleanup-incomplete`, moves nothing,
+and names the journal's path.
+
+Recovery's four cases for each pair:
+
+| Aside path | Original path | Action |
+|------------|---------------|--------|
+| exists | free | rename back |
+| absent | exists | already back |
+| exists | exists | taken: can't put back |
+| absent | free | missing: can't put back |
+
+The refusals use the existing `cleanupRefuseWith` and `clidoc.RecordOutcome`
+records. No new document member: paths go in the detail text.
+
+| Case | Agent entry | Instance | Session record | Detail names |
+|------|-------------|----------|----------------|--------------|
+| Journal can't be written, or a move fails | `not-attempted` | `not-attempted` | `not-attempted` | the step that failed; worktrees back in place |
+| `claude rm` failed, every worktree back | `failed` | `not-attempted` | `not-attempted` | "back in place", `claude rm <short id>`, `niwa cleanup` |
+| `claude rm` succeeded, a worktree not back | `removed` | `failed` | `not-attempted` | each pair's moved-aside and original path |
+| `claude rm` failed, a worktree not back | `failed` | `not-attempted` | `not-attempted` | each pair's moved-aside and original path |
+| Journal removal fails after a full restore | as the `claude rm` result | `not-attempted` | `not-attempted` | the journal's path |
+| Recovery can't put a pair back, or the journal is unsafe | `not-attempted` | `not-attempted` | `not-attempted` | each pair's two paths, or the journal's path |
+
+### Data Flow
+
+1. `cleanupSession` takes the instance lock. If the instance is on disk and
+   a journal exists, `recoverAside` puts back what it can. A clean recovery
+   removes the journal and the run goes on; anything else refuses here.
+2. The checks run, unchanged.
+3. When `claude rm` will run and the instance is on disk, `planAside`
+   picks names for `worktrees.toRemove()`, and `moveAside` writes the
+   journal and renames. With no worktrees to move, no journal is written.
+4. `removeClaudeSessionFunc` runs, with its 60-second limit.
+5. `restore` runs however step 4 returned. It uses no context, so a
+   cancelled or timed-out context doesn't stop it.
+6. With every pair back, the journal is gone and the outcome of step 4
+   decides: success goes on to `removeChecked`, the instance directory and
+   the session record as today; failure refuses with nothing removed. With a
+   pair not back, cleanup refuses and keeps the journal.
 
 ## Implementation Approach
 
-Not written yet: a later /design phase replaces this line.
+### Phase 1: The aside set
+
+Write `cleanup_aside.go` with the pair planning, the journal write, rewrite
+and removal, the moves, the restore and the recovery, and export the
+no-replace rename from `internal/workspace`. Unit-test it directly on a
+temporary directory: name collisions with a file and a symlink, a target
+that appears between planning and the move, a partial restore, each
+recovery case, and each unsafe-journal case.
+
+Deliverables:
+
+- `internal/cli/cleanup_aside.go`, `internal/cli/cleanup_aside_test.go`
+- `internal/workspace` exported `RenameNoReplace`
+
+### Phase 2: Wire it into cleanup
+
+Call `recoverAside` from `cleanupSession` and bracket the `claude rm` call in
+`cleanupInstance`, mapping each outcome to the record table above. Extend the
+cleanup test fixture with a `claude rm` fake that follows Claude Code's
+measured rule (keeps the entry while the original worktree path exists,
+removes it once the path is gone, never touches the moved-aside directory),
+and add the PRD's acceptance tests, including the one that fails on the code
+before the fix.
+
+Deliverables:
+
+- `internal/cli/cleanup.go`, `internal/cli/cleanup_test.go`
+
+### Phase 3: Docs
+
+Update the `niwa cleanup` long help, the program-results guide's account of
+cleanup's order and outcomes, and the `cleanup-incomplete` reason text.
+
+Deliverables:
+
+- `internal/cli/cleanup.go` (help text), `docs/guides/program-results.md`,
+  `internal/cli/reasons.go`
 
 ## Security Considerations
 
@@ -138,4 +419,33 @@ Not written yet: a later /design phase replaces this line.
 
 ## Consequences
 
-Not written yet: a later /design phase replaces this line.
+### Positive
+
+- `niwa cleanup` removes the common dispatched worker, one with a clean
+  niwa worktree, in one run.
+- The "nothing removed when `claude rm` fails" guarantee survives, and the
+  refusal now tells the person how to find out why.
+- A crash, a hang or a cancelled run leaves either the original layout or a
+  journal the next `niwa cleanup` acts on, so a worktree is never left renamed
+  with nobody told.
+
+### Negative
+
+- Cleanup gains a second place that can refuse before its checks: a journal
+  it can't act on stops every later run on that instance until someone deals
+  with it.
+- For the length of one `claude rm` call, a worktree isn't at its path. A
+  tool that looks at the instance in that window (an editor, a file watcher)
+  sees it vanish and come back.
+- The fix depends on Claude Code's measured rule. If `claude rm` starts
+  checking something else, the bracket stops helping, though it does no harm.
+
+### Mitigations
+
+- An unsafe or stuck journal refuses with the journal's path and each pair's
+  two paths named, so a person can rename the worktree back by hand and
+  delete the journal. The refusal says so.
+- The window is bounded by the 60-second limit on `claude rm`, and it happens
+  only after the process listings have found no live worker.
+- The test fake encodes the measured rule; if Claude Code changes, the
+  refusal still names `claude rm <short id>` as the way to see why.
