@@ -119,11 +119,61 @@ func decideWord(err error) string {
 }
 
 // decideCallerAnswer is the caller's authority answer in niwa authority
-// check's words.
+// check's words. SessionID is the session a bound answer binds the caller
+// to, empty on every other answer.
 type decideCallerAnswer struct {
-	State  authority.CheckState
-	Reason string
-	Detail string
+	State     authority.CheckState
+	Reason    string
+	Detail    string
+	SessionID string
+}
+
+// decideCaller is who passed the caller check: the developer, or the
+// staged record's eligible coordinator. It gives the decision's decider,
+// authority and run mode.
+type decideCaller struct {
+	Coordinator *watch.EligibleCoordinator
+}
+
+// developerCaller is the developer at a terminal.
+var developerCaller = decideCaller{}
+
+// Decider is koto's --by value: person:owner for the developer, and
+// person:<session> for a coordinator, its session name when it has one.
+func (c decideCaller) Decider() string {
+	if c.Coordinator == nil {
+		return "person:owner"
+	}
+	if c.Coordinator.SessionName != "" && kotoArgForm.MatchString(c.Coordinator.SessionName) {
+		return "person:" + c.Coordinator.SessionName
+	}
+	return "person:" + c.Coordinator.SessionID
+}
+
+// Authority is the authority the decider holds: owner for the developer,
+// dispatcher:<dispatch id> for a coordinator, the dispatch of the session
+// that authored the draft.
+func (c decideCaller) Authority() string {
+	if c.Coordinator == nil {
+		return "owner"
+	}
+	return "dispatcher:" + c.Coordinator.DispatchID
+}
+
+// RunMode is koto's --run-mode: a coordinator is a session nobody attends.
+func (c decideCaller) RunMode() string {
+	if c.Coordinator == nil {
+		return "attended"
+	}
+	return "unattended"
+}
+
+// who names the decider in a decision's reason.
+func (c decideCaller) who() string {
+	if c.Coordinator == nil {
+		return "the developer"
+	}
+	return "coordinator " + strings.TrimPrefix(c.Decider(), "person:")
 }
 
 // The seams decide's outside effects go through, so a test drives every
@@ -209,6 +259,9 @@ type decideRun struct {
 	handle      string
 	verb        string
 
+	// caller is who passed the caller check.
+	caller decideCaller
+
 	rec      watch.StagedRecord
 	store    watch.KotoStore
 	koto     string
@@ -219,9 +272,17 @@ type decideRun struct {
 
 func (d *decideRun) run() (*watch.DocumentDecision, error) {
 	// Step 1: the caller, then the pass lock, held until the decided mark.
-	if err := decideCallerCheck(d.root, d.cwd); err != nil {
+	// The record is read here only for the coordinator it names; one that
+	// can't be read names none, and loadRecord refuses it under the lock.
+	var coord *watch.EligibleCoordinator
+	if pre, err := watch.LoadStagedRecord(d.root, d.handle); err == nil {
+		coord = pre.EligibleCoordinator
+	}
+	caller, err := decideCallerCheck(d.root, d.cwd, coord)
+	if err != nil {
 		return nil, err
 	}
+	d.caller = caller
 	release, err := takeDecideLock(d.home, d.root, d.handle)
 	if err != nil {
 		return nil, err
@@ -230,6 +291,13 @@ func (d *decideRun) run() (*watch.DocumentDecision, error) {
 
 	if err := d.loadRecord(); err != nil {
 		return nil, err
+	}
+	// A coordinator passed on the record as read before the lock; it must
+	// still be the one the record names.
+	if c := d.caller.Coordinator; c != nil {
+		if now := d.rec.EligibleCoordinator; now == nil || *now != *c {
+			return nil, refuseDecide(decideNotEligible, "the record for %s no longer names this session as its eligible coordinator", d.handle)
+		}
 	}
 	if err := d.resolveKoto(); err != nil {
 		return nil, err
@@ -320,33 +388,34 @@ func (d *decideRun) run() (*watch.DocumentDecision, error) {
 	return dec, nil
 }
 
-// decideCallerCheck refuses every caller but the developer, in the design's
-// order: a staged session or a process in a staged instance, then any
-// session a niwa launch started. It fails closed: the developer is only a
+// decideCallerCheck refuses every caller but the developer and the staged
+// record's eligible coordinator, in the design's order: a staged session or
+// a process in a staged instance, then any session a niwa launch started
+// that isn't the coordinator. It fails closed: the developer is only a
 // caller niwa authority check positively finds belongs to no session.
-func decideCallerCheck(root, cwd string) error {
+func decideCallerCheck(root, cwd string, coord *watch.EligibleCoordinator) (decideCaller, error) {
 	if os.Getenv(config.StagedSessionEnv) != "" {
-		return refuseDecide(decideNotEligible, "this runs in a staged session (%s is set); only the developer decides, from a terminal", config.StagedSessionEnv)
+		return decideCaller{}, refuseDecide(decideNotEligible, "this runs in a staged session (%s is set); only the developer or the eligible coordinator decides", config.StagedSessionEnv)
 	}
 	if anc := decideStagedAncestry(); anc.Verdict != ancestryNone {
 		detail := anc.Detail
 		if anc.Verdict == ancestryAgent {
-			return refuseDecide(decideNotEligible, "an ancestor of this process is a staged session (%s); only the developer decides, from a terminal", detail)
+			return decideCaller{}, refuseDecide(decideNotEligible, "an ancestor of this process is a staged session (%s); only the developer or the eligible coordinator decides", detail)
 		}
-		return refuseDecide(decideNotEligible, "niwa can't read this process's ancestors to rule out a staged session (%s)", detail)
+		return decideCaller{}, refuseDecide(decideNotEligible, "niwa can't read this process's ancestors to rule out a staged session (%s)", detail)
 	}
 	real, err := filepath.EvalSymlinks(cwd)
 	if err != nil {
-		return refuseDecide(decideNotEligible, "the working directory can't be resolved (%v)", err)
+		return decideCaller{}, refuseDecide(decideNotEligible, "the working directory can't be resolved (%v)", err)
 	}
 	handles, err := watch.ListStagedHandles(root)
 	if err != nil {
-		return refuseDecide(decideNotEligible, "the staged records can't be listed to rule out a staged instance (%v)", err)
+		return decideCaller{}, refuseDecide(decideNotEligible, "the staged records can't be listed to rule out a staged instance (%v)", err)
 	}
 	for _, h := range handles {
 		rec, err := watch.LoadStagedRecord(root, h)
 		if err != nil {
-			return refuseDecide(decideNotEligible, "the staged record %s can't be read to rule out its instance (%v)", h, err)
+			return decideCaller{}, refuseDecide(decideNotEligible, "the staged record %s can't be read to rule out its instance (%v)", h, err)
 		}
 		if rec.InstancePath == "" {
 			continue
@@ -356,34 +425,48 @@ func decideCallerCheck(root, cwd string) error {
 			inst = r
 		}
 		if removal.PathWithin(real, inst) || removal.PathWithin(cwd, rec.InstancePath) {
-			return refuseDecide(decideNotEligible, "the working directory is inside the staged instance %s; run decide from a terminal outside it", rec.InstancePath)
+			return decideCaller{}, refuseDecide(decideNotEligible, "the working directory is inside the staged instance %s; run decide from a terminal outside it", rec.InstancePath)
 		}
 	}
-	return classifyDecideCaller(decideCallerAuthority(root, cwd))
+	ans, err := decideCallerAuthority(root, cwd)
+	return classifyDecideCaller(ans, err, coord)
 }
 
-// classifyDecideCaller lets through only a caller that belongs to no
-// session: not-dispatched with reason no-mapping. Every other answer, an
-// error included, is not-eligible. No staged record names an eligible
-// coordinator yet, so a session a niwa launch started is always refused.
-func classifyDecideCaller(ans decideCallerAnswer, err error) error {
+// classifyDecideCaller lets through a caller that belongs to no session
+// (not-dispatched with reason no-mapping) as the developer, and a caller
+// bound to the record's eligible coordinator as that coordinator. Every
+// other answer, an error included, is not-eligible: a bound session that
+// isn't the coordinator, or any bound session when the record names none,
+// can't pass as the developer.
+func classifyDecideCaller(ans decideCallerAnswer, err error, coord *watch.EligibleCoordinator) (decideCaller, error) {
 	if err != nil {
-		return refuseDecide(decideNotEligible, "niwa can't tell whether this is the developer (%v); run decide from a terminal outside any agent session", err)
+		return decideCaller{}, refuseDecide(decideNotEligible, "niwa can't tell whether this is the developer (%v); run decide from a terminal outside any agent session", err)
 	}
 	if ans.State == authority.StateNotDispatched && ans.Reason == authority.ReasonNoMapping {
-		return nil
+		return developerCaller, nil
 	}
 	switch {
+	case ans.State == authority.StateBound && usableCoordinator(coord) && ans.SessionID == coord.SessionID:
+		c := *coord
+		return decideCaller{Coordinator: &c}, nil
+	case ans.State == authority.StateBound && usableCoordinator(coord):
+		return decideCaller{}, refuseDecide(decideNotEligible, "this runs in a session a niwa launch started that isn't the eligible coordinator (%s); only the developer or the eligible coordinator decides", ans.State)
 	case ans.State == authority.StateBound || ans.State == authority.StateRecordUnusable:
-		return refuseDecide(decideNotEligible, "this runs in a session a niwa launch started (%s); only the developer decides, from a terminal", ans.State)
+		return decideCaller{}, refuseDecide(decideNotEligible, "this runs in a session a niwa launch started (%s); only the developer decides, from a terminal", ans.State)
 	case ans.State == authority.StateNotDispatched && ans.Reason == authority.ReasonHookMapping:
-		return refuseDecide(decideNotEligible, "this runs in a session niwa provisioned an instance for (not-dispatched, hook-mapping); run decide from a terminal")
+		return decideCaller{}, refuseDecide(decideNotEligible, "this runs in a session niwa provisioned an instance for (not-dispatched, hook-mapping); run decide from a terminal")
 	}
 	reason := string(ans.State)
 	if ans.Reason != "" {
 		reason += ", " + ans.Reason
 	}
-	return refuseDecide(decideNotEligible, "the caller check answered %s, not a terminal outside any session; run decide from a terminal", reason)
+	return decideCaller{}, refuseDecide(decideNotEligible, "the caller check answered %s, not a terminal outside any session; run decide from a terminal", reason)
+}
+
+// usableCoordinator reports whether a record's eligible coordinator has
+// the session id and dispatch id forms niwa writes; any other names none.
+func usableCoordinator(c *watch.EligibleCoordinator) bool {
+	return c != nil && authority.ValidSessionID(c.SessionID) && authority.ValidDispatchID(c.DispatchID)
 }
 
 // realDecideCallerAuthority answers who the caller is the way niwa authority
@@ -405,7 +488,11 @@ func realDecideCallerAuthority(root, cwd string) (decideCallerAnswer, error) {
 			if err != nil {
 				return decideCallerAnswer{}, err
 			}
-			return decideCallerAnswer{State: doc.State, Reason: doc.Reason}, nil
+			ans := decideCallerAnswer{State: doc.State, Reason: doc.Reason}
+			if doc.State == authority.StateBound {
+				ans.SessionID = id
+			}
+			return ans, nil
 		}
 		if c.Marker == "" && c.Key == "" && readCallerAncestry().Verdict == ancestryNone {
 			return decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonNoMapping}, nil
@@ -417,7 +504,7 @@ func realDecideCallerAuthority(root, cwd string) (decideCallerAnswer, error) {
 	case !c.RootAgent:
 		return decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonNoMapping}, nil
 	case c.KeySession != "":
-		return decideCallerAnswer{State: authority.StateBound, Detail: "the caller key names session " + c.KeySession}, nil
+		return decideCallerAnswer{State: authority.StateBound, Detail: "the caller key names session " + c.KeySession, SessionID: c.KeySession}, nil
 	case c.Key != "":
 		return decideCallerAnswer{}, errors.New(c.RootReason)
 	case c.Marker == "":
@@ -432,7 +519,7 @@ func realDecideCallerAuthority(root, cwd string) (decideCallerAnswer, error) {
 	case err != nil:
 		return decideCallerAnswer{}, err
 	case m.Origin == workspace.MappingOriginDispatch:
-		return decideCallerAnswer{State: authority.StateBound, Detail: "a dispatch mapping names session " + c.RecordID}, nil
+		return decideCallerAnswer{State: authority.StateBound, Detail: "a dispatch mapping names session " + c.RecordID, SessionID: c.RecordID}, nil
 	}
 	return decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonHookMapping}, nil
 }
@@ -949,13 +1036,13 @@ func (d *decideRun) record(q openQuestion) (*watch.DocumentDecision, error) {
 	outcome, kotoOutcomeWord := decideOutcomes(d.verb)
 	at := decideNow().UTC()
 	stamp := at.Format("2006-01-02T15:04:05.000Z07:00")
-	reason := fmt.Sprintf("niwa watch decide %s: %s by the developer, authority owner, at %s", d.handle, outcome, stamp)
+	reason := fmt.Sprintf("niwa watch decide %s: %s by %s, authority %s, at %s", d.handle, outcome, d.caller.who(), d.caller.Authority(), stamp)
 	out, code, err := d.kotoIn(decided, "decisions", "record", d.rec.StagedSession,
 		"--kind", "accept", "--outcome", kotoOutcomeWord,
 		"--subject", "repository="+d.rec.Owner+"/"+d.rec.Repo,
 		"--subject", "path="+d.rec.Path,
 		"--subject", "commit="+d.rec.Commit,
-		"--by", "person:owner", "--surface", "terminal", "--run-mode", "attended",
+		"--by", d.caller.Decider(), "--surface", "terminal", "--run-mode", d.caller.RunMode(),
 		"--reason", reason)
 	if err != nil || code != 0 {
 		return nil, refuseDecide(decideKotoFailed, "koto decisions record (%s)", kotoOutcome(code, err))
@@ -975,8 +1062,8 @@ func (d *decideRun) record(q openQuestion) (*watch.DocumentDecision, error) {
 		Commit:           d.rec.Commit,
 		Outcome:          outcome,
 		KotoOutcome:      kotoOutcomeWord,
-		Decider:          "person:owner",
-		Authority:        "owner",
+		Decider:          d.caller.Decider(),
+		Authority:        d.caller.Authority(),
 		Surface:          "terminal",
 		DecidedAt:        stamp,
 		KotoSession:      d.rec.StagedSession,
@@ -997,7 +1084,7 @@ func (d *decideRun) record(q openQuestion) (*watch.DocumentDecision, error) {
 func (d *decideRun) answer(q openQuestion, decisionID, outcome, reason string) (string, error) {
 	out, code, err := d.kotoIn(d.store.Decided(), "decisions", "answer", q.Session, q.ID,
 		"--in", d.rec.StagedSession, "--by", "session", "--text", outcome,
-		"--basis", d.rec.StagedSession+":"+decisionID, "--run-mode", "attended", "--reason", reason)
+		"--basis", d.rec.StagedSession+":"+decisionID, "--run-mode", d.caller.RunMode(), "--reason", reason)
 	if err != nil || code != 0 {
 		return "", refuseDecide(decideKotoFailed, "koto decisions answer (%s)", kotoOutcome(code, err))
 	}
@@ -1027,7 +1114,9 @@ func (d *decideRun) pinAndSeal(raiser string) {
 
 // finish completes a decide whose decision decided/ already holds: it
 // answers a question still open, marks the record, pins and seals, and
-// records no new decision. It always ends already-decided.
+// records no new decision. It always ends already-decided. The record's
+// decider and authority are the caller's that finishes it, one who passed
+// the same caller check.
 func (d *decideRun) finish(listed listedDecision) error {
 	decided := d.store.Decided()
 	raiser := ""
@@ -1044,7 +1133,7 @@ func (d *decideRun) finish(listed listedDecision) error {
 		if open, ok := parseOpenQuestion(out, d.rec.StagedSession); ok {
 			q = open
 			raiser = q.Session
-			reason := fmt.Sprintf("niwa watch decide %s: %s by the developer, authority owner, finishing decision %s", d.handle, outcome, listed.ID)
+			reason := fmt.Sprintf("niwa watch decide %s: %s by %s, authority %s, finishing decision %s", d.handle, outcome, d.caller.who(), d.caller.Authority(), listed.ID)
 			id, err := d.answer(q, listed.ID, outcome, reason)
 			if err != nil {
 				return err
@@ -1064,8 +1153,8 @@ func (d *decideRun) finish(listed listedDecision) error {
 			Commit:           d.rec.Commit,
 			Outcome:          outcome,
 			KotoOutcome:      kotoWord,
-			Decider:          "person:owner",
-			Authority:        "owner",
+			Decider:          d.caller.Decider(),
+			Authority:        d.caller.Authority(),
 			Surface:          "terminal",
 			DecidedAt:        listed.Time,
 			KotoSession:      d.rec.StagedSession,

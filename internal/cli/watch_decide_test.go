@@ -506,33 +506,149 @@ func TestDecideHandleFormMatchesMintedHandles(t *testing.T) {
 	}
 }
 
+const (
+	decideTestCoordSession  = "c3c3c3c3-3333-4333-8333-c3c3c3c3c3c3"
+	decideTestCoordDispatch = "3c803591-4c01-486f-a927-f96ec399d6a7"
+)
+
+func decideTestCoordinator() *watch.EligibleCoordinator {
+	return &watch.EligibleCoordinator{SessionID: decideTestCoordSession, SessionName: "coord-0a1b2c3d", DispatchID: decideTestCoordDispatch}
+}
+
 func TestClassifyDecideCaller(t *testing.T) {
+	coord := decideTestCoordinator()
+	bound := func(id string) decideCallerAnswer {
+		return decideCallerAnswer{State: authority.StateBound, SessionID: id}
+	}
+	// want is "developer", "coordinator" or "" for not-eligible.
 	cases := []struct {
-		name string
-		ans  decideCallerAnswer
-		err  error
-		ok   bool
+		name  string
+		ans   decideCallerAnswer
+		err   error
+		coord *watch.EligibleCoordinator
+		want  string
 	}{
-		{"terminal", decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonNoMapping}, nil, true},
-		{"bound", decideCallerAnswer{State: authority.StateBound}, nil, false},
-		{"record-unusable", decideCallerAnswer{State: authority.StateRecordUnusable, Reason: authority.ReasonRecordMissing}, nil, false},
-		{"hook-mapping", decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonHookMapping}, nil, false},
-		{"other-instance", decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonOtherInstance}, nil, false},
-		{"unknown state", decideCallerAnswer{State: "mystery", Reason: authority.ReasonNoMapping}, nil, false},
-		{"not-dispatched without reason", decideCallerAnswer{State: authority.StateNotDispatched}, nil, false},
-		{"error", decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonNoMapping}, errors.New("unreadable"), false},
+		{"terminal", decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonNoMapping}, nil, nil, "developer"},
+		{"terminal with a coordinator named", decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonNoMapping}, nil, coord, "developer"},
+		{"bound", decideCallerAnswer{State: authority.StateBound}, nil, nil, ""},
+		{"bound, no coordinator named", bound(decideTestCoordSession), nil, nil, ""},
+		{"bound to the eligible coordinator", bound(decideTestCoordSession), nil, coord, "coordinator"},
+		{"bound to another session", bound("d4d4d4d4-4444-4444-8444-d4d4d4d4d4d4"), nil, coord, ""},
+		{"bound with no session id", decideCallerAnswer{State: authority.StateBound}, nil, coord, ""},
+		{"coordinator with a malformed dispatch id", bound(decideTestCoordSession), nil, &watch.EligibleCoordinator{SessionID: decideTestCoordSession, DispatchID: "x"}, ""},
+		{"record-unusable for the coordinator's id", decideCallerAnswer{State: authority.StateRecordUnusable, SessionID: decideTestCoordSession}, nil, coord, ""},
+		{"record-unusable", decideCallerAnswer{State: authority.StateRecordUnusable, Reason: authority.ReasonRecordMissing}, nil, nil, ""},
+		{"hook-mapping", decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonHookMapping}, nil, coord, ""},
+		{"other-instance", decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonOtherInstance}, nil, nil, ""},
+		{"unknown state", decideCallerAnswer{State: "mystery", Reason: authority.ReasonNoMapping}, nil, nil, ""},
+		{"not-dispatched without reason", decideCallerAnswer{State: authority.StateNotDispatched}, nil, nil, ""},
+		{"error", decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonNoMapping}, errors.New("unreadable"), nil, ""},
+		{"error for the coordinator", bound(decideTestCoordSession), errors.New("unreadable"), coord, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := classifyDecideCaller(tc.ans, tc.err)
-			if tc.ok && err != nil {
-				t.Fatalf("refused the developer: %v", err)
-			}
-			if !tc.ok && decideWord(err) != decideNotEligible {
-				t.Fatalf("err = %v, want not-eligible", err)
+			caller, err := classifyDecideCaller(tc.ans, tc.err, tc.coord)
+			switch tc.want {
+			case "developer":
+				if err != nil || caller.Coordinator != nil {
+					t.Fatalf("caller = %+v, err = %v, want the developer", caller, err)
+				}
+				if caller.Decider() != "person:owner" || caller.Authority() != "owner" {
+					t.Errorf("developer decides as %s, %s", caller.Decider(), caller.Authority())
+				}
+			case "coordinator":
+				if err != nil || caller.Coordinator == nil || *caller.Coordinator != *coord {
+					t.Fatalf("caller = %+v, err = %v, want the coordinator", caller, err)
+				}
+				if caller.Decider() != "person:coord-0a1b2c3d" || caller.Authority() != "dispatcher:"+decideTestCoordDispatch {
+					t.Errorf("coordinator decides as %s, %s", caller.Decider(), caller.Authority())
+				}
+			default:
+				if decideWord(err) != decideNotEligible {
+					t.Fatalf("err = %v, want not-eligible", err)
+				}
 			}
 		})
 	}
+}
+
+// A coordinator with no session name decides as its session id.
+func TestDecideCallerDeciderFallsBackToTheSessionID(t *testing.T) {
+	c := decideCaller{Coordinator: &watch.EligibleCoordinator{SessionID: decideTestCoordSession, DispatchID: decideTestCoordDispatch}}
+	if got := c.Decider(); got != "person:"+decideTestCoordSession {
+		t.Errorf("decider = %q", got)
+	}
+	if c.RunMode() != "unattended" || developerCaller.RunMode() != "attended" {
+		t.Errorf("run modes = %s, %s", c.RunMode(), developerCaller.RunMode())
+	}
+}
+
+// The eligible coordinator decides through the whole run: koto records it
+// as the decider, the record carries its dispatcher authority, and decide
+// --json prints the same document shape as for the developer.
+func TestDecideAcceptByTheEligibleCoordinator(t *testing.T) {
+	f := setupDecide(t)
+	f.rec.EligibleCoordinator = decideTestCoordinator()
+	if err := watch.SaveStagedRecord(f.root, f.rec); err != nil {
+		t.Fatal(err)
+	}
+	decideCallerAuthority = func(string, string) (decideCallerAnswer, error) {
+		return decideCallerAnswer{State: authority.StateBound, SessionID: decideTestCoordSession}, nil
+	}
+	out, _, err := runDecide(t, true, decideTestHandle, "accept")
+	if err != nil {
+		t.Fatalf("decide: %v", err)
+	}
+	d := f.loadRec(t).Decided
+	if d == nil || d.Decider != "person:coord-0a1b2c3d" || d.Authority != "dispatcher:"+decideTestCoordDispatch || d.Outcome != "accepted" {
+		t.Fatalf("decision = %+v", d)
+	}
+	a := f.koto.callsOf("decisions record")[0].Args
+	if argAfter(a, "--by") != "person:coord-0a1b2c3d" || argAfter(a, "--run-mode") != "unattended" ||
+		!strings.Contains(argAfter(a, "--reason"), "authority dispatcher:"+decideTestCoordDispatch) {
+		t.Errorf("record args = %q", a)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("stdout isn't one document: %v\n%s", err, out)
+	}
+	if doc["schema"] != "niwa.watch.decide/v1" || doc["authority"] != "dispatcher:"+decideTestCoordDispatch || doc["decider"] != "person:coord-0a1b2c3d" {
+		t.Errorf("doc = %v", doc)
+	}
+}
+
+// A session bound to anything but the eligible coordinator is refused,
+// and so is the coordinator once the record no longer names it.
+func TestDecideRefusesASessionThatIsntTheCoordinator(t *testing.T) {
+	t.Run("another session", func(t *testing.T) {
+		f := setupDecide(t)
+		f.rec.EligibleCoordinator = decideTestCoordinator()
+		if err := watch.SaveStagedRecord(f.root, f.rec); err != nil {
+			t.Fatal(err)
+		}
+		decideCallerAuthority = func(string, string) (decideCallerAnswer, error) {
+			return decideCallerAnswer{State: authority.StateBound, SessionID: "d4d4d4d4-4444-4444-8444-d4d4d4d4d4d4"}, nil
+		}
+		_, _, err := runDecide(t, false, decideTestHandle, "accept")
+		if decideWord(err) != decideNotEligible {
+			t.Fatalf("err = %v, want not-eligible", err)
+		}
+		if len(f.koto.calls) != 0 {
+			t.Errorf("koto ran for a refused caller: %v", f.koto.calls)
+		}
+		f.assertNothingRecorded(t)
+	})
+	t.Run("no coordinator named", func(t *testing.T) {
+		f := setupDecide(t)
+		decideCallerAuthority = func(string, string) (decideCallerAnswer, error) {
+			return decideCallerAnswer{State: authority.StateBound, SessionID: decideTestCoordSession}, nil
+		}
+		_, _, err := runDecide(t, false, decideTestHandle, "accept")
+		if decideWord(err) != decideNotEligible {
+			t.Fatalf("err = %v, want not-eligible", err)
+		}
+		f.assertNothingRecorded(t)
+	})
 }
 
 func TestDecideCallerCheckRefusesStagedCallers(t *testing.T) {
