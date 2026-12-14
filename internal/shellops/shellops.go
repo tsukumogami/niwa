@@ -107,7 +107,9 @@ const (
 )
 
 // NonLiteral stands in Argv for a word whose value isn't known until run
-// time.
+// time. A literal value never contains this byte: the parser drops NUL from
+// the input, and decodeANSIC cuts a $'...' string at the NUL an escape
+// makes.
 const NonLiteral = "\x00"
 
 // Operation is one gated operation a command would run.

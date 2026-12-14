@@ -317,6 +317,11 @@ var helpRows = []tcase{
 	{name: "env -S starting with --", cmd: `env -S '-- sh -c "gh pr merge 1"'`, want: "pr-merge"},
 	{name: "env -S starting with -i", cmd: `env -S '-i bash -c "git push origin HEAD:main"'`, want: "protected-push"},
 	{name: "env -S starting with a setting", cmd: `env -S 'a-b=1 sh -c "git push origin HEAD:main"'`, want: "protected-push"},
+	// Text piped into a shell is only approximated (words joined with a
+	// space, only \n converted): printf puts --help on a line of its own,
+	// and zsh's echo stops at \c, so the merge runs either way.
+	{name: "printf output piped into sh with --help on its own line", cmd: `printf '%s\n' 'gh pr merge 1' --help | sh`, want: "pr-merge"},
+	{name: "echo output piped into sh with \\c before --help", cmd: `echo 'gh pr merge 1\c --help' | sh`, want: "pr-merge"},
 	// A sub-classifier (ssh's) keeps noHelp from the text that swallowed
 	// a run-time word.
 	{name: "ssh in an alias with a comment before a run-time word", cmd: `alias m='ssh h gh pr merge 1 --help #'; m "$V"`, want: "?pr-merge"},
@@ -484,6 +489,7 @@ var defaultControls = []tcase{
 	{name: "env -S with # inside a word", cmd: `env -S 'echo a#b'`, want: ""},
 	{name: "env -S with a flag word", cmd: `env -S 'deno run --allow-net' main.ts`, want: ""},
 	{name: "env -S with a flag holding =", cmd: `env -S 'node --max-old-space-size=4096' app.js`, want: ""},
+	{name: "read -d with a NUL delimiter", cmd: `while IFS= read -r -d $'\0' f; do echo "$f"; done < <(find . -print0)`, want: ""},
 	{name: "ssh single-quoting a local variable for the remote side", cmd: `ssh prod "cd '$APP_DIR' && git pull"`, want: ""},
 	{name: "ssh running bash -c with a local variable", cmd: `ssh h "sudo -u deploy bash -c 'cd $DIR && make'"`, want: ""},
 	{name: "alias with a comment and a run-time word", cmd: `alias ll='ls -la # long'; ll "$d"`, want: ""},
@@ -592,6 +598,7 @@ var ordinaryCommands = []string{
 // writes and then runs is read as unknown, whatever it holds.
 var ordinaryTradeOffs = []tcase{
 	{name: "running a script the line wrote", cmd: "cat > /tmp/x.sh <<'EOF'\necho hi\nEOF\nbash /tmp/x.sh", want: all},
+	{name: "sourcing a file the line appended to", cmd: `echo KEY=v >> .env && source .env`, want: all},
 }
 
 func TestOrdinaryCommands(t *testing.T) {
@@ -600,6 +607,9 @@ func TestOrdinaryCommands(t *testing.T) {
 			t.Errorf("Classify(%q) = %q, want \"\"", cmd, got)
 		}
 	}
+}
+
+func TestOrdinaryTradeOffs(t *testing.T) {
 	runCases(t, ordinaryTradeOffs)
 }
 

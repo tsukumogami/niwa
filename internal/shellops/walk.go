@@ -2256,10 +2256,12 @@ func unescapeHeredoc(s string) string {
 }
 
 // decodeANSIC decodes the body of a $'...' string. It stops at the first
-// NUL an escape makes (\0, \x00, \c@ and the like) and reports it: bash
-// drops the rest of the string there, and no literal word may carry a NUL,
-// which is NonLiteral and which the parser skips when text holding the
-// word is parsed again.
+// NUL an escape makes (\0, \x00, \c@ and the like) and reports it. It
+// cuts there in every dialect, and the caller decides what the cut means:
+// bash drops the rest of the string, which the cut matches, while zsh
+// keeps the NUL, so the zsh walk appends NonLiteral. A literal word must
+// never carry a NUL: the byte is NonLiteral, and the parser skips it when
+// text holding the word is parsed again.
 func decodeANSIC(s string) (out string, nul bool) {
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {
@@ -2293,7 +2295,13 @@ func decodeANSIC(s string) (out string, nul bool) {
 				b.WriteByte(s[i] & 0x1f)
 			}
 		case 'x', 'u', 'U':
-			max := map[byte]int{'x': 2, 'u': 4, 'U': 8}[s[i]]
+			max := 8 // \U
+			switch s[i] {
+			case 'x':
+				max = 2
+			case 'u':
+				max = 4
+			}
 			j := i + 1
 			for j < len(s) && j-i-1 < max && isHex(s[j]) {
 				j++

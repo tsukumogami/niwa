@@ -923,10 +923,20 @@ func (c *classifier) classifyRejoined(text string, at []int, d dialect, sc *scop
 	if c.tripped {
 		return
 	}
-	outer := c.noHelp
 	if !kept {
-		c.noHelp = true
+		c.classifyApprox(text, d, sc, depth, via)
+		return
 	}
+	c.classifyText(text, d, sc, depth, via)
+}
+
+// classifyApprox classifies text that may not be exactly what runs (text
+// built by approximating a program's output, or that lost a run-time
+// word) with the help shortcuts off (noHelp): a gated command in it still
+// counts, and an ordinary one still gives nothing.
+func (c *classifier) classifyApprox(text string, d dialect, sc *scope, depth int, via string) {
+	outer := c.noHelp
+	c.noHelp = true
 	c.classifyText(text, d, sc, depth, via)
 	c.noHelp = outer
 }
@@ -1650,7 +1660,12 @@ func (c *classifier) shell(base string, rest []arg, argvW []string, sc *scope, d
 }
 
 // stdinText reads commands a shell takes on standard input, walked in sc:
-// a child scope for a new shell, a copy for source in this one.
+// a child scope for a new shell, a copy for source in this one. The text
+// is walked with the help shortcuts off (see classifyApprox): pipeOutput
+// only approximates echo and printf (it joins the words with spaces and
+// converts only \n, where printf '%s\n' a --help puts --help on a line of
+// its own and zsh's echo stops at \c), so a help flag in it may not be on
+// the line it seems to be.
 func (c *classifier) stdinText(in *stdin, d dialect, argvW []string, sc *scope, depth int) {
 	if in == nil {
 		return
@@ -1659,7 +1674,7 @@ func (c *classifier) stdinText(in *stdin, d dialect, argvW []string, sc *scope, 
 		c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, ViaShellText)
 		return
 	}
-	c.classifyText(in.text, d, sc, depth+1, ViaShellText)
+	c.classifyApprox(in.text, d, sc, depth+1, ViaShellText)
 }
 
 // scriptOperand matches a script operand (of a shell, source or .) against
@@ -1877,8 +1892,10 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 			}
 			// The split words are env's own arguments: env parses its
 			// options and NAME= settings again over them and the words
-			// after. command keeps a function named env from taking
-			// the word.
+			// after. The command env prefix keeps the first -S word
+			// from being read by the shell as a reserved word, an
+			// assignment or !, which env would take as a program name,
+			// a setting or an argument.
 			c.classifyJoined("command env "+text, rest[i+1:], dialectBash, c.child(sc), depth+1, ViaShellText)
 			return
 		}
@@ -2705,7 +2722,10 @@ func (c *classifier) joinedText(cmd []arg, argvW []string, sc *scope, depth int,
 	if !ok {
 		return
 	}
-	c.classifyText(text, dialectBash, c.child(sc), depth+1, via)
+	// tmux, git submodule foreach and watch don't all join their words
+	// with a space and hand the result to sh (tmux runs several words
+	// directly, send-keys types them), so the text is approximate.
+	c.classifyApprox(text, dialectBash, c.child(sc), depth+1, via)
 }
 
 // literalText joins words into one text with sep. It reports false for no
