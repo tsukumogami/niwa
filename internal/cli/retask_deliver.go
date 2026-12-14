@@ -77,7 +77,10 @@ func (d resumeWakeDeliverer) Accepts(state workerState, callerKind string) bool 
 // last turns ran in a niwa worktree. The wake is the only command it runs:
 // nothing approves, denies or answers a call the session left open.
 func (d resumeWakeDeliverer) Deliver(ctx context.Context, s workerSnapshot, prompt string, stderr io.Writer) error {
-	argv := resumeWakeArgs(d.spec, s.View.SessionID, s.View.InstancePath, prompt)
+	// A session its agent resumed under a new id is continued under that id:
+	// its transcript is there, and its first id's is the conversation as it
+	// stood before that resume.
+	argv := resumeWakeArgs(d.spec, s.View.running(), s.View.InstancePath, prompt)
 	if argv == nil {
 		return errors.New("the agent declares no way to wake a session")
 	}
@@ -107,7 +110,8 @@ func (d resumeWakeDeliverer) Deliver(ctx context.Context, s workerSnapshot, prom
 		// left out of the wake.
 		unset = append(slices.Clone(unset), retaskModelEnv)
 	}
-	env := resumeEnv(os.Environ(), unset, recorded)
+	shape := launchEnvShape{Unset: unset, KotoDispatcher: true, WithholdCredentials: s.View.WithholdCredentials}
+	env := resumeEnvShaped(os.Environ(), shape, recorded)
 	return retaskWakeFunc(ctx, bin, argv, s.View.InstancePath, env, stderr)
 }
 

@@ -70,6 +70,19 @@ func jobsDirFor(home string) string {
 	return root
 }
 
+// statusRecordsDirFor is Claude Code's per-process status record directory,
+// <harness home>/sessions, beside the jobs root jobsDirFor resolves: under
+// CLAUDE_CONFIG_DIR when it is set, under home's .claude otherwise. It is ""
+// when the jobs root can't be resolved, which the watcher reads as every
+// record unreadable.
+func statusRecordsDirFor(home string) string {
+	root := jobsDirFor(home)
+	if root == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(root), "sessions")
+}
+
 // jobsDirUnder is the Claude Code jobs directory under home.
 func jobsDirUnder(home string) string {
 	return filepath.Join(home, ".claude", "jobs")
@@ -80,6 +93,24 @@ func jobsDirUnder(home string) string {
 // description (watchDispatchedSession), so every watched session is that
 // agent's, read through the same liveness rule the reaper uses.
 const observedAgent = string(agent.AgentClaude)
+
+// observedAgentMapping reports whether a session mapping's agent is the one
+// whose job state niwa reads. The pass asks its over question only of such
+// sessions, since stopped is read from that job state.
+func observedAgentMapping(name string) bool {
+	ag, err := agent.ParseAgent(name)
+	return err == nil && ag == agent.AgentClaude
+}
+
+// jobStateFileFor is the path of the session's job state.json, or "" when the
+// session has no job entry.
+func jobStateFileFor(jobsDir, sessionID string) string {
+	dir := removal.JobDirFor(jobsDir, sessionID)
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "state.json")
+}
 
 // sessionLive reports whether the session identified by sessionID still exists
 // as a Claude Code background session, evaluated as of now. This is the reaper's

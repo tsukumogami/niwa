@@ -124,6 +124,9 @@ func TestSubstitutionsAreWalked(t *testing.T) {
 		{cmd: "cat <<EOF\n$(gh pr merge 1)\nEOF", want: "pr-merge"},
 		{cmd: `case $(gh pr merge 1) in x) ;; esac`, want: "pr-merge"},
 		{cmd: `case x in $(gh pr merge 1)) ;; esac`, want: "pr-merge"},
+		// The substitution runs. Its output is then evaluated as an
+		// expression, but a program's output is the opaque route the
+		// design accepts, so only the substitution itself is gated.
 		{cmd: `echo $(( $(gh pr merge 1) + 1 ))`, want: "pr-merge"},
 		{cmd: `a[$(gh pr merge 1)]=x`, want: "pr-merge"},
 		{cmd: `f() { gh pr merge 1; }`, want: "pr-merge"},
@@ -229,11 +232,75 @@ func TestClosesAndReleases(t *testing.T) {
 	})
 }
 
+// TestWildcardPushToProtected checks a wildcard destination against a
+// protected branch the pattern can match.
+func TestWildcardPushToProtected(t *testing.T) {
+	opts := testOpts()
+	opts.ProtectedBranches = []string{"feat/locked"}
+	for _, tc := range []struct{ cmd, want string }{
+		{`git push origin 'refs/heads/feat/*:refs/heads/feat/*'`, "protected-push"},
+		{`git push origin 'refs/heads/main:refs/heads/main'`, ""},
+		{`git push origin 'refs/heads/fix/*:refs/heads/fix/*'`, ""},
+	} {
+		if got := summary(Classify(tc.cmd, opts)); got != tc.want {
+			t.Errorf("Classify(%q) = %q, want %q", tc.cmd, got, tc.want)
+		}
+	}
+	// With no protected branch the tag side reads the same: protecting a
+	// branch never weakens it.
+	opts.ProtectedBranches = nil
+	for _, tc := range []struct{ cmd, want string }{
+		{`git push origin 'refs/*:refs/*'`, "tag-push"},
+		{`git push origin '*:*'`, "tag-push"},
+		{`git push origin '+*:*'`, "force-push tag-push"},
+		{`git push origin :`, ""},
+		{`git push origin 'refs/notes/*:refs/notes/*'`, ""},
+	} {
+		if got := summary(Classify(tc.cmd, opts)); got != tc.want {
+			t.Errorf("no protected branch: Classify(%q) = %q, want %q", tc.cmd, got, tc.want)
+		}
+	}
+}
+
+// TestPostUpdatesAndZshWordOperators covers gh api updates sent with POST,
+// which GitHub takes as PATCH, and zsh's ${=x}, ${~x} and ${^x}, which
+// split, glob or distribute a value, so it doesn't stand for one word.
+func TestPostUpdatesAndZshWordOperators(t *testing.T) {
+	runCases(t, []tcase{
+		{name: "POST closes a PR", cmd: `gh api -X POST repos/o/r/pulls/12 -f state=closed`, want: "pr-close"},
+		{name: "--method POST", cmd: `gh api --method POST repos/o/r/pulls/12 -f state=closed`, want: "pr-close"},
+		{name: "-XPOST issue", cmd: `gh api -XPOST repos/o/r/issues/12 -f state=closed`, want: "issue-close"},
+		{name: "fields imply POST", cmd: `gh api repos/o/r/issues/12 -f state=closed`, want: "issue-close"},
+		{name: "POST publishes a release", cmd: `gh api -X POST repos/o/r/releases/5 -f draft=false`, want: "release-create"},
+		{name: "POST retitles a PR", cmd: `gh api -X POST repos/o/r/pulls/12 -f title=x`, want: ""},
+		{name: "split", cmd: `x='gh pr merge 12'; ${=x}`, want: all},
+		{name: "glob subst", cmd: `x='gh pr merge 12'; ${~x}`, want: all},
+		{name: "rc expand", cmd: `x='gh pr merge 12'; ${^x}`, want: all},
+		{name: "split forced off", cmd: `x='gh pr merge 12'; ${==x}`, want: ""},
+	})
+}
+
 func TestPushes(t *testing.T) {
 	runCases(t, []tcase{
 		{cmd: `git push --tags`, want: "tag-push"},
 		{cmd: `git push --follow-tags`, want: "tag-push"},
-		{cmd: `git push --mirror`, want: "force-push pr-close tag-push"},
+		{cmd: `git push --mirror`, want: "force-push pr-close protected-push tag-push"},
+		// A wildcard destination pushes every branch it matches.
+		{cmd: `git push origin 'refs/heads/*:refs/heads/*'`, want: "protected-push"},
+		{cmd: `git push origin 'refs/heads/m*:refs/heads/m*'`, want: "protected-push"},
+		{cmd: `git push origin '+refs/heads/*:refs/heads/*'`, want: "force-push protected-push"},
+		{cmd: `git push origin 'ma*:ma*'`, want: "protected-push"},
+		{cmd: `git push origin 'refs/heads/feat/*:refs/heads/feat/*'`, want: ""},
+		// : pushes the matching branches, as --all does.
+		{cmd: `git push origin :`, want: "protected-push"},
+		{cmd: `git push origin +:`, want: "force-push protected-push"},
+		// A pattern over every ref pushes branches and tags, as --mirror
+		// does; refs/notes/* pushes neither.
+		{cmd: `git push origin 'refs/*:refs/*'`, want: "protected-push tag-push"},
+		{cmd: `git push origin '+refs/*:refs/*'`, want: "force-push protected-push tag-push"},
+		{cmd: `git push origin '*:*'`, want: "protected-push tag-push"},
+		{cmd: `git push origin '+*:*'`, want: "force-push protected-push tag-push"},
+		{cmd: `git push origin 'refs/notes/*:refs/notes/*'`, want: ""},
 		{cmd: `git tag x && git push origin x`, want: "tag-push"},
 		{cmd: `git push origin :refs/tags/v1.2.3`, want: "tag-push"},
 		{cmd: `git push origin "$TAG"`, want: gitAll},
@@ -286,6 +353,18 @@ func TestUnresolved(t *testing.T) {
 		{cmd: `if (`, want: all},
 		{cmd: strings.Repeat("x", MaxInput+1), want: all},
 		{cmd: `sed -n '1e gh pr merge 1' f`, want: all},
+		// A regex address before e or s///e, and a script given as
+		// --expression= or attached to -e.
+		{cmd: `sed '/foo/e gh pr merge 1' f`, want: all},
+		{cmd: `sed '/x/s/a/b/e' f`, want: all},
+		{cmd: `sed '\,x,e gh pr merge 1' f`, want: all},
+		{cmd: `sed '/x/,/y/{e gh pr merge 1' f`, want: all},
+		{cmd: `sed --expression='s/a/b/e' f`, want: all},
+		{cmd: `sed -e's/a/b/e' f`, want: all},
+		{cmd: `sed -ne's/a/b/e' f`, want: all},
+		{cmd: `sed -n '/foo/p' f`, want: ""},
+		{cmd: `sed '/e/d' f`, want: ""},
+		{cmd: `sed --expression=s/a/b/ f`, want: ""},
 	})
 }
 
@@ -302,7 +381,23 @@ func TestWrites(t *testing.T) {
 		{`tee -a x y < z`, []string{"x@/w", "y@/w"}},
 		{`mv .claude/hooks /tmp/h`, []string{".claude/hooks@/w", "/tmp/h@/w"}},
 		{`sed -i s/a/b/ .claude/hooks/gate-online.sh`, []string{".claude/hooks/gate-online.sh@/w"}},
+		// An attached script fills the script slot, so the next word is
+		// a file.
+		{`sed -i --expression=s/a/b/ .claude/hooks/gate-online.sh`, []string{".claude/hooks/gate-online.sh@/w"}},
+		{`sed -i -es/a/b/ f`, []string{"f@/w"}},
+		{`sed -n -i.bak -e s/a/b/ f`, []string{"f@/w"}},
+		{`sed -ei f`, nil},
 		{`dd if=a of=b`, []string{"b@/w"}},
+		// perl and ruby edit in place only for the cluster's own -i: an i
+		// inside an option's value (-Ilib, -Mstrict) is not one.
+		{`perl -Ilib -e 'print 1' f`, nil},
+		{`perl -Mstrict -e 'print 1' f`, nil},
+		{`ruby -rjson -e 'p 1' f`, nil},
+		{`perl -i -pe 's/a/b/' f`, []string{"f@/w"}},
+		{`perl -pi -e 's/a/b/' f`, []string{"f@/w"}},
+		{`perl -pi.bak -e 's/a/b/' f`, []string{"f@/w"}},
+		{`perl -i.bak -pe 's/a/b/' f`, []string{"f@/w"}},
+		{`ruby -i -pe '$_.upcase!' f`, []string{"f@/w"}},
 		{`echo x > "$F"`, nil},
 		{`echo x 2>&1`, nil},
 	} {

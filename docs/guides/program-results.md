@@ -81,7 +81,7 @@ error and nothing to standard output.
 |---|---|
 | 0 | Success, including work already done: a stop of a session that was already stopped, a cleanup that found nothing left to remove |
 | 1 | A refusal; standard output holds a `niwa.refusal/v1` document |
-| 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa sessions`, `niwa workspace list`, `niwa workspace check`, `niwa workspace make` and `niwa workspace retry`: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or a flag whose value is missing or empty. Under `--json` standard output holds a refusal whose reason is `usage`, except for a flag error where `--json` comes after the flag that failed (below), and except for `niwa workspace make` and `niwa workspace retry`, whose standard output stays empty on every usage error |
+| 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa retire`, `niwa sessions`, `niwa workspace list`, `niwa workspace check`, `niwa workspace make` and `niwa workspace retry`: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or a flag whose value is missing or empty. Under `--json` standard output holds a refusal whose reason is `usage`, except for a flag error where `--json` comes after the flag that failed (below), and except for `niwa workspace make` and `niwa workspace retry`, whose standard output stays empty on every usage error |
 | 7 | `niwa workspace make` and `niwa workspace retry` only: the workspace was made, or the retry ran, but at least one repository isn't cloned. The last line is the command's result, which names each repository's outcome |
 
 Exit 7 is the lowest value no niwa command already uses. 3 to 6 mean other
@@ -103,7 +103,7 @@ The exit code is the same either way.
 
 ## Naming a session and a workspace
 
-`niwa stop` and `niwa cleanup` take one target, and so do `niwa sessions
+`niwa stop`, `niwa cleanup` and `niwa retire` take one target, and so do `niwa sessions
 <target>` and `niwa mode set --session <target>`. It names a session in the
 workspace by any of six identifiers, matched exactly and never by prefix: the
 instance name, the instance's full path, the session id, the session name, the
@@ -159,6 +159,7 @@ Each kind carries its own version, so a change to one never moves another.
 | `niwa.workspace.make/v1` | `niwa workspace make --json`, as the stream's last line |
 | `niwa.workspace.retry/v1` | `niwa workspace retry --json`, as the stream's last line |
 | `niwa.verdicts/v1` | `niwa reap --verdict-only --json` |
+| `niwa.retire/v1` | `niwa retire --json` |
 | `niwa.watch.schedule.status/v1` | `niwa watch schedule status --json` |
 | `niwa.refusal/v1` | Every command above but `niwa reap` and `niwa watch schedule status`, when it refuses |
 
@@ -507,6 +508,47 @@ work only once the instance's removal has started. An agent entry cleanup had
 nothing to remove for reports its own outcome, `already-gone` or
 `not-applicable`, whichever step failed.
 
+`claude rm` keeps a session's entry while the worktree path Claude Code
+recorded for the session still exists, and for a dispatched worker that path
+is usually a linked worktree at `.niwa/worktrees/<repo>-<id>` inside the
+instance. So once every check has passed and `claude rm` is about to run,
+cleanup moves each linked worktree it will remove itself aside, in its own
+directory, to `<name>.cleanup-aside`, or `<name>.cleanup-aside-2` up to `-99`
+when that name is taken; a move never replaces anything already there. Before
+the first move it writes a journal of every pair, original and moved-aside
+path, to `.niwa/cleanup-aside.json` in the instance. A worktree cleanup leaves
+to go with the instance directory isn't moved, and with no agent entry to
+remove or no instance directory nothing moves and no journal is written.
+However `claude rm` returns, a time limit or a cancelled run included, every
+worktree is put back and the journal removed before anything else happens:
+
+- The entry removed and every worktree back: the removal goes on as above.
+- The entry kept and every worktree back: `cleanup-incomplete` with the agent
+  entry `failed` and the instance and session record `not-attempted`. The
+  `detail` says the worktrees are back in place and names `claude rm <short
+  id>`, to see why, and `niwa cleanup`, to run again.
+- A worktree that can't be put back: `cleanup-incomplete`, and nothing more
+  is removed. The `detail` names each such worktree's moved-aside path and its
+  original path (at most eight, with a count of the rest), and the journal
+  stays, listing only those. The agent entry is `failed` when `claude rm` kept
+  it; when `claude rm` removed it, it is `removed` and the instance `failed`.
+- The journal can't be written, or a move fails: `claude rm` doesn't run, the
+  worktrees already moved go back, and the refusal is `cleanup-incomplete`
+  with every record `not-attempted`.
+
+A later `niwa cleanup` of the same instance, under the instance's lock and
+before any check, puts back each worktree a journal lists whose original path
+is free, treats one whose original path exists and moved-aside path doesn't as
+already back, and removes the journal once every pair is back. A pair whose
+two paths both exist or are both gone refuses `cleanup-incomplete` naming
+them, with nothing removed. So does a journal niwa won't act on (one that
+isn't a regular file, doesn't parse, or names a path outside the instance,
+with `..`, or through a symbolic link), named by its own path, and a
+directory under `.niwa/worktrees` whose name ends in `.cleanup-aside` or
+`.cleanup-aside-<n>` that no journal lists. Each of these refusals has every
+record `not-attempted`. The paths a `detail` names are scrubbed and cut to a
+bound like every other quoted value.
+
 Each `losses` entry:
 
 | Field | Value |
@@ -832,6 +874,81 @@ The preview takes the same locks and reads the same records a `niwa reap`
 would at that moment, and writes nothing. Settings it can't read print no
 document; the message goes to standard error and the exit code is non-zero.
 
+### The unit object in niwa list --json
+
+`niwa list --json` prints an array of instance records, not a document with a
+`schema`, and keeps its fields; it follows the versioning rules above all the
+same. An instance a removal pass has reached carries a `unit` object read from
+the unit record the pass left in the instance (`.niwa/unit.json`). An instance
+with no record has no `unit` key. A record niwa didn't write, or one it can't
+read, is never read as a state: the object then holds only `unreadable`,
+`not_reached` (`true`), `retired` (`false`) and an empty `kept_by`.
+
+Every string in it came from the unit or a command and was scrubbed. Show it
+to a person; never parse it. A field niwa doesn't know is left out.
+
+| Field | Value |
+|---|---|
+| `state` | One of the unit states below |
+| `unreadable` | Why the record doesn't count. Only on an unreadable record |
+| `reached_at` | When a pass last reached the unit (RFC 3339, UTC) |
+| `not_reached` | `true` when the last pass didn't reach the unit, or was cut short in it |
+| `stopped_since` | When the unit's session was last active, from its transcript and job entry |
+| `stopped_seconds` | Seconds since `stopped_since`, worked out when the listing is read |
+| `size_bytes` | The unit's size on disk, in bytes, as the last pass measured it |
+| `size_measured_at` | When it was measured |
+| `answer` | The over command's last answer: `over`, `not_over`, `unknown`, or `no_command` when the workspace has no `[session.over]` command |
+| `exit` | The over command's exit status; left out when it had none |
+| `reason` | The over command's own reason line |
+| `note` | niwa's note on an unknown answer |
+| `asked_at` | When the over command was last asked |
+| `skipped` | Why the last pass didn't ask the over question |
+| `retired` | `true` when a valid mark retires the unit |
+| `mark_voided` | Why the unit's mark was voided |
+| `mark_note` | Why a mark in the unit doesn't count |
+| `verdict` | The removal rule's last verdict, `keep` or `reap`; left out when the rule didn't judge the unit |
+| `kept_by` | Every check that kept the unit, in rule order, each with the fields of a `niwa.verdicts/v1` check: `check`, `paths`, `evidence`, `review` and `due`. `due` is worked out when the listing is read. Never `null` |
+| `kept_reason` | An acting step's refusal after the rule let the unit go |
+| `disagreement` | A refusal recorded against a valid mark: `step`, `message` and `at` |
+| `held` | Reserved for a later release; always left out |
+
+The pass writes the record only when it acts, never on `--verdict-only`, and
+only under the instance's lock. A unit it removes has no record left. A unit
+the pass never started keeps its earlier record with `not_reached` set and
+`reached_at` unchanged, so the next pass takes it first: each pass takes the
+units no pass has reached first, then the ones reached longest ago.
+
+### niwa.retire/v1
+
+| Field | Value |
+|---|---|
+| `schema` | `niwa.retire/v1` |
+| `session` | The session whose instance was retired |
+| `removed` | `true` when the instance was removed. `false` when something kept it; the mark stays and the next `niwa reap` carries on from it |
+| `kept_by` | Every check that kept the unit, in rule order, each with the fields of a `niwa.verdicts/v1` check: `check`, `paths`, `evidence`, `review` and `due`. Empty when the unit was removed or a step after the rule kept it. Never `null` |
+| `kept_reason` | Why the unit was kept when no check kept it: an acting step's refusal, or that the removal didn't reach it. Left out otherwise |
+| `disagreement` | A step after the rule that refused the removal on the mark: `step`, `message` and `at`. Left out when there was none |
+
+A kept unit is a success, exit 0: retire did what it does, which is write the
+mark and try. The strings in `kept_by`, `kept_reason` and `disagreement` came
+from the unit or a command and were scrubbed; show them to a person and never
+parse them.
+
+Before it writes anything, retire refuses from inside the workspace's
+instances (`inside-instance`): a working directory inside one,
+`NIWA_DISPATCH_ID` or `NIWA_REAP_KEY` set, or a process it runs under whose
+working directory is inside one. It refuses an instance no dispatched session
+is mapped to (`not-dispatched`) and one that is gone (`instance-gone`). It then
+takes the instance's lock without waiting: a lock another niwa command holds
+refuses with `concurrency` and writes no mark. Under the lock a session that is
+working refuses with `session-running`, whose `detail` names the `niwa stop`
+command to run, and a liveness niwa can't read refuses with `state-unknown`.
+When the over command's last answer for the unit was not over, retire refuses
+with `not-over` unless `--override-not-over` was given. With it, retire asks
+the person at the controlling terminal to type a code; no flag gives that
+answer. No terminal refuses with `no-terminal`, and a code that doesn't match
+with `not-confirmed`. None of these refusals writes a mark.
+
 ### niwa.watch.schedule.status/v1
 
 | Field | Value |
@@ -877,7 +994,7 @@ exit 1.
 | Field | Value |
 |---|---|
 | `schema` | `niwa.refusal/v1` |
-| `command` | The command that refused: `retask`, `resume`, `stop`, `cleanup`, `workspace list`, `sessions`, `workspace check`, `dispatch`, `workspace make`, `workspace retry`, `wait set` or `wait clear` |
+| `command` | The command that refused: `retask`, `resume`, `stop`, `cleanup`, `retire`, `workspace list`, `sessions`, `workspace check`, `dispatch`, `workspace make`, `workspace retry`, `wait set` or `wait clear` |
 | `request` | What you asked for, as you gave it, with the keys listed below. Always an object; a value niwa can't print safely is left out |
 | `reason` | A word from the closed set below |
 | `detail` | Human text; not part of the contract |
@@ -893,6 +1010,7 @@ The keys each command puts in `request`, every value a string:
 | `retask`, `resume` | `target`, the first argument |
 | `stop` | `target`, the argument; `workspace`, the `--workspace` value, when the flag was given |
 | `cleanup` | `target`, the argument; `workspace`, the `--workspace` value, when the flag was given; `discard_unpushed`, always `"true"`, when `--discard-unpushed` was given |
+| `retire` | `target`, the argument; `workspace`, the `--workspace` value, when the flag was given; `override_not_over`, always `"true"`, when `--override-not-over` was given |
 | `workspace check` | `folder`, the argument |
 | `workspace list`, `sessions` | none |
 | `dispatch` | none; the prompt is never echoed |
@@ -1023,16 +1141,65 @@ levels above it, the workspace root, no longer holds `.niwa/workspace.toml`;
 a session in a workspace that was moved keeps the old value until it's
 resumed.
 
+**A session resumed under a new id.** Claude Code picks the id a resumed
+session runs under when it launches it, and `niwa resume` learns that id only
+afterwards, while the prompt it passed may already be producing a turn. The
+prompted resume's ledger entry is written under the recorded id before the
+launch, and moved to the new id once resume learns it, so for that window
+the entry is readable only under the recorded id. A session `niwa resume`
+launches with a prompt therefore also gets `NIWA_RESUMED_FROM`, the recorded
+id the entry was written under, in its process environment. niwa sets it on
+no other launch, never records it, and removes an inherited value from every
+launch's environment and settings env, so it never comes from the
+dispatcher; a launch record that carries it is refused. A reader inside the
+session reads in this order:
+
+1. Its own id's file. When that file exists, it wins, whatever it holds: a
+   file that fails a check reads as unreadable, never as a reason to read the
+   next one.
+2. When its own id's file is missing and `NIWA_RESUMED_FROM` is set,
+   `$NIWA_SESSION_STATE_DIR/<NIWA_RESUMED_FROM>.json`. A value that isn't a
+   session id, a lowercase UUID matching
+   `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`, reads
+   as unreadable, and no path is built from it. The file gets every check the
+   own-id read has, and its `session_id` must equal `NIWA_RESUMED_FROM`. A
+   file that is there but fails a check, or names another session, reads as
+   unreadable and the read stops: it doesn't go on to the next step. Only a
+   missing file here goes on to the next step.
+3. Its own id's file again, since resume may have moved the file between the
+   two reads. A file still missing reads as missing.
+
+Once resume has moved the file, the first read finds it. A resume under the
+same id reads its own file at the first step, and the variable changes
+nothing.
+
 **Over the session's life.** `niwa stop` leaves the file alone, and a resume
 under the same session id, a resume that rebuilds a destroyed instance
 included, reads it as it was. When Claude Code reports a resumed session under
 a new id, `niwa resume` moves the file, and the session's hold with it, to the
 new id: the mode, its set time, the ledger and the activity checkpoint are
 unchanged, the prompted resume's own entry included, and nothing is left under
-the old id. The two moves are separate. Neither overwrites a file already
-under the new id; then, and when the state lock isn't taken or the old state
-file can't be read, resume warns on standard error and leaves that file where
-it was, and the other move still goes ahead. Afterwards nothing resolves the
+the old id. The file moves first, before anything else is re-keyed, and a move
+that can't be made fails the resume closed. That happens when a file is
+already under the new id (the move never overwrites one), when the state lock
+isn't taken, when the old file can't be read, or when the old file can't be
+removed after the new one was written. The move writes the new file and then
+removes the old one; when that removal fails it removes the new file again,
+so the state is left under the recorded id alone. Should that removal fail
+too, the refusal says a copy is left under each id. A session record that
+can't be written under the new id after the move fails the resume the same
+way, and the state is moved back to the recorded id; when it can't be, the
+refusal says it is still under the new id. In each case resume stops and
+removes the job it just launched, puts back the session record it replaced,
+leaves the launch record on the recorded id, and exits non-zero with a
+refusal that says so. Before the stop it checks that Claude Code lists the
+new id under the short id the capture returned, and stops nothing when it
+doesn't. When the job can't be stopped and removed, the refusal says it was
+left running and gives the `claude stop` and `claude rm` lines that finish
+the job. The session can then be resumed again under the recorded id. The
+hold moves after the session record, and a hold that can't move only warns,
+since resume reads it under either id.
+After a re-key nothing resolves the
 old id: the re-key rewrote the launch record and dropped the old session
 record, so a command naming it refuses with `unknown-target`. Reap and destroy
 remove the file and its lock file with the session's hold and stop note, so a
@@ -1098,7 +1265,7 @@ state lock, resolves the activity with the ledger and the checkpoint already
 saved, and saves the result as the checkpoint when it is a time or `none`; an
 `unknown` result leaves the saved one. Only a Claude session that
 `niwa dispatch` started gets one, and a resume whose state move failed saves
-none, since the ledger is still under the old id. Saving it never fails the command: a busy
+none, since it refuses before the checkpoint. Saving it never fails the command: a busy
 lock, an unreadable state file or a failed write is one warning line on
 standard error, and an unreadable file is left as it is rather than set aside,
 since reading past it would count niwa's own prompts as a person's. A
@@ -1122,21 +1289,21 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 
 | Word | Printed by | Meaning |
 |---|---|---|
-| `unknown-target` | retask, resume, stop, cleanup, sessions, mode set | No session in the workspace in scope matches the target exactly. This includes a session's old id after `niwa resume` re-keyed it, since the re-key leaves nothing under the old id |
-| `ambiguous-target` | retask, resume, stop, cleanup, sessions, mode set | More than one session matches the target |
-| `not-dispatched` | sessions, mode set | The session wasn't started by `niwa dispatch`, such as a `niwa watch` review session, so it has no recorded mode or facts. A reaped or destroyed session gets this too: its launch record is kept for resume, but no session record written by dispatch is left |
-| `invalid-record` | retask, resume, stop, cleanup, sessions, mode set | The launch record or the session record fails a check, or holds an id niwa won't pass to a command |
-| `instance-gone` | retask | The instance directory is gone |
+| `unknown-target` | retask, resume, stop, cleanup, retire, sessions, mode set | No session in the workspace in scope matches the target exactly. This includes a session's old id after `niwa resume` re-keyed it, since the re-key leaves nothing under the old id |
+| `ambiguous-target` | retask, resume, stop, cleanup, retire, sessions, mode set | More than one session matches the target |
+| `not-dispatched` | sessions, mode set, retire | The session wasn't started by `niwa dispatch`, such as a `niwa watch` review session, so it has no recorded mode or facts. A reaped or destroyed session gets this too: its launch record is kept for resume, but no session record written by dispatch is left |
+| `invalid-record` | retask, resume, stop, cleanup, retire, sessions, mode set | The launch record or the session record fails a check, or holds an id niwa won't pass to a command |
+| `instance-gone` | retask, retire | The instance directory is gone |
 | `instance-occupied` | retask, resume | Something other than the instance occupies its path |
 | `transcript-gone` | retask, resume | The session's transcript is gone |
 | `job-entry-gone` | retask | Claude Code no longer lists the session |
-| `state-unknown` | retask, resume, stop, cleanup | niwa can't tell what state the session is in |
+| `state-unknown` | retask, resume, stop, cleanup, retire | niwa can't tell what state the session is in |
 | `held-for-person` | retask | The session set a hold with `niwa wait set`, or its hold record can't be read; retask leaves it alone until the hold is lifted |
 | `busy` | retask | The worker is in the middle of a turn |
 | `policy-tightened` | retask, resume | The recorded permission mode is looser than the one current policy gives a new dispatch, or the current policy's mode can't be ordered against it |
 | `options-drift` | retask | The options Claude Code saved for the job differ from the launch record, or hold a --model retask can't carry into the wake |
 | `stray-session` | retask | Another session is rooted in the instance |
-| `concurrency` | retask, resume, stop, cleanup, mode set | Another niwa command holds the instance's lock or the session's state lock, or the platform has no file locking |
+| `concurrency` | retask, resume, stop, cleanup, retire, mode set | Another niwa command holds the instance's lock or the session's state lock, or the platform has no file locking |
 | `agent-unsupported` | retask, resume, stop, cleanup | The session's agent declares no way to do what was asked, or isn't one niwa knows |
 | `build-forks` | retask | The Claude Code build is too old to continue a session in place, or can't be read |
 | `stop-failed` | retask, stop | `claude stop` failed |
@@ -1148,13 +1315,17 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `usage` | every command | The command line is wrong: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or one whose value is missing or empty, or a prompt retask or resume can't pass on |
 | `failed` | every command | An error with no word of its own; `detail` carries the message |
 | `short-id-shared` | stop, cleanup | Another listed session shares the short id the stop or the removal would use |
-| `session-running` | cleanup | The session is still running; stop it first with `niwa stop` |
+| `session-running` | cleanup, retire | The session is still running; stop it first with `niwa stop` |
 | `instance-shared` | cleanup | Another session that exists, or might, uses the same instance |
 | `instance-in-use` | cleanup | A live process is still using the instance |
 | `removal-gate` | cleanup | The workspace's before-removal gate refused, or its setting couldn't be read |
 | `unpushed-work` | cleanup | The instance holds unpushed work; the refusal's `losses` lists it |
-| `cleanup-incomplete` | cleanup | A removal step failed partway through; the refusal's `records` says what happened to each record, and under `--discard-unpushed`, once the instance's removal has started, its `losses` names the work the scan found |
-| `workspace-unknown` | stop, cleanup, workspace retry, sessions, mode set | The workspace named with `--workspace` isn't in the registry, or its root isn't usable |
+| `cleanup-incomplete` | cleanup | A removal step failed partway through, or a linked worktree moved aside for `claude rm`, by this cleanup or an earlier one, couldn't be moved or put back, or its journal can't be trusted; the refusal's `records` says what happened to each record, its `detail` names any worktree not back at both its paths, and under `--discard-unpushed`, once the instance's removal has started, its `losses` names the work the scan found |
+| `inside-instance` | retire | `niwa retire` was run from inside an instance of the workspace, from a dispatched session or a reap's on-reap command, or under a process whose working directory is inside one |
+| `not-over` | retire | The over command's last answer for the unit was not over, and `--override-not-over` wasn't given |
+| `no-terminal` | retire | `--override-not-over` needs a person to type a confirmation code, and niwa has no controlling terminal to ask on |
+| `not-confirmed` | retire | The code typed at the confirmation prompt didn't match, or nothing was typed |
+| `workspace-unknown` | stop, cleanup, retire, workspace retry, sessions, mode set | The workspace named with `--workspace` isn't in the registry, or its root isn't usable |
 | `unbound-session` | wait set, wait clear, mode set | `CLAUDE_CODE_SESSION_ID` is unset, malformed or names no session that niwa dispatch mapped |
 | `has-dependants` | wait set | Sessions this one dispatched are still listed, so it hands its question up instead of holding |
 | `reason-invalid` | wait set | The hold's reason is empty, over 512 bytes, or holds a control, line-break or format character |
@@ -1169,7 +1340,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `folder-missing` | workspace check | The folder doesn't exist or isn't a directory |
 | `mid-refresh` | workspace check | The workspace was left partway through a configuration refresh |
 | `not-workspace-root` | workspace check | The folder is inside a workspace but isn't its root; the refusal's `root` names the root |
-| `not-in-workspace` | workspace check, retask, resume, stop, cleanup, dispatch, workspace retry | The folder, or for the other commands the working directory, isn't in any workspace; stop and cleanup give it only when `--workspace` wasn't given |
+| `not-in-workspace` | workspace check, retask, resume, stop, cleanup, retire, dispatch, workspace retry | The folder, or for the other commands the working directory, isn't in any workspace; stop and cleanup give it only when `--workspace` wasn't given |
 | `config-unreadable` | workspace check | The workspace configuration can't be read |
 | `config-syntax` | workspace check | The workspace configuration isn't valid TOML |
 | `config-invalid` | workspace check | The workspace configuration fails niwa's checks |
@@ -1215,6 +1386,21 @@ a row in any of them doesn't fail the listing.
 | `mid-refresh` | The workspace was left partway through a configuration refresh; niwa reports it and doesn't restore it |
 | `not-a-workspace` | The root no longer holds a workspace |
 | `sessions-unreadable` | The workspace's session records can't be read; its sessions are missing from the listing |
+
+## Unit states
+
+A `unit` object's `state` in `niwa list --json` is one of these. The first
+four are a stopped unit nobody retired, the ones the dispatch line counts.
+
+| Word | Meaning |
+|---|---|
+| `not-over` | The session stopped and the over command said the work isn't over |
+| `unknown` | The session stopped and the over command's answer was unknown, or it said over and no mark could be written |
+| `no-command` | The session stopped and the workspace has no `[session.over]` command to ask |
+| `not-asked` | The session stopped and the pass didn't ask, for the reason in `skipped` |
+| `retired` | A valid mark retires the unit and something kept it; `kept_by` or `disagreement` says what |
+| `kept` | The unit's session is gone, or it has none, and a check or step kept it |
+| `not-reached` | No pass has reached the unit yet in time |
 
 ## Steps
 

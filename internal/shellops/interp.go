@@ -78,7 +78,8 @@ func (c *classifier) interpreter(family string, rest []arg, argvW []string, sc *
 	if len(argvW) > 0 {
 		base = foldName(path.Base(argvW[0]))
 	}
-	// deno eval <code>, deno run <file>, bun run <file>, bun -e.
+	// deno eval <code>, deno run <file>, bun run <file>, bun -e. bun x and
+	// deno x run a package's binary and are read as package runners.
 	if base == "deno" && len(rest) > 0 {
 		switch rest[0].val {
 		case "eval":
@@ -90,15 +91,15 @@ func (c *classifier) interpreter(family string, rest []arg, argvW []string, sc *
 					break
 				}
 			}
-			c.readCode(family, code, codeGiven, argvW, sc, via)
+			c.readCode(family, code, argvW, sc, via)
 			return
-		case "run", "test", "bench", "serve", "task", "x":
+		case "run", "test", "bench", "serve", "task":
 			rest = rest[1:]
 		default:
 			return
 		}
 	}
-	if base == "bun" && len(rest) > 0 && (rest[0].val == "run" || rest[0].val == "x" || rest[0].val == "exec") {
+	if base == "bun" && len(rest) > 0 && (rest[0].val == "run" || rest[0].val == "exec") {
 		if rest[0].val == "exec" && len(rest) > 1 {
 			c.shellTextArg(rest[1], sc, 0, ViaShellText)
 			return
@@ -164,13 +165,8 @@ func (c *classifier) interpreter(family string, rest []arg, argvW []string, sc *
 		// Short clusters: perl -pe, -lane, -pi.bak, ruby -ne, python -uc.
 		if len(v) > 2 && v[1] != '-' {
 			cluster := v[1:]
-			if family == "perl" || family == "ruby" {
-				if strings.HasPrefix(cluster, "i") || strings.Contains(cluster, "i") && !strings.ContainsAny(cluster, "eE") {
-					inPlace = true
-				}
-				if strings.ContainsAny(cluster, "pn") && strings.ContainsRune(cluster, 'i') {
-					inPlace = true
-				}
+			if clusterInPlace(family, cluster) {
+				inPlace = true
 			}
 			last := cluster[len(cluster)-1]
 			if t.code["-"+string(last)] && !strings.Contains(cluster, ".") {
@@ -187,7 +183,7 @@ func (c *classifier) interpreter(family string, rest []arg, argvW []string, sc *
 			i++
 			continue
 		}
-		if (family == "perl" || family == "ruby") && (v == "-i" || strings.HasPrefix(v, "-i")) {
+		if (family == "perl" || family == "ruby") && v == "-i" {
 			inPlace = true
 		}
 		i++
@@ -212,7 +208,7 @@ func (c *classifier) interpreter(family string, rest []arg, argvW []string, sc *
 		}
 	}
 	if codeGiven {
-		c.readCode(family, code, true, argvW, sc, via)
+		c.readCode(family, code, argvW, sc, via)
 		return
 	}
 	if len(operands) > 0 && !(t.stdinDash && operands[0].literal && operands[0].val == "-") {
@@ -228,23 +224,43 @@ func (c *classifier) interpreter(family string, rest []arg, argvW []string, sc *
 		c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, via)
 		return
 	}
-	c.readCode(family, []arg{{val: in.text, literal: true}}, true, argvW, sc, via)
+	c.readCode(family, []arg{{val: in.text, literal: true}}, argvW, sc, via)
+}
+
+// clusterValueOpts are the perl and ruby short options that take the rest
+// of their cluster as a value (-Ilib, -Mstrict, -rjson, -F:), and -e/-E,
+// after which the cluster ends.
+var clusterValueOpts = map[string]string{
+	"perl": "IMmxCdDVFeE",
+	"ruby": "IrxCEFKTWe",
+}
+
+// clusterInPlace reports a perl or ruby short option cluster that holds
+// -i itself (-i.bak, -pi, -ni), not an i inside another option's value.
+// -i takes the rest of the cluster as its backup suffix, so the scan stops
+// there as perl does (-pie edits in place with the suffix "e").
+func clusterInPlace(family, cluster string) bool {
+	stops, ok := clusterValueOpts[family]
+	if !ok {
+		return false
+	}
+	for _, ch := range cluster {
+		if ch == 'i' {
+			return true
+		}
+		if strings.ContainsRune(stops, ch) {
+			return false
+		}
+	}
+	return false
 }
 
 // readCode decides what code handed to an interpreter amounts to.
-func (c *classifier) readCode(family string, code []arg, given bool, argvW []string, sc *scope, via string) {
-	if !given || len(code) == 0 {
+func (c *classifier) readCode(family string, code []arg, argvW []string, sc *scope, via string) {
+	text, ok := c.literalText(code, "\n", argvW, sc, via)
+	if !ok {
 		return
 	}
-	parts := make([]string, 0, len(code))
-	for _, a := range code {
-		if !a.literal {
-			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, via)
-			return
-		}
-		parts = append(parts, a.val)
-	}
-	text := strings.Join(parts, "\n")
 	c.step()
 	mentions := c.mentions(text)
 	if len(mentions) == 0 {

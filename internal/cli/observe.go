@@ -434,10 +434,14 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		Transcript: func(m observe.Marker) string {
 			return sessionattach.TranscriptPath(home, m.Instance, m.SessionID)
 		},
-		JobsDir:   jobsDirFor(home),
-		DaemonLog: runner.DaemonLog(home),
-		FillIn:    observerFillIn(home),
-		Facts:     observerFacts,
+		JobsDir:     jobsDirFor(home),
+		SessionsDir: statusRecordsDirFor(home),
+		DaemonLog:   runner.DaemonLog(home),
+		FillIn:      observerFillIn(home),
+		Facts:       observerFacts,
+		// Whether a PermissionRequest hook among the session's recorded
+		// plugin directories owns its dialogs (observe_prompt_owner.go).
+		PromptOwner: observerPromptOwner,
 		// The acting function and the ledger read behind it
 		// (observe_unstick.go). The watcher calls Unstick only on an armed
 		// host.
@@ -801,7 +805,8 @@ func observeLiveness(l removal.Liveness) observe.Liveness {
 	switch l {
 	case removal.LivenessGone:
 		return observe.LivenessGone
-	case removal.LivenessLive:
+	case removal.LivenessLive, removal.LivenessStopped:
+		// A stopped session is still listed: to the watcher it is there.
 		return observe.LivenessLive
 	default:
 		return observe.LivenessUnreadable

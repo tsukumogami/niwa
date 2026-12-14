@@ -67,6 +67,16 @@ var printScrubAllow = []printAllow{
 		why:  "counts niwa computed",
 	},
 	{
+		file: "reap.go", fn: "runReap", what: "the reap count line",
+		args: []string{"countPass(class.WorkspaceRoot, res).reapLine()"},
+		why:  "counts niwa computed and a size formatSize built from one; the unit records' strings never reach it",
+	},
+	{
+		file: "reap.go", fn: "reapBeforeDispatch", what: "the reaped count",
+		args: []string{"res.Reaped"},
+		why:  "a count niwa computed; the dispatch line it returns is printed by dispatch, from counts and a size formatSize built from one",
+	},
+	{
 		file: "reap.go", fn: "reportSparedInstances", what: "the spared line's count and overflow",
 		args: []string{"len(names)", "suffix"},
 		why:  `a count, and " and N more" built from one`,

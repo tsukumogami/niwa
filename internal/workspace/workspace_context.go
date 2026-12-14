@@ -427,14 +427,15 @@ func (m *RootSettingsMaterializer) Materialize(ctx *MaterializeContext) ([]strin
 		DiscoveredEnv: &DiscoveredEnv{
 			WorkspaceFile: relWsEnv,
 		},
-		Stderr: ctx.Stderr,
+		Stderr:    ctx.Stderr,
+		ReviewEnv: ctx.ReviewEnv,
 	}
 	envResult, _, err := resolveClaudeEnvVars(mctx)
 	if err != nil {
 		return nil, fmt.Errorf("resolving env vars for workspace root: %w", err)
 	}
 
-	approvedMCP, err := instanceRootMCPApprovals(cfg)
+	approvedMCP, err := instanceRootMCPApprovals(cfg, ctx.ReviewEnv)
 	if err != nil {
 		return nil, fmt.Errorf("deciding which MCP servers the instance root settings approve: %w", err)
 	}

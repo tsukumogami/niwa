@@ -99,6 +99,7 @@ const (
 	ReasonRefspec          = "refspec"
 	ReasonDialect          = "dialect"
 	ReasonSedExec          = "sed-exec"
+	ReasonGitConfig        = "git-config"
 )
 
 // NonLiteral stands in Argv for a word whose value isn't known until run
@@ -230,6 +231,20 @@ const (
 	MaxDepth      = 4
 	MaxOperations = 1000
 	MaxSteps      = 200000
+	// MaxValue caps the bytes one word may hold once its $NAME references
+	// are resolved. MaxSteps counts nodes and the names each new scope
+	// copies (a subshell, pipeline stage, substitution or child process),
+	// not bytes, so without it a few
+	// hundred bytes of v1="$v0$v0" v2="$v1$v1" ... build a value of
+	// gigabytes. MaxExpansion caps the bytes the walk builds over one
+	// Classify call, remote and probed text included: resolved references,
+	// input text copied into a word (literals, quoted strings, extended
+	// glob patterns, here-document bodies) and brace alternatives. Without
+	// it many references to a value just under MaxValue, or nested loops
+	// that walk a long literal again and again, can do the same. Past
+	// either the walk stops and the line is unresolved with ReasonLimit.
+	MaxValue     = 4 * MaxInput
+	MaxExpansion = 16 * MaxInput
 )
 
 // onPanic, when set (by the fuzz target), hears a panic Classify recovered
@@ -250,12 +265,71 @@ func Classify(cmd string, opts Options) (res Result) {
 	if len(cmd) > MaxInput {
 		return wholeCatalog(ReasonLimit, opts)
 	}
-	c := newClassifier(opts)
-	c.classifyText(cmd, dialectHost, newScope(opts.Cwd), 0, "")
+	c := run(opts, nil, func(c *classifier) {
+		c.classifyText(cmd, dialectHost, newScope(opts.Cwd), 0, "")
+	})
 	if c.tripped {
 		return wholeCatalog(ReasonLimit, opts)
 	}
 	return c.result()
+}
+
+// run is the whole classification of one piece of text or one command:
+// walk does a single walk into the classifier it's given. Classify calls it
+// for the line, and remote and probe for the text they read in a
+// sub-classifier, so every one gets the IFS second walk and the arithmetic
+// verdict. A sub-call starts from the caller's step and expansion counts and
+// its IFS and git-configuration taint (parent, nil for Classify); the caller
+// takes the counts back with absorb.
+func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier {
+	c := newClassifier(opts)
+	if parent != nil {
+		c.steps, c.expanded = parent.steps, parent.expanded
+		c.ifsTaint, c.funcCfgUnknown = parent.ifsTaint, parent.funcCfgUnknown
+	}
+	walk(c)
+	if c.tripped {
+		return c
+	}
+	c.settleIFS()
+	if c.ifsSet || c.gitCfgSet {
+		// The text may assign IFS, or sets git configuration a function
+		// body may run under: walk it again with no unquoted expansion
+		// resolving, or with function bodies' git configuration unknown,
+		// and keep what both walks found. The second walk starts from the
+		// first's step and expansion counts, so the limits hold per call.
+		//
+		// The second walk's own ifsSet and gitCfgSet are not read: it walks
+		// the same text with less resolving, so it can't find an IFS or
+		// GIT_CONFIG_* assignment in text the first walk didn't read.
+		//
+		// The second classifier is built from first alone: first started
+		// from the parent's counts and taint, and its counts now include
+		// the first walk, so the one budget runs on across both walks.
+		first := c
+		c = newClassifier(opts)
+		c.steps, c.expanded = first.steps, first.expanded
+		c.ifsTaint = first.ifsTaint || first.ifsSet
+		c.funcCfgUnknown = first.funcCfgUnknown || first.gitCfgSet
+		walk(c)
+		for _, o := range first.ops {
+			c.addOp(o)
+		}
+		c.merge(first)
+		c.cmds = append(first.cmds, c.cmds...)
+		c.writes = append(first.writes, c.writes...)
+		c.refs = append(first.refs, c.refs...)
+	}
+	c.arithVerdict()
+	return c
+}
+
+// absorb takes back a sub-call's step and expansion counts and its limit.
+func (c *classifier) absorb(sub *classifier) {
+	c.steps, c.expanded = sub.steps, sub.expanded
+	if sub.tripped {
+		c.tripped = true
+	}
 }
 
 // wholeCatalog is the result for a line that could be anything.

@@ -1,7 +1,8 @@
 package shellops
 
 import (
-	"path"
+	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -32,7 +33,7 @@ var gitSubcommands = opts(
 )
 
 // gitGlobalValue are git's own options that take the next word.
-var gitGlobalValue = opts("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix", "--list-cmds", "--attr-source")
+var gitGlobalValue = opts("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--list-cmds", "--attr-source")
 
 // gitCommandKey reports a config key whose value git runs as a command.
 func gitCommandKey(key string) bool {
@@ -70,32 +71,63 @@ type gitInvocation struct {
 	dir        *scope
 }
 
+// gitConfigPairs reads the GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n pairs git
+// sees. git reads them only when GIT_CONFIG_COUNT is in its environment,
+// for n from 0 below the count, in that order, so a later index wins. A
+// variable reaches git only when exported or prefix-assigned: a pair or
+// count git can't see is ignored, and never makes an alias known. A count
+// or key the walker can't read leaves the configuration unknown.
+func (c *classifier) gitConfigPairs(inv *gitInvocation, sc *scope, depth int, argvW []string) {
+	count, ok := sc.gitCfg["GIT_CONFIG_COUNT"]
+	if !ok || !sc.exported["GIT_CONFIG_COUNT"] {
+		return
+	}
+	n, err := strconv.Atoi(count)
+	if count == NonLiteral || err != nil || n < 0 {
+		// git refuses a count that isn't a number; whether the command
+		// runs at all is unknown here.
+		inv.cfgUnknown = true
+		return
+	}
+	var idx []int
+	for k := range sc.gitCfg {
+		s, found := strings.CutPrefix(k, "GIT_CONFIG_KEY_")
+		if !found || !sc.exported[k] {
+			continue
+		}
+		if i, err := strconv.Atoi(s); err == nil && i >= 0 && i < n && strconv.Itoa(i) == s {
+			idx = append(idx, i)
+		}
+	}
+	sort.Ints(idx)
+	for _, i := range idx {
+		s := strconv.Itoa(i)
+		key := sc.gitCfg["GIT_CONFIG_KEY_"+s]
+		val, ok := sc.gitCfg["GIT_CONFIG_VALUE_"+s]
+		if key == NonLiteral || !ok || !sc.exported["GIT_CONFIG_VALUE_"+s] {
+			// git refuses a key with no value, and an unknown key could
+			// be anything.
+			inv.cfgUnknown = true
+			continue
+		}
+		c.gitConfig(inv, key, arg{val: val, literal: val != NonLiteral}, depth, argvW)
+	}
+	if len(idx) < n {
+		// An index below the count not set on the line comes from the
+		// environment the walker can't see; git refuses a missing one.
+		inv.cfgUnknown = true
+	}
+}
+
 // git reads a git command.
 func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via string) {
-	inv := gitInvocation{cfg: map[string]arg{}, dir: sc.copy()}
-	// GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n from the line's environment.
-	for k, v := range sc.gitCfg {
-		if !strings.HasPrefix(k, "GIT_CONFIG_KEY_") {
-			continue
-		}
-		n := strings.TrimPrefix(k, "GIT_CONFIG_KEY_")
-		val, ok := sc.gitCfg["GIT_CONFIG_VALUE_"+n]
-		if v == NonLiteral {
-			inv.cfgUnknown = true
-			continue
-		}
-		a := arg{val: val, literal: ok && val != NonLiteral}
-		c.gitConfig(&inv, v, a, depth, argvW)
-	}
-	if p, ok := sc.gitCfg["GIT_CONFIG_PARAMETERS"]; ok {
-		if p == NonLiteral {
-			inv.cfgUnknown = true
-		} else {
-			for _, kv := range strings.Fields(strings.ReplaceAll(p, "'", " ")) {
-				k, v, _ := strings.Cut(kv, "=")
-				c.gitConfig(&inv, k, arg{val: v, literal: true}, depth, argvW)
-			}
-		}
+	inv := gitInvocation{cfg: map[string]arg{}, dir: c.copy(sc), cfgUnknown: sc.cfgUnknown}
+	c.gitConfigPairs(&inv, sc, depth, argvW)
+	if _, ok := sc.gitCfg["GIT_CONFIG_PARAMETERS"]; ok {
+		// git's own quoting ('key'='value', values with spaces and
+		// escaped quotes) isn't parsed here: any value set on the line or
+		// exported leaves the configuration unknown.
+		inv.cfgUnknown = true
 	}
 	i := 0
 	for i < len(rest) {
@@ -124,11 +156,19 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 		case v == "-C" && i+1 < len(rest):
 			c.cd([]arg{{val: "cd", literal: true}, rest[i+1]}, inv.dir)
 			i += 2
+		case v == "--config-env" || strings.HasPrefix(v, "--config-env="):
+			// --config-env=<key>=<VAR> sets key from the variable VAR, whose
+			// value the walker may not hold: the configuration is unknown.
+			inv.cfgUnknown = true
+			if v == "--config-env" {
+				i++
+			}
+			i++
 		case gitGlobalValue[v]:
 			i += 2
-		case strings.HasPrefix(v, "--exec-path="), strings.HasPrefix(v, "--git-dir="), strings.HasPrefix(v, "--work-tree="), strings.HasPrefix(v, "--namespace="), strings.HasPrefix(v, "--config-env="):
-			i++
 		default:
+			// A flag, or an option with its value attached
+			// (--git-dir=..., --exec-path=...).
 			i++
 		}
 	}
@@ -143,20 +183,27 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 		return
 	}
 	name := sub.val
-	if al, ok := inv.cfg["alias."+strings.ToLower(name)]; ok {
+	if inv.cfgUnknown {
+		// Configuration the walker can't read may set any key, an alias
+		// for this name among them: what inv.cfg holds isn't the last word.
+		c.unresolved(ReasonGitConfig, c.catalog(), argvW, dsc, ViaExecSlot)
+		if !gitSubcommands[name] {
+			return
+		}
+	}
+	// git ignores an alias named after a built-in subcommand: the
+	// built-in runs.
+	if al, ok := inv.cfg["alias."+strings.ToLower(name)]; ok && !gitSubcommands[name] {
 		if !al.literal {
 			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, dsc, ViaExecSlot)
 			return
 		}
 		if strings.HasPrefix(al.val, "!") {
-			c.classifyText(al.val[1:]+" "+joinShell(args), dialectBash, dsc.copy(), depth+1, ViaExecSlot)
+			c.classifyText(al.val[1:]+" "+joinShell(args), dialectBash, c.child(dsc), depth+1, ViaExecSlot)
 		} else {
-			c.classifyText("git "+al.val+" "+joinShell(args), dialectBash, dsc.copy(), depth+1, ViaExecSlot)
+			c.classifyText("git "+al.val+" "+joinShell(args), dialectBash, c.child(dsc), depth+1, ViaExecSlot)
 		}
 		return
-	}
-	if inv.cfgUnknown {
-		c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, dsc, ViaExecSlot)
 	}
 	if !gitSubcommands[name] {
 		c.unresolved(ReasonGitSubcommand, gitKinds, argvW, dsc, via)
@@ -181,7 +228,7 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 	case "submodule":
 		for j := 0; j < len(args); j++ {
 			if args[j].val == "foreach" {
-				c.joinedTextVia(args[j+1:], argvW, dsc, depth, ViaExecSlot, true)
+				c.joinedText(args[j+1:], argvW, dsc, depth, ViaExecSlot)
 				break
 			}
 		}
@@ -240,22 +287,6 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 	}
 }
 
-// joinedTextVia re-parses words as one shell text with the given via.
-func (c *classifier) joinedTextVia(cmd []arg, argvW []string, sc *scope, depth int, via string, bash bool) {
-	if len(cmd) == 0 {
-		return
-	}
-	parts := make([]string, 0, len(cmd))
-	for _, a := range cmd {
-		if !a.literal {
-			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, via)
-			return
-		}
-		parts = append(parts, a.val)
-	}
-	c.classifyText(strings.Join(parts, " "), dialectBash, sc.copy(), depth+1, via)
-}
-
 // gitConfig records one configuration key for this git run and reads a key
 // git runs as a command.
 func (c *classifier) gitConfig(inv *gitInvocation, key string, val arg, depth int, argvW []string) {
@@ -269,7 +300,7 @@ func (c *classifier) gitConfig(inv *gitInvocation, key string, val arg, depth in
 			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, inv.dir, ViaExecSlot)
 			return
 		}
-		c.classifyText(val.val, dialectBash, inv.dir.copy(), depth+1, ViaExecSlot)
+		c.classifyText(val.val, dialectBash, c.child(inv.dir), depth+1, ViaExecSlot)
 	}
 }
 
@@ -309,9 +340,9 @@ func (c *classifier) gitConfigCommand(args []arg, argvW []string, sc *scope, dep
 			return
 		}
 		if strings.HasPrefix(val.val, "!") {
-			c.classifyText(val.val[1:], dialectBash, sc.copy(), depth+1, ViaExecSlot)
+			c.classifyText(val.val[1:], dialectBash, c.child(sc), depth+1, ViaExecSlot)
 		} else {
-			c.classifyText("git "+val.val, dialectBash, sc.copy(), depth+1, ViaExecSlot)
+			c.classifyText("git "+val.val, dialectBash, c.child(sc), depth+1, ViaExecSlot)
 		}
 	case gitCommandKey(key):
 		c.shellTextArg(val, sc, depth, ViaExecSlot)
@@ -395,11 +426,12 @@ func (c *classifier) gitPush(args []arg, inv *gitInvocation, argvW []string, sc 
 			op(TagPush)
 			op(ForcePush)
 			op(PRClose)
+			if len(c.prot) > 0 {
+				op(ProtectedPush) // every branch, the protected ones too
+			}
 		case v == "--all" || v == "--branches":
-			for b := range c.prot {
-				_ = b
+			if len(c.prot) > 0 {
 				op(ProtectedPush)
-				break
 			}
 		case v == "--prune":
 			op(PRClose)
@@ -453,12 +485,24 @@ func (c *classifier) gitPush(args []arg, inv *gitInvocation, argvW []string, sc 
 			op(ForcePush)
 			spec = spec[1:]
 		}
+		if spec == ":" {
+			// The matching branches, every branch both sides have, as
+			// --all reads them.
+			if len(c.prot) > 0 {
+				op(ProtectedPush)
+			}
+			continue
+		}
 		src, dst, hasColon := strings.Cut(spec, ":")
 		isDelete := del || (hasColon && src == "")
 		if !hasColon {
 			dst = src
 		}
 		if dst == "" {
+			continue
+		}
+		if strings.Contains(dst, "*") && !strings.HasPrefix(dst, "refs/heads/") && !strings.HasPrefix(dst, "refs/tags/") {
+			c.wildcardPush(dst, isDelete, op)
 			continue
 		}
 		switch {
@@ -469,7 +513,7 @@ func (c *classifier) gitPush(args []arg, inv *gitInvocation, argvW []string, sc 
 			if isDelete {
 				op(PRClose)
 			}
-			if c.prot[b] {
+			if c.protMatch(b) {
 				op(ProtectedPush)
 			}
 		case strings.HasPrefix(dst, "refs/"):
@@ -479,7 +523,8 @@ func (c *classifier) gitPush(args []arg, inv *gitInvocation, argvW []string, sc 
 				op(TagPush)
 				continue
 			}
-			if c.prot[dst] {
+			protected := c.protMatch(dst)
+			if protected {
 				op(ProtectedPush)
 			}
 			if isDelete {
@@ -489,11 +534,63 @@ func (c *classifier) gitPush(args []arg, inv *gitInvocation, argvW []string, sc 
 			if dst == "HEAD" || src == "HEAD" && !hasColon {
 				name = "HEAD"
 			}
-			if !c.prot[dst] {
+			if !protected {
 				c.refs = append(c.refs, RefTarget{Name: name, Remote: remoteName, Dir: sc.dirOrEmpty(), Delete: isDelete, Via: via})
 			}
 		}
 	}
 }
 
-var _ = path.Base
+// protMatch reports a push destination branch that is protected, or, for a
+// wildcard refspec's destination (refs/heads/*:refs/heads/*), one whose
+// pattern could match a protected branch. git's * matches any text, a
+// slash included; a destination with more than one, which git refuses, is
+// taken to match any.
+func (c *classifier) protMatch(b string) bool {
+	if !strings.Contains(b, "*") {
+		return c.prot[b]
+	}
+	for p := range c.prot {
+		if refPatternMatch(b, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// refPatternMatch reports whether a refspec pattern matches name: its one
+// * stands for any text, a slash included. A pattern with more than one *,
+// which git refuses, is taken to match any name.
+func refPatternMatch(pattern, name string) bool {
+	pre, suf, _ := strings.Cut(pattern, "*")
+	if strings.Contains(suf, "*") {
+		return true
+	}
+	return len(name) >= len(pre)+len(suf) && strings.HasPrefix(name, pre) && strings.HasSuffix(name, suf)
+}
+
+// wildcardPush reads a wildcard destination outside refs/heads/ and
+// refs/tags/ (refs/*:refs/*, *:*). git matches a pattern against whole ref
+// names, so one whose fixed start fits refs/heads/ or refs/tags/ pushes
+// branches or tags as --mirror does: a protected branch it can match is a
+// protected push, and any tag a tag push. The tag reading doesn't depend
+// on whether any branch is protected. A bare pattern (ma*:ma*) is checked
+// against the protected names too. refs/notes/* and the like stay ungated.
+func (c *classifier) wildcardPush(dst string, isDelete bool, op func(Kind)) {
+	pre, _, _ := strings.Cut(dst, "*")
+	covers := func(space string) bool {
+		return strings.HasPrefix(space, pre) || strings.HasPrefix(pre, space)
+	}
+	if covers("refs/tags/") {
+		op(TagPush)
+	}
+	for p := range c.prot {
+		if covers("refs/heads/") && refPatternMatch(dst, "refs/heads/"+p) || refPatternMatch(dst, p) {
+			op(ProtectedPush)
+			break
+		}
+	}
+	if isDelete && covers("refs/heads/") {
+		op(PRClose)
+	}
+}

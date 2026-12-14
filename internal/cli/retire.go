@@ -1,0 +1,366 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/tsukumogami/niwa/internal/buildinfo"
+	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+const (
+	// verbRetire names niwa retire in its refusals and its lock holder line.
+	verbRetire = "retire"
+
+	retireJSONFlag      = "json"
+	retireWorkspaceFlag = "workspace"
+	retireOverrideFlag  = "override-not-over"
+)
+
+func init() {
+	rootCmd.AddCommand(newRetireCmd())
+}
+
+// newRetireCmd builds the niwa retire command. A function rather than a
+// package variable so each test gets its own flags.
+func newRetireCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "retire [--workspace <root-or-name>] [--override-not-over] [--json] <target>",
+		Short: "Mark one stopped dispatched instance over and remove it",
+		Long: `Mark the instance of one stopped dispatched session over, and have it
+removed the way niwa reap removes a marked unit.
+
+The target names the session the way niwa stop takes it: by its instance
+name, its full instance path, its session id, its session name, its short id
+or its dispatch id. The workspace is the one the working directory is in, or
+the one --workspace names by its root path or its registry name.
+
+retire must be run from outside the workspace's instances: it refuses from a
+working directory inside one, from a dispatched session or a reap's on-reap
+command, and from under a process whose working directory is inside one. It
+refuses a session that is still working; stop it first with niwa stop.
+
+Under the instance's lock, retire writes the unit's mark and takes the unit
+through the same steps a reap pass takes a marked unit: the removal rule, the
+launch-record check, the before-removal gate (asked with step retire), the
+session vet and the removal itself. It passes no force flag and stops no
+process. A unit something keeps keeps its mark, and the next reap pass carries
+on from it; retire prints what kept it.
+
+When the workspace's over command last answered not over for the unit, retire
+refuses unless --override-not-over is given, and then asks the person at the
+controlling terminal to type a code before it goes on. With no terminal it
+refuses.
+
+--json prints one niwa.retire/v1 document on success, kept units included,
+and one niwa.refusal/v1 document on a refusal.`,
+		Args: cobra.ArbitraryArgs,
+		RunE: runRetire,
+	}
+	cmd.Flags().StringP(retireWorkspaceFlag, "w", "", "the workspace, by its root path or its registry name")
+	cmd.Flags().Bool(retireOverrideFlag, false, "retire the instance although its over command answered not over, after a code typed at the terminal")
+	cmd.Flags().Bool(retireJSONFlag, false, "print a niwa.retire/v1 document, or a niwa.refusal/v1 document on a refusal")
+	cmd.SetFlagErrorFunc(usageFlagError(verbRetire, retireJSONFlag))
+	return cmd
+}
+
+// retireDoc is the niwa.retire/v1 document.
+type retireDoc struct {
+	Schema       string                   `json:"schema"`
+	Session      clidoc.Session           `json:"session"`
+	Removed      bool                     `json:"removed"`
+	KeptBy       []clidoc.UnitKeep        `json:"kept_by"`
+	KeptReason   string                   `json:"kept_reason,omitempty"`
+	Disagreement *clidoc.UnitDisagreement `json:"disagreement,omitempty"`
+}
+
+// retireRefusal is a refusal of retire's own, whose line is the whole text a
+// person reads. Its document's detail is the line without the leading
+// "niwa: ".
+type retireRefusal struct {
+	reason string
+	text   string
+}
+
+func (e *retireRefusal) Error() string         { return e.text }
+func (e *retireRefusal) RefusalReason() string { return e.reason }
+func (e *retireRefusal) RefusalDetail() string { return strings.TrimPrefix(e.text, "niwa: ") }
+
+// retireRefuse is a retire refusal with reason, its line formatted.
+func retireRefuse(reason, format string, args ...any) error {
+	return &retireRefusal{reason: reason, text: "niwa: " + fmt.Sprintf(format, args...)}
+}
+
+func runRetire(cmd *cobra.Command, args []string) error {
+	jsonOut, _ := cmd.Flags().GetBool(retireJSONFlag)
+	wsValue, _ := cmd.Flags().GetString(retireWorkspaceFlag)
+	wsSet := cmd.Flags().Changed(retireWorkspaceFlag)
+	override, _ := cmd.Flags().GetBool(retireOverrideFlag)
+	out := cmd.OutOrStdout()
+
+	request := map[string]string{}
+	if len(args) > 0 {
+		request["target"] = args[0]
+	}
+	if wsSet {
+		request["workspace"] = wsValue
+	}
+	if override {
+		request["override_not_over"] = "true"
+	}
+
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	err := retireCommand(ctx, out, jsonOut, args, wsSet, wsValue, override)
+	return emitRefusalIfJSON(jsonOut, out, verbRetire, request, err)
+}
+
+// retireCommand checks the command line, finds the workspace root and the
+// session the target names, retires its instance and prints the result.
+// Every error it returns is the refusal runRetire reports.
+func retireCommand(ctx context.Context, out io.Writer, jsonOut bool, args []string, wsSet bool, wsValue string, override bool) error {
+	switch {
+	case len(args) == 0:
+		return &usageRefusal{err: usageError("niwa: error: %s needs a target", verbRetire)}
+	case len(args) > 1:
+		return &usageRefusal{err: usageError("niwa: error: %s takes one target, got %d arguments", verbRetire, len(args))}
+	}
+	target := args[0]
+	if target == "" || strings.HasPrefix(target, "-") {
+		_, err := resolveSessionTarget("", verbRetire, target)
+		return err
+	}
+	if wsSet && wsValue == "" {
+		return &usageRefusal{err: usageError("niwa: error: --%s needs a workspace root or name", retireWorkspaceFlag)}
+	}
+
+	root, err := sessionWorkspaceRoot(verbRetire, retireWorkspaceFlag, wsSet, wsValue)
+	if err != nil {
+		return err
+	}
+	if inside, why := insideInstance(ctx, root); inside {
+		return retireRefuse(clidoc.ReasonInsideInstance, "cannot retire from inside an instance; run it from a shell outside the workspace's instances (%s)", why)
+	}
+	c, err := resolveSessionTarget(root, verbRetire, target)
+	if err != nil {
+		return err
+	}
+	res, err := retireSession(ctx, c, target, wsSet, override)
+	if err != nil {
+		return err
+	}
+
+	name := c.InstanceName
+	if jsonOut {
+		return clidoc.Encode(out, retireDocument(sessionIdentity(c), res, time.Now()))
+	}
+	for _, l := range retireLines(name, res) {
+		fmt.Fprintln(out, l)
+	}
+	return nil
+}
+
+// retireSession retires the instance of c, which target named. The record
+// checks and the look at the instance on disk run first. Under the
+// instance's lock it then reads the unit's liveness and its last over
+// answer, asks for a confirmation when an override needs one, writes the
+// mark and takes the unit through the pass's acting path for one unit.
+func retireSession(ctx context.Context, c sessionCandidate, target string, wsSet, override bool) (retireResult, error) {
+	refuse := func(state, format string, args ...any) (retireResult, error) {
+		return retireResult{}, workerRefuse(verbRetire, target, state, format, args...)
+	}
+	if !workspace.ValidSessionID(c.SessionID) {
+		return refuse(retaskInvalidRecord, "the session's session id isn't one niwa passes to a command")
+	}
+	if c.InstancePath == "" || !filepath.IsAbs(c.InstancePath) {
+		return refuse(retaskInvalidRecord, "the session's instance name isn't a single path element, so niwa derives no instance path from it")
+	}
+	name := c.InstanceName
+	root := c.WorkspaceRoot
+
+	mappings, err := workspace.ListSessionMappings(root)
+	if err != nil {
+		return refuse(retaskStateUnknown, "the workspace's session records can't be read: %v", err)
+	}
+	onInstance := mappingsByInstance(mappings)[filepath.Clean(c.InstancePath)]
+	m, ok := firstEphemeral(onInstance)
+	if !ok {
+		return refuse(clidoc.ReasonNotDispatched, "no dispatched session is mapped to instance %s; retire removes only an instance niwa made for a session", name)
+	}
+	onDisk, why := cleanupInstanceOnDisk(c.InstancePath)
+	if why != "" {
+		return refuse(retaskStateUnknown, "%s", why)
+	}
+	if !onDisk {
+		return refuse(retaskInstanceGone, "instance %s is gone", name)
+	}
+
+	release, err := takeInstanceLock(c.InstancePath, verbRetire)
+	if err != nil {
+		return refuse(retaskConcurrency, "%s; try again once it is done; no mark was written", instanceLockReason(err))
+	}
+	defer release()
+
+	jobsDir, err := oneUnitJobsRoot()
+	if err != nil {
+		return refuse(retaskStateUnknown, "the jobs root can't be resolved: %v; no mark was written", err)
+	}
+	t := reapTarget{SessionID: m.SessionID, InstancePath: c.InstancePath, Agent: m.Agent, Mapping: m}
+	switch live, reason := stoppedLiveness(root, t, jobsDir, time.Now()); live {
+	case removal.LivenessLive:
+		if reason == "its session started working again" {
+			reason = "its session is working"
+		}
+		stopHint := "niwa stop " + m.SessionID
+		if wsSet {
+			stopHint = "niwa stop --" + stopWorkspaceFlag + " " + shellToken(root) + " " + m.SessionID
+		}
+		return retireResult{}, retireRefuse(cleanupSessionRunning, "cannot retire %s: %s; stop it first with %s", name, reason, stopHint)
+	case removal.LivenessUnreadable:
+		return refuse(retaskStateUnknown, "niwa can't tell whether instance %s's session is stopped: %s; no mark was written", name, removal.ScrubEvidence(reason, unitEvidenceMax))
+	}
+
+	home := userHomeDir()
+	ledger := removal.NewLedgerStore(home, root)
+	if u := removal.ReadUnit(ledger, c.InstancePath); u.Kind == removal.UnitValid && u.Record.Answer == removal.UnitAnswerNotOver {
+		said := ""
+		if r := removal.ScrubEvidence(u.Record.Reason, unitReasonMax); r != "" {
+			said = " (" + r + ")"
+		}
+		if !override {
+			return retireResult{}, retireRefuse(clidoc.ReasonNotOver, "cannot retire %s: its over command answered not over%s; pass --%s to retire it anyway", name, said, retireOverrideFlag)
+		}
+		show := fmt.Sprintf("niwa: the over command answered not over for %s%s", name, said)
+		switch err := confirmOnTerminal(show, "retire "+name+" although its over command answered not over"); {
+		case errors.Is(err, errNoTerminal):
+			return retireResult{}, retireRefuse(clidoc.ReasonNoTerminal, "cannot override for %s: no controlling terminal", name)
+		case errors.Is(err, errNotConfirmed):
+			return retireResult{}, retireRefuse(clidoc.ReasonNotConfirmed, "cannot retire %s: the code typed didn't match; nothing was written", name)
+		case err != nil:
+			return refuse(clidoc.ReasonFailed, "%v", err)
+		}
+	}
+
+	env := newRemovalEnv(root, home, os.Getenv("PATH"))
+	branches, err := env.ReadBranches(ctx, c.InstancePath)
+	if err != nil {
+		return refuse(clidoc.ReasonFailed, "the instance's branches can't be read, so no mark was written: %v", err)
+	}
+	ids := make([]string, 0, len(onInstance))
+	for _, om := range onInstance {
+		ids = append(ids, om.SessionID)
+	}
+	mark, err := removal.NewMark(c.InstancePath, removal.WriterRetire, buildinfo.Version(), validSessionIDs(ids), branches, time.Now())
+	if err != nil {
+		return refuse(clidoc.ReasonFailed, "the mark can't be built: %v", err)
+	}
+	if err := removal.WriteMark(ledger, c.InstancePath, mark); err != nil {
+		return refuse(clidoc.ReasonFailed, "the mark can't be written: %v", err)
+	}
+
+	res, err := reapOneUnit(ctx, root, c.InstancePath, removeStepRetire, true)
+	if err != nil {
+		return refuse(clidoc.ReasonFailed, "instance %s is marked, but its removal couldn't run: %v; the next reap pass carries on from the mark", name, err)
+	}
+	return res, nil
+}
+
+// retireKeeps is every check that kept the unit, in rule order, capped and
+// scrubbed the way the unit record stores them.
+func retireKeeps(o unitOutcome) []removal.UnitKeep {
+	keeps := []removal.UnitKeep{}
+	for i, c := range o.Checks {
+		if i == unitKeepsMax {
+			break
+		}
+		k := removal.UnitKeepOf(c)
+		k.Evidence = removal.ScrubEvidence(k.Evidence, unitEvidenceMax)
+		if len(k.Paths) > unitKeepPathsMax {
+			k.Paths = k.Paths[:unitKeepPathsMax]
+		}
+		for j, p := range k.Paths {
+			k.Paths[j] = removal.ScrubEvidence(p, unitEvidenceMax)
+		}
+		keeps = append(keeps, k)
+	}
+	return keeps
+}
+
+// retireKeptReason is the acting step's refusal that kept a unit the rule
+// let go, or why the pass didn't finish with it; empty when a check or a
+// disagreement kept it.
+func retireKeptReason(o unitOutcome) string {
+	if o.Disagreement != nil || len(o.Checks) > 0 {
+		return ""
+	}
+	if o.Reason != "" {
+		return removal.ScrubEvidence(o.Reason, unitEvidenceMax)
+	}
+	return "the removal didn't reach the unit; the next reap pass carries on from the mark"
+}
+
+// retireDocument is the niwa.retire/v1 document for res, with each keep's
+// due worked out at now.
+func retireDocument(s clidoc.Session, res retireResult, now time.Time) retireDoc {
+	doc := retireDoc{Schema: clidoc.KindRetire, Session: s, Removed: res.Removed, KeptBy: []clidoc.UnitKeep{}}
+	if res.Removed {
+		return doc
+	}
+	o := res.Outcome
+	for _, k := range retireKeeps(o) {
+		doc.KeptBy = append(doc.KeptBy, clidoc.UnitKeep{
+			Check:    string(k.Check),
+			Paths:    k.Paths,
+			Evidence: k.Evidence,
+			Review:   docTime(k.Review),
+			Due:      k.Due(now),
+		})
+	}
+	if g := scrubDisagreement(o.Disagreement); g != nil {
+		doc.Disagreement = &clidoc.UnitDisagreement{Step: g.Step, Message: g.Message}
+		if !g.At.IsZero() {
+			doc.Disagreement.At = g.At.UTC().Format(time.RFC3339)
+		}
+	}
+	doc.KeptReason = retireKeptReason(o)
+	return doc
+}
+
+// retireLines is what retire prints for res: one line when it removed the
+// instance, and for a kept one the line naming what kept it, then one line
+// for each further check that kept it.
+func retireLines(name string, res retireResult) []string {
+	if res.Removed {
+		return []string{fmt.Sprintf("niwa: retired %s and removed it", name)}
+	}
+	o := res.Outcome
+	if g := scrubDisagreement(o.Disagreement); g != nil {
+		return []string{fmt.Sprintf("niwa: retired %s; kept by a disagreement: %s refused: %s", name, g.Step, g.Message)}
+	}
+	if keeps := retireKeeps(o); len(keeps) > 0 {
+		detail := func(k removal.UnitKeep) string {
+			if len(k.Paths) > 0 {
+				return strings.Join(k.Paths, ", ")
+			}
+			return k.Evidence
+		}
+		lines := []string{fmt.Sprintf("niwa: retired %s; kept by %s: %s", name, removal.ScrubEvidence(string(keeps[0].Check), 40), detail(keeps[0]))}
+		for _, k := range keeps[1:] {
+			lines = append(lines, fmt.Sprintf("niwa: also kept by %s: %s", removal.ScrubEvidence(string(k.Check), 40), detail(k)))
+		}
+		return lines
+	}
+	return []string{fmt.Sprintf("niwa: retired %s; kept: %s", name, retireKeptReason(o))}
+}

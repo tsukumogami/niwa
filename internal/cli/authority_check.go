@@ -14,7 +14,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/lineage"
-	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -274,48 +273,11 @@ func bindBeforeMapping(sessionID string, found workspace.FoundInstance, points [
 //
 // The dispatch is the mapping's, and bindToRecord still requires the
 // instance's record to name it. A bare session id with no record behind it
-// ties to nothing. Any read that fails ties to nothing.
+// ties to nothing. Any read that fails ties to nothing. The tie is
+// resumedTie's, which retask and resume follow too.
 func resumedDispatch(sessionID string, found workspace.FoundInstance) (string, bool) {
-	original := ""
-	for _, ag := range agent.All() {
-		spec, ok := dispatchLaunchSpec(ag)
-		if !ok {
-			continue
-		}
-		r := spec.Records
-		if len(r.ResumeIDPath) == 0 || r.FileName == "" {
-			continue
-		}
-		root := callerRecordsRoot(r)
-		if root == "" {
-			continue
-		}
-		dirs, err := descend(root, r.Depth)
-		if err != nil {
-			return "", false
-		}
-		for _, dir := range dirs {
-			doc, ok := readSessionRecordDoc(dir, r)
-			if !ok || stringAt(doc, r.ResumeIDPath) != sessionID {
-				continue
-			}
-			if original != "" {
-				return "", false
-			}
-			id := stringAt(doc, r.IDPath)
-			cwd := stringAt(doc, r.CwdPath)
-			if id == sessionID || !workspace.ValidSessionID(id) || cwd == "" || !filepath.IsAbs(cwd) ||
-				!removal.PathWithin(normalizePath(cwd), found.Instance) {
-				return "", false
-			}
-			original = id
-		}
-	}
-	if original == "" {
-		return "", false
-	}
-	m, err := authorityReadSessionMapping(found.WorkspaceRoot, original)
-	if err != nil || m.Origin != workspace.MappingOriginDispatch || !mappingNamesInstance(m, found.Instance) {
+	_, m, ok := resumedTie(sessionID, found.Instance, found.WorkspaceRoot)
+	if !ok {
 		return "", false
 	}
 	return m.DispatchID, true

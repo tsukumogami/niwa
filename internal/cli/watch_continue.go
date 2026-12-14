@@ -36,6 +36,12 @@ const (
 	watchDeferSettingsDigest = "settings-digest"
 	watchDeferMissingDigest  = "missing-digest"
 	watchDeferMarkerWrite    = "marker-write"
+	// The PR's new head didn't advance from the dispatched one: it was
+	// rewound behind it, or force-pushed or rebased off it.
+	watchDeferStaleHead = "stale-head"
+	// The compare that would show the new head advanced from the dispatched
+	// one failed, so the pass can't tell.
+	watchDeferUnconfirmedHead = "unconfirmed-head"
 )
 
 // watchDeferError is a refusal by one of watch's continuation hooks. It is not
@@ -100,11 +106,14 @@ type watchContinuation struct {
 	pr          github.PRRef
 	// rec is the staged record as the sweep read it, until the marker write
 	// replaces it with what is on disk.
-	rec     watch.StagedRecord
-	inst    string // rec.InstancePath, cleaned
-	head    github.PullHead
-	sandbox bool
-	stderr  io.Writer
+	rec  watch.StagedRecord
+	inst string // rec.InstancePath, cleaned
+	head github.PullHead
+	// prContext is the PR's metadata and diff at head, fetched before the
+	// stop and written into the instance in preWake.
+	prContext watch.PRContext
+	sandbox   bool
+	stderr    io.Writer
 
 	ask       bool  // the write posture the gate resolved
 	marked    bool  // the pending marker is on disk
@@ -154,10 +163,39 @@ func continueReview(cmd *cobra.Command, root, _, token string, client *github.AP
 	if err != nil {
 		return err
 	}
+	// Only a head that advanced from the one the session was dispatched at
+	// continues the session. A head rewound behind it or moved off it by a
+	// force-push or rebase leaves the review drafted against history that no
+	// longer leads to the head: nothing is stopped or woken, and the record
+	// stays at its dispatched head, so the pass's freshness check keeps
+	// reporting it stale until its session is gone and a later pass stages a
+	// fresh review. A compare that fails defers too, and a later pass asks
+	// again. The check reads the same head the wake would use.
+	if head.SHA != rec.DispatchedSHA {
+		ancestry, err := client.CompareCommits(ctx, pr.Owner, pr.Repo, rec.DispatchedSHA, head.SHA)
+		switch {
+		case err != nil || ancestry == github.AncestryUnknown:
+			fmt.Fprintf(cmd.OutOrStdout(), "niwa watch: deferring continuation of %s/%s#%d: %s: couldn't confirm that the new head %s advanced from the reviewed head %s; a later pass checks again\n",
+				pr.Owner, pr.Repo, pr.Number, watchDeferUnconfirmedHead, shortSHA(head.SHA), shortSHA(rec.DispatchedSHA))
+			return nil
+		case ancestry != github.AncestryAncestor:
+			fmt.Fprintf(cmd.OutOrStdout(), "niwa watch: deferring continuation of %s/%s#%d: %s: the new head %s didn't advance from the reviewed head %s, so the review session isn't continued there\n",
+				pr.Owner, pr.Repo, pr.Number, watchDeferStaleHead, shortSHA(head.SHA), shortSHA(rec.DispatchedSHA))
+			return nil
+		}
+	}
+	// The PR's refreshed metadata and diff are read before anything is
+	// stopped, so a GitHub failure is a plain pass error that leaves the
+	// session running; they're written into the instance after the stop
+	// settles (preWake).
+	prContext, err := fetchPRContextFunc(ctx, client, pr, head.SHA)
+	if err != nil {
+		return err
+	}
 
 	wc := &watchContinuation{
 		root: root, token: token, pr: pr, rec: rec, inst: inst, head: head,
-		sandbox: plan.sandbox, stderr: cmd.ErrOrStderr(),
+		prContext: prContext, sandbox: plan.sandbox, stderr: cmd.ErrOrStderr(),
 	}
 	_, unset := loadDispatchEnvLists(root)
 	staged := rec
@@ -169,10 +207,12 @@ func continueReview(cmd *cobra.Command, root, _, token string, client *github.AP
 		Root:         root,
 		Spec:         claudeLaunchSpec(),
 		Unset:        unset,
+		// A continuation is withheld the credentials its stage was.
+		WithholdCredentials: true,
 	}
 	res, err := retaskCore(ctx, v, retaskCaller{
 		Kind:       retaskCallerWatch,
-		Prompt:     watch.BuildResumePrompt(watch.DefaultCloneRelDir, watch.DefaultDraftRelPath),
+		Prompt:     watch.BuildResumePrompt(watch.DefaultCloneRelDir, watch.DefaultContextRelDir, watch.DefaultDraftRelPath),
 		Target:     wc.prName(),
 		PreStop:    wc.preStop,
 		PreWake:    wc.preWake,
@@ -269,7 +309,10 @@ func shortSHA(sha string) string {
 }
 
 // preStop runs under the lock, after the core classified the session and
-// before it stops anything. Every refusal is a *watchDeferError.
+// before it stops anything. It holds every check that can refuse the wake
+// without writing: the staged record, liveness, the saved options and the
+// instance's settings (reviewWakePrecheck). Every refusal is a
+// *watchDeferError.
 func (wc *watchContinuation) preStop(_ context.Context, _ workerSnapshot) error {
 	// The core re-reads only a CLI caller's records, so the staged record is
 	// read again here, under the lock: another pass may have continued,
@@ -305,7 +348,9 @@ func (wc *watchContinuation) preStop(_ context.Context, _ workerSnapshot) error 
 	if err := watch.CheckReviewSavedOptions(opts, wc.sandbox); err != nil {
 		return watchDefer(watchDeferSavedOptions, "%s", savedOptionsReason(err))
 	}
-	return nil
+	// The gate's read-only checks, before the stop: a wake the instance
+	// already refuses costs the session nothing and leaves the clone alone.
+	return reviewWakePrecheck(wc.inst, wc.rec)
 }
 
 // savedOptionsReason is a saved-options refusal as a defer line prints it.
@@ -337,6 +382,12 @@ func (wc *watchContinuation) preWake(ctx context.Context, snap workerSnapshot) e
 	}
 	if err := fetchPRHeadFunc(ctx, cloneURL, wc.head.SHA, filepath.Join(wc.inst, watch.DefaultCloneRelDir), wc.token); err != nil {
 		return fmt.Errorf("fetching PR head: %w", err)
+	}
+	// The refreshed context replaces pr-context/ the same way, without
+	// following anything the session left there; a failure is a plain
+	// error like the head fetch's.
+	if err := watch.WritePRContext(wc.inst, wc.prContext); err != nil {
+		return err
 	}
 
 	ask, post, err := runReviewWakeGate(wc.stderr, wc.inst, wc.rec, wc.sandbox, snap.Options, pre)
@@ -425,8 +476,9 @@ func snapshotReviewSettings(inst string) reviewSettingsSnapshot {
 // runReviewWakeGate is the containment gate a review session passes before
 // every wake, in this order: resolve the write posture; refuse when the
 // instance no longer matches pre at any path; re-apply the file layer
-// (watch.ApplyReviewSettings) and verify it from disk; refuse when
-// .claude/settings.local.json or .mcp.json exists; compare the recorded
+// (watch.ApplyReviewSettings) and verify it from disk; refuse an .mcp.json,
+// and a .claude/settings.local.json other than the one the stage recorded
+// (checkReviewSettingsFiles); compare the recorded
 // settings digest with pre, the instance as it stood before the re-apply; and
 // check the saved option argv opts. It returns the write posture and the
 // digest after the re-apply, which the caller records with the pending marker,
@@ -469,34 +521,18 @@ func runReviewWakeGate(stderr io.Writer, inst string, rec watch.StagedRecord, sa
 		return false, "", watchDefer(watchDeferReviewSettings,
 			"the review settings in .claude/settings.json don't verify after re-applying them")
 	}
-
-	// Claude Code loads these from the session's working directory, and
-	// neither is ever part of a review: their presence means something wrote
-	// into the instance.
-	for _, rel := range []string{".claude/settings.local.json", ".mcp.json"} {
-		if _, err := os.Lstat(filepath.Join(inst, filepath.FromSlash(rel))); err == nil {
-			return false, "", watchDefer(watchDeferSettingsFile, "%s exists in the review instance, and the session would load it", rel)
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return false, "", watchDefer(watchDeferSettingsFile, "%s in the review instance can't be checked", rel)
-		}
+	// The stage removed every secret-named settings entry in the instance; one
+	// back since then refuses the wake rather than reach the session. The
+	// refusal names files and variables, never a value.
+	if err := watch.CheckReviewSecrets(inst); err != nil {
+		return false, "", watchDefer(watchDeferReviewSettings, "%s", err.Error())
 	}
 
-	// A record without a digest is never woken: there is nothing to compare
-	// the instance against, so the comparison is refused, not skipped.
-	if rec.SettingsDigest == "" {
-		return false, "", watchDefer(watchDeferMissingDigest,
-			"the staged record holds no settings digest, so the review instance can't be checked; dismiss the review session with claude rm %s and a later pass stages a fresh review", rec.ShortID)
+	if err := checkReviewSettingsFiles(inst, rec.SettingsDigest, pre); err != nil {
+		return false, "", err
 	}
-	if pre.err != nil {
-		return false, "", watchDefer(watchDeferSettingsDigest, "the review instance's settings digest can't be taken")
-	}
-	changed, err := watch.ReviewSettingsDigestChanges(rec.SettingsDigest, pre.digest)
-	if err != nil {
-		return false, "", watchDefer(watchDeferSettingsDigest,
-			"the staged record's settings digest can't be read; dismiss the review session with claude rm %s and a later pass stages a fresh review", rec.ShortID)
-	}
-	if len(changed) > 0 {
-		return false, "", watchDefer(watchDeferSettingsDigest, "%s", digestRefusalText(changed, rec.ShortID))
+	if err := checkStagedDigest(rec, pre); err != nil {
+		return false, "", err
 	}
 
 	if err := watch.CheckReviewSavedOptions(opts, sandbox); err != nil {
@@ -521,6 +557,113 @@ func runReviewWakeGate(stderr io.Writer, inst string, rec watch.StagedRecord, sa
 		return false, "", watchDefer(watchDeferSettingsDigest, "%s", digestWindowRefusalText(window, rec.ShortID))
 	}
 	return ask, post, nil
+}
+
+// reviewLocalSettingsRel and reviewMCPConfigRel are the two files Claude Code
+// loads from the session's working directory beside .claude/settings.json.
+const (
+	reviewLocalSettingsRel = ".claude/settings.local.json"
+	reviewMCPConfigRel     = ".mcp.json"
+)
+
+// checkReviewSettingsFiles refuses the wake over .claude/settings.local.json
+// or .mcp.json in the review instance. cur is the instance's digest as the
+// caller took it; recorded is the staged record's.
+//
+// .mcp.json is never part of a review, so it refuses on existence: niwa
+// writes none into a review instance, even for a workspace that declares
+// [mcp.servers] (the apply generates no MCP servers there), so any .mcp.json
+// in one is a file something else wrote.
+//
+// .claude/settings.local.json is niwa's own when the instance was
+// provisioned with plugins to pre-warm: `claude plugin install --scope
+// local` writes the plugins' enablement there, before the stage takes its
+// digest and before the session starts. So the file passes only when it is
+// a regular file now, the recorded digest holds it as a regular file, and
+// cur holds the same entry: the bytes the stage recorded, which only niwa
+// had written. A file the stage didn't record, one changed since, or one
+// replaced by a link refuses, as does a digest that's missing or can't be
+// read, since then there is nothing to tell niwa's file from another.
+//
+// Every refusal is a *watchDeferError that names the file and never its
+// content.
+func checkReviewSettingsFiles(inst, recorded string, cur reviewSettingsSnapshot) error {
+	if _, err := os.Lstat(filepath.Join(inst, reviewMCPConfigRel)); err == nil {
+		return watchDefer(watchDeferSettingsFile, "%s exists in the review instance, and the session would load it", reviewMCPConfigRel)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return watchDefer(watchDeferSettingsFile, "%s in the review instance can't be checked", reviewMCPConfigRel)
+	}
+
+	fi, err := os.Lstat(filepath.Join(inst, filepath.FromSlash(reviewLocalSettingsRel)))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return watchDefer(watchDeferSettingsFile, "%s in the review instance can't be checked", reviewLocalSettingsRel)
+	}
+	if fi.Mode().IsRegular() && recorded != "" && cur.err == nil {
+		if same, err := watch.ReviewSettingsDigestKeepsFile(recorded, cur.digest, reviewLocalSettingsRel); err == nil && same {
+			return nil
+		}
+	}
+	return watchDefer(watchDeferSettingsFile,
+		"%s exists in the review instance and isn't the file niwa wrote when it staged the review, and the session would load it", reviewLocalSettingsRel)
+}
+
+// checkStagedDigest refuses the wake when the staged record holds no
+// settings digest, when cur couldn't be taken, or when the two differ at any
+// path. A record without a digest is never woken: there is nothing to
+// compare the instance against, so the comparison is refused, not skipped.
+func checkStagedDigest(rec watch.StagedRecord, cur reviewSettingsSnapshot) error {
+	if rec.SettingsDigest == "" {
+		return watchDefer(watchDeferMissingDigest,
+			"the staged record holds no settings digest, so the review instance can't be checked; dismiss the review session with claude rm %s and a later pass stages a fresh review", rec.ShortID)
+	}
+	if cur.err != nil {
+		return watchDefer(watchDeferSettingsDigest, "the review instance's settings digest can't be taken")
+	}
+	changed, err := watch.ReviewSettingsDigestChanges(rec.SettingsDigest, cur.digest)
+	if err != nil {
+		return watchDefer(watchDeferSettingsDigest,
+			"the staged record's settings digest can't be read; dismiss the review session with claude rm %s and a later pass stages a fresh review", rec.ShortID)
+	}
+	if len(changed) > 0 {
+		return watchDefer(watchDeferSettingsDigest, "%s", digestRefusalText(changed, rec.ShortID))
+	}
+	return nil
+}
+
+// reviewWakePrecheck runs, before anything is stopped or fetched, every
+// check of the wake gate that only reads the instance: the settings sources
+// the re-apply would refuse, .claude/settings.local.json and .mcp.json, and
+// the staged digest, and the secrets check over every settings file in the
+// instance. Each refuses in the state the gate would give the same
+// instance, so a review that can't be woken keeps its running session and
+// its clone at the old head. The gate runs them all again after the stop,
+// since a process can still write into the instance in between; it alone
+// re-applies the settings and verifies them, which writes.
+//
+// The secrets check comes last. In the gate the re-apply drops an env entry
+// off the allowlist from the root's .claude/settings.json before that check
+// runs, so the gate refuses such an edit in the digest comparison; running
+// the digest first here gives the same state. A repository's settings file
+// is outside the digest, and both refuse an entry there as review-settings.
+func reviewWakePrecheck(inst string, rec watch.StagedRecord) error {
+	if err := watch.CheckReviewSettingsSources(inst); err != nil {
+		return watchDefer(watchDeferReviewSettings,
+			"the review settings in .claude/settings.json couldn't be re-applied; a settings file that doesn't parse, or one that sets disableAllHooks, refuses the wake")
+	}
+	cur := snapshotReviewSettings(inst)
+	if err := checkReviewSettingsFiles(inst, rec.SettingsDigest, cur); err != nil {
+		return err
+	}
+	if err := checkStagedDigest(rec, cur); err != nil {
+		return err
+	}
+	if err := watch.CheckReviewSecrets(inst); err != nil {
+		return watchDefer(watchDeferReviewSettings, "%s", err.Error())
+	}
+	return nil
 }
 
 // digestMaxNamed caps how many changed paths a digest refusal names.

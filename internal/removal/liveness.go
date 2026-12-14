@@ -300,6 +300,57 @@ func InstanceHasLiveJob(jobsDir, instancePath string) bool {
 	return false
 }
 
+// InstanceHasJobBesides reports whether a Claude Code job rooted inside
+// instancePath belongs to a session other than the stopped ones named, and
+// gives the reason when one does. It is InstanceHasLiveJob for a unit whose
+// own stopped sessions keep their job entries: their jobs are expected, and
+// any other job there is a worker still rooted in the instance. A job entry
+// that records no session id is matched to a named session by its
+// directory's name, the leading slice of the id Claude Code names it by.
+//
+// An empty jobsDir or instancePath, or a jobs tree that can't be read, finds
+// none, as InstanceHasLiveJob does; the caller has read each named session's
+// own entry already.
+func InstanceHasJobBesides(jobsDir, instancePath string, stopped []string) bool {
+	if jobsDir == "" || instancePath == "" {
+		return false
+	}
+	instance := filepath.Clean(instancePath)
+	entries, err := os.ReadDir(jobsDir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		js, ok := jobstate.Decode(filepath.Join(jobsDir, e.Name(), "state.json"))
+		if !ok || js.Cwd == "" || !PathWithin(filepath.Clean(js.Cwd), instance) {
+			continue
+		}
+		if !jobOfAny(e.Name(), js.SessionID, stopped) {
+			return true
+		}
+	}
+	return false
+}
+
+// jobOfAny reports whether the job entry in directory dir, recording
+// session id recorded (possibly empty), is the job of one of ids.
+func jobOfAny(dir, recorded string, ids []string) bool {
+	for _, id := range ids {
+		switch {
+		case recorded != "":
+			if recorded == id {
+				return true
+			}
+		case dir != "" && strings.HasPrefix(id, dir):
+			return true
+		}
+	}
+	return false
+}
+
 // NewProcessEnv is an Env that can take a process listing and nothing else:
 // the filtered PATH and lsof resolved as NewEnv resolves them, with no git, no
 // scratch directory and no credential read. The session watcher takes its

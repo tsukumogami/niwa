@@ -878,6 +878,48 @@ The reap this list protects is one niwa runs with the person's environment,
 and that environment is outside the agent's reach only while the shell
 startup files and niwa's binary are denied too.
 
+## `niwa retire`
+
+```bash
+niwa retire [--workspace <root-or-name>] [--override-not-over] [--json] <target>
+```
+
+`retire` is the person's way to say a stopped dispatched session's work is
+done without waiting for a reap pass to ask the over command. The target names
+the session the way `niwa stop` takes it: instance name, instance path,
+session id, session name, short id or dispatch id.
+
+It runs from a shell outside the workspace's instances. It refuses from a
+working directory inside one, with `NIWA_DISPATCH_ID` or `NIWA_REAP_KEY` set,
+and from under a process whose working directory is inside one, so a session
+can't retire the instance it runs in. When the process listing can't be read,
+retire skips the check of the processes it runs under, and the environment and
+working-directory checks still apply. It refuses an instance no dispatched
+session is mapped to, and a session that is still working; stop it first with
+`niwa stop`.
+
+Under the instance's lock, taken without waiting, retire writes the unit's
+mark (writer `retire`) and takes that one unit through the steps a reap pass
+takes a marked unit: the removal rule, the launch-record check, the pre-removal
+command asked with step `retire`, the session vet and the removal. It passes no
+force flag and stops no process. Then it prints one of:
+
+- `niwa: retired <name> and removed it`
+- `niwa: retired <name>; kept by <check>: <paths>`, or the check's evidence when
+  it names no paths, with an `also kept by` line for each further check
+- `niwa: retired <name>; kept by a disagreement: <step> refused: <message>`
+
+A kept unit keeps its mark, and the next `niwa reap` carries on from it. A lock
+another niwa command holds refuses and writes no mark; try again once it's
+done.
+
+When the over command's last answer for the unit was not over, retire refuses
+unless `--override-not-over` is given. With it, retire shows the answer on the
+controlling terminal and asks for a code it prints there; nothing else gives
+that answer, and with no terminal it refuses. `--json` prints a
+`niwa.retire/v1` document, and a refusal a `niwa.refusal/v1` one, as
+[program-results.md](program-results.md) describes.
+
 ## The reap key and the on-reap command
 
 A workspace can ask niwa to run a command each time it removes a session, so
@@ -1134,7 +1176,10 @@ matched, exactly and never by prefix, against six identifiers in this order,
 and the first that matches anything decides: the instance name, the full
 instance path (an absolute path whose parent is the workspace root), the
 session id, the session name, the short id (the handle `niwa dispatch`
-printed and recorded in the session mapping) and the dispatch id.
+printed and recorded in the session mapping) and the dispatch id. A worker
+Claude Code resumed under a new session id is matched by that id too, and its
+row under that id counts as the worker's, through the same job-record tie
+[`niwa retask`](#niwa-retask) follows.
 
 Resume owns a worker whose job entry Claude Code no longer lists, or whose
 instance is gone. A worker whose instance is there and whose job entry is
@@ -1160,10 +1205,21 @@ given. It prints the session id and the permission mode it launched with. If
 Claude Code reports the conversation under a new id, the mapping and the
 launch record follow it, and so do the session's state file (its mode and
 prompt ledger) and its hold, so `niwa mode set` and `niwa wait clear` work on
-the new id and nothing is left under the old one. A move that can't be made
-(a file already under the new id, a lock another writer holds, an old file
-that can't be read) only warns on standard error; the resume itself still
-succeeds. `niwa stop` leaves the state file and the hold alone.
+the new id and nothing is left under the old one. The state file moves first,
+and a move that can't be made (a file already under the new id, a lock
+another writer holds, an old file that can't be read or removed) fails the
+resume. A move that wrote the new file but couldn't remove the old one removes
+the new file again. A mapping that can't be written under the new id after
+the move fails the resume too, and moves the state back. Either way resume
+stops and removes the job it just launched (once the listing confirms the
+captured short id is that job's), puts the mapping back, leaves the launch
+record under the recorded id and exits non-zero, so the session can be
+resumed again; a refusal names whatever it couldn't put back. A hold that
+can't move only warns. A resume with a prompt also
+sets `NIWA_RESUMED_FROM` to the recorded id, so the session can read the
+resume's ledger entry before the move; the session-state section of the
+program results guide has the read order. `niwa stop` leaves the state file
+and the hold alone.
 
 The permission mode is never more permissive than current policy. Resume
 works out the mode a new dispatch into the instance would get with no flag
@@ -1225,6 +1281,37 @@ the instance name, the full instance path, the session id, the session name,
 the short id and the dispatch id, never by prefix; a target that matches more
 than one record refuses and lists them. A prompt that begins with a dash goes
 after `--`: `niwa retask <target> -- "--a prompt"`.
+
+Claude Code can resume a worker's background job under a new session id. Its
+job record then keeps the id the job started under in `sessionId` and names
+the new one in `resumeSessionId`, while the listing, the transcript and the
+session itself use the new id, and niwa's launch record and session mapping
+still name the first. Retask follows that tie the way
+[`niwa authority check`](authority-grants.md) binds a resumed session: exactly
+one record under `~/.claude/jobs` (the home the user database names) has the
+recorded id as its `sessionId` and a different `resumeSessionId`, exactly one
+record names that id as its `resumeSessionId`, its working directory is in the
+instance, and the recorded id's session mapping was written by dispatch and
+names the instance. Each record must be a regular file you own, opened without
+following a symlink, in a real directory, and no larger than 1 MiB. When all of
+that holds, the new id is a target too (it is tried only when none of the six
+identifiers matches), and retask reads the worker's row, transcript and hold
+under the new id, wakes it with `--resume <new id>`, and appends the wake's
+ledger entry and refreshes the activity checkpoint under the new id. A hold
+under either id refuses, each on its own. The job state, the launch record,
+the mapping and retask's own stop note stay under the first id. When any part
+of the tie fails, retask acts on the recorded id alone, as it did before, so
+the new id is `unknown-target` and a worker listed under it is refused
+`state-unknown`. The tie is read again under the instance's lock, and a change
+refuses `invalid-record`.
+
+This adds one refusal. Suppose a record for the recorded id names a
+different `resumeSessionId` and ties back (a leftover from an earlier resume,
+say), while Claude Code still lists the worker under the recorded id. Retask
+now refuses it `state-unknown` instead of retasking it, because the record and
+the listing disagree on which id the session runs under, and retask doesn't
+guess. A review `niwa watch` continues never follows the tie, and continues as
+before.
 
 Retask owns a worker whose instance is there and whose job entry Claude Code
 still lists, whether its process is live and idle or stopped. A stopped

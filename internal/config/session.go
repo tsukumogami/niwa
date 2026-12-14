@@ -40,11 +40,12 @@ type SessionConfig struct {
 	Env     SessionEnvConfig     `toml:"env,omitempty"`
 	Posture SessionPostureConfig `toml:"posture,omitempty"`
 
-	// DispatchEnv, OnReap, BeforeRemove and Removal are read when niwa
-	// launches or removes a session, never at apply. See their types.
+	// DispatchEnv, OnReap, BeforeRemove, Over and Removal are read when
+	// niwa launches or removes a session, never at apply. See their types.
 	DispatchEnv  SessionDispatchEnvConfig  `toml:"dispatch_env,omitempty"`
 	OnReap       SessionOnReapConfig       `toml:"on_reap,omitempty"`
 	BeforeRemove SessionBeforeRemoveConfig `toml:"before_remove,omitempty"`
+	Over         SessionOverConfig         `toml:"over,omitempty"`
 	// Answers is [session.answers.*]: commands the observer asks about a
 	// session it would get moving. See SessionAnswersConfig.
 	Answers   SessionAnswersConfig   `toml:"answers,omitempty"`
@@ -465,6 +466,41 @@ func (s SessionBeforeRemoveConfig) TimeoutDuration() time.Duration {
 	return DefaultBeforeRemoveTimeout
 }
 
+// DefaultOverTimeout bounds one over-command run when [session.over] sets no
+// timeout.
+const DefaultOverTimeout = 20 * time.Second
+
+// SessionOverConfig is [session.over]: a command the removal pass asks
+// whether a stopped unit's work is over. Exit 0 means over, and niwa writes
+// the unit's retire mark; exit 1 means not over, with the reason on the last
+// line of standard output; anything else, a timeout or a failure to start is
+// unknown. No answer removes anything on its own: a marked unit still goes
+// through the removal rule.
+//
+// Command runs under sh -c from the workspace root with stdin empty and a
+// fixed environment: PATH, HOME, NIWA_REMOVE_PATH, NIWA_SESSION_IDS, and each
+// name in Env that is set in niwa's environment. Timeout bounds one run,
+// "20s" when empty. Leaving the table out turns marking off.
+type SessionOverConfig struct {
+	Command string   `toml:"command,omitempty"`
+	Timeout string   `toml:"timeout,omitempty"`
+	Env     []string `toml:"env,omitempty"`
+}
+
+// Configured reports whether a command is declared.
+func (s SessionOverConfig) Configured() bool {
+	return strings.TrimSpace(s.Command) != ""
+}
+
+// TimeoutDuration returns the per-run timeout. The load refused a value that
+// doesn't parse or isn't positive, so anything else reads as the default.
+func (s SessionOverConfig) TimeoutDuration() time.Duration {
+	if d, err := time.ParseDuration(strings.TrimSpace(s.Timeout)); err == nil && d > 0 {
+		return d
+	}
+	return DefaultOverTimeout
+}
+
 // DefaultAnswerTimeout bounds one answering run when its table sets no
 // timeout, and MaxAnswerTimeout is the most a table may set.
 const (
@@ -661,6 +697,16 @@ var LaunchSettingsEnvNames = []string{"OTEL_RESOURCE_ATTRIBUTES", ReapKeyEnv, Di
 // directory. It is a contract other programs read, so the name is fixed.
 const SessionStateDirEnv = "NIWA_SESSION_STATE_DIR"
 
+// ResumedFromEnv is the session id a session niwa resume relaunched with a
+// prompt was resumed from: the id the resume's ledger entry was written under
+// before the launch. Claude Code picks the resumed session's id at launch, so
+// until niwa resume moves the state file to that id, a reader that finds no
+// file under its own id reads the file this names. Only niwa resume sets it,
+// in the process environment of that one launch; every launch removes an
+// inherited value, so it never reaches a session from its dispatcher. It is a
+// contract other programs read, so the name is fixed.
+const ResumedFromEnv = "NIWA_RESUMED_FROM"
+
 // credentialSuffixes and credentialPrefixes are the shapes of a variable name
 // that usually holds a credential, matched against the upper-cased name.
 var (
@@ -696,17 +742,67 @@ func ValidateSessionEnvName(name string) error {
 			return fmt.Errorf("niwa sets %s itself", n)
 		}
 	}
+	if shape := credentialShape(name); shape != "" {
+		return fmt.Errorf("it looks like a credential (%s); these lists never carry credentials", shape)
+	}
+	return nil
+}
+
+// credentialShape returns which credential shape name has, as "ends _TOKEN"
+// or "starts AWS_", or "" when it has none. The upper-cased name is compared,
+// so letter case never rescues a name.
+func credentialShape(name string) string {
+	upper := strings.ToUpper(name)
 	for _, s := range credentialSuffixes {
 		if strings.HasSuffix(upper, s) {
-			return fmt.Errorf("it looks like a credential (ends %s); these lists never carry credentials", s)
+			return "ends " + s
 		}
 	}
 	for _, p := range credentialPrefixes {
 		if strings.HasPrefix(upper, p) {
-			return fmt.Errorf("it looks like a credential (starts %s); these lists never carry credentials", p)
+			return "starts " + p
 		}
 	}
-	return nil
+	return ""
+}
+
+// CredentialShapedName reports whether name has the shape of a variable that
+// usually holds a credential: it ends _KEY, _APIKEY, _SECRET, _TOKEN, _PAT,
+// _PASSWORD, _PASSWD or _CREDENTIALS, or starts AWS_, in any letter case.
+func CredentialShapedName(name string) bool {
+	return credentialShape(name) != ""
+}
+
+// ModelCredentialEnvNames are the variables Claude Code reads to reach the
+// model. A niwa watch review session keeps them: without one it has no model
+// to run on.
+var ModelCredentialEnvNames = []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"}
+
+// ReviewWithheldEnvName reports whether name is kept out of a niwa watch
+// review session's environment: a credential-shaped name that isn't one of
+// ModelCredentialEnvNames. A review reads untrusted pull request content and
+// only drafts, so it gets no credential but the model's.
+func ReviewWithheldEnvName(name string) bool {
+	return CredentialShapedName(name) && !slices.Contains(ModelCredentialEnvNames, name)
+}
+
+// ReviewInstanceEnvAllowlist names the only resolved workspace env a niwa watch
+// review instance gets: nothing from [env], [claude.env], [session.env] or a
+// host layer reaches its files unless it is named here. It is an allowlist so
+// that a key with an unexpected name fails closed. Each entry, and why:
+//
+//   - ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN: the
+//     model credentials (ModelCredentialEnvNames). A workspace that supplies
+//     the model key through its settings env would otherwise leave the review
+//     session with no model to run on.
+//
+// Nothing else is on it: a review reads the pull request clone and drafts, and
+// no step of it needs a workspace variable.
+var ReviewInstanceEnvAllowlist = ModelCredentialEnvNames
+
+// ReviewInstanceEnvAllowed reports whether name is on ReviewInstanceEnvAllowlist.
+func ReviewInstanceEnvAllowed(name string) bool {
+	return slices.Contains(ReviewInstanceEnvAllowlist, name)
 }
 
 // validateSessionDeclaration applies the load-time refusals for the
@@ -780,6 +876,12 @@ func validateSessionDeclaration(s SessionConfig) error {
 		return err
 	}
 	if err := checkTimeout("session.before_remove.timeout", s.BeforeRemove.Timeout); err != nil {
+		return err
+	}
+	if err := checkList("session.over.env", s.Over.Env); err != nil {
+		return err
+	}
+	if err := checkTimeout("session.over.timeout", s.Over.Timeout); err != nil {
 		return err
 	}
 	for _, q := range []struct {

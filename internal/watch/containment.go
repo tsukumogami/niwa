@@ -11,11 +11,13 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -161,6 +163,12 @@ func SetGuardBinPath(p string) (restore func()) {
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
+
+// WebFetchDenyRule is the permissions.deny entry a sandboxed review's instance
+// settings carry: WebFetch refused for every domain. It sits beside the
+// egress-deny hook (which keeps working under bypassPermissions, where a
+// permission rule may not) as a second layer.
+const WebFetchDenyRule = "WebFetch(domain:*)"
 
 // noEgressSandboxStanza is the no-egress OS sandbox profile merged into a
 // dispatched instance's .claude/settings.json when sandbox mode is on. An EMPTY
@@ -461,7 +469,8 @@ const postGuardCommand = `grep -qE '"command":.*gh[[:space:]]+([^"'"'"'&;|\\]*[[
 // the MCP deny (which refuses every mcp__ tool) and the MCP resource deny (which
 // refuses ListMcpResourcesTool and ReadMcpResourceTool).
 // When sandbox is true the no-egress sandbox stanza is written (fully owned, so no
-// pre-existing sandbox config can relax the posture) and the egress-deny and
+// pre-existing sandbox config can relax the posture), WebFetchDenyRule is merged
+// into permissions.deny (in both postures), and the egress-deny and
 // filesystem-guard PreToolUse hooks are added -- the two channels the OS sandbox does
 // not cage.
 //
@@ -519,18 +528,14 @@ func ApplyReviewSettings(instancePath string, sandbox, ask bool) error {
 	if err := refuseDisableAllHooks(settings); err != nil {
 		return fmt.Errorf("apply review settings: %s: %w", settingsPath, err)
 	}
-	localPath := filepath.Join(claudeDir, "settings.local.json")
-	if data, err := os.ReadFile(localPath); err == nil {
-		local := map[string]any{}
-		if err := json.Unmarshal(data, &local); err != nil {
-			return fmt.Errorf("apply review settings: parsing %s: %w", localPath, err)
-		}
-		if err := refuseDisableAllHooks(local); err != nil {
-			return fmt.Errorf("apply review settings: %s: %w", localPath, err)
-		}
-	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("apply review settings: reading %s: %w", localPath, err)
+	if err := checkLocalSettingsSource(claudeDir); err != nil {
+		return fmt.Errorf("apply review settings: %w", err)
 	}
+
+	// The session loads this file's env from the instance root, so it keeps
+	// nothing off the review allowlist (WithholdReviewSecrets removed the rest
+	// at stage; this keeps a re-apply from writing one back).
+	withholdSettingsEnv(settings)
 
 	if sandbox {
 		// The sandbox stanza is fully owned -- overwrite it so no pre-existing
@@ -547,6 +552,30 @@ func ApplyReviewSettings(instancePath string, sandbox, ask bool) error {
 			perms = map[string]any{}
 		}
 		perms["defaultMode"] = "default"
+		settings["permissions"] = perms
+	}
+
+	// A sandboxed review denies WebFetch to every domain, a second layer
+	// beside the launch's strictAllowlist: the fetch is refused by the
+	// permission rule before the sandbox is asked anything. Other deny
+	// entries and other permissions keys are kept, and the entry is added
+	// once, so a re-apply is byte-identical.
+	if sandbox {
+		perms, _ := settings["permissions"].(map[string]any)
+		if perms == nil {
+			if _, present := settings["permissions"]; present {
+				return fmt.Errorf("apply review settings: %s: permissions isn't an object", settingsPath)
+			}
+			perms = map[string]any{}
+		}
+		deny, ok := perms["deny"].([]any)
+		if _, present := perms["deny"]; present && !ok {
+			return fmt.Errorf("apply review settings: %s: permissions.deny isn't an array", settingsPath)
+		}
+		if !slices.Contains(deny, any(WebFetchDenyRule)) {
+			deny = append(deny, WebFetchDenyRule)
+		}
+		perms["deny"] = deny
 		settings["permissions"] = perms
 	}
 
@@ -592,6 +621,170 @@ func ApplyReviewSettings(instancePath string, sandbox, ask bool) error {
 		return fmt.Errorf("apply review settings: re-parsing settings: %w", err)
 	}
 	return VerifyReviewSettings(merged, instancePath, sandbox, ask)
+}
+
+// reviewSettingsEnvKept reports whether a settings env entry named name may
+// stay in a review instance: one on config.ReviewInstanceEnvAllowlist, or
+// NIWA_BIN, the path of the niwa that wrote the document, which niwa's own
+// hooks fall back to when PATH has no niwa. NIWA_BIN is niwa's, never a
+// workspace value: apply replaces whatever an env table declares for it.
+func reviewSettingsEnvKept(name string) bool {
+	return config.ReviewInstanceEnvAllowed(name) || name == workspace.NiwaBinEnv
+}
+
+// withholdSettingsEnv removes every entry of settings' env object that
+// reviewSettingsEnvKept doesn't keep, removes an env left empty, and returns
+// the removed names, sorted. A settings document with no env object, or one
+// that isn't an object, is left as it is.
+func withholdSettingsEnv(settings map[string]any) []string {
+	removed := withheldSettingsEnvNames(settings)
+	if len(removed) == 0 {
+		return nil
+	}
+	env := settings["env"].(map[string]any)
+	for _, name := range removed {
+		delete(env, name)
+	}
+	if len(env) == 0 {
+		delete(settings, "env")
+	}
+	return removed
+}
+
+// withheldSettingsEnvNames lists, sorted, the entries of settings' env object
+// that reviewSettingsEnvKept doesn't keep, without changing anything.
+func withheldSettingsEnvNames(settings map[string]any) []string {
+	env, _ := settings["env"].(map[string]any)
+	var names []string
+	for name := range env {
+		if !reviewSettingsEnvKept(name) {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// reviewSettingsFileNames are the Claude Code settings files whose env object
+// a review instance can carry: niwa apply writes settings.json at the
+// instance root and settings.local.json in each repository.
+var reviewSettingsFileNames = []string{"settings.json", "settings.local.json"}
+
+// reviewSettingsFiles lists every regular file named in
+// reviewSettingsFileNames inside a .claude directory anywhere under the
+// instance, in walk order. It skips .git and node_modules directories, which
+// hold no settings niwa writes, and the PR clone, whose content is the PR
+// author's rather than this host's.
+func reviewSettingsFiles(instancePath string) ([]string, error) {
+	clone := filepath.Join(instancePath, DefaultCloneRelDir)
+	var files []string
+	err := filepath.WalkDir(instancePath, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if path == clone || d.Name() == ".git" || d.Name() == "node_modules" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Type().IsRegular() && filepath.Base(filepath.Dir(path)) == ".claude" && slices.Contains(reviewSettingsFileNames, d.Name()) {
+			files = append(files, path)
+		}
+		return nil
+	})
+	return files, err
+}
+
+// WithholdReviewSecrets removes every env entry off the review allowlist
+// (reviewSettingsEnvKept) from each settings file in the review instance
+// (reviewSettingsFiles). The instance is provisioned on that allowlist
+// already (config.ReviewInstanceEnvAllowlist), so this is the backstop: an
+// instance root's settings.json, which a session started there loads into its
+// environment, and each repository's settings.local.json, which the session
+// can read, keep nothing else whatever wrote them.
+//
+// It runs at stage, before ApplyReviewSettings. A file it rewrites keeps its
+// permissions and, when its bytes were niwa's own, its managed-file record
+// moves to the new hash (recordReviewSettings), so the removal rule doesn't
+// keep the instance on a file only niwa changed. It returns the removed names,
+// sorted and once each, never a value. A settings file that can't be read or
+// parsed is an error: the stage fails rather than launch a session that
+// might load what it couldn't check.
+func WithholdReviewSecrets(instancePath string) ([]string, error) {
+	files, err := reviewSettingsFiles(instancePath)
+	if err != nil {
+		return nil, fmt.Errorf("withholding review secrets: listing settings files: %w", err)
+	}
+	var all []string
+	for _, path := range files {
+		prior, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("withholding review secrets: reading %s: %w", path, err)
+		}
+		settings := map[string]any{}
+		if err := json.Unmarshal(prior, &settings); err != nil {
+			return nil, fmt.Errorf("withholding review secrets: parsing %s: %w", path, err)
+		}
+		removed := withholdSettingsEnv(settings)
+		if len(removed) == 0 {
+			continue
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return nil, fmt.Errorf("withholding review secrets: %w", err)
+		}
+		out, err := json.MarshalIndent(settings, "", "  ")
+		if err != nil {
+			return nil, fmt.Errorf("withholding review secrets: encoding %s: %w", path, err)
+		}
+		if err := os.WriteFile(path, out, info.Mode().Perm()); err != nil {
+			return nil, fmt.Errorf("withholding review secrets: writing %s: %w", path, err)
+		}
+		if err := recordReviewSettings(instancePath, path, prior, true, out); err != nil {
+			return nil, fmt.Errorf("withholding review secrets: recording %s: %w", path, err)
+		}
+		for _, n := range removed {
+			if !slices.Contains(all, n) {
+				all = append(all, n)
+			}
+		}
+	}
+	sort.Strings(all)
+	return all, nil
+}
+
+// CheckReviewSecrets refuses a review instance in which any settings file
+// (reviewSettingsFiles) holds an env entry off the review allowlist
+// (reviewSettingsEnvKept), naming the files
+// relative to the instance and the variables, never a value. A wake runs it,
+// so an entry put back after the stage refuses the wake rather than reach the
+// session.
+func CheckReviewSecrets(instancePath string) error {
+	files, err := reviewSettingsFiles(instancePath)
+	if err != nil {
+		return fmt.Errorf("listing the review instance's settings files: %w", err)
+	}
+	var found []string
+	for _, path := range files {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return fmt.Errorf("reading a settings file in the review instance: %w", err)
+		}
+		settings := map[string]any{}
+		if err := json.Unmarshal(data, &settings); err != nil {
+			rel, _ := filepath.Rel(instancePath, path)
+			return fmt.Errorf("%s in the review instance doesn't parse", filepath.ToSlash(rel))
+		}
+		if names := withheldSettingsEnvNames(settings); len(names) > 0 {
+			rel, _ := filepath.Rel(instancePath, path)
+			found = append(found, fmt.Sprintf("%s (%s)", filepath.ToSlash(rel), strings.Join(names, ", ")))
+		}
+	}
+	if len(found) > 0 {
+		return fmt.Errorf("settings env entries off the review allowlist: %s", strings.Join(found, "; "))
+	}
+	return nil
 }
 
 // recordReviewSettings records the review settings file ApplyReviewSettings
@@ -714,6 +907,54 @@ func refuseDisableAllHooks(doc map[string]any) error {
 	return fmt.Errorf("review settings check: disableAllHooks is set (%v); it turns off every review hook, so the review must not launch", v)
 }
 
+// checkLocalSettingsSource refuses the .claude/settings.local.json in
+// claudeDir when it doesn't parse or sets disableAllHooks. A missing file
+// passes.
+func checkLocalSettingsSource(claudeDir string) error {
+	localPath := filepath.Join(claudeDir, "settings.local.json")
+	data, err := os.ReadFile(localPath)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("reading %s: %w", localPath, err)
+	}
+	local := map[string]any{}
+	if err := json.Unmarshal(data, &local); err != nil {
+		return fmt.Errorf("parsing %s: %w", localPath, err)
+	}
+	if err := refuseDisableAllHooks(local); err != nil {
+		return fmt.Errorf("%s: %w", localPath, err)
+	}
+	return nil
+}
+
+// CheckReviewSettingsSources runs the refusals ApplyReviewSettings makes
+// before it writes anything, and writes nothing itself: the instance's
+// .claude/settings.json and .claude/settings.local.json each parse, when
+// present, and neither sets disableAllHooks. A continuation runs it before
+// it stops the review session, so a re-apply that would refuse never costs
+// the session its process.
+func CheckReviewSettingsSources(instancePath string) error {
+	claudeDir := filepath.Join(instancePath, ".claude")
+	settingsPath := filepath.Join(claudeDir, "settings.json")
+	if data, err := os.ReadFile(settingsPath); err == nil {
+		settings := map[string]any{}
+		if err := json.Unmarshal(data, &settings); err != nil {
+			return fmt.Errorf("review settings sources: parsing %s: %w", settingsPath, err)
+		}
+		if err := refuseDisableAllHooks(settings); err != nil {
+			return fmt.Errorf("review settings sources: %s: %w", settingsPath, err)
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("review settings sources: reading %s: %w", settingsPath, err)
+	}
+	if err := checkLocalSettingsSource(claudeDir); err != nil {
+		return fmt.Errorf("review settings sources: %w", err)
+	}
+	return nil
+}
+
 // VerifyReviewSettings checks a merged settings document for everything a review
 // in this mode needs. Every review hook ApplyReviewSettings installs must be
 // present under PreToolUse by its identity, matcher AND exact command with a
@@ -724,11 +965,15 @@ func refuseDisableAllHooks(doc map[string]any) error {
 // instancePath and the posture; and in the operator-approval posture the
 // auto-allow. A disableAllHooks set to anything but false fails, as does, in
 // sandbox mode, a relaxed no-egress stanza (enabled, empty allowedDomains,
-// failIfUnavailable, no unsandboxed escape hatch) and, when ask is true, a
-// permissions.defaultMode other than "default".
+// failIfUnavailable, no unsandboxed escape hatch) or a permissions.deny without
+// WebFetchDenyRule and, when ask is true, a permissions.defaultMode other than
+// "default".
 func VerifyReviewSettings(merged map[string]any, instancePath string, sandbox, ask bool) error {
 	if err := refuseDisableAllHooks(merged); err != nil {
 		return err
+	}
+	if names := withheldSettingsEnvNames(merged); len(names) > 0 {
+		return fmt.Errorf("review settings check: the settings env holds variables off the review allowlist: %s", strings.Join(names, ", "))
 	}
 	if sandbox {
 		sb, ok := merged["sandbox"].(map[string]any)
@@ -758,13 +1003,17 @@ func VerifyReviewSettings(merged map[string]any, instancePath string, sandbox, a
 		if allow, _ := sb["allowUnsandboxedCommands"].(bool); allow {
 			return fmt.Errorf("review settings check: sandbox.allowUnsandboxedCommands must be false")
 		}
+		perms, ok := merged["permissions"].(map[string]any)
+		if !ok {
+			return fmt.Errorf("review settings check: permissions block missing from a sandboxed review")
+		}
+		deny, _ := perms["deny"].([]any)
+		if !slices.Contains(deny, any(WebFetchDenyRule)) {
+			return fmt.Errorf("review settings check: permissions.deny lacks %s", WebFetchDenyRule)
+		}
 		// The operator-approval posture additionally requires the non-bypass permission
 		// mode, so a hook ask is honored.
 		if ask {
-			perms, ok := merged["permissions"].(map[string]any)
-			if !ok {
-				return fmt.Errorf("review settings check: permissions block missing under the operator-approval posture")
-			}
 			if mode, _ := perms["defaultMode"].(string); mode != "default" {
 				return fmt.Errorf("review settings check: permissions.defaultMode must be \"default\" under the operator-approval posture, got %q", mode)
 			}
@@ -1057,6 +1306,36 @@ func ReviewSettingsDigestChanges(recorded, current string) ([]string, error) {
 	return changed, nil
 }
 
+// ReviewSettingsDigestKeepsFile reports whether the instance-relative path rel
+// (forward slashes) was a regular file when the recorded digest was taken and
+// still is the same file, byte for byte, in the current one: both manifests
+// hold an "f:" entry for rel and the two entries are equal. A path either
+// digest lacks, one recorded as a link, a directory or anything else, and a
+// changed hash all report false. An empty or unreadable digest is an error,
+// as in ReviewSettingsDigestChanges.
+//
+// A continuation uses it to tell a .claude/settings.local.json niwa wrote
+// while provisioning the review instance (the plugin pre-warm, which runs
+// before the stage takes its digest) from one written since.
+func ReviewSettingsDigestKeepsFile(recorded, current, rel string) (bool, error) {
+	if recorded == "" {
+		return false, errors.New("no settings digest was recorded for the review")
+	}
+	rec, err := parseSettingsManifest(recorded)
+	if err != nil {
+		return false, fmt.Errorf("the recorded settings digest %w", err)
+	}
+	cur, err := parseSettingsManifest(current)
+	if err != nil {
+		return false, fmt.Errorf("the current settings digest %w", err)
+	}
+	re, ok := rec.F[rel]
+	if !ok || !strings.HasPrefix(re, "f:") {
+		return false, nil
+	}
+	return cur.F[rel] == re, nil
+}
+
 func parseSettingsManifest(s string) (settingsManifest, error) {
 	var m settingsManifest
 	if err := json.Unmarshal([]byte(s), &m); err != nil {
@@ -1117,7 +1396,13 @@ func (e *SavedOptionsError) Error() string {
 //
 // It accepts the harmless names (harmlessSavedOptions), --strict-mcp-config
 // with no value (required when sandbox is true), and one --settings whose
-// value is a JSON object holding only an "env" object. Both "--x v" and
+// value is a JSON object holding an "env" object and optionally a "sandbox"
+// key that is exactly ReviewLaunchSettings' stanza (it only narrows, so an
+// unsandboxed review may carry it too). A
+// sandboxed review must carry that --settings: without strictAllowlist a wake
+// would let Claude Code ask about a host off the allowlist, a prompt nobody
+// answers. Reviews staged before the stanza existed are refused here and stay
+// deferred until dismissed. Both "--x v" and
 // "--x=v" are parsed. Everything else is refused: --permission-mode,
 // --mcp-config, --setting-sources, --add-dir, --plugin-dir, any
 // --dangerously-* name, unknown flags, and positional elements.
@@ -1164,13 +1449,16 @@ func CheckReviewSavedOptions(opts []string, sandbox bool) error {
 			return &SavedOptionsError{Flag: name, Why: "was saved with a value that starts with a dash"}
 		}
 		if name == "--settings" {
-			if why := checkSavedSettingsDoc(value); why != "" {
+			if why := checkSavedSettingsDoc(value, sandbox); why != "" {
 				return &SavedOptionsError{Flag: name, Why: why}
 			}
 		}
 	}
 	if sandbox && !sawStrict {
 		return &SavedOptionsError{Flag: "--strict-mcp-config", Why: "is missing, and a sandboxed review needs it to keep MCP servers from loading"}
+	}
+	if sandbox && !sawSettings {
+		return &SavedOptionsError{Flag: "--settings", Why: "is missing, and a sandboxed review needs it to carry sandbox.network.strictAllowlist"}
 	}
 	return nil
 }
@@ -1179,18 +1467,65 @@ func CheckReviewSavedOptions(opts []string, sandbox bool) error {
 // "" when it is a JSON object whose only key is an "env" object. The reason
 // never quotes the document. Decoding into a map keeps key matching exact
 // (a struct would match "ENV" or "Env" too).
-func checkSavedSettingsDoc(value string) string {
+func checkSavedSettingsDoc(value string, sandbox bool) string {
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(value), &doc); err != nil || doc == nil {
 		return "its value isn't a JSON object"
 	}
 	env, ok := doc["env"]
-	if !ok || len(doc) != 1 {
-		return "its value must hold env and nothing else"
+	if !ok {
+		return "its value must hold env"
 	}
 	var envDoc map[string]json.RawMessage
 	if err := json.Unmarshal(env, &envDoc); err != nil || envDoc == nil {
 		return "its env isn't a JSON object"
 	}
+	stanza, hasSandbox := doc["sandbox"]
+	switch {
+	case len(doc) > 2 || (len(doc) == 2 && !hasSandbox):
+		return "its value must hold env and the sandbox network setting and nothing else"
+	case sandbox && !hasSandbox:
+		return "it lacks sandbox.network.strictAllowlist, so a wake would let Claude Code ask about a host off the allowlist"
+	}
+	if hasSandbox && !isStrictAllowlistStanza(stanza) {
+		return "its sandbox key must be exactly the network strictAllowlist setting, set to true"
+	}
 	return ""
+}
+
+// isStrictAllowlistStanza reports whether raw is exactly
+// {"network":{"strictAllowlist":true}}: no other key at either level, and
+// true only.
+func isStrictAllowlistStanza(raw json.RawMessage) bool {
+	var sb map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &sb); err != nil || len(sb) != 1 {
+		return false
+	}
+	var network map[string]json.RawMessage
+	if err := json.Unmarshal(sb["network"], &network); err != nil || len(network) != 1 {
+		return false
+	}
+	var strict bool
+	v, ok := network["strictAllowlist"]
+	if !ok || json.Unmarshal(v, &strict) != nil {
+		return false
+	}
+	return strict
+}
+
+// ReviewLaunchSettings returns the keys a review launch's --settings document
+// carries beyond env: for a sandboxed review, sandbox.network.strictAllowlist
+// set to true, so Claude Code refuses a request to a host off the allowlist
+// instead of asking about it (a background review has nobody to answer). It
+// returns nil for an unsandboxed review. CheckReviewSavedOptions accepts
+// exactly this shape, and requires it when sandboxed.
+func ReviewLaunchSettings(sandbox bool) map[string]any {
+	if !sandbox {
+		return nil
+	}
+	return map[string]any{
+		"sandbox": map[string]any{
+			"network": map[string]any{"strictAllowlist": true},
+		},
+	}
 }

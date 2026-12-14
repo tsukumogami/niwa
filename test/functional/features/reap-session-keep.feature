@@ -105,3 +105,173 @@ Feature: niwa reap keeps a unit whose session is in use
     When I run niwa reap from the workspace root
     Then the exit code is 0
     And the unit of session "01a70000-0000-7000-8000-0000000000c3" no longer exists
+
+  # A stopped Claude unit stays listed in Claude Code, so it is removed only
+  # once it carries a valid retire mark. These scenarios mark four of them
+  # with niwa retire and check that the hold check still decides.
+  #
+  # niwa retire takes a unit nothing keeps through the removal at once, so
+  # the workspace's before-removal command refuses the retire step: retire
+  # leaves the mark in place, the preview judges the marked unit, and the
+  # pass, asked with step reap, removes it. Each unit's facts are set before
+  # its mark, since a session active after the mark voids it.
+  @critical
+  Scenario: four stopped Claude units marked over with no session facts are all removed
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [session.before_remove]
+      command = 'test "$NIWA_REMOVE_STEP" != retire'
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given a fake claude for dispatch with session "c5000001-0000-4000-8000-000000000001"
+    When I run "niwa dispatch control-one --detach" from the workspace root
+    Then the exit code is 0
+    Given a fake claude for dispatch with session "c5000002-0000-4000-8000-000000000002"
+    When I run "niwa dispatch control-two --detach" from the workspace root
+    Then the exit code is 0
+    Given a fake claude for dispatch with session "c5000003-0000-4000-8000-000000000003"
+    When I run "niwa dispatch control-three --detach" from the workspace root
+    Then the exit code is 0
+    Given a fake claude for dispatch with session "c5000004-0000-4000-8000-000000000004"
+    When I run "niwa dispatch control-four --detach" from the workspace root
+    Then the exit code is 0
+    Given the launch record of session "c5000001-0000-4000-8000-000000000001" has no dispatch mode
+    And the launch record of session "c5000002-0000-4000-8000-000000000002" has no dispatch mode
+    And the launch record of session "c5000003-0000-4000-8000-000000000003" has no dispatch mode
+    And the launch record of session "c5000004-0000-4000-8000-000000000004" has no dispatch mode
+    And the dispatch session "c5000001-0000-4000-8000-000000000001" has exited
+    And the dispatch session "c5000002-0000-4000-8000-000000000002" has exited
+    And the dispatch session "c5000003-0000-4000-8000-000000000003" has exited
+    And the dispatch session "c5000004-0000-4000-8000-000000000004" has exited
+    When I run "niwa retire c5000001-0000-4000-8000-000000000001" from the workspace root
+    Then the exit code is 0
+    When I run "niwa retire c5000002-0000-4000-8000-000000000002" from the workspace root
+    Then the exit code is 0
+    When I run "niwa retire c5000003-0000-4000-8000-000000000003" from the workspace root
+    Then the exit code is 0
+    When I run "niwa retire c5000004-0000-4000-8000-000000000004" from the workspace root
+    Then the exit code is 0
+    When I run "niwa reap --verdict-only --json" from the workspace root
+    Then the exit code is 0
+    And the verdicts document gives the unit of session "c5000001-0000-4000-8000-000000000001" the verdict "reap" with no hold check
+    And the verdicts document gives the unit of session "c5000002-0000-4000-8000-000000000002" the verdict "reap" with no hold check
+    And the verdicts document gives the unit of session "c5000003-0000-4000-8000-000000000003" the verdict "reap" with no hold check
+    And the verdicts document gives the unit of session "c5000004-0000-4000-8000-000000000004" the verdict "reap" with no hold check
+    Given the unit and records of session "c5000001-0000-4000-8000-000000000001" are recorded
+    And the unit and records of session "c5000002-0000-4000-8000-000000000002" are recorded
+    And the unit and records of session "c5000003-0000-4000-8000-000000000003" are recorded
+    And the unit and records of session "c5000004-0000-4000-8000-000000000004" are recorded
+    When I run niwa reap from the workspace root
+    Then the exit code is 0
+    And the unit of session "c5000001-0000-4000-8000-000000000001" no longer exists
+    And the unit of session "c5000002-0000-4000-8000-000000000002" no longer exists
+    And the unit of session "c5000003-0000-4000-8000-000000000003" no longer exists
+    And the unit of session "c5000004-0000-4000-8000-000000000004" no longer exists
+
+  @critical
+  Scenario: of four stopped Claude units marked over, the three whose sessions are in use are kept
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [session.before_remove]
+      command = 'test "$NIWA_REMOVE_STEP" != retire'
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given a fake claude for dispatch with session "d5000001-0000-4000-8000-000000000001"
+    When I run "niwa dispatch made-interactive --detach" from the workspace root
+    Then the exit code is 0
+    Given a fake claude for dispatch with session "d5000002-0000-4000-8000-000000000002"
+    When I run "niwa dispatch waiting --detach" from the workspace root
+    Then the exit code is 0
+    Given a fake claude for dispatch with session "d5000003-0000-4000-8000-000000000003"
+    When I run "niwa dispatch typed-in --detach" from the workspace root
+    Then the exit code is 0
+    Given a fake claude for dispatch with session "d5000004-0000-4000-8000-000000000004"
+    When I run "niwa dispatch no-facts --detach" from the workspace root
+    Then the exit code is 0
+    # The first unit was dispatched in auto mode, which a person later
+    # switches to interactive. The other three launch records record no mode:
+    # such a session reads as interactive, set by not-recorded, and isn't
+    # kept for it.
+    Given the launch record of session "d5000001-0000-4000-8000-000000000001" has dispatch mode "auto"
+    And the launch record of session "d5000002-0000-4000-8000-000000000002" has no dispatch mode
+    And the launch record of session "d5000003-0000-4000-8000-000000000003" has no dispatch mode
+    And the launch record of session "d5000004-0000-4000-8000-000000000004" has no dispatch mode
+    And the dispatch session "d5000001-0000-4000-8000-000000000001" has exited
+    And the dispatch session "d5000002-0000-4000-8000-000000000002" has exited
+    And the dispatch session "d5000003-0000-4000-8000-000000000003" has exited
+    And the dispatch session "d5000004-0000-4000-8000-000000000004" has exited
+    # The facts, then the marks.
+    When I run "niwa mode set interactive --session d5000001-0000-4000-8000-000000000001" from the workspace root
+    Then the exit code is 0
+    And the output contains "is now interactive (set by a person"
+    Given session "d5000002-0000-4000-8000-000000000002" holds a wait record with reason "needs the release token" set "1h" ago
+    And session "d5000003-0000-4000-8000-000000000003" has a person's turn "1h" ago in its transcript
+    When I run "niwa retire d5000001-0000-4000-8000-000000000001" from the workspace root
+    Then the exit code is 0
+    When I run "niwa retire d5000002-0000-4000-8000-000000000002" from the workspace root
+    Then the exit code is 0
+    When I run "niwa retire d5000003-0000-4000-8000-000000000003" from the workspace root
+    Then the exit code is 0
+    When I run "niwa retire d5000004-0000-4000-8000-000000000004" from the workspace root
+    Then the exit code is 0
+    And the unit of session "d5000004-0000-4000-8000-000000000004" still exists
+    When I run "niwa reap --verdict-only --json" from the workspace root
+    Then the exit code is 0
+    And the verdicts document keeps the unit of session "d5000001-0000-4000-8000-000000000001" with one hold check, for its mode, not due
+    And the verdicts document keeps the unit of session "d5000002-0000-4000-8000-000000000002" with one hold check, for its wait record, not due
+    And the verdicts document keeps the unit of session "d5000003-0000-4000-8000-000000000003" with one hold check, for its person's turn, not due
+    And the verdicts document gives the unit of session "d5000004-0000-4000-8000-000000000004" the verdict "reap" with no hold check
+    When I run "niwa reap --verdict-only" from the workspace root
+    Then the exit code is 0
+    And the output keeps the unit of session "d5000001-0000-4000-8000-000000000001" with one hold check, for its mode, not due
+    And the output keeps the unit of session "d5000002-0000-4000-8000-000000000002" with one hold check, for its wait record, not due
+    And the output keeps the unit of session "d5000003-0000-4000-8000-000000000003" with one hold check, for its person's turn, not due
+    And the output gives the unit of session "d5000004-0000-4000-8000-000000000004" the verdict "reap"
+    Given the unit and records of session "d5000004-0000-4000-8000-000000000004" are recorded
+    When I run niwa reap from the workspace root
+    Then the exit code is 0
+    And the unit of session "d5000001-0000-4000-8000-000000000001" still exists
+    And the unit of session "d5000002-0000-4000-8000-000000000002" still exists
+    And the unit of session "d5000003-0000-4000-8000-000000000003" still exists
+    And the error output has one kept-unit line for the unit of session "d5000001-0000-4000-8000-000000000001", for its mode
+    And the error output has one kept-unit line for the unit of session "d5000002-0000-4000-8000-000000000002", for its wait record
+    And the error output has one kept-unit line for the unit of session "d5000003-0000-4000-8000-000000000003", for its person's turn
+    And the unit of session "d5000004-0000-4000-8000-000000000004" no longer exists
+    When I run "niwa list --json" from the workspace root
+    Then the exit code is 0
+    And the listing keeps the unit of session "d5000001-0000-4000-8000-000000000001" with one hold check, for its mode, not due
+    And the listing keeps the unit of session "d5000002-0000-4000-8000-000000000002" with one hold check, for its wait record, not due
+    And the listing keeps the unit of session "d5000003-0000-4000-8000-000000000003" with one hold check, for its person's turn, not due
+    When I run "niwa list" from the workspace root
+    Then the exit code is 0
+    And the listing text keeps the unit of session "d5000001-0000-4000-8000-000000000001" for its mode
+    And the listing text keeps the unit of session "d5000002-0000-4000-8000-000000000002" for its wait record
+    And the listing text keeps the unit of session "d5000003-0000-4000-8000-000000000003" for its person's turn
+    # Fifteen days on, the mode and the wait record still keep, shown due.
+    # Seventy-three hours after the person's turn, it no longer keeps.
+    Given the mode of session "d5000001-0000-4000-8000-000000000001" was set "360h" ago
+    And session "d5000002-0000-4000-8000-000000000002" holds a wait record with reason "needs the release token" set "360h" ago
+    And session "d5000003-0000-4000-8000-000000000003" has a person's turn "73h" ago in its transcript
+    When I run "niwa reap --verdict-only --json" from the workspace root
+    Then the exit code is 0
+    And the verdicts document keeps the unit of session "d5000001-0000-4000-8000-000000000001" with one hold check, for its mode, due
+    And the verdicts document keeps the unit of session "d5000002-0000-4000-8000-000000000002" with one hold check, for its wait record, due
+    And the verdicts document gives the unit of session "d5000003-0000-4000-8000-000000000003" the verdict "reap" with no hold check
+    Given the unit and records of session "d5000003-0000-4000-8000-000000000003" are recorded
+    When I run niwa reap from the workspace root
+    Then the exit code is 0
+    And the unit of session "d5000001-0000-4000-8000-000000000001" still exists
+    And the unit of session "d5000002-0000-4000-8000-000000000002" still exists
+    And the unit of session "d5000003-0000-4000-8000-000000000003" no longer exists
