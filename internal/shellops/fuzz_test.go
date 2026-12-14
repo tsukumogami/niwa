@@ -80,9 +80,6 @@ func BenchmarkClassifyLargest(b *testing.B) {
 	}
 }
 
-// TestLargestInputIsBounded is the benchmark's input as a test: one
-// classification of the largest input finishes well inside the hook's
-// budget on any runner, and answers (fully, or by tripping a limit).
 // TestDeepNestingIsBounded nests as deep as the input limit allows, in each
 // construct the parser recurses on, and checks Classify returns (a Go stack
 // overflow can't be recovered) with an answer that covers the merge inside.
@@ -117,6 +114,9 @@ func hasKind(r Result, k Kind) bool {
 	return false
 }
 
+// TestLargestInputIsBounded is the benchmark's input as a test: one
+// classification of the largest input finishes well inside the hook's
+// budget on any runner, and answers (fully, or by tripping a limit).
 func TestLargestInputIsBounded(t *testing.T) {
 	if testing.Short() {
 		t.Skip("slow")

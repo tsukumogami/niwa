@@ -312,9 +312,6 @@ func TestWrites(t *testing.T) {
 	}
 }
 
-// TestShellExpansions covers the expansions the shell makes before it runs a
-// command: braces, zsh's =cmd, glob qualifiers that run code, and the
-// precommands and option clusters that hide a command.
 // TestResultKinds checks Kinds lists each resolved kind once, sorted, and
 // leaves unresolved operations out.
 func TestResultKinds(t *testing.T) {
@@ -384,6 +381,9 @@ func TestProducersAndExecSlots(t *testing.T) {
 	})
 }
 
+// TestShellExpansions covers the expansions the shell makes before it runs a
+// command: braces, zsh's =cmd, glob qualifiers that run code, and the
+// precommands and option clusters that hide a command.
 func TestShellExpansions(t *testing.T) {
 	runCases(t, []tcase{
 		{cmd: `gh pr {merge,view} 12`, want: "pr-merge"},
