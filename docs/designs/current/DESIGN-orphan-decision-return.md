@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Accepted
+status: Current
 problem: |
   A dispatched worker that records a question in koto for the session that
   dispatched it, and ends its turn to wait, waits forever once that session
@@ -38,7 +38,7 @@ rationale: |
 
 ## Status
 
-Accepted
+Current
 
 ## Context and Problem Statement
 
