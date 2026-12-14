@@ -122,7 +122,26 @@ Step 2 left these facts for this step. `KotoStore.Create` makes only `live/`, so
 
 ### Step 4: An eligible coordinator can decide a draft its own session authored
 
-The merged pull request head is matched against launch-record instances at staging, and decide accepts a coordinator bound to the recorded dispatcher.
+**Goal**: At staging, niwa matches the head of the merged pull request behind an accepted document against the clones of dispatched sessions' launch-record instances. On exactly one match it writes that session's dispatcher and dispatch id into the staged record as `eligible_coordinator`. `niwa watch decide` then accepts a caller that `niwa authority check` binds to that coordinator, and still refuses every other bound session `not-eligible`.
+
+Step 1's per-document read fetches only the document's text, so this step also adds what the design's Decision 2 puts in that same query: the path's history between the previous tip and the new tip (the two newest commits touching it), each with its associated merged pull request's head ref and head oid. That adds no forge call, so R22's counts don't change. Step 3 built decide with one place that refuses every bound session, `classifyDecideCaller` in `internal/cli/watch_decide.go`. This step widens that one branch and changes nothing else in decide's nine steps. niwa never writes into the coordinator's own session.
+
+**Acceptance Criteria**:
+
+- [ ] The per-document read query also returns the path's two newest commits with each commit's associated merged pull request head ref and oid, in the same call. The document entry in `.niwa/watch/documents.json` keeps the head ref and oid, so a document retried after a deferral or a failed launch still finds its coordinator. A forge test shows the call count per changed document is unchanged.
+- [ ] A coordinator is looked for only when exactly one commit newer than the previous tip touched the path. With two or more, or a baseline pass, no coordinator is named (one test each).
+- [ ] `internal/watch/coordinator.go` finds the eligible coordinator without running git in any clone. It refuses a forge head ref that has `..`, a leading `/` or `-`, or a control character, reads the branch's ref file and `packed-refs` without following links, and compares the oid. Tests cover a loose ref, a packed ref, a symlinked ref file (no match) and each refused ref form.
+- [ ] Only launch records of dispatched sessions are walked. Instances `niwa watch` staged (review or document) are skipped, so a staged session can't plant a branch that makes its own dispatcher eligible (tested with a staged instance holding the matching branch).
+- [ ] Exactly one match writes `eligible_coordinator` (the dispatcher's session name and the dispatch id) into the staged document record. Zero matches, several matches, a removed instance, or a session with no dispatcher write none, and then only the developer may decide (one test each).
+- [ ] In `niwa watch decide`, a caller bound to the record's `eligible_coordinator` passes the caller check. A caller bound to any other session, or to any session when the record names no coordinator, is refused `not-eligible`. The developer path and step 3's refusals are unchanged. Tests drive `classifyDecideCaller` with stubbed authority answers for each case.
+- [ ] A coordinator's decision records the coordinator's session as decider (`--by person:<session>`) with authority `dispatcher:<dispatch id>`. The developer's decision keeps authority `owner`. `decide --json` prints the same record shape on both paths, so the coordinator's workflow can record it as its milestone verdict.
+- [ ] `docs/guides/watch-reviews.md` says who may decide: the developer from a plain terminal, or the one coordinator niwa's records tie to the authoring session. It also says that anything but exactly one match names no coordinator.
+
+**Check**: Run `go test ./internal/watch/... ./internal/cli/... ./internal/github/... -count=1` and see these tests pass: the history read, the coordinator lookup (loose and packed refs, refused ref forms, staged instances skipped, zero, one or several matches, two commits in the window), and the decide caller tests for an eligible and an ineligible coordinator. Extend `test/functional/features/watch-decide.feature` with a `@critical` scenario. In it, a staged record names an eligible coordinator, a stubbed authority binding to that coordinator leads to a recorded accept with `dispatcher:` authority, and another bound session is refused `not-eligible`. See it pass under `make test-functional-critical`.
+
+**Dependencies**: Step 3
+
+**Files**: `internal/github/docs.go`, `internal/watch/documents.go`, `internal/watch/coordinator.go` (new), `internal/watch/coordinator_test.go` (new), `internal/cli/watch_documents.go`, `internal/watch/state.go`, `internal/cli/watch_decide.go`, `internal/cli/watch_decide_test.go`, `test/functional/features/watch-decide.feature`, `docs/guides/watch-reviews.md`
 
 ### Step 5: Reviews and documents share one cap and survive each other's failures
 
