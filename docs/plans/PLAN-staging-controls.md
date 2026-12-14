@@ -84,7 +84,29 @@ What step 1 left: the pass's prune (`pruneStagedRecords`) now takes the poll ind
 
 ### Step 3: discard removes a source's staged reviews in one confirmed action
 
-`niwa watch discard --source github` stops and removes every staged review of the source in priority order after one confirmation, and reports any it could not remove.
+**Goal**: `niwa watch discard --source <name> [--yes]` takes the workspace's pass lock, lists the source's staged reviews in priority order, asks once at a terminal (or proceeds with `--yes`, or refuses with neither), then for each record runs the pre-removal check, stops the Claude Code session, removes it from the agent view and calls `discardStagedRecord`. Nothing is forced; each failure is printed with its reason, its record is kept, and the command exits 1 if any record was kept.
+
+What steps 1 and 2 left: `watch.Order` (`internal/watch/order.go`) gives the order the staged list uses, and `watch.SourceOf` and `watch.LookupSource` (`internal/watch/source.go`) give each record's source and the registry lookup for `--source`. The registry gains the source's discard steps here, as the DESIGN describes; `github` stays the only entry. `pauseWorkspace` in `internal/cli/watch_pause.go` already resolves the workspace and takes the pass lock with the 60-second wait; reuse or generalise it (renamed to fit both callers) rather than writing a third copy. `stopSessionFunc` (`internal/cli/watch.go`) and `removeClaudeSessionFunc` (`internal/cli/destroy_session.go`) are the existing seams for the two Claude Code calls. Discard doesn't read or change the pause file: a paused workspace can still be discarded.
+
+**Acceptance Criteria**:
+
+- [ ] With three staged GitHub reviews (two ready, one draft), `niwa watch discard --source github --yes` prints them in the order `niwa watch staged` shows, stops and removes each session, destroys each instance, deletes each record and exits 0; `niwa watch staged` then prints `nothing staged`.
+- [ ] `--source` naming an unregistered source exits non-zero, names the registered sources (`github`) and changes nothing.
+- [ ] Without `--yes` and with no terminal on stdin, discard refuses with a message naming `--yes` and changes nothing; at a terminal it lists the records and asks once, and an answer other than yes changes nothing.
+- [ ] The confirmation names any session with an unsubmitted review draft or a terminal attached.
+- [ ] A record whose handle fails `IsSafeHandle` or whose instance path isn't one of the workspace's instances is refused before anything is removed, and its record is kept.
+- [ ] When the pre-removal check refuses one record, or Claude Code refuses to stop or remove its session, or the record has no session id, or another niwa command holds its instance, that record is reported with the reason and kept, the loop goes on to the rest, and the command exits 1.
+- [ ] `claude rm` is never passed the option that discards unpushed work.
+- [ ] When niwa's removal rule keeps the instance, the record is still deleted and the row is reported as removed with the instance kept, not as a failure.
+- [ ] The handled entry for each discarded PR stays, so the next pass doesn't stage the PR again at the head it was staged against; a new head stages it fresh.
+- [ ] With a pass holding the lock, discard exits non-zero after the 60-second wait naming the holder and removes nothing.
+- [ ] With nothing staged for the source, discard prints that nothing is staged and exits 0.
+
+**Check**: run `go test ./internal/watch/... ./internal/cli/...` and the discard `@critical` scenario in `test/functional/features/watch-staging-controls.feature`: stage two PRs from the local git server with stubbed Claude Code, run `niwa watch discard --source github --yes` and see both rows removed in priority order with exit 0, `niwa watch staged` print `nothing staged`, and a following pass stage neither PR at the same head.
+
+**Dependencies**: Step 2
+
+**Files**: `internal/cli/watch_discard.go`, `internal/cli/watch_pause.go`, `internal/cli/watch.go`, `internal/watch/order.go`, `internal/watch/source.go`, `docs/guides/watch-reviews.md`, `test/functional/features/watch-staging-controls.feature`
 
 ### Step 4: a daily staging limit holds new staging past the rolling 24-hour count
 
