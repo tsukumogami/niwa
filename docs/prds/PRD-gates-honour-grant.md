@@ -260,7 +260,7 @@ close or a release.
 | `record-unusable` | deny | ask | ask |
 | `not-dispatched` | today | today | today |
 | lookup failed (R14), dispatched | deny | deny | deny |
-| lookup failed (R14), any other | today | today | today |
+| lookup failed (R14), any other | ask | ask | ask |
 
 A release lacking `cut-release` keeps today's ask, so a person approving each
 release keeps doing so exactly as now; the ask names what the session holds
@@ -268,7 +268,8 @@ and lacks. Deny for a missing authority applies to merge and close only.
 
 Claude Code treats a hook's ask as allow under `bypassPermissions`, the mode
 detached workers run in. Every ask a dispatched session would get, from this
-table, an R16 rule or an R30 command, is therefore ask only when the
+table, an R16 or R31 command rule, or an R30 unresolved command, is
+therefore ask only when the
 session's current permission mode, as the hook's payload reports it, prompts
 (`default`, `acceptEdits` or `plan`) and the mode niwa recorded at launch, if
 any, does too; otherwise it's deny with the same reason. A session niwa
@@ -327,8 +328,12 @@ gate adds no restriction and Claude Code's own permissions decide.
   grant doesn't cover gives today's verdict for every session when the gate
   reads the command it names: `curl`, `wget`, `nc`, `ncat`, `netcat`,
   `gh repo delete`, `niwa reap`, `gh auth switch`, `unset GH_TOKEN` and force
-  pushes. A command the gate can't read follows R30 instead. A command that
-  only mentions one of these as data (R29) runs.
+  pushes. The policy may add rules (R31): the design adds denies for
+  `gh alias set`, `gh alias import` and `gh extension install`, and asks for
+  `gh auth token`, `git credential`, `git config alias.*` and `push.*`, and
+  starting another agent (`claude`, `codex`). A command the gate can't read
+  follows R30 instead. A command that only mentions one of these as data
+  (R29) runs.
 - **R17. Tests cover the reading and the hook.** niwa's tests classify a
   corpus that includes every case in the workspace hook's current test table,
   each route in R10, R16's rules, R29's data cases and R30's unresolved cases,
@@ -415,7 +420,11 @@ gate adds no restriction and Claude Code's own permissions decide.
   edited a document whose new text named a close and a merge script.
 - **R30. What the gate can't read.** A command whose command name, script or
   gated arguments arrive only at run time, literal shell text past a fixed
-  depth, a line neither shell dialect parses, and inline interpreter code that
+  depth, a line neither shell dialect parses, a line that changes how the
+  shell parses the rest of it (`setopt`, `shopt`, `emulate`), an unknown
+  command whose separate words name a gated program and its operation, a
+  gated command run on another machine (`ssh`, a container exec), an unknown
+  `gh` or `git` subcommand, and inline interpreter code that
   mentions a gated command and can start a program, open a connection or run
   assembled code are unresolved. An unresolved command is denied to
   a dispatched session, with a reason naming what to write instead, and asked
@@ -441,15 +450,19 @@ gate adds no restriction and Claude Code's own permissions decide.
   denies a dispatched session a write to the gate's own files (the hook, the
   settings documents, the dispatch record, niwa's configuration). A Bash
   redirect or a listed write-capable command whose literal target is one of
-  those files is denied the same way, with paths compared after resolving
-  symlinks.
+  those files, or a directory holding one, is denied the same way. Every
+  such write is denied to every session, dispatched or not, with paths
+  compared after resolving every symlink, the last component included, and
+  existing files compared by device and inode.
 - **R34. The exemption is a machine setting.** The instance list that lifts a
   merge for sessions niwa didn't dispatch is a machine configuration key, not
   a workspace environment value.
 - **R35. The merge script checks the grant.** shirabe's merge script asks niwa
   for the session's `merge-pr` answer before it merges when
   `NIWA_DISPATCH_MODE` is set, finding niwa the way the posture reader does
-  (`PATH`, then `NIWA_BIN`), and refuses when niwa is missing or the answer
+  (`PATH`, then `NIWA_BIN`) and naming the session Claude Code reports in
+  `CLAUDE_CODE_SESSION_ID`, and refuses when that variable is unset, niwa is
+  missing, or the answer
   isn't `bound` with `merge-pr` held, decider `session` and author exclusion
   `off`. With the variable unset it behaves as today, so shirabe still
   runs without niwa.
