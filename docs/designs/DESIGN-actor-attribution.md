@@ -34,8 +34,9 @@ rationale: |
   strip its identity. Every attribution error is made to fail toward
   holding, because keeping a unit or leaving a session alone is always
   recoverable and removing or waking it isn't. The test doesn't stop a
-  same-user process that deliberately leaves its tree; the design says so
-  and points at the agent sandbox, rather than adding a person-held secret
+  same-user process that deliberately leaves its tree. The design says so,
+  and says that route stays open until worker sandboxing (#908, moved to
+  the backlog on 2026-12-14) lands, rather than adding a person-held secret
   whose setup cost is out of proportion to facts that mostly hold.
 ---
 
@@ -181,9 +182,11 @@ mistake. It doesn't stop a deliberate same-user adversary. A process can
 leave the agent's tree in one line: a background subshell reparented to
 `systemd --user`, run with `env -i`, under `script` for a terminal. That
 process reads as a person. `systemd-run --user --pty`, `at` and a person's
-own multiplexer server do the same. The real boundary against that is the
+own multiplexer server do the same. The only boundary against that is the
 agent's sandbox: Claude Code's sandbox can deny process escape and writes
-to niwa's state, which niwa can't. The design says so in the guides rather
+to niwa's state, which niwa can't. niwa doesn't sandbox its workers yet.
+The owner moved worker sandboxing (#908) to the backlog on 2026-12-14, so
+until it lands, this route is open, not covered. The guides say so rather
 than presenting the test as more than it is. Refusal text addressed to an
 agent tells it to ask a person, and doesn't describe how a caller reads as
 one.
@@ -568,8 +571,9 @@ honoured only with the caller key behind it, and only for reading.
 `niwa observe arm` uses the same person test. The session state moves to v2
 across two releases so a downgrade holds. No part of this depends on koto
 or shirabe. The test stops an agent stripping its identity where it
-stands. It doesn't stop one that deliberately leaves its process tree. The
-guides say so, and point at the sandbox as the boundary for that.
+stands. It doesn't stop one that deliberately leaves its process tree.
+Worker sandboxing (#908) would close that route, but it's in the backlog,
+so the route stays open, and the guides say so.
 
 ## Solution Architecture
 
@@ -779,7 +783,8 @@ The work splits into nine issues. They're listed here and not filed yet;
    test and lists one set of residuals), `dispatch-interactive-mode.md` (who
    records a mode change, and stickiness), and `program-results.md`. Each
    code issue updates its own section. This one checks they agree, and adds
-   the residuals with the sandbox as the boundary. Depends on 4 to 8.
+   the residuals, saying the tree escape stays open until worker
+   sandboxing (#908) lands. Depends on 4 to 8.
 
 Issues 4, 6 and 8 each carry a functional scenario for the person-at-a-
 terminal path, run under the functional suite's ancestry stop
@@ -805,8 +810,10 @@ user, and most are also open against #498's dispatch cap:
   with `env -i` and `script` for a terminal, reads as a person in one line.
   `systemd-run --user --pty` and `at` work too. Such a process can override
   a person's mode, retire outside its subtree, override an over command and
-  arm the watcher by driving its own terminal. Claude Code's sandbox is the
-  boundary that can stop this. niwa can't.
+  arm the watcher by driving its own terminal. niwa can't stop this. Only
+  a sandbox that denies the escape can, and niwa doesn't sandbox its
+  workers: the owner moved worker sandboxing (#908) to the backlog on
+  2026-12-14. Until it lands, this route is open, not covered.
 - **Read another session's caller key** from any process in that session,
   its job record, its launch record or its command line, then act as that
   session over its subtree, siblings included.
