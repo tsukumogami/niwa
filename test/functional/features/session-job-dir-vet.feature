@@ -5,9 +5,13 @@ Feature: niwa vets a session's job directory before every claude rm
   job directory must be real directories the person owns, with no group or
   other write permission, on one device, with no link on the way from the
   home directory, and nothing under the job directory may be anything but a
-  regular file or a directory. A failure keeps the unit, or stops destroy,
-  with the path named, and no claude rm runs. The reap and destroy vet every
-  session they will remove before their first removal step.
+  regular file or a directory. A failure stops destroy with the path named,
+  and no claude rm runs. Destroy vets every session it will remove before its
+  first removal step.
+
+  The reap runs no claude rm. A session Claude Code still lists, stopped or
+  running, still exists, so the reap keeps its instance whatever its job
+  directory holds, removes no session and touches nothing a link points at.
 
   These scenarios wrap the dispatch steps' fake claude: the wrapper logs every
   call with the directory it ran from, and lists a session whose job entry has
@@ -60,8 +64,7 @@ Feature: niwa vets a session's job directory before every claude rm
     Then the exit code is 0
     And the dispatch instance still exists
     And the error output contains "niwa: kept"
-    And the error output contains "a symbolic link at"
-    And the error output contains ".claude/jobs"
+    And the error output contains "Claude session f1f1f1f1 still exists"
     And the fake claude removed no session
     And the outside directory is unchanged
 
@@ -72,8 +75,7 @@ Feature: niwa vets a session's job directory before every claude rm
     Then the exit code is 0
     And the dispatch instance still exists
     And the error output contains "niwa: kept"
-    And the error output contains "a symbolic link at"
-    And the error output contains ".claude"
+    And the error output contains "Claude session f1f1f1f1 still exists"
     And the fake claude removed no session
     And the outside directory is unchanged
 
@@ -84,8 +86,7 @@ Feature: niwa vets a session's job directory before every claude rm
     Then the exit code is 0
     And the dispatch instance still exists
     And the error output contains "niwa: kept"
-    And the error output contains "a symbolic link at"
-    And the error output contains "claude-config-link"
+    And the error output contains "Claude session f1f1f1f1 still exists"
     And the fake claude removed no session
     And the outside directory is unchanged
 
@@ -96,7 +97,7 @@ Feature: niwa vets a session's job directory before every claude rm
     Then the exit code is 0
     And the dispatch instance still exists
     And the error output contains "niwa: kept"
-    And the error output contains "jobs/f1f1f1f1 is writable by group or others"
+    And the error output contains "Claude session f1f1f1f1 still exists"
     And the fake claude removed no session
 
   Scenario: niwa reap keeps a clean unit whose listed session's job directory is on another device
@@ -116,7 +117,7 @@ Feature: niwa vets a session's job directory before every claude rm
     Then the exit code is 0
     And the dispatch instance still exists
     And the error output contains "niwa: kept"
-    And the error output contains "is owned by uid"
+    And the error output contains "Claude session f1f1f1f1 still exists"
     And the fake claude removed no session
 
   @critical
@@ -128,13 +129,13 @@ Feature: niwa vets a session's job directory before every claude rm
     And the fake claude removed no session
     And no claude call carries an override flag or runs in the workspace
 
-  Scenario: niwa reap keeps a unit whose listed session has no job directory, naming the missing path
+  Scenario: niwa reap keeps a unit whose listed session has no job directory
     Given the session "f1f1f1f1-f1f1-4f1f-8f1f-f1f1f1f1f1f1" is listed with no job directory
     When I run niwa reap from the workspace root
     Then the exit code is 0
     And the dispatch instance still exists
     And the error output contains "niwa: kept"
-    And the error output contains "jobs/f1f1f1f1-f1f1-4f1f-8f1f-f1f1f1f1f1f1 is missing"
+    And the error output contains "Claude session f1f1f1f1 still exists"
     And the fake claude removed no session
 
   @critical
@@ -145,7 +146,7 @@ Feature: niwa vets a session's job directory before every claude rm
     Then the exit code is 0
     And the dispatch instance still exists
     And the error output contains "niwa: kept"
-    And the error output contains "scratch/out"
+    And the error output contains "Claude session f1f1f1f1 still exists"
     And the fake claude removed no session
     And the wrapped fake claude ran no claude rm
     And the outside directory is unchanged
@@ -157,17 +158,20 @@ Feature: niwa vets a session's job directory before every claude rm
     Then the exit code is 0
     And the dispatch instance still exists
     And the error output contains "niwa: kept"
-    And the error output contains "scratch/out"
+    And the error output contains "Claude session f1f1f1f1 still exists"
     And the fake claude removed no session
 
   @critical
-  Scenario: niwa reap removes a clean unit and its listed session once nothing in the job directory is a link
+  Scenario: niwa reap keeps a clean unit whose stopped session Claude Code still lists, with no claude rm
     Given the session "f1f1f1f1-f1f1-4f1f-8f1f-f1f1f1f1f1f1" is gone but still listed
     And the session "f1f1f1f1-f1f1-4f1f-8f1f-f1f1f1f1f1f1" has an inner regular file
     When I run niwa reap from the workspace root
     Then the exit code is 0
-    And no dispatch instance remains
-    And the fake claude removed session "f1f1f1f1-f1f1-4f1f-8f1f-f1f1f1f1f1f1"
+    And the dispatch instance still exists
+    And the error output contains "niwa: kept"
+    And the error output contains "Claude session f1f1f1f1 still exists: Claude Code lists it, stopped"
+    And the fake claude removed no session
+    And the wrapped fake claude ran no claude rm
     And no claude call carries an override flag or runs in the workspace
 
   @critical

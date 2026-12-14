@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -2063,5 +2064,848 @@ func TestCleanupNeverPrintsLaunchRecordValues(t *testing.T) {
 	}
 	if _, err := os.Lstat(f.inst); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the last run didn't clean up: %v", err)
+	}
+}
+
+// cleanupNiwaWorktree clones a pushed repository into inst/app and adds a
+// clean linked worktree of it at inst/.niwa/worktrees/<name>, where niwa's
+// WorktreeCreate hook makes one, on a branch pushed with its upstream set. It
+// returns the worktree's path.
+func cleanupNiwaWorktree(t *testing.T, inst, name string) string {
+	t.Helper()
+	clone := filepath.Join(inst, "app")
+	if _, err := os.Lstat(clone); errors.Is(err, fs.ErrNotExist) {
+		clone = cleanupCloneInto(t, inst)
+	}
+	parent := filepath.Join(inst, ".niwa", "worktrees")
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wt := filepath.Join(parent, name)
+	passGit(t, clone, "worktree", "add", "-q", wt, "-b", name+"-branch", "main")
+	passGit(t, clone, "push", "-q", "-u", "origin", name+"-branch")
+	return wt
+}
+
+// measuredClaudeRm makes the fixture's claude rm follow Claude Code's
+// measured rule: it keeps the session's entry (fails) while any of the
+// worktree paths originals exists, and removes it once they are all gone. It
+// never looks anywhere else. rmHook still runs first, inside the call.
+func measuredClaudeRm(f *cleanupFixture, originals ...string) {
+	removeClaudeSessionFunc = func(_ context.Context, id string) (string, error) {
+		f.rms = append(f.rms, id)
+		if f.rmHook != nil {
+			f.rmHook()
+		}
+		for _, p := range originals {
+			if _, err := os.Lstat(p); err == nil {
+				return "", fmt.Errorf("claude rm kept session %s: its worktree %s still exists", id, p)
+			}
+		}
+		return "", nil
+	}
+}
+
+// A finished worker whose clean, pushed niwa worktree still exists at
+// <instance>/.niwa/worktrees/<repo>-<id> is cleaned up in one run: claude rm,
+// which keeps an entry while the worktree path exists, removes it, and the
+// agent entry, the instance and the session record are all removed.
+func TestCleanupRemovesAWorkerWhoseNiwaWorktreeStillExists(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	wt := cleanupNiwaWorktree(t, f.inst, "app-1a2b")
+	measuredClaudeRm(f, wt)
+
+	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	if err != nil {
+		var wr *workerRefusal
+		if errors.As(err, &wr) {
+			t.Fatalf("cleanup refused %s: %s", wr.State, wr.Detail)
+		}
+		t.Fatalf("cleanup: %v", err)
+	}
+	doc := decodeCleanupDoc(t, out)
+	got := cleanupOutcomes(doc.Records)
+	for _, name := range []string{cleanupRecordAgentEntry, cleanupRecordInstance, cleanupRecordSession} {
+		if got[name] != cleanupRemoved {
+			t.Errorf("record %s = %q, want removed (records %+v)", name, got[name], doc.Records)
+		}
+	}
+	if len(f.rms) != 1 || f.rms[0] != tgtAlpha.handle {
+		t.Errorf("claude rm ran for %v, want once for %s", f.rms, tgtAlpha.handle)
+	}
+	if _, err := os.Lstat(f.inst); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the instance directory is still there: %v", err)
+	}
+	if _, err := workspace.ReadSessionMapping(f.root, tgtAlpha.sessionID); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the session record is still there: %v", err)
+	}
+}
+
+// cleanupAsideJournal is the instance's journal path.
+func cleanupAsideJournal(f *cleanupFixture) string {
+	return filepath.Join(f.inst, ".niwa", asideJournalName)
+}
+
+// readCleanupAsideJournal decodes the instance's journal, failing the test
+// when it can't be read.
+func readCleanupAsideJournal(t *testing.T, f *cleanupFixture) []asidePair {
+	t.Helper()
+	data, err := os.ReadFile(cleanupAsideJournal(f))
+	if err != nil {
+		t.Fatalf("read the journal: %v", err)
+	}
+	var j asideJournal
+	if err := json.Unmarshal(data, &j); err != nil {
+		t.Fatalf("decode the journal %q: %v", data, err)
+	}
+	if j.Version != asideJournalVersion {
+		t.Errorf("journal version = %d, want %d", j.Version, asideJournalVersion)
+	}
+	return j.Pairs
+}
+
+// assertNoCleanupAsideJournal checks the instance holds no journal.
+func assertNoCleanupAsideJournal(t *testing.T, f *cleanupFixture) {
+	t.Helper()
+	if _, err := os.Lstat(cleanupAsideJournal(f)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a journal is in the instance: %v", err)
+	}
+}
+
+// assertCleanupPath checks something is at p, or nothing when want is false.
+func assertCleanupPath(t *testing.T, p string, want bool) {
+	t.Helper()
+	_, err := os.Lstat(p)
+	switch {
+	case want && err != nil:
+		t.Errorf("%s isn't there: %v", p, err)
+	case !want && !errors.Is(err, fs.ErrNotExist):
+		t.Errorf("%s is there, want it gone (%v)", p, err)
+	}
+}
+
+// countCleanupAsideRenames counts the moves aside and back cleanup makes,
+// passing each to the real rename.
+func countCleanupAsideRenames(t *testing.T) *int {
+	t.Helper()
+	n := 0
+	prev := asideRenameFunc
+	asideRenameFunc = func(fromDir int, from string, toDir int, to string) error {
+		n++
+		return prev(fromDir, from, toDir, to)
+	}
+	t.Cleanup(func() { asideRenameFunc = prev })
+	return &n
+}
+
+// assertCleanupRefusalMembers checks out's refusal document carries only the
+// members a cleanup-incomplete refusal carried before worktrees were moved
+// aside.
+func assertCleanupRefusalMembers(t *testing.T, out string) {
+	t.Helper()
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(out), &raw); err != nil {
+		t.Fatalf("decode %q: %v", out, err)
+	}
+	allowed := map[string]bool{"schema": true, "command": true, "request": true, "reason": true, "detail": true, "losses": true, "records": true}
+	for k := range raw {
+		if !allowed[k] {
+			t.Errorf("refusal document carries member %q", k)
+		}
+	}
+}
+
+// Inside claude rm, the worktree's original path is gone, its moved-aside
+// path is in the same parent directory, and the journal, already written
+// before the first rename, lists both paths.
+func TestCleanupMovesTheWorktreeAsideForClaudeRm(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	wt := cleanupNiwaWorktree(t, f.inst, "app-1a2b")
+	measuredClaudeRm(f, wt)
+	aside := wt + asideSuffix
+
+	renames := 0
+	prev := asideRenameFunc
+	asideRenameFunc = func(fromDir int, from string, toDir int, to string) error {
+		if renames == 0 {
+			if _, err := os.Lstat(cleanupAsideJournal(f)); err != nil {
+				t.Errorf("the journal isn't on disk before the first rename: %v", err)
+			}
+		}
+		renames++
+		return prev(fromDir, from, toDir, to)
+	}
+	t.Cleanup(func() { asideRenameFunc = prev })
+
+	inside := false
+	f.rmHook = func() {
+		inside = true
+		assertCleanupPath(t, wt, false)
+		assertCleanupPath(t, aside, true)
+		pairs := readCleanupAsideJournal(t, f)
+		if len(pairs) != 1 || pairs[0] != (asidePair{Original: wt, Aside: aside}) {
+			t.Errorf("journal pairs = %+v, want %s -> %s", pairs, wt, aside)
+		}
+	}
+
+	if _, _, err := f.run(t, "--json", tgtAlpha.sessionID); err != nil {
+		t.Fatalf("cleanup: %v", err)
+	}
+	if !inside {
+		t.Fatal("claude rm never ran")
+	}
+	if renames != 2 {
+		t.Errorf("renames = %d, want one aside and one back", renames)
+	}
+}
+
+// With two linked worktrees both original paths are gone inside claude rm
+// and the journal lists both pairs; a successful run removes both with the
+// instance.
+func TestCleanupMovesEveryWorktreeAside(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	one := cleanupNiwaWorktree(t, f.inst, "app-1a2b")
+	two := cleanupNiwaWorktree(t, f.inst, "app-3c4d")
+	measuredClaudeRm(f, one, two)
+	f.rmHook = func() {
+		assertCleanupPath(t, one, false)
+		assertCleanupPath(t, two, false)
+		pairs := readCleanupAsideJournal(t, f)
+		want := []asidePair{{Original: one, Aside: one + asideSuffix}, {Original: two, Aside: two + asideSuffix}}
+		if len(pairs) != 2 || pairs[0] != want[0] || pairs[1] != want[1] {
+			t.Errorf("journal pairs = %+v, want %+v", pairs, want)
+		}
+	}
+
+	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	if err != nil {
+		t.Fatalf("cleanup: %v", err)
+	}
+	if got := cleanupOutcomes(decodeCleanupDoc(t, out).Records); got[cleanupRecordInstance] != cleanupRemoved {
+		t.Errorf("records = %v", got)
+	}
+	assertCleanupPath(t, f.inst, false)
+}
+
+// Work in a linked worktree that isn't committed, or is committed and not
+// pushed, refuses unpushed-work before anything moves: claude rm never runs,
+// no journal is written, and the worktree, the instance and the session
+// record stay where they are.
+func TestCleanupMovesNothingForUnpushedWork(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		make func(t *testing.T, wt string)
+	}{
+		{"uncommitted", func(t *testing.T, wt string) {
+			writeTestFile(t, filepath.Join(wt, "README"), "changed\n")
+		}},
+		{"unpushed", func(t *testing.T, wt string) {
+			writeTestFile(t, filepath.Join(wt, "more.txt"), "committed\n")
+			passGit(t, wt, "add", "more.txt")
+			passGit(t, wt, "commit", "-q", "-m", "not pushed")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCleanupFixture(t)
+			f.seed(t, tgtAlpha)
+			wt := cleanupNiwaWorktree(t, f.inst, "app-1a2b")
+			measuredClaudeRm(f, wt)
+			renames := countCleanupAsideRenames(t)
+			tc.make(t, wt)
+
+			out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+			assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupUnpushedWork)
+			assertCleanupKeptAll(t, f, tgtAlpha)
+			assertNoCleanupAsideJournal(t, f)
+			assertCleanupPath(t, wt, true)
+			if *renames != 0 {
+				t.Errorf("renames = %d, want none", *renames)
+			}
+		})
+	}
+}
+
+// A before-removal gate that refuses refuses as it always has: claude rm
+// never runs, nothing moves and no journal is written.
+func TestCleanupMovesNothingWhenTheGateRefuses(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	wt := cleanupNiwaWorktree(t, f.inst, "app-1a2b")
+	measuredClaudeRm(f, wt)
+	renames := countCleanupAsideRenames(t)
+	cleanupGate(t, f.root, removeStepDestroy)
+
+	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupRemovalGate)
+	assertCleanupKeptAll(t, f, tgtAlpha)
+	assertNoCleanupAsideJournal(t, f)
+	assertCleanupPath(t, wt, true)
+	if *renames != 0 {
+		t.Errorf("renames = %d, want none", *renames)
+	}
+}
+
+// A worktree cleanup leaves to go with the instance directory (here a
+// locked one, under --discard-unpushed) stays at its original path inside
+// claude rm, while the one cleanup removes itself is moved aside.
+func TestCleanupLeavesAWorktreeThatGoesWithTheInstanceInPlace(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	wt := cleanupNiwaWorktree(t, f.inst, "app-1a2b")
+	locked := cleanupNiwaWorktree(t, f.inst, "app-5e6f")
+	passGit(t, filepath.Join(f.inst, "app"), "worktree", "lock", locked)
+	measuredClaudeRm(f, wt)
+	inside := false
+	f.rmHook = func() {
+		inside = true
+		assertCleanupPath(t, locked, true)
+		assertCleanupPath(t, locked+asideSuffix, false)
+		assertCleanupPath(t, wt, false)
+		if pairs := readCleanupAsideJournal(t, f); len(pairs) != 1 || pairs[0].Original != wt {
+			t.Errorf("journal pairs = %+v, want only %s", pairs, wt)
+		}
+	}
+
+	if _, _, err := f.run(t, "--json", "--discard-unpushed", tgtAlpha.sessionID); err != nil {
+		t.Fatalf("cleanup: %v", err)
+	}
+	if !inside {
+		t.Fatal("claude rm never ran")
+	}
+	assertCleanupPath(t, f.inst, false)
+}
+
+// With the agent entry already gone, or the instance directory gone, nothing
+// moves aside and no journal is written.
+func TestCleanupMovesNothingWithoutAnEntryOrAnInstance(t *testing.T) {
+	t.Run("entry already gone", func(t *testing.T) {
+		f := newCleanupFixture(t)
+		f.seed(t, tgtAlpha)
+		cleanupNiwaWorktree(t, f.inst, "app-1a2b")
+		f.rows = nil
+		if err := os.RemoveAll(filepath.Join(f.jobs, tgtAlpha.sessionID[:8])); err != nil {
+			t.Fatal(err)
+		}
+		renames := countCleanupAsideRenames(t)
+		if _, _, err := f.run(t, "--json", tgtAlpha.sessionID); err != nil {
+			t.Fatalf("cleanup: %v", err)
+		}
+		if *renames != 0 {
+			t.Errorf("renames = %d, want none", *renames)
+		}
+	})
+	t.Run("instance gone", func(t *testing.T) {
+		f := newCleanupFixture(t)
+		f.seed(t, tgtAlpha)
+		if err := os.RemoveAll(f.inst); err != nil {
+			t.Fatal(err)
+		}
+		renames := countCleanupAsideRenames(t)
+		if _, _, err := f.run(t, "--json", tgtAlpha.sessionID); err != nil {
+			t.Fatalf("cleanup: %v", err)
+		}
+		if *renames != 0 {
+			t.Errorf("renames = %d, want none", *renames)
+		}
+		if len(f.rms) != 1 {
+			t.Errorf("claude rm ran for %v, want once", f.rms)
+		}
+	})
+}
+
+// A claude rm that always keeps the entry refuses cleanup-incomplete with
+// nothing removed: the worktree is back at its original path with its files
+// as they were, no journal is left, and the detail says the worktrees are
+// back in place and names claude rm <short id> and niwa cleanup.
+func TestCleanupPutsTheWorktreeBackWhenClaudeRmFails(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	wt := cleanupNiwaWorktree(t, f.inst, "app-1a2b")
+	f.rmErr = errors.New("rm failed")
+
+	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	wr, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupIncomplete)
+	assertCleanupRefusalMembers(t, out)
+	assertCleanupFailedAtTheEntry(t, doc)
+	assertCleanupWorktreeBack(t, f, wt)
+	for _, want := range []string{"back in place", "claude rm " + tgtAlpha.handle, "niwa cleanup"} {
+		if !strings.Contains(wr.Detail, want) || !strings.Contains(doc.Detail, want) {
+			t.Errorf("detail %q doesn't say %q", doc.Detail, want)
+		}
+	}
+}
+
+// assertCleanupFailedAtTheEntry checks the refusal's records: the agent
+// entry failed, the instance and the session record not attempted.
+func assertCleanupFailedAtTheEntry(t *testing.T, doc clidoc.Refusal) {
+	t.Helper()
+	got := cleanupOutcomes(doc.Records)
+	for name, outcome := range map[string]string{
+		cleanupRecordAgentEntry: cleanupFailed,
+		cleanupRecordInstance:   cleanupNotAttempted,
+		cleanupRecordSession:    cleanupNotAttempted,
+	} {
+		if got[name] != outcome {
+			t.Errorf("record %s = %q, want %q (records %+v)", name, got[name], outcome, doc.Records)
+		}
+	}
+}
+
+// assertCleanupWorktreeBack checks wt is back at its original path with its
+// README as the clone made it, nothing is at its moved-aside path, no
+// journal is left, and the instance and the session record stay.
+func assertCleanupWorktreeBack(t *testing.T, f *cleanupFixture, wt string) {
+	t.Helper()
+	if data, err := os.ReadFile(filepath.Join(wt, "README")); err != nil || string(data) != "hi\n" {
+		t.Errorf("the worktree's README = %q, %v; want it back unchanged", data, err)
+	}
+	assertCleanupPath(t, wt+asideSuffix, false)
+	assertNoCleanupAsideJournal(t, f)
+	assertCleanupPath(t, filepath.Join(f.inst, ".niwa", "instance.json"), true)
+	if _, err := workspace.ReadSessionMapping(f.root, tgtAlpha.sessionID); err != nil {
+		t.Errorf("the session record is gone: %v", err)
+	}
+}
+
+// A claude rm that cancels the run's context and returns a time-limit error
+// ends as an always-failing one does: every worktree back, no journal, the
+// same refusal.
+func TestCleanupPutsTheWorktreeBackAfterAClaudeRmTimeLimit(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	wt := cleanupNiwaWorktree(t, f.inst, "app-1a2b")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	removeClaudeSessionFunc = func(context.Context, string) (string, error) {
+		cancel()
+		return "", fmt.Errorf("claude rm didn't finish in time: %w", context.DeadlineExceeded)
+	}
+
+	cmd := newCleanupCmd()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(io.Discard)
+	cmd.SilenceErrors, cmd.SilenceUsage = true, true
+	cmd.SetArgs([]string{"--workspace", f.root, "--json", tgtAlpha.sessionID})
+	err := cmd.ExecuteContext(ctx)
+
+	wr, doc := assertCleanupRefused(t, out.String(), err, tgtAlpha.sessionID, cleanupIncomplete)
+	assertCleanupFailedAtTheEntry(t, doc)
+	assertCleanupWorktreeBack(t, f, wt)
+	for _, want := range []string{"back in place", "claude rm " + tgtAlpha.handle, "niwa cleanup"} {
+		if !strings.Contains(wr.Detail, want) {
+			t.Errorf("detail %q doesn't say %q", wr.Detail, want)
+		}
+	}
+}
+
+// A claude rm that removes the entry and then leaves a file at the
+// worktree's original path refuses cleanup-incomplete with the entry
+// removed, the instance failed and the session record not attempted. The
+// instance, the moved-aside worktree and the journal all stay, and the detail
+// names both paths.
+func TestCleanupNamesAWorktreeItCantPutBack(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	wt := cleanupNiwaWorktree(t, f.inst, "app-1a2b")
+	f.rmHook = func() { writeTestFile(t, wt, "in the way\n") }
+
+	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	wr, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupIncomplete)
+	assertCleanupRefusalMembers(t, out)
+	got := cleanupOutcomes(doc.Records)
+	for name, outcome := range map[string]string{
+		cleanupRecordAgentEntry: cleanupRemoved,
+		cleanupRecordInstance:   cleanupFailed,
+		cleanupRecordSession:    cleanupNotAttempted,
+	} {
+		if got[name] != outcome {
+			t.Errorf("record %s = %q, want %q (records %+v)", name, got[name], outcome, doc.Records)
+		}
+	}
+	assertCleanupPath(t, filepath.Join(f.inst, ".niwa", "instance.json"), true)
+	assertCleanupPath(t, wt+asideSuffix, true)
+	if pairs := readCleanupAsideJournal(t, f); len(pairs) != 1 || pairs[0].Original != wt {
+		t.Errorf("journal pairs = %+v, want %s", pairs, wt)
+	}
+	for _, p := range []string{wt + asideSuffix, wt} {
+		if !strings.Contains(wr.Detail, asideShow(p)) {
+			t.Errorf("detail %q doesn't name %s", wr.Detail, p)
+		}
+	}
+}
+
+// With two worktrees and a claude rm that blocks only the first one's
+// original path, the second is back, the journal lists only the first pair
+// and the detail names its two paths, whether claude rm removed the entry or
+// kept it.
+func TestCleanupPutsBackEveryWorktreeItCan(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		rmErr           error
+		entry, instance string
+	}{
+		{"entry removed", nil, cleanupRemoved, cleanupFailed},
+		{"entry kept", errors.New("rm failed"), cleanupFailed, cleanupNotAttempted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCleanupFixture(t)
+			f.seed(t, tgtAlpha)
+			one := cleanupNiwaWorktree(t, f.inst, "app-1a2b")
+			two := cleanupNiwaWorktree(t, f.inst, "app-3c4d")
+			f.rmErr = tc.rmErr
+			f.rmHook = func() { writeTestFile(t, one, "in the way\n") }
+
+			out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+			wr, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupIncomplete)
+			got := cleanupOutcomes(doc.Records)
+			if got[cleanupRecordAgentEntry] != tc.entry || got[cleanupRecordInstance] != tc.instance || got[cleanupRecordSession] != cleanupNotAttempted {
+				t.Errorf("records = %v", got)
+			}
+			assertCleanupPath(t, filepath.Join(two, "README"), true)
+			assertCleanupPath(t, two+asideSuffix, false)
+			if pairs := readCleanupAsideJournal(t, f); len(pairs) != 1 || pairs[0] != (asidePair{Original: one, Aside: one + asideSuffix}) {
+				t.Errorf("journal pairs = %+v, want only %s", pairs, one)
+			}
+			for _, p := range []string{one + asideSuffix, one} {
+				if !strings.Contains(wr.Detail, asideShow(p)) {
+					t.Errorf("detail %q doesn't name %s", wr.Detail, p)
+				}
+			}
+		})
+	}
+}
+
+// A journal that can't be written refuses with nothing removed and nothing
+// moved, and claude rm never runs. A move that fails part way puts back the
+// worktrees already moved, and claude rm never runs either.
+func TestCleanupRefusesAMoveThatFails(t *testing.T) {
+	t.Run("journal", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("a directory's mode doesn't stop root writing in it")
+		}
+		f := newCleanupFixture(t)
+		f.seed(t, tgtAlpha)
+		wt := cleanupNiwaWorktree(t, f.inst, "app-1a2b")
+		niwaDir := filepath.Join(f.inst, ".niwa")
+		if err := os.Chmod(niwaDir, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Chmod(niwaDir, 0o755) })
+
+		out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+		wr, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupIncomplete)
+		assertCleanupNothingAttempted(t, doc)
+		assertCleanupKeptAll(t, f, tgtAlpha)
+		assertCleanupPath(t, filepath.Join(wt, "README"), true)
+		if !strings.Contains(wr.Detail, "nothing was removed") {
+			t.Errorf("detail %q doesn't say nothing was removed", wr.Detail)
+		}
+	})
+	t.Run("part way", func(t *testing.T) {
+		f := newCleanupFixture(t)
+		f.seed(t, tgtAlpha)
+		one := cleanupNiwaWorktree(t, f.inst, "app-1a2b")
+		two := cleanupNiwaWorktree(t, f.inst, "app-3c4d")
+		calls := 0
+		prev := asideRenameFunc
+		asideRenameFunc = func(fromDir int, from string, toDir int, to string) error {
+			calls++
+			if calls == 2 {
+				return &fs.PathError{Op: "rename", Path: from, Err: errors.New("injected")}
+			}
+			return prev(fromDir, from, toDir, to)
+		}
+		t.Cleanup(func() { asideRenameFunc = prev })
+
+		out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+		wr, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupIncomplete)
+		assertCleanupNothingAttempted(t, doc)
+		assertCleanupKeptAll(t, f, tgtAlpha)
+		for _, wt := range []string{one, two} {
+			assertCleanupPath(t, filepath.Join(wt, "README"), true)
+			assertCleanupPath(t, wt+asideSuffix, false)
+		}
+		assertNoCleanupAsideJournal(t, f)
+		if !strings.Contains(wr.Detail, "nothing was removed") {
+			t.Errorf("detail %q doesn't say nothing was removed", wr.Detail)
+		}
+	})
+}
+
+// assertCleanupNothingAttempted checks the refusal's records: the agent
+// entry, the instance and the session record all not attempted.
+func assertCleanupNothingAttempted(t *testing.T, doc clidoc.Refusal) {
+	t.Helper()
+	got := cleanupOutcomes(doc.Records)
+	for _, name := range []string{cleanupRecordAgentEntry, cleanupRecordInstance, cleanupRecordSession} {
+		if got[name] != cleanupNotAttempted {
+			t.Errorf("record %s = %q, want not-attempted (records %+v)", name, got[name], doc.Records)
+		}
+	}
+}
+
+// A regular file, or a symbolic link, already at <original>.cleanup-aside
+// sends the worktree to <original>.cleanup-aside-2, and what was there is
+// unchanged after the run.
+func TestCleanupNeverReplacesWhatIsAtTheAsideName(t *testing.T) {
+	for _, kind := range []string{"file", "symlink"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newCleanupFixture(t)
+			f.seed(t, tgtAlpha)
+			wt := cleanupNiwaWorktree(t, f.inst, "app-1a2b")
+			taken := wt + asideSuffix
+			target := filepath.Join(t.TempDir(), "elsewhere")
+			if kind == "file" {
+				writeTestFile(t, taken, "someone else's\n")
+			} else if err := os.Symlink(target, taken); err != nil {
+				t.Fatal(err)
+			}
+			f.rmErr = errors.New("rm failed")
+			f.rmHook = func() {
+				assertCleanupPath(t, wt+asideSuffix+"-2", true)
+				assertCleanupPath(t, wt, false)
+			}
+
+			out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+			assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupIncomplete)
+			assertCleanupPath(t, filepath.Join(wt, "README"), true)
+			if kind == "file" {
+				if data, err := os.ReadFile(taken); err != nil || string(data) != "someone else's\n" {
+					t.Errorf("the file at the aside name = %q, %v", data, err)
+				}
+			} else if got, err := os.Readlink(taken); err != nil || got != target {
+				t.Errorf("the link at the aside name = %q, %v; want %s", got, err, target)
+			}
+		})
+	}
+}
+
+// seedCleanupAside leaves the instance as a run that stopped between the
+// move and the restore would: each worktree in moved renamed to its
+// moved-aside path and a journal listing pairs.
+func seedCleanupAside(t *testing.T, f *cleanupFixture, moved []string, pairs []asidePair) {
+	t.Helper()
+	for _, wt := range moved {
+		if err := os.Rename(wt, wt+asideSuffix); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := json.Marshal(asideJournal{Version: asideJournalVersion, Pairs: pairs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, cleanupAsideJournal(f), string(data))
+}
+
+// A journal and a moved-aside worktree whose original path is free, left by
+// a run that stopped part way, are put back before any check runs: the
+// worktree is at its original path by the first process listing, the
+// journal is removed, and the cleanup succeeds.
+func TestCleanupRecoversAWorktreeAPreviousRunLeftAside(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	wt := cleanupNiwaWorktree(t, f.inst, "app-1a2b")
+	measuredClaudeRm(f, wt)
+	seedCleanupAside(t, f, []string{wt}, []asidePair{{Original: wt, Aside: wt + asideSuffix}})
+	f.procs = func(n int) *removal.Listing {
+		if n == 1 {
+			assertCleanupPath(t, filepath.Join(wt, "README"), true)
+			assertNoCleanupAsideJournal(t, f)
+		}
+		return &removal.Listing{}
+	}
+
+	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	if err != nil {
+		t.Fatalf("cleanup: %v", err)
+	}
+	if got := cleanupOutcomes(decodeCleanupDoc(t, out).Records); got[cleanupRecordInstance] != cleanupRemoved {
+		t.Errorf("records = %v", got)
+	}
+	assertCleanupPath(t, f.inst, false)
+}
+
+// A journal's pair is put back before the gate is asked, so a gate that
+// refuses leaves the worktree at its original path and the refusal is the
+// gate's.
+func TestCleanupRecoversBeforeTheGate(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	wt := cleanupNiwaWorktree(t, f.inst, "app-1a2b")
+	seedCleanupAside(t, f, []string{wt}, []asidePair{{Original: wt, Aside: wt + asideSuffix}})
+	cleanupGate(t, f.root, removeStepDestroy)
+
+	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupRemovalGate)
+	assertCleanupPath(t, filepath.Join(wt, "README"), true)
+	assertCleanupPath(t, wt+asideSuffix, false)
+	assertNoCleanupAsideJournal(t, f)
+}
+
+// A journal whose pair is already back is removed and the cleanup succeeds.
+func TestCleanupRemovesAJournalWhosePairsAreBack(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	wt := cleanupNiwaWorktree(t, f.inst, "app-1a2b")
+	measuredClaudeRm(f, wt)
+	seedCleanupAside(t, f, nil, []asidePair{{Original: wt, Aside: wt + asideSuffix}})
+
+	if _, _, err := f.run(t, "--json", tgtAlpha.sessionID); err != nil {
+		t.Fatalf("cleanup: %v", err)
+	}
+	assertCleanupPath(t, f.inst, false)
+}
+
+// A journal pair whose original path is taken, or whose two paths are both
+// absent, refuses cleanup-incomplete before claude rm with nothing removed;
+// the journal stays, listing only the pairs not back, and the detail names
+// both paths of each. A pair in the same journal that can be put back is.
+func TestCleanupRefusesAJournalPairItCantPutBack(t *testing.T) {
+	for _, tc := range []string{"taken", "missing"} {
+		t.Run(tc, func(t *testing.T) {
+			f := newCleanupFixture(t)
+			f.seed(t, tgtAlpha)
+			stuck := cleanupNiwaWorktree(t, f.inst, "app-1a2b")
+			good := cleanupNiwaWorktree(t, f.inst, "app-3c4d")
+			bad := asidePair{Original: stuck, Aside: stuck + asideSuffix}
+			moved := []string{good}
+			if tc == "taken" {
+				// Both paths exist: a copy at the moved-aside path.
+				if err := os.Mkdir(bad.Aside, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				// Both paths absent: the pair names a worktree that isn't there.
+				bad = asidePair{Original: stuck + "-gone", Aside: stuck + "-gone" + asideSuffix}
+			}
+			seedCleanupAside(t, f, moved, []asidePair{bad, {Original: good, Aside: good + asideSuffix}})
+
+			out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+			wr, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupIncomplete)
+			assertCleanupRefusalMembers(t, out)
+			assertCleanupNothingAttempted(t, doc)
+			assertCleanupKeptAll(t, f, tgtAlpha)
+			if pairs := readCleanupAsideJournal(t, f); len(pairs) != 1 || pairs[0] != bad {
+				t.Errorf("journal pairs = %+v, want only %+v", pairs, bad)
+			}
+			for _, p := range []string{bad.Original, bad.Aside} {
+				if !strings.Contains(wr.Detail, asideShow(p)) {
+					t.Errorf("detail %q doesn't name %s", wr.Detail, p)
+				}
+			}
+			assertCleanupPath(t, filepath.Join(good, "README"), true)
+			assertCleanupPath(t, good+asideSuffix, false)
+		})
+	}
+}
+
+// A journal that doesn't parse, or names a path outside the instance, a path
+// with .., or a path through a symbolic link, refuses cleanup-incomplete,
+// moves nothing, removes nothing, and names only the journal.
+func TestCleanupRefusesAJournalItWontTrust(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		journal func(f *cleanupFixture, wt string) string
+	}{
+		{"unparseable", func(*cleanupFixture, string) string { return "{not json" }},
+		{"outside", func(*cleanupFixture, string) string {
+			out := filepath.Join(canonicalTempDir(t), "wt")
+			return fmt.Sprintf(`{"version":1,"pairs":[{"original":%q,"aside":%q}]}`, out, out+asideSuffix)
+		}},
+		{"dot-dot", func(f *cleanupFixture, wt string) string {
+			p := filepath.Join(f.inst, ".niwa", "worktrees") + "/../worktrees/app-1a2b"
+			return fmt.Sprintf(`{"version":1,"pairs":[{"original":%q,"aside":%q}]}`, p, p+asideSuffix)
+		}},
+		{"symlink", func(f *cleanupFixture, wt string) string {
+			link := filepath.Join(f.inst, ".niwa", "link")
+			if err := os.Symlink(filepath.Join(f.inst, ".niwa", "worktrees"), link); err != nil {
+				t.Fatal(err)
+			}
+			p := filepath.Join(link, "app-1a2b")
+			return fmt.Sprintf(`{"version":1,"pairs":[{"original":%q,"aside":%q}]}`, p, p+asideSuffix)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCleanupFixture(t)
+			f.seed(t, tgtAlpha)
+			wt := cleanupNiwaWorktree(t, f.inst, "app-1a2b")
+			if err := os.Rename(wt, wt+asideSuffix); err != nil {
+				t.Fatal(err)
+			}
+			writeTestFile(t, cleanupAsideJournal(f), tc.journal(f, wt))
+
+			out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+			wr, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupIncomplete)
+			assertCleanupNothingAttempted(t, doc)
+			assertCleanupKeptAll(t, f, tgtAlpha)
+			assertCleanupPath(t, wt+asideSuffix, true)
+			assertCleanupPath(t, wt, false)
+			if !strings.Contains(wr.Detail, asideShow(cleanupAsideJournal(f))) {
+				t.Errorf("detail %q doesn't name the journal", wr.Detail)
+			}
+			if strings.Contains(wr.Detail, "app-1a2b") {
+				t.Errorf("detail %q names a path from the journal", wr.Detail)
+			}
+		})
+	}
+}
+
+// A moved-aside directory under .niwa/worktrees that no journal pair lists,
+// with no journal at all or with one that lists something else, refuses
+// cleanup-incomplete naming it, and nothing moves or is removed.
+func TestCleanupRefusesAnUnlistedAsideEntry(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		suffix string
+		other  bool
+	}{
+		{"no journal", asideSuffix, false},
+		{"numbered, no journal", asideSuffix + "-3", false},
+		{"journal lists another", asideSuffix, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCleanupFixture(t)
+			f.seed(t, tgtAlpha)
+			wt := cleanupNiwaWorktree(t, f.inst, "app-1a2b")
+			entry := wt + tc.suffix
+			if err := os.Rename(wt, entry); err != nil {
+				t.Fatal(err)
+			}
+			if tc.other {
+				other := filepath.Join(f.inst, ".niwa", "worktrees", "app-9z9z")
+				seedCleanupAside(t, f, nil, []asidePair{{Original: other, Aside: other + asideSuffix}})
+			}
+
+			out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+			wr, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupIncomplete)
+			assertCleanupNothingAttempted(t, doc)
+			assertCleanupKeptAll(t, f, tgtAlpha)
+			assertCleanupPath(t, entry, true)
+			if !strings.Contains(wr.Detail, asideShow(entry)) {
+				t.Errorf("detail %q doesn't name %s", wr.Detail, entry)
+			}
+		})
+	}
+}
+
+// The success output is as it was before worktrees were moved aside: the
+// human line and the document carry the same words and members.
+func TestCleanupSuccessOutputIsUnchangedByTheMoveAside(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	wt := cleanupNiwaWorktree(t, f.inst, "app-1a2b")
+	measuredClaudeRm(f, wt)
+
+	out, _, err := f.run(t, tgtAlpha.sessionID)
+	if err != nil {
+		t.Fatalf("cleanup: %v", err)
+	}
+	want := "niwa: cleaned up session " + tgtAlpha.sessionID + ": agent entry removed, instance removed, session record removed; the launch record, lineage, authority copy and transcript are kept\n"
+	if out != want {
+		t.Errorf("output = %q, want %q", out, want)
 	}
 }

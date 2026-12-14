@@ -188,6 +188,24 @@ func withProvisionMirror(ctx context.Context, command string, lockWait time.Dura
 // share the process and would otherwise overwrite each other's setting.
 var provisionInstanceFunc = realProvisionInstance
 
+// reviewProvisioningKey marks a provisioning context as niwa watch's, for a
+// pull-request review instance.
+type reviewProvisioningKey struct{}
+
+// withReviewProvisioning returns ctx marked so the provisioner creates the
+// instance on the review allowlist (workspace.Applier.ReviewInstance). It rides
+// the context rather than the provisioner's arguments so the many fakes that
+// stand in for provisionInstanceFunc keep their signature.
+func withReviewProvisioning(ctx context.Context) context.Context {
+	return context.WithValue(ctx, reviewProvisioningKey{}, true)
+}
+
+// isReviewProvisioning reports whether ctx carries withReviewProvisioning's mark.
+func isReviewProvisioning(ctx context.Context) bool {
+	v, _ := ctx.Value(reviewProvisioningKey{}).(bool)
+	return v
+}
+
 // provisionInstanceNamedFunc creates the instance named name under
 // workspaceRoot, the name exactly as given rather than computed. `niwa resume`
 // restores a destroyed dispatch instance through it, since Claude Code keys a
@@ -554,7 +572,7 @@ func buildSessionStartInjectionWithWarning(instancePath, warning string, keys []
 
 // ephemeralMCPNotice is the paragraph telling an ephemeral session which MCP
 // servers it did not load and how to get them. names is the instance's
-// recorded approval list; only names matching mcpServerNamePattern are
+// recorded approval list; only names matching authority.MCPServerNamePattern are
 // printed, in backticks, and the rest are counted, so a hand-edited state
 // file can't put arbitrary text into the agent's context. Everything else is
 // fixed text. It returns "" for an empty list.
@@ -689,6 +707,7 @@ func provisionInstance(ctx context.Context, workspaceRoot, cwd string, cloneWork
 
 	applier := newProvisionApplier(gh)
 	configureDeveloperHome(applier)
+	applier.ReviewInstance = isReviewProvisioning(ctx)
 	// Collected rather than rendered: this path has no terminal. The caller
 	// decides where the report and the fallback notices go — into the hook's
 	// injected context, or onto dispatch's or watch's stderr.

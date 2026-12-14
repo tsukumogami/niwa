@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -65,6 +66,7 @@ func init() {
 	dispatchCmd.Flags().Var(optionalStringValue{&dispatchParentFrom, &dispatchParentFromSet}, "parent-from", dispatchParentFromHelp)
 	dispatchCmd.Flags().BoolVar(&dispatchNoDispatch, "no-dispatch", false, dispatchNoDispatchHelp)
 	dispatchCmd.Flags().StringArrayVar(&dispatchMCPServers, "mcp-server", nil, dispatchMCPServerUsage)
+	dispatchCmd.Flags().BoolVar(&dispatchNoMCPServer, "no-mcp-server", false, dispatchNoMCPServerUsage)
 	dispatchCmd.Flags().BoolVar(&dispatchSkipAdmission, "skip-admission", false, "launch even when free disk is under this machine's launch floor; the check still reads and one line says the floor was bypassed")
 	dispatchCmd.Flags().BoolVar(&dispatchJSON, dispatchJSONFlag, false, "with --detach: print a niwa.dispatch/v1 document, or a niwa.refusal/v1 document on a refusal")
 	dispatchCmd.SetFlagErrorFunc(documentingFlagError(verbDispatch, dispatchJSONFlag))
@@ -724,17 +726,31 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	defer releaseInterrupt()
 
 	// (5) Self-bound orphans: run the opportunistic reclamation sweep the same
-	// way runCreate does, before creating the new instance (R12).
-	reapOpportunistically(workspaceRoot)
+	// way runCreate does, before creating the new instance (R12), then print
+	// the dispatch line with what the unit records say waits on a person.
+	// The line is printed below, once admission has answered.
+	countLine := reapBeforeDispatch(workspaceRoot)
 
 	// (5a) Admission: the reading is what's free once the reap has run. A
 	// launch under the machine's free-disk floor stops here, before the
 	// provisioner's first write, so a refusal leaves nothing behind.
 	// Every error admission returns is the free-disk floor's refusal, so
 	// diskFloorRefusal gives it the disk-floor word; its text is unchanged.
-	if err := admitLaunch(cmd.ErrOrStderr(), gc, workspaceRoot, dispatchSkipAdmission); err != nil {
-		return diskFloorRefusal(err)
+	//
+	// The refusal must be the first thing a refused dispatch says, and it is
+	// printed from the returned error, so the dispatch line rides that error
+	// and is printed after the refusal and its way-out block. A dispatch that
+	// goes ahead prints the line here, before the skip or bypass line
+	// admission may print, which is held until then.
+	var admissionOut bytes.Buffer
+	if err := admitLaunch(&admissionOut, gc, workspaceRoot, dispatchSkipAdmission); err != nil {
+		_, _ = cmd.ErrOrStderr().Write(admissionOut.Bytes())
+		return diskFloorRefusal(err, countLine)
 	}
+	if countLine != "" {
+		fmt.Fprintln(os.Stderr, countLine)
+	}
+	_, _ = cmd.ErrOrStderr().Write(admissionOut.Bytes())
 
 	// R19's line, printed once the launch is admitted and before it
 	// provisions: a dispatch that failed its preflight, prompt capture or

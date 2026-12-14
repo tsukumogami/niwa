@@ -67,6 +67,16 @@ var printScrubAllow = []printAllow{
 		why:  "counts niwa computed",
 	},
 	{
+		file: "reap.go", fn: "runReap", what: "the reap count line",
+		args: []string{"countPass(class.WorkspaceRoot, res).reapLine()"},
+		why:  "counts niwa computed and a size formatSize built from one; the unit records' strings never reach it",
+	},
+	{
+		file: "reap.go", fn: "reapBeforeDispatch", what: "the reaped count",
+		args: []string{"res.Reaped"},
+		why:  "a count niwa computed; the dispatch line it returns is printed by dispatch, from counts and a size formatSize built from one",
+	},
+	{
 		file: "reap.go", fn: "reportSparedInstances", what: "the spared line's count and overflow",
 		args: []string{"len(names)", "suffix"},
 		why:  `a count, and " and N more" built from one`,
@@ -111,6 +121,12 @@ var printScrubAllow = []printAllow{
 		args: []string{"append(encoded, '\\n')"},
 		why: "the JSON reply niwa marshals from its own sessionStartInjection for Claude Code to read, not a terminal line; " +
 			"encoding/json escapes every control character in it",
+	},
+	{
+		file: "scrub_writer.go", fn: "scrubLineWriter.emit", what: "the line's label",
+		args: []string{"s.prefix"},
+		why: "niwa's own label; its one setter, onReapStep.exec, builds it from fixed words and the session id " +
+			"passed through scrubOnReapText",
 	},
 	{
 		file: "instance_from_hook.go", fn: "writeReapKeyEnvFile", what: "the env file's export line",

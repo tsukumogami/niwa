@@ -55,6 +55,14 @@ const (
 
 	// KindWatchStaged is the result of niwa watch staged.
 	KindWatchStaged = "niwa.watch.staged/v1"
+
+	// KindVerdicts is the removal rule's verdict on each unit, printed by
+	// niwa reap --verdict-only --json.
+	KindVerdicts = "niwa.verdicts/v1"
+
+	// KindRetire is the result of niwa retire: the unit was marked and either
+	// removed or kept.
+	KindRetire = "niwa.retire/v1"
 )
 
 // Kinds returns every kind the package defines, reserved ones included, in
@@ -77,6 +85,8 @@ func Kinds() []string {
 		KindWorkspaceMake,
 		KindWorkspaceRetry,
 		KindWatchScheduleStatus,
+		KindVerdicts,
+		KindRetire,
 		KindWatchStaged,
 	}
 }

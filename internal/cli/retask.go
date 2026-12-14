@@ -348,6 +348,11 @@ func retaskLockCommand(kind string) string {
 type retaskHookRefusal struct {
 	Reason string // the caller's reason word
 	Detail string
+	// Answer marks a refusal the observer's answer gate gave (answers.go):
+	// its decision line names Question and Command, and quotes Detail.
+	Answer   bool
+	Question string
+	Command  string
 }
 
 func (e *retaskHookRefusal) Error() string {
@@ -397,6 +402,11 @@ type workerView struct {
 	// Unset is the workspace's [session.dispatch_env] unset list, kept out of
 	// the wake's environment as it is kept out of a dispatch's.
 	Unset []string
+	// WithholdCredentials keeps every credential-shaped name but the model's
+	// out of the wake's environment (launchEnvShape.WithholdCredentials).
+	// Only watch sets it: a review's continuation is withheld what its stage
+	// was.
+	WithholdCredentials bool
 }
 
 // workerState is what the core classified a worker as, once it passed every

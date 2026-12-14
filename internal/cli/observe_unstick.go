@@ -30,7 +30,29 @@ var (
 	// observeAuthorityCheck answers niwa's authority check for an act on
 	// m's session.
 	observeAuthorityCheck = observerAuthority
+	// observePromptOwnerNow reads whether m's session's permission prompts
+	// have another owner.
+	observePromptOwnerNow = observerPromptOwner
 )
+
+// promptOwnerRefusal refuses the stop of a session on a dialog whose dialogs
+// have another owner, or whose owner can't be read, read again as the last
+// check before the stop. Both dialog classes are covered, since a
+// PermissionRequest hook with matcher `*` gets question and plan dialogs too.
+// It never refuses a wake: once the session is stopped, the dialog is gone,
+// and a wake left unsent would leave it stopped.
+func promptOwnerRefusal(m observe.Marker, req observe.UnstickRequest) error {
+	if req.Finish {
+		return nil
+	}
+	switch observePromptOwnerNow(m) {
+	case observe.PromptOwnerOther:
+		return &retaskHookRefusal{Reason: string(observe.WhyPromptOwned), Detail: "a PermissionRequest hook in the session's plugin directories owns the prompt"}
+	case observe.PromptOwnerUnreadable:
+		return &retaskHookRefusal{Reason: string(observe.WhyPromptOwnerUnreadable), Detail: "the session's launch record or plugin directories couldn't be read"}
+	}
+	return nil
+}
 
 // observeUnstickPoint is the decision point the observer asks the authority
 // check about before it stops or wakes a session.
@@ -109,6 +131,11 @@ func observerUnstick(ctx context.Context, m observe.Marker, req observe.UnstickR
 	if v.SessionID != m.SessionID {
 		return observe.UnstickResult{State: retaskStateUnknown}
 	}
+	// Each hook asks the workspace's commands again through a gate of its
+	// own, with its own budget: the act runs on the actor's goroutine and may
+	// outlive the pass that started it, and PreDeliver's asks must never be
+	// starved by PreStop's once the session is stopped.
+	var answers []string
 	check := func(ctx context.Context, s workerSnapshot) error {
 		// Acting turned off on the host while this act waited or ran
 		// refuses it before the stop and before the wake.
@@ -118,7 +145,12 @@ func observerUnstick(ctx context.Context, m observe.Marker, req observe.UnstickR
 		if err := observeAuthorityCheck(m); err != nil {
 			return err
 		}
-		return observeFactsRefusal(observeFactsNow(m), req.Class, time.Now())
+		if err := observeFactsRefusal(observeFactsNow(m), req.Class, time.Now()); err != nil {
+			return err
+		}
+		v, err := actAnswers(newActAnswerGate(userHomeDir(), req.Finish), m, req, time.Now())
+		answers = append(answers, v.Answers...)
+		return err
 	}
 	c := retaskCaller{
 		Kind:            retaskCallerObserve,
@@ -131,13 +163,20 @@ func observerUnstick(ctx context.Context, m observe.Marker, req observe.UnstickR
 					return err
 				}
 			}
-			return check(ctx, s)
+			if err := check(ctx, s); err != nil {
+				return err
+			}
+			// The owner is read after check's re-ask of the workspace
+			// answers, so it is the last read before the stop.
+			return promptOwnerRefusal(m, req)
 		},
 		PreDeliver: check,
 		Actor:      ledgerActor(req.Actor),
 	}
 	res, err := observeRetaskCore(ctx, v, c)
-	return unstickResult(res, err)
+	out := unstickResult(res, err)
+	out.Answers = answers
+	return out
 }
 
 // unstickResult is what the observer records of a retask run: its state word,
@@ -155,6 +194,9 @@ func unstickResult(res retaskResult, err error) observe.UnstickResult {
 		out.Sent = true
 	case errors.As(err, &hr):
 		out.State, out.Reason = hr.Reason, hr.Reason
+		if hr.Answer {
+			out.Question, out.Command, out.Detail = hr.Question, hr.Command, hr.Detail
+		}
 	default:
 		out.State = res.State
 		if out.State == "" {

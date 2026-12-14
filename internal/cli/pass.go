@@ -94,6 +94,15 @@ type passResult struct {
 	// SettingsInvalid is true when the workspace's removal settings are
 	// invalid: the pass printed its removed-nothing line and judged no unit.
 	SettingsInvalid bool
+	// Over is what the over question did for each stopped unit, in the
+	// order the pass took them. Only an acting pass with [session.over]
+	// configured asks.
+	Over []unitOver
+	// Outcomes is what the pass did with each unit it took or meant to take,
+	// in order: reaped on its mark, on its deleted session or by the age
+	// backstop, kept, or not reached. Each stopped unit the over question
+	// covered carries that result too, merged in by instance.
+	Outcomes []unitOutcome
 }
 
 // runPass is the one pass every removal niwa makes on its own runs through.
@@ -193,7 +202,7 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 	// The rule's environment and the process listing are taken once for the
 	// pass, and only when there is a unit to judge, so a pass with nothing to
 	// do makes no scratch directory and lists no processes.
-	a := &passActor{ctx: ctx, root: workspaceRoot, jobsDir: jobsDir, verdictOnly: verdictOnly, cfg: cfg, cfgErr: cfgErr, lockHolder: "reap"}
+	a := &passActor{ctx: ctx, root: workspaceRoot, jobsDir: jobsDir, now: now, verdictOnly: verdictOnly, cfg: cfg, cfgErr: cfgErr, lockHolder: "reap"}
 	defer a.close()
 	if verdictOnly {
 		a.lockHolder = "reap --verdict-only"
@@ -205,7 +214,52 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		}
 		a.setup(ctx, instances)
 	}
-	rand.Shuffle(len(targets), func(i, j int) { targets[i], targets[j] = targets[j], targets[i] })
+
+	// The stopped units of an acting pass: the over question, when the
+	// workspace configures [session.over], asks every one with no valid
+	// mark, at every pass, before the units are judged; it removes nothing.
+	// Then every stopped unit whose mark counts is a reap candidate, judged
+	// with the units whose sessions are gone.
+	if !verdictOnly {
+		stopped, err := selectStoppedUnits(workspaceRoot, jobsDir)
+		if err != nil {
+			return res, err
+		}
+		ledger := removal.NewLedgerStore(userHomeDir(), workspaceRoot)
+		// The units a pass reached longest ago go first, so a unit the
+		// deadline cuts off is first in line at the next pass.
+		orderByReached(ledger, stopped, func(u stoppedUnit) string { return u.InstancePath })
+		if len(stopped) > 0 {
+			// Every stopped unit is read for its mark and recorded, asked or
+			// not: with no [session.over] command its answer is recorded as
+			// no command.
+			instances := make([]string, 0, len(stopped))
+			for _, u := range stopped {
+				instances = append(instances, u.InstancePath)
+			}
+			a.setup(ctx, instances)
+			var seam *overSeam
+			if cfg != nil && cfg.Session.Over.Configured() {
+				seam = newOverSeam(workspaceRoot, cfg.Session.Over, ledger, a.env)
+				seam.deadline, _ = ctx.Deadline()
+			}
+			res.Over = a.askStoppedUnits(seam, stopped)
+		}
+		for _, u := range stopped {
+			if !markLooksValid(ledger, u.InstancePath, time.Now()) {
+				continue
+			}
+			targets = append(targets, passUnit{reapTarget: reapTarget{
+				SessionID:    u.SessionID,
+				InstancePath: u.InstancePath,
+				Agent:        u.Mapping.Agent,
+				Mapping:      u.Mapping,
+			}})
+		}
+		orderByReached(ledger, targets, func(t passUnit) string { return t.InstancePath })
+	} else {
+		rand.Shuffle(len(targets), func(i, j int) { targets[i], targets[j] = targets[j], targets[i] })
+	}
 
 	// The pass's deadline bounds the commands it runs too: neither the gate
 	// nor the on-reap command gets more time than the pass has left. A
@@ -229,10 +283,13 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 	for i, t := range targets {
 		if ctx.Err() != nil {
 			res.Unreached = len(targets) - i
-			if verdictOnly {
-				for _, left := range targets[i:] {
-					res.Verdicts = append(res.Verdicts, unitVerdict{Name: reapTargetName(left.reapTarget)})
+			for _, left := range targets[i:] {
+				name := reapTargetName(left.reapTarget)
+				if verdictOnly {
+					res.Verdicts = append(res.Verdicts, unitVerdict{Name: name})
 				}
+				res.Outcomes = append(res.Outcomes, unitOutcome{Name: name, InstancePath: left.InstancePath, Kind: outcomeUnreached,
+					Reason: "the pass's time ran out", SessionID: left.SessionID, Reach: reachNone})
 			}
 			break
 		}
@@ -259,9 +316,16 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		//
 		// A verdict-only pass takes the same lock and makes the same re-read
 		// and evaluation, records the verdict, and stops there.
-		reclaimed, kept, judged := a.takeUnit(t, steps)
-		if judged != nil {
+		take := a.takeUnit(t, steps)
+		reclaimed, kept, judged := take.reaped, take.kept, take.judged
+		res.Outcomes = append(res.Outcomes, take.outcome)
+		switch {
+		case judged != nil && verdictOnly:
 			res.Verdicts = append(res.Verdicts, *judged)
+		case judged != nil && !judged.Reached:
+			// An acting pass's unit whose facts read didn't finish: left in
+			// place, unjudged, like a unit the deadline never reached.
+			res.Unreached++
 		}
 		if reclaimed {
 			res.Reaped++
@@ -273,16 +337,20 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 					removal.ScrubEvidence(t.Notice.Name, 80), removal.ScrubEvidence(t.Notice.Reason, 200))
 			}
 		}
-		if kept != nil {
-			res.Kept = append(res.Kept, *kept)
-			reportKeptUnit(reapStderr, *kept)
+		for _, k := range kept {
+			res.Kept = append(res.Kept, k)
+			reportKeptUnit(reapStderr, k)
 		}
 	}
+	res.Outcomes = mergeOver(res.Outcomes, res.Over)
 	if verdictOnly {
 		// Nothing past the units: the stored mappings, the launch records
 		// and the backstop all act, and this mode acts on nothing.
 		return res, nil
 	}
+	// Each unit still in place gets its record, after its take, so the
+	// rule's re-read never sees one change.
+	a.recordUnits(res.Outcomes)
 
 	// After the mapped units, the deadline decides what starts, not how long
 	// it runs. Every stored mapping is still visited, but its on-reap run gets
@@ -361,14 +429,20 @@ func (a *passActor) backstop(now time.Time, res *passResult) error {
 		b := *a
 		b.ctx = ctx
 		u := passUnit{reapTarget: reapTarget{InstancePath: t.InstancePath}, backstop: true}
-		reclaimed, kept, _ := b.takeUnit(u, steps)
+		take := b.takeUnit(u, steps)
+		b.recordUnit(take.outcome)
 		cancel()
+		reclaimed, kept, judged := take.reaped, take.kept, take.judged
+		res.Outcomes = append(res.Outcomes, take.outcome)
 		if reclaimed {
 			res.Reaped++
 		}
-		if kept != nil {
-			res.Kept = append(res.Kept, *kept)
-			reportKeptUnit(reapStderr, *kept)
+		if judged != nil && !judged.Reached {
+			res.Unreached++
+		}
+		for _, k := range kept {
+			res.Kept = append(res.Kept, k)
+			reportKeptUnit(reapStderr, k)
 		}
 	}
 	return nil
@@ -432,9 +506,28 @@ func reapTargetName(t reapTarget) string {
 // rooted in the instance by either reading niwa has. The rule carries it
 // unchanged. It is removal.ReadLiveness with no process listing: the rule's
 // own liveness check reads the pass's listing.
-func rereadLiveness(t reapTarget, jobsDir string, at time.Time) (removal.Liveness, string) {
+//
+// Every other mapping that names the instance now, read from the store
+// again, has to be gone too, as selection required: a mapping written since
+// selection counts. A store that can't be read leaves the liveness
+// unreadable.
+func rereadLiveness(workspaceRoot string, t reapTarget, jobsDir string, at time.Time) (removal.Liveness, string) {
 	r := removal.ReadLiveness(context.Background(), livenessEnv(jobsDir, at),
 		removal.LivenessUnit{Agent: t.Agent, SessionID: t.SessionID, InstancePath: t.InstancePath}, nil)
+	if r.Liveness != removal.LivenessGone {
+		return r.Liveness, r.Reason
+	}
+	mappings, err := workspace.ListSessionMappings(workspaceRoot)
+	if err != nil {
+		return removal.LivenessUnreadable, "the session store can't be read again: " + err.Error()
+	}
+	named := mappingsByInstance(mappings)[filepath.Clean(t.InstancePath)]
+	switch v, reason := otherMappingsState(named, t.Mapping, jobsDir, t.InstancePath, at); v {
+	case sessionIsLive:
+		return removal.LivenessLive, "another session mapped to the instance is still there"
+	case sessionIsUnreadable:
+		return removal.LivenessUnreadable, reason
+	}
 	return r.Liveness, r.Reason
 }
 

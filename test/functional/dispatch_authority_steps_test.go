@@ -141,8 +141,8 @@ func registerDispatchAuthoritySteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^I dispatch with "([^"]*)" from the workspace root under a pty$`, iDispatchWithFlagsUnderAPTY)
 	ctx.Step(`^I dispatch with "([^"]*)" from inside the dispatch instance$`, iDispatchFromInsideTheDispatchInstance)
 	ctx.Step(`^I dispatch with "([^"]*)" from inside the first dispatch instance$`, iDispatchFromInsideTheFirstDispatchInstance)
-	ctx.Step(`^the dispatch was refused at authority resolution with '([^']*)'$`, theDispatchWasRefusedAtAuthorityResolution)
-	ctx.Step(`^the dispatch was refused after provisioning with '([^']*)'$`, theDispatchWasRefusedAfterProvisioning)
+	ctx.Step(`^the dispatch was refused at authority resolution with '(.*)'$`, theDispatchWasRefusedAtAuthorityResolution)
+	ctx.Step(`^the dispatch was refused after provisioning with '(.*)'$`, theDispatchWasRefusedAfterProvisioning)
 	ctx.Step(`^the dispatch instance's authority record is:$`, theDispatchInstancesAuthorityRecordIs)
 	ctx.Step(`^the dispatch instance's authority record holds '([^']*)'$`, theDispatchInstancesAuthorityRecordHolds)
 	ctx.Step(`^the dispatch instance's authority record holds:$`, func(ctx context.Context, doc *godog.DocString) error {

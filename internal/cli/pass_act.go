@@ -30,13 +30,13 @@ import (
 //     repository the walk found read again and compared with what the rule
 //     read, then a snapshot of each one's refs, HEADs and stashes and a
 //     hash of every record under .niwa;
-//  3. the sessions the pass will pass to claude rm: the unit's mapped
-//     Claude sessions that the pass's shared claude agents listing (taken
-//     once, for every unit) holds, each with its job directory vetted. A
-//     listing that failed, a listed session that is still running, or a
-//     vet that fails keeps the unit. A unit with a mapped session is
-//     listed again later, by step 9b's fresh listing and by claude rm's
-//     guard before each call in step 11;
+//  3. the sessions: the unit's mapped Claude sessions against the pass's
+//     shared claude agents listing (taken once, for every unit). A listing
+//     that failed, or a mapped session the listing holds, keeps the unit:
+//     a session Claude Code lists still exists, stopped or running, and
+//     its instance goes only once the session is deleted. The reap removes
+//     no Claude session itself, except for a unit on its retire mark, whose
+//     stopped sessions it removes at step 10b, each vetted here first;
 //  4. the worktrees inside the instance, each linked worktree niwa's walk
 //     found there, read on the instance's own path with nothing removed:
 //     its repository's configuration (Env.RecheckConfig), its HEAD and
@@ -53,33 +53,29 @@ import (
 //  9. each worktree's repository configuration read again at its tombstone
 //     path (Env.RecheckConfig): the last git call before the removal;
 //  9b. the last full read before the first removal, which starts no git:
-//     the session store read again, a fresh claude agents listing, and the
-//     job-directory vet of every session the pass will pass to claude rm.
-//     A session newly listed, now running or no longer listed, a listing
-//     or store that can't be read, or a vet that fails keeps the unit;
+//     the session store read again and a fresh claude agents listing. A
+//     mapped session the listing now holds, or a listing or store that
+//     can't be read, keeps the unit;
 //  10. each worktree removed inside the tombstone by the no-follow walk
 //     alone, with no git call: the tree with its .git file last (matched
 //     against the admin directory under the instance's original path,
 //     mapped onto the tombstone), then the admin directory, then worktrees/
 //     when it is empty;
-//  11. the sessions: claude rm on each, through removeClaudeSessionFunc,
-//     which lists the sessions again and vets the session's job directory
-//     again right before the call; those two reads are the step's own
-//     guard. A session absent from the listing gets no call;
-//  12. the removal of the tombstone;
-//  13. the release of the tombstone lock;
-//  14. the on-reap command, for a mapped unit, given the instance's
+//  10b. for a unit on its mark, one claude rm for each of its stopped
+//     sessions, each after its job-directory vet, never with a force flag;
+//  11. the removal of the tombstone;
+//  12. the release of the tombstone lock;
+//  13. the on-reap command, for a mapped unit, given the instance's
 //     original path as the record of where it was, its result held;
-//  15. the mapping's settlement.
+//  14. the mapping's settlement.
 //
 // A refusal at any step keeps the unit with one "niwa: kept" line naming
 // the step and why, and the tombstone, once there is one, is renamed back.
 // A keep from step 4 to step 9b removes nothing at all. A failure at steps
-// 10 to 12 (a walk that stops, a claude rm that fails, a tombstone removal
-// that fails) keeps the unit and renames back what is left; what is gone by
-// then are worktrees every read found clean and pushed. No Claude session
-// is removed and no on-reap command runs for a unit any of these keeps, and
-// a kept unit's mapping is left exactly as it was.
+// 10 and 11 (a walk that stops, a tombstone removal that fails) keeps the
+// unit and renames back what is left; what is gone by then are worktrees
+// every read found clean and pushed. No on-reap command runs for a unit any
+// of these keeps, and a kept unit's mapping is left exactly as it was.
 
 // worktreeRemover removes a linked worktree inside an instance for niwa
 // destroy: the removal package's no-follow walk.
@@ -141,13 +137,19 @@ func changedReason(diffs []string) string {
 // policy, the pass's first process listing, and where kept units are
 // recorded.
 type passActor struct {
-	ctx         context.Context
-	root        string
-	jobsDir     string
+	ctx     context.Context
+	root    string
+	jobsDir string
+	// now is the pass's one clock reading, the rule's Policy.Now.
+	now         time.Time
 	verdictOnly bool
 	lockHolder  string
-	cfg         *config.WorkspaceConfig
-	cfgErr      error
+	// lockHeld is set when the caller holds each unit's instance lock
+	// already (a one-unit reap for a command that took it), so takeUnit
+	// doesn't take it again.
+	lockHeld bool
+	cfg      *config.WorkspaceConfig
+	cfgErr   error
 
 	env    *removal.Env
 	policy removal.Policy
@@ -185,6 +187,7 @@ func (a *passActor) setup(ctx context.Context, instances []string) {
 		a.policy = removalPolicy(a.cfg, a.env)
 		a.policy.ConfigError = a.cfgErr
 		a.policy.JobsRoot = a.jobsDir
+		a.policy.Now = a.now
 		a.policy.Processes = listProcessesFunc(ctx, a.env)
 		a.claude = passClaudeCalls(a.env, a.jobsDir)
 		a.sessions = &passSessions{}
@@ -208,36 +211,62 @@ type unitSteps struct {
 	sessionIDs map[string][]string
 }
 
+// unitTake is what taking one unit did: whether the instance was removed,
+// the kept lines to print, the verdict a verdict-only pass records (or, for
+// an acting pass, an unreached one to count), and the unit's outcome.
+type unitTake struct {
+	reaped  bool
+	kept    []keptUnit
+	judged  *unitVerdict
+	outcome unitOutcome
+}
+
 // takeUnit takes one unit under its instance's lock: it reads liveness
-// again, asks the rule, and for a unit the rule lets go, asks the gate and
-// acts. A verdict-only pass records the verdict and stops there.
-func (a *passActor) takeUnit(t passUnit, steps unitSteps) (bool, *keptUnit, *unitVerdict) {
-	release, err := takeInstanceLock(t.InstancePath, a.lockHolder)
-	if err != nil {
-		reportInstanceLockKept(reapStderr, t.InstancePath, err)
-		if a.verdictOnly {
-			return false, nil, &unitVerdict{Name: reapTargetName(t.reapTarget)}
+// again, reads its sessions' facts, asks the rule, and for a unit the rule
+// lets go, asks the gate and acts. A verdict-only pass records the verdict
+// and stops there. A unit the rule keeps is reported once for the check that
+// decided it and once more for every other hold check, so a unit kept for two
+// sessions shows both.
+//
+// A mapped unit whose session reads live is checked for a reap on its mark:
+// when every session in it is stopped (stoppedLiveness) and its retire mark
+// is valid under the lock, voids included, it is judged with its liveness
+// stopped, marked, and its launch record looked up. Any other live unit is
+// left alone as before.
+func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
+	name := reapTargetName(t.reapTarget)
+	out := unitTake{outcome: unitOutcome{Name: name, InstancePath: t.InstancePath, Kind: outcomeUnreached, SessionID: t.SessionID}}
+	if !a.lockHeld {
+		release, err := takeInstanceLock(t.InstancePath, a.lockHolder)
+		if err != nil {
+			reportInstanceLockKept(reapStderr, t.InstancePath, err)
+			out.outcome.Kind, out.outcome.Reason, out.outcome.NoRecord = outcomeKept, instanceLockReason(err), true
+			if a.verdictOnly {
+				out.judged = &unitVerdict{Name: name}
+			}
+			return out
 		}
-		return false, nil, nil
+		defer release()
 	}
-	defer release()
 
 	if _, err := os.Lstat(t.InstancePath); errors.Is(err, fs.ErrNotExist) {
 		// Another pass or command removed the instance since selection:
 		// there is nothing left to judge or act on, and nothing to report.
+		out.outcome.Reason, out.outcome.NoRecord = "the instance is gone", true
 		if a.verdictOnly {
-			return false, nil, &unitVerdict{Name: reapTargetName(t.reapTarget)}
+			out.judged = &unitVerdict{Name: name}
 		}
-		return false, nil, nil
+		return out
 	}
 	if t.backstop && backstopMapped(a.root, t.InstancePath) {
 		// A mapping that names the instance appeared since selection: the
 		// mapped sweep owns it now, and the backstop leaves it alone.
-		return false, nil, nil
+		out.outcome.Reason, out.outcome.NoRecord = "a session mapping names it now", true
+		return out
 	}
 
 	unit := removal.Unit{
-		Name:         reapTargetName(t.reapTarget),
+		Name:         name,
 		InstancePath: t.InstancePath,
 		JobDir:       jobDirFor(a.jobsDir, t.SessionID),
 	}
@@ -247,56 +276,143 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) (bool, *keptUnit, *uni
 	case t.backstop:
 		unit.Liveness, unit.LivenessReason = guardLiveness(a.jobsDir, t.InstancePath, time.Now())
 	default:
-		unit.Liveness, unit.LivenessReason = rereadLiveness(t.reapTarget, a.jobsDir, time.Now())
+		unit.Liveness, unit.LivenessReason = rereadLiveness(a.root, t.reapTarget, a.jobsDir, time.Now())
+	}
+	sessions, read := unitSessionFactsFunc(a.ctx, a.root, t.InstancePath, a.jobsDir, a.now)
+	if !read {
+		// The deadline ended the read: a unit judged on part of its facts
+		// could lose a keep, so it counts as not reached and stays. An
+		// acting pass gets the unreached verdict too, to count it.
+		out.outcome.Reason, out.outcome.Reach = "its sessions' facts could not be read in time", reachCut
+		out.judged = &unitVerdict{Name: name}
+		return out
+	}
+	unit.Sessions = sessions
+	var rec *workspace.LaunchRecord
+	if !t.backstop && t.never == "" {
+		unit.LaunchRecord, rec = unitLaunchRecord(a.root, t.InstancePath)
+		if unit.Liveness == removal.LivenessLive && observedAgentMapping(t.Agent) {
+			// An act-time re-read under the lock, like the liveness reads
+			// above: it takes the current time, not the pass's clock.
+			if l, reason := stoppedLiveness(a.root, t.reapTarget, a.jobsDir, time.Now()); l == removal.LivenessStopped {
+				if a.readUnitMark(t, sessions).Kind == removal.MarkValid {
+					unit.Liveness, unit.LivenessReason, unit.Marked = l, reason, true
+				}
+			}
+		}
 	}
 	verdict := removal.Evaluate(a.ctx, unit, a.policy)
+	out.outcome.Checks = verdict.Checks
+	out.outcome.Marked = unit.Marked
+	out.outcome.Judged = true
+	if a.ctx.Err() != nil && verdict.Kind != removal.Reap {
+		// The deadline cut the evaluation short: the unit keeps, and counts
+		// as cut short in its unit record and the not-reached count.
+		out.outcome.Reach = reachCut
+	}
 	if a.verdictOnly {
 		// A unit the deadline cut short mid-evaluation has a verdict built
 		// from checks that didn't finish: it counts as not reached.
-		return false, nil, &unitVerdict{Name: unit.Name, Reached: a.ctx.Err() == nil, Verdict: verdict}
+		out.judged = &unitVerdict{Name: name, Reached: a.ctx.Err() == nil, Verdict: verdict}
+		return out
 	}
 	if verdict.Kind != removal.Reap {
 		first, _ := verdict.First()
-		if first.Name == removal.CheckLiveness && unit.Liveness != removal.LivenessGone {
+		out.outcome.Kind, out.outcome.Keep = outcomeKept, &first
+		if first.Name == removal.CheckLiveness && unit.Liveness != removal.LivenessGone && unit.Liveness != removal.LivenessStopped {
 			// A session that came back between selection and this re-read
 			// is a live session, not a kept unit: it is left alone without
 			// a word, as selection leaves it. A liveness the re-read
 			// couldn't read is left the same way, silently, as the reap
 			// before the rule left it. A liveness keep for a session read
-			// as gone names a live process, or a process listing that
-			// failed, and is printed like any other keep.
-			return false, nil, nil
+			// as gone, or as stopped on a mark, names a live process, or a
+			// process listing that failed, and is printed like any other
+			// keep.
+			return out
 		}
-		return false, &keptUnit{Name: unit.Name, Check: first}, nil
+		out.kept = keptUnitLines(name, verdict)
+		return out
 	}
-	return a.actReap(t, unit, verdict, steps)
+	return a.actReap(t, unit, verdict, steps, rec, out)
+}
+
+// keptUnitLines is the kept-unit lines for a keeping verdict: its first keeping
+// check, then every further hold check, so each session hold gets its own
+// line after whatever kept the unit first. The pass and the cleanups
+// (keptByRule) both report through it, so they print the same lines.
+func keptUnitLines(name string, v removal.Verdict) []keptUnit {
+	first, _ := v.First()
+	kept := []keptUnit{{Name: name, Check: first}}
+	for i, c := range v.Checks {
+		if i > 0 && c.Name == removal.CheckHold {
+			kept = append(kept, keptUnit{Name: name, Check: c})
+		}
+	}
+	return kept
 }
 
 // actReap takes a unit the rule let go through the acting steps, in the
 // order the file's comment gives, and reports whether it was removed or why
-// it was kept.
-func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, steps unitSteps) (bool, *keptUnit, *unitVerdict) {
-	keep := func(reason string) (bool, *keptUnit, *unitVerdict) {
-		return false, &keptUnit{Name: unit.Name, Reason: reason}, nil
+// it was kept. A unit judged stopped on its mark takes the mark's variant of
+// the gate, the re-read and the session steps (pass_marked.go): a refusal by
+// the gate, the job-directory vet or claude rm is recorded against the mark,
+// and its sessions are removed after its worktrees.
+func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, steps unitSteps, rec *workspace.LaunchRecord, out unitTake) unitTake {
+	marked := unit.Marked && unit.Liveness == removal.LivenessStopped
+	keep := func(reason string) unitTake {
+		out.outcome.Kind, out.outcome.Reason = outcomeKept, reason
+		out.kept = []keptUnit{{Name: unit.Name, Reason: reason}}
+		return out
+	}
+	// disagree keeps a marked unit for a step that refused the reap, with
+	// the instance at its own path, and records the refusal against the
+	// mark, which stays valid.
+	disagree := func(d removal.Disagreement) unitTake {
+		r := keep(disagreementReason(d))
+		r.outcome.Disagreement = a.recordDisagreement(t.InstancePath, d)
+		return r
 	}
 
 	// The gate: the workspace's pre-removal command gets the last word on
-	// each unit, after the rule. A refusal prints its own spare line.
+	// each unit, after the rule. A refusal prints its own spare line; for a
+	// unit on its mark the refusal is a disagreement, printed with the step.
 	gate := steps.gate
-	if !gate.ask(t.InstancePath, steps.sessionIDs[t.InstancePath]) {
-		return false, nil, nil
+	if marked {
+		if allowed, reason := gate.check(t.InstancePath, steps.sessionIDs[t.InstancePath]); !allowed {
+			return disagree(removal.Disagreement{Step: markStepGate, Message: reason})
+		}
+	} else if !gate.ask(t.InstancePath, steps.sessionIDs[t.InstancePath]) {
+		out.outcome.Kind, out.outcome.Reason = outcomeKept, "the before_remove command kept it"
+		return out
 	}
 
 	// The re-read.
-	reread, diffs := a.reread(t, v)
+	reread, diffs := a.reread(t, v, marked)
 	if len(diffs) > 0 {
 		return keep(changedReason(diffs))
 	}
 
-	// The sessions the pass will pass to claude rm, each one's job directory
-	// vetted. They are removed only once every keep check below has passed.
-	sessions, reason := a.sessionsToRemove(t)
-	if reason != "" {
+	// The sessions' facts again: a mode or wait record set, or a person's
+	// turn, since the rule read them (while the gate ran, say) keeps the
+	// unit, as does a read that doesn't finish.
+	if reason := a.rereadFacts(t); reason != "" {
+		return keep(reason)
+	}
+
+	// The sessions: a mapped Claude session Claude Code still lists, stopped
+	// or running, still exists, and its instance stays. On a mark, the
+	// stopped sessions are the ones the reap removes, each vetted now.
+	var chosen []claudeSessionRow
+	if marked {
+		rows, reason, d := a.markedRemovals(t)
+		if d != nil {
+			return disagree(*d)
+		}
+		if reason != "" {
+			return keep(reason)
+		}
+		chosen = rows
+	} else if reason := a.sessionStep(t); reason != "" {
 		return keep(reason)
 	}
 
@@ -336,7 +452,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 
 	// renameBack keeps the unit after the rename: the tombstone goes back
 	// under the instance's name and the lock is released.
-	renameBack := func(reason string) (bool, *keptUnit, *unitVerdict) {
+	renameBack := func(reason string) unitTake {
 		if _, err := workspace.UntombstoneInstance(a.root, tomb); err != nil {
 			reason += "; renaming it back failed, so it is left at " + filepath.Base(tomb) + ": " + err.Error()
 		}
@@ -357,9 +473,14 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 		}
 	}
 
-	// The last full read before the first removal: the sessions listed and
-	// vetted again. It starts no git.
-	if reason := a.lastSessionCheck(t, sessions); reason != "" {
+	// The last full read before the first removal: the sessions listed
+	// again. It starts no git. On a mark, the listed sessions must be the
+	// ones the session step chose.
+	lastCheck := a.lastSessionCheck
+	if marked {
+		lastCheck = func(t passUnit) string { return a.lastMarkedSessionCheck(t, chosen) }
+	}
+	if reason := lastCheck(t); reason != "" {
 		return renameBack(reason)
 	}
 
@@ -373,12 +494,21 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 		}
 	}
 
-	// The sessions. Each claude rm goes through removeClaudeSessionFunc,
-	// which lists the sessions and vets the session's job directory again
-	// right before the call and makes none when either fails.
-	for _, s := range sessions {
-		if out, err := removeClaudeSessionFunc(withRemovalSession(withClaudeCalls(a.ctx, a.claude), s.SessionID), s.ID); err != nil {
-			return renameBack(fmt.Sprintf("Claude session %s was not removed: %s", s.ID, firstLine(out, err)))
+	// On a mark, the unit's stopped sessions go next, after every worktree
+	// inside the instance: one claude rm each, after its job-directory vet.
+	// A refusal brings the instance back and is recorded against the mark.
+	// The worktrees are already gone by then, so the instance comes back
+	// without them. That is the specified order (worktrees before the
+	// session), and no work is lost: the walk removes only each worktree's
+	// files and its admin directory under the clone's .git/worktrees/, runs
+	// no git and touches no ref, so the branches and their commits stay in
+	// the clones. Only a worktree's own HEAD and per-worktree refs go with
+	// its admin directory.
+	if marked {
+		if d := a.removeMarkedSessions(chosen); d != nil {
+			r := renameBack(disagreementReason(*d))
+			r.outcome.Disagreement = a.recordDisagreement(t.InstancePath, *d)
+			return r
 		}
 	}
 
@@ -397,6 +527,21 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	}
 	releaseTomb()
 
+	// The instance's ledger vouches for records that are gone with it. The
+	// destroy removed it already; this covers a removal made another way.
+	_ = removal.NewLedgerStore(userHomeDir(), a.root).Remove(filepath.Base(t.InstancePath))
+
+	out.reaped = true
+	switch {
+	case marked:
+		out.outcome.Kind = outcomeReapedOnMark
+	case t.backstop:
+		out.outcome.Kind = outcomeReapedBackstop
+	default:
+		out.outcome.Kind = outcomeReapedOnDeletedSession
+	}
+	stampReaped(out.outcome.Kind, rec)
+
 	// The session is gone and so is its instance. The on-reap command runs
 	// now, for a mapped unit, given the instance's original path as the
 	// record of where it was. A failed run isn't a refusal: it has printed
@@ -405,14 +550,9 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	// for it. Both happen before the instance's lock is released, so the
 	// next command to take it finds neither.
 	if steps.onReap != nil && t.Mapping.SessionID != "" {
-		ran := steps.onReap.run(removedSession{
-			SessionID:    t.Mapping.SessionID,
-			ReapKey:      reapKeyFor(t.Mapping),
-			InstancePath: t.Mapping.InstancePath,
-		})
-		steps.onReap.settleMapping(t.Mapping, ran)
+		steps.onReap.settle(t.Mapping)
 	}
-	return true, nil, nil
+	return out
 }
 
 // checkWorktrees is the pass's read of the worktrees inside the unit, on the
@@ -443,56 +583,26 @@ func (a *passActor) checkWorktrees(t passUnit, v removal.Verdict, snap removal.S
 }
 
 // lastSessionCheck is the last full read before the pass's first removal:
-// the session store read again, a fresh claude agents listing, and the
-// job-directory vet of every session the pass will pass to claude rm. It
-// keeps the unit when the sessions it would remove now differ from the ones
-// sessionsToRemove chose (a session newly listed, one no longer listed, one
-// now running or listed under another id), when the store or the listing
-// can't be read, or when a vet fails. It starts no git. A unit with no
-// mapped Claude session then or now asks for no listing. A session mapped
-// after this read is harmless: claudeOwners keeps only mappings at the
-// unit's original path, and nothing maps a session to a tombstone.
-func (a *passActor) lastSessionCheck(t passUnit, chosen []claudeSessionRow) string {
+// the session store read again and a fresh claude agents listing. It keeps
+// the unit when Claude Code now lists one of its mapped Claude sessions, or
+// when the store or the listing can't be read. It starts no git. A unit
+// with no mapped Claude session asks for no listing. A session mapped after
+// this read is harmless: claudeOwners keeps only mappings at the unit's
+// original path, and nothing maps a session to a tombstone.
+func (a *passActor) lastSessionCheck(t passUnit) string {
 	mappings, err := workspace.ListSessionMappings(a.root)
 	if err != nil {
 		return "the session store can't be read again before the first removal: " + err.Error()
 	}
 	owners := claudeOwners(mappings, []string{t.InstancePath})
-	if len(owners) == 0 && len(chosen) == 0 {
+	if len(owners) == 0 {
 		return ""
 	}
 	rows, err := listClaudeSessionsFunc(withClaudeCalls(a.ctx, a.claude))
 	if err != nil {
 		return "Claude Code's sessions could not be listed again before the first removal: " + err.Error()
 	}
-	remove, refused := listedRemovals(owners, rows)
-	if len(refused) > 0 {
-		return refused[0]
-	}
-	was := make(map[string]string, len(chosen))
-	for _, s := range chosen {
-		was[s.SessionID] = s.ID
-	}
-	now := make(map[string]bool, len(remove))
-	for _, s := range remove {
-		now[s.SessionID] = true
-		id, ok := was[s.SessionID]
-		switch {
-		case !ok:
-			return fmt.Sprintf("Claude session %s is newly listed since the pass listed the sessions", s.ID)
-		case id != s.ID:
-			return fmt.Sprintf("Claude Code lists session %s under %s now, not %s", s.SessionID, s.ID, id)
-		}
-	}
-	for _, s := range chosen {
-		if !now[s.SessionID] {
-			return fmt.Sprintf("Claude Code no longer lists session %s, which the pass listed", s.ID)
-		}
-	}
-	if err := vetBeforeRemoval(a.ctx, a.claude, remove); err != nil {
-		return err.Error()
-	}
-	return ""
+	return listedSessionReason(owners, rows)
 }
 
 // worktreeConfigReason is the keep reason for a configuration read that
@@ -506,15 +616,34 @@ func worktreeConfigReason(w removal.Worktree, reason string) string {
 // guards; the two guards alone for a backstop unit), takes a fresh process
 // listing, and reads every repository the walk found again, comparing what
 // it reads with what the rule read. It returns the snapshot the tombstone
-// check compares with, and every difference it found.
-func (a *passActor) reread(t passUnit, v removal.Verdict) (removal.Snapshot, []string) {
+// check compares with, and every difference it found. A unit on its mark must
+// still read stopped, and its mark must still be valid.
+func (a *passActor) reread(t passUnit, v removal.Verdict, marked bool) (removal.Snapshot, []string) {
 	var diffs []string
-	if t.backstop {
+	switch {
+	case t.backstop:
 		if l, reason := guardLiveness(a.jobsDir, t.InstancePath, time.Now()); l != removal.LivenessGone {
 			diffs = append(diffs, "session: "+reason)
 		}
-	} else {
-		if l, reason := rereadLiveness(t.reapTarget, a.jobsDir, time.Now()); l != removal.LivenessGone {
+	case marked:
+		if l, reason := stoppedLiveness(a.root, t.reapTarget, a.jobsDir, time.Now()); l != removal.LivenessStopped {
+			if reason == "" {
+				reason = "it is no longer read as stopped"
+			}
+			diffs = append(diffs, "session "+t.SessionID+": "+reason)
+		}
+		sessions, read := unitSessionFactsFunc(a.ctx, a.root, t.InstancePath, a.jobsDir, a.now)
+		if !read {
+			diffs = append(diffs, "its sessions' facts could not be read")
+		} else if st := a.readUnitMark(t, sessions); st.Kind != removal.MarkValid {
+			reason := st.Reason
+			if reason == "" {
+				reason = "it is gone"
+			}
+			diffs = append(diffs, "mark: "+reason)
+		}
+	default:
+		if l, reason := rereadLiveness(a.root, t.reapTarget, a.jobsDir, time.Now()); l != removal.LivenessGone {
 			if reason == "" {
 				reason = "it is no longer read as gone"
 			}
@@ -527,35 +656,73 @@ func (a *passActor) reread(t passUnit, v removal.Verdict) (removal.Snapshot, []s
 	return snap, diffs
 }
 
-// sessionsToRemove is the unit's session step up to its claude rm calls: the
-// unit's mapped Claude sessions, read from the session store now, that the
-// pass's one claude agents listing holds, each with its job directory
-// vetted under the pass's deadline. It returns those sessions, or the reason
-// the unit keeps: a store or listing that can't be read, a listed session
-// that is still running or listed under an unusable id, or a vet that
-// fails. A unit with no mapped Claude session has none to remove and asks
-// for no listing.
-func (a *passActor) sessionsToRemove(t passUnit) ([]claudeSessionRow, string) {
+// rereadFacts reads the unit's sessions' facts again before removal and
+// returns why they keep it now, or "" when they don't. The rule let the unit
+// go on the facts it read, so any keep here is a fact set since.
+func (a *passActor) rereadFacts(t passUnit) string {
+	sessions, read := unitSessionFactsFunc(a.ctx, a.root, t.InstancePath, a.jobsDir, a.now)
+	if !read {
+		return "its sessions' facts could not be read"
+	}
+	keeps := removal.SessionKeeps(sessions, a.now)
+	if len(keeps) == 0 {
+		return ""
+	}
+	held := make([]string, len(keeps))
+	for i, c := range keeps {
+		held[i] = c.Evidence
+	}
+	return "hold check: " + strings.Join(held, "; ")
+}
+
+// sessionStep is the unit's session step: the unit's mapped Claude
+// sessions, read from the session store now, against the pass's one claude
+// agents listing. It returns the reason the unit keeps: a store or listing
+// that can't be read, or a mapped session Claude Code still lists. A
+// session Claude Code lists still exists, stopped or running, and the reap
+// takes an instance only once its session is deleted; it never removes a
+// session itself. A unit with no mapped Claude session asks for no listing.
+func (a *passActor) sessionStep(t passUnit) string {
 	mappings, err := workspace.ListSessionMappings(a.root)
 	if err != nil {
-		return nil, "the session store can't be read, so the sessions to remove are unknown: " + err.Error()
+		return "the session store can't be read, so whether its sessions still exist is unknown: " + err.Error()
 	}
 	owners := claudeOwners(mappings, []string{t.InstancePath})
 	if len(owners) == 0 {
-		return nil, ""
+		return ""
 	}
 	rows, err := a.claudeListing()
 	if err != nil {
-		return nil, "Claude Code's sessions could not be listed: " + err.Error()
+		return "Claude Code's sessions could not be listed: " + err.Error()
 	}
-	remove, refused := listedRemovals(owners, rows)
-	if len(refused) > 0 {
-		return nil, refused[0]
+	return listedSessionReason(owners, rows)
+}
+
+// listedSessionReason is the keep reason for the first of owners that rows,
+// a claude agents listing, holds, or "" when it holds none of them. The
+// session is named by its mapped id, not by an id read from the listing.
+func listedSessionReason(owners []workspace.SessionMapping, rows []claudeSessionRow) string {
+	byID := make(map[string]claudeSessionRow, len(rows))
+	for _, r := range rows {
+		if r.SessionID != "" {
+			byID[r.SessionID] = r
+		}
 	}
-	if err := vetBeforeRemoval(a.ctx, a.claude, remove); err != nil {
-		return nil, err.Error()
+	for _, m := range owners {
+		row, listed := byID[m.SessionID]
+		if !listed {
+			continue
+		}
+		short := m.SessionID
+		if len(short) > 8 {
+			short = short[:8]
+		}
+		if row.running() {
+			return fmt.Sprintf("Claude session %s is still running", short)
+		}
+		return fmt.Sprintf("Claude session %s still exists: Claude Code lists it, stopped; the instance goes once the session is removed (claude rm %s)", short, short)
 	}
-	return remove, ""
+	return ""
 }
 
 // claudeListing is the pass's one claude agents listing, taken on the first

@@ -16,6 +16,7 @@ import (
 	"context"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // CheckName names one check of the rule. The constants below are the rule's
@@ -69,11 +70,16 @@ func (k Kind) String() string {
 }
 
 // Check is one keeping check: which check kept the unit, the paths it names
-// (relative to the instance), and what it saw.
+// (relative to the instance), and what it saw. A keep that a person should
+// look at again carries the time to do so in Review, zero when it has none,
+// and Due once that time has passed or the keep has no date it can trust.
+// Being due changes how a keep is shown, never whether it keeps.
 type Check struct {
 	Name     CheckName
 	Paths    []string
 	Evidence string
+	Review   time.Time
+	Due      bool
 }
 
 // Verdict is the rule's answer for one unit: the decision, every keeping
@@ -114,7 +120,28 @@ const (
 	LivenessLive
 	// LivenessUnreadable means no conclusion was reached.
 	LivenessUnreadable
+	// LivenessStopped means the session is still listed but has stopped, and
+	// the unit carries a valid mark saying the work is over. The rule treats
+	// it as it treats LivenessGone only when Unit.Marked is set, and keeps
+	// it otherwise; a live process inside the instance still keeps the unit.
+	LivenessStopped
 )
+
+// LaunchRecordState is what the caller found of a marked unit's launch
+// record in the workspace's launch store. The rule doesn't read the store
+// itself; the caller looks the record up by instance and says what it found.
+type LaunchRecordState struct {
+	// Checked says the caller looked. A marked unit whose record nobody
+	// looked for keeps.
+	Checked bool
+	// Present says a record naming the instance was found and read.
+	Present bool
+	// Path is the record's path, when one was found.
+	Path string
+	// Unreadable, when set, is why a record that exists couldn't be read
+	// strictly.
+	Unreadable string
+}
 
 // Unit is one instance the rule is asked about.
 type Unit struct {
@@ -129,6 +156,17 @@ type Unit struct {
 	// JobDir is the unit's job directory, empty when it has none. The rule
 	// judges what is in it as it judges the instance.
 	JobDir string
+	// Sessions is what the caller read about each session mapped to the
+	// unit, the way it reads Liveness: the rule reads no session record
+	// itself. Only the hold check decides from it. A unit with no mapped
+	// session has none.
+	Sessions []SessionFacts
+	// Marked says the unit is up for removal on a valid mark rather than on
+	// a deleted session. A marked unit needs its launch record.
+	Marked bool
+	// LaunchRecord is what the caller found of the unit's launch record. The
+	// rule reads it only for a marked unit.
+	LaunchRecord LaunchRecordState
 }
 
 // Policy is what the workspace and the pass give the rule.
@@ -172,6 +210,11 @@ type Policy struct {
 	// directory sits in. The walk of a job directory compares devices with
 	// it.
 	JobsRoot string
+	// Now is the pass's one clock reading. Every date a keep carries is
+	// worked out from the unit's facts and this time, so a preview and a
+	// pass at the same time agree. A zero Now can date nothing: every keep
+	// that needs it is shown due.
+	Now time.Time
 }
 
 // evalState is what one evaluation's checks share: the walk of the instance,
@@ -227,17 +270,27 @@ func Evaluate(ctx context.Context, u Unit, p Policy) Verdict {
 	return v
 }
 
+// EvidenceStoppedUnmarked is the evidence a stopped unit with no retire mark
+// keeps with.
+const EvidenceStoppedUnmarked = "its session is stopped and it carries no retire mark"
+
 // noCheckYet is a check whose records the rule doesn't read yet. It keeps
 // nothing, which removes nothing an earlier reap would have kept: that reap
 // read none of them either.
 func noCheckYet(context.Context, Unit, Policy, *evalState) []Check { return nil }
 
 // checkLiveness keeps a unit whose session isn't proven gone, and one with a
-// live process whose working directory is inside the instance. A process
-// listing that is missing or failed keeps every unit it would have cleared.
+// live process whose working directory is inside the instance. A stopped
+// session passes only for a unit that carries a valid retire mark (Marked);
+// a stopped unit with no mark keeps. A process listing that is missing or
+// failed keeps every unit it would have cleared.
 func checkLiveness(_ context.Context, u Unit, p Policy, _ *evalState) []Check {
 	switch u.Liveness {
 	case LivenessGone:
+	case LivenessStopped:
+		if !u.Marked {
+			return []Check{{Evidence: EvidenceStoppedUnmarked}}
+		}
 	case LivenessLive:
 		return []Check{{Evidence: "its session is still there"}}
 	default:

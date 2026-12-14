@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -127,13 +128,13 @@ turned off, and the instance is left exactly as it was. One reap takes at
 most 30 seconds over these checks; an instance it doesn't reach in time is
 left for the next one.
 
-A mapped Claude session that Claude Code still lists (claude agents, read
-once per reap) goes with its instance, through claude rm. Before anything is
-removed, each such session's job directory under the jobs root
-($CLAUDE_CONFIG_DIR/jobs, or ~/.claude/jobs) is checked the way niwa destroy
-checks it, and again right before its claude rm; a failure, a session still
-running, or a listing that fails keeps the instance with the reason named.
-Every claude call runs from an empty directory under ~/.niwa.
+An instance named by more than one session mapping goes only once every one
+of those sessions is gone. A mapped Claude session that Claude Code still
+lists (claude agents, read once per reap and again right before the first
+removal), stopped or running, still exists, so its instance is kept with the
+session named; reap never removes a Claude session itself. A listing that
+fails keeps the instance too. Every claude call runs from an empty directory
+under ~/.niwa.
 
 An instance that passes is checked again right before it goes: reap reads
 its session, its processes and every repository again, renames the
@@ -275,13 +276,16 @@ func runReap(cmd *cobra.Command, args []string) error {
 		return runReapVerdicts(cmd, class.WorkspaceRoot, instance)
 	}
 
-	n, err := reapWorkspaceResolved(class.WorkspaceRoot, time.Now())
+	res, err := reapWorkspacePass(class.WorkspaceRoot, time.Now())
 	if err != nil {
 		return err
 	}
-	if n > 0 {
+	if n := res.Reaped; n > 0 {
 		fmt.Fprintf(cmd.OutOrStdout(), "Reaped %d orphaned ephemeral instance(s)\n", n)
 	}
+	// The pass's counts, with what the unit records say is stopped and not
+	// retired: one line on standard error, every run.
+	fmt.Fprintln(cmd.ErrOrStderr(), countPass(class.WorkspaceRoot, res).reapLine())
 	if m := sweepHookWorktrees(class.WorkspaceRoot, defaultJobsDir(), time.Now(), cmd.ErrOrStderr()); m > 0 {
 		fmt.Fprintf(cmd.OutOrStdout(), "Removed %d unchanged worktree(s) whose session has ended\n", m)
 	}
@@ -512,12 +516,7 @@ func selectReapTargets(workspaceRoot, jobsDir string, now time.Time) ([]reapTarg
 	if err != nil {
 		return nil, nil, fmt.Errorf("listing session mappings: %w", err)
 	}
-	byPath := make(map[string]workspace.SessionMapping, len(mappings))
-	for _, m := range mappings {
-		if m.InstancePath != "" {
-			byPath[m.InstancePath] = m
-		}
-	}
+	byPath := mappingsByInstance(mappings)
 
 	var targets []reapTarget
 	for _, rec := range records {
@@ -528,20 +527,16 @@ func selectReapTargets(workspaceRoot, jobsDir string, now time.Time) ([]reapTarg
 			continue
 		}
 
-		mapping, ok := byPath[rec.Path]
-		if !ok {
-			// Marked ephemeral by the store but no resolvable mapping to read a
-			// session id from: skip rather than guess. Without a session id the
-			// liveness rule cannot run, and reaping on the marker alone would
-			// risk an instance whose session is still live.
-			continue
-		}
-
-		// Double-check the mapping itself carries the ephemeral marker. The
+		// Double-check a mapping itself carries the ephemeral marker. The
 		// record's Ephemeral flag is derived from the store, but reading it
 		// straight off the mapping keeps the never-reap-non-ephemeral guarantee
-		// local to this decision.
-		if !mapping.Ephemeral {
+		// local to this decision. Marked ephemeral by the store but with no
+		// such mapping to read a session id from: skip rather than guess.
+		// Without a session id the liveness rule cannot run, and reaping on
+		// the marker alone would risk an instance whose session is still live.
+		named := byPath[filepath.Clean(rec.Path)]
+		mapping, ok := firstEphemeral(named)
+		if !ok {
 			continue
 		}
 
@@ -571,6 +566,17 @@ func selectReapTargets(workspaceRoot, jobsDir string, now time.Time) ([]reapTarg
 		case sessionIsLive:
 			// Still there -- running, between turns, or waiting to be come
 			// back to. Only a session proven finished with is reclaimed.
+			continue
+		}
+		// One instance can be named by more than one mapping: a stopped
+		// worker continued in the same instance, say, beside the session it
+		// continued. The instance goes only once every session mapped to it
+		// is gone; judging one of them alone would take a stopped session's
+		// instance while that session still exists (#534).
+		if v, r := otherMappingsState(named, mapping, jobsDir, rec.Path, now); v != sessionIsGone {
+			if v == sessionIsUnreadable {
+				unreadable = append(unreadable, sparedInstance{Name: name, Reason: r})
+			}
 			continue
 		}
 		var notice reapNotice
@@ -607,6 +613,53 @@ func selectReapTargets(workspaceRoot, jobsDir string, now time.Time) ([]reapTarg
 	}
 
 	return targets, unreadable, nil
+}
+
+// mappingsByInstance groups mappings by the cleaned instance path each names,
+// keeping every mapping in the store's order. A mapping that names no
+// instance is left out.
+func mappingsByInstance(mappings []workspace.SessionMapping) map[string][]workspace.SessionMapping {
+	byPath := make(map[string][]workspace.SessionMapping, len(mappings))
+	for _, m := range mappings {
+		if m.InstancePath != "" {
+			p := filepath.Clean(m.InstancePath)
+			byPath[p] = append(byPath[p], m)
+		}
+	}
+	return byPath
+}
+
+// firstEphemeral is the first of mappings that carries the ephemeral marker.
+func firstEphemeral(mappings []workspace.SessionMapping) (workspace.SessionMapping, bool) {
+	for _, m := range mappings {
+		if m.Ephemeral {
+			return m, true
+		}
+	}
+	return workspace.SessionMapping{}, false
+}
+
+// otherMappingsState judges every mapping in named except judged, the one
+// already read, and returns live when any of their sessions is live,
+// unreadable with its reason when none is live and one can't be read, and
+// gone when every one is gone (or there is none). A live session decides it
+// before an unreadable one, since a live one is left alone without a word.
+func otherMappingsState(named []workspace.SessionMapping, judged workspace.SessionMapping, jobsDir, instancePath string, now time.Time) (sessionVerdict, string) {
+	verdict, reason := sessionIsGone, ""
+	for _, m := range named {
+		if m.SessionID == judged.SessionID {
+			continue
+		}
+		switch v, r := sessionState(m.Agent, m.SessionID, jobsDir, instancePath, now); v {
+		case sessionIsLive:
+			return sessionIsLive, ""
+		case sessionIsUnreadable:
+			if verdict != sessionIsUnreadable {
+				verdict, reason = sessionIsUnreadable, r
+			}
+		}
+	}
+	return verdict, reason
 }
 
 // selectStoredMappingTargets walks the stored session mappings for the ones
@@ -754,9 +807,15 @@ func passJobsRoot() (string, error) {
 // the pass. A root that can't be resolved keeps every unit and removes
 // nothing.
 func reapWorkspaceResolved(workspaceRoot string, now time.Time) (int, error) {
-	jobsDir, jobsErr := passJobsRoot()
-	res, err := runPass(context.Background(), workspaceRoot, passActAll, passScope{JobsDir: jobsDir, JobsErr: jobsErr, Now: now})
+	res, err := reapWorkspacePass(workspaceRoot, now)
 	return res.Reaped, err
+}
+
+// reapWorkspacePass is reapWorkspaceResolved returning the whole pass
+// result, for the callers that print its counts.
+func reapWorkspacePass(workspaceRoot string, now time.Time) (passResult, error) {
+	jobsDir, jobsErr := passJobsRoot()
+	return runPass(context.Background(), workspaceRoot, passActAll, passScope{JobsDir: jobsDir, JobsErr: jobsErr, Now: now})
 }
 
 // backstopTarget is an instance the marker+TTL backstop has selected. Unlike a
@@ -939,11 +998,18 @@ func reapBackstop(workspaceRoot, jobsDir string, now time.Time) (int, error) {
 	if removalSettingsInvalid(cfgErr) {
 		return 0, nil
 	}
-	a := &passActor{ctx: ctx, root: workspaceRoot, jobsDir: jobsDir, cfg: cfg, cfgErr: cfgErr, lockHolder: "reap"}
+	a := newBackstopActor(ctx, workspaceRoot, jobsDir, now, cfg, cfgErr)
 	defer a.close()
 	var res passResult
 	err := a.backstop(now, &res)
 	return res.Reaped, err
+}
+
+// newBackstopActor is the actor reapBackstop runs with. It carries the
+// pass's clock reading, so the rule's Policy.Now is that reading as it is
+// for the mapped units.
+func newBackstopActor(ctx context.Context, workspaceRoot, jobsDir string, now time.Time, cfg *config.WorkspaceConfig, cfgErr error) *passActor {
+	return &passActor{ctx: ctx, root: workspaceRoot, jobsDir: jobsDir, now: now, cfg: cfg, cfgErr: cfgErr, lockHolder: "reap"}
 }
 
 // reapOpportunistically runs the reaper as a best-effort side effect at the
@@ -961,4 +1027,26 @@ func reapOpportunistically(workspaceRoot string) {
 	}
 	// The worktree sweep prints a line per worktree it removes.
 	sweepHookWorktrees(workspaceRoot, defaultJobsDir(), time.Now(), os.Stderr)
+}
+
+// reapBeforeDispatch is reapOpportunistically for niwa dispatch: the same
+// pass and sweep, never failing the dispatch. It returns the dispatch line,
+// which tells the person what the unit records say is waiting on them, for
+// the caller to print: every pass that ran has one, with or without an over
+// command, and it is empty when no pass ran. The caller prints it, not this,
+// because a dispatch admission refuses prints the refusal first and this line
+// after it.
+func reapBeforeDispatch(workspaceRoot string) string {
+	if workspaceRoot == "" {
+		return ""
+	}
+	res, err := reapWorkspacePass(workspaceRoot, time.Now())
+	if err == nil && res.Reaped > 0 {
+		fmt.Fprintf(os.Stderr, "niwa: reaped %d orphaned ephemeral instance(s)\n", res.Reaped)
+	}
+	sweepHookWorktrees(workspaceRoot, defaultJobsDir(), time.Now(), os.Stderr)
+	if err == nil && !res.SettingsInvalid {
+		return countPass(workspaceRoot, res).dispatchLine()
+	}
+	return ""
 }

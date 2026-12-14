@@ -267,6 +267,9 @@ type repoMaterializeInputs struct {
 	// SessionEnv, rolled into the settings document's fingerprint alongside
 	// the agent-specific declaration's own.
 	SessionEnvSources []SourceEntry
+	// ReviewEnv is carried to MaterializeContext.ReviewEnv: true for an
+	// instance niwa watch stages a review in.
+	ReviewEnv bool
 	// Context is the run's context, carried to MaterializeContext.Context.
 	// nil reads as context.Background().
 	Context context.Context
@@ -367,6 +370,7 @@ func runRepoMaterializers(materializers []Materializer, in repoMaterializeInputs
 		SessionEnv:             in.SessionEnv,
 		SessionEnvSources:      in.SessionEnvSources,
 		Context:                in.Context,
+		ReviewEnv:              in.ReviewEnv,
 	}
 
 	var written []string
@@ -728,6 +732,28 @@ type WorktreeApplyOptions struct {
 	// setup scripts. The apply pipeline forwards Applier.SetupTerminal; the
 	// standalone worktree commands leave it false.
 	SetupTerminal bool
+
+	// reviewEnv is set by ApplyToWorktree, never by a caller, from the owning
+	// instance's state: true when the instance is a niwa watch review
+	// instance, whose worktrees get the same env allowlist as the instance.
+	reviewEnv bool
+}
+
+// worktreeInReviewInstance reports whether the instance at instanceRoot is a
+// review instance, from its recorded state. An instance whose state can't be
+// read is treated as an ordinary one: a review instance always has state,
+// written by the Create that provisioned it.
+func worktreeInReviewInstance(instanceRoot string) bool {
+	return IsReviewInstance(instanceRoot)
+}
+
+// IsReviewInstance reports whether the instance at instanceRoot is one niwa
+// watch staged a review in, from its recorded state: the ReviewInstance
+// marker or a review-sourced trust grant. An instance whose state can't be
+// read is an ordinary one.
+func IsReviewInstance(instanceRoot string) bool {
+	st, err := LoadState(instanceRoot)
+	return err == nil && st.isReviewInstance()
 }
 
 // ApplyToWorktree installs, into worktreePath, the same class of CLAUDE
@@ -829,10 +855,19 @@ func ApplyToWorktree(cfg *config.WorkspaceConfig, configDir, instanceRoot, workt
 	//     value this path could not resolve is left out with a report rather
 	//     than written as the reference it still is -- see the unresolved note
 	//     in step 2 for why cfg here can carry one.
-	mcpServers, payloadReports := MCPServersFromConfig(cfg)
+	//
+	//     A worktree in a review instance gets the instance's env allowlist: the
+	//     payload, the settings file and the env inherit below all see only
+	//     allowlisted names. It gets no MCP servers, as its instance doesn't
+	//     (payloadMCPServers).
+	opts.reviewEnv = worktreeInReviewInstance(instanceRoot)
+	mcpServers, payloadReports := payloadMCPServers(cfg, opts.reviewEnv)
 	sessionEnv, _, err := SessionEnvVars(cfg, MergeInstanceOverrides(cfg), configDir)
 	if err != nil {
 		return nil, err
+	}
+	if opts.reviewEnv {
+		sessionEnv = reviewEnvKeep(sessionEnv)
 	}
 	sessionPosture := SessionPostureFromConfig(cfg)
 	for _, ag := range agent.All() {
@@ -1058,6 +1093,11 @@ func installWorktreeMaterialization(cfg *config.WorkspaceConfig, configDir, inst
 	if err != nil {
 		return nil, nil, fmt.Errorf("reading clone env for worktree promote inheritance: %w", err)
 	}
+	if opts.reviewEnv {
+		// A review instance's clone has no env output to inherit; drop
+		// anything found there anyway rather than promote it.
+		inheritedEnv, inheritedUnresolved = map[string]string{}, nil
+	}
 
 	matFiles, envOutputs, err := runRepoMaterializers(materializers, repoMaterializeInputs{
 		Cfg:             cfg,
@@ -1082,6 +1122,7 @@ func installWorktreeMaterialization(cfg *config.WorkspaceConfig, configDir, inst
 		// The same resolution the generated payload above used, so a worktree
 		// session carries the declared environment whichever agent runs in it.
 		SessionEnv: sessionEnv,
+		ReviewEnv:  opts.reviewEnv,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -1093,7 +1134,12 @@ func installWorktreeMaterialization(cfg *config.WorkspaceConfig, configDir, inst
 	//     worktree path NEVER resolves secrets; it mirrors the clone. The
 	//     primitive establishes git-exclude coverage for custom target names
 	//     before writing (fail-closed) and reports those names so the
-	//     re-assert below carries them in the unioned exclude block.
+	//     re-assert below carries them in the unioned exclude block. A
+	//     worktree in a review instance gets no env output file, as its
+	//     instance doesn't.
+	if opts.reviewEnv {
+		return written, nil, nil
+	}
 	effectiveEnv := MergeOverrides(cfg, repo).Env
 	envInherited, envCustomNames, err := inheritEnvOutputs(
 		cloneRepoDir, worktreePath, cfg, repo, opts.GlobalEnvOutput, effectiveEnv,

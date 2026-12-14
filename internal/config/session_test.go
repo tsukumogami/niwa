@@ -240,6 +240,7 @@ func TestSessionEnvListRefusals(t *testing.T) {
 		"unset":             "[session.dispatch_env]\nunset",
 		"on_reap env":       "[session.on_reap]\nenv",
 		"before_remove env": "[session.before_remove]\nenv",
+		"over env":          "[session.over]\nenv",
 	}
 	for listName, list := range lists {
 		for _, tc := range refused {
@@ -352,6 +353,72 @@ env = ["STORE_DIR"]
 	}
 }
 
+// TestSessionAnswersTimeout: an answering command's timeout loads up to
+// 20s and is refused at load, naming the key, when it is zero, negative or
+// over the maximum. An empty one reads as 5s.
+func TestSessionAnswersTimeout(t *testing.T) {
+	result, err := Parse([]byte(sessionConfigWith("[session.answers.leave_standing]\ncommand = \"true\"\ntimeout = \"20s\"\n")))
+	if err != nil {
+		t.Fatalf("20s refused: %v", err)
+	}
+	if got := result.Config.Session.Answers.LeaveStanding.TimeoutDuration(); got != 20*time.Second {
+		t.Errorf("20s reads as %s", got)
+	}
+	for _, v := range []string{"0s", "-1s", "21s"} {
+		t.Run(v, func(t *testing.T) {
+			_, err := Parse([]byte(sessionConfigWith(fmt.Sprintf("[session.answers.leave_standing]\ncommand = \"true\"\ntimeout = %q\n", v))))
+			if err == nil {
+				t.Fatalf("timeout %q loaded without complaint", v)
+			}
+			if !strings.Contains(err.Error(), "session.answers.leave_standing.timeout") {
+				t.Errorf("the error does not name the key: %v", err)
+			}
+		})
+	}
+	if got := (SessionAnswerCommand{}).TimeoutDuration(); got != 5*time.Second {
+		t.Errorf("default timeout = %s, want 5s", got)
+	}
+}
+
+// TestSessionAnswersParse pins the authored shape of [session.answers]: every
+// documented key of the three tables decodes with no warning, and an unknown
+// key, or a table for a question niwa doesn't ask, is refused at load naming
+// it.
+func TestSessionAnswersParse(t *testing.T) {
+	result, err := Parse([]byte(sessionConfigWith(`
+[session.answers.mode]
+command = "m"
+[session.answers.leave_standing]
+command = "l"
+timeout = "3s"
+path = "/opt/engine/bin:/usr/bin"
+env = ["ENGINE_URL"]
+[session.answers.reason_gone]
+command = "r"
+`)))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(result.Warnings) != 0 {
+		t.Errorf("parsing reported %v", result.Warnings)
+	}
+	a := result.Config.Session.Answers
+	if a.Mode.Command != "m" || a.ReasonGone.Command != "r" || a.LeaveStanding.PathValue() != "/opt/engine/bin:/usr/bin" ||
+		a.LeaveStanding.TimeoutDuration() != 3*time.Second || len(a.LeaveStanding.Env) != 1 || a.Mode.PathValue() != DefaultAnswerPath {
+		t.Errorf("answers = %+v", a)
+	}
+	for name, body := range map[string]string{
+		"session.answers.leave_standing.comand": "[session.answers.leave_standing]\ncomand = \"x\"\n",
+		"session.answers.leave-standing":        "[session.answers.leave-standing]\ncommand = \"x\"\n",
+		"session.answers.question_owner":        "[session.answers.question_owner]\ncommand = \"x\"\n",
+	} {
+		_, err := Parse([]byte(sessionConfigWith(body)))
+		if err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s: err = %v, want a refusal naming it", name, err)
+		}
+	}
+}
+
 // TestBeforeRemoveEnvRefusalNamesTheField: a refused name in
 // [session.before_remove] env is reported under that table's field.
 func TestBeforeRemoveEnvRefusalNamesTheField(t *testing.T) {
@@ -379,6 +446,65 @@ func TestBeforeRemoveTimeoutRefusals(t *testing.T) {
 				t.Errorf("the error does not name the key: %v", err)
 			}
 		})
+	}
+}
+
+// TestOverParse pins the authored shape of [session.over]: every key decodes,
+// an empty timeout reads as the default, and a workspace without the table
+// declares no command.
+func TestOverParse(t *testing.T) {
+	result, err := Parse([]byte(sessionConfigWith(`
+[session.over]
+command = 'exec over-check "$NIWA_REMOVE_PATH"'
+timeout = "5s"
+env = ["STORE_DIR"]
+`)))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(result.Warnings) != 0 {
+		t.Errorf("parsing reported %v; every documented key must decode", result.Warnings)
+	}
+	o := result.Config.Session.Over
+	if !o.Configured() || o.Command != `exec over-check "$NIWA_REMOVE_PATH"` || o.TimeoutDuration() != 5*time.Second {
+		t.Errorf("over = %+v (timeout %s)", o, o.TimeoutDuration())
+	}
+	if len(o.Env) != 1 || o.Env[0] != "STORE_DIR" {
+		t.Errorf("over env = %v", o.Env)
+	}
+	if got := (SessionOverConfig{}).TimeoutDuration(); got != 20*time.Second {
+		t.Errorf("default timeout = %s, want 20s", got)
+	}
+
+	none, err := Parse([]byte(sessionConfigWith("")))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if none.Config.Session.Over.Configured() {
+		t.Errorf("a workspace with no [session.over] declares a command: %+v", none.Config.Session.Over)
+	}
+}
+
+// TestOverRefusalsNameTheField: a refused env name or timeout in
+// [session.over] fails the load with that table's field named.
+func TestOverRefusalsNameTheField(t *testing.T) {
+	for _, name := range []string{"API_TOKEN", "NIWA_THING", "BAD-NAME"} {
+		_, err := Parse([]byte(sessionConfigWith(fmt.Sprintf("[session.over]\ncommand = \"true\"\nenv = [%q]\n", name))))
+		if err == nil {
+			t.Fatalf("env %q loaded without complaint", name)
+		}
+		if !strings.Contains(err.Error(), "session.over.env") {
+			t.Errorf("the error for %q does not name the field: %v", name, err)
+		}
+	}
+	for _, v := range []string{"soon", "10", "0s", "-1s"} {
+		_, err := Parse([]byte(sessionConfigWith(fmt.Sprintf("[session.over]\ncommand = \"true\"\ntimeout = %q\n", v))))
+		if err == nil {
+			t.Fatalf("timeout %q loaded without complaint", v)
+		}
+		if !strings.Contains(err.Error(), "session.over.timeout") {
+			t.Errorf("the error for timeout %q does not name the key: %v", v, err)
+		}
 	}
 }
 

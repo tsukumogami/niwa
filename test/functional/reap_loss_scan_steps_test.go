@@ -41,6 +41,7 @@ func registerReapLossScanSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the output gives no verdict for the first dispatch instance$`, theOutputGivesNoVerdictForTheFirst)
 	ctx.Step(`^the output is a niwa\.verdicts/v1 document giving the (first dispatch instance|dispatch instance) the verdict "(keep|reap)"$`, theOutputIsAVerdictsDocumentGiving)
 	registerReapPathClassSteps(ctx)
+	registerReapMarkedSteps(ctx)
 	registerReapTombstoneSteps(ctx)
 	registerReapProofRemoteSteps(ctx)
 	registerReapConfigSteps(ctx)
@@ -151,6 +152,11 @@ func aLinkedWorktreeHoldsACommit(ctx context.Context, name, repo, branch string)
 
 // instanceTreeDigest lists every entry under dir with its mode, modification time
 // and, for a file, a hash of its contents, without following links.
+//
+// The unit record an acting pass leaves in every unit it keeps
+// (.niwa/unit.json) is niwa's own note on the unit, not the unit's contents:
+// it is left out, and so is the modification time of the .niwa directory
+// its write touches. Every other entry under .niwa is still compared.
 func instanceTreeDigest(dir string) (string, error) {
 	var b strings.Builder
 	err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
@@ -158,6 +164,13 @@ func instanceTreeDigest(dir string) (string, error) {
 			return err
 		}
 		rel, _ := filepath.Rel(dir, path)
+		switch rel {
+		case filepath.Join(".niwa", "unit.json"):
+			return nil
+		case ".niwa":
+			fmt.Fprintf(&b, "%s %s\n", rel, info.Mode())
+			return nil
+		}
 		fmt.Fprintf(&b, "%s %s %d", rel, info.Mode(), info.ModTime().UnixNano())
 		if info.Mode().IsRegular() {
 			data, err := os.ReadFile(path)
@@ -557,6 +570,8 @@ type verdictsDocument struct {
 			Check    string   `json:"check"`
 			Paths    []string `json:"paths"`
 			Evidence string   `json:"evidence"`
+			Review   string   `json:"review"`
+			Due      bool     `json:"due"`
 		} `json:"checks"`
 		Paths []struct {
 			Path   string `json:"path"`

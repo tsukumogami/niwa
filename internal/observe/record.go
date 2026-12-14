@@ -63,10 +63,10 @@ type PassLine struct {
 // of the class table (classes.go), written out so a reader of the record
 // needs no table: State is the koto-derived state, "unknown" for can't tell.
 //
-// The watcher records only sessions niwa dispatched, so every line it writes
-// has Watched true. A line an older watcher wrote for a session niwa didn't
-// dispatch has it false and names no workspace or instance; it still decodes,
-// and the summary passes over it. WaitingOnPerson is the waiting-on-a-person
+// A session niwa dispatched has Watched true. On a host with an alert route
+// the watcher also reads every other live session the listing shows; its
+// line has Watched false and empty workspace and instance, and the summary
+// passes over it (as it does an older watcher's line of that shape). WaitingOnPerson is the waiting-on-a-person
 // rule at that pass, so a reader that wants every session waiting on a person
 // selects kind == "session" and waiting_on_person, with no class table. A
 // line written before either field existed is a dispatched session's, and
@@ -97,18 +97,32 @@ type SessionLine struct {
 // session's id, which the runner wrote; like every record value it is shown,
 // never acted on.
 type DecisionLine struct {
-	T         time.Time      `json:"t"`
-	Kind      string         `json:"kind"`
-	Session   string         `json:"session,omitempty"`
-	Class     Class          `json:"class,omitempty"`
-	Decision  Decision       `json:"decision"`
-	Reason    DecisionReason `json:"reason"`
-	Attempts  int            `json:"attempts"`
-	Outcome   string         `json:"outcome,omitempty"`
-	Condition string         `json:"condition,omitempty"`
+	T        time.Time      `json:"t"`
+	Kind     string         `json:"kind"`
+	Session  string         `json:"session,omitempty"`
+	Class    Class          `json:"class,omitempty"`
+	Decision Decision       `json:"decision"`
+	Reason   DecisionReason `json:"reason"`
+	// Would is the would-have action the line settles on. Only a line about
+	// a permission prompt's owner (prompt-owned, prompt-owner-unreadable)
+	// carries it, as leave-alone; it is additive, so a reader that doesn't
+	// know it reads the line as before.
+	Would     Would  `json:"would,omitempty"`
+	Attempts  int    `json:"attempts"`
+	Outcome   string `json:"outcome,omitempty"`
+	Condition string `json:"condition,omitempty"`
 	// Actor names the watcher that took an act and who armed the host. Only
 	// the line of an act's outcome carries it.
 	Actor *Actor `json:"actor,omitempty"`
+	// Question and Command name the workspace answer that decided the line
+	// (answers.go), and Detail quotes why: a command's reason, the last line
+	// of a failure's stderr, or what couldn't be read. Answers lists every
+	// answer word the decision consulted, as question=word pairs. A line no
+	// command took part in carries none of them.
+	Question string   `json:"question,omitempty"`
+	Command  string   `json:"command,omitempty"`
+	Detail   string   `json:"detail,omitempty"`
+	Answers  []string `json:"answers,omitempty"`
 }
 
 // shortID is the part of a session id the pass line keeps.

@@ -138,15 +138,21 @@ func TestGetPullHead_InvalidCoords(t *testing.T) {
 	}
 }
 
+// TestCompareCommits_StatusMapping pins each compare status to its Ancestry.
+// GitHub's status for compare/{base}...{head} describes head relative to base
+// (https://docs.github.com/en/rest/commits/commits#compare-two-commits), so
+// "ahead" is an ordinary push on top of the dispatched head and "behind" is a
+// head rewound behind it. Reading it the other way round made every
+// fast-forward push look like a force-push (tsukumogami/niwa#841).
 func TestCompareCommits_StatusMapping(t *testing.T) {
 	cases := []struct {
 		status string
 		want   Ancestry
 	}{
-		{"identical", AncestryAncestor},
-		{"behind", AncestryAncestor}, // base behind head: head only advanced
-		{"ahead", AncestryDiverged},  // base ahead of head: head rewound
-		{"diverged", AncestryDiverged},
+		{"identical", AncestryAncestor}, // head is base
+		{"ahead", AncestryAncestor},     // head has commits base lacks: an ordinary push
+		{"behind", AncestryDiverged},    // head is behind base: rewound
+		{"diverged", AncestryDiverged},  // the histories forked: force-push or rebase
 	}
 	for _, tc := range cases {
 		t.Run(tc.status, func(t *testing.T) {

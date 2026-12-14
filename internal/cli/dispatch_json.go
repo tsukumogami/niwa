@@ -67,9 +67,34 @@ type dispatchRefusal struct {
 	err    error
 	reason string
 	detail string
+	// after is a line stderr carries after the error's text, kept out of it
+	// so the text and the document's detail stay the error's own. Only the
+	// disk-floor refusal sets it, to the dispatch line.
+	after string
 }
 
 func (e *dispatchRefusal) Error() string { return e.err.Error() }
+
+// LineAfter is the line printed after the error's text; empty means none.
+func (e *dispatchRefusal) LineAfter() string { return e.after }
+
+// lineAfterError is an error with a line Execute prints on stderr after the
+// error's own text.
+type lineAfterError interface {
+	error
+	LineAfter() string
+}
+
+// errorText is what Execute prints on stderr for an error that reaches its
+// last arm: the error's text, then the line it carries after it, if any.
+func errorText(err error) string {
+	text := err.Error() + "\n"
+	var la lineAfterError
+	if errors.As(err, &la) && la.LineAfter() != "" {
+		text += la.LineAfter() + "\n"
+	}
+	return text
+}
 
 func (e *dispatchRefusal) Unwrap() error { return e.err }
 
@@ -83,7 +108,8 @@ func (e *dispatchRefusal) RefusalDetail() string { return e.detail }
 // an empty prompt or none where none can be read, a malformed --skill, a
 // --purpose that is neither delivery nor evaluation, a --harness value niwa
 // doesn't know, a --first-read the command line itself
-// rules out, and --no-profile beside a non-empty --profile.
+// rules out, --no-profile beside a non-empty --profile, and a blank or unknown
+// --level or an empty entry in a --grant or --role list.
 func dispatchUsage(err error) error {
 	return &dispatchRefusal{err: err, reason: clidoc.ReasonUsage}
 }
@@ -106,8 +132,12 @@ const diskFloorDetail = "free disk on the volume holding the workspace is under 
 // on admission refusing a launch for one reason only, free disk under the
 // machine's floor: admitLaunch returns no other error. A second kind of
 // admission refusal would need its own word, not this one.
-func diskFloorRefusal(err error) error {
-	return &dispatchRefusal{err: err, reason: clidoc.ReasonDiskFloor, detail: diskFloorDetail}
+//
+// countLine is the dispatch line from the reap that ran before admission. It
+// is printed after the refusal and its way-out block, so the refusal stays the
+// first thing a refused dispatch says; empty means no line.
+func diskFloorRefusal(err error, countLine string) error {
+	return &dispatchRefusal{err: err, reason: clidoc.ReasonDiskFloor, detail: diskFloorDetail, after: countLine}
 }
 
 // sessionUnknownError is the detached dispatch's failure to capture its

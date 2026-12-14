@@ -246,7 +246,8 @@ func TestVerifyReviewSettings_RequiresAskPostureBits(t *testing.T) {
 	// A sandbox doc with all hard-deny hooks but no defaultMode / auto-allow: valid as
 	// hard-deny, rejected as ask.
 	base := map[string]any{
-		"sandbox": noEgressSandboxStanza(),
+		"sandbox":     noEgressSandboxStanza(),
+		"permissions": sandboxedPermissions(""),
 		"hooks": map[string]any{
 			"PreToolUse": []any{postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", false)},
 		},
@@ -254,14 +255,14 @@ func TestVerifyReviewSettings_RequiresAskPostureBits(t *testing.T) {
 	if err := VerifyReviewSettings(base, "/inst", true, false); err != nil {
 		t.Fatalf("base doc must verify as hard-deny: %v", err)
 	}
-	if err := VerifyReviewSettings(base, "/inst", true, true); err == nil || !strings.Contains(err.Error(), "permissions block missing") {
-		t.Errorf("ask posture must reject a doc missing defaultMode + auto-allow for the missing permissions block, got %v", err)
+	if err := VerifyReviewSettings(base, "/inst", true, true); err == nil || !strings.Contains(err.Error(), "defaultMode") {
+		t.Errorf("ask posture must reject a doc missing defaultMode + auto-allow for the missing defaultMode, got %v", err)
 	}
 
 	// Add defaultMode but still no auto-allow -> still rejected as ask.
 	withMode := map[string]any{
 		"sandbox":     noEgressSandboxStanza(),
-		"permissions": map[string]any{"defaultMode": "default"},
+		"permissions": sandboxedPermissions("default"),
 		"hooks": map[string]any{
 			"PreToolUse": []any{postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", true)},
 		},
@@ -273,7 +274,7 @@ func TestVerifyReviewSettings_RequiresAskPostureBits(t *testing.T) {
 	// Full ask-posture doc verifies.
 	full := map[string]any{
 		"sandbox":     noEgressSandboxStanza(),
-		"permissions": map[string]any{"defaultMode": "default"},
+		"permissions": sandboxedPermissions("default"),
 		"hooks": map[string]any{
 			"PreToolUse": []any{postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), autoAllowHook(), fsGuardHook("/inst", true)},
 		},
@@ -450,7 +451,8 @@ func TestVerifyReviewSettings_RequiresPostGuard(t *testing.T) {
 	}
 	// A sandbox doc that has every other hook but not the post-guard -> reject.
 	noGuard := map[string]any{
-		"sandbox": noEgressSandboxStanza(),
+		"sandbox":     noEgressSandboxStanza(),
+		"permissions": sandboxedPermissions(""),
 		"hooks": map[string]any{
 			"PreToolUse": []any{sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", false)},
 		},
@@ -464,7 +466,8 @@ func TestVerifyReviewSettings_RequiresPostGuard(t *testing.T) {
 // missing the egress-deny hook (WebFetch/WebSearch/MCP would be reachable).
 func TestVerifyReviewSettings_RequiresEgressDeny(t *testing.T) {
 	noEgress := map[string]any{
-		"sandbox": noEgressSandboxStanza(),
+		"sandbox":     noEgressSandboxStanza(),
+		"permissions": sandboxedPermissions(""),
 		"hooks": map[string]any{
 			"PreToolUse": []any{postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), fsGuardHook("/inst", false)},
 		},
@@ -482,7 +485,8 @@ func TestVerifyReviewSettings_RequiresEgressDeny(t *testing.T) {
 // the filesystem-guard hook (Write/Edit/NotebookEdit could escape the instance).
 func TestVerifyReviewSettings_RequiresFSGuard(t *testing.T) {
 	noFSGuard := map[string]any{
-		"sandbox": noEgressSandboxStanza(),
+		"sandbox":     noEgressSandboxStanza(),
+		"permissions": sandboxedPermissions(""),
 		"hooks": map[string]any{
 			// Has the post-guard, session-reach deny, and egress-deny hooks, but not
 			// the filesystem guard.
@@ -504,7 +508,8 @@ func TestVerifyReviewSettings_RejectsRelaxations(t *testing.T) {
 	// Build a valid sandbox doc, then relax one field at a time.
 	base := func() map[string]any {
 		return map[string]any{
-			"sandbox": noEgressSandboxStanza(),
+			"sandbox":     noEgressSandboxStanza(),
+			"permissions": sandboxedPermissions(""),
 			"hooks": map[string]any{
 				"PreToolUse": []any{postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", false)},
 			},
@@ -550,6 +555,16 @@ func TestVerifyReviewSettings_RejectsRelaxations(t *testing.T) {
 	if err := VerifyReviewSettings(noSandbox, "/inst", true, false); err == nil || !strings.Contains(err.Error(), "sandbox stanza missing") {
 		t.Errorf("missing sandbox stanza must be rejected for that reason, got %v", err)
 	}
+}
+
+// sandboxedPermissions is the permissions block a sandboxed review's settings
+// hold: the WebFetch deny, and defaultMode when mode isn't empty.
+func sandboxedPermissions(mode string) map[string]any {
+	perms := map[string]any{"deny": []any{WebFetchDenyRule}}
+	if mode != "" {
+		perms["defaultMode"] = mode
+	}
+	return perms
 }
 
 // hasPreToolUseMatcher reports whether any PreToolUse entry in a settings document
@@ -839,11 +854,124 @@ func TestReviewSettingsDigestChanges(t *testing.T) {
 	}
 }
 
+// TestReviewSettingsDigestKeepsFile: a file passes only when both digests hold
+// it as the same regular file.
+func TestReviewSettingsDigestKeepsFile(t *testing.T) {
+	const rel = ".claude/settings.local.json"
+	inst, _ := newDigestInstance(t)
+	putFile(t, inst, rel, `{"enabledPlugins":{"p@m":true}}`)
+	recorded := mustDigest(t, inst)
+
+	if ok, err := ReviewSettingsDigestKeepsFile(recorded, recorded, rel); err != nil || !ok {
+		t.Fatalf("unchanged file: got %v, %v; want true", ok, err)
+	}
+
+	putFile(t, inst, rel, `{"enabledPlugins":{"p@m":true},"hooks":{}}`)
+	if ok, err := ReviewSettingsDigestKeepsFile(recorded, mustDigest(t, inst), rel); err != nil || ok {
+		t.Errorf("changed file: got %v, %v; want false", ok, err)
+	}
+
+	// Same bytes behind a link inside the instance: a link entry, not the
+	// regular file the stage recorded.
+	putFile(t, inst, "copy.json", `{"enabledPlugins":{"p@m":true}}`)
+	p := filepath.Join(inst, filepath.FromSlash(rel))
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(inst, "copy.json"), p); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := ReviewSettingsDigestKeepsFile(recorded, mustDigest(t, inst), rel); err != nil || ok {
+		t.Errorf("linked file: got %v, %v; want false", ok, err)
+	}
+
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := ReviewSettingsDigestKeepsFile(recorded, mustDigest(t, inst), rel); err != nil || ok {
+		t.Errorf("removed file: got %v, %v; want false", ok, err)
+	}
+
+	// Not recorded at all: a file that appeared later never passes.
+	fresh, _ := newDigestInstance(t)
+	before := mustDigest(t, fresh)
+	putFile(t, fresh, rel, `{"enabledPlugins":{"p@m":true}}`)
+	if ok, err := ReviewSettingsDigestKeepsFile(before, mustDigest(t, fresh), rel); err != nil || ok {
+		t.Errorf("unrecorded file: got %v, %v; want false", ok, err)
+	}
+
+	// A directory is recorded as "d", never as a file.
+	if ok, err := ReviewSettingsDigestKeepsFile(recorded, recorded, ".claude"); err != nil || ok {
+		t.Errorf("directory: got %v, %v; want false", ok, err)
+	}
+
+	for _, bad := range []string{"", "not json", `{"v":2,"f":{}}`, `{"v":1}`} {
+		if _, err := ReviewSettingsDigestKeepsFile(bad, recorded, rel); err == nil {
+			t.Errorf("recorded %q was accepted", bad)
+		}
+	}
+	if _, err := ReviewSettingsDigestKeepsFile(recorded, "not json", rel); err == nil {
+		t.Error("an unreadable current digest was accepted")
+	}
+}
+
+// TestCheckReviewSettingsSources: the refusals ApplyReviewSettings makes
+// before writing, made without writing.
+func TestCheckReviewSettingsSources(t *testing.T) {
+	cases := []struct {
+		name    string
+		files   map[string]string
+		refused bool
+	}{
+		{"none", nil, false},
+		{"plain", map[string]string{".claude/settings.json": `{"hooks":{}}`, ".claude/settings.local.json": `{"enabledPlugins":{"p@m":true}}`}, false},
+		{"disable_false", map[string]string{".claude/settings.local.json": `{"disableAllHooks":false}`}, false},
+		{"settings_disable", map[string]string{".claude/settings.json": `{"disableAllHooks":true}`}, true},
+		{"local_disable", map[string]string{".claude/settings.local.json": `{"disableAllHooks":true}`}, true},
+		{"settings_unparseable", map[string]string{".claude/settings.json": `{`}, true},
+		{"local_unparseable", map[string]string{".claude/settings.local.json": `nope`}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			inst := t.TempDir()
+			for rel, body := range tc.files {
+				putFile(t, inst, rel, body)
+			}
+			before := map[string]string{}
+			for rel := range tc.files {
+				data, err := os.ReadFile(filepath.Join(inst, filepath.FromSlash(rel)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				before[rel] = string(data)
+			}
+			err := CheckReviewSettingsSources(inst)
+			if (err != nil) != tc.refused {
+				t.Fatalf("CheckReviewSettingsSources = %v, refused want %v", err, tc.refused)
+			}
+			for rel, body := range before {
+				data, err := os.ReadFile(filepath.Join(inst, filepath.FromSlash(rel)))
+				if err != nil || string(data) != body {
+					t.Errorf("%s changed: %q, %v", rel, data, err)
+				}
+			}
+			// The same instance refuses ApplyReviewSettings exactly when the
+			// check does.
+			if applyErr := ApplyReviewSettings(inst, true, false); (applyErr != nil) != tc.refused {
+				t.Errorf("ApplyReviewSettings = %v, but the check refused = %v", applyErr, tc.refused)
+			}
+		})
+	}
+}
+
 func TestCheckReviewSavedOptions(t *testing.T) {
 	// The secret-looking marker stands in for an environment value: no
 	// refusal may print it.
 	const secret = "s3cr3t-marker"
 	doc := `{"env":{"NIWA_REAP_KEY":"` + secret + `"}}`
+	// sdoc is what a sandboxed review launch saves: env plus the
+	// strictAllowlist stanza.
+	sdoc := `{"env":{"NIWA_REAP_KEY":"` + secret + `"},"sandbox":{"network":{"strictAllowlist":true}}}`
 	cases := []struct {
 		name     string
 		opts     []string
@@ -852,12 +980,13 @@ func TestCheckReviewSavedOptions(t *testing.T) {
 		refused  bool
 	}{
 		// Accepted: what a review stage saves.
-		{"sandboxed_stage", []string{"--name", "watch_acme_widget_7", "--strict-mcp-config", "--settings", doc}, true, "", false},
+		{"sandboxed_stage", []string{"--name", "watch_acme_widget_7", "--strict-mcp-config", "--settings", sdoc}, true, "", false},
 		{"unsandboxed_stage", []string{"--name", "watch_acme_widget_7", "--settings", doc}, false, "", false},
 		{"unsandboxed_with_strict", []string{"--name", "watch_acme_widget_7", "--strict-mcp-config", "--settings", doc}, false, "", false},
-		{"joined_values", []string{"--name=watch_acme_widget_7", "--strict-mcp-config", "--settings=" + doc}, true, "", false},
+		{"unsandboxed_with_stanza", []string{"--name", "watch_acme_widget_7", "--settings", sdoc}, false, "", false},
+		{"joined_values", []string{"--name=watch_acme_widget_7", "--strict-mcp-config", "--settings=" + sdoc}, true, "", false},
 		{"no_settings_doc", []string{"--name", "watch_acme_widget_7"}, false, "", false},
-		{"model", []string{"--model", "claude-opus-4-7", "--name", "watch_acme_widget_7", "--strict-mcp-config", "--settings", doc}, true, "", false},
+		{"model", []string{"--model", "claude-opus-4-7", "--name", "watch_acme_widget_7", "--strict-mcp-config", "--settings", sdoc}, true, "", false},
 		{"model_joined", []string{"--model=opus", "--name", "watch_acme_widget_7", "--settings", doc}, false, "", false},
 		// The shape Claude Code saves for a background job launched with
 		// --model: the option and its value as two elements, after --name
@@ -865,7 +994,19 @@ func TestCheckReviewSavedOptions(t *testing.T) {
 		{"model_saved_pair", []string{"--name", "watch_acme_widget_7", "--settings", doc, "--model", "opus"}, false, "", false},
 
 		// Refused.
-		{"strict_missing_sandboxed", []string{"--name", "watch_acme_widget_7", "--settings", doc}, true, "--strict-mcp-config", true},
+		{"strict_missing_sandboxed", []string{"--name", "watch_acme_widget_7", "--settings", sdoc}, true, "--strict-mcp-config", true},
+		// The strictAllowlist stanza: required when sandboxed, and exactly
+		// its one shape.
+		{"sandboxed_env_only", []string{"--name", "watch_acme_widget_7", "--strict-mcp-config", "--settings", doc}, true, "--settings", true},
+		{"sandboxed_no_settings", []string{"--name", "watch_acme_widget_7", "--strict-mcp-config"}, true, "--settings", true},
+		{"stanza_false", []string{"--strict-mcp-config", "--settings", `{"env":{"A":"` + secret + `"},"sandbox":{"network":{"strictAllowlist":false}}}`}, true, "--settings", true},
+		{"stanza_string_true", []string{"--strict-mcp-config", "--settings", `{"env":{"A":"` + secret + `"},"sandbox":{"network":{"strictAllowlist":"true"}}}`}, true, "--settings", true},
+		{"stanza_extra_network_key", []string{"--strict-mcp-config", "--settings", `{"env":{"A":"` + secret + `"},"sandbox":{"network":{"strictAllowlist":true,"allowedDomains":["` + secret + `"]}}}`}, true, "--settings", true},
+		{"stanza_extra_sandbox_key", []string{"--strict-mcp-config", "--settings", `{"env":{"A":"` + secret + `"},"sandbox":{"network":{"strictAllowlist":true},"enabled":false}}`}, true, "--settings", true},
+		{"stanza_not_object", []string{"--strict-mcp-config", "--settings", `{"env":{"A":"` + secret + `"},"sandbox":true}`}, true, "--settings", true},
+		{"stanza_without_env", []string{"--strict-mcp-config", "--settings", `{"sandbox":{"network":{"strictAllowlist":true}}}`}, true, "--settings", true},
+		{"stanza_plus_other_key", []string{"--strict-mcp-config", "--settings", `{"env":{},"sandbox":{"network":{"strictAllowlist":true}},"permissions":{"allow":["` + secret + `"]}}`}, true, "--settings", true},
+		{"unsandboxed_bad_stanza", []string{"--settings", `{"env":{"A":"` + secret + `"},"sandbox":{"network":{"strictAllowlist":false}}}`}, false, "--settings", true},
 		{"strict_with_value", []string{"--strict-mcp-config=" + secret}, false, "--strict-mcp-config", true},
 		{"settings_permissions_key", []string{"--settings", `{"env":{"A":"` + secret + `"},"permissions":{"allow":["Bash"]}}`}, false, "--settings", true},
 		{"settings_hooks_key", []string{"--settings", `{"env":{},"hooks":{"x":"` + secret + `"}}`}, false, "--settings", true},

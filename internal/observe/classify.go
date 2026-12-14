@@ -40,6 +40,11 @@ type Snapshot struct {
 	// no result yet, read for a session with a live row waiting on a
 	// permission prompt.
 	Pending Pending
+	// Record is what Claude Code's per-process status record for the row's
+	// process says, read for a session with a live row waiting on a
+	// permission prompt. It decides the prompt where the transcript can't
+	// (promptVerdict).
+	Record sources.StatusRecord
 	// Relaunched is set when the bytes the session's transcript gained since
 	// the pass the watcher last recorded hold the runner's note that it
 	// restarted the session after its process exited unexpectedly, and the
@@ -175,6 +180,13 @@ type Sources struct {
 	TurnEnd    sources.TurnEnd     `json:"turnEnd,omitempty"`
 	Ask        sources.Ask         `json:"ask,omitempty"`
 	JobBlock   sources.JobBlock    `json:"job_block,omitempty"`
+	// Record is Snapshot.Record, kept for a live row waiting on a
+	// permission prompt.
+	Record sources.StatusRecord `json:"record,omitempty"`
+	// Transcript is the transcript's own can't tell reason on a reading the
+	// status record decided (ReasonRecordPermission), and empty on every
+	// other reading. The decision path reads it (DecidesFromRecordAlone).
+	Transcript string `json:"transcript,omitempty"`
 	// Relaunched is set when the reading is process died because the
 	// runner relaunched the session (Snapshot.Relaunched).
 	Relaunched bool `json:"relaunched,omitempty"`
@@ -189,7 +201,8 @@ type Sources struct {
 // Reading is one session's class at one pass, with why and what acting work
 // would have done about it. WaitingOnPerson is the design's Decision 5 rule,
 // decided from the row, the job state and, for a permission prompt, the
-// transcript: the row waits on a permission prompt the transcript confirms
+// transcript and the status record: the row waits on a permission prompt the
+// transcript or, where the transcript can't tell, the status record confirms
 // (promptVerdict), or the job state holds the session blocked or needing a
 // person's answer.
 type Reading struct {
@@ -230,10 +243,10 @@ const waitingPermissionPrompt = "permission prompt"
 // waitsOnPerson is the waiting-on-a-person rule for one live row and its
 // session's snapshot: the job state holds a question open (needsAsk), a block
 // record or a stated need, or the row waits on a question dialog, or on a
-// permission prompt the transcript confirms. A permission prompt row sets the
-// flag only when promptVerdict reads it waiting on the prompt, so a session
-// working through a tool call, or one the transcript can't decide, isn't
-// flagged on the listing's word alone. A job state whose state or tempo only
+// permission prompt promptVerdict confirms. A permission prompt row sets the
+// flag only when promptVerdict reads it waiting on the prompt, from the
+// transcript or the status record, so a session working through a tool call,
+// or one neither source decides, isn't flagged on the listing's word alone. A job state whose state or tempo only
 // reads blocked sets nothing.
 func waitsOnPerson(row runner.Row, s Snapshot) bool {
 	switch {
@@ -262,13 +275,43 @@ func anyWaitsOnPerson(rows []runner.Row, s Snapshot) bool {
 
 // promptVerdict is the PRD's R1 table for a live row whose waitingFor is a
 // permission prompt, read from the transcript's growth since the last
-// recorded pass and its pending tool calls. A transcript that couldn't be
-// read, then a session with no earlier size to compare with, are can't tell
-// whatever else holds. Past those, a transcript that didn't grow is a real
-// prompt, pending call or not; one that grew with a call pending is the
-// session working through that call; and one that grew with nothing pending
-// disagrees with the listing.
+// recorded pass and its pending tool calls, with Claude Code's per-process
+// status record deciding where the transcript can't.
+//
+// The transcript's own verdicts stand: a transcript that didn't grow is a
+// real prompt, pending call or not, and one that grew with a call pending is
+// the session working through that call. Where it can't tell (a transcript
+// that couldn't be read, a session with no earlier size to compare with, or
+// one that grew with nothing pending and so disagrees with the listing), a
+// status record that reads waiting on a permission prompt, the same reading
+// bunki marks a task Waiting from, is a real prompt. The record holds that
+// reading for as long as the prompt stands, so the first pass over a prompt
+// records it without waiting for a second size to compare. Any other record
+// reading leaves the transcript's can't tell.
 func promptVerdict(s Snapshot) (Class, string) {
+	class, reason := transcriptVerdict(s)
+	if class == ClassCantTell && s.Record == sources.StatusRecordPermission {
+		return ClassPermissionPrompt, ReasonRecordPermission
+	}
+	return class, reason
+}
+
+// DecidesFromRecordAlone reports whether r is a permission prompt the status
+// record decided over a transcript that contradicts the listing
+// (listing-transcript-disagree) or couldn't be read (transcript-unreadable).
+// Such a reading is recorded as waiting on a person, but nothing is decided
+// from it: the decision path treats it as can't tell, as it did before the
+// record was read, and never as a dialog it could act on. Only a record that
+// stood in for a missing earlier size (no-earlier-transcript-size, the first
+// pass over a session) enters the decision table.
+func DecidesFromRecordAlone(r Reading) bool {
+	return r.Reason == ReasonRecordPermission && r.Sources.Transcript != ReasonNoEarlierSize
+}
+
+// transcriptVerdict is promptVerdict's reading of the transcript alone. A
+// transcript that couldn't be read, then a session with no earlier size to
+// compare with, are can't tell whatever else holds.
+func transcriptVerdict(s Snapshot) (Class, string) {
 	switch {
 	case s.Growth == GrowthUnreadable || s.Growth == GrowthUnread,
 		s.Pending == PendingUnreadable || s.Pending == PendingUnread:
@@ -355,6 +398,17 @@ func NeedsJob(rows []runner.Row) bool {
 // earlier size to compare with.
 func NeedsSize(rows []runner.Row) bool {
 	return NeedsJob(rows)
+}
+
+// waitsOnQuestion reports whether any usable row with a live process waits
+// on a question dialog.
+func waitsOnQuestion(rows []runner.Row) bool {
+	for _, row := range rows {
+		if !row.Unusable && live(row) && questionWaits[row.WaitingFor] {
+			return true
+		}
+	}
+	return false
 }
 
 // NeedsPending reports whether a pass has to read the transcript's pending
@@ -464,7 +518,11 @@ func running(row runner.Row, s Snapshot, src Sources) Reading {
 	case statusWaiting:
 		switch {
 		case row.WaitingFor == waitingPermissionPrompt:
+			src.Record = s.Record
 			class, reason := promptVerdict(s)
+			if reason == ReasonRecordPermission {
+				_, src.Transcript = transcriptVerdict(s)
+			}
 			return reading(class, reason, src)
 		case permissionWaits[row.WaitingFor]:
 			return reading(ClassPermissionPrompt, ReasonWaitingPermission, src)
