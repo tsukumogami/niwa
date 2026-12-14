@@ -711,6 +711,13 @@ when the clone into the instance begins. So `repo-started` lines can come
 well before their `repo-finished` lines, and the lines between them say
 which repositories are still downloading.
 
+A repository's `repo-finished` line is written when its own clone ends,
+whether or not the other repositories' clones have. Each repository's clone
+starts as soon as its own mirror is ready, so a small repository, or one
+that fails at once, is reported while a larger one is still downloading, and
+`repo-finished` lines come in the order the clones end, not the order of
+`repos`.
+
 A make run that clones two repositories prints:
 
 ```

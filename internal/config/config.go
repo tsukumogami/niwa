@@ -516,7 +516,7 @@ type WorkspaceMeta struct {
 	// over this value in both directions; ShareGitHistoryEnabled is the
 	// cascade. The cascade knows nothing of the layout: in one with no
 	// workspace root it still answers on, and internal/workspace's
-	// planBorrowing makes the clones full there.
+	// planMirrors makes the clones full there.
 	ShareGitHistory *bool `toml:"share_git_history,omitempty"`
 }
 

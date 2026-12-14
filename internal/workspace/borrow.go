@@ -18,7 +18,7 @@ import (
 // borrowEnabled reports whether repo's new clone borrows objects from the
 // host mirror: the share_git_history cascade's answer, on unless a setting
 // turns it off. Every borrowing entry point asks this one function. A layout
-// with no workspace root makes full clones whatever it says; planBorrowing
+// with no workspace root makes full clones whatever it says; planMirrors
 // applies that rule, since it depends on the instance's place on disk and not
 // on the config. ensureMirrors still checks, and restores, a mirror that
 // already exists under such a layout's key, as ensureMirrors explains.

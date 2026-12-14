@@ -1895,10 +1895,12 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	}
 
 	// Step 2.9: Restore any host mirror the workspace's clones borrow from
-	// before anything clones, fetches or reads a borrower, so a deleted mirror
-	// is back in place before a command depends on it, and seed the mirror of
-	// each repo whose new clone is to borrow and has none yet. A limited run
-	// clones only its own repositories, so it prepares only their mirrors.
+	// before its repository's clone is made, fetched or read, so a deleted
+	// mirror is back in place before a command depends on it, and seed the
+	// mirror of each repo whose new clone is to borrow and has none yet. Each
+	// repository waits only for its own mirror: the work is planned here and
+	// runs alongside the clones in step 3. A limited run clones only its own
+	// repositories, so it prepares only their mirrors.
 	cloning := classified
 	if opts.onlyRepos != nil {
 		cloning = nil
@@ -1915,7 +1917,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// host mirror is checked or seeded, which is where a new clone's network
 	// transfer happens, or else when its clone starts. announced holds the
 	// ones reported before the clone loop, which then doesn't report them
-	// again. ensureMirrors calls repoStarted from this goroutine only.
+	// again. Both call repoStarted from this goroutine only.
 	announced := map[string]bool{}
 	var repoStarted func(name string)
 	if opts.progress != nil {
@@ -1927,7 +1929,16 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 			opts.progress.RepoStarted(name)
 		}
 	}
-	borrowChoices := a.ensureMirrors(ctx, effectiveCfg, cloning, instanceRoot, opts.command, repoStarted)
+	// Each repository's mirror work is planned here and run alongside the
+	// clones below: a repository's clone starts when its own mirror is ready,
+	// so its finish is reported then, not once every mirror is
+	// (tsukumogami/niwa#880).
+	mirrors := a.planMirrors(effectiveCfg, cloning, instanceRoot, opts.command)
+	if mirrors != nil && repoStarted != nil {
+		for _, t := range mirrors.tasks {
+			repoStarted(t.repo.ID)
+		}
+	}
 
 	// Step 3: Create group directories and clone repos concurrently.
 	//
@@ -1975,7 +1986,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		for range workers {
 			go a.cloneWorker(ctx, jobs, results)
 		}
-		for _, cr := range cloning {
+		newJob := func(cr ClassifiedRepo, borrow borrowChoice) cloneJob {
 			groupDir := filepath.Join(instanceRoot, cr.Group)
 			targetDir := filepath.Join(groupDir, cr.Repo.Name)
 			// A limited run (a retry) records a directory that is already
@@ -1989,31 +2000,90 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 					opts.cloneTargets[targetDir] = keepTarget
 				}
 			}
-			jobs <- cloneJob{
+			return cloneJob{
 				cr:            cr,
 				cloneURL:      RepoCloneURL(effectiveCfg, cr.Repo.Name, cr.Repo.SSHURL, cr.Repo.CloneURL),
 				branch:        RepoCloneBranch(effectiveCfg, cr.Repo.Name),
 				targetDir:     targetDir,
 				defaultBranch: DefaultBranch(effectiveCfg, cr.Repo.Name),
 				noPull:        a.NoPull,
-				borrow:        borrowChoices[cr.Repo.Name],
+				borrow:        borrow,
 				announce:      opts.progress != nil,
 				keepTarget:    keepTarget,
 			}
 		}
-		close(jobs)
+		// A repository with mirror work is queued when its task ends, with
+		// the borrow choice the task made; every other one is queued now.
+		// jobs is closed once every repository is queued. next reads the
+		// next clone result, queueing each repository whose mirror task ends
+		// while it waits, all from this goroutine, so mirrors.finish's
+		// reporting stays here too. Once the run has failed, a task's result
+		// is neither recorded nor reported: its clone is queued only to be
+		// cut short by the cancelled ctx and drained below.
+		var mirrorResults chan mirrorDone
+		waiting := map[string][]ClassifiedRepo{}
+		if mirrors != nil && len(mirrors.tasks) > 0 {
+			mirrorResults = make(chan mirrorDone, len(mirrors.tasks))
+			for _, t := range mirrors.tasks {
+				waiting[t.repo.ID] = nil
+			}
+		}
+		queued := 0
+		queue := func(cr ClassifiedRepo, borrow borrowChoice) {
+			jobs <- newJob(cr, borrow)
+			queued++
+			if queued == total {
+				close(jobs)
+			}
+		}
+		if total == 0 {
+			close(jobs)
+		}
+		for _, cr := range cloning {
+			if list, ok := waiting[cr.Repo.Name]; ok {
+				waiting[cr.Repo.Name] = append(list, cr)
+				continue
+			}
+			var borrow borrowChoice
+			if mirrors != nil {
+				borrow = mirrors.choices[cr.Repo.Name]
+			}
+			queue(cr, borrow)
+		}
+		if mirrorResults != nil {
+			for _, t := range mirrors.tasks {
+				go func() { mirrorResults <- mirrors.run(ctx, t) }()
+			}
+		}
+		var cloneErr error
+		next := func() cloneResult {
+			for {
+				select {
+				case d := <-mirrorResults:
+					var borrow borrowChoice
+					if cloneErr == nil {
+						borrow = mirrors.finish(d)
+					}
+					for _, cr := range waiting[d.task.repo.ID] {
+						queue(cr, borrow)
+					}
+					delete(waiting, d.task.repo.ID)
+				case r := <-results:
+					return r
+				}
+			}
+		}
 
 		a.Reporter.Status(fmt.Sprintf("cloning repos... (0/%d done)", total))
-		var cloneErr error
 		for done := 0; done < total; done++ {
-			r := <-results
+			r := next()
 			// A started message isn't a result: report it, unless the
 			// mirror step already did, and read on.
 			for opts.progress != nil && r.started {
 				if cloneErr == nil {
 					repoStarted(r.name)
 				}
-				r = <-results
+				r = next()
 			}
 			if r.err != nil && opts.keepGoing && ctx.Err() == nil {
 				// The failure is this repository's result, not the run's: the
@@ -3604,11 +3674,17 @@ func repoAlreadyCloned(dir string) bool {
 // dissociated, apply neither checks nor restores its mirror (PRD R6).
 //
 // It then decides, for each repo this pipeline will clone new, whether the
-// clone borrows (planBorrowing), seeding the mirror of a borrowing repo that
-// has none, and returns the choices by repo name.
+// clone borrows (mirrorPlan.choice), seeding the mirror of a borrowing repo
+// that has none, and returns the choices by repo name.
+//
+// ensureMirrors does every repo's mirror work before it returns. The
+// pipeline doesn't call it: it runs the same mirrorPlan one repo at a time
+// alongside the clones, so each clone starts when its own mirror is ready.
+// ensureMirrors runs the tasks at once too, and reports their results in repo
+// order, the checks before the seeds.
 //
 // A layout with no workspace root still runs the check, keyed by the
-// directory above the instance; only planBorrowing stops it borrowing or
+// directory above the instance; only planMirrors stops it borrowing or
 // seeding. That is deliberate. With nothing under that key the check only
 // reads (mirror.Mirrored finds no mirror and no borrower) and creates
 // nothing. A mirror that is there, such as one an older clone still borrows
@@ -3626,12 +3702,93 @@ func repoAlreadyCloned(dir string) bool {
 // when set, and MirrorLockWait and MirrorResults pass through as described on
 // the Applier.
 //
-// started, when not nil, is called with a repo's name just before the check
-// or a seed first fetches into its mirror, from the calling goroutine, so a
+// started, when not nil, is called with each repo's name that has mirror
+// work, from the calling goroutine, just before that work starts, so a
 // progress stream reports the repo started while its mirror fills rather
-// than after. It may be called more than once for one repo (checked, then
-// seeded); the caller reports each repo once.
+// than after.
 func (a *Applier) ensureMirrors(ctx context.Context, cfg *config.WorkspaceConfig, classified []ClassifiedRepo, instanceRoot, command string, started func(name string)) map[string]borrowChoice {
+	p := a.planMirrors(cfg, classified, instanceRoot, command)
+	if p == nil {
+		return nil
+	}
+	if started != nil {
+		for _, t := range p.tasks {
+			started(t.repo.ID)
+		}
+	}
+	done := make([]mirrorDone, len(p.tasks))
+	var wg sync.WaitGroup
+	for i, t := range p.tasks {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			done[i] = p.run(ctx, t)
+		}()
+	}
+	wg.Wait()
+	// The checks' warnings come before the seeds' lines, each in repo order.
+	for _, d := range done {
+		if !d.seeded {
+			p.finish(d)
+		}
+	}
+	for _, d := range done {
+		if d.seeded {
+			p.finish(d)
+		}
+	}
+	return p.choices
+}
+
+// mirrorPlan is the mirror work one pipeline does before its clones, split
+// per repository so that each repository's clone can start the moment its own
+// mirror is ready rather than once every mirror is (tsukumogami/niwa#880).
+// planMirrors builds it from the calling goroutine, run does one task's work
+// and may run on any goroutine, and finish records and reports one task's
+// result, from the calling goroutine only: the Applier's mirrorsChecked, the
+// Reporter and MirrorResults are touched by planMirrors and finish alone.
+//
+// Different repositories' mirrors are different mirrors under their own
+// locks, so their tasks run at once; a repository's clone always starts after
+// its own task ends, as it did when every task ended first.
+type mirrorPlan struct {
+	a    *Applier
+	opts mirror.Options
+	// tasks is one per repository whose mirror this pipeline checks, in
+	// repo order. A task seeds the mirror too when the check finds none and
+	// the repository's new clone is to borrow.
+	tasks []mirrorTask
+	// choices is the borrow choice of each repository this pipeline clones
+	// new, by name. planMirrors fills in every choice it can make before any
+	// mirror is touched; finish adds each remaining one as its task ends.
+	choices map[string]borrowChoice
+	// candidates holds the repositories whose choice waits on their task.
+	candidates map[string]bool
+}
+
+// mirrorTask is one repository's mirror work: a check of its mirror
+// (mirror.EnsureHealthy, which the mirror.Mirrored filter in it narrows to a
+// mirror on disk or with a borrower), then, when that checked nothing and
+// seed is set, a first build (mirror.Seed).
+type mirrorTask struct {
+	repo mirror.Repo
+	seed bool
+}
+
+// mirrorDone is what one mirrorTask came to: the result, when the check or
+// the seed gave one, and whether it was a seed's.
+type mirrorDone struct {
+	task   mirrorTask
+	res    mirror.Result
+	ok     bool
+	seeded bool
+}
+
+// planMirrors decides each repository's mirror work and every borrow choice
+// it can make before a mirror is touched. It returns nil when the Applier
+// has no DeveloperHome or there is nothing to clone: then no mirror is
+// checked and every clone is full with no notice.
+func (a *Applier) planMirrors(cfg *config.WorkspaceConfig, classified []ClassifiedRepo, instanceRoot, command string) *mirrorPlan {
 	if a.DeveloperHome == "" || len(classified) == 0 {
 		return nil
 	}
@@ -3652,49 +3809,138 @@ func (a *Applier) ensureMirrors(ctx context.Context, cfg *config.WorkspaceConfig
 	if a.mirrorsChecked == nil {
 		a.mirrorsChecked = map[string]mirrorCheck{}
 	}
-	repos := make([]mirror.Repo, 0, len(classified))
-	for _, cr := range classified {
-		stable := mirror.StablePath(home, workspaceRoot, cr.Repo.Name)
-		if _, ok := a.mirrorsChecked[stable]; ok {
-			continue
-		}
-		if !checksMirrorOf(borrowEnabled(cfg, cr.Repo.Name), clones, home, workspaceRoot, cr.Repo.Name) {
-			continue
-		}
-		repos = append(repos, mirror.Repo{
-			ID:  cr.Repo.Name,
-			URL: RepoCloneURL(cfg, cr.Repo.Name, cr.Repo.SSHURL, cr.Repo.CloneURL),
-		})
-	}
-
 	if a.MirrorCommand != "" {
 		command = a.MirrorCommand
 	}
-	opts := mirror.Options{
-		Home:          home,
-		WorkspaceRoot: workspaceRoot,
-		Instances:     clones,
-		Scan:          func() ([]string, error) { return hostdir.StrictClones(home, workspaceRoot) },
-		LockWait:      a.MirrorLockWait,
-		Command:       command,
-		Refresh:       true,
+	p := &mirrorPlan{
+		a: a,
+		opts: mirror.Options{
+			Home:          home,
+			WorkspaceRoot: workspaceRoot,
+			Instances:     clones,
+			Scan:          func() ([]string, error) { return hostdir.StrictClones(home, workspaceRoot) },
+			LockWait:      a.MirrorLockWait,
+			Command:       command,
+			Refresh:       true,
+		},
+		choices:    map[string]borrowChoice{},
+		candidates: map[string]bool{},
 	}
-	if started != nil {
-		for _, r := range repos {
-			started(r.ID)
+
+	// A layout with no workspace root (workspaceRootHoldsState) gets no
+	// choices and seeds nothing, so every new clone is full with no notice.
+	// There the instance is the root, and the directory above it is no
+	// workspace to key a mirror by. Its mirrors are still checked.
+	borrowing := workspaceRootHoldsState(workspaceRoot)
+	for _, cr := range classified {
+		name := cr.Repo.Name
+		stable := mirror.StablePath(home, workspaceRoot, name)
+		_, checked := a.mirrorsChecked[stable]
+		candidate := false
+		if borrowing && borrowEnabled(cfg, name) && !repoAlreadyCloned(filepath.Join(instanceRoot, cr.Group, name)) {
+			if !mirror.ValidRepoID(name) {
+				p.choices[name] = borrowChoice{fallback: fallbackInvalidRepoID}
+			} else if checked {
+				p.choices[name] = p.choice(name)
+			} else {
+				candidate = true
+				p.candidates[name] = true
+			}
+		}
+		if checked || !checksMirrorOf(borrowEnabled(cfg, name), clones, home, workspaceRoot, name) {
+			continue
+		}
+		p.tasks = append(p.tasks, mirrorTask{
+			repo: mirror.Repo{ID: name, URL: RepoCloneURL(cfg, name, cr.Repo.SSHURL, cr.Repo.CloneURL)},
+			seed: candidate,
+		})
+	}
+	return p
+}
+
+// run does one task's mirror work. It touches nothing but the mirror, so any
+// goroutine may run it, and tasks of different repositories at once.
+func (p *mirrorPlan) run(ctx context.Context, t mirrorTask) mirrorDone {
+	d := mirrorDone{task: t}
+	if rs := mirror.EnsureHealthy(ctx, p.opts, []mirror.Repo{t.repo}); len(rs) > 0 {
+		d.res, d.ok = rs[0], true
+		return d
+	}
+	if t.seed {
+		d.res, d.ok, d.seeded = mirror.Seed(ctx, p.opts, t.repo), true, true
+	}
+	return d
+}
+
+// finish records a task's result in the Applier's mirrorsChecked, reports it
+// and, for a repository whose new clone was waiting on it, makes its borrow
+// choice. It returns that choice; a repository with no choice gets the zero
+// one, a full clone with no notice. Call it from the planning goroutine only.
+//
+// A check's result that isn't a healthy mirror, or whose log couldn't be
+// written, is reported (ReportMirrorResult) and collected in MirrorResults. A
+// seed prints nothing when it builds the mirror; one that fails is reported
+// by the fallback warning its clone gets, with the seed's error as a log
+// line, and a failed mirror log write is a warning. Seeds aren't added to
+// MirrorResults: the hook carries the fallback line.
+func (p *mirrorPlan) finish(d mirrorDone) borrowChoice {
+	a := p.a
+	name := d.task.repo.ID
+	if d.ok {
+		stable := d.res.StablePath
+		if d.seeded || stable == "" {
+			stable = mirror.StablePath(p.opts.Home, p.opts.WorkspaceRoot, name)
+		}
+		a.mirrorsChecked[stable] = mirrorCheck{res: d.res, seeded: d.seeded}
+		if d.seeded {
+			id := mirror.CleanText(d.res.RepoID)
+			if !d.res.Usable() && d.res.Err != nil {
+				a.Reporter.Log("mirror %s: building the first mirror failed: %s", id, mirror.CleanText(d.res.Err.Error()))
+			}
+			if d.res.LogErr != nil {
+				a.Reporter.Warn("mirror %s: writing the mirror log failed: %s", id, mirror.CleanText(d.res.LogErr.Error()))
+			}
+		} else {
+			// A healthy mirror is collected only when its log couldn't be
+			// written, so the hook's context carries that warning too. One
+			// whose refresh failed is still usable: it's reported, never
+			// collected.
+			if a.MirrorResults != nil && (d.res.Outcome != mirror.OutcomeHealthy || d.res.LogErr != nil) {
+				*a.MirrorResults = append(*a.MirrorResults, d.res)
+			}
+			ReportMirrorResult(a.Reporter, d.res)
 		}
 	}
-	for _, res := range mirror.EnsureHealthy(ctx, opts, repos) {
-		a.mirrorsChecked[res.StablePath] = mirrorCheck{res: res}
-		// A healthy mirror is collected only when its log couldn't be
-		// written, so the hook's context carries that warning too. One whose
-		// refresh failed is still usable: it's reported, never collected.
-		if a.MirrorResults != nil && (res.Outcome != mirror.OutcomeHealthy || res.LogErr != nil) {
-			*a.MirrorResults = append(*a.MirrorResults, res)
-		}
-		ReportMirrorResult(a.Reporter, res)
+	if p.candidates[name] {
+		p.choices[name] = p.choice(name)
 	}
-	return a.planBorrowing(ctx, cfg, classified, instanceRoot, opts, started)
+	return p.choices[name]
+}
+
+// choice is the borrow choice of a repository whose mirror was checked or
+// seeded: borrow when the mirror is usable, and otherwise clone in full with
+// the reason. mirror-busy is a mirror another command held,
+// mirror-seed-failed a first build that failed, and mirror-restore-failed one
+// the check found broken and couldn't restore.
+func (p *mirrorPlan) choice(name string) borrowChoice {
+	stable := mirror.StablePath(p.opts.Home, p.opts.WorkspaceRoot, name)
+	mc := p.a.mirrorsChecked[stable]
+	switch {
+	case mc.res.Usable():
+		return borrowChoice{source: &borrowSource{
+			repoID:        name,
+			home:          p.opts.Home,
+			workspaceRoot: p.opts.WorkspaceRoot,
+			stable:        stable,
+			lockWait:      p.opts.LockWait,
+		}}
+	case mc.res.Outcome == mirror.OutcomeBusy:
+		return borrowChoice{fallback: fallbackMirrorBusy}
+	case mc.seeded:
+		return borrowChoice{fallback: fallbackSeedFailed}
+	default:
+		return borrowChoice{fallback: fallbackRestoreFailed}
+	}
 }
 
 // checksMirrorOf reports whether ensureMirrors passes repo's mirror to the
@@ -3722,108 +3968,6 @@ func checksMirrorOf(on bool, clones []string, home, workspaceRoot, repo string) 
 type mirrorCheck struct {
 	res    mirror.Result
 	seeded bool
-}
-
-// planBorrowing chooses, for each classified repo with no clone yet in
-// instanceRoot, whether its new clone borrows from the host mirror. A repo
-// borrowEnabled turns off gets no choice and no mirror: it's a full clone
-// with no notice. A repo whose name can't name a mirror is cloned in full
-// with reason invalid-repo-id. Every other one borrows when its mirror is
-// usable after the check, and otherwise is cloned in full with the reason:
-// mirror-busy for a mirror another command held, mirror-restore-failed for
-// one the check found broken and couldn't restore, mirror-seed-failed for a
-// first build that failed.
-//
-// A borrowing repo the check didn't look at has no mirror yet (mirror.Mirrored
-// found nothing of it), so its first one is built here with mirror.Seed. The
-// seeds of different repos run at once, each under its own mirror's lock; a
-// seed racing another command's seed of the same mirror waits for it and
-// finds the mirror built. A seed that builds the mirror prints nothing; one
-// that fails is reported by the fallback warning its clone gets, with the
-// seed's error as a log line, and a failed mirror log write is a warning.
-// Seeds aren't added to MirrorResults: the hook carries the fallback line.
-//
-// A layout with no workspace root (workspaceRootHoldsState) gets no choices
-// and seeds nothing, so every new clone is full with no notice. There the
-// instance is the root, and the directory above it is no workspace to key a
-// mirror by.
-//
-// started is ensureMirrors' callback: each seeded repo is passed to it, from
-// the calling goroutine, before the seeds start.
-func (a *Applier) planBorrowing(ctx context.Context, cfg *config.WorkspaceConfig, classified []ClassifiedRepo, instanceRoot string, opts mirror.Options, started func(name string)) map[string]borrowChoice {
-	home, workspaceRoot := opts.Home, opts.WorkspaceRoot
-	choices := map[string]borrowChoice{}
-	if !workspaceRootHoldsState(workspaceRoot) {
-		return choices
-	}
-	var candidates []ClassifiedRepo
-	var seeds []mirror.Repo
-	for _, cr := range classified {
-		name := cr.Repo.Name
-		if !borrowEnabled(cfg, name) || repoAlreadyCloned(filepath.Join(instanceRoot, cr.Group, name)) {
-			continue
-		}
-		if !mirror.ValidRepoID(name) {
-			choices[name] = borrowChoice{fallback: fallbackInvalidRepoID}
-			continue
-		}
-		candidates = append(candidates, cr)
-		if _, ok := a.mirrorsChecked[mirror.StablePath(home, workspaceRoot, name)]; !ok {
-			seeds = append(seeds, mirror.Repo{
-				ID:  name,
-				URL: RepoCloneURL(cfg, name, cr.Repo.SSHURL, cr.Repo.CloneURL),
-			})
-		}
-	}
-
-	if started != nil {
-		for _, repo := range seeds {
-			started(repo.ID)
-		}
-	}
-	seeded := make([]mirror.Result, len(seeds))
-	var wg sync.WaitGroup
-	for i, repo := range seeds {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			seeded[i] = mirror.Seed(ctx, opts, repo)
-		}()
-	}
-	wg.Wait()
-	for i, res := range seeded {
-		a.mirrorsChecked[mirror.StablePath(home, workspaceRoot, seeds[i].ID)] = mirrorCheck{res: res, seeded: true}
-		id := mirror.CleanText(res.RepoID)
-		if !res.Usable() && res.Err != nil {
-			a.Reporter.Log("mirror %s: building the first mirror failed: %s", id, mirror.CleanText(res.Err.Error()))
-		}
-		if res.LogErr != nil {
-			a.Reporter.Warn("mirror %s: writing the mirror log failed: %s", id, mirror.CleanText(res.LogErr.Error()))
-		}
-	}
-
-	for _, cr := range candidates {
-		name := cr.Repo.Name
-		stable := mirror.StablePath(home, workspaceRoot, name)
-		mc := a.mirrorsChecked[stable]
-		switch {
-		case mc.res.Usable():
-			choices[name] = borrowChoice{source: &borrowSource{
-				repoID:        name,
-				home:          home,
-				workspaceRoot: workspaceRoot,
-				stable:        stable,
-				lockWait:      opts.LockWait,
-			}}
-		case mc.res.Outcome == mirror.OutcomeBusy:
-			choices[name] = borrowChoice{fallback: fallbackMirrorBusy}
-		case mc.seeded:
-			choices[name] = borrowChoice{fallback: fallbackSeedFailed}
-		default:
-			choices[name] = borrowChoice{fallback: fallbackRestoreFailed}
-		}
-	}
-	return choices
 }
 
 // ReportMirrorResult warns about a mirror that isn't healthy, in the one form
