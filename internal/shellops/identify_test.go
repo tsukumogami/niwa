@@ -6,6 +6,25 @@ import (
 	"testing"
 )
 
+// TestFileIdentifyUsesProcessPath checks the no-argument form reads the
+// process's PATH and working directory.
+func TestFileIdentifyUsesProcessPath(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "gh"), filepath.Join(dir, "hub")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Chdir(dir)
+	for word, want := range map[string]string{"hub": "gh", "./hub": "gh", "tool": ""} {
+		if got := FileIdentify(word); got != want {
+			t.Errorf("FileIdentify(%q) = %q, want %q", word, got, want)
+		}
+	}
+}
+
 // TestFileIdentify builds a PATH holding a fake gh and git, then names other
 // files that are, or aren't, those programs.
 func TestFileIdentify(t *testing.T) {

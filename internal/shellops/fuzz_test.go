@@ -83,6 +83,40 @@ func BenchmarkClassifyLargest(b *testing.B) {
 // TestLargestInputIsBounded is the benchmark's input as a test: one
 // classification of the largest input finishes well inside the hook's
 // budget on any runner, and answers (fully, or by tripping a limit).
+// TestDeepNestingIsBounded nests as deep as the input limit allows, in each
+// construct the parser recurses on, and checks Classify returns (a Go stack
+// overflow can't be recovered) with an answer that covers the merge inside.
+func TestDeepNestingIsBounded(t *testing.T) {
+	if testing.Short() {
+		t.Skip("slow")
+	}
+	wraps := []struct{ open, close string }{
+		{"$(", ")"}, {"(", ")"}, {"{ ", "; }"}, {"`", "`"}, {"\"$(", ")\""},
+		{"if true; then ", "; fi"}, {"bash -c '", "'"}, {"$((", "))"},
+	}
+	for _, w := range wraps {
+		n := (MaxInput - 32) / (len(w.open) + len(w.close))
+		src := strings.Repeat(w.open, n) + "gh pr merge 12" + strings.Repeat(w.close, n)
+		start := time.Now()
+		r := Classify(src, testOpts())
+		if d := time.Since(start); d > 10*time.Second {
+			t.Errorf("%q nested %d deep took %v", w.open, n, d)
+		}
+		if !r.Unresolved() && !hasKind(r, PRMerge) {
+			t.Errorf("%q nested %d deep: %s, want the merge or an unresolved answer", w.open, n, summary(r))
+		}
+	}
+}
+
+func hasKind(r Result, k Kind) bool {
+	for _, got := range r.Kinds() {
+		if got == k {
+			return true
+		}
+	}
+	return false
+}
+
 func TestLargestInputIsBounded(t *testing.T) {
 	if testing.Short() {
 		t.Skip("slow")

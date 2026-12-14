@@ -1,6 +1,7 @@
 package shellops
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 	"testing"
@@ -314,6 +315,22 @@ func TestWrites(t *testing.T) {
 // TestShellExpansions covers the expansions the shell makes before it runs a
 // command: braces, zsh's =cmd, glob qualifiers that run code, and the
 // precommands and option clusters that hide a command.
+// TestResultKinds checks Kinds lists each resolved kind once, sorted, and
+// leaves unresolved operations out.
+func TestResultKinds(t *testing.T) {
+	r := Classify(`gh pr merge 12; git push --force origin x; gh pr merge 13; eval "$X"`, testOpts())
+	got := fmt.Sprint(r.Kinds())
+	if want := "[force-push pr-merge]"; got != want {
+		t.Errorf("Kinds() = %s, want %s", got, want)
+	}
+	if !r.Unresolved() {
+		t.Error("the eval should leave an unresolved operation")
+	}
+	if k := (Result{}).Kinds(); len(k) != 0 {
+		t.Errorf("empty result Kinds() = %v", k)
+	}
+}
+
 // TestProducersAndExecSlots covers commands that run another command: the
 // producers that feed it words at run time, and each program's slot that
 // takes shell text or a program to run.
