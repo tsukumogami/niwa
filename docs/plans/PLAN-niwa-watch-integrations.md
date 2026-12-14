@@ -145,7 +145,27 @@ Step 1's per-document read fetches only the document's text, so this step also a
 
 ### Step 5: Reviews and documents share one cap and survive each other's failures
 
-The ordered budget hand-off, deferral without recording, poll-failure isolation and the call-count limits hold across both sources. The document source also watches the repositories a whole-org source brought in: those apply recorded in the instances' `.niwa/instance.json`, kept when the workspace scope contains them, read locally with no organization listing.
+**Goal**: One pass stages reviews and documents under a single live cap and per-run bound, and keeps going when either source fails. `runWatchPass` in `internal/cli/watch.go` already computes one `watch.StageBudget`, offers it to reviews first, and hands what's left to the document plans. This step pins that hand-off and the rules around it across both sources. Reviews come first, then documents by repository and path. A document that finds no budget is reported as deferred and isn't recorded as observed, so the next pass sees it again. A poll failure in one source is reported and fails the pass's exit status without stopping the other source. The forge call counts per pass stay within R22's limits.
+
+The document source also watches the repositories a whole-org source brought in. Today it walks only `scope.RepoSet()`, the exact repositories. The whole-org repositories come from the `repos` that apply recorded in each instance's `.niwa/instance.json`. They're kept only when the workspace scope contains them (`WorkspaceScope.Contains`), and they're read locally with no organization listing call.
+
+Step 4 added the eligible-coordinator lookup to document staging. It reads launch records and clones only, makes no forge call, and stays outside the budget arithmetic. A lookup that finds nothing never defers or fails a staging.
+
+**Acceptance Criteria**:
+
+- [ ] Reviews are offered the budget first. Documents get exactly what reviews left, in repository and path order, and a pass never stages more than `StageBudget` allows across both sources (tests where reviews use all of it, part of it, or none).
+- [ ] A document that finds no budget left is reported as deferred and not recorded. Its `documents.json` entry keeps its pending state and its head ref and oid, and the next pass with budget stages it (tested across two passes).
+- [ ] A review-source poll or staging failure doesn't stop the document source in the same pass, and a document-source failure doesn't stop or roll back the review source. Each failure is reported once, charges no budget and makes the pass exit non-zero (one test each way).
+- [ ] With both sources on, a quiet repository costs one cached tip call per pass, and a moved one costs at most three calls plus one per changed watched document. The fake forge's call counts are asserted.
+- [ ] The document source reads whole-org repositories from the instances' `.niwa/instance.json`. It keeps only those the workspace scope contains, adds them to the exact repositories without duplicates, and makes no organization listing call. An unreadable or malformed `instance.json` skips that instance and fails nothing else (tests for a kept repository, one outside the scope, a duplicate, and a malformed file).
+- [ ] A test drives document staging through to a saved staged record and finds `eligible_coordinator` set when one dispatched session's clone matches, and empty otherwise, with the budget unchanged either way.
+- [ ] `docs/guides/watch-reviews.md` says that reviews and documents share one cap with reviews first, that a deferred document is retried, and where the document source's repositories come from.
+
+**Check**: Run `go test ./internal/watch/... ./internal/cli/... -count=1` and see these tests pass: budget hand-off, deferral, failure isolation, call counts, whole-org repositories and the staged record's coordinator. Add a `@critical` scenario under `test/functional/features/` in which a review fills the cap, which defers an accepted document, and the next pass stages it. See it pass under `make test-functional-critical`.
+
+**Dependencies**: Step 4
+
+**Files**: `internal/cli/watch.go`, `internal/cli/watch_documents.go`, `internal/cli/watch_documents_test.go`, `internal/watch/documents.go`, `internal/watch/documents_test.go`, `internal/watch/scope.go`, `test/functional/features/watch-documents.feature`, `docs/guides/watch-reviews.md`
 
 ### Step 6: Cleanup removes discarded and closed drafts and keeps waiting and accepted ones
 
