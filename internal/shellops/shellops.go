@@ -230,6 +230,15 @@ const (
 	MaxDepth      = 4
 	MaxOperations = 1000
 	MaxSteps      = 200000
+	// MaxValue caps the bytes one word may hold once its $NAME references
+	// are resolved. MaxSteps counts nodes, not bytes, so without it a few
+	// hundred bytes of v1="$v0$v0" v2="$v1$v1" ... build a value of
+	// gigabytes. MaxExpansion caps the bytes all resolved references add
+	// over one Classify call, so many references to a value just under
+	// MaxValue can't do the same. Past either the walk stops and the line
+	// is unresolved with ReasonLimit.
+	MaxValue     = 4 * MaxInput
+	MaxExpansion = 16 * MaxInput
 )
 
 // onPanic, when set (by the fuzz target), hears a panic Classify recovered

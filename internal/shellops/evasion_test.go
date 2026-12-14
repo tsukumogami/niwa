@@ -1,6 +1,76 @@
 package shellops
 
-import "testing"
+import (
+	"fmt"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+// doublingInput builds v0=x, then vN="$v(N-1)$v(N-1)" up to levels, then
+// runs $v<levels> and a merge: a few hundred input bytes whose last value
+// is 2^levels bytes.
+func doublingInput(levels int) string {
+	parts := []string{"v0=x"}
+	for i := 1; i <= levels; i++ {
+		parts = append(parts, fmt.Sprintf(`v%d="$v%d$v%d"`, i, i-1, i-1))
+	}
+	parts = append(parts, fmt.Sprintf("$v%d; gh pr merge 1", levels))
+	return strings.Join(parts, "; ")
+}
+
+// manyRefsInput assigns a value just under MaxValue/4 (built with a few
+// doublings, so the input stays short) and passes it to eval count times:
+// each word is under MaxValue, but together they are far past it.
+func manyRefsInput(count int) string {
+	parts := []string{"v0=" + strings.Repeat("x", 1024)}
+	for i := 1; i <= 8; i++ {
+		parts = append(parts, fmt.Sprintf(`v%d="$v%d$v%d"`, i, i-1, i-1))
+	}
+	parts = append(parts, "eval"+strings.Repeat(" $v8", count)+"; gh pr merge 1")
+	return strings.Join(parts, "; ")
+}
+
+// TestResolvedValueSizeCap covers a line whose variables double in size at
+// each assignment: the walk must stop at the value cap and answer
+// unresolved, quickly and in bounded memory, instead of building the value.
+func TestResolvedValueSizeCap(t *testing.T) {
+	cases := []struct {
+		name string
+		cmd  string
+	}{
+		{"levels=22", doublingInput(22)},
+		{"levels=30", doublingInput(30)},
+		{"many references", manyRefsInput(4000)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd, levels := tc.cmd, tc.name
+			if len(cmd) > 20000 {
+				t.Fatalf("input is %d bytes, want a short line", len(cmd))
+			}
+			runtime.GC()
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			start := time.Now()
+			r := Classify(cmd, testOpts())
+			elapsed := time.Since(start)
+			runtime.ReadMemStats(&after)
+			alloc := after.TotalAlloc - before.TotalAlloc
+			t.Logf("%s: %d input bytes, %v, %d KB allocated, %q", levels, len(cmd), elapsed, alloc>>10, summary(r))
+			if !r.Unresolved() {
+				t.Errorf("Classify(%s) = %q, want an unresolved operation", levels, summary(r))
+			}
+			if elapsed > time.Second {
+				t.Errorf("Classify(%s) took %v, want well under a second", levels, elapsed)
+			}
+			if alloc > 64<<20 {
+				t.Errorf("Classify(%s) allocated %d MB, want at most 64 MB", levels, alloc>>20)
+			}
+		})
+	}
+}
 
 // TestIFSAssignmentMakesExpansionsUnresolved covers word splitting under a
 // changed IFS: bash splits an unquoted expansion's value at IFS characters,

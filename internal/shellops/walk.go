@@ -46,6 +46,9 @@ type classifier struct {
 	// later in the text.
 	ifsSet   bool
 	ifsTaint bool
+	// expanded counts the bytes resolved $NAME references added (see
+	// MaxExpansion).
+	expanded int
 }
 
 func newClassifier(opts Options) *classifier {
@@ -105,6 +108,18 @@ func dedupe[T any](xs []T, key func(T) string) []T {
 func (c *classifier) step() bool {
 	c.steps++
 	if c.steps > MaxSteps {
+		c.tripped = true
+	}
+	return !c.tripped
+}
+
+// grow counts n bytes a resolved reference adds to a word already holding
+// cur bytes, and trips the limit when the word would pass MaxValue or the
+// call's references would pass MaxExpansion. It reports whether the bytes
+// may be added.
+func (c *classifier) grow(cur, n int) bool {
+	c.expanded += n
+	if cur+n > MaxValue || c.expanded > MaxExpansion {
 		c.tripped = true
 	}
 	return !c.tripped
@@ -769,6 +784,10 @@ func (c *classifier) assign(a *syntax.Assign, sc *scope, depth int, via string) 
 		return
 	}
 	v, info := c.wordValue(a.Value, sc)
+	if len(v) > MaxValue {
+		c.tripped = true
+		return
+	}
 	if info.literal {
 		sc.vars[name] = v
 	} else {
@@ -892,7 +911,14 @@ func splitFields(v string, active []bool) []braceAlt {
 
 // appendExpanded appends the words one field makes after brace expansion.
 func (c *classifier) appendExpanded(out []arg, v string, active []bool, info wordInfo) []arg {
-	alts, ok := expandBraces(v, active)
+	var alts []braceAlt
+	ok := false
+	// Each alternative copies the word, so a word long enough that
+	// maxBraceWords copies could pass MaxValue isn't expanded: it stays a
+	// non-literal glob, as an expansion with too many words does.
+	if len(v) <= MaxValue/maxBraceWords {
+		alts, ok = expandBraces(v, active)
+	}
 	switch {
 	case ok:
 		for _, a := range alts {
@@ -978,7 +1004,7 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 		case *syntax.ParamExp:
 			// Under a possibly changed IFS the fields an unquoted
 			// expansion splits into aren't known.
-			if v, ok := c.paramValue(x, sc); ok && !c.ifsTaint {
+			if v, ok := c.paramValue(x, sc); ok && !c.ifsTaint && c.grow(b.Len(), len(v)) {
 				info.via = ViaAssignment
 				// An unquoted expansion's value is split and globbed,
 				// so its glob characters stay active.
@@ -1105,7 +1131,7 @@ func (c *classifier) dblValue(parts []syntax.WordPart, sc *scope) (string, wordI
 		case *syntax.Lit:
 			b.WriteString(unescapeDouble(x.Value))
 		case *syntax.ParamExp:
-			if v, ok := c.paramValue(x, sc); ok {
+			if v, ok := c.paramValue(x, sc); ok && c.grow(b.Len(), len(v)) {
 				info.via = ViaAssignment
 				b.WriteString(v)
 				continue
