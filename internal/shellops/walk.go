@@ -276,6 +276,10 @@ type scope struct {
 	// exported holds the names the line exports (export, declare -x) or
 	// prefix-assigns: the only ones a new process sees (see child).
 	exported map[string]bool
+	// lookupUnknown: the line wrote an array that rebinds how a command
+	// name is found (BASH_CMDS, zsh's commands and functions, ...), so no
+	// later command name means what it says (see taintLookup).
+	lookupUnknown bool
 	// up is the scope this one was copied from. An alias defined here
 	// (in eval text, a function body, a subshell) may reach later
 	// commands there, so defineAliases marks it unknown up the chain.
@@ -354,11 +358,12 @@ func (s *scope) copy() *scope {
 		// Tags are shared, not copied: a tag a subshell or a prefixed
 		// command creates still names a tag for a later push, and a
 		// wider tag set only reads more pushes as tag pushes.
-		tags:       s.tags,
-		gitCfg:     make(map[string]string, len(s.gitCfg)),
-		cfgUnknown: s.cfgUnknown,
-		exported:   make(map[string]bool, len(s.exported)),
-		up:         s,
+		tags:          s.tags,
+		gitCfg:        make(map[string]string, len(s.gitCfg)),
+		cfgUnknown:    s.cfgUnknown,
+		exported:      make(map[string]bool, len(s.exported)),
+		lookupUnknown: s.lookupUnknown,
+		up:            s,
 	}
 	for k := range s.exported {
 		n.exported[k] = true
@@ -581,6 +586,9 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 			if wi, ok := cmd.Loop.(*syntax.WordIter); ok && wi.Name != nil {
 				if wi.Name.Value == "IFS" {
 					c.ifsSet = true
+				}
+				if lookupArrays[wi.Name.Value] {
+					taintLookup(sc)
 				}
 				sc.unsetVar(wi.Name.Value)
 			}
@@ -814,9 +822,9 @@ func (c *classifier) sweep(s *syntax.Stmt, sc *scope, depth int, via string) {
 			if x.Exp != nil && x.Exp.Op == syntax.OtherParamOps && x.Exp.Word != nil && x.Exp.Word.Lit() == "P" {
 				c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
 			}
-			if x.Param != nil && x.Param.Value == "IFS" && x.Exp != nil &&
+			if x.Param != nil && x.Exp != nil &&
 				(x.Exp.Op == syntax.AssignUnset || x.Exp.Op == syntax.AssignUnsetOrNull) {
-				c.ifsSet = true // ${IFS:=_}
+				c.paramAssign(x, sc, depth, via)
 			}
 			// ${!x} reads the variable x's value names, subscript and all.
 			// An unknown x stays unresolved by design: its value may name
@@ -1101,6 +1109,9 @@ func (c *classifier) walkDecl(d *syntax.DeclClause, sc *scope, depth int, via st
 	if d.Variant != nil && d.Variant.Value == "export" {
 		export = 1
 	}
+	// nameref: declare -n (or ksh's nameref) makes each name refer to the
+	// variable its value names.
+	nameref := d.Variant != nil && d.Variant.Value == "nameref"
 	for _, a := range d.Args {
 		if a.Name == nil && a.Value != nil {
 			v, info := c.wordValue(a.Value, sc)
@@ -1110,6 +1121,9 @@ func (c *classifier) walkDecl(d *syntax.DeclClause, sc *scope, depth int, via st
 			if strings.ContainsAny(v[1:], "iaA") {
 				evals = true
 				integer = integer || strings.Contains(v[1:], "i")
+			}
+			if export == 0 && v[0] == '-' && strings.Contains(v[1:], "n") {
+				nameref = true
 			}
 			switch {
 			case export == 1 && strings.Contains(v[1:], "n"), v[0] == '+' && strings.Contains(v[1:], "x"):
@@ -1142,6 +1156,12 @@ func (c *classifier) walkDecl(d *syntax.DeclClause, sc *scope, depth int, via st
 			}
 			if integer {
 				c.arithNames(v)
+			}
+		}
+		if nameref && a.Value != nil {
+			// A reference to a lookup array writes it through the name.
+			if v, info := c.wordValue(a.Value, sc); !info.literal || lookupArrayWord(v) {
+				taintLookup(sc)
 			}
 		}
 		// Under -i the value is evaluated: the result is a number.
@@ -1193,12 +1213,38 @@ func (c *classifier) declWord(a *syntax.Assign, sc *scope, via string) {
 	sc.breakVars()
 }
 
+// paramAssign reads ${v:=word} and ${v=word}, which assign word to v when
+// v is unset (or, with :, empty). Whether the shell assigns depends on v
+// at run time, so v is left unknown and not digits-only, as a non-literal
+// assignment would leave it: a variable a program runs as a command is
+// then unresolved, and a lookup array taints every later command name.
+func (c *classifier) paramAssign(x *syntax.ParamExp, sc *scope, depth int, via string) {
+	name := x.Param.Value
+	if name == "IFS" {
+		c.ifsSet = true // ${IFS:=_}
+	}
+	if lookupArrays[name] {
+		taintLookup(sc)
+	}
+	if x.Index != nil {
+		return // ${a[i]:=w} writes an element: a's value isn't tracked
+	}
+	c.noteAssign(name, false)
+	sc.unsetVar(name)
+	c.execVar(name, NonLiteral, wordInfo{}, sc, depth, via)
+}
+
 // assign records a literal assignment, or forgets a non-literal one, and
 // reads the value of a variable a program runs as a command.
 func (c *classifier) assign(a *syntax.Assign, sc *scope, depth int, via string) {
 	name := a.Name.Value
 	if name == "IFS" {
 		c.ifsSet = true
+	}
+	if lookupArrays[name] {
+		// Any write, element, whole array or declaration, may rebind a
+		// command name.
+		taintLookup(sc)
 	}
 	if a.Value == nil && !a.Naked && a.Array == nil && a.Index == nil && !a.Append {
 		c.noteAssign(name, true)
@@ -1233,8 +1279,20 @@ var execVars = map[string]bool{
 	"GIT_EXTERNAL_DIFF": true, "GIT_ASKPASS": true, "GIT_SSH": true, "GH_PAGER": true,
 	"GH_EDITOR": true, "GH_BROWSER": true, "BASH_ENV": true, "ENV": true, "PAGER": true,
 	"EDITOR": true, "VISUAL": true, "PROMPT_COMMAND": true, "MANPAGER": true, "LESSOPEN": true,
-	"LESSCLOSE": true, "BROWSER": true,
+	"LESSCLOSE": true, "BROWSER": true, "GIT_PROXY_COMMAND": true, "SSH_ASKPASS": true,
 }
+
+// promptVars are expanded, not run, each time the shell shows them: PS4
+// before every command under set -x (xtrace), the others in an interactive
+// shell. A $(...) or `...` in the value runs then.
+var promptVars = map[string]bool{"PS0": true, "PS1": true, "PS2": true, "PS3": true, "PS4": true, "PROMPT": true, "RPROMPT": true, "RPS1": true}
+
+// startupDirVars name a directory whose startup files a shell reads:
+// zsh's .zshenv and .zshrc under ZDOTDIR. The walker can't read them.
+var startupDirVars = map[string]bool{"ZDOTDIR": true}
+
+// promptDelim ends the here-document a prompt value is read in.
+const promptDelim = "NIWA_PROMPT_END"
 
 func (c *classifier) execVar(name, v string, info wordInfo, sc *scope, depth int, via string) {
 	switch {
@@ -1250,6 +1308,17 @@ func (c *classifier) execVar(name, v string, info wordInfo, sc *scope, depth int
 		} else {
 			c.unresolved(ReasonNonLiteralText, c.catalog(), nil, sc, ViaExecSlot)
 		}
+	case promptVars[name]:
+		// A prompt is expanded like an unquoted here-document's body:
+		// read it as one, so its substitutions are walked and its plain
+		// text runs nothing.
+		if !info.literal || strings.Contains(v, promptDelim) {
+			c.unresolved(ReasonNonLiteralText, c.catalog(), nil, sc, ViaExecSlot)
+			return
+		}
+		c.classifyText(": <<"+promptDelim+"\n"+v+"\n"+promptDelim+"\n", dialectBash, sc.child(), depth+1, ViaExecSlot)
+	case startupDirVars[name]:
+		c.unresolved(ReasonRunTime, c.catalog(), nil, sc, ViaExecSlot)
 	case strings.HasPrefix(name, "GIT_CONFIG_KEY_") || strings.HasPrefix(name, "GIT_CONFIG_VALUE_") || name == "GIT_CONFIG_COUNT" || name == "GIT_CONFIG_PARAMETERS":
 		val := v
 		if !info.literal {
@@ -1274,6 +1343,8 @@ type arg struct {
 	// the word has one; it can run code (e:code:, +func).
 	qual    string
 	hasQual bool
+	// procSubst: see wordInfo.
+	procSubst bool
 }
 
 type wordInfo struct {
@@ -1286,6 +1357,9 @@ type wordInfo struct {
 	// expansion, so it stays a word (possibly empty) whatever the
 	// expansions give.
 	fixed bool
+	// procSubst: the word holds a process substitution, <(...) or >(...),
+	// which names a pipe carrying text the line makes.
+	procSubst bool
 }
 
 // evalArgs evaluates a command's words. A word with an unquoted brace
@@ -1383,7 +1457,7 @@ func (c *classifier) appendExpanded(out []arg, v string, active []bool, info wor
 
 func finishArg(v string, active []bool, info wordInfo) arg {
 	info.glob = info.glob || scanGlob(v, active)
-	a := arg{val: v, literal: info.literal && !info.glob, glob: info.glob, via: info.via}
+	a := arg{val: v, literal: info.literal && !info.glob, glob: info.glob, via: info.via, procSubst: info.procSubst}
 	if info.glob {
 		a.qual, a.hasQual = qualifierText(v, active)
 	}
@@ -1476,6 +1550,9 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 			c.grow(0, len(x.Pattern.Value))
 			write(x.Op.String()+x.Pattern.Value+")", true)
 		default:
+			if _, ok := p.(*syntax.ProcSubst); ok {
+				info.procSubst = true
+			}
 			info.literal = false
 			write(NonLiteral, false)
 		}
