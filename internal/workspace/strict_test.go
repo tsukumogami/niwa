@@ -114,16 +114,16 @@ func TestTolerantModeMaterializesTheSameWorkspace(t *testing.T) {
 // supplied no collector cannot enumerate what it would fail on and so must not
 // fail.
 func TestStrictShortfallErrorReadsTheCollector(t *testing.T) {
-	if err := strictShortfallError(nil); err != nil {
+	if err := strictShortfallError(nil, false); err != nil {
 		t.Errorf("a nil collector must not fail a run, got: %v", err)
 	}
-	if err := strictShortfallError(keyreport.New()); err != nil {
+	if err := strictShortfallError(keyreport.New(), false); err != nil {
 		t.Errorf("an empty report must not fail a run, got: %v", err)
 	}
 
 	c := keyreport.New()
 	c.Add(keyreport.Entry{Scope: "env.secrets", Key: "ONE", Cause: keyreport.CauseNoSource})
-	err := strictShortfallError(c)
+	err := strictShortfallError(c, false)
 	if err == nil {
 		t.Fatal("a collected shortfall must fail under strict mode")
 	}

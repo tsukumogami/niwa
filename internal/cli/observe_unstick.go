@@ -30,7 +30,29 @@ var (
 	// observeAuthorityCheck answers niwa's authority check for an act on
 	// m's session.
 	observeAuthorityCheck = observerAuthority
+	// observePromptOwnerNow reads whether m's session's permission prompts
+	// have another owner.
+	observePromptOwnerNow = observerPromptOwner
 )
+
+// promptOwnerRefusal refuses the stop of a session on a dialog whose dialogs
+// have another owner, or whose owner can't be read, read again as the last
+// check before the stop. Both dialog classes are covered, since a
+// PermissionRequest hook with matcher `*` gets question and plan dialogs too.
+// It never refuses a wake: once the session is stopped, the dialog is gone,
+// and a wake left unsent would leave it stopped.
+func promptOwnerRefusal(m observe.Marker, req observe.UnstickRequest) error {
+	if req.Finish {
+		return nil
+	}
+	switch observePromptOwnerNow(m) {
+	case observe.PromptOwnerOther:
+		return &retaskHookRefusal{Reason: string(observe.WhyPromptOwned), Detail: "a PermissionRequest hook in the session's plugin directories owns the prompt"}
+	case observe.PromptOwnerUnreadable:
+		return &retaskHookRefusal{Reason: string(observe.WhyPromptOwnerUnreadable), Detail: "the session's launch record or plugin directories couldn't be read"}
+	}
+	return nil
+}
 
 // observeUnstickPoint is the decision point the observer asks the authority
 // check about before it stops or wakes a session.
@@ -141,7 +163,12 @@ func observerUnstick(ctx context.Context, m observe.Marker, req observe.UnstickR
 					return err
 				}
 			}
-			return check(ctx, s)
+			if err := check(ctx, s); err != nil {
+				return err
+			}
+			// The owner is read after check's re-ask of the workspace
+			// answers, so it is the last read before the stop.
+			return promptOwnerRefusal(m, req)
 		},
 		PreDeliver: check,
 		Actor:      ledgerActor(req.Actor),
