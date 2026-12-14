@@ -416,7 +416,31 @@ func TestVetJobDirRefusesGroupOrOtherWrite(t *testing.T) {
 			if ve.Path != at || !strings.Contains(ve.Reason, "writable by group or others") {
 				t.Errorf("%s at mode %o: vet named %q (%s)", level, mode, ve.Path, ve.Reason)
 			}
+			// The refusal names the fix: the one directory's group and
+			// other write, not recursive. The vet changes no mode itself.
+			if want := "chmod go-w " + at; !strings.Contains(VetRemedy(ve), want) {
+				t.Errorf("%s at mode %o: remedy %q doesn't name %q", level, mode, VetRemedy(ve), want)
+			}
+			if got := VetWritablePath(ve); got != at {
+				t.Errorf("%s at mode %o: VetWritablePath = %q, want %s", level, mode, got, at)
+			}
+			if info, err := os.Lstat(at); err != nil || info.Mode().Perm() != mode {
+				t.Errorf("%s: the vet changed its mode to %v (%v)", level, info.Mode().Perm(), err)
+			}
 		}
+	}
+}
+
+// TestVetWritablePathIsEmptyForOtherRefusals: only a refusal for group or
+// other write names a directory to tighten.
+func TestVetWritablePathIsEmptyForOtherRefusals(t *testing.T) {
+	f := newVetFixture(t)
+	ve := vetErr(t, VetJobDir(context.Background(), f.jobs, f.home, "no-such-session-id", "no-such-session-id"))
+	if got := VetWritablePath(ve); got != "" {
+		t.Errorf("VetWritablePath = %q for %q; want empty", got, ve.Reason)
+	}
+	if got := VetWritablePath(errors.New("other")); got != "" {
+		t.Errorf("VetWritablePath of a plain error = %q", got)
 	}
 }
 

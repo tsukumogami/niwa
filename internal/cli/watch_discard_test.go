@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -500,5 +501,98 @@ func TestWatchDiscard_NothingStaged(t *testing.T) {
 	out, err := runDiscard(t, "github", false, "")
 	if err != nil || !strings.Contains(out, "nothing staged from github") {
 		t.Fatalf("nothing staged: %v\n%s", err, out)
+	}
+}
+
+// TestWatchDiscard_APRCloneHoldingThePRHeadDoesNotKeepTheInstance: the
+// review's pr-clone, fetched with no remote, holds the PR head as a commit no
+// clone URL shows. niwa destroy leaves it out of its unpushed-work scan in a
+// review instance, and discard's removal rule leaves it out the same way, so
+// the instance is destroyed rather than kept on "clone URL unreachable".
+func TestWatchDiscard_APRCloneHoldingThePRHeadDoesNotKeepTheInstance(t *testing.T) {
+	d := newDiscardEnv(t, []stagedPassPR{{number: 1, createdAt: passT0}})
+	rec := d.recordFor(t, 1)
+	if !workspace.IsReviewInstance(rec.InstancePath) {
+		t.Fatal("the staged instance isn't marked as a review instance")
+	}
+	if err := os.RemoveAll(filepath.Join(rec.InstancePath, watch.DefaultCloneRelDir)); err != nil {
+		t.Fatal(err)
+	}
+	writePRClone(t, rec.InstancePath)
+
+	out, err := runDiscard(t, "github", true, "")
+	if err != nil {
+		t.Fatalf("discard: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "the removal rule kept its instance") || strings.Contains(out, watch.DefaultCloneRelDir) {
+		t.Fatalf("the rule kept the instance on its pr-clone:\n%s", out)
+	}
+	if !slices.Contains(*d.destroyed, rec.InstancePath) {
+		t.Fatalf("instance wasn't destroyed: %v\n%s", *d.destroyed, out)
+	}
+}
+
+// TestWatchDiscard_AGroupWritableJobDirectoryNamesTheFix: under a Claude
+// daemon whose umask is 0002 a review's job directory is mode 775, and
+// niwa's own check before claude rm refuses it. Discard says the refusal is
+// niwa's check, not claude rm's, names the fix (the one directory's group and
+// other write, not recursive), and lists the session it left stopped. It
+// changes no directory's mode itself.
+func TestWatchDiscard_AGroupWritableJobDirectoryNamesTheFix(t *testing.T) {
+	d := newDiscardEnv(t, threeStagedPRs())
+	r1, r2 := d.recordFor(t, 1), d.recordFor(t, 2)
+	// The harness names job directories apart from their session ids; give
+	// #2's the layout Claude Code writes, which the check finds it by.
+	jobDir := filepath.Join(d.claude.jobsDir, r2.SessionID)
+	if err := os.Rename(filepath.Join(d.claude.jobsDir, r2.ShortID), jobDir); err != nil {
+		t.Fatal(err)
+	}
+	r2.ShortID = r2.SessionID
+	if err := watch.SaveStagedRecord(d.root, r2); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(jobDir, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	// claude rm as niwa makes it for #2: the job-directory check first,
+	// then Claude Code's removal.
+	fakeRm := removeClaudeSessionFunc
+	removeClaudeSessionFunc = func(ctx context.Context, short string) (string, error) {
+		if short == r2.ShortID {
+			if err := removal.VetJobDir(ctx, d.claude.jobsDir, os.Getenv("HOME"), removalSessionFrom(ctx), short); err != nil {
+				return "", err
+			}
+		}
+		return fakeRm(ctx, short)
+	}
+
+	out, err := runDiscard(t, "github", true, "")
+	if err == nil {
+		t.Fatalf("discard exited 0 with a kept review\n%s", out)
+	}
+	for _, want := range []string{
+		// The reason passes the evidence scrub, which can redact a
+		// test's temporary directory name, so only its end is matched.
+		"acme/widget#2 (handle " + r2.Handle + "): niwa's check before claude rm refused it: ",
+		"/.claude/jobs/" + r2.SessionID + " is writable by group or others (mode 775)",
+		"chmod go-w " + jobDir,
+		"discarded 2 of 3 staged reviews from github",
+		"left stopped, still listed in claude agents: " + r2.ShortID + " (acme/widget#2)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "claude rm refused it") {
+		t.Errorf("the refusal is blamed on claude rm:\n%s", out)
+	}
+	if strings.Contains(out, r1.ShortID+" (acme/widget#1)") {
+		t.Errorf("a removed session is listed as left stopped:\n%s", out)
+	}
+	if info, err := os.Lstat(jobDir); err != nil || info.Mode().Perm() != 0o775 {
+		t.Errorf("discard changed the job directory's mode: %v (%v)", info.Mode().Perm(), err)
+	}
+	if got := d.stagedNumbers(t); !slices.Equal(got, []int{2}) {
+		t.Fatalf("staged after discard %v, want [2]", got)
 	}
 }
