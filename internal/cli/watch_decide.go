@@ -53,11 +53,12 @@ accept, the instance clone's docs/ tree is exported to
 ~/.niwa/w-<key>/watch-drafts/<handle>/ first. live/ is sealed read-only
 afterwards.
 
-The developer may decide, and so may the eligible coordinator: the one
-dispatched session whose clone holds the merged pull request that accepted
-the BRIEF, when the staged record names it. decide refuses a process inside
-a staged session or its instance, and any other session a niwa launch
-started.
+The developer may decide, and so may the eligible coordinator, when the
+staged record names one: the dispatcher of the one dispatched session whose
+clone holds the merged pull request that accepted the BRIEF, as niwa
+authority check binds it. The session that wrote the BRIEF can't decide.
+decide refuses a process inside a staged session or its instance, and any
+other session a niwa launch started.
 
 decide never runs git or an agent in the staged instance, and neither
 should you: publish the exported draft from your own clone.`,
@@ -144,6 +145,11 @@ var developerCaller = decideCaller{}
 
 // Decider is koto's --by value: person:owner for the developer, and
 // person:<session> for a coordinator, its session name when it has one.
+// The person: form for a coordinator is deliberate and documented in
+// docs/guides/watch-reviews.md: the decision is recorded in the staged
+// handle's koto store, not in the coordinator's own session, and its
+// Authority (dispatcher:<id>) is what marks the decider as a session rather
+// than the owner. Changing the form changes what readers of decided/ see.
 func (c decideCaller) Decider() string {
 	if c.Coordinator == nil {
 		return "person:owner"
@@ -156,7 +162,7 @@ func (c decideCaller) Decider() string {
 
 // Authority is the authority the decider holds: owner for the developer,
 // dispatcher:<dispatch id> for a coordinator, the dispatch of the session
-// that authored the draft.
+// whose branch became the merged pull request that accepted the BRIEF.
 func (c decideCaller) Authority() string {
 	if c.Coordinator == nil {
 		return "owner"
