@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   The workspace gate that decides merges, issue closes and releases for a
   session decides by matching the text of the Bash command, in a 2,400-line awk
@@ -13,6 +13,29 @@ problem: |
   pattern read as a glob command name). Each fix adds a pattern and opens the
   next gap. The grant decides correctly once a command is classified; the
   classification is what's broken.
+decision: |
+  niwa parses every Bash command with mvdan.cc/sh/v3's syntax package, as zsh
+  and as bash, and a table-driven walker names the merges, closes, releases
+  and protected-file writes it would run, treating case patterns, quoted text
+  and assignment values as data. A [gate] table in workspace.toml maps each
+  operation in a fixed catalog to an authority, deny, ask or allow; overlays
+  only narrow it, and with no table a built-in floor reproduces today's
+  rules. The workspace hook becomes a shim that calls niwa gate hook, which
+  binds the session through its own records and returns one verdict; any
+  failure, or a command niwa can't parse, is denied for a dispatched session
+  and asked of any other. Script entry points are matched by file name,
+  every tag push is gated, GitHub tool-server calls go through the same
+  table, and shirabe's merge script checks the grant itself.
+rationale: |
+  Only a parse tells data from execution, so it ends the run of text-pattern
+  fixes and allows the recorded false positives with no special case.
+  Holding policy in niwa gives the hook, the watch guards and shirabe one
+  validated declaration. Failing closed for dispatched sessions keeps a
+  broken gate from widening a merge. Every verdict reads the grant the
+  session holds, never the token it uses, so a per-session GitHub identity
+  scoped to that grant fits under the same table; routes a local hook can't
+  stop are named with the forge, Actions and identity follow-ups that close
+  them.
 upstream: docs/prds/PRD-gates-honour-grant.md
 ---
 
@@ -20,7 +43,7 @@ upstream: docs/prds/PRD-gates-honour-grant.md
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
