@@ -395,11 +395,16 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		method = strings.ToUpper(f.value.val)
 	}
 	if !ep.literal || ep.glob {
-		// An endpoint built at run time could be any path, so a call that
-		// can write could be any gh operation. A GET (no -X other than
-		// GET, and no body flag making gh default to POST) changes
-		// nothing, whatever the path.
-		if method != "GET" {
+		// An endpoint built at run time, or an unquoted glob
+		// (repos/o/r/pulls?state=all), could be any path, so a call that
+		// can write could be any gh operation. A GET or HEAD (no -X other
+		// than those, and no body flag making gh default to POST) changes
+		// nothing, whatever the path, unless a glob could match the graphql
+		// endpoint, whose query may be a mutation. A glob qualifier can run
+		// code of its own.
+		read := method == "GET" || method == "HEAD"
+		globGraphQL := ep.glob && !strings.Contains(ep.val, NonLiteral) && globCouldBeGraphQL(ep.val)
+		if !read || ep.hasQual || globGraphQL {
 			unres(ReasonNonLiteralWord, ghKinds...)
 		}
 		return
@@ -436,6 +441,8 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 	n := len(segs)
 	isRepo := n >= 3 && segs[0] == "repos"
 	at := func(i int, s string) bool { return i < n && segs[i] == s }
+	// GitHub takes POST for an update as it takes PATCH.
+	update := method == "PATCH" || method == "POST"
 	switch {
 	case isRepo && n == 3:
 		switch method {
@@ -448,13 +455,13 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		op(PRMerge)
 	case isRepo && n == 4 && at(3, "merges"):
 		op(PRMerge)
-	case isRepo && n == 5 && at(3, "pulls") && method == "PATCH":
+	case isRepo && n == 5 && at(3, "pulls") && update:
 		if yes, maybe := fieldIs("state", "closed"); yes {
 			op(PRClose)
 		} else if maybe {
 			unres(ReasonAPIFields, PRClose)
 		}
-	case isRepo && n == 5 && at(3, "issues") && method == "PATCH":
+	case isRepo && n == 5 && at(3, "issues") && update:
 		if yes, maybe := fieldIs("state", "closed"); yes {
 			op(IssueClose)
 		} else if maybe {
@@ -464,7 +471,7 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		op(Posting)
 	case isRepo && n == 4 && at(3, "releases") && method == "POST":
 		op(ReleaseCreate)
-	case isRepo && n == 5 && at(3, "releases") && method == "PATCH":
+	case isRepo && n == 5 && at(3, "releases") && update:
 		if yes, maybe := fieldIs("draft", "false"); yes {
 			op(ReleaseCreate)
 		} else if maybe {
@@ -533,6 +540,15 @@ func containsSeg(segs []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// globCouldBeGraphQL reports a glob endpoint whose last part could match a
+// file named graphql, in any case: a match is a file's path, and a GET to
+// graphql may still send a mutation.
+func globCouldBeGraphQL(pattern string) bool {
+	last := strings.ToLower(pattern[strings.LastIndexByte(pattern, '/')+1:])
+	ok, err := path.Match(last, "graphql")
+	return ok || err != nil
 }
 
 // normaliseEndpoint turns a gh api endpoint into its lower-cased path

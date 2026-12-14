@@ -1,7 +1,6 @@
 package shellops
 
 import (
-	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -427,11 +426,12 @@ func (c *classifier) gitPush(args []arg, inv *gitInvocation, argvW []string, sc 
 			op(TagPush)
 			op(ForcePush)
 			op(PRClose)
+			if len(c.prot) > 0 {
+				op(ProtectedPush) // every branch, the protected ones too
+			}
 		case v == "--all" || v == "--branches":
-			for b := range c.prot {
-				_ = b
+			if len(c.prot) > 0 {
 				op(ProtectedPush)
-				break
 			}
 		case v == "--prune":
 			op(PRClose)
@@ -485,12 +485,24 @@ func (c *classifier) gitPush(args []arg, inv *gitInvocation, argvW []string, sc 
 			op(ForcePush)
 			spec = spec[1:]
 		}
+		if spec == ":" {
+			// The matching branches, every branch both sides have, as
+			// --all reads them.
+			if len(c.prot) > 0 {
+				op(ProtectedPush)
+			}
+			continue
+		}
 		src, dst, hasColon := strings.Cut(spec, ":")
 		isDelete := del || (hasColon && src == "")
 		if !hasColon {
 			dst = src
 		}
 		if dst == "" {
+			continue
+		}
+		if strings.Contains(dst, "*") && !strings.HasPrefix(dst, "refs/heads/") && !strings.HasPrefix(dst, "refs/tags/") {
+			c.wildcardPush(dst, isDelete, op)
 			continue
 		}
 		switch {
@@ -501,7 +513,7 @@ func (c *classifier) gitPush(args []arg, inv *gitInvocation, argvW []string, sc 
 			if isDelete {
 				op(PRClose)
 			}
-			if c.prot[b] {
+			if c.protMatch(b) {
 				op(ProtectedPush)
 			}
 		case strings.HasPrefix(dst, "refs/"):
@@ -511,7 +523,8 @@ func (c *classifier) gitPush(args []arg, inv *gitInvocation, argvW []string, sc 
 				op(TagPush)
 				continue
 			}
-			if c.prot[dst] {
+			protected := c.protMatch(dst)
+			if protected {
 				op(ProtectedPush)
 			}
 			if isDelete {
@@ -521,11 +534,63 @@ func (c *classifier) gitPush(args []arg, inv *gitInvocation, argvW []string, sc 
 			if dst == "HEAD" || src == "HEAD" && !hasColon {
 				name = "HEAD"
 			}
-			if !c.prot[dst] {
+			if !protected {
 				c.refs = append(c.refs, RefTarget{Name: name, Remote: remoteName, Dir: sc.dirOrEmpty(), Delete: isDelete, Via: via})
 			}
 		}
 	}
 }
 
-var _ = path.Base
+// protMatch reports a push destination branch that is protected, or, for a
+// wildcard refspec's destination (refs/heads/*:refs/heads/*), one whose
+// pattern could match a protected branch. git's * matches any text, a
+// slash included; a destination with more than one, which git refuses, is
+// taken to match any.
+func (c *classifier) protMatch(b string) bool {
+	if !strings.Contains(b, "*") {
+		return c.prot[b]
+	}
+	for p := range c.prot {
+		if refPatternMatch(b, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// refPatternMatch reports whether a refspec pattern matches name: its one
+// * stands for any text, a slash included. A pattern with more than one *,
+// which git refuses, is taken to match any name.
+func refPatternMatch(pattern, name string) bool {
+	pre, suf, _ := strings.Cut(pattern, "*")
+	if strings.Contains(suf, "*") {
+		return true
+	}
+	return len(name) >= len(pre)+len(suf) && strings.HasPrefix(name, pre) && strings.HasSuffix(name, suf)
+}
+
+// wildcardPush reads a wildcard destination outside refs/heads/ and
+// refs/tags/ (refs/*:refs/*, *:*). git matches a pattern against whole ref
+// names, so one whose fixed start fits refs/heads/ or refs/tags/ pushes
+// branches or tags as --mirror does: a protected branch it can match is a
+// protected push, and any tag a tag push. The tag reading doesn't depend
+// on whether any branch is protected. A bare pattern (ma*:ma*) is checked
+// against the protected names too. refs/notes/* and the like stay ungated.
+func (c *classifier) wildcardPush(dst string, isDelete bool, op func(Kind)) {
+	pre, _, _ := strings.Cut(dst, "*")
+	covers := func(space string) bool {
+		return strings.HasPrefix(space, pre) || strings.HasPrefix(pre, space)
+	}
+	if covers("refs/tags/") {
+		op(TagPush)
+	}
+	for p := range c.prot {
+		if covers("refs/heads/") && refPatternMatch(dst, "refs/heads/"+p) || refPatternMatch(dst, p) {
+			op(ProtectedPush)
+			break
+		}
+	}
+	if isDelete && covers("refs/heads/") {
+		op(PRClose)
+	}
+}
