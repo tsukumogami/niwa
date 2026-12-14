@@ -118,7 +118,7 @@ on its own:
 
 ## Considered Options
 
-Resolved inline. All three questions are standard-tier: the options are
+Resolved inline. All three questions sit at the standard level: the options are
 known and the trade-offs aren't contested, so `/design` weighed them itself
 under `/scope`.
 
