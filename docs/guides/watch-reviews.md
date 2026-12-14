@@ -17,8 +17,9 @@ sets that up in one command.
 
 A pass runs in this order.
 
-1. **Preflight.** It reads `watch_sandbox` and `watch_max_staged` from
-   `~/.config/niwa/config.toml` and refuses an invalid value of either. With
+1. **Preflight.** It reads `watch_sandbox`, `watch_max_staged` and
+   `watch_daily_stage_limit` from `~/.config/niwa/config.toml` and refuses
+   an invalid value of any of them. With
    the sandbox required, it checks that the sandbox can be enforced on this
    host. Then it prints the posture it runs under:
 
@@ -48,8 +49,9 @@ A pass runs in this order.
    If a PR's current head can't be confirmed, the pass does nothing with it
    and tries again next time.
 5. **Stage and continue.** Fresh reviews are staged up to the pass's budget
-   (see [The staged cap](#the-staged-cap-watch_max_staged)). Continuations
-   don't count against it.
+   (see [The staged cap](#the-staged-cap-watch_max_staged) and
+   [The daily staging limit](#the-daily-staging-limit-watch_daily_stage_limit)).
+   Continuations don't count against it.
 
 When there's nothing to do, the pass prints `niwa watch: nothing to stage`.
 
@@ -567,6 +569,68 @@ isn't a whole number:
 niwa config set watch-max-staged 8
 niwa config unset watch-max-staged   # back to the default of 5
 ```
+
+## The daily staging limit: watch_daily_stage_limit
+
+`watch_daily_stage_limit` in `[global]` caps how many new reviews passes
+stage in any rolling 24 hours, across every workspace on the host. The cap
+above bounds how many review sessions are live at once; the limit bounds how
+many start, so dismissing a review doesn't give its place back until 24
+hours after it was staged.
+
+| Value | Limit |
+|---|---|
+| unset | no limit; the ledger below is never read or written |
+| `0` | every new staging is held |
+| a positive number | that many new stagings in any 24 hours |
+| negative | refused: the pass stops with an error |
+
+Set it with `niwa config`, which refuses a negative number or anything that
+isn't a whole number, naming the key:
+
+```
+niwa config set watch-daily-stage-limit 10
+niwa config unset watch-daily-stage-limit   # no limit
+```
+
+The count lives in a per-user ledger, `~/.niwa/watch-ledger.json` (mode
+0600), with one entry per new staging: when, from which workspace, and which
+request. A pass with the limit set takes the ledger's lock,
+`~/.niwa/locks/watch-ledger.lock`, just before it starts staging and holds
+it until the pass ends, so passes in two workspaces never stage more than
+the limit between them. It drops entries 24 hours old or older (an entry
+exactly 24 hours old no longer counts) and treats an entry dated more than
+five minutes in the future as made now, so a clock set back can't hold a
+place forever. Then it stages the smaller of the cap's room and the limit's
+room, the limit minus the entries left.
+
+Each new staging writes its ledger entry before its review session starts
+and removes it again if the stage fails, so a crash can only over-count.
+Discarding a staged review doesn't touch the ledger: it still counts.
+Continuing a review never counts.
+
+When the limit's room is the smaller, the requests left over are held by the
+limit, and the pass says when the next place frees (the oldest counted entry
+plus 24 hours):
+
+```
+niwa watch: staging limit: held 1 new review(s) (limit 2, 2 staged in the last 24 hours); next place frees at 2026-12-15T09:00:00Z
+```
+
+When the cap's room is the smaller or the two are equal, the leftovers count
+as deferred instead. The outcome record and `niwa watch schedule status`
+show both counts; see [watch-scheduling.md](watch-scheduling.md#status).
+
+A pass that can't count stages nothing new, counts its eligible requests as
+held by the limit, and still continues reviews:
+
+- Another workspace's pass still holds the ledger lock after a 60-second
+  wait: `staging limit: ledger busy (<holder>)`.
+- The ledger can't be written: the line names the file.
+- File locking isn't supported on the host.
+
+A ledger that doesn't parse fails the pass, naming its path, so a damaged
+file never reads as "no stagings yet". Deleting it resets the count.
 
 ## Pruning and keeping staged reviews
 

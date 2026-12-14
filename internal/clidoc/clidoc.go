@@ -242,6 +242,10 @@ type WatchScheduleStatus struct {
 	// network call; left out when the workspace isn't paused or status runs
 	// outside a workspace.
 	Pause *WatchPause `json:"pause,omitempty"`
+	// LastPass is the workspace's last pass, read from its outcome record,
+	// whether or not a schedule is installed, so a pass run by hand reads
+	// back too; left out outside a workspace and before the first pass.
+	LastPass *WatchPass `json:"last_pass,omitempty"`
 }
 
 // WatchPause is a paused workspace: since when, and how many requests the
@@ -287,8 +291,11 @@ type WatchPass struct {
 	FailingSince        string `json:"failing_since,omitempty"`
 	Staged              int    `json:"staged"`
 	Deferred            int    `json:"deferred"`
-	WaitingSince        string `json:"waiting_since,omitempty"`
-	Scheduled           bool   `json:"scheduled"`
+	// HeldByLimit is how many new requests the daily staging limit held;
+	// left out when zero.
+	HeldByLimit  int    `json:"held_by_limit,omitempty"`
+	WaitingSince string `json:"waiting_since,omitempty"`
+	Scheduled    bool   `json:"scheduled"`
 }
 
 // WatchScheduleOrphan is a niwa-named unit with no install record.

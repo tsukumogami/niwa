@@ -142,3 +142,43 @@ Feature: staging controls for niwa watch
     When I run "niwa watch staged" from the workspace root
     Then the exit code is 0
     And the output contains "nothing staged"
+
+  @critical
+  Scenario: a daily staging limit of one stages one review and holds the other
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "acme/widget" exists with a commit
+    And a config repo "ws" exists with body:
+      """
+      [workspace]
+      name = "ws"
+
+      [repos.widget]
+      url = "{repo:acme/widget}"
+      """
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    Given the niwa machine config global table contains:
+      """
+      watch_sandbox = "off"
+      """
+    And a fake claude for dispatch that mints a new session per launch
+    And the scheduler host on PATH has no schedules
+    And a fake GitHub requests my review on "acme/widget" PRs:
+      | number | created_at           | draft |
+      | 1      | 2026-12-01T09:00:00Z | false |
+      | 2      | 2026-12-02T09:00:00Z | false |
+    When I run "niwa config set watch-daily-stage-limit two" from the workspace root
+    Then the exit code is not 0
+    And the error output contains "watch_daily_stage_limit"
+    When I run "niwa config set watch-daily-stage-limit 1" from the workspace root
+    Then the exit code is 0
+    And the output contains "watch_daily_stage_limit set to 1"
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    And the output contains "staged review for acme/widget#1"
+    And the output does not contain "staged review for acme/widget#2"
+    And the output contains "staging limit: held 1 new review(s) (limit 1, 1 staged in the last 24 hours); next place frees at "
+    When I run "niwa watch schedule status --json" from the workspace root
+    Then the exit code is 0
+    And the schedule status JSON shows the last pass held 1 by the limit

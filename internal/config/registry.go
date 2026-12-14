@@ -106,6 +106,15 @@ type GlobalSettings struct {
 	// session frees capacity on the next pass. Written by `niwa config set
 	// watch-max-staged` and removed by `niwa config unset watch-max-staged`.
 	WatchMaxStaged int `toml:"watch_max_staged,omitempty"`
+	// WatchDailyStageLimit caps how many new review sessions `niwa watch
+	// --once` stages across every workspace on the host in any rolling 24
+	// hours, counted in the per-user staging ledger (~/.niwa/watch-ledger.json).
+	// nil means no limit: the ledger isn't read or written. 0 holds every new
+	// staging; a negative value is a hard error at the use site
+	// (resolveDailyStageLimit). Written by `niwa config set
+	// watch-daily-stage-limit` and removed by `niwa config unset
+	// watch-daily-stage-limit`.
+	WatchDailyStageLimit *int `toml:"watch_daily_stage_limit,omitempty"`
 	// DefaultDispatchHarness is the developer's machine-wide default for which
 	// coding agent harnesses a niwa-dispatched session, written by
 	// `niwa config set default-dispatch-harness` and removed by

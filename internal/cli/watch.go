@@ -21,6 +21,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/sandboxbin"
@@ -108,6 +109,96 @@ func resolveMaxStaged(gc *config.GlobalConfig) (int, error) {
 	return max, nil
 }
 
+// resolveDailyStageLimit reads [global].watch_daily_stage_limit: nil when the
+// key is absent (no limit), the value when it is zero or more, and an error
+// naming the key for a negative value.
+func resolveDailyStageLimit(gc *config.GlobalConfig) (*int, error) {
+	if gc == nil || gc.Global.WatchDailyStageLimit == nil {
+		return nil, nil
+	}
+	n := *gc.Global.WatchDailyStageLimit
+	if n < 0 {
+		return nil, fmt.Errorf("invalid watch_daily_stage_limit %d (must be a whole number >= 0; 0 holds every new staging, and removing the key means no limit)", n)
+	}
+	return &n, nil
+}
+
+// ledgerLockWait is how long a pass waits for the staging ledger's lock; a
+// var so tests can shorten it.
+var ledgerLockWait = watch.LedgerLockWait
+
+// stageLimit is the daily staging limit as one pass applies it. ledger is the
+// open ledger, or nil when the pass can't count (the lock stayed busy, the
+// platform has no file locking, or a reservation couldn't be written); then
+// blocked says why and nothing new is staged.
+type stageLimit struct {
+	limit   int
+	ledger  *watch.Ledger
+	blocked string
+}
+
+// openStageLimit opens the staging ledger for a pass with a limit set. A
+// ledger that can't be read fails the pass; a busy lock or a platform without
+// file locking returns a blocked limit, so the pass stages nothing new and
+// still continues reviews.
+func openStageLimit(ctx context.Context, home string, limit int, started time.Time) (*stageLimit, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	l := &stageLimit{limit: limit}
+	ledger, err := watch.OpenLedger(ctx, home, timeNow(), watch.PassLockHolder(os.Getpid(), started), ledgerLockWait)
+	var busy *watch.LedgerBusyError
+	var writeErr *watch.LedgerWriteError
+	switch {
+	case err == nil:
+		l.ledger = ledger
+	case errors.As(err, &busy):
+		l.blocked = busy.Error()
+	case errors.Is(err, filelock.ErrLockUnsupported):
+		l.blocked = "file locking isn't supported on this host, so the ledger can't be counted"
+	case errors.As(err, &writeErr):
+		l.blocked = watch.SanitizeErrorLine(writeErr.Error())
+	default:
+		return nil, err
+	}
+	return l, nil
+}
+
+// room is how many new stagings the limit still allows this pass.
+func (l *stageLimit) room() int {
+	if l.ledger == nil {
+		return 0
+	}
+	return max(l.limit-l.ledger.Count(), 0)
+}
+
+// block stops new staging for the rest of the pass, saying why.
+func (l *stageLimit) block(reason string) {
+	l.blocked = reason
+}
+
+// close releases the ledger lock, once.
+func (l *stageLimit) close() {
+	if l.ledger != nil {
+		l.ledger.Close()
+	}
+}
+
+// line is the pass's `staging limit` line for held new requests: what held
+// them, and when the next place frees (the oldest counted entry plus 24
+// hours).
+func (l *stageLimit) line(held int) string {
+	if l.blocked != "" {
+		return fmt.Sprintf("niwa watch: staging limit: %s; held %d new review(s), staging nothing new this pass", l.blocked, held)
+	}
+	count := l.ledger.Count()
+	if oldest, ok := l.ledger.Oldest(); ok {
+		return fmt.Sprintf("niwa watch: staging limit: held %d new review(s) (limit %d, %d staged in the last 24 hours); next place frees at %s",
+			held, l.limit, count, oldest.Add(watch.LedgerWindow).UTC().Format(time.RFC3339))
+	}
+	return fmt.Sprintf("niwa watch: staging limit: held %d new review(s) (limit %d); nothing new stages until the limit is raised", held, l.limit)
+}
+
 // countLiveStaged counts the live staged review agents: entries in the liveness map
 // whose value is true. It is the cross-run cap's occupancy input. A Defer'd session
 // is live (it still holds an agent) and so counts; a future Continue (Issue 5)
@@ -160,6 +251,11 @@ be live at once, across runs; a dismissed session frees its place on the next
 pass. 0 (the default) means a cap of ` + fmt.Sprint(watch.DefaultMaxStaged) + `, and a negative value is refused.
 Whatever the cap, one pass stages at most ` + fmt.Sprint(watch.DefaultPerRunBound) + ` new reviews. Set it with
 niwa config set watch-max-staged <n>.
+
+watch_daily_stage_limit caps how many new reviews passes stage in any rolling
+24 hours, across every workspace on the host, counted in ~/.niwa/watch-ledger.json.
+Unset means no limit and 0 holds every new staging; continuing a review never
+counts. Set it with niwa config set watch-daily-stage-limit <n>.
 
 A review runs on the model the [global] dispatch_model setting names, resolved
 as niwa dispatch resolves it, and a continued review keeps that model. With no
@@ -240,11 +336,12 @@ func runWatchOnce(cmd *cobra.Command, _ []string) error {
 
 	res, passErr := runWatchPass(cmd, cwd, root, "")
 	r := watch.PassResult{
-		Start:    start,
-		End:      timeNow(),
-		Outcome:  watch.OutcomeOK,
-		Staged:   res.staged,
-		Deferred: res.deferred,
+		Start:       start,
+		End:         timeNow(),
+		Outcome:     watch.OutcomeOK,
+		Staged:      res.staged,
+		Deferred:    res.deferred,
+		HeldByLimit: res.heldByLimit,
 	}
 	if passErr != nil {
 		r.Outcome = watch.OutcomeFailed
@@ -305,7 +402,7 @@ func printSkipLine(cmd *cobra.Command, lockErr error, interval time.Duration) {
 
 // watchPassResult is what a pass reports for the outcome record.
 type watchPassResult struct {
-	staged, deferred int
+	staged, deferred, heldByLimit int
 }
 
 // runWatchPass is the single poll-and-dispatch pass, run under the pass lock.
@@ -332,6 +429,10 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 		return res, fmt.Errorf("niwa watch: %w", err)
 	}
 	maxStaged, err := resolveMaxStaged(gc)
+	if err != nil {
+		return res, fmt.Errorf("niwa watch: %w", err)
+	}
+	dailyLimit, err := resolveDailyStageLimit(gc)
 	if err != nil {
 		return res, fmt.Errorf("niwa watch: %w", err)
 	}
@@ -440,8 +541,38 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 		}
 	}
 	out := cmd.OutOrStdout()
+
+	// Daily staging limit: only with watch_daily_stage_limit set. The ledger
+	// lock is taken here, just before the staging switch, and held until the
+	// pass returns, so another workspace's pass can't count the same free
+	// place. The budget becomes the smaller of the cap's room and the
+	// limit's; with no limit set the ledger is never touched.
+	var limit *stageLimit
+	limitBinds := false
+	if dailyLimit != nil {
+		home, err := watchHomeDir()
+		if err != nil {
+			return res, err
+		}
+		limit, err = openStageLimit(ctx, home, *dailyLimit, timeNow())
+		if err != nil {
+			return res, fmt.Errorf("niwa watch: %w", err)
+		}
+		defer limit.close()
+		// A pass that can't count (busy lock, no file locking) holds every
+		// eligible request by the limit, whatever the cap's room.
+		if room := limit.room(); room < budget || limit.blocked != "" {
+			budget = room
+			limitBinds = true
+		}
+	}
+	// leftover counts the fresh plans this pass doesn't attempt once the
+	// budget is spent. With a limit set they are attributed: held by the limit
+	// when its room was the smaller, deferred otherwise (equal included).
+	leftover := 0
+
 	capBlocked := budget < freshPlanned
-	if capBlocked {
+	if capBlocked && !limitBinds {
 		if budget <= 0 {
 			fmt.Fprintf(out, "niwa watch: staged-agent cap reached (%d live staged, cap %d); %d eligible fresh review(s) stay pending (unrecorded) for a later pass\n",
 				liveCount, maxStaged, freshPlanned)
@@ -461,9 +592,36 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 			// preserves that ordering. Continue is cap-neutral and is NOT gated at
 			// this site (it is handled by its own case below).
 			if res.staged >= budget {
+				leftover++
 				continue
 			}
+			// With a limit set, the staging's ledger entry is written before
+			// its session launches, and removed again if the stage fails, so
+			// a crash can only over-count. A reservation that can't be
+			// written stops new staging for the rest of the pass.
+			var entry watch.LedgerEntry
+			if limit != nil {
+				entry = watch.LedgerEntry{
+					At:        timeNow().UTC().Format(time.RFC3339),
+					Workspace: hostdir.WorkspaceKey(root),
+					Source:    watch.SourceGitHub,
+					Identity:  id,
+				}
+				if err := limit.ledger.Reserve(entry); err != nil {
+					limit.block(watch.SanitizeErrorLine(err.Error()))
+					budget = res.staged
+					limitBinds = true
+					leftover++
+					continue
+				}
+			}
 			if err := stageReview(cmd, root, cwd, token, client, p.PR, plan); err != nil {
+				if limit != nil {
+					if rerr := limit.ledger.Release(entry); rerr != nil {
+						fmt.Fprintf(cmd.ErrOrStderr(), "niwa watch: warning: the failed stage of %s/%s#%d still counts toward the daily staging limit: %v\n",
+							p.PR.Owner, p.PR.Repo, p.PR.Number, rerr)
+					}
+				}
 				// Under the launch floor the PR is deferred like a cap-blocked one:
 				// unrecorded, outside the budget, and the pass carries on.
 				var def *admissionDeferred
@@ -511,7 +669,15 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 			// stage this pass.
 		}
 	}
-	if res.staged == 0 && !capBlocked && res.deferred == 0 {
+	if limit != nil && leftover > 0 {
+		if limitBinds {
+			res.heldByLimit += leftover
+			fmt.Fprintln(out, limit.line(leftover))
+		} else {
+			res.deferred += leftover
+		}
+	}
+	if res.staged == 0 && !capBlocked && res.deferred == 0 && res.heldByLimit == 0 {
 		// Only claim "nothing to stage" when the pass genuinely had nothing to do; a
 		// cap-blocked or floor-deferred pass already reported that eligible PRs
 		// stay pending.

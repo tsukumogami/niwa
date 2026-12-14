@@ -13,8 +13,10 @@ import (
 func init() {
 	configSetCmd.AddCommand(configSetWatchSandboxCmd)
 	configSetCmd.AddCommand(configSetWatchMaxStagedCmd)
+	configSetCmd.AddCommand(configSetWatchDailyStageLimitCmd)
 	configUnsetCmd.AddCommand(configUnsetWatchSandboxCmd)
 	configUnsetCmd.AddCommand(configUnsetWatchMaxStagedCmd)
+	configUnsetCmd.AddCommand(configUnsetWatchDailyStageLimitCmd)
 }
 
 // The setters below validate a value by handing it to the function a watch
@@ -111,6 +113,63 @@ func runConfigSetWatchMaxStaged(cmd *cobra.Command, args []string) error {
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "watch_max_staged set to %d in %s\n", n, cfgPath)
 	return nil
+}
+
+var configSetWatchDailyStageLimitCmd = &cobra.Command{
+	Use:     "watch-daily-stage-limit <n>",
+	Aliases: []string{"watch_daily_stage_limit"},
+	Short:   "Cap how many niwa watch reviews are staged in any rolling 24 hours",
+	Long: `Set [global].watch_daily_stage_limit in your personal niwa config
+(~/.config/niwa/config.toml, or $XDG_CONFIG_HOME/niwa/config.toml).
+
+It caps how many new review sessions "niwa watch --once" stages across every
+workspace on this host in any rolling 24 hours, counted in
+~/.niwa/watch-ledger.json. A pass holds the requests past the limit and says
+when the next place frees. 0 holds every new staging; a negative number is
+refused. Continuing a staged review never counts.
+
+"niwa config unset watch-daily-stage-limit" removes the limit.
+See docs/guides/watch-reviews.md.`,
+	Args: cobra.ExactArgs(1),
+	RunE: runConfigSetWatchDailyStageLimit,
+}
+
+func runConfigSetWatchDailyStageLimit(cmd *cobra.Command, args []string) error {
+	raw := strings.TrimSpace(args[0])
+	if raw == "" {
+		return fmt.Errorf("niwa config set watch-daily-stage-limit needs a whole number >= 0 (0 holds every new staging). To remove the limit, run: niwa config unset watch-daily-stage-limit")
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil {
+		return fmt.Errorf("invalid watch_daily_stage_limit %q (want a whole number >= 0; 0 holds every new staging)", raw)
+	}
+	if _, err := resolveDailyStageLimit(&config.GlobalConfig{Global: config.GlobalSettings{WatchDailyStageLimit: &n}}); err != nil {
+		return err
+	}
+
+	globalCfg, cfgPath, err := loadGlobalConfigForWrite()
+	if err != nil {
+		return err
+	}
+	globalCfg.Global.WatchDailyStageLimit = &n
+	if err := config.SaveGlobalConfigTo(cfgPath, globalCfg); err != nil {
+		return fmt.Errorf("saving global config: %w", err)
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "watch_daily_stage_limit set to %d in %s\n", n, cfgPath)
+	return nil
+}
+
+var configUnsetWatchDailyStageLimitCmd = &cobra.Command{
+	Use:     "watch-daily-stage-limit",
+	Aliases: []string{"watch_daily_stage_limit"},
+	Short:   "Remove watch_daily_stage_limit, so niwa watch has no daily staging limit",
+	Long:    `Remove [global].watch_daily_stage_limit from your personal niwa config. A pass then stages with no daily limit and doesn't read or write the staging ledger.`,
+	Args:    cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return unsetGlobalWatchKey(cmd, "watch_daily_stage_limit", "no daily staging limit",
+			func(g *config.GlobalSettings) bool { return g.WatchDailyStageLimit != nil },
+			func(g *config.GlobalSettings) { g.WatchDailyStageLimit = nil })
+	},
 }
 
 var configUnsetWatchSandboxCmd = &cobra.Command{

@@ -959,6 +959,7 @@ with `not-confirmed`. None of these refusals writes a mark.
 | `orphans` | The niwa-named units (`niwa-watch-<id>` systemd units, `dev.niwa.watch.<id>.plist` launchd agents, `# niwa watch schedule <id>` crontab blocks) with no install record, each `id`, `driver` and `path` (`crontab` for a block) |
 | `unreadable` | The install records that couldn't be read, each `key` (the `w-<hex>` directory) and `error` |
 | `pause` | Inside a workspace whose staging is paused, the pause: `paused` (`true`), `since` (RFC 3339 in UTC) and `waiting` (how many requests paused passes would have staged or continued). When the pause file can't be read, `error` says why and `since` is left out. Left out when the workspace isn't paused, and outside a workspace |
+| `last_pass` | Inside a workspace, its last pass's outcome record, schedule installed or not, with the same fields as a row's `last_pass` below. Left out before the first pass, and outside a workspace |
 
 Each list is present, and empty when there is nothing in it.
 
@@ -980,7 +981,7 @@ Each row of `schedules`:
 | `armed` | Whether the timer is running, the agent is loaded or the block is in the crontab |
 | `state_detail` | What the scheduler said, as text; not part of the contract |
 | `log` | Where the passes' output goes: a `journalctl` command on systemd, the `watch.log` path on launchd and cron |
-| `last_pass` | The last pass's outcome record, or `null` before the first: `outcome` (`ok`, `waiting` or `failed`), `last_start`, `last_end`, `error`, `consecutive_failures`, `failing_since`, `staged`, `deferred`, `waiting_since` and `scheduled`. Times are RFC 3339 in UTC; `error`, `failing_since` and `waiting_since` are left out when empty |
+| `last_pass` | The last pass's outcome record, or `null` before the first: `outcome` (`ok`, `waiting` or `failed`), `last_start`, `last_end`, `error`, `consecutive_failures`, `failing_since`, `staged`, `deferred`, `held_by_limit`, `waiting_since` and `scheduled`. `held_by_limit` counts the new reviews the daily staging limit held (see [watch-reviews.md](watch-reviews.md#the-daily-staging-limit-watch_daily_stage_limit)). Times are RFC 3339 in UTC; `error`, `failing_since` and `waiting_since` are left out when empty, and `held_by_limit` when zero |
 | `running` | The holder line of the pass running now; left out when none is |
 
 Status reads the install records, the unit files, `crontab -l`,

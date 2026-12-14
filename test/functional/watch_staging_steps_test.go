@@ -28,6 +28,7 @@ func registerWatchStagingSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the scheduler host on PATH has no schedules$`, theSchedulerHostHasNoSchedules)
 	ctx.Step(`^the schedule status JSON shows the workspace paused with (\d+) waiting$`, theScheduleStatusShowsPaused)
 	ctx.Step(`^the schedule status JSON shows no pause$`, theScheduleStatusShowsNoPause)
+	ctx.Step(`^the schedule status JSON shows the last pass held (\d+) by the limit$`, theScheduleStatusShowsHeldByLimit)
 }
 
 // reviewFakePR is one row of the scenario's PR table.
@@ -254,6 +255,29 @@ func theScheduleStatusShowsPaused(ctx context.Context, waiting int) error {
 	}
 	if p == nil || !p.Paused || p.Since == "" || p.Waiting != waiting {
 		return fmt.Errorf("want paused with a since time and %d waiting, got %+v", waiting, p)
+	}
+	return nil
+}
+
+// theScheduleStatusShowsHeldByLimit checks the workspace's last pass in a
+// niwa.watch.schedule.status/v1 document carries held_by_limit.
+func theScheduleStatusShowsHeldByLimit(ctx context.Context, held int) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	var doc struct {
+		Schema   string         `json:"schema"`
+		LastPass map[string]any `json:"last_pass"`
+	}
+	if err := json.Unmarshal([]byte(s.stdout), &doc); err != nil {
+		return fmt.Errorf("decoding the status JSON: %w\n%s", err, s.stdout)
+	}
+	if doc.Schema != "niwa.watch.schedule.status/v1" {
+		return fmt.Errorf("schema %q:\n%s", doc.Schema, s.stdout)
+	}
+	if got, ok := doc.LastPass["held_by_limit"].(float64); !ok || int(got) != held {
+		return fmt.Errorf("want last_pass.held_by_limit %d:\n%s", held, s.stdout)
 	}
 	return nil
 }
