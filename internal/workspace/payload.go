@@ -190,11 +190,12 @@ func repoMCPApprovals(cfg *config.WorkspaceConfig, repoName string, review bool)
 // launch that sent them would approve whatever the file in that place
 // declares under those names, so nothing is recorded. A review instance
 // (review is the apply's reviewEnv: the applier's review flag on create, the
-// state's marker on apply) records nothing either: niwa watch launches its
-// reviews itself, and nothing should read an approval out of an instance
-// staged for untrusted code.
+// state's marker on apply) records nothing either, through the same
+// instanceRootMCPApprovals the settings materializer uses: niwa watch
+// launches its reviews itself, and nothing should read an approval out of an
+// instance staged for untrusted code.
 func recordedMCPApprovals(cfg *config.WorkspaceConfig, backed, review bool) ([]string, error) {
-	if !backed || review {
+	if !backed {
 		return nil, nil
 	}
 	names, err := instanceRootMCPApprovals(cfg, review)
