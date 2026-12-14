@@ -205,11 +205,25 @@ Inline interpreter code (`python -c`, `node -e`, `perl -e`, `ruby -e`,
 fed a literal heredoc) is another language no shell parser reads. It gets a
 mention reading generated from the operation catalog: a gated program
 followed by its operation's words, a mutation or script name, or a denied
-operation's words in any order. A mention can only yield an unresolved
-operation; no mention yields an ungated interpreter call. This is the one
-place text decides, and it can only say "can't tell". Calling all inline
-code unresolved would deny every dispatched `python3 -c 'import json...'`;
-reading none would open a route today's gate asks on.
+operation's words in any order. A mention counts only when the same code also
+names a way to reach outside the interpreter, from a per-language table: a
+process call (`subprocess`, `os.system`, `os.popen`, `os.exec*`,
+`os.spawn*`, `pty.spawn`, `child_process`, `system`, `exec`, `spawn`,
+`popen`, `IO.popen`, `Open3`, `os.execute`, `io.popen`, `shell_exec`,
+`passthru`, `proc_open`, `do shell script`, and backquotes and `qx`/`%x`
+in perl, ruby and php), a network call (`urllib`, `http.client`,
+`requests`, `socket`, `fetch`, `http`, `https`, `net/http`, `LWP`,
+`Net::HTTP`), a foreign-function call (`ctypes`, `ffi`), or run-time code
+(`eval`, `exec`, `compile`, `__import__`, `Function`, `require` of a
+non-literal name). A mention in code that names none of these is data: such
+code can write, parse and print the words but can't run them, short of the
+assembled code no reader catches. A counted mention can only yield an
+unresolved operation; no counted mention yields an ungated interpreter call.
+This is the one place text decides, and it can only say "can't tell". Calling
+all inline code unresolved would deny every dispatched
+`python3 -c 'import json...'`; reading every mention would deny a script that
+only edits a document naming a merge script, which is how the workspace's
+third recorded misread happened.
 
 #### Alternatives Considered
 
@@ -720,6 +734,14 @@ Commands that only look gated:
 | `gh pr create --body-file - <<'EOF'` with `gh issue close 34` in the body | gh pr create | allow |
 | `echo 'next: gh release create v1'` | echo | allow |
 | `bash -c 'echo niwa reap'` | bash, echo | allow (today: ask) |
+| `python3 -` fed a quoted heredoc whose code reads a Markdown file, replaces one paragraph with another and writes it back; the new paragraph's text names the PR-close command and the merge script (described here, not quoted) | python3, resolved; the code names no process, network, foreign-function or run-time-code call, so its mentions are data | allow (today: denied) |
+| the same heredoc with `import subprocess` added | unresolved (pr-close, merge script) | dispatched deny, others ask |
+
+The first two rows and the python row are the workspace's three recorded
+misreads. Two are case-glob poll loops that today's gate refused as a
+possible merge script. The third is a heredoc that edited this design and was
+refused as "text handed to python3 names a close or a merge script". None ran
+a merge or a close.
 
 Merges:
 

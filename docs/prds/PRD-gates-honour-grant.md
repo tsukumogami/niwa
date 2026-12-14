@@ -393,14 +393,17 @@ none is recorded, it's deny with the same reason.
   to niwa and enforces niwa's answer.
 - **R29. Data never gates.** A gated command's name or words appearing only
   in data (a case pattern, a quoted argument, a quoted heredoc body, a
-  comment, an assignment's value, a redirect target) gate nothing. The
-  workspace's two known misreads, a poll loop whose case pattern held
-  `merge-exec.sh`-like text and a `bash -c` check whose case pattern held
-  `"leg result: "*`, both run.
+  comment, an assignment's value, a redirect target, inline interpreter code
+  that has no way to start a program, open a connection or run assembled
+  code) gate nothing. The workspace's three known misreads all run: a poll
+  loop whose case pattern held `merge-exec.sh`-like text, a `bash -c` check
+  whose case pattern held `"leg result: "*`, and a `python3` heredoc that
+  edited a document whose new text named a close and a merge script.
 - **R30. What the gate can't read.** A command whose command name, script or
   gated arguments arrive only at run time, literal shell text past a fixed
   depth, a line neither shell dialect parses, and inline interpreter code that
-  mentions a gated command are unresolved. An unresolved command is denied to
+  mentions a gated command and can start a program, open a connection or run
+  assembled code are unresolved. An unresolved command is denied to
   a dispatched session, with a reason naming what to write instead, and asked
   of any other session unless every operation it could be is allowed for that
   session. It never takes a grant or the exemption.
@@ -596,6 +599,10 @@ same reason. Dispatch scenarios use a fake agent where noted.
   jq -r .state); case "$st" in "verification gate_blocked running"|"done")
   sleep 60;; *) break;; esac; done`, and
   `bash -c 'case "$L" in "leg result: "*"; reason "$TAIL) echo ok;; esac'`.
+- [ ] For every session state, a `python3 -` heredoc that only reads, edits
+  and writes a file runs even when its text names a close and a merge
+  script; the same heredoc with `import subprocess` added is denied to a
+  bound session.
 - [ ] A bound session lacking `close-issue` is denied `gh -R "o/r" pr close 5`.
 - [ ] A bound session holding all three authorities is denied
   `find . -name merge-exec.sh -exec bash {} \;`,
