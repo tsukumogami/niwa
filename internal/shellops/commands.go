@@ -994,7 +994,7 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		c.unresolved(ReasonUnmodelled, c.catalog(), argvW, sc, nameVia)
 		return
 	}
-	if w.literal && strings.Contains(name, "/") && c.wroteFile(name, sc) {
+	if w.literal && strings.Contains(name, "/") && c.contentWritten(name, sc) {
 		// A program the line wrote before running it (./s after
 		// printf ... > s): its content isn't known.
 		c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, nameVia)
@@ -1025,12 +1025,29 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 	case name == "set" && maybeBuiltin:
 		c.setBuiltin(rest, argvW, sc, nameVia)
 	case name == "jobs" && maybeBuiltin && len(rest) > 0:
-		// bash's jobs -x runs the command after it, job specs replaced.
-		switch {
-		case !rest[0].literal:
-			c.unresolved(ReasonNonLiteralWord, c.catalog(), argvW, sc, nameVia)
-		case rest[0].val == "-x" && len(rest) > 1:
-			c.dispatch(rest[1:], nil, sc, depth, nameVia, in)
+		// bash's jobs -x runs the command after its options, job specs
+		// replaced. The x may sit in a cluster (-xl), and -- may end the
+		// options before the command.
+		execute, i := false, 0
+	jobsOpts:
+		for ; i < len(rest); i++ {
+			a := rest[i]
+			switch {
+			case !a.literal:
+				c.unresolved(ReasonNonLiteralWord, c.catalog(), argvW, sc, nameVia)
+				execute = false
+				break jobsOpts
+			case a.val == "--":
+				i++
+				break jobsOpts
+			case !strings.HasPrefix(a.val, "-") || a.val == "-":
+				break jobsOpts
+			case strings.Contains(a.val[1:], "x"):
+				execute = true
+			}
+		}
+		if execute && i < len(rest) {
+			c.dispatch(rest[i:], nil, sc, depth, nameVia, in)
 		}
 	case shells[base] != 0:
 		c.shell(base, rest, argvW, sc, depth, nameVia, in)
@@ -1389,7 +1406,7 @@ func (c *classifier) scriptOperand(rest []arg, argvW []string, sc *scope, via st
 		if b := foldName(path.Base(op.val)); c.scripts[b] {
 			c.addOp(Operation{Kind: Script, Script: b, Argv: argvW, Dir: sc.dirOrEmpty(), Via: via})
 		}
-		if c.wroteFile(op.val, sc) {
+		if c.contentWritten(op.val, sc) {
 			// The line wrote this file before running it: its text is
 			// whatever the line put there, which the walker doesn't hold.
 			c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, via)
@@ -1407,41 +1424,68 @@ func (c *classifier) scriptOperand(rest []arg, argvW []string, sc *scope, via st
 	}
 }
 
-// wroteFile reports a path the line has written to before this point (a
-// redirection, tee, cp and the other write targets). Two paths match when
+// contentWritten reports a path whose content the line produced before
+// this point (contentWrites: a redirection, tee, dd of=, an in-place edit,
+// or a copy of such a file). A file the line only touched (chmod, chown,
+// rm, mv or ln of a file already there, a cp from one) doesn't count: its
+// content is what was there before the line ran. Two paths match when
 // they name the same file from directories the walker knows; when either
 // directory isn't known, a matching file name is enough, which can only
 // read more lines as unresolved.
-func (c *classifier) wroteFile(p string, sc *scope) bool {
+//
+// The writes are looked up in the maps indexContent builds, not scanned:
+// a line of many writes and many runs would otherwise cost their product.
+// The bytes each lookup cleans count against the expansion budget; past
+// it the walk has tripped and the line is unresolved anyway.
+func (c *classifier) contentWritten(p string, sc *scope) bool {
 	if p == "" {
 		return false
 	}
-	abs := func(p, dir string) string {
-		switch {
-		case path.IsAbs(p):
-			return path.Clean(p)
-		case dir != "":
-			return path.Join(dir, p)
-		}
-		return ""
+	target := contentAbs(p, sc.dirOrEmpty())
+	if !c.grow(0, len(target)+len(p)) {
+		return true
 	}
-	target := abs(p, sc.dirOrEmpty())
-	for _, w := range c.writes {
-		if w.Path == "" || w.Path == "/dev/null" {
-			continue
-		}
-		written := abs(w.Path, w.Dir)
-		if target != "" && written != "" {
-			if target == written {
-				return true
-			}
-			continue
-		}
-		if path.Base(path.Clean(w.Path)) == path.Base(path.Clean(p)) {
-			return true
-		}
+	base := path.Base(path.Clean(p))
+	if target == "" {
+		return c.contentBases[base]
 	}
-	return false
+	return c.contentPaths[target] || c.contentBasesNoDir[base]
+}
+
+// contentAbs is p as an absolute, cleaned path from dir, or "" when it is
+// relative to a directory the walker doesn't know.
+func contentAbs(p, dir string) string {
+	switch {
+	case path.IsAbs(p):
+		return path.Clean(p)
+	case dir != "":
+		return path.Join(dir, p)
+	}
+	return ""
+}
+
+// indexContent adds one content write to the maps contentWritten reads:
+// its absolute path when its directory is known, and its file name, in
+// contentBasesNoDir as well when the directory isn't. The bytes cleaned
+// count against the expansion budget.
+func (c *classifier) indexContent(w WriteTarget) {
+	if w.Path == "" || w.Path == "/dev/null" {
+		return
+	}
+	written := contentAbs(w.Path, w.Dir)
+	if !c.grow(0, len(written)+len(w.Path)) {
+		return
+	}
+	if c.contentPaths == nil {
+		c.contentPaths, c.contentBases, c.contentBasesNoDir = map[string]bool{}, map[string]bool{}, map[string]bool{}
+	}
+	base := path.Base(path.Clean(w.Path))
+	c.contentBases[base] = true
+	if written == "" {
+		c.contentBasesNoDir[base] = true
+		return
+	}
+	c.contentPaths[written] = true
 }
 
 // isStdinPath reports an operand naming standard input, which a shell or
@@ -1927,14 +1971,14 @@ var kubeVerbs = map[string]bool{"exec": true, "run": true, "debug": true}
 // ssh runs on this host.
 var sshCommandKeys = map[string]bool{"proxycommand": true, "localcommand": true, "knownhostscommand": true}
 
+// sshBoolLetters are OpenSSH's options that take no value.
+const sshBoolLetters = "46AaCfGgKkMNnqsTtVvXxYy"
+
 // sshOptions reads ssh's options and returns the remote command words.
 // An -o (attached or not) naming a key whose value ssh runs here is read as
 // child text; Match (whose exec runs a command), RemoteCommand and an -o or
 // a word before the host only known at run time leave the command
 // unresolved. ok is false once the line is unresolved.
-// sshBoolLetters are OpenSSH's options that take no value.
-const sshBoolLetters = "46AaCfGgKkMNnqsTtVvXxYy"
-
 func (c *classifier) sshOptions(rest []arg, argvW []string, sc *scope, depth int, via string) ([]arg, bool) {
 	valueOpts := opts("-p", "-i", "-l", "-o", "-F", "-J", "-L", "-R", "-D", "-E", "-b", "-c", "-e", "-m", "-O", "-Q", "-S", "-W", "-w", "-B", "-I", "-P")
 	i := 0
@@ -1964,44 +2008,42 @@ func (c *classifier) sshOptions(rest []arg, argvW []string, sc *scope, depth int
 		// -o X, -oX, -vo X, -voX, -p22.
 		var opt *arg
 		next := false
-		if !strings.HasPrefix(a.val, "--") {
-			letters := a.val[1:]
-			for j := 0; j < len(letters); j++ {
-				if !valueOpts["-"+letters[j:j+1]] {
-					if strings.IndexByte(sshBoolLetters, letters[j]) < 0 {
-						// A letter ssh's parser doesn't have, or one this
-						// reader doesn't model, may take a value.
-						c.unresolved(ReasonUnmodelled, c.catalog(), argvW, sc, via)
-						return nil, false
-					}
-					continue
+		letters := a.val[1:]
+		for j := 0; j < len(letters); j++ {
+			if !valueOpts["-"+letters[j:j+1]] {
+				if strings.IndexByte(sshBoolLetters, letters[j]) < 0 {
+					// A letter ssh's parser doesn't have, or one this
+					// reader doesn't model, may take a value.
+					c.unresolved(ReasonUnmodelled, c.catalog(), argvW, sc, via)
+					return nil, false
 				}
-				if j == len(letters)-1 {
-					next = true
-					if letters[j] == 'o' && i+1 < len(rest) {
-						opt = &rest[i+1]
-					}
-				} else if letters[j] == 'o' {
-					opt = &arg{val: letters[j+1:], literal: true}
-				}
-				if letters[j] == 'F' {
-					// A configuration file, like Include, may hold a
-					// ProxyCommand or LocalCommand the walker can't read.
-					// -F /dev/null and -F none read none.
-					f := arg{val: letters[j+1:], literal: true}
-					if j == len(letters)-1 {
-						f = arg{}
-						if i+1 < len(rest) {
-							f = rest[i+1]
-						}
-					}
-					if !f.literal || f.val != "/dev/null" && f.val != "none" {
-						c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, via)
-						return nil, false
-					}
-				}
-				break
+				continue
 			}
+			if j == len(letters)-1 {
+				next = true
+				if letters[j] == 'o' && i+1 < len(rest) {
+					opt = &rest[i+1]
+				}
+			} else if letters[j] == 'o' {
+				opt = &arg{val: letters[j+1:], literal: true}
+			}
+			if letters[j] == 'F' {
+				// A configuration file, like Include, may hold a
+				// ProxyCommand or LocalCommand the walker can't read.
+				// -F /dev/null and -F none read none.
+				f := arg{val: letters[j+1:], literal: true}
+				if j == len(letters)-1 {
+					f = arg{}
+					if i+1 < len(rest) {
+						f = rest[i+1]
+					}
+				}
+				if !f.literal || f.val != "/dev/null" && f.val != "none" {
+					c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, via)
+					return nil, false
+				}
+			}
+			break
 		}
 		if opt != nil && !c.sshConfigOption(*opt, argvW, sc, depth, via) {
 			return nil, false
@@ -2401,27 +2443,35 @@ func (c *classifier) literalText(words []arg, sep string, argvW []string, sc *sc
 	return strings.Join(parts, sep), true
 }
 
-// writer records the literal targets of a write-capable command.
+// writer records the literal targets of a write-capable command. Every
+// target goes to writes; a target whose content the command produces goes
+// to contentWrites too (tee, dd of=, and a cp, install, mv or ln whose
+// source is content the line made: see contentSource).
 func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 	var operands []arg
 	valueOpts := map[string]bool{}
 	switch base {
 	case "cp", "install", "mv", "ln":
-		valueOpts = opts("-t", "-S", "--suffix", "-m", "--mode", "-o", "--owner", "-g", "--group", "--target-directory", "-T")
+		// -T (--no-target-directory) takes no value.
+		valueOpts = opts("-t", "-S", "--suffix", "-m", "--mode", "-o", "--owner", "-g", "--group", "--target-directory")
 	case "truncate":
 		valueOpts = opts("-s", "--size", "-r", "--reference")
 	case "chown", "chmod", "chgrp":
 		valueOpts = opts("--reference")
 	}
-	target := ""
+	target, targetSet, targetLit := "", false, false
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
 		if a.literal && strings.HasPrefix(a.val, "-") && a.val != "-" && len(operands) == 0 || a.literal && strings.HasPrefix(a.val, "--") {
 			if (a.val == "-t" || a.val == "--target-directory") && i+1 < len(rest) {
-				target = rest[i+1].val
-				if rest[i+1].literal {
+				target, targetSet, targetLit = rest[i+1].val, true, rest[i+1].literal
+				if targetLit {
 					c.addWrite(target, sc, via)
 				}
+			}
+			if v, ok := strings.CutPrefix(a.val, "--target-directory="); ok {
+				target, targetSet, targetLit = v, true, true
+				c.addWrite(target, sc, via)
 			}
 			if valueOpts[a.val] {
 				i++
@@ -2431,14 +2481,20 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 		operands = append(operands, a)
 	}
 	switch base {
-	case "tee", "mv", "rm", "rmdir", "ln", "unlink", "truncate":
+	case "tee":
+		for _, o := range operands {
+			if o.literal {
+				c.addContentWrite(o.val, sc, via)
+			}
+		}
+	case "mv", "rm", "rmdir", "ln", "unlink", "truncate":
 		for _, o := range operands {
 			if o.literal {
 				c.addWrite(o.val, sc, via)
 			}
 		}
 	case "cp", "install":
-		if target == "" && len(operands) > 0 {
+		if !targetSet && len(operands) > 0 {
 			if o := operands[len(operands)-1]; o.literal {
 				c.addWrite(o.val, sc, via)
 			}
@@ -2454,10 +2510,70 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 	case "dd":
 		for _, o := range operands {
 			if strings.HasPrefix(o.val, "of=") && o.literal {
-				c.addWrite(strings.TrimPrefix(o.val, "of="), sc, via)
+				c.addContentWrite(strings.TrimPrefix(o.val, "of="), sc, via)
 			}
 		}
 	}
+	switch base {
+	case "cp", "install", "mv", "ln":
+		c.copiedContent(base, operands, target, targetSet, targetLit, sc, via)
+	}
+}
+
+// copiedContent records the destinations of a cp, install, mv or ln whose
+// source is content the line made (contentSource). A destination may be a
+// directory, so both the named path and the source's name inside it are
+// recorded: cp a d; bash d/a. A source the line didn't write holds content
+// that was already there, which the line didn't create.
+func (c *classifier) copiedContent(base string, operands []arg, target string, targetSet, targetLit bool, sc *scope, via string) {
+	sources, dest, destLit := operands, target, targetLit
+	if !targetSet {
+		switch {
+		case len(operands) >= 2:
+			sources = operands[:len(operands)-1]
+			last := operands[len(operands)-1]
+			dest, destLit = last.val, last.literal
+		case len(operands) == 1 && base == "ln":
+			// ln with one operand links it into the current directory.
+			dest, destLit = ".", true
+		default:
+			return
+		}
+	}
+	if !destLit || dest == "" {
+		return
+	}
+	for _, s := range sources {
+		if !c.contentSource(s, sc) {
+			continue
+		}
+		// The write targets are already in writes; these go to
+		// contentWrites only, so the joined name isn't reported as one.
+		if !targetSet {
+			c.noteContent(dest, sc, via)
+		}
+		if s.baseLit && s.base != "" {
+			c.noteContent(path.Join(dest, s.base), sc, via)
+		} else if s.literal {
+			c.noteContent(path.Join(dest, path.Base(s.val)), sc, via)
+		}
+	}
+}
+
+// contentSource reports a cp, install, mv or ln source whose content the
+// line made or may have made: a file it wrote before this point, a process
+// substitution, a descriptor or standard input, or a name only known at
+// run time once the line has written some file, which it may name.
+func (c *classifier) contentSource(s arg, sc *scope) bool {
+	switch {
+	case s.procSubst:
+		return true
+	case !s.literal:
+		return len(c.contentWrites) > 0
+	case s.val == "/dev/stdin" || isFdPath(s.val):
+		return true
+	}
+	return c.contentWritten(s.val, sc)
 }
 
 func (c *classifier) addWrite(p string, sc *scope, via string) {
@@ -2465,6 +2581,24 @@ func (c *classifier) addWrite(p string, sc *scope, via string) {
 		return
 	}
 	c.writes = append(c.writes, WriteTarget{Path: p, Dir: sc.dirOrEmpty(), Via: via})
+}
+
+// addContentWrite records a file whose content the line produced. It is a
+// write target too.
+func (c *classifier) addContentWrite(p string, sc *scope, via string) {
+	c.addWrite(p, sc, via)
+	c.noteContent(p, sc, via)
+}
+
+// noteContent records a file whose content the line produced without
+// reporting it as a write target.
+func (c *classifier) noteContent(p string, sc *scope, via string) {
+	if p == "" {
+		return
+	}
+	w := WriteTarget{Path: p, Dir: sc.dirOrEmpty(), Via: via}
+	c.contentWrites = append(c.contentWrites, w)
+	c.indexContent(w)
 }
 
 // sed: -i makes its file operands write targets; a script holding the e
@@ -2577,7 +2711,7 @@ func (c *classifier) sed(rest []arg, argvW []string, sc *scope, via string) {
 	if inPlace {
 		for _, f := range files {
 			if f.literal {
-				c.addWrite(f.val, sc, via)
+				c.addContentWrite(f.val, sc, via)
 			}
 		}
 	}

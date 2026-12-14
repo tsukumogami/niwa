@@ -23,19 +23,30 @@ const (
 
 // classifier holds the state of one Classify call.
 type classifier struct {
-	opts    Options
-	zsh     bool // the walk is in zsh's grammar
-	ops     []Operation
-	opSeen  map[string]bool
-	cmds    []Command
-	writes  []WriteTarget
-	refs    []RefTarget
-	steps   int
-	tripped bool
-	scripts map[string]bool
-	relWF   map[string]bool
-	prot    map[string]bool
-	ro      map[string]bool
+	opts   Options
+	zsh    bool // the walk is in zsh's grammar
+	ops    []Operation
+	opSeen map[string]bool
+	cmds   []Command
+	writes []WriteTarget
+	// contentWrites are the files whose content the line produced: a
+	// redirection, tee, dd of=, an in-place edit, or a cp, install, mv or
+	// ln from such a file. writes also holds files the line only touched
+	// (chmod, rm, a cp of a file already there); contentWritten reads
+	// these, through the maps indexContent builds: contentPaths by
+	// absolute path, contentBases by file name, and contentBasesNoDir by
+	// file name for a write whose directory isn't known.
+	contentWrites     []WriteTarget
+	contentPaths      map[string]bool
+	contentBases      map[string]bool
+	contentBasesNoDir map[string]bool
+	refs              []RefTarget
+	steps             int
+	tripped           bool
+	scripts           map[string]bool
+	relWF             map[string]bool
+	prot              map[string]bool
+	ro                map[string]bool
 	// ifsSet records that the line may assign IFS somewhere. bash splits an
 	// unquoted expansion at IFS characters, so under a changed IFS
 	// `X=gh_pr_merge_12; $X` runs gh pr merge 12. Classify then walks the
@@ -679,7 +690,7 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 			if r.Word != nil {
 				v, info := c.wordValue(r.Word, sc)
 				if info.literal && v != "" {
-					c.writes = append(c.writes, WriteTarget{Path: v, Dir: sc.dirOrEmpty(), Via: pickVia(via, info.via)})
+					c.addContentWrite(v, sc, pickVia(via, info.via))
 				}
 			}
 			if r.Op == syntax.RdrInOut && stdinFd {
@@ -704,7 +715,7 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 			if r.Word != nil {
 				v, info := c.wordValue(r.Word, sc)
 				if info.literal && v != "" && v != "-" && !isDigits(v) {
-					c.writes = append(c.writes, WriteTarget{Path: v, Dir: sc.dirOrEmpty(), Via: pickVia(via, info.via)})
+					c.addContentWrite(v, sc, pickVia(via, info.via))
 				}
 			}
 		case syntax.Hdoc, syntax.DashHdoc:
@@ -1518,6 +1529,42 @@ func keyedArray(a *syntax.ArrayExpr) bool {
 	return false
 }
 
+// zshOptionKeys reports a plain list assigned to zsh's options hash that
+// may set an option: a key (an element in an even position) that is a zsh
+// option name, or that isn't a plain literal word, so it may expand to
+// one. A list such as options=(--verbose -x), the argument list a script
+// means, sets none: zsh refuses each key and changes nothing.
+func zshOptionKeys(a *syntax.ArrayExpr) bool {
+	for i, e := range a.Elems {
+		if i%2 != 0 {
+			continue
+		}
+		if e.Value == nil {
+			return true
+		}
+		k := e.Value.Lit()
+		if k == "" || strings.ContainsAny(k, "*?[]{}~^#<>()|\\") || strings.HasPrefix(k, "=") {
+			return true
+		}
+		if zshOptionName(k) {
+			return true
+		}
+	}
+	return false
+}
+
+// zshOptionName reads a key the way zsh's options hash does (case and
+// underscores ignored, a leading no inverting it) and reports an option
+// name.
+func zshOptionName(k string) bool {
+	n := strings.ToLower(strings.ReplaceAll(k, "_", ""))
+	if zshOptions[n] {
+		return true
+	}
+	rest, ok := strings.CutPrefix(n, "no")
+	return ok && zshOptions[rest]
+}
+
 // assign records a literal assignment, or forgets a non-literal one, and
 // reads the value of a variable a program runs as a command.
 func (c *classifier) assign(a *syntax.Assign, sc *scope, depth int, via string) {
@@ -1529,8 +1576,10 @@ func (c *classifier) assign(a *syntax.Assign, sc *scope, depth int, via string) 
 	// command name through one of zsh's names, and so can a plain list to
 	// one of the hashes that holds text (aliases=(cat gh) sets the key cat
 	// to gh). A plain list to commands (commands=(lint test)) is taken as
-	// the ordinary array a script means. Any write can through bash's.
-	listKeys := a.Array != nil && zshPairedHashes[name]
+	// the ordinary array a script means, and so is a list to options whose
+	// keys are all known not to be option names (zshOptionKeys). Any
+	// write can through bash's.
+	listKeys := a.Array != nil && zshPairedHashes[name] && (name != "options" || zshOptionKeys(a.Array))
 	if c.lookupName(name, a.Index != nil || keyedArray(a.Array) || c.declAssoc || listKeys) {
 		taintLookup(sc)
 	}

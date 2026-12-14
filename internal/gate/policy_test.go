@@ -227,6 +227,30 @@ func TestMatchCommand(t *testing.T) {
 	}
 }
 
+// TestCommandRuleThroughXargs: a program xargs launches is reported with a
+// run-time word for the arguments it reads, and a rule naming the program
+// matches it.
+func TestCommandRuleThroughXargs(t *testing.T) {
+	r, ok := ParseCommandRule("niwa")
+	if !ok {
+		t.Fatal("ParseCommandRule(niwa) failed")
+	}
+	p := Policy{}
+	p.Commands.Deny = []CommandRule{r}
+	for _, line := range []string{`ls | xargs niwa`, `: | xargs -r niwa`, `xargs niwa < f`} {
+		res := shellops.Classify(line, shellops.Options{Cwd: "/w"})
+		matched := false
+		for _, c := range res.Commands {
+			if m, ok := p.CommandRule(c.Argv); ok && m.Rule == "niwa" {
+				matched = true
+			}
+		}
+		if !matched {
+			t.Errorf("%s: no command matched the niwa rule; commands %q", line, res.Commands)
+		}
+	}
+}
+
 // TestExempt covers the exemption predicate's every condition.
 func TestExempt(t *testing.T) {
 	p := Floor()

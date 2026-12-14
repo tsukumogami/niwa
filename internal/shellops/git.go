@@ -233,7 +233,7 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 		c.unresolved(ReasonGitSubcommand, gitKinds, argvW, dsc, via)
 		return
 	}
-	if gitHelp(name, args) {
+	if gitHelp(args) {
 		return
 	}
 	switch name {
@@ -263,6 +263,8 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 		if len(args) > 1 && args[0].val == "run" {
 			c.dispatch(args[1:], nil, dsc, depth, ViaExecSlot, nil)
 		}
+	case "for-each-repo":
+		c.gitForEachRepo(rest[:i], args, argvW, dsc, depth)
 	case "filter-branch":
 		for j := 0; j < len(args); j++ {
 			v := args[j].val
@@ -314,6 +316,55 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 	}
 }
 
+// gitForEachRepo reads git for-each-repo, which runs `git <arguments>` in
+// each repository a configuration key lists. The words after its own
+// options are read as that git command, with the global options given
+// before for-each-repo (they reach every run, -c through the environment)
+// but -C, in a directory the walker doesn't know.
+func (c *classifier) gitForEachRepo(globals, args []arg, argvW []string, dsc *scope, depth int) {
+	j := 0
+options:
+	for ; j < len(args); j++ {
+		a := args[j]
+		v := a.val
+		switch {
+		case !a.literal:
+			if strings.HasPrefix(v, "-") || strings.HasPrefix(v, NonLiteral) {
+				// It may be an option taking the next word.
+				c.unresolved(ReasonUnmodelled, c.catalog(), argvW, dsc, ViaExecSlot)
+				return
+			}
+			break options
+		case v == "--":
+			j++
+			break options
+		case v == "--keep-going" || v == "--no-keep-going" || strings.HasPrefix(v, "--config="):
+		case v == "--config":
+			j++
+		case strings.HasPrefix(v, "-"):
+			c.unresolved(ReasonUnmodelled, c.catalog(), argvW, dsc, ViaExecSlot)
+			return
+		default:
+			break options
+		}
+	}
+	if j >= len(args) {
+		return
+	}
+	words := []arg{{val: "git", literal: true}}
+	for k := 0; k < len(globals); k++ {
+		if globals[k].literal && globals[k].val == "-C" {
+			k++
+			continue
+		}
+		words = append(words, globals[k])
+	}
+	words = append(words, args[j:]...)
+	rsc := c.child(dsc)
+	rsc.dirKnown = false
+	c.dispatch(words, nil, rsc, depth, ViaExecSlot, nil)
+}
+
 // gitConfig records one configuration key for this git run and reads a key
 // git runs as a command.
 func (c *classifier) gitConfig(inv *gitInvocation, key string, val arg, depth int, argvW []string) {
@@ -339,39 +390,17 @@ func (c *classifier) gitConfig(inv *gitInvocation, key string, val arg, depth in
 
 // gitHelp reports a built-in subcommand asked for its help, which prints
 // it and runs nothing. git turns `git <sub> --help` into `git help <sub>`,
-// and a lone -h prints the usage. Past the first word, parse-options reads
-// --help as help; the walker takes it so only when it comes before any --
-// and the word before it can't be an option taking it as its value (a
-// literal word not shaped like an option, or one with its value attached).
-// bisect run and submodule foreach hand later words to the command they
-// run, so only the first-word form counts for them.
-func gitHelp(name string, args []arg) bool {
+// and a lone -h prints the usage. Only those two forms count. A --help past
+// the first word isn't always help: ls-remote stops reading options at its
+// first operand and runs --upload-pack, legacy git config takes it as a
+// value pattern and writes the key, and bisect run and submodule foreach
+// hand it to the command they run.
+func gitHelp(args []arg) bool {
 	if len(args) == 0 {
 		return false
 	}
 	first := args[0]
-	if first.literal && (first.val == "--help" || len(args) == 1 && first.val == "-h") {
-		return true
-	}
-	if name == "bisect" || name == "submodule" {
-		return false
-	}
-	for j := 1; j < len(args); j++ {
-		a, prev := args[j], args[j-1]
-		if !a.literal {
-			continue
-		}
-		if a.val == "--" {
-			return false
-		}
-		if a.val != "--help" {
-			continue
-		}
-		if prev.literal && (!strings.HasPrefix(prev.val, "-") || strings.HasPrefix(prev.val, "--") && strings.Contains(prev.val, "=")) {
-			return true
-		}
-	}
-	return false
+	return first.literal && (first.val == "--help" || len(args) == 1 && first.val == "-h")
 }
 
 // gitIncludeKey reports include.path and includeIf.<condition>.path, which

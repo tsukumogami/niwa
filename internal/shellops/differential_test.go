@@ -163,6 +163,10 @@ var differentialCases = []string{
 	`git push {--force,} origin feature`,
 	`echo 12 | xargs gh pr merge`,
 	`printf '%s\n' 1 2 | xargs -n1 gh pr view`,
+	// xargs adds as many words as its input holds: two here, and none on
+	// empty input under GNU xargs (the corpus's ls | xargs niwa; BSD xargs
+	// doesn't run its command then, so that case can't be listed here).
+	`printf '%s\n' a b | xargs niwa`,
 	`bash -c 'gh pr merge 12'`,
 	`sh -c "gh issue close 5"`,
 	`eval "gh pr merge 12"`,
@@ -299,9 +303,13 @@ func TestDifferentialCorpus(t *testing.T) {
 }
 
 // foundCommand reports whether the classifier found a command that could be
-// argv: same length, each word equal or matched by a kept glob, the program
-// compared by its base name. An unresolved operation stands for whatever
-// the shell ran, and so does a non-literal word in the found command.
+// argv: the program compared by its base name, then each word equal or
+// matched by a kept glob. An unresolved operation stands for whatever the
+// shell ran. A non-literal word after the program in the found command
+// stands for any number of the shell's words, none included: an unquoted
+// expansion or a glob may give several or none, and the words xargs adds
+// from its input may be none (GNU xargs runs its command once on empty
+// input; BSD xargs doesn't run it).
 func foundCommand(r Result, argv []string) bool {
 	for _, op := range r.Operations {
 		if !op.Resolved() {
@@ -309,29 +317,62 @@ func foundCommand(r Result, argv []string) bool {
 		}
 	}
 	for _, c := range r.Commands {
-		if len(c.Argv) != len(argv) {
+		if len(c.Argv) == 0 || len(argv) == 0 {
 			continue
 		}
-		ok := true
-		for i, w := range argv {
-			if i == 0 {
-				w = filepath.Base(w)
-				if filepath.Base(c.Argv[0]) == w || c.WordCouldBe(0, w) {
-					continue
-				}
-				ok = false
-				break
-			}
-			if !c.WordCouldBe(i, w) && c.Argv[i] != NonLiteral {
-				ok = false
-				break
-			}
+		w := filepath.Base(argv[0])
+		if filepath.Base(c.Argv[0]) != w && !c.WordCouldBe(0, w) {
+			continue
 		}
-		if ok {
+		if wordsCouldBe(c, 1, argv, 1) {
 			return true
 		}
 	}
 	return false
+}
+
+// wordsCouldBe matches c.Argv[i:] against argv[j:] as foundCommand
+// describes.
+func wordsCouldBe(c Command, i int, argv []string, j int) bool {
+	for i < len(c.Argv) {
+		if c.Argv[i] == NonLiteral {
+			for k := j; k <= len(argv); k++ {
+				if wordsCouldBe(c, i+1, argv, k) {
+					return true
+				}
+			}
+			return false
+		}
+		if j >= len(argv) || !c.WordCouldBe(i, argv[j]) {
+			return false
+		}
+		i, j = i+1, j+1
+	}
+	return j == len(argv)
+}
+
+// TestFoundCommandRunTimeWords checks the comparison itself, with no shell:
+// a run-time word stands for any number of words, none included, as GNU
+// xargs gives on empty input; literal words still have to line up.
+func TestFoundCommandRunTimeWords(t *testing.T) {
+	for _, tc := range []struct {
+		line string
+		ran  []string
+		want bool
+	}{
+		{`ls | xargs niwa`, []string{"niwa"}, true},
+		{`ls | xargs niwa`, []string{"niwa", "a", "b"}, true},
+		{`ls | xargs niwa x`, []string{"niwa"}, false},
+		{`ls | xargs niwa x`, []string{"niwa", "x"}, true},
+		{`ls | xargs niwa x`, []string{"niwa", "y", "x"}, false},
+		{`niwa $a x`, []string{"niwa", "x"}, true},
+		{`niwa $a x`, []string{"niwa", "p", "q", "x"}, true},
+		{`niwa $a x`, []string{"niwa", "p", "y"}, false},
+	} {
+		if got := foundCommand(Classify(tc.line, testOpts()), tc.ran); got != tc.want {
+			t.Errorf("foundCommand(%q, %q) = %v, want %v", tc.line, tc.ran, got, tc.want)
+		}
+	}
 }
 
 func commandArgvs(r Result) [][]string {

@@ -62,7 +62,11 @@ var modelledBuiltins = opts(
 	"pushln", "echotc", "echoti", "ttyctl",
 )
 
-// unmodelledBuiltins are unresolved with the whole catalog wherever they run.
+// unmodelledBuiltins are unresolved with the whole catalog wherever they
+// run, on any use: the option that runs or loads code can't be ruled out
+// cheaply, so none of their forms is read as harmless. It isn't the full
+// list of unresolved builtins: setopt, unsetopt, emulate, enable and shopt
+// are in modelledBuiltins and unresolved through their own dispatch case.
 var unmodelledBuiltins = opts(
 	// Run text: fc -e and r re-run history, sched runs a command later,
 	// bind -x and bindkey -s bind text to keys, complete, compgen and
@@ -70,8 +74,8 @@ var unmodelledBuiltins = opts(
 	"fc", "r", "sched", "bind", "bindkey", "complete", "compgen", "compopt", "compctl", "zstyle",
 	// Load or define code: autoload reads a function's body from fpath,
 	// zmodload loads modules (zpty, zsystem, files, ...), zcompile writes
-	// the .zwc files autoload prefers, functions -M/-c define functions,
-	// zle -N binds widgets.
+	// the .zwc files autoload prefers, functions defines functions (-M,
+	// -c) and zle binds widgets (-N); any use of either is unresolved.
 	"autoload", "zmodload", "zcompile", "functions", "zle",
 	// Rebind names: disable turns off builtins, reserved words and
 	// aliases, so a name the walker reads as a builtin runs a program.
@@ -170,26 +174,77 @@ func setSafeName(name string) bool {
 
 // specialVars are shell-special variables (and the ones git and gh read as
 // a place to find code) the walker doesn't model: assigning one is
-// unresolved with the whole catalog. IFS, PS4, the exec and
-// startup-directory variables and the GIT_CONFIG_* pairs are modelled
+// unresolved with the whole catalog. IFS, PS4, CDPATH and cdpath, the exec
+// and startup-directory variables and the GIT_CONFIG_* pairs are modelled
 // where they are assigned (assign, execVar); BASH_*, ZSH_*, HIST*, dis_*
-// and *_functions are matched by unmodelledVar.
+// and zsh's hook arrays (zshHookArrays) are matched by unmodelledVar.
+//
+// Left out on purpose: MAILPATH, mailpath, watch, WATCH, WATCHFMT and
+// histchars are read only by an interactive shell (before a prompt, or for
+// history expansion), which a command line doesn't start, as the prompt
+// variables are; zsh's modules and parameters are read-only, so assigning
+// one fails and runs nothing, and in bash they are ordinary names.
 var specialVars = opts(
-	// bash: options a child shell reads from its environment, command
-	// lookup, and mail messages expanded like a prompt.
-	"BASHOPTS", "SHELLOPTS", "POSIXLY_CORRECT", "EXECIGNORE", "MAILPATH", "histchars",
+	// bash: options a child shell reads from its environment and command
+	// lookup.
+	"BASHOPTS", "SHELLOPTS", "POSIXLY_CORRECT", "EXECIGNORE",
 	// zsh: where autoload and zmodload find code, the commands run for a
-	// redirection with no command word, mail and watch reports, and the
-	// writable zsh/parameter and zsh/mapfile arrays (named directories,
-	// the directory stack, file contents).
-	"fpath", "FPATH", "module_path", "MODULE_PATH", "NULLCMD", "READNULLCMD", "mailpath", "watch",
-	"WATCH", "WATCHFMT", "parameters", "modules", "nameddirs", "dirstack", "mapfile",
+	// redirection with no command word, and the writable zsh/parameter and
+	// zsh/mapfile arrays (named directories, the directory stack, file
+	// contents).
+	"fpath", "FPATH", "module_path", "MODULE_PATH", "NULLCMD", "READNULLCMD", "nameddirs", "dirstack",
+	"mapfile",
 	// git and gh: where git finds its subcommands and the hooks a new
 	// repository gets, configuration files the walker can't read, the
 	// transports git allows (ext:: runs a command), and gh's configuration
 	// (aliases, pager, editor).
 	"GIT_EXEC_PATH", "GIT_TEMPLATE_DIR", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG",
 	"GIT_ALLOW_PROTOCOL", "GH_CONFIG_DIR",
+)
+
+// zshHookArrays are zsh's hook function arrays: each names functions the
+// shell calls at its hook point (a directory change, before a command, on
+// exit, ...). Another name ending in _functions is ordinary.
+var zshHookArrays = opts(
+	"chpwd_functions", "periodic_functions", "precmd_functions", "preexec_functions",
+	"zshaddhistory_functions", "zshexit_functions",
+)
+
+// zshOptions are zsh 5.9's option names, lower case without underscores:
+// ${(k)options} under zsh -f, which lists the alias names (dotglob,
+// hashall, ...) too.
+var zshOptions = opts(
+	"aliases", "aliasfuncdef", "allexport", "alwayslastprompt", "alwaystoend", "appendcreate",
+	"appendhistory", "autocd", "autocontinue", "autolist", "automenu", "autonamedirs", "autoparamkeys",
+	"autoparamslash", "autopushd", "autoremoveslash", "autoresume", "badpattern", "banghist",
+	"bareglobqual", "bashautolist", "bashrematch", "beep", "bgnice", "braceccl", "braceexpand",
+	"bsdecho", "caseglob", "casematch", "casepaths", "cbases", "cdablevars", "cdsilent", "chasedots",
+	"chaselinks", "checkjobs", "checkrunningjobs", "clobber", "clobberempty", "combiningchars",
+	"completealiases", "completeinword", "continueonerror", "correct", "correctall", "cprecedences",
+	"cshjunkiehistory", "cshjunkieloops", "cshjunkiequotes", "cshnullcmd", "cshnullglob",
+	"debugbeforecmd", "dotglob", "dvorak", "emacs", "equals", "errexit", "errreturn", "evallineno",
+	"exec", "extendedglob", "extendedhistory", "flowcontrol", "forcefloat", "functionargzero", "glob",
+	"globalexport", "globalrcs", "globassign", "globcomplete", "globdots", "globstarshort", "globsubst",
+	"hashall", "hashcmds", "hashdirs", "hashexecutablesonly", "hashlistall", "histallowclobber",
+	"histappend", "histbeep", "histexpand", "histexpiredupsfirst", "histfcntllock", "histfindnodups",
+	"histignorealldups", "histignoredups", "histignorespace", "histlexwords", "histnofunctions",
+	"histnostore", "histreduceblanks", "histsavebycopy", "histsavenodups", "histsubstpattern",
+	"histverify", "hup", "ignorebraces", "ignoreclosebraces", "ignoreeof", "incappendhistory",
+	"incappendhistorytime", "interactive", "interactivecomments", "ksharrays", "kshautoload", "kshglob",
+	"kshoptionprint", "kshtypeset", "kshzerosubscript", "listambiguous", "listbeep", "listpacked",
+	"listrowsfirst", "listtypes", "localloops", "localoptions", "localpatterns", "localtraps", "log",
+	"login", "longlistjobs", "magicequalsubst", "mailwarn", "mailwarning", "markdirs", "menucomplete",
+	"monitor", "multibyte", "multifuncdef", "multios", "nomatch", "notify", "nullglob",
+	"numericglobsort", "octalzeroes", "onecmd", "overstrike", "pathdirs", "pathscript", "physical",
+	"pipefail", "posixaliases", "posixargzero", "posixbuiltins", "posixcd", "posixidentifiers",
+	"posixjobs", "posixstrings", "posixtraps", "printeightbit", "printexitvalue", "privileged",
+	"promptbang", "promptcr", "promptpercent", "promptsp", "promptsubst", "promptvars",
+	"pushdignoredups", "pushdminus", "pushdsilent", "pushdtohome", "rcexpandparam", "rcquotes", "rcs",
+	"recexact", "rematchpcre", "restricted", "rmstarsilent", "rmstarwait", "sharehistory",
+	"shfileexpansion", "shglob", "shinstdin", "shnullcmd", "shoptionletters", "shortloops",
+	"shortrepeat", "shwordsplit", "singlecommand", "singlelinezle", "sourcetrace", "stdin",
+	"sunkeyboardhack", "trackall", "transientrprompt", "trapsasync", "typesetsilent", "typesettounset",
+	"unset", "verbose", "vi", "warncreateglobal", "warnnestedvar", "xtrace", "zle",
 )
 
 // zshPairedHashes are zsh's lookup hashes whose values are text the shell
@@ -222,12 +277,13 @@ func unmodelledVar(name string) bool {
 	case modelledVar(name), bashLookupArrays[name], zshLookupArrays[name]:
 		// The lookup arrays are read by lookupName: a write that can
 		// rebind a command name taints lookup, and a plain list assigned
-		// to zsh's commands or functions is an ordinary array.
+		// to zsh's commands is an ordinary array (one assigned to the
+		// other paired hashes sets keys: see zshPairedHashes).
 		return false
-	case specialVars[name]:
+	case specialVars[name], zshHookArrays[name]:
 		return true
 	case strings.HasPrefix(name, "BASH_"), strings.HasPrefix(name, "ZSH_"), strings.HasPrefix(name, "HIST"),
-		strings.HasPrefix(name, "dis_"), strings.HasSuffix(name, "_functions"):
+		strings.HasPrefix(name, "dis_"):
 		return true
 	}
 	// The prompt variables other than PS4 (PS1, PROMPT, RPROMPT, SPROMPT,

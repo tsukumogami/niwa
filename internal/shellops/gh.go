@@ -38,6 +38,8 @@ type ghReading struct {
 	pos []arg
 	// value flags seen, by name, with their values, for the api reader.
 	flags []ghFlag
+	// allLiteral: every one of gh's words is known before the line runs.
+	allLiteral bool
 }
 
 type ghFlag struct {
@@ -157,13 +159,24 @@ func ghLeadingFlagsKnown(rest []arg) bool {
 
 // help reports a reading that holds gh's help flag as a flag of its own:
 // not after --, not the value of the option before it, and not --help=x.
+// pflag keeps a flag's last value, so a later --help=false or -h=false
+// turns it off again. A word only known at run time (an expansion, or the
+// words xargs adds) could be such a flag, or could be an option that takes
+// the --help after it as its value, so a reading with one gets no help.
 func (r ghReading) help() bool {
+	if !r.allLiteral {
+		return false
+	}
+	help := false
 	for _, f := range r.flags {
-		if (f.name == "--help" || f.name == "-h") && !f.has {
-			return true
+		switch {
+		case f.name == "--help" || f.name == "-h":
+			help = !f.has
+		case strings.HasPrefix(f.name, "-h="):
+			help = false
 		}
 	}
-	return false
+	return help
 }
 
 func (r ghReading) flag(names ...string) (ghFlag, bool) {
@@ -234,7 +247,15 @@ func (c *classifier) gh(rest []arg, argvW []string, sc *scope, depth int, via st
 	if !ok {
 		c.unresolved(ReasonLimit, ghKinds, argvW, sc, via)
 	}
+	allLiteral := true
+	for _, a := range rest {
+		if !a.literal {
+			allLiteral = false
+			break
+		}
+	}
 	for _, r := range readings {
+		r.allLiteral = allLiteral
 		c.ghReading(r, argvW, sc, depth, via)
 	}
 }
@@ -255,7 +276,7 @@ func (c *classifier) ghReading(r ghReading, argvW []string, sc *scope, depth int
 		return
 	}
 	group := g.val
-	if r.help() && (group == "api" || group == "alias" || ghUngated[group] || ghGated[group] != nil) {
+	if r.help() && (ghUngated[group] || ghGated[group] != nil) {
 		// A built-in command asked for its help prints it and runs
 		// nothing. An extension gets --help as one of its own words.
 		return

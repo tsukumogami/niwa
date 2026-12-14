@@ -243,7 +243,9 @@ const (
 	// gigabytes. MaxExpansion caps the bytes the walk builds over one
 	// Classify call, remote and probed text included: resolved references,
 	// input text copied into a word (literals, quoted strings, extended
-	// glob patterns, here-document bodies) and brace alternatives. Without
+	// glob patterns, here-document bodies), brace alternatives, the
+	// directory strings cd and git -C build, and the paths cleaned to
+	// record and look up the files the line wrote. Without
 	// it many references to a value just under MaxValue, or nested loops
 	// that walk a long literal again and again, can do the same. Past
 	// either the walk stops and the line is unresolved with ReasonLimit.

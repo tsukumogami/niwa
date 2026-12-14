@@ -39,9 +39,25 @@ var defaultRows = []tcase{
 	{name: "set -o posix", cmd: `set -o posix; true`, want: all},
 	{name: "set -A", cmd: `set -A functions x`, want: all},
 	{name: "jobs -x", cmd: `jobs -x gh pr merge 1`, want: "pr-merge"},
+	{name: "jobs -x in a cluster", cmd: `jobs -xl gh pr merge 1`, want: "pr-merge"},
+	{name: "jobs -x then --", cmd: `jobs -x -- gh pr merge 1`, want: "pr-merge"},
+	{name: "jobs -x after another option", cmd: `jobs -l -x gh pr merge 1`, want: "pr-merge"},
+	// git for-each-repo runs git with the words after its options in each
+	// repository a key lists, under the -c given before it.
+	{name: "git for-each-repo", cmd: `git -c r.x=. for-each-repo --config=r.x push --force`, want: "force-push"},
+	{name: "git for-each-repo --config value", cmd: `git for-each-repo --config r.x -- push --force`, want: "force-push"},
+	{name: "git for-each-repo unknown option", cmd: `git for-each-repo --zz push --force`, want: all},
+	{name: "git for-each-repo -c alias", cmd: `git -c alias.m='!gh pr merge 1' for-each-repo --config=r.x m`, want: "pr-merge"},
 
 	// Shell-special variables the classifier doesn't model.
 	{name: "precmd_functions", cmd: `precmd_functions=(merge_it)`, want: all},
+	{name: "preexec_functions", cmd: `preexec_functions+=(merge_it)`, want: all},
+	{name: "zshaddhistory_functions", cmd: `zshaddhistory_functions=(merge_it)`, want: all},
+	{name: "zshexit_functions", cmd: `zshexit_functions=(merge_it)`, want: all},
+	{name: "options with an option-name key", cmd: `options=(aliases on); cat x`, want: all},
+	{name: "options with an inverted option-name key", cmd: `options=(NO_ALIASES off); cat x`, want: all},
+	{name: "options with a run-time key", cmd: `options=($k on); cat x`, want: all},
+	{name: "options with a glob key", cmd: `options=(alias* on); cat x`, want: all},
 	{name: "chpwd_functions append", cmd: `chpwd_functions+=(merge_it); cd /tmp`, want: all},
 	{name: "periodic_functions element", cmd: `periodic_functions[1]=merge_it`, want: all},
 	{name: "BASH_COMPAT", cmd: `BASH_COMPAT=50 bash -c true`, want: all},
@@ -65,7 +81,6 @@ var defaultRows = []tcase{
 	{name: "GIT_ALLOW_PROTOCOL", cmd: `GIT_ALLOW_PROTOCOL=ext git fetch`, want: all},
 	{name: "env HISTFILE", cmd: `env HISTFILE=/tmp/x bash`, want: all},
 	{name: "zsh mapfile", cmd: `mapfile[x]=y`, want: all},
-	{name: "zsh parameters", cmd: `parameters[x]=y`, want: all},
 	{name: "POSIXLY_CORRECT", cmd: `POSIXLY_CORRECT=1 bash -c true`, want: all},
 	{name: "SHELLOPTS", cmd: `SHELLOPTS=posix bash -c true`, want: all},
 	{name: "BASHOPTS", cmd: `BASHOPTS=expand_aliases bash -c true`, want: all},
@@ -113,6 +128,27 @@ var defaultRows = []tcase{
 	{name: "zsh (e) flag letters", cmd: `echo ${(r:$(gh pr merge 1):)x}`, want: all},
 }
 
+// TestBuiltinPartition: every bash and zsh builtin is in exactly one of
+// modelledBuiltins and unmodelledBuiltins, and those two hold nothing else.
+func TestBuiltinPartition(t *testing.T) {
+	all := map[string]bool{}
+	for _, list := range [][]string{bashBuiltins, zshBuiltins} {
+		for _, b := range list {
+			all[b] = true
+			if modelledBuiltins[b] == unmodelledBuiltins[b] {
+				t.Errorf("builtin %q: modelled %v, unmodelled %v, want exactly one", b, modelledBuiltins[b], unmodelledBuiltins[b])
+			}
+		}
+	}
+	for _, set := range []map[string]bool{modelledBuiltins, unmodelledBuiltins} {
+		for b := range set {
+			if !all[b] {
+				t.Errorf("%q is in a builtin set but neither shell's list", b)
+			}
+		}
+	}
+}
+
 func TestDefaultUnresolved(t *testing.T) {
 	runCases(t, defaultRows)
 }
@@ -157,6 +193,23 @@ var knownLimitClasses = []tcase{
 	{name: "written then bash", cmd: `printf 'gh pr merge 1' > s; bash s`, want: all},
 	{name: "written then sh", cmd: `echo 'gh pr merge 1' >> s && sh ./s`, want: all},
 	{name: "written then run", cmd: `printf 'gh pr merge 1' > s; chmod +x s; ./s`, want: all},
+	// A copy, move or link of a file the line wrote holds the line's text.
+	{name: "written, copied, then bash", cmd: `printf x > a; cp a b; bash b`, want: all},
+	{name: "written, moved, then run", cmd: `printf 'gh pr merge 1' > a; mv a b; chmod +x b; ./b`, want: all},
+	{name: "written, linked, then sourced", cmd: `printf 'gh pr merge 1' > a; ln -s a b; . ./b`, want: all},
+	{name: "written, installed, then run", cmd: `printf 'gh pr merge 1' > a; install -m 755 a bin/b; ./bin/b`, want: all},
+	{name: "written, copied into a directory", cmd: `printf 'gh pr merge 1' > a; cp a d/; bash d/a`, want: all},
+	{name: "written, copied with -t", cmd: `printf 'gh pr merge 1' > a; cp -t d a; bash d/a`, want: all},
+	{name: "written, copied with -T", cmd: `printf 'gh pr merge 1' > a; cp -T a b; bash b`, want: all},
+	{name: "written, copied from a run-time name", cmd: `printf 'gh pr merge 1' > a; cp "$f" b; bash b`, want: all},
+	{name: "written through tee", cmd: `echo 'gh pr merge 1' | tee s; sh s`, want: all},
+	{name: "written through dd", cmd: `echo 'gh pr merge 1' | dd of=s; sh s`, want: all},
+	{name: "written through sed -i", cmd: `sed -i 's/^/gh pr merge 1;/' s; bash s`, want: all},
+	{name: "written through perl -i", cmd: `perl -pi -e 's/^/gh pr merge 1;/' s; bash s`, want: all},
+	{name: "copied from standard input", cmd: `echo 'gh pr merge 1' | cp /dev/stdin s; bash s`, want: all},
+	{name: "copied from a process substitution", cmd: `cp <(echo 'gh pr merge 1') s; bash s`, want: all},
+	{name: "written with &>", cmd: `echo 'gh pr merge 1' &> s; bash s`, want: all},
+	{name: "written with >|", cmd: `echo 'gh pr merge 1' >| s; bash s`, want: all},
 	{name: "zsh global alias", cmd: `alias -g X='pr merge 1'; gh X`, want: all},
 	{name: "zsh suffix alias", cmd: `alias -s txt='gh pr merge 1 <'; ./a.txt`, want: all},
 	// Arithmetic on a program's output and package runners are out of
@@ -170,8 +223,10 @@ func TestKnownLimitClasses(t *testing.T) {
 }
 
 // helpRows are gh and git commands asked for their help: the built-in
-// subcommand prints it and runs nothing. A --help that may be another
-// option's value, sits after --, or carries =value stays strict.
+// subcommand prints it and runs nothing. A gh --help that may be another
+// option's value, sits after --, carries =value, is turned off by a later
+// --help=, or shares the line with a run-time word stays strict, and so
+// does a git --help anywhere but straight after the subcommand.
 var helpRows = []tcase{
 	{name: "gh help flag", cmd: `gh pr merge --help`, want: ""},
 	{name: "gh help flag after the number", cmd: `gh pr merge 1 --help`, want: ""},
@@ -180,10 +235,23 @@ var helpRows = []tcase{
 	{name: "gh release help", cmd: `gh release create v1 --help`, want: ""},
 	{name: "gh api help", cmd: `gh api -X DELETE repos/o/r --help`, want: ""},
 	{name: "git push help", cmd: `git push --help`, want: ""},
-	{name: "git push help after the remote", cmd: `git push origin main --help`, want: ""},
 	{name: "git push short help alone", cmd: `git push -h`, want: ""},
-	{name: "git rebase help", cmd: `git rebase -x 'gh pr merge 1' --help`, want: ""},
 	// Strict side.
+	// pflag keeps a flag's last value, and a run-time word can be an
+	// option that takes the --help after it as its value.
+	{name: "gh help turned off again", cmd: `gh pr merge 1 --help --help=false`, want: "pr-merge"},
+	{name: "gh short help turned off again", cmd: `gh pr merge 1 -h -h=false`, want: "pr-merge"},
+	{name: "gh help after an option from a variable", cmd: `X=--subject; gh pr merge "$X" --help 1`, want: "pr-merge"},
+	{name: "gh help after a run-time word", cmd: `X=$(cat f); gh pr merge $X --help 1`, want: "pr-merge"},
+	{name: "gh help with words xargs adds", cmd: `echo --help=false | xargs gh pr merge 1 --help`, want: "pr-merge"},
+	// git reads a --help past the first word as help only in some
+	// subcommands: ls-remote stops options at its first operand, legacy
+	// git config takes it as a value pattern. Only the first-word form
+	// and a lone -h count.
+	{name: "git ls-remote help after an operand", cmd: `git ls-remote --upload-pack='gh pr merge 1;:' . --help`, want: "pr-merge"},
+	{name: "git config help as a value pattern", cmd: `git config core.pager 'gh pr merge 1' --help`, want: "pr-merge"},
+	{name: "git push help after the remote", cmd: `git push origin main --help`, want: "protected-push"},
+	{name: "git rebase help", cmd: `git rebase -x 'gh pr merge 1' --help`, want: "pr-merge"},
 	{name: "gh help after --", cmd: `gh pr merge 1 -- --help`, want: "pr-merge"},
 	{name: "gh help with a value", cmd: `gh pr merge --help=x 1`, want: "pr-merge"},
 	{name: "gh help as a value", cmd: `gh pr merge 1 --body --help`, want: "pr-merge"},
@@ -224,6 +292,15 @@ var knownLimitControls = []tcase{
 	{name: "ssh -o BatchMode", cmd: `ssh -o BatchMode=yes host uptime`, want: ""},
 	{name: "written elsewhere, other script run", cmd: `go test ./... > log.txt; bash ./scripts/lint.sh`, want: ""},
 	{name: "zsh plain alias", cmd: `alias ll='ls -l'; ll`, want: ""},
+	// chmod, chown, rm, mv and ln touch a file without giving it content,
+	// and a cp from a file the line didn't write copies content that was
+	// already there: the file run afterwards holds nothing the line made.
+	{name: "chmod then run", cmd: `chmod +x ./scripts/build.sh && ./scripts/build.sh`, want: ""},
+	{name: "cp from an existing file then source", cmd: `cp .env.example .env && source .env`, want: ""},
+	{name: "chown then bash", cmd: `chown me s && bash s`, want: ""},
+	{name: "mv an existing file then run", cmd: `mv build.sh.in build.sh && ./build.sh`, want: ""},
+	{name: "ln an existing file then run", cmd: `ln -sf ../tools/run.sh run.sh && ./run.sh`, want: ""},
+	{name: "install an existing file then run", cmd: `install -m 755 tool.sh bin/tool && ./bin/tool`, want: ""},
 }
 
 func TestKnownLimitControls(t *testing.T) {
@@ -262,6 +339,21 @@ var defaultControls = []tcase{
 	{name: "podman --remote", cmd: `podman --remote ps`, want: ""},
 	{name: "gh --repo before the group", cmd: `gh --repo o/r pr view 1`, want: ""},
 	{name: "ssh -- before the host", cmd: `ssh -v -- h uptime`, want: ""},
+	// zsh's modules is read-only (assigning it fails and runs nothing) and
+	// an ordinary name in bash; the mail, watch and history variables are
+	// read only by an interactive shell.
+	{name: "modules as a loop list", cmd: `modules="api web"; for m in $modules; do (cd $m && go test ./...); done`, want: ""},
+	{name: "MAILPATH", cmd: `MAILPATH='/tmp/m?$(gh pr merge 1)'`, want: ""},
+	{name: "zsh watch", cmd: `watch=(all); WATCHFMT='%n'`, want: ""},
+	{name: "histchars", cmd: `histchars='@^#'`, want: ""},
+	// Only zsh's fixed hook arrays are special; another *_functions name
+	// is ordinary.
+	{name: "test_functions", cmd: `test_functions=$(grep -c x f)`, want: ""},
+	// zsh's options hash takes option names as keys: a list whose keys
+	// aren't option names is an ordinary array.
+	{name: "options as an argument list", cmd: `options=(--verbose -x); cmd "${options[@]}"`, want: ""},
+	{name: "jobs -l", cmd: `jobs -l %1`, want: ""},
+	{name: "git for-each-repo maintenance", cmd: `git for-each-repo --config=maintenance.repo maintenance run`, want: ""},
 }
 
 func TestDefaultControls(t *testing.T) {

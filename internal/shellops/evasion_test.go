@@ -74,7 +74,8 @@ func TestResolvedValueSizeCap(t *testing.T) {
 		{"scope copies per command substitution, full size", scopeCopyInput(20000, 28000, cmdSubsts)},
 		{"nested subshells keep their copies, full size", scopeCopyInput(25000, 28000, nestedSubshells)},
 		// Each cd or git -C joins onto the directory before it, so the
-		// directory string grows with every step.
+		// directory string grows with every step: this test covers that
+		// directory-string growth as well as resolved values.
 		{"cd chain, 80 KB", strings.Repeat("cd d; ", 80<<10/6) + "git push origin main"},
 		{"git -C chain, 80 KB", "git" + strings.Repeat(" -C d", 80<<10/5) + " push origin main"},
 	}
@@ -137,6 +138,17 @@ func nameSlotsInput(builtin string, count int) string {
 	return b.String() + "; echo $((a0))"
 }
 
+// writesThenRunsInput writes count files with :>aN, then runs ./b runs
+// times: every run asks whether the line wrote the file it runs.
+func writesThenRunsInput(count, runs int) string {
+	var b strings.Builder
+	for i := 0; i < count; i++ {
+		fmt.Fprintf(&b, ":>a%d;", i)
+	}
+	b.WriteString(strings.Repeat("./b;", runs))
+	return b.String() + "true"
+}
+
 // TestWordListsStayLinear covers a command whose words the walker reads
 // more than once: many unknown container options and many name operands
 // must classify in time and memory near linear in the words, under any
@@ -161,6 +173,13 @@ func TestWordListsStayLinear(t *testing.T) {
 		{"read names", nameSlotsInput("read", 4000)},
 		{"unset names, full size", nameSlotsInput("unset", 35000)},
 		{"read names, full size", nameSlotsInput("read", 35000)},
+		// Each run of a file asks whether the line wrote it. Scanning
+		// every file written before made this the product of the two;
+		// the step budget trips near 7000 statements, so these sizes are
+		// the worst the walk reaches before it stops.
+		{"writes then runs", writesThenRunsInput(2000, 3000)},
+		{"writes then runs, worst size", writesThenRunsInput(6000, 8000)},
+		{"writes then runs, full size", writesThenRunsInput(15000, 30000)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -183,6 +202,21 @@ func TestWordListsStayLinear(t *testing.T) {
 				t.Errorf("Classify(%s) allocated %d MB, want at most 64 MB", tc.name, alloc>>20)
 			}
 		})
+	}
+}
+
+// TestWrittenFileLookupsStayLinear bounds the written-file lookups more
+// tightly than TestWordListsStayLinear's second: scanning every write on
+// every run took most of a second at the worst size the step budget lets
+// the walk reach, where the indexed lookup takes a few milliseconds.
+func TestWrittenFileLookupsStayLinear(t *testing.T) {
+	cmd := writesThenRunsInput(6000, 8000)
+	start := time.Now()
+	r := Classify(cmd, testOpts())
+	elapsed := time.Since(start)
+	t.Logf("%d input bytes, %v, %q", len(cmd), elapsed, summary(r))
+	if elapsed > 250*time.Millisecond {
+		t.Errorf("Classify(6000 writes, 8000 runs) took %v, want under 250ms", elapsed)
 	}
 }
 
