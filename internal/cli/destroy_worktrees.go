@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -50,23 +51,36 @@ func (d *destroyWorktrees) close() {
 	}
 }
 
+// reviewNotWork is the repositories of the instance at instanceDir that
+// niwa's removal checks don't count as the person's work: in a review
+// instance, the pull-request clone at watch.DefaultCloneRelDir, which niwa
+// fetched from someone else's pull request with no remote, so every commit
+// in it reads as unpushed. Any other instance has none, so a repository
+// named pr-clone there is scanned like the rest. niwa destroy's scan and
+// the removal rule niwa watch discard consults both read it, so the two
+// commands a person runs to remove a review can't disagree about it.
+func reviewNotWork(instanceDir string) []string {
+	if workspace.IsReviewInstance(instanceDir) {
+		return []string{watch.DefaultCloneRelDir}
+	}
+	return nil
+}
+
 // destroyScanWalk is the walk an unforced destroy's scan runs before its
 // first git call: the removal walk over the instance and the configuration
 // check on every repository it finds, from env, handed to the scan in its
 // own terms.
 //
-// In a review instance the walk leaves out the pull-request clone at
-// watch.DefaultCloneRelDir: niwa fetched it from someone else's pull request
-// with no remote, so every commit in it reads as unpushed, and none of it is
-// the user's work. A clone the configuration check flagged stays in, so its
-// refusal still stops the destroy.
+// The walk leaves out the repositories reviewNotWork names. A clone the
+// configuration check flagged stays in, so its refusal still stops the
+// destroy.
 func destroyScanWalk(env *removal.Env) workspace.RepositoryWalkFunc {
 	return func(ctx context.Context, instanceDir string) []workspace.WalkedRepository {
 		repos := env.ScanRepositories(ctx, instanceDir)
-		review := workspace.IsReviewInstance(instanceDir)
+		notWork := reviewNotWork(instanceDir)
 		out := make([]workspace.WalkedRepository, 0, len(repos))
 		for _, r := range repos {
-			if review && r.Rel == watch.DefaultCloneRelDir && r.Reason == "" {
+			if r.Reason == "" && slices.Contains(notWork, r.Rel) {
 				continue
 			}
 			out = append(out, workspace.WalkedRepository{Name: r.Rel, WorkTree: r.WorkTree, Reason: r.Reason})

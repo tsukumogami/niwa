@@ -440,6 +440,34 @@ its instance must be one of the workspace's instances, so a hand-edited
 record can't point discard at another directory; a record that fails either
 is kept and reported too.
 
+Before `claude rm` runs, niwa checks the session's job directory the way
+every niwa removal of a Claude Code job does: the jobs directory and the job
+directory must be yours, real directories, and not writable by group or
+others. A Claude Code daemon running under umask 0002 creates job
+directories with mode 775, and the check refuses them. Discard then keeps
+the review, says the refusal is niwa's check, not `claude rm`'s, and after
+its summary lists every session it left stopped (still listed in
+`claude agents`) and one `chmod go-w` command naming each refused directory:
+
+```
+niwa watch: kept staged review for acme/api#12 (handle watch_acme_api_12): niwa's check before claude rm refused it: /home/me/.claude/jobs/<session id> is writable by group or others (mode 775)
+niwa watch: discarded 1 of 2 staged reviews from github
+niwa watch: left stopped, still listed in claude agents: <short id> (acme/api#12)
+niwa watch: niwa removes a Claude Code job directory only when neither it nor the jobs root is writable by group or others, and a Claude Code daemon running under umask 0002 creates them that way. If nobody else has written to them, run chmod go-w /home/me/.claude/jobs/<session id> (not recursive) and run niwa watch discard --source github again
+```
+
+niwa never changes the mode itself: the check exists so niwa never
+recursively removes a directory someone else could have written into, and
+clearing the bits first would hide that the directory was open. You know
+whether anyone else could have written there; once you've cleared the bits,
+the next discard removes the session. `niwa destroy` names the same fix
+when the same check stops it.
+
+Discard's removal rule leaves out the review's `pr-clone/` as
+[`niwa destroy`](#pruning-and-keeping-staged-reviews) does: niwa fetched it from the
+PR with no remote, so its commits would always read as unpushed. Every other
+repository and file in the instance is still checked.
+
 When niwa's removal rule keeps an instance, the session is already gone, so
 the record is still deleted and the review counts as discarded; the line
 says the rule kept its instance, and the instance waits for the normal

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -94,6 +95,9 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 
 	for _, o := range repos {
 		r, res := o.r, o.res
+		if o.ok && notWork(p.NotWork, r) {
+			continue
+		}
 		if o.ok {
 			res = p.Env.readRepo(ctx, o.t, rp, o.rc)
 		}
@@ -126,6 +130,16 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 		s.classes.paths = append(s.classes.paths, res.classes...)
 	}
 	return keeps
+}
+
+// notWork reports whether r is one of the repositories Policy.NotWork names:
+// a plain work tree found in the instance (not a linked or pruned worktree,
+// not one with no work tree) whose label is in names.
+func notWork(names []string, r foundRepo) bool {
+	if r.Linked || r.Prunable || r.WorkTree == "" {
+		return false
+	}
+	return slices.Contains(names, r.Rel)
 }
 
 // checkPrunedIndex reads the index of a worktree whose working tree is gone,

@@ -82,10 +82,17 @@ func TestEvaluateNotWorkStillKeepsACloneTheConfigurationCheckKeeps(t *testing.T)
 }
 
 // TestEvaluateNotWorkStillKeepsABareRepository: a repository with no work
-// tree under the name is judged as before.
+// tree under the name, here a bare one holding a commit no clone URL shows,
+// is judged as before.
 func TestEvaluateNotWorkStillKeepsABareRepository(t *testing.T) {
 	f := checkedOut(t)
-	gitRun(t, f.instance, "init", "-q", "--bare", "--initial-branch=main", "pr-clone")
+	src := t.TempDir()
+	writeFile(t, filepath.Join(src, "pr.txt"), "pr head\n")
+	gitRun(t, src, "init", "-q", "--initial-branch=main")
+	gitRun(t, src, "add", "pr.txt")
+	gitRun(t, src, "commit", "-q", "-m", "pr head")
+	gitRun(t, f.instance, "clone", "-q", "--bare", src, "pr-clone")
+	gitRun(t, filepath.Join(f.instance, "pr-clone"), "remote", "remove", "origin")
 
 	p := f.policy(t)
 	p.NotWork = []string{"pr-clone"}

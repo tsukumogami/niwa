@@ -583,7 +583,7 @@ func TestWatchDiscard_AGroupWritableJobDirectoryNamesTheFix(t *testing.T) {
 			t.Errorf("output lacks %q\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "claude rm refused it") {
+	if strings.Contains(out, "): claude rm refused it") {
 		t.Errorf("the refusal is blamed on claude rm:\n%s", out)
 	}
 	if strings.Contains(out, r1.ShortID+" (acme/widget#1)") {

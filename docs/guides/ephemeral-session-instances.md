@@ -1422,7 +1422,10 @@ Claude Code job: the jobs directory and the copy's job directory must be
 yours, real directories, and not writable by group or others, so niwa never
 recursively removes a directory someone else could have written into. On a
 host whose umask is 002 they are writable by group, and retask leaves the
-copy. That check is niwa's: `claude rm` itself removes such a job, so the
+copy. niwa doesn't change the mode itself; every refusal for group or other
+write names the fix, `chmod go-w` on that one directory (not recursive),
+for you to run once you know nobody else has written there.
+That check is niwa's: `claude rm` itself removes such a job, so the
 `claude stop` and `claude rm` lines the `copy-left` error prints work as
 they are.
 

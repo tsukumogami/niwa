@@ -162,6 +162,7 @@ func runWatchDiscard(cmd *cobra.Command, _ []string) error {
 		removed++
 	}
 	fmt.Fprintf(out, "niwa watch: discarded %d of %d staged reviews from %s\n", removed, len(rows), src.Name)
+	d.report(src.Name)
 	if kept > 0 {
 		return fmt.Errorf("niwa watch discard: %d staged reviews were kept; each is named above with the reason", kept)
 	}
@@ -265,6 +266,13 @@ type discarder struct {
 	src    watch.Source
 	gate   *removalGate
 	onReap *onReapStep
+
+	// leftStopped is each session discard couldn't remove from the agent
+	// view once it was stopped, by short id and review.
+	leftStopped []string
+	// writable is each directory niwa's check refused for group or other
+	// write, in the order met.
+	writable []string
 }
 
 // discard removes one staged review, in order: the instance lock, the
@@ -290,7 +298,9 @@ func (d *discarder) discard(row discardRow) string {
 			return reason
 		}
 	}
-	if teardownStagedRecord(d.out, d.root, row.handle, rec, "discarded by niwa watch discard") {
+	// A person asked for this removal, so the pull-request clone is left
+	// out of the rule as niwa destroy leaves it out.
+	if teardownStagedRecord(d.out, d.root, row.handle, rec, "discarded by niwa watch discard", reviewNotWork(rec.InstancePath)) {
 		reapDiscardedReview(d.onReap, d.root, rec)
 	}
 	if handles, err := watch.ListStagedHandles(d.root); err != nil || slices.Contains(handles, row.handle) {
@@ -327,8 +337,43 @@ func (d *discarder) removeSession(rec watch.StagedRecord) string {
 			return ""
 		}
 	}
-	if out, err := removeClaudeSessionFunc(withRemovalSession(d.ctx, rec.SessionID), rec.ShortID); err != nil {
+	out, err := removeClaudeSessionFunc(withRemovalSession(d.ctx, rec.SessionID), rec.ShortID)
+	if err == nil {
+		return ""
+	}
+	d.leftStopped = append(d.leftStopped, rec.ShortID+" ("+safeText(watch.RequestIdentity(rec))+")")
+	var ve *removal.VetError
+	if !errors.As(err, &ve) {
 		return "claude rm refused it: " + removal.ScrubEvidence(firstLine(out, err), 400)
 	}
-	return ""
+	// niwa's own check refused the job directory before claude rm ran.
+	reason := "niwa's check before claude rm refused it: " + removal.ScrubEvidence(err.Error(), 400)
+	if p := removal.VetWritablePath(err); p != "" {
+		// The fix is named once for every review it applies to, after the
+		// summary.
+		if !slices.Contains(d.writable, p) {
+			d.writable = append(d.writable, p)
+		}
+		return reason
+	}
+	return reason + vetRemedy(err)
+}
+
+// report prints, after discard's summary, the sessions it left stopped and
+// the one command that clears group and other write from every job
+// directory niwa's check refused for it.
+func (d *discarder) report(source string) {
+	if len(d.leftStopped) > 0 {
+		fmt.Fprintf(d.out, "niwa watch: left stopped, still listed in claude agents: %s\n", strings.Join(d.leftStopped, ", "))
+	}
+	if len(d.writable) > 0 {
+		paths := make([]string, len(d.writable))
+		for i, p := range d.writable {
+			paths[i] = removal.StripControls(removal.StripBidi(p))
+		}
+		fmt.Fprintf(d.out, "niwa watch: niwa removes a Claude Code job directory only when neither it nor the jobs root is writable by group or others, "+
+			"and a Claude Code daemon running under umask 0002 creates them that way. "+
+			"If nobody else has written to them, run chmod go-w %s (not recursive) and run niwa watch discard --source %s again\n",
+			strings.Join(paths, " "), source)
+	}
 }
