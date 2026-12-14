@@ -1018,8 +1018,10 @@ func (c *classifier) expansionsKept(text string, at []int, d dialect) bool {
 
 // envSplitHasSyntax reports env -S text that may hold something GNU env's
 // splitter and a shell read differently; the text is joined and
-// classified as shell text, so such text is refused rather than read.
-// env -S isn't a shell:
+// classified as shell text, so such text is refused rather than read. The
+// words env splits are its own argv, options and NAME= settings included,
+// which is why the caller classifies them behind env again. env -S isn't
+// a shell:
 //   - a backslash: env's escapes are \t \n \v \f \r \# \$ \" \_ \c (and
 //     \\ and \'), where \_ splits words outside quotes, \c ends the
 //     string, and the control-character escapes give a byte where a
@@ -1038,7 +1040,8 @@ func (c *classifier) expansionsKept(text string, at []int, d dialect) bool {
 //   - a quote left open at the end, which env refuses.
 //
 // Quotes are tracked only so a # inside them (echo "a #b") isn't taken
-// as a comment.
+// as a comment. The # loop counts only space and tab as word breaks: the
+// other whitespace env splits at is refused before it.
 func envSplitHasSyntax(s string) bool {
 	if strings.ContainsAny(s, "\\;&|<>()`$\n\v\f\r") {
 		return true
@@ -1872,7 +1875,11 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 				c.unresolved(ReasonNonLiteralText, c.catalog(), nil, sc, via)
 				return
 			}
-			c.classifyJoined(text, rest[i+1:], dialectBash, c.child(sc), depth+1, ViaShellText)
+			// The split words are env's own arguments: env parses its
+			// options and NAME= settings again over them and the words
+			// after. command keeps a function named env from taking
+			// the word.
+			c.classifyJoined("command env "+text, rest[i+1:], dialectBash, c.child(sc), depth+1, ViaShellText)
 			return
 		}
 		if base == "flock" && (v == "-c" || v == "--command") {

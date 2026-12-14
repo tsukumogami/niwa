@@ -287,9 +287,9 @@ func Classify(cmd string, opts Options) (res Result) {
 // walk does a single walk into the classifier it's given. Classify calls it
 // for the line, and remote and probe for the text they read in a
 // sub-classifier, so every one gets the IFS second walk and the arithmetic
-// verdict. A sub-call starts from the caller's step and expansion counts,
-// its IFS and git-configuration taint, and its noHelp (parent, nil for
-// Classify; see inherit); the caller takes the counts back with absorb.
+// verdict. A sub-call (parent, nil for Classify; see inherit) starts from
+// the caller's step and expansion counts, its IFS and git-configuration
+// taint, and its noHelp; the caller takes the counts back with absorb.
 func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier {
 	c := newClassifier(opts)
 	if parent != nil {

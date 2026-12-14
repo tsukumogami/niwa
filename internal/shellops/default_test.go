@@ -296,7 +296,30 @@ var helpRows = []tcase{
 	{name: "env -S splitting words at a newline", cmd: "env -S 'gh pr\nmerge 1'", want: all},
 	{name: "env -S splitting words at a vertical tab", cmd: `env -S $'gh\vpr\vmerge\v1'`, want: all},
 	{name: "env -S splitting words at a newline in ANSI-C quotes", cmd: `env -S $'gh\npr merge 1'`, want: all},
-	{name: "env -S starting a comment after a vertical tab", cmd: `env -S $'gh pr merge 1 \v# --help'`, want: all},
+	// The \v refusal is what catches this: env would read the # after it
+	// as a comment and run the merge.
+	{name: "env -S with a vertical tab before a comment", cmd: `env -S $'gh pr merge 1 \v# --help'`, want: all},
+	{name: "env -S splitting words at a form feed", cmd: `env -S $'gh\fpr\fmerge\f1'`, want: all},
+	{name: "env -S splitting words at a carriage return", cmd: `env -S $'gh\rpr\rmerge\r1'`, want: all},
+	// A NUL in a $'...' string: bash drops the rest of that string, and
+	// exec cuts an argument there, where the parser skips it on a second
+	// parse (gh pr merge 1 --help). The bash walk reads the cut text (the
+	// merge); the zsh walk, where the NUL stays in the word, reads it as
+	// a run-time word.
+	{name: "env -S text with a NUL before --help", cmd: `env -S $'gh pr merge 1\0 --help'`, want: "pr-merge " + all},
+	{name: "ssh text with a NUL before --help", cmd: `ssh host $'gh pr merge 1\0 --help'`, want: "?pr-merge"},
+	{name: "git alias with a NUL before --help", cmd: `git -c alias.m=$'!gh pr merge 1\0 --help' m`, want: "pr-merge " + all},
+	// bash runs gh pr merge 1 --help (help); the zsh walk can't tell.
+	{name: "gh with a NUL in its number", cmd: `gh pr merge $'1\0' --help`, want: "pr-merge"},
+	{name: "gh with a NUL in its number under bash", cmd: `bash -c "gh pr merge \$'1\\0' --help"`, want: ""},
+	// env -S words are env's own arguments: it parses options and NAME=
+	// settings in them again.
+	{name: "env -S starting with --", cmd: `env -S '-- sh -c "gh pr merge 1"'`, want: "pr-merge"},
+	{name: "env -S starting with -i", cmd: `env -S '-i bash -c "git push origin HEAD:main"'`, want: "protected-push"},
+	{name: "env -S starting with a setting", cmd: `env -S 'a-b=1 sh -c "git push origin HEAD:main"'`, want: "protected-push"},
+	// A sub-classifier (ssh's) keeps noHelp from the text that swallowed
+	// a run-time word.
+	{name: "ssh in an alias with a comment before a run-time word", cmd: `alias m='ssh h gh pr merge 1 --help #'; m "$V"`, want: "?pr-merge"},
 	{name: "gh help in an alias with a run-time word and a prefix assignment", cmd: `alias m='gh pr merge 1 --help'; X=1 m $V`, want: "pr-merge"},
 	{name: "gh help in an alias with a glob word holding a space", cmd: `alias m='gh pr merge 1 --help'; m 'a b'*`, want: "pr-merge"},
 	{name: "gh help in an alias with a glob word holding quoted braces", cmd: `alias m='gh pr merge 1 --help'; m '{a,b}'*`, want: "pr-merge"},
@@ -460,6 +483,7 @@ var defaultControls = []tcase{
 	{name: "env -S with a quoted #", cmd: `env -S 'echo "a #b"'`, want: ""},
 	{name: "env -S with # inside a word", cmd: `env -S 'echo a#b'`, want: ""},
 	{name: "env -S with a flag word", cmd: `env -S 'deno run --allow-net' main.ts`, want: ""},
+	{name: "env -S with a flag holding =", cmd: `env -S 'node --max-old-space-size=4096' app.js`, want: ""},
 	{name: "ssh single-quoting a local variable for the remote side", cmd: `ssh prod "cd '$APP_DIR' && git pull"`, want: ""},
 	{name: "ssh running bash -c with a local variable", cmd: `ssh h "sudo -u deploy bash -c 'cd $DIR && make'"`, want: ""},
 	{name: "alias with a comment and a run-time word", cmd: `alias ll='ls -la # long'; ll "$d"`, want: ""},
@@ -563,12 +587,20 @@ var ordinaryCommands = []string{
 	`python3 -m pytest`, `node script.js`, `awk '{print $1}' f`,
 }
 
+// ordinaryTradeOffs are ordinary lines the classifier knowingly leaves
+// unresolved, the trade-offs the pull request names: a script the line
+// writes and then runs is read as unknown, whatever it holds.
+var ordinaryTradeOffs = []tcase{
+	{name: "running a script the line wrote", cmd: "cat > /tmp/x.sh <<'EOF'\necho hi\nEOF\nbash /tmp/x.sh", want: all},
+}
+
 func TestOrdinaryCommands(t *testing.T) {
 	for _, cmd := range ordinaryCommands {
 		if got := summary(Classify(cmd, testOpts())); got != "" {
 			t.Errorf("Classify(%q) = %q, want \"\"", cmd, got)
 		}
 	}
+	runCases(t, ordinaryTradeOffs)
 }
 
 // kotoWaitLoop is the wait loop the gate hook's tests (internal/cli) pin as

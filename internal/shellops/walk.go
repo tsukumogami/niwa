@@ -1935,7 +1935,14 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 		case *syntax.SglQuoted:
 			c.grow(0, len(x.Value))
 			if x.Dollar {
-				write(decodeANSIC(x.Value), false)
+				s, nul := decodeANSIC(x.Value)
+				write(s, false)
+				if nul && c.zsh {
+					// zsh keeps the NUL: a builtin sees it, while exec
+					// cuts the argument there, so the word isn't known.
+					info.literal = false
+					write(NonLiteral, false)
+				}
 			} else {
 				write(x.Value, false)
 			}
@@ -2248,8 +2255,12 @@ func unescapeHeredoc(s string) string {
 	return b.String()
 }
 
-// decodeANSIC decodes the body of a $'...' string.
-func decodeANSIC(s string) string {
+// decodeANSIC decodes the body of a $'...' string. It stops at the first
+// NUL an escape makes (\0, \x00, \c@ and the like) and reports it: bash
+// drops the rest of the string there, and no literal word may carry a NUL,
+// which is NonLiteral and which the parser skips when text holding the
+// word is parsed again.
+func decodeANSIC(s string) (out string, nul bool) {
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {
 		if s[i] != '\\' || i+1 >= len(s) {
@@ -2316,7 +2327,11 @@ func decodeANSIC(s string) string {
 			b.WriteByte(s[i])
 		}
 	}
-	return b.String()
+	out = b.String()
+	if k := strings.IndexByte(out, 0); k >= 0 {
+		return out[:k], true
+	}
+	return out, false
 }
 
 func isHex(c byte) bool {
