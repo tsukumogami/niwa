@@ -573,13 +573,24 @@ func (c *classifier) cd(argv []arg, sc *scope) {
 		sc.dirKnown = false
 		return
 	}
-	if strings.HasPrefix(a.val, "/") {
-		sc.dir = path.Clean(a.val)
-	} else if sc.dirKnown && sc.dir != "" {
-		sc.dir = path.Join(sc.dir, a.val)
-	} else {
+	var dir string
+	switch {
+	case strings.HasPrefix(a.val, "/"):
+		dir = path.Clean(a.val)
+	case sc.dirKnown && sc.dir != "":
+		dir = path.Join(sc.dir, a.val)
+	default:
 		sc.dirKnown = false
+		return
 	}
+	// Every step builds a new directory string from the last one, so a
+	// chain of cd d; or git -C d costs the square of its length: the
+	// bytes built count against the expansion budget.
+	if !c.grow(0, len(dir)) {
+		sc.dirKnown = false
+		return
+	}
+	sc.dir = dir
 }
 
 func (c *classifier) defineAliases(argv []arg, sc *scope, depth int, via string) {

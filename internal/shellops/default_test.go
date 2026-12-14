@@ -169,6 +169,42 @@ func TestKnownLimitClasses(t *testing.T) {
 	runCases(t, knownLimitClasses)
 }
 
+// helpRows are gh and git commands asked for their help: the built-in
+// subcommand prints it and runs nothing. A --help that may be another
+// option's value, sits after --, or carries =value stays strict.
+var helpRows = []tcase{
+	{name: "gh help flag", cmd: `gh pr merge --help`, want: ""},
+	{name: "gh help flag after the number", cmd: `gh pr merge 1 --help`, want: ""},
+	{name: "gh short help", cmd: `gh pr merge 1 -h`, want: ""},
+	{name: "gh help before the group", cmd: `gh --help pr merge 1`, want: ""},
+	{name: "gh release help", cmd: `gh release create v1 --help`, want: ""},
+	{name: "gh api help", cmd: `gh api -X DELETE repos/o/r --help`, want: ""},
+	{name: "git push help", cmd: `git push --help`, want: ""},
+	{name: "git push help after the remote", cmd: `git push origin main --help`, want: ""},
+	{name: "git push short help alone", cmd: `git push -h`, want: ""},
+	{name: "git rebase help", cmd: `git rebase -x 'gh pr merge 1' --help`, want: ""},
+	// Strict side.
+	{name: "gh help after --", cmd: `gh pr merge 1 -- --help`, want: "pr-merge"},
+	{name: "gh help with a value", cmd: `gh pr merge --help=x 1`, want: "pr-merge"},
+	{name: "gh help as a value", cmd: `gh pr merge 1 --body --help`, want: "pr-merge"},
+	{name: "gh help as an unknown option's value", cmd: `gh pr merge 1 --zz --help`, want: "pr-merge"},
+	{name: "gh extension help", cmd: `gh merge-all --help`, want: ghAll},
+	{name: "git help after --", cmd: `git push origin main -- --help`, want: "protected-push"},
+	{name: "git help as an option's value", cmd: `git push -o --help origin main`, want: "protected-push"},
+	{name: "git short help among arguments", cmd: `git push origin main -h`, want: "protected-push"},
+	// bisect run hands --help to the command it runs, here as sh's $0.
+	{name: "git bisect run help", cmd: `git bisect run sh -c 'gh pr merge 1' --help`, want: "pr-merge"},
+	{name: "git bisect run, inner gh help", cmd: `git bisect run gh pr merge 1 --help`, want: ""},
+	{name: "git submodule foreach help", cmd: `git submodule foreach 'gh pr merge 1; echo' --help`, want: "pr-merge"},
+	// Controls.
+	{name: "gh pr merge", cmd: `gh pr merge 1`, want: "pr-merge"},
+	{name: "git push to a branch", cmd: `git push origin feature`, want: ""},
+}
+
+func TestHelpRunsNothing(t *testing.T) {
+	runCases(t, helpRows)
+}
+
 // knownLimitControls are the ordinary neighbours of knownLimitRows.
 var knownLimitControls = []tcase{
 	{name: "sed ; in an address regex", cmd: `sed -n '/a;b/p' f`, want: ""},

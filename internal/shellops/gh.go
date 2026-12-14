@@ -155,6 +155,17 @@ func ghLeadingFlagsKnown(rest []arg) bool {
 	return true
 }
 
+// help reports a reading that holds gh's help flag as a flag of its own:
+// not after --, not the value of the option before it, and not --help=x.
+func (r ghReading) help() bool {
+	for _, f := range r.flags {
+		if (f.name == "--help" || f.name == "-h") && !f.has {
+			return true
+		}
+	}
+	return false
+}
+
 func (r ghReading) flag(names ...string) (ghFlag, bool) {
 	for _, f := range r.flags {
 		for _, n := range names {
@@ -244,6 +255,11 @@ func (c *classifier) ghReading(r ghReading, argvW []string, sc *scope, depth int
 		return
 	}
 	group := g.val
+	if r.help() && (group == "api" || group == "alias" || ghUngated[group] || ghGated[group] != nil) {
+		// A built-in command asked for its help prints it and runs
+		// nothing. An extension gets --help as one of its own words.
+		return
+	}
 	switch group {
 	case "api":
 		c.ghAPI(r, argvW, sc, via)

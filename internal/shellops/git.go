@@ -233,6 +233,9 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 		c.unresolved(ReasonGitSubcommand, gitKinds, argvW, dsc, via)
 		return
 	}
+	if gitHelp(name, args) {
+		return
+	}
 	switch name {
 	case "push":
 		c.gitPush(args, &inv, argvW, dsc, via)
@@ -332,6 +335,43 @@ func (c *classifier) gitConfig(inv *gitInvocation, key string, val arg, depth in
 		}
 		c.classifyText(val.val, dialectBash, c.child(inv.dir), depth+1, ViaExecSlot)
 	}
+}
+
+// gitHelp reports a built-in subcommand asked for its help, which prints
+// it and runs nothing. git turns `git <sub> --help` into `git help <sub>`,
+// and a lone -h prints the usage. Past the first word, parse-options reads
+// --help as help; the walker takes it so only when it comes before any --
+// and the word before it can't be an option taking it as its value (a
+// literal word not shaped like an option, or one with its value attached).
+// bisect run and submodule foreach hand later words to the command they
+// run, so only the first-word form counts for them.
+func gitHelp(name string, args []arg) bool {
+	if len(args) == 0 {
+		return false
+	}
+	first := args[0]
+	if first.literal && (first.val == "--help" || len(args) == 1 && first.val == "-h") {
+		return true
+	}
+	if name == "bisect" || name == "submodule" {
+		return false
+	}
+	for j := 1; j < len(args); j++ {
+		a, prev := args[j], args[j-1]
+		if !a.literal {
+			continue
+		}
+		if a.val == "--" {
+			return false
+		}
+		if a.val != "--help" {
+			continue
+		}
+		if prev.literal && (!strings.HasPrefix(prev.val, "-") || strings.HasPrefix(prev.val, "--") && strings.Contains(prev.val, "=")) {
+			return true
+		}
+	}
+	return false
 }
 
 // gitIncludeKey reports include.path and includeIf.<condition>.path, which

@@ -73,6 +73,10 @@ func TestResolvedValueSizeCap(t *testing.T) {
 		{"scope copies per pipeline stage, full size", scopeCopyInput(25000, 28000, pipeStages)},
 		{"scope copies per command substitution, full size", scopeCopyInput(20000, 28000, cmdSubsts)},
 		{"nested subshells keep their copies, full size", scopeCopyInput(25000, 28000, nestedSubshells)},
+		// Each cd or git -C joins onto the directory before it, so the
+		// directory string grows with every step.
+		{"cd chain, 80 KB", strings.Repeat("cd d; ", 80<<10/6) + "git push origin main"},
+		{"git -C chain, 80 KB", "git" + strings.Repeat(" -C d", 80<<10/5) + " push origin main"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
