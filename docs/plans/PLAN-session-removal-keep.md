@@ -168,21 +168,40 @@ This step ships in niwa#845, not in the pull request that ships steps 1 to 4.
 **Consequences:** In real use, a session that becomes busy after its unit is retired keeps its unit through niwa#549's void rule, and this plan's keep shows once the unit is marked again. Either way the unit stays. The PRD's four-unit criterion is read with this order.
 <!-- decision:end -->
 
+<!-- decision:start id="step5-mark-without-removal" status="confirmed" -->
+**Decision: The removal gate refuses the retire step, so a marked unit waits for the preview**
+
+**Question:** `niwa retire` writes the mark and then takes the unit through the removal at once, so a unit nothing keeps is gone before any preview runs. How does the scenario give the fourth unit, and the control run's four units, a valid mark that the preview can judge?
+
+**Evidence:** niwa#549 offers two ways to write a mark without a terminal. A `[session.over]` command marks a unit only inside an acting pass, which removes it in the same pass, and the preview never asks it. `niwa retire` removes a unit nothing keeps (`reapOneUnit`). Its removal asks the workspace's `[session.before_remove]` command with `NIWA_REMOVE_STEP=retire`, and a refusal keeps the unit with its mark still valid, recorded as a disagreement; the next pass asks the gate again under step `reap` (`pass_marked.go`, `TestPassMarked_AGateRefusalHoldsThenTheNextPassReaps`).
+
+**Choice:** The scenario's workspace sets `[session.before_remove] command = 'test "$NIWA_REMOVE_STEP" != retire'`. Every unit gets its mark through `niwa retire`; the three held units are kept by the hold check before the gate is asked, and the fourth is kept by the gate with its mark. The preview judges all four, and the pass, asked under step `reap`, removes the fourth.
+
+**Alternatives considered:**
+- Write the mark and its ledger entry from the test's own code: it skips the command a person runs, and the ledger match is what the scenario has to show.
+- Mark the units with `[session.over]` in a first acting pass: the fourth is removed in that pass, so the preview never sees it marked.
+- Add a mark-only flag to `niwa retire`: a new user-facing option for a test's sake.
+
+**Consequences:** The fourth unit's listing shows the gate's refusal until the pass removes it; the kept three don't reach the gate. Nothing in niwa changes. There is no clock override, so "a fixed clock" is read as the scenarios before it read it: each fact is dated relative to the run's clock, and moving the clock forward means dating the facts back.
+<!-- decision:end -->
+
 **Acceptance Criteria**:
 
-- [ ] Four stopped Claude units, each with one dispatch-mapped session whose job entry is still listed, are set up in this order: the first gets mode `interactive` set by `person`, the second a wait record, the third a person-typed turn one hour before the clock, the fourth nothing; then each gets a retire mark through `niwa retire <instance>`, which niwa#549 records in its ledger. A control run with the same four units and no session facts shows all four removed by the preview.
-- [ ] With the facts in place, `niwa reap --verdict-only --json` at a fixed clock shows the first three kept and the fourth removed. Each kept unit has exactly one `hold` check from its session, naming the session id and, in turn, "mode interactive, set by person", the wait record's reason text, and the turn's time. `review` is the mode's set time plus 14 days, the wait record's set time plus 14 days, and the turn time plus 72 hours; `due` is false for all three.
-- [ ] A real `niwa reap` at the same clock removes only the fourth unit from disk and prints one kept line per hold for the other three, with the same evidence and dates as the preview.
-- [ ] niwa#549's `niwa list --json` shows each of the three kept units kept by the hold check with the same evidence, review date and due flag, and `niwa list` prints the same in text.
-- [ ] With the clock moved past 14 days from the mode's and the wait record's set times, the preview still keeps the first two, each marked `due`. With the clock past the turn time plus 72 hours, the third is removed.
+- [x] Four stopped Claude units, each with one dispatch-mapped session whose job entry is still listed, are set up in this order: the first gets mode `interactive` set by `person`, the second a wait record, the third a person-typed turn one hour before the clock, the fourth nothing; then each gets a retire mark through `niwa retire <instance>`, which niwa#549 records in its ledger. A control run with the same four units and no session facts shows all four removed by the preview.
+- [x] With the facts in place, `niwa reap --verdict-only --json` at a fixed clock shows the first three kept and the fourth removed. Each kept unit has exactly one `hold` check from its session, naming the session id and, in turn, "mode interactive, set by person", the wait record's reason text, and the turn's time. `review` is the mode's set time plus 14 days, the wait record's set time plus 14 days, and the turn time plus 72 hours; `due` is false for all three.
+- [x] A real `niwa reap` at the same clock removes only the fourth unit from disk and prints one kept line per hold for the other three, with the same evidence and dates as the preview.
+- [x] niwa#549's `niwa list --json` shows each of the three kept units kept by the hold check with the same evidence, review date and due flag, and `niwa list` prints the same in text.
+- [x] With the clock moved past 14 days from the mode's and the wait record's set times, the preview still keeps the first two, each marked `due`. With the clock past the turn time plus 72 hours, the third is removed.
 
 **Check**: A `@critical` functional scenario in `test/functional/features/reap-session-keep.feature` builds the four Claude units with the offline `localGitServer` helper and fake job entries, sets the facts, runs `niwa retire` on each, then runs the preview, the pass and `niwa list --json` at a fixed clock and compares the three. Run `go test ./...`, `go vet ./...` and `make test-functional-critical`.
+
+As built: the scenario "of four stopped Claude units marked over, the three whose sessions are in use are kept" and its control, "four stopped Claude units marked over with no session facts are all removed", with the steps in `test/functional/reap_claude_keep_steps_test.go`. The workspace's removal gate refuses the retire step (Decision: The removal gate refuses the retire step). The first unit is dispatched in `auto` mode and switched with `niwa mode set interactive --session <id>`: a launch record with no mode already reads as interactive, set by not-recorded, so the switch would change nothing. `TestPassMarked_TheFourStoppedClaudeUnits` in `internal/cli/pass_marked_keep_test.go` runs the same four units through the real fact readers, the pass, the preview and `niwa list --json`. Nothing in `internal/cli/` outside the tests changed: every marked unit goes through `takeUnit`, so `TestSessionFactReadersHaveOnlyKnownCallers` passes with its allowlist as niwa#549 left it.
 
 **Needs from niwa#549 on main**: the `[session.over]` seam (`overSeam`), the retire mark at `<instance>/.niwa/retired.json` with its ledger entry, `niwa retire <instance>`, the pass's stopped and marked unit candidates, and `niwa list`'s `unit` object. The pull request's step-5 comment holds the contract.
 
 **Dependencies**: Step 4
 
-**Files**: `test/functional/features/reap-session-keep.feature`, `test/functional/reap_session_keep_steps_test.go`, and `internal/cli/` only if niwa#549's marked-unit source builds its `removal.Unit` without `unitSessionFacts`
+**Files**: `test/functional/features/reap-session-keep.feature`, `test/functional/reap_session_keep_steps_test.go`, `test/functional/reap_claude_keep_steps_test.go`, `internal/cli/pass_marked_keep_test.go`
 
 ## Implementation Sequence
 
