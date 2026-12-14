@@ -345,24 +345,31 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 		return res, fmt.Errorf("niwa watch: reading workspace repos: %w", err)
 	}
 
-	// (2) Poll every enabled source. The review source's failures are
-	// fail-loud: a broken poll must not look like "nothing to review". The
-	// document source polls only when the workspace turns it on; a pass with
-	// it off removes its state and makes no document call.
+	// (2) Poll every enabled source. Each source's failures are fail-loud: a
+	// broken poll must not look like "nothing to review", and it makes the
+	// pass exit non-zero. But one source's failure never stops the other: a
+	// review poll that fails still lets the document source run, and the
+	// reverse. reviewErr is the review source's one failure, returned at the
+	// end of the pass; the document source prints each of its failures as it
+	// meets them. The document source polls only when the workspace turns it
+	// on; a pass with it off removes its state and makes no document call.
 	if token == "" {
 		token = resolveGitHubToken()
 	}
 	client := github.NewAPIClient(token)
 	out := cmd.OutOrStdout()
 	review := &reviewSource{cmd: cmd, root: root, cwd: cwd, token: token, client: client, plan: plan, scope: scope}
+	var reviewErr error
 	if err := review.Poll(ctx); err != nil {
-		return res, err
-	}
-	docs, err := newDocumentSource(cmd, root, cwd, client, plan, scope)
-	if err != nil {
-		return res, fmt.Errorf("niwa watch: %w", err)
+		reviewErr = err
 	}
 	var docFailed bool
+	docs, err := newDocumentSource(cmd, root, cwd, client, plan, scope)
+	if err != nil {
+		fmt.Fprintf(out, "niwa watch: documents: %s\n", watch.SanitizeErrorLine(err.Error()))
+		docFailed = true
+		docs = nil
+	}
 	if docs != nil {
 		if err := docs.Poll(ctx); err != nil {
 			fmt.Fprintf(out, "niwa watch: %v\n", err)
@@ -407,9 +414,9 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 	liveCount := countLiveStaged(live)
 	budget := watch.StageBudget(watch.DefaultPerRunBound, maxStaged, liveCount)
 
-	plans, err := review.Decide(ctx)
-	if err != nil {
-		return res, err
+	var plans []watch.SourcePlan
+	if reviewErr == nil {
+		plans, reviewErr = review.Decide(ctx)
 	}
 
 	// Count the fresh reviews the decision planned so we can report when the cap
@@ -431,12 +438,18 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 		}
 	}
 
+	// The review source stops at its first failure, as it always has, but the
+	// failure stays inside the source: it charges no budget, and the document
+	// source below still runs with whatever the reviews left.
 	for _, p := range plans {
+		if reviewErr != nil {
+			break
+		}
 		pr := p.Item.(github.PRRef)
 		if p.Kind != watch.Fresh {
 			// Continue, Noop and Defer stage nothing new; Commit applies them.
 			if err := review.Commit(ctx, p); err != nil {
-				return res, err
+				reviewErr = err
 			}
 			continue
 		}
@@ -462,12 +475,15 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 			// run re-attempts it; one whose instance the rule kept recorded
 			// the PR handled at this head (see stageReview), so a later run
 			// stages it again only once its head moves.
-			return res, fmt.Errorf("niwa watch: staging %s/%s#%d: %w", pr.Owner, pr.Repo, pr.Number, err)
+			reviewErr = fmt.Errorf("niwa watch: staging %s/%s#%d: %w", pr.Owner, pr.Repo, pr.Number, err)
+			continue
 		}
 		res.staged++
 	}
 
-	// The document source takes what the reviews left of the budget.
+	// The document source takes what the reviews left of the budget: the
+	// reviews staged this pass are already in res.staged, and a review that
+	// failed took nothing.
 	docCapBlocked := false
 	if docs != nil {
 		dr := runDocumentPlans(ctx, out, docs, budget, &res)
@@ -475,13 +491,18 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 		docFailed = docFailed || dr.failed
 	}
 
-	if res.staged == 0 && !capBlocked && !docCapBlocked && res.deferred == 0 && !docFailed {
+	if res.staged == 0 && !capBlocked && !docCapBlocked && res.deferred == 0 && !docFailed && reviewErr == nil {
 		// Only claim "nothing to stage" when the pass genuinely had nothing to do; a
 		// cap-blocked or floor-deferred pass already reported that eligible PRs
-		// stay pending.
+		// stay pending, and a failed one says what failed.
 		fmt.Fprintln(out, "niwa watch: nothing to stage")
 	}
-	if docFailed {
+	switch {
+	case reviewErr != nil && docFailed:
+		return res, fmt.Errorf("%w; the document source also reported a failure, see the lines above", reviewErr)
+	case reviewErr != nil:
+		return res, reviewErr
+	case docFailed:
 		return res, errDocumentSourceFailed
 	}
 	return res, nil
@@ -852,6 +873,12 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 	// the record alone would make watch forget a listed session and let a
 	// later pass stage a second review beside it. Once the entry is gone, the
 	// dead branch above discards the record and runs the on-reap command.
+	// A nil requested set means the review poll failed this pass, so nothing
+	// says whether the review is still requested: the live record is kept
+	// without a verdict.
+	if requested == nil {
+		return
+	}
 	if ok, reason := evalRecordFreshness(ctx, client, requested, rec); !ok {
 		fmt.Fprintf(out, "niwa watch: kept staged review for %s/%s#%d (handle %s): %s, but its review session is still live; the record is discarded only once that session's job entry is gone, so %s\n",
 			rec.Owner, rec.Repo, rec.Number, h, reason, dismissReviewHint(rec))

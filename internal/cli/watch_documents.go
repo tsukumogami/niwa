@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -76,18 +75,20 @@ func newDocumentSource(cmd *cobra.Command, root, cwd string, client *github.APIC
 		}
 		return nil, nil
 	}
-	// Only repositories the workspace names are watched. A source that takes
-	// a whole organization would need an org-wide listing on every pass, a
-	// call per repository the developer may never have cloned, so its
-	// repositories are left out; the guide says so.
-	var repos []string
-	for key := range scope.RepoSet() {
-		repos = append(repos, key)
+	// The workspace's exact repositories are watched, and so are the
+	// repositories a whole-org source brought in, read from what the
+	// instances were applied with rather than from an org-wide listing,
+	// which would cost a call on every pass. An instance whose state can't
+	// be read is skipped and said; it fails nothing.
+	out := cmd.OutOrStdout()
+	applied, skipped := watch.AppliedRepos(root, ownerRepoFromGitURL)
+	for _, why := range skipped {
+		fmt.Fprintf(out, "niwa watch: documents: skipped an instance's repositories: %s\n", watch.SanitizeErrorLine(why))
 	}
-	sort.Strings(repos)
+	repos := scope.DocumentRepos(applied)
 	return &documentSource{
 		cmd:     cmd,
-		out:     cmd.OutOrStdout(),
+		out:     out,
 		root:    root,
 		cwd:     cwd,
 		client:  client,
@@ -497,8 +498,12 @@ func runDocumentPlans(ctx context.Context, out io.Writer, docs *documentSource, 
 			continue
 		}
 		dp := p.Item.(docPlan)
+		// Reviews were offered the budget first, so res.staged already
+		// counts them. A document with nothing left is deferred: it isn't
+		// committed, so its entry stays pending with its head, and the next
+		// pass with room stages it.
 		if res.staged >= budget {
-			fmt.Fprintf(out, "niwa watch: documents: %s:%s is Accepted; the staged-agent cap leaves it pending for a later pass\n", dp.entry.Repo, dp.entry.Path)
+			fmt.Fprintf(out, "niwa watch: documents: deferred %s:%s: the staged-agent cap and the per-pass bound leave no room this pass; left pending for a later pass\n", dp.entry.Repo, dp.entry.Path)
 			dr.capBlocked = true
 			continue
 		}

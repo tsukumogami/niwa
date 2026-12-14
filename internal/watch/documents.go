@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // DocumentsStateRelPath is the document source's state file, relative to the
@@ -566,4 +567,54 @@ func (st *DocState) LaunchingDocuments() []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// AppliedRepos reads the repositories the workspace's instances were applied
+// with: the repos recorded in each instance's .niwa/instance.json, as
+// "owner/repo" from each repository's URL through ownerRepo. It is how the
+// document source learns the repositories a whole-org source brought in
+// without an organization listing call; WorkspaceScope.DocumentRepos keeps
+// only those the scope contains.
+//
+// An instance niwa watch staged (one a staged record names, or one whose
+// state carries the review marker) is skipped, since the session in it can
+// write its own instance.json. An instance whose instance.json can't be read
+// or parsed is skipped too, and named in skipped; nothing else fails. When
+// the staged records can't be read, no instance can be ruled out, so none is
+// read and skipped says why.
+func AppliedRepos(root string, ownerRepo func(url string) (owner, repo string, ok bool)) (repos, skipped []string) {
+	staged, err := stagedInstances(root)
+	if err != nil {
+		return nil, []string{fmt.Sprintf("no instance's repositories were read: %v", err)}
+	}
+	dirs, err := workspace.EnumerateInstances(root)
+	if err != nil {
+		return nil, []string{fmt.Sprintf("no instance's repositories were read: %v", err)}
+	}
+	if workspace.IsSingleInstanceLayout(root) {
+		dirs = append(dirs, root)
+	}
+	for _, dir := range dirs {
+		if staged[filepath.Clean(dir)] {
+			continue
+		}
+		if real, err := filepath.EvalSymlinks(dir); err == nil && staged[real] {
+			continue
+		}
+		st, err := workspace.LoadState(dir)
+		if err != nil {
+			skipped = append(skipped, fmt.Sprintf("%s: %v", filepath.Base(dir), err))
+			continue
+		}
+		if st.ReviewInstance {
+			continue
+		}
+		for _, r := range st.Repos {
+			if owner, repo, ok := ownerRepo(r.URL); ok {
+				repos = append(repos, owner+"/"+repo)
+			}
+		}
+	}
+	sort.Strings(repos)
+	return repos, skipped
 }

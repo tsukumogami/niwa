@@ -27,8 +27,9 @@ type reviewSource struct {
 	plan   reviewPlan
 	scope  *watch.WorkspaceScope
 
-	// prs is what Poll found.
-	prs []github.PRRef
+	// prs is what Poll found, and polled says whether the poll succeeded.
+	prs    []github.PRRef
+	polled bool
 	// live and continuableRecs are the pass's liveness walk, keyed by PR
 	// identity; the pass sets them before Decide.
 	live            map[string]bool
@@ -55,12 +56,18 @@ func (s *reviewSource) Poll(ctx context.Context) error {
 		return fmt.Errorf("niwa watch: searching review-requested PRs: %w", err)
 	}
 	s.prs = prs
+	s.polled = true
 	return nil
 }
 
 // requested is the set of PR identities the poll found still requesting the
-// developer's review, which the prune's freshness check reads.
+// developer's review, which the prune's freshness check reads. It is nil when
+// the poll failed: no answer then says whether a review is still requested,
+// and the prune must not read the gap as "no longer requested".
 func (s *reviewSource) requested() map[string]bool {
+	if !s.polled {
+		return nil
+	}
 	return requestedIdentities(s.prs)
 }
 
