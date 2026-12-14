@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: In Progress
+status: Done
 problem: |
   niwa cleanup can't remove a finished worker that worked in a niwa worktree.
   It removes the agent entry first through claude rm, and claude rm keeps a
@@ -21,7 +21,7 @@ absorbed:
 
 ## Status
 
-In Progress
+Done
 
 Absorbed [BRIEF-cleanup-worktree](docs/briefs/BRIEF-cleanup-worktree.md); carried in Absorbed Brief.
 
