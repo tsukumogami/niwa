@@ -89,6 +89,12 @@ type Config struct {
 	// says whether the session holds a question open. Empty reads every job
 	// state as unreadable.
 	JobsDir string
+	// SessionsDir is the runner's per-process status record directory,
+	// <harness home>/sessions, where <pid>.json says whether a live process
+	// waits on a permission prompt. It is read only for a live row the
+	// listing shows at a permission prompt. Empty reads every record as
+	// unreadable.
+	SessionsDir string
 	// DaemonLog is the runner's daemon log, which says how each job last
 	// settled. Empty means the runner keeps none, the same as a log that
 	// doesn't exist: no job has an event.
@@ -410,6 +416,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 				}
 				if NeedsPending(rows) {
 					snaps[i].Pending, questions[i], callIDs[i] = w.readPending(m, path, err)
+					snaps[i].Record = w.readStatusRecord(m, rows)
 					e.callID = alertCallID(callIDs[i])
 				} else if e.watched && w.cfg.Answers != nil && waitsOnQuestion(rows) && (w.cfg.AnswersActive == nil || w.cfg.AnswersActive(m)) {
 					callIDs[i] = readQuestionCall(path, err)
@@ -535,6 +542,15 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		m := markers[i]
 		r := next[m.SessionID]
 		endedFree := r.Class.State() == StateIdle && !r.WaitingOnPerson
+		if DecidesFromRecordAlone(r) {
+			// Recorded as waiting on a person, but decided like the
+			// transcript's can't tell: no table, no kept state touched.
+			// The line says why nothing was decided.
+			if !w.actor.holds(m.SessionID) {
+				values = append(values, DecisionLine{T: now, Kind: kindDecision, Session: m.SessionID, Class: r.Class, Decision: DecisionCantTell, Reason: WhyTranscriptUndecided})
+			}
+			continue
+		}
 		for _, d := range w.decide(m, r.Class, endedFree, questions[i], callIDs[i], &host, canAct, now) {
 			values = append(values, d)
 		}
@@ -1056,6 +1072,25 @@ var questionTools = map[string]bool{"AskUserQuestion": true, "ExitPlanMode": tru
 // IsQuestionTool reports whether a tool call of this name puts a question to
 // a person.
 func IsQuestionTool(name string) bool { return questionTools[name] }
+
+// readStatusRecord reads Claude Code's per-process status record for the
+// first usable live row of m's session the listing shows at a permission
+// prompt, and says whether it reads waiting on one. A record that can't be
+// trusted is reported once and read as unreadable, which leaves the
+// transcript's verdict as it is.
+func (w *Watcher) readStatusRecord(m Marker, rows []runner.Row) sources.StatusRecord {
+	for _, row := range rows {
+		if row.Unusable || !live(row) || row.WaitingFor != waitingPermissionPrompt {
+			continue
+		}
+		rec, err := sources.ReadStatusRecord(w.cfg.SessionsDir, row.PID, m.SessionID)
+		if err != nil {
+			w.reportSession(m.SessionID, fmt.Sprintf("the status record of session %s couldn't be read: %v", m.SessionID, err))
+		}
+		return rec
+	}
+	return sources.StatusRecordUnread
+}
 
 // readPending reads whether the last turn of m's session's transcript at path
 // holds a tool call with no result yet, and whether one of those calls is a

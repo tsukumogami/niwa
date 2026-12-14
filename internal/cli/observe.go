@@ -434,13 +434,13 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		Transcript: func(m observe.Marker) string {
 			return sessionattach.TranscriptPath(home, m.Instance, m.SessionID)
 		},
-		JobsDir:   jobsDirFor(home),
-		DaemonLog: runner.DaemonLog(home),
-		FillIn:    observerFillIn(home),
-		Facts:     observerFacts,
+		JobsDir:     jobsDirFor(home),
+		SessionsDir: statusRecordsDirFor(home),
+		DaemonLog:   runner.DaemonLog(home),
+		FillIn:      observerFillIn(home),
+		Facts:       observerFacts,
 		// Whether a PermissionRequest hook among the session's recorded
-		// plugin directories owns its permission prompts
-		// (observe_prompt_owner.go).
+		// plugin directories owns its dialogs (observe_prompt_owner.go).
 		PromptOwner: observerPromptOwner,
 		// The acting function and the ledger read behind it
 		// (observe_unstick.go). The watcher calls Unstick only on an armed

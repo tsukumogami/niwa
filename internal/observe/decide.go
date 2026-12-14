@@ -69,6 +69,11 @@ const (
 	// WhyAuthorityUnreadable is an act refused because the authority check
 	// couldn't answer for the session.
 	WhyAuthorityUnreadable DecisionReason = "authority-unreadable"
+	// WhyTranscriptUndecided is a permission prompt classed from Claude
+	// Code's status record alone while the transcript disagreed with the
+	// listing or couldn't be read (DecidesFromRecordAlone). It is cant-tell
+	// and never enters the table.
+	WhyTranscriptUndecided DecisionReason = "transcript-undecided"
 )
 
 // The reason words a workspace's answering commands give (answers.go). A
@@ -312,6 +317,7 @@ var decisionReasons = []decisionReasonRow{
 	{WhyDisarmed, DecisionLeave, "the observer turned acting off on this host itself; the line names the condition that failed: one of the summary's four accuracy conditions, or `" + ConditionLedgerMissing + "` when a delivered wake found no observe entry in the delivery ledger or the ledger couldn't be read; acting stays off until the marker is removed. On a session's line it is an act that acting being turned off (by the observer or by `niwa observe disarm`) refused before it stopped or woke the session"},
 	{WhyNoAuthority, DecisionLeave, "niwa's authority check (`niwa authority check`, asked about the point `observe-unstick`) refused the act before it stopped or woke the session: the session isn't its instance's dispatched session with a usable authority record, or its level gives that point to its dispatcher or a person rather than to the session itself. The watcher is neither, so it leaves the session to whoever decides for it"},
 	{WhyAuthorityUnreadable, DecisionCantTell, "niwa's authority check couldn't answer for the session (its mapping or the authority policy couldn't be read), so the act was refused before it stopped or woke the session"},
+	{WhyTranscriptUndecided, DecisionCantTell, "the session is recorded at a permission prompt from Claude Code's status record alone (`status-record-permission`), while its transcript grew with no call pending or couldn't be read; the table isn't run, the session's kept state is left as it is, and the observer decides again once the transcript settles the prompt"},
 	{WhyWorkspaceHeld, DecisionLeave, "a command the workspace configures under `[session.answers]` held the session: `mode` answered `interactive`, `leave-standing` answered `leave`, or a reason it gave hasn't gone; the line names the question, the command and the reason"},
 	{WhyAnswerFailed, DecisionLeave, "a workspace answering command exited non-zero or couldn't be started; the line names the question and the command, and quotes the last line it wrote to stderr"},
 	{WhyAnswerTimeout, DecisionLeave, "a workspace answering command ran past its time limit and was killed with its process group, or the time left in the pass or act couldn't fit it (detail `pass budget spent`); a skipped ask goes first on the next pass"},

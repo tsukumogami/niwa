@@ -3,7 +3,9 @@ package workspace
 import (
 	"errors"
 	"fmt"
+	"slices"
 
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 )
 
@@ -28,8 +30,15 @@ var ErrStrictSecrets = errors.New("strict secrets")
 // The error names the count and not the keys. The command surface renders the
 // report on the way out, including on this failure path, so listing them here
 // would print the same enumeration twice under two different framings.
-func strictShortfallError(c *keyreport.Collector) error {
+//
+// reviewEnv counts only the keys on config.ReviewInstanceEnvAllowlist: in an
+// instance niwa watch stages a review in, every other key is withheld on
+// purpose, so its missing value is no shortfall.
+func strictShortfallError(c *keyreport.Collector, reviewEnv bool) error {
 	report := c.Report()
+	if reviewEnv {
+		report = slices.DeleteFunc(report, func(e keyreport.Entry) bool { return !config.ReviewInstanceEnvAllowed(e.Key) })
+	}
 	if len(report) == 0 {
 		return nil
 	}

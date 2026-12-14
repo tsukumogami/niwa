@@ -169,6 +169,8 @@ func continueReview(cmd *cobra.Command, root, _, token string, client *github.AP
 		Root:         root,
 		Spec:         claudeLaunchSpec(),
 		Unset:        unset,
+		// A continuation is withheld the credentials its stage was.
+		WithholdCredentials: true,
 	}
 	res, err := retaskCore(ctx, v, retaskCaller{
 		Kind:       retaskCallerWatch,
@@ -468,6 +470,12 @@ func runReviewWakeGate(stderr io.Writer, inst string, rec watch.StagedRecord, sa
 	if err != nil || watch.VerifyReviewSettings(merged, inst, sandbox, ask) != nil {
 		return false, "", watchDefer(watchDeferReviewSettings,
 			"the review settings in .claude/settings.json don't verify after re-applying them")
+	}
+	// The stage removed every secret-named settings entry in the instance; one
+	// back since then refuses the wake rather than reach the session. The
+	// refusal names files and variables, never a value.
+	if err := watch.CheckReviewSecrets(inst); err != nil {
+		return false, "", watchDefer(watchDeferReviewSettings, "%s", err.Error())
 	}
 
 	// Claude Code loads these from the session's working directory, and

@@ -1388,7 +1388,14 @@ func displayMode(m string) string {
 // and a record that names none (or, written before dispatch set the prefix,
 // names the anchor alone) gets nothing from the shell that resumes it.
 func resumeEnv(base, unset []string, recorded map[string]string) []string {
-	proc, _ := shapeLaunchEnv(base, launchEnvShape{Unset: unset, KotoDispatcher: true})
+	return resumeEnvShaped(base, launchEnvShape{Unset: unset, KotoDispatcher: true}, recorded)
+}
+
+// resumeEnvShaped is resumeEnv with the shaping of base given whole, for a
+// wake that removes more than the unset names (a niwa watch continuation
+// withholds credentials too). The recorded names are set after the shaping.
+func resumeEnvShaped(base []string, shape launchEnvShape, recorded map[string]string) []string {
+	proc, _ := shapeLaunchEnv(base, shape)
 	out := make([]string, 0, len(proc)+len(recorded))
 	for _, kv := range proc {
 		name, _, _ := strings.Cut(kv, "=")
