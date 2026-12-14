@@ -60,6 +60,8 @@ entry in.
 
 **Goal**: `niwa watch pause` (workspace-wide, no source argument) makes every later pass in the workspace, scheduled or run by hand, poll and prune as usual but stage and continue nothing, recording what it would have done; `niwa watch resume` clears the pause and says how much arrived; `niwa watch schedule status` shows the pause. Nothing about the installed schedule changes.
 
+What step 1 left: the pass's prune (`pruneStagedRecords`) now takes the poll index and writes each record's state, so a paused pass runs it unchanged and the pause check goes after it, before staging and before the continuation branch. The waiting map is keyed `<source>|<identity>`; add that key helper beside `SourceOf` and `RequestIdentity` in `internal/watch/source.go` rather than building the string in the pass.
+
 **Acceptance Criteria**:
 
 - [ ] With the workspace paused, a pass whose poll returns two never-staged PRs stages nothing, prints `staging paused since <time>: 2 waiting` (RFC 3339, UTC), and exits 0.
@@ -78,7 +80,7 @@ entry in.
 
 **Dependencies**: Step 1
 
-**Files**: `internal/watch/pause.go`, `internal/cli/watch_pause.go`, `internal/cli/watch.go`, `internal/watch/passstatus.go`, `docs/guides/watch-reviews.md`, `docs/guides/watch-scheduling.md`, `test/functional/features/watch-staging-controls.feature`
+**Files**: `internal/watch/pause.go`, `internal/watch/source.go`, `internal/cli/watch_pause.go`, `internal/cli/watch.go`, `internal/watch/passstatus.go`, `docs/guides/watch-reviews.md`, `docs/guides/watch-scheduling.md`, `test/functional/features/watch-staging-controls.feature`
 
 ### Step 3: discard removes a source's staged reviews in one confirmed action
 
