@@ -49,6 +49,13 @@ type classifier struct {
 	// expanded counts the bytes resolved $NAME references added (see
 	// MaxExpansion).
 	expanded int
+	// gitCfgSet records that the line sets a GIT_CONFIG_* variable. A
+	// function body runs with the git configuration of its call, which may
+	// come after the definition, so Classify then walks the line again with
+	// funcCfgUnknown set, under which a function body's git configuration
+	// is unknown.
+	gitCfgSet      bool
+	funcCfgUnknown bool
 }
 
 func newClassifier(opts Options) *classifier {
@@ -171,6 +178,25 @@ type scope struct {
 	dirKnown bool
 	tags     map[string]bool // tags the line creates with git tag
 	gitCfg   map[string]string
+	// written, when set, records every variable the walk assigns or
+	// forgets in this scope (see loop). copy doesn't carry it.
+	written map[string]bool
+}
+
+// setVar records a literal value for name.
+func (s *scope) setVar(name, v string) {
+	s.vars[name] = v
+	if s.written != nil {
+		s.written[name] = true
+	}
+}
+
+// unsetVar forgets name's value: it is assigned, but not to a known value.
+func (s *scope) unsetVar(name string) {
+	delete(s.vars, name)
+	if s.written != nil {
+		s.written[name] = true
+	}
 }
 
 type alias struct {
@@ -409,25 +435,35 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 			c.walkStmts(cl.Then, sc, depth, via)
 		}
 	case *syntax.WhileClause:
-		c.walkStmts(cmd.Cond, sc, depth, via)
-		c.walkStmts(cmd.Do, sc, depth, via)
+		// The condition runs again before every iteration.
+		c.loop(sc, func(sc *scope) {
+			c.walkStmts(cmd.Cond, sc, depth, via)
+			c.walkStmts(cmd.Do, sc, depth, via)
+		})
 	case *syntax.ForClause:
-		if wi, ok := cmd.Loop.(*syntax.WordIter); ok && wi.Name != nil {
-			if wi.Name.Value == "IFS" {
-				c.ifsSet = true
+		// The word list (in the statement's sweep) and a C-style loop's
+		// init run once; its condition and post are arithmetic, read for
+		// IFS in the sweep.
+		c.loop(sc, func(sc *scope) {
+			if wi, ok := cmd.Loop.(*syntax.WordIter); ok && wi.Name != nil {
+				if wi.Name.Value == "IFS" {
+					c.ifsSet = true
+				}
+				sc.unsetVar(wi.Name.Value)
 			}
-			delete(sc.vars, wi.Name.Value)
-		}
-		c.walkStmts(cmd.Do, sc, depth, via)
+			c.walkStmts(cmd.Do, sc, depth, via)
+		})
 	case *syntax.RepeatClause:
-		c.walkStmts(cmd.Do, sc, depth, via)
+		c.loop(sc, func(sc *scope) {
+			c.walkStmts(cmd.Do, sc, depth, via)
+		})
 	case *syntax.CaseClause:
 		for _, it := range cmd.Items {
 			c.walkStmts(it.Stmts, sc, depth, via)
 		}
 	case *syntax.FuncDecl:
 		if cmd.Body != nil {
-			c.walkStmt(cmd.Body, sc.copy(), depth, via, nil)
+			c.walkStmt(cmd.Body, c.funcScope(sc), depth, via, nil)
 		}
 	case *syntax.TryClause:
 		if cmd.Try != nil {
@@ -453,6 +489,80 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 	case *syntax.ArithmCmd, *syntax.TestClause, *syntax.LetClause:
 		// Their substitutions ran in the sweep.
 	}
+}
+
+// loop walks the part of a loop that repeats. Its first walk, on a copy
+// that records what it writes, stands for the first iteration. Every
+// variable it assigned or forgot is then forgotten, a changed directory
+// becomes unknown and a changed git configuration or alias non-literal, and
+// the second walk stands for every later iteration, which sees what the
+// earlier ones left. The same is forgotten again after the loop, since it
+// may run any number of times, none included. A statement off the
+// allowlist in the body (a function call, eval, read, source) breaks the
+// variables, as it does outside a loop.
+func (c *classifier) loop(sc *scope, body func(*scope)) {
+	entry := sc.copy()
+	probe := sc.copy()
+	probe.written = map[string]bool{}
+	body(probe)
+	forgetChanges(sc, entry, probe)
+	outer := sc.written
+	sc.written = map[string]bool{}
+	for name := range probe.written {
+		sc.written[name] = true
+	}
+	body(sc)
+	forgetChanges(sc, entry, sc)
+	if outer != nil {
+		for name := range sc.written {
+			outer[name] = true
+		}
+	}
+	sc.written = outer
+}
+
+// forgetChanges makes dst forget what after changed relative to entry.
+func forgetChanges(dst, entry, after *scope) {
+	if after.broken {
+		dst.breakVars()
+	}
+	for name := range after.written {
+		delete(dst.vars, name)
+	}
+	if after.dir != entry.dir || after.dirKnown != entry.dirKnown {
+		dst.dirKnown = false
+	}
+	for k, v := range after.gitCfg {
+		if ev, ok := entry.gitCfg[k]; !ok || ev != v {
+			dst.gitCfg[k] = NonLiteral
+		}
+	}
+	for k := range entry.gitCfg {
+		if _, ok := after.gitCfg[k]; !ok {
+			dst.gitCfg[k] = NonLiteral
+		}
+	}
+	for k, v := range after.aliases {
+		if ev, ok := entry.aliases[k]; !ok || ev != v {
+			dst.aliases[k] = &alias{literal: false}
+		}
+	}
+}
+
+// funcScope is the scope a function body is walked in. The body runs at a
+// call, with the variables, directory and git configuration of that point,
+// which the text may change after the definition, so no variable from the
+// definition's scope resolves and the directory is unknown. Assignments in
+// the body itself still resolve for later uses in the body.
+func (c *classifier) funcScope(sc *scope) *scope {
+	n := sc.copy()
+	n.vars = map[string]string{}
+	n.broken = false
+	n.dirKnown = false
+	if c.funcCfgUnknown {
+		n.gitCfg = map[string]string{"GIT_CONFIG_KEY_0": NonLiteral}
+	}
+	return n
 }
 
 // walkBinary walks a list (&&, ||) or a pipeline.
@@ -824,14 +934,14 @@ func (c *classifier) assign(a *syntax.Assign, sc *scope, depth int, via string) 
 		c.ifsSet = true
 	}
 	if a.Value == nil && !a.Naked && a.Array == nil && a.Index == nil && !a.Append {
-		sc.vars[name] = "" // x= sets x to the empty string
+		sc.setVar(name, "") // x= sets x to the empty string
 		return
 	}
 	if a.Value == nil || a.Array != nil || a.Index != nil || a.Append {
 		if a.Naked {
 			return
 		}
-		delete(sc.vars, name)
+		sc.unsetVar(name)
 		return
 	}
 	v, info := c.wordValue(a.Value, sc)
@@ -840,9 +950,9 @@ func (c *classifier) assign(a *syntax.Assign, sc *scope, depth int, via string) 
 		return
 	}
 	if info.literal {
-		sc.vars[name] = v
+		sc.setVar(name, v)
 	} else {
-		delete(sc.vars, name)
+		sc.unsetVar(name)
 	}
 	c.execVar(name, v, info, sc, depth, via)
 }
@@ -875,6 +985,7 @@ func (c *classifier) execVar(name, v string, info wordInfo, sc *scope, depth int
 			val = NonLiteral
 		}
 		sc.gitCfg[name] = val
+		c.gitCfgSet = true
 	}
 }
 

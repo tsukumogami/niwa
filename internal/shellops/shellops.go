@@ -264,12 +264,15 @@ func Classify(cmd string, opts Options) (res Result) {
 	if c.tripped {
 		return wholeCatalog(ReasonLimit, opts)
 	}
-	if c.ifsSet {
-		// The line may assign IFS: walk it again with no unquoted expansion
-		// resolving, and keep what both walks found.
+	if c.ifsSet || c.gitCfgSet {
+		// The line may assign IFS, or sets git configuration a function
+		// body may run under: walk it again with no unquoted expansion
+		// resolving, or with function bodies' git configuration unknown,
+		// and keep what both walks found.
 		first := c
 		c = newClassifier(opts)
-		c.ifsTaint = true
+		c.ifsTaint = first.ifsSet
+		c.funcCfgUnknown = first.gitCfgSet
 		c.classifyText(cmd, dialectHost, newScope(opts.Cwd), 0, "")
 		for _, o := range first.ops {
 			c.addOp(o)

@@ -72,6 +72,42 @@ func TestResolvedValueSizeCap(t *testing.T) {
 	}
 }
 
+// TestLaterAssignmentsInLoopsAndFunctions covers variables whose value at a
+// use depends on code the text puts after it: a loop's later iterations see
+// what its body assigned, and a function body runs with the values at the
+// call, not at the definition.
+func TestLaterAssignmentsInLoopsAndFunctions(t *testing.T) {
+	const pager = `export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.pager GIT_CONFIG_VALUE_0='gh pr merge 1'`
+	runCases(t, []tcase{
+		{name: "for", cmd: `X=echo; for i in 1 2; do $X pr merge 1; X=gh; done`, want: all},
+		{name: "while", cmd: `X=echo; while true; do $X pr merge 1; X=gh; done`, want: all},
+		{name: "until", cmd: `X=echo; until test -n ""; do $X pr merge 1; X=gh; done`, want: all},
+		{name: "select", cmd: `X=echo; select i in a b; do $X pr merge 1; X=gh; done`, want: all},
+		{name: "c-style for", cmd: `X=echo; for ((;;)); do $X pr merge 1; X=gh; done`, want: all},
+		{name: "while condition", cmd: `X=echo; while $X pr merge 1; do X=gh; done`, want: all},
+		{name: "nested if", cmd: `X=echo; for i in 1 2; do $X pr merge 1; if true; then X=gh; fi; done`, want: all},
+		{name: "nested loop", cmd: `X=echo; for i in 1 2; do $X pr merge 1; for j in 1; do X=gh; done; done`, want: all},
+		{name: "read", cmd: `X=echo; for i in 1 2; do $X pr merge 1; read X; done`, want: all},
+		{name: "declare", cmd: `X=echo; for i in 1 2; do $X pr merge 1; declare X=gh; done`, want: all},
+		{name: "function call", cmd: `X=echo; g() { X=gh; }; for i in 1 2; do $X pr merge 1; g; done`, want: all},
+		{name: "zero iterations", cmd: `X=gh; for i in; do X=echo; done; $X pr merge 1`, want: all},
+		{name: "git config later in loop", cmd: `for i in 1 2; do git log; ` + pager + `; done`, want: all},
+		{name: "function", cmd: `X=echo; f() { $X pr merge 1; }; X=gh; f`, want: all},
+		{name: "nested function", cmd: `X=echo; outer() { inner() { $X pr merge 1; }; inner; }; X=gh; outer`, want: all},
+		{name: "function git config", cmd: `f() { git log; }; ` + pager + `; f`, want: all},
+		// The first iteration still resolves. The gh call in the body is off
+		// the allowlist, so, as in a straight line, nothing resolves after
+		// it, and later iterations come after it.
+		{name: "assigned first in loop", cmd: `for i in 1 2; do X=gh; $X pr merge 1; done`, want: "pr-merge " + all},
+		{name: "gh in loop body", cmd: `X=gh; for i in 1 2; do $X pr merge $i; done`, want: "pr-merge " + all},
+		// Controls: a loop that doesn't write X and runs only allowlisted
+		// commands, and an assignment before the use in a function body,
+		// still resolve.
+		{name: "not written in loop", cmd: `X=gh; for i in 1 2; do echo $i; done; $X pr merge 1`, want: "pr-merge"},
+		{name: "assigned first in function", cmd: `f() { X=gh; $X pr merge 1; }; f`, want: "pr-merge"},
+	})
+}
+
 // TestArithmeticSubscriptSubstitution covers text bash evaluates as an
 // arithmetic subscript or expression at run time, where a $(...) or a
 // backtick in a quoted literal runs: declare -i x='a[$(cmd)]' runs cmd.
