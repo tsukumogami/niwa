@@ -958,6 +958,7 @@ with `not-confirmed`. None of these refusals writes a mark.
 | `schedules` | One row per install record found: inside a workspace, that workspace's; with an id, that schedule's; outside any workspace, every one under `~/.niwa/w-*/`, ordered by key |
 | `orphans` | The niwa-named units (`niwa-watch-<id>` systemd units, `dev.niwa.watch.<id>.plist` launchd agents, `# niwa watch schedule <id>` crontab blocks) with no install record, each `id`, `driver` and `path` (`crontab` for a block) |
 | `unreadable` | The install records that couldn't be read, each `key` (the `w-<hex>` directory) and `error` |
+| `pause` | Inside a workspace whose staging is paused, the pause: `paused` (`true`), `since` (RFC 3339 in UTC) and `waiting` (how many requests paused passes would have staged or continued). When the pause file can't be read, `error` says why and `since` is left out. Left out when the workspace isn't paused, and outside a workspace |
 
 Each list is present, and empty when there is nothing in it.
 

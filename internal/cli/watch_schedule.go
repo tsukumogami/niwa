@@ -696,6 +696,10 @@ func runScheduleStatus(cmd *cobra.Command, args []string) error {
 		doc.Orphans = append(doc.Orphans, clidoc.WatchScheduleOrphan{ID: u.ID, Driver: string(u.Driver), Path: safeText(u.Path)})
 	}
 
+	if ws.root != "" {
+		doc.Pause = schedulePauseRow(ws.home, ws.root)
+	}
+
 	if scheduleStatusJSON {
 		return clidoc.Encode(cmd.OutOrStdout(), doc)
 	}
@@ -747,6 +751,18 @@ func scheduleStatusRow(ctx context.Context, home string, f scheduler.Found) clid
 	return row
 }
 
+// schedulePauseRow reads the workspace's pause file: nil when not paused.
+func schedulePauseRow(home, root string) *clidoc.WatchPause {
+	p, err := watch.LoadPause(home, root)
+	if err != nil {
+		return &clidoc.WatchPause{Paused: true, Error: watch.SanitizeErrorLine(err.Error())}
+	}
+	if p == nil {
+		return nil
+	}
+	return &clidoc.WatchPause{Paused: true, Since: safeText(p.Since), Waiting: len(p.Waiting)}
+}
+
 func schedulePassRow(st *watch.PassStatus) *clidoc.WatchPass {
 	p := &clidoc.WatchPass{
 		Outcome:             safeText(string(st.Outcome)),
@@ -777,6 +793,13 @@ func safeText(s string) string {
 }
 
 func printScheduleStatus(w io.Writer, ws scheduleWorkspace, id string, doc clidoc.WatchScheduleStatus) {
+	if p := doc.Pause; p != nil {
+		if p.Error != "" {
+			fmt.Fprintf(w, "Staging paused (%s)\n", p.Error)
+		} else {
+			fmt.Fprintf(w, "Staging paused since %s, %d waiting\n", p.Since, p.Waiting)
+		}
+	}
 	if len(doc.Schedules) == 0 && len(doc.Orphans) == 0 && len(doc.Unreadable) == 0 {
 		switch {
 		case id != "":

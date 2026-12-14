@@ -348,6 +348,51 @@ it prints `nothing staged`. `--json` prints the same rows as one
 `niwa.watch.staged/v1` document; see
 [program results](program-results.md#niwawatchstagedv1).
 
+## Pausing staging
+
+`niwa watch pause` stops new staging in the workspace until
+`niwa watch resume`. It applies to every pass, scheduled or run by hand.
+A paused pass still polls GitHub and still prunes, so a staged review whose
+pull request closed is cleaned up as usual, but it stages no new review and
+continues none. Instead it records what it would have done and says so:
+
+```
+$ niwa watch --once
+niwa watch: staging paused since 2026-12-14T09:00:00Z: 2 waiting
+```
+
+A request counts once however many paused passes see it, and the per-pass
+bound of three doesn't cut the count. A pull request that closes, or stops
+requesting your review, drops out of the count on the next paused pass.
+
+`niwa watch resume` removes the pause and says what arrived, split into
+pull requests with no staged review and staged reviews whose pull request
+moved to a new head:
+
+```
+$ niwa watch resume
+niwa watch: staging resumed; 2 arrived while paused (1 new, 1 updates to staged reviews)
+```
+
+The next pass stages and continues them as it would have, under the staged
+cap and the per-pass bound. Resume counts from local files only, with no
+network call.
+
+The pause is a file, `~/.niwa/w-<key>/watch-pause.json`. Pause and resume
+leave the installed schedule alone: its unit files, crontab block and
+launchd agent don't change, and the timer keeps firing. Both take the
+workspace's pass lock, waiting up to 60 seconds for a running pass; if the
+pass is still running after that they exit 1 and name it, and nothing
+changes. Pausing a paused workspace prints `already paused`, and resuming one
+that isn't paused prints `not paused`; neither changes anything.
+
+A pause file that can't be read fails every pass with a message naming its
+path, so a damaged file never reads as "not paused". `niwa watch resume`
+removes it and says the count is unknown. The waiting list holds at most
+1,000 requests; past that the least recently seen are dropped and resume
+says its count may be low. `niwa watch schedule status` shows the pause;
+see [watch-scheduling.md](watch-scheduling.md#status).
+
 ## Containment: watch_sandbox
 
 `watch_sandbox` in `[global]` is the one containment switch. It decides

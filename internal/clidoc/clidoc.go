@@ -238,6 +238,20 @@ type WatchScheduleStatus struct {
 	Schedules  []WatchSchedule           `json:"schedules"`
 	Orphans    []WatchScheduleOrphan     `json:"orphans"`
 	Unreadable []WatchScheduleUnreadable `json:"unreadable"`
+	// Pause is the workspace's pause, read from its pause file with no
+	// network call; left out when the workspace isn't paused or status runs
+	// outside a workspace.
+	Pause *WatchPause `json:"pause,omitempty"`
+}
+
+// WatchPause is a paused workspace: since when, and how many requests the
+// paused passes would have staged or continued. Error is set, and Since and
+// Waiting left out, when the pause file is there but can't be read.
+type WatchPause struct {
+	Paused  bool   `json:"paused"`
+	Since   string `json:"since,omitempty"`
+	Waiting int    `json:"waiting"`
+	Error   string `json:"error,omitempty"`
 }
 
 // WatchSchedule is one installed schedule: what its install record says,

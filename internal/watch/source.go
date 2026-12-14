@@ -76,3 +76,11 @@ func recordIsDraft(rec StagedRecord) bool {
 	}
 	return rec.Draft
 }
+
+// WaitingKey is the key per-request state uses across sources: the source
+// name, a "|", and the request identity. Pause's waiting map is keyed this
+// way, so the same request seen by several paused passes is one entry and
+// two sources can't collide on an identity.
+func WaitingKey(source, identity string) string {
+	return source + "|" + identity
+}

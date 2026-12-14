@@ -47,3 +47,51 @@ Feature: staging controls for niwa watch
     Then the exit code is 0
     And the output is one JSON document of kind "niwa.watch.staged/v1"
     And the staged JSON lists "acme/widget#2" then "acme/widget#1"
+
+  @critical
+  Scenario: pause stops staging until resume, and schedule status shows the pause
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "acme/widget" exists with a commit
+    And a config repo "ws" exists with body:
+      """
+      [workspace]
+      name = "ws"
+
+      [repos.widget]
+      url = "{repo:acme/widget}"
+      """
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    Given the niwa machine config global table contains:
+      """
+      watch_sandbox = "off"
+      """
+    And a fake claude for dispatch that mints a new session per launch
+    And the scheduler host on PATH has no schedules
+    And a fake GitHub requests my review on "acme/widget" PRs:
+      | number | created_at           | draft |
+      | 1      | 2026-12-01T09:00:00Z | false |
+    When I run "niwa watch pause" from the workspace root
+    Then the exit code is 0
+    And the output contains "staging paused since "
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    And the output contains "staging paused since "
+    And the output contains ": 1 waiting"
+    And the output does not contain "staged review for"
+    When I run "niwa watch staged" from the workspace root
+    Then the exit code is 0
+    And the output contains "nothing staged"
+    When I run "niwa watch schedule status --json" from the workspace root
+    Then the exit code is 0
+    And the schedule status JSON shows the workspace paused with 1 waiting
+    When I run "niwa watch resume" from the workspace root
+    Then the exit code is 0
+    And the output contains "1 arrived while paused (1 new, 0 updates to staged reviews)"
+    When I run "niwa watch schedule status --json" from the workspace root
+    Then the exit code is 0
+    And the schedule status JSON shows no pause
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    And the output contains "staged review for acme/widget#1"

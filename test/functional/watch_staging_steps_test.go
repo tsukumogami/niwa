@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,6 +25,9 @@ func registerWatchStagingSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^a fake GitHub requests my review on "([^"]*)" PRs:$`, aFakeGitHubRequestsMyReviewOn)
 	ctx.Step(`^the output lists "([^"]*)" before "([^"]*)"$`, theOutputListsBefore)
 	ctx.Step(`^the staged JSON lists "([^"]*)" then "([^"]*)"$`, theStagedJSONListsThen)
+	ctx.Step(`^the scheduler host on PATH has no schedules$`, theSchedulerHostHasNoSchedules)
+	ctx.Step(`^the schedule status JSON shows the workspace paused with (\d+) waiting$`, theScheduleStatusShowsPaused)
+	ctx.Step(`^the schedule status JSON shows no pause$`, theScheduleStatusShowsNoPause)
 }
 
 // reviewFakePR is one row of the scenario's PR table.
@@ -183,6 +188,83 @@ func theStagedJSONListsThen(ctx context.Context, first, second string) error {
 		if row.Source != "github" || row.Handle == "" || row.Open != "niwa watch open "+row.Handle || row.State != "fresh" {
 			return fmt.Errorf("row %+v: want source github, state fresh and open naming its handle", row)
 		}
+	}
+	return nil
+}
+
+// theSchedulerHostHasNoSchedules puts a systemctl that can't reach a user bus
+// and a crontab with no table beside the fake claude, so schedule status
+// reads no real scheduler on the host running the suite.
+func theSchedulerHostHasNoSchedules(ctx context.Context) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, fmt.Errorf("no test state")
+	}
+	if s.pathPrefix == "" {
+		return ctx, fmt.Errorf("no fake bin directory on PATH; set up the fake claude first")
+	}
+	scripts := map[string]string{
+		"systemctl": "#!/bin/sh\necho 'Failed to connect to bus: No medium found' >&2\nexit 1\n",
+		"crontab":   "#!/bin/sh\necho 'no crontab for tester' >&2\nexit 1\n",
+	}
+	for name, body := range scripts {
+		path := filepath.Join(s.pathPrefix, name)
+		if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+			return ctx, err
+		}
+		if err := os.Chmod(path, 0o755); err != nil {
+			return ctx, err
+		}
+	}
+	return ctx, nil
+}
+
+// schedulePause decodes the pause object of a niwa.watch.schedule.status/v1
+// document; nil when the document has none.
+func schedulePause(ctx context.Context) (*struct {
+	Paused  bool   `json:"paused"`
+	Since   string `json:"since"`
+	Waiting int    `json:"waiting"`
+}, error) {
+	s := getState(ctx)
+	if s == nil {
+		return nil, fmt.Errorf("no test state")
+	}
+	var doc struct {
+		Schema string `json:"schema"`
+		Pause  *struct {
+			Paused  bool   `json:"paused"`
+			Since   string `json:"since"`
+			Waiting int    `json:"waiting"`
+		} `json:"pause"`
+	}
+	if err := json.Unmarshal([]byte(s.stdout), &doc); err != nil {
+		return nil, fmt.Errorf("decoding the status JSON: %w\n%s", err, s.stdout)
+	}
+	if doc.Schema != "niwa.watch.schedule.status/v1" {
+		return nil, fmt.Errorf("schema %q:\n%s", doc.Schema, s.stdout)
+	}
+	return doc.Pause, nil
+}
+
+func theScheduleStatusShowsPaused(ctx context.Context, waiting int) error {
+	p, err := schedulePause(ctx)
+	if err != nil {
+		return err
+	}
+	if p == nil || !p.Paused || p.Since == "" || p.Waiting != waiting {
+		return fmt.Errorf("want paused with a since time and %d waiting, got %+v", waiting, p)
+	}
+	return nil
+}
+
+func theScheduleStatusShowsNoPause(ctx context.Context) error {
+	p, err := schedulePause(ctx)
+	if err != nil {
+		return err
+	}
+	if p != nil {
+		return fmt.Errorf("want no pause object, got %+v", p)
 	}
 	return nil
 }

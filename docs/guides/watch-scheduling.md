@@ -122,6 +122,17 @@ Its outcome is `ok`, `waiting` or `failed`. A failed streak adds a
 `failures:` line with the count and when it started, and a waiting pass adds
 the time it has been waiting for Claude Code since.
 
+While staging is paused (`niwa watch pause`, see
+[watch-reviews.md](watch-reviews.md#pausing-staging)), status starts with a
+line saying since when and how many requests are waiting, inside a workspace
+even when no schedule is installed:
+
+```
+Staging paused since 2026-12-14T09:00:00Z, 2 waiting
+```
+
+After `niwa watch resume` the line is gone.
+
 A niwa-named unit with no install record, say one left after its record was
 deleted by hand, is listed as an orphan, with the `niwa watch schedule
 remove <id>` that takes it out.

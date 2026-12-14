@@ -410,6 +410,16 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 		return res, fmt.Errorf("niwa watch: confirming PR heads: %w", err)
 	}
 
+	// Pause: prune has run and heads are confirmed, so a paused pass records
+	// what it would have staged or continued, and stops before the budget,
+	// the staging switch and the continuation branch. A pause file that can't
+	// be read fails the pass rather than reading as "not paused".
+	if paused, err := recordPausedPass(cmd.OutOrStdout(), root, prs, scope, handled, live, continuable, heads); err != nil {
+		return res, fmt.Errorf("niwa watch: %w", err)
+	} else if paused {
+		return res, nil
+	}
+
 	// Cross-run staged-agent cap (Issue 4): count the live staged agents (the prune
 	// above has already removed dead records, so this reflects real occupancy),
 	// then compose the cap with the per-run bound into a per-pass fresh budget. Only
@@ -508,6 +518,48 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 		fmt.Fprintln(out, "niwa watch: nothing to stage")
 	}
 	return res, nil
+}
+
+// recordPausedPass is the pass's pause step. With no pause file it returns
+// false and the pass goes on. With one, it decides again with the bound set to
+// every polled PR (Decide reads a bound of zero or less as its default of
+// three, so the bound is never below one), records each Fresh plan as new and
+// each Continue plan as an update in the waiting map, drops entries the poll no
+// longer returns, writes the file back, prints the paused line and returns true.
+func recordPausedPass(out io.Writer, root string, prs []github.PRRef, scope *watch.WorkspaceScope, handled map[string]string, live, continuable map[string]bool, heads map[string]string) (bool, error) {
+	home, err := watchHomeDir()
+	if err != nil {
+		return false, err
+	}
+	p, err := watch.LoadPause(home, root)
+	if err != nil {
+		return false, err
+	}
+	if p == nil {
+		return false, nil
+	}
+	polled := make(map[string]bool, len(prs))
+	for _, pr := range prs {
+		if scope.Contains(pr.Owner, pr.Repo) {
+			polled[watch.WaitingKey(watch.SourceGitHub, watch.HandledIdentity(pr.Owner, pr.Repo, pr.Number))] = true
+		}
+	}
+	var seen []watch.Seen
+	for _, pl := range watch.Decide(prs, scope, handled, live, continuable, heads, max(len(prs), 1)) {
+		id := watch.HandledIdentity(pl.PR.Owner, pl.PR.Repo, pl.PR.Number)
+		switch pl.Kind {
+		case watch.Fresh:
+			seen = append(seen, watch.Seen{Key: watch.WaitingKey(watch.SourceGitHub, id), Kind: watch.WaitingNew, Head: heads[id]})
+		case watch.Continue:
+			seen = append(seen, watch.Seen{Key: watch.WaitingKey(watch.SourceGitHub, id), Kind: watch.WaitingUpdate, Head: heads[id]})
+		}
+	}
+	p.Observe(seen, polled, timeNow())
+	if err := watch.SavePause(home, root, *p); err != nil {
+		return false, err
+	}
+	fmt.Fprintf(out, "niwa watch: staging paused since %s: %d waiting\n", p.Since, len(p.Waiting))
+	return true, nil
 }
 
 // liveStagedSessions reads the staged-record store once and returns, per PR
