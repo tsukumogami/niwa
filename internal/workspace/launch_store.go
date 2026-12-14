@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -221,26 +222,75 @@ func CheckLaunchStore(root string) error {
 // and the open descriptor must be a regular file owned by the current user
 // with mode 0600. It makes ReadLaunchRecord's checks too.
 func ReadLaunchRecordChecked(root, dispatchID string) (LaunchRecord, error) {
-	path, err := launchRecordPath(root, dispatchID)
-	if err != nil {
-		return LaunchRecord{}, err
-	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, err := openLaunchRecordChecked(root, dispatchID)
 	if err != nil {
 		return LaunchRecord{}, err
 	}
 	defer f.Close()
-	info, err := f.Stat()
+	return decodeLaunchRecord(f, dispatchID)
+}
+
+// ReadLaunchRecordStrict reads the record for dispatchID as
+// ReadLaunchRecordChecked does, and decodes it strictly besides: every field
+// must be one LaunchRecord declares, and nothing may follow the record. It is
+// the read a removal makes before it lets a unit go on its record.
+func ReadLaunchRecordStrict(root, dispatchID string) (LaunchRecord, error) {
+	f, err := openLaunchRecordChecked(root, dispatchID)
 	if err != nil {
 		return LaunchRecord{}, err
 	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, MaxLaunchRecordBytes+1))
+	if err != nil {
+		return LaunchRecord{}, err
+	}
+	if len(data) > MaxLaunchRecordBytes {
+		return LaunchRecord{}, fmt.Errorf("launch record is larger than %d bytes", MaxLaunchRecordBytes)
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	var strict LaunchRecord
+	if err := dec.Decode(&strict); err != nil {
+		return LaunchRecord{}, fmt.Errorf("launch record does not parse: %w", err)
+	}
+	if err := dec.Decode(&json.RawMessage{}); !errors.Is(err, io.EOF) {
+		return LaunchRecord{}, errors.New("trailing data after the launch record")
+	}
+	return decodeLaunchRecord(bytes.NewReader(data), dispatchID)
+}
+
+// openLaunchRecordChecked opens the record for dispatchID without following
+// a symlink and checks the open descriptor is a regular file owned by the
+// current user with mode 0600.
+func openLaunchRecordChecked(root, dispatchID string) (*os.File, error) {
+	path, err := launchRecordPath(root, dispatchID)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
 	if !info.Mode().IsRegular() {
-		return LaunchRecord{}, errors.New("launch record is not a regular file")
+		f.Close()
+		return nil, errors.New("launch record is not a regular file")
 	}
 	if err := checkOwnerMode(info, 0o600); err != nil {
-		return LaunchRecord{}, fmt.Errorf("launch record: %w", err)
+		f.Close()
+		return nil, fmt.Errorf("launch record: %w", err)
 	}
-	return decodeLaunchRecord(f, dispatchID)
+	return f, nil
+}
+
+// LaunchRecordPath is the path the record for dispatchID has under root, or
+// an error when dispatchID isn't a dispatch id.
+func LaunchRecordPath(root, dispatchID string) (string, error) {
+	return launchRecordPath(root, dispatchID)
 }
 
 // checkOwnerMode refuses info unless the current user owns it and its

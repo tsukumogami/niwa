@@ -40,11 +40,12 @@ type SessionConfig struct {
 	Env     SessionEnvConfig     `toml:"env,omitempty"`
 	Posture SessionPostureConfig `toml:"posture,omitempty"`
 
-	// DispatchEnv, OnReap, BeforeRemove and Removal are read when niwa
-	// launches or removes a session, never at apply. See their types.
+	// DispatchEnv, OnReap, BeforeRemove, Over and Removal are read when
+	// niwa launches or removes a session, never at apply. See their types.
 	DispatchEnv  SessionDispatchEnvConfig  `toml:"dispatch_env,omitempty"`
 	OnReap       SessionOnReapConfig       `toml:"on_reap,omitempty"`
 	BeforeRemove SessionBeforeRemoveConfig `toml:"before_remove,omitempty"`
+	Over         SessionOverConfig         `toml:"over,omitempty"`
 	// Answers is [session.answers.*]: commands the observer asks about a
 	// session it would get moving. See SessionAnswersConfig.
 	Answers   SessionAnswersConfig   `toml:"answers,omitempty"`
@@ -465,6 +466,41 @@ func (s SessionBeforeRemoveConfig) TimeoutDuration() time.Duration {
 	return DefaultBeforeRemoveTimeout
 }
 
+// DefaultOverTimeout bounds one over-command run when [session.over] sets no
+// timeout.
+const DefaultOverTimeout = 20 * time.Second
+
+// SessionOverConfig is [session.over]: a command the removal pass asks
+// whether a stopped unit's work is over. Exit 0 means over, and niwa writes
+// the unit's retire mark; exit 1 means not over, with the reason on the last
+// line of standard output; anything else, a timeout or a failure to start is
+// unknown. No answer removes anything on its own: a marked unit still goes
+// through the removal rule.
+//
+// Command runs under sh -c from the workspace root with stdin empty and a
+// fixed environment: PATH, HOME, NIWA_REMOVE_PATH, NIWA_SESSION_IDS, and each
+// name in Env that is set in niwa's environment. Timeout bounds one run,
+// "20s" when empty. Leaving the table out turns marking off.
+type SessionOverConfig struct {
+	Command string   `toml:"command,omitempty"`
+	Timeout string   `toml:"timeout,omitempty"`
+	Env     []string `toml:"env,omitempty"`
+}
+
+// Configured reports whether a command is declared.
+func (s SessionOverConfig) Configured() bool {
+	return strings.TrimSpace(s.Command) != ""
+}
+
+// TimeoutDuration returns the per-run timeout. The load refused a value that
+// doesn't parse or isn't positive, so anything else reads as the default.
+func (s SessionOverConfig) TimeoutDuration() time.Duration {
+	if d, err := time.ParseDuration(strings.TrimSpace(s.Timeout)); err == nil && d > 0 {
+		return d
+	}
+	return DefaultOverTimeout
+}
+
 // DefaultAnswerTimeout bounds one answering run when its table sets no
 // timeout, and MaxAnswerTimeout is the most a table may set.
 const (
@@ -830,6 +866,12 @@ func validateSessionDeclaration(s SessionConfig) error {
 		return err
 	}
 	if err := checkTimeout("session.before_remove.timeout", s.BeforeRemove.Timeout); err != nil {
+		return err
+	}
+	if err := checkList("session.over.env", s.Over.Env); err != nil {
+		return err
+	}
+	if err := checkTimeout("session.over.timeout", s.Over.Timeout); err != nil {
 		return err
 	}
 	for _, q := range []struct {

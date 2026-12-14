@@ -878,6 +878,48 @@ The reap this list protects is one niwa runs with the person's environment,
 and that environment is outside the agent's reach only while the shell
 startup files and niwa's binary are denied too.
 
+## `niwa retire`
+
+```bash
+niwa retire [--workspace <root-or-name>] [--override-not-over] [--json] <target>
+```
+
+`retire` is the person's way to say a stopped dispatched session's work is
+done without waiting for a reap pass to ask the over command. The target names
+the session the way `niwa stop` takes it: instance name, instance path,
+session id, session name, short id or dispatch id.
+
+It runs from a shell outside the workspace's instances. It refuses from a
+working directory inside one, with `NIWA_DISPATCH_ID` or `NIWA_REAP_KEY` set,
+and from under a process whose working directory is inside one, so a session
+can't retire the instance it runs in. When the process listing can't be read,
+retire skips the check of the processes it runs under, and the environment and
+working-directory checks still apply. It refuses an instance no dispatched
+session is mapped to, and a session that is still working; stop it first with
+`niwa stop`.
+
+Under the instance's lock, taken without waiting, retire writes the unit's
+mark (writer `retire`) and takes that one unit through the steps a reap pass
+takes a marked unit: the removal rule, the launch-record check, the pre-removal
+command asked with step `retire`, the session vet and the removal. It passes no
+force flag and stops no process. Then it prints one of:
+
+- `niwa: retired <name> and removed it`
+- `niwa: retired <name>; kept by <check>: <paths>`, or the check's evidence when
+  it names no paths, with an `also kept by` line for each further check
+- `niwa: retired <name>; kept by a disagreement: <step> refused: <message>`
+
+A kept unit keeps its mark, and the next `niwa reap` carries on from it. A lock
+another niwa command holds refuses and writes no mark; try again once it's
+done.
+
+When the over command's last answer for the unit was not over, retire refuses
+unless `--override-not-over` is given. With it, retire shows the answer on the
+controlling terminal and asks for a code it prints there; nothing else gives
+that answer, and with no terminal it refuses. `--json` prints a
+`niwa.retire/v1` document, and a refusal a `niwa.refusal/v1` one, as
+[program-results.md](program-results.md) describes.
+
 ## The reap key and the on-reap command
 
 A workspace can ask niwa to run a command each time it removes a session, so
