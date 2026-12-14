@@ -64,6 +64,8 @@ func TestResolvedValueSizeCap(t *testing.T) {
 		{"many references", manyRefsInput(4000)},
 		{"quoted parts past the cap", quotedPartsInput()},
 		{"brace fan-out", braceFanOutInput(250)},
+		{"remote calls share the budget", remoteBudgetInput(100)},
+		{"nested loops copy a long literal", nestedLoopsInput(10)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -223,6 +225,77 @@ func TestIFSAssignmentMakesExpansionsUnresolved(t *testing.T) {
 		{name: "no IFS", cmd: `X=gh; $X pr merge 12`, want: "pr-merge"},
 		{name: "quoted after IFS", cmd: `IFS=_; X=gh; "$X" pr merge 12`, want: "pr-merge"},
 	})
+}
+
+// TestRemoteAndProbedTextFullClassification covers text classified in a
+// sub-classifier, a remote command or a probe of an unknown command's
+// arguments: it gets the same IFS second walk and arithmetic verdict as a
+// top-level line.
+func TestRemoteAndProbedTextFullClassification(t *testing.T) {
+	const ifs = `X=gh_pr_merge_1; IFS=_; $X`
+	const arith = `echo $((v))`
+	var cases []tcase
+	for _, pre := range []struct{ name, cmd string }{
+		{"ssh", `ssh h `},
+		{"docker exec", `docker exec c bash -c `},
+		{"podman exec", `podman exec c bash -c `},
+		{"nerdctl exec", `nerdctl exec c bash -c `},
+		{"kubectl exec", `kubectl exec p -- bash -c `},
+		{"oc exec", `oc exec p -- bash -c `},
+		{"probe git pager", `mytool git -c core.pager=`},
+	} {
+		suffix := ""
+		if strings.HasPrefix(pre.name, "probe") {
+			suffix = " log"
+		}
+		cases = append(cases,
+			tcase{name: pre.name + " IFS", cmd: pre.cmd + `'` + ifs + `'` + suffix, want: all},
+			tcase{name: pre.name + " arithmetic", cmd: pre.cmd + `'` + arith + `'` + suffix, want: all},
+		)
+	}
+	cases = append(cases,
+		// Controls.
+		tcase{name: "ssh plain", cmd: `ssh h 'echo hi'`, want: ""},
+		tcase{name: "ssh arithmetic constant", cmd: `ssh h 'echo $((1+2))'`, want: ""},
+		tcase{name: "docker exec plain", cmd: `docker exec c bash -c 'echo hi'`, want: ""},
+	)
+	runCases(t, cases)
+}
+
+// remoteBudgetInput sends text that expands close to MaxExpansion through
+// ssh count times: each call is under the budget, the line is far past it.
+func remoteBudgetInput(count int) string {
+	parts := []string{"v0=" + strings.Repeat("x", 1024)}
+	for i := 1; i <= 8; i++ {
+		parts = append(parts, fmt.Sprintf(`v%d="$v%d$v%d"`, i, i-1, i-1))
+	}
+	text := strings.Join(parts, "; ") + "; echo" + strings.Repeat(" $v8", 10)
+	return strings.Repeat(`ssh h '`+text+`'; `, count) + "true"
+}
+
+// nestedLoopsInput puts a quoted word of close to MaxInput inside levels
+// nested loops: each loop walks its body twice, so the walk copies the
+// word 2^levels times.
+func nestedLoopsInput(levels int) string {
+	open := strings.Repeat("for i in 1; do ", levels)
+	shut := strings.Repeat("; done", levels)
+	return open + "echo '" + strings.Repeat("x", 250<<10) + "'" + shut
+}
+
+// TestUnmatchedBracesLinear covers a line of unmatched { up to MaxInput:
+// the brace scan must stay linear.
+func TestUnmatchedBracesLinear(t *testing.T) {
+	for _, cmd := range []string{
+		"echo " + strings.Repeat("{", MaxInput-5),
+		"echo " + strings.Repeat("{a,", (MaxInput-5)/3),
+	} {
+		start := time.Now()
+		r := Classify(cmd, testOpts())
+		if elapsed := time.Since(start); elapsed > time.Second {
+			t.Errorf("Classify(%d bytes of %q...) took %v, want well under a second", len(cmd), cmd[5:8], elapsed)
+		}
+		t.Logf("%q...: %q", cmd[5:8], summary(r))
+	}
 }
 
 // TestHandlersCallbacksAndAliasScopes covers shell text that runs through a

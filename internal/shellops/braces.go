@@ -62,49 +62,61 @@ func expandBraces(v string, active []bool) ([]braceAlt, bool) {
 	return out, true
 }
 
+// maxSequenceBody bounds the text between the braces of a sequence: two
+// 20-digit numbers, a step and the dots fit well inside it.
+const maxSequenceBody = 80
+
 // findBrace finds the first active {...} at or after from that is an
 // expansion, returning its bounds and alternatives.
+//
+// One pass with a stack pairs every active { with its } and gives each the
+// commas directly inside it, so a line of unmatched { stays linear. A {
+// left on the stack at the end is unmatched and stays as text; a later one
+// may still expand (x{{a,b}).
 func findBrace(v string, active []bool, from int) (int, int, []braceAlt, bool) {
-	for i := from; i < len(v); i++ {
-		if v[i] != '{' || !active[i] {
+	if strings.IndexByte(v[from:], '{') < 0 {
+		return 0, 0, nil, false
+	}
+	match := map[int]int{}
+	commas := map[int][]int{}
+	var stack []int
+	for k := from; k < len(v); k++ {
+		if !active[k] {
 			continue
 		}
-		depth := 0
-		var commas []int
-		j := -1
-		for k := i; k < len(v); k++ {
-			if !active[k] {
-				continue
+		switch v[k] {
+		case '{':
+			stack = append(stack, k)
+		case '}':
+			if len(stack) > 0 {
+				match[stack[len(stack)-1]] = k
+				stack = stack[:len(stack)-1]
 			}
-			switch v[k] {
-			case '{':
-				depth++
-			case '}':
-				depth--
-			case ',':
-				if depth == 1 {
-					commas = append(commas, k)
-				}
-			}
-			if depth == 0 {
-				j = k
-				break
+		case ',':
+			if len(stack) > 0 {
+				top := stack[len(stack)-1]
+				commas[top] = append(commas[top], k)
 			}
 		}
-		if j < 0 {
-			continue // an unmatched { stays as text; a later one may still expand (x{{a,b})
+	}
+	for i := from; i < len(v); i++ {
+		j, ok := match[i]
+		if !ok {
+			continue
 		}
-		if len(commas) > 0 {
+		if cs := commas[i]; len(cs) > 0 {
 			var alts []braceAlt
 			start := i + 1
-			for _, cpos := range append(commas, j) {
+			for _, cpos := range append(cs, j) {
 				alts = append(alts, braceAlt{v[start:cpos], active[start:cpos]})
 				start = cpos + 1
 			}
 			return i, j, alts, true
 		}
-		if alts, ok := braceSequence(v[i+1:j], active[i+1:j]); ok {
-			return i, j, alts, true
+		if j-i-1 <= maxSequenceBody {
+			if alts, ok := braceSequence(v[i+1:j], active[i+1:j]); ok {
+				return i, j, alts, true
+			}
 		}
 	}
 	return 0, 0, nil, false

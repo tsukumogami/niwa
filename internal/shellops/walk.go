@@ -375,7 +375,7 @@ func (c *classifier) classifyText(text string, d dialect, sc *scope, depth int, 
 	walk := func(f *syntax.File, zsh bool, sc *scope) {
 		outer := c.zsh
 		c.zsh = zsh
-		c.walkFile(f, sc, depth, via)
+		c.walkStmts(f.Stmts, sc, depth, via)
 		c.zsh = outer
 	}
 	switch d {
@@ -450,10 +450,6 @@ func hasEdgeBrace(f *syntax.File) bool {
 		return true
 	})
 	return found
-}
-
-func (c *classifier) walkFile(f *syntax.File, sc *scope, depth int, via string) {
-	c.walkStmts(f.Stmts, sc, depth, via)
 }
 
 func (c *classifier) walkStmts(stmts []*syntax.Stmt, sc *scope, depth int, via string) {
@@ -1367,6 +1363,10 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 		}
 		switch x := p.(type) {
 		case *syntax.Lit:
+			// Text copied from the input counts against the expansion
+			// budget too: nested loops walk a word again and again, so
+			// a long literal can be copied far past its own size.
+			c.grow(0, len(x.Value))
 			s, mask := unescapeUnquoted(x.Value)
 			b.WriteString(s)
 			active = append(active, mask...)
@@ -1374,6 +1374,7 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 				info.glob = true // tilde expansion
 			}
 		case *syntax.SglQuoted:
+			c.grow(0, len(x.Value))
 			if x.Dollar {
 				write(decodeANSIC(x.Value), false)
 			} else {
@@ -1515,6 +1516,7 @@ func (c *classifier) dblValue(parts []syntax.WordPart, sc *scope) (string, wordI
 	for _, p := range parts {
 		switch x := p.(type) {
 		case *syntax.Lit:
+			c.grow(0, len(x.Value)) // a copy of input text: see wordParts
 			b.WriteString(unescapeDouble(x.Value))
 		case *syntax.ParamExp:
 			if v, ok := c.paramValue(x, sc); ok && c.grow(b.Len(), len(v)) {
@@ -1563,6 +1565,7 @@ func (c *classifier) heredocValue(r *syntax.Redirect) (string, wordInfo) {
 	for _, p := range r.Hdoc.Parts {
 		switch x := p.(type) {
 		case *syntax.Lit:
+			c.grow(0, len(x.Value)) // a copy of input text: see wordParts
 			if quoted {
 				b.WriteString(x.Value)
 			} else {

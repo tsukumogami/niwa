@@ -562,7 +562,7 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		c.hash(rest, argvW, sc, nameVia)
 	case base == "mapfile" || base == "readarray":
 		c.mapfileCallback(rest, sc, depth)
-	case shells[base] != 0 || base == "bash" || base == "sh":
+	case shells[base] != 0:
 		c.shell(base, rest, argvW, sc, depth, nameVia, in)
 	case foreignShells[base]:
 		if len(rest) > 0 || in != nil {
@@ -572,7 +572,7 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		c.interpreter(interpreterFamily(base), rest, argvW, sc, nameVia, in)
 	case base == "command" && len(rest) > 0 && (rest[0].val == "-v" || rest[0].val == "-V"):
 		// command -v only looks a name up.
-	case wrappers[base].valueOpts != nil || wrappers[base].boolOpts != nil || wrappers[base].positional > 0 || isPlainWrapper(base):
+	case isPlainWrapper(base):
 		c.wrapper(base, rest, sc, depth, nameVia, in)
 	case producers[base]:
 		c.producer(base, rest, argvW, sc, depth, nameVia)
@@ -1166,9 +1166,8 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 				}
 				i = j
 			}
-			if v == "-delete" || v == "-fprint" || v == "-fprintf" || v == "-fls" {
-				// Writes the files find matches: not literal targets.
-			}
+			// -delete, -fprint, -fprintf and -fls write the files find
+			// matches: not literal targets.
 		}
 	case "fd", "fdfind":
 		for i := 0; i < len(rest); i++ {
@@ -1270,22 +1269,19 @@ func (c *classifier) remote(base string, rest []arg, argvW []string, sc *scope, 
 	if len(cmd) == 0 {
 		return
 	}
-	sub := newClassifier(c.opts)
-	sub.steps = c.steps
-	var text string
-	if base == "ssh" {
-		parts := make([]string, len(cmd))
-		for i, a := range cmd {
-			parts[i] = a.val
+	sub := run(c.opts, c, func(sub *classifier) {
+		if base == "ssh" {
+			parts := make([]string, len(cmd))
+			for i, a := range cmd {
+				parts[i] = a.val
+			}
+			sub.classifyText(strings.Join(parts, " "), dialectBash, sc.copy(), depth+1, ViaShellText)
+		} else {
+			sub.dispatch(cmd, nil, sc.copy(), depth+1, via, nil)
 		}
-		text = strings.Join(parts, " ")
-		sub.classifyText(text, dialectBash, sc.copy(), depth+1, ViaShellText)
-	} else {
-		sub.dispatch(cmd, nil, sc.copy(), depth+1, via, nil)
-	}
-	c.steps = sub.steps
-	if sub.tripped {
-		c.tripped = true
+	})
+	c.absorb(sub)
+	if c.tripped {
 		return
 	}
 	set := map[Kind]bool{}
@@ -1727,13 +1723,10 @@ func (c *classifier) catchAll(argv []arg, argvW []string, sc *scope, via string)
 // probe classifies argv in a throw-away classifier and returns every kind it
 // found, resolved or could-be.
 func (c *classifier) probe(argv []arg, sc *scope) []Kind {
-	sub := newClassifier(c.opts)
-	sub.steps = c.steps
-	sub.dispatch(argv, nil, sc.copy(), MaxDepth, "", nil)
-	c.steps = sub.steps
-	if sub.tripped {
-		c.tripped = true
-	}
+	sub := run(c.opts, c, func(sub *classifier) {
+		sub.dispatch(argv, nil, sc.copy(), MaxDepth, "", nil)
+	})
+	c.absorb(sub)
 	set := map[Kind]bool{}
 	for _, op := range sub.ops {
 		if op.Kind == Unresolved {
@@ -1747,8 +1740,7 @@ func (c *classifier) probe(argv []arg, sc *scope) []Kind {
 			set[op.Kind] = true
 		}
 	}
-	for _, r := range sub.refs {
-		_ = r
+	if len(sub.refs) > 0 {
 		set[TagPush] = true
 	}
 	return sortedKinds(set)

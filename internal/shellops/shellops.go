@@ -259,13 +259,38 @@ func Classify(cmd string, opts Options) (res Result) {
 	if len(cmd) > MaxInput {
 		return wholeCatalog(ReasonLimit, opts)
 	}
-	c := newClassifier(opts)
-	c.classifyText(cmd, dialectHost, newScope(opts.Cwd), 0, "")
+	c := run(opts, nil, func(c *classifier) {
+		c.classifyText(cmd, dialectHost, newScope(opts.Cwd), 0, "")
+	})
 	if c.tripped {
 		return wholeCatalog(ReasonLimit, opts)
 	}
+	return c.result()
+}
+
+// run is the whole classification of one piece of text or one command:
+// walk does a single walk into the classifier it's given. Classify calls it
+// for the line, and remote and probe for the text they read in a
+// sub-classifier, so every one gets the IFS second walk and the arithmetic
+// verdict. A sub-call starts from the caller's step and expansion counts and
+// its IFS and git-configuration taint (parent, nil for Classify); the caller
+// takes the counts back with absorb.
+func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier {
+	fresh := func() *classifier {
+		c := newClassifier(opts)
+		if parent != nil {
+			c.steps, c.expanded = parent.steps, parent.expanded
+			c.ifsTaint, c.funcCfgUnknown = parent.ifsTaint, parent.funcCfgUnknown
+		}
+		return c
+	}
+	c := fresh()
+	walk(c)
+	if c.tripped {
+		return c
+	}
 	if c.ifsSet || c.gitCfgSet {
-		// The line may assign IFS, or sets git configuration a function
+		// The text may assign IFS, or sets git configuration a function
 		// body may run under: walk it again with no unquoted expansion
 		// resolving, or with function bodies' git configuration unknown,
 		// and keep what both walks found. The second walk starts from the
@@ -275,17 +300,13 @@ func Classify(cmd string, opts Options) (res Result) {
 		// the same text with less resolving, so it can't find an IFS or
 		// GIT_CONFIG_* assignment in text the first walk didn't read.
 		first := c
-		c = newClassifier(opts)
-		c.ifsTaint = first.ifsSet
-		c.funcCfgUnknown = first.gitCfgSet
-		c.steps = first.steps
-		c.expanded = first.expanded
-		c.classifyText(cmd, dialectHost, newScope(opts.Cwd), 0, "")
+		c = fresh()
+		c.ifsTaint = c.ifsTaint || first.ifsSet
+		c.funcCfgUnknown = c.funcCfgUnknown || first.gitCfgSet
+		c.steps, c.expanded = first.steps, first.expanded
+		walk(c)
 		for _, o := range first.ops {
 			c.addOp(o)
-		}
-		if c.tripped {
-			return wholeCatalog(ReasonLimit, opts)
 		}
 		c.merge(first)
 		c.cmds = append(first.cmds, c.cmds...)
@@ -293,7 +314,15 @@ func Classify(cmd string, opts Options) (res Result) {
 		c.refs = append(first.refs, c.refs...)
 	}
 	c.arithVerdict()
-	return c.result()
+	return c
+}
+
+// absorb takes back a sub-call's step and expansion counts and its limit.
+func (c *classifier) absorb(sub *classifier) {
+	c.steps, c.expanded = sub.steps, sub.expanded
+	if sub.tripped {
+		c.tripped = true
+	}
 }
 
 // wholeCatalog is the result for a line that could be anything.
