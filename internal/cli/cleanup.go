@@ -107,6 +107,19 @@ and, under --discard-unpushed once the instance's removal has started, lists
 the work the scan found, which may already be gone. The launch record, the
 lineage entry, the authority copy and the transcript are kept.
 
+claude rm keeps a session's entry while the worktree path Claude Code recorded
+for it still exists, and that path is often a linked worktree inside the
+instance. So right before claude rm, cleanup writes a journal of the moves
+(.niwa/cleanup-aside.json in the instance), moves each linked worktree it will
+remove aside to <name>.cleanup-aside (or -2 to -99, never replacing anything)
+in the same directory, runs claude rm, and puts every worktree back however
+claude rm returned. When claude rm keeps the entry anyway, the worktrees are
+back in place and nothing is removed; run claude rm <short id> to see why. A
+worktree that can't be put back stops the cleanup with both its paths named.
+A later niwa cleanup of the same session first puts back any worktree a
+previous run left moved aside, before any check, and refuses with nothing
+removed when it can't.
+
 --json prints one niwa.cleanup/v1 document on success and one niwa.refusal/v1
 document on a refusal.`,
 		Args: cobra.ArbitraryArgs,
