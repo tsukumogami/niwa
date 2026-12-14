@@ -169,7 +169,33 @@ Step 4 added the eligible-coordinator lookup to document staging. It reads launc
 
 ### Step 6: Cleanup removes discarded and closed drafts and keeps waiting and accepted ones
 
-Prune removes a decided record's `live/` store and keeps `decided/`, removes a discarded draft's instance and keeps an accepted one's until the developer removes it, leaves a draft waiting on its question alone, and cleans up one closed without an answer as it does a review.
+**Goal**: `niwa watch`'s prune stops skipping decided document records and cleans each one up according to its decision. Today `pruneStagedRecord` in `internal/cli/watch.go` returns early for any document record with `Decided` set. Step 3 added that as a stopgap, and this step replaces it.
+
+- **Decided records.** The `live/` koto store under `~/.niwa/w-<key>/watch-koto/<handle>/` is removed and the `decided/` copy is kept, because the decision and the answer are recorded there. Step 3 seals `live/` read-only after a decision, so prune first restores the owner's write bits on `live/` and everything under it. `KotoStore.Remove` removes the whole handle directory, `decided/` included, so this step adds a narrower removal of `live/` alone.
+- **Discarded drafts.** The instance is removed with the record.
+- **Accepted drafts.** The instance is kept, because the decider publishes from it, until the developer removes it with `niwa destroy`. Only then does prune remove the record.
+- **Drafts waiting on their question.** These are live, so prune leaves them alone.
+- **Drafts whose session ended without an answer.** These are cleaned up as a review whose session is gone: the record, instance and `live/` go through `discardStagedRecord` and its removal gate, no decision is written, and the document stays `staged` in the source's state so it isn't staged again (R21).
+- **A crash between the decision and the mark.** Before it cleans up an undecided record, prune checks `decided/` for a decision. A decide that crashed after recording leaves a decided draft, not a cleaned-up one.
+
+Step 5 left a nil `requested` map meaning the review poll failed, and prune then skips review freshness. That doesn't touch document records, and prune never runs the pull-request freshness check on them. An undecided document record written before its launch returned (`Launched` false) is still the document source's to settle, so prune leaves it.
+
+**Acceptance Criteria**:
+
+- [ ] For a decided document record, prune removes `live/`, sealed read-only or not, by restoring write bits first. It leaves `decided/` and its contents unchanged and never calls `KotoStore.Remove` on a decided handle (tests for a sealed `live/` and an unsealed one).
+- [ ] A discarded draft's record and instance are removed. An accepted draft's instance is kept and so is its record, until the developer removes the instance; a later pass then removes the record (tests for both decisions).
+- [ ] A draft waiting on its question keeps its record, instance and store across a pass (test).
+- [ ] A draft whose session ended without an answer is removed as a dead review is, through the removal gate and the `[session.on_reap]` step. No decision is recorded, and the document stays `staged` in `documents.json` (test).
+- [ ] An undecided record whose `decided/` holds a decision is treated as decided: its `live/` is removed and its `decided/` kept, and the next `niwa watch decide` reports `already-decided` (test).
+- [ ] Each removal or keep prints one line naming the document and the handle.
+- [ ] The step 3 stopgap that skipped every decided document record is gone, and a test fails if prune leaves a discarded draft's instance in place.
+- [ ] `docs/guides/watch-reviews.md` says what prune removes and keeps for each draft state, and what the developer removes by hand (the accepted instance, `decided/` and the export).
+
+**Check**: Run `go test ./internal/watch/... ./internal/cli/... -count=1` and see the prune tests pass for each draft state: a sealed `live/` removed with `decided/` kept, a discarded draft cleaned up, an accepted one kept, a waiting one left alone, an ended one removed, and a crash-after-recording handle kept as decided. Add a `@critical` scenario under `test/functional/features/` in which a discarded draft's instance and `live/` store are gone after the next pass and its `decided/` copy remains. See it pass under `make test-functional-critical`.
+
+**Dependencies**: Step 5
+
+**Files**: `internal/cli/watch.go`, `internal/cli/watch_prune_test.go`, `internal/watch/kotostore.go`, `internal/watch/kotostore_test.go`, `test/functional/features/watch-documents.feature`, `test/functional/watch_documents_steps_test.go`, `docs/guides/watch-reviews.md`
 
 ## Implementation Sequence
 
