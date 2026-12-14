@@ -252,6 +252,22 @@ func TestGuardFSDecisionStore_KotoStore(t *testing.T) {
 			t.Errorf("a Write to %s = %d; want 0 (allowed)", p, got)
 		}
 	}
+	// A ".." after a symlink in live/ climbs out of the link's target:
+	// live/sub -> live/cache/deep, so live/sub/../../trust.toml opens
+	// live/trust.toml, a denied name, though a lexical clean reads it as
+	// live/../trust.toml. The raw string keeps the ".." in place.
+	deep := filepath.Join(store.Live, "cache", "deep")
+	if err := os.MkdirAll(deep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(deep, filepath.Join(store.Live, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	for _, ask := range []bool{false, true} {
+		if got := write(store.Live+"/sub/../../trust.toml", ask); got != 2 {
+			t.Errorf("ask=%v: a Write to live/sub/../../trust.toml through a symlink = %d; want 2", ask, got)
+		}
+	}
 }
 
 func TestCheckKotoVersion(t *testing.T) {

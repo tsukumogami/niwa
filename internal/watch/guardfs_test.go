@@ -122,6 +122,47 @@ func TestGuardFSDecision_SymlinkEscape(t *testing.T) {
 	}
 }
 
+// TestGuardFSDecision_DotDotAfterSymlink covers a ".." after an in-instance
+// symlink: root/sub -> outside/inner, so root/sub/../x opens outside/x though
+// a lexical clean reads it as root/x. Both the absolute and the relative
+// spelling must be denied, and a ".." through a real directory still allowed.
+func TestGuardFSDecision_DotDotAfterSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink semantics differ on Windows; guard targets Linux/macOS")
+	}
+	root := t.TempDir()
+	outside := t.TempDir()
+	inner := filepath.Join(outside, "inner")
+	if err := os.MkdirAll(inner, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(inner, filepath.Join(root, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "real"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	payload := func(p string) string {
+		b, _ := json.Marshal(map[string]any{"tool_name": "Write", "tool_input": map[string]any{"file_path": p}})
+		return string(b)
+	}
+	for _, p := range []string{root + "/sub/../.bashrc", "sub/../.bashrc", "sub/../../x"} {
+		if got := decide(t, root, payload(p)); got != 2 {
+			t.Errorf("a Write to %s climbing out of a symlink = %d; want 2", p, got)
+		}
+		// In the ask posture an outside write asks the operator; it must
+		// never come back as an allow decision.
+		if _, out := decideAsk(t, root, payload(p)); strings.Contains(out, `"allow"`) {
+			t.Errorf("ask posture: a Write to %s climbing out of a symlink was allowed: %s", p, out)
+		}
+	}
+	for _, p := range []string{"real/../ok.txt", root + "/real/../ok.txt"} {
+		if got := decide(t, root, payload(p)); got != 0 {
+			t.Errorf("a Write to %s through a real directory = %d; want 0", p, got)
+		}
+	}
+}
+
 // TestGuardFSDecision_AskOutside_AllowsInstanceWithDecision verifies that in the
 // operator-approval posture an in-instance write is emitted as an explicit "allow"
 // decision on stdout (so a non-bypass mode auto-approves it) and exits 0.

@@ -300,9 +300,13 @@ func isDeniedStoreName(rel string) bool {
 // instance against the store's live/ directory: inside it and on no denied
 // name is writeInside; a denied name is writeStoreDenied; anything else stays
 // writeOutside. As in classifyWrite, the path as written and the resolved path
-// are both checked, and a file with other hard links is refused.
+// are both checked, and a file with other hard links is refused. A ".." is
+// resolved physically (physicalDotDot), as the open walks it.
 func classifyStoreWrite(target, live string) writeClass {
-	target = filepath.Clean(target)
+	target, err := physicalDotDot(target)
+	if err != nil {
+		return writeUnresolvable
+	}
 	live = filepath.Clean(live)
 	liveReal, ok := resolveDeepestExisting(live)
 	if !ok {

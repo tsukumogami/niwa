@@ -112,7 +112,8 @@ func GuardFSDecisionStore(stdin io.Reader, stdout, stderr io.Writer, rootOverrid
 	if class == writeOutside && storeLive != "" {
 		abs := target
 		if !filepath.IsAbs(abs) {
-			abs = filepath.Join(root, abs)
+			// Not filepath.Join, which would clean the ".." lexically.
+			abs = root + string(os.PathSeparator) + abs
 		}
 		class = classifyStoreWrite(abs, storeLive)
 	}
@@ -243,7 +244,8 @@ const (
 
 // classifyWrite decides where target (as the Write/Edit tool would open it) lands
 // relative to the instance root. A relative target is resolved against root; ".."
-// components are collapsed by filepath.Clean; and symlinks on the deepest existing
+// components are resolved physically (physicalDotDot), and a path whose part
+// before its last ".." can't be resolved is refused; and symlinks on the deepest existing
 // ancestor of BOTH target and root are resolved, so an in-instance symlink pointing
 // outside cannot be used to escape (and a symlinked root, such as macOS's /var,
 // which links into the system's private tree, still compares equal to itself).
@@ -271,9 +273,17 @@ const (
 // theoretical residual, tracked separately, not an open hole here.
 func classifyWrite(target, root string) writeClass {
 	if !filepath.IsAbs(target) {
-		target = filepath.Join(root, target)
+		// Not filepath.Join: it cleans lexically, and the ".." components must
+		// reach physicalDotDot as written.
+		target = root + string(os.PathSeparator) + target
 	}
-	target = filepath.Clean(target)
+	// A ".." after a symlink climbs out of the link's target, not back to the
+	// link's parent, so it is resolved physically; a lexical Clean would judge
+	// <inst>/link/../x as <inst>/x while the open lands beside the target.
+	target, err := physicalDotDot(target)
+	if err != nil {
+		return writeUnresolvable
+	}
 	root = filepath.Clean(root)
 
 	rootReal, ok := resolveDeepestExisting(root)
