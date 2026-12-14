@@ -193,9 +193,15 @@ niwa watch: open it with niwa watch open watch_acme_widgets_42
 
 Before the wake, the pass checks that the review instance's settings are
 unchanged since staging, and that the options Claude Code saved with the
-session still fit the pass's posture. When a check fails, or the session
-is busy or holds for a person, the pass prints one line saying why and
-tries again later:
+session still fit the pass's posture. It runs these checks before it stops
+the session, so a refusal leaves the session running and `pr-clone/` at
+the old head, and runs them again after the stop in case something wrote
+into the instance in between. A `.claude/settings.local.json` in the
+instance passes only when it's the file niwa's plugin pre-warm wrote while
+provisioning the instance, byte for byte as staging recorded it; one written
+or changed since, and any `.mcp.json`, refuses the wake. When a check fails,
+or the session is busy or holds for a person, the pass prints one line
+saying why and tries again later:
 
 ```
 niwa watch: deferring continuation of acme/widgets#42: <state>: <reason>
