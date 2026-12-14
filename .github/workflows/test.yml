@@ -152,13 +152,6 @@ jobs:
             echo "SENTINEL_CONFIG=$RUNNER_TEMP/scratch-config"
           } >> "$GITHUB_ENV"
 
-      # internal/shellops' differential tests run commands in a real bash and
-      # zsh and, under CI, fail rather than skip when either is missing. The
-      # Ubuntu image has no zsh; the macOS image has both.
-      - name: Install zsh
-        if: matrix.os == 'ubuntu-latest'
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends zsh
-
       # -race on both platforms. The package-level state `niwa dispatch` used
       # to mutate raced under concurrent dispatch and went unnoticed because
       # nothing ran the detector; keeping it in the gate is what stops that

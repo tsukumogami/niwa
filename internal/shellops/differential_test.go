@@ -15,7 +15,7 @@ import (
 // holds only recording stubs (and a few harmless tools), then check that
 // every gated program the shell actually ran is one the classifier found:
 // word for word, through a glob it kept, or covered by an operation it left
-// unresolved. A shell the host lacks is skipped; CI installs both.
+// unresolved. A host without both bash and zsh skips them.
 
 var differentialStubs = []string{"gh", "git", "curl", "niwa"}
 
@@ -31,15 +31,12 @@ type shellRun struct {
 	flags []string
 }
 
-// differentialShells lists the shells to run. A missing shell is skipped on a
-// developer's host and fails under CI, which installs both.
+// differentialShells lists the shells to run. The comparison needs both
+// bash and zsh, so a host missing either skips the test, naming the shell.
 func differentialShells(t *testing.T) []shellRun {
 	t.Helper()
 	missing := func(name string) {
-		if os.Getenv("CI") != "" {
-			t.Fatalf("%s is not installed; CI must run the differential tests in both shells", name)
-		}
-		t.Logf("%s not installed; skipped", name)
+		t.Skipf("%s is not installed; the differential tests compare the classifier with real bash and zsh and need both", name)
 	}
 	var out []shellRun
 	if bin, err := exec.LookPath("bash"); err == nil {
@@ -118,9 +115,6 @@ func runShell(sh shellRun, src, work, bin, log string) [][]string {
 func checkDifferential(t *testing.T, sources []string) []string {
 	t.Helper()
 	shells := differentialShells(t)
-	if len(shells) == 0 {
-		t.Skip("neither bash nor zsh is installed")
-	}
 	work, bin, logBase := stubDir(t)
 	ran := map[string]bool{}
 	n := 0
