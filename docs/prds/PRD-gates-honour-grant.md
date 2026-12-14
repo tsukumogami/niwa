@@ -337,7 +337,8 @@ gate adds no restriction and Claude Code's own permissions decide.
   command (`alias.*`, `push.*`, `core.pager`, `core.hooksPath` and the
   rest the design lists), `gh config set pager`/`editor`/`browser`,
   niwa's config-writing commands (`config`, `apply`, `init`, `reset`), and
-  starting another agent (`claude`, `codex`). A command the gate can't read
+  starting another agent (`claude`, `codex`, and `niwa dispatch` with a
+  harness other than Claude). A command the gate can't read
   follows R30 instead. A command that only mentions one of these as data
   (R29) runs.
 - **R17. Tests cover the reading and the hook.** niwa's tests classify a
@@ -368,10 +369,10 @@ gate adds no restriction and Claude Code's own permissions decide.
 - **R20. No grant, today's posture.** When niwa is absent, the R1 call fails,
   or it says the coordinator is `not-dispatched`, `/coordinate` reads its
   posture exactly as it does today, with one exception: once the workspace
-  hook is the R28 shim it holds no rules to read, so with no niwa at all
-  each gated step reads `confirm`. When R1 says `record-unusable`, the
-  posture matches the gate: `deny` for merge, and today's reading for close
-  and release. shirabe runs without niwa installed.
+  hook is the R28 shim it holds no rules to read, so wherever this
+  requirement says "today's reading" a gated step reads `confirm` under the
+  shim. When R1 says `record-unusable`, the posture matches the gate:
+  `deny` for merge, and today's reading for close and release. shirabe runs without niwa installed.
 - **R21. Each dispatch carries a grant.** When `/coordinate` dispatches a
   session through niwa, it passes a grant as `--grant` and its own instance
   as `--parent-from`. A successor coordinator gets the dispatching
@@ -470,15 +471,16 @@ gate adds no restriction and Claude Code's own permissions decide.
   merge for sessions niwa didn't dispatch is a machine configuration key, not
   a workspace environment value.
 - **R35. The merge script checks the grant.** shirabe's merge script asks niwa
-  for the session's `merge-pr` answer before it merges when the session is
+  for the session's `merge-pr` answer before every merge when niwa is
+  reachable (found the way the posture reader finds it, `PATH` then
+  `NIWA_BIN`) and Claude Code reports the session in
+  `CLAUDE_CODE_SESSION_ID`. It behaves as today on `not-dispatched`, merges
+  when the answer is `bound` with `merge-pr` held, decider `session` and
+  author exclusion `off`, and refuses on any other answer. When niwa is
+  missing or `CLAUDE_CODE_SESSION_ID` is unset, it refuses if the session is
   dispatched (`NIWA_DISPATCH_MODE` non-empty, or the instance's
-  `.niwa/authority.json` present), finding niwa the way the posture reader does
-  (`PATH`, then `NIWA_BIN`) and naming the session Claude Code reports in
-  `CLAUDE_CODE_SESSION_ID`, and refuses when that variable is unset, niwa is
-  missing, or the answer
-  isn't `bound` with `merge-pr` held, decider `session` and author exclusion
-  `off`. With the variable unset it behaves as today, so shirabe still
-  runs without niwa.
+  `.niwa/authority.json` present) and behaves as today otherwise, so
+  shirabe still runs without niwa.
 - **R27. Older records.** A record written by niwa 0.36.0 or 0.37.0 reads
   through R1 with the grant it recorded. A reader of R1's document that
   ignores unknown fields reads a document from a later niwa without error.
@@ -673,10 +675,11 @@ same reason. Dispatch scenarios use a fake agent where noted.
 - [ ] `niwa watch`'s posting guard denies `gh -R "o/r" pr close 5` and
   allows `gh pr view 5 --json state`.
 - [ ] `merge-exec.sh` run with `NIWA_DISPATCH_MODE` set and no niwa reachable
-  (none on `PATH`, `NIWA_BIN` unset) refuses before calling `gh`, and so
-  does a renamed copy run with the variable unset in an instance whose
-  `.niwa/authority.json` exists; with the variable unset and no such record
-  it calls `gh pr merge` as today.
+  (none on `PATH`, `NIWA_BIN` unset) refuses before calling `gh`; a renamed
+  copy run with `NIWA_DISPATCH_MODE` unset from `/tmp`, with niwa
+  reachable, by a session niwa reports as bound without `merge-pr`, refuses;
+  with niwa reporting `not-dispatched`, or with no niwa and no dispatch
+  marker, it calls `gh pr merge` as today.
 - [ ] A session dispatched before this work with no `merge-pr`, into an
   exempt instance, is denied `gh pr merge 12` once the new hook is installed
   (the rollout change, pinned).
@@ -711,10 +714,10 @@ same reason. Dispatch scenarios use a fake agent where noted.
   `cut-release`, release is `confirm`.
 - [ ] With a stub that exits 1, and with a stub reporting `not-dispatched`,
   `posture-read.sh` prints the same posture token it prints today for the
-  same settings and hooks; with no niwa and today's hook it does the same,
-  and with no niwa and the shim installed it prints `confirm` for merge,
-  close and release. With a stub reporting
-  `record-unusable`, merge reads `deny` and close reads as it does today.
+  same settings and hooks under today's hook, and so does no niwa; with the
+  shim installed, each of those prints `confirm` for merge, close and
+  release. With a stub reporting `record-unusable`, merge reads `deny` and
+  close reads as it does today (`confirm` under the shim).
 - [ ] `/coordinate` dispatching its successor passes its own grant; a worker
   whose brief hands it no landing step is dispatched with no `--grant`.
 - [ ] `/coordinate` dispatching a worker meant to hold `merge-pr` calls

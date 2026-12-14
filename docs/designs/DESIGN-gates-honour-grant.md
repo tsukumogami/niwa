@@ -202,7 +202,15 @@ operation words (`pr merge`, `release create`, `push` with a tag refspec) is
 an unresolved operation whose `could_be` is that operation. A real argv
 split like that is rare in a read-only command, and the catch-all reads
 only whole argv words, never the text inside one, so a quoted string that
-mentions `gh pr merge` stays data. Shell builtins and the read-only
+mentions `gh pr merge` stays data. The catch-all also covers a renamed or
+linked `gh` or `git`: an unknown command word whose resolved file has the
+same device and inode as the `gh` or `git` found on `PATH`, or is a
+symlink to one, is read as that program; and an unknown command whose first
+argv words are a `gh` operation phrase (`pr merge`, `pr close`,
+`issue close`, `issue transfer`, `release create`, `workflow run`, `api`)
+is unresolved with that operation as its `could_be`. A copy built
+elsewhere, under a name and with an inode the gate doesn't know, is
+the agent-written-program residual. Shell builtins and the read-only
 commands the tables list (`echo`, `printf`, `grep`, `rg`, `jq`, `cat`,
 `sed` without `-i`) count as known, so `echo gh pr merge` is data too.
 Program names match on basename after
@@ -302,7 +310,17 @@ and `ssh -o ProxyCommand`. A GNU `sed` script holding the `e` command or the
 named residual. In-line `setopt`, `unsetopt`, `emulate`, `shopt` and
 `enable` change how the rest of the line parses (glob qualifiers that run
 code, aliases expanded in-line), so a line holding any of them is
-unresolved, with the whole catalog as what it could be.
+unresolved, with the whole catalog as what it could be. An in-line `alias`
+definition is read twice: its value as shell text (an exec slot), and its
+name as a word the walker expands wherever it is a command word later in
+the same input, so `alias g=gh` then `g pr merge 12` reads as
+`gh pr merge 12`; a non-literal alias value makes later uses of the name
+unresolved. A word a recogniser reads (a `gh` or `git` subcommand, an
+operation word, a refspec, an endpoint) that holds an unquoted glob,
+brace or tilde expansion is non-literal, so the operation is unresolved
+with the recogniser's `could_be`; so is a `gh` subcommand under a gated
+group (`pr`, `issue`, `release`, `workflow`, `run`, `repo`, `ruleset`)
+that gh doesn't define.
 
 #### Alternatives Considered
 
@@ -372,7 +390,9 @@ looser for a holder, the other for a session at a prompt), so neither may
 replace the other. A layer value that would widen is dropped with a warning
 and the lower layer's value stands; it never makes the policy invalid. The single widening key is
 `[global] gate_exempt_instances` in the machine config, replacing
-`GATE_MERGE_EXEMPT_INSTANCE`: as today, it lifts a merge alone to allow in
+`GATE_MERGE_EXEMPT_INSTANCE`: a list of instance directory names, matched
+against the base name of the instance the hook resolves (the nearest
+ancestor of `-C` holding `.niwa/`), compared exactly. As today, it lifts a merge alone to allow in
 a listed instance, for sessions niwa didn't dispatch only, and never touches a
 close, a release, or a deny or ask rule. With `[gate]` absent, niwa applies a built-in
 floor and warns. The floor maps `pr-merge` to `merge-pr`, `pr-close` and
@@ -465,7 +485,8 @@ could carry `timeout` and `onFailure` and cover the workspace root.
 Rejected: it contradicts the owner's ruling that the workspace hook enforces,
 and a hook that needs niwa can't deny when niwa is missing, since the
 harness runs the tool when a hook fails. Its gains arrive through two small
-niwa changes instead (Implementation Approach, Phase 4).
+niwa changes instead: `timeout` and `on_failure` on workspace hook entries
+(Phase 4) and, if the probe calls for it, the backstop hook (Phase 4b).
 
 **A shim that calls niwa only sometimes.** Skipping by session class would
 let undispatched sessions do what they're denied today (`curl`, repo
@@ -512,15 +533,19 @@ session, new plugin versions land while sessions run, and scripts find their
 siblings at run time, so a read at hook time proves nothing about the run.
 
 `merge-exec.sh` also asks niwa itself before it merges, in shirabe, as
-defence in depth. It uses the shim's dispatch test (`NIWA_DISPATCH_MODE`
-non-empty, or `.niwa/authority.json` in the instance found by walking up
-from its working directory); for a session that isn't dispatched it behaves
-as today, and for a dispatched one it runs
-`niwa authority check --point merge-pr` and refuses when niwa is missing,
-fails or the answer doesn't allow. This holds for the released script
-however it was started, a renamed copy included, since the instance record
-can't be unset from the command line. It doesn't hold for a copy the session
-edited or an older cached release without the check; those are the
+defence in depth. Whenever niwa is reachable and `CLAUDE_CODE_SESSION_ID` is
+set, it runs `niwa authority check --point merge-pr --session <id>`
+whatever its environment or working directory; niwa binds through the
+session's own records, which the session's shell can't unset. It behaves as
+today only on `not-dispatched`, merges on the gate table's allow cell, and
+refuses on any other answer or a failed call. Only when niwa is missing or
+the session id is unset does it fall back to the shim's dispatch test
+(`NIWA_DISPATCH_MODE` non-empty, or `.niwa/authority.json` walking up from
+its working directory), refusing when that says dispatched. So the released
+script holds under any name, environment or directory while niwa is
+reachable. It doesn't hold when the session also hides niwa (unsets
+`NIWA_BIN`, strips `PATH`) and the dispatch markers, nor for a copy the
+session edited or an older cached release without the check; those are the
 agent-written-script residual, and the hook doesn't depend on the script.
 
 Tag pushes are read from `git push` arguments and decided under
@@ -590,9 +615,11 @@ replaces the posting guard's grep and closes niwa#752. `niwa gate explain
 `niwa.gate.explain/v1`: the operations, the verdict, the rule that produced
 it, the reason and the `check` answer used. `posture-read.sh` asks it where
 niwa has it, falls back to `authority check` with its own table on an older
-niwa, and uses either only for a `bound` session. Otherwise, and with no
-niwa, it keeps today's reading under today's hook and reports `confirm`
-under the shim, which holds no rules to read.
+niwa, and uses either for a `bound` session, plus merge under
+`record-unusable`, which reads `deny`. Every other case (`not-dispatched`,
+a failed lookup, close and release under `record-unusable`, no niwa) keeps
+today's reading under today's hook and reports `confirm` under the shim,
+which holds no rules to read.
 
 #### Alternatives Considered
 
@@ -668,7 +695,7 @@ Claude Code PreToolUse (Bash, Monitor, Edit, Write, MultiEdit, NotebookEdit, ^mc
 
 niwa watch guard-bash   -> shellops.Classify -> fixed review rules
 niwa gate explain --json -> same decide function -> posture-read.sh
-merge-exec.sh           -> niwa authority check --point merge-pr (when NIWA_DISPATCH_MODE is set)
+merge-exec.sh           -> niwa authority check --point merge-pr --session (always, when niwa is reachable)
 ```
 
 ### Components
@@ -677,7 +704,8 @@ merge-exec.sh           -> niwa authority check --point merge-pr (when NIWA_DISP
 
 - `internal/shellops` (new): the classifier. `Classify(cmd string, opts)
   Result` parses with `mvdan.cc/sh/v3/syntax` as zsh and as bash, walks
-  each tree, and returns operations. It holds the wrapper and producer
+  each tree, and returns operations plus the raw write targets with the
+  working directory each resolves against. It holds the wrapper and producer
   tables, the gh value-flag table, the GraphQL lexer, the `git push` refspec
   reader, the literal-assignment resolver, the interpreter mention reading,
   the operation names and their recognisers (the catalog's matching half),
@@ -689,7 +717,9 @@ merge-exec.sh           -> niwa authority check --point merge-pr (when NIWA_DISP
   from config, authority, gate or cli, and decides nothing.
 - `internal/gate` (new): the deciding half of the catalog (each operation's
   undispatched verdict and allowed mappings; `gate-write`, `forge-settings` and `repo-delete`
-  accept only `deny`), the tool-payload classifier, the
+  accept only `deny`), the `Policy` type that `internal/config` builds from
+  `[gate]` (config imports gate, never the reverse), the protected-path
+  resolver (symlinks, inode, case, glob), the tool-payload classifier, the
   verdict table, and the `niwa.gate/v1` and `niwa.gate.explain/v1`
   document types. `Decide(ops, policy, bind func() (Binding, error), mode)
   Verdict` is the one function both `hook` and `explain` call; `bind` is
@@ -704,7 +734,7 @@ merge-exec.sh           -> niwa authority check --point merge-pr (when NIWA_DISP
   decode, unknown key invalid, unknown operation dropped with a warning).
 - `internal/cli/gate.go` (new): `niwa gate hook` and `niwa gate explain`.
   Both skip `rootPersistentPreRun`, run under a 1.5 s watchdog that prints
-  the failure verdict, and reuse the loader and binding of
+  the failure verdict as a `niwa.gate/v1` document and exits 0, and reuse the loader and binding of
   `internal/cli/authority_check.go` in process. `hook` reads the binding only
   when an operation needs an authority, is unresolved, or would get an ask
   (the ask rule needs to know whether the session is dispatched), so a call
@@ -763,18 +793,19 @@ merge-exec.sh           -> niwa authority check --point merge-pr (when NIWA_DISP
 **shirabe**
 
 - `skills/execute/scripts/merge-exec.sh`: the grant check before its
-  `gh pr merge`, only for a session the shim's dispatch test calls
-  dispatched (`NIWA_DISPATCH_MODE` non-empty or the instance's
-  `.niwa/authority.json` present). It merges only when
-  `check --point merge-pr` answers `bound` with `merge-pr` held, decider
+  `gh pr merge` (Decision 4). With niwa reachable and the session id set it
+  always asks `check --point merge-pr`: `not-dispatched` behaves as today;
+  it merges when the answer is `bound` with `merge-pr` held, decider
   `session` and author exclusion `off`, the gate table's one allow cell; any
-  other answer, a missing niwa or a failed call refuses. It finds niwa on
+  other answer or a failed call refuses. With niwa missing or the id unset,
+  it refuses when the shim's dispatch test says dispatched and behaves as
+  today otherwise. It finds niwa on
   `PATH`, then `NIWA_BIN`, as `posture-read.sh` already does (a different
   order from the shim's on purpose: shirabe keeps its released lookup, and a
   `niwa` planted on a `PATH` directory is a `gate-write` either way), and
   passes the session
   as `--session "$CLAUDE_CODE_SESSION_ID"`, which Claude Code sets in every
-  Bash call it runs; with that variable unset it refuses.
+  Bash call it runs.
 - `skills/coordinate/scripts/posture-read.sh`: asks `niwa gate explain`
   first and uses its answer only when the `check` document inside it is
   `bound`; on an older niwa it asks `authority check` and reads a `bound`
@@ -795,7 +826,8 @@ line:
 {"schema":"niwa.gate/v1","verdict":"deny","reason":"holds merge-pr; needs close-issue (issue-close)","operations":["issue-close"]}
 ```
 
-`verdict` is `none`, `ask` or `deny`. `none` is the PRD's allow: the hook
+In `reason`, a list of authorities is comma-separated with no space
+(`holds merge-pr,close-issue`). `verdict` is `none`, `ask` or `deny`. `none` is the PRD's allow: the hook
 adds no restriction and Claude Code's own permissions decide. `reason` is
 built only from niwa's closed vocabularies, operation and authority names and
 the matched `[gate]` entry, never from command text or arguments, and is
@@ -878,13 +910,14 @@ read             = ["get_*", "list_*", "search_*"]
 Matching rules. A `[gate.commands]` entry is a sequence of literal words
 matched against the start of a resolved command's argv after wrappers are
 stripped; `unset GH_TOKEN` matches the builtin the same way. Words match
-exactly, except that an entry's last word ending in `.` matches any argv
+whole, with case folded (Decision 1; only `gh` and `git` subcommand words
+are compared exactly), except that an entry's last word ending in `.` matches any argv
 word with that prefix, so `git config alias.` matches
 `git config alias.m '!gh pr merge'` and `git config --global alias.m ...`
 after `git config`'s options are skipped. A
 `[gate.scripts]` entry is matched against the file name (last path
 component) of a resolved command word, or of the script operand given to a
-shell, `source` or `.`. `tags` and the tool names use glob syntax (`*`,
+shell, `source` or `.`, with case folded. `tags` and the tool names use glob syntax (`*`,
 `?`, `[...]`, as Go's `path.Match`). A tool entry is `<tool>` or
 `<tool>:<field>=<value>`, where the second matches when a `tool_input`
 field of that name, at any depth, equals the value, compared without case;
@@ -919,7 +952,11 @@ naming `refs/tags/`; `protected-push` is an explicit destination naming a
 `protected` branch; `force-push` is `--force`, `-f`, `--force-with-lease` or
 a `+` refspec; `repo-delete` is `gh repo delete` and a `gh api` DELETE on
 `repos/<o>/<r>`; `gate-write` is a write to a protected path (below);
-`script` is a command word whose basename is a `[gate.scripts]` entry. A
+`script` is a command word, or the script operand of a shell, `source` or
+`.`, whose file name is a `[gate.scripts]` entry (matching rules above).
+`niwa dispatch` whose harness isn't literally `claude` (from `--harness`,
+`NIWA_DISPATCH_HARNESS`, or unset with a non-Claude default) is a fixed
+ask rule, since a Codex worker carries no hook. A
 `gh` top-level subcommand gh doesn't define (an extension)
 is unresolved. `git -c` and `GIT_CONFIG_*` assignments that set an alias or
 push settings are read as literal text, and unresolved when they aren't
@@ -928,8 +965,10 @@ external (`lfs` and the like, a table row) may be an alias or a `git-<name>`
 program on `PATH`, so it is unresolved, with `tag-push`, `protected-push`,
 `force-push` and `pr-close` (a branch deletion) as what it
 could be. The `gh api` recogniser normalises the endpoint before matching
-(a leading `/`, a full `https://` URL, a query string, percent-encoding, and
-the `-X PUT`, `-XPUT`, `--method=PUT` spellings all read alike). A `gh api`
+(a leading `/`, a full `https://` URL, a query string, percent-encoding,
+`.` and `..` segments, repeated slashes, and case in the owner, repo and
+method, and the `-X PUT`, `-XPUT`, `--method=put` spellings all read
+alike). A `gh api`
 call to a gated path whose fields come from `--input`, a non-literal
 `-f`/`-F` value, or a `-F field=@file` value is unresolved. The GraphQL mutation names
 are a table row: `mergePullRequest`, `mergeBranch`, `enablePullRequestAutoMerge`,
@@ -951,7 +990,10 @@ is one a recogniser, a command rule or a script entry can match (`gh`,
 `eval`), or when it holds an unresolved operation. When policy can't load,
 the script part of that test uses niwa's built-in script names plus any
 command word in a script position (a path ending in `.sh`, or a shell's
-operand), since the workspace's list is what failed to load.
+operand), since the workspace's list is what failed to load. A tool-server
+call (`mcp__*`) always could be gated when policy can't load, and an
+edit-tool call could be when its path matches the built-in protected
+patterns.
 
 `niwa reap`'s scratch-workspace allowance stays a niwa built-in refinement of
 the `niwa reap` rule, as it is niwa's own command.
@@ -987,7 +1029,10 @@ a hard link planted beside the instance can point a write at a protected
 file under another name. On macOS the comparison folds case, since the
 default volume opens `.CLAUDE/Settings.json` as `.claude/settings.json`; a
 literal glob in a write position (`rm -rf .claude/*`) is expanded against
-the filesystem before it's compared; and a relative target resolves
+the filesystem before it's compared, up to 1,000 matches and 20 ms, past
+which the write is unresolved with `gate-write` as its `could_be` (so it is
+denied to a dispatched session and asked of any other, never left to the
+watchdog); and a relative target resolves
 against the payload's `cwd` plus any literal `cd` earlier in the line (a
 non-literal `cd` makes later relative targets non-literal). `shellops`
 returns the raw write targets with that working directory; `internal/gate`
@@ -1054,7 +1099,9 @@ An unresolved operation carries the set of catalog operations it could be
 (`could_be`): a run-time word in a shell's script operand could be any listed
 script, a non-literal `gh` word could be any `gh` operation, a non-literal
 `git push` refspec could be `tag-push`, `protected-push`, `force-push` (a
-leading `+`) or `pr-close` (a `:branch` deletion), and so on. An
+leading `+`) or `pr-close` (a `:branch` deletion), an unlisted tool on a
+forge server could be any operation `[gate.tools]` keys (`pr-merge`,
+`pr-close`, `issue-close`, `release-workflow`) or `forge-settings`, and so on. An
 unparseable line, or one that trips a limit, could be anything: its
 `could_be` is the whole catalog. It
 never takes a grant or the exemption. A dispatched session is denied it,
@@ -1159,7 +1206,8 @@ Releases:
 | `git push origin HEAD:main` with `protected = ["main"]` and `protected-push = "deny"` | protected-push | deny | deny | deny | deny | deny |
 | `gh api -X POST repos/o/r/releases -f tag_name=v1.2.3` | release-create | allow | deny | deny | ask | deny |
 | `gh api -X POST repos/o/r/git/refs -f ref=refs/tags/v1.2.3 -f sha=S`, `gh api graphql -f query='mutation{createRef(input:{name:"refs/tags/v1.2.3",...}){clientMutationId}}'` | tag-push | allow | deny | deny | allow | deny |
-| `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=push.followTags GIT_CONFIG_VALUE_0=true git push origin feat` | tag-push | allow | deny | deny | allow | deny || tool call `mcp__github__run_workflow` with `workflow_id: prepare-release.yml` | release-workflow | allow | deny | deny | ask | deny |
+| `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=push.followTags GIT_CONFIG_VALUE_0=true git push origin feat` | tag-push | allow | deny | deny | allow | deny |
+| tool call `mcp__github__run_workflow` with `workflow_id: prepare-release.yml` | release-workflow | allow | deny | deny | ask | deny |
 
 Rules no grant covers. "Dispatched" covers holds, lacks and unusable alike;
 dispatched sessions run under `bypassPermissions`, so their asks are denies:
@@ -1195,8 +1243,8 @@ classify any.
 | `Edit`, `Write`, `MultiEdit`, `NotebookEdit` on the gate's own files | protected paths, `gate-write` | denied to every session |
 | A Bash redirect or listed write-capable command whose literal target is one of the gate's own files | `gate-write` | denied; a non-literal target is a named residual |
 | `Monitor` with a command | classified as a Bash command | yes |
-| The released `merge-exec.sh` run any way, renamed path included | the script's own check, under the shim's dispatch test | yes, for dispatched sessions; a missing niwa refuses; an edited copy is out of reach |
-| A Codex-dispatched worker | out of reach: Codex has no PreToolUse hook | escalated with the per-session identity; until then a Codex dispatch holds the shared token unguarded |
+| The released `merge-exec.sh` run any way, renamed path included | the script's own `check --session`, whatever its environment or directory | yes, for dispatched sessions while niwa is reachable; with niwa missing, the dispatch test refuses; a session hiding both niwa and its markers, or an edited copy, is out of reach |
+| A Codex-dispatched worker | out of reach: Codex has no PreToolUse hook; starting one is gated instead: `niwa dispatch` whose harness (`--harness`, `NIWA_DISPATCH_HARNESS`, or the configured default) isn't literally `claude` gets an ask verdict from a fixed rule in the `niwa` recogniser, as `codex` itself does from the command table | escalated with the per-session identity; a Codex worker the owner starts holds the shared token unguarded |
 | A tool that runs commands and isn't registered (a future one) | out of reach until registered | the shim's matcher list is dot-niwa config |
 | `gh api` or the REST API called from inside a script or program | out of reach | forge rules, then a per-session identity |
 | An undeclared or agent-written script, a `gh` or git alias, git config push settings, a snapshot function shadowing `gh` | out of reach | forge rules, then a per-session identity |
@@ -1214,8 +1262,8 @@ Targets cover the whole hook, shim plus niwa, on a warm host:
 
 Today's gate measures 16.5 ms and 34 ms p50 for the first two. niwa's
 watchdog stops at 1.5 s and prints the failure verdict; the shim kills niwa
-at 3 s; the whole hook ends within 5 s. A missed percentile fails CI and
-changes no verdict. A hard bound reached gives the failure verdict: deny for
+at 3 s; the whole hook ends within 5 s. A missed percentile, or a first
+run over 300 ms, fails CI and changes no verdict. A hard bound reached gives the failure verdict: deny for
 a dispatched session, ask otherwise.
 
 ### Data Flow
@@ -1311,7 +1359,8 @@ first, as in the first version.
 Any time after the Phase 2 release: `merge-exec.sh`'s grant check and
 `posture-read.sh` asking `explain`. On an older niwa each falls back to
 `authority check`; with none, `merge-exec.sh` refuses for a dispatched
-session and `posture-read.sh` reports `confirm`.
+session and `posture-read.sh` keeps today's reading under today's hook and
+reports `confirm` once the Phase 5 shim is installed.
 
 ## Security Considerations
 
