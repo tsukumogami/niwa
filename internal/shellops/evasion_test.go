@@ -66,6 +66,7 @@ func TestResolvedValueSizeCap(t *testing.T) {
 		{"brace fan-out", braceFanOutInput(250)},
 		{"remote calls share the budget", remoteBudgetInput(100)},
 		{"nested loops copy a long literal", nestedLoopsInput(10)},
+		{"nested loops copy a long extglob", nestedExtglobInput(12)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -346,6 +347,16 @@ func nestedLoopsInput(levels int) string {
 	open := strings.Repeat("for i in 1; do ", levels)
 	shut := strings.Repeat("; done", levels)
 	return open + "echo '" + strings.Repeat("x", 250<<10) + "'" + shut
+}
+
+// nestedExtglobInput is nestedLoopsInput with the long word an extended
+// glob, @(...), whose pattern is copied as it stands. It is bash -c text:
+// the host reading walks zsh first, where @( is plain literal text, so
+// only text read as bash alone reaches the extglob part.
+func nestedExtglobInput(levels int) string {
+	open := strings.Repeat("for i in 1; do ", levels)
+	shut := strings.Repeat("; done", levels)
+	return "bash -c '" + open + "echo @(" + strings.Repeat("x", 250<<10) + ")" + shut + "'"
 }
 
 // TestUnmatchedBracesLinear covers a line of unmatched { up to MaxInput:

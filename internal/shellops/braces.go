@@ -21,7 +21,7 @@ type braceAlt struct {
 
 // hasBraceExpansion reports whether a word holds an active brace expansion.
 func hasBraceExpansion(v string, active []bool) bool {
-	_, _, _, ok := findBrace(v, active, 0)
+	_, _, _, ok := findBrace(v, active)
 	return ok
 }
 
@@ -29,16 +29,16 @@ func hasBraceExpansion(v string, active []bool) bool {
 // when there is none, or when the expansion passes maxBraceWords (alts is
 // then nil).
 func expandBraces(v string, active []bool) ([]braceAlt, bool) {
-	if !hasBraceExpansion(v, active) {
-		return nil, false
-	}
 	out := []braceAlt{}
 	work := []braceAlt{{v, active}}
-	for len(work) > 0 {
+	for first := true; len(work) > 0; first = false {
 		cur := work[len(work)-1]
 		work = work[:len(work)-1]
-		i, j, alts, ok := findBrace(cur.s, cur.active, 0)
+		i, j, alts, ok := findBrace(cur.s, cur.active)
 		if !ok {
+			if first {
+				return nil, false // v itself has no brace expansion
+			}
 			out = append(out, cur)
 			if len(out) > maxBraceWords {
 				return nil, false
@@ -66,21 +66,21 @@ func expandBraces(v string, active []bool) ([]braceAlt, bool) {
 // 20-digit numbers, a step and the dots fit well inside it.
 const maxSequenceBody = 80
 
-// findBrace finds the first active {...} at or after from that is an
-// expansion, returning its bounds and alternatives.
+// findBrace finds the first active {...} that is an expansion, returning
+// its bounds and alternatives.
 //
 // One pass with a stack pairs every active { with its } and gives each the
 // commas directly inside it, so a line of unmatched { stays linear. A {
 // left on the stack at the end is unmatched and stays as text; a later one
 // may still expand (x{{a,b}).
-func findBrace(v string, active []bool, from int) (int, int, []braceAlt, bool) {
-	if strings.IndexByte(v[from:], '{') < 0 {
+func findBrace(v string, active []bool) (int, int, []braceAlt, bool) {
+	if strings.IndexByte(v, '{') < 0 {
 		return 0, 0, nil, false
 	}
 	match := map[int]int{}
 	commas := map[int][]int{}
 	var stack []int
-	for k := from; k < len(v); k++ {
+	for k := 0; k < len(v); k++ {
 		if !active[k] {
 			continue
 		}
@@ -99,7 +99,7 @@ func findBrace(v string, active []bool, from int) (int, int, []braceAlt, bool) {
 			}
 		}
 	}
-	for i := from; i < len(v); i++ {
+	for i := 0; i < len(v); i++ {
 		j, ok := match[i]
 		if !ok {
 			continue

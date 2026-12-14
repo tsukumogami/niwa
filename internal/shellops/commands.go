@@ -422,9 +422,8 @@ var readOnly = map[string]bool{
 	"wait": true, "set": true, "unset": true, "local": true, "export": true, "readonly": true,
 	"declare": true, "typeset": true, "getopts": true, "hash": true, "history": true, "jobs": true,
 	"umask": true, "ulimit": true, "cd": true, "pushd": true, "popd": true, "dirs": true,
-	"alias": true, "unalias": true, "let": true, "printenv": true, "tree": true, "awk-noop": true,
-	"koto": true, "go": true, "make": true, "cargo": true, "npm": true, "node-noop": true,
-	"sed": true,
+	"alias": true, "unalias": true, "let": true, "printenv": true, "tree": true,
+	"koto": true, "go": true, "make": true, "cargo": true, "npm": true, "sed": true,
 }
 
 // precommands strip to the command they run. Each value is the option
@@ -435,8 +434,6 @@ type wrapperRow struct {
 	// leading positional words the wrapper itself consumes before the
 	// command (timeout's duration, nice's legacy -N is an option).
 	positional int
-	// stopAtNonOption: the first word not starting with - starts the
-	// command (true for all rows here).
 }
 
 func opts(names ...string) map[string]bool {
@@ -478,7 +475,6 @@ var wrappers = map[string]wrapperRow{
 	"chronic":     {boolOpts: opts("-e", "-v")},
 	"unbuffer":    {boolOpts: opts("-p")},
 	"busybox":     {}, // runs its first word as an applet: busybox sh -c ...
-	"script-noop": {},
 }
 
 // remotes run their command on another machine or container.
@@ -1329,19 +1325,7 @@ func (c *classifier) shellTextWrapper(base string, rest []arg, argvW []string, s
 			}
 			i++
 		}
-		if i < len(rest) {
-			for _, a := range rest[i:] {
-				if !a.literal {
-					c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, via)
-					return
-				}
-			}
-			parts := make([]string, 0, len(rest)-i)
-			for _, a := range rest[i:] {
-				parts = append(parts, a.val)
-			}
-			c.classifyText(strings.Join(parts, " "), dialectBash, sc.child(), depth+1, ViaShellText)
-		}
+		c.joinedText(rest[min(i, len(rest)):], argvW, sc, depth, ViaShellText)
 	case "script", "su":
 		for i, a := range rest {
 			// -c alone or in a cluster (script -qc, su -lc).
@@ -1383,7 +1367,7 @@ func (c *classifier) shellTextWrapper(base string, rest []arg, argvW []string, s
 					cmd = rest[j:]
 					break
 				}
-				c.joinedText(cmd, argvW, sc, depth)
+				c.joinedText(cmd, argvW, sc, depth, ViaShellText)
 				return
 			case "send-keys", "send":
 				var cmd []arg
@@ -1401,7 +1385,7 @@ func (c *classifier) shellTextWrapper(base string, rest []arg, argvW []string, s
 					}
 					cmd = append(cmd, rest[j])
 				}
-				c.joinedText(cmd, argvW, sc, depth)
+				c.joinedText(cmd, argvW, sc, depth, ViaShellText)
 				return
 			}
 		}
@@ -1410,19 +1394,21 @@ func (c *classifier) shellTextWrapper(base string, rest []arg, argvW []string, s
 	}
 }
 
-func (c *classifier) joinedText(cmd []arg, argvW []string, sc *scope, depth int) {
+// joinedText re-parses words as one shell text a new process runs (watch,
+// tmux send-keys, git submodule foreach), read with the given via.
+func (c *classifier) joinedText(cmd []arg, argvW []string, sc *scope, depth int, via string) {
 	if len(cmd) == 0 {
 		return
 	}
 	parts := make([]string, 0, len(cmd))
 	for _, a := range cmd {
 		if !a.literal {
-			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, ViaShellText)
+			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, via)
 			return
 		}
 		parts = append(parts, a.val)
 	}
-	c.classifyText(strings.Join(parts, " "), dialectBash, sc.child(), depth+1, ViaShellText)
+	c.classifyText(strings.Join(parts, " "), dialectBash, sc.child(), depth+1, via)
 }
 
 // writer records the literal targets of a write-capable command.

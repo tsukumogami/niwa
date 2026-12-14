@@ -1471,6 +1471,9 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 			write(NonLiteral, false)
 		case *syntax.ExtGlob:
 			info.glob = true
+			// The pattern is input text copied as it stands: charged
+			// as the Lit case is.
+			c.grow(0, len(x.Pattern.Value))
 			write(x.Op.String()+x.Pattern.Value+")", true)
 		default:
 			info.literal = false

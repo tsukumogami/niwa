@@ -34,7 +34,7 @@ var gitSubcommands = opts(
 )
 
 // gitGlobalValue are git's own options that take the next word.
-var gitGlobalValue = opts("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix", "--list-cmds", "--attr-source")
+var gitGlobalValue = opts("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--list-cmds", "--attr-source")
 
 // gitCommandKey reports a config key whose value git runs as a command.
 func gitCommandKey(key string) bool {
@@ -167,9 +167,9 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 			i++
 		case gitGlobalValue[v]:
 			i += 2
-		case strings.HasPrefix(v, "--exec-path="), strings.HasPrefix(v, "--git-dir="), strings.HasPrefix(v, "--work-tree="), strings.HasPrefix(v, "--namespace="):
-			i++
 		default:
+			// A flag, or an option with its value attached
+			// (--git-dir=..., --exec-path=...).
 			i++
 		}
 	}
@@ -227,7 +227,7 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 	case "submodule":
 		for j := 0; j < len(args); j++ {
 			if args[j].val == "foreach" {
-				c.joinedTextVia(args[j+1:], argvW, dsc, depth, ViaExecSlot, true)
+				c.joinedText(args[j+1:], argvW, dsc, depth, ViaExecSlot)
 				break
 			}
 		}
@@ -284,22 +284,6 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 			}
 		}
 	}
-}
-
-// joinedTextVia re-parses words as one shell text with the given via.
-func (c *classifier) joinedTextVia(cmd []arg, argvW []string, sc *scope, depth int, via string, bash bool) {
-	if len(cmd) == 0 {
-		return
-	}
-	parts := make([]string, 0, len(cmd))
-	for _, a := range cmd {
-		if !a.literal {
-			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, via)
-			return
-		}
-		parts = append(parts, a.val)
-	}
-	c.classifyText(strings.Join(parts, " "), dialectBash, sc.child(), depth+1, via)
 }
 
 // gitConfig records one configuration key for this git run and reads a key

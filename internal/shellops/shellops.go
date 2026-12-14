@@ -233,10 +233,13 @@ const (
 	// MaxValue caps the bytes one word may hold once its $NAME references
 	// are resolved. MaxSteps counts nodes, not bytes, so without it a few
 	// hundred bytes of v1="$v0$v0" v2="$v1$v1" ... build a value of
-	// gigabytes. MaxExpansion caps the bytes all resolved references add
-	// over one Classify call, so many references to a value just under
-	// MaxValue can't do the same. Past either the walk stops and the line
-	// is unresolved with ReasonLimit.
+	// gigabytes. MaxExpansion caps the bytes the walk builds over one
+	// Classify call, remote and probed text included: resolved references,
+	// input text copied into a word (literals, quoted strings, extended
+	// glob patterns, here-document bodies) and brace alternatives. Without
+	// it many references to a value just under MaxValue, or nested loops
+	// that walk a long literal again and again, can do the same. Past
+	// either the walk stops and the line is unresolved with ReasonLimit.
 	MaxValue     = 4 * MaxInput
 	MaxExpansion = 16 * MaxInput
 )
