@@ -1,20 +1,41 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   niwa cleanup removes a worker's Claude Code entry with claude rm before it
   removes the instance directory, and claude rm keeps a session while the
   worktree path its WorktreeCreate hook made still exists. That path is a
   niwa linked worktree inside the instance, so for most dispatched workers
   claude rm fails, cleanup refuses cleanup-incomplete, and nothing is removed.
+decision: |
+  Once every check has passed and claude rm is about to run, cleanup writes a
+  journal of original-to-aside pairs in the instance's .niwa directory, then
+  renames each linked worktree it will remove to <name>.cleanup-aside (or
+  -2 to -99) in the same parent directory with a no-replace rename, runs
+  claude rm, and renames every worktree back however claude rm returned.
+  With everything back, a removed entry lets removal go on as today and a
+  kept entry refuses cleanup-incomplete with nothing removed, naming claude
+  rm <short id> and niwa cleanup as the way out. A worktree that can't be put
+  back refuses naming both paths and keeps the journal, which the next run
+  reads under the instance lock before any check to put pairs back.
+rationale: |
+  A same-directory rename is atomic, never crosses a filesystem, touches
+  nothing inside the worktree, and is undone by the same operation, so the
+  existing guarantee that a failed claude rm removes nothing survives.
+  Removing worktrees before claude rm was simpler but would lose work when
+  claude rm fails for another reason; a holding directory could cross a
+  mount; git worktree move rewrites git's admin files for no gain. A
+  journal is needed because git treats a renamed worktree as prunable and
+  niwa's discovery skips it, so a crashed run can't be recovered by scanning.
 upstream: docs/prds/PRD-cleanup-worktree.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: Cleanup Worktree
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
