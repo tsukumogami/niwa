@@ -361,10 +361,6 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		return
 	}
 	ep := r.pos[1]
-	if !ep.literal || ep.glob {
-		unres(ReasonNonLiteralWord, ghKinds...)
-		return
-	}
 	// Fields.
 	var fields []apiField
 	fieldsKnown := true
@@ -397,6 +393,16 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 			return
 		}
 		method = strings.ToUpper(f.value.val)
+	}
+	if !ep.literal || ep.glob {
+		// An endpoint built at run time could be any path, so a call that
+		// can write could be any gh operation. A GET (no -X other than
+		// GET, and no body flag making gh default to POST) changes
+		// nothing, whatever the path.
+		if method != "GET" {
+			unres(ReasonNonLiteralWord, ghKinds...)
+		}
+		return
 	}
 	segs := normaliseEndpoint(ep.val)
 	field := func(name string) (apiField, bool) {

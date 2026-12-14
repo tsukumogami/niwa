@@ -308,6 +308,31 @@ func TestBracketTestCommand(t *testing.T) {
 	})
 }
 
+// TestGhAPIRunTimeEndpoint: a gh api endpoint built at run time is
+// unresolved only when the call can write: an explicit method other than
+// GET, or a body flag, which makes gh default to POST. A GET with no body
+// changes nothing.
+func TestGhAPIRunTimeEndpoint(t *testing.T) {
+	runCases(t, []tcase{
+		{cmd: `gh api "repos/$R/pulls/$N" --jq .state`, want: ""},
+		{cmd: `gh api "$EP"`, want: ""},
+		{cmd: `gh api -X GET "repos/$R/pulls/$N"`, want: ""},
+		{cmd: `gh api --method=get "repos/$R/pulls/$N"`, want: ""},
+		{cmd: `gh api repos/o/r/pulls/*`, want: ""},
+		{cmd: `gh api -X GET "repos/$R/pulls/$N" -f per_page=1`, want: ""},
+		{cmd: `gh api -X PUT "repos/$R/pulls/$N/merge"`, want: ghAll},
+		{cmd: `gh api -X GET -X PUT "repos/$R/pulls/$N/merge"`, want: ghAll},
+		{cmd: `gh api -X HEAD "repos/$R"`, want: ghAll},
+		{cmd: `gh api "repos/$R/pulls/$N/merge" -f merge_method=squash`, want: ghAll},
+		{cmd: `gh api "repos/$R/pulls/$N/merge" -F x=1`, want: ghAll},
+		{cmd: `gh api "repos/$R/pulls/$N/merge" --field x=1`, want: ghAll},
+		{cmd: `gh api "repos/$R/pulls/$N/merge" --raw-field x=1`, want: ghAll},
+		{cmd: `gh api "repos/$R/pulls/$N/merge" --input body.json`, want: ghAll},
+		{cmd: `gh api -X "$M" "repos/$R/pulls/$N/merge"`, want: ghAll},
+		{cmd: `gh api -X "$M" repos/o/r/pulls/1/merge`, want: ghAll},
+	})
+}
+
 func TestWrites(t *testing.T) {
 	type wcase struct {
 		cmd  string
