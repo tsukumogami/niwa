@@ -110,12 +110,12 @@ func readTargets(in guardReadInput) ([]string, error) {
 			return "", err
 		}
 		if filepath.IsAbs(p) {
-			return filepath.Clean(p), nil
+			return physicalDotDot(p)
 		}
 		if cwd == "" {
 			return "", fmt.Errorf("the relative path %q has no working directory to resolve against", p)
 		}
-		return filepath.Join(cwd, p), nil
+		return physicalDotDot(cwd + string(os.PathSeparator) + p)
 	}
 	var targets []string
 	if in.ToolInput.FilePath != "" {
@@ -164,15 +164,43 @@ func readTargets(in guardReadInput) ([]string, error) {
 				if searchRoot == "" {
 					return nil, fmt.Errorf("the relative Glob pattern %q has no search root", alt)
 				}
-				prefix = filepath.Join(searchRoot, prefix)
+				prefix = searchRoot + string(os.PathSeparator) + prefix
 			}
-			targets = append(targets, filepath.Clean(prefix))
+			prefix, err = physicalDotDot(prefix)
+			if err != nil {
+				return nil, err
+			}
+			targets = append(targets, prefix)
 		}
 	}
 	if len(targets) == 0 {
 		return nil, fmt.Errorf("the call names no path")
 	}
 	return targets, nil
+}
+
+// physicalDotDot cleans an absolute path the way the kernel walks it. Lexical
+// cleaning would judge link/../x as x, though the open climbs out of the
+// symlink's target, so the part up to the last ".." component is resolved
+// through its symlinks first and the rest is joined on. A part that can't be
+// resolved is an error, so the caller denies; the open would fail there too.
+func physicalDotDot(p string) (string, error) {
+	parts := strings.Split(p, string(os.PathSeparator))
+	last := -1
+	for i, part := range parts {
+		if part == ".." {
+			last = i
+		}
+	}
+	if last < 0 {
+		return filepath.Clean(p), nil
+	}
+	head := strings.Join(parts[:last+1], string(os.PathSeparator))
+	real, err := filepath.EvalSymlinks(head)
+	if err != nil {
+		return "", fmt.Errorf("cannot resolve %q through its symlinks before its .. component", head)
+	}
+	return filepath.Join(append([]string{real}, parts[last+1:]...)...), nil
 }
 
 // expandTilde expands a leading "~" or "~/" to the home directory. "~user"

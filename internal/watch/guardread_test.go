@@ -142,6 +142,30 @@ func TestGuardReadDecision_ResolvesSymlinks(t *testing.T) {
 			t.Errorf("%s %v through a symlink = %d; want 2\n%s", c.tool, c.input, code, stderr)
 		}
 	}
+	// A ".." after a symlink climbs out of the link's target, not back to
+	// the directory holding the link: inst/sub/../x reads decided/x when sub
+	// points at decided/sessions. The raw strings keep the ".." in place.
+	sub := filepath.Join(s.Decided(), "sessions")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(sub, filepath.Join(f.inst, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		tool  string
+		input map[string]any
+	}{
+		{"Read", map[string]any{"file_path": f.inst + "/sub/../x"}},
+		{"Grep", map[string]any{"pattern": "k", "path": f.inst + "/sub/.."}},
+		{"Grep", map[string]any{"pattern": "k", "path": "sub/.."}},
+		{"Glob", map[string]any{"pattern": "sub/../*"}},
+		{"Glob", map[string]any{"pattern": f.inst + "/sub/../**"}},
+	} {
+		if code, stderr := f.call(t, c.tool, c.input); code != 2 {
+			t.Errorf("%s %v climbing out of a symlink = %d; want 2\n%s", c.tool, c.input, code, stderr)
+		}
+	}
 	// A dangling link can't be resolved, so the guard can't say where it
 	// reads and denies.
 	if err := os.Symlink(filepath.Join(f.home, "gone", "x"), filepath.Join(f.inst, "dangling")); err != nil {
