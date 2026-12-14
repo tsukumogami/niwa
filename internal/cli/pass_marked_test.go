@@ -508,6 +508,11 @@ func assertModeKeep(t *testing.T, f markedPass, want string) {
 		if c.Name == removal.CheckHold && strings.Contains(c.Evidence, want) {
 			held = true
 		}
+		// The preview must read the mark as the pass does: a marked stopped
+		// unit passes the liveness check, so only the hold keeps it.
+		if c.Name == removal.CheckLiveness {
+			t.Fatalf("the preview kept the unit by liveness (%q); want the mark read and the hold check alone", c.Evidence)
+		}
 	}
 	if !held {
 		t.Fatalf("the preview's checks %+v carry no hold keep holding %q", v.Verdict.Checks, want)
