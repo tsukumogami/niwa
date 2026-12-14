@@ -110,16 +110,14 @@ func GuardFSDecisionStore(stdin io.Reader, stdout, stderr io.Writer, rootOverrid
 	}
 	class := classifyWrite(target, root)
 	if class == writeOutside && storeLive != "" {
-		abs := target
-		if !filepath.IsAbs(abs) {
-			// Not filepath.Join, which would clean the ".." lexically.
-			abs = root + string(os.PathSeparator) + abs
-		}
-		class = classifyStoreWrite(abs, storeLive)
+		class = classifyStoreWrite(absWriteTarget(target, root), storeLive)
 	}
 	switch class {
 	case writeStoreDenied:
 		fmt.Fprintf(stderr, "niwa watch: writing koto's trust and identity files in the session's koto store is denied (target %q)\n", target)
+		return 2
+	case writeStoreOther:
+		fmt.Fprintf(stderr, "niwa watch: writing a koto store outside the session's own live/ directory is denied (target %q)\n", target)
 		return 2
 	case writeInside:
 		if askOutside {
@@ -240,6 +238,9 @@ const (
 	// writeStoreDenied is a write to one of koto's trust and identity files
 	// (KotoStoreDeniedNames) in a document session's koto store.
 	writeStoreDenied
+	// writeStoreOther is a write under the koto stores root outside the
+	// session's own live/ directory: its decided/ or another handle's store.
+	writeStoreOther
 )
 
 // classifyWrite decides where target (as the Write/Edit tool would open it) lands
@@ -273,25 +274,50 @@ const (
 // session has is Bash, which the OS sandbox cages to the instance -- so this is a
 // theoretical residual, tracked separately, not an open hole here.
 func classifyWrite(target, root string) writeClass {
-	if !filepath.IsAbs(target) {
-		// Not filepath.Join: it cleans lexically, and the ".." components must
-		// reach physicalDotDot as written.
-		target = root + string(os.PathSeparator) + target
-	}
 	// A ".." after a symlink climbs out of the link's target as the kernel
 	// walks it, but the tool may clean it lexically before it opens the path,
-	// so both spellings are judged (bothSpellings) and the first one that
-	// isn't an in-instance write decides.
-	spellings, err := bothSpellings(target)
+	// so both spellings are judged (bothSpellings) and the stricter verdict
+	// wins (stricterWrite): a hard deny on either spelling is never softened
+	// to the ask an outside write gets.
+	spellings, err := bothSpellings(absWriteTarget(target, root))
 	if err != nil {
 		return writeUnresolvable
 	}
+	class := writeInside
 	for _, s := range spellings {
-		if c := classifyCleanWrite(s, root); c != writeInside {
-			return c
-		}
+		class = stricterWrite(class, classifyCleanWrite(s, root))
 	}
-	return writeInside
+	return class
+}
+
+// absWriteTarget makes a Write/Edit target absolute against the instance
+// root. Not filepath.Join: it cleans lexically, and the ".." components must
+// reach bothSpellings as written.
+func absWriteTarget(target, root string) string {
+	if filepath.IsAbs(target) {
+		return target
+	}
+	return root + string(os.PathSeparator) + target
+}
+
+// writeSeverity ranks a verdict: an in-instance write, then an outside write
+// (an ask in the operator-approval posture), then every hard deny.
+func writeSeverity(c writeClass) int {
+	switch c {
+	case writeInside:
+		return 0
+	case writeOutside:
+		return 1
+	}
+	return 2
+}
+
+// stricterWrite returns the more severe of two verdicts, a when they tie.
+func stricterWrite(a, b writeClass) writeClass {
+	if writeSeverity(b) > writeSeverity(a) {
+		return b
+	}
+	return a
 }
 
 // classifyCleanWrite is classifyWrite for one absolute, cleaned spelling of

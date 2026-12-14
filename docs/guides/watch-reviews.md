@@ -531,7 +531,10 @@ session name its workflow addresses the acceptance question to. That `live/`
 directory is the only place it can write outside its instance. koto's trust and
 identity files there (`config.toml`, `trust.toml`, `owner/`, `host-id`,
 `.host-id.*` and `prompt-uses/`) are denied to its Bash by the sandbox and to
-its Write and Edit tools by the filesystem guard. It can't read your own koto
+its Write and Edit tools by the filesystem guard. The guard also refuses a
+Write or Edit anywhere else under `watch-koto/`, this handle's `decided/` and
+other handles' stores included, in both postures, so it never becomes an
+approval prompt. It can't read your own koto
 home, any other handle's store or this handle's `decided/`: the sandbox denies
 them to its Bash, and a read guard hook denies them to its Read, Glob and Grep
 tools, which run outside the sandbox. The read guard resolves symlinks first.

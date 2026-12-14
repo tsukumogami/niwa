@@ -242,6 +242,22 @@ func TestGuardFSDecisionStore_KotoStore(t *testing.T) {
 			t.Errorf("a Write to %s = %d; want 2 (denied)", p, got)
 		}
 	}
+	// Under the stores root, outside live/, is a hard deny in the
+	// operator-approval posture too, not an ask: a write to decided/ could
+	// record the session's own acceptance.
+	for _, p := range []string{
+		filepath.Join(store.Dir(), "decided", "sessions", "s", "state"),
+		filepath.Join(store.StoresRoot, "other", "live", "x"),
+		filepath.Join(store.Live, "..", "decided", "x"),
+		store.Live,
+	} {
+		in, _ := json.Marshal(map[string]any{"tool_name": "Write", "tool_input": map[string]any{"file_path": p}})
+		var stdout strings.Builder
+		got := GuardFSDecisionStore(strings.NewReader(string(in)), &stdout, &strings.Builder{}, inst, store.Live, true)
+		if got != 2 || stdout.Len() != 0 {
+			t.Errorf("ask posture: a Write to %s = %d with %q; want a hard deny (2, no decision)", p, got, stdout.String())
+		}
+	}
 	for _, p := range []string{
 		filepath.Join(store.Live, "sessions", "doc-wf", "koto-doc-wf.state.jsonl"),
 		filepath.Join(store.Live, "cache", "t.json"),

@@ -179,6 +179,21 @@ func TestGuardFSDecision_DotDotAfterSymlink(t *testing.T) {
 			t.Errorf("a Write to %s whose lexical spelling is refused = %d; want 2", p, got)
 		}
 	}
+	// A link that points outside, then "..": root/out/../.claude/settings.json
+	// walks physically to outside's parent (an outside write, an ask in the
+	// operator-approval posture) while it reads lexically as the instance's
+	// own settings, a hard deny. The hard deny wins in both postures.
+	if err := os.Symlink(outside, filepath.Join(root, "out")); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"out/../.claude/settings.json", root + "/out/../.mcp.json"} {
+		if got := decide(t, root, payload(p)); got != 2 {
+			t.Errorf("a Write to %s = %d; want 2", p, got)
+		}
+		if got, out := decideAsk(t, root, payload(p)); got != 2 || out != "" {
+			t.Errorf("ask posture: a Write to %s = %d with %q; want a hard deny (2, no decision)", p, got, out)
+		}
+	}
 	for _, p := range []string{"real/../ok.txt", root + "/real/../ok.txt"} {
 		if got := decide(t, root, payload(p)); got != 0 {
 			t.Errorf("a Write to %s through a real directory = %d; want 0", p, got)

@@ -308,20 +308,18 @@ func classifyStoreWrite(target, live string) writeClass {
 	if err != nil {
 		return writeUnresolvable
 	}
-	classes := make([]writeClass, 0, len(spellings))
+	// The same ranking as classifyWrite (stricterWrite), except that a denied
+	// name on any spelling is reported as writeStoreDenied, so its refusal
+	// names koto's files rather than a generic hard deny.
+	class := writeInside
 	for _, s := range spellings {
 		c := classifyCleanStoreWrite(s, live)
 		if c == writeStoreDenied {
 			return c
 		}
-		classes = append(classes, c)
+		class = stricterWrite(class, c)
 	}
-	for _, c := range classes {
-		if c != writeInside {
-			return c
-		}
-	}
-	return writeInside
+	return class
 }
 
 // classifyCleanStoreWrite is classifyStoreWrite for one absolute, cleaned
@@ -345,6 +343,21 @@ func classifyCleanStoreWrite(target, live string) writeClass {
 		}
 	}
 	if !withinDir(targetReal, liveReal) || targetReal == liveReal {
+		// Anywhere else under the stores root (this handle's decided/, another
+		// handle's store, live/ itself) is a hard deny in both postures, never
+		// an operator ask: decide trusts a decided/ that holds a decision, so a
+		// write there would let the session approve its own draft. live/ sits
+		// at <stores root>/<handle>/live.
+		roots := filepath.Dir(filepath.Dir(live))
+		rootsReal, ok := resolveDeepestExisting(roots)
+		if !ok {
+			return writeUnresolvable
+		}
+		for _, pair := range [][2]string{{target, roots}, {targetReal, rootsReal}} {
+			if withinDir(pair[0], pair[1]) {
+				return writeStoreOther
+			}
+		}
 		return writeOutside
 	}
 	if hasOtherHardLinks(targetReal) {
