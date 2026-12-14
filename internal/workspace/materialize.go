@@ -1601,7 +1601,7 @@ func (s *SettingsMaterializer) Materialize(ctx *MaterializeContext) ([]string, e
 	// deduped against a pr-body hook the workspace still declares itself.
 	prBodyHook := resolvePrBodyHook(ctx.Effective, hooks)
 
-	approvedMCP, err := repoMCPApprovals(ctx.Config, ctx.RepoName)
+	approvedMCP, err := repoMCPApprovals(ctx.Config, ctx.RepoName, ctx.ReviewEnv)
 	if err != nil {
 		return nil, fmt.Errorf("deciding which MCP servers the repository settings approve: %w", err)
 	}

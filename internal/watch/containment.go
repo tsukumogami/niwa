@@ -528,17 +528,8 @@ func ApplyReviewSettings(instancePath string, sandbox, ask bool) error {
 	if err := refuseDisableAllHooks(settings); err != nil {
 		return fmt.Errorf("apply review settings: %s: %w", settingsPath, err)
 	}
-	localPath := filepath.Join(claudeDir, "settings.local.json")
-	if data, err := os.ReadFile(localPath); err == nil {
-		local := map[string]any{}
-		if err := json.Unmarshal(data, &local); err != nil {
-			return fmt.Errorf("apply review settings: parsing %s: %w", localPath, err)
-		}
-		if err := refuseDisableAllHooks(local); err != nil {
-			return fmt.Errorf("apply review settings: %s: %w", localPath, err)
-		}
-	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("apply review settings: reading %s: %w", localPath, err)
+	if err := checkLocalSettingsSource(claudeDir); err != nil {
+		return fmt.Errorf("apply review settings: %w", err)
 	}
 
 	// The session loads this file's env from the instance root, so it keeps
@@ -916,6 +907,54 @@ func refuseDisableAllHooks(doc map[string]any) error {
 	return fmt.Errorf("review settings check: disableAllHooks is set (%v); it turns off every review hook, so the review must not launch", v)
 }
 
+// checkLocalSettingsSource refuses the .claude/settings.local.json in
+// claudeDir when it doesn't parse or sets disableAllHooks. A missing file
+// passes.
+func checkLocalSettingsSource(claudeDir string) error {
+	localPath := filepath.Join(claudeDir, "settings.local.json")
+	data, err := os.ReadFile(localPath)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("reading %s: %w", localPath, err)
+	}
+	local := map[string]any{}
+	if err := json.Unmarshal(data, &local); err != nil {
+		return fmt.Errorf("parsing %s: %w", localPath, err)
+	}
+	if err := refuseDisableAllHooks(local); err != nil {
+		return fmt.Errorf("%s: %w", localPath, err)
+	}
+	return nil
+}
+
+// CheckReviewSettingsSources runs the refusals ApplyReviewSettings makes
+// before it writes anything, and writes nothing itself: the instance's
+// .claude/settings.json and .claude/settings.local.json each parse, when
+// present, and neither sets disableAllHooks. A continuation runs it before
+// it stops the review session, so a re-apply that would refuse never costs
+// the session its process.
+func CheckReviewSettingsSources(instancePath string) error {
+	claudeDir := filepath.Join(instancePath, ".claude")
+	settingsPath := filepath.Join(claudeDir, "settings.json")
+	if data, err := os.ReadFile(settingsPath); err == nil {
+		settings := map[string]any{}
+		if err := json.Unmarshal(data, &settings); err != nil {
+			return fmt.Errorf("review settings sources: parsing %s: %w", settingsPath, err)
+		}
+		if err := refuseDisableAllHooks(settings); err != nil {
+			return fmt.Errorf("review settings sources: %s: %w", settingsPath, err)
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("review settings sources: reading %s: %w", settingsPath, err)
+	}
+	if err := checkLocalSettingsSource(claudeDir); err != nil {
+		return fmt.Errorf("review settings sources: %w", err)
+	}
+	return nil
+}
+
 // VerifyReviewSettings checks a merged settings document for everything a review
 // in this mode needs. Every review hook ApplyReviewSettings installs must be
 // present under PreToolUse by its identity, matcher AND exact command with a
@@ -1265,6 +1304,36 @@ func ReviewSettingsDigestChanges(recorded, current string) ([]string, error) {
 	}
 	sort.Strings(changed)
 	return changed, nil
+}
+
+// ReviewSettingsDigestKeepsFile reports whether the instance-relative path rel
+// (forward slashes) was a regular file when the recorded digest was taken and
+// still is the same file, byte for byte, in the current one: both manifests
+// hold an "f:" entry for rel and the two entries are equal. A path either
+// digest lacks, one recorded as a link, a directory or anything else, and a
+// changed hash all report false. An empty or unreadable digest is an error,
+// as in ReviewSettingsDigestChanges.
+//
+// A continuation uses it to tell a .claude/settings.local.json niwa wrote
+// while provisioning the review instance (the plugin pre-warm, which runs
+// before the stage takes its digest) from one written since.
+func ReviewSettingsDigestKeepsFile(recorded, current, rel string) (bool, error) {
+	if recorded == "" {
+		return false, errors.New("no settings digest was recorded for the review")
+	}
+	rec, err := parseSettingsManifest(recorded)
+	if err != nil {
+		return false, fmt.Errorf("the recorded settings digest %w", err)
+	}
+	cur, err := parseSettingsManifest(current)
+	if err != nil {
+		return false, fmt.Errorf("the current settings digest %w", err)
+	}
+	re, ok := rec.F[rel]
+	if !ok || !strings.HasPrefix(re, "f:") {
+		return false, nil
+	}
+	return cur.F[rel] == re, nil
 }
 
 func parseSettingsManifest(s string) (settingsManifest, error) {

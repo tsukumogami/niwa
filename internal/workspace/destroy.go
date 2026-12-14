@@ -10,6 +10,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/claudetrust"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/pluginrecord"
 )
 
@@ -217,7 +218,22 @@ func (p *DestroyPlan) Remove(at string) error {
 	if err := os.RemoveAll(at); err != nil {
 		return fmt.Errorf("removing instance directory: %w", err)
 	}
+	removeInstanceLedger(p.root, p.dir, p.o.reporter)
 	return nil
+}
+
+// removeInstanceLedger removes the ledger niwa kept for the instance at dir
+// once the instance is gone: it vouches for records in a directory that no
+// longer exists. A failure is reported and never fails the destroy; the
+// ledger reader ignores and removes a ledger whose instance is gone.
+func removeInstanceLedger(root, dir string, r *Reporter) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return
+	}
+	if err := hostdir.RemoveLedger(home, root, filepath.Base(dir)); err != nil && r != nil {
+		r.Warn("could not remove the ledger of %s: %v", filepath.Base(dir), err)
+	}
 }
 
 // checkInstancePlace refuses a destroy of dir unless dir is a real

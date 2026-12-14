@@ -2386,7 +2386,10 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// landing as a file: a generated configuration that an agent refuses to
 	// load takes every other server in it down with it, so the loud failure is
 	// the one that leaves a working session behind.
-	mcpServers, mcpWarnings := MCPServersFromConfig(effectiveCfg)
+	//
+	// A review instance gets no servers (payloadMCPServers): its session
+	// refuses every MCP call, and a continuation refuses any .mcp.json there.
+	mcpServers, mcpWarnings := payloadMCPServers(effectiveCfg, opts.reviewEnv)
 	allWarnings = append(allWarnings, mcpWarnings...)
 	instanceOverrides := MergeInstanceOverrides(effectiveCfg)
 	mcpDestinations := mcpVerbatimDestinations(instanceOverrides.Files, instanceOverrides.InstanceFiles, instanceOverrides.OverlayInstanceFiles, instanceOverrides.RootFiles)
@@ -2766,7 +2769,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		}
 	}
 
-	approvedMCPServers, err := recordedMCPApprovals(effectiveCfg, rootApprovalsBacked, opts.existingState)
+	approvedMCPServers, err := recordedMCPApprovals(effectiveCfg, rootApprovalsBacked, opts.reviewEnv)
 	if err != nil {
 		return nil, err
 	}

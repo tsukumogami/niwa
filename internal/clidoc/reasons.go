@@ -77,6 +77,15 @@ const (
 	ReasonRepoPathOccupied     = "repo-path-occupied"
 )
 
+// The reasons only niwa retire gives. It gives session-running, concurrency,
+// state-unknown, not-dispatched and instance-gone too.
+const (
+	ReasonInsideInstance = "inside-instance"
+	ReasonNotOver        = "not-over"
+	ReasonNoTerminal     = "no-terminal"
+	ReasonNotConfirmed   = "not-confirmed"
+)
+
 // Reason is one word of the closed reason set and what it means.
 type Reason struct {
 	Word    string
@@ -132,6 +141,12 @@ var reasons = []Reason{
 	{"removal-gate", "The workspace's before-removal gate refused, or its setting couldn't be read."},
 	{"unpushed-work", "The instance holds unpushed work; the refusal's losses lists it."},
 	{"cleanup-incomplete", "A removal step failed partway through, or a linked worktree moved aside for claude rm, by this cleanup or an earlier one, couldn't be moved or put back, or its journal can't be trusted; the refusal's records says what happened to each record, its detail names any worktree not back at both its paths, and under --discard-unpushed, once the instance's removal has started, its losses names the work the scan found."},
+
+	// Retire.
+	{ReasonInsideInstance, "niwa retire was run from inside an instance of the workspace, from a dispatched session or a reap's on-reap command, or under a process whose working directory is inside one."},
+	{ReasonNotOver, "The over command's last answer for the unit was not over, and --override-not-over wasn't given."},
+	{ReasonNoTerminal, "--override-not-over needs a person to type a confirmation code, and niwa has no controlling terminal to ask on."},
+	{ReasonNotConfirmed, "The code typed at the confirmation prompt didn't match, or nothing was typed."},
 
 	// Stop and cleanup with --workspace.
 	{"workspace-unknown", "The workspace named with --workspace isn't in the registry, or its root isn't usable."},

@@ -354,6 +354,7 @@ func TestObserveLivenessMapsEveryVerdict(t *testing.T) {
 	for in, want := range map[removal.Liveness]observe.Liveness{
 		removal.LivenessGone:       observe.LivenessGone,
 		removal.LivenessLive:       observe.LivenessLive,
+		removal.LivenessStopped:    observe.LivenessLive,
 		removal.LivenessUnreadable: observe.LivenessUnreadable,
 	} {
 		if got := observeLiveness(in); got != want {

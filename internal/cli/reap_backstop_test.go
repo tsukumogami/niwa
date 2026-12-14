@@ -1447,7 +1447,7 @@ func TestOnReap_CallSites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"newOnReapStep(", "reapWorkspace(", "reapOpportunistically(", "removeOwningSessions(", "pruneStagedRecords(", "reapDiscardedReview("} {
+	for _, path := range []string{"newOnReapStep(", "reapWorkspace(", "reapWorkspacePass(", "reapOpportunistically(", "reapBeforeDispatch(", "removeOwningSessions(", "pruneStagedRecords(", "reapDiscardedReview("} {
 		if strings.Contains(string(reset), path) {
 			t.Errorf("reset.go calls %s, which can run the on-reap command", path)
 		}
@@ -1455,7 +1455,9 @@ func TestOnReap_CallSites(t *testing.T) {
 
 	// watch_open.go discards a review whose session is gone the way watch.go's
 	// prune does, and runs the command for it as the prune would.
-	want := map[string]bool{"on_reap.go": true, "pass.go": true, "destroy_session.go": true, "watch.go": true, "watch_open.go": true}
+	// pass_marked.go's one-unit reap settles its unit's mapping as the pass
+	// does.
+	want := map[string]bool{"on_reap.go": true, "pass.go": true, "pass_marked.go": true, "destroy_session.go": true, "watch.go": true, "watch_open.go": true}
 	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)
