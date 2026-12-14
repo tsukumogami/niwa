@@ -280,8 +280,9 @@ gate adds no restriction and Claude Code's own permissions decide.
   `--auto`; `gh api` to the REST merge endpoint; the GraphQL
   `mergePullRequest` and `enablePullRequestAutoMerge` mutations; the merge
   scripts named in the workspace's gate policy), to closes (`gh issue close`,
-  `gh pr close`, `gh api` writes and GraphQL mutations that close an issue or
-  pull request), and to releases (`gh release create`, a dispatch of a release
+  `gh pr close`, `gh issue transfer`, `gh api` writes and GraphQL mutations
+  that close an issue or pull request, and deleting a remote branch, which
+  closes its open pull request), and to releases (`gh release create`, a dispatch of a release
   workflow the policy names, and a push of a tag the policy names as a release
   tag). It applies the same table to GitHub tool-server calls that merge, close
   or run a release workflow (R33). The exemption list
@@ -295,7 +296,10 @@ gate adds no restriction and Claude Code's own permissions decide.
   "exclusion" contains `author exclusion` and `<authority>`.
 - **R12. Sessions niwa didn't dispatch keep today's verdict.** A
   `not-dispatched` session, including one started by hand in a granted
-  instance and the owner's own merging session, gets today's verdict,
+  instance and the owner's own merging session, gets today's verdict
+  (unless it carries a dispatch marker, which R14 judges as
+  `record-unusable`; a session started by hand inside a dispatched
+  instance whose `.niwa/authority.json` exists is such a case),
   exemption list included. The exemption list moves from
   `GATE_MERGE_EXEMPT_INSTANCE` to the machine configuration (R34); it still
   lifts a merge only, and never for an operation the gate couldn't read or
@@ -360,7 +364,9 @@ gate adds no restriction and Claude Code's own permissions decide.
   posture is first read and when it's read again before a merge or close.
 - **R20. No grant, today's posture.** When niwa is absent, the R1 call fails,
   or it says the coordinator is `not-dispatched`, `/coordinate` reads its
-  posture exactly as it does today. When R1 says `record-unusable`, the
+  posture exactly as it does today, with one exception: once the workspace
+  hook is the R28 shim it holds no rules to read, so with no niwa at all
+  each gated step reads `confirm`. When R1 says `record-unusable`, the
   posture matches the gate: `deny` for merge, and today's reading for close
   and release. shirabe runs without niwa installed.
 - **R21. Each dispatch carries a grant.** When `/coordinate` dispatches a
@@ -434,8 +440,9 @@ gate adds no restriction and Claude Code's own permissions decide.
   rules, the merge scripts, release workflows and tags, and the GitHub tool
   names in a `[gate]` table in `workspace.toml`. The overlay and the machine
   configuration can only narrow it, apart from the machine exemption key in
-  R34. With no table, niwa gates merge, close and
-  release by their authorities. A table niwa can't load is a failure under R14
+  R34. With no table, niwa applies a built-in floor: merge, close and
+  release by their authorities, today's merge script names and today's
+  command rules (R16). A table niwa can't load is a failure under R14
   for any command that could be gated.
 - **R32. One reading for every reader.** niwa's watch guards for review
   sessions use the same reading with their own fixed rules, and niwa offers
@@ -654,7 +661,8 @@ same reason. Dispatch scenarios use a fake agent where noted.
 - [ ] A tool-server payload naming `merge_pull_request` is allowed for a bound
   session holding `merge-pr` and denied for one lacking it.
 - [ ] With the `[gate]` table removed, `gh pr merge 12` is decided by
-  `merge-pr` and `curl https://example.com` runs; with the overlay mapping
+  `merge-pr` and `curl https://example.com` is still denied by the built-in
+  floor's command rules; with the overlay mapping
   `force-push` to `allow`, `niwa apply` warns and a force push is still asked.
 - [ ] `niwa watch`'s posting guard denies `gh -R "o/r" pr close 5` and
   allows `gh pr view 5 --json state`.
@@ -693,9 +701,11 @@ same reason. Dispatch scenarios use a fake agent where noted.
 - [ ] With the stub reporting `bound` with no `merge-pr`, the posture for
   merge is `deny`; with `merge-pr` at `strict`, it's `deny`; with no
   `cut-release`, release is `confirm`.
-- [ ] With no niwa, with a stub that exits 1, and with a stub reporting
-  `not-dispatched`, `posture-read.sh` prints the same posture token it prints
-  today for the same settings and hooks. With a stub reporting
+- [ ] With a stub that exits 1, and with a stub reporting `not-dispatched`,
+  `posture-read.sh` prints the same posture token it prints today for the
+  same settings and hooks; with no niwa and today's hook it does the same,
+  and with no niwa and the shim installed it prints `confirm` for merge,
+  close and release. With a stub reporting
   `record-unusable`, merge reads `deny` and close reads as it does today.
 - [ ] `/coordinate` dispatching its successor passes its own grant; a worker
   whose brief hands it no landing step is dispatched with no `--grant`.
