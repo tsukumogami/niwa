@@ -129,8 +129,9 @@ func TestGate_NoTableUsesFloor(t *testing.T) {
 	if len(d) != 1 || d[0] != "merge-pr" {
 		t.Errorf("merge-exec.sh decisions = %v", d)
 	}
-	// GateWarnings is what niwa apply prints.
-	if got := GateWarnings(res.Config, nil, nil); len(got) != 1 || got[0] != gate.FloorWarning {
+	// GateWarnings is what niwa apply prints: the no-table warning is the
+	// gate loader's, not apply's, so apply prints nothing here.
+	if got := GateWarnings(res.Config, nil, nil); len(got) != 0 {
 		t.Errorf("GateWarnings = %v", got)
 	}
 }

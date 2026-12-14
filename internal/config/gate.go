@@ -54,6 +54,11 @@ func GatePolicy(cfg *WorkspaceConfig, overlay *WorkspaceOverlay, global *GlobalC
 // invalid value, then the warnings GatePolicy returns. Like
 // AuthorityWarnings, it never fails the apply, since apply is how a
 // workspace pulls the fix.
+//
+// The no-table warning (gate.FloorWarning) is left out. It names a choice,
+// not a mistake apply could surface for fixing, and most workspaces have no
+// gate installed at all, so printing it would add a line to every apply.
+// The gate's own loader still gets it from GatePolicy.
 func GateWarnings(cfg *WorkspaceConfig, overlay *WorkspaceOverlay, global *GlobalConfig) []string {
 	_, warnings, err := GatePolicy(cfg, overlay, global)
 	var out []string
@@ -65,7 +70,12 @@ func GateWarnings(cfg *WorkspaceConfig, overlay *WorkspaceOverlay, global *Globa
 	} else if err != nil {
 		out = append(out, err.Error())
 	}
-	return append(out, warnings...)
+	for _, w := range warnings {
+		if w != gate.FloorWarning {
+			out = append(out, w)
+		}
+	}
+	return out
 }
 
 // dropTableKeys removes the keys at or under table from keys.
