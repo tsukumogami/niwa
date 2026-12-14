@@ -33,10 +33,27 @@ type shellRun struct {
 
 // differentialShells lists the shells to run. The comparison needs both
 // bash and zsh, so a host missing either skips the test, naming the shell.
+// requireShellsEnv, set to 1, turns a missing bash or zsh from a skip into a
+// failure. CI sets it on the jobs that install both shells, so a runner
+// image that drops one can't quietly turn the differential tests off.
+const requireShellsEnv = "NIWA_SHELLOPS_REQUIRE_SHELLS"
+
+// reportMissingShell skips the test, or fails it when required is set,
+// naming the shell that isn't installed.
+func reportMissingShell(t testing.TB, name string, required bool) {
+	t.Helper()
+	msg := fmt.Sprintf("%s is not installed; the differential tests compare the classifier with real bash and zsh and need both", name)
+	if required {
+		t.Fatalf("%s (%s=1)", msg, requireShellsEnv)
+		return
+	}
+	t.Skip(msg)
+}
+
 func differentialShells(t *testing.T) []shellRun {
 	t.Helper()
 	missing := func(name string) {
-		t.Skipf("%s is not installed; the differential tests compare the classifier with real bash and zsh and need both", name)
+		reportMissingShell(t, name, os.Getenv(requireShellsEnv) == "1")
 	}
 	var out []shellRun
 	if bin, err := exec.LookPath("bash"); err == nil {
@@ -402,4 +419,32 @@ func commandArgvs(r Result) [][]string {
 		out = append(out, c.Argv)
 	}
 	return out
+}
+
+// shellReport records what reportMissingShell asked of its test.
+type shellReport struct {
+	testing.TB
+	failed, skipped bool
+	msg             string
+}
+
+func (r *shellReport) Helper() {}
+func (r *shellReport) Fatalf(format string, args ...any) {
+	r.failed, r.msg = true, fmt.Sprintf(format, args...)
+}
+func (r *shellReport) Skip(args ...any) { r.skipped, r.msg = true, fmt.Sprint(args...) }
+
+// TestMissingShellFailsWhenRequired: with the switch CI sets, a missing shell
+// fails the run and names the shell; without it the test only skips.
+func TestMissingShellFailsWhenRequired(t *testing.T) {
+	for _, required := range []bool{false, true} {
+		r := &shellReport{TB: t}
+		reportMissingShell(r, "zsh", required)
+		if r.failed != required || r.skipped == required {
+			t.Errorf("required=%v: failed=%v skipped=%v; want failed=%v", required, r.failed, r.skipped, required)
+		}
+		if !strings.Contains(r.msg, "zsh is not installed") {
+			t.Errorf("required=%v: message %q doesn't name the missing shell", required, r.msg)
+		}
+	}
 }
