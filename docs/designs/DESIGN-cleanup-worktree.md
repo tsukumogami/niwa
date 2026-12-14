@@ -265,8 +265,9 @@ The outcomes follow from where the bracket ends. Entry removed and every
 worktree back: the existing removal steps run unchanged. Entry kept and
 every worktree back: refuse with nothing removed and the way out named. Any
 worktree not back: refuse, remove nothing more, name both paths, keep the
-journal. In every case the worker's files are at a path the output names,
-and in all but the crash case they're at their original path.
+journal. In every case the worker's files are at a path the output names:
+their original path whenever every worktree is back, and the moved-aside
+path the refusal names when one isn't.
 
 ## Solution Architecture
 
@@ -285,21 +286,37 @@ recovery; `cleanupInstance` calls its move and restore around `claude rm`.
   - `type asideSet struct { instance string; journal string; pairs []asidePair }`.
   - `planAside(instance string, worktrees []removal.Worktree) (*asideSet, error)`
     picks each pair's aside name: `<base>.cleanup-aside`, then `-2`, `-3`,
-    up to a fixed cap, skipping any name an `os.Lstat` finds taken.
+    up to `-99`, skipping any name an `os.Lstat` finds taken. Running out of
+    names is a move failure: `claude rm` doesn't run and cleanup refuses.
   - `(*asideSet) moveAside() error` writes the journal, then renames each
     pair with the no-replace rename. If a rename finds its target taken at
     that moment, it tries the next suffix and rewrites the journal before
     the rename. On any failure it calls `restore` and returns an error that
     says which step failed.
-  - `(*asideSet) restore() []asidePair` renames each pair back, tries every
-    pair, and returns the pairs not back. With none left it removes the
-    journal; with some left it rewrites the journal to list only those.
+  - `(*asideSet) restore() (notBack []asidePair, err error)` renames each
+    pair back, tries every pair, and returns the pairs not back. With none
+    left it removes the journal, and `err` reports a journal it couldn't
+    remove; with some left it rewrites the journal to list only those.
   - `recoverAside(instance string) ([]asidePair, error)` reads a journal if
     one exists, validates it, and handles each pair by the four cases below.
+    It moves back every pair it can, then removes the journal when none is
+    left or rewrites it to list only the pairs not back. Before reading any
+    journal it also sweeps `<instance>/.niwa/worktrees` for an entry named
+    `*.cleanup-aside` or `*.cleanup-aside-<n>` that no journal pair lists,
+    and refuses naming it, so a lost journal can't let a moved worktree slip
+    past the unpushed-work scan.
+- **Directory-relative renames.** Every rename, aside, back and in recovery,
+  opens the pair's parent directory once with `O_DIRECTORY|O_NOFOLLOW` after
+  checking it's inside the instance, and renames by name relative to that
+  descriptor, so swapping the parent for a symlink after the check can't
+  send a rename outside the instance.
 - **The no-replace rename.** `renameNoReplace` in `internal/workspace` is
-  unexported today. Export a thin wrapper (`workspace.RenameNoReplace`) so
-  cleanup uses the same `renameat2(RENAME_NOREPLACE)` on Linux and
-  `renamex_np(RENAME_EXCL)` on macOS, with the checked fallback elsewhere.
+  unexported today and takes paths. Add a directory-descriptor form beside it
+  (`workspace.RenameNoReplaceAt`) using `renameat2(RENAME_NOREPLACE)` on
+  Linux and `renameatx_np` with `RENAME_EXCL` on macOS, the two platforms
+  niwa ships for. Where neither call is available, cleanup doesn't fall back
+  to a check-then-rename (a directory can replace an empty one that way); it
+  skips the move, and the run refuses as a move failure.
 - **`internal/cli/cleanup.go`.** `cleanupSession` calls `recoverAside` after
   `tryInstanceLockFunc` and before `cleanupReadEntry`, when `onDisk`.
   `cleanupInstance` builds the aside set from `worktrees.toRemove()` after
@@ -328,12 +345,18 @@ The journal, `<instance>/.niwa/cleanup-aside.json`:
 }
 ```
 
-A journal is acted on only when it parses, its version is 1, and every pair
-passes three checks: both paths are absolute and clean, they share one parent
-directory, and that parent is inside the instance directory with no symlink
-anywhere between the instance and the parent (checked with `os.Lstat` on
-each element). Anything else refuses `cleanup-incomplete`, moves nothing,
-and names the journal's path.
+A journal is acted on only when it is a regular file (opened with
+`O_NOFOLLOW`) of at most 64 KiB, parses, carries version 1, lists at most 64
+pairs, and every pair passes four checks: both paths are absolute and clean;
+they share one parent directory; that parent is inside the instance
+directory with no symlink anywhere between the instance and the parent; and
+the moved-aside name is the original name plus `.cleanup-aside` or
+`.cleanup-aside-<n>` for n from 2 to 99. Anything else refuses
+`cleanup-incomplete`, moves nothing, and names only the journal's path.
+
+The journal is written to a temporary file created with `O_EXCL` and mode
+0600 in `.niwa`, flushed, renamed into place, and followed by a flush of the
+`.niwa` directory itself, so after a crash it is either absent or complete.
 
 Recovery's four cases for each pair:
 
@@ -349,12 +372,23 @@ records. No new document member: paths go in the detail text.
 
 | Case | Agent entry | Instance | Session record | Detail names |
 |------|-------------|----------|----------------|--------------|
-| Journal can't be written, or a move fails | `not-attempted` | `not-attempted` | `not-attempted` | the step that failed; worktrees back in place |
+| Journal can't be written, or a move fails, every worktree back | `not-attempted` | `not-attempted` | `not-attempted` | the step that failed; worktrees back in place |
+| A move fails and a worktree moved before it can't be put back | `not-attempted` | `not-attempted` | `not-attempted` | each pair's moved-aside and original path; the journal stays |
 | `claude rm` failed, every worktree back | `failed` | `not-attempted` | `not-attempted` | "back in place", `claude rm <short id>`, `niwa cleanup` |
 | `claude rm` succeeded, a worktree not back | `removed` | `failed` | `not-attempted` | each pair's moved-aside and original path |
 | `claude rm` failed, a worktree not back | `failed` | `not-attempted` | `not-attempted` | each pair's moved-aside and original path |
 | Journal removal fails after a full restore | as the `claude rm` result | `not-attempted` | `not-attempted` | the journal's path |
-| Recovery can't put a pair back, or the journal is unsafe | `not-attempted` | `not-attempted` | `not-attempted` | each pair's two paths, or the journal's path |
+| Recovery can't put a pair back | `not-attempted` | `not-attempted` | `not-attempted` | each pair's two paths |
+| The journal is unsafe, or the sweep finds an unlisted moved-aside entry | `not-attempted` | `not-attempted` | `not-attempted` | the journal's path, or the entry's path |
+
+The instance is `failed`, not `not-attempted`, when `claude rm` removed the
+entry and a worktree isn't back: its agent entry is gone, so the instance can
+no longer be resumed through Claude Code and its removal has in effect begun,
+and the PRD's R9 fixes that outcome. Nothing further is removed in that case.
+
+Every path a refusal names, including those read from a journal, passes
+through the existing evidence scrubbing with a length bound, and a refusal
+lists at most eight pairs with a count of the rest.
 
 ### Data Flow
 
@@ -421,10 +455,27 @@ at paths outside the worker's worktrees. cleanup acts on a journal only when
 it parses, carries version 1, and every pair's two paths are absolute and
 clean, share one parent directory, and that parent sits inside the instance
 directory with no symlink anywhere between the instance and the parent,
-checked element by element with `os.Lstat`. Recovery only renames, never
-deletes, and every rename is no-replace, so a journal can't make cleanup
-overwrite or remove anything. Anything it doesn't accept refuses with the
-journal's path named and nothing moved.
+and every moved-aside name is the original name plus the `.cleanup-aside`
+suffix, so a forged journal can't name an arbitrary directory. The file is
+read with `O_NOFOLLOW` and capped at 64 KiB and 64 pairs, and written through
+an exclusive 0600 temporary file. Recovery only renames, never deletes, and
+every rename is no-replace and made relative to a parent directory opened
+with `O_NOFOLLOW`, so a journal can't make cleanup overwrite, remove, or
+reach outside the instance. Where the platform has no atomic no-replace
+rename, cleanup moves nothing rather than fall back to check-then-rename.
+Anything it doesn't accept refuses with the journal's path named and nothing
+moved.
+
+**The worker is the realistic adversary.** A dispatched worker is an agent
+that can be steered by what it reads, and it can write anywhere in its
+instance. Cleanup acts on what the worker left, so the checks above assume
+the worker may have planted the journal, a moved-aside name, or a symlink.
+
+**A lost journal.** If the journal is deleted while a worktree is moved
+aside, git's discovery skips the moved worktree as prunable and the
+unpushed-work scan wouldn't see it. The sweep of `.niwa/worktrees` for
+unlisted moved-aside entries refuses in that case instead of letting a later
+removal delete the instance with the work inside.
 
 **Permission scope doesn't grow.** cleanup already removes the whole
 instance. The new code renames directories inside it and writes one file in
@@ -439,15 +490,18 @@ tombstones, built on `golang.org/x/sys`.
 
 **Paths in refusals.** The refusal detail text now names absolute paths
 under the instance, which can include the user's home directory. Other
-cleanup refusals already name instance paths, the output goes to the same
-user, and the paths pass through the existing evidence scrubbing so control
-characters can't spoof terminal output.
+cleanup refusals already name instance paths. Because other agents read
+refusals too, every journal-derived path passes through the existing
+evidence scrubbing with a length bound, and at most eight pairs are listed.
 
-**Residual risk.** There's a window between the symlink check and the rename
-in which a process that can write inside the instance could swap a directory
-for a symlink. The instance lock keeps niwa's own runs apart, and the
-instance tree belongs to the user, so a process able to do this could already
-change the instance directly. It isn't escalated.
+**Residual risk.** Renaming relative to a parent descriptor opened with
+`O_NOFOLLOW` closes the window between checking a path and renaming in it.
+Two risks remain and are accepted. A worker can plant a bad journal or a
+moved-aside name and so block cleanup of its own instance until a person
+removes it; the refusal names the file, and blocking is the safe failure.
+The sweep covers only `.niwa/worktrees`, where niwa's hook makes worktrees;
+a moved worktree elsewhere whose journal was deleted isn't caught, which
+needs both a crash mid-run and the journal's deletion afterwards.
 
 ## Consequences
 
@@ -474,9 +528,9 @@ change the instance directly. It isn't escalated.
 
 ### Mitigations
 
-- An unsafe or stuck journal refuses with the journal's path and each pair's
-  two paths named, so a person can rename the worktree back by hand and
-  delete the journal. The refusal says so.
+- An unsafe journal refuses with the journal's path named, and a stuck pair
+  refuses with its two paths named, so a person can rename the worktree back
+  by hand and delete the journal. The refusal says so.
 - The window is bounded by the 60-second limit on `claude rm`, and it happens
   only after the process listings have found no live worker.
 - The test fake encodes the measured rule; if Claude Code changes, the
