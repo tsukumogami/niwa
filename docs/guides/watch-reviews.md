@@ -444,6 +444,15 @@ A live, fresh review is left alone. Watch never discards a review whose
 session is still listed, so a pass never stages a second review beside one
 you can still open.
 
+To remove a finished review yourself, run `niwa destroy <instance>`. Its
+unpushed-work check, which `niwa cleanup` shares, leaves out the review's
+`pr-clone/` entirely, commits and uncommitted changes alike: niwa fetched
+it from the PR with no remote, so its commits would always read as
+unpushed, and what's in it is the PR's, not yours. Every other repository
+in the instance is still checked. A `pr-clone/` the check can't read (one
+with no work tree, say) still stops the destroy, and a `pr-clone/` in an
+instance that isn't a review is checked like any other.
+
 If a stage fails partway, its instance is destroyed and the PR stays
 unrecorded, so a later pass tries again. If the removal rule keeps that
 instance, the PR is recorded at that head instead and isn't staged again
