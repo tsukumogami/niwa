@@ -333,7 +333,7 @@ func gateHook(dir string, stdin io.Reader) (gate.HookDoc, gate.LogEntry) {
 		entry.Verdict, entry.Reason, entry.Failure = doc.Verdict, doc.Reason, r.failure
 		return doc, entry
 	}
-	v := gate.Decide(r.in, g.policy, g.bind, gate.Mode(p.PermissionMode))
+	v := gate.Decide(r.in, g.policy, g.bind, gate.PayloadMode(p.PermissionMode))
 	entry.Verdict, entry.Rule, entry.Reason, entry.Operations = v.Verdict, v.Rule, v.Reason, v.Operations
 	return gate.NewHookDoc(v), entry
 }

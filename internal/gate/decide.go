@@ -15,9 +15,20 @@ type Mode string
 // ModeUnknown is the mode niwa gate explain decides under: there is no
 // payload, so the ask rule isn't applied and an ask a dispatched session
 // would see turned to deny in a mode that doesn't prompt is flagged instead
-// (Verdict.AskNeedsPromptingMode). No payload can carry it, since it starts
-// with a NUL byte.
+// (Verdict.AskNeedsPromptingMode). A payload's mode reaches Decide only
+// through PayloadMode, which never returns it.
 const ModeUnknown Mode = "\x00explain"
+
+// PayloadMode is the Mode a hook payload's permission_mode decides under.
+// JSON can spell a NUL byte (\u0000), so a payload could otherwise carry
+// ModeUnknown and keep a dispatched session's ask as an ask; any value
+// holding a NUL byte reads as the empty mode, which doesn't prompt.
+func PayloadMode(s string) Mode {
+	if strings.IndexByte(s, 0) >= 0 {
+		return ""
+	}
+	return Mode(s)
+}
 
 // Prompts reports whether a person is asked before a tool runs in the mode:
 // default, acceptEdits and plan. Every other mode, bypassPermissions and an

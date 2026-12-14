@@ -217,6 +217,9 @@ func TestGateHookAskFollowsPermissionMode(t *testing.T) {
 	wantVerdict(t, "default, unrecorded", bash(t, inst, showSessionA, release, "default"), gate.VerdictAsk)
 	wantVerdict(t, "bypass", bash(t, inst, showSessionA, release, "bypassPermissions"), gate.VerdictDeny)
 	wantVerdict(t, "no mode", bash(t, inst, showSessionA, release, ""), gate.VerdictDeny)
+	// JSON can spell a NUL byte, so a payload can name explain's internal
+	// mode; it must read as a mode that doesn't prompt, never keep the ask.
+	wantVerdict(t, "explain's mode in a payload", bash(t, inst, showSessionA, release, "\x00explain"), gate.VerdictDeny)
 	rec := workspace.LaunchRecord{Agent: "claude", PermissionMode: "bypassPermissions", DispatchID: showDispatchA, SessionID: showSessionA, InstanceName: "ws-1"}
 	if err := workspace.WriteLaunchRecord(w.root, rec); err != nil {
 		t.Fatal(err)
