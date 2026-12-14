@@ -12,8 +12,9 @@ goals: |
   keeps refusing with nothing removed whenever work could be lost or Claude
   Code keeps the entry for another reason, and never leaves a worktree moved
   aside without naming where it is or recovering it on the next run.
-upstream: docs/briefs/BRIEF-cleanup-worktree.md
 source_issue: 689
+absorbed:
+  - docs/briefs/BRIEF-cleanup-worktree.md
 ---
 
 # PRD: cleanup-worktree
@@ -21,6 +22,26 @@ source_issue: 689
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-cleanup-worktree](docs/briefs/BRIEF-cleanup-worktree.md); carried in Absorbed Brief.
+
+The brief was folded into this PRD and has no separate file; the link above is the absorption record the document format requires, and the brief's content is the Absorbed Brief section below.
+
+## Absorbed Brief
+
+The person this serves dispatched a worker and wants it gone once its pull
+request has merged. Today `niwa cleanup` can't remove a worker that worked in
+a niwa worktree, which is most dispatched workers: Claude Code keeps the
+session's entry while the worktree exists, and the worktree sits inside the
+instance cleanup only removes after the entry. The person is left with stale
+workers and no niwa command that removes them safely.
+
+The outcome they should get is one `niwa cleanup` run that removes a finished
+worker with clean worktrees, while every protection holds: unpushed work still
+stops cleanup, an entry Claude Code keeps for another reason still stops it
+with nothing removed and a way out named, and no failure leaves a worktree
+somewhere they can't find. The four cases that exercise this are the User
+Stories below, and the boundary is the Out of Scope list.
 
 ## Problem Statement
 
