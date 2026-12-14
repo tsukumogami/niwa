@@ -180,18 +180,23 @@ func TestWordListsStayLinear(t *testing.T) {
 		{"writes then runs", writesThenRunsInput(2000, 3000)},
 		{"writes then runs, worst size", writesThenRunsInput(6000, 8000)},
 		{"writes then runs, full size", writesThenRunsInput(15000, 30000)},
-		// A run-time word written back into re-parsed text: the name it
-		// is written as must cost a fixed size, and the search for it
-		// must be charged. env -S and ssh stop at the budget on 30000
-		// words before they join them; 3000 reach the join.
+		// Run-time words written back into re-parsed text: each must
+		// cost a fixed size in the joined text. env -S and ssh stop at the
+		// budget on 30000 words before they join them; 3000 reach the
+		// join.
 		{"run-time words through env -S, worst size", rewrittenInput("env -S", 150<<10, 3000, false)},
 		{"run-time words through ssh, worst size", rewrittenInput("ssh h", 150<<10, 3000, false)},
 		{"run-time words through env -S, full size", rewrittenInput("env -S", 150<<10, 30000, false)},
 		{"run-time words through ssh, full size", rewrittenInput("ssh h", 150<<10, 30000, false)},
 		{"run-time words through an alias, full size", rewrittenInput("", 150<<10, 30000, true)},
-		{"run-time words beside a large alias, full size", runTimeNameInput(20000, "$V")},
-		{"run-time words beside a large alias not naming it, full size",
-			strings.Replace(runTimeNameInput(20000, "$V"), " niwa_runtime", " niwa_other", -1)},
+		// Past about 1500 uses the walk stops at the budget having
+		// allocated about 55 MB; 1000 uses keep a quarter of the bound
+		// spare.
+		{"run-time words beside a large alias", largeAliasInput(1000, "$V")},
+		// An alias whose value ends in a blank expands the next word too:
+		// each word in the chain appends the alias's value again.
+		{"alias chain", aliasChainInput(1000, 5000)},
+		{"alias chain, full size", aliasChainInput(1000, 120000)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -217,13 +222,13 @@ func TestWordListsStayLinear(t *testing.T) {
 	}
 }
 
-// rewrittenInput puts text that mentions every name fc036174 tried for a
-// run-time word, padded to pad bytes, before count run-time words: prefix
-// is the command up to the quoted text (env -S, ssh h, an alias use).
-// Written back with a name longer than the text, each word cost the whole
-// pad, so the joined text reached pad times count bytes.
+// rewrittenInput puts pad bytes of text before count run-time words, all
+// joined into one text that is parsed again: prefix is the command up to
+// the quoted text (env -S, ssh h), or the text is an alias's value. A
+// written-back word that cost more than a fixed size, such as a name
+// chosen to be longer than the text, made the join pad times count bytes.
 func rewrittenInput(prefix string, pad, count int, alias bool) string {
-	text := strings.Repeat("x", pad) + " niwa_runtime niwa_runtime_a niwa_runtime_b niwa_runtime_c niwa_runtime_d niwa_runtime_e niwa_runtime_f niwa_runtime_g"
+	text := strings.Repeat("x", pad)
 	words := strings.Repeat(" $a", count)
 	if alias {
 		return "alias m='" + text + "'; m" + words
@@ -231,51 +236,18 @@ func rewrittenInput(prefix string, pad, count int, alias bool) string {
 	return prefix + " '" + text + "'" + words
 }
 
-// runTimeNameInput defines one large alias that mentions the name a
-// run-time word is re-written as, then uses a short alias uses times with
-// the given argument.
-func runTimeNameInput(uses int, arg string) string {
-	big := strings.Repeat("x", 128<<10) + " niwa_runtime niwa_runtime_a niwa_runtime_b niwa_runtime_c niwa_runtime_d niwa_runtime_e niwa_runtime_f niwa_runtime_g"
-	return "alias b='" + big + "'; alias a=echo; " + strings.Repeat("a "+arg+";", uses) + "true"
+// aliasChainInput defines an alias of size bytes ending in a blank and uses
+// it with words more copies of its own name after it, so the expansion
+// chains through every one.
+func aliasChainInput(size, words int) string {
+	return "alias a='" + strings.Repeat("x", size-1) + " '; a" + strings.Repeat(" a", words)
 }
 
-// TestRunTimeNameScansAreCharged covers the search for an unused name when
-// a run-time word goes into re-parsed text: it reads every alias value in
-// scope, so a large alias and many uses of a short one made the work the
-// product of the two. Each byte it reads is charged, so the line trips the
-// expansion budget and is unresolved; with no run-time word nothing is
-// searched or charged.
-func TestRunTimeNameScansAreCharged(t *testing.T) {
-	// The large alias's text doesn't mention the name here, so the line
-	// is read, not refused: only the charge for each read can stop it.
-	cmd := strings.Replace(runTimeNameInput(1000, "$V"), " niwa_runtime", " niwa_other", -1)
-	if len(cmd) > MaxInput {
-		t.Fatalf("input is %d bytes, want at most MaxInput", len(cmd))
-	}
-	r := Classify(cmd, testOpts())
-	limit := false
-	for _, op := range r.Operations {
-		limit = limit || op.Reason == ReasonLimit
-	}
-	if got := summary(r); got != all || !limit {
-		t.Errorf("Classify(1000 uses with a run-time word) = %q (limit %v), want %q for the budget", got, limit, all)
-	}
-	if got := summary(Classify(runTimeNameInput(1000, "x"), testOpts())); got != "" {
-		t.Errorf("Classify(1000 uses with a literal word) = %q, want \"\"", got)
-	}
-}
-
-// TestJoinShellChargesNoSearchForLiterals checks that words with no
-// run-time part are joined without the name search: only the text joined
-// is charged, whatever the scope's aliases hold.
-func TestJoinShellChargesNoSearchForLiterals(t *testing.T) {
-	c := newClassifier(testOpts())
-	sc := newScope("/w")
-	sc.aliases["b"] = &alias{value: strings.Repeat("x", 64<<10), literal: true}
-	text, ok := c.joinShell("echo", []arg{{val: "x", literal: true}}, sc)
-	if !ok || c.expanded > 64 {
-		t.Errorf("joinShell = %q, %v, charging %d bytes; want the text, charging only its own size", text, ok, c.expanded)
-	}
+// largeAliasInput defines one large alias, then uses a short alias uses
+// times with the given argument: work per use that reads every alias in
+// scope makes this the product of the two.
+func largeAliasInput(uses int, arg string) string {
+	return "alias b='" + strings.Repeat("x", 128<<10) + "'; alias a=echo; " + strings.Repeat("a "+arg+";", uses) + "true"
 }
 
 // TestWrittenFileLookupsStayLinear checks the written-file lookups stay

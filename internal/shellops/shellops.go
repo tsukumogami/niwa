@@ -272,7 +272,6 @@ func Classify(cmd string, opts Options) (res Result) {
 		return wholeCatalog(ReasonLimit, opts)
 	}
 	c := run(opts, nil, func(c *classifier) {
-		c.runTimeVarUsed = strings.Contains(cmd, runTimeVar)
 		c.classifyText(cmd, dialectHost, newScope(opts.Cwd), 0, "")
 	})
 	if c.tripped {
@@ -293,7 +292,6 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 	if parent != nil {
 		c.steps, c.expanded = parent.steps, parent.expanded
 		c.ifsTaint, c.funcCfgUnknown = parent.ifsTaint, parent.funcCfgUnknown
-		c.runTimeVarUsed = parent.runTimeVarUsed
 	}
 	walk(c)
 	if c.tripped {
@@ -319,7 +317,6 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 		c.steps, c.expanded = first.steps, first.expanded
 		c.ifsTaint = first.ifsTaint || first.ifsSet
 		c.funcCfgUnknown = first.funcCfgUnknown || first.gitCfgSet
-		c.runTimeVarUsed = first.runTimeVarUsed
 		walk(c)
 		for _, o := range first.ops {
 			c.addOp(o)

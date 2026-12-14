@@ -92,9 +92,6 @@ type classifier struct {
 	// before it did (see setXtrace).
 	xtrace  bool
 	heldPS4 []pendingPS4
-	// runTimeVarUsed: the line's text mentions runTimeVar anywhere, so a
-	// run-time word can't be written back as it (see runTimeVarFree).
-	runTimeVarUsed bool
 }
 
 func newClassifier(opts Options) *classifier {
@@ -419,8 +416,15 @@ type scope struct {
 	up *scope
 }
 
-// setVar records a literal value for name.
+// setVar records a literal value for name. runTimeVar never gets one: a
+// run-time word is written back as it, so it must always read as unknown,
+// however the line spelled the assignment (niwa_run\<newline>time=1 is
+// one word to the parser, which no search of the text sees).
 func (s *scope) setVar(name, v string) {
+	if name == runTimeVar {
+		s.unsetVar(name)
+		return
+	}
 	s.vars[name] = v
 	if s.written != nil {
 		s.written[name] = true
@@ -559,7 +563,10 @@ func (s *scope) breakVars() {
 }
 
 func (s *scope) lookup(name string) (string, bool) {
-	if s.broken {
+	// A run-time word is written back into re-parsed text as runTimeVar
+	// (see joinShell), so the name never resolves, whatever the line
+	// assigns it and however it spells the assignment.
+	if s.broken || name == runTimeVar {
 		return "", false
 	}
 	v, ok := s.vars[name]

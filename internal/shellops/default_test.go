@@ -249,18 +249,27 @@ var helpRows = []tcase{
 	{name: "gh help through an alias with a run-time word", cmd: `alias m='gh pr merge 1'; m --help $V`, want: "pr-merge"},
 	{name: "gh help in an alias with a run-time word", cmd: `alias m='gh pr merge 1 --help'; m $V`, want: "pr-merge"},
 	{name: "gh help in an alias with a part run-time word", cmd: `alias m='gh pr merge 1'; m --help x$V`, want: "pr-merge"},
-	// A line that mentions the name a run-time word is written back as,
-	// or sets it, can't have the word written back: it is unresolved.
-	{name: "gh help in an alias that sets the run-time name", cmd: `alias m='niwa_runtime=1 gh pr merge 1 --help'; m $V`, want: all},
-	{name: "gh help in an alias after the run-time name is set", cmd: `niwa_runtime=1; alias m='gh pr merge 1 --help'; m $V`, want: all},
-	{name: "gh help in an alias with the run-time name as a prefix assignment", cmd: `alias m='gh pr merge 1 --help'; niwa_runtime=1 m $V`, want: all},
-	// eval's assignment leaves the name with no value the walk knows, so
-	// the word is still read as run-time.
+	// The name a run-time word is written back as never resolves, so a
+	// line that sets it, however it spells the assignment, still leaves
+	// the word run-time. The parser drops a backslash-newline in an
+	// unquoted word, so niwa_run\<newline>time=1 sets the name too.
+	{name: "gh help in an alias that sets the run-time name", cmd: `alias m='niwa_runtime=1 gh pr merge 1 --help'; m $V`, want: "pr-merge"},
+	{name: "gh help in an alias after the run-time name is set", cmd: `niwa_runtime=1; alias m='gh pr merge 1 --help'; m $V`, want: "pr-merge"},
+	{name: "gh help in an alias with the run-time name as a prefix assignment", cmd: `alias m='gh pr merge 1 --help'; niwa_runtime=1 m $V`, want: "pr-merge"},
 	{name: "gh help in an alias after eval sets the run-time name", cmd: `p=niwa_run; eval "${p}time=1"; alias m='gh pr merge 1 --help'; m $V`, want: "pr-merge"},
+	{name: "gh help in an alias that sets the run-time name split by a line continuation", cmd: "alias m='niwa_run\\\ntime=1; gh pr merge 1 --help'; m $V", want: "pr-merge"},
+	{name: "gh help over ssh after the run-time name split by a line continuation", cmd: "ssh h 'niwa_run\\\ntime=1;' gh pr merge 1 --help $V", want: "?pr-merge"},
+	{name: "gh help through a git alias that sets the run-time name split by a line continuation", cmd: "git -c alias.m='!niwa_run\\\ntime=1; gh pr merge 1 --help' m $V", want: "pr-merge"},
+	{name: "gh help in an alias with the split run-time name as a prefix assignment", cmd: "alias m='gh pr merge 1 --help'; niwa_run\\\ntime=1 m $V", want: "pr-merge"},
+	{name: "gh help in an alias after the split run-time name is set", cmd: "niwa_run\\\ntime=1; alias m='gh pr merge 1 --help'; m $V", want: "pr-merge"},
+	{name: "gh help through env -S beside an alias naming the run-time name", cmd: `p=niwa_run; alias x="${p}time"; env -S 'gh pr merge 1 --help' $V`, want: "pr-merge"},
+	{name: "gh help through a git alias beside an alias naming the run-time name", cmd: `p=niwa_run; alias x="${p}time"; git -c alias.m='!gh pr merge 1 --help' m $V`, want: "pr-merge"},
+	{name: "gh help in an alias beside an alias naming the run-time name", cmd: `p=niwa_run; alias x="${p}time"; alias m='gh pr merge 1 --help'; m $V`, want: "pr-merge"},
+	{name: "gh help in an alias with a glob word holding a quoted tilde", cmd: `alias m='gh pr merge 1 --help'; m '~'*`, want: "pr-merge"},
 	{name: "gh help in an alias with a run-time word and a prefix assignment", cmd: `alias m='gh pr merge 1 --help'; X=1 m $V`, want: "pr-merge"},
 	{name: "gh help in an alias with a glob word holding a space", cmd: `alias m='gh pr merge 1 --help'; m 'a b'*`, want: "pr-merge"},
 	{name: "gh help in an alias with a glob word holding quoted braces", cmd: `alias m='gh pr merge 1 --help'; m '{a,b}'*`, want: "pr-merge"},
-	{name: "gh help over ssh after the run-time name is set", cmd: `niwa_runtime=1; ssh h gh pr merge 1 --help $V`, want: all},
+	{name: "gh help over ssh after the run-time name is set", cmd: `niwa_runtime=1; ssh h gh pr merge 1 --help $V`, want: "?pr-merge"},
 	{name: "gh help in an alias with a glob word", cmd: `alias m='gh pr merge 1 --help'; m *`, want: "pr-merge"},
 	{name: "gh help in an alias with a quoted glob character", cmd: `alias m='gh pr merge 1 --help'; m '*'`, want: ""},
 	{name: "gh help through a git alias with a run-time word", cmd: `git -c alias.m='!gh pr merge 1' m $V --help`, want: "pr-merge"},
@@ -295,37 +304,38 @@ func TestHelpRunsNothing(t *testing.T) {
 	runCases(t, helpRows)
 }
 
-// TestRunTimeVarFree checks each place runTimeVarFree looks for the name a
-// run-time word is written back as, past the whole-line check: a value
-// built at run time (a=niwa; b=${a}_runtime) can put the name where the
-// line's text doesn't.
-func TestRunTimeVarFree(t *testing.T) {
-	word := []arg{{val: NonLiteral}}
-	set := newScope("/")
-	set.setVar(runTimeVar, "1")
-	aliased := newScope("/")
-	aliased.aliases["x"] = &alias{value: runTimeVar + "=1 gh", literal: true}
-	for _, tc := range []struct {
-		name string
-		text string
-		argv []arg
-		sc   *scope
-		used bool
-		want bool
-	}{
-		{name: "plain", text: "gh pr merge 1", argv: word, sc: newScope("/"), want: true},
-		{name: "remote, no scope", text: "", argv: word, want: true},
-		{name: "the line mentions it", text: "gh", argv: word, sc: newScope("/"), used: true},
-		{name: "the scope sets it", text: "gh", argv: word, sc: set},
-		{name: "an alias mentions it", text: "gh", argv: word, sc: aliased},
-		{name: "the text mentions it", text: runTimeVar + "=1 gh", argv: word, sc: newScope("/")},
-		{name: "a word mentions it", text: "gh", argv: []arg{{val: runTimeVar + "=1"}, {val: NonLiteral}}, sc: newScope("/")},
-	} {
-		c := newClassifier(testOpts())
-		c.runTimeVarUsed = tc.used
-		if got := c.runTimeVarFree(tc.text, tc.argv, tc.sc); got != tc.want {
-			t.Errorf("%s: runTimeVarFree = %v, want %v", tc.name, got, tc.want)
+// TestRunTimeVarNeverKnown checks runTimeVar never has a known value:
+// lookup doesn't resolve it, and the two places a variable gets a value,
+// setVar and a command's prefix assignment, don't store one, while other
+// names keep theirs.
+func TestRunTimeVarNeverKnown(t *testing.T) {
+	sc := newScope("/")
+	sc.setVar("other", "1")
+	sc.setVar(runTimeVar, "1")
+	if _, ok := sc.vars[runTimeVar]; ok {
+		t.Errorf("setVar(%s) stored a value", runTimeVar)
+	}
+	if v, ok := sc.lookup("other"); !ok || v != "1" {
+		t.Errorf("setVar(other) = %q, %v, want 1", v, ok)
+	}
+	sc.vars[runTimeVar] = "1"
+	if _, ok := sc.lookup(runTimeVar); ok {
+		t.Errorf("lookup(%s) resolved a stored value", runTimeVar)
+	}
+	// A prefix assignment goes into the scope of the command it prefixes,
+	// so the text bash -c runs shows what that scope holds.
+	r := Classify(`niwa_runtime=1 other=2 bash -c 'probe "$niwa_runtime" "$other"'`, testOpts())
+	found := false
+	for _, cmd := range r.Commands {
+		if len(cmd.Argv) == 3 && cmd.Argv[0] == "probe" {
+			found = true
+			if cmd.Argv[1] != NonLiteral || cmd.Argv[2] != "2" {
+				t.Errorf("argv = %q, want the run-time name unknown and other=2", cmd.Argv)
+			}
 		}
+	}
+	if !found {
+		t.Errorf("Commands = %v, want the probe command bash -c runs", r.Commands)
 	}
 }
 
