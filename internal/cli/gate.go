@@ -110,6 +110,11 @@ built from niwa's own vocabularies (never the command's text) and the
 operation kinds. A dispatched session's ask is turned to deny unless the
 payload's permission mode, and the one recorded at launch, prompt.
 
+The payload's keys are read exactly: a duplicate key, a key matching a field
+the gate reads only when case is ignored, a Bash or Monitor command that
+isn't a string, or an edit tool's path that is missing or not a string make
+the payload one it can't read.
+
 When niwa can't decide (a payload it can't read, a [gate] policy that can't
 load for a call that could be gated, a binding the call needed that failed,
 a stall past 1.5 s, or an internal error) it prints verdict deny with
@@ -304,25 +309,129 @@ type gatePayload struct {
 	Cwd            string          `json:"cwd"`
 }
 
+// gatePayloadFields are the top-level keys the gate reads.
+var gatePayloadFields = []string{"session_id", "tool_name", "tool_input", "permission_mode", "cwd"}
+
+// gateInputFields are the tool_input keys the gate reads for a command tool
+// and for an edit tool.
+var (
+	gateCommandFields = []string{"command"}
+	gateEditFields    = []string{"file_path", "notebook_path"}
+)
+
 // readGatePayload reads at most gatePayloadCap bytes of payload. A payload
 // over the cap, one that isn't a JSON object, one with no tool name or a
-// tool_input that isn't an object is unreadable.
+// tool_input that isn't an object is unreadable. So is one the gate can't
+// read exactly: a duplicate key, at the top level or in tool_input, or a key
+// that differs from a field the gate reads only by case (encoding/json would
+// let either override the field); and a command tool's command, or an edit
+// tool's path, that is missing, null or not a string. Other unknown keys are
+// allowed, since Claude Code adds fields.
 func readGatePayload(r io.Reader) (gatePayload, map[string]any, bool) {
 	raw, err := io.ReadAll(io.LimitReader(r, gatePayloadCap+1))
 	if err != nil || int64(len(raw)) > gatePayloadCap {
 		return gatePayload{}, nil, false
 	}
-	var p gatePayload
-	if err := json.Unmarshal(raw, &p); err != nil || p.ToolName == "" {
+	top, ok := exactObject(raw, gatePayloadFields)
+	if !ok {
 		return gatePayload{}, nil, false
+	}
+	var p gatePayload
+	for key, dst := range map[string]*string{
+		"session_id": &p.SessionID, "tool_name": &p.ToolName,
+		"permission_mode": &p.PermissionMode, "cwd": &p.Cwd,
+	} {
+		if v, present := top[key]; present {
+			if err := json.Unmarshal(v, dst); err != nil {
+				return gatePayload{}, nil, false
+			}
+		}
+	}
+	if p.ToolName == "" {
+		return gatePayload{}, nil, false
+	}
+	p.ToolInput = top["tool_input"]
+	var read []string
+	switch {
+	case gateCommandTools[p.ToolName]:
+		read = gateCommandFields
+	case gateEditTools[p.ToolName]:
+		read = gateEditFields
 	}
 	input := map[string]any{}
 	if t := bytes.TrimSpace(p.ToolInput); len(t) > 0 && !bytes.Equal(t, []byte("null")) {
+		if _, ok := exactObject(t, read); !ok {
+			return gatePayload{}, nil, false
+		}
 		if err := json.Unmarshal(t, &input); err != nil || input == nil {
 			return gatePayload{}, nil, false
 		}
 	}
+	switch {
+	case gateCommandTools[p.ToolName]:
+		if _, ok := input["command"].(string); !ok {
+			return gatePayload{}, nil, false
+		}
+	case gateEditTools[p.ToolName]:
+		// The route reads file_path, then notebook_path when that's empty:
+		// each one present must be a string, and one must be.
+		found := false
+		for _, k := range gateEditFields {
+			v, present := input[k]
+			if !present {
+				continue
+			}
+			if _, ok := v.(string); !ok {
+				return gatePayload{}, nil, false
+			}
+			found = true
+		}
+		if !found {
+			return gatePayload{}, nil, false
+		}
+	}
 	return p, input, true
+}
+
+// exactObject decodes raw as one JSON object and returns its members. It
+// fails on anything else, on trailing data, on a duplicate key, and on a key
+// that differs from one of read only by case, as encoding/json would match it.
+func exactObject(raw []byte, read []string) (map[string]json.RawMessage, bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return nil, false
+	}
+	out := map[string]json.RawMessage{}
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return nil, false
+		}
+		key, ok := t.(string)
+		if !ok {
+			return nil, false
+		}
+		if _, dup := out[key]; dup {
+			return nil, false
+		}
+		for _, f := range read {
+			if key != f && strings.EqualFold(key, f) {
+				return nil, false
+			}
+		}
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return nil, false
+		}
+		out[key] = v
+	}
+	if t, err := dec.Token(); err != nil || t != json.Delim('}') {
+		return nil, false
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, false
+	}
+	return out, true
 }
 
 // gateHook decides one payload and returns the hook document and its log

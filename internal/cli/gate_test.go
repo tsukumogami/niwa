@@ -394,6 +394,70 @@ func TestGateHookWatchdogPrintsFailureVerdict(t *testing.T) {
 	})
 }
 
+// TestGateHookPayloadShape pins that a payload the gate can't read exactly
+// fails with failure payload: a command or path field the gate reads that is
+// missing, null or not a string, a key that differs from a field the gate
+// reads only by case, and a duplicate key, at the top level and in
+// tool_input. Unknown keys still decide normally.
+func TestGateHookPayloadShape(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR)
+	for name, p := range map[string]string{
+		"array command":               `{"tool_name":"Bash","tool_input":{"command":["gh","pr","merge","1"]}}`,
+		"missing command":             `{"tool_name":"Bash","tool_input":{"description":"merge"}}`,
+		"null command":                `{"tool_name":"Bash","tool_input":{"command":null}}`,
+		"number command":              `{"tool_name":"Bash","tool_input":{"command":1}}`,
+		"no tool_input":               `{"tool_name":"Bash"}`,
+		"null tool_input":             `{"tool_name":"Bash","tool_input":null}`,
+		"monitor array command":       `{"tool_name":"Monitor","tool_input":{"command":["gh","pr","merge","1"]}}`,
+		"monitor missing command":     `{"tool_name":"Monitor","tool_input":{}}`,
+		"write array path":            `{"tool_name":"Write","tool_input":{"file_path":[".niwa/authority.json"],"content":"x"}}`,
+		"write missing path":          `{"tool_name":"Write","tool_input":{"content":"x"}}`,
+		"edit null path":              `{"tool_name":"Edit","tool_input":{"file_path":null}}`,
+		"multiedit number path":       `{"tool_name":"MultiEdit","tool_input":{"file_path":7}}`,
+		"notebook missing path":       `{"tool_name":"NotebookEdit","tool_input":{"new_source":"x"}}`,
+		"notebook path wrong type":    `{"tool_name":"NotebookEdit","tool_input":{"file_path":"a.ipynb","notebook_path":{}}}`,
+		"TOOL_NAME overrides":         `{"tool_name":"Bash","TOOL_NAME":"Read","tool_input":{"command":"gh pr merge 1"}}`,
+		"Tool_Input overrides":        `{"tool_name":"Bash","tool_input":{"command":"gh pr merge 1"},"Tool_Input":{"command":"true"}}`,
+		"long-s session_id":           `{"tool_name":"Bash","session_id":"a","ſession_id":"b","tool_input":{"command":"gh pr merge 1"}}`,
+		"duplicate tool_name":         `{"tool_name":"Bash","tool_name":"Read","tool_input":{"command":"gh pr merge 1"}}`,
+		"duplicate tool_input":        `{"tool_name":"Bash","tool_input":{"command":"gh pr merge 1"},"tool_input":{"command":"true"}}`,
+		"COMMAND in tool_input":       `{"tool_name":"Bash","tool_input":{"command":"true","COMMAND":"gh pr merge 1"}}`,
+		"File_Path in tool_input":     `{"tool_name":"Write","tool_input":{"file_path":"notes.txt","File_Path":".niwa/authority.json"}}`,
+		"duplicate command":           `{"tool_name":"Bash","tool_input":{"command":"gh pr merge 1","command":"true"}}`,
+		"duplicate unknown tool key":  `{"tool_name":"Bash","tool_input":{"command":"true","timeout":1,"timeout":2}}`,
+		"duplicate unknown top key":   `{"tool_name":"Bash","cwd":"/a","cwd":"/b","tool_input":{"command":"true"}}`,
+		"trailing data after payload": `{"tool_name":"Bash","tool_input":{"command":"true"}} {}`,
+	} {
+		doc := hookDoc(t, inst, p)
+		if doc.Verdict != gate.VerdictDeny || doc.Failure != gate.FailurePayload {
+			t.Errorf("%s: doc = %+v, want deny with failure payload", name, doc)
+		}
+	}
+
+	t.Run("unknown keys", func(t *testing.T) {
+		for _, session := range []string{showSessionA, showSessionB} {
+			want := bash(t, inst, session, "gh pr merge 1", "bypassPermissions")
+			if want.Failure != "" {
+				t.Fatalf("plain payload failed: %+v", want)
+			}
+			b, err := json.Marshal(map[string]any{
+				"session_id": session, "tool_name": "Bash",
+				"tool_input":      map[string]any{"command": "gh pr merge 1", "description": "merge", "timeout": 1000, "run_in_background": false},
+				"permission_mode": "bypassPermissions", "cwd": inst, "hook_event_name": "PreToolUse",
+				"transcript_path": filepath.Join(inst, "t.jsonl"), "tool_use_id": "toolu_1", "agent_id": "a",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := hookDoc(t, inst, string(b))
+			if got.Failure != "" || got.Verdict != want.Verdict || got.Reason != want.Reason {
+				t.Errorf("session %s: doc with unknown keys = %+v, want %+v", session, got, want)
+			}
+		}
+	})
+}
+
 const panicValue = "PANIC-VALUE-7f3c"
 
 // panickyReader panics on its first read.

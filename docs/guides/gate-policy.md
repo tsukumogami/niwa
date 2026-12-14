@@ -193,6 +193,14 @@ The hook reads one PreToolUse payload on stdin (`session_id`, `tool_name`,
 {"schema":"niwa.gate/v1","verdict":"deny","reason":"holds merge-pr; needs close-issue (issue-close)","operations":["issue-close"]}
 ```
 
+The hook reads those keys exactly. A duplicate key, in the payload or in
+its `tool_input`, is a payload failure, and so is a key that matches a field
+the gate reads only when case is ignored, since Go's JSON decoder would
+otherwise let it stand in for the field. A Bash or Monitor call's `command`
+must be a string, and an edit tool's `file_path` or `notebook_path` must be
+present and a string. Other keys Claude Code adds (`transcript_path`,
+`hook_event_name` and the like) are ignored.
+
 `-C` names a directory in the instance the hook is installed in. Pass the
 hook script's own directory: the instance comes from there, never from the
 payload's `cwd`, which the model controls. A Bash or Monitor command is
@@ -352,7 +360,7 @@ why:
 | `panic` | The decision panicked; stderr gets a fixed line, never the panic's text |
 | `internal` | The decision returned an error, such as a verdict it couldn't encode |
 | `policy` | The `[gate]` policy can't load and the call could be gated |
-| `payload` | The payload is over 1 MiB, isn't a JSON object, has no `tool_name`, or its `tool_input` isn't an object |
+| `payload` | The payload is over 1 MiB, isn't a JSON object, has no `tool_name`, or its `tool_input` isn't an object; the payload or its `tool_input` repeats a key, or has a key that differs from a field the gate reads only by case (`TOOL_NAME` beside `tool_name`, `Command` beside `command`); a Bash or Monitor call's `command` is missing, null or not a string; or an edit tool's `file_path` or `notebook_path` isn't a string, or neither is present |
 | `bind` | The call needed the session's binding and it failed: a `session_id` that isn't a session id, a session mapping that exists but can't be read, or an `[authority]` table that can't load for a session that is bound or carries a dispatch marker |
 
 ```json
