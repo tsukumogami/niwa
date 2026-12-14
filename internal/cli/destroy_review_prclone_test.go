@@ -109,3 +109,28 @@ func TestRunDestroy_OrdinaryInstancePRCloneDirIsScanned(t *testing.T) {
 		t.Errorf("instance should still exist; Stat err = %v", err)
 	}
 }
+
+// TestRunDestroy_ReviewInstanceFlaggedPRCloneStillRefuses: the exception
+// covers only a pr-clone the scan can read. One the walk or the
+// configuration check flags (here a repository with no work tree) keeps its
+// reason, so the destroy still refuses.
+func TestRunDestroy_ReviewInstanceFlaggedPRCloneStillRefuses(t *testing.T) {
+	root := destroyTestSetup(t, []string{"alpha"})
+	chdirTo(t, root)
+	inst := filepath.Join(root, "alpha")
+	if err := markReviewInstance(io.Discard, inst); err != nil {
+		t.Fatal(err)
+	}
+	gitRunForCLITest(t, inst, "init", "--bare", "--initial-branch=main", watch.DefaultCloneRelDir)
+
+	err, stderr := runDestroyQuiet(t, []string{"alpha"})
+	if err == nil {
+		t.Fatal("destroy removed a review instance whose pr-clone the scan flagged")
+	}
+	if !strings.Contains(stderr, watch.DefaultCloneRelDir) {
+		t.Errorf("refusal should name the pr-clone; stderr: %q", stderr)
+	}
+	if _, err := os.Stat(inst); err != nil {
+		t.Errorf("instance should still exist; Stat err = %v", err)
+	}
+}
