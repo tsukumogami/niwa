@@ -475,14 +475,18 @@ gate adds no restriction and Claude Code's own permissions decide.
 - **R35. The merge script checks the grant.** shirabe's merge script asks niwa
   for the session's `merge-pr` answer before every merge when niwa is
   reachable (found the way the posture reader finds it, `PATH` then
-  `NIWA_BIN`) and Claude Code reports the session in
-  `CLAUDE_CODE_SESSION_ID`. It behaves as today on `not-dispatched`, merges
-  when the answer is `bound` with `merge-pr` held, decider `session` and
-  author exclusion `off`, and refuses on any other answer or a failed call. When niwa is
-  missing or `CLAUDE_CODE_SESSION_ID` is unset, it refuses if the session is
-  dispatched (`NIWA_DISPATCH_MODE` non-empty, or the instance's
-  `.niwa/authority.json` present) and behaves as today otherwise, so
-  shirabe still runs without niwa.
+  `NIWA_BIN`), naming the session in `CLAUDE_CODE_SESSION_ID` and the
+  instance found by walking up from its working directory. It merges when
+  the answer is `bound` with `merge-pr` held, decider `session` and author
+  exclusion `off`, and behaves as today on `not-dispatched` only when the
+  instance has no `.niwa/authority.json` and `NIWA_DISPATCH_MODE` is empty.
+  Every other case (an id niwa can't map in a dispatched instance or with
+  the variable set, no instance, the id unset, `record-unusable`, a failed
+  call) is unresolved: it refuses and names the plain `gh pr merge` command,
+  which the hook decides. When niwa is missing, it refuses if the session
+  is dispatched (`NIWA_DISPATCH_MODE` non-empty, or `.niwa/authority.json`
+  above its working directory) and behaves as today otherwise, so shirabe
+  still runs without niwa.
 - **R27. Older records.** A record written by niwa 0.36.0 or 0.37.0 reads
   through R1 with the grant it recorded. A reader of R1's document that
   ignores unknown fields reads a document from a later niwa without error.
@@ -677,11 +681,14 @@ same reason. Dispatch scenarios use a fake agent where noted.
 - [ ] `niwa watch`'s posting guard denies `gh -R "o/r" pr close 5` and
   allows `gh pr view 5 --json state`.
 - [ ] `merge-exec.sh` run with `NIWA_DISPATCH_MODE` set and no niwa reachable
-  (none on `PATH`, `NIWA_BIN` unset) refuses before calling `gh`; a renamed
-  copy run with `NIWA_DISPATCH_MODE` unset from `/tmp`, with niwa
-  reachable, by a session niwa reports as bound without `merge-pr`, refuses;
-  with niwa reporting `not-dispatched`, or with no niwa and no dispatch
-  marker, it calls `gh pr merge` as today.
+  (none on `PATH`, `NIWA_BIN` unset) refuses before calling `gh`. With niwa
+  reachable, a renamed copy refuses when run from `/tmp` (no instance), when
+  run in an instance holding `.niwa/authority.json` with
+  `CLAUDE_CODE_SESSION_ID` set to an id niwa can't map, and when niwa
+  reports the session bound without `merge-pr`. It calls `gh pr merge` as
+  today when niwa reports `not-dispatched` in an instance with no authority
+  record and `NIWA_DISPATCH_MODE` empty, and with no niwa and no dispatch
+  marker.
 - [ ] A session dispatched before this work with no `merge-pr`, into an
   exempt instance, is denied `gh pr merge 12` once the new hook is installed
   (the rollout change, pinned).

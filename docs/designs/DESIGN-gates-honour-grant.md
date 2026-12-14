@@ -538,22 +538,37 @@ session, new plugin versions land while sessions run, and scripts find their
 siblings at run time, so a read at hook time proves nothing about the run.
 
 `merge-exec.sh` also asks niwa itself before it merges, in shirabe, as
-defence in depth. Whenever niwa is reachable and `CLAUDE_CODE_SESSION_ID` is
-set, it runs `niwa authority check --point merge-pr --session <id>`
-whatever its environment or working directory; niwa binds through the
-session's own records, which the session's shell can't unset. It behaves as
-today only on `not-dispatched` (the hook, not the script, turns a dispatch
-marker with no usable record into `record-unusable`, and it denies the
-script's merge in that case before the script runs), merges on the gate table's allow cell, and
-refuses on any other answer or a failed call. Only when niwa is missing or
-the session id is unset does it fall back to the shim's dispatch test
-(`NIWA_DISPATCH_MODE` non-empty, or `.niwa/authority.json` walking up from
-its working directory), refusing when that says dispatched. So the released
-script holds under any name, environment or directory while niwa is
-reachable. It doesn't hold when the session also hides niwa (unsets
-`NIWA_BIN`, strips `PATH`) and the dispatch markers, nor for a copy the
-session edited or an older cached release without the check; those are the
-agent-written-script residual, and the hook doesn't depend on the script.
+defence in depth. A session id the script reads from its environment can be
+spoofed, so an id niwa can't map never counts as `not-dispatched` where that
+would permit more: it is unresolved. The script finds its instance as the
+nearest ancestor of its working directory holding `.niwa/` and runs
+`niwa authority check --point merge-pr --session "$CLAUDE_CODE_SESSION_ID"
+-C <that instance>`. It merges on exactly two answers:
+
+- `bound`, with the gate table's one allow cell (`merge-pr` held, decider
+  `session`, author exclusion `off`);
+- `not-dispatched` confirmed by the instance: the instance holds no
+  `.niwa/authority.json` and `NIWA_DISPATCH_MODE` is empty (the marker test
+  passes), so no dispatch could own the session; it then behaves as today.
+
+Every other case is unresolved and refuses: `not-dispatched` in an
+instance whose record exists or with the dispatch variable set (an
+unmapped or spoofed id), `record-unusable`, no instance found from its
+working directory, `CLAUDE_CODE_SESSION_ID` unset, or a failed call. The
+refusal names the direct `gh pr merge <n>` command, which the hook decides
+with the session id Claude Code puts in the hook payload, an id the
+session's shell can't set: deny for a dispatched session, ask for any
+other. That keeps the coordinator's rule (an unconfirmed mapping is denied
+whatever a dispatched session would be denied, and asked otherwise) with
+the ask coming from the hook, since a script can't prompt. With niwa
+missing, the script runs the marker test (walking up from its working
+directory) and refuses when it says dispatched, else behaves as today. So
+the released script holds under any name, environment or directory while
+niwa is reachable. It doesn't hold when the session hides niwa (unsets
+`NIWA_BIN`, strips `PATH`) and works outside any instance, nor for a copy
+the session edited or an older cached release without the check; those are
+the agent-written-script residual, and the hook doesn't depend on the
+script.
 
 Tag pushes are read from `git push` arguments and decided under
 `cut-release`. Pushes to a protected branch are recognised from explicit
@@ -702,7 +717,7 @@ Claude Code PreToolUse (Bash, Monitor, Edit, Write, MultiEdit, NotebookEdit, ^mc
 
 niwa watch guard-bash   -> shellops.Classify -> fixed review rules
 niwa gate explain --json -> same decide function -> posture-read.sh
-merge-exec.sh           -> niwa authority check --point merge-pr --session (always, when niwa is reachable)
+merge-exec.sh           -> niwa authority check --point merge-pr --session -C <instance> (when niwa is reachable; unconfirmed = refuse)
 ```
 
 ### Components
@@ -721,10 +736,13 @@ merge-exec.sh           -> niwa authority check --point merge-pr --session (alwa
   the watch guards ask for. `opts` carries the policy data recognisers read:
   script names, release workflows and tags, protected branches, the
   read-only command list and which recognisers to run, plus an
-  `Identify func(word string) string` that `internal/gate` supplies to name
-  an unknown command word `gh` or `git` by `PATH` lookup, symlink and
-  device/inode (the catch-all's linked-copy rule). It imports nothing from
-  config, authority, gate or cli, does no filesystem access of its own, and
+  `Identify func(word string) string` that names an unknown command word
+  `gh` or `git` by `PATH` lookup, symlink and device/inode (the catch-all's
+  linked-copy rule). The standard implementation, `shellops.FileIdentify`,
+  ships with the classifier in Phase 1 as a separate function `Classify`
+  never calls on its own; `internal/gate` and the watch guards both pass
+  it. `Classify` imports nothing from config, authority, gate or cli, does
+  no filesystem access except through the `Identify` it's given, and
   decides nothing.
 - `internal/gate` (new): the deciding half of the catalog (each operation's
   undispatched verdict and allowed mappings; `gate-write`, `forge-settings` and `repo-delete`
@@ -805,12 +823,15 @@ merge-exec.sh           -> niwa authority check --point merge-pr --session (alwa
 **shirabe**
 
 - `skills/execute/scripts/merge-exec.sh`: the grant check before its
-  `gh pr merge` (Decision 4). With niwa reachable and the session id set it
-  always asks `check --point merge-pr`: `not-dispatched` behaves as today;
-  it merges when the answer is `bound` with `merge-pr` held, decider
-  `session` and author exclusion `off`, the gate table's one allow cell; any
-  other answer or a failed call refuses. With niwa missing or the id unset,
-  it refuses when the shim's dispatch test says dispatched and behaves as
+  `gh pr merge` (Decision 4). With niwa reachable it asks
+  `check --point merge-pr -C <instance>`, the instance being the nearest
+  ancestor of its working directory holding `.niwa/`. It merges on `bound`
+  with the gate table's one allow cell, or on `not-dispatched` in an
+  instance with no `.niwa/authority.json` and an empty
+  `NIWA_DISPATCH_MODE` (then as today). Anything else (an unmapped or
+  spoofed id, no instance, the id unset, a failed call) is unresolved: it
+  refuses and names the direct `gh pr merge` the hook decides. With niwa
+  missing it refuses when the marker test says dispatched and behaves as
   today otherwise. It finds niwa on
   `PATH`, then `NIWA_BIN`, as `posture-read.sh` already does (a different
   order from the shim's on purpose: shirabe keeps its released lookup, and a
@@ -1069,7 +1090,7 @@ non-literal `cd` makes later relative targets non-literal). `shellops`
 returns the raw write targets with that working directory; `internal/gate`
 resolves them and compares them with the protected set, so the classifier
 never touches the filesystem itself (the linked-copy check reaches it only
-through the `Identify` function `internal/gate` passes in).
+through the `Identify` function its caller passes in).
 
 The same set gates Bash. A redirect target (`>`, `>>`, `>|`, `&>`, `<>`),
 the destination operand of a write-capable command (`tee`, `cp`, `install`,
@@ -1278,7 +1299,7 @@ classify any.
 | `Edit`, `Write`, `MultiEdit`, `NotebookEdit` on the gate's own files | protected paths, `gate-write` | denied to every session |
 | A Bash redirect or listed write-capable command whose literal target is one of the gate's own files | `gate-write` | denied; a non-literal target is a named residual |
 | `Monitor` with a command | classified as a Bash command | yes |
-| The released `merge-exec.sh` run any way, renamed path included | the script's own `check --session`, whatever its environment or directory | yes, for dispatched sessions while niwa is reachable; with niwa missing, the dispatch test refuses; a session hiding both niwa and its markers, or an edited copy, is out of reach |
+| The released `merge-exec.sh` run any way, renamed path included | the script's own `check -C <instance>`; an unmapped id, no instance or a failed call is unresolved and refuses | yes while niwa is reachable; with niwa missing, the marker test refuses a dispatched session; a session hiding niwa and working outside any instance, a borrowed id of a holding session, or an edited copy is out of reach |
 | A Codex-dispatched worker | out of reach: Codex has no PreToolUse hook; starting one is gated instead: `niwa dispatch` whose harness (`--harness`, `NIWA_DISPATCH_HARNESS`, or the configured default) isn't literally `claude` gets an ask verdict from a fixed rule in the `niwa` recogniser, as `codex` itself does from the command table | escalated with the per-session identity; a Codex worker the owner starts holds the shared token unguarded |
 | A tool that runs commands and isn't registered (a future one) | out of reach until registered | the shim's matcher list is dot-niwa config |
 | `gh api` or the REST API called from inside a script or program | out of reach | forge rules, then a per-session identity |
@@ -1327,8 +1348,8 @@ a dispatched session, ask otherwise.
 `internal/shellops`, the Go 1.26 bump with its GODEBUG review, the
 mvdan/sh pin, the fixture corpus ported from dot-niwa's gate tests, and the
 differential and fuzz jobs, the write-target extraction `gate-write` needs,
-the exec-slot and interpreter tables, and every recogniser, the `posting`
-one included (Phase 3 needs nothing else). The differential job generates
+the exec-slot and interpreter tables, `shellops.FileIdentify`, and every
+recogniser, the `posting` one included (Phase 3 needs nothing else). The differential job generates
 cases that put a logging stub substitution in every word slot the grammar
 has, under both shells and with zsh option variants, and fails when a shell
 runs the stub where the walker didn't look. That finds grammar slots only;
@@ -1349,8 +1370,9 @@ without failing closed on every host.
 
 ### Phase 3: the watch guards (niwa)
 
-`guard-bash` and the posting guard on the classifier, closing niwa#752.
-Independent of Phase 2 once Phase 1 lands.
+`guard-bash` and the posting guard on the classifier, passing
+`shellops.FileIdentify` so a linked `gh` is read in review sessions too,
+closing niwa#752. Independent of Phase 2 once Phase 1 lands.
 
 ### Phase 4: hook plumbing (niwa)
 
@@ -1398,8 +1420,8 @@ first, as in the first version.
 
 Any time after the Phase 2 release: `merge-exec.sh`'s grant check and
 `posture-read.sh` asking `explain`. On an older niwa each falls back to
-`authority check`; with none, `merge-exec.sh` refuses for a dispatched
-session and `posture-read.sh` keeps today's reading under today's hook and
+`authority check`; with none, `merge-exec.sh` refuses when the marker
+test says dispatched, and `posture-read.sh` keeps today's reading under today's hook and
 reports `confirm` once the Phase 5 shim is installed.
 
 ## Security Considerations
@@ -1567,10 +1589,15 @@ These stay open after this design ships:
 - Every instance shares the owner's `GH_TOKEN`, so the gate is friction
   against mistakes and injected instructions, not a boundary against a
   session set on getting around it.
-- `merge-exec.sh`'s self-check trusts `CLAUDE_CODE_SESSION_ID`, which a
-  session can set to another session's id; `check` binds that id only
-  through its own mapping, lineage entry or records, so the most it gains is
-  another dispatched session's answer in the same workspace.
+- `merge-exec.sh`'s self-check reads `CLAUDE_CODE_SESSION_ID`, which a
+  session can set. An unmapped id gains nothing: it reads as
+  `not-dispatched`, which the script accepts only in an instance with no
+  authority record and no dispatch variable, and treats as unresolved
+  otherwise. The id of another dispatched session that holds `merge-pr` in
+  the same workspace would pass the script's check; the hook, which reads
+  Claude Code's own payload id, still decides the plain `gh pr merge`, so
+  this reaches only a renamed copy, the agent-written-script residual,
+  escalated with the per-session identity.
 - Browser and computer-use tools act through the forge's web pages with
   the owner's signed-in account; the hook doesn't see them, and dispatch's
   tool narrowing is what keeps them from a dispatched session.
