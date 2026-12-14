@@ -50,11 +50,16 @@ const FloorWarning = "workspace config declares no [gate] table; the gate uses n
 // catalog operation (dropped with a warning), takes its floor mapping; a list
 // key it omits takes the floor's list. With no base table the floor stands
 // and a warning says so. The overlay may only narrow: an operation may go
-// from allow to anything, from ask to deny or from an authority to deny, and
-// lists only gain entries, except the tools read list, which is dropped with
-// a warning since a read entry lets a call through. An overlay value that would widen is dropped with
-// a warning and the lower layer's value stands. The machine layer carries
-// only gate_exempt_instances, the one widening key.
+// from allow to anything, from ask to deny or from an authority to deny.
+// Lists never lose entries. The command rule lists and forge_servers gain
+// the overlay's entries; a tool entry, a release workflow or a protected
+// branch is added only when every operation it files a command under (for a
+// workflow, also each operation with an @release tool entry) is decided deny
+// in the merged policy and none is pr-merge, which the machine exemption
+// lifts; script entries and the tools read list are never added. An overlay
+// value that would widen is dropped with a
+// warning and the lower layer's value stands. The machine layer carries only
+// gate_exempt_instances, the one widening key.
 //
 // Every invalid value (a wrong type, a mapping that names neither an
 // authority nor deny, ask or allow, a mapping the operation doesn't accept,
@@ -347,6 +352,20 @@ func (v *validator) tools(raw any, key string, d *layerDecl) {
 			}
 		case name == "read":
 			d.read = v.toolEntries(m, name, key+" read")
+			// A read entry matching a release workflow would let a run of
+			// any workflow a later layer lists through as read, so it is
+			// invalid in either layer.
+			if d.read != nil {
+				kept := []ToolEntry{}
+				for _, e := range *d.read {
+					if e.IsRelease() {
+						v.invalid(key+" read entry", e.Text, "a read entry with no @release condition; file a release workflow tool under release-workflow")
+						continue
+					}
+					kept = append(kept, e)
+				}
+				*d.read = kept
+			}
 		case shellops.Kind(name) == shellops.Script:
 			v.invalid(key+" key", name, "forge_servers, read or a catalog operation other than script")
 		case !Mappable(shellops.Kind(name)):
@@ -415,9 +434,17 @@ func (d *layerDecl) applyBase(p *Policy) {
 }
 
 // applyOverlay narrows p by an overlay table: an operation takes the overlay
-// value only when Narrows permits it, and every list that only gates more
-// gains the overlay's entries. The tools read list is the exception: it is
-// dropped with a warning, since a read entry lets a call through.
+// value only when Narrows permits it, and a list gains an overlay entry only
+// when the entry can't move a command to a looser decision. The command
+// rules and forge_servers always only gate more. A tool entry, a release
+// workflow or a protected branch files a command under one or more
+// operations (a workflow also under every operation with an @release tool
+// entry), so it is taken only when each is decided deny once the overlay's
+// operations are applied, and never under pr-merge, which the machine
+// exemption lifts. Script entries and read entries are always dropped. Each
+// dropped entry gives a warning naming the key and the entry; an entry the
+// lower layer already lists, compared as the gate matches it, changes
+// nothing and gives none.
 func (d *layerDecl) applyOverlay(p *Policy, v *validator) {
 	for _, k := range shellops.Catalog {
 		dec, ok := d.ops[k]
@@ -427,45 +454,175 @@ func (d *layerDecl) applyOverlay(p *Policy, v *validator) {
 		lower := p.Operations[k]
 		if !Narrows(lower, dec) {
 			v.warnings = append(v.warnings, fmt.Sprintf(
-				"%s.operations] %s = %q would widen %q and is dropped; the overlay can only narrow, so the lower layer's value stands",
+				"%s.operations] %s = %q isn't narrower than %q and is dropped; the overlay can only narrow, so the lower layer's value stands",
 				d.prefix, k, dec, lower))
 			continue
 		}
 		p.Operations[k] = dec
 	}
+	// A command rule is deny or ask, never an authority or allow, and a
+	// command's verdict is the strictest of its rules' and operations', so
+	// an added rule only gates more.
 	if d.deny != nil {
 		p.Commands.Deny = appendRules(p.Commands.Deny, *d.deny)
 	}
 	if d.ask != nil {
 		p.Commands.Ask = appendRules(p.Commands.Ask, *d.ask)
 	}
+	// A listed script is a script operation needing its key's authority,
+	// and the classifier stops there: listing "gh" would make
+	// "gh api -X DELETE repos/o/r" a merge-pr script run. A script's key is
+	// always an authority, never deny, so every new overlay entry is
+	// dropped. Names compare with case folded, as the gate matches them.
 	for _, a := range authority.Authorities() {
 		for _, s := range d.scripts[a] {
-			p.Scripts[a] = appendUnique(p.Scripts[a], s)
+			if containsFold(p.Scripts[a], s) {
+				continue
+			}
+			v.warnings = append(v.warnings, fmt.Sprintf(
+				"%s.scripts] %s entry %q would widen (a run of a listed script needs %s in place of whatever its command would be) and is dropped; the overlay can only narrow, so the lower layer's list stands",
+				d.prefix, a, s, a))
 		}
 	}
+	// A tool entry files a matching call under its operation, taking it
+	// from unresolved, read or another operation. That narrows only when
+	// the operation is decided deny: protected-push = ["*"] would allow
+	// every tool, and pr-merge = ["delete_*"] would let a merge-pr holder
+	// delete. Ask widens too, since an unresolved call is denied to a
+	// dispatched session in a prompting mode, not asked. pr-merge takes no
+	// entry even at deny, since the machine exemption lifts a pr-merge
+	// whatever it is mapped to.
+	for _, k := range shellops.Catalog {
+		for _, e := range d.tools[k] {
+			if containsTool(p.Tools.Operations[k], e) {
+				continue
+			}
+			if why := overlayBlocks(p, k); why != "" {
+				v.warnings = append(v.warnings, fmt.Sprintf(
+					"%s.tools] %s entry %q would widen (a matching call would be %s, %s) and is dropped; the overlay may add tool entries only under an operation decided \"deny\" other than pr-merge, so the lower layer's list stands",
+					d.prefix, k, e.Text, k, why))
+				continue
+			}
+			p.Tools.Operations[k] = appendTool(p.Tools.Operations[k], e)
+		}
+	}
+	// A read entry resolves a forge tool call as read-only, which lets
+	// through a call the gate would otherwise treat as unresolved. That
+	// widens, so no overlay read entry is taken; one the lower list
+	// already has changes nothing.
+	if d.read != nil {
+		for _, e := range *d.read {
+			if containsTool(p.Tools.Read, e) {
+				continue
+			}
+			v.warnings = append(v.warnings, fmt.Sprintf(
+				"%s.tools] read entry %q would widen (a read entry lets an unresolved tool call through) and is dropped; the overlay can only narrow, so the lower layer's list stands",
+				d.prefix, e.Text))
+		}
+	}
+	// A listed workflow's run is release-workflow where an unlisted one is
+	// unresolved, and so is every tool call an @release entry matches,
+	// under whichever operation that entry is filed. A listed protected
+	// branch's push is protected-push where an unlisted bare name is a ref
+	// the gate resolves (a tag's name being tag-push). Each moves a command
+	// to the operations' decisions, which narrows only when every one of
+	// them is deny and none is pr-merge, which the machine exemption lifts.
+	// Read entries never hold @release: validation refuses one in either
+	// layer. Workflow names compare with case folded, as the gate matches
+	// them.
 	if d.workflows != nil {
-		p.ReleaseWorkflows = appendUnique(p.ReleaseWorkflows, *d.workflows...)
+		kinds := []shellops.Kind{shellops.ReleaseWorkflow}
+		for _, k := range shellops.Catalog {
+			if k == shellops.ReleaseWorkflow {
+				continue
+			}
+			for _, e := range p.Tools.Operations[k] {
+				if e.IsRelease() {
+					kinds = append(kinds, k)
+					break
+				}
+			}
+		}
+		p.ReleaseWorkflows = d.appendIfDenied(p, v, kinds, "release] workflows", p.ReleaseWorkflows, *d.workflows, containsFold)
 	}
 	if d.protected != nil {
-		p.ProtectedBranches = appendUnique(p.ProtectedBranches, *d.protected...)
+		p.ProtectedBranches = d.appendIfDenied(p, v, []shellops.Kind{shellops.ProtectedPush}, "branches] protected", p.ProtectedBranches, *d.protected, contains)
 	}
 	if d.forge != nil {
 		p.Tools.ForgeServers = appendUnique(p.Tools.ForgeServers, *d.forge...)
 	}
-	// A read entry resolves a forge tool call as read-only, which lets
-	// through a call the gate would otherwise treat as unresolved. That
-	// widens, so an overlay's read list is dropped, never merged.
-	if d.read != nil && len(*d.read) > 0 {
-		v.warnings = append(v.warnings, fmt.Sprintf(
-			"%s.tools] read would widen (a read entry lets an unresolved tool call through) and is dropped; the overlay can only narrow, so the lower layer's list stands",
-			d.prefix))
+}
+
+// overlayBlocks says why an overlay entry filing a command under k would
+// widen: k decided anything but deny, or k being pr-merge, which the machine
+// exemption lifts whatever its decision. It is empty when the entry may be
+// taken.
+func overlayBlocks(p *Policy, k shellops.Kind) string {
+	if dec := p.Operations[k]; dec != Deny {
+		return fmt.Sprintf("decided %q", dec)
 	}
-	for _, k := range shellops.Catalog {
-		if l, ok := d.tools[k]; ok {
-			p.Tools.Operations[k] = appendTools(p.Tools.Operations[k], l)
+	if k == shellops.PRMerge {
+		return "which the machine exemption lifts even at deny"
+	}
+	return ""
+}
+
+// appendIfDenied adds the overlay's entries to list when every operation in
+// kinds may take them (overlayBlocks). Otherwise each entry the list doesn't
+// already hold, by has, is dropped with a warning naming key (the part after
+// "[gate.") and the entry.
+func (d *layerDecl) appendIfDenied(p *Policy, v *validator, kinds []shellops.Kind, key string, list, entries []string, has func([]string, string) bool) []string {
+	why := ""
+	for _, k := range kinds {
+		if w := overlayBlocks(p, k); w != "" {
+			why = fmt.Sprintf("a command naming it would be %s, %s", k, w)
+			break
 		}
 	}
+	// pr-merge is among kinds only through an @release tool entry filed
+	// under it, and the exemption lifts it at any decision, so no
+	// decision lets the entry in.
+	tail := fmt.Sprintf("the overlay may add it only while %s is decided \"deny\"", kindList(kinds))
+	for _, k := range kinds {
+		if k == shellops.PRMerge {
+			tail = "it can't be added while an @release entry sits under pr-merge"
+		}
+	}
+	for _, s := range entries {
+		if has(list, s) {
+			continue
+		}
+		if why != "" {
+			v.warnings = append(v.warnings, fmt.Sprintf(
+				"%s.%s entry %q would widen (%s) and is dropped; %s, so the lower layer's list stands",
+				d.prefix, key, s, why, tail))
+			continue
+		}
+		list = append(list, s)
+	}
+	return list
+}
+
+// kindList joins operation names for a message.
+func kindList(kinds []shellops.Kind) string {
+	names := make([]string, len(kinds))
+	for i, k := range kinds {
+		names[i] = string(k)
+	}
+	if len(names) == 1 {
+		return names[0]
+	}
+	return "each of " + strings.Join(names, ", ")
+}
+
+// containsFold reports whether list holds s, compared with case folded.
+func containsFold(list []string, s string) bool {
+	for _, x := range list {
+		if strings.EqualFold(x, s) {
+			return true
+		}
+	}
+	return false
 }
 
 func appendUnique(list []string, items ...string) []string {
@@ -502,9 +659,21 @@ func appendTool(list []ToolEntry, e ToolEntry) []ToolEntry {
 	return append(list, e)
 }
 
-func appendTools(list, items []ToolEntry) []ToolEntry {
-	for _, e := range items {
-		list = appendTool(list, e)
+// containsTool reports whether list holds an entry equivalent to e: the
+// same parsed tool, field and value, compared with case folded, so
+// "run_workflow:@release" and "run_workflow:workflow_id=@release" are one
+// entry. An entry with no parsed tool falls back to its text.
+func containsTool(list []ToolEntry, e ToolEntry) bool {
+	for _, x := range list {
+		if x.Tool == "" || e.Tool == "" {
+			if x.Text == e.Text {
+				return true
+			}
+			continue
+		}
+		if strings.EqualFold(x.Tool, e.Tool) && strings.EqualFold(x.Field, e.Field) && strings.EqualFold(x.Value, e.Value) {
+			return true
+		}
 	}
-	return list
+	return false
 }

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -180,13 +181,14 @@ func TestGate_OverlayCannotWiden(t *testing.T) {
 	}
 }
 
-// TestGate_OverlayAddsEntries: overlay lists add to the base's.
+// TestGate_OverlayAddsEntries: overlay lists add to the base's. A protected
+// branch is taken here because the overlay also denies protected-push.
 func TestGate_OverlayAddsEntries(t *testing.T) {
 	res := parseWorkspace(t, exampleGate)
-	o := parseOverlayBody(t, "[gate.commands]\ndeny = [\"socat\"]\n\n[gate.branches]\nprotected = [\"main\"]\n")
-	p, _, err := GatePolicy(res.Config, o, nil)
-	if err != nil {
-		t.Fatal(err)
+	o := parseOverlayBody(t, "[gate.operations]\nprotected-push = \"deny\"\n\n[gate.commands]\ndeny = [\"socat\"]\n\n[gate.branches]\nprotected = [\"main\"]\n")
+	p, w, err := GatePolicy(res.Config, o, nil)
+	if err != nil || len(w) != 0 {
+		t.Fatalf("GatePolicy: %v, warnings %v", err, w)
 	}
 	if _, _, m, ok := lookup(t, p, "socat - TCP:example.com:80"); !ok || m.Rule != "socat" {
 		t.Errorf("socat = %+v %v", m, ok)
@@ -195,8 +197,54 @@ func TestGate_OverlayAddsEntries(t *testing.T) {
 		t.Errorf("base rule lost: %+v %v", m, ok)
 	}
 	r, d, _, _ := lookup(t, p, "git push origin main")
-	if len(r.Operations) != 1 || r.Operations[0].Kind != shellops.ProtectedPush || d[0] != gate.Allow {
+	if len(r.Operations) != 1 || r.Operations[0].Kind != shellops.ProtectedPush || d[0] != gate.Deny {
 		t.Errorf("protected push = %+v %v", r.Operations, d)
+	}
+}
+
+// TestGate_OverlayListEntriesCannotWiden: an overlay script, release workflow
+// or protected branch entry that would move a command to a looser decision is
+// dropped with a warning, and the command classifies as it did under the
+// base alone.
+func TestGate_OverlayListEntriesCannotWiden(t *testing.T) {
+	res := parseWorkspace(t, exampleGate)
+	tests := []struct {
+		name    string
+		overlay string
+		cmd     string
+		// kinds are the operation kinds the command classifies as.
+		kinds []shellops.Kind
+		warn  string
+	}{
+		// Listing gh as a script would make a repository delete a
+		// merge-pr script run.
+		{"script gh", "[gate.scripts]\nmerge-pr = [\"gh\"]\n", "gh api -X DELETE repos/o/r",
+			[]shellops.Kind{shellops.RepoDelete}, `overlay [gate.scripts] merge-pr entry "gh"`},
+		// Listing ci.yml would make an unresolved workflow run cut-release.
+		{"workflow ci.yml", "[gate.release]\nworkflows = [\"ci.yml\"]\n", "gh workflow run ci.yml",
+			[]shellops.Kind{shellops.Unresolved}, `overlay [gate.release] workflows entry "ci.yml"`},
+		// Listing a tag's name as a protected branch would make its push
+		// protected-push, which the table allows, instead of a ref the gate
+		// resolves to tag-push.
+		{"protected tag name", "[gate.branches]\nprotected = [\"v1.2.3\"]\n", "git push origin v1.2.3",
+			nil, `overlay [gate.branches] protected entry "v1.2.3"`},
+	}
+	for _, tt := range tests {
+		p, w, err := GatePolicy(res.Config, parseOverlayBody(t, tt.overlay), nil)
+		if err != nil {
+			t.Fatalf("%s: GatePolicy: %v", tt.name, err)
+		}
+		r := shellops.Classify(tt.cmd, p.ShellopsOptions())
+		var kinds []shellops.Kind
+		for _, op := range r.Operations {
+			kinds = append(kinds, op.Kind)
+		}
+		if !reflect.DeepEqual(kinds, tt.kinds) {
+			t.Errorf("%s: %q classifies as %v, want %v", tt.name, tt.cmd, kinds, tt.kinds)
+		}
+		if len(w) != 1 || !strings.Contains(w[0], tt.warn) {
+			t.Errorf("%s: warnings = %v, want one naming %s", tt.name, w, tt.warn)
+		}
 	}
 }
 
