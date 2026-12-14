@@ -94,7 +94,31 @@ Step 1 left two things this step closes. Document staging provisions its instanc
 
 ### Step 3: The developer accepts or discards a staged draft with `niwa watch decide`
 
-`niwa watch decide <handle> accept|discard` records the decision and the answer in `decided/` after the caller, stop and tamper checks, with a `@critical` decide scenario.
+**Goal**: `niwa watch decide <handle> accept|discard` (`internal/cli/watch_decide.go`) is the one way to close a staged document session. It works on the store step 2 creates: the staged record's `KotoRoot` is the handle directory (`~/.niwa/w-<key>/watch-koto/<handle>/`), `live/` is the session's `KOTO_HOME`, and the record's `StagedSession` (`niwa-staged-<handle>`) is the session name the question is addressed to. Decide runs the design's nine steps in order: the caller check and the pass lock, the print from the staged record, the waiting check, the stop, the tamper check, the bounded copy into a fresh `decided/` (and for `accept` the draft export), koto in a fixed environment, the decision and answer, then the `decided` mark, pins and seal. In this step only the developer can decide. A session bound to a niwa launch is always refused, because no staged record names an eligible coordinator until step 4.
+
+Step 2 left these facts for this step. `KotoStore.Create` makes only `live/`, so decide creates `decided/` (mode 0700). A copied state header's `template_path` still points into `live/cache/` (a Phase 0 finding), so koto run on a copy has to read the template from `live/`, which is still there at that point, or decide rewrites the path into the copy. Either way koto never runs against `live/`. `KotoStore.Remove` deletes the whole handle directory, `decided/` included, so decide never calls it.
+
+**Acceptance Criteria**:
+
+- [ ] The handle is checked against the form niwa mints handles in before it is joined into any path. A bad handle is refused and nothing is read.
+- [ ] The caller check runs first, in the design's order: a process carrying the staged-session marker or with a working directory inside any staged instance is refused `not-eligible`; a process `niwa authority check` binds to a niwa-launched session is refused `not-eligible`; and a process is the developer only when the check reports `not-dispatched` with reason `no-mapping`. Every other answer, an error or unreadable result included, is refused `not-eligible`. A test covers each branch with a stubbed authority answer.
+- [ ] Decide takes the pass lock and holds it until the `decided` mark. It waits up to 60 s for a running pass, then refuses `busy` and records nothing.
+- [ ] The repository, path and commit printed come from niwa's own staged record, never from the store.
+- [ ] `not-waiting`: the check copies `live/` to a scratch snapshot (no links followed, regular files only, at most 4096 files and 64 MiB) and runs `koto status` on it in step 7's fixed environment with a 10 s timeout. The session counts as waiting only when an open question is addressed to the record's `StagedSession`. koto never runs against `live/`, and the snapshot is removed afterwards.
+- [ ] The session is stopped with its whole process group killed, and decide confirms that no process keeps a working directory or open file in the instance or `live/`. When it can't confirm that, it refuses `stop-unconfirmed`, records nothing and leaves the session as it is.
+- [ ] The tamper check reuses step 2's `VerifyDocumentSettings` for the launch settings, and checks the store's trust and identity names (`KotoStoreDeniedNames`) and whether an answer already exists. A failure refuses `store-tampered`.
+- [ ] `live/` is copied into a fresh `decided/` under the same caps, and the tamper check runs again on the copy. A copy over the caps refuses `copy-limit`. For `accept`, the instance clone's `docs/` tree is exported to `~/.niwa/w-<key>/watch-drafts/<handle>/`: no links followed, regular files only, a file with more than one hard link refused, the developer's default mode, no git run, nothing read outside `docs/`, and the same caps. The export path is printed with the record.
+- [ ] koto runs in `decided/` with only an absolute koto path, `HOME`, `KOTO_HOME=decided/` and `KOTO_WORKFLOWS_DIR` set to a niwa scratch directory. It records the decision (decider, authority `owner`, outcome `accepted` or `discarded`, document identity, time from the clock in UTC, a person decider carrying `--surface`) and the answer that ends the staged workflow, citing that decision. The answer is recorded as a session other than the asker's. Decide never runs `koto next`. A koto failure refuses `koto-failed`.
+- [ ] After recording, the staged record's `decided` field is set, then the sessions are pinned and `live/` is sealed read-only.
+- [ ] A refusal after the stop (`store-tampered`, `copy-limit`, `koto-failed`) removes any partial `decided/` and export and leaves the record undecided. A second decide on a decided handle finishes any later step left unfinished, records no new decision and reports `already-decided`. A `decided/` holding no decision is removed, with any export, and the run starts fresh.
+- [ ] Decide exits 0 on a recorded decision and non-zero with the refusal word otherwise. `decide --json` prints the record.
+- [ ] `docs/guides/watch-reviews.md` describes decide: its refusal words, the export, and not running git or an agent in the staged instance.
+
+**Check**: Run `go test ./internal/cli/... ./internal/watch/... -count=1` and see unit tests for each refusal word, the copy caps, the fixed koto environment and the `already-decided` repeat pass. The tests run against a stub of the workflow-plugin side. Add a `@critical` scenario in `test/functional/features/watch-decide.feature`, where a staged record and a stub store lead to a recorded accept and a second decide refuses `already-decided`, and see it pass under `make test-functional-critical`.
+
+**Dependencies**: Step 2
+
+**Files**: `internal/cli/watch_decide.go` (new), `internal/cli/watch_decide_test.go` (new), `internal/watch/kotostore.go`, `internal/watch/state.go`, `internal/cli/watch.go`, `test/functional/features/watch-decide.feature` (new), `docs/guides/watch-reviews.md`
 
 ### Step 4: An eligible coordinator can decide a draft its own session authored
 
