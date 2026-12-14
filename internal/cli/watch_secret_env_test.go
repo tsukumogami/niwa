@@ -103,7 +103,7 @@ func setReviewCallerEnv(t *testing.T) {
 // the rest of the plain environment) still do.
 func TestWatchReviewWithholdsSecretNamedEnv(t *testing.T) {
 	setReviewCallerEnv(t)
-	req := watchLaunchRequest(t.TempDir(), "review it", nil, watchLaunchEnv(t.TempDir(), "watch-reap-key"))
+	req := watchLaunchRequest(t.TempDir(), "review it", nil, false, watchLaunchEnv(t.TempDir(), "watch-reap-key"))
 
 	var procNames []string
 	for _, kv := range req.Env {
