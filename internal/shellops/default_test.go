@@ -1,6 +1,9 @@
 package shellops
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // defaultRows pin the rule that a shell feature the classifier doesn't
 // model is unresolved, not read as no operation: an unmodelled builtin, an
@@ -243,6 +246,18 @@ var helpRows = []tcase{
 	{name: "gh short help turned off again", cmd: `gh pr merge 1 -h -h=false`, want: "pr-merge"},
 	{name: "gh help after an option from a variable", cmd: `X=--subject; gh pr merge "$X" --help 1`, want: "pr-merge"},
 	{name: "gh help after a run-time word", cmd: `X=$(cat f); gh pr merge $X --help 1`, want: "pr-merge"},
+	// Text re-parsed with the line's words appended (env -S, a shell
+	// alias, a git alias, ssh) keeps a run-time word a run-time word.
+	{name: "gh help through env -S with a run-time word", cmd: `env -S 'gh pr merge 1 --help' $V`, want: "pr-merge"},
+	{name: "gh help through an alias with a run-time word", cmd: `alias m='gh pr merge 1'; m --help $V`, want: "pr-merge"},
+	{name: "gh help in an alias with a run-time word", cmd: `alias m='gh pr merge 1 --help'; m $V`, want: "pr-merge"},
+	{name: "gh help in an alias with a part run-time word", cmd: `alias m='gh pr merge 1'; m --help x$V`, want: "pr-merge"},
+	{name: "gh help in an alias that sets the run-time name", cmd: `alias m='niwa_runtime=1 gh pr merge 1 --help'; m $V`, want: "pr-merge"},
+	{name: "gh help in an alias after the run-time name is set", cmd: `niwa_runtime=1; alias m='gh pr merge 1 --help'; m $V`, want: "pr-merge"},
+	{name: "gh help in an alias with a glob word", cmd: `alias m='gh pr merge 1 --help'; m *`, want: "pr-merge"},
+	{name: "gh help in an alias with a quoted glob character", cmd: `alias m='gh pr merge 1 --help'; m '*'`, want: ""},
+	{name: "gh help through a git alias with a run-time word", cmd: `git -c alias.m='!gh pr merge 1' m $V --help`, want: "pr-merge"},
+	{name: "gh help over ssh with a run-time word", cmd: `ssh h gh pr merge 1 --help $V`, want: "?pr-merge"},
 	{name: "gh help with words xargs adds", cmd: `echo --help=false | xargs gh pr merge 1 --help`, want: "pr-merge"},
 	// git reads a --help past the first word as help only in some
 	// subcommands: ls-remote stops options at its first operand, legacy
@@ -271,6 +286,29 @@ var helpRows = []tcase{
 
 func TestHelpRunsNothing(t *testing.T) {
 	runCases(t, helpRows)
+}
+
+// TestRunTimeNameUnused checks the name a run-time word is re-written as
+// is one nothing the re-parse sees mentions, even when the line mentions
+// every short name runTimeName tries.
+func TestRunTimeNameUnused(t *testing.T) {
+	sc := newScope("/")
+	sc.setVar("niwa_runtime_a", "1")
+	sc.aliases["x"] = &alias{value: "niwa_runtime_b niwa_runtime_c", literal: true}
+	text := "niwa_runtime niwa_runtime_d niwa_runtime_e"
+	argv := []arg{{val: "niwa_runtime_f", literal: true}, {val: "niwa_runtime_g" + NonLiteral}}
+	name := runTimeName(text, argv, sc)
+	for _, s := range []string{text, argv[0].val, argv[1].val, sc.aliases["x"].value} {
+		if strings.Contains(s, name) {
+			t.Errorf("runTimeName = %q, which %q mentions", name, s)
+		}
+	}
+	if _, ok := sc.vars[name]; ok {
+		t.Errorf("runTimeName = %q, which the scope sets", name)
+	}
+	if got := runTimeName("gh pr merge 1", nil, newScope("/")); got != "niwa_runtime" {
+		t.Errorf("runTimeName on a plain line = %q, want niwa_runtime", got)
+	}
 }
 
 // knownLimitControls are the ordinary neighbours of knownLimitRows.
@@ -352,7 +390,7 @@ var defaultControls = []tcase{
 	// zsh's options hash takes option names as keys: a list whose keys
 	// aren't option names is an ordinary array.
 	{name: "options as an argument list", cmd: `options=(--verbose -x); cmd "${options[@]}"`, want: ""},
-	{name: "jobs -l", cmd: `jobs -l %1`, want: ""},
+	{name: "jobs -l with a job spec", cmd: `jobs -l %1`, want: ""},
 	{name: "git for-each-repo maintenance", cmd: `git for-each-repo --config=maintenance.repo maintenance run`, want: ""},
 }
 

@@ -305,9 +305,10 @@ func TestDifferentialCorpus(t *testing.T) {
 // foundCommand reports whether the classifier found a command that could be
 // argv: the program compared by its base name, then each word equal or
 // matched by a kept glob. An unresolved operation stands for whatever the
-// shell ran. A non-literal word after the program in the found command
-// stands for any number of the shell's words, none included: an unquoted
-// expansion or a glob may give several or none, and the words xargs adds
+// shell ran. A glob word with a kept pattern is one word, compared by its
+// pattern. Any other non-literal word after the program in the found
+// command stands for any number of the shell's words, none included: an
+// unquoted expansion may give several or none, and the words xargs adds
 // from its input may be none (GNU xargs runs its command once on empty
 // input; BSD xargs doesn't run it).
 func foundCommand(r Result, argv []string) bool {
@@ -332,23 +333,36 @@ func foundCommand(r Result, argv []string) bool {
 }
 
 // wordsCouldBe matches c.Argv[i:] against argv[j:] as foundCommand
-// describes.
+// describes. A glob word with a kept pattern is still one word compared by
+// its pattern; only a run-time word with no pattern stands for any number.
+// Each (i, j) pair is decided once, so several run-time words don't make
+// the backtracking exponential.
 func wordsCouldBe(c Command, i int, argv []string, j int) bool {
-	for i < len(c.Argv) {
-		if c.Argv[i] == NonLiteral {
-			for k := j; k <= len(argv); k++ {
-				if wordsCouldBe(c, i+1, argv, k) {
-					return true
+	seen := map[[2]int]bool{}
+	var match func(i, j int) bool
+	match = func(i, j int) bool {
+		for i < len(c.Argv) {
+			if c.Argv[i] == NonLiteral && (i >= len(c.Patterns) || c.Patterns[i] == "") {
+				key := [2]int{i, j}
+				if seen[key] {
+					return false // already tried, and it failed
 				}
+				seen[key] = true
+				for k := j; k <= len(argv); k++ {
+					if match(i+1, k) {
+						return true
+					}
+				}
+				return false
 			}
-			return false
+			if j >= len(argv) || !c.WordCouldBe(i, argv[j]) {
+				return false
+			}
+			i, j = i+1, j+1
 		}
-		if j >= len(argv) || !c.WordCouldBe(i, argv[j]) {
-			return false
-		}
-		i, j = i+1, j+1
+		return j == len(argv)
 	}
-	return j == len(argv)
+	return match(i, j)
 }
 
 // TestFoundCommandRunTimeWords checks the comparison itself, with no shell:
@@ -368,6 +382,13 @@ func TestFoundCommandRunTimeWords(t *testing.T) {
 		{`niwa $a x`, []string{"niwa", "x"}, true},
 		{`niwa $a x`, []string{"niwa", "p", "q", "x"}, true},
 		{`niwa $a x`, []string{"niwa", "p", "y"}, false},
+		// A glob word is compared by its pattern, as one word.
+		{`niwa x* y`, []string{"niwa", "xa", "y"}, true},
+		{`niwa x* y`, []string{"niwa", "ab", "y"}, false},
+		{`niwa x* y`, []string{"niwa", "y"}, false},
+		// Many run-time words before a literal that doesn't line up: the
+		// memo keeps this from backtracking through every split.
+		{`niwa ` + strings.Repeat(`$a `, 30) + `z`, []string{"niwa", "a", "b", "c", "d", "e", "f", "g", "h", "y"}, false},
 	} {
 		if got := foundCommand(Classify(tc.line, testOpts()), tc.ran); got != tc.want {
 			t.Errorf("foundCommand(%q, %q) = %v, want %v", tc.line, tc.ran, got, tc.want)

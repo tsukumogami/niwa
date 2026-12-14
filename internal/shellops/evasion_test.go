@@ -206,17 +206,23 @@ func TestWordListsStayLinear(t *testing.T) {
 }
 
 // TestWrittenFileLookupsStayLinear bounds the written-file lookups more
-// tightly than TestWordListsStayLinear's second: scanning every write on
-// every run took most of a second at the worst size the step budget lets
-// the walk reach, where the indexed lookup takes a few milliseconds.
+// tightly than TestWordListsStayLinear's second, without a wall clock a
+// loaded runner could miss: scanning every write on every run built a path
+// per write per run, so doubling both doubled the allocations twice over,
+// where the indexed lookup's grow with the input. Both sizes stay under the
+// step budget, so neither walk stops early.
 func TestWrittenFileLookupsStayLinear(t *testing.T) {
-	cmd := writesThenRunsInput(6000, 8000)
-	start := time.Now()
-	r := Classify(cmd, testOpts())
-	elapsed := time.Since(start)
-	t.Logf("%d input bytes, %v, %q", len(cmd), elapsed, summary(r))
-	if elapsed > 250*time.Millisecond {
-		t.Errorf("Classify(6000 writes, 8000 runs) took %v, want under 250ms", elapsed)
+	allocs := func(writes, runs int) float64 {
+		cmd := writesThenRunsInput(writes, runs)
+		if got := summary(Classify(cmd, testOpts())); got != "" {
+			t.Fatalf("Classify(%d writes, %d runs) = %q, want \"\" (a walk that stopped early)", writes, runs, got)
+		}
+		return testing.AllocsPerRun(1, func() { Classify(cmd, testOpts()) })
+	}
+	small, large := allocs(1000, 1500), allocs(2000, 3000)
+	t.Logf("%.0f allocations, then %.0f at twice the size", small, large)
+	if large > 3*small {
+		t.Errorf("doubling the writes and runs took %.0f allocations to %.0f, want near twice", small, large)
 	}
 }
 

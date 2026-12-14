@@ -223,9 +223,9 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 			return
 		}
 		if strings.HasPrefix(al.val, "!") {
-			c.classifyText(al.val[1:]+" "+joinShell(args), dialectBash, c.child(dsc), depth+1, ViaExecSlot)
+			c.classifyText(c.joinShell(al.val[1:], args, dsc), dialectBash, c.child(dsc), depth+1, ViaExecSlot)
 		} else {
-			c.classifyText("git "+al.val+" "+joinShell(args), dialectBash, c.child(dsc), depth+1, ViaExecSlot)
+			c.classifyText(c.joinShell("git "+al.val, args, dsc), dialectBash, c.child(dsc), depth+1, ViaExecSlot)
 		}
 		return
 	}
@@ -349,6 +349,12 @@ options:
 		}
 	}
 	if j >= len(args) {
+		return
+	}
+	// The command is a new copy of the line's words at every level
+	// (git for-each-repo git for-each-repo ...): it is charged in full, as
+	// a container command's reading is.
+	if !c.charge(len(globals) + len(args) - j + 1) {
 		return
 	}
 	words := []arg{{val: "git", literal: true}}
