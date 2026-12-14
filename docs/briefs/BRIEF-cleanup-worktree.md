@@ -94,23 +94,25 @@ worktree back before it checks anything, and goes on from there.
 
 **In scope:**
 
-- How `niwa cleanup` gets Claude Code to remove the entry of a worker whose
-  niwa worktrees are clean and still exist inside the instance.
-- What cleanup reports and leaves on disk when Claude Code keeps the entry
-  anyway, including the way out its message names.
-- Recovery when cleanup stops between moving a worktree aside and putting it
-  back: what the refusal says, and what a rerun does.
-- Tests that fake `claude rm` keeping the entry while the worktree path exists.
+- Removing a finished worker whose worktrees are clean and still sit inside
+  its instance, in one cleanup run.
+- What cleanup reports and leaves on disk when Claude Code keeps the worker's
+  entry anyway, including the way out its message names.
+- Recovery when cleanup stops after moving a worktree aside and before
+  putting it back: what the refusal says, and what the next run does.
+- Tests that stand in for Claude Code keeping the entry while the worktree is
+  still there.
 
 **Out of scope:**
 
-- Changing how Claude Code's `claude rm` treats worktrees. The fix lives in
+- Changing how Claude Code decides to keep a session's entry. The fix lives in
   niwa, which can't depend on Claude Code changing its rule.
-- A job directory's mode blocking `claude rm` (niwa#687). It stops cleanup at
-  the same step, but it's a separate cause with its own fix.
-- Weakening or skipping the unpushed-work scan, the worktree recheck, the
-  process listings or the job-directory vet. Every check cleanup runs today
-  still runs, and still runs first.
-- `niwa destroy` and the reap path. They remove the same kinds of things but
-  aren't where this failure was reported; this brief covers `niwa cleanup`.
+- A job directory's permissions stopping Claude Code from removing the entry.
+  It stops cleanup at the same step, but it's a separate cause with its own
+  fix, tracked on its own.
+- Weakening or skipping any check cleanup makes before it removes anything:
+  the unpushed-work scan, the worktree recheck, the process listings and the
+  job-directory vet all still run, and still run first.
+- Removing whole instances with destroy, or reaping finished sessions. They
+  remove the same kinds of things but aren't where this failure was reported.
 - Releasing niwa with the fix.
