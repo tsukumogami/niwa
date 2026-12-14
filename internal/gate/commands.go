@@ -1,0 +1,202 @@
+package gate
+
+import (
+	"path"
+	"strings"
+
+	"github.com/tsukumogami/niwa/internal/shellops"
+)
+
+// CommandRule is one [gate.commands] entry: a sequence of literal words
+// matched against the start of a resolved command's argv.
+type CommandRule struct {
+	// Text is the entry as matched and reported, its words joined by one
+	// space.
+	Text  string
+	Words []string
+}
+
+// ParseCommandRule splits an entry into its words. It fails for an entry
+// with no words.
+func ParseCommandRule(s string) (CommandRule, bool) {
+	w := strings.Fields(s)
+	if len(w) == 0 {
+		return CommandRule{}, false
+	}
+	return CommandRule{Text: strings.Join(w, " "), Words: w}, true
+}
+
+// CommandMatch is a command rule that matched a command.
+type CommandMatch struct {
+	// Decision is Deny or Ask: the list the rule came from.
+	Decision Decision
+	// Rule is the matched entry's text.
+	Rule string
+	// Possible is set when the rule matches only through a word the shell
+	// may expand to file names (shellops.Command.Patterns): the command
+	// could match, but it isn't certain. A run-time word with no pattern
+	// (an expansion, or the words xargs adds) gives a certain match on
+	// purpose: it could be the rule's words, so the deny holds, where
+	// setting Possible would drop it.
+	Possible bool
+}
+
+// git's own options that take the next word, and git config's.
+var (
+	gitValueOptions = map[string]bool{
+		"-C": true, "-c": true, "--git-dir": true, "--work-tree": true, "--namespace": true,
+		"--config-env": true, "--super-prefix": true, "--list-cmds": true, "--attr-source": true,
+	}
+	gitConfigValueOptions = map[string]bool{
+		"-f": true, "--file": true, "--blob": true, "--type": true, "--default": true,
+		"--comment": true, "--value": true,
+	}
+)
+
+// CommandRule returns the first rule a command certainly matches, deny rules
+// before ask rules. argv is the command after wrappers were stripped
+// (shellops.Command.Argv).
+func (p Policy) CommandRule(argv []string) (CommandMatch, bool) {
+	for _, m := range p.MatchCommand(shellops.Command{Argv: argv}) {
+		if !m.Possible {
+			return m, true
+		}
+	}
+	return CommandMatch{}, false
+}
+
+// MatchCommand returns every rule the command matches, deny rules first, each
+// list in declared order. A rule that matches only through a glob word comes
+// back with Possible set; one that matches through a run-time word comes
+// back certain (see CommandMatch.Possible).
+func (p Policy) MatchCommand(cmd shellops.Command) []CommandMatch {
+	var out []CommandMatch
+	for _, list := range []struct {
+		d     Decision
+		rules []CommandRule
+	}{{Deny, p.Commands.Deny}, {Ask, p.Commands.Ask}} {
+		for _, r := range list.rules {
+			if ok, possible := r.match(cmd.Argv, cmd.Patterns); ok {
+				out = append(out, CommandMatch{Decision: list.d, Rule: r.Text, Possible: possible})
+			}
+		}
+	}
+	return out
+}
+
+// Match reports whether the rule certainly matches argv. A
+// shellops.NonLiteral word after the command word is a certain match: it
+// could be the rule's remaining words.
+func (r CommandRule) Match(argv []string) bool {
+	ok, possible := r.match(argv, nil)
+	return ok && !possible
+}
+
+// match applies the matching rules. Words match whole with case folded,
+// except gh's and git's subcommand words, which are compared exactly (the
+// two words after gh, the one after git); an entry's last word ending in "."
+// matches any word with that prefix; the command word is compared by its
+// file name; git's own options before the subcommand and git config's
+// options are skipped, and "git config <key>" also matches
+// "git config set <key>"; a run-time word after the command word matches
+// the rest of the entry. ok reports a match; possible says it went through
+// a glob pattern rather than literal words. A run-time word leaves possible
+// as it was, so a match through one alone is certain and a deny holds.
+func (r CommandRule) match(argv, patterns []string) (ok, possible bool) {
+	e := r.Words
+	if len(e) == 0 || len(argv) == 0 {
+		return false, false
+	}
+	tool := strings.ToLower(e[0])
+	ai := 0
+	for ei := 0; ei < len(e); ei++ {
+		switch {
+		case ei == 1 && tool == "git":
+			ai = skipOptions(argv, ai, gitValueOptions)
+		case ei == 2 && tool == "git" && strings.ToLower(e[1]) == "config":
+			ai = skipOptions(argv, ai, gitConfigValueOptions)
+			if ai < len(argv) && argv[ai] == "set" && e[2] != "set" {
+				ai = skipOptions(argv, ai+1, gitConfigValueOptions)
+			}
+		}
+		if ai >= len(argv) {
+			return false, false
+		}
+		word := argv[ai]
+		if ei == 0 && word != shellops.NonLiteral {
+			word = path.Base(word)
+		}
+		exact := (tool == "gh" && (ei == 1 || ei == 2)) || (tool == "git" && ei == 1)
+		prefix := ei == len(e)-1 && strings.HasSuffix(e[ei], ".")
+		if ei > 0 && word == shellops.NonLiteral && (ai >= len(patterns) || patterns[ai] == "") {
+			// A run-time argument (an expansion, or the words xargs adds
+			// from its input) could be any number of words, so it matches
+			// every rule word from here on: niwa destroy matches
+			// echo destroy | xargs niwa, and ls | xargs niwa as well. The
+			// command word is left out: a run-time program is unresolved.
+			return true, possible
+		}
+		switch {
+		case word != shellops.NonLiteral && wordMatches(e[ei], word, exact, prefix):
+		case word == shellops.NonLiteral && ai < len(patterns) && patterns[ai] != "" && patternMatches(e[ei], patterns[ai], ei == 0, prefix):
+			possible = true
+		default:
+			return false, false
+		}
+		ai++
+	}
+	return true, possible
+}
+
+// skipOptions returns the index of the first word at or after i that isn't
+// an option, skipping the value of each option in valueOpts. A word that
+// isn't literal ends the scan.
+func skipOptions(argv []string, i int, valueOpts map[string]bool) int {
+	for i < len(argv) {
+		w := argv[i]
+		if w == shellops.NonLiteral || !strings.HasPrefix(w, "-") || w == "-" {
+			return i
+		}
+		if w == "--" {
+			return i + 1
+		}
+		if valueOpts[w] {
+			i += 2
+			continue
+		}
+		i++
+	}
+	return i
+}
+
+func wordMatches(entry, word string, exact, prefix bool) bool {
+	if exact {
+		return entry == word
+	}
+	if prefix {
+		return strings.HasPrefix(strings.ToLower(word), strings.ToLower(entry))
+	}
+	return strings.EqualFold(entry, word)
+}
+
+// patternMatches reports whether a glob word could expand to the entry word.
+// For a prefix entry it is answered conservatively: the pattern could match
+// a word with that prefix when it matches the prefix followed by anything,
+// or when the pattern's literal lead is itself compatible with the prefix.
+func patternMatches(entry, pattern string, command, prefix bool) bool {
+	ep, pp := strings.ToLower(entry), strings.ToLower(pattern)
+	if command {
+		pp = path.Base(pp)
+	}
+	if ok, err := path.Match(pp, ep); err == nil && ok {
+		return true
+	}
+	if !prefix {
+		return false
+	}
+	lead := pp
+	if i := strings.IndexAny(pp, "*?["); i >= 0 {
+		lead = pp[:i]
+	}
+	return strings.HasPrefix(lead, ep) || strings.HasPrefix(ep, lead)
+}

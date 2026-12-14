@@ -111,7 +111,7 @@ func TestPruneStagedRecords(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	pruneStagedRecords(context.Background(), &out, root, client, requested)
+	pruneStagedRecords(context.Background(), &out, root, client, requested, nil)
 
 	gotHandles, err := watch.ListStagedHandles(root)
 	if err != nil {
@@ -170,7 +170,7 @@ func TestPruneStagedRecords_OnReap(t *testing.T) {
 			var out bytes.Buffer
 			// PR #2 is no longer requested, so its review reads stale, but its
 			// session is live, so it is kept.
-			pruneStagedRecords(context.Background(), &out, root, &fakeFreshnessClient{}, map[string]bool{})
+			pruneStagedRecords(context.Background(), &out, root, &fakeFreshnessClient{}, map[string]bool{}, nil)
 
 			runs := onReapRuns(t, logPath)
 			if len(runs) != 1 || runs[0] != reapDeadSessionID+" "+onReapDispatchID+" /inst/gone" {
@@ -206,7 +206,7 @@ func TestPruneStagedRecords_OnReapUsesMapping(t *testing.T) {
 	stubDestroyAll(t)
 
 	var out bytes.Buffer
-	pruneStagedRecords(context.Background(), &out, root, &fakeFreshnessClient{}, map[string]bool{})
+	pruneStagedRecords(context.Background(), &out, root, &fakeFreshnessClient{}, map[string]bool{}, nil)
 	m, err := workspace.ReadSessionMapping(root, reapDeadSessionID)
 	if err != nil || m.OnReapFailures != 1 {
 		t.Errorf("mapping = %+v, %v; want it kept with one failed run", m, err)
@@ -244,7 +244,7 @@ func TestPruneStagedRecords_KeepsHaltedRecord(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	pruneStagedRecords(context.Background(), &out, root, client, map[string]bool{"acme/api#2": true})
+	pruneStagedRecords(context.Background(), &out, root, client, map[string]bool{"acme/api#2": true}, nil)
 
 	got, err := watch.ListStagedHandles(root)
 	if err != nil {
@@ -285,7 +285,7 @@ func TestPruneStagedRecords_BadRecordSkipped(t *testing.T) {
 	client := &fakeFreshnessClient{headByNum: map[int]github.PullHead{1: {SHA: "aaaa111"}}}
 	requested := map[string]bool{"acme/api#1": true}
 
-	pruneStagedRecords(context.Background(), io.Discard, root, client, requested)
+	pruneStagedRecords(context.Background(), io.Discard, root, client, requested, nil)
 
 	got, err := watch.ListStagedHandles(root)
 	if err != nil {

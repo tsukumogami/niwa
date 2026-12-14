@@ -73,6 +73,11 @@ func TestResolvedValueSizeCap(t *testing.T) {
 		{"scope copies per pipeline stage, full size", scopeCopyInput(25000, 28000, pipeStages)},
 		{"scope copies per command substitution, full size", scopeCopyInput(20000, 28000, cmdSubsts)},
 		{"nested subshells keep their copies, full size", scopeCopyInput(25000, 28000, nestedSubshells)},
+		// Each cd or git -C joins onto the directory before it, so the
+		// directory string grows with every step: this test covers that
+		// directory-string growth as well as resolved values.
+		{"cd chain, 80 KB", strings.Repeat("cd d; ", 80<<10/6) + "git push origin main"},
+		{"git -C chain, 80 KB", "git" + strings.Repeat(" -C d", 80<<10/5) + " push origin main"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -133,6 +138,17 @@ func nameSlotsInput(builtin string, count int) string {
 	return b.String() + "; echo $((a0))"
 }
 
+// writesThenRunsInput writes count files with :>aN, then runs ./b runs
+// times: every run asks whether the line wrote the file it runs.
+func writesThenRunsInput(count, runs int) string {
+	var b strings.Builder
+	for i := 0; i < count; i++ {
+		fmt.Fprintf(&b, ":>a%d;", i)
+	}
+	b.WriteString(strings.Repeat("./b;", runs))
+	return b.String() + "true"
+}
+
 // TestWordListsStayLinear covers a command whose words the walker reads
 // more than once: many unknown container options and many name operands
 // must classify in time and memory near linear in the words, under any
@@ -157,6 +173,30 @@ func TestWordListsStayLinear(t *testing.T) {
 		{"read names", nameSlotsInput("read", 4000)},
 		{"unset names, full size", nameSlotsInput("unset", 35000)},
 		{"read names, full size", nameSlotsInput("read", 35000)},
+		// Each run of a file asks whether the line wrote it. Scanning
+		// every file written before made this the product of the two;
+		// the step budget trips near 7000 statements, so these sizes are
+		// the worst the walk reaches before it stops.
+		{"writes then runs", writesThenRunsInput(2000, 3000)},
+		{"writes then runs, worst size", writesThenRunsInput(6000, 8000)},
+		{"writes then runs, full size", writesThenRunsInput(15000, 30000)},
+		// Run-time words written back into re-parsed text: each must
+		// cost a fixed size in the joined text. env -S and ssh stop at the
+		// budget on 30000 words before they join them; 3000 reach the
+		// join.
+		{"run-time words through env -S, worst size", rewrittenInput("env -S", 150<<10, 3000, false)},
+		{"run-time words through ssh, worst size", rewrittenInput("ssh h", 150<<10, 3000, false)},
+		{"run-time words through env -S, full size", rewrittenInput("env -S", 150<<10, 30000, false)},
+		{"run-time words through ssh, full size", rewrittenInput("ssh h", 150<<10, 30000, false)},
+		{"run-time words through an alias, full size", rewrittenInput("", 150<<10, 30000, true)},
+		// Past about 1500 uses the walk stops at the budget having
+		// allocated about 55 MB; 1000 uses keep a quarter of the bound
+		// spare.
+		{"run-time words beside a large alias", largeAliasInput(1000, "$V")},
+		// An alias whose value ends in a blank expands the next word too:
+		// each word in the chain appends the alias's value again.
+		{"alias chain", aliasChainInput(1000, 5000)},
+		{"alias chain, full size", aliasChainInput(1000, 120000)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -179,6 +219,56 @@ func TestWordListsStayLinear(t *testing.T) {
 				t.Errorf("Classify(%s) allocated %d MB, want at most 64 MB", tc.name, alloc>>20)
 			}
 		})
+	}
+}
+
+// rewrittenInput puts pad bytes of text before count run-time words, all
+// joined into one text that is parsed again: prefix is the command up to
+// the quoted text (env -S, ssh h), or the text is an alias's value. A
+// written-back word that cost more than a fixed size, such as a name
+// chosen to be longer than the text, made the join pad times count bytes.
+func rewrittenInput(prefix string, pad, count int, alias bool) string {
+	text := strings.Repeat("x", pad)
+	words := strings.Repeat(" $a", count)
+	if alias {
+		return "alias m='" + text + "'; m" + words
+	}
+	return prefix + " '" + text + "'" + words
+}
+
+// aliasChainInput defines an alias of size bytes ending in a blank and uses
+// it with words more copies of its own name after it, so the expansion
+// chains through every one.
+func aliasChainInput(size, words int) string {
+	return "alias a='" + strings.Repeat("x", size-1) + " '; a" + strings.Repeat(" a", words)
+}
+
+// largeAliasInput defines one large alias, then uses a short alias uses
+// times with the given argument: work per use that reads every alias in
+// scope makes this the product of the two.
+func largeAliasInput(uses int, arg string) string {
+	return "alias b='" + strings.Repeat("x", 128<<10) + "'; alias a=echo; " + strings.Repeat("a "+arg+";", uses) + "true"
+}
+
+// TestWrittenFileLookupsStayLinear checks the written-file lookups stay
+// linear by an allocation ratio rather than a wall clock a loaded runner
+// could miss: scanning every write on every run built a path per write per
+// run, so doubling both doubled the allocations twice over, where the
+// indexed lookup's grow with the input. It catches only quadratic work that
+// allocates; the full-size rows of TestWordListsStayLinear are the time
+// bound. Both sizes stay under the step budget, so neither walk stops early.
+func TestWrittenFileLookupsStayLinear(t *testing.T) {
+	allocs := func(writes, runs int) float64 {
+		cmd := writesThenRunsInput(writes, runs)
+		if got := summary(Classify(cmd, testOpts())); got != "" {
+			t.Fatalf("Classify(%d writes, %d runs) = %q, want \"\" (a walk that stopped early)", writes, runs, got)
+		}
+		return testing.AllocsPerRun(1, func() { Classify(cmd, testOpts()) })
+	}
+	small, large := allocs(1000, 1500), allocs(2000, 3000)
+	t.Logf("%.0f allocations, then %.0f at twice the size", small, large)
+	if large > 3*small {
+		t.Errorf("doubling the writes and runs took %.0f allocations to %.0f, want near twice", small, large)
 	}
 }
 

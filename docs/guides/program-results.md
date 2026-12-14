@@ -161,7 +161,8 @@ Each kind carries its own version, so a change to one never moves another.
 | `niwa.verdicts/v1` | `niwa reap --verdict-only --json` |
 | `niwa.retire/v1` | `niwa retire --json` |
 | `niwa.watch.schedule.status/v1` | `niwa watch schedule status --json` |
-| `niwa.refusal/v1` | Every command above but `niwa reap` and `niwa watch schedule status`, when it refuses |
+| `niwa.watch.staged/v1` | `niwa watch staged --json` |
+| `niwa.refusal/v1` | Every command above but `niwa reap`, `niwa watch schedule status` and `niwa watch staged`, when it refuses |
 
 ### The session object
 
@@ -711,6 +712,13 @@ when the clone into the instance begins. So `repo-started` lines can come
 well before their `repo-finished` lines, and the lines between them say
 which repositories are still downloading.
 
+A repository's `repo-finished` line is written when its own clone ends,
+whether or not the other repositories' clones have. Each repository's clone
+starts as soon as its own mirror is ready, so a small repository, or one
+that fails at once, is reported while a larger one is still downloading, and
+`repo-finished` lines come in the order the clones end, not the order of
+`repos`.
+
 A make run that clones two repositories prints:
 
 ```
@@ -957,6 +965,8 @@ with `not-confirmed`. None of these refusals writes a mark.
 | `schedules` | One row per install record found: inside a workspace, that workspace's; with an id, that schedule's; outside any workspace, every one under `~/.niwa/w-*/`, ordered by key |
 | `orphans` | The niwa-named units (`niwa-watch-<id>` systemd units, `dev.niwa.watch.<id>.plist` launchd agents, `# niwa watch schedule <id>` crontab blocks) with no install record, each `id`, `driver` and `path` (`crontab` for a block) |
 | `unreadable` | The install records that couldn't be read, each `key` (the `w-<hex>` directory) and `error` |
+| `pause` | Inside a workspace whose staging is paused, the pause: `paused` (`true`), `since` (RFC 3339 in UTC) and `waiting` (how many requests paused passes would have staged or continued). When the pause file can't be read, `error` says why and `since` is left out. Left out when the workspace isn't paused, and outside a workspace |
+| `last_pass` | Inside a workspace, its last pass's outcome record, schedule installed or not, with the same fields as a row's `last_pass` below. Left out before the first pass, and outside a workspace |
 
 Each list is present, and empty when there is nothing in it.
 
@@ -978,7 +988,7 @@ Each row of `schedules`:
 | `armed` | Whether the timer is running, the agent is loaded or the block is in the crontab |
 | `state_detail` | What the scheduler said, as text; not part of the contract |
 | `log` | Where the passes' output goes: a `journalctl` command on systemd, the `watch.log` path on launchd and cron |
-| `last_pass` | The last pass's outcome record, or `null` before the first: `outcome` (`ok`, `waiting` or `failed`), `last_start`, `last_end`, `error`, `consecutive_failures`, `failing_since`, `staged`, `deferred`, `waiting_since` and `scheduled`. Times are RFC 3339 in UTC; `error`, `failing_since` and `waiting_since` are left out when empty |
+| `last_pass` | The last pass's outcome record, or `null` before the first: `outcome` (`ok`, `waiting` or `failed`), `last_start`, `last_end`, `error`, `consecutive_failures`, `failing_since`, `staged`, `deferred`, `held_by_limit`, `waiting_since` and `scheduled`. `held_by_limit` counts the new reviews the daily staging limit held (see [watch-reviews.md](watch-reviews.md#the-daily-staging-limit-watch_daily_stage_limit)). Times are RFC 3339 in UTC; `error`, `failing_since` and `waiting_since` are left out when empty, and `held_by_limit` when zero |
 | `running` | The holder line of the pass running now; left out when none is |
 
 Status reads the install records, the unit files, `crontab -l`,
@@ -988,6 +998,39 @@ passed through the same sanitizer as error lines, so a record edited by hand
 can't put a control character on the page. Status prints no refusal
 document: an id outside the charset is an error line on standard error and
 exit 1.
+
+### niwa.watch.staged/v1
+
+| Field | Value |
+|---|---|
+| `schema` | `niwa.watch.staged/v1` |
+| `sessions` | One row per staged review in the workspace, in priority order; present, and empty when nothing is staged |
+
+Each row of `sessions` holds the six columns the text form prints, in the
+same order and with the same values:
+
+| Field | Value |
+|---|---|
+| `source` | Where the review came from: `github` for now. A record written before niwa recorded the source reads as `github` |
+| `request` | The request, `owner/repo#number` for `github` |
+| `handle` | The staged review's handle |
+| `state` | What the last watch pass found: `fresh` (still requested, head not force-pushed away), `stale` (no longer worth reviewing, kept because its session is live) or `halted` (its continuation halted). A record no pass has written a state to yet reads as `halted` when its continuation is halted and `fresh` otherwise |
+| `reason` | `ready` or `draft`, then `, opened ` and when the pull request was opened, RFC 3339 in UTC, or `, opened unknown` when the record doesn't say |
+| `open` | The command that opens it: `niwa watch open <handle>` |
+
+The order is ready before draft, then oldest first by when the request was
+opened, with an unknown open time last within its group, then by repository
+(case-insensitive) and number, then by handle. The draft flag and open time
+are what the last pass's poll said, so a pull request that left draft moves
+up after the next pass. A pull request's title, body and labels are never
+read, so they can't move a row.
+
+The list reads the staged records only: no network, no token, no lock, and
+no schedule needed. `request`, `handle` and `reason` are display text passed
+through the same sanitizer as the pass's lines; don't treat them as trusted.
+The list prints no refusal document: outside a workspace it prints an error
+line on standard error and exits 1, and with nothing staged it prints an
+empty `sessions` (or `nothing staged` without `--json`) and exits 0.
 
 ### niwa.refusal/v1
 
