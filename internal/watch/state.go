@@ -377,6 +377,54 @@ type StagedRecord struct {
 	// pass that finds a record without it knows a staging was cut short and
 	// settles it (the document source does; prune leaves such a record alone).
 	Launched bool `json:"launched,omitempty"`
+	// Decided is set on a document record by niwa watch decide once the
+	// decision and the answer are recorded in the store's decided/, before
+	// the sessions are pinned and live/ is sealed. It is the record decide
+	// prints. Empty until then; a record carrying it is never pruned, since
+	// its instance is the one the decider looks at.
+	Decided *DocumentDecision `json:"decided,omitempty"`
+}
+
+// The outcomes niwa watch decide records, in niwa's own words. koto's accept
+// kind takes only accepted and rejected, so a discard is recorded in koto as
+// rejected (DocumentDecision.KotoOutcome) while niwa says discarded.
+const (
+	DecisionAccepted  = "accepted"
+	DecisionDiscarded = "discarded"
+)
+
+// DocumentDecision is what niwa watch decide recorded for a staged document:
+// the document's identity from niwa's own record, the outcome and who decided
+// it, and the koto ids of the decision and of the answer that ended the
+// staged workflow. decide --json prints it.
+type DocumentDecision struct {
+	Handle     string `json:"handle"`
+	Repository string `json:"repository"`
+	Path       string `json:"path"`
+	Commit     string `json:"commit"`
+	// Outcome is DecisionAccepted or DecisionDiscarded; KotoOutcome is the
+	// outcome koto recorded, accepted or rejected.
+	Outcome     string `json:"outcome"`
+	KotoOutcome string `json:"koto_outcome"`
+	// Decider is koto's --by value, Authority the authority the decider
+	// holds and Surface where it decided from.
+	Decider   string `json:"decider"`
+	Authority string `json:"authority"`
+	Surface   string `json:"surface"`
+	// DecidedAt is the time decide took from the clock, RFC 3339 in UTC to
+	// the millisecond.
+	DecidedAt string `json:"decided_at"`
+	// KotoSession is the staged session name the decision and the answer are
+	// recorded under; Raiser is the session that asked the question.
+	KotoSession      string `json:"koto_session"`
+	Raiser           string `json:"raiser,omitempty"`
+	QuestionIdentity string `json:"question_identity,omitempty"`
+	DecisionID       string `json:"decision_id"`
+	AnswerID         string `json:"answer_id,omitempty"`
+	// ExportPath is where an accepted draft's docs/ tree was copied; empty
+	// for a discard. DecidedDir is the store copy the decision lives in.
+	ExportPath string `json:"export_path,omitempty"`
+	DecidedDir string `json:"decided_dir"`
 }
 
 // RecordKindDocument is StagedRecord.Kind for a watched document's session.

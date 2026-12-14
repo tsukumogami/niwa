@@ -62,6 +62,52 @@ func ValidHandle(h string) bool {
 	return handleForm.MatchString(h) && !strings.Contains(h, "..")
 }
 
+// documentHandleForm is the form a document session's handle is minted in:
+// the instance slug sanitizeInstanceSlug makes of "doc-<topic>" (doc_, then
+// the topic with each dash as an underscore, at most 40 runes in all and
+// never ending in an underscore), a dash, and the dispatch token's 8 hex
+// digits.
+var documentHandleForm = regexp.MustCompile(`^doc_[a-z0-9_]{1,36}-[0-9a-f]{8}$`)
+
+// ValidDocumentHandle reports whether h is a handle niwa mints for a staged
+// document session. niwa watch decide checks it before the handle is joined
+// into any path or any file is read.
+func ValidDocumentHandle(h string) bool {
+	if !documentHandleForm.MatchString(h) {
+		return false
+	}
+	// The form fixes the last nine bytes as "-<8hex>"; the slug before them
+	// never ends in an underscore.
+	if strings.HasSuffix(h[:len(h)-9], "_") {
+		return false
+	}
+	return ValidHandle(h) && isSafeHandle(h)
+}
+
+// DraftsDirName is the directory under a workspace's host directory that
+// holds one export per accepted document, and ScratchDirName the one niwa
+// watch decide keeps its snapshots and koto workflow directories in while it
+// runs.
+const (
+	DraftsDirName  = "watch-drafts"
+	ScratchDirName = "watch-scratch"
+)
+
+// DraftsDir is where niwa watch decide exports an accepted draft's docs/
+// tree: ~/.niwa/w-<key>/watch-drafts/<handle>/. Nothing is created.
+func DraftsDir(home, workspaceRoot, handle string) (string, error) {
+	if !ValidHandle(handle) {
+		return "", fmt.Errorf("drafts directory: handle %q isn't one niwa mints", handle)
+	}
+	return filepath.Join(hostdir.WorkspaceDir(home, workspaceRoot), DraftsDirName, handle), nil
+}
+
+// ScratchDir is the workspace's decide scratch directory,
+// ~/.niwa/w-<key>/watch-scratch/. Nothing is created.
+func ScratchDir(home, workspaceRoot string) string {
+	return filepath.Join(hostdir.WorkspaceDir(home, workspaceRoot), ScratchDirName)
+}
+
 // NewKotoStore names the koto store for handle in the workspace at
 // workspaceRoot. home is the developer's home directory and kotoHome the
 // developer's koto home (KOTO_HOME, or ~/.koto when unset). Nothing is
@@ -98,6 +144,15 @@ func (s KotoStore) validate() error {
 
 // Dir is the handle's store directory, holding live/ and decided/.
 func (s KotoStore) Dir() string { return filepath.Dir(s.Live) }
+
+// Decided is the store's decided/ directory: the copy of live/ niwa watch
+// decide records the decision and the answer in. The staged session's
+// sandbox never names it, so nothing the session runs can write it.
+func (s KotoStore) Decided() string { return filepath.Join(s.Dir(), "decided") }
+
+// IsDeniedStoreName reports whether rel, a path relative to a store's live/
+// directory, is one of KotoStoreDeniedNames or under one of its directories.
+func IsDeniedStoreName(rel string) bool { return isDeniedStoreName(rel) }
 
 // Create makes the store's directories, each private to the developer. A
 // missing ~/.niwa is created 0700 first; an existing one is left as it is.
