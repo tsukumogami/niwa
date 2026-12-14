@@ -114,6 +114,29 @@ func TestDecideBoundHolderAllowsEveryMergeRoute(t *testing.T) {
 	}
 }
 
+// TestDecideScriptUnderTwoAuthoritiesNeedsBoth: a script name listed under
+// two authorities (an overlay can add merge-exec.sh to close-issue's list)
+// runs only for a session holding every one of them, never any one.
+func TestDecideScriptUnderTwoAuthoritiesNeedsBoth(t *testing.T) {
+	p := Floor()
+	scripts := map[authority.Authority][]string{}
+	for a, names := range p.Scripts {
+		scripts[a] = append([]string{}, names...)
+	}
+	scripts[authority.CloseIssue] = append(scripts[authority.CloseIssue], "merge-exec.sh")
+	p.Scripts = scripts
+	if got := p.ScriptAuthorities("merge-exec.sh"); len(got) != 2 {
+		t.Fatalf("ScriptAuthorities(merge-exec.sh) = %v, want two", got)
+	}
+	cmd := "bash \"$ROOT/skills/execute/scripts/merge-exec.sh\" --pr 12"
+	for _, held := range [][]authority.Authority{{authority.MergePR}, {authority.CloseIssue}} {
+		b := bound(authority.Autonomous, "bypassPermissions", held...)
+		wantVerdict(t, "holding "+string(held[0]), decideCmd(cmd, p, b, "bypassPermissions"), VerdictDeny)
+	}
+	both := bound(authority.Autonomous, "bypassPermissions", authority.MergePR, authority.CloseIssue)
+	wantVerdict(t, "holding both", decideCmd(cmd, p, both, "bypassPermissions"), VerdictNone)
+}
+
 // TestDecideLackingNamesHoldsAndNeeds: AC 2. A lacking session's refusal
 // names what it holds and what it needs; a command holding a merge it may
 // run and a close it may not is denied; no grant reads "holds none".
