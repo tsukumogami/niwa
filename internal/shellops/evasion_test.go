@@ -224,3 +224,30 @@ func TestIFSAssignmentMakesExpansionsUnresolved(t *testing.T) {
 		{name: "quoted after IFS", cmd: `IFS=_; X=gh; "$X" pr merge 12`, want: "pr-merge"},
 	})
 }
+
+// TestHandlersCallbacksAndAliasScopes covers shell text that runs through a
+// builtin's handler or callback, a function body bash imports from the
+// environment, a command name hash rebinds, and aliases that reach a later
+// word or a later command from an inner scope.
+func TestHandlersCallbacksAndAliasScopes(t *testing.T) {
+	runCases(t, []tcase{
+		{name: "trap --", cmd: `trap -- 'gh pr merge 1' EXIT`, want: "pr-merge"},
+		{name: "hash -p", cmd: `hash -p /usr/bin/gh cat; cat pr merge 1`, want: all},
+		{name: "hash =", cmd: `hash cat=/usr/bin/gh; cat pr merge 1`, want: all},
+		{name: "mapfile -C", cmd: `mapfile -t -C 'gh pr merge 1 #' -c 1 a <<< x`, want: "pr-merge"},
+		{name: "readarray -C", cmd: `readarray -t -C 'gh pr merge 1 #' -c 1 a <<< x`, want: "pr-merge"},
+		{name: "mapfile -tC attached", cmd: `mapfile -tC'gh pr merge 1 #' a <<< x`, want: "pr-merge"},
+		{name: "exported function", cmd: `env 'BASH_FUNC_cat%%=() { gh pr merge 1; }' bash -c cat`, want: all},
+		{name: "trailing-space alias", cmd: "alias a='gh pr '\nalias view='merge 1'\na view", want: "pr-merge"},
+		{name: "alias in eval", cmd: "eval 'alias cat=gh'\ncat pr merge 1", want: all},
+		{name: "alias in function", cmd: `f(){ alias cat=gh; }; f; cat pr merge 1`, want: all},
+		// Controls.
+		{name: "trap reset", cmd: `trap - EXIT`, want: ""},
+		{name: "trap list", cmd: `trap -p`, want: ""},
+		{name: "hash name", cmd: `hash cat; cat f`, want: ""},
+		{name: "mapfile", cmd: `mapfile -t a < f`, want: ""},
+		{name: "env assignment", cmd: `env FOO=1 cat f`, want: ""},
+		{name: "alias without trailing space", cmd: "alias a='echo pr'\nalias view='merge 1'\na view", want: ""},
+		{name: "alias at top level", cmd: "alias ll='ls -l'\nll", want: ""},
+	})
+}

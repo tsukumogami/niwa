@@ -55,7 +55,12 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 				c.unresolved(ReasonNonLiteralText, c.catalog(), words(argv), sc, ViaAlias)
 				return
 			}
-			c.classifyText(al.value+" "+joinShell(argv[1:]), dialectHost, env, depth+1, ViaAlias)
+			text, ok := aliasText(al, argv, sc)
+			if !ok {
+				c.unresolved(ReasonNonLiteralText, c.catalog(), words(argv), sc, ViaAlias)
+				return
+			}
+			c.classifyText(text, dialectHost, env, depth+1, ViaAlias)
 			if !c.allowlistedArgv(argv, sc) {
 				sc.breakVars()
 			}
@@ -291,13 +296,50 @@ func (c *classifier) defineAliases(argv []arg, sc *scope, depth int, via string)
 		if !a.literal {
 			if !strings.Contains(name, NonLiteral) {
 				sc.aliases[name] = &alias{literal: false}
+				taintAlias(sc.up, name)
 			}
 			c.unresolved(ReasonNonLiteralText, c.catalog(), nil, sc, ViaExecSlot)
 			continue
 		}
 		sc.aliases[name] = &alias{value: value, literal: true}
+		taintAlias(sc.up, name)
 		c.classifyText(value, dialectHost, sc.copy(), depth+1, ViaExecSlot)
 	}
+}
+
+// taintAlias marks name an unknown alias in s and every scope it was
+// copied from: an alias defined in eval text, a function body or text read
+// from stdin applies to later commands of the enclosing shell, at a point
+// the walker doesn't track.
+func taintAlias(s *scope, name string) {
+	for ; s != nil; s = s.up {
+		s.aliases[name] = &alias{literal: false}
+	}
+}
+
+// aliasText expands argv's command word through its alias. When an
+// alias's value ends in a blank, the shell alias-expands the next word too
+// (alias a='gh pr '; alias view='merge 1'; a view runs gh pr merge 1), so
+// such words join the text unquoted. ok is false when a word in the chain
+// is an alias with an unknown value.
+func aliasText(al *alias, argv []arg, sc *scope) (string, bool) {
+	text := al.value
+	i := 1
+	for strings.HasSuffix(text, " ") || strings.HasSuffix(text, "\t") {
+		if i >= len(argv) || !argv[i].literal {
+			break
+		}
+		next, found := sc.aliases[argv[i].val]
+		if !found {
+			break
+		}
+		if !next.literal {
+			return "", false
+		}
+		text += next.value
+		i++
+	}
+	return text + " " + joinShell(argv[i:]), true
 }
 
 // patterns returns, per word, the glob pattern of a word whose only
@@ -515,9 +557,11 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 	case base == "setopt" || base == "unsetopt" || base == "emulate" || base == "shopt" || base == "enable":
 		c.unresolved(ReasonParseOption, c.catalog(), argvW, sc, nameVia)
 	case base == "trap":
-		if len(rest) >= 2 && !strings.HasPrefix(rest[0].val, "-") {
-			c.shellTextArg(rest[0], sc, depth, ViaExecSlot)
-		}
+		c.trap(rest, sc, depth)
+	case base == "hash":
+		c.hash(rest, argvW, sc, nameVia)
+	case base == "mapfile" || base == "readarray":
+		c.mapfileCallback(rest, sc, depth)
 	case shells[base] != 0 || base == "bash" || base == "sh":
 		c.shell(base, rest, argvW, sc, depth, nameVia, in)
 	case foreignShells[base]:
@@ -623,6 +667,83 @@ func (c *classifier) eval(rest []arg, sc *scope, depth int, via string) {
 		parts[i] = a.val
 	}
 	c.classifyText(strings.Join(parts, " "), dialectHost, sc.copy(), depth+1, ViaShellText)
+}
+
+// trap reads trap [-lp] [--] [handler sigspec...]: the handler is shell
+// text the shell runs on the signal. -l and -p only list, and a handler of
+// - (or none, with one signal) resets.
+func (c *classifier) trap(rest []arg, sc *scope, depth int) {
+	i := 0
+	for i < len(rest) && rest[i].literal && len(rest[i].val) > 1 && rest[i].val[0] == '-' {
+		v := rest[i].val
+		i++
+		if v == "--" {
+			break
+		}
+		if strings.ContainsAny(v[1:], "lp") {
+			return
+		}
+	}
+	rest = rest[i:]
+	if len(rest) < 2 || rest[0].literal && rest[0].val == "-" {
+		return
+	}
+	c.shellTextArg(rest[0], sc, depth, ViaExecSlot)
+}
+
+// hash -p path name (bash) and hash name=path (zsh) bind a command name to
+// any program, so later words naming it can run gh or git under another
+// name. The walker doesn't track the binding: the call is unresolved.
+func (c *classifier) hash(rest []arg, argvW []string, sc *scope, via string) {
+	for _, a := range rest {
+		if a.val == "--" {
+			continue
+		}
+		bind := strings.Contains(a.val, "=") ||
+			len(a.val) > 1 && a.val[0] == '-' && strings.Contains(a.val[1:], "p")
+		if bind || !a.literal {
+			c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, via)
+			return
+		}
+	}
+}
+
+// mapfileCallback reads mapfile's and readarray's -C callback, shell text
+// the shell evaluates every -c lines with the index and the line appended.
+func (c *classifier) mapfileCallback(rest []arg, sc *scope, depth int) {
+	vals := valueOpts["mapfile"]
+	for i := 0; i < len(rest); i++ {
+		a := rest[i]
+		v := a.val
+		if !a.literal {
+			// A run-time word where options are read may be -C text.
+			if strings.HasPrefix(v, "-") || strings.HasPrefix(v, NonLiteral) {
+				c.unresolved(ReasonNonLiteralText, c.catalog(), nil, sc, ViaExecSlot)
+			}
+			return
+		}
+		if v == "--" || len(v) < 2 || v[0] != '-' {
+			return
+		}
+		for k := 1; k < len(v); k++ {
+			if strings.IndexByte(vals, v[k]) < 0 {
+				continue
+			}
+			var val arg
+			if k < len(v)-1 {
+				val = arg{val: v[k+1:], literal: true}
+			} else if i+1 < len(rest) {
+				i++
+				val = rest[i]
+			} else {
+				return
+			}
+			if v[k] == 'C' {
+				c.shellTextArg(val, sc, depth, ViaExecSlot)
+			}
+			break
+		}
+	}
 }
 
 // shellTextArg re-parses one word as shell text.
@@ -782,6 +903,11 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 		}
 		if base == "env" && strings.Contains(v, "=") && !strings.HasPrefix(v, "-") {
 			name, val, _ := strings.Cut(v, "=")
+			if strings.HasPrefix(name, "BASH_FUNC_") {
+				// bash imports BASH_FUNC_name%%=() { ...; } as a
+				// function that shadows the command name.
+				c.unresolved(ReasonRunTime, c.catalog(), nil, sc, via)
+			}
 			c.execVar(name, val, wordInfo{literal: a.literal}, sc, depth, via)
 			i++
 			continue

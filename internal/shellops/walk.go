@@ -273,6 +273,10 @@ type scope struct {
 	// written, when set, records every variable the walk assigns or
 	// forgets in this scope (see loop). copy doesn't carry it.
 	written map[string]bool
+	// up is the scope this one was copied from. An alias defined here
+	// (in eval text, a function body, a subshell) may reach later
+	// commands there, so defineAliases marks it unknown up the chain.
+	up *scope
 }
 
 // setVar records a literal value for name.
@@ -321,6 +325,7 @@ func (s *scope) copy() *scope {
 		tags:       s.tags,
 		gitCfg:     make(map[string]string, len(s.gitCfg)),
 		cfgUnknown: s.cfgUnknown,
+		up:         s,
 	}
 	for k, v := range s.vars {
 		n.vars[k] = v
