@@ -96,13 +96,16 @@ func readShirabeManifest(t *testing.T) []string {
 const (
 	ackProgram = "names a program it runs at run time ($KOTO, $NIWA, $GH, a sibling script's path), " +
 		"so no reading says what runs; each sibling script is checked here on its own"
-	ackGhRuntime = "calls gh or git with a subcommand, endpoint, field, refspec, ref or query built at run time"
-	ackWrapper   = "runs gh through a helper function of its own (a deadline or read wrapper), which the classifier reads as an unlisted wrapper"
-	ackSed       = "hands sed a script built at run time, which could carry sed's e command"
+	ackGhRuntime  = "calls gh or git with a subcommand, endpoint, field, refspec, ref or query built at run time"
+	ackWrapper    = "runs gh through a helper function of its own (a deadline or read wrapper), which the classifier reads as an unlisted wrapper"
+	ackSed        = "hands sed a script built at run time, which could carry sed's e command"
+	ackUnmodelled = "uses a shell feature the classifier doesn't model (it sets a special variable such as " +
+		"GIT_ALLOW_PROTOCOL, GH_CONFIG_DIR, fpath or a name starting BASH_, or passes gh or git a run-time word " +
+		"where an option may stand), which fails toward unresolved"
 )
 
 // ackOrder is the order an acknowledgment's reasons are joined in.
-var ackOrder = []string{ackProgram, ackGhRuntime, ackWrapper, ackSed}
+var ackOrder = []string{ackProgram, ackGhRuntime, ackWrapper, ackSed, ackUnmodelled}
 
 // ackFor returns the reviewed reason that covers an unresolved operation, or
 // "" when none does.
@@ -112,6 +115,8 @@ func ackFor(op shellops.Operation) string {
 		return ackWrapper
 	case shellops.ReasonSedExec:
 		return ackSed
+	case shellops.ReasonUnmodelled:
+		return ackUnmodelled
 	case shellops.ReasonRefspec, ReasonRef, shellops.ReasonGraphQLInput, shellops.ReasonAPIFields,
 		shellops.ReasonUnlistedWorkflow, shellops.ReasonGhSubcommand, shellops.ReasonGitSubcommand:
 		return ackGhRuntime
@@ -140,12 +145,12 @@ var shirabeAcknowledged = map[string]string{
 	"skills/coordinate/scripts/deferral-check.sh":           ackProgram,
 	"skills/coordinate/scripts/dispatch-common.sh":          ackProgram,
 	"skills/coordinate/scripts/dispatch-worker.sh":          ackProgram + "; " + ackSed,
-	"skills/coordinate/scripts/github-refs.sh":              ackGhRuntime,
+	"skills/coordinate/scripts/github-refs.sh":              ackGhRuntime + "; " + ackUnmodelled,
 	"skills/coordinate/scripts/land-check.sh":               ackProgram,
 	"skills/coordinate/scripts/pick-facts.sh":               ackProgram + "; " + ackGhRuntime,
 	"skills/coordinate/scripts/posture-read.sh":             ackSed,
 	"skills/coordinate/scripts/reconcile-check.sh":          ackWrapper,
-	"skills/coordinate/scripts/reconcile-deps.sh":           ackProgram + "; " + ackGhRuntime,
+	"skills/coordinate/scripts/reconcile-deps.sh":           ackProgram + "; " + ackUnmodelled,
 	"skills/coordinate/scripts/reconcile-legs.sh":           ackProgram,
 	"skills/coordinate/scripts/reconcile-pass.sh":           ackProgram,
 	"skills/coordinate/scripts/reconcile-settle.sh":         ackProgram,
@@ -157,8 +162,9 @@ var shirabeAcknowledged = map[string]string{
 	"skills/coordinate/scripts/state-stored-set.sh":         ackProgram + "; " + ackSed,
 	"skills/coordinate/scripts/state-write-core.sh":         ackProgram,
 	"skills/coordinate/scripts/teardown-handoff.sh":         ackProgram,
-	"skills/coordinate/scripts/teardown-inventory.sh":       ackProgram + "; " + ackGhRuntime,
+	"skills/coordinate/scripts/teardown-inventory.sh":       ackProgram + "; " + ackUnmodelled,
 	"skills/coordinate/scripts/teardown-pass.sh":            ackProgram,
+	"skills/coordinate/scripts/unit-removed.sh":             ackUnmodelled,
 	"skills/deliver/scripts/deliver-open-request.sh":        ackProgram,
 	"skills/deliver/scripts/deliver-open.sh":                ackProgram,
 	"skills/deliver/scripts/deliver-probe.sh":               ackProgram,
@@ -166,15 +172,15 @@ var shirabeAcknowledged = map[string]string{
 	"skills/execute/scripts/build-output-end.sh":            ackProgram,
 	"skills/execute/scripts/build-output-pin.sh":            ackProgram,
 	"skills/execute/scripts/ci-fix-tests.sh":                ackProgram,
-	"skills/execute/scripts/coord-common.sh":                ackProgram + "; " + ackGhRuntime,
+	"skills/execute/scripts/coord-common.sh":                ackProgram + "; " + ackGhRuntime + "; " + ackUnmodelled,
 	"skills/execute/scripts/coord-render.sh":                ackProgram,
 	"skills/execute/scripts/coord-test-helpers.sh":          ackGhRuntime,
 	"skills/execute/scripts/drift-facts.sh":                 ackProgram,
 	"skills/execute/scripts/execute-open.sh":                ackProgram,
 	"skills/execute/scripts/merge-message.sh":               ackProgram,
-	"skills/execute/scripts/merge-verdict.sh":               ackProgram + "; " + ackGhRuntime + "; " + ackWrapper + "; " + ackSed,
+	"skills/execute/scripts/merge-verdict.sh":               ackProgram + "; " + ackGhRuntime + "; " + ackWrapper + "; " + ackSed + "; " + ackUnmodelled,
 	"skills/execute/scripts/node-push.sh":                   ackProgram + "; " + ackGhRuntime,
-	"skills/execute/scripts/owned-pr.sh":                    ackProgram + "; " + ackGhRuntime,
+	"skills/execute/scripts/owned-pr.sh":                    ackProgram + "; " + ackGhRuntime + "; " + ackUnmodelled,
 	"skills/execute/scripts/push-and-record.sh":             ackGhRuntime,
 	"skills/execute/scripts/record-coord-setup.sh":          ackProgram,
 	"skills/execute/scripts/record-coordination-verdict.sh": ackProgram + "; " + ackSed,
@@ -182,22 +188,22 @@ var shirabeAcknowledged = map[string]string{
 	"skills/execute/scripts/shared-deferral-record.sh":      ackProgram,
 	"skills/execute/scripts/shared-rerun-record.sh":         ackProgram,
 	"skills/execute/scripts/worktree-isolation.sh":          ackProgram,
-	"skills/explore/scripts/explore-state.sh":               ackProgram,
-	"skills/plan/scripts/create-issue.sh":                   ackGhRuntime + "; " + ackSed,
+	"skills/explore/scripts/explore-state.sh":               ackProgram + "; " + ackUnmodelled,
+	"skills/plan/scripts/create-issue.sh":                   ackGhRuntime + "; " + ackSed + "; " + ackUnmodelled,
 	"skills/plan/scripts/create-issues-batch.sh":            ackProgram + "; " + ackGhRuntime + "; " + ackSed,
-	"skills/plan/scripts/plan-to-tasks.sh":                  ackProgram,
+	"skills/plan/scripts/plan-to-tasks.sh":                  ackProgram + "; " + ackUnmodelled,
 	"skills/plan/scripts/resolve-split-mode.sh":             ackProgram,
-	"skills/release/scripts/after-release.sh":               ackProgram,
-	"skills/release/scripts/head-ci.sh":                     ackGhRuntime,
+	"skills/release/scripts/after-release.sh":               ackProgram + "; " + ackUnmodelled,
+	"skills/release/scripts/head-ci.sh":                     ackGhRuntime + "; " + ackUnmodelled,
 	"skills/release/scripts/release-grant.sh":               ackProgram,
-	"skills/release/scripts/release-state.sh":               ackProgram,
+	"skills/release/scripts/release-state.sh":               ackProgram + "; " + ackUnmodelled,
 	"skills/release/scripts/required-checks-run.sh":         ackProgram + "; " + ackGhRuntime,
 	"skills/release/scripts/required-checks.sh":             ackProgram,
 	"skills/scope/scripts/check-plan-mode.sh":               ackProgram,
 	"skills/scope/scripts/publish-scoping-pr.sh":            ackProgram + "; " + ackGhRuntime,
 	"skills/scope/scripts/record-executed-report.sh":        ackProgram,
 	"skills/scope/scripts/record-scope-exit.sh":             ackProgram,
-	"skills/scope/scripts/resume-probe.sh":                  ackProgram + "; " + ackSed,
+	"skills/scope/scripts/resume-probe.sh":                  ackProgram + "; " + ackSed + "; " + ackUnmodelled,
 	"skills/scope/scripts/scope-open.sh":                    ackProgram,
 	"skills/scope/scripts/startable-issues.sh":              ackProgram + "; " + ackSed,
 	"skills/work-on/scripts/check-closing-keyword.sh":       ackSed,
@@ -214,7 +220,7 @@ var shirabeAcknowledged = map[string]string{
 	"skills/work-on/scripts/run-cascade.sh":                 ackProgram,
 	"skills/work-on/scripts/run-verification.sh":            ackProgram,
 	"skills/work-on/scripts/step-detail-check.sh":           ackProgram,
-	"skills/work-on/scripts/test-change.sh":                 ackGhRuntime,
+	"skills/work-on/scripts/test-change.sh":                 ackUnmodelled,
 }
 
 // TestShirabeScriptsReachOnlyListedGatedOperations: every shirabe script the
@@ -336,7 +342,10 @@ func TestShirabeScriptsReachOnlyListedGatedOperations(t *testing.T) {
 // ackExpr spells an acknowledgment as the Go expression shirabeAcknowledged
 // holds.
 func ackExpr(as []string) string {
-	names := map[string]string{ackProgram: "ackProgram", ackGhRuntime: "ackGhRuntime", ackWrapper: "ackWrapper", ackSed: "ackSed"}
+	names := map[string]string{
+		ackProgram: "ackProgram", ackGhRuntime: "ackGhRuntime", ackWrapper: "ackWrapper", ackSed: "ackSed",
+		ackUnmodelled: "ackUnmodelled",
+	}
 	var parts []string
 	for _, a := range as {
 		parts = append(parts, names[a])
