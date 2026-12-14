@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BurntSushi/toml"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/secret"
@@ -321,4 +322,42 @@ func TestApplyRecomputesPermissionsPosture(t *testing.T) {
 	if got := f.recordedPosture(t); got != "" {
 		t.Errorf("after Apply with no declaration: ClaudePermissions = %q, want empty", got)
 	}
+}
+
+// TestCreateAndApplyWriteTheDeclaredSessionPosture runs a real Create and a
+// real Apply for a workspace declaring [session.posture] and reads the Codex
+// project configuration they write into the repo. Both build that file from
+// the vault-resolved copy of the config, which dropped the table until
+// niwa#426, so approval_policy and sandbox_mode never reached it.
+func TestCreateAndApplyWriteTheDeclaredSessionPosture(t *testing.T) {
+	const declared = "\n[session.posture]\napprovals = \"on-failure\"\nsandbox = \"workspace-write\"\n"
+	f := newPostureFixture(t, "")
+	cfg := f.writeConfig(t, declared)
+
+	check := func(t *testing.T, when string) {
+		t.Helper()
+		path := filepath.Join(f.instanceRoot, "default", "app", ".codex", "config.toml")
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("after %s: reading %s: %v", when, path, err)
+		}
+		var doc map[string]any
+		if _, err := toml.Decode(string(data), &doc); err != nil {
+			t.Fatalf("after %s: the generated configuration is not valid TOML: %v", when, err)
+		}
+		if got := doc["approval_policy"]; got != "on-failure" {
+			t.Errorf("after %s: approval_policy = %v, want on-failure:\n%s", when, got, data)
+		}
+		if got := doc["sandbox_mode"]; got != "workspace-write" {
+			t.Errorf("after %s: sandbox_mode = %v, want workspace-write:\n%s", when, got, data)
+		}
+	}
+
+	f.create(t, cfg)
+	check(t, "Create")
+
+	if err := f.applier.Apply(context.Background(), cfg, f.niwaDir, f.instanceRoot); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	check(t, "Apply")
 }

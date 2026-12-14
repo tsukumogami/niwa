@@ -41,6 +41,11 @@ const (
 	// BindingMapping is the session mapping dispatch writes once it has
 	// captured the worker's session id.
 	BindingMapping Binding = "mapping"
+	// BindingResumed is the agent's own record of a resumed session: the
+	// session runs under a new id, and the one record naming it as its
+	// resume id names the dispatched session, whose mapping names this
+	// instance.
+	BindingResumed Binding = "resumed"
 )
 
 // The reason codes for a state other than bound. They are machine-stable: a
@@ -183,9 +188,16 @@ type CheckDoc struct {
 	// MCPServers and MCPServersSource are a bound session's tool servers,
 	// as its record reads them; MCPServers is left out for a record that
 	// caps none (source unrecorded).
-	MCPServers       *[]string    `json:"mcp_servers,omitempty"`
-	MCPServersSource string       `json:"mcp_servers_source,omitempty"`
-	Points           []CheckPoint `json:"points,omitempty"`
+	MCPServers       *[]string `json:"mcp_servers,omitempty"`
+	MCPServersSource string    `json:"mcp_servers_source,omitempty"`
+	// PermissionMode and PermissionModeSource are the permission mode a
+	// bound session's worker was launched with, as its launch record reads
+	// (see LaunchPermission). It is a launch fact, never a grant: it says
+	// how the agent asks before running a tool, not what the session may
+	// settle. PermissionMode is left out when no launch record was read.
+	PermissionMode       string       `json:"permission_mode,omitempty"`
+	PermissionModeSource string       `json:"permission_mode_source,omitempty"`
+	Points               []CheckPoint `json:"points,omitempty"`
 
 	mcpText string
 	// dispatchLine is the bound record's dispatch line as show prints it
@@ -218,27 +230,78 @@ func CheckRecordUnusable(dispatchID, reason string, points []string) CheckDoc {
 	return d
 }
 
+// Where a bound session's permission mode was read from.
+const (
+	// PermissionSourceLaunchRecord: the dispatch's launch record, which
+	// holds the mode the worker was last launched with.
+	PermissionSourceLaunchRecord = "launch-record"
+	// PermissionSourceUnrecorded: no launch record for the dispatch could be
+	// read, so the mode isn't known. Read it as unknown, never as the
+	// agent's default mode.
+	PermissionSourceUnrecorded = "unrecorded"
+)
+
+// PermissionModeNone is the permission mode reported for a launch that passed
+// no mode, so the agent's own settings decide it.
+const PermissionModeNone = "none"
+
+// LaunchPermission is the permission mode a dispatch's launch record holds,
+// as CheckDoc reports it. Found says a launch record for the dispatch was
+// read; Mode is the recorded mode, "" when the launch passed none.
+type LaunchPermission struct {
+	Found bool
+	Mode  string
+}
+
+// fields returns the mode and source CheckDoc carries for p.
+func (p LaunchPermission) fields() (mode, source string) {
+	if !p.Found {
+		return "", PermissionSourceUnrecorded
+	}
+	if p.Mode == "" {
+		return PermissionModeNone, PermissionSourceLaunchRecord
+	}
+	return p.Mode, PermissionSourceLaunchRecord
+}
+
+// PermissionModeLine is the plain line check and show print for a bound
+// session's permission mode.
+func PermissionModeLine(mode, source string) string {
+	if source == PermissionSourceUnrecorded || mode == "" {
+		return "permission mode: unknown from " + PermissionSourceUnrecorded
+	}
+	return "permission mode: " + mode + " from " + source
+}
+
+// PermissionModeText is PermissionModeLine for a LaunchPermission.
+func PermissionModeText(p LaunchPermission) string {
+	return PermissionModeLine(p.fields())
+}
+
 // CheckBound is the answer for a session bound through binding to rec's
 // dispatch, with one entry per point in the order given. A record stored in
 // a later schema version reads as it always does: no grant, level strict.
-func CheckBound(binding Binding, rec Record, parent *CheckParent, points []string) CheckDoc {
+func CheckBound(binding Binding, rec Record, parent *CheckParent, perm LaunchPermission, points []string) CheckDoc {
+	mode, modeSource := perm.fields()
 	d := CheckDoc{
-		Schema:             CheckSchemaV1,
-		State:              StateBound,
-		Binding:            binding,
-		DispatchID:         rec.DispatchID,
-		Parent:             parent,
-		Grant:              []grantDoc{},
-		Level:              rec.Level.String(),
-		LevelSource:        string(rec.LevelSource),
-		GrantCeilingSource: string(rec.GrantCeilingSource),
-		Dispatch:           rec.DispatchText(),
-		DispatchSource:     string(rec.DispatchSource),
-		MCPServersSource:   string(rec.MCPServersSource),
-		Points:             []CheckPoint{},
-		grant:              rec.Grant,
-		mcpText:            MCPServersText(rec),
-		dispatchLine:       rec.DispatchLine(),
+		PermissionMode:       mode,
+		PermissionModeSource: modeSource,
+		Schema:               CheckSchemaV1,
+		State:                StateBound,
+		Binding:              binding,
+		DispatchID:           rec.DispatchID,
+		Parent:               parent,
+		Grant:                []grantDoc{},
+		Level:                rec.Level.String(),
+		LevelSource:          string(rec.LevelSource),
+		GrantCeilingSource:   string(rec.GrantCeilingSource),
+		Dispatch:             rec.DispatchText(),
+		DispatchSource:       string(rec.DispatchSource),
+		MCPServersSource:     string(rec.MCPServersSource),
+		Points:               []CheckPoint{},
+		grant:                rec.Grant,
+		mcpText:              MCPServersText(rec),
+		dispatchLine:         rec.DispatchLine(),
 	}
 	if !rec.HoldsAllMCPServers() {
 		servers := append([]string{}, rec.MCPServers...)
@@ -293,6 +356,7 @@ func (d CheckDoc) Text() string {
 		fmt.Fprintf(&b, "level: %s from %s\n", d.Level, d.LevelSource)
 		fmt.Fprintf(&b, "dispatch: %s\n", d.dispatchLine)
 		fmt.Fprintf(&b, "tool servers: %s from %s\n", d.mcpText, d.MCPServersSource)
+		fmt.Fprintf(&b, "%s\n", PermissionModeLine(d.PermissionMode, d.PermissionModeSource))
 		if s := d.Parent.dispatcherText(); s != "" {
 			fmt.Fprintf(&b, "dispatcher: %s\n", s)
 		}

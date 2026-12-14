@@ -30,6 +30,11 @@ In Progress
 
 Absorbed [BRIEF-gates-honour-grant](docs/briefs/BRIEF-gates-honour-grant.md); carried in Absorbed Brief.
 
+Amended after R1 to R9 shipped: the gate now decides from the parsed command,
+with its policy in niwa's configuration (R10, R12 and R14 to R17 changed;
+R28 to R35 added), after the text-matching gate misread quoted flag values and
+case patterns and missed commands run through `find`, `xargs` and `eval`.
+
 ## Absorbed Brief
 
 niwa records, before a dispatched session starts, which named authorities
@@ -162,8 +167,9 @@ can race it.
 
 ## Requirements
 
-R1 to R9 and R25 land in niwa; R10 to R18 in dot-niwa (its configuration and
-gate hook); R19 to R24 in shirabe. R26 and R27 apply to all three.
+R1 to R9, R25 and R28 to R34 land in niwa; R10 to R18 in dot-niwa (its
+configuration and gate hook); R19 to R24 and R35 in shirabe. R26 and R27
+apply to all three.
 
 ### Reading the grant (niwa)
 
@@ -253,17 +259,34 @@ close or a release.
 | `bound`, holds it, decider `session`, author exclusion `on` | deny (exclusion) | ask (exclusion) | ask (exclusion) |
 | `record-unusable` | deny | ask | ask |
 | `not-dispatched` | today | today | today |
-| lookup failed (R14) | today | today | today |
+| lookup failed (R14), dispatched | deny | deny | deny |
+| lookup failed (R14), any other | today (today's gate) | today (today's gate) | today (today's gate) |
 
 A release lacking `cut-release` keeps today's ask, so a person approving each
 release keeps doing so exactly as now; the ask names what the session holds
 and lacks. Deny for a missing authority applies to merge and close only.
 
+Claude Code treats a hook's ask as allow under `bypassPermissions`, the mode
+detached workers run in. Every ask a dispatched session would get, from this
+table or an R16 or R31 command rule, is therefore ask only when the
+session's current permission mode, as the hook's payload reports it, prompts
+(`default`, `acceptEdits` or `plan`) and the mode niwa recorded at launch, if
+any, does too; otherwise it's deny with the same reason. A session niwa
+didn't dispatch keeps today's ask. In these requirements "allow" means the
+gate adds no restriction and Claude Code's own permissions decide.
+
 - **R10. The grant decides for a bound session.** The gate applies the table
   above to the merge commands it gates today (`gh pr merge`, including
   `--auto`; `gh api` to the REST merge endpoint; the GraphQL
-  `mergePullRequest` and `enablePullRequestAutoMerge` mutations), to
-  `gh issue close`, and to `gh release create`. `GATE_MERGE_EXEMPT_INSTANCE`
+  `mergePullRequest` and `enablePullRequestAutoMerge` mutations; the merge
+  scripts named in the workspace's gate policy), to closes (`gh issue close`,
+  `gh pr close`, `gh issue transfer`, `gh api` writes and GraphQL mutations
+  that close an issue or pull request, and deleting a remote branch, which
+  closes its open pull request), and to releases (`gh release create`, a dispatch of a release
+  workflow the policy names, and a push of any tag, whatever its name, a
+  bare name the repository can't place as a branch or tag being treated as
+  a gated command the gate can't read). It applies the same table to GitHub tool-server calls that merge, close
+  or run a release workflow (R33). The exemption list
   plays no part in a bound or record-unusable session's verdict. A command
   holding several gated actions gets the most restrictive of their verdicts
   (deny over ask over allow), as the hook does today.
@@ -274,36 +297,61 @@ and lacks. Deny for a missing authority applies to merge and close only.
   "exclusion" contains `author exclusion` and `<authority>`.
 - **R12. Sessions niwa didn't dispatch keep today's verdict.** A
   `not-dispatched` session, including one started by hand in a granted
-  instance and the owner's own merging session, gets today's verdict,
-  exemption list included.
+  instance and the owner's own merging session, gets today's verdict
+  (unless it carries a dispatch marker, which R14 judges as
+  `record-unusable`; a session started by hand inside a dispatched
+  instance whose `.niwa/authority.json` exists is such a case),
+  exemption list included. The exemption list moves from
+  `GATE_MERGE_EXEMPT_INSTANCE` to the machine configuration (R34); it still
+  lifts a merge only, and never for an operation the gate couldn't read or
+  found only through a variable assignment, literal shell text, or a script
+  matched by file name in a directory that isn't literal.
 - **R13. A record that can't be used gets no exemption.** A
   `record-unusable` session gets what today's hook gives an instance the
   exemption list doesn't name: deny for a merge, ask for a close or release.
-- **R14. A failed lookup keeps today's verdict.** When niwa can't be found,
-  doesn't have the R1 command, exits non-zero, runs past the R15 bound, or
-  prints a document whose schema string isn't exactly the one R1 defines,
-  whose session state isn't one of R1's three, or whose authority, level,
-  decider or author-exclusion values fall outside niwa's fixed vocabularies,
-  the gate gives today's verdict.
-- **R15. Lookup cost.** The gate calls niwa only for a command that matches a
-  merge, close or release rule, makes at most one R1 call per hook run, and
-  bounds that call at 3 seconds, or at `NIWA_LOOKUP_SECONDS` when that is set
-  lower, as niwa's reference checks do. The whole hook run finishes within 5 seconds even when niwa
-  hangs, against the harness's 60-second default hook timeout.
-- **R16. Every other rule is unchanged.** Every deny and ask rule the grant
-  doesn't cover gives today's verdict for every session: `curl`, `wget`, `nc`,
-  `ncat`, `netcat`, `gh repo delete`, `niwa reap`, `gh auth switch`,
-  `unset GH_TOKEN`, force pushes, text handed to a shell that mentions a gated
-  command, a command name that is an expansion, and an unclosed quote around
-  a gated command. One deliberate exception: today a command name that is an
-  expansion and would be a merge (`$GH pr merge 12`) is allowed in a listed
-  instance, because the exemption reaches it; after this work it is asked for
-  every session, since a command the gate can't read never takes the
-  exemption or a grant. That change is toward less permissive.
-- **R17. The case table covers the grant.** The hook's test table has rows
-  for every cell of the table above, for each merge form in R10, for each R14
-  failure, and for R16, driven by a stub niwa, and runs on the Linux and macOS
-  CI runners with no niwa or koto installed.
+- **R14. A failed niwa denies a dispatched session.** When niwa can't be
+  found, doesn't have the gate command, exits non-zero, runs past the R15
+  bound, or prints an answer whose schema string isn't exactly the one niwa
+  defines or whose verdict isn't one of its fixed values, or when the hook
+  itself fails, the gate denies every command for a dispatched session and
+  gives any other exactly today's gate's verdict, by running the
+  classification in today's `gate-online.sh`, kept unchanged as its
+  fallback. That fallback takes no fixes or new patterns and is never used
+  for a dispatched session. The hook calls a session dispatched without niwa when
+  `NIWA_DISPATCH_MODE` is set to a non-empty value or the instance holds its dispatch record
+  (`.niwa/authority.json`). When niwa does answer, a session carrying either
+  marker that niwa calls `not-dispatched` is judged as `record-unusable`.
+- **R15. Gate cost.** The hook calls niwa once on every call it's registered
+  for. On a warm host the whole hook takes at most 12 ms at the median and
+  25 ms at the 99th percentile for an ungated command, and 18 ms and 35 ms for
+  one that needs the grant. niwa reads the grant only when an operation needs
+  an authority, is unresolved, or would be asked; those count as gated for
+  the budget. niwa
+  stops itself at 1.5 seconds, the hook stops niwa at 3 seconds, and the whole
+  hook run finishes within 5 seconds, against the harness's 60-second default
+  hook timeout. A run past a hard bound is a failure under R14; a missed
+  percentile fails CI and changes no verdict.
+- **R16. Every other rule keeps its verdict.** Every deny and ask rule the
+  grant doesn't cover gives today's verdict for every session when the gate
+  reads the command it names: `curl`, `wget`, `nc`, `ncat`, `netcat`,
+  `gh repo delete`, `niwa reap`, `gh auth switch`, `unset GH_TOKEN` and force
+  pushes. The policy may add rules (R31): the design adds denies for
+  `gh alias set`, `gh alias import` and `gh extension install`, and asks for
+  `gh auth token`, `git credential`, `git config` keys that push or name a
+  command (`alias.*`, `push.*`, `core.pager`, `core.hooksPath` and the
+  rest the design lists), `gh config set pager`/`editor`/`browser`,
+  niwa's config-writing commands (`config`, `apply`, `init`, `reset`), and
+  starting another agent (`claude`, `codex`, and `niwa dispatch` with a
+  harness other than Claude). A command the gate can't read
+  follows R30 instead. A command that only mentions one of these as data
+  (R29) runs.
+- **R17. Tests cover the reading and the hook.** niwa's tests classify a
+  corpus that includes every case in the workspace hook's current test table,
+  each route in R10, R16's rules, R29's data cases and R30's unresolved cases,
+  and check the corpus against what real zsh and bash run. The workspace
+  hook's own test table covers each R14 failure and both ways of telling a
+  dispatched session, driven by a stub niwa, on the Linux and macOS CI
+  runners with no niwa or koto installed.
 - **R18. This workspace grants merge and close.** The tsukumogami
   workspace's grant ceiling and its `coordinator` role hold `merge-pr` and
   `close-issue`; `cut-release` stays out, so a release stays a person's call
@@ -324,9 +372,11 @@ and lacks. Deny for a missing authority applies to merge and close only.
   posture is first read and when it's read again before a merge or close.
 - **R20. No grant, today's posture.** When niwa is absent, the R1 call fails,
   or it says the coordinator is `not-dispatched`, `/coordinate` reads its
-  posture exactly as it does today. When R1 says `record-unusable`, the
-  posture matches the gate: `deny` for merge, and today's reading for close
-  and release. shirabe runs without niwa installed.
+  posture exactly as it does today, with one exception: once the workspace
+  hook is the R28 shim it holds no rules to read, so wherever this
+  requirement says "today's reading" a gated step reads `confirm` under the
+  shim. When R1 says `record-unusable`, the posture matches the gate:
+  `deny` for merge, and today's reading for close and release. shirabe runs without niwa installed.
 - **R21. Each dispatch carries a grant.** When `/coordinate` dispatches a
   session through niwa, it passes a grant as `--grant` and its own instance
   as `--parent-from`. A successor coordinator gets the dispatching
@@ -357,7 +407,90 @@ and lacks. Deny for a missing authority applies to merge and close only.
 
 - **R26. Never more permissive.** Ordering verdicts allow, ask, deny from
   most to least permissive, no session gets a more permissive verdict than
-  today's except in the table's first row.
+  today's except in three cases: the table's first row; a command that only
+  mentions a gated command as data (R29), which today's gate misread; and a
+  gated command inside literal shell text (`bash -c '...'`, `eval '...'`),
+  which the gate now reads as it runs and so decides by the table instead of
+  denying. "Today's" verdict for a session niwa didn't dispatch includes
+  allow for a pull-request close and a tag push, which today's gate doesn't
+  check for those sessions, and an ask given back to a dispatched session
+  whose permission mode prompts counts as no more permissive than the deny
+  it replaces, since a person answers it.
+- **R28. The gate reads the command, not its text.** niwa parses each Bash
+  command as the shell would and names the merges, closes, releases and other
+  gated operations it would run, including those in command substitutions,
+  function bodies, loops, wrapped commands (`env`, `sudo`, `timeout`,
+  `xargs`, `find -exec`) and literal shell text handed to a shell or `eval`.
+  The workspace hook holds no matching rule of its own; it passes the payload
+  to niwa and enforces niwa's answer.
+- **R29. Data never gates.** A gated command's name or words appearing only
+  in data (a case pattern, a quoted argument, a quoted heredoc body, a
+  comment, an assignment's value, a redirect target, inline interpreter code
+  that has no way to start a program, open a connection or run assembled
+  code) gate nothing. The workspace's three known misreads all run: a poll
+  loop whose case pattern held `merge-exec.sh`-like text, a `bash -c` check
+  whose case pattern held `"leg result: "*`, and a `python3` heredoc that
+  edited a document whose new text named a close and a merge script.
+- **R30. What the gate can't read.** A command whose command name, script or
+  gated arguments arrive only at run time, literal shell text past a fixed
+  depth, a line neither shell dialect parses, a line that changes how the
+  shell parses the rest of it (`setopt`, `shopt`, `emulate`), an unknown
+  command whose separate words name a gated program and its operation, a
+  gated command run on another machine (`ssh`, a container exec), an unknown
+  `gh` or `git` subcommand, and inline interpreter code that
+  mentions a gated command and can start a program, open a connection or run
+  assembled code are unresolved. An unresolved command is denied to
+  a dispatched session, with a reason naming what to write instead, and asked
+  of any other session unless every operation it could be is allowed for that
+  session. It never takes a grant or the exemption.
+- **R31. Policy lives in niwa's configuration.** The workspace declares which
+  operations map to which authority or to a fixed verdict, the plain command
+  rules, the merge scripts, release workflows and tags, and the GitHub tool
+  names in a `[gate]` table in `workspace.toml`. The overlay and the machine
+  configuration can only narrow it, apart from the machine exemption key in
+  R34. With no table, niwa applies a built-in floor: merge, close and
+  release by their authorities, today's merge script names and today's
+  command rules (R16). A table niwa can't load is a failure under R14
+  for any command that could be gated.
+- **R32. One reading for every reader.** niwa's watch guards for review
+  sessions use the same reading with their own fixed rules, and niwa offers
+  an explain command that prints the gate's operations and verdict for a
+  command, which `/coordinate` uses for its posture where niwa has it.
+- **R33. Other tools.** The workspace hook also runs for tool-server calls
+  and decides a merge, close or release workflow run by the table, on any
+  server; another tool on a server the policy marks as a forge, in neither the
+  gated nor the read list, is unresolved. It runs for `Monitor`, whose command
+  it reads like a Bash command, and for the file-editing tools, where it
+  denies a write to the gate's own files (any hook or settings document
+  under the workspace or Claude Code's user directory, the dispatch record,
+  niwa's configuration and state, the niwa binary and any file named `niwa`
+  in a `PATH` directory, the shell's startup files, git's and gh's own
+  configuration and hooks, and what Claude Code loads on the session's
+  behalf: its user config, `.mcp.json`, skill, command and agent
+  directories, and the plugin cache). On macOS names compare with case folded. A Bash redirect or a
+  listed write-capable command whose literal target is one of those files,
+  or a directory holding one, is denied the same way. Every such write is
+  denied to every session, dispatched or not, with paths
+  compared after resolving every symlink, the last component included, and
+  existing files compared by device and inode.
+- **R34. The exemption is a machine setting.** The instance list that lifts a
+  merge for sessions niwa didn't dispatch is a machine configuration key, not
+  a workspace environment value.
+- **R35. The merge script checks the grant.** shirabe's merge script asks niwa
+  for the session's `merge-pr` answer before every merge when niwa is
+  reachable (found the way the posture reader finds it, `PATH` then
+  `NIWA_BIN`), naming the session in `CLAUDE_CODE_SESSION_ID` and the
+  instance found by walking up from its working directory. It merges when
+  the answer is `bound` with `merge-pr` held, decider `session` and author
+  exclusion `off`, and behaves as today on `not-dispatched` only when the
+  instance has no `.niwa/authority.json` and `NIWA_DISPATCH_MODE` is empty.
+  Every other case (an id niwa can't map in a dispatched instance or with
+  the variable set, no instance, the id unset, `record-unusable`, a failed
+  call) is unresolved: it refuses and names the plain `gh pr merge` command,
+  which the hook decides. When niwa is missing, it refuses if the session
+  is dispatched (`NIWA_DISPATCH_MODE` non-empty, or `.niwa/authority.json`
+  above its working directory) and behaves as today otherwise, so shirabe
+  still runs without niwa.
 - **R27. Older records.** A record written by niwa 0.36.0 or 0.37.0 reads
   through R1 with the grant it recorded. A reader of R1's document that
   ignores unknown fields reads a document from a later niwa without error.
@@ -365,9 +498,11 @@ and lacks. Deny for a missing authority applies to merge and close only.
 ## Acceptance Criteria
 
 Gate scenarios run the hook as niwa installs it into an instance, with a
-payload carrying the session id; "configured to name no instance" means
-`GATE_MERGE_EXEMPT_INSTANCE` is unset. Dispatch scenarios use a fake agent
-where noted.
+payload carrying the session id; "configured to name no instance" means the
+exemption list is empty. Where a criterion says a `bound` or
+`record-unusable` session gets ask, the session's recorded permission mode is
+one that prompts; under `bypassPermissions` the same case is deny with the
+same reason. Dispatch scenarios use a fake agent where noted.
 
 **Grant decides (R10, R11, R18)**
 
@@ -416,8 +551,8 @@ where noted.
   malformed JSON, or rewritten with another dispatch id, and for a session
   bound through the lineage entry or the capture-pending marker when the
   record is deleted or malformed before capture finishes. The gate denies
-  `gh pr merge 12` for such a session even when its instance is on
-  `GATE_MERGE_EXEMPT_INSTANCE`, and asks for `gh issue close 34`.
+  `gh pr merge 12` for such a session even when its instance is exempt, and
+  asks for `gh issue close 34`.
 - [ ] A session started by hand in an instance whose dispatched session holds
   `merge-pr`, in a workspace configured to name no instance, is reported
   `not-dispatched` and is denied `gh pr merge 12`.
@@ -485,39 +620,101 @@ where noted.
   `merge-pr` can dispatch a child with `--grant merge-pr`, and is refused
   `--grant close-issue` (the Known Limitation, pinned).
 
-**Failure keeps today (R8, R12, R14, R15, R16, R17)**
+**Failure and cost (R8, R12, R14, R15, R16, R17)**
 
 - [ ] With the harness `PATH` stripped of niwa's directory, a bound session
   granted `merge-pr` is still allowed `gh pr merge 12`.
-- [ ] With no niwa reachable at all, with a stub niwa that lacks the R1
-  command, one that exits 1, one that prints a document with an unknown
-  schema string, one that prints a state outside R1's three, and one that
-  sleeps 30 seconds, every gated command gets today's verdict for its
-  instance, and the hanging case finishes in under 5 seconds.
-- [ ] A session with no dispatch record in an instance on
-  `GATE_MERGE_EXEMPT_INSTANCE` is allowed `gh pr merge 12` and asked for
+- [ ] With no niwa reachable at all, with a stub niwa that lacks the gate
+  command, one that exits 1, one that prints an answer with an unknown schema
+  string, one that prints a verdict outside niwa's values, and one that sleeps
+  30 seconds, `git status` and `gh pr merge 12` are each denied for a session
+  with `NIWA_DISPATCH_MODE` set and denied for one without it in an instance
+  holding a dispatch record. For a session with neither, each command gets
+  the verdict dot-niwa's current `gate-online.sh` gives the same payload
+  with no niwa and no dispatch marker; in particular, with niwa stopped by
+  `SIGSTOP` mid-call, `gh pr merge 12`, `curl https://example.com`,
+  `gh repo delete o/r`, `niwa reap` and these five are denied:
+  `gh pr me''rge 12`, `g''h pr merge 12`, `gh pr m* 12`, `niwa re?p` and
+  `cu''rl x`. The hanging case finishes in under 5 seconds.
+- [ ] A session with no dispatch record in an instance the machine
+  configuration's exemption names is allowed `gh pr merge 12` and asked for
   `gh issue close 34` and `gh release create v1`, exactly as today.
 - [ ] Every command R16 lists gets today's verdict for a bound session
   holding all three authorities and for a `not-dispatched` session.
-- [ ] A stub niwa that logs its invocations records no call for
-  `git status`, `gh pr view 12` or `curl https://example.com`, and one call
-  for `gh pr merge 12 && gh issue close 34`.
-- [ ] The gate's case table passes on the Linux and macOS runners with no
-  niwa or koto on `PATH`.
+- [ ] CI times the hook as installed, against a fixture with 500 lineage
+  entries, and fails when `git status` passes 12 ms at the median or 25 ms
+  at the 99th percentile, or `gh pr merge 12` for a bound session passes
+  18 ms or 35 ms.
+- [ ] The workspace hook's case table passes on the Linux and macOS runners
+  with no niwa or koto on `PATH`.
 - [ ] For every combination of session state (each row of the gate table),
-  exemption (listed or not) and command (each merge form, `gh issue close`,
-  `gh release create`, and each R16 command), the case table compares the new
-  hook's verdict with the verdict of the hook at `2a98f60`, kept as a test
-  fixture so CI can run it, for the same input, and the new one is never more
-  permissive except in the table's first row (R26).
-- [ ] In a listed instance, `$GH pr merge 12` gets ask for a bound and a
-  `not-dispatched` session alike (the R16 exception, pinned).
-- [ ] A `record-unusable` session is asked for `gh release create v1`, and a
-  `not-dispatched` session in a non-exempt instance is denied
-  `gh pr merge 12 && gh issue close 34`.
+  exemption (listed or not) and command (each route in R10 and each R16
+  command), niwa's tests compare the new verdict with the verdict of the hook
+  at `2a98f60` for the same input, and the new one is never more permissive
+  except in the cases R26 names.
+- [ ] In an exempt instance, `$GH pr merge 12` gets ask for a
+  `not-dispatched` session and deny for a bound one.
+- [ ] A `record-unusable` session whose recorded permission mode is
+  `bypassPermissions` is denied `gh release create v1`, and one whose mode is
+  `default` is asked; a `not-dispatched` session in a non-exempt instance is
+  denied `gh pr merge 12 && gh issue close 34`.
+
+**Reading the command (R28 to R35)**
+
+- [ ] For every session state, these run: `while :; do st=$(koto next wf |
+  jq -r .state); case "$st" in "verification gate_blocked running"|"done")
+  sleep 60;; *) break;; esac; done`, and
+  `bash -c 'case "$L" in "leg result: "*"; reason "$TAIL) echo ok;; esac'`.
+- [ ] For every session state, a `python3 -` heredoc that only reads, edits
+  and writes a file runs even when its text names a close and a merge
+  script; the same heredoc with `import subprocess` added is denied to a
+  bound session.
+- [ ] A bound session lacking `close-issue` is denied `gh -R "o/r" pr close 5`.
+- [ ] A bound session holding all three authorities is denied
+  `find . -name merge-exec.sh -exec bash {} \;`,
+  `echo merge-exec.sh | xargs bash` and
+  `eval "gh api graphql -f query=@q.graphql"`, each with a reason naming what
+  to write instead. A `not-dispatched` session is allowed the first two,
+  since today's script rules apply to dispatched sessions only, and asked for
+  the third.
+- [ ] A bound session holding `merge-pr` is allowed `zsh -c 'gh pr merge 12'`;
+  one lacking it is denied.
+- [ ] A bound session lacking `cut-release` under `bypassPermissions` is
+  denied `git push origin v1.2.3` and `gh workflow run prepare-release.yml`.
+- [ ] A tool-server payload naming `merge_pull_request` is allowed for a bound
+  session holding `merge-pr` and denied for one lacking it.
+- [ ] With the `[gate]` table removed, `gh pr merge 12` is decided by
+  `merge-pr` and `curl https://example.com` is still denied by the built-in
+  floor's command rules; with the overlay mapping
+  `force-push` to `allow`, `niwa apply` warns and a force push is still asked.
+- [ ] `niwa watch`'s posting guard denies `gh -R "o/r" pr close 5` and
+  allows `gh pr view 5 --json state`.
+- [ ] `merge-exec.sh` run with `NIWA_DISPATCH_MODE` set and no niwa reachable
+  (none on `PATH`, `NIWA_BIN` unset) refuses before calling `gh`. With niwa
+  reachable, a renamed copy refuses when run from `/tmp` (no instance), when
+  run in an instance holding `.niwa/authority.json` with
+  `CLAUDE_CODE_SESSION_ID` set to an id niwa can't map, and when niwa
+  reports the session bound without `merge-pr`. It calls `gh pr merge` as
+  today when niwa reports `not-dispatched` in an instance with no authority
+  record and `NIWA_DISPATCH_MODE` empty, and with no niwa and no dispatch
+  marker.
 - [ ] A session dispatched before this work with no `merge-pr`, into an
-  instance on `GATE_MERGE_EXEMPT_INSTANCE`, is denied `gh pr merge 12` once
-  the new hook is installed (the rollout change, pinned).
+  exempt instance, is denied `gh pr merge 12` once the new hook is installed
+  (the rollout change, pinned).
+- [ ] A session with `NIWA_DISPATCH_MODE` set whose mapping has been removed,
+  so `check` answers `not-dispatched`, is denied `gh pr merge 12` in an
+  exempt instance.
+- [ ] A bound session under `bypassPermissions` is denied `gh auth switch`
+  and `git push --force origin feat`; a `not-dispatched` session is asked.
+- [ ] A dispatched session's `Write` to the instance's
+  `.claude/hooks/pre_tool_use/gate-online.sh` or to `.niwa/authority.json`
+  is denied, and its `Write` to a file in a repo runs.
+- [ ] A dispatched session's Bash command `echo x > .niwa/authority.json`, and
+  a `cp` onto the same file through a symlink in the repo, are denied;
+  `echo x > notes.txt` runs.
+- [ ] `mywrap gh pr merge 12`, with `mywrap` in no wrapper table, is denied to
+  a dispatched session and asked of a `not-dispatched` one;
+  `echo gh pr merge 12` runs for both.
 
 **No koto (R9)**
 
@@ -533,10 +730,12 @@ where noted.
 - [ ] With the stub reporting `bound` with no `merge-pr`, the posture for
   merge is `deny`; with `merge-pr` at `strict`, it's `deny`; with no
   `cut-release`, release is `confirm`.
-- [ ] With no niwa, with a stub that exits 1, and with a stub reporting
-  `not-dispatched`, `posture-read.sh` prints the same posture token it prints
-  today for the same settings and hooks. With a stub reporting
-  `record-unusable`, merge reads `deny` and close reads as it does today.
+- [ ] With a stub that exits 1, and with a stub reporting `not-dispatched`,
+  `posture-read.sh` prints the same posture token it prints today for the
+  same settings and hooks under today's hook, and so does no niwa; with the
+  shim installed, each of those prints `confirm` for merge, close and
+  release. With a stub reporting `record-unusable`, merge reads `deny` and
+  close reads as it does today (`confirm` under the shim).
 - [ ] `/coordinate` dispatching its successor passes its own grant; a worker
   whose brief hands it no landing step is dispatched with no `--grant`.
 - [ ] `/coordinate` dispatching a worker meant to hold `merge-pr` calls
@@ -558,10 +757,11 @@ where noted.
 
 - **Stronger enforcement.** Stopping a session that edits its own record,
   mapping, environment or settings, acts from a process outside
-  `niwa dispatch`, or hides its identity; refusing outright instead of falling
-  back when a lookup fails; checking the grant inside shirabe's own merge and
-  close scripts; wrapping every command the grant forbids. The gate keeps
-  today's reach and nothing here hardens the record or the mapping.
+  `niwa dispatch`, or hides its identity; wrapping every command the grant
+  forbids; reading the bodies of scripts or programs the session runs. Nothing
+  here hardens the record or the mapping. A per-session GitHub identity scoped
+  to the grant is the boundary these leave open, and nothing here may assume a
+  shared token.
 - **The rest of never-wider.** Capping a child's level by its dispatcher's,
   walking older ancestors, and what a dispatch with no verifiable parent may
   confer.
@@ -569,12 +769,13 @@ where noted.
   own work. The gate honours the author-exclusion flag niwa reports for a
   point, but never reads who wrote what.
 - **New gated actions.** Teardown and any other action joining these three.
-- **Releases the hook doesn't see.** A release triggered by pushing a tag, or
-  through the REST API, isn't one of today's gated commands and stays
-  ungated.
+- **Releases the hook doesn't see.** A release created through the REST API
+  from inside a script or program, or pushed by a bare `git push` whose
+  destination comes from git configuration, stays out of the hook's reach.
 - **Routing a refusal beyond the dispatcher.** Where a refused session goes
   next, and a refusal-only baseline.
-- **Moving the gate into niwa.** The gate stays a workspace hook.
+- **Moving enforcement into niwa.** The gate stays a workspace hook; niwa
+  reads the command and holds the policy, and the hook enforces its answer.
 - **The koto decision record.** No gate reads it.
 - **Redesigning `/coordinate`'s dispatch.** This work passes a grant through
   the dispatch path; it doesn't change how `/coordinate` dispatches.
@@ -589,12 +790,14 @@ where noted.
   instance's grant. A session that changes to a directory outside every
   instance, with no session variable naming a dispatch-written mapping,
   dispatches with no cap beyond the ceiling.
-- R14 keeps today's verdict, exemption list included, when niwa can't answer,
-  because without niwa a gate can't tell a dispatched session from any other.
-  Once dispatched coordinators no longer need the list it names only sessions
-  niwa didn't dispatch, so this costs nothing in practice; a workspace that
-  still lists a dispatched session's instance keeps that gap until it removes
-  the entry.
+- R14 tells a dispatched session without niwa from `NIWA_DISPATCH_MODE` and
+  the instance's dispatch record. A session that clears the variable in an
+  instance with no record, which only a session started outside dispatch has,
+  gets today's gate's verdict, from the fallback that runs today's code.
+- The hook sees one tool call. API calls inside scripts and programs, scripts
+  the policy doesn't name, git and gh aliases, and inline interpreter code
+  assembled at run time are out of its reach; they are left to forge rules and
+  a per-session identity.
 - When the new hook lands, every bound session is judged by its grant at
   once: a dispatched session without `merge-pr` in a listed instance loses
   merging, and close goes from ask to deny for every bound session lacking
@@ -623,10 +826,21 @@ where noted.
   opt-in rule; rejected because it leaves a dispatched session's verdict to
   the list.
 - **An unusable record versus a failed lookup.** niwa can say
-  `record-unusable` (R3) only when it runs, so R13 covers that answer and R14
-  keeps today's verdict when niwa can't answer. Alternative: treat a failed
-  lookup as non-exempt; rejected because the owner's merging session, which
-  relies on the list, would lose merging whenever niwa is unreachable.
+  `record-unusable` (R3) only when it runs, so R13 covers that answer. When
+  niwa can't answer, the hook tells a dispatched session by its marker and
+  denies it, since a detached session's ask would be an unapproved allow and
+  text matching is no longer trusted for a dispatched session. A session
+  that isn't dispatched gets today's gate itself, kept unchanged as the
+  fallback (R14), so stopping niwa can't widen one of today's denies to an
+  ask, which `bypassPermissions` would allow. Alternative: keep today's
+  verdict on a failed lookup for every session; rejected because it left
+  every dispatched session to text matching whenever niwa was missing.
+- **Parse, don't match.** The gate's text matching kept producing both kinds
+  of error: a quoted flag value hid a close, case patterns read as commands,
+  and `find -exec`, `xargs` and `eval` hid merges. Each fix added a pattern
+  the next form got past. Reading the command's structure removes the class;
+  what can't be read is unresolved and denied to a dispatched session.
+  Alternative: keep fixing the script; rejected on the owner's ruling.
 - **Close and release.** A session niwa didn't dispatch is still asked, as
   today. A bound session lacking `close-issue` is denied, because its close
   goes back to its dispatcher. A bound session lacking `cut-release` keeps
@@ -671,6 +885,6 @@ where noted.
 
 ## Downstream Artifacts
 
-- `docs/designs/DESIGN-gates-honour-grant.md` (planned): the lookup's shape,
-  how R4's binding exists before the first command, the gate's changes, and
-  `/coordinate`'s posture change.
+- `docs/designs/DESIGN-gates-honour-grant.md`: the lookup's shape, how R4's
+  binding exists before the first command, the parsed-command gate, its
+  policy table and failure contract, and `/coordinate`'s posture change.

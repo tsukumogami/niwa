@@ -63,7 +63,7 @@ func TestRecordDispatchUnknownWordWithholds(t *testing.T) {
 			t.Errorf("refusal %q does not name %q", err.Error(), want)
 		}
 	}
-	check := CheckBound(BindingMapping, r, nil, nil)
+	check := CheckBound(BindingMapping, r, nil, LaunchPermission{}, nil)
 	if check.Dispatch != "witheld" {
 		t.Errorf("check reports dispatch %q, want the stored word", check.Dispatch)
 	}

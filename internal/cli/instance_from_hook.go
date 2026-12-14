@@ -554,7 +554,7 @@ func buildSessionStartInjectionWithWarning(instancePath, warning string, keys []
 
 // ephemeralMCPNotice is the paragraph telling an ephemeral session which MCP
 // servers it did not load and how to get them. names is the instance's
-// recorded approval list; only names matching mcpServerNamePattern are
+// recorded approval list; only names matching authority.MCPServerNamePattern are
 // printed, in backticks, and the rest are counted, so a hand-edited state
 // file can't put arbitrary text into the agent's context. Everything else is
 // fixed text. It returns "" for an empty list.
