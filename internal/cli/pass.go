@@ -94,6 +94,15 @@ type passResult struct {
 	// SettingsInvalid is true when the workspace's removal settings are
 	// invalid: the pass printed its removed-nothing line and judged no unit.
 	SettingsInvalid bool
+	// Over is what the over question did for each stopped unit, in the
+	// order the pass took them. Only an acting pass with [session.over]
+	// configured asks.
+	Over []unitOver
+	// Outcomes is what the pass did with each unit it took or meant to take,
+	// in order: reaped on its mark, on its deleted session or by the age
+	// backstop, kept, or not reached. Each stopped unit the over question
+	// covered carries that result too, merged in by instance.
+	Outcomes []unitOutcome
 }
 
 // runPass is the one pass every removal niwa makes on its own runs through.
@@ -205,7 +214,52 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		}
 		a.setup(ctx, instances)
 	}
-	rand.Shuffle(len(targets), func(i, j int) { targets[i], targets[j] = targets[j], targets[i] })
+
+	// The stopped units of an acting pass: the over question, when the
+	// workspace configures [session.over], asks every one with no valid
+	// mark, at every pass, before the units are judged; it removes nothing.
+	// Then every stopped unit whose mark counts is a reap candidate, judged
+	// with the units whose sessions are gone.
+	if !verdictOnly {
+		stopped, err := selectStoppedUnits(workspaceRoot, jobsDir)
+		if err != nil {
+			return res, err
+		}
+		ledger := removal.NewLedgerStore(userHomeDir(), workspaceRoot)
+		// The units a pass reached longest ago go first, so a unit the
+		// deadline cuts off is first in line at the next pass.
+		orderByReached(ledger, stopped, func(u stoppedUnit) string { return u.InstancePath })
+		if len(stopped) > 0 {
+			// Every stopped unit is read for its mark and recorded, asked or
+			// not: with no [session.over] command its answer is recorded as
+			// no command.
+			instances := make([]string, 0, len(stopped))
+			for _, u := range stopped {
+				instances = append(instances, u.InstancePath)
+			}
+			a.setup(ctx, instances)
+			var seam *overSeam
+			if cfg != nil && cfg.Session.Over.Configured() {
+				seam = newOverSeam(workspaceRoot, cfg.Session.Over, ledger, a.env)
+				seam.deadline, _ = ctx.Deadline()
+			}
+			res.Over = a.askStoppedUnits(seam, stopped)
+		}
+		for _, u := range stopped {
+			if !markLooksValid(ledger, u.InstancePath, time.Now()) {
+				continue
+			}
+			targets = append(targets, passUnit{reapTarget: reapTarget{
+				SessionID:    u.SessionID,
+				InstancePath: u.InstancePath,
+				Agent:        u.Mapping.Agent,
+				Mapping:      u.Mapping,
+			}})
+		}
+		orderByReached(ledger, targets, func(t passUnit) string { return t.InstancePath })
+	} else {
+		rand.Shuffle(len(targets), func(i, j int) { targets[i], targets[j] = targets[j], targets[i] })
+	}
 
 	// The pass's deadline bounds the commands it runs too: neither the gate
 	// nor the on-reap command gets more time than the pass has left. A
@@ -229,10 +283,13 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 	for i, t := range targets {
 		if ctx.Err() != nil {
 			res.Unreached = len(targets) - i
-			if verdictOnly {
-				for _, left := range targets[i:] {
-					res.Verdicts = append(res.Verdicts, unitVerdict{Name: reapTargetName(left.reapTarget)})
+			for _, left := range targets[i:] {
+				name := reapTargetName(left.reapTarget)
+				if verdictOnly {
+					res.Verdicts = append(res.Verdicts, unitVerdict{Name: name})
 				}
+				res.Outcomes = append(res.Outcomes, unitOutcome{Name: name, InstancePath: left.InstancePath, Kind: outcomeUnreached,
+					Reason: "the pass's time ran out", SessionID: left.SessionID, Reach: reachNone})
 			}
 			break
 		}
@@ -259,7 +316,9 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		//
 		// A verdict-only pass takes the same lock and makes the same re-read
 		// and evaluation, records the verdict, and stops there.
-		reclaimed, kept, judged := a.takeUnit(t, steps)
+		take := a.takeUnit(t, steps)
+		reclaimed, kept, judged := take.reaped, take.kept, take.judged
+		res.Outcomes = append(res.Outcomes, take.outcome)
 		switch {
 		case judged != nil && verdictOnly:
 			res.Verdicts = append(res.Verdicts, *judged)
@@ -283,11 +342,15 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 			reportKeptUnit(reapStderr, k)
 		}
 	}
+	res.Outcomes = mergeOver(res.Outcomes, res.Over)
 	if verdictOnly {
 		// Nothing past the units: the stored mappings, the launch records
 		// and the backstop all act, and this mode acts on nothing.
 		return res, nil
 	}
+	// Each unit still in place gets its record, after its take, so the
+	// rule's re-read never sees one change.
+	a.recordUnits(res.Outcomes)
 
 	// After the mapped units, the deadline decides what starts, not how long
 	// it runs. Every stored mapping is still visited, but its on-reap run gets
@@ -366,8 +429,11 @@ func (a *passActor) backstop(now time.Time, res *passResult) error {
 		b := *a
 		b.ctx = ctx
 		u := passUnit{reapTarget: reapTarget{InstancePath: t.InstancePath}, backstop: true}
-		reclaimed, kept, judged := b.takeUnit(u, steps)
+		take := b.takeUnit(u, steps)
+		b.recordUnit(take.outcome)
 		cancel()
+		reclaimed, kept, judged := take.reaped, take.kept, take.judged
+		res.Outcomes = append(res.Outcomes, take.outcome)
 		if reclaimed {
 			res.Reaped++
 		}

@@ -166,7 +166,9 @@ func Execute() {
 			fmt.Fprintln(os.Stderr, err)
 			die.exit()
 		}
-		fmt.Fprintln(os.Stderr, err)
+		// A refused dispatch's error carries the dispatch line, which
+		// follows the refusal.
+		fmt.Fprint(os.Stderr, errorText(err))
 		os.Exit(1)
 	}
 }

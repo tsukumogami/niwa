@@ -337,7 +337,7 @@ func executeOutcome(err error) (string, int) {
 	if errors.As(err, &xe) {
 		return err.Error() + "\n", xe.code
 	}
-	return err.Error() + "\n", 1
+	return errorText(err), 1
 }
 
 // runRetaskGoldenCase sets up c's fixture, runs it and returns the fixture

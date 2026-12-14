@@ -805,7 +805,8 @@ func observeLiveness(l removal.Liveness) observe.Liveness {
 	switch l {
 	case removal.LivenessGone:
 		return observe.LivenessGone
-	case removal.LivenessLive:
+	case removal.LivenessLive, removal.LivenessStopped:
+		// A stopped session is still listed: to the watcher it is there.
 		return observe.LivenessLive
 	default:
 		return observe.LivenessUnreadable

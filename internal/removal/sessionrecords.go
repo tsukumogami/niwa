@@ -418,6 +418,15 @@ func RecordForInstance(r agentplan.SessionRecords, home string, lookupEnv func(s
 // worth telling a developer about an instance that will be reclaimed without
 // them; it carries the permanent case's explanation otherwise.
 func InstanceHasRecordedSession(home string, lookupEnv func(string) string, grace time.Duration, instancePath string, now time.Time) (reason string, found bool) {
+	return InstanceHasRecordedSessionBesides(home, lookupEnv, grace, instancePath, now, nil)
+}
+
+// InstanceHasRecordedSessionBesides is InstanceHasRecordedSession with the
+// records of the sessions in own left out: a stopped unit's own sessions
+// still have their records, and only another session's record spares it. A
+// record is one of own when its recorded id is, or, with no id recorded,
+// when its handle is the start of one.
+func InstanceHasRecordedSessionBesides(home string, lookupEnv func(string) string, grace time.Duration, instancePath string, now time.Time, own []string) (reason string, found bool) {
 	if instancePath == "" {
 		return "", false
 	}
@@ -437,6 +446,9 @@ func InstanceHasRecordedSession(home string, lookupEnv func(string) string, grac
 		}
 		for _, rec := range records {
 			if !PathWithin(NormalizePath(rec.Cwd), instance) {
+				continue
+			}
+			if len(own) > 0 && jobOfAny(rec.Handle, rec.ID, own) {
 				continue
 			}
 			switch spec.Records.Liveness {
