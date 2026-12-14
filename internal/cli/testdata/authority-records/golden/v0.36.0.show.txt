@@ -11,3 +11,4 @@ parent session id: none
 parent dispatch id: none
 parent session source: unrecorded
 principal: unrecorded
+permission mode: unknown from unrecorded

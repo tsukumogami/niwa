@@ -185,6 +185,12 @@ func deepCopySession(in config.SessionConfig) config.SessionConfig {
 			Disposable:   slices.Clone(in.Removal.Disposable),
 			ProofRemotes: slices.Clone(in.Removal.ProofRemotes),
 		},
+		// Posture and Admission hold only strings and ints, so a value copy is
+		// a full copy. Leaving either out made the resolved config read as
+		// undeclared on `niwa apply` (niwa#426);
+		// TestDeepCopySessionCopiesEveryField catches the next field left out.
+		Posture:                in.Posture,
+		Admission:              in.Admission,
 		DispatchProfiles:       deepCopyDispatchProfiles(in.DispatchProfiles),
 		DefaultDispatchProfile: in.DefaultDispatchProfile,
 	}

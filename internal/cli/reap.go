@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -988,11 +989,18 @@ func reapBackstop(workspaceRoot, jobsDir string, now time.Time) (int, error) {
 	if removalSettingsInvalid(cfgErr) {
 		return 0, nil
 	}
-	a := &passActor{ctx: ctx, root: workspaceRoot, jobsDir: jobsDir, cfg: cfg, cfgErr: cfgErr, lockHolder: "reap"}
+	a := newBackstopActor(ctx, workspaceRoot, jobsDir, now, cfg, cfgErr)
 	defer a.close()
 	var res passResult
 	err := a.backstop(now, &res)
 	return res.Reaped, err
+}
+
+// newBackstopActor is the actor reapBackstop runs with. It carries the
+// pass's clock reading, so the rule's Policy.Now is that reading as it is
+// for the mapped units.
+func newBackstopActor(ctx context.Context, workspaceRoot, jobsDir string, now time.Time, cfg *config.WorkspaceConfig, cfgErr error) *passActor {
+	return &passActor{ctx: ctx, root: workspaceRoot, jobsDir: jobsDir, now: now, cfg: cfg, cfgErr: cfgErr, lockHolder: "reap"}
 }
 
 // reapOpportunistically runs the reaper as a best-effort side effect at the

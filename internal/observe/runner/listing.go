@@ -8,6 +8,7 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 )
 
 // DaemonLog is the runner's daemon log under home. The watcher reads it, and
@@ -34,6 +35,16 @@ type Row struct {
 	State string
 	// WaitingFor names the dialog that stands, while one does.
 	WaitingFor string
+	// Cwd is the session's working directory, kept only when it is an
+	// absolute, clean path of at most maxCwdLen bytes with no control
+	// character; "" otherwise. The watcher names an undispatched session's
+	// transcript from it and labels an alert with it. It never reaches the
+	// record.
+	Cwd string
+	// Name is the session's launch name, at most maxNameLen bytes of valid
+	// UTF-8; "" otherwise. It is session-shaped text, used only for an
+	// alert's label after cleaning, and never reaches the record.
+	Name string
 	// Unusable is true when decode dropped a value of this row: an id or
 	// sessionId that isn't a bare name, an id longer than maxIDLen, or a
 	// status, state or waitingFor that isn't a short word (see wordValue).
@@ -48,6 +59,8 @@ type Row struct {
 const (
 	maxIDLen   = 128
 	maxWordLen = 64
+	maxCwdLen  = 4096
+	maxNameLen = 256
 )
 
 // wordValue reports whether s is a value the watcher keeps from a word field:
@@ -83,9 +96,10 @@ func (l Listing) Matching(sessionID string) []Row {
 // DecodeListing decodes `claude agents --json --all` output through
 // DecodeObjects, so it accepts and refuses exactly the listings niwa's other
 // reader of that output does (destroy's, in package cli). Of each row only
-// id, sessionId, pid, status, state and waitingFor are read, by their exact
-// key; a used field of the wrong type is an error, and a null or absent one is
-// its zero value. Any error is recorded as an unreadable listing, never as an
+// id, sessionId, pid, status, state, waitingFor, cwd and name are read, by
+// their exact key; a classifier field of the wrong type is an error, a cwd or
+// name of the wrong type is dropped, and a null or absent field is its zero
+// value. Any error is recorded as an unreadable listing, never as an
 // empty one.
 //
 // A value of the right type that the watcher won't keep fails only its own
@@ -138,6 +152,22 @@ func decodeRow(o Object) (Row, error) {
 	}
 	if row.PID, err = o.Int("pid"); err != nil {
 		return Row{}, err
+	}
+	// cwd and name are kept or dropped on their own: neither is a classifier
+	// input, so a bad one, of the wrong type included, never fails the
+	// listing or marks the row unusable. It only leaves the alert without a
+	// label.
+	if row.Cwd, err = o.String("cwd"); err != nil {
+		row.Cwd = ""
+	}
+	if row.Name, err = o.String("name"); err != nil {
+		row.Name = ""
+	}
+	if !cleanPath(row.Cwd) {
+		row.Cwd = ""
+	}
+	if len(row.Name) > maxNameLen || !utf8.ValidString(row.Name) {
+		row.Name = ""
 	}
 	if row.ID != "" && (!BareName(row.ID) || len(row.ID) > maxIDLen) {
 		row.ID, row.Unusable = "", true
@@ -215,6 +245,15 @@ func (o Object) Int(name string) (int, error) {
 
 func isNull(v json.RawMessage) bool {
 	return string(bytes.TrimSpace(v)) == "null"
+}
+
+// cleanPath reports whether s is a path the watcher keeps from a row: absolute,
+// clean, at most maxCwdLen bytes and free of control characters.
+func cleanPath(s string) bool {
+	if s == "" || len(s) > maxCwdLen || !filepath.IsAbs(s) || filepath.Clean(s) != s {
+		return false
+	}
+	return !strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f })
 }
 
 // BareName reports whether s can be used as a single path element: non-empty,

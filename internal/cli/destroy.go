@@ -310,7 +310,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 
 	reporter := workspace.NewReporter(cmd.ErrOrStderr())
 	if !destroyKeepSession {
-		removeOwningSessionsListed(ctx, reporter, workspaceRoot, []string{instanceDir}, listSessions)
+		removeOwningSessionsListed(ctx, reporter, workspaceRoot, []string{instanceDir}, listSessions, false)
 	}
 
 	if err := workspace.DestroyInstance(workspaceRoot, instanceDir,
@@ -680,7 +680,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) erro
 
 	reporter := workspace.NewReporter(cmd.ErrOrStderr())
 	if !destroyKeepSession {
-		removeOwningSessionsListed(ctx, reporter, workspaceRoot, instances, listSessions)
+		removeOwningSessionsListed(ctx, reporter, workspaceRoot, instances, listSessions, true)
 	}
 
 	// Only the locked, checked list is removed, and the root stays while

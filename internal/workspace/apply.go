@@ -170,6 +170,13 @@ type Applier struct {
 	// reaches neither consult site.
 	StrictSecrets bool
 
+	// ReviewInstance marks a Create as the provisioning of an instance niwa
+	// watch stages a pull-request review in. The run resolves no workspace env
+	// but config.ReviewInstanceEnvAllowlist, writes no env-output file, and
+	// records the marker in the instance state, so a later apply of the
+	// instance keeps to the same rule (see MaterializeContext.ReviewEnv).
+	ReviewInstance bool
+
 	// MachineConfig is the developer's machine config, the authority
 	// policy's machine layer for the warnings apply prints. nil means the
 	// pipeline loads it itself when it reaches that step; a config that
@@ -515,6 +522,10 @@ type pipelineOpts struct {
 	// clones into, mapped to its job's keepTarget, so RetryRepo can take back
 	// what a failed run put there. nil for every caller but RetryRepo.
 	cloneTargets map[string]bool
+	// reviewEnv is true for an instance niwa watch stages a review in:
+	// Applier.ReviewInstance on create, the state's review marker on apply
+	// and retry. It sets MaterializeContext.ReviewEnv for every resolution.
+	reviewEnv bool
 }
 
 // pipelineResult holds the outputs of the shared pipeline.
@@ -757,6 +768,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		progress:             opts.Progress,
 		withholdTrust:        opts.WithholdTrust,
 		keepGoing:            opts.KeepGoing,
+		reviewEnv:            a.ReviewInstance,
 	})
 	if err != nil {
 		_ = os.RemoveAll(instanceRoot)
@@ -827,6 +839,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		Root:             instanceRoot,
 		Created:          now,
 		LastApplied:      now,
+		ReviewInstance:   a.ReviewInstance,
 		ManagedFiles:     result.managedFiles,
 		Repos:            result.repoStates,
 		Shadows:          result.shadows,
@@ -948,6 +961,7 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 		noWorktreeDelegation: existingState.NoWorktreeDelegation,
 		configSourceURL:      a.ConfigSourceURL,
 		disclosedNotices:     wsDisclosedNotices,
+		reviewEnv:            a.ReviewInstance || existingState.isReviewInstance(),
 	})
 	if err != nil {
 		return err
@@ -1862,8 +1876,10 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// fail-on-shortfall. It runs after, not instead: the strict-when-reachable
 	// error above says which provider was asked and stays the better message
 	// when both would fire.
+	// A review instance gets no workspace env off its allowlist, so a key off
+	// it is absent by design and never counts as a shortfall.
 	if a.StrictSecrets {
-		if err := strictShortfallError(a.Keys); err != nil {
+		if err := strictShortfallError(a.Keys, opts.reviewEnv); err != nil {
 			return nil, err
 		}
 	}
@@ -2209,6 +2225,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		RepoIndex:          marketplaceIndex,
 		WorktreeDelegation: worktreeDelegation,
 		Context:            ctx,
+		ReviewEnv:          opts.reviewEnv,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("installing workspace root settings: %w", err)
@@ -2372,6 +2389,9 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	if err != nil {
 		return nil, err
 	}
+	if opts.reviewEnv {
+		sessionEnv = reviewEnvKeep(sessionEnv)
+	}
 
 	// The declared posture, read once for the apply. Nothing resolves and
 	// nothing defaults: a workspace that declares none produces the zero value,
@@ -2504,6 +2524,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 			SessionEnv:             sessionEnv,
 			SessionEnvSources:      sessionEnvSources,
 			Context:                ctx,
+			ReviewEnv:              opts.reviewEnv,
 		})
 		if err != nil {
 			return nil, err

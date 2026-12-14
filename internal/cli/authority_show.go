@@ -24,6 +24,7 @@ import (
 var (
 	authorityReadRecord         = workspace.ReadAuthorityRecord
 	authorityReadSessionMapping = workspace.ReadSessionMapping
+	authorityReadLaunchRecord   = workspace.ReadLaunchRecordChecked
 	authorityWatchdog           = 2 * time.Second
 )
 
@@ -214,8 +215,10 @@ func selectByInstance(name, cwd string) (dispatchSelection, error) {
 // dispatchAnswer is what show and decide answer from: the record when one
 // exists, else the level a dispatch with no authority flags would resolve to.
 type dispatchAnswer struct {
-	Record      authority.Record
-	Found       bool
+	Record authority.Record
+	Found  bool
+	// Instance is the instance whose record was read, set with Found.
+	Instance    string
 	Level       authority.Level
 	LevelSource authority.Layer
 }
@@ -245,7 +248,7 @@ func readSelectedDispatch(sel dispatchSelectors, warn io.Writer) (dispatchAnswer
 			return dispatchAnswer{}, readError("the selected dispatch's authority record cannot be read")
 		}
 		if found {
-			return dispatchAnswer{Record: rec, Found: true}, nil
+			return dispatchAnswer{Record: rec, Found: true, Instance: s.Instance}, nil
 		}
 	}
 	p, warnings, err := loadAuthorityPolicy(s.PolicyDir)
@@ -355,6 +358,9 @@ func printShow(w io.Writer, ans dispatchAnswer, jsonOut bool) error {
 	if !jsonOut {
 		if ans.Found {
 			fmt.Fprint(w, ans.Record.Text())
+			if ans.Record.NewerVersion == "" {
+				fmt.Fprintln(w, authority.PermissionModeText(showLaunchPermission(ans)))
+			}
 		} else {
 			fmt.Fprint(w, authority.NoRecordText(ans.Level, ans.LevelSource))
 		}
@@ -372,6 +378,18 @@ func printShow(w io.Writer, ans dispatchAnswer, jsonOut bool) error {
 	}
 	fmt.Fprintf(w, "%s\n", b)
 	return nil
+}
+
+// showLaunchPermission reads the permission mode the shown dispatch's worker
+// was launched with. The record comes from an instance, and the launch store
+// from that instance's workspace root; an instance that can't be placed in a
+// workspace gives no mode, which show prints as unknown.
+func showLaunchPermission(ans dispatchAnswer) authority.LaunchPermission {
+	found, ok, err := workspace.FindInstance(ans.Instance)
+	if err != nil || !ok {
+		return authority.LaunchPermission{}
+	}
+	return launchPermission(found.WorkspaceRoot, ans.Record.DispatchID)
 }
 
 // newAuthorityDecideCmd builds `niwa authority decide <point>`.

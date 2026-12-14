@@ -41,6 +41,11 @@ const (
 	// BindingMapping is the session mapping dispatch writes once it has
 	// captured the worker's session id.
 	BindingMapping Binding = "mapping"
+	// BindingResumed is the agent's own record of a resumed session: the
+	// session runs under a new id, and the one record naming it as its
+	// resume id names the dispatched session, whose mapping names this
+	// instance.
+	BindingResumed Binding = "resumed"
 )
 
 // The reason codes for a state other than bound. They are machine-stable: a
@@ -183,11 +188,21 @@ type CheckDoc struct {
 	// MCPServers and MCPServersSource are a bound session's tool servers,
 	// as its record reads them; MCPServers is left out for a record that
 	// caps none (source unrecorded).
-	MCPServers       *[]string    `json:"mcp_servers,omitempty"`
-	MCPServersSource string       `json:"mcp_servers_source,omitempty"`
-	Points           []CheckPoint `json:"points,omitempty"`
+	MCPServers       *[]string `json:"mcp_servers,omitempty"`
+	MCPServersSource string    `json:"mcp_servers_source,omitempty"`
+	// PermissionMode and PermissionModeSource are the permission mode a
+	// bound session's worker was launched with, as its launch record reads
+	// (see LaunchPermission). It is a launch fact, never a grant: it says
+	// how the agent asks before running a tool, not what the session may
+	// settle. PermissionMode is left out when no launch record was read.
+	PermissionMode       string       `json:"permission_mode,omitempty"`
+	PermissionModeSource string       `json:"permission_mode_source,omitempty"`
+	Points               []CheckPoint `json:"points,omitempty"`
 
 	mcpText string
+	// dispatchLine is the bound record's dispatch line as show prints it
+	// (Record.DispatchLine). Only CheckBound sets it.
+	dispatchLine string
 
 	// grant is the bound grant as typed entries, which Text renders through
 	// GrantListText so the plain line reads like show's. Only CheckBound sets
@@ -215,26 +230,78 @@ func CheckRecordUnusable(dispatchID, reason string, points []string) CheckDoc {
 	return d
 }
 
+// Where a bound session's permission mode was read from.
+const (
+	// PermissionSourceLaunchRecord: the dispatch's launch record, which
+	// holds the mode the worker was last launched with.
+	PermissionSourceLaunchRecord = "launch-record"
+	// PermissionSourceUnrecorded: no launch record for the dispatch could be
+	// read, so the mode isn't known. Read it as unknown, never as the
+	// agent's default mode.
+	PermissionSourceUnrecorded = "unrecorded"
+)
+
+// PermissionModeNone is the permission mode reported for a launch that passed
+// no mode, so the agent's own settings decide it.
+const PermissionModeNone = "none"
+
+// LaunchPermission is the permission mode a dispatch's launch record holds,
+// as CheckDoc reports it. Found says a launch record for the dispatch was
+// read; Mode is the recorded mode, "" when the launch passed none.
+type LaunchPermission struct {
+	Found bool
+	Mode  string
+}
+
+// fields returns the mode and source CheckDoc carries for p.
+func (p LaunchPermission) fields() (mode, source string) {
+	if !p.Found {
+		return "", PermissionSourceUnrecorded
+	}
+	if p.Mode == "" {
+		return PermissionModeNone, PermissionSourceLaunchRecord
+	}
+	return p.Mode, PermissionSourceLaunchRecord
+}
+
+// PermissionModeLine is the plain line check and show print for a bound
+// session's permission mode.
+func PermissionModeLine(mode, source string) string {
+	if source == PermissionSourceUnrecorded || mode == "" {
+		return "permission mode: unknown from " + PermissionSourceUnrecorded
+	}
+	return "permission mode: " + mode + " from " + source
+}
+
+// PermissionModeText is PermissionModeLine for a LaunchPermission.
+func PermissionModeText(p LaunchPermission) string {
+	return PermissionModeLine(p.fields())
+}
+
 // CheckBound is the answer for a session bound through binding to rec's
 // dispatch, with one entry per point in the order given. A record stored in
 // a later schema version reads as it always does: no grant, level strict.
-func CheckBound(binding Binding, rec Record, parent *CheckParent, points []string) CheckDoc {
+func CheckBound(binding Binding, rec Record, parent *CheckParent, perm LaunchPermission, points []string) CheckDoc {
+	mode, modeSource := perm.fields()
 	d := CheckDoc{
-		Schema:             CheckSchemaV1,
-		State:              StateBound,
-		Binding:            binding,
-		DispatchID:         rec.DispatchID,
-		Parent:             parent,
-		Grant:              []grantDoc{},
-		Level:              rec.Level.String(),
-		LevelSource:        string(rec.LevelSource),
-		GrantCeilingSource: string(rec.GrantCeilingSource),
-		Dispatch:           DispatchWord(rec.MayDispatch),
-		DispatchSource:     string(rec.DispatchSource),
-		MCPServersSource:   string(rec.MCPServersSource),
-		Points:             []CheckPoint{},
-		grant:              rec.Grant,
-		mcpText:            MCPServersText(rec),
+		PermissionMode:       mode,
+		PermissionModeSource: modeSource,
+		Schema:               CheckSchemaV1,
+		State:                StateBound,
+		Binding:              binding,
+		DispatchID:           rec.DispatchID,
+		Parent:               parent,
+		Grant:                []grantDoc{},
+		Level:                rec.Level.String(),
+		LevelSource:          string(rec.LevelSource),
+		GrantCeilingSource:   string(rec.GrantCeilingSource),
+		Dispatch:             rec.DispatchText(),
+		DispatchSource:       string(rec.DispatchSource),
+		MCPServersSource:     string(rec.MCPServersSource),
+		Points:               []CheckPoint{},
+		grant:                rec.Grant,
+		mcpText:              MCPServersText(rec),
+		dispatchLine:         rec.DispatchLine(),
 	}
 	if !rec.HoldsAllMCPServers() {
 		servers := append([]string{}, rec.MCPServers...)
@@ -287,8 +354,9 @@ func (d CheckDoc) Text() string {
 		fmt.Fprintf(&b, "session: bound to dispatch %s (%s)\n", d.DispatchID, d.Binding)
 		fmt.Fprintf(&b, "grant: %s\n", GrantListText(d.grant))
 		fmt.Fprintf(&b, "level: %s from %s\n", d.Level, d.LevelSource)
-		fmt.Fprintf(&b, "dispatch: %s from %s\n", d.Dispatch, d.DispatchSource)
+		fmt.Fprintf(&b, "dispatch: %s\n", d.dispatchLine)
 		fmt.Fprintf(&b, "tool servers: %s from %s\n", d.mcpText, d.MCPServersSource)
+		fmt.Fprintf(&b, "%s\n", PermissionModeLine(d.PermissionMode, d.PermissionModeSource))
 		if s := d.Parent.dispatcherText(); s != "" {
 			fmt.Fprintf(&b, "dispatcher: %s\n", s)
 		}
@@ -342,6 +410,16 @@ type DispatcherCap struct {
 	// such record is not refused; its child gets no dispatching.
 	WithheldBy     string
 	WithheldSource Layer
+	// WithheldByInstance says the withholding share is the one recorded
+	// for the instance the dispatch runs in or names (--parent-from), not
+	// the calling session's own, so the refusal names the right record.
+	// It means something only when WithheldBy is set, and false names the
+	// calling session: every cap built from an instance's record sets it.
+	WithheldByInstance bool
+	// WithheldWord is the stored dispatch word when the withholding share's
+	// record holds one this build doesn't know (UnknownDispatch), so the
+	// refusal names it.
+	WithheldWord string
 	// MCPServers are the tool servers the dispatcher's share holds, the
 	// most a child may hold (see RecordMCPServers). A cap built without
 	// them holds none: nil and empty both mean no server, so the zero value
@@ -353,13 +431,16 @@ type DispatcherCap struct {
 }
 
 // RecordDispatch fills the cap's dispatch fields from the dispatcher's
-// record. A record that stores withheld refuses the dispatch; a later-version
-// record, which this build reads as holding nothing, gives the child no
-// dispatching without refusing, as a missing record does.
+// record. A record that stores withheld refuses the dispatch, and so does one
+// whose dispatch word this build doesn't know (UnknownDispatch): a typo such
+// as "witheld" must fail narrow, never let the session dispatch, so the word
+// is read as withholding and the refusal names it. A later-version record,
+// which this build reads as holding nothing, gives the child no dispatching
+// without refusing, as a missing record does.
 func (c *DispatcherCap) RecordDispatch(rec Record) {
 	c.MayDispatch = rec.MayDispatch
 	if !rec.MayDispatch && rec.DispatchSource != LayerNewerVersion {
-		c.WithheldBy, c.WithheldSource = rec.DispatchID, rec.DispatchSource
+		c.WithheldBy, c.WithheldSource, c.WithheldWord = rec.DispatchID, rec.DispatchSource, rec.UnknownDispatch
 	}
 }
 
@@ -371,10 +452,16 @@ func (c DispatcherCap) HeldDispatch() bool {
 }
 
 // DispatchWithheldError refuses a dispatch from a session whose share leaves
-// out dispatching, naming that share.
+// out dispatching, naming that share: the calling session's own, or, with
+// Instance, the one recorded for the instance the dispatch runs in or names.
+// Every form contains "share leaves out dispatching".
 type DispatchWithheldError struct {
 	DispatchID string
 	Source     Layer
+	Instance   bool
+	// Word is the stored dispatch word this build doesn't know, when that is
+	// what withholds.
+	Word string
 }
 
 func (e *DispatchWithheldError) Error() string {
@@ -384,6 +471,12 @@ func (e *DispatchWithheldError) Error() string {
 		how = "it was dispatched with --no-dispatch"
 	case LayerDispatcher:
 		how = "its own dispatcher's share left dispatching out"
+	}
+	if e.Word != "" {
+		how = fmt.Sprintf("its record stores the dispatch word %q, which this niwa doesn't know, so it reads as withheld (%s)", e.Word, how)
+	}
+	if e.Instance {
+		return fmt.Sprintf("the instance's share leaves out dispatching (the share recorded for the instance this dispatch runs in or names: dispatch %s, dispatch withheld: %s), so nothing can dispatch from it; niwa authority show in that instance reads the share back", e.DispatchID, how)
 	}
 	return fmt.Sprintf("the dispatching session's share leaves out dispatching (dispatch %s, dispatch withheld: %s), so it can't dispatch; niwa authority show reads the share back", e.DispatchID, how)
 }
@@ -470,7 +563,7 @@ func CapByDispatcher(resolved Record, req Request, cap *DispatcherCap) (Record, 
 		return resolved, nil
 	}
 	if cap.WithheldBy != "" {
-		return Record{}, &DispatchWithheldError{DispatchID: cap.WithheldBy, Source: cap.WithheldSource}
+		return Record{}, &DispatchWithheldError{DispatchID: cap.WithheldBy, Source: cap.WithheldSource, Instance: cap.WithheldByInstance, Word: cap.WithheldWord}
 	}
 	var refusal WiderThanDispatcherError
 	level := cap.HeldLevel()

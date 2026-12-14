@@ -189,9 +189,25 @@ this niwa.
 Run inside a workspace, `niwa authority policy` prints each layer's level and
 ceiling (`not set` where absent), the resolved level ceiling and grant
 ceiling with their sources, every role with its authorities (marking any
-outside the effective ceiling), and what a dispatch with no authority flags
-would resolve to. `--json` prints the same as one document with schema
-`niwa.authority.policy/v1`.
+outside the effective ceiling), what a dispatch with no authority flags
+would resolve to, and the two root shares a session with no parent starts
+from (see [Sessions with no parent: the root
+share](#sessions-with-no-parent-the-root-share)):
+
+```text
+root share: level autonomous; grant merge-pr, close-issue, cut-release; the ceilings default (no [authority.root])
+watch root share: level strict; grant none; the watch default (no [authority.root])
+```
+
+`root share` is what a parentless `niwa dispatch` may hold and `watch root
+share` is what a review `niwa watch` launches holds. Each line gives the
+level, the grant and where the share came from: `declared in
+[authority.root]`, the ceilings default, or the watch default. With
+`[authority.root]` declared both lines show the declared share. `--json`
+prints the same as one document with schema `niwa.authority.policy/v1`,
+where the two shares are the `root_share` and `watch_root_share` objects,
+each with `level`, `grant` and `source` (`workspace`, `default` or
+`watch-default`).
 
 ## Dispatching with a level and a grant
 
@@ -340,7 +356,9 @@ the binding gets the reason above, not a report that its variable names
 another session. It never grants anything, because a keyless caller at the
 root holds none either way. A variable naming a session that is neither the
 record's `sessionId` nor its `resumeSessionId` is still reported as naming
-another session.
+another session. `niwa authority check` follows a resume too: a gate asking
+about the resumed id gets the dispatched session's answer, with `binding`
+`resumed` (see [the bindings](#niwa-authority-check) below).
 
 **Workers dispatched from an interactive chat at the workspace root get no
 named authority.** No dispatch started that chat, so it carries no key. A
@@ -471,10 +489,30 @@ check` print `dispatch: withheld from flag`. Any `niwa dispatch` from that
 session is refused before anything is created, and again at the late
 re-check. That covers its instance, `--parent-from` naming the instance, and
 the workspace root where its session mapping names it. The refusal names the
-session's share:
+share that withholds. When it's the calling session's own share (the session
+the session variable or the caller key identifies):
 
 ```text
 niwa: error: the dispatching session's share leaves out dispatching (dispatch 3c803591-4c01-486f-a927-f96ec399d6a7, dispatch withheld: it was dispatched with --no-dispatch), so it can't dispatch; niwa authority show reads the share back
+```
+
+When it's the share recorded for the instance the dispatch runs in or names
+with `--parent-from`, and not the calling session's (no session is
+identified, or the identified session's own share includes dispatching), the
+refusal names the instance's, so `niwa authority show` run in that instance
+is the record to read:
+
+```text
+niwa: error: the instance's share leaves out dispatching (the share recorded for the instance this dispatch runs in or names: dispatch 3c803591-4c01-486f-a927-f96ec399d6a7, dispatch withheld: it was dispatched with --no-dispatch), so nothing can dispatch from it; niwa authority show in that instance reads the share back
+```
+
+A record whose `dispatch` word this niwa doesn't know (a typo such as
+`witheld`, or a word a later niwa writes) leaves out dispatching too: an
+unknown word fails narrow, so it refuses the dispatch like `withheld`, and the
+refusal names the stored word:
+
+```text
+niwa: error: the dispatching session's share leaves out dispatching (dispatch 3c803591-4c01-486f-a927-f96ec399d6a7, dispatch withheld: its record stores the dispatch word "witheld", which this niwa doesn't know, so it reads as withheld (it was dispatched with --no-dispatch)), so it can't dispatch; niwa authority show reads the share back
 ```
 
 Every such line contains `share leaves out dispatching`, which no other
@@ -534,6 +572,13 @@ github from flag`. Its launch settings document approves only `github` in
 even where the instance's own settings approve them. A name the workspace
 doesn't declare is refused before anything is created.
 
+`--no-mcp-server` asks for no tool server at all. The record reads
+`"mcp_servers": []` with `"mcp_servers_source": "flag"`, `show` and `check`
+print `tool servers: none from flag`, and the launch approves no server and
+disables every one the instance approves. It's inside any dispatcher's share.
+Given beside `--mcp-server` it's refused before anything is created, with the
+`usage` reason under `--json`.
+
 Under a dispatcher the cap works the way the grant cap does, refusing rather
 than trimming. The dispatcher is found the same three ways: from inside its
 instance, through the calling session's mapping at the workspace root, and
@@ -559,6 +604,16 @@ through `--parent-from`.
   starts.
 
 So a child never approves or starts a server its dispatcher doesn't hold.
+
+The late re-check compares the servers as well. When provisioning leaves the
+workspace declaring other servers than the dispatch resolved against (an
+overlay that changed in between, say), the servers would resolve differently,
+so the dispatch is refused and its instance removed rather than recording a
+list the instance no longer declares:
+
+```text
+niwa: error: the authority policy changed while the instance was provisioned (the workspace's [mcp.servers] changed): the tool servers would now be s1, not the s1, s2 resolved before provisioning; the instance was removed and nothing launched, so dispatch again to resolve against the new policy
+```
 
 The list of servers to disable comes from the state niwa records in the new
 instance's `.niwa/instance.json`, which can name servers from outside
@@ -719,11 +774,24 @@ level = "supervised"
 grant = ["close-issue"]
 ```
 
-The default, when the workspace declares no `[authority.root]`, is the
-ceilings themselves: the level ceiling and the whole grant ceiling. That's
-what a parentless dispatch could reach before the root share existed, so a
-workspace that declares nothing sees no change in what its dispatches may
-hold; its records now say the default root share applied.
+When the workspace declares no `[authority.root]`, the default depends on
+who starts the session:
+
+- A parentless dispatch starts from the ceilings themselves: the level
+  ceiling and the whole grant ceiling. That's what a parentless dispatch
+  could reach before the root share existed, and a person at a terminal
+  started it. Its record says the default root share applied.
+- A review `niwa watch` launches starts from the watch default: level
+  `strict` and an empty grant. A review reads a pull request's diff, body and
+  comments, content anyone who can open a pull request controls, so with
+  nothing declared it settles no decision point on its own and holds no
+  `merge-pr`, `close-issue` or `cut-release`. It can still dispatch, and
+  every child is capped by that share: no authority and no level wider than
+  `strict`.
+
+To give reviews more, declare `[authority.root]`. A declared root share
+applies to reviews and parentless dispatches alike. `niwa authority policy`
+shows both shares as they resolve now.
 
 The root share only narrows. A `level` wider than the level ceiling starts
 at the ceiling, and a `grant` naming an authority outside the grant ceiling
@@ -741,8 +809,9 @@ after the instance is marked as a review and before the pull request's head
 is fetched or anything of the pull request's reaches the disk. The review
 holds the whole root share: its `level` is the root share's level with
 `level_source` `root-share`, and every authority in the root share's grant
-is in `grant` with the source `root-share:workspace`, or
-`root-share:default` when the workspace declares none. A record can't be
+is in `grant` with the source `root-share:workspace`. When the workspace
+declares none, the review holds the watch default, level `strict` and no
+grant, and its `root_share` source is `watch-default`. A record can't be
 written, or the policy can't be loaded, and the stage fails and its instance
 is removed, so no review runs without a record. `niwa authority show` in the
 review's instance reads it like any other:
@@ -852,11 +921,11 @@ dispatched from it beyond the grant ceiling.
 | `level_ceiling`, `level_ceiling_source` | the level ceiling and its source |
 | `grant_ceiling`, `grant_ceiling_source` | the grant ceiling and its source: `machine`, `overlay`, `workspace` or `none` |
 | `roles` | the roles granted, in name order |
-| `grant` | each held authority with every source it came from: `dispatch` for `--grant`, `role:<name>` for a role, `root-share:workspace` or `root-share:default` for a review `niwa watch` started, `dispatch` first |
+| `grant` | each held authority with every source it came from: `dispatch` for `--grant`, `role:<name>` for a role, `root-share:workspace` for a review `niwa watch` started under a declared `[authority.root]` (a review recorded before the watch default can carry `root-share:default`), `dispatch` first |
 | `unknown_grant` | entries this niwa can't hold, same shape, never held |
-| `dispatch`, `dispatch_source` | whether the session may dispatch further, `allowed` or `withheld`, and where that came from: `flag` (`--no-dispatch`), `dispatcher`, `root-share`, or `unrecorded` for a record written before the key existed, which reads as `allowed` (see [Leaving out dispatching](#leaving-out-dispatching)). Resolving the share starts from a placeholder source, `built-in`, which the dispatcher, the root share or `--no-dispatch` always replaces before the record is written, so a record niwa writes never carries it. A hand-edited record or one another tool wrote can carry it: it's reported as `built-in`, and `dispatch` keeps its own `allowed` or `withheld` |
+| `dispatch`, `dispatch_source` | whether the session may dispatch further, `allowed` or `withheld`, and where that came from: `flag` (`--no-dispatch`), `dispatcher`, `root-share`, or `unrecorded` for a record written before the key existed, which reads as `allowed` (see [Leaving out dispatching](#leaving-out-dispatching)). A dispatch word this build doesn't know, such as a typo or one a later niwa writes, is read as withheld, refuses a dispatch and is reported as stored. Resolving the share starts from a placeholder source, `built-in`, which the dispatcher, the root share or `--no-dispatch` always replaces before the record is written, so a record niwa writes never carries it. A hand-edited record or one another tool wrote can carry it: it's reported as `built-in`, and `dispatch` keeps its own `allowed` or `withheld` |
 | `mcp_servers`, `mcp_servers_source` | the tool servers from `[mcp.servers]` the session holds, in name order, and where they came from: `flag` (`--mcp-server`), `dispatcher`, or `root-share`. A record written before the key existed has no `mcp_servers` and source `unrecorded`, and caps nothing (see [Narrowing the tool servers](#narrowing-the-tool-servers)) |
-| `root_share` | present only when the root share applied: `{"applied_by", "source", "level", "grant"}`, with `applied_by` `watch` or `dispatch`, `source` `workspace` (declared in `[authority.root]`) or `default` (the ceilings), and the root share's level and grant when the record was written |
+| `root_share` | present only when the root share applied: `{"applied_by", "source", "level", "grant"}`, with `applied_by` `watch` or `dispatch`, `source` `workspace` (declared in `[authority.root]`), `default` (the ceilings, for a parentless dispatch) or `watch-default` (level `strict` and no grant, for a review `niwa watch` launched with no `[authority.root]`), and the root share's level and grant when the record was written |
 
 A reader also reports `newer-version` as all five sources (`level_source`,
 `level_ceiling_source`, `grant_ceiling_source`, `dispatch_source` and
@@ -893,6 +962,22 @@ grant entry whose authority it doesn't know, or whose sources are all of
 kinds it doesn't know, under `unknown_grant`, and plain `show` prints it on a
 separate "not recognised by this niwa" line.
 
+A later niwa may also add a `dispatch` value. A `dispatch` word this niwa
+doesn't know, in the name shape (lowercase letters, digits and hyphens), reads
+as withheld rather than as malformed: the level, grant and
+every other field read as stored. `show --json` keeps the word as stored, and
+plain `show` and `niwa authority check` print it with how it reads:
+
+```text
+dispatch: delegated from dispatcher (not known to this niwa, read as withheld)
+```
+
+Such a share withholds dispatching: a dispatch from that session, or from the
+instance it's recorded for, is refused, and the refusal names the word (see
+[Leaving out dispatching](#leaving-out-dispatching)). The word can be a typo
+as easily as a later value, so it fails narrow. A `dispatch` word outside the
+name shape is still malformed.
+
 Only renaming a field or changing what one means moves the schema to a new
 version. A record written in a later schema version reads as holding no
 grant, not as malformed and not as no record: `show` prints
@@ -920,7 +1005,9 @@ the workspace config, the overlay and the machine config as they are now:
 - An authority a review holds from the root share stays only while the
   root share's grant still names it: narrow `[authority.root]` and it's gone
   on the next `check`; widen it and nothing is added to a review already
-  running.
+  running. A review recorded before the watch default existed, holding the
+  ceilings under `root-share:default`, holds none of them now unless
+  `[authority.root]` grants them.
 - And only inside what the session's dispatcher holds now, resolved the same
   way, up the lineage. A child never holds more than its parent does today,
   whatever the parent held when it dispatched the child.
@@ -985,6 +1072,10 @@ config, so outside any workspace the lookup exits 1 instead. A record that
 exists but can't be read or is malformed exits 1 with nothing on stdout. A
 watchdog stops any lookup after about two seconds, also with exit 1 and
 nothing on stdout. With `--json`, stdout carries only the document.
+
+For a record that exists, plain `show` ends with the permission mode the
+dispatch's worker was last launched with, read from its launch record (see
+`permission_mode` under [`niwa authority check`](#niwa-authority-check)).
 
 A dispatched session reads its own record by running `niwa authority show`
 with no selector, from the instance root, a repo inside it or a worktree of
@@ -1059,6 +1150,8 @@ session it's decided as `decide` decides it. The answer is one
     "github"
   ],
   "mcp_servers_source": "dispatcher",
+  "permission_mode": "bypassPermissions",
+  "permission_mode_source": "launch-record",
   "points": [
     {
       "point": "merge-pr",
@@ -1074,7 +1167,7 @@ session it's decided as `decide` decides it. The answer is one
 
 | State | Meaning | Carries |
 |-------|---------|---------|
-| `bound` | the dispatch's own session, with a usable record | `binding`, `dispatch_id`, `session`, `parent` when a dispatching session is linked (see [The dispatcher seat](#the-dispatcher-seat)), `grant`, `level`, `level_source`, `grant_ceiling_source`, `dispatch`, `dispatch_source`, `mcp_servers` (left out for a record that caps no server), `mcp_servers_source`, `points` |
+| `bound` | the dispatch's own session, with a usable record | `binding`, `dispatch_id`, `session`, `parent` when a dispatching session is linked (see [The dispatcher seat](#the-dispatcher-seat)), `grant`, `level`, `level_source`, `grant_ceiling_source`, `dispatch`, `dispatch_source`, `mcp_servers` (left out for a record that caps no server), `mcp_servers_source`, `permission_mode` (left out when no launch record was read), `permission_mode_source`, `points` |
 | `record-unusable` | the dispatch's own session, but its record is missing (`record-missing`), can't be read or used (`record-malformed`) or names another dispatch (`record-other-dispatch`) | `reason`, `dispatch_id`, `session`, an empty `grant`, `points` when `--point` was given |
 | `not-dispatched` | any other session: no mapping (`no-mapping`), a mapping dispatch didn't write (`hook-mapping`), or one for another instance (`other-instance`) | `reason`, `session`, an empty `grant`, `points` when `--point` was given |
 
@@ -1082,9 +1175,29 @@ session it's decided as `decide` decides it. The answer is one
 instance niwa resolved it to (the base name of its path). It echoes the
 request. It doesn't prove who is asking, and it isn't the author of anything.
 `level`, `level_source`, `grant_ceiling_source`, `dispatch`,
-`dispatch_source`, `mcp_servers`, `mcp_servers_source` and `parent` stay
-bound-only,
+`dispatch_source`, `mcp_servers`, `mcp_servers_source`, `permission_mode`,
+`permission_mode_source` and `parent` stay bound-only,
 so nothing reads a non-bound answer as if it came from a record.
+
+`permission_mode` is the permission mode the session's worker was last
+launched with: the mode `niwa dispatch` passed (from `--permission-mode`, the
+machine's `[global] dispatch_permission_mode`, or the instance's recorded
+posture), or the stricter one a `niwa resume` launched it with instead. niwa
+passes the mode on the agent's command line, so the settings files in the
+instance and the settings document the launch carries don't hold it, and a
+tool reading only those sees no `defaultMode`. Read the mode from here.
+`permission_mode_source` says where it came from:
+
+| Source | `permission_mode` |
+|--------|-------------------|
+| `launch-record` | the mode the dispatch's launch record (`.niwa-launch/<dispatch id>.json` under the workspace root) holds, or `none` when the launch passed no mode and the agent's own settings decide it |
+| `unrecorded` | left out: no launch record for the dispatch could be read, or it failed the checks `niwa resume` makes before acting on one (a real `0700` store and a `0600` file owned by you, not reached through a symlink), names another dispatch, or holds a mode the agent doesn't take. Read it as unknown, never as the agent's default mode |
+
+The mode is a launch fact, not a grant. It says how the agent asks before it
+runs a tool; what the session may settle is still its `grant`, `level` and
+`points`. Plain `check` and plain `show` print it as `permission mode: <mode>
+from <source>`, or `permission mode: unknown from unrecorded`. `show --json`
+prints the stored record, which doesn't hold the mode, so it isn't there.
 
 A session is bound when the instance's record names the dispatch that one of
 these ties the session to, checked in this order, and `binding` says which:
@@ -1099,10 +1212,23 @@ these ties the session to, checked in this order, and `binding` says which:
    with `.niwa/capture-pending.json` from just before launch until capture
    has an outcome, and the records count only while the dispatch process that
    wrote it is still running.
+4. `resumed`: a dispatched session the agent resumed under a new id. Claude
+   Code keeps the id a job started under in its record's `sessionId` and
+   records the id it was resumed under in `resumeSessionId`, so the mapping
+   dispatch wrote for the first id doesn't answer a lookup by the new one.
+   The new id binds when exactly one job record under the user's own home
+   (read from the user database, not `$HOME` or `CLAUDE_CONFIG_DIR`) names
+   it as `resumeSessionId`, that record's `sessionId` is a different
+   session id, its working directory is at or under the instance, and that
+   `sessionId` has a session mapping dispatch wrote naming this instance.
+   The record must be a regular file the user owns, no larger than 1 MiB,
+   in a real directory, and is opened without following a symlink. A second
+   record naming the same resume id, or any read that fails, binds nothing.
 
 So a worker is bound from its first command, and its `binding` moves from
-`records` to `lineage` to `mapping` as dispatch goes on; decide on the state
-and the grant, never on the binding. A session someone starts by hand in the
+`records` to `lineage` to `mapping` as dispatch goes on, and to `resumed`
+when the agent resumes it; decide on the state and the grant, never on the
+binding. A session someone starts by hand in the
 instance is never bound: it has no dispatch mapping, no lineage entry names
 it, and it can match the records only while capture runs, beside the worker,
 where the match is ambiguous and binds neither. A dispatched session whose
