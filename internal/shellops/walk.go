@@ -520,6 +520,8 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 
 	// Redirects: write targets and here-documents.
 	for _, r := range s.Redirs {
+		// stdinFd: the redirect is on standard input (no number, or 0).
+		stdinFd := r.N == nil || r.N.Value == "0"
 		switch r.Op {
 		case syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.RdrAll, syntax.AppAll,
 			syntax.RdrInOut, syntax.AppClob, syntax.RdrAllClob, syntax.AppAllClob:
@@ -527,6 +529,24 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 				v, info := c.wordValue(r.Word, sc)
 				if info.literal && v != "" {
 					c.writes = append(c.writes, WriteTarget{Path: v, Dir: sc.dirOrEmpty(), Via: pickVia(via, info.via)})
+				}
+			}
+			if r.Op == syntax.RdrInOut && stdinFd {
+				// <> opens the file for reading too: its contents aren't
+				// known.
+				in = &stdin{literal: false}
+			}
+		case syntax.DplIn:
+			// <&N reads standard input from another descriptor, whose
+			// text the walker doesn't follow; <&- closes it and <&0
+			// changes nothing.
+			if stdinFd && r.Word != nil {
+				switch v, info := c.wordValue(r.Word, sc); {
+				case info.literal && v == "-":
+					in = &stdin{literal: true}
+				case info.literal && v == "0":
+				default:
+					in = &stdin{literal: false}
 				}
 			}
 		case syntax.DplOut:
@@ -551,6 +571,8 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		case syntax.RdrIn:
 			// Input from a file: its contents aren't known.
 			in = &stdin{literal: false, text: ""}
+		default:
+			c.unmodelled(sc, via)
 		}
 	}
 
@@ -591,6 +613,10 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 					taintLookup(sc)
 				}
 				sc.unsetVar(wi.Name.Value)
+				// The loop variable takes each word in turn: a variable
+				// a program runs, or a special one, gets values the
+				// walker doesn't read as it.
+				c.execVar(wi.Name.Value, NonLiteral, wordInfo{}, sc, depth, via)
 			}
 			c.walkStmts(cmd.Do, sc, depth, via)
 		})
@@ -629,7 +655,20 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		}
 	case *syntax.ArithmCmd, *syntax.TestClause, *syntax.LetClause:
 		// Their substitutions ran in the sweep.
+	default:
+		c.unmodelled(sc, via)
 	}
+}
+
+// unmodelled marks a syntax node or word part the walker has no case for:
+// what it runs isn't known, so it could be anything. sc may be nil where
+// the caller has no scope (a here-document body).
+func (c *classifier) unmodelled(sc *scope, via string) {
+	dir := ""
+	if sc != nil {
+		dir = sc.dirOrEmpty()
+	}
+	c.addOp(Operation{Kind: Unresolved, CouldBe: c.catalog(), Reason: ReasonUnmodelled, Dir: dir, Via: via})
 }
 
 // loop walks the part of a loop that repeats. Its first walk, on a copy
@@ -816,8 +855,22 @@ func (c *classifier) sweep(s *syntax.Stmt, sc *scope, depth int, via string) {
 			c.walkStmts(x.Stmts, sc.copy(), depth, via)
 			return false
 		case *syntax.ParamExp:
-			if x.Flags != nil && strings.Contains(x.Flags.Value, "e") {
+			// zsh flags that evaluate text: (e) expands the value again,
+			// (%) prompt-expands it, (#) and the (l), (r) and (I) argument
+			// forms evaluate arithmetic. The scan is loose (a delimited
+			// argument holding one of the letters counts), which can only
+			// add operations.
+			if x.Flags != nil && strings.ContainsAny(x.Flags.Value, "e%#lrI") {
 				c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
+			}
+			// (P) reads the value as a parameter name, subscript and all,
+			// as ${!x} does; zsh runs a $(...) in that subscript.
+			if x.Flags != nil && strings.Contains(x.Flags.Value, "P") {
+				if x.Param == nil {
+					c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
+				} else if v, ok := sc.lookup(x.Param.Value); !ok || hasSubstText(v) {
+					c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
+				}
 			}
 			if x.Exp != nil && x.Exp.Op == syntax.OtherParamOps && x.Exp.Word != nil && x.Exp.Word.Lit() == "P" {
 				c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
@@ -876,17 +929,31 @@ func (c *classifier) arith(e syntax.ArithmExpr, sc *scope, via string) {
 		case syntax.Assgn, syntax.AddAssgn, syntax.SubAssgn, syntax.MulAssgn, syntax.QuoAssgn,
 			syntax.RemAssgn, syntax.AndAssgn, syntax.OrAssgn, syntax.XorAssgn, syntax.ShlAssgn,
 			syntax.ShrAssgn, syntax.AndBoolAssgn, syntax.OrBoolAssgn, syntax.XorBoolAssgn, syntax.PowAssgn:
-			c.arithTarget(x.X)
+			c.arithTarget(x.X, sc, via)
 		}
 		c.arith(x.X, sc, via)
 		c.arith(x.Y, sc, via)
 	case *syntax.UnaryArithm:
 		if x.Op == syntax.Inc || x.Op == syntax.Dec {
-			c.arithTarget(x.X)
+			c.arithTarget(x.X, sc, via)
 		}
 		c.arith(x.X, sc, via)
 	case *syntax.ParenArithm:
 		c.arith(x.X, sc, via)
+	case nil:
+	case *syntax.FlagsArithm:
+		// A zsh subscript with flags, ${a[(i)x]}: the rest is a pattern
+		// or a key, not an expression; its substitutions ran in the
+		// sweep.
+	case *syntax.CallArithm:
+		// zsh's math functions: zsh/mathfunc's are arithmetic; any other
+		// name is a shell function defined with functions -M.
+		if !mathFuncs[x.Name.Value] {
+			c.unmodelled(sc, via)
+		}
+		for _, a := range x.Args {
+			c.arith(a, sc, via)
+		}
 	case *syntax.Word:
 		lit := x.Lit()
 		text := lit
@@ -922,6 +989,8 @@ func (c *classifier) arith(e syntax.ArithmExpr, sc *scope, via string) {
 		if hasSubstText(text) {
 			c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
 		}
+	default:
+		c.unmodelled(sc, via)
 	}
 }
 
@@ -941,7 +1010,7 @@ func arithParam(w *syntax.Word) (string, bool) {
 	}
 	p, ok := parts[0].(*syntax.ParamExp)
 	if !ok || p.Param == nil || p.Excl || p.Width || p.IsSet || p.Flags != nil || p.Slice != nil ||
-		p.Repl != nil || p.Names != 0 || p.Exp != nil || len(p.Modifiers) > 0 {
+		p.Repl != nil || p.Names != 0 || p.Exp != nil || len(p.Modifiers) > 0 || zshPrefixed(p) {
 		return "", false
 	}
 	if p.Length {
@@ -978,13 +1047,14 @@ func (c *classifier) arithNames(s string) {
 
 // arithTarget reads the target of an arithmetic assignment or increment:
 // its result is a number.
-func (c *classifier) arithTarget(t syntax.ArithmExpr) {
+func (c *classifier) arithTarget(t syntax.ArithmExpr, sc *scope, via string) {
 	w, ok := t.(*syntax.Word)
 	if !ok || !isName(w.Lit()) || w.Lit() == "IFS" {
 		c.ifsSet = true
 	}
 	if ok && isName(w.Lit()) {
 		c.noteAssign(w.Lit(), true)
+		c.specialAssign(w.Lit(), sc, via)
 	}
 }
 
@@ -1019,6 +1089,10 @@ func (c *classifier) testArith(t syntax.TestExpr, sc *scope, via string) {
 		c.testArith(x.X, sc, via)
 	case *syntax.ParenTest:
 		c.testArith(x.X, sc, via)
+	case *syntax.Word, nil:
+		// A plain operand: its substitutions ran in the sweep.
+	default:
+		c.unmodelled(sc, via)
 	}
 }
 
@@ -1160,8 +1234,14 @@ func (c *classifier) walkDecl(d *syntax.DeclClause, sc *scope, depth int, via st
 		}
 		if nameref && a.Value != nil {
 			// A reference to a lookup array writes it through the name.
-			if v, info := c.wordValue(a.Value, sc); !info.literal || lookupArrayWord(v) {
+			v, info := c.wordValue(a.Value, sc)
+			if !info.literal || lookupArrayWord(v) {
 				taintLookup(sc)
+			}
+			// Later writes through the reference write the variable it
+			// names, with values the walker doesn't read as that variable.
+			if target, _, _ := strings.Cut(v, "["); info.literal {
+				c.slotAssign(target, sc, via)
 			}
 		}
 		// Under -i the value is evaluated: the result is a number.
@@ -1246,6 +1326,7 @@ func (c *classifier) assign(a *syntax.Assign, sc *scope, depth int, via string) 
 		// command name.
 		taintLookup(sc)
 	}
+	c.specialAssign(name, sc, via)
 	if a.Value == nil && !a.Naked && a.Array == nil && a.Index == nil && !a.Append {
 		c.noteAssign(name, true)
 		sc.setVar(name, "") // x= sets x to the empty string
@@ -1257,6 +1338,10 @@ func (c *classifier) assign(a *syntax.Assign, sc *scope, depth int, via string) 
 		}
 		c.noteAssign(name, false)
 		sc.unsetVar(name)
+		// An array, an element or an appended value (bash 5.1 runs every
+		// element of a PROMPT_COMMAND array): a variable a program runs
+		// gets a value the walker doesn't hold.
+		c.execVar(name, NonLiteral, wordInfo{}, sc, depth, via)
 		return
 	}
 	c.noteAssign(name, c.declInt || c.digitWord(a.Value, sc))
@@ -1284,8 +1369,14 @@ var execVars = map[string]bool{
 
 // promptVars are expanded, not run, each time the shell shows them: PS4
 // before every command under set -x (xtrace), the others in an interactive
-// shell. A $(...) or `...` in the value runs then.
-var promptVars = map[string]bool{"PS0": true, "PS1": true, "PS2": true, "PS3": true, "PS4": true, "PROMPT": true, "RPROMPT": true, "RPS1": true}
+// shell (zsh's PROMPT2 to PROMPT4 are PS2 to PS4, RPS2 and RPROMPT2 the
+// right-hand continuation prompt, SPROMPT the spelling prompt). A $(...) or
+// `...` in the value runs then.
+var promptVars = map[string]bool{
+	"PS0": true, "PS1": true, "PS2": true, "PS3": true, "PS4": true, "PROMPT": true, "RPROMPT": true, "RPS1": true,
+	"PROMPT2": true, "PROMPT3": true, "PROMPT4": true, "RPS2": true, "RPROMPT2": true, "SPROMPT": true,
+	"prompt": true, // zsh's other name for PS1
+}
 
 // startupDirVars name a directory whose startup files a shell reads:
 // zsh's .zshenv and .zshrc under ZDOTDIR. The walker can't read them.
@@ -1295,7 +1386,12 @@ var startupDirVars = map[string]bool{"ZDOTDIR": true}
 const promptDelim = "NIWA_PROMPT_END"
 
 func (c *classifier) execVar(name, v string, info wordInfo, sc *scope, depth int, via string) {
+	c.specialAssign(name, sc, via)
 	switch {
+	case (name == "CDPATH" || name == "cdpath") && v != "":
+		// cd then searches directories the walker doesn't follow
+		// (CDPATH= cd ... clears it, and is common in scripts).
+		c.unresolved(ReasonUnmodelled, c.catalog(), nil, sc, via)
 	case execVars[name]:
 		if info.literal {
 			if name == "LESSOPEN" || name == "LESSCLOSE" {
@@ -1319,7 +1415,7 @@ func (c *classifier) execVar(name, v string, info wordInfo, sc *scope, depth int
 		c.classifyText(": <<"+promptDelim+"\n"+v+"\n"+promptDelim+"\n", dialectBash, sc.child(), depth+1, ViaExecSlot)
 	case startupDirVars[name]:
 		c.unresolved(ReasonRunTime, c.catalog(), nil, sc, ViaExecSlot)
-	case strings.HasPrefix(name, "GIT_CONFIG_KEY_") || strings.HasPrefix(name, "GIT_CONFIG_VALUE_") || name == "GIT_CONFIG_COUNT" || name == "GIT_CONFIG_PARAMETERS":
+	case gitConfigVar(name):
 		val := v
 		if !info.literal {
 			val = NonLiteral
@@ -1549,10 +1645,17 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 			// as the Lit case is.
 			c.grow(0, len(x.Pattern.Value))
 			write(x.Op.String()+x.Pattern.Value+")", true)
+		case *syntax.ProcSubst:
+			// The sweep walks its commands; the word names a pipe.
+			info.procSubst = true
+			info.literal = false
+			write(NonLiteral, false)
+		case *syntax.CmdSubst, *syntax.ArithmExp:
+			// Run-time text; the sweep walks what it runs.
+			info.literal = false
+			write(NonLiteral, false)
 		default:
-			if _, ok := p.(*syntax.ProcSubst); ok {
-				info.procSubst = true
-			}
+			c.unmodelled(sc, "")
 			info.literal = false
 			write(NonLiteral, false)
 		}
@@ -1675,7 +1778,11 @@ func (c *classifier) dblValue(parts []syntax.WordPart, sc *scope) (string, wordI
 			}
 			info.literal = false
 			b.WriteString(NonLiteral)
+		case *syntax.CmdSubst, *syntax.ArithmExp:
+			info.literal = false
+			b.WriteString(NonLiteral)
 		default:
+			c.unmodelled(sc, "")
 			info.literal = false
 			b.WriteString(NonLiteral)
 		}
@@ -1687,10 +1794,20 @@ func (c *classifier) dblValue(parts []syntax.WordPart, sc *scope) (string, wordI
 // assignment.
 func (c *classifier) paramValue(p *syntax.ParamExp, sc *scope) (string, bool) {
 	if p.Param == nil || p.Excl || p.Length || p.Width || p.IsSet || p.Flags != nil ||
-		p.Index != nil || p.Slice != nil || p.Repl != nil || p.Names != 0 || p.Exp != nil || len(p.Modifiers) > 0 {
+		p.Index != nil || p.Slice != nil || p.Repl != nil || p.Names != 0 || p.Exp != nil || len(p.Modifiers) > 0 ||
+		zshPrefixed(p) {
 		return "", false
 	}
 	return sc.lookup(p.Param.Value)
+}
+
+// zshPrefixed reports zsh's ${=a}, ${~a} and ${^a} prefixes (and their
+// doubled forms), a nested ${${a}} and further subscripts: the value then
+// splits into words, matches files or expands per element, none of which is
+// the one word the walker holds.
+func zshPrefixed(p *syntax.ParamExp) bool {
+	return p.Split != syntax.OptUnset || p.GlobSubst != syntax.OptUnset || p.RcExpand != syntax.OptUnset ||
+		p.NestedParam != nil || len(p.Subscripts) > 0
 }
 
 // heredocValue returns a here-document body. A quoted delimiter makes the
@@ -1720,7 +1837,12 @@ func (c *classifier) heredocValue(r *syntax.Redirect) (string, wordInfo) {
 			} else {
 				b.WriteString(unescapeHeredoc(x.Value))
 			}
+		case *syntax.ParamExp, *syntax.CmdSubst, *syntax.ArithmExp:
+			// Run-time text; the sweep walks what an unquoted body runs.
+			info.literal = false
+			b.WriteString(NonLiteral)
 		default:
+			c.unmodelled(nil, "")
 			info.literal = false
 			b.WriteString(NonLiteral)
 		}

@@ -36,6 +36,22 @@ var gitSubcommands = opts(
 // gitGlobalValue are git's own options that take the next word.
 var gitGlobalValue = opts("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--list-cmds", "--attr-source")
 
+// gitGlobalBool are git's own options that take no value. --exec-path with
+// no value only prints the directory.
+var gitGlobalBool = opts(
+	"-v", "--version", "-h", "--help", "-p", "--paginate", "-P", "--no-pager", "--no-replace-objects",
+	"--no-lazy-fetch", "--no-optional-locks", "--no-advice", "--bare", "--literal-pathspecs",
+	"--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs", "--exec-path", "--html-path",
+	"--man-path", "--info-path",
+)
+
+// gitGlobalAttached reports one of gitGlobalValue's long options with its
+// value attached (--git-dir=..., --work-tree=...).
+func gitGlobalAttached(v string) bool {
+	name, _, ok := strings.Cut(v, "=")
+	return ok && strings.HasPrefix(name, "--") && gitGlobalValue[name]
+}
+
 // gitCommandKey reports a config key whose value git runs as a command.
 func gitCommandKey(key string) bool {
 	k := strings.ToLower(key)
@@ -135,9 +151,12 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 		a := rest[i]
 		v := a.val
 		if !a.literal {
-			if strings.HasPrefix(v, "-") {
-				i++
-				continue
+			if strings.HasPrefix(v, "-") || strings.HasPrefix(v, NonLiteral) {
+				// A word that may expand to an option: -c can set an alias
+				// that runs a shell command, and a value option moves the
+				// subcommand.
+				c.unresolved(ReasonUnmodelled, c.catalog(), argvW, inv.dir, via)
+				return
 			}
 			break
 		}
@@ -167,10 +186,15 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 			i++
 		case gitGlobalValue[v]:
 			i += 2
-		default:
-			// A flag, or an option with its value attached
-			// (--git-dir=..., --exec-path=...).
+		case gitGlobalBool[v] || gitGlobalAttached(v):
 			i++
+		default:
+			// An option git's parser has that the walker doesn't model
+			// (--exec-path=DIR runs git-<sub> from DIR), or one git
+			// doesn't have: either may take the next word and move the
+			// subcommand.
+			c.unresolved(ReasonUnmodelled, c.catalog(), argvW, inv.dir, via)
+			return
 		}
 	}
 	if i >= len(rest) {

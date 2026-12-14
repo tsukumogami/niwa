@@ -99,6 +99,10 @@ const (
 	ReasonRefspec          = "refspec"
 	ReasonDialect          = "dialect"
 	ReasonSedExec          = "sed-exec"
+	// ReasonUnmodelled marks a shell feature the classifier doesn't model:
+	// a builtin, a special variable, an option of a modelled program or a
+	// syntax node. Unresolved is the default for any of them.
+	ReasonUnmodelled = "unmodelled"
 )
 
 // NonLiteral stands in Argv for a word whose value isn't known until run

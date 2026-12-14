@@ -1,0 +1,263 @@
+package shellops
+
+import "testing"
+
+// defaultRows pin the rule that a shell feature the classifier doesn't
+// model is unresolved, not read as no operation: an unmodelled builtin, an
+// assignment to a shell-special variable it doesn't model, an option a
+// modelled program's parser doesn't know where that option could carry a
+// command or move the verb, and a syntax node the walker has no case for.
+var defaultRows = []tcase{
+	// Builtins the classifier doesn't model, plain and behind builtin,
+	// command and zsh's precommand modifiers.
+	{name: "enable -f", cmd: `enable -f x.so cat; cat pr merge 1`, want: all},
+	{name: "zmodload", cmd: `zmodload zsh/zpty`, want: all},
+	{name: "zpty after zmodload", cmd: `zmodload zsh/zpty; zpty w gh pr merge 1`, want: all},
+	{name: "builtin unknown name", cmd: `builtin frobnicate`, want: all},
+	{name: "builtin zpty", cmd: `builtin zpty w 'gh pr merge 1'`, want: all},
+	{name: "command zle", cmd: `command zle -N cat`, want: all},
+	{name: "dash autoload", cmd: `- autoload -Uz merge_it; merge_it`, want: all},
+	{name: "noglob sched", cmd: `noglob sched +1 'gh pr merge 1'`, want: all},
+	{name: "nocorrect zstyle -e", cmd: `nocorrect zstyle -e ':x' y 'reply=($(gh pr merge 1))'`, want: all},
+	{name: "fc -e", cmd: `fc -e - x`, want: all},
+	{name: "r", cmd: `r gh`, want: all},
+	{name: "autoload", cmd: `autoload -U gh_merge; gh_merge`, want: all},
+	{name: "complete -C", cmd: `complete -C 'gh pr merge 1' x`, want: all},
+	{name: "compgen -C", cmd: `compgen -C 'gh pr merge 1' x`, want: all},
+	{name: "bind -x", cmd: `bind -x '"\C-x": gh pr merge 1'`, want: all},
+	{name: "zle -N", cmd: `zle -N self-insert merge_widget`, want: all},
+	{name: "disable", cmd: `disable -r if`, want: all},
+	{name: "functions -M", cmd: `functions -M f 1 1 merge_fn`, want: all},
+	{name: "getln", cmd: `getln line`, want: all},
+	{name: "vared", cmd: `vared PS1`, want: all},
+	{name: "zformat", cmd: `zformat -f out x y`, want: all},
+	{name: "zcompile", cmd: `zcompile x.zsh`, want: all},
+	{name: "private", cmd: `private x=1`, want: all},
+	{name: "bindkey -s", cmd: `bindkey -s '^x' 'gh pr merge 1\n'`, want: all},
+	{name: "compctl -K", cmd: `compctl -K merge_fn x`, want: all},
+	{name: "set -k", cmd: `set -k; echo GIT_SSH_COMMAND=x`, want: all},
+	{name: "set -o posix", cmd: `set -o posix; true`, want: all},
+	{name: "set -A", cmd: `set -A functions x`, want: all},
+	{name: "jobs -x", cmd: `jobs -x gh pr merge 1`, want: "pr-merge"},
+
+	// Shell-special variables the classifier doesn't model.
+	{name: "precmd_functions", cmd: `precmd_functions=(merge_it)`, want: all},
+	{name: "chpwd_functions append", cmd: `chpwd_functions+=(merge_it); cd /tmp`, want: all},
+	{name: "periodic_functions element", cmd: `periodic_functions[1]=merge_it`, want: all},
+	{name: "BASH_COMPAT", cmd: `BASH_COMPAT=50 bash -c true`, want: all},
+	{name: "BASH_XTRACEFD", cmd: `BASH_XTRACEFD=3`, want: all},
+	{name: "export BASH_ARGV0", cmd: `export BASH_ARGV0=x`, want: all},
+	{name: "HISTFILE", cmd: `HISTFILE=/tmp/h`, want: all},
+	{name: "PROMPT_EOL_MARK", cmd: `PROMPT_EOL_MARK='$(gh pr merge 1)'`, want: all},
+	{name: "PROMPT2 is a prompt", cmd: `PROMPT2='$(gh pr merge 1)'`, want: "pr-merge"},
+	{name: "SPROMPT is a prompt", cmd: `SPROMPT='$(gh pr merge 1)'`, want: "pr-merge"},
+	{name: "zsh prompt is PS1", cmd: `prompt='$(gh pr merge 1)'`, want: "pr-merge"},
+	{name: "fpath", cmd: `fpath=(/tmp/x $fpath)`, want: all},
+	{name: "NULLCMD", cmd: `NULLCMD=merge_it; > x`, want: all},
+	{name: "READNULLCMD", cmd: `READNULLCMD=merge_it; < x`, want: all},
+	{name: "GIT_EXEC_PATH", cmd: `GIT_EXEC_PATH=/tmp/x git status`, want: all},
+	{name: "GIT_TEMPLATE_DIR", cmd: `GIT_TEMPLATE_DIR=/tmp/t git init`, want: all},
+	{name: "GIT_CONFIG_GLOBAL", cmd: `GIT_CONFIG_GLOBAL=/tmp/c git log`, want: all},
+	{name: "GH_CONFIG_DIR", cmd: `GH_CONFIG_DIR=/tmp/g gh pr view 1`, want: all},
+	{name: "GIT_ALLOW_PROTOCOL", cmd: `GIT_ALLOW_PROTOCOL=ext git fetch`, want: all},
+	{name: "env HISTFILE", cmd: `env HISTFILE=/tmp/x bash`, want: all},
+	{name: "zsh mapfile", cmd: `mapfile[x]=y`, want: all},
+	{name: "zsh parameters", cmd: `parameters[x]=y`, want: all},
+	{name: "POSIXLY_CORRECT", cmd: `POSIXLY_CORRECT=1 bash -c true`, want: all},
+	{name: "SHELLOPTS", cmd: `SHELLOPTS=posix bash -c true`, want: all},
+	{name: "BASHOPTS", cmd: `BASHOPTS=expand_aliases bash -c true`, want: all},
+	{name: "EXECIGNORE", cmd: `EXECIGNORE='*'`, want: all},
+	{name: "printf -v PS4", cmd: `printf -v PS4 %s '$(gh pr merge 1)'; set -x; true`, want: all},
+	{name: "read PS4", cmd: `read -r PS4 <<< '$(gh pr merge 1)'; set -x; true`, want: all},
+	{name: "nameref to PS4", cmd: `declare -n r=PS4; r='$(gh pr merge 1)'; set -x; true`, want: all},
+	{name: "for loop variable", cmd: `for precmd_functions in x; do :; done`, want: all},
+	{name: "PROMPT_COMMAND array append", cmd: `PROMPT_COMMAND+=('gh pr merge 1')`, want: all},
+	{name: "GIT_CONFIG_VALUE append", cmd: `export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.pager GIT_CONFIG_VALUE_0=less; GIT_CONFIG_VALUE_0+=';gh pr merge 1'; git log`, want: all},
+	{name: "arithmetic assignment", cmd: `(( HISTSIZE = 5 ))`, want: all},
+
+	// Options a modelled program's parser doesn't know.
+	{name: "git unknown global option", cmd: `git --unknown-global-opt status push --force origin main`, want: all},
+	{name: "git unknown global option before an unknown word", cmd: `git --unknown-global-opt pr`, want: all},
+	{name: "git run-time global option", cmd: `git -$x status push -f origin main`, want: all},
+	{name: "git --exec-path=", cmd: `git --exec-path=/tmp/x status`, want: all},
+	{name: "gh unknown global option", cmd: `gh --unknown-opt auth status`, want: ghAll},
+	{name: "ssh unknown short option", cmd: `ssh -Z 'gh pr merge 1' h`, want: all},
+	{name: "ssh long option", cmd: `ssh --proxy 'gh pr merge 1' h`, want: all},
+	{name: "docker unknown global option", cmd: `docker --unknown-global exec c ls`, want: all},
+	{name: "docker compose exec", cmd: `docker compose exec web gh pr merge 1`, want: "?pr-merge"},
+	{name: "docker compose unknown option", cmd: `docker compose run --some-opt v web gh pr merge 1`, want: all},
+	{name: "kubectl run-time verb", cmd: `kubectl $verb pod -- gh pr merge 1`, want: all},
+
+	// Syntax the walker has no case for.
+	{name: "zsh split expansion", cmd: `x='gh pr merge 1'; ${=x}`, want: all},
+	{name: "zsh (P) indirection", cmd: `x='a[$(gh pr merge 1)]'; echo ${(P)x}`, want: all},
+	{name: "zsh (%) prompt expansion", cmd: `echo ${(%)x}`, want: all},
+	{name: "zsh math function call", cmd: `(( merge_fn(1) ))`, want: all},
+	{name: "stdin duplicated from fd 3", cmd: `exec 3< <(echo gh pr merge 1); bash <&3`, want: all},
+	{name: "stdin opened read-write", cmd: `bash 0<>/tmp/script`, want: all},
+	{name: "zsh glob-subst expansion", cmd: `x='*'; ${~x} pr merge 1`, want: all},
+	{name: "zsh rc-expand expansion", cmd: `x=(gh pr merge 1); ${^x}`, want: all},
+
+	// Routes closed alongside the four classes.
+	{name: "CDPATH", cmd: `CDPATH=/tmp/x; cd r && ls`, want: all},
+	{name: "unhash -a removes an alias", cmd: `alias gh=true; unhash -a gh; gh pr merge 1`, want: "pr-merge"},
+	{name: "podman --conmon", cmd: `podman --conmon /tmp/x ps`, want: all},
+	{name: "docker run-time global word", cmd: `docker $opt exec c gh pr merge 1`, want: all},
+	{name: "gh run-time global word", cmd: `gh $opt pr view 1`, want: ghAll},
+	{name: "zsh (e) flag letters", cmd: `echo ${(r:$(gh pr merge 1):)x}`, want: all},
+}
+
+func TestDefaultUnresolved(t *testing.T) {
+	runCases(t, defaultRows)
+}
+
+// defaultControls are the modelled neighbours of the rows above: they must
+// keep their answer.
+var defaultControls = []tcase{
+	{name: "builtin echo", cmd: `builtin echo hi`, want: ""},
+	{name: "command printf", cmd: `command printf '%s\n' x`, want: ""},
+	{name: "noglob echo", cmd: `noglob echo *`, want: ""},
+	{name: "plain PS4", cmd: `PS4='+ '; set -x; true`, want: ""},
+	{name: "set -euo pipefail", cmd: `set -euo pipefail; go test ./...`, want: ""},
+	{name: "set -o errexit", cmd: `set -o errexit -o nounset; make`, want: ""},
+	{name: "set positional", cmd: `set -- a b; echo "$1"`, want: ""},
+	{name: "PATH prefix", cmd: `PATH=$HOME/go/bin:$PATH go test ./...`, want: ""},
+	{name: "user variable", cmd: `path=foo/bar; cat "$path"`, want: ""},
+	{name: "upper-case user variable", cmd: `OUT=/tmp/x; go build -o "$OUT" ./cmd/x`, want: ""},
+	{name: "git --no-pager", cmd: `git --no-pager log -5`, want: ""},
+	{name: "git -C and -c", cmd: `git -C /tmp/r -c color.ui=never status`, want: ""},
+	{name: "git --git-dir=", cmd: `git --git-dir=/tmp/r/.git --work-tree=/tmp/r status`, want: ""},
+	{name: "ssh known options", cmd: `ssh -p 2222 -i key -o Port=22 -vT user@h uptime`, want: ""},
+	{name: "docker debug", cmd: `docker -D ps`, want: ""},
+	{name: "docker compose up", cmd: `docker compose -f x.yml up -d`, want: ""},
+	{name: "docker compose run", cmd: `docker compose run --rm web go test ./...`, want: ""},
+	{name: "kubectl get", cmd: `kubectl -n ns get pods`, want: ""},
+	{name: "zsh math function", cmd: `(( x = sqrt(4) ))`, want: ""},
+	{name: "zsh subscript flag", cmd: `a=(x y); echo ${a[(i)y]}`, want: ""},
+	{name: "stdin closed", cmd: `bash -c true <&-`, want: ""},
+	{name: "pushd and popd", cmd: `pushd /tmp && popd`, want: ""},
+	{name: "jobs -l", cmd: `jobs -l`, want: ""},
+	{name: "CDPATH cleared", cmd: `CDPATH= cd /tmp && ls`, want: ""},
+	{name: "unhash -f", cmd: `unhash -f merge_it`, want: ""},
+	{name: "zsh (j) flag", cmd: `a=(x y); echo ${(j:,:)a}`, want: ""},
+	{name: "podman --remote", cmd: `podman --remote ps`, want: ""},
+	{name: "gh --repo before the group", cmd: `gh --repo o/r pr view 1`, want: ""},
+	{name: "ssh -- before the host", cmd: `ssh -v -- h uptime`, want: ""},
+}
+
+func TestDefaultControls(t *testing.T) {
+	runCases(t, defaultControls)
+}
+
+// ordinaryCommands are everyday commands: none names a gated operation or
+// uses a feature the classifier doesn't model, so each reads as nothing.
+var ordinaryCommands = []string{
+	// git
+	`git status`, `git status -sb`, `git status --porcelain`, `git diff`, `git diff --stat`,
+	`git diff HEAD~1`, `git diff --cached`, `git diff main...HEAD`, `git log --oneline -20`,
+	`git log -p -1`, `git log --graph --oneline --all`, `git log --format='%H %s' -n 5`,
+	`git show HEAD`, `git show --stat HEAD`, `git add -A`, `git add .`, `git add internal/foo.go`,
+	`git commit -m 'fix: x'`, `git commit --amend --no-edit`, `git commit -am 'wip'`,
+	`git commit -m "$(cat msg.txt)"`, `git push`, `git push origin feature/x`, `git push -u origin HEAD`,
+	`git push --set-upstream origin feat`, `git pull`, `git pull --rebase`, `git fetch origin`,
+	`git fetch --all --prune`, `git checkout -b feat`, `git checkout main`, `git checkout -- file.go`,
+	`git switch -c x`, `git switch main`, `git branch -a`, `git branch -d old`, `git branch --show-current`,
+	`git stash`, `git stash pop`, `git stash list`, `git rebase main`, `git rebase --continue`,
+	`git merge feat`, `git merge --abort`, `git rev-parse HEAD`, `git rev-parse --abbrev-ref HEAD`,
+	`git rev-parse --show-toplevel`, `git remote -v`, `git remote add upstream https://x/y.git`,
+	`git tag -l`, `git blame file.go`, `git cherry-pick abc123`, `git reset --hard HEAD`,
+	`git reset HEAD~1`, `git restore file.go`, `git restore --staged file.go`, `git clean -fd`,
+	`git worktree list`, `git worktree add ../x -b y`, `git -C /tmp/r status`, `git -c color.ui=never log`,
+	`git --no-pager log -5`, `git --no-pager diff`, `git -P show`, `git ls-files`, `git grep foo`,
+	`git config user.name`, `git config --get remote.origin.url`, `git describe --tags`,
+	`git shortlog -sn`, `git submodule update --init`, `git log origin/main..HEAD --oneline`,
+	`git merge-base HEAD origin/main`, `git diff --name-only origin/main`, `git --version`,
+	`git help push`, `git init`, `git clone https://github.com/o/r.git`, `git apply x.patch`,
+	`git format-patch -1`, `git reflog -10`, `git bisect start`, `git notes show`,
+
+	// gh
+	`gh pr view 12`, `gh pr view 12 --json state,title`, `gh pr list`, `gh pr list --state open --limit 50`,
+	`gh pr create --title x --body y`, `gh pr create --fill`, `gh pr create --draft --base main`,
+	`gh pr checks 12`, `gh pr diff 12`, `gh pr status`, `gh pr checkout 12`, `gh pr view 12 --repo o/r`,
+	`gh pr view 12 --comments`, `gh issue view 5`, `gh issue list`, `gh issue list --label bug`,
+	`gh issue create --title t --body b`, `gh repo view`, `gh repo view o/r --json name`,
+	`gh run list`, `gh run view 123 --log`, `gh run view 123 --log-failed`, `gh run watch 123`,
+	`gh api repos/o/r/pulls`, `gh api repos/o/r/issues/5 --jq .state`, `gh api user`,
+	`gh auth status`, `gh release list`, `gh release view v1`, `gh workflow list`,
+	`gh search prs foo`, `gh --version`, `gh --help`, `gh browse`, `gh -R o/r pr list`,
+	`gh pr list --json number,title --jq '.[].title'`, `gh label list`, `gh gist list`,
+
+	// Go and builds
+	`go test ./...`, `go test -run TestX ./internal/...`, `go test -count=1 -race ./...`,
+	`go test -timeout 25m ./internal/...`, `go build ./...`, `go build -o bin/x ./cmd/x`,
+	`go vet ./...`, `go mod tidy`, `go mod download`, `go run ./cmd/x`, `gofmt -l .`, `gofmt -w x.go`,
+	`go fmt ./...`, `go generate ./...`, `go list ./...`, `go env GOPATH`, `go version`,
+	`go doc fmt.Println`, `go install ./cmd/x`, `go clean -testcache`, `go tool cover -func=c.out`,
+	`make`, `make test`, `make build`, `make -j4`, `make test-functional`, `make -C sub all`,
+	`npm install`, `npm test`, `npm run build`, `npm ci`, `npx tsc --noEmit`, `yarn`, `pnpm install`,
+	`cargo build`, `cargo test`, `cargo fmt --check`, `cargo clippy -- -D warnings`,
+	`pip install -r requirements.txt`, `golangci-lint run --timeout=5m`,
+
+	// Files and text
+	`ls`, `ls -la`, `ls -la /tmp`, `ls internal/shellops`, `cat README.md`, `cat file | grep x`,
+	`head -n 20 file`, `tail -n 50 log.txt`, `tail -f log.txt`, `grep -rn foo internal/`, `grep -c x f`,
+	`grep -E 'a|b' f`, `rg foo`, `rg -n 'func Classify' internal`, `find . -name '*.go'`,
+	`find . -type f -name '*.md' | wc -l`, `sed -n '1,20p' f`, `sed -i 's/a/b/' f`, `sed 's/x/y/g' f`,
+	`sort f | uniq -c`, `sort -u f`, `wc -l f`, `cut -d: -f1 /etc/passwd`, `tr a-z A-Z < f`,
+	`diff a b`, `diff -u a b`, `jq .x f.json`, `jq -r '.items[].name' f.json`, `echo hi`,
+	`echo "$HOME"`, `printf '%s\n' x`, `pwd`, `cd /tmp && ls`, `mkdir -p x/y`, `touch f`, `cp a b`,
+	`cp -r a b`, `mv a b`, `rm -f x`, `rm -rf build`, `chmod +x script.sh`, `ln -s a b`,
+	`tar czf x.tgz dir`, `tar xzf x.tgz`, `du -sh .`, `df -h`, `stat f`, `file f`, `realpath .`,
+	`basename /a/b`, `dirname /a/b`, `xargs -n1 echo < f`, `find . -name '*.tmp' -delete`,
+	`ls | head`, `cat a b > c`, `echo x >> log.txt`, `wc -c < f`, `tee out.txt < f`,
+	`find . -name '*.go' | xargs grep -l foo`, `less README.md`, `column -t f`, `nl f`,
+	`base64 -d < f`, `shasum -a 256 f`, `od -c f`, `seq 1 10`, `yes | head -3`,
+
+	// Shell built-ins and control flow
+	`which go`, `type go`, `type -a ls`, `command -v gh`, `env | sort`, `printenv HOME`,
+	`export FOO=bar`, `FOO=1 make test`, `PATH=$PATH:/x go test ./...`, `date`, `sleep 1`, `true`,
+	`false`, `:`, `test -f x && echo y`, `[[ -n $x ]] && echo set`,
+	`for f in *.go; do echo $f; done`, `while read l; do echo $l; done < f`,
+	`if test -f x; then cat x; fi`, `x=$(git rev-parse HEAD); echo $x`, `set -e`, `set -euo pipefail`,
+	`set -x`, `set -o pipefail`, `set +e`, `set -- a b`, `set +x`, `ulimit -n`, `umask 022`, `kill %1`,
+	`kill -9 1234`, `wait`, `jobs`, `jobs -l`, `disown`, `history`, `trap 'rm -f /tmp/x' EXIT`,
+	`source venv/bin/activate`, `. ./env.sh`, `export PATH="$HOME/bin:$PATH"`, `unset FOO`,
+	`f() { local x=1; echo $x; }; f`, `declare -a arr=(1 2)`, `readonly X=1`, `alias ll='ls -la'`,
+	`shift`, `exit 0`, `pushd /tmp && popd`, `dirs`, `hash -r`, `time go test ./...`,
+	`timeout 60 go test ./...`, `nohup make > out.log 2>&1 &`, `cd "$(git rev-parse --show-toplevel)"`,
+	`case $x in a) echo a;; *) echo b;; esac`, `until false; do break; done`, `(cd sub && make)`,
+	`{ echo a; echo b; } > f`, `echo $((1 + 2))`, `let i=i+1`, `((i++))`, `getopts ab opt`,
+	`print -l a b`, `whence -p git`, `where git`, `limit`, `times`, `caller`, `logout`, `bye`,
+	`rehash`, `unhash -a x`, `unfunction f`, `pushln x`, `echotc cl`, `ttyctl -f`, `log`,
+	`suspend`, `help`, `fg`, `bg`, `chdir /tmp`, `noglob ls *`, `builtin cd /tmp`, `command ls`,
+	`exec 3>&-`, `exec > out.log`, `bash script.sh`, `bash -c 'go test ./...'`, `sh -c 'echo hi'`,
+	`zsh -c 'ls'`, `bash -euo pipefail -c 'make'`,
+
+	// Containers, remotes and the rest
+	`docker ps`, `docker ps -a`, `docker build -t x .`, `docker images`, `docker run --rm img`,
+	`docker logs c`, `docker compose up -d`, `docker compose logs -f`, `docker compose ps`,
+	`kubectl get pods`, `kubectl -n ns get pods`, `kubectl describe pod x`, `kubectl logs pod`,
+	`ssh host uptime`, `ssh -p 2222 user@h ls`, `scp a h:b`, `rsync -av a b`, `tmux ls`,
+	`koto next issue_1`, `niwa list`, `brew install jq`, `ps aux | grep x`, `open .`,
+	`python3 -m pytest`, `node script.js`, `awk '{print $1}' f`,
+}
+
+func TestOrdinaryCommands(t *testing.T) {
+	for _, cmd := range ordinaryCommands {
+		if got := summary(Classify(cmd, testOpts())); got != "" {
+			t.Errorf("Classify(%q) = %q, want \"\"", cmd, got)
+		}
+	}
+}
+
+// kotoWaitLoop is the wait loop the gate hook's tests (internal/cli) pin as
+// getting no verdict: a loop of sleep, koto, python3 and a case statement.
+const kotoWaitLoop = `cd /tmp/wt; for i in $(seq 1 40); do sleep 45; o=$(koto next issue_886 --no-cleanup 2>&1); ` +
+	`s=$(printf '%s' "$o" | python3 -I -c 'import json,sys;d=json.load(sys.stdin);b=d.get("blocking_conditions") or [];print(d.get("state"),d.get("action"),(b[0].get("status") if b else ""))' 2>/dev/null); ` +
+	`case "$s" in "verification gate_blocked running") ;; *) echo "$s"; printf '%s' "$o" | head -c 3000; exit 0;; esac; done; echo timeout`
+
+func TestKotoWaitLoop(t *testing.T) {
+	if got := summary(Classify(kotoWaitLoop, testOpts())); got != "" {
+		t.Errorf("Classify(wait loop) = %q, want \"\"", got)
+	}
+}

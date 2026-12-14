@@ -1,0 +1,255 @@
+package shellops
+
+import (
+	"strings"
+)
+
+// The shells' builtins. A builtin runs inside the shell, so what it does
+// depends on the shell, not on a program the tables name: one the classifier
+// doesn't model could run text (fc, sched, zpty), load code (zmodload,
+// autoload) or rebind a name (disable, zle -N), and none of that reads as
+// an operation. Every builtin is therefore either modelled (read by a
+// handler, or provably inert) or unresolved with the whole catalog.
+
+// bashBuiltins is bash 5's builtin list (enable -a with no loadables).
+var bashBuiltins = []string{
+	".", ":", "[", "alias", "bg", "bind", "break", "builtin", "caller", "cd", "command", "compgen",
+	"complete", "compopt", "continue", "declare", "dirs", "disown", "echo", "enable", "eval", "exec",
+	"exit", "export", "false", "fc", "fg", "getopts", "hash", "help", "history", "jobs", "kill", "let",
+	"local", "logout", "mapfile", "popd", "printf", "pushd", "pwd", "read", "readarray", "readonly",
+	"return", "set", "shift", "shopt", "source", "suspend", "test", "times", "trap", "true", "type",
+	"typeset", "ulimit", "umask", "unalias", "unset", "wait",
+}
+
+// zshBuiltins is zsh 5's builtin list: ${(k)builtins} under zsh -f, which
+// includes the module builtins zsh autoloads on first use (bindkey, zle,
+// zstyle, sched, limit, the completion builtins). A module that isn't
+// autoloaded (zsh/zpty, zsh/system, zsh/files, zsh/stat, zsh/net/tcp and the
+// rest) adds its builtins only after zmodload, which is itself unresolved,
+// so its names stay ordinary command words. The precommand modifiers - and
+// nocorrect are reserved words, read as wrappers.
+var zshBuiltins = []string{
+	".", ":", "[", "alias", "autoload", "bg", "bindkey", "break", "builtin", "bye", "cd", "chdir",
+	"command", "compadd", "comparguments", "compcall", "compctl", "compdescribe", "compfiles",
+	"compgroups", "compquote", "compset", "comptags", "comptry", "compvalues", "continue", "declare",
+	"dirs", "disable", "disown", "echo", "echotc", "echoti", "emulate", "enable", "eval", "exec", "exit",
+	"export", "false", "fc", "fg", "float", "functions", "getln", "getopts", "hash", "history",
+	"integer", "jobs", "kill", "let", "limit", "local", "log", "logout", "noglob", "popd", "print",
+	"printf", "private", "pushd", "pushln", "pwd", "r", "read", "readonly", "rehash", "return", "sched",
+	"set", "setopt", "shift", "source", "suspend", "test", "times", "trap", "true", "ttyctl", "type",
+	"typeset", "ulimit", "umask", "unalias", "unfunction", "unhash", "unlimit", "unset", "unsetopt",
+	"vared", "wait", "whence", "where", "which", "zcompile", "zformat", "zle", "zmodload", "zparseopts",
+	"zregexparse", "zstyle",
+}
+
+// modelledBuiltins are the builtins the classifier reads: by a handler, or
+// because they can only print, wait, signal or end the shell.
+var modelledBuiltins = opts(
+	// Read by a handler in dispatch, walkCall or walkDecl.
+	".", "source", "eval", "exec", "command", "builtin", "noglob", "trap", "hash", "mapfile",
+	"readarray", "alias", "unalias", "unhash", "cd", "chdir", "pushd", "popd", "set", "jobs", "read", "printf",
+	"print", "declare", "typeset", "local", "export", "readonly", "integer", "float", "let", "unset",
+	"getopts", "wait", "test", "[",
+	// Unresolved by their own dispatch case (they change how the shell
+	// parses or which builtins exist).
+	"setopt", "unsetopt", "emulate", "enable", "shopt",
+	// Inert: they print, look a name up, wait, signal, set a limit or end
+	// the shell. history and log only list; dirs, pushln and the job
+	// builtins act on state the line itself made.
+	":", "true", "false", "echo", "pwd", "type", "whence", "where", "which", "exit", "return", "break",
+	"continue", "shift", "logout", "bye", "times", "ulimit", "umask", "limit", "unlimit", "kill", "bg",
+	"fg", "disown", "suspend", "dirs", "history", "help", "caller", "log", "rehash", "unfunction",
+	"pushln", "echotc", "echoti", "ttyctl",
+)
+
+// unmodelledBuiltins are unresolved with the whole catalog wherever they run.
+var unmodelledBuiltins = opts(
+	// Run text: fc -e and r re-run history, sched runs a command later,
+	// bind -x and bindkey -s bind text to keys, complete, compgen and
+	// compctl run -C and -F/-K commands, zstyle -e evaluates its value.
+	"fc", "r", "sched", "bind", "bindkey", "complete", "compgen", "compopt", "compctl", "zstyle",
+	// Load or define code: autoload reads a function's body from fpath,
+	// zmodload loads modules (zpty, zsystem, files, ...), zcompile writes
+	// the .zwc files autoload prefers, functions -M/-c define functions,
+	// zle -N binds widgets.
+	"autoload", "zmodload", "zcompile", "functions", "zle",
+	// Rebind names: disable turns off builtins, reserved words and
+	// aliases, so a name the walker reads as a builtin runs a program.
+	"disable",
+	// Write variables the walker doesn't track: vared and getln read into
+	// one, zformat and zparseopts write the arrays their specs name,
+	// zregexparse its match parameters, private declares one.
+	"vared", "getln", "zformat", "zparseopts", "zregexparse", "private",
+	// The completion system's builtins, which run only inside it.
+	"compadd", "comparguments", "compcall", "compdescribe", "compfiles", "compgroups", "compquote",
+	"compset", "comptags", "comptry", "compvalues",
+)
+
+// knownBuiltin reports a name that is a bash or zsh builtin.
+func knownBuiltin(name string) bool {
+	return modelledBuiltins[name] || unmodelledBuiltins[name]
+}
+
+// setSafeLetters are the single-letter set options that mean something
+// harmless in both bash and zsh (zsh maps every letter to an option of its
+// own: set -k is bash's keyword but zsh's interactive_comments, and set -P
+// bash's physical but zsh's rc_expand_param). An option that can only make
+// the shell run less, or that the walker already reads more strictly (a
+// noglob shell runs * as a literal word), counts as harmless.
+const setSafeLetters = "abBCeEfhmnpuvx"
+
+// setSafeNames are the set -o names that are harmless in both shells, in
+// zsh's form: lower case without underscores.
+var setSafeNames = opts(
+	"errexit", "nounset", "xtrace", "verbose", "pipefail", "noclobber", "clobber", "noglob", "glob",
+	"notify", "monitor", "allexport", "hashall", "errtrace", "noexec", "exec", "braceexpand",
+	"ignoreeof", "emacs", "vi", "unset", "physical", "privileged",
+)
+
+// setBuiltin reads set's options. The positional words after them only set
+// $1..., which never resolve. An option that changes how the shell reads
+// later text (bash's -k and posix, zsh's options through letters or -o, and
+// zsh's set -A that assigns any array) is unresolved.
+func (c *classifier) setBuiltin(rest []arg, argvW []string, sc *scope, via string) {
+	unres := func() { c.unresolved(ReasonUnmodelled, c.catalog(), argvW, sc, via) }
+	for i := 0; i < len(rest); i++ {
+		a := rest[i]
+		if !a.literal {
+			if strings.HasPrefix(a.val, "-") || strings.HasPrefix(a.val, "+") || strings.HasPrefix(a.val, NonLiteral) {
+				unres() // it may be an option
+			}
+			return
+		}
+		v := a.val
+		if v == "--" || v == "-" || len(v) < 2 || v[0] != '-' && v[0] != '+' {
+			return
+		}
+		for k := 1; k < len(v); k++ {
+			if v[k] != 'o' {
+				if strings.IndexByte(setSafeLetters, v[k]) < 0 {
+					unres()
+					return
+				}
+				continue
+			}
+			// -o NAME: the name is the rest of the cluster or the next
+			// word; with none, set lists the options.
+			name := v[k+1:]
+			if name == "" {
+				if i+1 >= len(rest) {
+					return
+				}
+				i++
+				if !rest[i].literal {
+					unres()
+					return
+				}
+				name = rest[i].val
+			}
+			if !setSafeName(name) {
+				unres()
+				return
+			}
+			break
+		}
+	}
+}
+
+// setSafeName reads an option name the way zsh does (case and underscores
+// ignored, a leading no inverting it) and reports a harmless one.
+func setSafeName(name string) bool {
+	n := strings.ToLower(strings.NewReplacer("_", "", "-", "").Replace(name))
+	if setSafeNames[n] {
+		return true
+	}
+	if rest, ok := strings.CutPrefix(n, "no"); ok {
+		return setSafeNames[rest]
+	}
+	return false
+}
+
+// specialVars are shell-special variables (and the ones git and gh read as
+// a place to find code) the walker doesn't model: assigning one is
+// unresolved with the whole catalog. The names IFS, the exec, prompt and
+// startup-directory variables and the GIT_CONFIG_* pairs are modelled
+// where they are assigned (assign, execVar); BASH_*, ZSH_*, HIST*,
+// PROMPT*, PSn, dis_* and *_functions are matched by unmodelledVar.
+var specialVars = opts(
+	// bash: options a child shell reads from its environment, command
+	// lookup, and mail messages expanded like a prompt.
+	"BASHOPTS", "SHELLOPTS", "POSIXLY_CORRECT", "EXECIGNORE", "MAILPATH", "histchars",
+	// zsh: where autoload and zmodload find code, the commands run for a
+	// redirection with no command word, mail and watch reports, and the
+	// writable zsh/parameter and zsh/mapfile arrays (named directories,
+	// the directory stack, file contents).
+	"fpath", "FPATH", "module_path", "MODULE_PATH", "NULLCMD", "READNULLCMD", "mailpath", "watch",
+	"WATCH", "WATCHFMT", "parameters", "modules", "nameddirs", "dirstack", "mapfile",
+	// git and gh: where git finds its subcommands and the hooks a new
+	// repository gets, configuration files the walker can't read, the
+	// transports git allows (ext:: runs a command), and gh's configuration
+	// (aliases, pager, editor).
+	"GIT_EXEC_PATH", "GIT_TEMPLATE_DIR", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG",
+	"GIT_ALLOW_PROTOCOL", "GH_CONFIG_DIR",
+)
+
+// gitConfigVar reports a GIT_CONFIG_* variable execVar records for git.
+func gitConfigVar(name string) bool {
+	return strings.HasPrefix(name, "GIT_CONFIG_KEY_") || strings.HasPrefix(name, "GIT_CONFIG_VALUE_") ||
+		name == "GIT_CONFIG_COUNT" || name == "GIT_CONFIG_PARAMETERS"
+}
+
+// modelledVar reports a variable whose assignment the walker reads: IFS,
+// the variables a program runs or expands as code, ZDOTDIR and the
+// GIT_CONFIG_* pairs.
+func modelledVar(name string) bool {
+	return name == "IFS" || execVars[name] || promptVars[name] || startupDirVars[name] || gitConfigVar(name)
+}
+
+// unmodelledVar reports a shell-special variable the walker doesn't model.
+// Ordinary names (lower case, or upper case with no special meaning) are
+// not.
+func unmodelledVar(name string) bool {
+	switch {
+	case modelledVar(name):
+		return false
+	case lookupArrays[name], specialVars[name]:
+		return true
+	case strings.HasPrefix(name, "BASH_"), strings.HasPrefix(name, "ZSH_"), strings.HasPrefix(name, "HIST"),
+		strings.HasPrefix(name, "PROMPT"), strings.HasPrefix(name, "dis_"), strings.HasSuffix(name, "_functions"):
+		return true
+	case len(name) > 2 && strings.HasPrefix(name, "PS") && isDigits(name[2:]):
+		return true
+	}
+	return false
+}
+
+// specialAssign makes an assignment to a special variable the walker
+// doesn't model unresolved.
+func (c *classifier) specialAssign(name string, sc *scope, via string) {
+	if unmodelledVar(name) {
+		c.unresolved(ReasonUnmodelled, c.catalog(), nil, sc, via)
+	}
+}
+
+// slotAssign reads a name a builtin writes with a value the walker doesn't
+// hold (read NAME, printf -v NAME, getopts ... NAME): a special variable,
+// modelled or not, is unresolved, since the value it gets is unknown. IFS is
+// left to noteIFS and the lookup arrays to lookupWrites.
+func (c *classifier) slotAssign(name string, sc *scope, via string) {
+	if name == "IFS" || lookupArrays[name] {
+		return
+	}
+	if modelledVar(name) || unmodelledVar(name) || name == "CDPATH" || name == "cdpath" {
+		c.unresolved(ReasonUnmodelled, c.catalog(), nil, sc, via)
+	}
+}
+
+// mathFuncs are the functions zsh/mathfunc provides; any other name in a
+// zsh arithmetic call is a shell function defined with functions -M.
+var mathFuncs = opts(
+	"abs", "acos", "acosh", "asin", "asinh", "atan", "atanh", "cbrt", "ceil", "copysign", "cos", "cosh",
+	"erf", "erfc", "exp", "expm1", "fabs", "float", "floor", "fmod", "gamma", "hypot", "ilogb", "int",
+	"isinf", "isnan", "j0", "j1", "jn", "ldexp", "lgamma", "log", "log10", "log1p", "log2", "logb",
+	"nextafter", "rand48", "rint", "scalb", "signgam", "sin", "sinh", "sqrt", "tan", "tanh", "y0", "y1",
+	"yn",
+)

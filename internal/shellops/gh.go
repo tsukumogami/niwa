@@ -128,6 +128,33 @@ func ghReadings(rest []arg) ([]ghReading, bool) {
 	return out, ok
 }
 
+// ghLeadingFlagsKnown reports whether every flag before gh's command group
+// is one the readers know. An unknown one (or a word that may expand to a
+// flag) there could take the group as its value and move the verb, which
+// the forked readings can miss when both readings land in ungated groups.
+func ghLeadingFlagsKnown(rest []arg) bool {
+	for i := 0; i < len(rest); i++ {
+		a := rest[i]
+		v := a.val
+		switch {
+		case !a.literal:
+			return !strings.HasPrefix(v, "-") && !strings.HasPrefix(v, NonLiteral)
+		case v == "--" || !strings.HasPrefix(v, "-") || len(v) < 2:
+			return true
+		case ghBoolFlags[v] || v == "--version":
+		case ghValueFlags[v]:
+			i++
+		default:
+			name, _, has := strings.Cut(v, "=")
+			attached := len(v) > 2 && v[1] != '-' && ghValueFlags[v[:2]]
+			if !(has && strings.HasPrefix(v, "--") && ghValueFlags[name]) && !attached {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func (r ghReading) flag(names ...string) (ghFlag, bool) {
 	for _, f := range r.flags {
 		for _, n := range names {
@@ -189,6 +216,9 @@ var ghUngated = opts(
 
 // gh reads a gh command.
 func (c *classifier) gh(rest []arg, argvW []string, sc *scope, depth int, via string) {
+	if !ghLeadingFlagsKnown(rest) {
+		c.unresolved(ReasonUnmodelled, ghKinds, argvW, sc, via)
+	}
 	readings, ok := ghReadings(rest)
 	if !ok {
 		c.unresolved(ReasonLimit, ghKinds, argvW, sc, via)
