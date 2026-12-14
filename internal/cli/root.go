@@ -75,6 +75,12 @@ func rootPersistentPreRun(cmd *cobra.Command, args []string) error {
 	if cmd == observeRunCmd {
 		return nil
 	}
+	// The gate stops here too. It runs before every tool call, so it skips
+	// the setup below: no watcher restart, no notices, nothing printed but
+	// its document.
+	if isGateCommand(cmd) {
+		return nil
+	}
 	noColor = os.Getenv("NO_COLOR") != ""
 	home := userHomeDir()
 	restartWatcher(cmd.ErrOrStderr(), home)

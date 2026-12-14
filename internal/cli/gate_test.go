@@ -454,6 +454,25 @@ func (r failingReader) LaunchPermission(string, string) authority.LaunchPermissi
 }
 func (r failingReader) Parent(string, authority.Record) *authority.CheckParent { r.hit(); return nil }
 
+// gateWaitLoop is a wait loop a dispatched worker ran to wait on its own
+// koto session. The text-matching hook that came before this gate refused
+// it, reading the loop's command name as a glob that could be a merge
+// script. The parsed gate sees a loop of sleep, koto, python3 and a case
+// statement, none of which it gates.
+const gateWaitLoop = `cd /tmp/wt; for i in $(seq 1 40); do sleep 45; o=$(koto next issue_886 --no-cleanup 2>&1); ` +
+	`s=$(printf '%s' "$o" | python3 -I -c 'import json,sys;d=json.load(sys.stdin);b=d.get("blocking_conditions") or [];print(d.get("state"),d.get("action"),(b[0].get("status") if b else ""))' 2>/dev/null); ` +
+	`case "$s" in "verification gate_blocked running") ;; *) echo "$s"; printf '%s' "$o" | head -c 3000; exit 0;; esac; done; echo timeout`
+
+// TestGateHookAllowsKotoWaitLoop pins that the wait loop above gets no
+// verdict, for an undispatched session and for one bound with no grant.
+func TestGateHookAllowsKotoWaitLoop(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	for _, session := range []string{showSessionA, showSessionB} {
+		wantVerdict(t, "koto wait loop", bash(t, inst, session, gateWaitLoop, "bypassPermissions"), gate.VerdictNone)
+	}
+}
+
 // TestGateHookNoBindForUngated pins that a call no rule gates never binds
 // the session: no mapping, record or lineage read.
 func TestGateHookNoBindForUngated(t *testing.T) {

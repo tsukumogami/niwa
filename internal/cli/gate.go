@@ -63,11 +63,22 @@ workspace's [gate] policy and the authority the session's dispatch holds.
 hook is what a PreToolUse hook calls: it reads Claude Code's payload on stdin
 and prints one ` + gate.HookSchemaV1 + ` verdict. explain runs the same decision on
 commands or a tool call it is given and prints ` + gate.ExplainSchemaV1 + `.`,
-	// The gate runs before every tool call, so it skips the root's setup: no
-	// watcher restart, no notices, nothing printed but its document.
-	PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
-	SilenceErrors:     true,
-	SilenceUsage:      true,
+	// No persistent pre-run of its own: one would shadow the root's and keep
+	// NIWA_RESPONSE_FILE in the environment of everything the gate starts.
+	// The root's hook skips its setup for the gate instead (isGateCommand).
+	SilenceErrors: true,
+	SilenceUsage:  true,
+}
+
+// isGateCommand reports whether cmd is `niwa gate` or one of its
+// subcommands.
+func isGateCommand(cmd *cobra.Command) bool {
+	for c := cmd; c != nil; c = c.Parent() {
+		if c == gateCmd {
+			return true
+		}
+	}
+	return false
 }
 
 func init() {
