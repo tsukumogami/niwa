@@ -43,6 +43,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		return // every word expanded to nothing ({,} in bash): no command runs
 	}
 	c.noteIFS(argv)
+	c.nameSinks(argv, sc, via)
 	for _, a := range argv {
 		c.globQualifiers(a, sc, depth)
 	}
@@ -107,6 +108,37 @@ func (c *classifier) noteIFS(argv []arg) {
 	for _, a := range argv[1:] {
 		if !a.literal {
 			c.ifsSet = true
+			return
+		}
+	}
+}
+
+// nameEvaluators are builtins that evaluate an argument as a variable name
+// with a subscript, or as arithmetic, so a command substitution in a quoted
+// literal runs: read 'a[$(cmd)]', unset 'a[$(cmd)]', let 'x=a[$(cmd)]'.
+var nameEvaluators = map[string]bool{
+	"read": true, "mapfile": true, "readarray": true, "getopts": true, "unset": true, "let": true,
+	"declare": true, "typeset": true, "local": true, "export": true, "readonly": true, "wait": true,
+	"integer": true, "float": true, "vared": true,
+}
+
+// nameSinks marks such an argument unresolved. test and [ evaluate only the
+// operand of -v and -R, and printf and print only the name after -v.
+func (c *classifier) nameSinks(argv []arg, sc *scope, via string) {
+	if !argv[0].literal {
+		return
+	}
+	base := foldName(path.Base(argv[0].val))
+	for i, a := range argv[1:] {
+		if !hasSubstText(a.val) {
+			continue
+		}
+		prev := argv[i].val // argv[i] is the word before a
+		switch {
+		case nameEvaluators[base],
+			(base == "test" || base == "[") && (prev == "-v" || prev == "-R"),
+			(base == "printf" || base == "print") && prev == "-v":
+			c.unresolved(ReasonEvalSink, c.catalog(), words(argv), sc, via)
 			return
 		}
 	}

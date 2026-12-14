@@ -557,40 +557,48 @@ func (c *classifier) sweep(s *syntax.Stmt, sc *scope, depth int, via string) {
 				(x.Exp.Op == syntax.AssignUnset || x.Exp.Op == syntax.AssignUnsetOrNull) {
 				c.ifsSet = true // ${IFS:=_}
 			}
+			// ${!x} reads the variable x's value names, subscript and all.
+			if x.Excl && x.Param != nil {
+				if v, ok := sc.lookup(x.Param.Value); ok && hasSubstText(v) {
+					c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
+				}
+			}
 			// An indexed array's subscript and a slice are arithmetic.
-			c.arith(x.Index, sc)
+			c.arith(x.Index, sc, via)
 			if x.Slice != nil {
-				c.arith(x.Slice.Offset, sc)
-				c.arith(x.Slice.Length, sc)
+				c.arith(x.Slice.Offset, sc, via)
+				c.arith(x.Slice.Length, sc, via)
 			}
 		case *syntax.Assign:
-			c.arith(x.Index, sc)
+			c.arith(x.Index, sc, via)
 		case *syntax.ArithmExp:
-			c.arith(x.X, sc)
+			c.arith(x.X, sc, via)
 		case *syntax.ArithmCmd:
-			c.arith(x.X, sc)
+			c.arith(x.X, sc, via)
 		case *syntax.LetClause:
 			for _, e := range x.Exprs {
-				c.arith(e, sc)
+				c.arith(e, sc, via)
 			}
 		case *syntax.CStyleLoop:
-			c.arith(x.Init, sc)
-			c.arith(x.Cond, sc)
-			c.arith(x.Post, sc)
+			c.arith(x.Init, sc, via)
+			c.arith(x.Cond, sc, via)
+			c.arith(x.Post, sc, via)
 		case *syntax.TestClause:
-			c.testArith(x.X, sc)
+			c.testArith(x.X, sc, via)
 		}
 		return true
 	}
 	syntax.Walk(s, visit)
 }
 
-// arith notes an arithmetic expression that may assign IFS: an assignment or
-// increment whose target isn't a plain name other than IFS, or a word bash
-// evaluates again as an expression (a variable whose value isn't a known
-// number, quoted text, an expansion), since that text may hold an assignment
-// (v=IFS=9; $((v)) sets IFS to 9).
-func (c *classifier) arith(e syntax.ArithmExpr, sc *scope) {
+// arith reads an arithmetic expression. It notes one that may assign IFS: an
+// assignment or increment whose target isn't a plain name other than IFS, or
+// a word bash evaluates again as an expression (a variable whose value isn't
+// a known number, quoted text, an expansion), since that text may hold an
+// assignment (v=IFS=9; $((v)) sets IFS to 9). When that text is known and
+// holds a command substitution, which the evaluation runs
+// (v='a[$(cmd)]'; $((v))), the expression is unresolved.
+func (c *classifier) arith(e syntax.ArithmExpr, sc *scope, via string) {
 	switch x := e.(type) {
 	case *syntax.BinaryArithm:
 		switch x.Op {
@@ -599,26 +607,33 @@ func (c *classifier) arith(e syntax.ArithmExpr, sc *scope) {
 			syntax.ShrAssgn, syntax.AndBoolAssgn, syntax.OrBoolAssgn, syntax.XorBoolAssgn, syntax.PowAssgn:
 			c.arithTarget(x.X)
 		}
-		c.arith(x.X, sc)
-		c.arith(x.Y, sc)
+		c.arith(x.X, sc, via)
+		c.arith(x.Y, sc, via)
 	case *syntax.UnaryArithm:
 		if x.Op == syntax.Inc || x.Op == syntax.Dec {
 			c.arithTarget(x.X)
 		}
-		c.arith(x.X, sc)
+		c.arith(x.X, sc, via)
 	case *syntax.ParenArithm:
-		c.arith(x.X, sc)
+		c.arith(x.X, sc, via)
 	case *syntax.Word:
 		lit := x.Lit()
+		text := lit
 		switch {
 		case lit == "":
 			c.ifsSet = true
+			text, _ = c.wordValue(x, sc)
 		case isName(lit):
-			if v, ok := sc.lookup(lit); !ok || !isArithNumber(v) {
+			v, ok := sc.lookup(lit)
+			if !ok || !isArithNumber(v) {
 				c.ifsSet = true
 			}
+			text = v
 		case !isArithNumber(lit):
 			c.ifsSet = true
+		}
+		if hasSubstText(text) {
+			c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
 		}
 	}
 }
@@ -631,27 +646,35 @@ func (c *classifier) arithTarget(t syntax.ArithmExpr) {
 }
 
 // testArith applies arith to the operands of [[ ]]'s arithmetic
-// comparisons, which bash evaluates as expressions.
-func (c *classifier) testArith(t syntax.TestExpr, sc *scope) {
+// comparisons, which bash evaluates as expressions, and reads the operand of
+// -v and -R, whose subscript bash evaluates too.
+func (c *classifier) testArith(t syntax.TestExpr, sc *scope, via string) {
 	switch x := t.(type) {
 	case *syntax.BinaryTest:
 		switch x.Op {
 		case syntax.TsEql, syntax.TsNeq, syntax.TsLeq, syntax.TsGeq, syntax.TsLss, syntax.TsGtr:
 			for _, o := range []syntax.TestExpr{x.X, x.Y} {
 				if w, ok := o.(*syntax.Word); ok {
-					c.arith(w, sc)
+					c.arith(w, sc, via)
 				} else {
 					c.ifsSet = true
 				}
 			}
 			return
 		}
-		c.testArith(x.X, sc)
-		c.testArith(x.Y, sc)
+		c.testArith(x.X, sc, via)
+		c.testArith(x.Y, sc, via)
 	case *syntax.UnaryTest:
-		c.testArith(x.X, sc)
+		if x.Op == syntax.TsVarSet || x.Op == syntax.TsRefVar {
+			if w, ok := x.X.(*syntax.Word); ok {
+				if v, _ := c.wordValue(w, sc); hasSubstText(v) {
+					c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
+				}
+			}
+		}
+		c.testArith(x.X, sc, via)
 	case *syntax.ParenTest:
-		c.testArith(x.X, sc)
+		c.testArith(x.X, sc, via)
 	}
 }
 
@@ -732,23 +755,51 @@ func (c *classifier) walkDecl(d *syntax.DeclClause, sc *scope, depth int, via st
 			c.ifsSet = true
 		}
 	}
+	// Under -i, -a or -A a value is evaluated as arithmetic or as a
+	// compound assignment, whose subscripts run a $(...) in them.
+	evals := false
+	for _, a := range d.Args {
+		if a.Name == nil && a.Value != nil {
+			if v, info := c.wordValue(a.Value, sc); info.literal && len(v) > 1 && (v[0] == '-' || v[0] == '+') && strings.ContainsAny(v[1:], "iaA") {
+				evals = true
+			}
+		}
+	}
 	for _, a := range d.Args {
 		if a.Name == nil {
-			c.declWord(a, sc)
+			c.declWord(a, sc, via)
 			continue
+		}
+		if evals && a.Value != nil {
+			if v, _ := c.wordValue(a.Value, sc); hasSubstText(v) {
+				c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
+			}
 		}
 		c.assign(a, sc, depth, via)
 	}
 }
 
+// hasSubstText reports text holding a command substitution, which bash runs
+// when it evaluates the text as an arithmetic expression or a subscript
+// (declare -i x='a[$(cmd)]', test -v 'a[$(cmd)]'). It is applied to a
+// word's value whether or not the whole word is literal: a run-time part
+// reads as NonLiteral, so the text can only come from a literal part.
+func hasSubstText(s string) bool {
+	return strings.Contains(s, "$(") || strings.Contains(s, "`")
+}
+
 // declWord reads a declare argument that isn't a plain NAME or NAME=value: an
 // option word, or a word whose name the shell only finds at run time
 // (declare "$n=_").
-func (c *classifier) declWord(a *syntax.Assign, sc *scope) {
+func (c *classifier) declWord(a *syntax.Assign, sc *scope, via string) {
 	if a.Value == nil {
 		return
 	}
 	v, info := c.wordValue(a.Value, sc)
+	if hasSubstText(v) {
+		// declare 'a[$(cmd)]=1' evaluates the subscript.
+		c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
+	}
 	if info.literal && len(v) > 1 && (v[0] == '-' || v[0] == '+') {
 		// -n makes later assignments write the variable the value names;
 		// -i evaluates them as arithmetic, which can assign too.

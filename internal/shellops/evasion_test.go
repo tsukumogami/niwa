@@ -72,6 +72,34 @@ func TestResolvedValueSizeCap(t *testing.T) {
 	}
 }
 
+// TestArithmeticSubscriptSubstitution covers text bash evaluates as an
+// arithmetic subscript or expression at run time, where a $(...) or a
+// backtick in a quoted literal runs: declare -i x='a[$(cmd)]' runs cmd.
+func TestArithmeticSubscriptSubstitution(t *testing.T) {
+	runCases(t, []tcase{
+		{name: "declare -i", cmd: `declare -i x='a[$(gh pr merge 12)]'`, want: all},
+		{name: "local -i backtick", cmd: "f() { local -i x='a[`gh pr merge 12`]'; }", want: all},
+		{name: "declare -a compound string", cmd: `declare -a a='([$(gh pr merge 12)]=1)'`, want: all},
+		{name: "quoted declare name", cmd: `declare 'a[$(gh pr merge 12)]=1'`, want: all},
+		{name: "test -v", cmd: `test -v 'a[$(gh pr merge 12)]'`, want: all},
+		{name: "[ -v ]", cmd: `[ -v 'a[$(gh pr merge 12)]' ]`, want: all},
+		{name: "[[ -v ]]", cmd: `[[ -v 'a[$(gh pr merge 12)]' ]]`, want: all},
+		{name: "[[ -eq ]]", cmd: `[[ 'a[$(gh pr merge 12)]' -eq 1 ]]`, want: all},
+		{name: "[[ -eq ]] variable", cmd: `v='a[$(gh pr merge 12)]'; [[ $v -eq 1 ]]`, want: all},
+		{name: "let", cmd: `let 'x=a[$(gh pr merge 12)]'`, want: all},
+		{name: "arithmetic on a variable", cmd: `v='a[$(gh pr merge 12)]'; echo $((v))`, want: all},
+		{name: "printf -v", cmd: `printf -v 'a[$(gh pr merge 12)]' x`, want: all},
+		{name: "read", cmd: `read 'a[$(gh pr merge 12)]' <<< 1`, want: all},
+		{name: "unset", cmd: `unset 'a[$(gh pr merge 12)]'`, want: all},
+		{name: "indirect expansion", cmd: `x='a[$(gh pr merge 12)]'; echo ${!x}`, want: all},
+		// Controls: the same text as data, or no substitution.
+		{name: "declare -i number", cmd: `declare -i n=5`, want: ""},
+		{name: "test -v name", cmd: `test -v HOME`, want: ""},
+		{name: "printf format", cmd: `printf '%s\n' '$(not run)'`, want: ""},
+		{name: "echo", cmd: `echo 'a[$(not run)]'`, want: ""},
+	})
+}
+
 // TestIFSAssignmentMakesExpansionsUnresolved covers word splitting under a
 // changed IFS: bash splits an unquoted expansion's value at IFS characters,
 // so `IFS=_; X=gh_pr_merge_12; $X` runs gh pr merge 12. Once a line may
