@@ -87,10 +87,60 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			c.defineAliases(own, sc, depth, via)
 		case "unalias":
 			removeAliases(own, sc)
+		case "set", "setopt", "unsetopt":
+			setAllexport(own, sc)
 		}
 	}
 	if !c.allowlistedArgv(argv, sc) {
 		sc.breakVars()
+	}
+}
+
+// setAllexport follows set -a, set -o allexport (+a and +o to turn it
+// off) and zsh's setopt/unsetopt allexport. A word only known at run time
+// may turn it on, so it does: an exported assignment shows git more of the
+// line's configuration, never less.
+func setAllexport(argv []arg, sc *scope) {
+	base := foldName(argv[0].val)
+	if base != "set" {
+		for _, a := range argv[1:] {
+			if !a.literal {
+				sc.allexport = true
+				continue
+			}
+			opt := strings.ToLower(strings.ReplaceAll(a.val, "_", ""))
+			switch {
+			case opt == "allexport":
+				sc.allexport = base == "setopt"
+			case opt == "noallexport":
+				sc.allexport = base == "unsetopt"
+			}
+		}
+		return
+	}
+	for i := 1; i < len(argv); i++ {
+		a := argv[i]
+		if !a.literal {
+			sc.allexport = true
+			continue
+		}
+		v := a.val
+		if v == "--" || len(v) < 2 || v[0] != '-' && v[0] != '+' {
+			break
+		}
+		on, letters := v[0] == '-', v[1:]
+		if strings.Contains(letters, "a") {
+			sc.allexport = on
+		}
+		// -o (or a cluster ending in it, -eo) takes the next word.
+		if strings.HasSuffix(letters, "o") && i+1 < len(argv) {
+			i++
+			if !argv[i].literal {
+				sc.allexport = true
+			} else if argv[i].val == "allexport" {
+				sc.allexport = on
+			}
+		}
 	}
 }
 
@@ -124,8 +174,20 @@ func (c *classifier) lookupWrites(argv []arg, sc *scope) {
 		return
 	}
 	base := foldName(path.Base(argv[0].val))
+	// The option letters before the first name: read -A/-a and declare
+	// -A write an array or hash, declare -n a nameref, zparseopts -A a
+	// hash it names.
+	letters := ""
+	for _, a := range argv[1:] {
+		if !a.literal || len(a.val) < 2 || a.val[0] != '-' {
+			break
+		}
+		letters += a.val[1:]
+	}
+	keyed := strings.Contains(letters, "A") || base == "read" && strings.Contains(letters, "a")
+	nameref := strings.Contains(letters, "n") && base != "export" && base != "read"
 	maybe := func(a arg) bool {
-		return lookupArrayWord(a.val) || !a.literal && strings.HasPrefix(a.val, NonLiteral)
+		return c.lookupArrayWord(a.val, keyed, nameref) || !a.literal && strings.HasPrefix(a.val, NonLiteral)
 	}
 	if flag, ok := flagNameWriters[base]; ok {
 		for i := 1; i < len(argv); i++ {
@@ -447,33 +509,53 @@ func removeAliases(argv []arg, sc *scope) {
 	}
 }
 
-// lookupArrays are the arrays whose elements decide what a command name
-// runs: bash's hash table and alias table, and zsh's zsh/parameter views of
-// commands, functions, aliases and options (a write to any of them rebinds
-// or redefines a name).
-var lookupArrays = map[string]bool{
-	"BASH_CMDS": true, "BASH_ALIASES": true,
+// bashLookupArrays are bash's hash table and alias table: any write to
+// either may rebind what a command name runs.
+var bashLookupArrays = map[string]bool{"BASH_CMDS": true, "BASH_ALIASES": true}
+
+// zshLookupArrays are zsh's zsh/parameter views of commands, functions,
+// aliases and options. They change lookup only in zsh, and only through a
+// write that sets their keys (see lookupName). In bash they are ordinary
+// variables, and a scalar write in zsh (options="-la", local functions=x,
+// a loop variable) uses them as one.
+var zshLookupArrays = map[string]bool{
 	"commands": true, "functions": true, "dis_functions": true, "functions_source": true,
 	"aliases": true, "dis_aliases": true, "galiases": true, "dis_galiases": true,
 	"saliases": true, "dis_saliases": true, "builtins": true, "dis_builtins": true,
 	"reswords": true, "dis_reswords": true, "options": true,
 }
 
-// lookupArrayWord reports a word that names a lookup array as a variable:
-// NAME, NAME[key], NAME=value, NAME+=value, or a value naming one
-// (declare -n ref=BASH_CMDS).
-func lookupArrayWord(w string) bool {
-	name, rest, _ := strings.Cut(w, "=")
+// lookupName reports a write to name that may rebind a command name: any
+// write to one of bash's lookup arrays, or, in the zsh walk, a keyed write
+// to one of zsh's (an element, a whole array or hash, read -A, declare -A,
+// or a nameref to it).
+func (c *classifier) lookupName(name string, keyed bool) bool {
+	return bashLookupArrays[name] || c.zsh && keyed && zshLookupArrays[name]
+}
+
+// arrayName is the variable a word names: NAME from NAME[key].
+func arrayName(w string) string {
+	if i := strings.IndexByte(w, '['); i >= 0 {
+		return w[:i]
+	}
+	return w
+}
+
+// lookupArrayWord reports a builtin operand that writes a lookup array:
+// NAME, NAME[key], NAME=value, NAME+=value, or with nameref a value naming
+// one (declare -n ref=BASH_CMDS). keyed is the builtin's own array or hash
+// form (read -A, declare -A).
+func (c *classifier) lookupArrayWord(w string, keyed, nameref bool) bool {
+	name, rest, hasValue := strings.Cut(w, "=")
+	element := false
 	if i := strings.IndexAny(name, "[+"); i >= 0 {
+		element = name[i] == '['
 		name = name[:i]
 	}
-	if lookupArrays[name] {
+	if c.lookupName(name, keyed || element) {
 		return true
 	}
-	if i := strings.IndexByte(rest, '['); i >= 0 {
-		rest = rest[:i]
-	}
-	return lookupArrays[rest]
+	return nameref && hasValue && c.lookupName(arrayName(rest), true)
 }
 
 // taintLookup marks every later command name unknown in s and every scope it

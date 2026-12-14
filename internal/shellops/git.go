@@ -192,7 +192,9 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 			return
 		}
 	}
-	if al, ok := inv.cfg["alias."+strings.ToLower(name)]; ok {
+	// git ignores an alias named after a built-in subcommand: the
+	// built-in runs.
+	if al, ok := inv.cfg["alias."+strings.ToLower(name)]; ok && !gitSubcommands[name] {
 		if !al.literal {
 			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, dsc, ViaExecSlot)
 			return

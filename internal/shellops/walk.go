@@ -70,6 +70,7 @@ type classifier struct {
 	intNames   map[string]bool
 	nameWrite  bool
 	declInt    bool // assign is reading a declare -i argument
+	declAssoc  bool // assign is reading a declare -A argument
 }
 
 func newClassifier(opts Options) *classifier {
@@ -312,6 +313,9 @@ type scope struct {
 	// exported holds the names the line exports (export, declare -x) or
 	// prefix-assigns: the only ones a new process sees (see child).
 	exported map[string]bool
+	// allexport: set -a or set -o allexport is on, so every later
+	// assignment is exported.
+	allexport bool
 	// lookupUnknown: the line wrote an array that rebinds how a command
 	// name is found (BASH_CMDS, zsh's commands and functions, ...), so no
 	// later command name means what it says (see taintLookup).
@@ -415,6 +419,7 @@ func (s *scope) clone() *scope {
 		gitCfg:        make(map[string]string, len(s.gitCfg)),
 		cfgUnknown:    s.cfgUnknown,
 		exported:      make(map[string]bool, len(s.exported)),
+		allexport:     s.allexport,
 		lookupUnknown: s.lookupUnknown,
 		up:            s,
 	}
@@ -640,7 +645,7 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 				if wi.Name.Value == "IFS" {
 					c.ifsSet = true
 				}
-				if lookupArrays[wi.Name.Value] {
+				if c.lookupName(wi.Name.Value, false) {
 					taintLookup(sc)
 				}
 				sc.unsetVar(wi.Name.Value)
@@ -740,6 +745,9 @@ func forgetChanges(dst, entry, after *scope) {
 	// forgotten above, a child or git sees an unknown value, not none.
 	for k := range after.exported {
 		dst.exported[k] = true
+	}
+	if after.allexport {
+		dst.allexport = true
 	}
 	for k, v := range after.aliases {
 		if ev, ok := entry.aliases[k]; !ok || ev != v {
@@ -1155,7 +1163,7 @@ func (c *classifier) walkDecl(d *syntax.DeclClause, sc *scope, depth int, via st
 	}
 	// Under -i, -a or -A a value is evaluated as arithmetic or as a
 	// compound assignment, whose subscripts run a $(...) in them.
-	evals, integer := false, false
+	evals, integer, assoc := false, false, false
 	// export: 1 marks the names exported, -1 takes the mark off (export -n,
 	// declare +x).
 	export := 0
@@ -1174,6 +1182,7 @@ func (c *classifier) walkDecl(d *syntax.DeclClause, sc *scope, depth int, via st
 			if strings.ContainsAny(v[1:], "iaA") {
 				evals = true
 				integer = integer || strings.Contains(v[1:], "i")
+				assoc = assoc || v[0] == '-' && strings.Contains(v[1:], "A")
 			}
 			if export == 0 && v[0] == '-' && strings.Contains(v[1:], "n") {
 				nameref = true
@@ -1213,14 +1222,14 @@ func (c *classifier) walkDecl(d *syntax.DeclClause, sc *scope, depth int, via st
 		}
 		if nameref && a.Value != nil {
 			// A reference to a lookup array writes it through the name.
-			if v, info := c.wordValue(a.Value, sc); !info.literal || lookupArrayWord(v) {
+			if v, info := c.wordValue(a.Value, sc); !info.literal || c.lookupName(arrayName(v), true) {
 				taintLookup(sc)
 			}
 		}
 		// Under -i the value is evaluated: the result is a number.
-		c.declInt = integer
+		c.declInt, c.declAssoc = integer, assoc
 		c.assign(a, sc, depth, via)
-		c.declInt = false
+		c.declInt, c.declAssoc = false, false
 		if integer {
 			c.intNames[a.Name.Value] = true
 		}
@@ -1276,7 +1285,7 @@ func (c *classifier) paramAssign(x *syntax.ParamExp, sc *scope, depth int, via s
 	if name == "IFS" {
 		c.ifsSet = true // ${IFS:=_}
 	}
-	if lookupArrays[name] {
+	if c.lookupName(name, x.Index != nil) {
 		taintLookup(sc)
 	}
 	if x.Index != nil {
@@ -1294,10 +1303,14 @@ func (c *classifier) assign(a *syntax.Assign, sc *scope, depth int, via string) 
 	if name == "IFS" {
 		c.ifsSet = true
 	}
-	if lookupArrays[name] {
-		// Any write, element, whole array or declaration, may rebind a
-		// command name.
+	// An element, a whole array or hash, or declare -A can rebind a
+	// command name through one of zsh's names; any write can through
+	// bash's.
+	if c.lookupName(name, a.Index != nil || a.Array != nil || c.declAssoc) {
 		taintLookup(sc)
+	}
+	if sc.allexport {
+		sc.exported[name] = true
 	}
 	if a.Value == nil && !a.Naked && a.Array == nil && a.Index == nil && !a.Append {
 		c.noteAssign(name, true)
