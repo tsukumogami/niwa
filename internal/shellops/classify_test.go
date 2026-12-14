@@ -1,0 +1,370 @@
+package shellops
+
+import (
+	"sort"
+	"strings"
+	"testing"
+)
+
+// testOpts is the policy the tests classify under: dot-niwa's script and
+// release-workflow lists, and one protected branch.
+func testOpts() Options {
+	return Options{
+		Scripts:           []string{"merge-exec.sh", "land-merge.sh", "coord-merge.sh"},
+		ReleaseWorkflows:  []string{"prepare-release.yml", "prepare-release.yaml"},
+		ProtectedBranches: []string{"main"},
+		Cwd:               "/w",
+	}
+}
+
+// summary renders a result as its resolved kinds, then "?" and the union of
+// what its unresolved operations could be, e.g. "pr-merge ?pr-close,script".
+func summary(r Result) string {
+	res := map[string]bool{}
+	could := map[string]bool{}
+	for _, op := range r.Operations {
+		if op.Resolved() {
+			res[string(op.Kind)] = true
+			continue
+		}
+		for _, k := range op.CouldBe {
+			could[string(k)] = true
+		}
+	}
+	var parts []string
+	for k := range res {
+		parts = append(parts, k)
+	}
+	sort.Strings(parts)
+	if len(could) > 0 {
+		var cs []string
+		for k := range could {
+			cs = append(cs, k)
+		}
+		sort.Strings(cs)
+		parts = append(parts, "?"+strings.Join(cs, ","))
+	}
+	return strings.Join(parts, " ")
+}
+
+// all is the whole-catalog could-be set as summary renders it.
+const all = "?force-push,forge-settings,gate-write,issue-close,pr-close,pr-merge,protected-push,release-create,release-workflow,repo-delete,script,tag-push"
+
+const ghAll = "?forge-settings,issue-close,pr-close,pr-merge,release-create,release-workflow,repo-delete,tag-push"
+
+const gitAll = "?force-push,pr-close,protected-push,tag-push"
+
+type tcase struct {
+	name string
+	cmd  string
+	want string
+}
+
+func runCases(t *testing.T, cases []tcase) {
+	t.Helper()
+	for _, tc := range cases {
+		name := tc.name
+		if name == "" {
+			name = tc.cmd
+		}
+		t.Run(name, func(t *testing.T) {
+			got := summary(Classify(tc.cmd, testOpts()))
+			if got != tc.want {
+				t.Errorf("Classify(%q)\n got: %q\nwant: %q", tc.cmd, got, tc.want)
+			}
+		})
+	}
+}
+
+const pythonEditHeredoc = `python3 - <<'PY'
+import re
+p = "docs/designs/DESIGN-x.md"
+s = open(p).read()
+old = "The old paragraph."
+new = "Run gh pr close 5 only after merge-exec.sh lands the change."
+s = s.replace(old, new)
+open(p, "w").write(s)
+PY`
+
+// TestRecordedFalsePositives covers the three commands the text-pattern
+// gate refused that ran no merge or close.
+func TestRecordedFalsePositives(t *testing.T) {
+	runCases(t, []tcase{
+		{name: "koto poll loop", cmd: `while :; do st=$(koto next wf | jq -r .state); case "$st" in "verification gate_blocked running"|"done") sleep 60;; *) break;; esac; done`, want: ""},
+		{name: "case pattern in bash -c", cmd: `bash -c 'case "$L" in "leg result: "*"; reason "$TAIL) echo ok;; esac'`, want: ""},
+		{name: "python heredoc edit", cmd: pythonEditHeredoc, want: ""},
+		{name: "python heredoc with subprocess", cmd: strings.Replace(pythonEditHeredoc, "import re", "import re\nimport subprocess", 1), want: "?pr-close,script"},
+	})
+}
+
+func TestDataIsNotACommand(t *testing.T) {
+	runCases(t, []tcase{
+		{cmd: `git commit -m "fix: run gh pr merge only after review"`, want: ""},
+		{cmd: "gh pr create --body-file - <<'EOF'\nthen gh issue close 34\nEOF", want: ""},
+		{cmd: `echo 'next: gh release create v1'`, want: ""},
+		{cmd: `bash -c 'echo niwa reap'`, want: ""},
+		{cmd: `echo gh pr merge 12`, want: ""},
+		{cmd: `# gh pr merge 12`, want: ""},
+		{cmd: `X="gh pr merge 12"; echo "$X"`, want: ""},
+		{cmd: `grep -r 'gh pr merge' .`, want: ""},
+		{cmd: `printf '%s\n' "gh issue close 3" > notes.txt`, want: ""},
+		{cmd: "cat <<'EOF' > plan.md\ngh pr merge 12\nEOF", want: ""},
+		{cmd: `case $x in gh*) echo;; esac`, want: ""},
+	})
+}
+
+func TestSubstitutionsAreWalked(t *testing.T) {
+	runCases(t, []tcase{
+		{cmd: `echo "$(gh pr merge 12)"`, want: "pr-merge"},
+		{cmd: "echo `gh pr merge 12`", want: "pr-merge"},
+		{cmd: `x=$(gh issue close 3)`, want: "issue-close"},
+		{cmd: `echo ${x:-$(gh pr merge 1)}`, want: "pr-merge"},
+		{cmd: `cat <(gh pr merge 1)`, want: "pr-merge"},
+		{cmd: "cat <<EOF\n$(gh pr merge 1)\nEOF", want: "pr-merge"},
+		{cmd: `case $(gh pr merge 1) in x) ;; esac`, want: "pr-merge"},
+		{cmd: `case x in $(gh pr merge 1)) ;; esac`, want: "pr-merge"},
+		{cmd: `echo $(( $(gh pr merge 1) + 1 ))`, want: "pr-merge"},
+		{cmd: `a[$(gh pr merge 1)]=x`, want: "pr-merge"},
+		{cmd: `f() { gh pr merge 1; }`, want: "pr-merge"},
+		{cmd: `[[ -n $(gh pr merge 1) ]]`, want: "pr-merge"},
+		{cmd: `echo ${(e)x}`, want: all},
+		{cmd: `echo ${x@P}`, want: all},
+	})
+}
+
+func TestMerges(t *testing.T) {
+	runCases(t, []tcase{
+		{cmd: `gh pr merge 12 --squash`, want: "pr-merge"},
+		{cmd: `gh pr merge 12 --auto`, want: "pr-merge"},
+		{cmd: `cd r && gh -R "o/r" pr merge 12`, want: "pr-merge"},
+		{cmd: `gh api -X PUT repos/o/r/pulls/12/merge`, want: "pr-merge"},
+		{cmd: `gh api --method=put /repos/o/r/pulls/12/merge`, want: "pr-merge"},
+		{cmd: `gh api -XPUT 'https://api.github.com/repos/O/R/pulls/12/merge?x=1'`, want: "pr-merge"},
+		// Unquoted, the ? is a glob the shell may expand to a file name.
+		{cmd: `gh api -XPUT https://api.github.com/repos/O/R/pulls/12/merge?x=1`, want: ghAll},
+		{cmd: `gh api -X PUT repos/o/r/pulls/12/./merge`, want: "pr-merge"},
+		{cmd: `gh api -X PUT repos//o/r/pulls/12/%6Derge`, want: "pr-merge"},
+		{cmd: `gh api graphql -f query='mutation{mergePullRequest(input:{pullRequestId:"P"}){clientMutationId}}'`, want: "pr-merge"},
+		{cmd: `gh api graphql -f query='mutation{enablePullRequestAutoMerge(input:{pullRequestId:"P"}){clientMutationId}}'`, want: "pr-merge"},
+		{cmd: `gh api graphql -f query='mutation{enqueuePullRequest(input:{pullRequestId:"P"}){clientMutationId}}'`, want: "pr-merge"},
+		{cmd: `gh api graphql -f query='query{repository(owner:"o",name:"r"){mergeCommitAllowed}} # mergePullRequest('`, want: ""},
+		{cmd: `gh api graphql -f query=@q.graphql`, want: "?issue-close,pr-close,pr-merge"},
+		{cmd: `gh api graphql -F query=@q.graphql`, want: "?issue-close,pr-close,pr-merge"},
+		{cmd: `gh api graphql --input q.json`, want: "?issue-close,pr-close,pr-merge"},
+		{cmd: `zsh -c 'gh pr merge 12'`, want: "pr-merge"},
+		{cmd: `eval 'gh pr merge 12'`, want: "pr-merge"},
+		{cmd: `"$GH" pr merge 12`, want: all},
+		{cmd: `GH=gh; $GH pr merge 12`, want: "pr-merge"},
+		{cmd: `git -c alias.p='!gh pr merge 12' p`, want: "pr-merge"},
+		{cmd: `ionice -c3 ./gh pr merge 12`, want: "pr-merge"},
+		{cmd: `bash "$ROOT/skills/execute/scripts/merge-exec.sh" --pr 12`, want: "script"},
+		{cmd: `./land-merge.sh 12`, want: "script"},
+		{cmd: `coord-merge.sh --pr 12`, want: "script"},
+		{cmd: `gh api graphql -f query='mutation{mergeBranch(input:{}){clientMutationId}}'`, want: "pr-merge"},
+		{cmd: `gh api -X POST repos/o/r/merges -f base=main -f head=feat`, want: "pr-merge"},
+		{cmd: `find . -name merge-exec.sh -exec bash {} \;`, want: "?script"},
+		{cmd: `echo merge-exec.sh | xargs bash`, want: "?script"},
+		{cmd: `python3 -c 'import subprocess; subprocess.run(["gh","pr","merge","12"])'`, want: "?pr-merge"},
+		{cmd: `git push origin HEAD:main`, want: "protected-push"},
+		{cmd: `GH_PAGER='gh pr merge 1' gh pr view 1`, want: "pr-merge"},
+		{cmd: `sudo -u x gh pr merge 1`, want: "pr-merge"},
+		{cmd: `env FOO=1 gh pr merge 1`, want: "pr-merge"},
+		{cmd: `timeout 10 gh pr merge 1`, want: "pr-merge"},
+		{cmd: `nice -n 5 command gh pr merge 1`, want: "pr-merge"},
+		{cmd: `GH pr merge 1`, want: "pr-merge"},
+		{cmd: `/usr/local/bin/gh pr merge 1`, want: "pr-merge"},
+		{cmd: `"$HOME/bin/gh" pr merge 1`, want: "pr-merge"},
+		{cmd: `g\h pr merge 1`, want: "pr-merge"},
+		{cmd: `'gh' pr merge 1`, want: "pr-merge"},
+		{cmd: `$'\x67h' pr merge 1`, want: "pr-merge"},
+		{cmd: `echo 'gh pr merge 1' | bash`, want: "pr-merge"},
+		{cmd: "bash <<'EOF'\ngh pr merge 1\nEOF", want: "pr-merge"},
+		{cmd: `bash <<< 'gh pr merge 1'`, want: "pr-merge"},
+		{cmd: `alias m='gh pr merge'; m 1`, want: "pr-merge"},
+		{cmd: `watch -n 5 gh pr merge 1`, want: "pr-merge"},
+		{cmd: `xargs gh pr merge < prs.txt`, want: "pr-merge"},
+		{cmd: `git rebase -x 'gh pr merge 12' main`, want: "pr-merge"},
+	})
+}
+
+func TestClosesAndReleases(t *testing.T) {
+	runCases(t, []tcase{
+		{cmd: `gh issue close 34`, want: "issue-close"},
+		{cmd: `gh -R "o/r" pr close 5`, want: "pr-close"},
+		{cmd: `gh api -X PATCH repos/o/r/pulls/5 -f state=closed`, want: "pr-close"},
+		{cmd: `gh api -X PATCH repos/o/r/issues/34 -f state=closed`, want: "issue-close"},
+		{cmd: `gh api graphql -f query='mutation{closePullRequest(input:{pullRequestId:"P"}){clientMutationId}}'`, want: "pr-close"},
+		{cmd: `gh api graphql -f query='mutation{updatePullRequest(input:{pullRequestId:"P", state: CLOSED}){clientMutationId}}'`, want: "pr-close"},
+		{cmd: `gh api graphql -f query='mutation{updatePullRequest(input:{pullRequestId:"P", title:"x"}){clientMutationId}}'`, want: ""},
+		{cmd: `gh api graphql -f query='mutation{updateIssue(input:{id:"I",state:CLOSED}){clientMutationId}}'`, want: "issue-close"},
+		{cmd: `gh api graphql -f query='mutation{closeIssue(input:{issueId:"I"}){clientMutationId}}'`, want: "issue-close"},
+		{cmd: `gh issue transfer 34 o/other`, want: "issue-close"},
+		{cmd: `gh api graphql -f query='mutation{transferIssue(input:{}){clientMutationId}}'`, want: "issue-close"},
+		{cmd: `gh api graphql -f query='mutation{deleteRef(input:{refId:"R"}){clientMutationId}}'`, want: "pr-close"},
+		{cmd: `git push origin --delete feat`, want: "pr-close"},
+		{cmd: `git push origin :feat`, want: "pr-close"},
+		{cmd: `gh api -X DELETE repos/o/r/git/refs/heads/feat`, want: "pr-close"},
+		{cmd: `gh release create v1.2.3`, want: "release-create"},
+		{cmd: `gh release edit v1.2.3 --draft=false`, want: "release-create"},
+		{cmd: `gh release edit v1.2.3 --title x`, want: ""},
+		{cmd: `gh api -X PATCH repos/o/r/releases/9 -F draft=false`, want: "release-create"},
+		{cmd: `gh api -X POST repos/o/r/actions/workflows/prepare-release.yml/dispatches -f ref=main`, want: "release-workflow"},
+		{cmd: `gh api -X POST repos/o/r/dispatches -f event_type=x`, want: "?release-workflow"},
+		{cmd: `gh run rerun 777`, want: "?release-workflow"},
+		{cmd: `gh workflow run prepare-release.yml`, want: "release-workflow"},
+		{cmd: `gh workflow run 4242`, want: "?release-workflow"},
+		{cmd: `gh workflow run ci.yml --ref feat`, want: "?release-workflow"},
+		{cmd: `gh api -X POST repos/o/r/releases -f tag_name=v1.2.3`, want: "release-create"},
+		{cmd: `gh api -X POST repos/o/r/git/refs -f ref=refs/tags/v1.2.3 -f sha=S`, want: "tag-push"},
+		{cmd: `gh api graphql -f query='mutation{createRef(input:{name:"refs/tags/v1.2.3",oid:"x"}){clientMutationId}}'`, want: "tag-push"},
+		{cmd: `gh pr view 5`, want: ""},
+		{cmd: `gh pr list --state closed`, want: ""},
+		{cmd: `gh issue view 5 --comments`, want: ""},
+	})
+}
+
+func TestPushes(t *testing.T) {
+	runCases(t, []tcase{
+		{cmd: `git push --tags`, want: "tag-push"},
+		{cmd: `git push --follow-tags`, want: "tag-push"},
+		{cmd: `git push --mirror`, want: "force-push pr-close tag-push"},
+		{cmd: `git tag x && git push origin x`, want: "tag-push"},
+		{cmd: `git push origin :refs/tags/v1.2.3`, want: "tag-push"},
+		{cmd: `git push origin "$TAG"`, want: gitAll},
+		{cmd: `git -c push.followTags=true push origin feat`, want: "tag-push"},
+		{cmd: `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=push.followTags GIT_CONFIG_VALUE_0=true git push origin feat`, want: "tag-push"},
+		{cmd: `git push --force origin feat`, want: "force-push"},
+		{cmd: `git push origin +feat`, want: "force-push"},
+		{cmd: `git push --force-with-lease origin feat`, want: "force-push"},
+		{cmd: `git push origin feat`, want: ""},
+		{cmd: `git push -u origin HEAD`, want: ""},
+		{cmd: `git mystery-alias`, want: gitAll},
+		{cmd: `git status`, want: ""},
+		{cmd: `git -C sub log --oneline`, want: ""},
+	})
+}
+
+func TestRefTargets(t *testing.T) {
+	r := Classify(`cd repo && git push origin v1.2.3`, testOpts())
+	if len(r.Refs) != 1 || r.Refs[0].Name != "v1.2.3" || r.Refs[0].Remote != "origin" || r.Refs[0].Dir != "/w/repo" {
+		t.Fatalf("refs = %+v", r.Refs)
+	}
+	r = Classify(`git push origin --delete v1.2.3`, testOpts())
+	if len(r.Refs) != 1 || !r.Refs[0].Delete {
+		t.Fatalf("delete refs = %+v", r.Refs)
+	}
+	r = Classify(`git push -u origin HEAD`, testOpts())
+	if len(r.Refs) != 1 || r.Refs[0].Name != "HEAD" {
+		t.Fatalf("HEAD refs = %+v", r.Refs)
+	}
+}
+
+func TestUnresolved(t *testing.T) {
+	runCases(t, []tcase{
+		{cmd: `eval "gh api graphql -f query=@q.graphql"`, want: "?issue-close,pr-close,pr-merge"},
+		{cmd: `eval "$CMD"`, want: all},
+		{cmd: `mywrap gh pr merge 12`, want: "?pr-merge"},
+		{cmd: `ssh host gh pr merge 12`, want: "?pr-merge"},
+		{cmd: `docker exec c gh pr merge 1`, want: "?pr-merge"},
+		{cmd: `setopt aliases; ls`, want: all},
+		{cmd: `shopt -s expand_aliases`, want: all},
+		{cmd: `gh myext run`, want: ghAll},
+		{cmd: `gh pr frobnicate 1`, want: "?pr-close,pr-merge"},
+		{cmd: `gh p* merge 1`, want: ghAll},
+		{cmd: `g? pr merge 1`, want: ghAll},
+		{cmd: `g* pr merge 1`, want: all},
+		{cmd: `fish -c 'gh pr merge 1'`, want: all},
+		{cmd: `bash -c "$X"`, want: all},
+		{cmd: `bash "$SCRIPT"`, want: "?script"},
+		{cmd: `python3 -c "$CODE"`, want: all},
+		{cmd: `if (`, want: all},
+		{cmd: strings.Repeat("x", MaxInput+1), want: all},
+		{cmd: `sed -n '1e gh pr merge 1' f`, want: all},
+	})
+}
+
+func TestWrites(t *testing.T) {
+	type wcase struct {
+		cmd  string
+		want []string // path@dir
+	}
+	for _, tc := range []wcase{
+		{`echo x > .niwa/authority.json`, []string{".niwa/authority.json@/w"}},
+		{`echo x > notes.txt`, []string{"notes.txt@/w"}},
+		{`cp f link-to-settings`, []string{"link-to-settings@/w"}},
+		{`cd a && echo x >> b/c`, []string{"b/c@/w/a"}},
+		{`tee -a x y < z`, []string{"x@/w", "y@/w"}},
+		{`mv .claude/hooks /tmp/h`, []string{".claude/hooks@/w", "/tmp/h@/w"}},
+		{`sed -i s/a/b/ .claude/hooks/gate-online.sh`, []string{".claude/hooks/gate-online.sh@/w"}},
+		{`dd if=a of=b`, []string{"b@/w"}},
+		{`echo x > "$F"`, nil},
+		{`echo x 2>&1`, nil},
+	} {
+		r := Classify(tc.cmd, testOpts())
+		var got []string
+		for _, w := range r.Writes {
+			got = append(got, w.Path+"@"+w.Dir)
+		}
+		if strings.Join(got, " ") != strings.Join(tc.want, " ") {
+			t.Errorf("Classify(%q).Writes = %v, want %v", tc.cmd, got, tc.want)
+		}
+	}
+}
+
+// TestShellExpansions covers the expansions the shell makes before it runs a
+// command: braces, zsh's =cmd, glob qualifiers that run code, and the
+// precommands and option clusters that hide a command.
+func TestShellExpansions(t *testing.T) {
+	runCases(t, []tcase{
+		{cmd: `gh pr {merge,view} 12`, want: "pr-merge"},
+		{cmd: `{gh,} pr merge 12`, want: "pr-merge"},
+		{cmd: `gh pr mer{g,}e 12`, want: "pr-merge"},
+		{cmd: `gh pr 'mer{g,}e' 12`, want: "?pr-close,pr-merge"},
+		{cmd: `git push {--force,} origin feature`, want: "force-push"},
+		{cmd: `echo {1..3}`, want: ""},
+		{cmd: `gh pr merg{{e,x} 12`, want: "?pr-close,pr-merge"},
+		{cmd: `gh {{pr,x} merge 12`, want: ghAll},
+		{cmd: `gh pr {x{merge,view}} 12`, want: "?pr-close,pr-merge"},
+		{cmd: `=gh pr merge 12`, want: "pr-merge"},
+		{cmd: `- gh pr merge 12`, want: "pr-merge"},
+		{cmd: `ls *(e:'gh pr merge 12':)`, want: "pr-merge"},
+		{cmd: `ls *(+myfunc)`, want: all},
+		{cmd: `ls *(.)`, want: ""},
+		{cmd: `script -qc 'gh pr merge 12' /dev/null`, want: "pr-merge"},
+		{cmd: `env -iS 'gh pr merge 12'`, want: "pr-merge"},
+		{cmd: `echo 'gh pr merge 12' | bash -euo pipefail`, want: "pr-merge"},
+		{cmd: `echo 12 | xargs -tn 1 gh pr merge`, want: "pr-merge"},
+		{cmd: `gh api -X GET -X PUT repos/o/r/pulls/12/merge`, want: "pr-merge"},
+		{cmd: `gh api -X PUT -X GET repos/o/r/pulls/12/merge`, want: ""},
+		{cmd: `gh api --method=put repos/o/r/pulls/12/merge`, want: "pr-merge"},
+		{cmd: `noglob gh api repos/o/r/pulls?state=open`, want: ""},
+	})
+}
+
+func TestWordCouldBe(t *testing.T) {
+	cases := []struct {
+		cmd  string
+		i    int
+		want string
+		ok   bool
+	}{
+		{"cu*l https://example.com", 0, "curl", true},
+		{"unset GH_TOK?N", 1, "GH_TOKEN", true},
+		{"unset GH_TOKE[[:upper:]]", 1, "GH_TOKEN", true},
+		{"niwa ^list", 1, "reap", true},
+		{"gh auth sw?tch", 2, "switch", true},
+		{"gh auth sw?tch", 2, "status", false},
+		{"curl x", 0, "curl", true},
+		{"ls x*", 0, "curl", false},
+	}
+	for _, tc := range cases {
+		r := Classify(tc.cmd, testOpts())
+		if len(r.Commands) == 0 {
+			t.Errorf("%q: no command", tc.cmd)
+			continue
+		}
+		if got := r.Commands[0].WordCouldBe(tc.i, tc.want); got != tc.ok {
+			t.Errorf("%q word %d could be %q: got %v, want %v", tc.cmd, tc.i, tc.want, got, tc.ok)
+		}
+	}
+}

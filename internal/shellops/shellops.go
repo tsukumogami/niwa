@@ -1,0 +1,319 @@
+// Package shellops reads a shell command line the way a shell would and names
+// the gated operations it would run: merges, closes, releases, tag pushes and
+// the other entries of the gate's operation catalog. It decides nothing. The
+// gate (internal/gate) maps each operation to a verdict.
+//
+// The command is parsed with mvdan.cc/sh/v3/syntax, once as zsh and once as
+// bash, and the operations are the union of every reading that parses. Only
+// the syntax package is used: nothing here expands variables from the
+// environment, reads the filesystem (except through Options.Identify) or runs
+// anything it parses. Quoted text, heredoc bodies, comments, case patterns and
+// assignment values are data; a command substitution inside any of them that
+// the shell would expand is walked like any other command.
+//
+// An operation the classifier can't read for certain is returned as an
+// unresolved operation (Kind Unresolved) naming what it could be (CouldBe), so
+// the caller can refuse with a reason that says what to rewrite.
+//
+// The reading follows docs/designs/DESIGN-gates-honour-grant.md, Decision 1.
+package shellops
+
+import (
+	"sort"
+	"strings"
+)
+
+// Kind names an operation in the gate's catalog.
+type Kind string
+
+// The catalog. Operations are named noun first; authorities (in
+// internal/authority) are named verb first.
+const (
+	PRMerge         Kind = "pr-merge"
+	PRClose         Kind = "pr-close"
+	IssueClose      Kind = "issue-close"
+	ReleaseCreate   Kind = "release-create"
+	ReleaseWorkflow Kind = "release-workflow"
+	TagPush         Kind = "tag-push"
+	ProtectedPush   Kind = "protected-push"
+	ForcePush       Kind = "force-push"
+	RepoDelete      Kind = "repo-delete"
+	ForgeSettings   Kind = "forge-settings"
+	GateWrite       Kind = "gate-write"
+	// Script is a run of a named script entry point (Options.Scripts),
+	// matched by file name.
+	Script Kind = "script"
+	// Posting is a comment or review on a pull request or issue. Only the
+	// watch guards ask for it (Options.Posting).
+	Posting Kind = "posting"
+	// Unresolved marks an operation the classifier couldn't read; CouldBe
+	// names what it might be.
+	Unresolved Kind = "unresolved"
+)
+
+// Catalog lists every gated operation kind, in a fixed order. Posting is not
+// part of it: it is a watch-guard recogniser, not a gate operation.
+var Catalog = []Kind{
+	PRMerge, PRClose, IssueClose, ReleaseCreate, ReleaseWorkflow, TagPush,
+	ProtectedPush, ForcePush, RepoDelete, ForgeSettings, GateWrite, Script,
+}
+
+// The kinds a gh call or a git call could reach, for an unresolved gh or git
+// word.
+var (
+	ghKinds  = []Kind{PRMerge, PRClose, IssueClose, ReleaseCreate, ReleaseWorkflow, TagPush, RepoDelete, ForgeSettings}
+	gitKinds = []Kind{TagPush, ProtectedPush, ForcePush, PRClose}
+)
+
+// Via marks how an operation was found when it wasn't a plain command word.
+// The gate never applies an exemption to an operation carrying one.
+const (
+	ViaAssignment    = "assignment"     // a $NAME resolved to an earlier literal assignment
+	ViaShellText     = "shell-text"     // literal text re-parsed for a shell, eval or a wrapper
+	ViaExecSlot      = "exec-slot"      // a string a known command runs (git rebase -x, GIT_SSH_COMMAND, ...)
+	ViaAlias         = "alias"          // an alias defined earlier in the same input
+	ViaNonLiteralDir = "nonliteral-dir" // a file-name match whose directory part isn't literal
+)
+
+// Unresolved reasons, a closed vocabulary.
+const (
+	ReasonUnparseable      = "unparseable"
+	ReasonLimit            = "limit"
+	ReasonDepth            = "depth"
+	ReasonNonLiteralWord   = "nonliteral-word"
+	ReasonGlobWord         = "glob-word"
+	ReasonRunTime          = "run-time"
+	ReasonNonLiteralText   = "nonliteral-text"
+	ReasonForeignShell     = "foreign-shell"
+	ReasonParseOption      = "parse-option"
+	ReasonEvalSink         = "eval-sink"
+	ReasonCatchAll         = "catch-all"
+	ReasonRemote           = "remote"
+	ReasonInterpreter      = "interpreter"
+	ReasonGhExtension      = "gh-extension"
+	ReasonGhSubcommand     = "gh-subcommand"
+	ReasonGitSubcommand    = "git-subcommand"
+	ReasonUnlistedWorkflow = "unlisted-workflow"
+	ReasonGraphQLInput     = "graphql-input"
+	ReasonAPIFields        = "api-fields"
+	ReasonRefspec          = "refspec"
+	ReasonDialect          = "dialect"
+	ReasonSedExec          = "sed-exec"
+)
+
+// NonLiteral stands in Argv for a word whose value isn't known until run
+// time.
+const NonLiteral = "\x00"
+
+// Operation is one gated operation a command would run.
+type Operation struct {
+	Kind Kind
+	// CouldBe lists what an unresolved operation might be, sorted. Empty
+	// for a resolved one.
+	CouldBe []Kind
+	// Reason says why an unresolved operation couldn't be read (one of the
+	// Reason constants). Empty for a resolved one.
+	Reason string
+	// Via says how the operation was found, when it wasn't a plain command
+	// word (one of the Via constants).
+	Via string
+	// Script is the matched file name, for Kind Script.
+	Script string
+	// Argv is the command the operation came from, after wrappers were
+	// stripped. A word only known at run time is NonLiteral.
+	Argv []string
+	// Dir is the working directory the command runs in, when known.
+	Dir string
+}
+
+// Resolved reports whether the operation was read for certain.
+func (o Operation) Resolved() bool { return o.Kind != Unresolved }
+
+// Command is one simple command the line would run, after wrappers were
+// stripped. The gate matches its command rules (argv prefixes) against these.
+type Command struct {
+	Argv []string
+	// Patterns, when set, has one entry per Argv word: the glob pattern of
+	// a word that is NonLiteral only because the shell may expand it to file
+	// names (cu*l, GH_TOK?N), or "". A command rule whose word matches the
+	// pattern could match the command.
+	Patterns []string
+	// Assigns holds the command's literal prefix assignments, NAME=value.
+	Assigns []string
+	Dir     string
+	Via     string
+}
+
+// WriteTarget is a literal path a command writes, removes or renames: a
+// redirect target or an operand of a write-capable command. Dir is the
+// working directory a relative path resolves against ("" when a non-literal
+// cd made it unknown).
+type WriteTarget struct {
+	Path string
+	Dir  string
+	Via  string
+}
+
+// RefTarget is a bare-name git push refspec (git push origin vnext) that may
+// name a branch or a tag; only the repository knows which, so the gate
+// resolves it. Delete is set for a deletion (--delete).
+type RefTarget struct {
+	Name   string
+	Remote string
+	Dir    string
+	Delete bool
+	Via    string
+}
+
+// Result is what Classify found.
+type Result struct {
+	Operations []Operation
+	Commands   []Command
+	Writes     []WriteTarget
+	Refs       []RefTarget
+}
+
+// Unresolved reports whether any operation is unresolved.
+func (r Result) Unresolved() bool {
+	for _, op := range r.Operations {
+		if !op.Resolved() {
+			return true
+		}
+	}
+	return false
+}
+
+// Kinds returns the distinct resolved operation kinds, sorted.
+func (r Result) Kinds() []Kind {
+	seen := map[Kind]bool{}
+	for _, op := range r.Operations {
+		if op.Resolved() {
+			seen[op.Kind] = true
+		}
+	}
+	return sortedKinds(seen)
+}
+
+// Options carries the policy data the recognisers read. Classify never reads
+// configuration itself.
+type Options struct {
+	// Scripts lists script entry-point file names (merge-exec.sh, ...),
+	// matched case-folded against a command word's or a shell operand's
+	// file name.
+	Scripts []string
+	// ReleaseWorkflows lists workflow file names or names that count as
+	// release workflows for gh workflow run and the dispatches endpoint.
+	ReleaseWorkflows []string
+	// ProtectedBranches lists branch names a push to which is
+	// protected-push.
+	ProtectedBranches []string
+	// ReadOnly adds command names treated as known and read-only.
+	ReadOnly []string
+	// Posting turns on the posting recogniser (comments and reviews).
+	Posting bool
+	// Identify names an unknown command word "gh" or "git" when it resolves
+	// to the same file as the gh or git on PATH, or "" otherwise. Nil
+	// disables the check. FileIdentify is the standard implementation.
+	Identify func(word string) string
+	// Cwd is the working directory relative write targets and refs resolve
+	// against.
+	Cwd string
+	// Shell is the host shell hint (CLAUDE_CODE_SHELL or $SHELL). When it
+	// names zsh, a line only bash can parse is unresolved.
+	Shell string
+}
+
+// Limits. They count work, not time, so a command gets the same answer on
+// every host.
+const (
+	MaxInput      = 256 << 10
+	MaxDepth      = 4
+	MaxOperations = 1000
+	MaxSteps      = 200000
+)
+
+// onPanic, when set (by the fuzz target), hears a panic Classify recovered
+// from, so a bug the fail-closed answer would hide still fails a test.
+var onPanic func(any)
+
+// Classify parses cmd and returns the operations it would run. A panic
+// inside the walk fails closed: the whole catalog, unresolved.
+func Classify(cmd string, opts Options) (res Result) {
+	defer func() {
+		if r := recover(); r != nil {
+			if onPanic != nil {
+				onPanic(r)
+			}
+			res = wholeCatalog(ReasonUnparseable, opts)
+		}
+	}()
+	if len(cmd) > MaxInput {
+		return wholeCatalog(ReasonLimit, opts)
+	}
+	c := newClassifier(opts)
+	c.classifyText(cmd, dialectHost, newScope(opts.Cwd), 0, "")
+	if c.tripped {
+		return wholeCatalog(ReasonLimit, opts)
+	}
+	return c.result()
+}
+
+// wholeCatalog is the result for a line that could be anything.
+func wholeCatalog(reason string, opts Options) Result {
+	return Result{Operations: []Operation{{
+		Kind:    Unresolved,
+		CouldBe: catalogFor(opts),
+		Reason:  reason,
+	}}}
+}
+
+func catalogFor(opts Options) []Kind {
+	ks := append([]Kind(nil), Catalog...)
+	if opts.Posting {
+		ks = append(ks, Posting)
+	}
+	return sortKinds(ks)
+}
+
+func sortedKinds(set map[Kind]bool) []Kind {
+	out := make([]Kind, 0, len(set))
+	for k := range set {
+		out = append(out, k)
+	}
+	return sortKinds(out)
+}
+
+func sortKinds(ks []Kind) []Kind {
+	seen := map[Kind]bool{}
+	out := ks[:0]
+	for _, k := range ks {
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, k)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
+// opKey identifies an operation for de-duplication across readings.
+func opKey(o Operation) string {
+	var b strings.Builder
+	b.WriteString(string(o.Kind))
+	b.WriteByte('|')
+	for _, k := range o.CouldBe {
+		b.WriteString(string(k))
+		b.WriteByte(',')
+	}
+	b.WriteByte('|')
+	b.WriteString(o.Reason)
+	b.WriteByte('|')
+	b.WriteString(o.Via)
+	b.WriteByte('|')
+	b.WriteString(o.Script)
+	b.WriteByte('|')
+	b.WriteString(o.Dir)
+	b.WriteByte('|')
+	b.WriteString(strings.Join(o.Argv, "\x01"))
+	return b.String()
+}

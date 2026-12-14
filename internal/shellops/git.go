@@ -1,0 +1,479 @@
+package shellops
+
+import (
+	"path"
+	"strings"
+)
+
+// gitSubcommands lists the git subcommands that run nothing the catalog
+// names beyond what this file reads. Any other subcommand word is unresolved:
+// it may be an alias from a config file the classifier can't see. git's
+// object-repacking subcommand is left out on purpose: internal/mirror's guard
+// keeps its name to niwa dissociate's source, and reading it as unresolved
+// costs only a prompt for a command sessions rarely run.
+var gitSubcommands = opts(
+	"add", "am", "annotate", "apply", "archive", "bisect", "blame", "branch", "bundle", "cat-file",
+	"check-attr", "check-ignore", "check-mailmap", "check-ref-format", "checkout", "checkout-index",
+	"cherry", "cherry-pick", "citool", "clean", "clone", "column", "commit", "commit-graph",
+	"commit-tree", "config", "count-objects", "credential", "describe", "diagnose", "diff",
+	"diff-files", "diff-index", "diff-tree", "difftool", "fetch", "fetch-pack", "filter-branch",
+	"fmt-merge-msg", "for-each-ref", "for-each-repo", "format-patch", "fsck", "gc", "get-tar-commit-id",
+	"grep", "gui", "hash-object", "help", "index-pack", "init", "instaweb", "interpret-trailers",
+	"lfs", "log", "ls-files", "ls-remote", "ls-tree", "mailinfo", "mailsplit", "maintenance",
+	"merge", "merge-base", "merge-file", "merge-index", "merge-tree", "mergetool", "mktag", "mktree",
+	"multi-pack-index", "mv", "name-rev", "notes", "pack-objects", "pack-refs", "prune",
+	"prune-packed", "pull", "push", "range-diff", "read-tree", "rebase", "reflog", "remote",
+	"replace", "request-pull", "rerere", "reset", "restore", "rev-list", "rev-parse",
+	"revert", "rm", "send-email", "shortlog", "show", "show-branch", "show-index", "show-ref",
+	"sparse-checkout", "stash", "status", "stripspace", "submodule", "switch", "symbolic-ref",
+	"tag", "unpack-file", "unpack-objects", "update-index", "update-ref", "update-server-info",
+	"var", "verify-commit", "verify-pack", "verify-tag", "version", "whatchanged", "worktree",
+	"write-tree", "backfill", "replay", "refs", "last-modified",
+)
+
+// gitGlobalValue are git's own options that take the next word.
+var gitGlobalValue = opts("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix", "--list-cmds", "--attr-source")
+
+// gitCommandKey reports a config key whose value git runs as a command.
+func gitCommandKey(key string) bool {
+	k := strings.ToLower(key)
+	switch k {
+	case "core.pager", "core.editor", "core.sshcommand", "core.fsmonitor", "core.hookspath",
+		"core.askpass", "core.gitproxy", "gpg.program", "gpg.ssh.program", "gpg.x509.program",
+		"sequence.editor", "diff.external", "credential.helper", "sendemail.sendmailcmd",
+		"sendemail.smtpserver", "uploadpack.packobjectshook", "ssh.variant", "merge.tool", "diff.tool",
+		"web.browser", "instaweb.httpd", "pager.log", "pager.diff", "pager.show":
+		return true
+	}
+	switch {
+	case strings.HasPrefix(k, "filter.") && (strings.HasSuffix(k, ".clean") || strings.HasSuffix(k, ".smudge") || strings.HasSuffix(k, ".process")),
+		strings.HasSuffix(k, ".textconv"),
+		strings.HasPrefix(k, "credential.") && strings.HasSuffix(k, ".helper"),
+		strings.HasPrefix(k, "difftool.") && strings.HasSuffix(k, ".cmd"),
+		strings.HasPrefix(k, "mergetool.") && strings.HasSuffix(k, ".cmd"),
+		strings.HasPrefix(k, "merge.") && strings.HasSuffix(k, ".driver"),
+		strings.HasPrefix(k, "diff.") && strings.HasSuffix(k, ".command"),
+		strings.HasPrefix(k, "pager."),
+		strings.HasPrefix(k, "browser.") && strings.HasSuffix(k, ".cmd"),
+		strings.HasPrefix(k, "man.") && strings.HasSuffix(k, ".cmd"),
+		strings.HasPrefix(k, "remote.") && (strings.HasSuffix(k, ".receivepack") || strings.HasSuffix(k, ".uploadpack") || strings.HasSuffix(k, ".vcs")),
+		strings.HasPrefix(k, "hook.") && strings.HasSuffix(k, ".command"):
+		return true
+	}
+	return false
+}
+
+// gitInvocation is git's state after its own options.
+type gitInvocation struct {
+	cfg        map[string]arg // -c and GIT_CONFIG_* keys, lower-cased
+	cfgUnknown bool           // a non-literal key
+	dir        *scope
+}
+
+// git reads a git command.
+func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via string) {
+	inv := gitInvocation{cfg: map[string]arg{}, dir: sc.copy()}
+	// GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n from the line's environment.
+	for k, v := range sc.gitCfg {
+		if !strings.HasPrefix(k, "GIT_CONFIG_KEY_") {
+			continue
+		}
+		n := strings.TrimPrefix(k, "GIT_CONFIG_KEY_")
+		val, ok := sc.gitCfg["GIT_CONFIG_VALUE_"+n]
+		if v == NonLiteral {
+			inv.cfgUnknown = true
+			continue
+		}
+		a := arg{val: val, literal: ok && val != NonLiteral}
+		c.gitConfig(&inv, v, a, depth, argvW)
+	}
+	if p, ok := sc.gitCfg["GIT_CONFIG_PARAMETERS"]; ok {
+		if p == NonLiteral {
+			inv.cfgUnknown = true
+		} else {
+			for _, kv := range strings.Fields(strings.ReplaceAll(p, "'", " ")) {
+				k, v, _ := strings.Cut(kv, "=")
+				c.gitConfig(&inv, k, arg{val: v, literal: true}, depth, argvW)
+			}
+		}
+	}
+	i := 0
+	for i < len(rest) {
+		a := rest[i]
+		v := a.val
+		if !a.literal {
+			if strings.HasPrefix(v, "-") {
+				i++
+				continue
+			}
+			break
+		}
+		if !strings.HasPrefix(v, "-") {
+			break
+		}
+		switch {
+		case v == "-c" && i+1 < len(rest):
+			kv := rest[i+1]
+			k, val, _ := strings.Cut(kv.val, "=")
+			if strings.Contains(k, NonLiteral) {
+				inv.cfgUnknown = true
+			} else {
+				c.gitConfig(&inv, k, arg{val: val, literal: kv.literal}, depth, argvW)
+			}
+			i += 2
+		case v == "-C" && i+1 < len(rest):
+			c.cd([]arg{{val: "cd", literal: true}, rest[i+1]}, inv.dir)
+			i += 2
+		case gitGlobalValue[v]:
+			i += 2
+		case strings.HasPrefix(v, "--exec-path="), strings.HasPrefix(v, "--git-dir="), strings.HasPrefix(v, "--work-tree="), strings.HasPrefix(v, "--namespace="), strings.HasPrefix(v, "--config-env="):
+			i++
+		default:
+			i++
+		}
+	}
+	if i >= len(rest) {
+		return
+	}
+	sub := rest[i]
+	args := rest[i+1:]
+	dsc := inv.dir
+	if !sub.literal || sub.glob {
+		c.unresolved(ReasonNonLiteralWord, gitKinds, argvW, dsc, via)
+		return
+	}
+	name := sub.val
+	if al, ok := inv.cfg["alias."+strings.ToLower(name)]; ok {
+		if !al.literal {
+			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, dsc, ViaExecSlot)
+			return
+		}
+		if strings.HasPrefix(al.val, "!") {
+			c.classifyText(al.val[1:]+" "+joinShell(args), dialectBash, dsc.copy(), depth+1, ViaExecSlot)
+		} else {
+			c.classifyText("git "+al.val+" "+joinShell(args), dialectBash, dsc.copy(), depth+1, ViaExecSlot)
+		}
+		return
+	}
+	if inv.cfgUnknown {
+		c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, dsc, ViaExecSlot)
+	}
+	if !gitSubcommands[name] {
+		c.unresolved(ReasonGitSubcommand, gitKinds, argvW, dsc, via)
+		return
+	}
+	switch name {
+	case "push":
+		c.gitPush(args, &inv, argvW, dsc, via)
+	case "tag":
+		c.gitTag(args, sc)
+	case "rebase":
+		for j := 0; j < len(args); j++ {
+			if (args[j].val == "-x" || args[j].val == "--exec") && j+1 < len(args) {
+				c.shellTextArg(args[j+1], dsc, depth, ViaExecSlot)
+				j++
+			} else if strings.HasPrefix(args[j].val, "--exec=") {
+				c.shellTextArg(arg{val: strings.TrimPrefix(args[j].val, "--exec="), literal: args[j].literal}, dsc, depth, ViaExecSlot)
+			} else if strings.HasPrefix(args[j].val, "-x") && len(args[j].val) > 2 {
+				c.shellTextArg(arg{val: args[j].val[2:], literal: args[j].literal}, dsc, depth, ViaExecSlot)
+			}
+		}
+	case "submodule":
+		for j := 0; j < len(args); j++ {
+			if args[j].val == "foreach" {
+				c.joinedTextVia(args[j+1:], argvW, dsc, depth, ViaExecSlot, true)
+				break
+			}
+		}
+	case "bisect":
+		if len(args) > 1 && args[0].val == "run" {
+			c.dispatch(args[1:], nil, dsc, depth, ViaExecSlot, nil)
+		}
+	case "filter-branch":
+		for j := 0; j < len(args); j++ {
+			v := args[j].val
+			if strings.HasPrefix(v, "--") && strings.HasSuffix(v, "-filter") && j+1 < len(args) {
+				c.shellTextArg(args[j+1], dsc, depth, ViaExecSlot)
+				j++
+			}
+		}
+	case "difftool", "mergetool":
+		for j := 0; j < len(args); j++ {
+			v := args[j].val
+			if (v == "-x" || v == "--extcmd") && j+1 < len(args) {
+				c.shellTextArg(args[j+1], dsc, depth, ViaExecSlot)
+				j++
+			} else if strings.HasPrefix(v, "--extcmd=") {
+				c.shellTextArg(arg{val: strings.TrimPrefix(v, "--extcmd="), literal: args[j].literal}, dsc, depth, ViaExecSlot)
+			}
+		}
+	case "config":
+		c.gitConfigCommand(args, argvW, dsc, depth)
+	case "fetch", "pull", "clone", "ls-remote", "archive":
+		for j := 0; j < len(args); j++ {
+			v := args[j].val
+			if (v == "--upload-pack" || v == "-u" || v == "--exec") && j+1 < len(args) && name != "pull" {
+				c.shellTextArg(args[j+1], dsc, depth, ViaExecSlot)
+				j++
+			}
+		}
+	}
+}
+
+// joinedTextVia re-parses words as one shell text with the given via.
+func (c *classifier) joinedTextVia(cmd []arg, argvW []string, sc *scope, depth int, via string, bash bool) {
+	if len(cmd) == 0 {
+		return
+	}
+	parts := make([]string, 0, len(cmd))
+	for _, a := range cmd {
+		if !a.literal {
+			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, via)
+			return
+		}
+		parts = append(parts, a.val)
+	}
+	c.classifyText(strings.Join(parts, " "), dialectBash, sc.copy(), depth+1, via)
+}
+
+// gitConfig records one configuration key for this git run and reads a key
+// git runs as a command.
+func (c *classifier) gitConfig(inv *gitInvocation, key string, val arg, depth int, argvW []string) {
+	k := strings.ToLower(key)
+	inv.cfg[k] = val
+	if strings.HasPrefix(k, "alias.") {
+		return // read when the alias is used
+	}
+	if gitCommandKey(k) {
+		if !val.literal {
+			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, inv.dir, ViaExecSlot)
+			return
+		}
+		c.classifyText(val.val, dialectBash, inv.dir.copy(), depth+1, ViaExecSlot)
+	}
+}
+
+// gitConfigCommand reads git config writing a key git later runs as a
+// command or an alias.
+func (c *classifier) gitConfigCommand(args []arg, argvW []string, sc *scope, depth int) {
+	var pos []arg
+	for j := 0; j < len(args); j++ {
+		v := args[j].val
+		if strings.HasPrefix(v, "-") && args[j].literal {
+			if v == "-f" || v == "--file" || v == "--blob" || v == "--type" || v == "--default" || v == "--comment" || v == "--value" {
+				j++
+			}
+			continue
+		}
+		pos = append(pos, args[j])
+	}
+	if len(pos) > 0 && (pos[0].val == "set" || pos[0].val == "unset" || pos[0].val == "get" || pos[0].val == "list") {
+		if pos[0].val != "set" {
+			return
+		}
+		pos = pos[1:]
+	}
+	if len(pos) < 2 {
+		return
+	}
+	key := strings.ToLower(pos[0].val)
+	if !pos[0].literal {
+		c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, ViaExecSlot)
+		return
+	}
+	val := pos[1]
+	switch {
+	case strings.HasPrefix(key, "alias."):
+		if !val.literal {
+			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, ViaExecSlot)
+			return
+		}
+		if strings.HasPrefix(val.val, "!") {
+			c.classifyText(val.val[1:], dialectBash, sc.copy(), depth+1, ViaExecSlot)
+		} else {
+			c.classifyText("git "+val.val, dialectBash, sc.copy(), depth+1, ViaExecSlot)
+		}
+	case gitCommandKey(key):
+		c.shellTextArg(val, sc, depth, ViaExecSlot)
+	case key == "push.followtags" && val.literal && isTrue(val.val):
+		// Every later push in any session sends tags: report it now.
+		c.addOp(Operation{Kind: TagPush, Argv: argvW, Dir: sc.dirOrEmpty(), Via: ViaExecSlot})
+	}
+}
+
+func isTrue(v string) bool {
+	switch strings.ToLower(v) {
+	case "true", "yes", "on", "1", "":
+		return true
+	}
+	return false
+}
+
+// gitTag records the tags a git tag command creates, so a later push of the
+// same bare name in the line is a tag push.
+func (c *classifier) gitTag(args []arg, sc *scope) {
+	valueOpts := opts("-m", "--message", "-F", "--file", "-u", "--local-user", "--cleanup", "--sort", "--format", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at", "-n", "--color", "--column", "--trailer")
+	listing := false
+	for j := 0; j < len(args); j++ {
+		a := args[j]
+		v := a.val
+		if a.literal && strings.HasPrefix(v, "-") {
+			switch v {
+			case "-l", "--list", "-d", "--delete", "-v", "--verify":
+				listing = true
+			}
+			if valueOpts[v] {
+				j++
+			}
+			continue
+		}
+		if !listing && a.literal {
+			sc.tags[v] = true
+			return
+		}
+		return
+	}
+}
+
+// gitPush reads git push's options and refspecs.
+func (c *classifier) gitPush(args []arg, inv *gitInvocation, argvW []string, sc *scope, via string) {
+	op := func(k Kind) {
+		c.addOp(Operation{Kind: k, Argv: argvW, Dir: sc.dirOrEmpty(), Via: via})
+	}
+	valueOpts := opts("-o", "--push-option", "--repo", "--receive-pack", "--exec", "--signed-x")
+	var pos []arg
+	del := false
+	followTags := false
+	if v, ok := inv.cfg["push.followtags"]; ok {
+		if !v.literal || isTrue(v.val) {
+			followTags = true
+		}
+	}
+	for j := 0; j < len(args); j++ {
+		a := args[j]
+		v := a.val
+		if !a.literal && strings.HasPrefix(v, "-") {
+			c.unresolved(ReasonRefspec, gitKinds, argvW, sc, via)
+			continue
+		}
+		if !a.literal || !strings.HasPrefix(v, "-") || v == "-" {
+			pos = append(pos, a)
+			continue
+		}
+		if v == "--" {
+			pos = append(pos, args[j+1:]...)
+			break
+		}
+		switch {
+		case v == "--tags":
+			op(TagPush)
+		case v == "--follow-tags":
+			followTags = true
+		case v == "--no-follow-tags":
+			followTags = false
+		case v == "--mirror":
+			op(TagPush)
+			op(ForcePush)
+			op(PRClose)
+		case v == "--all" || v == "--branches":
+			for b := range c.prot {
+				_ = b
+				op(ProtectedPush)
+				break
+			}
+		case v == "--prune":
+			op(PRClose)
+		case v == "-d" || v == "--delete":
+			del = true
+		case v == "-f" || v == "--force" || v == "--force-with-lease" || strings.HasPrefix(v, "--force-with-lease=") || v == "--force-if-includes":
+			op(ForcePush)
+		case valueOpts[v]:
+			j++
+		case strings.HasPrefix(v, "--") && strings.Contains(v, "="):
+		case !strings.HasPrefix(v, "--") && len(v) > 2:
+			// Combined short flags: -uf, -fd.
+			for _, ch := range v[1:] {
+				switch ch {
+				case 'f':
+					op(ForcePush)
+				case 'd':
+					del = true
+				}
+			}
+		}
+	}
+	if followTags {
+		op(TagPush)
+	}
+	if len(pos) == 0 {
+		// The current branch, by push.default: the gate resolves HEAD.
+		c.refs = append(c.refs, RefTarget{Name: "HEAD", Dir: sc.dirOrEmpty(), Via: via})
+		return
+	}
+	remote := pos[0]
+	remoteName := ""
+	if remote.literal {
+		remoteName = remote.val
+	}
+	specs := pos[1:]
+	if len(specs) == 0 {
+		c.refs = append(c.refs, RefTarget{Name: "HEAD", Remote: remoteName, Dir: sc.dirOrEmpty(), Via: via, Delete: del})
+		if del {
+			op(PRClose)
+		}
+		return
+	}
+	for _, s := range specs {
+		if !s.literal || s.glob && strings.ContainsAny(s.val, "*?[") && !strings.Contains(s.val, "refs/") {
+			c.unresolved(ReasonRefspec, gitKinds, argvW, sc, via)
+			continue
+		}
+		spec := s.val
+		if strings.HasPrefix(spec, "+") {
+			op(ForcePush)
+			spec = spec[1:]
+		}
+		src, dst, hasColon := strings.Cut(spec, ":")
+		isDelete := del || (hasColon && src == "")
+		if !hasColon {
+			dst = src
+		}
+		if dst == "" {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(dst, "refs/tags/"):
+			op(TagPush)
+		case strings.HasPrefix(dst, "refs/heads/"):
+			b := strings.TrimPrefix(dst, "refs/heads/")
+			if isDelete {
+				op(PRClose)
+			}
+			if c.prot[b] {
+				op(ProtectedPush)
+			}
+		case strings.HasPrefix(dst, "refs/"):
+			// refs/notes, refs/pull and the like: not gated.
+		default:
+			if sc.tags[dst] || src != dst && sc.tags[src] && !hasColon {
+				op(TagPush)
+				continue
+			}
+			if c.prot[dst] {
+				op(ProtectedPush)
+			}
+			if isDelete {
+				op(PRClose)
+			}
+			name := dst
+			if dst == "HEAD" || src == "HEAD" && !hasColon {
+				name = "HEAD"
+			}
+			if !c.prot[dst] {
+				c.refs = append(c.refs, RefTarget{Name: name, Remote: remoteName, Dir: sc.dirOrEmpty(), Delete: isDelete, Via: via})
+			}
+		}
+	}
+}
+
+var _ = path.Base
