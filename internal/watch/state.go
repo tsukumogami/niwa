@@ -383,6 +383,11 @@ type StagedRecord struct {
 	// prints. Empty until then; a record carrying it is never pruned, since
 	// its instance is the one the decider looks at.
 	Decided *DocumentDecision `json:"decided,omitempty"`
+	// EligibleCoordinator is set on a document record at staging when
+	// exactly one dispatched session's clone holds the merged pull request's
+	// head (see FindEligibleCoordinator). Empty when none was found; then
+	// only the developer may decide.
+	EligibleCoordinator *EligibleCoordinator `json:"eligible_coordinator,omitempty"`
 }
 
 // The outcomes niwa watch decide records, in niwa's own words. koto's accept

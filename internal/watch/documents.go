@@ -87,6 +87,13 @@ type DocEntry struct {
 	Commit      string        `json:"commit,omitempty"`
 	NextStage   bool          `json:"next_stage,omitempty"`
 	Handle      string        `json:"handle,omitempty"`
+	// HeadRef and HeadOID are the head branch and head commit of the merged
+	// pull request that made a pending acceptance, kept so a retried staging
+	// still looks up its eligible coordinator. Empty unless exactly one
+	// commit since the previous tip touched the document and it has exactly
+	// one merged pull request.
+	HeadRef string `json:"head_ref,omitempty"`
+	HeadOID string `json:"head_oid,omitempty"`
 }
 
 // DocKey is a watched document's key in DocState.Documents: "owner/repo:path".
@@ -280,7 +287,7 @@ func RemoveDocState(workspaceRoot string) error {
 type DocForge interface {
 	HeadCommit(ctx context.Context, owner, repo, ref, etag string) (oid, newETag string, statusCode int, err error)
 	ListDocTrees(ctx context.Context, owner, repo, commit string) (map[string][]github.TreeEntry, error)
-	ReadDocument(ctx context.Context, owner, repo, commit, path string) (github.DocBlob, error)
+	ReadDocument(ctx context.Context, owner, repo, commit, prev, path string) (github.DocBlob, error)
 }
 
 // DocPollReport is what one repository's poll found worth saying.
@@ -396,7 +403,11 @@ func PollDocRepo(ctx context.Context, forge DocForge, st *DocState, owner, repo 
 			updates[key] = &e
 			continue
 		}
-		blob, err := forge.ReadDocument(ctx, owner, repo, tip, d.path)
+		prevTip := ""
+		if !baseline {
+			prevTip = rs.Tip
+		}
+		blob, err := forge.ReadDocument(ctx, owner, repo, tip, prevTip, d.path)
 		if err != nil {
 			return rep, fmt.Errorf("reading %s: %w", d.path, err)
 		}
@@ -405,6 +416,13 @@ func PollDocRepo(ctx context.Context, forge DocForge, st *DocState, owner, repo 
 			rep.Unparseable = append(rep.Unparseable, DocProblem{Path: d.path, Reason: scanErr.Error()})
 		}
 		e := observeDocument(prev, status, scanErr == nil, baseline, tip)
+		// The pull request head is kept only for an acceptance this read
+		// made: a pending entry read again changed in a later commit, so two
+		// commits touched it since it was seen Accepted.
+		e.HeadRef, e.HeadOID = "", ""
+		if e.State == DocPending && (prev == nil || prev.State != DocPending) {
+			e.HeadRef, e.HeadOID = docPullHead(blob)
+		}
 		e.Repo = repoKey
 		e.Path = d.path
 		e.Blob = d.oid
@@ -434,6 +452,37 @@ func PollDocRepo(ctx context.Context, forge DocForge, st *DocState, owner, repo 
 	}
 	st.Repositories[repoKey] = &DocRepoState{ETag: newETag, Tip: tip, Baselined: true}
 	return rep, nil
+}
+
+// docPullHead is the head of the merged pull request behind a read, or
+// empty. It counts the history commits newer than the previous tip's newest
+// commit on the path: the history holds at most two, so a boundary not
+// among them counts as two, which over-counts and names nobody. Only
+// exactly one newer commit with exactly one merged pull request, whose head
+// ref and oid are well formed, gives a head. An unknown previous tip (a
+// baseline, or a tip the forge no longer resolves) gives none.
+func docPullHead(blob github.DocBlob) (ref, oid string) {
+	if !blob.PrevKnown {
+		return "", ""
+	}
+	newer := len(blob.History)
+	for i, c := range blob.History {
+		if blob.PrevPathCommit != "" && c.OID == blob.PrevPathCommit {
+			newer = i
+			break
+		}
+	}
+	if newer == len(blob.History) && blob.PrevPathCommit != "" {
+		newer = 2
+	}
+	if newer != 1 || len(blob.History[0].MergedPulls) != 1 {
+		return "", ""
+	}
+	head := blob.History[0].MergedPulls[0]
+	if ValidHeadRef(head.HeadRef) != nil || !commitPattern.MatchString(head.HeadOID) {
+		return "", ""
+	}
+	return head.HeadRef, head.HeadOID
 }
 
 // scanBlob reads a document's status, refusing one the forge returned no

@@ -41,6 +41,30 @@ type DocBlob struct {
 	Text     string
 	ByteSize int
 	IsBinary bool
+	// History is the two newest commits touching the path as of the commit
+	// read, newest first, each with the merged pull requests the forge
+	// associates with it. PrevPathCommit is the newest commit touching the
+	// path as of the previous tip, empty when the path didn't exist there.
+	// PrevKnown is false when no previous tip was given or the forge
+	// couldn't resolve it, so the caller can't tell which commits are new.
+	History        []DocCommit
+	PrevPathCommit string
+	PrevKnown      bool
+}
+
+// DocCommit is one commit of a document's history and the merged pull
+// requests the forge associates with it.
+type DocCommit struct {
+	OID         string
+	MergedPulls []MergedHead
+}
+
+// MergedHead is a merged pull request's head branch name and head commit,
+// as the forge reports them. Both are forge-supplied text; a caller
+// validates them before any use.
+type MergedHead struct {
+	HeadRef string
+	HeadOID string
 }
 
 // graphQLResponseLimit bounds a GraphQL response body. A listing of five
@@ -148,21 +172,50 @@ func (c *APIClient) ListDocTrees(ctx context.Context, owner, repo, commit string
 	return out, nil
 }
 
-// readDocQuery reads one blob at "<commit>:<path>".
-const readDocQuery = `query($owner: String!, $name: String!, $expr: String!) {
+// readDocQuery reads one blob at "<commit>:<path>", and in the same call the
+// path's two newest commits as of the commit, each with its merged pull
+// requests' heads, and the path's newest commit as of the previous tip. GraphQL
+// history can't stop at a commit, so the previous tip's newest path commit is
+// what tells the caller where the new commits end.
+const readDocQuery = `query($owner: String!, $name: String!, $expr: String!, $tip: String!, $prev: String!, $path: String!) {
   repository(owner: $owner, name: $name) {
     object(expression: $expr) { ... on Blob { text byteSize isBinary } }
+    history: object(expression: $tip) { ... on Commit { history(first: 2, path: $path) { nodes { oid associatedPullRequests(first: 5) { nodes { merged headRefName headRefOid } } } } } }
+    previous: object(expression: $prev) { ... on Commit { history(first: 1, path: $path) { nodes { oid } } } }
   }
 }`
 
-// ReadDocument reads the watched document at path in commit, in one forge
-// call.
-func (c *APIClient) ReadDocument(ctx context.Context, owner, repo, commit, path string) (DocBlob, error) {
+// docHistory is the history part of readDocQuery's answer.
+type docHistory struct {
+	History *struct {
+		Nodes []struct {
+			OID                    string `json:"oid"`
+			AssociatedPullRequests *struct {
+				Nodes []struct {
+					Merged      bool   `json:"merged"`
+					HeadRefName string `json:"headRefName"`
+					HeadRefOID  string `json:"headRefOid"`
+				} `json:"nodes"`
+			} `json:"associatedPullRequests"`
+		} `json:"nodes"`
+	} `json:"history"`
+}
+
+// ReadDocument reads the watched document at path in commit, with the
+// path's history since prev, in one forge call. prev is the previous tip,
+// empty on a repository's first poll; then no history boundary is known.
+func (c *APIClient) ReadDocument(ctx context.Context, owner, repo, commit, prev, path string) (DocBlob, error) {
 	var blob DocBlob
 	if owner == "" || repo == "" || commit == "" || path == "" {
 		return blob, fmt.Errorf("github: ReadDocument requires owner, repo, commit and path")
 	}
-	vars := map[string]any{"owner": owner, "name": repo, "expr": commit + ":" + path}
+	// With no previous tip the query still needs an expression; the commit
+	// itself stands in, and PrevKnown stays false.
+	prevExpr := prev
+	if prevExpr == "" {
+		prevExpr = commit
+	}
+	vars := map[string]any{"owner": owner, "name": repo, "expr": commit + ":" + path, "tip": commit, "prev": prevExpr, "path": path}
 	var data struct {
 		Repository *struct {
 			Object *struct {
@@ -170,6 +223,8 @@ func (c *APIClient) ReadDocument(ctx context.Context, owner, repo, commit, path 
 				ByteSize int     `json:"byteSize"`
 				IsBinary bool    `json:"isBinary"`
 			} `json:"object"`
+			History  *docHistory `json:"history"`
+			Previous *docHistory `json:"previous"`
 		} `json:"repository"`
 	}
 	if err := c.graphQL(ctx, readDocQuery, vars, &data); err != nil {
@@ -183,6 +238,25 @@ func (c *APIClient) ReadDocument(ctx context.Context, owner, repo, commit, path 
 	blob.IsBinary = obj.IsBinary
 	if obj.Text != nil {
 		blob.Text = *obj.Text
+	}
+	if h := data.Repository.History; h != nil && h.History != nil {
+		for _, n := range h.History.Nodes {
+			dc := DocCommit{OID: n.OID}
+			if n.AssociatedPullRequests != nil {
+				for _, pr := range n.AssociatedPullRequests.Nodes {
+					if pr.Merged {
+						dc.MergedPulls = append(dc.MergedPulls, MergedHead{HeadRef: pr.HeadRefName, HeadOID: pr.HeadRefOID})
+					}
+				}
+			}
+			blob.History = append(blob.History, dc)
+		}
+	}
+	if p := data.Repository.Previous; prev != "" && p != nil && p.History != nil {
+		blob.PrevKnown = true
+		if len(p.History.Nodes) > 0 {
+			blob.PrevPathCommit = p.History.Nodes[0].OID
+		}
 	}
 	return blob, nil
 }

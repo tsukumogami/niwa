@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -413,6 +414,7 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) error {
 		KotoRoot:       store.Dir(),
 		StagedSession:  stagedSession,
 	}
+	rec.EligibleCoordinator = lookupEligibleCoordinator(stderr, s.root, owner, repo, p.entry)
 	if err := saveStagedRecordFunc(s.root, rec); err != nil {
 		return err
 	}
@@ -520,4 +522,36 @@ func runDocumentPlans(ctx context.Context, out io.Writer, docs *documentSource, 
 		}
 	}
 	return dr
+}
+
+// lookupEligibleCoordinator names the coordinator that may decide the
+// document besides the developer: the dispatcher of the one dispatched
+// session whose clone of the repository holds the merged pull request's
+// head. An entry with no head, or a lookup that doesn't find exactly one
+// such session with a dispatcher, names none. It says on stderr what it
+// found, and never fails the staging.
+func lookupEligibleCoordinator(stderr io.Writer, root, owner, repo string, entry watch.DocEntry) *watch.EligibleCoordinator {
+	if entry.HeadRef == "" || entry.HeadOID == "" {
+		return nil
+	}
+	c, why := watch.FindEligibleCoordinator(watch.CoordinatorLookup{
+		Root: root, HeadRef: entry.HeadRef, HeadOID: entry.HeadOID,
+		CloneDir: func(inst string) (string, error) {
+			rel, err := decideCloneRel(root, inst, owner, repo)
+			if err != nil {
+				return "", err
+			}
+			return filepath.Join(inst, rel), nil
+		},
+	})
+	if c == nil {
+		fmt.Fprintf(stderr, "niwa watch: %s:%s names no eligible coordinator (%s); only the developer may decide it\n", entry.Repo, entry.Path, why)
+		return nil
+	}
+	name := c.SessionName
+	if name == "" {
+		name = c.SessionID
+	}
+	fmt.Fprintf(stderr, "niwa watch: %s:%s may also be decided by coordinator %s, the dispatcher of dispatch %s\n", entry.Repo, entry.Path, name, c.DispatchID)
+	return c
 }
