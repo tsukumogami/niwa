@@ -88,6 +88,9 @@ func rootPersistentPreRun(cmd *cobra.Command, args []string) error {
 
 func init() {
 	rootCmd.Version = buildinfo.Version()
+	// gate is a top-level command, so an older niwa answers "unknown
+	// command" (exit 1) to a shim that calls it rather than printing help.
+	rootCmd.AddCommand(gateCmd)
 	rootCmd.PersistentFlags().BoolVar(&noProgress, "no-progress", false,
 		"disable TTY status-line animations; use append-only output regardless of terminal state")
 }

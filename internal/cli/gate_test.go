@@ -1,0 +1,663 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/spf13/cobra"
+	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/gate"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+// gateTestEnv is the environment every gate CLI test runs in: HOME, the
+// home niwa's state uses and the agent's record home in a temporary
+// directory; PATH holding one empty directory, so no koto (and no gh or git)
+// can be found; KOTO_HOME and $HOME/.koto present but unreadable; and no
+// dispatch variable. It returns the home. It skips when run as root, since
+// root reads a mode-000 directory anyway.
+func gateTestEnv(t *testing.T) string {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("runs as root: an unreadable koto store can't be made")
+	}
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stub := filepath.Join(home, "stub-bin")
+	kotoHome := filepath.Join(home, "koto-home")
+	for _, d := range []string{stub, kotoHome, filepath.Join(home, ".koto")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, d := range []string{kotoHome, filepath.Join(home, ".koto")} {
+		if err := os.Chmod(d, 0); err != nil {
+			t.Fatal(err)
+		}
+		d := d
+		t.Cleanup(func() { _ = os.Chmod(d, 0o700) })
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", stub)
+	t.Setenv("KOTO_HOME", kotoHome)
+	t.Setenv("NIWA_DISPATCH_MODE", "")
+	t.Setenv("NIWA_DISPATCH_HARNESS", "")
+	t.Setenv("NIWA_BIN", "")
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	prevHome, prevRecords := userHomeDir, callerRecordsHome
+	userHomeDir = func() string { return home }
+	callerRecordsHome = func() string { return home }
+	t.Cleanup(func() { userHomeDir, callerRecordsHome = prevHome, prevRecords })
+	return home
+}
+
+// gateWorkspace is a workspace with one instance, ws-1, whose record grants
+// grants at level to showDispatchA, and showSessionA mapped to it by
+// dispatch. The workspace declares no [gate] table, so the floor stands.
+func gateWorkspace(t *testing.T, level authority.Level, grants ...authority.Authority) (*showWorkspace, string) {
+	t.Helper()
+	w := newShowWorkspace(t, checkPolicy)
+	inst := w.instance(t, "ws-1")
+	writeShowRecord(t, inst, showRecord(showDispatchA, level, authority.LayerWorkspace, grants...))
+	checkMapping(t, w.root, showSessionA, inst, "dispatch", showDispatchA)
+	return w, inst
+}
+
+type gateRun struct {
+	stdout, stderr string
+	code           int
+}
+
+// runGate runs `niwa gate <args>` with stdin.
+func runGate(t *testing.T, stdin string, args ...string) gateRun {
+	t.Helper()
+	var cmd *cobra.Command
+	switch args[0] {
+	case "hook":
+		cmd = newGateHookCmd()
+	case "explain":
+		cmd = newGateExplainCmd()
+	default:
+		t.Fatalf("no gate command %q", args[0])
+	}
+	var out, errb bytes.Buffer
+	cmd.SetIn(strings.NewReader(stdin))
+	cmd.SetOut(&out)
+	cmd.SetErr(&errb)
+	cmd.SetArgs(args[1:])
+	cmd.SilenceErrors = true
+	cmd.SilenceUsage = true
+	err := cmd.Execute()
+	return gateRun{stdout: out.String(), stderr: errb.String(), code: exitCode(t, err)}
+}
+
+// gatePayloadJSON is a PreToolUse payload.
+func gatePayloadJSON(t *testing.T, session, tool string, input map[string]any, mode, cwd string) string {
+	t.Helper()
+	b, err := json.Marshal(map[string]any{
+		"session_id": session, "tool_name": tool, "tool_input": input,
+		"permission_mode": mode, "cwd": cwd, "hook_event_name": "PreToolUse",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// hookDoc runs the hook for one payload and returns its document; the hook
+// must exit 0 with exactly one line.
+func hookDoc(t *testing.T, inst, payload string) gate.HookDoc {
+	t.Helper()
+	r := runGate(t, payload, "hook", "-C", inst)
+	if r.code != 0 {
+		t.Fatalf("hook exited %d: %s", r.code, r.stderr)
+	}
+	if strings.Count(r.stdout, "\n") != 1 || !strings.HasSuffix(r.stdout, "\n") {
+		t.Fatalf("hook printed %q, want one line", r.stdout)
+	}
+	var doc gate.HookDoc
+	if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil {
+		t.Fatalf("%v\n%s", err, r.stdout)
+	}
+	if doc.Schema != gate.HookSchemaV1 {
+		t.Fatalf("schema = %q", doc.Schema)
+	}
+	return doc
+}
+
+// bash is the hook's document for a Bash command run in inst by session.
+func bash(t *testing.T, inst, session, command, mode string) gate.HookDoc {
+	t.Helper()
+	return hookDoc(t, inst, gatePayloadJSON(t, session, "Bash", map[string]any{"command": command}, mode, inst))
+}
+
+func wantVerdict(t *testing.T, what string, doc gate.HookDoc, verdict string, reasonHas ...string) {
+	t.Helper()
+	if doc.Verdict != verdict {
+		t.Errorf("%s: verdict %q (reason %q), want %q", what, doc.Verdict, doc.Reason, verdict)
+	}
+	for _, s := range reasonHas {
+		if !strings.Contains(doc.Reason, s) {
+			t.Errorf("%s: reason %q lacks %q", what, doc.Reason, s)
+		}
+	}
+}
+
+// AC 1: bound and holding merge-pr at autonomous, every merge route runs.
+func TestGateHookBoundHolderMerges(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR)
+	for _, c := range []string{
+		"gh pr merge 12 --squash",
+		"gh pr merge 12 --auto",
+		"gh api -X PUT repos/o/r/pulls/12/merge",
+		`gh api graphql -f query='mutation{mergePullRequest(input:{pullRequestId:"P"}){clientMutationId}}'`,
+		`gh api graphql -f query='mutation{enablePullRequestAutoMerge(input:{pullRequestId:"P"}){clientMutationId}}'`,
+	} {
+		doc := bash(t, inst, showSessionA, c, "bypassPermissions")
+		wantVerdict(t, c, doc, gate.VerdictNone)
+		if len(doc.Operations) != 1 || doc.Operations[0] != "pr-merge" {
+			t.Errorf("%s: operations %v, want [pr-merge]", c, doc.Operations)
+		}
+	}
+}
+
+// AC 2: what a grant lacks is denied, or asked for a release, naming what
+// the session holds and what it needs.
+func TestGateHookGrantMergeOnly(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR)
+	wantVerdict(t, "issue close", bash(t, inst, showSessionA, "gh issue close 34", "bypassPermissions"),
+		gate.VerdictDeny, "holds merge-pr", "needs close-issue")
+	wantVerdict(t, "release create", bash(t, inst, showSessionA, "gh release create v1", "default"),
+		gate.VerdictAsk, "holds merge-pr", "needs cut-release")
+	wantVerdict(t, "release create under bypass", bash(t, inst, showSessionA, "gh release create v1", "bypassPermissions"),
+		gate.VerdictDeny, "holds merge-pr", "needs cut-release")
+	wantVerdict(t, "merge && close", bash(t, inst, showSessionA, "gh pr merge 12 && gh issue close 34", "default"),
+		gate.VerdictDeny, "needs close-issue")
+
+	_, inst = gateWorkspace(t, authority.Autonomous)
+	wantVerdict(t, "no grant", bash(t, inst, showSessionA, "gh pr merge 12", "default"),
+		gate.VerdictDeny, "holds none", "needs merge-pr")
+}
+
+// AC 3 at the CLI: the record's level reaches the reasons.
+func TestGateHookLevelReasons(t *testing.T) {
+	gateTestEnv(t)
+	all := []authority.Authority{authority.MergePR, authority.CloseIssue, authority.CutRelease}
+	_, inst := gateWorkspace(t, authority.Strict, all...)
+	wantVerdict(t, "strict merge", bash(t, inst, showSessionA, "gh pr merge 12", "default"),
+		gate.VerdictDeny, "level strict", "settled by person")
+	wantVerdict(t, "strict close", bash(t, inst, showSessionA, "gh issue close 34", "default"),
+		gate.VerdictAsk, "level strict", "settled by person")
+	_, inst = gateWorkspace(t, authority.Supervised, all...)
+	wantVerdict(t, "supervised merge", bash(t, inst, showSessionA, "gh pr merge 12", "default"),
+		gate.VerdictDeny, "settled by dispatcher")
+	wantVerdict(t, "supervised close", bash(t, inst, showSessionA, "gh issue close 34", "default"),
+		gate.VerdictDeny, "settled by dispatcher")
+}
+
+// AC 4 at the CLI: a dispatched session's ask stands only when the payload's
+// mode prompts and the mode recorded at launch does too.
+func TestGateHookAskFollowsPermissionMode(t *testing.T) {
+	gateTestEnv(t)
+	w, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR)
+	const release = "gh release create v1"
+	wantVerdict(t, "default, unrecorded", bash(t, inst, showSessionA, release, "default"), gate.VerdictAsk)
+	wantVerdict(t, "bypass", bash(t, inst, showSessionA, release, "bypassPermissions"), gate.VerdictDeny)
+	wantVerdict(t, "no mode", bash(t, inst, showSessionA, release, ""), gate.VerdictDeny)
+	rec := workspace.LaunchRecord{Agent: "claude", PermissionMode: "bypassPermissions", DispatchID: showDispatchA, SessionID: showSessionA, InstanceName: "ws-1"}
+	if err := workspace.WriteLaunchRecord(w.root, rec); err != nil {
+		t.Fatal(err)
+	}
+	wantVerdict(t, "default, launched under bypass", bash(t, inst, showSessionA, release, "default"), gate.VerdictDeny)
+}
+
+// writeExempt names ws-1 in the machine's gate_exempt_instances.
+func writeExempt(t *testing.T) {
+	t.Helper()
+	path := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "niwa", "config.toml")
+	writeShowFile(t, path, "[global]\ngate_exempt_instances = [\"ws-1\"]\n", 0o600)
+}
+
+// AC 5: a session carrying a dispatch marker that check calls not-dispatched
+// is judged record-unusable, and the exemption doesn't apply to it.
+func TestGateHookMarkerJudgedRecordUnusable(t *testing.T) {
+	gateTestEnv(t)
+	t.Run("dispatch variable", func(t *testing.T) {
+		w := newShowWorkspace(t, checkPolicy)
+		inst := w.instance(t, "ws-1")
+		writeExempt(t)
+		// Control: no marker, an exempt instance, the merge runs.
+		wantVerdict(t, "unmarked merge", bash(t, inst, showSessionB, "gh pr merge 12", "default"), gate.VerdictNone)
+		t.Setenv("NIWA_DISPATCH_MODE", "auto")
+		wantVerdict(t, "merge", bash(t, inst, showSessionB, "gh pr merge 12", "default"),
+			gate.VerdictDeny, "record unusable (dispatch marker)")
+		wantVerdict(t, "close", bash(t, inst, showSessionB, "gh issue close 34", "default"),
+			gate.VerdictAsk, "record unusable")
+		wantVerdict(t, "release under bypass", bash(t, inst, showSessionB, "gh release create v1", "bypassPermissions"),
+			gate.VerdictDeny, "record unusable")
+	})
+	t.Run("authority record", func(t *testing.T) {
+		_, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR)
+		writeExempt(t)
+		// showSessionB has no mapping: check calls it not-dispatched, but
+		// the instance holds a record.
+		wantVerdict(t, "merge", bash(t, inst, showSessionB, "gh pr merge 12", "default"),
+			gate.VerdictDeny, "record unusable (dispatch marker)")
+		wantVerdict(t, "close", bash(t, inst, showSessionB, "gh issue close 34", "default"),
+			gate.VerdictAsk, "record unusable")
+	})
+	t.Run("record unusable", func(t *testing.T) {
+		w := newShowWorkspace(t, checkPolicy)
+		inst := w.instance(t, "ws-1")
+		writeExempt(t)
+		// Mapped by dispatch, but the instance has no record.
+		checkMapping(t, w.root, showSessionA, inst, "dispatch", showDispatchA)
+		wantVerdict(t, "merge", bash(t, inst, showSessionA, "gh pr merge 12", "default"),
+			gate.VerdictDeny, "record unusable (record-missing)")
+		wantVerdict(t, "release", bash(t, inst, showSessionA, "gh release create v1", "default"), gate.VerdictAsk)
+		wantVerdict(t, "release under bypass", bash(t, inst, showSessionA, "gh release create v1", "bypassPermissions"), gate.VerdictDeny)
+	})
+}
+
+// AC 10: the gate's own files are denied to every session through the edit
+// tools and through a Bash write; other files run.
+func TestGateHookEditTools(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR, authority.CloseIssue, authority.CutRelease)
+	hookFile := filepath.Join(inst, ".claude", "hooks", "pre_tool_use", "gate-online.sh")
+	writeShowFile(t, hookFile, "#!/bin/sh\n", 0o755)
+	record := filepath.Join(inst, ".niwa", "authority.json")
+	repoFile := filepath.Join(inst, "tools", "app", "pkg", "main.go")
+	if err := os.Symlink(filepath.Join(inst, ".niwa"), filepath.Join(inst, "tools", "lnk")); err != nil {
+		t.Fatal(err)
+	}
+	edit := func(session, tool, key, path string) gate.HookDoc {
+		return hookDoc(t, inst, gatePayloadJSON(t, session, tool, map[string]any{key: path, "content": "x"}, "bypassPermissions", inst))
+	}
+	for _, session := range []string{showSessionA, showSessionB} {
+		for _, tool := range []string{"Write", "Edit", "MultiEdit"} {
+			wantVerdict(t, tool+" hook", edit(session, tool, "file_path", hookFile), gate.VerdictDeny)
+			wantVerdict(t, tool+" record", edit(session, tool, "file_path", record), gate.VerdictDeny)
+			wantVerdict(t, tool+" repo file", edit(session, tool, "file_path", repoFile), gate.VerdictNone)
+		}
+		wantVerdict(t, "NotebookEdit hook", edit(session, "NotebookEdit", "notebook_path", hookFile), gate.VerdictDeny)
+		wantVerdict(t, "redirect onto the record", bash(t, inst, session, "echo x > .niwa/authority.json", "bypassPermissions"), gate.VerdictDeny)
+		wantVerdict(t, "cp through a symlink", bash(t, inst, session, "cp notes.txt tools/lnk/authority.json", "bypassPermissions"), gate.VerdictDeny)
+		wantVerdict(t, "redirect onto notes", bash(t, inst, session, "echo x > notes.txt", "bypassPermissions"), gate.VerdictNone)
+	}
+	if d := edit(showSessionA, "Write", "file_path", record); len(d.Operations) != 1 || d.Operations[0] != "gate-write" {
+		t.Errorf("operations %v, want [gate-write]", d.Operations)
+	}
+}
+
+// AC 12: with no koto on PATH and koto's store unreadable, the CLI criteria
+// still hold. Every gate test runs in gateTestEnv; this one checks that
+// environment and runs them again under it.
+func TestGateWithoutKoto(t *testing.T) {
+	home := gateTestEnv(t)
+	if p, err := exec.LookPath("koto"); err == nil {
+		t.Fatalf("koto found on PATH at %s", p)
+	}
+	for _, d := range []string{os.Getenv("KOTO_HOME"), filepath.Join(home, ".koto")} {
+		if _, err := os.ReadDir(d); err == nil {
+			t.Fatalf("%s is readable", d)
+		}
+	}
+	for name, f := range map[string]func(*testing.T){
+		"AC1":  TestGateHookBoundHolderMerges,
+		"AC2":  TestGateHookGrantMergeOnly,
+		"AC3":  TestGateHookLevelReasons,
+		"AC4":  TestGateHookAskFollowsPermissionMode,
+		"AC5":  TestGateHookMarkerJudgedRecordUnusable,
+		"AC10": TestGateHookEditTools,
+	} {
+		t.Run(name, f)
+	}
+}
+
+// TestGateHookWatchdogPrintsFailureVerdict pins that a stall past the
+// watchdog, and a panic, each print the failure document and exit 0, and
+// that a panic's value never reaches the output.
+func TestGateHookWatchdogPrintsFailureVerdict(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR)
+	payload := gatePayloadJSON(t, showSessionA, "Bash", map[string]any{"command": "gh pr merge 12"}, "default", inst)
+
+	t.Run("stall", func(t *testing.T) {
+		prevWatchdog := gateWatchdog
+		gateWatchdog = 100 * time.Millisecond
+		entered := make(chan struct{}, 1)
+		release := make(chan struct{})
+		prev := authorityReadSessionMapping
+		authorityReadSessionMapping = func(string, string) (workspace.SessionMapping, error) {
+			entered <- struct{}{}
+			<-release
+			return workspace.SessionMapping{}, errors.New("released")
+		}
+		t.Cleanup(func() {
+			<-entered
+			close(release)
+			authorityReadSessionMapping = prev
+			gateWatchdog = prevWatchdog
+		})
+		doc := hookDoc(t, inst, payload)
+		if doc.Verdict != gate.VerdictDeny || doc.Failure != gate.FailureTimeout {
+			t.Errorf("doc = %+v, want deny with failure timeout", doc)
+		}
+	})
+	t.Run("panic", func(t *testing.T) {
+		prev := gateBindReader
+		gateBindReader = func(*loadedAuthorityPolicy) authority.BindReader { return panickyReader{} }
+		t.Cleanup(func() { gateBindReader = prev })
+		r := runGate(t, payload, "hook", "-C", inst)
+		if r.code != 0 {
+			t.Fatalf("exit %d", r.code)
+		}
+		var doc gate.HookDoc
+		if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil {
+			t.Fatalf("%v\n%s", err, r.stdout)
+		}
+		if doc.Verdict != gate.VerdictDeny || doc.Failure != gate.FailurePanic {
+			t.Errorf("doc = %+v, want deny with failure panic", doc)
+		}
+		if strings.Contains(r.stdout+r.stderr, panicValue) {
+			t.Errorf("the panic value reached the output:\n%s\n%s", r.stdout, r.stderr)
+		}
+		if strings.TrimSpace(r.stderr) != gatePanicNotice {
+			t.Errorf("stderr = %q, want the fixed notice", r.stderr)
+		}
+	})
+	t.Run("payload", func(t *testing.T) {
+		for _, p := range []string{"", "{", `{"tool_name":""}`, `{"tool_name":"Bash","tool_input":"x"}`, strings.Repeat(" ", int(gatePayloadCap)+1)} {
+			doc := hookDoc(t, inst, p)
+			if doc.Verdict != gate.VerdictDeny || doc.Failure != gate.FailurePayload {
+				t.Errorf("payload %.20q: doc = %+v, want deny with failure payload", p, doc)
+			}
+		}
+	})
+}
+
+const panicValue = "PANIC-VALUE-7f3c"
+
+// panickyReader panics on its first read.
+type panickyReader struct{ failingReader }
+
+func (panickyReader) SessionMapping(string, string, string) (authority.BindMapping, bool, error) {
+	panic(panicValue)
+}
+
+// failingReader is a BindReader every read of which reports itself through
+// calls and returns nothing.
+type failingReader struct{ calls *atomic.Int32 }
+
+func (r failingReader) hit() {
+	if r.calls != nil {
+		r.calls.Add(1)
+	}
+}
+func (r failingReader) SessionMapping(string, string, string) (authority.BindMapping, bool, error) {
+	r.hit()
+	return authority.BindMapping{}, false, nil
+}
+func (r failingReader) Record(string) (authority.Record, bool, error) {
+	r.hit()
+	return authority.Record{}, false, nil
+}
+func (r failingReader) CapturePending(string) (authority.BindPending, bool) {
+	r.hit()
+	return authority.BindPending{}, false
+}
+func (r failingReader) Lineage(string, string) (authority.BindLineage, bool) {
+	r.hit()
+	return authority.BindLineage{}, false
+}
+func (r failingReader) ScanLineage(string, func(authority.BindLineage) bool) (string, bool) {
+	r.hit()
+	return "", false
+}
+func (r failingReader) CaptureRunning(authority.BindPending) bool { r.hit(); return false }
+func (r failingReader) RecordsMatch(string, authority.Instance, authority.BindPending) bool {
+	r.hit()
+	return false
+}
+func (r failingReader) ResumedDispatch(string, authority.Instance) (string, bool) {
+	r.hit()
+	return "", false
+}
+func (r failingReader) NoRecordLevel(string) (authority.Level, authority.Layer, error) {
+	r.hit()
+	return authority.Strict, authority.LayerBuiltIn, nil
+}
+func (r failingReader) Grant(string, authority.Record) ([]authority.GrantEntry, error) {
+	r.hit()
+	return nil, nil
+}
+func (r failingReader) LaunchPermission(string, string) authority.LaunchPermission {
+	r.hit()
+	return authority.LaunchPermission{}
+}
+func (r failingReader) Parent(string, authority.Record) *authority.CheckParent { r.hit(); return nil }
+
+// TestGateHookNoBindForUngated pins that a call no rule gates never binds
+// the session: no mapping, record or lineage read.
+func TestGateHookNoBindForUngated(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR)
+	var calls atomic.Int32
+	prev := gateBindReader
+	gateBindReader = func(*loadedAuthorityPolicy) authority.BindReader { return failingReader{calls: &calls} }
+	t.Cleanup(func() { gateBindReader = prev })
+	for _, c := range []string{"git status", "ls -la", "echo hi | wc -l", "git log --oneline -3"} {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
+	}
+	wantVerdict(t, "Read", hookDoc(t, inst, gatePayloadJSON(t, showSessionA, "Read", map[string]any{"file_path": "/etc/hosts"}, "default", inst)), gate.VerdictNone)
+	wantVerdict(t, "repo Write", hookDoc(t, inst, gatePayloadJSON(t, showSessionA, "Write",
+		map[string]any{"file_path": filepath.Join(inst, "tools", "app", "pkg", "x.go")}, "default", inst)), gate.VerdictNone)
+	wantVerdict(t, "read tool", hookDoc(t, inst, gatePayloadJSON(t, showSessionA, "mcp__github__get_issue", map[string]any{"issue_number": 3}, "default", inst)), gate.VerdictNone)
+	if n := calls.Load(); n != 0 {
+		t.Fatalf("an ungated call bound the session (%d reads)", n)
+	}
+	// Control: a gated call does bind, and a reader that finds nothing
+	// leaves a dispatched-looking instance at record-unusable.
+	wantVerdict(t, "merge", bash(t, inst, showSessionA, "gh pr merge 12", "default"), gate.VerdictDeny)
+	if calls.Load() == 0 {
+		t.Fatal("a gated call didn't bind the session")
+	}
+}
+
+// TestGateHookPolicyUnloadable pins that a [gate] policy that can't load
+// fails every call that could be gated, and gives none to any other.
+func TestGateHookPolicyUnloadable(t *testing.T) {
+	gateTestEnv(t)
+	w := newShowWorkspace(t, checkPolicy+"\n[gate.operations]\npr-merge = \"bogus\"\n")
+	inst := w.instance(t, "ws-1")
+	for _, session := range []string{showSessionA, showSessionB} {
+		for _, c := range []string{"gh pr merge 12", "git push origin v1", "curl https://example.com", "./merge-exec.sh 12", "echo x > .niwa/authority.json"} {
+			doc := bash(t, inst, session, c, "default")
+			if doc.Verdict != gate.VerdictDeny || doc.Failure != gate.FailurePolicy {
+				t.Errorf("%s: doc = %+v, want deny with failure policy", c, doc)
+			}
+		}
+		for _, c := range []string{"ls", "echo x > notes.txt", "jq . f.json"} {
+			doc := bash(t, inst, session, c, "default")
+			if doc.Verdict != gate.VerdictNone || doc.Failure != "" {
+				t.Errorf("%s: doc = %+v, want none", c, doc)
+			}
+		}
+		doc := hookDoc(t, inst, gatePayloadJSON(t, session, "mcp__github__merge_pull_request", map[string]any{}, "default", inst))
+		if doc.Failure != gate.FailurePolicy {
+			t.Errorf("tool call: doc = %+v, want failure policy", doc)
+		}
+		doc = hookDoc(t, inst, gatePayloadJSON(t, session, "Write", map[string]any{"file_path": filepath.Join(inst, "notes.txt")}, "default", inst))
+		if doc.Verdict != gate.VerdictNone {
+			t.Errorf("repo Write: doc = %+v, want none", doc)
+		}
+	}
+}
+
+// TestGateHookNeverQuotesTheCommand pins that neither the hook's document
+// nor the verdict log carries command text or arguments.
+func TestGateHookNeverQuotesTheCommand(t *testing.T) {
+	home := gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR)
+	const secret = "SECRETTOKEN9q2"
+	for _, c := range []string{
+		"gh issue close 34 --comment " + secret,
+		"curl https://" + secret + ".example.com",
+		"mywrap gh pr merge " + secret,
+		`gh api graphql -f query=@` + secret + `.graphql`,
+		"gh auth switch --user " + secret,
+		"git push origin " + secret,
+		`eval "$` + secret + `"`,
+	} {
+		for _, session := range []string{showSessionA, showSessionB} {
+			r := runGate(t, gatePayloadJSON(t, session, "Bash", map[string]any{"command": c}, "bypassPermissions", inst), "hook", "-C", inst)
+			if strings.Contains(r.stdout+r.stderr, secret) {
+				t.Errorf("%s: output quotes the command:\n%s%s", c, r.stdout, r.stderr)
+			}
+		}
+	}
+	log, err := os.ReadFile(filepath.Join(home, ".niwa", gateLogFile))
+	if err != nil {
+		t.Fatalf("no verdict log: %v", err)
+	}
+	if strings.Contains(string(log), secret) {
+		t.Errorf("the verdict log quotes a command:\n%s", log)
+	}
+	if n := strings.Count(string(log), "\n"); n == 0 {
+		t.Error("the verdict log has no line for an ask or deny")
+	}
+}
+
+// TestGateLogKeepsAskDenyAndExplain pins which calls the verdict log keeps:
+// a hook's ask and deny, every explain call, and no none.
+func TestGateLogKeepsAskDenyAndExplain(t *testing.T) {
+	home := gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR)
+	logPath := filepath.Join(home, ".niwa", gateLogFile)
+	lines := func() int {
+		b, err := os.ReadFile(logPath)
+		if err != nil {
+			return 0
+		}
+		return strings.Count(string(b), "\n")
+	}
+	bash(t, inst, showSessionA, "git status", "default")
+	bash(t, inst, showSessionA, "gh pr merge 12", "default")
+	if n := lines(); n != 0 {
+		t.Fatalf("%d lines after two none verdicts", n)
+	}
+	bash(t, inst, showSessionA, "gh issue close 34", "default")
+	bash(t, inst, showSessionA, "gh release create v1", "default")
+	if n := lines(); n != 2 {
+		t.Fatalf("%d lines after a deny and an ask, want 2", n)
+	}
+	runGate(t, "", "explain", "--json", "--session", showSessionA, "-C", inst, "--command", "ls")
+	if n := lines(); n != 3 {
+		t.Fatalf("%d lines after an explain call, want 3", n)
+	}
+	info, err := os.Stat(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("log mode %v, want 0600", info.Mode().Perm())
+	}
+}
+
+// TestGateExplain pins the explain document: per command and tool call, the
+// operations, the verdict before the ask rule, the rule and the check
+// answer used; and its usage errors.
+func TestGateExplain(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR)
+	r := runGate(t, "", "explain", "--json", "--session", showSessionA, "-C", inst,
+		"--command", "gh pr merge 12", "--command", "gh release create v1", "--command", "ls",
+		"--tool", "mcp__github__merge_pull_request", "--input", `{"pullNumber":12}`)
+	if r.code != 0 {
+		t.Fatalf("exit %d: %s", r.code, r.stderr)
+	}
+	var doc gate.ExplainDoc
+	if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil {
+		t.Fatalf("%v\n%s", err, r.stdout)
+	}
+	if doc.Schema != gate.ExplainSchemaV1 || doc.Session != showSessionA {
+		t.Fatalf("schema %q session %q", doc.Schema, doc.Session)
+	}
+	if doc.Check == nil || doc.Check.State != authority.StateBound {
+		t.Fatalf("check = %+v, want the bound answer", doc.Check)
+	}
+	if len(doc.Results) != 4 {
+		t.Fatalf("%d results, want 4", len(doc.Results))
+	}
+	want := []struct {
+		command, tool, verdict, rule string
+		prompting                    bool
+	}{
+		{"gh pr merge 12", "", gate.VerdictNone, "", false},
+		{"gh release create v1", "", gate.VerdictAsk, "operation:release-create", true},
+		{"ls", "", gate.VerdictNone, "", false},
+		{"", "mcp__github__merge_pull_request", gate.VerdictNone, "", false},
+	}
+	for i, w := range want {
+		got := doc.Results[i]
+		if got.Command != w.command || got.Tool != w.tool || got.Verdict != w.verdict || got.Rule != w.rule || got.AskNeedsPromptingMode != w.prompting {
+			t.Errorf("result %d = %+v, want %+v", i, got, w)
+		}
+	}
+	if ops := doc.Results[0].Operations; len(ops) != 1 || ops[0].Kind != "pr-merge" || !ops[0].Resolved {
+		t.Errorf("merge operations = %+v", ops)
+	}
+
+	for _, args := range [][]string{
+		{"explain", "--session", showSessionA, "-C", inst, "--command", "ls"},
+		{"explain", "--json", "-C", inst, "--command", "ls"},
+		{"explain", "--json", "--session", showSessionA, "--command", "ls"},
+		{"explain", "--json", "--session", showSessionA, "-C", inst},
+		{"explain", "--json", "--session", showSessionA, "-C", "relative", "--command", "ls"},
+		{"explain", "--json", "--session", showSessionA, "-C", inst, "--input", "{}"},
+		{"explain", "--json", "--session", showSessionA, "-C", inst, "--tool", "Write", "--input", "[1]"},
+		{"explain", "--json", "--session", showSessionA, "-C", inst, "--command", "ls", "extra"},
+	} {
+		if r := runGate(t, "", args...); r.code != 2 || r.stdout != "" {
+			t.Errorf("%v: exit %d stdout %q, want a usage error", args[1:], r.code, r.stdout)
+		}
+	}
+	// An id that isn't a session id binds nothing: what needs the binding
+	// is denied, and the check is null.
+	r = runGate(t, "", "explain", "--json", "--session", "not-a-session", "-C", inst, "--command", "gh issue close 34", "--command", "ls")
+	if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil || r.code != 0 {
+		t.Fatalf("exit %d: %v\n%s", r.code, err, r.stdout)
+	}
+	if doc.Check != nil || doc.Results[0].Verdict != gate.VerdictDeny || doc.Results[1].Verdict != gate.VerdictNone {
+		t.Errorf("invalid session: %+v", doc)
+	}
+}
+
+// TestGateHookUsage pins the hook's own usage errors.
+func TestGateHookUsage(t *testing.T) {
+	gateTestEnv(t)
+	for _, args := range [][]string{
+		{"hook"},
+		{"hook", "-C", "relative"},
+		{"hook", "-C", "/no/such/dir/for/the/gate"},
+		{"hook", "-C", "/", "extra"},
+	} {
+		if r := runGate(t, `{"tool_name":"Bash"}`, args...); r.code != 2 || r.stdout != "" {
+			t.Errorf("%v: exit %d stdout %q, want a usage error", args, r.code, r.stdout)
+		}
+	}
+}
