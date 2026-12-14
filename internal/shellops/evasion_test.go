@@ -180,6 +180,18 @@ func TestWordListsStayLinear(t *testing.T) {
 		{"writes then runs", writesThenRunsInput(2000, 3000)},
 		{"writes then runs, worst size", writesThenRunsInput(6000, 8000)},
 		{"writes then runs, full size", writesThenRunsInput(15000, 30000)},
+		// A run-time word written back into re-parsed text: the name it
+		// is written as must cost a fixed size, and the search for it
+		// must be charged. env -S and ssh stop at the budget on 30000
+		// words before they join them; 3000 reach the join.
+		{"run-time words through env -S, worst size", rewrittenInput("env -S", 150<<10, 3000, false)},
+		{"run-time words through ssh, worst size", rewrittenInput("ssh h", 150<<10, 3000, false)},
+		{"run-time words through env -S, full size", rewrittenInput("env -S", 150<<10, 30000, false)},
+		{"run-time words through ssh, full size", rewrittenInput("ssh h", 150<<10, 30000, false)},
+		{"run-time words through an alias, full size", rewrittenInput("", 150<<10, 30000, true)},
+		{"run-time words beside a large alias, full size", runTimeNameInput(20000, "$V")},
+		{"run-time words beside a large alias not naming it, full size",
+			strings.Replace(runTimeNameInput(20000, "$V"), " niwa_runtime", " niwa_other", -1)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -205,12 +217,74 @@ func TestWordListsStayLinear(t *testing.T) {
 	}
 }
 
-// TestWrittenFileLookupsStayLinear bounds the written-file lookups more
-// tightly than TestWordListsStayLinear's second, without a wall clock a
-// loaded runner could miss: scanning every write on every run built a path
-// per write per run, so doubling both doubled the allocations twice over,
-// where the indexed lookup's grow with the input. Both sizes stay under the
-// step budget, so neither walk stops early.
+// rewrittenInput puts text that mentions every name fc036174 tried for a
+// run-time word, padded to pad bytes, before count run-time words: prefix
+// is the command up to the quoted text (env -S, ssh h, an alias use).
+// Written back with a name longer than the text, each word cost the whole
+// pad, so the joined text reached pad times count bytes.
+func rewrittenInput(prefix string, pad, count int, alias bool) string {
+	text := strings.Repeat("x", pad) + " niwa_runtime niwa_runtime_a niwa_runtime_b niwa_runtime_c niwa_runtime_d niwa_runtime_e niwa_runtime_f niwa_runtime_g"
+	words := strings.Repeat(" $a", count)
+	if alias {
+		return "alias m='" + text + "'; m" + words
+	}
+	return prefix + " '" + text + "'" + words
+}
+
+// runTimeNameInput defines one large alias that mentions the name a
+// run-time word is re-written as, then uses a short alias uses times with
+// the given argument.
+func runTimeNameInput(uses int, arg string) string {
+	big := strings.Repeat("x", 128<<10) + " niwa_runtime niwa_runtime_a niwa_runtime_b niwa_runtime_c niwa_runtime_d niwa_runtime_e niwa_runtime_f niwa_runtime_g"
+	return "alias b='" + big + "'; alias a=echo; " + strings.Repeat("a "+arg+";", uses) + "true"
+}
+
+// TestRunTimeNameScansAreCharged covers the search for an unused name when
+// a run-time word goes into re-parsed text: it reads every alias value in
+// scope, so a large alias and many uses of a short one made the work the
+// product of the two. Each byte it reads is charged, so the line trips the
+// expansion budget and is unresolved; with no run-time word nothing is
+// searched or charged.
+func TestRunTimeNameScansAreCharged(t *testing.T) {
+	// The large alias's text doesn't mention the name here, so the line
+	// is read, not refused: only the charge for each read can stop it.
+	cmd := strings.Replace(runTimeNameInput(1000, "$V"), " niwa_runtime", " niwa_other", -1)
+	if len(cmd) > MaxInput {
+		t.Fatalf("input is %d bytes, want at most MaxInput", len(cmd))
+	}
+	r := Classify(cmd, testOpts())
+	limit := false
+	for _, op := range r.Operations {
+		limit = limit || op.Reason == ReasonLimit
+	}
+	if got := summary(r); got != all || !limit {
+		t.Errorf("Classify(1000 uses with a run-time word) = %q (limit %v), want %q for the budget", got, limit, all)
+	}
+	if got := summary(Classify(runTimeNameInput(1000, "x"), testOpts())); got != "" {
+		t.Errorf("Classify(1000 uses with a literal word) = %q, want \"\"", got)
+	}
+}
+
+// TestJoinShellChargesNoSearchForLiterals checks that words with no
+// run-time part are joined without the name search: only the text joined
+// is charged, whatever the scope's aliases hold.
+func TestJoinShellChargesNoSearchForLiterals(t *testing.T) {
+	c := newClassifier(testOpts())
+	sc := newScope("/w")
+	sc.aliases["b"] = &alias{value: strings.Repeat("x", 64<<10), literal: true}
+	text, ok := c.joinShell("echo", []arg{{val: "x", literal: true}}, sc)
+	if !ok || c.expanded > 64 {
+		t.Errorf("joinShell = %q, %v, charging %d bytes; want the text, charging only its own size", text, ok, c.expanded)
+	}
+}
+
+// TestWrittenFileLookupsStayLinear checks the written-file lookups stay
+// linear by an allocation ratio rather than a wall clock a loaded runner
+// could miss: scanning every write on every run built a path per write per
+// run, so doubling both doubled the allocations twice over, where the
+// indexed lookup's grow with the input. It catches only quadratic work that
+// allocates; the full-size rows of TestWordListsStayLinear are the time
+// bound. Both sizes stay under the step budget, so neither walk stops early.
 func TestWrittenFileLookupsStayLinear(t *testing.T) {
 	allocs := func(writes, runs int) float64 {
 		cmd := writesThenRunsInput(writes, runs)

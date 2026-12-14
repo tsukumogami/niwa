@@ -92,6 +92,9 @@ type classifier struct {
 	// before it did (see setXtrace).
 	xtrace  bool
 	heldPS4 []pendingPS4
+	// runTimeVarUsed: the line's text mentions runTimeVar anywhere, so a
+	// run-time word can't be written back as it (see runTimeVarFree).
+	runTimeVarUsed bool
 }
 
 func newClassifier(opts Options) *classifier {

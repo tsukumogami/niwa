@@ -222,11 +222,18 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, dsc, ViaExecSlot)
 			return
 		}
+		text := "git " + al.val
 		if strings.HasPrefix(al.val, "!") {
-			c.classifyText(c.joinShell(al.val[1:], args, dsc), dialectBash, c.child(dsc), depth+1, ViaExecSlot)
-		} else {
-			c.classifyText(c.joinShell("git "+al.val, args, dsc), dialectBash, c.child(dsc), depth+1, ViaExecSlot)
+			text = al.val[1:]
 		}
+		joined, ok := c.joinShell(text, args, dsc)
+		if !ok {
+			if !c.tripped {
+				c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, dsc, ViaExecSlot)
+			}
+			return
+		}
+		c.classifyText(joined, dialectBash, c.child(dsc), depth+1, ViaExecSlot)
 		return
 	}
 	if !gitSubcommands[name] {

@@ -83,7 +83,10 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 				c.unresolved(ReasonNonLiteralText, c.catalog(), words(argv), sc, ViaAlias)
 				return
 			}
-			text, ok := c.aliasText(al, argv, sc)
+			text, ok := c.aliasText(al, argv, env)
+			if c.tripped {
+				return
+			}
 			if !ok {
 				c.unresolved(ReasonNonLiteralText, c.catalog(), words(argv), sc, ViaAlias)
 				return
@@ -767,7 +770,10 @@ func taintLookup(s *scope) {
 // alias's value ends in a blank, the shell alias-expands the next word too
 // (alias a='gh pr '; alias view='merge 1'; a view runs gh pr merge 1), so
 // such words join the text unquoted. ok is false when a word in the chain
-// is an alias with an unknown value.
+// is an alias with an unknown value, or joinShell can't write the words
+// back. sc is the scope the text is walked in, the call's prefix
+// assignments included: bash alias-expands the word after them, so
+// niwa_runtime=1 m $V reaches the alias text with the name set.
 func (c *classifier) aliasText(al *alias, argv []arg, sc *scope) (string, bool) {
 	text := al.value
 	i := 1
@@ -785,7 +791,7 @@ func (c *classifier) aliasText(al *alias, argv []arg, sc *scope) (string, bool) 
 		text += next.value
 		i++
 	}
-	return c.joinShell(text, argv[i:], sc), true
+	return c.joinShell(text, argv[i:], sc)
 }
 
 // patterns returns, per word, the glob pattern of a word whose only
@@ -820,13 +826,31 @@ func words(argv []arg) []string {
 // alias, env -S, a git alias), each quoted so it stays the one word it was.
 // A run-time part can't be quoted as text: NonLiteral is a NUL byte, which
 // the parser drops, so the word would come back as a literal. It goes out
-// as a parameter expansion of runTimeName instead, which the walk reads as
-// a run-time word again. A glob word goes out unquoted when it can, so it
-// is still a glob (and a gate rule is still matched by its pattern). The
-// text is a new copy, charged to the expansion budget.
-func (c *classifier) joinShell(text string, argv []arg, sc *scope) string {
-	name := runTimeName(text, argv, sc)
+// as a parameter expansion of runTimeVar instead, which the walk reads as a
+// run-time word again. A glob word goes out unquoted when it can, so it is
+// still a glob (and a gate rule is still matched by its pattern).
+//
+// It reports false when the words need runTimeVar and the name isn't free
+// (see runTimeVarFree), or the text would pass the expansion budget: the
+// caller is unresolved. The text is a new copy, charged before it is built.
+func (c *classifier) joinShell(text string, argv []arg, sc *scope) (string, bool) {
+	expansion := `"${` + runTimeVar + `}"`
+	if needsRunTimeVar(argv) && !c.runTimeVarFree(text, argv, sc) {
+		return "", false
+	}
+	// An upper bound on the text built: each word quoted, every ' in it
+	// written as four bytes, and every run-time part, or the whole word,
+	// as the expansion with the quotes around the pieces beside it.
+	n := len(text)
+	for _, a := range argv {
+		parts := strings.Count(a.val, NonLiteral)
+		n += 1 + len(a.val) + 2 + 3*strings.Count(a.val, "'") + parts*(len(expansion)+2) + len(expansion)
+	}
+	if !c.grow(0, n) {
+		return "", false
+	}
 	var b strings.Builder
+	b.Grow(n)
 	b.WriteString(text)
 	for _, a := range argv {
 		b.WriteByte(' ')
@@ -838,11 +862,11 @@ func (c *classifier) joinShell(text string, argv []arg, sc *scope) string {
 		case !strings.Contains(a.val, NonLiteral):
 			// A glob word that holds a character the parser would read
 			// as syntax: it can't be written back as the same pattern.
-			b.WriteString(`"${` + name + `}"`)
+			b.WriteString(expansion)
 		default:
 			for i, piece := range strings.Split(a.val, NonLiteral) {
 				if i > 0 {
-					b.WriteString(`"${` + name + `}"`)
+					b.WriteString(expansion)
 				}
 				if piece != "" {
 					b.WriteString(quoteWord(piece))
@@ -850,74 +874,110 @@ func (c *classifier) joinShell(text string, argv []arg, sc *scope) string {
 			}
 		}
 	}
-	c.grow(0, b.Len())
-	return b.String()
+	return b.String(), true
 }
 
 // remoteText joins the words ssh sends, unquoted as ssh joins them, for
 // the remote shell to parse. A run-time part goes out as an unquoted
-// expansion of runTimeName (see joinShell): its value is spliced into the
-// text, so it may be any number of words.
-func (c *classifier) remoteText(cmd []arg, sc *scope) string {
-	name := runTimeName("", cmd, sc)
+// expansion of runTimeVar (see joinShell): its value is spliced into the
+// text, so it may be any number of words. The remote shell has none of the
+// line's variables or aliases, so only the line and the words are checked
+// for the name. It reports false as joinShell does.
+func (c *classifier) remoteText(cmd []arg) (string, bool) {
+	expansion := "${" + runTimeVar + "}"
+	n := 0
+	need := false
+	for _, a := range cmd {
+		parts := strings.Count(a.val, NonLiteral)
+		need = need || parts > 0
+		n += 1 + len(a.val) + parts*len(expansion)
+	}
+	if need && !c.runTimeVarFree("", cmd, nil) {
+		return "", false
+	}
+	if !c.grow(0, n) {
+		return "", false
+	}
 	parts := make([]string, len(cmd))
 	for i, a := range cmd {
 		parts[i] = a.val
 		if !a.literal {
-			parts[i] = strings.ReplaceAll(a.val, NonLiteral, "${"+name+"}")
+			parts[i] = strings.ReplaceAll(a.val, NonLiteral, expansion)
 		}
 	}
-	text := strings.Join(parts, " ")
-	c.grow(0, len(text))
-	return text
+	return strings.Join(parts, " "), true
 }
 
-// runTimeName returns the variable name a run-time word is written as in
-// text parsed again. The walk must read it as unknown, so it is a name the
-// scope holds no value for and no text the parse could see mentions: not
-// the text, the words, or an alias the text may expand. A few short names
-// are tried; when the line mentions them all, the name is longer than
-// anything it could appear in.
-func runTimeName(text string, argv []arg, sc *scope) string {
-	longest := len(text)
-	taken := func(name string) bool {
-		if _, ok := sc.vars[name]; ok || strings.Contains(text, name) {
+// runTimeVar is the variable a run-time word is written back as in text
+// parsed again (see joinShell).
+const runTimeVar = "niwa_runtime"
+
+// needsRunTimeVar reports a word joinShell writes as runTimeVar: one with
+// a run-time part, or a glob it can't write back unquoted.
+func needsRunTimeVar(argv []arg) bool {
+	for _, a := range argv {
+		if !a.literal && !(a.glob && plainGlob(a.val)) {
 			return true
 		}
-		for _, a := range argv {
-			if strings.Contains(a.val, name) {
-				return true
-			}
-		}
-		for _, al := range sc.aliases {
-			if strings.Contains(al.value, name) {
-				return true
-			}
-		}
+	}
+	return false
+}
+
+// runTimeVarFree reports whether runTimeVar is a name the walk of the
+// re-parsed text reads as unknown: the line doesn't mention it anywhere
+// (a function body or a constructed assignment included), sc (the scope
+// the text is walked in, with any prefix assignments; nil for a remote
+// shell) holds no value for it, and neither the text, the words nor an
+// alias the text may expand mention it. Only a line built to collide uses
+// the name, so a taken name makes the caller unresolved. Every byte read
+// is charged to the expansion budget, so a large alias read on every use
+// of a short one trips it.
+func (c *classifier) runTimeVarFree(text string, argv []arg, sc *scope) bool {
+	if c.runTimeVarUsed {
 		return false
 	}
-	for _, suffix := range []string{"", "_a", "_b", "_c", "_d", "_e", "_f", "_g"} {
-		name := "niwa_runtime" + suffix
-		if !taken(name) {
-			return name
+	scan := len(text)
+	for _, a := range argv {
+		scan += len(a.val)
+	}
+	if sc != nil {
+		if _, ok := sc.vars[runTimeVar]; ok {
+			return false
+		}
+		for _, al := range sc.aliases {
+			scan += len(al.value)
 		}
 	}
+	// Bytes read, not built: charged to the call's total only, not
+	// against MaxValue as one value.
+	c.expanded += scan
+	if c.expanded > MaxExpansion {
+		c.tripped = true
+		return false
+	}
+	if strings.Contains(text, runTimeVar) {
+		return false
+	}
 	for _, a := range argv {
-		longest = max(longest, len(a.val))
+		if strings.Contains(a.val, runTimeVar) {
+			return false
+		}
 	}
-	for name := range sc.vars {
-		longest = max(longest, len(name))
+	if sc != nil {
+		for _, al := range sc.aliases {
+			if strings.Contains(al.value, runTimeVar) {
+				return false
+			}
+		}
 	}
-	for _, al := range sc.aliases {
-		longest = max(longest, len(al.value))
-	}
-	return "niwa_runtime" + strings.Repeat("_", longest+1)
+	return true
 }
 
 // plainGlob reports a glob word made only of characters that read the same
 // unquoted in bash and zsh, so it can be written back as it is: no quote,
-// space, expansion or operator character, and no leading = or # (zsh's
-// =cmd, a comment).
+// space, expansion or operator character, no brace characters (a quoted
+// '{a,b}' would come back as a live brace expansion), and no leading = or #
+// (zsh's =cmd, a comment).
 func plainGlob(s string) bool {
 	if s == "" || s[0] == '=' || s[0] == '#' {
 		return false
@@ -926,7 +986,7 @@ func plainGlob(s string) bool {
 		ch := s[i]
 		switch {
 		case ch >= 'a' && ch <= 'z', ch >= 'A' && ch <= 'Z', ch >= '0' && ch <= '9':
-		case strings.IndexByte("_./~*?[]{},=+:@%-", ch) >= 0:
+		case strings.IndexByte("_./~*?[]=+:@%-", ch) >= 0:
 		default:
 			return false
 		}
@@ -1705,7 +1765,14 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 				}
 				text = rest[i].val
 			}
-			c.classifyText(c.joinShell(text, rest[i+1:], sc), dialectBash, c.child(sc), depth+1, ViaShellText)
+			joined, ok := c.joinShell(text, rest[i+1:], sc)
+			if !ok {
+				if !c.tripped {
+					c.unresolved(ReasonNonLiteralText, c.catalog(), nil, sc, via)
+				}
+				return
+			}
+			c.classifyText(joined, dialectBash, c.child(sc), depth+1, ViaShellText)
 			return
 		}
 		if base == "flock" && (v == "-c" || v == "--command") {
@@ -2043,7 +2110,14 @@ func (c *classifier) remote(base string, rest []arg, argvW []string, sc *scope, 
 	sub := run(c.opts, c, func(sub *classifier) {
 		for _, cmd := range cmds {
 			if base == "ssh" {
-				sub.classifyText(sub.remoteText(cmd, sc), dialectBash, sub.remoteCopy(sc), depth+1, ViaShellText)
+				text, ok := sub.remoteText(cmd)
+				if !ok {
+					if !sub.tripped {
+						sub.unresolved(ReasonNonLiteralText, sub.catalog(), argvW, sc, ViaShellText)
+					}
+					continue
+				}
+				sub.classifyText(text, dialectBash, sub.remoteCopy(sc), depth+1, ViaShellText)
 			} else {
 				sub.dispatch(cmd, nil, sub.remoteCopy(sc), depth+1, via, nil)
 			}
