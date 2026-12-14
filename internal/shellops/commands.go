@@ -23,21 +23,38 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 	var assigns []string
 	env := sc.copy()
 	for _, a := range call.Assigns {
+		if a.Name != nil && a.Name.Value == "IFS" {
+			// IFS=_ eval '$X' splits at _ inside the eval.
+			c.ifsSet = true
+		}
 		if a.Name == nil || a.Value == nil {
 			continue
 		}
+		// The command may be a shell that reads the name in arithmetic.
+		c.noteAssign(a.Name.Value, c.digitWord(a.Value, sc))
 		v, info := c.wordValue(a.Value, sc)
 		c.execVar(a.Name.Value, v, info, env, depth, via)
+		// The command, and any process it starts, sees the value.
+		env.exported[a.Name.Value] = true
 		if info.literal {
 			assigns = append(assigns, a.Name.Value+"="+v)
+			env.vars[a.Name.Value] = v
 		} else {
 			assigns = append(assigns, a.Name.Value+"="+NonLiteral)
+			delete(env.vars, a.Name.Value)
 		}
 	}
 	argv := c.evalArgs(call.Args, sc)
 	if len(argv) == 0 {
 		return // every word expanded to nothing ({,} in bash): no command runs
 	}
+	c.noteIFS(argv)
+	if sc.lookupUnknown {
+		// A lookup array was written: this name may run anything.
+		c.unresolved(ReasonRunTime, c.catalog(), words(argv), sc, via)
+	}
+	c.lookupWrites(argv, sc)
+	c.nameSinks(argv, sc, via)
 	for _, a := range argv {
 		c.globQualifiers(a, sc, depth)
 	}
@@ -47,7 +64,12 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 				c.unresolved(ReasonNonLiteralText, c.catalog(), words(argv), sc, ViaAlias)
 				return
 			}
-			c.classifyText(al.value+" "+joinShell(argv[1:]), dialectHost, env, depth+1, ViaAlias)
+			text, ok := aliasText(al, argv, sc)
+			if !ok {
+				c.unresolved(ReasonNonLiteralText, c.catalog(), words(argv), sc, ViaAlias)
+				return
+			}
+			c.classifyText(text, dialectHost, env, depth+1, ViaAlias)
 			if !c.allowlistedArgv(argv, sc) {
 				sc.breakVars()
 			}
@@ -55,16 +77,266 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		}
 	}
 	c.dispatch(argv, assigns, env, depth, via, in)
-	// cd and alias change the line's own state, so they act on sc itself.
-	switch foldName(argv[0].val) {
-	case "cd", "pushd":
-		c.cd(argv, sc)
-	case "alias":
-		c.defineAliases(argv, sc, depth, via)
+	// cd, alias and unalias change the line's own state, so they act on sc
+	// itself, run plainly or through builtin or command.
+	if own := builtinTarget(argv); len(own) > 0 {
+		switch foldName(own[0].val) {
+		case "cd", "pushd":
+			c.cd(own, sc)
+		case "alias":
+			c.defineAliases(own, sc, depth, via)
+		case "unalias":
+			removeAliases(own, sc)
+		}
 	}
 	if !c.allowlistedArgv(argv, sc) {
 		sc.breakVars()
 	}
+}
+
+// varWriters are builtins that write a variable their arguments name, or run
+// text in the current shell that can.
+var varWriters = map[string]bool{
+	"read": true, "mapfile": true, "readarray": true, "getopts": true, "printf": true, "print": true,
+	"declare": true, "typeset": true, "local": true, "export": true, "readonly": true, "let": true,
+	"unset": true, "vared": true, "zparseopts": true, "zstyle": true, "sysread": true, "wait": true,
+	"integer": true, "float": true, "builtin": true, "command": true, "eval": true,
+}
+
+// nameWriters are the builtins whose operands are variable names they
+// write: read -a NAME, mapfile NAME, declare NAME=..., and the like.
+var nameWriters = map[string]bool{
+	"read": true, "mapfile": true, "readarray": true, "getopts": true, "declare": true,
+	"typeset": true, "local": true, "export": true, "readonly": true, "vared": true,
+	"zparseopts": true, "sysread": true, "integer": true, "float": true,
+}
+
+// flagNameWriters write the variable named by one option's value: printf
+// -v NAME, print -v NAME (zsh), wait -p NAME.
+var flagNameWriters = map[string]string{"printf": "-v", "print": "-v", "wait": "-p"}
+
+// lookupWrites taints command lookup when a builtin writes a variable whose
+// name is a lookup array, or a name only known at run time that could be
+// one. builtin and command are looked through.
+func (c *classifier) lookupWrites(argv []arg, sc *scope) {
+	argv = builtinTarget(argv)
+	if len(argv) == 0 || !argv[0].literal {
+		return
+	}
+	base := foldName(path.Base(argv[0].val))
+	maybe := func(a arg) bool {
+		return lookupArrayWord(a.val) || !a.literal && strings.HasPrefix(a.val, NonLiteral)
+	}
+	if flag, ok := flagNameWriters[base]; ok {
+		for i := 1; i < len(argv); i++ {
+			a := argv[i]
+			switch {
+			case a.val == flag && i+1 < len(argv):
+				if maybe(argv[i+1]) {
+					taintLookup(sc)
+					return
+				}
+			case strings.HasPrefix(a.val, flag) && len(a.val) > len(flag):
+				if maybe(arg{val: a.val[len(flag):], literal: a.literal}) {
+					taintLookup(sc)
+					return
+				}
+			}
+		}
+		return
+	}
+	if !nameWriters[base] {
+		return
+	}
+	for _, a := range argv[1:] {
+		if maybe(a) {
+			taintLookup(sc)
+			return
+		}
+	}
+}
+
+// builtinTarget strips the precommands that run a builtin as itself
+// (builtin, command without -v or -V, zsh's noglob, nocorrect and -) and
+// returns the words of the command they run.
+func builtinTarget(argv []arg) []arg {
+	for len(argv) > 0 && argv[0].literal {
+		switch foldName(argv[0].val) {
+		case "builtin", "noglob", "nocorrect", "-":
+			argv = argv[1:]
+		case "command":
+			argv = argv[1:]
+			for len(argv) > 0 && argv[0].literal && strings.HasPrefix(argv[0].val, "-") {
+				if strings.ContainsAny(argv[0].val, "vV") {
+					return nil // command -v only looks a name up
+				}
+				done := argv[0].val == "--"
+				argv = argv[1:]
+				if done {
+					break
+				}
+			}
+		default:
+			return argv
+		}
+	}
+	return argv
+}
+
+// noteIFS records a command that may assign IFS: a literal word naming it
+// (read IFS, printf -v IFS, unset IFS), a variable-writing builtin with a
+// word only known at run time (read "$n"), integer and float (their
+// assignments are arithmetic), and source, whose file the walker can't read.
+func (c *classifier) noteIFS(argv []arg) {
+	for _, a := range argv {
+		if a.literal && strings.Contains(a.val, "IFS") {
+			c.ifsSet = true
+			return
+		}
+	}
+	if !argv[0].literal {
+		return
+	}
+	base := foldName(path.Base(argv[0].val))
+	switch base {
+	case "source", ".", "integer", "float":
+		c.ifsSet = true
+		return
+	}
+	if !varWriters[base] {
+		return
+	}
+	for _, a := range argv[1:] {
+		if !a.literal {
+			c.ifsSet = true
+			return
+		}
+	}
+}
+
+// nameEvaluators are builtins that evaluate an argument as a variable name
+// with a subscript, or as arithmetic, so a command substitution in a quoted
+// literal runs: read 'a[$(cmd)]', unset 'a[$(cmd)]', let 'x=a[$(cmd)]'.
+var nameEvaluators = map[string]bool{
+	"read": true, "mapfile": true, "readarray": true, "getopts": true, "unset": true, "let": true,
+	"declare": true, "typeset": true, "local": true, "export": true, "readonly": true, "wait": true,
+	"integer": true, "float": true, "vared": true,
+}
+
+// nameSinks marks such an argument unresolved. test and [ evaluate only the
+// operand of -v and -R, and printf and print only the name after -v.
+//
+// A word in a name slot (read's names, unset's, printf -v's) that is only
+// known at run time may carry a subscript too (read "$1" with $1 set to
+// a[$(cmd)]), so it is unresolved as well. A literal name there is an
+// assignment arithmetic can't trust to hold digits.
+func (c *classifier) nameSinks(argv []arg, sc *scope, via string) {
+	if !argv[0].literal {
+		c.nameWrite = true
+		return
+	}
+	base := foldName(path.Base(argv[0].val))
+	switch base {
+	case "source", ".":
+		// The file may assign anything.
+		c.nameWrite = true
+	case "eval":
+		for _, a := range argv[1:] {
+			if !a.literal {
+				c.nameWrite = true
+			}
+		}
+	}
+	slots := nameSlots(base, argv)
+	for i, a := range argv[1:] {
+		prev := argv[i].val // argv[i] is the word before a
+		slot := slots[i+1] ||
+			(base == "test" || base == "[") && (prev == "-v" || prev == "-R")
+		eval := slot || nameEvaluators[base]
+		if !eval {
+			continue
+		}
+		if hasSubstText(a.val) || slot && !a.literal {
+			c.unresolved(ReasonEvalSink, c.catalog(), words(argv), sc, via)
+			c.nameWrite = true
+			return
+		}
+		if slots[i+1] {
+			name, _, _ := strings.Cut(a.val, "=")
+			name, _, _ = strings.Cut(name, "[")
+			c.noteAssign(name, false)
+			if base == "integer" || base == "float" {
+				c.intNames[name] = true
+			}
+		}
+	}
+}
+
+// valueOpts are the options of the name-writing builtins whose value is not
+// a name: read -p prompt, mapfile -u fd. read -a and printf -v take a name.
+var valueOpts = map[string]string{
+	"read":      "dinNptu",
+	"mapfile":   "dnOsuCc",
+	"readarray": "dnOsuCc",
+}
+
+// nameSlots marks the argv positions a builtin reads as variable names.
+func nameSlots(base string, argv []arg) map[int]bool {
+	slots := map[int]bool{}
+	switch base {
+	case "read", "mapfile", "readarray":
+		vals := valueOpts[base]
+		opts := true
+		for i := 1; i < len(argv); i++ {
+			v := argv[i].val
+			if opts && v == "--" {
+				opts = false
+				continue
+			}
+			if opts && argv[i].literal && len(v) > 1 && v[0] == '-' {
+				for k := 1; k < len(v); k++ {
+					if strings.IndexByte(vals, v[k]) < 0 && v[k] != 'a' {
+						continue
+					}
+					// The option's value is the rest of the word or the
+					// next word.
+					if k == len(v)-1 {
+						i++
+						slots[i] = v[k] == 'a'
+					}
+					break
+				}
+				continue
+			}
+			opts = false
+			slots[i] = true
+		}
+	case "printf", "print":
+		for i := 1; i+1 < len(argv); i++ {
+			if argv[i].val == "-v" {
+				slots[i+1] = true
+				break
+			}
+		}
+	case "wait":
+		for i := 1; i+1 < len(argv); i++ {
+			if argv[i].val == "-p" {
+				slots[i+1] = true
+			}
+		}
+	case "getopts":
+		if len(argv) > 2 {
+			slots[2] = true
+		}
+	case "unset", "vared", "let", "declare", "typeset", "local", "export", "readonly", "integer", "float":
+		for i := 1; i < len(argv); i++ {
+			if argv[i].literal && strings.HasPrefix(argv[i].val, "-") {
+				continue
+			}
+			slots[i] = true
+		}
+	}
+	return slots
 }
 
 // allowlistedArgv is allowlisted for an evaluated command.
@@ -118,13 +390,124 @@ func (c *classifier) defineAliases(argv []arg, sc *scope, depth int, via string)
 		if !a.literal {
 			if !strings.Contains(name, NonLiteral) {
 				sc.aliases[name] = &alias{literal: false}
+				taintAlias(sc.up, name)
 			}
 			c.unresolved(ReasonNonLiteralText, c.catalog(), nil, sc, ViaExecSlot)
 			continue
 		}
 		sc.aliases[name] = &alias{value: value, literal: true}
+		taintAlias(sc.up, name)
 		c.classifyText(value, dialectHost, sc.copy(), depth+1, ViaExecSlot)
 	}
+}
+
+// taintAlias marks name an unknown alias in s and every scope it was
+// copied from: an alias defined in eval text, a function body or text read
+// from stdin applies to later commands of the enclosing shell, at a point
+// the walker doesn't track.
+func taintAlias(s *scope, name string) {
+	for ; s != nil; s = s.up {
+		s.aliases[name] = &alias{literal: false}
+	}
+}
+
+// removeAliases reads unalias. A removed name runs as itself again, so it
+// leaves this scope; up the chain (unalias in a function body, eval text)
+// it becomes unknown, since the walker doesn't track when that runs. -a
+// removes every alias. A name only known at run time may remove any of
+// them, so every alias becomes unknown here too.
+func removeAliases(argv []arg, sc *scope) {
+	var names []string
+	all, unknown := false, false
+	for _, a := range argv[1:] {
+		switch {
+		case !a.literal:
+			unknown = true
+		case a.val == "-a":
+			all = true
+		case strings.HasPrefix(a.val, "-"):
+		default:
+			names = append(names, a.val)
+		}
+	}
+	if all || unknown {
+		for s := sc; s != nil; s = s.up {
+			for name := range s.aliases {
+				names = append(names, name)
+			}
+		}
+	}
+	for _, name := range names {
+		taintAlias(sc.up, name)
+		if unknown && !all {
+			sc.aliases[name] = &alias{literal: false}
+		} else {
+			delete(sc.aliases, name)
+		}
+	}
+}
+
+// lookupArrays are the arrays whose elements decide what a command name
+// runs: bash's hash table and alias table, and zsh's zsh/parameter views of
+// commands, functions, aliases and options (a write to any of them rebinds
+// or redefines a name).
+var lookupArrays = map[string]bool{
+	"BASH_CMDS": true, "BASH_ALIASES": true,
+	"commands": true, "functions": true, "dis_functions": true, "functions_source": true,
+	"aliases": true, "dis_aliases": true, "galiases": true, "dis_galiases": true,
+	"saliases": true, "dis_saliases": true, "builtins": true, "dis_builtins": true,
+	"reswords": true, "dis_reswords": true, "options": true,
+}
+
+// lookupArrayWord reports a word that names a lookup array as a variable:
+// NAME, NAME[key], NAME=value, NAME+=value, or a value naming one
+// (declare -n ref=BASH_CMDS).
+func lookupArrayWord(w string) bool {
+	name, rest, _ := strings.Cut(w, "=")
+	if i := strings.IndexAny(name, "[+"); i >= 0 {
+		name = name[:i]
+	}
+	if lookupArrays[name] {
+		return true
+	}
+	if i := strings.IndexByte(rest, '['); i >= 0 {
+		rest = rest[:i]
+	}
+	return lookupArrays[rest]
+}
+
+// taintLookup marks every later command name unknown in s and every scope it
+// was copied from: a lookup array written in a function body or a subshell
+// is read at a point the walker doesn't track.
+func taintLookup(s *scope) {
+	for ; s != nil; s = s.up {
+		s.lookupUnknown = true
+	}
+}
+
+// aliasText expands argv's command word through its alias. When an
+// alias's value ends in a blank, the shell alias-expands the next word too
+// (alias a='gh pr '; alias view='merge 1'; a view runs gh pr merge 1), so
+// such words join the text unquoted. ok is false when a word in the chain
+// is an alias with an unknown value.
+func aliasText(al *alias, argv []arg, sc *scope) (string, bool) {
+	text := al.value
+	i := 1
+	for strings.HasSuffix(text, " ") || strings.HasSuffix(text, "\t") {
+		if i >= len(argv) || !argv[i].literal {
+			break
+		}
+		next, found := sc.aliases[argv[i].val]
+		if !found {
+			break
+		}
+		if !next.literal {
+			return "", false
+		}
+		text += next.value
+		i++
+	}
+	return text + " " + joinShell(argv[i:]), true
 }
 
 // patterns returns, per word, the glob pattern of a word whose only
@@ -203,9 +586,8 @@ var readOnly = map[string]bool{
 	"wait": true, "set": true, "unset": true, "local": true, "export": true, "readonly": true,
 	"declare": true, "typeset": true, "getopts": true, "hash": true, "history": true, "jobs": true,
 	"umask": true, "ulimit": true, "cd": true, "pushd": true, "popd": true, "dirs": true,
-	"alias": true, "unalias": true, "let": true, "printenv": true, "tree": true, "awk-noop": true,
-	"koto": true, "go": true, "make": true, "cargo": true, "npm": true, "node-noop": true,
-	"sed": true,
+	"alias": true, "unalias": true, "let": true, "printenv": true, "tree": true,
+	"koto": true, "go": true, "make": true, "cargo": true, "npm": true, "sed": true,
 }
 
 // precommands strip to the command they run. Each value is the option
@@ -216,8 +598,6 @@ type wrapperRow struct {
 	// leading positional words the wrapper itself consumes before the
 	// command (timeout's duration, nice's legacy -N is an option).
 	positional int
-	// stopAtNonOption: the first word not starting with - starts the
-	// command (true for all rows here).
 }
 
 func opts(names ...string) map[string]bool {
@@ -259,7 +639,6 @@ var wrappers = map[string]wrapperRow{
 	"chronic":     {boolOpts: opts("-e", "-v")},
 	"unbuffer":    {boolOpts: opts("-p")},
 	"busybox":     {}, // runs its first word as an applet: busybox sh -c ...
-	"script-noop": {},
 }
 
 // remotes run their command on another machine or container.
@@ -340,17 +719,19 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		c.eval(rest, sc, depth, nameVia)
 	case base == "source" || base == ".":
 		if len(rest) > 0 && isStdinPath(rest[0]) {
-			c.stdinText(in, dialectHost, argvW, sc, depth)
+			c.stdinText(in, dialectHost, argvW, sc.copy(), depth)
 			return
 		}
 		c.scriptOperand(rest, argvW, sc, nameVia, false)
 	case base == "setopt" || base == "unsetopt" || base == "emulate" || base == "shopt" || base == "enable":
 		c.unresolved(ReasonParseOption, c.catalog(), argvW, sc, nameVia)
 	case base == "trap":
-		if len(rest) >= 2 && !strings.HasPrefix(rest[0].val, "-") {
-			c.shellTextArg(rest[0], sc, depth, ViaExecSlot)
-		}
-	case shells[base] != 0 || base == "bash" || base == "sh":
+		c.trap(rest, sc, depth)
+	case base == "hash":
+		c.hash(rest, argvW, sc, nameVia)
+	case base == "mapfile" || base == "readarray":
+		c.mapfileCallback(rest, sc, depth)
+	case shells[base] != 0:
 		c.shell(base, rest, argvW, sc, depth, nameVia, in)
 	case foreignShells[base]:
 		if len(rest) > 0 || in != nil {
@@ -360,7 +741,7 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		c.interpreter(interpreterFamily(base), rest, argvW, sc, nameVia, in)
 	case base == "command" && len(rest) > 0 && (rest[0].val == "-v" || rest[0].val == "-V"):
 		// command -v only looks a name up.
-	case wrappers[base].valueOpts != nil || wrappers[base].boolOpts != nil || wrappers[base].positional > 0 || isPlainWrapper(base):
+	case isPlainWrapper(base):
 		c.wrapper(base, rest, sc, depth, nameVia, in)
 	case producers[base]:
 		c.producer(base, rest, argvW, sc, depth, nameVia)
@@ -457,13 +838,99 @@ func (c *classifier) eval(rest []arg, sc *scope, depth int, via string) {
 	c.classifyText(strings.Join(parts, " "), dialectHost, sc.copy(), depth+1, ViaShellText)
 }
 
-// shellTextArg re-parses one word as shell text.
+// trap reads trap [-lp] [--] [handler sigspec...]: the handler is shell
+// text the shell runs on the signal. -l and -p only list, and a handler of
+// - (or none, with one signal) resets.
+func (c *classifier) trap(rest []arg, sc *scope, depth int) {
+	i := 0
+	for i < len(rest) && rest[i].literal && len(rest[i].val) > 1 && rest[i].val[0] == '-' {
+		v := rest[i].val
+		i++
+		if v == "--" {
+			break
+		}
+		if strings.ContainsAny(v[1:], "lp") {
+			return
+		}
+	}
+	rest = rest[i:]
+	if len(rest) < 2 || rest[0].literal && rest[0].val == "-" {
+		return
+	}
+	// The handler runs at the signal, with the values then, which the
+	// text may change after the trap call: walk it as a function body.
+	c.textArg(rest[0], c.funcScope(sc), depth, ViaExecSlot)
+}
+
+// hash -p path name (bash) and hash name=path (zsh) bind a command name to
+// any program, so later words naming it can run gh or git under another
+// name. The walker doesn't track the binding: the call is unresolved.
+func (c *classifier) hash(rest []arg, argvW []string, sc *scope, via string) {
+	for _, a := range rest {
+		if a.val == "--" {
+			continue
+		}
+		bind := strings.Contains(a.val, "=") ||
+			len(a.val) > 1 && a.val[0] == '-' && strings.Contains(a.val[1:], "p")
+		if bind || !a.literal {
+			c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, via)
+			return
+		}
+	}
+}
+
+// mapfileCallback reads mapfile's and readarray's -C callback, shell text
+// the shell evaluates every -c lines with the index and the line appended.
+func (c *classifier) mapfileCallback(rest []arg, sc *scope, depth int) {
+	vals := valueOpts["mapfile"]
+	for i := 0; i < len(rest); i++ {
+		a := rest[i]
+		v := a.val
+		if !a.literal {
+			// A run-time word where options are read may be -C text.
+			if strings.HasPrefix(v, "-") || strings.HasPrefix(v, NonLiteral) {
+				c.unresolved(ReasonNonLiteralText, c.catalog(), nil, sc, ViaExecSlot)
+			}
+			return
+		}
+		if v == "--" || len(v) < 2 || v[0] != '-' {
+			return
+		}
+		for k := 1; k < len(v); k++ {
+			if strings.IndexByte(vals, v[k]) < 0 {
+				continue
+			}
+			var val arg
+			if k < len(v)-1 {
+				val = arg{val: v[k+1:], literal: true}
+			} else if i+1 < len(rest) {
+				i++
+				val = rest[i]
+			} else {
+				return
+			}
+			if v[k] == 'C' {
+				// The callback runs in this shell, as mapfile reads.
+				c.textArg(val, sc.copy(), depth, ViaExecSlot)
+			}
+			break
+		}
+	}
+}
+
+// shellTextArg re-parses one word as shell text a new process runs, which
+// sees only exported names.
 func (c *classifier) shellTextArg(a arg, sc *scope, depth int, via string) {
+	c.textArg(a, sc.child(), depth, via)
+}
+
+// textArg re-parses one word as shell text, walked in sc.
+func (c *classifier) textArg(a arg, sc *scope, depth int, via string) {
 	if !a.literal {
 		c.unresolved(ReasonNonLiteralText, c.catalog(), []string{NonLiteral}, sc, via)
 		return
 	}
-	c.classifyText(a.val, dialectHost, sc.copy(), depth+1, via)
+	c.classifyText(a.val, dialectHost, sc, depth+1, via)
 }
 
 // shellOptsWithValue are shell options that take the next word.
@@ -517,17 +984,18 @@ func (c *classifier) shell(base string, rest []arg, argvW []string, sc *scope, d
 			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, via)
 			return
 		}
-		c.classifyText(text.val, d, sc.copy(), depth+1, ViaShellText)
+		c.classifyText(text.val, d, sc.child(), depth+1, ViaShellText)
 		return
 	}
 	if i < len(rest) && !stdinFlag && !isStdinPath(rest[i]) {
 		c.scriptOperand(rest[i:], argvW, sc, via, true)
 		return
 	}
-	c.stdinText(in, d, argvW, sc, depth)
+	c.stdinText(in, d, argvW, sc.child(), depth)
 }
 
-// stdinText reads commands a shell takes on standard input.
+// stdinText reads commands a shell takes on standard input, walked in sc:
+// a child scope for a new shell, a copy for source in this one.
 func (c *classifier) stdinText(in *stdin, d dialect, argvW []string, sc *scope, depth int) {
 	if in == nil {
 		return
@@ -536,7 +1004,7 @@ func (c *classifier) stdinText(in *stdin, d dialect, argvW []string, sc *scope, 
 		c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, ViaShellText)
 		return
 	}
-	c.classifyText(in.text, d, sc.copy(), depth+1, ViaShellText)
+	c.classifyText(in.text, d, sc, depth+1, ViaShellText)
 }
 
 // scriptOperand matches a script operand (of a shell, source or .) against
@@ -547,6 +1015,11 @@ func (c *classifier) scriptOperand(rest []arg, argvW []string, sc *scope, via st
 	}
 	op := rest[0]
 	switch {
+	case op.procSubst || op.literal && isFdPath(op.val):
+		// <(...) or a descriptor other than standard input (a here-doc
+		// or here-string on fd 3, say): the script is text the line
+		// makes, which could run anything.
+		c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, via)
 	case op.literal:
 		if b := foldName(path.Base(op.val)); c.scripts[b] {
 			c.addOp(Operation{Kind: Script, Script: b, Argv: argvW, Dir: sc.dirOrEmpty(), Via: via})
@@ -572,6 +1045,25 @@ func isStdinPath(a arg) bool {
 	}
 	switch path.Clean(a.val) {
 	case "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0":
+		return true
+	}
+	return false
+}
+
+// isFdPath reports a path naming an open file descriptor: /dev/fd/N,
+// /proc/self/fd/N or /proc/<pid>/fd/N. Standard input is read as the
+// script's text where the walker has it (see isStdinPath); any other
+// descriptor holds text the walker doesn't follow.
+func isFdPath(p string) bool {
+	p = path.Clean(p)
+	dir, n := path.Split(p)
+	if n == "" || strings.Trim(n, "0123456789") != "" {
+		return false
+	}
+	switch {
+	case dir == "/dev/fd/":
+		return true
+	case strings.HasPrefix(dir, "/proc/") && strings.HasSuffix(dir, "/fd/"):
 		return true
 	}
 	return false
@@ -614,7 +1106,14 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 		}
 		if base == "env" && strings.Contains(v, "=") && !strings.HasPrefix(v, "-") {
 			name, val, _ := strings.Cut(v, "=")
+			if strings.HasPrefix(name, "BASH_FUNC_") {
+				// bash imports BASH_FUNC_name%%=() { ...; } as a
+				// function that shadows the command name.
+				c.unresolved(ReasonRunTime, c.catalog(), nil, sc, via)
+			}
 			c.execVar(name, val, wordInfo{literal: a.literal}, sc, depth, via)
+			// env puts the name in the command's environment.
+			sc.exported[name] = true
 			i++
 			continue
 		}
@@ -639,7 +1138,7 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 				}
 				text = rest[i].val
 			}
-			c.classifyText(text+" "+joinShell(rest[i+1:]), dialectBash, sc.copy(), depth+1, ViaShellText)
+			c.classifyText(text+" "+joinShell(rest[i+1:]), dialectBash, sc.child(), depth+1, ViaShellText)
 			return
 		}
 		if base == "flock" && (v == "-c" || v == "--command") {
@@ -872,9 +1371,8 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 				}
 				i = j
 			}
-			if v == "-delete" || v == "-fprint" || v == "-fprintf" || v == "-fls" {
-				// Writes the files find matches: not literal targets.
-			}
+			// -delete, -fprint, -fprintf and -fls write the files find
+			// matches: not literal targets.
 		}
 	case "fd", "fdfind":
 		for i := 0; i < len(rest); i++ {
@@ -929,69 +1427,49 @@ func (c *classifier) remote(base string, rest []arg, argvW []string, sc *scope, 
 	var cmd []arg
 	switch base {
 	case "ssh":
-		valueOpts := opts("-p", "-i", "-l", "-o", "-F", "-J", "-L", "-R", "-D", "-E", "-b", "-c", "-e", "-m", "-O", "-Q", "-S", "-W", "-w", "-B", "-I")
-		i := 0
-		for i < len(rest) && rest[i].literal && strings.HasPrefix(rest[i].val, "-") {
-			if rest[i].val == "-o" && i+1 < len(rest) && strings.HasPrefix(strings.ToLower(rest[i+1].val), "proxycommand") {
-				_, v, _ := strings.Cut(rest[i+1].val, "=")
-				if v == "" {
-					_, v, _ = strings.Cut(rest[i+1].val, " ")
-				}
-				c.classifyText(v, dialectBash, sc.copy(), depth+1, ViaExecSlot)
-			}
-			if valueOpts[rest[i].val] {
-				i++
-			}
-			i++
-		}
-		if i < len(rest) {
-			cmd = rest[i+1:]
-		}
-	case "docker", "podman", "nerdctl":
-		if len(rest) == 0 || rest[0].val != "exec" {
+		var ok bool
+		if cmd, ok = c.sshOptions(rest, argvW, sc, depth, via); !ok {
 			return
 		}
-		valueOpts := opts("-u", "-w", "-e", "--user", "--workdir", "--env", "--env-file", "--detach-keys")
-		i := 1
-		for i < len(rest) && rest[i].literal && strings.HasPrefix(rest[i].val, "-") {
-			if valueOpts[rest[i].val] {
-				i++
-			}
-			i++
-		}
-		if i < len(rest) {
-			cmd = rest[i+1:]
+	case "docker", "podman", "nerdctl":
+		var ok bool
+		if cmd, ok = c.containerCommand(rest, argvW, sc, via); !ok {
+			return
 		}
 	case "kubectl", "oc":
+		// The verb comes after any global options (-n ns, --context x);
+		// exec, run and debug take the command after --.
+		verb := ""
 		for i, a := range rest {
+			if verb == "" && a.literal && !strings.HasPrefix(a.val, "-") && kubeVerbs[a.val] {
+				verb = a.val
+			}
 			if a.val == "--" {
-				cmd = rest[i+1:]
+				if verb != "" {
+					cmd = rest[i+1:]
+				}
 				break
 			}
-		}
-		if len(rest) == 0 || rest[0].val != "exec" {
-			cmd = nil
 		}
 	}
 	if len(cmd) == 0 {
 		return
 	}
-	sub := newClassifier(c.opts)
-	sub.steps = c.steps
-	var text string
-	if base == "ssh" {
-		parts := make([]string, len(cmd))
-		for i, a := range cmd {
-			parts[i] = a.val
+	// The text runs on another host or in a container: none of this
+	// line's variables reach it.
+	sub := run(c.opts, c, func(sub *classifier) {
+		if base == "ssh" {
+			parts := make([]string, len(cmd))
+			for i, a := range cmd {
+				parts[i] = a.val
+			}
+			sub.classifyText(strings.Join(parts, " "), dialectBash, sc.remote(), depth+1, ViaShellText)
+		} else {
+			sub.dispatch(cmd, nil, sc.remote(), depth+1, via, nil)
 		}
-		text = strings.Join(parts, " ")
-		sub.classifyText(text, dialectBash, sc.copy(), depth+1, ViaShellText)
-	} else {
-		sub.dispatch(cmd, nil, sc.copy(), depth+1, via, nil)
-	}
-	c.steps = sub.steps
-	if sub.tripped {
-		c.tripped = true
+	})
+	c.absorb(sub)
+	if c.tripped {
 		return
 	}
 	set := map[Kind]bool{}
@@ -1009,6 +1487,212 @@ func (c *classifier) remote(base string, rest []arg, argvW []string, sc *scope, 
 	}
 }
 
+// kubeVerbs are the kubectl and oc verbs that run the words after -- in a
+// container.
+var kubeVerbs = map[string]bool{"exec": true, "run": true, "debug": true}
+
+// sshCommandKeys are the ssh configuration keys whose value is a command
+// ssh runs on this host.
+var sshCommandKeys = map[string]bool{"proxycommand": true, "localcommand": true, "knownhostscommand": true}
+
+// sshOptions reads ssh's options and returns the remote command words.
+// An -o (attached or not) naming a key whose value ssh runs here is read as
+// child text; Match (whose exec runs a command), RemoteCommand and an -o or
+// a word before the host only known at run time leave the command
+// unresolved. ok is false once the line is unresolved.
+func (c *classifier) sshOptions(rest []arg, argvW []string, sc *scope, depth int, via string) ([]arg, bool) {
+	valueOpts := opts("-p", "-i", "-l", "-o", "-F", "-J", "-L", "-R", "-D", "-E", "-b", "-c", "-e", "-m", "-O", "-Q", "-S", "-W", "-w", "-B", "-I", "-P")
+	i := 0
+	for i < len(rest) {
+		a := rest[i]
+		if !a.literal {
+			if strings.HasPrefix(a.val, NonLiteral) {
+				// It may be an option, -oProxyCommand=... included.
+				c.unresolved(ReasonNonLiteralWord, c.catalog(), argvW, sc, via)
+				return nil, false
+			}
+			break // user@$host: the host
+		}
+		if !strings.HasPrefix(a.val, "-") {
+			break
+		}
+		// A single-dash cluster's first letter that takes a value takes the
+		// rest of the word, or the next word when it ends the cluster:
+		// -o X, -oX, -vo X, -voX, -p22.
+		var opt *arg
+		next := false
+		if !strings.HasPrefix(a.val, "--") {
+			letters := a.val[1:]
+			for j := 0; j < len(letters); j++ {
+				if !valueOpts["-"+letters[j:j+1]] {
+					continue
+				}
+				if j == len(letters)-1 {
+					next = true
+					if letters[j] == 'o' && i+1 < len(rest) {
+						opt = &rest[i+1]
+					}
+				} else if letters[j] == 'o' {
+					opt = &arg{val: letters[j+1:], literal: true}
+				}
+				break
+			}
+		}
+		if opt != nil && !c.sshConfigOption(*opt, argvW, sc, depth, via) {
+			return nil, false
+		}
+		if next {
+			i++
+		}
+		i++
+	}
+	if i < len(rest) {
+		return rest[i+1:], true
+	}
+	return nil, true
+}
+
+// sshConfigOption reads one -o Key=Value (or "Key Value"). It returns false
+// once the line is unresolved.
+func (c *classifier) sshConfigOption(o arg, argvW []string, sc *scope, depth int, via string) bool {
+	if !o.literal {
+		c.unresolved(ReasonNonLiteralWord, c.catalog(), argvW, sc, via)
+		return false
+	}
+	v := strings.TrimLeft(o.val, " \t")
+	k := strings.IndexAny(v, "= \t")
+	if k < 0 {
+		return true
+	}
+	key := strings.ToLower(v[:k])
+	val := strings.TrimLeft(v[k:], " \t")
+	val = strings.TrimLeft(strings.TrimPrefix(val, "="), " \t")
+	switch {
+	case sshCommandKeys[key]:
+		c.classifyText(val, dialectBash, sc.child(), depth+1, ViaExecSlot)
+	case key == "match" || key == "remotecommand" || key == "include":
+		// Match exec runs a command; RemoteCommand is text the remote
+		// shell runs; Include reads a file the walker can't.
+		c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, via)
+		return false
+	}
+	return true
+}
+
+// containerGlobalValue are the options docker, podman and nerdctl take
+// before the verb that take the next word.
+var containerGlobalValue = opts(
+	"-H", "--host", "-c", "--context", "--config", "-l", "--log-level", "--tlscacert", "--tlscert", "--tlskey",
+	"--url", "--connection", "--identity", "--root", "--runroot", "--storage-driver", "--storage-opt",
+	"--cgroup-manager", "--conmon", "--events-backend", "--hooks-dir", "--network-cmd-path",
+	"--network-config-dir", "--runtime", "--runtime-flag", "--tmpdir", "--volumepath", "--module", "--ssh",
+	"--out", "--cdi-spec-dir", "--imagestore", "--db-backend", "-n", "--namespace", "-a", "--address",
+	"--snapshotter", "--cni-path", "--cni-netconfpath", "--data-root", "--hosts-dir", "--bip",
+)
+
+// containerExecValue and containerRunValue are exec's and run's options
+// that take the next word; containerFlags are the flags both know. A
+// single-dash cluster of the letters in containerFlagLetters is flags too.
+var (
+	containerExecValue = opts("-u", "-w", "-e", "--user", "--workdir", "--env", "--env-file", "--detach-keys")
+	containerRunValue  = opts(
+		"-a", "--attach", "-e", "--env", "--env-file", "-h", "--hostname", "-l", "--label", "--label-file",
+		"--name", "--network", "--net", "-p", "--publish", "-u", "--user", "-v", "--volume", "-w", "--workdir",
+		"--mount", "--platform", "--pull", "--restart", "--add-host", "--device", "--cap-add", "--cap-drop",
+		"--security-opt", "--tmpfs", "--ulimit", "--log-driver", "--log-opt", "--gpus", "--dns", "--dns-search",
+		"--dns-option", "--expose", "--link", "--ipc", "--pid", "--uts", "--userns", "--cgroupns", "--shm-size",
+		"--stop-signal", "--stop-timeout", "-m", "--memory", "--memory-swap", "--cpus", "--cpu-shares", "-c",
+		"--cpuset-cpus", "--health-cmd", "--health-interval", "--health-retries", "--health-timeout",
+		"--health-start-period", "--group-add", "--cidfile", "--runtime", "--isolation", "--ip", "--ip6",
+		"--mac-address", "--volumes-from", "--domainname", "--detach-keys", "--sysctl", "--annotation",
+	)
+	containerFlags       = opts("--rm", "--detach", "--interactive", "--tty", "--privileged", "--init", "--read-only", "--publish-all", "--no-healthcheck", "--quiet", "--sig-proxy", "--oom-kill-disable")
+	containerFlagLetters = "ditPq"
+)
+
+// containerCommand reads docker, podman or nerdctl: global options, an
+// optional container noun, and exec CONTAINER CMD or run IMAGE CMD (with
+// run's --entrypoint in front). An option the walker doesn't know may take
+// the next word, so where the command starts is unknown: the line is then
+// unresolved. ok is false once it is, or when no command runs.
+func (c *classifier) containerCommand(rest []arg, argvW []string, sc *scope, via string) ([]arg, bool) {
+	isVerb := func(k int) bool {
+		return k < len(rest) && (rest[k].val == "container" || rest[k].val == "exec" || rest[k].val == "run")
+	}
+	i := 0
+	unknown := false // the last global option was one the walker doesn't know
+	for i < len(rest) && rest[i].literal && strings.HasPrefix(rest[i].val, "-") {
+		name, _, attached := strings.Cut(rest[i].val, "=")
+		unknown = false
+		switch {
+		case containerGlobalValue[name] && !attached:
+			i++
+		case !containerGlobalValue[name] && !attached:
+			unknown = true
+		}
+		i++
+	}
+	if unknown && !isVerb(i) && isVerb(i+1) {
+		i++ // the unknown option took this word as its value
+	}
+	if i < len(rest) && rest[i].val == "container" {
+		i++
+	}
+	if i >= len(rest) || (rest[i].val != "exec" && rest[i].val != "run") {
+		return nil, false
+	}
+	valueOpts := containerExecValue
+	if rest[i].val == "run" {
+		valueOpts = containerRunValue
+	}
+	var entry *arg
+	for i++; i < len(rest); i++ {
+		a := rest[i]
+		if !a.literal {
+			if strings.HasPrefix(a.val, NonLiteral) {
+				c.unresolved(ReasonNonLiteralWord, c.catalog(), argvW, sc, via)
+				return nil, false
+			}
+			break
+		}
+		v := a.val
+		if v == "--" {
+			i++
+			break
+		}
+		if !strings.HasPrefix(v, "-") {
+			break
+		}
+		name, val, attached := strings.Cut(v, "=")
+		switch {
+		case name == "--entrypoint":
+			if attached {
+				entry = &arg{val: val, literal: true}
+			} else if i+1 < len(rest) {
+				entry = &rest[i+1]
+				i++
+			}
+		case valueOpts[name]:
+			if !attached {
+				i++
+			}
+		case containerFlags[name] || attached:
+		case !strings.HasPrefix(v, "--") && strings.Trim(v[1:], containerFlagLetters) == "":
+		default:
+			c.unresolved(ReasonRemote, c.catalog(), argvW, sc, via)
+			return nil, false
+		}
+	}
+	if i >= len(rest) {
+		return nil, false
+	}
+	cmd := rest[i+1:]
+	if entry != nil {
+		cmd = append([]arg{*entry}, cmd...)
+	}
+	return cmd, true
+}
+
 // shellTextWrapper handles watch, script -c, su -c, tmux and at/batch.
 func (c *classifier) shellTextWrapper(base string, rest []arg, argvW []string, sc *scope, depth int, via string, in *stdin) {
 	switch base {
@@ -1021,19 +1705,7 @@ func (c *classifier) shellTextWrapper(base string, rest []arg, argvW []string, s
 			}
 			i++
 		}
-		if i < len(rest) {
-			for _, a := range rest[i:] {
-				if !a.literal {
-					c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, via)
-					return
-				}
-			}
-			parts := make([]string, 0, len(rest)-i)
-			for _, a := range rest[i:] {
-				parts = append(parts, a.val)
-			}
-			c.classifyText(strings.Join(parts, " "), dialectBash, sc.copy(), depth+1, ViaShellText)
-		}
+		c.joinedText(rest[min(i, len(rest)):], argvW, sc, depth, ViaShellText)
 	case "script", "su":
 		for i, a := range rest {
 			// -c alone or in a cluster (script -qc, su -lc).
@@ -1075,7 +1747,7 @@ func (c *classifier) shellTextWrapper(base string, rest []arg, argvW []string, s
 					cmd = rest[j:]
 					break
 				}
-				c.joinedText(cmd, argvW, sc, depth)
+				c.joinedText(cmd, argvW, sc, depth, ViaShellText)
 				return
 			case "send-keys", "send":
 				var cmd []arg
@@ -1093,28 +1765,30 @@ func (c *classifier) shellTextWrapper(base string, rest []arg, argvW []string, s
 					}
 					cmd = append(cmd, rest[j])
 				}
-				c.joinedText(cmd, argvW, sc, depth)
+				c.joinedText(cmd, argvW, sc, depth, ViaShellText)
 				return
 			}
 		}
 	case "at", "batch":
-		c.stdinText(in, dialectBash, argvW, sc, depth)
+		c.stdinText(in, dialectBash, argvW, sc.child(), depth)
 	}
 }
 
-func (c *classifier) joinedText(cmd []arg, argvW []string, sc *scope, depth int) {
+// joinedText re-parses words as one shell text a new process runs (watch,
+// tmux send-keys, git submodule foreach), read with the given via.
+func (c *classifier) joinedText(cmd []arg, argvW []string, sc *scope, depth int, via string) {
 	if len(cmd) == 0 {
 		return
 	}
 	parts := make([]string, 0, len(cmd))
 	for _, a := range cmd {
 		if !a.literal {
-			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, ViaShellText)
+			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, via)
 			return
 		}
 		parts = append(parts, a.val)
 	}
-	c.classifyText(strings.Join(parts, " "), dialectBash, sc.copy(), depth+1, ViaShellText)
+	c.classifyText(strings.Join(parts, " "), dialectBash, sc.child(), depth+1, via)
 }
 
 // writer records the literal targets of a write-capable command.
@@ -1433,13 +2107,10 @@ func (c *classifier) catchAll(argv []arg, argvW []string, sc *scope, via string)
 // probe classifies argv in a throw-away classifier and returns every kind it
 // found, resolved or could-be.
 func (c *classifier) probe(argv []arg, sc *scope) []Kind {
-	sub := newClassifier(c.opts)
-	sub.steps = c.steps
-	sub.dispatch(argv, nil, sc.copy(), MaxDepth, "", nil)
-	c.steps = sub.steps
-	if sub.tripped {
-		c.tripped = true
-	}
+	sub := run(c.opts, c, func(sub *classifier) {
+		sub.dispatch(argv, nil, sc.copy(), MaxDepth, "", nil)
+	})
+	c.absorb(sub)
 	set := map[Kind]bool{}
 	for _, op := range sub.ops {
 		if op.Kind == Unresolved {
@@ -1453,8 +2124,7 @@ func (c *classifier) probe(argv []arg, sc *scope) []Kind {
 			set[op.Kind] = true
 		}
 	}
-	for _, r := range sub.refs {
-		_ = r
+	if len(sub.refs) > 0 {
 		set[TagPush] = true
 	}
 	return sortedKinds(set)

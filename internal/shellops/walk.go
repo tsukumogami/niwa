@@ -36,16 +36,53 @@ type classifier struct {
 	relWF   map[string]bool
 	prot    map[string]bool
 	ro      map[string]bool
+	// ifsSet records that the line may assign IFS somewhere. bash splits an
+	// unquoted expansion at IFS characters, so under a changed IFS
+	// `X=gh_pr_merge_12; $X` runs gh pr merge 12. Classify then walks the
+	// line again with ifsTaint set, under which no unquoted expansion
+	// resolves. A second walk is used instead of a flag that takes effect
+	// where the assignment is found because a loop body, a function body or
+	// a nested text can run an expansion after an IFS assignment that comes
+	// later in the text.
+	ifsSet   bool
+	ifsTaint bool
+	// expanded counts the bytes resolved $NAME references added (see
+	// MaxExpansion).
+	expanded int
+	// gitCfgSet records that the line sets a GIT_CONFIG_* variable. A
+	// function body runs with the git configuration of its call, which may
+	// come after the definition, so Classify then walks the line again with
+	// funcCfgUnknown set, under which a function body's git configuration
+	// is unknown.
+	gitCfgSet      bool
+	funcCfgUnknown bool
+	// Arithmetic evaluates a variable's value as an expression, and a
+	// subscript in it runs a $(...) (v='a[$(cmd)]'; $((v))). The value can
+	// come from anywhere on the line, at any point a loop or a function call
+	// reaches, so the check is made once the walk is done (arithVerdict):
+	// arithUses holds every name read in an arithmetic slot, digitsOnly
+	// every name the line assigns, true while each assignment can only give
+	// digits, and nameWrite a write to a name only known at run time (or
+	// by a file source reads). intNames holds the names given an integer
+	// attribute, under which every assignment is arithmetic.
+	arithUses  map[string]bool
+	digitsOnly map[string]bool
+	intNames   map[string]bool
+	nameWrite  bool
+	declInt    bool // assign is reading a declare -i argument
 }
 
 func newClassifier(opts Options) *classifier {
 	c := &classifier{
-		opts:    opts,
-		opSeen:  map[string]bool{},
-		scripts: map[string]bool{},
-		relWF:   map[string]bool{},
-		prot:    map[string]bool{},
-		ro:      map[string]bool{},
+		opts:       opts,
+		opSeen:     map[string]bool{},
+		scripts:    map[string]bool{},
+		relWF:      map[string]bool{},
+		prot:       map[string]bool{},
+		ro:         map[string]bool{},
+		arithUses:  map[string]bool{},
+		digitsOnly: map[string]bool{},
+		intNames:   map[string]bool{},
 	}
 	for _, s := range opts.Scripts {
 		c.scripts[foldName(s)] = true
@@ -100,6 +137,90 @@ func (c *classifier) step() bool {
 	return !c.tripped
 }
 
+// grow counts n bytes a resolved reference adds to a word already holding
+// cur bytes, and trips the limit when the word would pass MaxValue or the
+// call's references would pass MaxExpansion. It reports whether the bytes
+// may be added.
+func (c *classifier) grow(cur, n int) bool {
+	c.expanded += n
+	if cur+n > MaxValue || c.expanded > MaxExpansion {
+		c.tripped = true
+	}
+	return !c.tripped
+}
+
+// noteAssign records an assignment to name and whether it can only give
+// digits.
+func (c *classifier) noteAssign(name string, digits bool) {
+	if prev, ok := c.digitsOnly[name]; ok {
+		digits = digits && prev
+	}
+	c.digitsOnly[name] = digits
+}
+
+// merge adds what another walk of the same line recorded for arithVerdict.
+func (c *classifier) merge(o *classifier) {
+	for n := range o.arithUses {
+		c.arithUses[n] = true
+	}
+	for n := range o.intNames {
+		c.intNames[n] = true
+	}
+	for n, d := range o.digitsOnly {
+		c.noteAssign(n, d)
+	}
+	c.nameWrite = c.nameWrite || o.nameWrite
+}
+
+// arithVerdict makes the line unresolved when a name read in an arithmetic
+// slot may hold text other than digits: a name the line never assigns (it
+// comes from the environment), one with an assignment that isn't
+// digits-only, or any name once the line writes a name only known at run
+// time. A name with an integer attribute evaluates every assignment to it
+// as arithmetic, so one that isn't digits-only is unresolved too.
+//
+// The only assignments counted as digits-only are an arithmetic result
+// ($((...)), ((i++)), let), a literal number or the empty string, a
+// declare -i value, and a for-loop word that is a literal number or a brace
+// sequence: a value that can only be digits can't carry a substitution.
+func (c *classifier) arithVerdict() {
+	bad := false
+	for n := range c.arithUses {
+		if c.nameWrite || !c.digitsOnly[n] {
+			bad = true
+		}
+	}
+	for n := range c.intNames {
+		if d, ok := c.digitsOnly[n]; c.nameWrite || ok && !d {
+			bad = true
+		}
+	}
+	if bad {
+		c.addOp(Operation{Kind: Unresolved, CouldBe: c.catalog(), Reason: ReasonEvalSink})
+	}
+}
+
+// digitWord reports a word whose value can only be digits: empty, a literal
+// number, or an arithmetic expansion alone ("$((...))" included).
+func (c *classifier) digitWord(w *syntax.Word, sc *scope) bool {
+	if w == nil {
+		return true
+	}
+	parts := w.Parts
+	if len(parts) == 1 {
+		if dq, ok := parts[0].(*syntax.DblQuoted); ok {
+			parts = dq.Parts
+		}
+	}
+	if len(parts) == 1 {
+		if _, ok := parts[0].(*syntax.ArithmExp); ok {
+			return true
+		}
+	}
+	v, info := c.wordValue(w, sc)
+	return info.literal && (v == "" || isArithNumber(v))
+}
+
 func (c *classifier) addOp(o Operation) {
 	if c.tripped {
 		return
@@ -146,6 +267,39 @@ type scope struct {
 	dirKnown bool
 	tags     map[string]bool // tags the line creates with git tag
 	gitCfg   map[string]string
+	// cfgUnknown: git may run with configuration this scope can't see, as
+	// in a function body the line calls after setting GIT_CONFIG_*.
+	cfgUnknown bool
+	// written, when set, records every variable the walk assigns or
+	// forgets in this scope (see loop). copy doesn't carry it.
+	written map[string]bool
+	// exported holds the names the line exports (export, declare -x) or
+	// prefix-assigns: the only ones a new process sees (see child).
+	exported map[string]bool
+	// lookupUnknown: the line wrote an array that rebinds how a command
+	// name is found (BASH_CMDS, zsh's commands and functions, ...), so no
+	// later command name means what it says (see taintLookup).
+	lookupUnknown bool
+	// up is the scope this one was copied from. An alias defined here
+	// (in eval text, a function body, a subshell) may reach later
+	// commands there, so defineAliases marks it unknown up the chain.
+	up *scope
+}
+
+// setVar records a literal value for name.
+func (s *scope) setVar(name, v string) {
+	s.vars[name] = v
+	if s.written != nil {
+		s.written[name] = true
+	}
+}
+
+// unsetVar forgets name's value: it is assigned, but not to a known value.
+func (s *scope) unsetVar(name string) {
+	delete(s.vars, name)
+	if s.written != nil {
+		s.written[name] = true
+	}
 }
 
 type alias struct {
@@ -161,7 +315,36 @@ func newScope(cwd string) *scope {
 		dirKnown: true,
 		tags:     map[string]bool{},
 		gitCfg:   map[string]string{},
+		exported: map[string]bool{},
 	}
+}
+
+// child is the scope of text a new process reads: a shell's -c text or
+// stdin, a variable or git setting a program runs as a command. Only
+// exported and prefix-assigned names keep their values; every other name is
+// unknown, as at the start of a line (never empty: its value in the new
+// process comes from the environment, which the walker can't see). The
+// parent's aliases don't reach a new process.
+func (s *scope) child() *scope {
+	n := s.copy()
+	n.vars = map[string]string{}
+	for k, v := range s.vars {
+		if s.exported[k] {
+			n.vars[k] = v
+		}
+	}
+	n.aliases = map[string]*alias{}
+	return n
+}
+
+// remote is the scope of text another machine or a container runs: none
+// of the line's variables reach it, and its directory is unknown.
+func (s *scope) remote() *scope {
+	n := s.child()
+	n.vars = map[string]string{}
+	n.exported = map[string]bool{}
+	n.dirKnown = false
+	return n
 }
 
 // copy returns a scope for a subshell: changes in it don't leak back.
@@ -175,8 +358,15 @@ func (s *scope) copy() *scope {
 		// Tags are shared, not copied: a tag a subshell or a prefixed
 		// command creates still names a tag for a later push, and a
 		// wider tag set only reads more pushes as tag pushes.
-		tags:   s.tags,
-		gitCfg: make(map[string]string, len(s.gitCfg)),
+		tags:          s.tags,
+		gitCfg:        make(map[string]string, len(s.gitCfg)),
+		cfgUnknown:    s.cfgUnknown,
+		exported:      make(map[string]bool, len(s.exported)),
+		lookupUnknown: s.lookupUnknown,
+		up:            s,
+	}
+	for k := range s.exported {
+		n.exported[k] = true
 	}
 	for k, v := range s.vars {
 		n.vars[k] = v
@@ -226,7 +416,7 @@ func (c *classifier) classifyText(text string, d dialect, sc *scope, depth int, 
 	walk := func(f *syntax.File, zsh bool, sc *scope) {
 		outer := c.zsh
 		c.zsh = zsh
-		c.walkFile(f, sc, depth, via)
+		c.walkStmts(f.Stmts, sc, depth, via)
 		c.zsh = outer
 	}
 	switch d {
@@ -301,10 +491,6 @@ func hasEdgeBrace(f *syntax.File) bool {
 		return true
 	})
 	return found
-}
-
-func (c *classifier) walkFile(f *syntax.File, sc *scope, depth int, via string) {
-	c.walkStmts(f.Stmts, sc, depth, via)
 }
 
 func (c *classifier) walkStmts(stmts []*syntax.Stmt, sc *scope, depth int, via string) {
@@ -384,22 +570,41 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 			c.walkStmts(cl.Then, sc, depth, via)
 		}
 	case *syntax.WhileClause:
-		c.walkStmts(cmd.Cond, sc, depth, via)
-		c.walkStmts(cmd.Do, sc, depth, via)
+		// The condition runs again before every iteration.
+		c.loop(sc, func(sc *scope) {
+			c.walkStmts(cmd.Cond, sc, depth, via)
+			c.walkStmts(cmd.Do, sc, depth, via)
+		})
 	case *syntax.ForClause:
+		// The word list (in the statement's sweep) and a C-style loop's
+		// init run once; its condition and post are arithmetic, read for
+		// IFS in the sweep.
 		if wi, ok := cmd.Loop.(*syntax.WordIter); ok && wi.Name != nil {
-			delete(sc.vars, wi.Name.Value)
+			c.noteAssign(wi.Name.Value, !cmd.Select && c.digitItems(wi, sc))
 		}
-		c.walkStmts(cmd.Do, sc, depth, via)
+		c.loop(sc, func(sc *scope) {
+			if wi, ok := cmd.Loop.(*syntax.WordIter); ok && wi.Name != nil {
+				if wi.Name.Value == "IFS" {
+					c.ifsSet = true
+				}
+				if lookupArrays[wi.Name.Value] {
+					taintLookup(sc)
+				}
+				sc.unsetVar(wi.Name.Value)
+			}
+			c.walkStmts(cmd.Do, sc, depth, via)
+		})
 	case *syntax.RepeatClause:
-		c.walkStmts(cmd.Do, sc, depth, via)
+		c.loop(sc, func(sc *scope) {
+			c.walkStmts(cmd.Do, sc, depth, via)
+		})
 	case *syntax.CaseClause:
 		for _, it := range cmd.Items {
 			c.walkStmts(it.Stmts, sc, depth, via)
 		}
 	case *syntax.FuncDecl:
 		if cmd.Body != nil {
-			c.walkStmt(cmd.Body, sc.copy(), depth, via, nil)
+			c.walkStmt(cmd.Body, c.funcScope(sc), depth, via, nil)
 		}
 	case *syntax.TryClause:
 		if cmd.Try != nil {
@@ -425,6 +630,101 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 	case *syntax.ArithmCmd, *syntax.TestClause, *syntax.LetClause:
 		// Their substitutions ran in the sweep.
 	}
+}
+
+// loop walks the part of a loop that repeats. Its first walk, on a copy
+// that records what it writes, stands for the first iteration. Every
+// variable it assigned or forgot is then forgotten, a changed directory
+// becomes unknown and a changed git configuration or alias non-literal, and
+// the second walk stands for every later iteration, which sees what the
+// earlier ones left. The same is forgotten again after the loop, since it
+// may run any number of times, none included. A statement off the
+// allowlist in the body (a function call, eval, read, source) breaks the
+// variables, as it does outside a loop.
+func (c *classifier) loop(sc *scope, body func(*scope)) {
+	entry := sc.copy()
+	probe := sc.copy()
+	probe.written = map[string]bool{}
+	body(probe)
+	forgetChanges(sc, entry, probe)
+	outer := sc.written
+	sc.written = map[string]bool{}
+	for name := range probe.written {
+		sc.written[name] = true
+	}
+	body(sc)
+	forgetChanges(sc, entry, sc)
+	if outer != nil {
+		for name := range sc.written {
+			outer[name] = true
+		}
+	}
+	sc.written = outer
+}
+
+// forgetChanges makes dst forget what after changed relative to entry.
+func forgetChanges(dst, entry, after *scope) {
+	if after.broken {
+		dst.breakVars()
+	}
+	for name := range after.written {
+		delete(dst.vars, name)
+	}
+	if after.dir != entry.dir || after.dirKnown != entry.dirKnown {
+		dst.dirKnown = false
+	}
+	for k, v := range after.gitCfg {
+		if ev, ok := entry.gitCfg[k]; !ok || ev != v {
+			dst.gitCfg[k] = NonLiteral
+		}
+	}
+	for k := range entry.gitCfg {
+		if _, ok := after.gitCfg[k]; !ok {
+			dst.gitCfg[k] = NonLiteral
+		}
+	}
+	// A name any pass exports may reach a later command: with its value
+	// forgotten above, a child or git sees an unknown value, not none.
+	for k := range after.exported {
+		dst.exported[k] = true
+	}
+	for k, v := range after.aliases {
+		if ev, ok := entry.aliases[k]; !ok || ev != v {
+			dst.aliases[k] = &alias{literal: false}
+		}
+	}
+}
+
+// digitItems reports a for loop whose words can only be numbers: an
+// explicit list of literal numbers or brace sequences ({1..5}). A loop
+// without "in" walks the positional parameters; $(seq ...) is run-time
+// text, so neither counts.
+func (c *classifier) digitItems(wi *syntax.WordIter, sc *scope) bool {
+	if !wi.InPos.IsValid() {
+		return false
+	}
+	for _, a := range c.evalArgs(wi.Items, sc) {
+		if !a.literal || !isArithNumber(a.val) {
+			return false
+		}
+	}
+	return true
+}
+
+// funcScope is the scope a function body is walked in. The body runs at a
+// call, with the variables, directory and git configuration of that point,
+// which the text may change after the definition, so no variable from the
+// definition's scope resolves and the directory is unknown. Assignments in
+// the body itself still resolve for later uses in the body.
+func (c *classifier) funcScope(sc *scope) *scope {
+	n := sc.copy()
+	n.vars = map[string]string{}
+	n.broken = false
+	n.dirKnown = false
+	if c.funcCfgUnknown {
+		n.cfgUnknown = true
+	}
+	return n
 }
 
 // walkBinary walks a list (&&, ||) or a pipeline.
@@ -456,9 +756,6 @@ func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope) *stdin {
 		return &stdin{literal: false}
 	}
 	name := foldName(path.Base(argv[0].val))
-	if !argv[0].literal {
-		return &stdin{literal: false}
-	}
 	switch name {
 	case "echo", "print":
 		var parts []string
@@ -525,10 +822,232 @@ func (c *classifier) sweep(s *syntax.Stmt, sc *scope, depth int, via string) {
 			if x.Exp != nil && x.Exp.Op == syntax.OtherParamOps && x.Exp.Word != nil && x.Exp.Word.Lit() == "P" {
 				c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
 			}
+			if x.Param != nil && x.Exp != nil &&
+				(x.Exp.Op == syntax.AssignUnset || x.Exp.Op == syntax.AssignUnsetOrNull) {
+				c.paramAssign(x, sc, depth, via)
+			}
+			// ${!x} reads the variable x's value names, subscript and all.
+			// An unknown x stays unresolved by design: its value may name
+			// a($(cmd)). ${!a[@]} and ${!prefix*} list names instead.
+			if x.Excl && x.Param != nil && x.Names == 0 && x.Index == nil {
+				if v, ok := sc.lookup(x.Param.Value); !ok || hasSubstText(v) {
+					c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
+				}
+			}
+			// An indexed array's subscript and a slice are arithmetic.
+			c.arith(x.Index, sc, via)
+			if x.Slice != nil {
+				c.arith(x.Slice.Offset, sc, via)
+				c.arith(x.Slice.Length, sc, via)
+			}
+		case *syntax.Assign:
+			c.arith(x.Index, sc, via)
+		case *syntax.ArithmExp:
+			c.arith(x.X, sc, via)
+		case *syntax.ArithmCmd:
+			c.arith(x.X, sc, via)
+		case *syntax.LetClause:
+			for _, e := range x.Exprs {
+				c.arith(e, sc, via)
+			}
+		case *syntax.CStyleLoop:
+			c.arith(x.Init, sc, via)
+			c.arith(x.Cond, sc, via)
+			c.arith(x.Post, sc, via)
+		case *syntax.TestClause:
+			c.testArith(x.X, sc, via)
 		}
 		return true
 	}
 	syntax.Walk(s, visit)
+}
+
+// arith reads an arithmetic expression. It notes one that may assign IFS: an
+// assignment or increment whose target isn't a plain name other than IFS, or
+// a word bash evaluates again as an expression (a variable whose value isn't
+// a known number, quoted text, an expansion), since that text may hold an
+// assignment (v=IFS=9; $((v)) sets IFS to 9). When that text is known and
+// holds a command substitution, which the evaluation runs
+// (v='a[$(cmd)]'; $((v))), the expression is unresolved.
+func (c *classifier) arith(e syntax.ArithmExpr, sc *scope, via string) {
+	switch x := e.(type) {
+	case *syntax.BinaryArithm:
+		switch x.Op {
+		case syntax.Assgn, syntax.AddAssgn, syntax.SubAssgn, syntax.MulAssgn, syntax.QuoAssgn,
+			syntax.RemAssgn, syntax.AndAssgn, syntax.OrAssgn, syntax.XorAssgn, syntax.ShlAssgn,
+			syntax.ShrAssgn, syntax.AndBoolAssgn, syntax.OrBoolAssgn, syntax.XorBoolAssgn, syntax.PowAssgn:
+			c.arithTarget(x.X)
+		}
+		c.arith(x.X, sc, via)
+		c.arith(x.Y, sc, via)
+	case *syntax.UnaryArithm:
+		if x.Op == syntax.Inc || x.Op == syntax.Dec {
+			c.arithTarget(x.X)
+		}
+		c.arith(x.X, sc, via)
+	case *syntax.ParenArithm:
+		c.arith(x.X, sc, via)
+	case *syntax.Word:
+		lit := x.Lit()
+		text := lit
+		switch {
+		case lit == "":
+			c.ifsSet = true
+			if name, ok := arithParam(x); ok {
+				// $v reads v like v does; $# and ${#v} are digits.
+				if name != "" {
+					c.arithUses[name] = true
+					text, _ = sc.lookup(name)
+				}
+				break
+			}
+			text, _ = c.wordValue(x, sc)
+			if strings.Contains(text, NonLiteral) {
+				// Text only known at run time ($(cmd), $1) is
+				// evaluated as an expression.
+				c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
+			}
+			c.arithNames(text)
+		case isName(lit):
+			c.arithUses[lit] = true
+			v, ok := sc.lookup(lit)
+			if !ok || !isArithNumber(v) {
+				c.ifsSet = true
+			}
+			text = v
+		case !isArithNumber(lit):
+			c.ifsSet = true
+			c.arithNames(lit)
+		}
+		if hasSubstText(text) {
+			c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
+		}
+	}
+}
+
+// arithParam reads an arithmetic word that is one parameter expansion,
+// quoted or not: the name of a plain $v, ${v} or ${a[i]}, or "" for one
+// that can only give digits ($#, $?, $$, $!, ${#v}). ok is false for any
+// other word.
+func arithParam(w *syntax.Word) (string, bool) {
+	parts := w.Parts
+	if len(parts) == 1 {
+		if dq, ok := parts[0].(*syntax.DblQuoted); ok {
+			parts = dq.Parts
+		}
+	}
+	if len(parts) != 1 {
+		return "", false
+	}
+	p, ok := parts[0].(*syntax.ParamExp)
+	if !ok || p.Param == nil || p.Excl || p.Width || p.IsSet || p.Flags != nil || p.Slice != nil ||
+		p.Repl != nil || p.Names != 0 || p.Exp != nil || len(p.Modifiers) > 0 {
+		return "", false
+	}
+	if p.Length {
+		return "", true
+	}
+	switch p.Param.Value {
+	case "#", "?", "$", "!":
+		return "", p.Index == nil
+	}
+	if !isName(p.Param.Value) {
+		return "", false
+	}
+	return p.Param.Value, true
+}
+
+// arithNames records the names arithmetic text reads: every identifier
+// that doesn't continue a number (0x1f, 16#ff).
+func (c *classifier) arithNames(s string) {
+	for i := 0; i < len(s); i++ {
+		if !(isLetter(s[i]) || s[i] == '_') {
+			continue
+		}
+		if i > 0 && (s[i-1] >= '0' && s[i-1] <= '9' || isLetter(s[i-1]) || s[i-1] == '_' || s[i-1] == '#') {
+			continue
+		}
+		j := i
+		for j < len(s) && (isLetter(s[j]) || s[j] == '_' || s[j] >= '0' && s[j] <= '9') {
+			j++
+		}
+		c.arithUses[s[i:j]] = true
+		i = j - 1
+	}
+}
+
+// arithTarget reads the target of an arithmetic assignment or increment:
+// its result is a number.
+func (c *classifier) arithTarget(t syntax.ArithmExpr) {
+	w, ok := t.(*syntax.Word)
+	if !ok || !isName(w.Lit()) || w.Lit() == "IFS" {
+		c.ifsSet = true
+	}
+	if ok && isName(w.Lit()) {
+		c.noteAssign(w.Lit(), true)
+	}
+}
+
+// testArith applies arith to the operands of [[ ]]'s arithmetic
+// comparisons, which bash evaluates as expressions, and reads the operand of
+// -v and -R, whose subscript bash evaluates too.
+func (c *classifier) testArith(t syntax.TestExpr, sc *scope, via string) {
+	switch x := t.(type) {
+	case *syntax.BinaryTest:
+		switch x.Op {
+		case syntax.TsEql, syntax.TsNeq, syntax.TsLeq, syntax.TsGeq, syntax.TsLss, syntax.TsGtr:
+			for _, o := range []syntax.TestExpr{x.X, x.Y} {
+				if w, ok := o.(*syntax.Word); ok {
+					c.arith(w, sc, via)
+				} else {
+					c.ifsSet = true
+				}
+			}
+			return
+		}
+		c.testArith(x.X, sc, via)
+		c.testArith(x.Y, sc, via)
+	case *syntax.UnaryTest:
+		if x.Op == syntax.TsVarSet || x.Op == syntax.TsRefVar {
+			if w, ok := x.X.(*syntax.Word); ok {
+				// A name only known at run time may carry a subscript.
+				if v, _ := c.wordValue(w, sc); hasSubstText(v) || strings.Contains(v, NonLiteral) {
+					c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
+				}
+			}
+		}
+		c.testArith(x.X, sc, via)
+	case *syntax.ParenTest:
+		c.testArith(x.X, sc, via)
+	}
+}
+
+func isName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if !(isLetter(ch) || ch == '_' || (i > 0 && ch >= '0' && ch <= '9')) {
+			return false
+		}
+	}
+	return true
+}
+
+// isArithNumber reports a constant bash's arithmetic reads without
+// evaluating anything: 12, 0x1f, 8#17, 64#_@.
+func isArithNumber(s string) bool {
+	if s == "" || s[0] < '0' || s[0] > '9' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if !(isLetter(ch) || ch >= '0' && ch <= '9' || ch == '#' || ch == '_' || ch == '@') {
+			return false
+		}
+	}
+	return true
 }
 
 // allowlisted reports whether a statement keeps earlier literal assignments
@@ -570,34 +1089,186 @@ func (c *classifier) allowlisted(s *syntax.Stmt, sc *scope) bool {
 
 // walkDecl handles export, declare, local, typeset and readonly.
 func (c *classifier) walkDecl(d *syntax.DeclClause, sc *scope, depth int, via string) {
+	if d.Variant != nil && d.Variant.Value == "nameref" {
+		// An assignment through a nameref writes another variable.
+		c.ifsSet = true
+		c.nameWrite = true
+		sc.breakVars()
+	}
+	for _, a := range d.Assigns {
+		if a.Name != nil && a.Name.Value == "IFS" {
+			c.ifsSet = true
+		}
+	}
+	// Under -i, -a or -A a value is evaluated as arithmetic or as a
+	// compound assignment, whose subscripts run a $(...) in them.
+	evals, integer := false, false
+	// export: 1 marks the names exported, -1 takes the mark off (export -n,
+	// declare +x).
+	export := 0
+	if d.Variant != nil && d.Variant.Value == "export" {
+		export = 1
+	}
+	// nameref: declare -n (or ksh's nameref) makes each name refer to the
+	// variable its value names.
+	nameref := d.Variant != nil && d.Variant.Value == "nameref"
+	for _, a := range d.Args {
+		if a.Name == nil && a.Value != nil {
+			v, info := c.wordValue(a.Value, sc)
+			if !info.literal || len(v) < 2 || (v[0] != '-' && v[0] != '+') {
+				continue
+			}
+			if strings.ContainsAny(v[1:], "iaA") {
+				evals = true
+				integer = integer || strings.Contains(v[1:], "i")
+			}
+			if export == 0 && v[0] == '-' && strings.Contains(v[1:], "n") {
+				nameref = true
+			}
+			switch {
+			case export == 1 && strings.Contains(v[1:], "n"), v[0] == '+' && strings.Contains(v[1:], "x"):
+				export = -1
+			case v[0] == '-' && strings.Contains(v[1:], "x"):
+				export = 1
+			}
+		}
+	}
 	for _, a := range d.Args {
 		if a.Name == nil {
 			continue
 		}
-		c.assign(a, sc, depth, via)
+		switch export {
+		case 1:
+			sc.exported[a.Name.Value] = true
+		case -1:
+			delete(sc.exported, a.Name.Value)
+		}
 	}
+	for _, a := range d.Args {
+		if a.Name == nil {
+			c.declWord(a, sc, via)
+			continue
+		}
+		if evals && a.Value != nil {
+			v, _ := c.wordValue(a.Value, sc)
+			if hasSubstText(v) || strings.Contains(v, NonLiteral) {
+				c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
+			}
+			if integer {
+				c.arithNames(v)
+			}
+		}
+		if nameref && a.Value != nil {
+			// A reference to a lookup array writes it through the name.
+			if v, info := c.wordValue(a.Value, sc); !info.literal || lookupArrayWord(v) {
+				taintLookup(sc)
+			}
+		}
+		// Under -i the value is evaluated: the result is a number.
+		c.declInt = integer
+		c.assign(a, sc, depth, via)
+		c.declInt = false
+		if integer {
+			c.intNames[a.Name.Value] = true
+		}
+	}
+}
+
+// hasSubstText reports text holding a command substitution, which bash runs
+// when it evaluates the text as an arithmetic expression or a subscript
+// (declare -i x='a[$(cmd)]', test -v 'a[$(cmd)]'). It is applied to a
+// word's value whether or not the whole word is literal: a run-time part
+// reads as NonLiteral, so the text can only come from a literal part.
+func hasSubstText(s string) bool {
+	return strings.Contains(s, "$(") || strings.Contains(s, "`")
+}
+
+// declWord reads a declare argument that isn't a plain NAME or NAME=value: an
+// option word, or a word whose name the shell only finds at run time
+// (declare "$n=_").
+func (c *classifier) declWord(a *syntax.Assign, sc *scope, via string) {
+	if a.Value == nil {
+		return
+	}
+	v, info := c.wordValue(a.Value, sc)
+	if hasSubstText(v) {
+		// declare 'a[$(cmd)]=1' evaluates the subscript.
+		c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
+	}
+	if info.literal && len(v) > 1 && (v[0] == '-' || v[0] == '+') {
+		// -n makes later assignments write the variable the value names;
+		// -i evaluates them as arithmetic, which can assign too.
+		if strings.ContainsAny(v[1:], "ni") {
+			c.ifsSet = true
+		}
+		if strings.Contains(v[1:], "n") {
+			c.nameWrite = true
+			sc.breakVars()
+		}
+		return
+	}
+	// A quoted or expanded NAME=value can set any variable, IFS included.
+	c.ifsSet = true
+	c.nameWrite = true
+	sc.breakVars()
+}
+
+// paramAssign reads ${v:=word} and ${v=word}, which assign word to v when
+// v is unset (or, with :, empty). Whether the shell assigns depends on v
+// at run time, so v is left unknown and not digits-only, as a non-literal
+// assignment would leave it: a variable a program runs as a command is
+// then unresolved, and a lookup array taints every later command name.
+func (c *classifier) paramAssign(x *syntax.ParamExp, sc *scope, depth int, via string) {
+	name := x.Param.Value
+	if name == "IFS" {
+		c.ifsSet = true // ${IFS:=_}
+	}
+	if lookupArrays[name] {
+		taintLookup(sc)
+	}
+	if x.Index != nil {
+		return // ${a[i]:=w} writes an element: a's value isn't tracked
+	}
+	c.noteAssign(name, false)
+	sc.unsetVar(name)
+	c.execVar(name, NonLiteral, wordInfo{}, sc, depth, via)
 }
 
 // assign records a literal assignment, or forgets a non-literal one, and
 // reads the value of a variable a program runs as a command.
 func (c *classifier) assign(a *syntax.Assign, sc *scope, depth int, via string) {
 	name := a.Name.Value
+	if name == "IFS" {
+		c.ifsSet = true
+	}
+	if lookupArrays[name] {
+		// Any write, element, whole array or declaration, may rebind a
+		// command name.
+		taintLookup(sc)
+	}
 	if a.Value == nil && !a.Naked && a.Array == nil && a.Index == nil && !a.Append {
-		sc.vars[name] = "" // x= sets x to the empty string
+		c.noteAssign(name, true)
+		sc.setVar(name, "") // x= sets x to the empty string
 		return
 	}
 	if a.Value == nil || a.Array != nil || a.Index != nil || a.Append {
 		if a.Naked {
 			return
 		}
-		delete(sc.vars, name)
+		c.noteAssign(name, false)
+		sc.unsetVar(name)
 		return
 	}
+	c.noteAssign(name, c.declInt || c.digitWord(a.Value, sc))
 	v, info := c.wordValue(a.Value, sc)
+	if len(v) > MaxValue {
+		c.tripped = true
+		return
+	}
 	if info.literal {
-		sc.vars[name] = v
+		sc.setVar(name, v)
 	} else {
-		delete(sc.vars, name)
+		sc.unsetVar(name)
 	}
 	c.execVar(name, v, info, sc, depth, via)
 }
@@ -608,8 +1279,20 @@ var execVars = map[string]bool{
 	"GIT_EXTERNAL_DIFF": true, "GIT_ASKPASS": true, "GIT_SSH": true, "GH_PAGER": true,
 	"GH_EDITOR": true, "GH_BROWSER": true, "BASH_ENV": true, "ENV": true, "PAGER": true,
 	"EDITOR": true, "VISUAL": true, "PROMPT_COMMAND": true, "MANPAGER": true, "LESSOPEN": true,
-	"LESSCLOSE": true, "BROWSER": true,
+	"LESSCLOSE": true, "BROWSER": true, "GIT_PROXY_COMMAND": true, "SSH_ASKPASS": true,
 }
+
+// promptVars are expanded, not run, each time the shell shows them: PS4
+// before every command under set -x (xtrace), the others in an interactive
+// shell. A $(...) or `...` in the value runs then.
+var promptVars = map[string]bool{"PS0": true, "PS1": true, "PS2": true, "PS3": true, "PS4": true, "PROMPT": true, "RPROMPT": true, "RPS1": true}
+
+// startupDirVars name a directory whose startup files a shell reads:
+// zsh's .zshenv and .zshrc under ZDOTDIR. The walker can't read them.
+var startupDirVars = map[string]bool{"ZDOTDIR": true}
+
+// promptDelim ends the here-document a prompt value is read in.
+const promptDelim = "NIWA_PROMPT_END"
 
 func (c *classifier) execVar(name, v string, info wordInfo, sc *scope, depth int, via string) {
 	switch {
@@ -620,16 +1303,29 @@ func (c *classifier) execVar(name, v string, info wordInfo, sc *scope, depth int
 				// own markers before the command.
 				v = strings.TrimPrefix(strings.TrimLeft(v, "|"), "-")
 			}
-			c.classifyText(v, dialectBash, sc.copy(), depth+1, ViaExecSlot)
+			// The program that runs the value is a new process.
+			c.classifyText(v, dialectBash, sc.child(), depth+1, ViaExecSlot)
 		} else {
 			c.unresolved(ReasonNonLiteralText, c.catalog(), nil, sc, ViaExecSlot)
 		}
+	case promptVars[name]:
+		// A prompt is expanded like an unquoted here-document's body:
+		// read it as one, so its substitutions are walked and its plain
+		// text runs nothing.
+		if !info.literal || strings.Contains(v, promptDelim) {
+			c.unresolved(ReasonNonLiteralText, c.catalog(), nil, sc, ViaExecSlot)
+			return
+		}
+		c.classifyText(": <<"+promptDelim+"\n"+v+"\n"+promptDelim+"\n", dialectBash, sc.child(), depth+1, ViaExecSlot)
+	case startupDirVars[name]:
+		c.unresolved(ReasonRunTime, c.catalog(), nil, sc, ViaExecSlot)
 	case strings.HasPrefix(name, "GIT_CONFIG_KEY_") || strings.HasPrefix(name, "GIT_CONFIG_VALUE_") || name == "GIT_CONFIG_COUNT" || name == "GIT_CONFIG_PARAMETERS":
 		val := v
 		if !info.literal {
 			val = NonLiteral
 		}
 		sc.gitCfg[name] = val
+		c.gitCfgSet = true
 	}
 }
 
@@ -647,6 +1343,8 @@ type arg struct {
 	// the word has one; it can run code (e:code:, +func).
 	qual    string
 	hasQual bool
+	// procSubst: see wordInfo.
+	procSubst bool
 }
 
 type wordInfo struct {
@@ -659,6 +1357,9 @@ type wordInfo struct {
 	// expansion, so it stays a word (possibly empty) whatever the
 	// expansions give.
 	fixed bool
+	// procSubst: the word holds a process substitution, <(...) or >(...),
+	// which names a pipe carrying text the line makes.
+	procSubst bool
 }
 
 // evalArgs evaluates a command's words. A word with an unquoted brace
@@ -717,7 +1418,26 @@ func splitFields(v string, active []bool) []braceAlt {
 
 // appendExpanded appends the words one field makes after brace expansion.
 func (c *classifier) appendExpanded(out []arg, v string, active []bool, info wordInfo) []arg {
-	alts, ok := expandBraces(v, active)
+	var alts []braceAlt
+	ok := false
+	// Each alternative copies the word, so a word long enough that
+	// maxBraceWords copies could pass MaxValue isn't expanded: it stays a
+	// non-literal glob, as an expansion with too many words does.
+	if len(v) <= MaxValue/maxBraceWords && !c.tripped {
+		alts, ok = expandBraces(v, active)
+	}
+	if ok {
+		// The alternatives are copies the walk holds: they count
+		// against the expansion budget like any resolved value, so many
+		// fanned-out words trip ReasonLimit.
+		total := 0
+		for _, a := range alts {
+			total += len(a.s)
+		}
+		if !c.grow(0, total) {
+			alts, ok = nil, false
+		}
+	}
 	switch {
 	case ok:
 		for _, a := range alts {
@@ -737,7 +1457,7 @@ func (c *classifier) appendExpanded(out []arg, v string, active []bool, info wor
 
 func finishArg(v string, active []bool, info wordInfo) arg {
 	info.glob = info.glob || scanGlob(v, active)
-	a := arg{val: v, literal: info.literal && !info.glob, glob: info.glob, via: info.via}
+	a := arg{val: v, literal: info.literal && !info.glob, glob: info.glob, via: info.via, procSubst: info.procSubst}
 	if info.glob {
 		a.qual, a.hasQual = qualifierText(v, active)
 	}
@@ -768,6 +1488,12 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 	var active []bool
 	info := wordInfo{literal: true}
 	write := func(s string, act bool) {
+		// Each part is charged where it is resolved; the word as a
+		// whole is held to MaxValue here ("$a""$a""$a").
+		if b.Len()+len(s) > MaxValue {
+			c.tripped = true
+			return
+		}
 		b.WriteString(s)
 		for range len(s) {
 			active = append(active, act)
@@ -780,6 +1506,10 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 		}
 		switch x := p.(type) {
 		case *syntax.Lit:
+			// Text copied from the input counts against the expansion
+			// budget too: nested loops walk a word again and again, so
+			// a long literal can be copied far past its own size.
+			c.grow(0, len(x.Value))
 			s, mask := unescapeUnquoted(x.Value)
 			b.WriteString(s)
 			active = append(active, mask...)
@@ -787,6 +1517,7 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 				info.glob = true // tilde expansion
 			}
 		case *syntax.SglQuoted:
+			c.grow(0, len(x.Value))
 			if x.Dollar {
 				write(decodeANSIC(x.Value), false)
 			} else {
@@ -801,7 +1532,9 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 			}
 			write(v, false)
 		case *syntax.ParamExp:
-			if v, ok := c.paramValue(x, sc); ok {
+			// Under a possibly changed IFS the fields an unquoted
+			// expansion splits into aren't known.
+			if v, ok := c.paramValue(x, sc); ok && !c.ifsTaint && c.grow(b.Len(), len(v)) {
 				info.via = ViaAssignment
 				// An unquoted expansion's value is split and globbed,
 				// so its glob characters stay active.
@@ -812,8 +1545,14 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 			write(NonLiteral, false)
 		case *syntax.ExtGlob:
 			info.glob = true
+			// The pattern is input text copied as it stands: charged
+			// as the Lit case is.
+			c.grow(0, len(x.Pattern.Value))
 			write(x.Op.String()+x.Pattern.Value+")", true)
 		default:
+			if _, ok := p.(*syntax.ProcSubst); ok {
+				info.procSubst = true
+			}
 			info.literal = false
 			write(NonLiteral, false)
 		}
@@ -926,9 +1665,10 @@ func (c *classifier) dblValue(parts []syntax.WordPart, sc *scope) (string, wordI
 	for _, p := range parts {
 		switch x := p.(type) {
 		case *syntax.Lit:
+			c.grow(0, len(x.Value)) // a copy of input text: see wordParts
 			b.WriteString(unescapeDouble(x.Value))
 		case *syntax.ParamExp:
-			if v, ok := c.paramValue(x, sc); ok {
+			if v, ok := c.paramValue(x, sc); ok && c.grow(b.Len(), len(v)) {
 				info.via = ViaAssignment
 				b.WriteString(v)
 				continue
@@ -974,6 +1714,7 @@ func (c *classifier) heredocValue(r *syntax.Redirect) (string, wordInfo) {
 	for _, p := range r.Hdoc.Parts {
 		switch x := p.(type) {
 		case *syntax.Lit:
+			c.grow(0, len(x.Value)) // a copy of input text: see wordParts
 			if quoted {
 				b.WriteString(x.Value)
 			} else {
