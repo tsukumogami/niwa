@@ -221,12 +221,14 @@ const (
 // platform-vouched hex SHAs, so the compare path carries no author-authored free
 // text.
 //
-// The compare status is mapped to an Ancestry:
+// GitHub's compare status describes head relative to base, and is mapped to an
+// Ancestry:
 //
-//   - "identical" / "behind": base is an ancestor of head (head only advanced)
-//     -> AncestryAncestor.
-//   - "ahead": base is ahead of head (head moved backwards / was rewound behind
-//     the dispatched base) -> AncestryDiverged.
+//   - "identical": head is base -> AncestryAncestor.
+//   - "ahead": head has commits base lacks, so base is an ancestor of head (an
+//     ordinary push on top of base) -> AncestryAncestor.
+//   - "behind": head is behind base (rewound behind the dispatched base)
+//     -> AncestryDiverged.
 //   - "diverged": the histories forked (a force-push/rebase off the dispatched
 //     head) -> AncestryDiverged.
 //
@@ -261,9 +263,9 @@ func (c *APIClient) CompareCommits(ctx context.Context, owner, repo, base, head 
 		return AncestryUnknown, fmt.Errorf("decoding compare: %w", err)
 	}
 	switch body.Status {
-	case "identical", "behind":
+	case "identical", "ahead":
 		return AncestryAncestor, nil
-	case "ahead", "diverged":
+	case "behind", "diverged":
 		return AncestryDiverged, nil
 	default:
 		return AncestryUnknown, fmt.Errorf("unrecognized compare status %q", body.Status)

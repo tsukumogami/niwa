@@ -1030,7 +1030,10 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	}
 	// cloneWorkers is 0: watch takes the [global] clone_workers config or the
 	// built-in default.
-	provRes, err := provisionInstanceFunc(ctx, root, cwd, namePrefix, "+", 0)
+	// The review instance is provisioned on the review allowlist: it gets no
+	// workspace env but the model credentials and no env-output file (see
+	// config.ReviewInstanceEnvAllowlist).
+	provRes, err := provisionInstanceFunc(withReviewProvisioning(ctx), root, cwd, namePrefix, "+", 0)
 	// Watch runs unattended, so this lands in whatever captures its stderr; the
 	// alternative is a review agent working in an instance whose missing keys
 	// nothing recorded. Rendered before the error returns, so a strict refusal
@@ -1097,9 +1100,20 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	// Apply the review-session settings: always the post-guard rule, plus the OS
 	// no-egress sandbox stanza when plan.sandbox. When askPosture is on, the sandboxed
 	// session runs under a non-bypass permission mode so an out-of-instance write
-	// surfaces an operator approval instead of a hard deny. The session launches with a
-	// nil env override, so the launcher uses os.Environ() -- the developer's real
-	// environment and Claude daemon. The agent only ever drafts and waits.
+	// surfaces an operator approval instead of a hard deny. First, as a backstop
+	// to the allowlist the instance was provisioned on, every settings env entry
+	// off that allowlist anywhere in the instance is removed: the session loads
+	// the root's into its environment and can read the rest. The session
+	// launches from the developer's real environment and Claude daemon, less
+	// every secret-named variable but the model credentials (watchLaunchEnv).
+	// The agent only ever drafts and waits.
+	prName := fmt.Sprintf("%s/%s#%d", pr.Owner, pr.Repo, pr.Number)
+	settingsWithheld, err := watch.WithholdReviewSecrets(instancePath)
+	if err != nil {
+		return err
+	}
+	reportWithheldEnv(cmd.ErrOrStderr(), prName, "variable(s) off the review allowlist", "the instance settings", settingsWithheld)
+	reportWithheldEnv(cmd.ErrOrStderr(), prName, "secret-named variable(s)", "your environment", withheldEnvNames(os.Environ()))
 	if err := watch.ApplyReviewSettings(instancePath, plan.sandbox, askPosture); err != nil {
 		return err
 	}
@@ -1202,10 +1216,24 @@ func watchReviewLaunch(instancePath, slug, prompt, model string, sandbox bool, e
 
 // watchLaunchEnv is the environment shaping a review launch gets: the
 // workspace's [session.dispatch_env] lists and the review's reap key, the same
-// shaping `niwa dispatch` applies. A review carries no lineage.
+// shaping `niwa dispatch` applies, and on top of it every credential-shaped
+// name but the model's withheld (config.ReviewWithheldEnvName). A review
+// carries no lineage.
 func watchLaunchEnv(root, reapKey string) launchEnvShape {
 	passthrough, unset := loadDispatchEnvLists(root)
-	return launchEnvShape{Passthrough: passthrough, Unset: unset, ReapKey: reapKey}
+	return launchEnvShape{Passthrough: passthrough, Unset: unset, ReapKey: reapKey, WithholdCredentials: true}
+}
+
+// reportWithheldEnv tells the operator which variables a review session was
+// launched without, by name only. kind says which rule withheld them, and from
+// where they were (the caller's environment, or the review instance's
+// settings). Nothing is printed when none were withheld.
+func reportWithheldEnv(w io.Writer, pr, kind, from string, names []string) {
+	if len(names) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "niwa watch: kept %d %s from %s out of the review session for %s: %s\n",
+		len(names), kind, from, pr, strings.Join(names, ", "))
 }
 
 // watchLaunchRequest is the review stage's launch request: Claude

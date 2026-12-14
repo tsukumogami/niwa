@@ -11,11 +11,13 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -532,6 +534,11 @@ func ApplyReviewSettings(instancePath string, sandbox, ask bool) error {
 		return fmt.Errorf("apply review settings: reading %s: %w", localPath, err)
 	}
 
+	// The session loads this file's env from the instance root, so it keeps
+	// nothing off the review allowlist (WithholdReviewSecrets removed the rest
+	// at stage; this keeps a re-apply from writing one back).
+	withholdSettingsEnv(settings)
+
 	if sandbox {
 		// The sandbox stanza is fully owned -- overwrite it so no pre-existing
 		// sandbox config can relax the no-egress posture.
@@ -592,6 +599,170 @@ func ApplyReviewSettings(instancePath string, sandbox, ask bool) error {
 		return fmt.Errorf("apply review settings: re-parsing settings: %w", err)
 	}
 	return VerifyReviewSettings(merged, instancePath, sandbox, ask)
+}
+
+// reviewSettingsEnvKept reports whether a settings env entry named name may
+// stay in a review instance: one on config.ReviewInstanceEnvAllowlist, or
+// NIWA_BIN, the path of the niwa that wrote the document, which niwa's own
+// hooks fall back to when PATH has no niwa. NIWA_BIN is niwa's, never a
+// workspace value: apply replaces whatever an env table declares for it.
+func reviewSettingsEnvKept(name string) bool {
+	return config.ReviewInstanceEnvAllowed(name) || name == workspace.NiwaBinEnv
+}
+
+// withholdSettingsEnv removes every entry of settings' env object that
+// reviewSettingsEnvKept doesn't keep, removes an env left empty, and returns
+// the removed names, sorted. A settings document with no env object, or one
+// that isn't an object, is left as it is.
+func withholdSettingsEnv(settings map[string]any) []string {
+	removed := withheldSettingsEnvNames(settings)
+	if len(removed) == 0 {
+		return nil
+	}
+	env := settings["env"].(map[string]any)
+	for _, name := range removed {
+		delete(env, name)
+	}
+	if len(env) == 0 {
+		delete(settings, "env")
+	}
+	return removed
+}
+
+// withheldSettingsEnvNames lists, sorted, the entries of settings' env object
+// that reviewSettingsEnvKept doesn't keep, without changing anything.
+func withheldSettingsEnvNames(settings map[string]any) []string {
+	env, _ := settings["env"].(map[string]any)
+	var names []string
+	for name := range env {
+		if !reviewSettingsEnvKept(name) {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// reviewSettingsFileNames are the Claude Code settings files whose env object
+// a review instance can carry: niwa apply writes settings.json at the
+// instance root and settings.local.json in each repository.
+var reviewSettingsFileNames = []string{"settings.json", "settings.local.json"}
+
+// reviewSettingsFiles lists every regular file named in
+// reviewSettingsFileNames inside a .claude directory anywhere under the
+// instance, in walk order. It skips .git and node_modules directories, which
+// hold no settings niwa writes, and the PR clone, whose content is the PR
+// author's rather than this host's.
+func reviewSettingsFiles(instancePath string) ([]string, error) {
+	clone := filepath.Join(instancePath, DefaultCloneRelDir)
+	var files []string
+	err := filepath.WalkDir(instancePath, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if path == clone || d.Name() == ".git" || d.Name() == "node_modules" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Type().IsRegular() && filepath.Base(filepath.Dir(path)) == ".claude" && slices.Contains(reviewSettingsFileNames, d.Name()) {
+			files = append(files, path)
+		}
+		return nil
+	})
+	return files, err
+}
+
+// WithholdReviewSecrets removes every env entry off the review allowlist
+// (reviewSettingsEnvKept) from each settings file in the review instance
+// (reviewSettingsFiles). The instance is provisioned on that allowlist
+// already (config.ReviewInstanceEnvAllowlist), so this is the backstop: an
+// instance root's settings.json, which a session started there loads into its
+// environment, and each repository's settings.local.json, which the session
+// can read, keep nothing else whatever wrote them.
+//
+// It runs at stage, before ApplyReviewSettings. A file it rewrites keeps its
+// permissions and, when its bytes were niwa's own, its managed-file record
+// moves to the new hash (recordReviewSettings), so the removal rule doesn't
+// keep the instance on a file only niwa changed. It returns the removed names,
+// sorted and once each, never a value. A settings file that can't be read or
+// parsed is an error: the stage fails rather than launch a session that
+// might load what it couldn't check.
+func WithholdReviewSecrets(instancePath string) ([]string, error) {
+	files, err := reviewSettingsFiles(instancePath)
+	if err != nil {
+		return nil, fmt.Errorf("withholding review secrets: listing settings files: %w", err)
+	}
+	var all []string
+	for _, path := range files {
+		prior, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("withholding review secrets: reading %s: %w", path, err)
+		}
+		settings := map[string]any{}
+		if err := json.Unmarshal(prior, &settings); err != nil {
+			return nil, fmt.Errorf("withholding review secrets: parsing %s: %w", path, err)
+		}
+		removed := withholdSettingsEnv(settings)
+		if len(removed) == 0 {
+			continue
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return nil, fmt.Errorf("withholding review secrets: %w", err)
+		}
+		out, err := json.MarshalIndent(settings, "", "  ")
+		if err != nil {
+			return nil, fmt.Errorf("withholding review secrets: encoding %s: %w", path, err)
+		}
+		if err := os.WriteFile(path, out, info.Mode().Perm()); err != nil {
+			return nil, fmt.Errorf("withholding review secrets: writing %s: %w", path, err)
+		}
+		if err := recordReviewSettings(instancePath, path, prior, true, out); err != nil {
+			return nil, fmt.Errorf("withholding review secrets: recording %s: %w", path, err)
+		}
+		for _, n := range removed {
+			if !slices.Contains(all, n) {
+				all = append(all, n)
+			}
+		}
+	}
+	sort.Strings(all)
+	return all, nil
+}
+
+// CheckReviewSecrets refuses a review instance in which any settings file
+// (reviewSettingsFiles) holds an env entry off the review allowlist
+// (reviewSettingsEnvKept), naming the files
+// relative to the instance and the variables, never a value. A wake runs it,
+// so an entry put back after the stage refuses the wake rather than reach the
+// session.
+func CheckReviewSecrets(instancePath string) error {
+	files, err := reviewSettingsFiles(instancePath)
+	if err != nil {
+		return fmt.Errorf("listing the review instance's settings files: %w", err)
+	}
+	var found []string
+	for _, path := range files {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return fmt.Errorf("reading a settings file in the review instance: %w", err)
+		}
+		settings := map[string]any{}
+		if err := json.Unmarshal(data, &settings); err != nil {
+			rel, _ := filepath.Rel(instancePath, path)
+			return fmt.Errorf("%s in the review instance doesn't parse", filepath.ToSlash(rel))
+		}
+		if names := withheldSettingsEnvNames(settings); len(names) > 0 {
+			rel, _ := filepath.Rel(instancePath, path)
+			found = append(found, fmt.Sprintf("%s (%s)", filepath.ToSlash(rel), strings.Join(names, ", ")))
+		}
+	}
+	if len(found) > 0 {
+		return fmt.Errorf("settings env entries off the review allowlist: %s", strings.Join(found, "; "))
+	}
+	return nil
 }
 
 // recordReviewSettings records the review settings file ApplyReviewSettings
@@ -729,6 +900,9 @@ func refuseDisableAllHooks(doc map[string]any) error {
 func VerifyReviewSettings(merged map[string]any, instancePath string, sandbox, ask bool) error {
 	if err := refuseDisableAllHooks(merged); err != nil {
 		return err
+	}
+	if names := withheldSettingsEnvNames(merged); len(names) > 0 {
+		return fmt.Errorf("review settings check: the settings env holds variables off the review allowlist: %s", strings.Join(names, ", "))
 	}
 	if sandbox {
 		sb, ok := merged["sandbox"].(map[string]any)

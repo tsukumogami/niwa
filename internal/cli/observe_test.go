@@ -195,6 +195,70 @@ func TestObservePlantCorrectAndSummary(t *testing.T) {
 	}
 }
 
+// TestObservePlantRetire retires a planted case through plant --retire: the
+// summary lists it as retired with its reason, and the flags that don't go
+// together are refused before anything is written.
+func TestObservePlantRetire(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if _, err := runObserveCmd(t, observePlantCmd, []string{dispatchTestSessionID}, nil, false); err == nil || !strings.Contains(err.Error(), "--class") {
+		t.Fatalf("plant with no --class: %v", err)
+	}
+	if _, err := runObserveCmd(t, observePlantCmd, []string{dispatchTestSessionID}, map[*string]string{&observePlantClass: "process died"}, false); err != nil {
+		t.Fatal(err)
+	}
+	for name, flags := range map[string]map[*string]string{
+		"no reason":    {&observePlantRetire: dispatchTestSessionID, &observePlantClass: ""},
+		"with a class": {&observePlantRetire: dispatchTestSessionID, &observePlantReason: "r", &observePlantClass: "finished"},
+		"reason alone": {&observePlantReason: "r", &observePlantClass: "finished"},
+		"not planted":  {&observePlantRetire: "ffffffff", &observePlantReason: "r", &observePlantClass: ""},
+		"blank reason": {&observePlantRetire: dispatchTestSessionID, &observePlantReason: "  ", &observePlantClass: ""},
+		"long reason":  {&observePlantRetire: dispatchTestSessionID, &observePlantReason: strings.Repeat("x", 2048), &observePlantClass: ""},
+	} {
+		args := []string{dispatchTestSessionID}
+		if flags[&observePlantRetire] != "" {
+			args = nil
+		}
+		if _, err := runObserveCmd(t, observePlantCmd, args, flags, false); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+
+	// --retire takes no session argument; without it plant takes exactly one.
+	restore := observePlantRetire
+	observePlantRetire = dispatchTestSessionID
+	if err := observePlantCmd.Args(observePlantCmd, []string{dispatchTestSessionID}); err == nil {
+		t.Error("--retire took a session argument")
+	}
+	if err := observePlantCmd.Args(observePlantCmd, nil); err != nil {
+		t.Errorf("--retire alone: %v", err)
+	}
+	observePlantRetire = ""
+	if err := observePlantCmd.Args(observePlantCmd, nil); err == nil {
+		t.Error("plant took no session")
+	}
+	observePlantRetire = restore
+
+	out, err := runObserveCmd(t, observePlantCmd, nil, map[*string]string{&observePlantRetire: dispatchTestSessionID[:8], &observePlantReason: "planted before the fix", &observePlantClass: ""}, false)
+	if err != nil || !strings.Contains(out, "retired the planted case of "+dispatchTestSessionID) {
+		t.Fatalf("retire: %q, %v", out, err)
+	}
+	out, err = runObserveCmd(t, observeSummaryCmd, nil, nil, false)
+	if err != nil || !strings.Contains(out, "retired cases, not scored:") || !strings.Contains(out, `retired: "planted before the fix"`) || !strings.Contains(out, "planted cases: none") || !strings.Contains(out, "pass every planted case classed as planted") {
+		t.Fatalf("summary: %q, %v", out, err)
+	}
+	out, err = runObserveCmd(t, observeSummaryCmd, nil, nil, true)
+	var s struct {
+		Retired []struct{ Session, Want, Reason string } `json:"retired"`
+	}
+	if err != nil || json.Unmarshal([]byte(out), &s) != nil || len(s.Retired) != 1 || s.Retired[0].Session != dispatchTestSessionID || s.Retired[0].Want != "process died" || s.Retired[0].Reason != "planted before the fix" {
+		t.Fatalf("summary --json: %s, %v", out, err)
+	}
+	if _, err := runObserveCmd(t, observePlantCmd, nil, map[*string]string{&observePlantRetire: dispatchTestSessionID, &observePlantReason: "again", &observePlantClass: ""}, false); err == nil || !strings.Contains(err.Error(), "already retired") {
+		t.Fatalf("retired twice: %v", err)
+	}
+}
+
 // TestObserveArmAndDisarm arms through the commands: refused on an empty
 // record and without the flag, armed on a record of 200 finished stops with
 // it, and disarmed twice without error.

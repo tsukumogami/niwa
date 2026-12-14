@@ -3,6 +3,7 @@ package removal
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -240,6 +242,85 @@ func TestReadProcFailsOnOtherErrors(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "cwd"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if got, err := readProc(root, time.Unix(0, 0), 100); err == nil {
+		t.Errorf("read %+v, want an error", got)
+	}
+}
+
+// failProcRead makes readProcOne's read of the file named path fail with
+// err, wrapped as the os package wraps it, for the rest of the test.
+func failProcRead(t *testing.T, path string, err error) {
+	t.Helper()
+	origFile, origLink := procReadFile, procReadlink
+	t.Cleanup(func() { procReadFile, procReadlink = origFile, origLink })
+	procReadFile = func(name string) ([]byte, error) {
+		if name == path {
+			return nil, &fs.PathError{Op: "read", Path: name, Err: err}
+		}
+		return origFile(name)
+	}
+	procReadlink = func(name string) (string, error) {
+		if name == path {
+			return "", &fs.PathError{Op: "readlink", Path: name, Err: err}
+		}
+		return origLink(name)
+	}
+}
+
+// twoProcs builds a fake /proc tree holding processes 500 and 501 and
+// returns 501's directory.
+func twoProcs(t *testing.T, root string) string {
+	t.Helper()
+	fakeProc(t, root, 500, statLine(500, "sh", 1, 1), "/", map[string]string{"0": "/dev/null"})
+	return fakeProc(t, root, 501, statLine(501, "make", 500, 2), "/ws", map[string]string{"0": "/dev/null"})
+}
+
+func TestReadProcSkipsAProcessThatVanishesMidRead(t *testing.T) {
+	cases := map[string]struct {
+		file string
+		err  error
+	}{
+		"stat read reports no such process":         {"stat", syscall.ESRCH},
+		"working directory reports no such file":    {"cwd", syscall.ENOENT},
+		"working directory reports no such process": {"cwd", syscall.ESRCH},
+		"descriptor reports no such process":        {filepath.Join("fd", "0"), syscall.ESRCH},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := twoProcs(t, root)
+			failProcRead(t, filepath.Join(dir, c.file), c.err)
+
+			got, err := readProc(root, time.Unix(0, 0), 100)
+			if err != nil {
+				t.Fatalf("listing failed: %v", err)
+			}
+			if len(got) != 1 || got[0].PID != 500 {
+				t.Errorf("read %+v, want only process 500", got)
+			}
+		})
+	}
+}
+
+func TestReadProcFailsOnAStatusReadError(t *testing.T) {
+	root := t.TempDir()
+	dir := twoProcs(t, root)
+	failProcRead(t, filepath.Join(dir, "stat"), syscall.EIO)
+
+	got, err := readProc(root, time.Unix(0, 0), 100)
+	if err == nil {
+		t.Fatalf("read %+v, want an error", got)
+	}
+	if !strings.Contains(err.Error(), "reading process 501 status") {
+		t.Errorf("error %q does not name the status read of process 501", err)
+	}
+}
+
+func TestReadProcFailsOnAnUnparsedStatusBesideAHealthyProcess(t *testing.T) {
+	root := t.TempDir()
+	twoProcs(t, root)
+	fakeProc(t, root, 502, "502 bash S 1 0 0\n", "/", map[string]string{})
+
 	if got, err := readProc(root, time.Unix(0, 0), 100); err == nil {
 		t.Errorf("read %+v, want an error", got)
 	}

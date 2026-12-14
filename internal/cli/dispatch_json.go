@@ -83,7 +83,8 @@ func (e *dispatchRefusal) RefusalDetail() string { return e.detail }
 // an empty prompt or none where none can be read, a malformed --skill, a
 // --purpose that is neither delivery nor evaluation, a --harness value niwa
 // doesn't know, a --first-read the command line itself
-// rules out, and --no-profile beside a non-empty --profile.
+// rules out, --no-profile beside a non-empty --profile, and a blank or unknown
+// --level or an empty entry in a --grant or --role list.
 func dispatchUsage(err error) error {
 	return &dispatchRefusal{err: err, reason: clidoc.ReasonUsage}
 }

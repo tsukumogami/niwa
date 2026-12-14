@@ -427,7 +427,8 @@ func (m *RootSettingsMaterializer) Materialize(ctx *MaterializeContext) ([]strin
 		DiscoveredEnv: &DiscoveredEnv{
 			WorkspaceFile: relWsEnv,
 		},
-		Stderr: ctx.Stderr,
+		Stderr:    ctx.Stderr,
+		ReviewEnv: ctx.ReviewEnv,
 	}
 	envResult, _, err := resolveClaudeEnvVars(mctx)
 	if err != nil {

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/keyreport"
@@ -472,7 +473,7 @@ func TestEphemeralMCPNotice_CountsUnprintableNames(t *testing.T) {
 				t.Errorf("notice = %q, want it to contain %q", got, tc.want)
 			}
 			for _, n := range tc.names {
-				if !mcpServerNamePattern.MatchString(n) && strings.Contains(got, n) {
+				if !authority.MCPServerNamePattern.MatchString(n) && strings.Contains(got, n) {
 					t.Errorf("notice printed the unprintable name %q: %q", n, got)
 				}
 			}

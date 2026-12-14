@@ -63,10 +63,10 @@ type PassLine struct {
 // of the class table (classes.go), written out so a reader of the record
 // needs no table: State is the koto-derived state, "unknown" for can't tell.
 //
-// The watcher records only sessions niwa dispatched, so every line it writes
-// has Watched true. A line an older watcher wrote for a session niwa didn't
-// dispatch has it false and names no workspace or instance; it still decodes,
-// and the summary passes over it. WaitingOnPerson is the waiting-on-a-person
+// A session niwa dispatched has Watched true. On a host with an alert route
+// the watcher also reads every other live session the listing shows; its
+// line has Watched false and empty workspace and instance, and the summary
+// passes over it (as it does an older watcher's line of that shape). WaitingOnPerson is the waiting-on-a-person
 // rule at that pass, so a reader that wants every session waiting on a person
 // selects kind == "session" and waiting_on_person, with no class table. A
 // line written before either field existed is a dispatched session's, and
@@ -109,6 +109,15 @@ type DecisionLine struct {
 	// Actor names the watcher that took an act and who armed the host. Only
 	// the line of an act's outcome carries it.
 	Actor *Actor `json:"actor,omitempty"`
+	// Question and Command name the workspace answer that decided the line
+	// (answers.go), and Detail quotes why: a command's reason, the last line
+	// of a failure's stderr, or what couldn't be read. Answers lists every
+	// answer word the decision consulted, as question=word pairs. A line no
+	// command took part in carries none of them.
+	Question string   `json:"question,omitempty"`
+	Command  string   `json:"command,omitempty"`
+	Detail   string   `json:"detail,omitempty"`
+	Answers  []string `json:"answers,omitempty"`
 }
 
 // shortID is the part of a session id the pass line keeps.

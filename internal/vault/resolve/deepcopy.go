@@ -143,6 +143,11 @@ func deepCopyInstance(in config.InstanceConfig) config.InstanceConfig {
 	}
 }
 
+// deepCopyAnswerCommand clones one [session.answers] table.
+func deepCopyAnswerCommand(in config.SessionAnswerCommand) config.SessionAnswerCommand {
+	return config.SessionAnswerCommand{Command: in.Command, Timeout: in.Timeout, Path: in.Path, Env: slices.Clone(in.Env)}
+}
+
 // deepCopySession clones the agent-neutral session declaration down to the
 // value map the walker resolves in place, for the same reason the MCP
 // declaration is cloned: the resolver returns a new config and never mutates
@@ -167,6 +172,11 @@ func deepCopySession(in config.SessionConfig) config.SessionConfig {
 			Timeout: in.BeforeRemove.Timeout,
 			Env:     slices.Clone(in.BeforeRemove.Env),
 		},
+		Answers: config.SessionAnswersConfig{
+			Mode:          deepCopyAnswerCommand(in.Answers.Mode),
+			LeaveStanding: deepCopyAnswerCommand(in.Answers.LeaveStanding),
+			ReasonGone:    deepCopyAnswerCommand(in.Answers.ReasonGone),
+		},
 		// DisposablePattern holds only strings, so cloning the slice is a
 		// full copy.
 		Removal: config.SessionRemovalConfig{
@@ -175,6 +185,12 @@ func deepCopySession(in config.SessionConfig) config.SessionConfig {
 			Disposable:   slices.Clone(in.Removal.Disposable),
 			ProofRemotes: slices.Clone(in.Removal.ProofRemotes),
 		},
+		// Posture and Admission hold only strings and ints, so a value copy is
+		// a full copy. Leaving either out made the resolved config read as
+		// undeclared on `niwa apply` (niwa#426);
+		// TestDeepCopySessionCopiesEveryField catches the next field left out.
+		Posture:                in.Posture,
+		Admission:              in.Admission,
 		DispatchProfiles:       deepCopyDispatchProfiles(in.DispatchProfiles),
 		DefaultDispatchProfile: in.DefaultDispatchProfile,
 	}

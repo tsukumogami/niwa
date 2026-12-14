@@ -89,6 +89,7 @@ func (a *Applier) RetryRepo(ctx context.Context, cfg *config.WorkspaceConfig, co
 		keepGoing:            true,
 		onlyRepos:            map[string]bool{repo: true},
 		cloneTargets:         cloneTargets,
+		reviewEnv:            existing.isReviewInstance(),
 	})
 	if err != nil {
 		// A step after the clone failed, or the run stopped before it: the

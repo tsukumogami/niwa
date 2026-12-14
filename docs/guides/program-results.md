@@ -158,8 +158,9 @@ Each kind carries its own version, so a change to one never moves another.
 | `niwa.create.progress/v1` | `niwa workspace make --json` and `niwa workspace retry --json`, one per progress line before the result |
 | `niwa.workspace.make/v1` | `niwa workspace make --json`, as the stream's last line |
 | `niwa.workspace.retry/v1` | `niwa workspace retry --json`, as the stream's last line |
+| `niwa.verdicts/v1` | `niwa reap --verdict-only --json` |
 | `niwa.watch.schedule.status/v1` | `niwa watch schedule status --json` |
-| `niwa.refusal/v1` | Every command above but `niwa watch schedule status`, when it refuses |
+| `niwa.refusal/v1` | Every command above but `niwa reap` and `niwa watch schedule status`, when it refuses |
 
 ### The session object
 
@@ -172,7 +173,7 @@ it. `held_for_person` is the one member that is an object.
 | `dispatch_id` | The dispatch's identity, a lowercase version-4 UUID. It survives a resume; the two ids below can change |
 | `session_id` | The agent's id for the session |
 | `short_id` | The handle the agent's own verbs take (`claude stop`, `claude attach`) |
-| `session_name` | The session's display name: letters, digits, spaces and `-_.:/`, at most 128 characters |
+| `session_name` | The session's display name: letters, digits, spaces and `-_.:/`, at most 128 characters. A name a named dispatch gave is the instance slug with hyphens and other separators written as `_`, then `-` and the instance's token, so `niwa dispatch --name fix-it` gives `fix_it-<token>` |
 | `instance_name` | The instance's directory name |
 | `instance_path` | The instance's absolute path, derived from the workspace root and the instance name |
 | `workspace_root` | The workspace root's absolute path. Pass it back to `--workspace` to name the same workspace from anywhere |
@@ -364,7 +365,7 @@ gives `concurrency`. A mode other than `interactive` or `auto`, a missing
 | Field | Value |
 |---|---|
 | `schema` | `niwa.dispatch/v1` |
-| `session` | The worker just launched: `dispatch_id`, `session_id`, `short_id`, `session_name`, `instance_name`, `instance_path`, `workspace_root` and `agent`. `session_name` is there only when the dispatch was named and the agent takes a display name |
+| `session` | The worker just launched: `dispatch_id`, `session_id`, `short_id`, `session_name`, `instance_name`, `instance_path`, `workspace_root` and `agent`. `session_name` is there only when the dispatch was named and the agent takes a display name; it's the instance slug with hyphens and other separators written as `_`, then `-` and the token, so `--name fix-it` gives `fix_it-<token>` |
 
 `--json` needs `--detach`. `niwa dispatch --detach --json "<task>"` prints the
 document in place of the `Dispatched session` line, the `instance:` line and
@@ -384,10 +385,14 @@ an empty prompt (given as the argument or typed at the terminal), no prompt
 with no terminal to read one from, a flag error, a `--skill` that isn't
 `<plugin>:<name>`, a `--harness` value niwa doesn't know, `--no-profile`
 beside a non-empty `--profile`, an empty `--environment` value, and a
-`--first-read` that is under 1, has no `--brief` or covers the whole brief
-give `usage`. An
+`--first-read` that is under 1, has no `--brief` or covers the whole brief,
+a blank or unknown `--level`, and an empty entry in a `--grant` or `--role`
+list give `usage`. A `--grant` or `--role` name the workspace's policy doesn't
+know, and a level or grant over its ceiling, depend on more than the command
+line, so they give `failed`. An
 unknown agent named by `NIWA_DISPATCH_HARNESS` or a config file isn't on the
-command line, so it gives `failed`. Run outside a workspace, dispatch gives
+command line, so it gives `failed`. `--no-mcp-server` beside `--mcp-server`
+gives `usage` too. Run outside a workspace, dispatch gives
 `not-in-workspace`; free
 disk under this machine's launch floor gives `disk-floor`, and
 `--skip-admission` launches anyway. An `--environment` document niwa can't
@@ -787,6 +792,45 @@ carries the trust an earlier run recorded unchanged. Without `--json`,
 standard error gets the progress, a `could not clone` line for a failure,
 and a last line naming each repository still not cloned; standard output
 stays empty.
+
+### niwa.verdicts/v1
+
+| Field | Value |
+|---|---|
+| `schema` | `niwa.verdicts/v1` |
+| `units` | One object per instance the preview judged, each with the fields below |
+
+Each unit:
+
+| Field | Value |
+|---|---|
+| `instance` | The instance's directory name |
+| `verdict` | `keep` or `reap`. A unit the preview didn't reach is `keep`, since nothing removes it |
+| `reached` | `false` for a unit the 30-second deadline left unjudged or cut short, or whose instance lock another command held |
+| `checks` | Every check that keeps the unit, in rule order, each an object with the fields below. Empty for a unit the rule lets go |
+| `paths` | The class of every path in the unit, directories whose entries share a class collapsed into one entry: `path`, `class`, and `notice`, empty when there is none |
+| `over` | Always `null` in this release. It is the one field this page's rule against `null` doesn't cover |
+
+Each check:
+
+| Field | Value |
+|---|---|
+| `check` | The check that keeps the unit: `liveness`, `hold`, `records`, `repository`, `outside` or `named files` |
+| `paths` | The paths it names, relative to the instance; `job:` starts a path in the unit's job directory |
+| `evidence` | What it saw, as human text. Show it to a person; never parse it |
+| `review` | When a person should look at the keep again (RFC 3339, UTC). Only a hold check from a session's facts can have one; left out when the keep has no date |
+| `due` | For a hold check from a session's facts: `true` once `review` has passed, or when the keep has no date niwa can trust. `false` otherwise, and always `false` on every other check, liveness and the repository checks included. A due keep still keeps |
+
+A `hold` check comes from the dispatch-retain marker or from a session mapped
+to the unit. A session whose mode is `interactive`, set by dispatch, a person
+or an agent, keeps the unit; its `evidence` names the session id and says
+"mode interactive, set by" who, and `review` is 14 days after the mode was
+set. A mode niwa didn't record (`not-recorded`) never keeps. A unit kept for
+two sessions carries one `hold` check for each, ordered by session id.
+
+The preview takes the same locks and reads the same records a `niwa reap`
+would at that moment, and writes nothing. Settings it can't read print no
+document; the message goes to standard error and the exit code is non-zero.
 
 ### niwa.watch.schedule.status/v1
 
