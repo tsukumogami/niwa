@@ -22,8 +22,9 @@ decision: |
   only narrow it, and with no table a built-in floor reproduces today's
   rules. The workspace hook becomes a shim that calls niwa gate hook, which
   binds the session through its own records and returns one verdict; any
-  failure, or a command niwa can't parse, is denied for a dispatched session
-  and asked of any other. Script entry points are matched by file name,
+  failure is denied for a dispatched session and gets today's verdict for
+  any other through a fixed fallback list in the shim, and a command niwa
+  can't parse is denied for a dispatched session and asked of any other. Script entry points are matched by file name,
   every tag push is gated, GitHub tool-server calls go through the same
   table, and shirabe's merge script checks the grant itself.
 rationale: |
@@ -490,7 +491,29 @@ leaves Claude Code's own permissions in charge), and turns every deny into
 exit 2, which blocks under `bypassPermissions`.
 
 Every way of not getting a valid answer ends the same way: a dispatched
-session is denied, any other is asked. The shim calls a session dispatched
+session is denied, and any other gets today's verdict, which the shim
+reproduces without niwa. That keeps PRD R12 for an undispatched session
+whatever stops niwa answering, a `SIGSTOP` the session sends itself
+included. Today's gate denies such a session a literal merge, the network
+commands, `gh repo delete` and `niwa reap` without calling anything, so
+the shim carries a fixed fallback list and denies a command whose text
+matches it:
+
+- `gh` together with `merge` anywhere in the command, any case (covering
+  `gh pr merge`, the REST merge paths and the GraphQL merge mutations,
+  inside `bash -c` or `eval` text too);
+- `curl`, `wget`, `nc`, `ncat` or `netcat` as a whole word;
+- `gh` together with `repo` and `delete`, or a `DELETE` on `repos/`;
+- `niwa` together with `reap`.
+
+Every other command is asked. The list is a coarse word test, not a
+classifier: it runs only when niwa can't answer, it only ever tightens
+(a command that merely mentions a merge is denied while niwa is down,
+where today's gate might have asked or allowed), and it never grows, so it
+isn't the text-pattern gate coming back. The exemption isn't read on this
+path, so the owner's merging session is denied merges while niwa is down
+too, which is more restrictive than today and lasts only as long as the
+failure. The shim calls a session dispatched
 when `NIWA_DISPATCH_MODE` is non-empty or the instance holds
 `.niwa/authority.json`; the record test catches a dispatched session resumed
 by hand, which loses the variable. That closes dot-niwa#92. niwa applies the
@@ -754,7 +777,7 @@ Claude Code PreToolUse (Bash, Monitor, Edit, Write, MultiEdit, NotebookEdit, ^mc
            is unresolved, or the verdict would be ask
          -> niwa.gate/v1 {verdict: none|ask|deny, reason}
        validate; deny -> exit 2; ask -> fixed JSON; none -> no output
-       any failure -> dispatched ? deny : ask
+       any failure -> dispatched ? deny : (fallback list ? deny : ask)
 
 niwa watch guard-bash   -> shellops.Classify -> fixed review rules
 niwa gate explain --json -> same decide function -> posture-read.sh
@@ -1376,7 +1399,8 @@ Today's gate measures 16.5 ms and 34 ms p50 for the first two. niwa's
 watchdog stops at 1.5 s and prints the failure verdict; the shim kills niwa
 at 3 s; the whole hook ends within 5 s. A missed percentile, or a first
 run over 300 ms, fails CI and changes no verdict. A hard bound reached gives the failure verdict: deny for
-a dispatched session, ask otherwise.
+a dispatched session, and otherwise today's verdict through the shim's
+fallback list.
 
 ### Data Flow
 
@@ -1395,7 +1419,9 @@ a dispatched session, ask otherwise.
    with niwa's reason as `permissionDecisionReason`, JSON-escaped by the
    shim), and nothing for none.
 5. On any failure the shim checks `NIWA_DISPATCH_MODE` and
-   `<instance>/.niwa/authority.json`: either present, deny; neither, ask.
+   `<instance>/.niwa/authority.json`: either present, deny; neither, it
+   applies its fixed fallback list (Decision 3), deny on a match and ask
+   otherwise, which is today's verdict for that session.
 
 ## Implementation Approach
 
@@ -1569,8 +1595,12 @@ Claude Code doesn't block when a hook times out, crashes or prints invalid
 output. The shim's trap and its bounds (niwa's watchdog at 1.5 s, the kill
 at 3 s, the whole hook within 5 s, well under the harness's own hook
 timeout) turn every failure into a verdict: deny for a dispatched session,
-identified by `NIWA_DISPATCH_MODE` or the instance's authority record, ask
-for any other. An old niwa exits 1 on the unknown `gate` command, which is a
+identified by `NIWA_DISPATCH_MODE` or the instance's authority record, and
+for any other today's verdict through the shim's fallback list (Decision
+3): deny where the command matches it, ask otherwise. A session that stops
+niwa on purpose therefore gets nothing it wouldn't get today; a session
+that also clears its markers in an instance with no record is the
+started-outside-dispatch case, whose verdict is today's. An old niwa exits 1 on the unknown `gate` command, which is a
 failure. A policy that can't load is a failure for any command that could be
 gated, so damaging the config can't widen a gated operation. The remaining
 hole is a shim the harness kills or never starts, or one the session itself
@@ -1759,7 +1789,10 @@ identity scoped to that grant slots in under the same table.
 ### Mitigations
 
 - The budget is a CI check with percentile targets and hard bounds, and the
-  failure verdict is the same as today's for an undispatched session (ask).
+  failure verdict for an undispatched session is today's, not a blanket
+  ask: the shim's fixed fallback list keeps today's denies (a merge, the
+  network commands, `gh repo delete`, `niwa reap`) and asks the rest, so
+  stopping niwa can't turn one of those denies into an ask.
 - The Go bump moves niwa onto a supported release; the mvdan pin moves only
   when the corpus and the differential job both pass.
 - Every unresolved refusal names what to rewrite: write the script path
