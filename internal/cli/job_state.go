@@ -70,6 +70,19 @@ func jobsDirFor(home string) string {
 	return root
 }
 
+// statusRecordsDirFor is Claude Code's per-process status record directory,
+// <harness home>/sessions, beside the jobs root jobsDirFor resolves: under
+// CLAUDE_CONFIG_DIR when it is set, under home's .claude otherwise. It is ""
+// when the jobs root can't be resolved, which the watcher reads as every
+// record unreadable.
+func statusRecordsDirFor(home string) string {
+	root := jobsDirFor(home)
+	if root == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(root), "sessions")
+}
+
 // jobsDirUnder is the Claude Code jobs directory under home.
 func jobsDirUnder(home string) string {
 	return filepath.Join(home, ".claude", "jobs")
