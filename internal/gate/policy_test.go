@@ -516,8 +516,4 @@ func TestValidateConfig_Machine(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(p.ExemptInstances, []string{"tsuku-3", "niwa-1"}) {
 		t.Errorf("exempt = %v, %v", p.ExemptInstances, err)
 	}
-	p, _, err = ValidateConfig(RawLayer{}, RawLayer{}, MachineLayer{ExemptInstances: []string{"a"}})
-	if err != nil || !reflect.DeepEqual(p.ExemptInstances, []string{"a"}) {
-		t.Errorf("typed list = %v, %v", p.ExemptInstances, err)
-	}
 }

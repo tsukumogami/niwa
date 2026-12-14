@@ -51,7 +51,8 @@ const FloorWarning = "workspace config declares no [gate] table; the gate uses n
 // key it omits takes the floor's list. With no base table the floor stands
 // and a warning says so. The overlay may only narrow: an operation may go
 // from allow to anything, from ask to deny or from an authority to deny, and
-// lists only gain entries. An overlay value that would widen is dropped with
+// lists only gain entries, except the tools read list, which is dropped with
+// a warning since a read entry lets a call through. An overlay value that would widen is dropped with
 // a warning and the lower layer's value stands. The machine layer carries
 // only gate_exempt_instances, the one widening key.
 //
@@ -235,10 +236,6 @@ func (v *validator) list(m map[string]any, name, key string) ([]string, bool) {
 	switch t := raw.(type) {
 	case []any:
 		items = t
-	case []string:
-		for _, s := range t {
-			items = append(items, s)
-		}
 	default:
 		v.invalid(key, render(raw), "a list of strings")
 		return nil, false
@@ -282,6 +279,8 @@ func (v *validator) rules(m map[string]any, name, key string) *[]CommandRule {
 	}
 	out := []CommandRule{}
 	for _, s := range items {
+		// list has already refused a blank entry, the one string
+		// ParseCommandRule rejects, so its ok is always true here.
 		r, _ := ParseCommandRule(s)
 		out = appendRule(out, r)
 	}
@@ -366,6 +365,8 @@ func (v *validator) exemptInstances(raw any) []string {
 	if raw == nil {
 		return nil
 	}
+	// list reads a key from a table; the machine value is wrapped in a
+	// one-key table so it gets the same type check and message.
 	items, ok := v.list(map[string]any{"x": raw}, "x", MachineExemptKey)
 	if !ok {
 		return nil
