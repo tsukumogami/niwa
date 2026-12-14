@@ -1896,24 +1896,33 @@ func (c *classifier) containerCommand(rest []arg) (cmds [][]arg, guessed bool) {
 		valueOpts = containerRunValue
 	}
 	// Each reading is a walk from one word with the entrypoint so far (the
-	// index of the --entrypoint word, -1 for none); seen keeps two readings
-	// that meet at the same word with the same entrypoint from walking it
-	// twice, so the work stays bounded by words times entrypoint words.
+	// index of the --entrypoint word, -1 for none). The rest of a walk
+	// depends only on that pair, so seen marks every pair a walk passes,
+	// and a reading that reaches one already walked stops there: each word
+	// is walked once per entrypoint that can reach it. Every word walked
+	// is charged, so readings that keep meeting new entrypoints stop at the
+	// step budget.
 	type reading struct {
 		i, entry int
 	}
 	seen := map[reading]bool{}
 	todo := []reading{{i: i + 1, entry: -1}}
+readings:
 	for len(todo) > 0 {
 		r := todo[len(todo)-1]
 		todo = todo[:len(todo)-1]
-		if seen[r] {
-			continue
-		}
-		seen[r] = true
 		i, entry := r.i, r.entry
 	words:
 		for ; i < len(rest); i++ {
+			if seen[reading{i, entry}] {
+				// Another reading walked on from here and gives the
+				// same command.
+				continue readings
+			}
+			seen[reading{i, entry}] = true
+			if !c.step() {
+				return nil, guessed
+			}
 			a := rest[i]
 			if !a.literal {
 				break // the container or image, known only at run time
@@ -1962,6 +1971,10 @@ func (c *classifier) containerCommand(rest []arg) (cmds [][]arg, guessed bool) {
 				e = arg{literal: true}
 			}
 			if e.val != "" || !e.literal {
+				// The prepend copies the command's words.
+				if !c.charge(len(cmd)) {
+					return nil, guessed
+				}
 				cmd = append([]arg{e}, cmd...)
 			}
 		}
