@@ -1204,10 +1204,15 @@ launch record follow it, and so do the session's state file (its mode and
 prompt ledger) and its hold, so `niwa mode set` and `niwa wait clear` work on
 the new id and nothing is left under the old one. The state file moves first,
 and a move that can't be made (a file already under the new id, a lock
-another writer holds, an old file that can't be read) fails the resume: it
-stops and removes the job it just launched, puts the mapping back, leaves the
-launch record under the recorded id and exits non-zero, so the session can be
-resumed again. A hold that can't move only warns. A resume with a prompt also
+another writer holds, an old file that can't be read or removed) fails the
+resume. A move that wrote the new file but couldn't remove the old one removes
+the new file again. A mapping that can't be written under the new id after
+the move fails the resume too, and moves the state back. Either way resume
+stops and removes the job it just launched (once the listing confirms the
+captured short id is that job's), puts the mapping back, leaves the launch
+record under the recorded id and exits non-zero, so the session can be
+resumed again; a refusal names whatever it couldn't put back. A hold that
+can't move only warns. A resume with a prompt also
 sets `NIWA_RESUMED_FROM` to the recorded id, so the session can read the
 resume's ledger entry before the move; the session-state section of the
 program results guide has the read order. `niwa stop` leaves the state file

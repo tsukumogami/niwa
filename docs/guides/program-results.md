@@ -1158,10 +1158,14 @@ session reads in this order:
    file that fails a check reads as unreadable, never as a reason to read the
    next one.
 2. When its own id's file is missing and `NIWA_RESUMED_FROM` is set,
-   `$NIWA_SESSION_STATE_DIR/<NIWA_RESUMED_FROM>.json`. It gets every check
-   the own-id read has, and its `session_id` must equal `NIWA_RESUMED_FROM`.
-   A value that isn't a valid session id reads as unreadable. A missing file
-   here moves on to the next step.
+   `$NIWA_SESSION_STATE_DIR/<NIWA_RESUMED_FROM>.json`. A value that isn't a
+   session id, a lowercase UUID matching
+   `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`, reads
+   as unreadable, and no path is built from it. The file gets every check the
+   own-id read has, and its `session_id` must equal `NIWA_RESUMED_FROM`. A
+   file that is there but fails a check, or names another session, reads as
+   unreadable and the read stops: it doesn't go on to the next step. Only a
+   missing file here goes on to the next step.
 3. Its own id's file again, since resume may have moved the file between the
    two reads. A file still missing reads as missing.
 
@@ -1178,14 +1182,23 @@ unchanged, the prompted resume's own entry included, and nothing is left under
 the old id. The file moves first, before anything else is re-keyed, and a move
 that can't be made fails the resume closed. That happens when a file is
 already under the new id (the move never overwrites one), when the state lock
-isn't taken, or when the old file can't be read. resume then stops and
+isn't taken, when the old file can't be read, or when the old file can't be
+removed after the new one was written. The move writes the new file and then
+removes the old one; when that removal fails it removes the new file again,
+so the state is left under the recorded id alone. Should that removal fail
+too, the refusal says a copy is left under each id. A session record that
+can't be written under the new id after the move fails the resume the same
+way, and the state is moved back to the recorded id; when it can't be, the
+refusal says it is still under the new id. In each case resume stops and
 removes the job it just launched, puts back the session record it replaced,
-leaves the launch record and both state files as they were, and exits
-non-zero with a refusal that says so. When the job can't be stopped and
-removed, the refusal says it was left running and gives the `claude stop`
-and `claude rm` lines that finish the job. Either way the session can be
-resumed again under the recorded id. The hold moves after the file, and a
-hold that can't move only warns, since resume reads it under either id.
+leaves the launch record on the recorded id, and exits non-zero with a
+refusal that says so. Before the stop it checks that Claude Code lists the
+new id under the short id the capture returned, and stops nothing when it
+doesn't. When the job can't be stopped and removed, the refusal says it was
+left running and gives the `claude stop` and `claude rm` lines that finish
+the job. The session can then be resumed again under the recorded id. The
+hold moves after the session record, and a hold that can't move only warns,
+since resume reads it under either id.
 After a re-key nothing resolves the
 old id: the re-key rewrote the launch record and dropped the old session
 record, so a command naming it refuses with `unknown-target`. Reap and destroy

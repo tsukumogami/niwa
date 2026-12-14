@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -50,6 +51,50 @@ func TestMoveSessionStateCarriesEverything(t *testing.T) {
 			t.Errorf("%s is still there after the move: %v", name, err)
 		}
 	}
+}
+
+// A move whose old file can't be removed takes back the copy it wrote, so
+// the state stays under the old id alone; one whose copy can't be removed
+// either says both ids have one.
+func TestMoveSessionStateUndoesAFailedRemoval(t *testing.T) {
+	from := func(root string) string { return filepath.Join(SessionStateDir(root), stateSID+".json") }
+	to := func(root string) string { return filepath.Join(SessionStateDir(root), movedSID+".json") }
+	failing := func(t *testing.T, fail func(path string) bool) {
+		t.Helper()
+		prev := removeStateFile
+		removeStateFile = func(path string) error {
+			if fail(path) {
+				return errors.New("planted failure")
+			}
+			return os.Remove(path)
+		}
+		t.Cleanup(func() { removeStateFile = prev })
+	}
+
+	t.Run("copy removed", func(t *testing.T) {
+		root := t.TempDir()
+		before := seedState(t, root)
+		failing(t, func(p string) bool { return p == from(root) })
+		err := MoveSessionState(context.Background(), root, stateSID, movedSID, "t")
+		if err == nil {
+			t.Fatal("a move whose old file stayed succeeded")
+		}
+		if _, err := os.Lstat(to(root)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("the copy under the new id is still there: %v", err)
+		}
+		if st, err := ReadSessionState(root, stateSID); err != nil || len(st.Ledger) != len(before.Ledger) {
+			t.Errorf("the old state = %+v, %v; want it as it was", st, err)
+		}
+	})
+	t.Run("copy stays", func(t *testing.T) {
+		root := t.TempDir()
+		seedState(t, root)
+		failing(t, func(string) bool { return true })
+		err := MoveSessionState(context.Background(), root, stateSID, movedSID, "t")
+		if err == nil || !strings.Contains(err.Error(), "both ids have one") {
+			t.Fatalf("move = %v, want the error naming both copies", err)
+		}
+	})
 }
 
 func TestMoveSessionStateNothingToMove(t *testing.T) {

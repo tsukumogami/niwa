@@ -364,3 +364,114 @@ func TestDispatchDropsAnInheritedResumedFrom(t *testing.T) {
 		t.Errorf("an inherited %s survived the shaping: %q", config.ResumedFromEnv, proc)
 	}
 }
+
+// failResumedMappingWrite makes the mapping write after the capture fail.
+func failResumedMappingWrite(t *testing.T) {
+	t.Helper()
+	prev := writeResumedMappingFunc
+	writeResumedMappingFunc = func(string, workspace.SessionMapping) error { return errors.New("planted mapping failure") }
+	t.Cleanup(func() { writeResumedMappingFunc = prev })
+}
+
+// A mapping that can't be written under the new id after the state moved
+// fails the resume closed too: the job is stopped and removed, the state goes
+// back to the recorded id with the resume's entry, and the mapping, launch
+// record and hold stay on the recorded id.
+func TestResumeFailedMappingWriteMovesStateBack(t *testing.T) {
+	f := newLifecycleResumeFixture(t)
+	st, hold := seedSessionState(t, f.root, resumeTestSessionID)
+	f.writeTranscript(t, lifecycleNewID)
+	captureAs(t, lifecycleNewID)
+	jobs := installFakeResumedJobs(t, f, lifecycleNewID)
+	failResumedMappingWrite(t)
+
+	_, _, err := runResumeJSON(t, resumeTestInstance, retaskTestPrompt)
+	if err == nil {
+		t.Fatal("a resume whose mapping couldn't be written succeeded")
+	}
+	for _, want := range []string{"session mapping couldn't be written", "stopped and removed", "moved back to " + resumeTestSessionID} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("refusal %q lacks %q", err, want)
+		}
+	}
+	short := lifecycleNewID[:8]
+	if !slices.Equal(jobs.stopped, []string{short}) || !slices.Equal(jobs.removed, []string{short}) {
+		t.Errorf("stopped %q, removed %q; want %s each once", jobs.stopped, jobs.removed, short)
+	}
+	if rows, _ := listClaudeSessionsFunc(context.Background()); len(rows) != len(f.sessions) {
+		t.Errorf("the resumed job is still listed: %+v", rows)
+	}
+	back, ok := readStateFileAs(t, workspace.SessionStateDir(f.root), resumeTestSessionID)
+	if !ok || *back.Mode != *st.Mode || len(back.Ledger) != 1 || back.Ledger[0].Kind != workspace.LedgerKindResume {
+		t.Errorf("the recorded id's state = %+v (%v), want its mode and the resume entry back", back, ok)
+	}
+	if _, err := os.Lstat(filepath.Join(workspace.SessionStateDir(f.root), lifecycleNewID+".json")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a state file is left under the new id (%v)", err)
+	}
+	if _, err := workspace.ReadSessionMapping(f.root, resumeTestSessionID); err != nil {
+		t.Errorf("no mapping under the recorded id: %v", err)
+	}
+	if rec, err := workspace.ReadLaunchRecord(f.root, resumeTestDispatchID); err != nil || rec.SessionID != resumeTestSessionID {
+		t.Errorf("launch record session %q (%v), want %s", rec.SessionID, err, resumeTestSessionID)
+	}
+	if got, err := workspace.ReadHold(f.root, resumeTestSessionID); err != nil || got.Reason != hold.Reason {
+		t.Errorf("the hold under the recorded id = %+v, %v", got, err)
+	}
+}
+
+// A resume without a prompt writes no entry, and a state move that fails
+// still fails it closed, with the job withdrawn.
+func TestResumeWithoutPromptFailedMoveFailsClosed(t *testing.T) {
+	f := newLifecycleResumeFixture(t)
+	seedSessionState(t, f.root, resumeTestSessionID)
+	if _, err := workspace.UpdateSessionState(context.Background(), f.root, lifecycleNewID, "test", func(*workspace.SessionState) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	f.writeTranscript(t, lifecycleNewID)
+	captureAs(t, lifecycleNewID)
+	jobs := installFakeResumedJobs(t, f, lifecycleNewID)
+
+	_, _, err := runResumeJSON(t, resumeTestInstance)
+	if err == nil || !strings.Contains(err.Error(), "stopped and removed") {
+		t.Fatalf("resume = %v, want the refusal with the job withdrawn", err)
+	}
+	if len(jobs.removed) != 1 {
+		t.Errorf("removed %q, want the resumed job", jobs.removed)
+	}
+	if old, err := workspace.ReadSessionState(f.root, resumeTestSessionID); err != nil || len(old.Ledger) != 0 || old.Mode.Value != "auto" {
+		t.Errorf("the recorded id's state = %+v, %v; want it as it was", old, err)
+	}
+	if rec, err := workspace.ReadLaunchRecord(f.root, resumeTestDispatchID); err != nil || rec.SessionID != resumeTestSessionID {
+		t.Errorf("launch record session %q (%v), want %s", rec.SessionID, err, resumeTestSessionID)
+	}
+}
+
+// A job the listing shows under another short id than the capture's is
+// never stopped: the refusal says it was left running.
+func TestResumeWithdrawChecksTheShortID(t *testing.T) {
+	f := newLifecycleResumeFixture(t)
+	seedSessionState(t, f.root, resumeTestSessionID)
+	if _, err := workspace.UpdateSessionState(context.Background(), f.root, lifecycleNewID, "test", func(*workspace.SessionState) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	f.writeTranscript(t, lifecycleNewID)
+	captureAs(t, lifecycleNewID)
+	jobs := installFakeResumedJobs(t, f, lifecycleNewID)
+	prevLaunch := resumeLaunchFunc
+	resumeLaunchFunc = func(ctx context.Context, bin string, args []string, dir string, env []string) error {
+		if err := prevLaunch(ctx, bin, args, dir, env); err != nil {
+			return err
+		}
+		jobs.rows[len(jobs.rows)-1].ID = "zzzzzzzz"
+		return nil
+	}
+	t.Cleanup(func() { resumeLaunchFunc = prevLaunch })
+
+	_, _, err := runResumeJSON(t, resumeTestInstance, retaskTestPrompt)
+	if err == nil || !strings.Contains(err.Error(), "left running") || !strings.Contains(err.Error(), "another short id") {
+		t.Fatalf("resume = %v, want the refusal saying the job was left running", err)
+	}
+	if len(jobs.stopped) != 0 || len(jobs.removed) != 0 {
+		t.Errorf("stopped %q and removed %q under a short id that no longer matches", jobs.stopped, jobs.removed)
+	}
+}
