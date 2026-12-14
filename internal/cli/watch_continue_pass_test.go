@@ -471,7 +471,7 @@ func TestPruneStagedRecords_OnReapAfterContinuation(t *testing.T) {
 
 	var buf bytes.Buffer
 	requested := map[string]bool{watch.HandledIdentity("acme", "widget", 7): true}
-	pruneStagedRecords(t.Context(), &buf, f.root, f.client, requested)
+	pruneStagedRecords(t.Context(), &buf, f.root, f.client, requested, nil)
 
 	want := watchCharSessionID + " " + watchContinueReapKey + " " + f.inst
 	if runs := onReapRuns(t, logPath); len(runs) != 1 || runs[0] != want {

@@ -53,6 +53,9 @@ const (
 	// KindWatchScheduleStatus is the result of niwa watch schedule status.
 	KindWatchScheduleStatus = "niwa.watch.schedule.status/v1"
 
+	// KindWatchStaged is the result of niwa watch staged.
+	KindWatchStaged = "niwa.watch.staged/v1"
+
 	// KindVerdicts is the removal rule's verdict on each unit, printed by
 	// niwa reap --verdict-only --json.
 	KindVerdicts = "niwa.verdicts/v1"
@@ -84,6 +87,7 @@ func Kinds() []string {
 		KindWatchScheduleStatus,
 		KindVerdicts,
 		KindRetire,
+		KindWatchStaged,
 	}
 }
 
@@ -234,6 +238,24 @@ type WatchScheduleStatus struct {
 	Schedules  []WatchSchedule           `json:"schedules"`
 	Orphans    []WatchScheduleOrphan     `json:"orphans"`
 	Unreadable []WatchScheduleUnreadable `json:"unreadable"`
+	// Pause is the workspace's pause, read from its pause file with no
+	// network call; left out when the workspace isn't paused or status runs
+	// outside a workspace.
+	Pause *WatchPause `json:"pause,omitempty"`
+	// LastPass is the workspace's last pass, read from its outcome record,
+	// whether or not a schedule is installed, so a pass run by hand reads
+	// back too; left out outside a workspace and before the first pass.
+	LastPass *WatchPass `json:"last_pass,omitempty"`
+}
+
+// WatchPause is a paused workspace: since when, and how many requests the
+// paused passes would have staged or continued. Error is set, and Since and
+// Waiting left out, when the pause file is there but can't be read.
+type WatchPause struct {
+	Paused  bool   `json:"paused"`
+	Since   string `json:"since,omitempty"`
+	Waiting int    `json:"waiting"`
+	Error   string `json:"error,omitempty"`
 }
 
 // WatchSchedule is one installed schedule: what its install record says,
@@ -269,8 +291,11 @@ type WatchPass struct {
 	FailingSince        string `json:"failing_since,omitempty"`
 	Staged              int    `json:"staged"`
 	Deferred            int    `json:"deferred"`
-	WaitingSince        string `json:"waiting_since,omitempty"`
-	Scheduled           bool   `json:"scheduled"`
+	// HeldByLimit is how many new requests the daily staging limit held;
+	// left out when zero.
+	HeldByLimit  int    `json:"held_by_limit,omitempty"`
+	WaitingSince string `json:"waiting_since,omitempty"`
+	Scheduled    bool   `json:"scheduled"`
 }
 
 // WatchScheduleOrphan is a niwa-named unit with no install record.
@@ -284,6 +309,26 @@ type WatchScheduleOrphan struct {
 type WatchScheduleUnreadable struct {
 	Key   string `json:"key"`
 	Error string `json:"error"`
+}
+
+// WatchStaged is the niwa.watch.staged/v1 document: the workspace's staged
+// reviews in priority order. Sessions is present, empty when nothing is
+// staged.
+type WatchStaged struct {
+	Schema   string               `json:"schema"`
+	Sessions []WatchStagedSession `json:"sessions"`
+}
+
+// WatchStagedSession is one staged review: the six columns the text form
+// prints, field for field. Request, Handle and Reason are display text that
+// passed the pass's sanitizer; a reader must not treat them as trusted.
+type WatchStagedSession struct {
+	Source  string `json:"source"`
+	Request string `json:"request"`
+	Handle  string `json:"handle"`
+	State   string `json:"state"`
+	Reason  string `json:"reason"`
+	Open    string `json:"open"`
 }
 
 // Encode writes doc as one JSON object followed by one newline. HTML escaping
