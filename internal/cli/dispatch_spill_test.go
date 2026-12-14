@@ -297,8 +297,8 @@ func TestWatchTemplatesStayBelowTheSpillThreshold(t *testing.T) {
 	for name, prompt := range map[string]string{
 		"review": watch.BuildReviewPrompt(
 			github.PRRef{Owner: "tsukumogami", Repo: "niwa", Number: 999, URL: "https://github.com/tsukumogami/niwa/pull/999"},
-			watch.DefaultCloneRelDir, watch.DefaultDraftRelPath),
-		"resume": watch.BuildResumePrompt(watch.DefaultCloneRelDir, watch.DefaultDraftRelPath),
+			watch.DefaultCloneRelDir, watch.DefaultContextRelDir, watch.DefaultDraftRelPath),
+		"resume": watch.BuildResumePrompt(watch.DefaultCloneRelDir, watch.DefaultContextRelDir, watch.DefaultDraftRelPath),
 	} {
 		if len(prompt) > maxArgStringBytes {
 			t.Errorf("the %s template is %d bytes, over the %d-byte spill threshold; "+

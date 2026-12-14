@@ -547,6 +547,11 @@ host](#acting-on-an-armed-host)). A decision line holds:
   host.
 - `decision` and `reason`: what the pass decided and why, from the tables
   below.
+- `would`: on a `prompt-owned` or `prompt-owner-unreadable` line only,
+  `leave-alone`: the would-have action the decision settles on for a
+  session whose dialog has another owner (see [Prompts with
+  another owner](#prompts-with-another-owner)). Every other line carries
+  none, and a reader that doesn't know the field reads the line as before.
 - `attempts`: the session's attempt count after the decision.
 - `outcome`: on the line an act ends with, retask's outcome: `delivered`,
   the reason word of a refusal, `held-for-person` or retask's state word.
@@ -571,8 +576,9 @@ The decision words:
 | `would-act` | the observer would have got the session moving, on a host where acting is off |
 <!-- decision-table:end -->
 
-The table is checked in order and the first row that applies decides. The
-facts it reads come from the session-facts document `niwa sessions` prints,
+The table is checked in order and the first row that applies decides. Its
+first two rows are read before any fact: whether a PermissionRequest hook
+among the session's plugin directories owns the dialog. The facts it reads come from the session-facts document `niwa sessions` prints,
 read as of the pass's time: the session's mode, whether it holds a wait
 record, and when a person was last active in it. An unreadable fact names
 the first one that couldn't be read, in the order mode, wait record,
@@ -584,6 +590,8 @@ own state word instead of a word listed here.
 <!-- decision-reason-table:begin -->
 | Reason | Decision | Meaning |
 |--------|----------|---------|
+| `prompt-owned` | `leave` | the session stands on a permission prompt or question dialog, and a plugin directory it was dispatched with (`niwa dispatch --environment` `plugin_dirs`) installs a PermissionRequest hook, which owns the dialog and may be holding it open for a person elsewhere; the line carries `would: leave-alone`, and the observer never stops the session for it |
+| `prompt-owner-unreadable` | `cant-tell` | the session stands on a permission prompt or question dialog, and its launch record or a plugin directory it was dispatched with couldn't be read, so whether a PermissionRequest hook owns the dialog is unknown; the line carries `would: leave-alone`, and the session is left as it is |
 | `mode-unreadable` | `cant-tell` | the session's mode couldn't be read |
 | `hold-unreadable` | `cant-tell` | whether the session holds a wait record couldn't be read |
 | `attempts-unreadable` | `cant-tell` | the session's kept state (its dialog, first-seen time, attempt count and wakes) or the host's act history couldn't be read; the file is left as it is |
@@ -796,6 +804,47 @@ counted.
 The unstick state lives in `~/.niwa/observer/unstick/<session id>.json` and
 the host's act history in `host.json` beside it, both 0600 in a 0700
 directory.
+
+### Prompts with another owner
+
+A session dispatched with `niwa dispatch --environment` `plugin_dirs` loads
+each of those plugins, and a plugin that installs a PermissionRequest hook
+sees every permission request the session raises. With matcher `*` that
+includes the question and plan dialogs (`AskUserQuestion`, `ExitPlanMode`)
+as well as permission prompts. A tool that dispatches sessions this way may
+hold each request open until a person answers it somewhere else, so
+stopping the session would end a request a person is about to answer. The
+observer never acts on such a dialog.
+
+For a session on a permission prompt or a question dialog, the pass reads
+the plugin directories
+the session's launch record holds. In each one it reads
+`.claude-plugin/plugin.json`, `hooks/hooks.json` when it exists, and every
+hooks document the manifest's `hooks` field names (a path, a list of paths
+or an inline object). Any `PermissionRequest` entry, in any of them, makes
+the dialog owned. No plugin is recognised by its name. An owned dialog gets
+`leave` with `prompt-owned`; when the launch record is missing or fails its
+read, or a plugin directory, its manifest or a hooks document can't be
+read, parsed or found inside the plugin, or the manifest names more than 16
+hooks paths, the line is `cant-tell` with `prompt-owner-unreadable`. Both lines carry `would: leave-alone`, and the
+session is left exactly as it is. These rows come first in the table, so
+nothing else about the session is read, the workspace's answering commands
+aren't asked, and no attempt or act is counted.
+
+Detection reads only the plugin directories the launch record holds. It
+doesn't read PermissionRequest hooks from Claude Code settings files (user,
+project or local `settings.json`) or from plugins installed through a
+marketplace rather than passed with `--plugin-dir`; a hook installed in
+either of those places isn't seen, and the session is treated as having no
+other owner.
+
+The session line is unchanged: the session still reads `waiting on a
+permission prompt` or `waiting on a question dialog`, with the class table's
+would-have action, and a person waiting on it is flagged as before. An act
+queued before the hook could be read checks again as the last read before
+the stop, after the workspace answers are asked again, and is refused with
+the same word; a pending wake after a stop that already happened is still
+sent.
 
 ## Workspace answers
 

@@ -100,11 +100,14 @@ type watchContinuation struct {
 	pr          github.PRRef
 	// rec is the staged record as the sweep read it, until the marker write
 	// replaces it with what is on disk.
-	rec     watch.StagedRecord
-	inst    string // rec.InstancePath, cleaned
-	head    github.PullHead
-	sandbox bool
-	stderr  io.Writer
+	rec  watch.StagedRecord
+	inst string // rec.InstancePath, cleaned
+	head github.PullHead
+	// prContext is the PR's metadata and diff at head, fetched before the
+	// stop and written into the instance in preWake.
+	prContext watch.PRContext
+	sandbox   bool
+	stderr    io.Writer
 
 	ask       bool  // the write posture the gate resolved
 	marked    bool  // the pending marker is on disk
@@ -154,10 +157,18 @@ func continueReview(cmd *cobra.Command, root, _, token string, client *github.AP
 	if err != nil {
 		return err
 	}
+	// The PR's refreshed metadata and diff are read before anything is
+	// stopped, so a GitHub failure is a plain pass error that leaves the
+	// session running; they're written into the instance after the stop
+	// settles (preWake).
+	prContext, err := fetchPRContextFunc(ctx, client, pr, head.SHA)
+	if err != nil {
+		return err
+	}
 
 	wc := &watchContinuation{
 		root: root, token: token, pr: pr, rec: rec, inst: inst, head: head,
-		sandbox: plan.sandbox, stderr: cmd.ErrOrStderr(),
+		prContext: prContext, sandbox: plan.sandbox, stderr: cmd.ErrOrStderr(),
 	}
 	_, unset := loadDispatchEnvLists(root)
 	staged := rec
@@ -174,7 +185,7 @@ func continueReview(cmd *cobra.Command, root, _, token string, client *github.AP
 	}
 	res, err := retaskCore(ctx, v, retaskCaller{
 		Kind:       retaskCallerWatch,
-		Prompt:     watch.BuildResumePrompt(watch.DefaultCloneRelDir, watch.DefaultDraftRelPath),
+		Prompt:     watch.BuildResumePrompt(watch.DefaultCloneRelDir, watch.DefaultContextRelDir, watch.DefaultDraftRelPath),
 		Target:     wc.prName(),
 		PreStop:    wc.preStop,
 		PreWake:    wc.preWake,
@@ -339,6 +350,12 @@ func (wc *watchContinuation) preWake(ctx context.Context, snap workerSnapshot) e
 	}
 	if err := fetchPRHeadFunc(ctx, cloneURL, wc.head.SHA, filepath.Join(wc.inst, watch.DefaultCloneRelDir), wc.token); err != nil {
 		return fmt.Errorf("fetching PR head: %w", err)
+	}
+	// The refreshed context replaces pr-context/ the same way, without
+	// following anything the session left there; a failure is a plain
+	// error like the head fetch's.
+	if err := watch.WritePRContext(wc.inst, wc.prContext); err != nil {
+		return err
 	}
 
 	ask, post, err := runReviewWakeGate(wc.stderr, wc.inst, wc.rec, wc.sandbox, snap.Options, pre)

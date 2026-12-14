@@ -81,9 +81,11 @@ func fullReviewDoc(t *testing.T, inst string, sandbox, ask bool, skip string, ex
 	doc := map[string]any{}
 	if sandbox {
 		doc["sandbox"] = noEgressSandboxStanza()
+		perms := map[string]any{"deny": []any{WebFetchDenyRule}}
 		if ask {
-			doc["permissions"] = map[string]any{"defaultMode": "default"}
+			perms["defaultMode"] = "default"
 		}
+		doc["permissions"] = perms
 	}
 	var pre []any
 	for _, h := range requiredHooks(t, inst, sandbox, ask) {

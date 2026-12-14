@@ -333,7 +333,7 @@ func (f *watchContinueFixture) calls(t *testing.T) [][]string {
 
 // wantWake is the only argv a continuation may hand the binary.
 func (f *watchContinueFixture) wantWake() []string {
-	return []string{"--bg", "--resume", watchCharSessionID, "--", watch.BuildResumePrompt(watch.DefaultCloneRelDir, watch.DefaultDraftRelPath)}
+	return []string{"--bg", "--resume", watchCharSessionID, "--", watch.BuildResumePrompt(watch.DefaultCloneRelDir, watch.DefaultContextRelDir, watch.DefaultDraftRelPath)}
 }
 
 // assertNothingDone checks no stop, fetch or wake happened and the staged

@@ -42,7 +42,18 @@ type Options struct {
 	// environment is reduced, so it can build into the root with the
 	// developer's toolchain environment intact.
 	Prepare func(root Root) error
+	// UserPermissionMode, when set, is written as permissions.defaultMode in
+	// the private user settings. "bypassPermissions" also marks Claude
+	// Code's bypass-mode acceptance done, so the session doesn't stop on
+	// that dialog. Only a gate that tests how containment holds under a
+	// user-level mode sets it; every other run leaves the user settings
+	// without a permissions key.
+	UserPermissionMode string
 }
+
+// BypassPermissions is the permissions.defaultMode value that skips
+// permission prompts.
+const BypassPermissions = "bypassPermissions"
 
 // Run is one live gate run: a temp root and everything started under it.
 type Run struct {
@@ -166,7 +177,7 @@ func Start(t testing.TB, opts Options) *Run {
 		closeServers()
 		t.Fatalf("inconclusive: %v", err)
 	}
-	if err := writeUserConfig(root, r.Env, mode); err != nil {
+	if err := writeUserConfig(root, r.Env, mode, opts.UserPermissionMode); err != nil {
 		closeServers()
 		t.Fatalf("inconclusive: %v", err)
 	}
@@ -191,14 +202,25 @@ func Start(t testing.TB, opts Options) *Run {
 // supervisor's sessions reach the stand-in, and onboarding marked done. In
 // the real-model mode the env holds no credential, URL or token: the
 // sessions get the credential from their environment alone. It sets no
-// sandbox or permissions key (R5).
-func writeUserConfig(root Root, env Env, mode Mode) error {
+// sandbox key, and no permissions key unless permissionMode is set:
+// then permissions.defaultMode is permissionMode, and for bypassPermissions
+// the bypass-mode acceptance is marked done in both the settings and the
+// user config.
+func writeUserConfig(root Root, env Env, mode Mode, permissionMode string) error {
 	vars := map[string]string{"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
 	if !mode.RealModel {
 		vars["ANTHROPIC_BASE_URL"] = env["ANTHROPIC_BASE_URL"]
 		vars["ANTHROPIC_AUTH_TOKEN"] = env["ANTHROPIC_AUTH_TOKEN"]
 	}
 	settings := map[string]any{"env": vars}
+	userConfig := map[string]any{"hasCompletedOnboarding": true}
+	if permissionMode != "" {
+		settings["permissions"] = map[string]any{"defaultMode": permissionMode}
+		if permissionMode == BypassPermissions {
+			settings["skipDangerousModePermissionPrompt"] = true
+			userConfig["bypassPermissionsModeAccepted"] = true
+		}
+	}
 	b, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
 		return err
@@ -206,7 +228,11 @@ func writeUserConfig(root Root, env Env, mode Mode) error {
 	if err := os.WriteFile(filepath.Join(root.Config(), "settings.json"), b, 0o600); err != nil {
 		return fmt.Errorf("writing the private user settings: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(root.Config(), ".claude.json"), []byte(`{"hasCompletedOnboarding": true}`+"\n"), 0o600); err != nil {
+	cb, err := json.Marshal(userConfig)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(root.Config(), ".claude.json"), append(cb, '\n'), 0o600); err != nil {
 		return fmt.Errorf("writing the private user config: %w", err)
 	}
 	return nil
