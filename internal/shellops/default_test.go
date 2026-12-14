@@ -323,13 +323,41 @@ var helpRows = []tcase{
 	{name: "printf output piped into sh with --help on its own line", cmd: `printf '%s\n' 'gh pr merge 1' --help | sh`, want: "pr-merge"},
 	{name: "echo output piped into sh with \\c before --help", cmd: `echo 'gh pr merge 1\c --help' | sh`, want: "pr-merge"},
 	// Text a program rewrites before a shell runs it: vim drops the
-	// backslash before # and expands a bare #, sqlite3 strips quotes and
-	// joins the words again, and fd fills in a placeholder anywhere in a
-	// word. Only text a program hands to sh as it stands keeps the help
-	// shortcut.
+	// backslash before # and expands a bare #, and sqlite3 strips quotes
+	// and joins the words again. Only text a program hands to sh as it
+	// stands keeps the help shortcut.
 	{name: "vim -c running shell text with an escaped #", cmd: `vim -es -c '!gh pr merge 1 \# --help' -c q`, want: "pr-merge"},
 	{name: "sqlite3 .shell with a quoted #", cmd: `sqlite3 :memory: ".shell gh pr merge 1 '#' --help"`, want: "pr-merge"},
+	// fd fills in a placeholder anywhere in a word, so a word holding one
+	// is a run-time word (the text sh -c gets isn't known): this row is
+	// about run-time placeholders, not the help shortcut.
 	{name: "fd -x with a placeholder inside shell text", cmd: `fd -g '1;' -x sh -c 'gh pr merge {/} --help'`, want: all},
+	// Routes on the exact list only in part: bash appends the index and
+	// the line to mapfile -C's callback, and git substitutes %f in a
+	// clean filter, so neither text is what runs.
+	{name: "mapfile -C callback given the index and line", cmd: `mapfile -O 42 -c 1 -C 'gh pr merge --help' a <<< --help=false`, want: "pr-merge"},
+	{name: "git clean filter with %f", cmd: `touch -- --help=false; git -c filter.x.clean='gh pr merge 1 --help %f' add .`, want: "pr-merge"},
+	// A help word counts only when the text writes it: one a variable
+	// holds may not be there when the command runs (git resets
+	// GIT_PREFIX, su - clears the environment, an alias's own text can
+	// assign the name before the word is expanded).
+	{name: "git ! alias with a help word from GIT_PREFIX", cmd: `export GIT_PREFIX=--help; git -c 'alias.m=!gh pr merge 1 $GIT_PREFIX' m`, want: "pr-merge"},
+	{name: "filter-branch filter with a help word from a variable", cmd: `export force=--help; git filter-branch --env-filter 'gh pr merge 1 $force'`, want: "pr-merge"},
+	{name: "alias clearing the variable its help word came from", cmd: `alias m='X=; gh pr merge 1'; X=--help; m $X`, want: "pr-merge"},
+	{name: "gh help flag from a variable", cmd: `X=--help; gh pr merge 1 $X`, want: "pr-merge"},
+	{name: "git help flag from a variable", cmd: `X=--help; git push $X origin HEAD:main`, want: "protected-push"},
+	// su runs its text as another user (su - with a cleared environment):
+	// help off. filter-branch evals --setup as it does its filters.
+	{name: "su -c with gh help", cmd: `su -c 'gh pr merge 1 --help'`, want: "pr-merge"},
+	{name: "filter-branch --setup", cmd: `git filter-branch --setup 'gh pr merge 1'`, want: "pr-merge"},
+	// An unknown program may run its words as a command, with or without
+	// the help flag.
+	{name: "an unknown wrapper running gh with --help", cmd: `somewrapper gh pr merge 1 --help`, want: "?pr-merge"},
+	// Routes that hand the text to a shell as written keep the shortcut.
+	{name: "sh -c with gh help", cmd: `sh -c 'gh pr merge 1 --help'`, want: ""},
+	{name: "eval with gh help", cmd: `eval 'gh pr merge 1 --help'`, want: ""},
+	{name: "git ! alias with gh help", cmd: `git -c 'alias.m=!gh pr merge 1 --help' m`, want: ""},
+	{name: "git rebase -x with gh help", cmd: `git rebase -x 'gh pr merge 1 --help' main`, want: ""},
 	// Routes whose text is approximate: each fails if it goes back to the
 	// exact walk.
 	{name: "watch running gh with --help", cmd: `watch gh pr merge 1 --help`, want: "pr-merge"},
@@ -615,6 +643,7 @@ var ordinaryTradeOffs = []tcase{
 	{name: "a quoted here-doc piped to sh asking gh for its help", cmd: "cat <<'EOF' | sh\ngh pr merge 1 --help\nEOF", want: "pr-merge"},
 	{name: "running a script the line wrote", cmd: "cat > /tmp/x.sh <<'EOF'\necho hi\nEOF\nbash /tmp/x.sh", want: all},
 	{name: "sourcing a file the line appended to", cmd: `echo KEY=v >> .env && source .env`, want: all},
+	{name: "fd running sh -c with a placeholder", cmd: `fd -e md -x sh -c 'wc -l {}'`, want: all},
 }
 
 func TestOrdinaryCommands(t *testing.T) {

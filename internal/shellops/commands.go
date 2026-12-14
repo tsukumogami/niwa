@@ -878,6 +878,11 @@ func (c *classifier) joinShell(text string, argv []arg) (out string, at []int, o
 	for _, a := range argv {
 		b.WriteByte(' ')
 		switch {
+		case a.literal && !helpFromText(a):
+			// A help word a variable held: written as text it would
+			// count as written (see helpFromText), so it goes out as a
+			// run-time word.
+			write()
 		case a.literal:
 			b.WriteString(quoteWord(a.val))
 		case a.glob && plainGlob(a.val):
@@ -1108,10 +1113,13 @@ func quoteWord(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// fdPlaceholder reports a word holding one of fd's -x/-X placeholders
-// ({}, {/}, {//}, {.}, {/.}) anywhere in it.
+// fdPlaceholders are fd's -x/-X placeholders.
+var fdPlaceholders = []string{"{}", "{/}", "{//}", "{.}", "{/.}"}
+
+// fdPlaceholder reports a word holding one of fdPlaceholders anywhere in
+// it.
 func fdPlaceholder(s string) bool {
-	for _, p := range []string{"{}", "{/}", "{//}", "{.}", "{/.}"} {
+	for _, p := range fdPlaceholders {
 		if strings.Contains(s, p) {
 			return true
 		}
@@ -1581,7 +1589,9 @@ func (c *classifier) mapfileCallback(rest []arg, sc *scope, depth int) {
 			}
 			if v[k] == 'C' {
 				// The callback runs in this shell, as mapfile reads.
-				c.textArg(val, true, c.copy(sc), depth, ViaExecSlot) // run as written, as eval does
+				// Not exact: bash appends the index and the line to
+				// the callback's text.
+				c.textArg(val, false, c.copy(sc), depth, ViaExecSlot)
 			}
 			break
 		}
@@ -2678,15 +2688,24 @@ func (c *classifier) shellTextWrapper(base string, rest []arg, argvW []string, s
 			// -c alone or in a cluster (script -qc, su -lc).
 			isC := a.val == "-c" || a.val == "--command" ||
 				a.literal && len(a.val) > 2 && a.val[0] == '-' && a.val[1] != '-' && strings.HasSuffix(a.val, "c")
-			// script and su hand -c text to the shell as written.
-			if isC && i+1 < len(rest) {
-				c.exactShellTextArg(rest[i+1], sc, depth, ViaShellText)
-				return
+			// script hands -c text to sh as written, in the same
+			// environment. su runs it as another user, su - with a
+			// cleared environment: help off.
+			text := arg{}
+			switch {
+			case isC && i+1 < len(rest):
+				text = rest[i+1]
+			case strings.HasPrefix(a.val, "--command="):
+				text = arg{val: strings.TrimPrefix(a.val, "--command="), literal: a.literal}
+			default:
+				continue
 			}
-			if strings.HasPrefix(a.val, "--command=") {
-				c.exactShellTextArg(arg{val: strings.TrimPrefix(a.val, "--command="), literal: a.literal}, sc, depth, ViaShellText)
-				return
+			if base == "script" {
+				c.exactShellTextArg(text, sc, depth, ViaShellText)
+			} else {
+				c.shellTextArg(text, sc, depth, ViaShellText)
 			}
+			return
 		}
 		if base == "script" && len(rest) >= 2 && !strings.HasPrefix(rest[len(rest)-2].val, "-") {
 			// BSD script: script [-q] file command...
@@ -3412,6 +3431,9 @@ func (c *classifier) catchAll(argv []arg, argvW []string, sc *scope, via string)
 // found, resolved or could-be.
 func (c *classifier) probe(argv []arg, sc *scope) []Kind {
 	sub := run(c.opts, c, func(sub *classifier) {
+		// An unknown program may run its words with the help flag
+		// dropped or moved: help off.
+		sub.noHelp = true
 		sub.dispatch(argv, nil, sub.copy(sc), MaxDepth, "", nil)
 	})
 	c.absorb(sub)

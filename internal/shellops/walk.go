@@ -601,7 +601,9 @@ func (c *classifier) classifyExact(text string, d dialect, sc *scope, depth int,
 	c.walkText(text, d, sc, depth, via)
 }
 
-// walkText parses text in the given dialect and walks every reading.
+// walkText parses text in the given dialect and walks every reading. It
+// leaves noHelp as it finds it: callers use classifyText or
+// classifyExact, never walkText.
 func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via string) {
 	if c.tripped || !c.step() {
 		return
@@ -1744,9 +1746,12 @@ func (c *classifier) execVar(name, v string, info wordInfo, sc *scope, depth int
 				v = strings.TrimPrefix(strings.TrimLeft(v, "|"), "-")
 			}
 			// The program that runs the value is a new process. git
-			// hands a GIT_* command to sh as written; any other program
-			// may rewrite it.
-			if strings.HasPrefix(name, "GIT_") {
+			// hands GIT_PAGER and GIT_SSH_COMMAND to sh as written; the
+			// others (GIT_EDITOR, GIT_SEQUENCE_EDITOR, GIT_EXTERNAL_DIFF,
+			// GIT_ASKPASS, GIT_SSH, which git runs as a program) get
+			// arguments added, and any other program may rewrite its
+			// value: help off.
+			if name == "GIT_PAGER" || name == "GIT_SSH_COMMAND" {
 				c.classifyExact(v, dialectBash, c.child(sc), depth+1, ViaExecSlot)
 			} else {
 				c.classifyText(v, dialectBash, c.child(sc), depth+1, ViaExecSlot)

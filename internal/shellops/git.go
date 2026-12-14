@@ -202,7 +202,9 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 	sub := rest[i]
 	args := rest[i+1:]
 	dsc := inv.dir
-	if !sub.literal || sub.glob {
+	if !sub.literal || sub.glob || !helpFromText(sub) {
+		// A help subcommand taken from a variable may not be there
+		// when git runs (see helpFromText).
 		c.unresolved(ReasonNonLiteralWord, gitKinds, argvW, dsc, via)
 		return
 	}
@@ -238,9 +240,11 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 	if !c.noHelp && gitHelp(args) {
 		return
 	}
-	// git hands the text of rebase -x, filter-branch's filters, difftool
-	// and mergetool -x, fetch's --upload-pack and grep -O to sh as it
-	// stands: exact (exactShellTextArg).
+	// Of the text git runs from its options, only rebase -x is handed to
+	// sh as it stands (exactShellTextArg). filter-branch evals its filters
+	// in its own shell's environment, difftool and mergetool -x get the
+	// file names, fetch's --upload-pack gets the repository and grep -O
+	// the matches: those walk with help off (shellTextArg).
 	switch name {
 	case "push":
 		c.gitPush(args, &inv, argvW, dsc, via)
@@ -273,8 +277,9 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 	case "filter-branch":
 		for j := 0; j < len(args); j++ {
 			v := args[j].val
-			if strings.HasPrefix(v, "--") && strings.HasSuffix(v, "-filter") && j+1 < len(args) {
-				c.exactShellTextArg(args[j+1], dsc, depth, ViaExecSlot)
+			// --setup is eval'd before the filters, as they are.
+			if (v == "--setup" || strings.HasPrefix(v, "--") && strings.HasSuffix(v, "-filter")) && j+1 < len(args) {
+				c.shellTextArg(args[j+1], dsc, depth, ViaExecSlot)
 				j++
 			}
 		}
@@ -282,10 +287,10 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 		for j := 0; j < len(args); j++ {
 			v := args[j].val
 			if (v == "-x" || v == "--extcmd") && j+1 < len(args) {
-				c.exactShellTextArg(args[j+1], dsc, depth, ViaExecSlot)
+				c.shellTextArg(args[j+1], dsc, depth, ViaExecSlot)
 				j++
 			} else if strings.HasPrefix(v, "--extcmd=") {
-				c.exactShellTextArg(arg{val: strings.TrimPrefix(v, "--extcmd="), literal: args[j].literal}, dsc, depth, ViaExecSlot)
+				c.shellTextArg(arg{val: strings.TrimPrefix(v, "--extcmd="), literal: args[j].literal}, dsc, depth, ViaExecSlot)
 			}
 		}
 	case "config":
@@ -299,23 +304,23 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 			v, lit := args[j].val, args[j].literal
 			switch {
 			case (v == "--upload-pack" || v == "--exec" || (shortU && v == "-u")) && j+1 < len(args):
-				c.exactShellTextArg(args[j+1], dsc, depth, ViaExecSlot)
+				c.shellTextArg(args[j+1], dsc, depth, ViaExecSlot)
 				j++
 			case strings.HasPrefix(v, "--upload-pack=") || strings.HasPrefix(v, "--exec="):
 				_, cmd, _ := strings.Cut(v, "=")
-				c.exactShellTextArg(arg{val: cmd, literal: lit}, dsc, depth, ViaExecSlot)
+				c.shellTextArg(arg{val: cmd, literal: lit}, dsc, depth, ViaExecSlot)
 			case shortU && strings.HasPrefix(v, "-u") && len(v) > 2:
-				c.exactShellTextArg(arg{val: v[2:], literal: lit}, dsc, depth, ViaExecSlot)
+				c.shellTextArg(arg{val: v[2:], literal: lit}, dsc, depth, ViaExecSlot)
 			}
 		}
 	case "grep":
 		// -O and --open-files-in-pager take the pager only attached.
 		for _, a := range args {
 			if strings.HasPrefix(a.val, "-O") && len(a.val) > 2 {
-				c.exactShellTextArg(arg{val: a.val[2:], literal: a.literal}, dsc, depth, ViaExecSlot)
+				c.shellTextArg(arg{val: a.val[2:], literal: a.literal}, dsc, depth, ViaExecSlot)
 			} else if strings.HasPrefix(a.val, "--open-files-in-pager=") {
 				_, cmd, _ := strings.Cut(a.val, "=")
-				c.exactShellTextArg(arg{val: cmd, literal: a.literal}, dsc, depth, ViaExecSlot)
+				c.shellTextArg(arg{val: cmd, literal: a.literal}, dsc, depth, ViaExecSlot)
 			}
 		}
 	}
@@ -395,8 +400,21 @@ func (c *classifier) gitConfig(inv *gitInvocation, key string, val arg, depth in
 			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, inv.dir, ViaExecSlot)
 			return
 		}
-		c.classifyExact(val.val, dialectBash, c.child(inv.dir), depth+1, ViaExecSlot) // git runs it with sh as written
+		if gitExactKey(k) {
+			c.classifyExact(val.val, dialectBash, c.child(inv.dir), depth+1, ViaExecSlot)
+		} else {
+			c.classifyText(val.val, dialectBash, c.child(inv.dir), depth+1, ViaExecSlot)
+		}
 	}
+}
+
+// gitExactKey reports the command keys git hands to sh as written:
+// core.pager and core.sshCommand. Every other command key gets text git
+// adds to or substitutes into (filter.*.clean %f, merge.*.driver %O %A %B,
+// a hook's arguments), so it walks with help off.
+func gitExactKey(k string) bool {
+	k = strings.ToLower(k)
+	return k == "core.pager" || k == "core.sshcommand"
 }
 
 // gitHelp reports a built-in subcommand asked for its help, which prints
@@ -411,7 +429,20 @@ func gitHelp(args []arg) bool {
 		return false
 	}
 	first := args[0]
-	return first.literal && (first.val == "--help" || len(args) == 1 && first.val == "-h")
+	return first.literal && helpFromText(first) && (first.val == "--help" || len(args) == 1 && first.val == "-h")
+}
+
+// helpFromText reports a word that isn't a help word taken from a
+// variable. A help word counts only when the text writes it: a value a
+// variable held may not be there when the command runs (git resets
+// GIT_PREFIX, su - clears the environment, an alias's own text can assign
+// the name before the word is expanded).
+func helpFromText(a arg) bool {
+	if a.via != ViaAssignment {
+		return true
+	}
+	v := a.val
+	return !(v == "help" || v == "-h" || v == "--help" || strings.HasPrefix(v, "-h=") || strings.HasPrefix(v, "--help="))
 }
 
 // gitIncludeKey reports include.path and includeIf.<condition>.path, which
@@ -463,8 +494,10 @@ func (c *classifier) gitConfigCommand(args []arg, argvW []string, sc *scope, dep
 		} else {
 			c.classifyText("git "+val.val, dialectBash, c.child(sc), depth+1, ViaExecSlot)
 		}
-	case gitCommandKey(key):
+	case gitCommandKey(key) && gitExactKey(key):
 		c.exactShellTextArg(val, sc, depth, ViaExecSlot)
+	case gitCommandKey(key):
+		c.shellTextArg(val, sc, depth, ViaExecSlot)
 	case gitIncludeKey(key):
 		// Every later git reads a file the walker can't.
 		c.unresolved(ReasonGitConfig, c.catalog(), argvW, sc, ViaExecSlot)

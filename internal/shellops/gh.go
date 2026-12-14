@@ -247,9 +247,11 @@ func (c *classifier) gh(rest []arg, argvW []string, sc *scope, depth int, via st
 	if !ok {
 		c.unresolved(ReasonLimit, ghKinds, argvW, sc, via)
 	}
+	// A help word counts only when the text writes it (helpFromText):
+	// one a variable held may not be there when gh runs.
 	allLiteral := true
 	for _, a := range rest {
-		if !a.literal {
+		if !a.literal || !helpFromText(a) {
 			allLiteral = false
 			break
 		}
@@ -271,7 +273,9 @@ func (c *classifier) ghReading(r ghReading, argvW []string, sc *scope, depth int
 		return
 	}
 	g := r.pos[0]
-	if !g.literal || g.glob {
+	if !g.literal || g.glob || !helpFromText(g) {
+		// gh help taken from a variable may not be there when gh runs
+		// (see helpFromText).
 		unres(ReasonNonLiteralWord, ghKinds...)
 		return
 	}
