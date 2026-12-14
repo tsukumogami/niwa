@@ -341,7 +341,7 @@ func (d *discarder) removeSession(rec watch.StagedRecord) string {
 	if err == nil {
 		return ""
 	}
-	d.leftStopped = append(d.leftStopped, rec.ShortID+" ("+safeText(watch.RequestIdentity(rec))+")")
+	d.leftStopped = append(d.leftStopped, safeText(rec.ShortID)+" ("+safeText(watch.RequestIdentity(rec))+")")
 	var ve *removal.VetError
 	if !errors.As(err, &ve) {
 		return "claude rm refused it: " + removal.ScrubEvidence(firstLine(out, err), 400)
@@ -369,7 +369,7 @@ func (d *discarder) report(source string) {
 	if len(d.writable) > 0 {
 		paths := make([]string, len(d.writable))
 		for i, p := range d.writable {
-			paths[i] = removal.StripControls(removal.StripBidi(p))
+			paths[i] = removal.ShellWord(removal.StripControls(removal.StripBidi(p)))
 		}
 		fmt.Fprintf(d.out, "niwa watch: niwa removes a Claude Code job directory only when neither it nor the jobs root is writable by group or others, "+
 			"and a Claude Code daemon running under umask 0002 creates them that way. "+

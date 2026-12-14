@@ -193,7 +193,20 @@ func VetWritablePath(err error) string {
 func writableRemedy(p string) string {
 	return "niwa removes a Claude Code job directory only when neither it nor the jobs root is writable by group or others, " +
 		"and a Claude Code daemon running under umask 0002 creates them that way. " +
-		"If nobody else has written to it, remove that write with chmod go-w " + p + " (not recursive) and run this again."
+		"If nobody else has written to it, remove that write with chmod go-w " + ShellWord(p) + " (not recursive) and run this again."
+}
+
+// ShellWord is p as one word a POSIX shell reads back as p: unchanged when
+// it holds only characters no shell treats specially, single-quoted
+// otherwise, so a printed chmod line pasted into a shell names exactly the
+// refused directory.
+func ShellWord(p string) string {
+	if p != "" && strings.IndexFunc(p, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-+:@,", r))
+	}) < 0 {
+		return p
+	}
+	return "'" + strings.ReplaceAll(p, "'", `'\''`) + "'"
 }
 
 // linkPlace is where a symbolic link the vet refused sat.

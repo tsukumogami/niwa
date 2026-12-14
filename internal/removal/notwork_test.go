@@ -66,6 +66,20 @@ func TestEvaluateNotWorkJudgesOtherRepositoriesAsBefore(t *testing.T) {
 	}
 }
 
+// TestEvaluateNotWorkMatchesOnlyTheInstancesTopLevel: a repository whose
+// label only ends in the name, deeper in the instance, is judged as before.
+func TestEvaluateNotWorkMatchesOnlyTheInstancesTopLevel(t *testing.T) {
+	f := checkedOut(t)
+	prClone(t, f, filepath.Join("sub", "pr-clone"))
+
+	p := f.policy(t)
+	p.NotWork = []string{"pr-clone"}
+	v := Evaluate(context.Background(), f.unit(), p)
+	if v.Kind != Keep || !keptNaming(v, "sub/pr-clone") {
+		t.Fatalf("verdict %s %+v; want a keep naming sub/pr-clone", v.Kind, v.Checks)
+	}
+}
+
 // TestEvaluateNotWorkStillKeepsACloneTheConfigurationCheckKeeps: the
 // configuration check runs on a NotWork repository, and its keep stands.
 func TestEvaluateNotWorkStillKeepsACloneTheConfigurationCheckKeeps(t *testing.T) {

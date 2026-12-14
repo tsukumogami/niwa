@@ -1036,3 +1036,16 @@ func TestNewScratchMakesThePrivateClaudeDirectory(t *testing.T) {
 		t.Fatalf("the claude directory is %v", info.Mode())
 	}
 }
+
+func TestShellWordQuotesOnlyWhatAShellWouldSplit(t *testing.T) {
+	for in, want := range map[string]string{
+		"/home/me/.claude/jobs/abc-1":  "/home/me/.claude/jobs/abc-1",
+		"/home/my user/.claude/jobs/x": "'/home/my user/.claude/jobs/x'",
+		"/tmp/it's/$HOME":              `'/tmp/it'\''s/$HOME'`,
+		"":                             "''",
+	} {
+		if got := ShellWord(in); got != want {
+			t.Errorf("ShellWord(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
