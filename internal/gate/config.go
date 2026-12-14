@@ -414,8 +414,9 @@ func (d *layerDecl) applyBase(p *Policy) {
 }
 
 // applyOverlay narrows p by an overlay table: an operation takes the overlay
-// value only when Narrows permits it, and every list gains the overlay's
-// entries.
+// value only when Narrows permits it, and every list that only gates more
+// gains the overlay's entries. The tools read list is the exception: it is
+// dropped with a warning, since a read entry lets a call through.
 func (d *layerDecl) applyOverlay(p *Policy, v *validator) {
 	for _, k := range shellops.Catalog {
 		dec, ok := d.ops[k]
@@ -451,8 +452,13 @@ func (d *layerDecl) applyOverlay(p *Policy, v *validator) {
 	if d.forge != nil {
 		p.Tools.ForgeServers = appendUnique(p.Tools.ForgeServers, *d.forge...)
 	}
-	if d.read != nil {
-		p.Tools.Read = appendTools(p.Tools.Read, *d.read)
+	// A read entry resolves a forge tool call as read-only, which lets
+	// through a call the gate would otherwise treat as unresolved. That
+	// widens, so an overlay's read list is dropped, never merged.
+	if d.read != nil && len(*d.read) > 0 {
+		v.warnings = append(v.warnings, fmt.Sprintf(
+			"%s.tools] read would widen (a read entry lets an unresolved tool call through) and is dropped; the overlay can only narrow, so the lower layer's list stands",
+			d.prefix))
 	}
 	for _, k := range shellops.Catalog {
 		if l, ok := d.tools[k]; ok {

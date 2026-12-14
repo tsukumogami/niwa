@@ -479,7 +479,12 @@ func TestValidateConfig_Overlay(t *testing.T) {
 			t.Errorf("no widening warning for %s in %v", key, w)
 		}
 	}
-	if len(w) != 4 {
+	// An overlay read entry would let an unresolved tool call through, so
+	// it is dropped with a warning and the lower layer's list stands.
+	if !hasWarning(w, "overlay [gate.tools] read would widen") {
+		t.Errorf("no widening warning for tools read in %v", w)
+	}
+	if len(w) != 5 {
 		t.Errorf("warnings = %v", w)
 	}
 	if got := ruleTexts(p.Commands.Deny); len(got) != 8 || got[7] != "gh secret" {
@@ -494,7 +499,7 @@ func TestValidateConfig_Overlay(t *testing.T) {
 	if len(p.ReleaseWorkflows) != 6 || !reflect.DeepEqual(p.ProtectedBranches, []string{"main"}) {
 		t.Errorf("workflows %v branches %v", p.ReleaseWorkflows, p.ProtectedBranches)
 	}
-	if len(p.Tools.Read) != 4 || len(p.Tools.Operations[shellops.PRMerge]) != 2 {
+	if !reflect.DeepEqual(p.Tools.Read, Floor().Tools.Read) || len(p.Tools.Operations[shellops.PRMerge]) != 2 {
 		t.Errorf("tools = %+v", p.Tools)
 	}
 	// An overlay over no base table narrows the floor.
