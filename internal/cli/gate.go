@@ -112,8 +112,10 @@ payload's permission mode, and the one recorded at launch, prompt.
 
 The payload's keys are read exactly: a duplicate key, a key matching a field
 the gate reads only when case is ignored, a Bash or Monitor command that
-isn't a string, or an edit tool's path that is missing or not a string make
-the payload one it can't read.
+isn't a string, or an edit tool's path that is missing, empty or not a string
+make the payload one it can't read. A NotebookEdit call's path is
+notebook_path; a Write, Edit or MultiEdit call's is file_path. The other key,
+present with a different value, makes the payload unreadable too.
 
 When niwa can't decide (a payload it can't read, a [gate] policy that can't
 load for a call that could be gated, a binding the call needed that failed,
@@ -324,9 +326,9 @@ var (
 // tool_input that isn't an object is unreadable. So is one the gate can't
 // read exactly: a duplicate key, at the top level or in tool_input, or a key
 // that differs from a field the gate reads only by case (encoding/json would
-// let either override the field); and a command tool's command, or an edit
-// tool's path, that is missing, null or not a string. Other unknown keys are
-// allowed, since Claude Code adds fields.
+// let either override the field); a command tool's command that is missing,
+// null or not a string; and an edit tool's path that gateEditPath can't read.
+// Other unknown keys are allowed, since Claude Code adds fields.
 func readGatePayload(r io.Reader) (gatePayload, map[string]any, bool) {
 	raw, err := io.ReadAll(io.LimitReader(r, gatePayloadCap+1))
 	if err != nil || int64(len(raw)) > gatePayloadCap {
@@ -373,24 +375,33 @@ func readGatePayload(r io.Reader) (gatePayload, map[string]any, bool) {
 			return gatePayload{}, nil, false
 		}
 	case gateEditTools[p.ToolName]:
-		// The route reads file_path, then notebook_path when that's empty:
-		// each one present must be a string, and one must be.
-		found := false
-		for _, k := range gateEditFields {
-			v, present := input[k]
-			if !present {
-				continue
-			}
-			if _, ok := v.(string); !ok {
-				return gatePayload{}, nil, false
-			}
-			found = true
-		}
-		if !found {
+		if _, ok := gateEditPath(p.ToolName, input); !ok {
 			return gatePayload{}, nil, false
 		}
 	}
 	return p, input, true
+}
+
+// gateEditPath returns the path an edit tool writes: notebook_path for
+// NotebookEdit, file_path for Write, Edit and MultiEdit. It must be a
+// non-empty string. The other key, when present, must be the same string:
+// a different value, or one that isn't a string, could be a decoy the check
+// would read in place of the path the tool writes, so the call is unreadable.
+func gateEditPath(tool string, input map[string]any) (string, bool) {
+	key, other := "file_path", "notebook_path"
+	if tool == "NotebookEdit" {
+		key, other = other, key
+	}
+	p, ok := input[key].(string)
+	if !ok || p == "" {
+		return "", false
+	}
+	if v, present := input[other]; present {
+		if s, ok := v.(string); !ok || s != p {
+			return "", false
+		}
+	}
+	return p, true
 }
 
 // exactObject decodes raw as one JSON object and returns its members. It
@@ -700,11 +711,13 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 		in.Operations = append(append(append(in.Operations, res.Operations...), writes...), gate.ResolveRefs(res.Refs)...)
 		in.Commands = res.Commands
 	case gateEditTools[tool]:
-		p, _ := input["file_path"].(string)
-		if p == "" {
-			p, _ = input["notebook_path"].(string)
+		// The hook has already refused an unreadable path; explain's input
+		// hasn't been through readGatePayload, so it's checked here too.
+		p, ok := gateEditPath(tool, input)
+		if !ok {
+			return gateRoute{failure: gate.FailurePayload}
 		}
-		if p != "" && gate.ProtectedWrite(p, env) {
+		if gate.ProtectedWrite(p, env) {
 			if g.policyErr != nil {
 				return gateRoute{failure: gate.FailurePolicy}
 			}

@@ -307,6 +307,70 @@ func TestGateHookEditTools(t *testing.T) {
 	}
 }
 
+// TestGateHookEditPathFields pins which key names an edit tool's path: a
+// NotebookEdit call's notebook_path, a Write, Edit or MultiEdit call's
+// file_path. The other key, present with a different value, is a payload
+// failure, so a decoy can't stand in for the path the tool writes; so is an
+// empty path.
+func TestGateHookEditPathFields(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR)
+	record := filepath.Join(inst, ".niwa", "authority.json")
+	notebook := filepath.Join(inst, "tools", "app", "nb.ipynb")
+	repoFile := filepath.Join(inst, "tools", "app", "pkg", "main.go")
+	call := func(session, tool string, input map[string]any) gate.HookDoc {
+		return hookDoc(t, inst, gatePayloadJSON(t, session, tool, input, "bypassPermissions", inst))
+	}
+	wantPayload := func(what string, doc gate.HookDoc) {
+		t.Helper()
+		if doc.Verdict != gate.VerdictDeny || doc.Failure != gate.FailurePayload {
+			t.Errorf("%s: doc = %+v, want deny with failure payload", what, doc)
+		}
+	}
+	wantWrite := func(what string, doc gate.HookDoc) {
+		t.Helper()
+		wantVerdict(t, what, doc, gate.VerdictDeny)
+		if doc.Failure != "" || len(doc.Operations) != 1 || doc.Operations[0] != "gate-write" {
+			t.Errorf("%s: doc = %+v, want the gate-write verdict", what, doc)
+		}
+	}
+	for _, session := range []string{showSessionA, showSessionB} {
+		wantPayload("NotebookEdit decoy file_path", call(session, "NotebookEdit",
+			map[string]any{"file_path": "/tmp/x", "notebook_path": record, "new_source": "x"}))
+		wantPayload("NotebookEdit empty notebook_path, file_path set", call(session, "NotebookEdit",
+			map[string]any{"file_path": record, "notebook_path": "", "new_source": "x"}))
+		wantPayload("NotebookEdit file_path only", call(session, "NotebookEdit",
+			map[string]any{"file_path": record, "new_source": "x"}))
+		wantPayload("Write decoy notebook_path", call(session, "Write",
+			map[string]any{"file_path": "/tmp/x", "notebook_path": record, "content": "x"}))
+		for _, tool := range []string{"Write", "Edit", "MultiEdit", "NotebookEdit"} {
+			key := "file_path"
+			if tool == "NotebookEdit" {
+				key = "notebook_path"
+			}
+			wantPayload(tool+" empty path", call(session, tool, map[string]any{key: ""}))
+		}
+
+		wantWrite("NotebookEdit notebook_path only", call(session, "NotebookEdit",
+			map[string]any{"notebook_path": record, "new_source": "x", "cell_id": "c1"}))
+		wantWrite("NotebookEdit both keys equal", call(session, "NotebookEdit",
+			map[string]any{"file_path": record, "notebook_path": record, "new_source": "x"}))
+
+		// Controls: the calls Claude Code makes keep their reading.
+		wantVerdict(t, "NotebookEdit unprotected", call(session, "NotebookEdit",
+			map[string]any{"notebook_path": notebook, "new_source": "x", "cell_id": "c1", "edit_mode": "replace"}), gate.VerdictNone)
+		wantVerdict(t, "Edit repo file", call(session, "Edit",
+			map[string]any{"file_path": repoFile, "old_string": "a", "new_string": "b"}), gate.VerdictNone)
+		wantWrite("Edit record", call(session, "Edit",
+			map[string]any{"file_path": record, "old_string": "a", "new_string": "b", "replace_all": false}))
+		edits := []any{map[string]any{"old_string": "a", "new_string": "b"}}
+		wantVerdict(t, "MultiEdit repo file", call(session, "MultiEdit",
+			map[string]any{"file_path": repoFile, "edits": edits}), gate.VerdictNone)
+		wantWrite("MultiEdit record", call(session, "MultiEdit",
+			map[string]any{"file_path": record, "edits": edits}))
+	}
+}
+
 // AC 12: with no koto on PATH and koto's store unreadable, the CLI criteria
 // still hold. Every gate test runs in gateTestEnv; this one checks that
 // environment and runs them again under it.

@@ -31,7 +31,8 @@ const maxToolDepth = 32
 // A [gate.tools] entry matches when its tool pattern (path.Match, case
 // folded) matches the tool part and, for a <tool>:<field>=<value> entry,
 // some field of that name at any depth of input equals the value without
-// case (for @release: names a release workflow). On a server listed in
+// case (for @release: names a release workflow); for a read entry every
+// field of that name must equal the value, and one must exist. On a server listed in
 // forge_servers, a tool matching no gated and no read entry is unresolved.
 func ClassifyTool(name string, input map[string]any, p Policy) []shellops.Operation {
 	rest, ok := strings.CutPrefix(name, toolPrefix)
@@ -138,7 +139,7 @@ func toolEntryMatches(e ToolEntry, tool string, input map[string]any, p Policy, 
 	if e.Field == "" {
 		return true
 	}
-	return fieldMatches(input, e.Field, func(v any) bool {
+	match := func(v any) bool {
 		s, isScalar := scalarText(v)
 		if !isScalar {
 			return false
@@ -147,7 +148,51 @@ func toolEntryMatches(e ToolEntry, tool string, input map[string]any, p Policy, 
 			return foldIn(s, p.ReleaseWorkflows)
 		}
 		return strings.EqualFold(s, e.Value)
-	}, gated, 0)
+	}
+	if gated {
+		return fieldMatches(input, e.Field, match, true, 0)
+	}
+	// A read entry lets the call through, so every field of that name must
+	// match, and one must exist: a decoy copy matching the value can't stand
+	// in for the copy the server acts on.
+	found, all := fieldMatchesAll(input, e.Field, match, 0)
+	return found && all
+}
+
+// fieldMatchesAll reports whether some field named field (case folded)
+// exists at any depth of v, and whether every one has a value match accepts.
+// A walk deeper than maxToolDepth gives all false, so a copy hidden below the
+// bound can't be skipped.
+func fieldMatchesAll(v any, field string, match func(any) bool, depth int) (found, all bool) {
+	if depth > maxToolDepth {
+		return false, false
+	}
+	all = true
+	switch x := v.(type) {
+	case map[string]any:
+		for k, val := range x {
+			if strings.EqualFold(k, field) {
+				found = true
+				if !match(val) {
+					return found, false
+				}
+			}
+			f, a := fieldMatchesAll(val, field, match, depth+1)
+			found = found || f
+			if !a {
+				return found, false
+			}
+		}
+	case []any:
+		for _, val := range x {
+			f, a := fieldMatchesAll(val, field, match, depth+1)
+			found = found || f
+			if !a {
+				return found, false
+			}
+		}
+	}
+	return found, all
 }
 
 // fieldMatches reports whether some field named field (case folded), at any

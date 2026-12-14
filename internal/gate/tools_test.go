@@ -188,6 +188,46 @@ func TestClassifyToolGatedBeatsRead(t *testing.T) {
 	}
 }
 
+// TestClassifyToolReadFieldNeedsEveryOccurrence: a read entry with a field
+// condition reads a call as read-only only when every field of that name, at
+// any depth and with case folded, equals the value. A decoy copy elsewhere in
+// the input can't turn an unresolved forge call into a read while the server
+// acts on another copy. Gated entries still match on any copy.
+func TestClassifyToolReadFieldNeedsEveryOccurrence(t *testing.T) {
+	p := Floor()
+	p.Tools.Read = append(append([]ToolEntry{}, p.Tools.Read...), mustTools("run_workflow:workflow_id=ci.yml")...)
+	deep := map[string]any{"workflow_id": "ci.yml"}
+	for i := 0; i < maxToolDepth+5; i++ {
+		deep = map[string]any{"wrap": deep}
+	}
+	for label, in := range map[string]map[string]any{
+		"nested decoy":      {"workflow_id": "deploy.yml", "inputs": map[string]any{"workflow_id": "ci.yml"}},
+		"case-folded decoy": {"workflow_id": "deploy.yml", "Workflow_ID": "ci.yml"},
+		"decoy in a list":   {"workflow_id": "deploy.yml", "steps": []any{map[string]any{"workflow_id": "ci.yml"}}},
+		"no field":          {"ref": "main"},
+		"past the bound":    deep,
+	} {
+		// Unresolved, or for the input past the bound the release entry's
+		// overflow match; never none.
+		if ops := ClassifyTool("mcp__github__run_workflow", in, p); len(ops) == 0 {
+			t.Errorf("%s: read as read-only, want a gated or unresolved operation", label)
+		}
+	}
+	for label, in := range map[string]map[string]any{
+		"top level":        {"workflow_id": "ci.yml", "ref": "main"},
+		"every copy reads": {"workflow_id": "CI.YML", "inputs": map[string]any{"workflow_id": "ci.yml"}},
+	} {
+		if ops := ClassifyTool("mcp__github__run_workflow", in, p); len(ops) != 0 {
+			t.Errorf("%s: %+v, want none", label, ops)
+		}
+	}
+	// A gated entry still matches on any copy.
+	ops := ClassifyTool("mcp__github__run_workflow", map[string]any{"workflow_id": "ci.yml", "inputs": map[string]any{"workflow_id": "prepare-release.yml"}}, p)
+	if ks := toolKinds(ops); len(ks) != 1 || ks[0] != shellops.ReleaseWorkflow {
+		t.Errorf("release copy beside a read copy: kinds %v, want release-workflow", ks)
+	}
+}
+
 func TestClassifyToolSplitsKeepTheStrictest(t *testing.T) {
 	p := Floor()
 	ops := ClassifyTool("mcp__my__srv__merge_pull_request", nil, p)

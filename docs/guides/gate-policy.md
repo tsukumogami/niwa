@@ -89,7 +89,11 @@ How the entries match:
   names are whatever the configurer chose. The condition holds when a
   `tool_input` field of that name, at any depth, equals the value without
   regard to case. `@release` as the value means a listed release workflow,
-  and `run_workflow:@release` is short for its `workflow_id` field.
+  and `run_workflow:@release` is short for its `workflow_id` field. A `read`
+  entry with a condition is stricter, since it lets the call through: every
+  field of that name, at any depth and with case folded, must equal the
+  value, so a second copy carrying the value can't stand in for the one the
+  server acts on.
 - A tool on a `forge_servers` server that matches no gated entry and no
   `read` entry is unresolved.
 
@@ -197,8 +201,12 @@ The hook reads those keys exactly. A duplicate key, in the payload or in
 its `tool_input`, is a payload failure, and so is a key that matches a field
 the gate reads only when case is ignored, since Go's JSON decoder would
 otherwise let it stand in for the field. A Bash or Monitor call's `command`
-must be a string, and an edit tool's `file_path` or `notebook_path` must be
-present and a string. Other keys Claude Code adds (`transcript_path`,
+must be a string. An edit tool's path is the key that tool writes:
+`notebook_path` for NotebookEdit, `file_path` for Write, Edit and MultiEdit.
+It must be present, a string and not empty. The other key may appear only
+with the same value; present with a different one, or as anything but a
+string, it's a payload failure, so a decoy can't be checked in place of the
+path the tool writes. Other keys Claude Code adds (`transcript_path`,
 `hook_event_name` and the like) are ignored.
 
 `-C` names a directory in the instance the hook is installed in. Pass the
@@ -360,7 +368,7 @@ why:
 | `panic` | The decision panicked; stderr gets a fixed line, never the panic's text |
 | `internal` | The decision returned an error, such as a verdict it couldn't encode |
 | `policy` | The `[gate]` policy can't load and the call could be gated |
-| `payload` | The payload is over 1 MiB, isn't a JSON object, has no `tool_name`, or its `tool_input` isn't an object; the payload or its `tool_input` repeats a key, or has a key that differs from a field the gate reads only by case (`TOOL_NAME` beside `tool_name`, `Command` beside `command`); a Bash or Monitor call's `command` is missing, null or not a string; or an edit tool's `file_path` or `notebook_path` isn't a string, or neither is present |
+| `payload` | The payload is over 1 MiB, isn't a JSON object, has no `tool_name`, or its `tool_input` isn't an object; the payload or its `tool_input` repeats a key, or has a key that differs from a field the gate reads only by case (`TOOL_NAME` beside `tool_name`, `Command` beside `command`); a Bash or Monitor call's `command` is missing, null or not a string; or an edit tool's path (`notebook_path` for NotebookEdit, `file_path` for the others) is missing, empty or not a string, or the other key is present with a different value |
 | `bind` | The call needed the session's binding and it failed: a `session_id` that isn't a session id, a session mapping that exists but can't be read, or an `[authority]` table that can't load for a session that is bound or carries a dispatch marker |
 
 ```json
