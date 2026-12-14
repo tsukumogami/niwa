@@ -1570,9 +1570,9 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	}
 
 	// Gate policy problems are reported the same way: an invalid [gate]
-	// value, an unknown key, an overlay value that would widen and is
-	// dropped, or no [gate] table at all (the built-in floor stands). The
-	// gate itself treats a policy it can't load as a failure for any
+	// value, an unknown key, or an overlay value that would widen and is
+	// dropped. A workspace with no [gate] table gets no line here (see
+	// GateWarnings); the built-in floor stands for it. The gate itself treats a policy it can't load as a failure for any
 	// command that could be gated; apply only warns. MergeWorkspaceOverlay
 	// leaves the base [gate] table as it was.
 	for _, w := range config.GateWarnings(cfg, authorityOverlay, a.authorityMachineConfig()) {
