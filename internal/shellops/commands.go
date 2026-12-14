@@ -30,6 +30,8 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		if a.Name == nil || a.Value == nil {
 			continue
 		}
+		// The command may be a shell that reads the name in arithmetic.
+		c.noteAssign(a.Name.Value, c.digitWord(a.Value, sc))
 		v, info := c.wordValue(a.Value, sc)
 		c.execVar(a.Name.Value, v, info, env, depth, via)
 		if info.literal {
@@ -124,24 +126,118 @@ var nameEvaluators = map[string]bool{
 
 // nameSinks marks such an argument unresolved. test and [ evaluate only the
 // operand of -v and -R, and printf and print only the name after -v.
+//
+// A word in a name slot (read's names, unset's, printf -v's) that is only
+// known at run time may carry a subscript too (read "$1" with $1 set to
+// a[$(cmd)]), so it is unresolved as well. A literal name there is an
+// assignment arithmetic can't trust to hold digits.
 func (c *classifier) nameSinks(argv []arg, sc *scope, via string) {
 	if !argv[0].literal {
+		c.nameWrite = true
 		return
 	}
 	base := foldName(path.Base(argv[0].val))
-	for i, a := range argv[1:] {
-		if !hasSubstText(a.val) {
-			continue
-		}
-		prev := argv[i].val // argv[i] is the word before a
-		switch {
-		case nameEvaluators[base],
-			(base == "test" || base == "[") && (prev == "-v" || prev == "-R"),
-			(base == "printf" || base == "print") && prev == "-v":
-			c.unresolved(ReasonEvalSink, c.catalog(), words(argv), sc, via)
-			return
+	switch base {
+	case "source", ".":
+		// The file may assign anything.
+		c.nameWrite = true
+	case "eval":
+		for _, a := range argv[1:] {
+			if !a.literal {
+				c.nameWrite = true
+			}
 		}
 	}
+	slots := nameSlots(base, argv)
+	for i, a := range argv[1:] {
+		prev := argv[i].val // argv[i] is the word before a
+		slot := slots[i+1] ||
+			(base == "test" || base == "[") && (prev == "-v" || prev == "-R")
+		eval := slot || nameEvaluators[base]
+		if !eval {
+			continue
+		}
+		if hasSubstText(a.val) || slot && !a.literal {
+			c.unresolved(ReasonEvalSink, c.catalog(), words(argv), sc, via)
+			c.nameWrite = true
+			return
+		}
+		if slots[i+1] {
+			name, _, _ := strings.Cut(a.val, "=")
+			name, _, _ = strings.Cut(name, "[")
+			c.noteAssign(name, false)
+			if base == "integer" || base == "float" {
+				c.intNames[name] = true
+			}
+		}
+	}
+}
+
+// valueOpts are the options of the name-writing builtins whose value is not
+// a name: read -p prompt, mapfile -u fd. read -a and printf -v take a name.
+var valueOpts = map[string]string{
+	"read":      "dinNptu",
+	"mapfile":   "dnOsuCc",
+	"readarray": "dnOsuCc",
+}
+
+// nameSlots marks the argv positions a builtin reads as variable names.
+func nameSlots(base string, argv []arg) map[int]bool {
+	slots := map[int]bool{}
+	switch base {
+	case "read", "mapfile", "readarray":
+		vals := valueOpts[base]
+		opts := true
+		for i := 1; i < len(argv); i++ {
+			v := argv[i].val
+			if opts && v == "--" {
+				opts = false
+				continue
+			}
+			if opts && argv[i].literal && len(v) > 1 && v[0] == '-' {
+				for k := 1; k < len(v); k++ {
+					if strings.IndexByte(vals, v[k]) < 0 && v[k] != 'a' {
+						continue
+					}
+					// The option's value is the rest of the word or the
+					// next word.
+					if k == len(v)-1 {
+						i++
+						slots[i] = v[k] == 'a'
+					}
+					break
+				}
+				continue
+			}
+			opts = false
+			slots[i] = true
+		}
+	case "printf", "print":
+		for i := 1; i+1 < len(argv); i++ {
+			if argv[i].val == "-v" {
+				slots[i+1] = true
+				break
+			}
+		}
+	case "wait":
+		for i := 1; i+1 < len(argv); i++ {
+			if argv[i].val == "-p" {
+				slots[i+1] = true
+			}
+		}
+	case "getopts":
+		if len(argv) > 2 {
+			slots[2] = true
+		}
+	case "unset", "vared", "let", "declare", "typeset", "local", "export", "readonly", "integer", "float":
+		for i := 1; i < len(argv); i++ {
+			if argv[i].literal && strings.HasPrefix(argv[i].val, "-") {
+				continue
+			}
+			slots[i] = true
+		}
+	}
+	return slots
 }
 
 // allowlistedArgv is allowlisted for an evaluated command.

@@ -268,11 +268,18 @@ func Classify(cmd string, opts Options) (res Result) {
 		// The line may assign IFS, or sets git configuration a function
 		// body may run under: walk it again with no unquoted expansion
 		// resolving, or with function bodies' git configuration unknown,
-		// and keep what both walks found.
+		// and keep what both walks found. The second walk starts from the
+		// first's step and expansion counts, so the limits hold per call.
+		//
+		// The second walk's own ifsSet and gitCfgSet are not read: it walks
+		// the same text with less resolving, so it can't find an IFS or
+		// GIT_CONFIG_* assignment in text the first walk didn't read.
 		first := c
 		c = newClassifier(opts)
 		c.ifsTaint = first.ifsSet
 		c.funcCfgUnknown = first.gitCfgSet
+		c.steps = first.steps
+		c.expanded = first.expanded
 		c.classifyText(cmd, dialectHost, newScope(opts.Cwd), 0, "")
 		for _, o := range first.ops {
 			c.addOp(o)
@@ -280,10 +287,12 @@ func Classify(cmd string, opts Options) (res Result) {
 		if c.tripped {
 			return wholeCatalog(ReasonLimit, opts)
 		}
+		c.merge(first)
 		c.cmds = append(first.cmds, c.cmds...)
 		c.writes = append(first.writes, c.writes...)
 		c.refs = append(first.refs, c.refs...)
 	}
+	c.arithVerdict()
 	return c.result()
 }
 

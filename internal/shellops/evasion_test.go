@@ -32,6 +32,25 @@ func manyRefsInput(count int) string {
 	return strings.Join(parts, "; ")
 }
 
+// quotedPartsInput assigns a 200 KiB literal and passes a word of six
+// quoted references to it: each part is under MaxValue and all of them
+// under MaxExpansion, but the word is past MaxValue.
+func quotedPartsInput() string {
+	return "v=" + strings.Repeat("x", 200<<10) + `; echo "$v""$v""$v""$v""$v""$v"`
+}
+
+// braceFanOutInput builds a value of a brace sequence and 15 KiB of text,
+// then references it count times: each reference brace-expands to 64 words
+// of 15 KiB.
+func braceFanOutInput(count int) string {
+	parts := []string{"b='{1..64}'", "v0=" + strings.Repeat("x", 960)}
+	for i := 1; i <= 4; i++ {
+		parts = append(parts, fmt.Sprintf(`v%d="$v%d$v%d"`, i, i-1, i-1))
+	}
+	parts = append(parts, `w="$b$v4"`, "echo"+strings.Repeat(" $w", count))
+	return strings.Join(parts, "; ")
+}
+
 // TestResolvedValueSizeCap covers a line whose variables double in size at
 // each assignment: the walk must stop at the value cap and answer
 // unresolved, quickly and in bounded memory, instead of building the value.
@@ -43,12 +62,14 @@ func TestResolvedValueSizeCap(t *testing.T) {
 		{"levels=22", doublingInput(22)},
 		{"levels=30", doublingInput(30)},
 		{"many references", manyRefsInput(4000)},
+		{"quoted parts past the cap", quotedPartsInput()},
+		{"brace fan-out", braceFanOutInput(250)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd, levels := tc.cmd, tc.name
-			if len(cmd) > 20000 {
-				t.Fatalf("input is %d bytes, want a short line", len(cmd))
+			if len(cmd) > MaxInput {
+				t.Fatalf("input is %d bytes, want at most MaxInput", len(cmd))
 			}
 			runtime.GC()
 			var before, after runtime.MemStats
@@ -105,6 +126,41 @@ func TestLaterAssignmentsInLoopsAndFunctions(t *testing.T) {
 		// still resolve.
 		{name: "not written in loop", cmd: `X=gh; for i in 1 2; do echo $i; done; $X pr merge 1`, want: "pr-merge"},
 		{name: "assigned first in function", cmd: `f() { X=gh; $X pr merge 1; }; f`, want: "pr-merge"},
+	})
+}
+
+// TestUnknownValueInArithmeticOrNameSlot covers a value the walker doesn't
+// know reaching a slot bash evaluates as arithmetic or as a variable name
+// with a subscript. The value can carry a($(cmd)) whatever the line looks
+// like, so it is unresolved, unless every assignment to the name on the line
+// can only give digits.
+func TestUnknownValueInArithmeticOrNameSlot(t *testing.T) {
+	const sub = `'a[$(gh pr merge 12)]'`
+	runCases(t, []tcase{
+		{name: "function arithmetic", cmd: `v=` + sub + `; f() { echo $((v)); }; f`, want: all},
+		{name: "loop word arithmetic", cmd: `for v in ` + sub + `; do echo $((v)); done`, want: all},
+		{name: "read then arithmetic", cmd: `read v <<< ` + sub + `; echo $((v))`, want: all},
+		{name: "function indirect", cmd: `x=` + sub + `; f() { echo ${!x}; }; f`, want: all},
+		{name: "function [[ -eq ]]", cmd: `v=` + sub + `; f() { [[ $v -eq 1 ]]; }; f`, want: all},
+		{name: "substitution value", cmd: `v=$(cat f); echo $((v))`, want: all},
+		{name: "substitution in arithmetic", cmd: `echo $(( $(cat f) ))`, want: all},
+		{name: "declare -i substitution", cmd: `declare -i x="$(cat f)"`, want: all},
+		{name: "environment name", cmd: `echo $((COLUMNS - 1))`, want: all},
+		{name: "positional -eq", cmd: `[[ $1 -eq 1 ]]`, want: all},
+		{name: "test -v positional", cmd: `f() { test -v "$1"; }; f`, want: all},
+		{name: "printf -v run-time name", cmd: `printf -v "$n" x`, want: all},
+		{name: "read run-time name", cmd: `read "$n" <<< 1`, want: all},
+		{name: "let run-time text", cmd: `let "x=$e"`, want: all},
+		{name: "seq loop word", cmd: `for i in $(seq 1 3); do echo $((i)); done`, want: all},
+		{name: "assigned text later", cmd: `echo $((v)); v=` + sub, want: all},
+		// Controls: names whose every assignment can only give digits.
+		{name: "literal loop words", cmd: `for i in 1 2 3; do echo $((i+1)); done`, want: ""},
+		{name: "brace sequence", cmd: `for i in {1..5}; do echo $((i*2)); done`, want: ""},
+		{name: "arithmetic results", cmd: `n=0; while ((n < 3)); do n=$((n+1)); done`, want: ""},
+		{name: "increment", cmd: `i=0; ((i++)); echo $((i))`, want: ""},
+		{name: "literal number in function", cmd: `x=5; f() { echo $((x)); }; f`, want: ""},
+		{name: "argument count", cmd: `echo $(( $# - 1 ))`, want: ""},
+		{name: "constants", cmd: `echo $(( 2 * (3 + 4) ))`, want: ""},
 	})
 }
 

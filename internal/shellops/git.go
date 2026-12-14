@@ -72,7 +72,7 @@ type gitInvocation struct {
 
 // git reads a git command.
 func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via string) {
-	inv := gitInvocation{cfg: map[string]arg{}, dir: sc.copy()}
+	inv := gitInvocation{cfg: map[string]arg{}, dir: sc.copy(), cfgUnknown: sc.cfgUnknown}
 	// GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n from the line's environment.
 	for k, v := range sc.gitCfg {
 		if !strings.HasPrefix(k, "GIT_CONFIG_KEY_") {
