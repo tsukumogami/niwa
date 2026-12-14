@@ -267,6 +267,12 @@ func TestGuardFSDecisionStore_KotoStore(t *testing.T) {
 		if got := write(store.Live+"/sub/../../trust.toml", ask); got != 2 {
 			t.Errorf("ask=%v: a Write to live/sub/../../trust.toml through a symlink = %d; want 2", ask, got)
 		}
+		// The other direction: live/sub/../trust.toml walks physically to
+		// live/cache/trust.toml, an allowed name, while a lexical clean
+		// reads it as live/trust.toml, a denied one.
+		if got := write(store.Live+"/sub/../trust.toml", ask); got != 2 {
+			t.Errorf("ask=%v: a Write to live/sub/../trust.toml whose lexical spelling is denied = %d; want 2", ask, got)
+		}
 	}
 }
 

@@ -534,8 +534,10 @@ identity files there (`config.toml`, `trust.toml`, `owner/`, `host-id`,
 its Write and Edit tools by the filesystem guard. It can't read your own koto
 home, any other handle's store or this handle's `decided/`: the sandbox denies
 them to its Bash, and a read guard hook denies them to its Read, Glob and Grep
-tools, which run outside the sandbox. The read guard resolves symlinks first,
-and it refuses a path, a search root or the fixed leading part of a Glob
+tools, which run outside the sandbox. The read guard resolves symlinks first.
+It judges a path with `..` both as the kernel walks it and as a plain text
+clean reads it, and refuses when either is denied; the filesystem guard
+judges Write and Edit paths the same way. It refuses a path, a search root or the fixed leading part of a Glob
 pattern that is one of those paths, lies inside one, or holds one, so a Grep
 of your home directory or of `~/.niwa`, or a Glob for `~/**`, is refused too.
 Reads elsewhere, the instance and this handle's own `live/` included, go on.

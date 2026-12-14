@@ -243,8 +243,9 @@ const (
 )
 
 // classifyWrite decides where target (as the Write/Edit tool would open it) lands
-// relative to the instance root. A relative target is resolved against root; ".."
-// components are resolved physically (physicalDotDot), and a path whose part
+// relative to the instance root. A relative target is resolved against root; a
+// path with ".." is judged both as the kernel walks it and as a lexical clean
+// reads it (bothSpellings), the stricter verdict wins, and a path whose part
 // before its last ".." can't be resolved is refused; and symlinks on the deepest existing
 // ancestor of BOTH target and root are resolved, so an in-instance symlink pointing
 // outside cannot be used to escape (and a symlinked root, such as macOS's /var,
@@ -277,13 +278,25 @@ func classifyWrite(target, root string) writeClass {
 		// reach physicalDotDot as written.
 		target = root + string(os.PathSeparator) + target
 	}
-	// A ".." after a symlink climbs out of the link's target, not back to the
-	// link's parent, so it is resolved physically; a lexical Clean would judge
-	// <inst>/link/../x as <inst>/x while the open lands beside the target.
-	target, err := physicalDotDot(target)
+	// A ".." after a symlink climbs out of the link's target as the kernel
+	// walks it, but the tool may clean it lexically before it opens the path,
+	// so both spellings are judged (bothSpellings) and the first one that
+	// isn't an in-instance write decides.
+	spellings, err := bothSpellings(target)
 	if err != nil {
 		return writeUnresolvable
 	}
+	for _, s := range spellings {
+		if c := classifyCleanWrite(s, root); c != writeInside {
+			return c
+		}
+	}
+	return writeInside
+}
+
+// classifyCleanWrite is classifyWrite for one absolute, cleaned spelling of
+// the target.
+func classifyCleanWrite(target, root string) writeClass {
 	root = filepath.Clean(root)
 
 	rootReal, ok := resolveDeepestExisting(root)

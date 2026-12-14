@@ -104,18 +104,18 @@ func readTargets(in guardReadInput) ([]string, error) {
 	if cwd != "" && !filepath.IsAbs(cwd) {
 		return nil, fmt.Errorf("the working directory %q isn't absolute", cwd)
 	}
-	abs := func(p string) (string, error) {
+	abs := func(p string) ([]string, error) {
 		p, err := expandTilde(p)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
-		if filepath.IsAbs(p) {
-			return physicalDotDot(p)
+		if !filepath.IsAbs(p) {
+			if cwd == "" {
+				return nil, fmt.Errorf("the relative path %q has no working directory to resolve against", p)
+			}
+			p = cwd + string(os.PathSeparator) + p
 		}
-		if cwd == "" {
-			return "", fmt.Errorf("the relative path %q has no working directory to resolve against", p)
-		}
-		return physicalDotDot(cwd + string(os.PathSeparator) + p)
+		return bothSpellings(p)
 	}
 	var targets []string
 	if in.ToolInput.FilePath != "" {
@@ -123,26 +123,24 @@ func readTargets(in guardReadInput) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		targets = append(targets, t)
+		targets = append(targets, t...)
 	}
-	searchRoot := ""
+	var searchRoots []string
 	if in.ToolInput.Path != "" {
 		t, err := abs(in.ToolInput.Path)
 		if err != nil {
 			return nil, err
 		}
-		searchRoot = t
+		searchRoots = t
 	} else if in.ToolName == "Glob" || in.ToolName == "Grep" {
 		// With no path, the search runs from the working directory.
 		t, err := abs(".")
 		if err != nil {
 			return nil, err
 		}
-		searchRoot = t
+		searchRoots = t
 	}
-	if searchRoot != "" {
-		targets = append(targets, searchRoot)
-	}
+	targets = append(targets, searchRoots...)
 	if in.ToolName == "Glob" {
 		if in.ToolInput.Pattern == "" {
 			return nil, fmt.Errorf("a Glob call with no pattern")
@@ -160,23 +158,46 @@ func readTargets(in guardReadInput) ([]string, error) {
 			if err != nil {
 				return nil, err
 			}
+			bases := []string{""}
 			if !filepath.IsAbs(prefix) {
-				if searchRoot == "" {
+				if len(searchRoots) == 0 {
 					return nil, fmt.Errorf("the relative Glob pattern %q has no search root", alt)
 				}
-				prefix = searchRoot + string(os.PathSeparator) + prefix
+				bases = nil
+				for _, r := range searchRoots {
+					bases = append(bases, r+string(os.PathSeparator))
+				}
 			}
-			prefix, err = physicalDotDot(prefix)
-			if err != nil {
-				return nil, err
+			for _, b := range bases {
+				t, err := bothSpellings(b + prefix)
+				if err != nil {
+					return nil, err
+				}
+				targets = append(targets, t...)
 			}
-			targets = append(targets, prefix)
 		}
 	}
 	if len(targets) == 0 {
 		return nil, fmt.Errorf("the call names no path")
 	}
 	return targets, nil
+}
+
+// bothSpellings returns an absolute path cleaned both ways: as the kernel
+// walks it (physicalDotDot) and lexically (filepath.Clean, the way Node's
+// path.resolve normalizes a tool's path before it opens it). The guards
+// judge every spelling returned and refuse when any one is refused, so a
+// ".." after a symlink can't reach a denied path whichever way the tool
+// cleans it. The lexical spelling is left out when it is the same path.
+func bothSpellings(p string) ([]string, error) {
+	physical, err := physicalDotDot(p)
+	if err != nil {
+		return nil, err
+	}
+	if lexical := filepath.Clean(p); lexical != physical {
+		return []string{physical, lexical}, nil
+	}
+	return []string{physical}, nil
 }
 
 // physicalDotDot cleans an absolute path the way the kernel walks it. Lexical
@@ -221,8 +242,11 @@ func expandTilde(p string) (string, error) {
 
 // globMeta are the characters that make a pattern component match more than
 // its own name. A backslash is counted too, so an escaped component is never
-// read as a fixed one.
-const globMeta = `*?[]{}\`
+// read as a fixed one, and so are the extglob characters ( ) @ ! + a
+// picomatch-style engine reads as patterns (@(.koto) matches .koto). Counting
+// one that is only a name character shortens the prefix, which is the safe
+// direction: the guard judges an ancestor of what the pattern can match.
+const globMeta = `*?[]{}\()@!+`
 
 // globStaticPrefix returns the leading components of a pattern that hold no
 // glob metacharacter: the directory the pattern's matches all lie under. A

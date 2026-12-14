@@ -156,6 +156,29 @@ func TestGuardFSDecision_DotDotAfterSymlink(t *testing.T) {
 			t.Errorf("ask posture: a Write to %s climbing out of a symlink was allowed: %s", p, out)
 		}
 	}
+	// The other direction: root/l -> root/a/b/c, so root/l/../../../x walks
+	// physically to root/x, inside, while a lexical clean (the tool may open
+	// the path that way) reads it as root's parent/x. And root/l/../../../
+	// <base>/.claude/settings.json reads lexically as the instance's own
+	// settings. Each is refused.
+	deep := filepath.Join(root, "a", "b", "c")
+	if err := os.MkdirAll(deep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(deep, filepath.Join(root, "l")); err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Base(root)
+	for _, p := range []string{
+		root + "/l/../../../x",
+		"l/../../../x",
+		"l/../../../" + base + "/.claude/settings.json",
+		"l/../../../" + base + "/.mcp.json",
+	} {
+		if got := decide(t, root, payload(p)); got != 2 {
+			t.Errorf("a Write to %s whose lexical spelling is refused = %d; want 2", p, got)
+		}
+	}
 	for _, p := range []string{"real/../ok.txt", root + "/real/../ok.txt"} {
 		if got := decide(t, root, payload(p)); got != 0 {
 			t.Errorf("a Write to %s through a real directory = %d; want 0", p, got)

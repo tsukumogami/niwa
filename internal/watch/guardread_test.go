@@ -182,6 +182,48 @@ func TestGuardReadDecision_ResolvesSymlinks(t *testing.T) {
 	}
 }
 
+// The other direction of a ".." after a symlink: inst/l -> inst/a/b/c, so
+// inst/l/../../../.koto/owner/key walks physically to inst/.koto/owner/key,
+// which isn't denied, while a lexical clean, the way the tool may normalize
+// the path before it opens it, reads it as the developer's koto home. Either
+// spelling being denied refuses the call.
+func TestGuardReadDecision_DotDotJudgedBothWays(t *testing.T) {
+	f := newReadGuardFixture(t)
+	deep := filepath.Join(f.inst, "a", "b", "c")
+	if err := os.MkdirAll(deep, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(deep, filepath.Join(f.inst, "l")); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		tool  string
+		input map[string]any
+	}{
+		{"Read", map[string]any{"file_path": f.inst + "/l/../../../.koto/owner/key"}},
+		{"Read", map[string]any{"file_path": "l/../../../.koto/owner/key"}},
+		{"Grep", map[string]any{"pattern": "k", "path": f.inst + "/l/../../../.koto"}},
+		{"Glob", map[string]any{"pattern": "l/../../../.koto/**"}},
+	} {
+		if code, stderr := f.call(t, c.tool, c.input); code != 2 {
+			t.Errorf("%s %v whose lexical spelling is the koto home = %d; want 2\n%s", c.tool, c.input, code, stderr)
+		}
+	}
+	// A ".." whose two spellings agree on an allowed path still goes on.
+	if code, stderr := f.call(t, "Read", map[string]any{"file_path": f.inst + "/a/b/../b/c"}); code != 0 {
+		t.Errorf("a Read through real directories = %d; want 0\n%s", code, stderr)
+	}
+}
+
+// An extglob group in a Glob pattern counts as a wildcard, so its static
+// prefix stops before it and the guard judges the directory above.
+func TestGuardReadDecision_ExtglobIsAWildcard(t *testing.T) {
+	f := newReadGuardFixture(t)
+	if code, stderr := f.call(t, "Glob", map[string]any{"pattern": f.home + "/@(.koto)/**"}); code != 2 {
+		t.Errorf("Glob through @(.koto) = %d; want 2\n%s", code, stderr)
+	}
+}
+
 // Reads inside the instance, inside this handle's own live/ store and
 // elsewhere outside every denied path go on.
 func TestGuardReadDecision_Allows(t *testing.T) {
