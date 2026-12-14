@@ -425,6 +425,8 @@ func runObserver(ctx context.Context, home, pathEnv string, log io.Writer) error
 func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 	host, _ := os.Hostname()
 	answers := &observerAnswers{home: home}
+	jobsDir := jobsDirFor(home)
+	orphan := newOrphanFacts(jobsDir)
 	return observe.Config{
 		Home:  home,
 		Host:  host,
@@ -434,7 +436,7 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		Transcript: func(m observe.Marker) string {
 			return sessionattach.TranscriptPath(home, m.Instance, m.SessionID)
 		},
-		JobsDir:     jobsDirFor(home),
+		JobsDir:     jobsDir,
 		SessionsDir: statusRecordsDirFor(home),
 		DaemonLog:   runner.DaemonLog(home),
 		FillIn:      observerFillIn(home),
@@ -453,6 +455,13 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		AnswersActive: answers.active,
 		PassBegin:     answers.begin,
 		PassEnd:       answers.end,
+		// The orphan path's facts for an idle worker (observe_orphan.go)
+		// and the workspace's question-owner command (answers.go). They
+		// only read: the orphan path records what it would send and sends
+		// nothing.
+		Parent:    orphan.parent,
+		Owner:     answers.owner,
+		Ancestors: orphan.ancestors,
 		// The alert sender (observe_alert.go). It reads the route at each
 		// send; with no route the watcher never calls it.
 		Send: observerSend(home),

@@ -524,6 +524,11 @@ type SessionAnswersConfig struct {
 	Mode          SessionAnswerCommand `toml:"mode,omitempty"`
 	LeaveStanding SessionAnswerCommand `toml:"leave_standing,omitempty"`
 	ReasonGone    SessionAnswerCommand `toml:"reason_gone,omitempty"`
+	// QuestionOwner is asked about an idle dispatched worker whose parent
+	// session is gone for good: whether its open questions are owned by
+	// anyone now. It isn't one of the dialog questions, so Any doesn't count
+	// it.
+	QuestionOwner SessionAnswerCommand `toml:"question_owner,omitempty"`
 }
 
 // SessionAnswerCommand is one question's command. Command runs under sh -c
@@ -562,7 +567,8 @@ func (c SessionAnswerCommand) PathValue() string {
 	return DefaultAnswerPath
 }
 
-// Any reports whether any question names a command.
+// Any reports whether any dialog question (mode, leave_standing,
+// reason_gone) names a command.
 func (a SessionAnswersConfig) Any() bool {
 	return a.Mode.Configured() || a.LeaveStanding.Configured() || a.ReasonGone.Configured()
 }
@@ -891,6 +897,7 @@ func validateSessionDeclaration(s SessionConfig) error {
 		{"mode", s.Answers.Mode},
 		{"leave_standing", s.Answers.LeaveStanding},
 		{"reason_gone", s.Answers.ReasonGone},
+		{"question_owner", s.Answers.QuestionOwner},
 	} {
 		field := "session.answers." + q.key
 		if err := checkList(field+".env", q.cmd.Env); err != nil {
