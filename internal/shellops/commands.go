@@ -2106,8 +2106,12 @@ func (c *classifier) containerCommand(rest []arg, argvW []string, sc *scope, via
 	// is walked once per entrypoint that can reach it. Every word walked
 	// is charged, so readings that keep meeting new entrypoints stop at the
 	// step budget.
+	// latest is podman's exec -l (--latest): no container word, so the
+	// command starts at the first word after the options.
+	exec := rest[i].val == "exec" && !compose
 	type reading struct {
 		i, entry int
+		latest   bool
 	}
 	seen := map[reading]bool{}
 	todo := []reading{{i: i + 1, entry: -1}}
@@ -2115,15 +2119,15 @@ readings:
 	for len(todo) > 0 {
 		r := todo[len(todo)-1]
 		todo = todo[:len(todo)-1]
-		i, entry := r.i, r.entry
+		i, entry, latest := r.i, r.entry, r.latest
 	words:
 		for ; i < len(rest); i++ {
-			if seen[reading{i, entry}] {
+			if seen[reading{i, entry, latest}] {
 				// Another reading walked on from here and gives the
 				// same command.
 				continue readings
 			}
-			seen[reading{i, entry}] = true
+			seen[reading{i, entry, latest}] = true
 			if !c.step() {
 				return nil, guessed
 			}
@@ -2150,13 +2154,16 @@ readings:
 				if !attached {
 					i++
 				}
+			case exec && (v == "--latest" || !strings.HasPrefix(v, "--") && strings.Contains(v, "l") &&
+				strings.Trim(v[1:], letters+"l") == ""):
+				latest = true
 			case flags[name] || attached:
 			case !strings.HasPrefix(v, "--") && strings.Trim(v[1:], letters) == "":
 			default:
 				// Read as a flag here, and as taking the next word in
 				// a second reading.
 				guessed = true
-				todo = append(todo, reading{i: i + 2, entry: entry})
+				todo = append(todo, reading{i: i + 2, entry: entry, latest: latest})
 				continue words
 			}
 		}
@@ -2164,6 +2171,9 @@ readings:
 			continue
 		}
 		cmd := rest[i+1:]
+		if latest {
+			cmd = rest[i:]
+		}
 		// Every reading's command is classified word by word, so it is
 		// charged in full here: an unknown option before each image word
 		// (--z a --z a ... img) ends a reading at every option, each with
@@ -2375,15 +2385,47 @@ func (c *classifier) sed(rest []arg, argvW []string, sc *scope, via string) {
 	var scripts []arg
 	var files []arg
 	haveScriptOpt := false
+	options := true // before a -- that ends them
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
 		v := a.val
 		switch {
-		case a.literal && strings.HasPrefix(v, "--expression="):
-			scripts = append(scripts, arg{val: strings.TrimPrefix(v, "--expression="), literal: true})
-			haveScriptOpt = true
-		case a.literal && strings.HasPrefix(v, "--file="):
-			haveScriptOpt = true
+		case !options:
+			if !haveScriptOpt && len(scripts) == 0 {
+				scripts = append(scripts, a)
+			} else {
+				files = append(files, a)
+			}
+		case a.literal && v == "--":
+			options = false
+		case a.literal && strings.HasPrefix(v, "--"):
+			_, val, attached := strings.Cut(v, "=")
+			switch sedLongOpt(v) {
+			case "":
+				// No option, or an ambiguous prefix: sed refuses the
+				// line, but which words it would read isn't known.
+				c.unresolved(ReasonUnmodelled, c.catalog(), argvW, sc, via)
+				return
+			case "expression":
+				if attached {
+					scripts = append(scripts, arg{val: val, literal: true})
+				} else if i+1 < len(rest) {
+					scripts = append(scripts, rest[i+1])
+					i++
+				}
+				haveScriptOpt = true
+			case "file":
+				haveScriptOpt = true
+				if !attached {
+					i++
+				}
+			case "line-length":
+				if !attached {
+					i++
+				}
+			case "in-place":
+				inPlace = true
+			}
 		case a.literal && len(v) > 2 && v[0] == '-' && v[1] != '-':
 			// A cluster of short options (-ne, -eSCRIPT, -i.bak): -e, -f
 			// and -l take the rest of the word or the next one, and -i
@@ -2414,18 +2456,18 @@ func (c *classifier) sed(rest []arg, argvW []string, sc *scope, via string) {
 					break letters
 				}
 			}
-		case a.literal && (v == "-i" || v == "--in-place" || strings.HasPrefix(v, "--in-place=")):
+		case a.literal && v == "-i":
 			inPlace = true
-			if v == "-i" && i+1 < len(rest) && rest[i+1].val == "" {
+			if i+1 < len(rest) && rest[i+1].val == "" {
 				i++
 			}
-		case a.literal && (v == "-e" || v == "--expression"):
+		case a.literal && v == "-e":
 			if i+1 < len(rest) {
 				scripts = append(scripts, rest[i+1])
 				haveScriptOpt = true
 				i++
 			}
-		case a.literal && (v == "-f" || v == "--file"):
+		case a.literal && v == "-f":
 			haveScriptOpt = true
 			i++
 		case a.literal && strings.HasPrefix(v, "-") && v != "-":
@@ -2475,22 +2517,132 @@ func sedInnerGlob(s arg) bool {
 }
 
 // sedRunsShell reports a GNU sed script that holds the e command or a
-// substitution with the e flag.
+// substitution with the e flag. It reads the script command by command, so
+// a ; or newline inside a regex, a replacement or a y's lists doesn't end
+// the command: s/a;b/date/e is one substitution with the e flag. sed
+// refuses a script with an unterminated s or y before it runs any of it,
+// so one reads as running nothing (sed s/^/  / splits into s/^/ and /).
 func sedRunsShell(script string) bool {
-	for _, cmd := range strings.FieldsFunc(script, func(r rune) bool { return r == ';' || r == '\n' }) {
-		t := sedSkipAddress(strings.TrimSpace(cmd))
-		if t == "e" || strings.HasPrefix(t, "e ") {
-			return true
+	t := script
+	for {
+		t = sedSkipAddress(strings.TrimLeft(t, " \t\n;"))
+		if t == "" {
+			return false
 		}
-		if strings.HasPrefix(t, "s") && len(t) > 1 {
-			delim := t[1]
-			parts := strings.Split(t[2:], string(delim))
-			if len(parts) >= 3 && strings.ContainsRune(parts[len(parts)-1], 'e') {
+		cmd := t[0]
+		t = t[1:]
+		switch cmd {
+		case 'e':
+			return true
+		case 's', 'y':
+			if t == "" {
+				return false
+			}
+			delim := t[0]
+			t = t[1:]
+			for part := 0; part < 2; part++ {
+				end := sedDelimited(t, delim)
+				if end < 0 {
+					return false
+				}
+				t = t[end+1:]
+			}
+			if cmd == 'y' {
+				continue
+			}
+			// The flags run to the end of the command; w takes the rest
+			// of the line as a file name.
+			k := strings.IndexAny(t, ";\n}w")
+			flags := t
+			if k >= 0 {
+				flags = t[:k]
+			}
+			if strings.ContainsRune(flags, 'e') {
 				return true
 			}
+			if k < 0 {
+				return false
+			}
+			if t[k] == 'w' {
+				t = sedRestOfLine(t[k:])
+			} else {
+				t = t[k:]
+			}
+		case 'a', 'i', 'c', 'r', 'R', 'w', 'W', ':', 'b', 't', 'T', '#':
+			// Text, a file name or a label: the rest of the line (b, t
+			// and T also end at ;).
+			if cmd == 'b' || cmd == 't' || cmd == 'T' {
+				if k := strings.IndexAny(t, ";\n"); k >= 0 {
+					t = t[k:]
+					continue
+				}
+				return false
+			}
+			t = sedRestOfLine(t)
+		default:
+			// A command with no argument, or a number (l 5, q 1, Q, L):
+			// the next ; or newline ends it.
+			if k := strings.IndexAny(t, ";\n}"); k >= 0 {
+				t = t[k:]
+				if t[0] == '}' {
+					t = t[1:]
+				}
+				continue
+			}
+			return false
 		}
 	}
-	return false
+}
+
+// sedDelimited returns the index of the first unescaped delim in t, or -1.
+func sedDelimited(t string, delim byte) int {
+	for k := 0; k < len(t); k++ {
+		if t[k] == '\\' {
+			k++
+			continue
+		}
+		if t[k] == delim {
+			return k
+		}
+	}
+	return -1
+}
+
+// sedRestOfLine skips to the next line of a sed script.
+func sedRestOfLine(t string) string {
+	if k := strings.IndexByte(t, '\n'); k >= 0 {
+		return t[k:]
+	}
+	return ""
+}
+
+// sedLongOpts are GNU sed's long options; true marks one that takes a value
+// (in-place's is optional and only attached). getopt_long takes any
+// unambiguous prefix of a name.
+var sedLongOpts = map[string]bool{
+	"expression": true, "file": true, "line-length": true, "in-place": false, "quiet": false,
+	"silent": false, "debug": false, "posix": false, "regexp-extended": false, "separate": false,
+	"sandbox": false, "unbuffered": false, "null-data": false, "zero-terminated": false,
+	"follow-symlinks": false, "binary": false, "help": false, "version": false,
+}
+
+// sedLongOpt resolves a --name or --name=value word to the option it names,
+// or "" when it names none or more than one.
+func sedLongOpt(v string) string {
+	name, _, _ := strings.Cut(strings.TrimPrefix(v, "--"), "=")
+	if _, ok := sedLongOpts[name]; ok {
+		return name
+	}
+	found := ""
+	for o := range sedLongOpts {
+		if name != "" && strings.HasPrefix(o, name) {
+			if found != "" {
+				return ""
+			}
+			found = o
+		}
+	}
+	return found
 }
 
 // sedSkipAddress strips a sed command's address and the braces and ! around

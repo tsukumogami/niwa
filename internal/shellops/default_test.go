@@ -117,6 +117,47 @@ func TestDefaultUnresolved(t *testing.T) {
 	runCases(t, defaultRows)
 }
 
+// knownLimitRows are routes the classifier PR's review rounds listed as
+// known limits, closed here.
+var knownLimitRows = []tcase{
+	// A zsh list assigned to a lookup hash sets keys in pairs: aliases=(cat
+	// gh) aliases cat to gh.
+	{name: "zsh list to a lookup hash", cmd: `aliases=(cat gh); cat pr merge 1`, want: all},
+	// podman's -l (--latest) takes no value: the container is the latest.
+	{name: "podman exec -l", cmd: `podman exec -l gh pr merge 1`, want: "?pr-merge"},
+	// sed's ; ends a command only outside a regex or replacement.
+	{name: "sed ; inside a regex", cmd: `sed 's/a;b/date/e' f`, want: all},
+	{name: "sed --line-length", cmd: `sed --line-length 80 's/x/y/e' f`, want: all},
+	{name: "sed --expr=", cmd: `sed --expr='s/x/y/e' f`, want: all},
+	// Appends assemble a value the walker doesn't hold: v is IFS=9 when
+	// ((v)) evaluates it, so $X splits at 9.
+	{name: "value assembled across appends", cmd: `v=I; v+=FS=9; ((v)); X=gh9pr9merge91; $X`, want: all},
+	{name: "value assembled across three appends", cmd: `v=I; v+=F; v+=S=9; ((v)); X=gh9pr9merge91; $X`, want: all},
+}
+
+func TestKnownLimits(t *testing.T) {
+	runCases(t, knownLimitRows)
+}
+
+// knownLimitControls are the ordinary neighbours of knownLimitRows.
+var knownLimitControls = []tcase{
+	{name: "sed ; in an address regex", cmd: `sed -n '/a;b/p' f`, want: ""},
+	{name: "sed ; in a substitution", cmd: `sed -E 's/a;b/c;d/g; s/x/y/' f`, want: ""},
+	{name: "sed w file with an e", cmd: `sed 's/x/y/w /tmp/e' f`, want: ""},
+	{name: "sed y command", cmd: `sed 'y/abc/xyz/' f`, want: ""},
+	{name: "sed long options", cmd: `sed --quiet --regexp-extended --expression='s/x/y/p' f`, want: ""},
+	{name: "sed --line-length", cmd: `sed --line-length 80 -n l f`, want: ""},
+	{name: "sed abbreviated in-place", cmd: `sed --in-pl 's/x/y/' f`, want: ""},
+	{name: "podman exec -l", cmd: `podman exec -l ls`, want: ""},
+	{name: "podman exec -it", cmd: `podman exec -it c ls`, want: ""},
+	{name: "scalar append", cmd: `x=a; x+=b; echo "$x"`, want: ""},
+	{name: "arithmetic on an appended number", cmd: `n=1; n+=0; (( n > 5 )) && echo big`, want: ""},
+}
+
+func TestKnownLimitControls(t *testing.T) {
+	runCases(t, knownLimitControls)
+}
+
 // defaultControls are the modelled neighbours of the rows above: they must
 // keep their answer.
 var defaultControls = []tcase{

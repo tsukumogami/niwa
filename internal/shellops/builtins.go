@@ -192,6 +192,15 @@ var specialVars = opts(
 	"GIT_ALLOW_PROTOCOL", "GH_CONFIG_DIR",
 )
 
+// zshPairedHashes are zsh's lookup hashes whose values are text the shell
+// runs or expands (an alias's text, a function's body, an option's state): a
+// plain list assigned to one sets its keys in pairs. commands is left out:
+// a list assigned to it is read as an ordinary array.
+var zshPairedHashes = opts(
+	"aliases", "dis_aliases", "galiases", "dis_galiases", "saliases", "dis_saliases",
+	"functions", "dis_functions", "functions_source", "builtins", "dis_builtins", "options",
+)
+
 // gitConfigVar reports a GIT_CONFIG_* variable execVar records for git.
 func gitConfigVar(name string) bool {
 	return strings.HasPrefix(name, "GIT_CONFIG_KEY_") || strings.HasPrefix(name, "GIT_CONFIG_VALUE_") ||

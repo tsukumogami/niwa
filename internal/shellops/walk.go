@@ -1526,10 +1526,12 @@ func (c *classifier) assign(a *syntax.Assign, sc *scope, depth int, via string) 
 		c.ifsSet = true
 	}
 	// An element, a keyed hash ([k]=v ...) or declare -A can rebind a
-	// command name through one of zsh's names; a plain list
-	// (commands=(lint test)) is an ordinary array. Any write can through
-	// bash's.
-	if c.lookupName(name, a.Index != nil || keyedArray(a.Array) || c.declAssoc) {
+	// command name through one of zsh's names, and so can a plain list to
+	// one of the hashes that holds text (aliases=(cat gh) sets the key cat
+	// to gh). A plain list to commands (commands=(lint test)) is taken as
+	// the ordinary array a script means. Any write can through bash's.
+	listKeys := a.Array != nil && zshPairedHashes[name]
+	if c.lookupName(name, a.Index != nil || keyedArray(a.Array) || c.declAssoc || listKeys) {
 		taintLookup(sc)
 	}
 	c.specialAssign(name, sc, via)
@@ -1542,7 +1544,19 @@ func (c *classifier) assign(a *syntax.Assign, sc *scope, depth int, via string) 
 	if a.Value != nil {
 		v, info = c.wordValue(a.Value, sc)
 	}
-	c.noteValue(name, c.assignText(a, v, sc))
+	text := c.assignText(a, v, sc)
+	joined, joinedOK := "", false // a scalar append's whole value
+	if a.Append && a.Array == nil && a.Index == nil {
+		// v+=x: the value is the earlier one with x after it, so a name
+		// assembled across appends (v=I; v+=FS=9) is read whole. An
+		// earlier value the walker doesn't hold is a program's output or
+		// the environment, out of scope.
+		if prev, ok := sc.lookup(name); ok {
+			text = prev + text
+			joined, joinedOK = prev+v, info.literal
+		}
+	}
+	c.noteValue(name, text)
 	if a.Value == nil && !a.Naked && a.Array == nil && a.Index == nil && !a.Append {
 		sc.setVar(name, "") // x= sets x to the empty string
 		return
@@ -1552,6 +1566,11 @@ func (c *classifier) assign(a *syntax.Assign, sc *scope, depth int, via string) 
 			return
 		}
 		sc.unsetVar(name)
+		if joinedOK && len(joined) <= MaxValue {
+			// Held for a later append or expansion; a program that runs
+			// the variable still reads it as unknown below.
+			sc.setVar(name, joined)
+		}
 		// An array, an element or an appended value (bash 5.1 runs every
 		// element of a PROMPT_COMMAND array): a variable a program runs
 		// gets a value the walker doesn't hold.
