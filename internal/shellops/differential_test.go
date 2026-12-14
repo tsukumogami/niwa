@@ -1,26 +1,158 @@
 package shellops
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
-// The differential test runs each case in a real bash and zsh whose PATH
-// holds only recording stubs (and a few harmless tools the cases need), then
-// checks that every gated program the shell actually ran is a command the
-// classifier found, word for word or through a glob it kept. A shell the host
-// lacks is skipped. The cases are grammar slots, not corpus rows: a stub only
-// records, but a row may name an absolute path the stubs don't cover.
+// The differential tests run commands in a real bash and zsh whose PATH
+// holds only recording stubs (and a few harmless tools), then check that
+// every gated program the shell actually ran is one the classifier found:
+// word for word, through a glob it kept, or covered by an operation it left
+// unresolved. A shell the host lacks is skipped; CI installs both.
 
 var differentialStubs = []string{"gh", "git", "curl", "niwa"}
 
 // differentialTools are linked into the stub directory from the host so
-// the cases can use them; none of them reaches a network or a repository.
-var differentialTools = []string{"xargs", "env", "cat", "printf", "true"}
+// commands can use them; none reaches a network or a repository.
+var differentialTools = []string{"xargs", "env", "cat", "printf", "true", "false", "sh", "bash", "zsh"}
 
+// shellRun is one shell to run commands under. zsh runs with no startup
+// files and, in its variants, with options that change how words expand.
+type shellRun struct {
+	name  string
+	bin   string
+	flags []string
+}
+
+// differentialShells lists the shells to run. A missing shell is skipped on a
+// developer's host and fails under CI, which installs both.
+func differentialShells(t *testing.T) []shellRun {
+	t.Helper()
+	missing := func(name string) {
+		if os.Getenv("CI") != "" {
+			t.Fatalf("%s is not installed; CI must run the differential tests in both shells", name)
+		}
+		t.Logf("%s not installed; skipped", name)
+	}
+	var out []shellRun
+	if bin, err := exec.LookPath("bash"); err == nil {
+		out = append(out, shellRun{"bash", bin, []string{"--norc", "--noprofile", "-c"}})
+	} else {
+		missing("bash")
+	}
+	if bin, err := exec.LookPath("zsh"); err == nil {
+		out = append(out,
+			shellRun{"zsh", bin, []string{"-f", "-c"}},
+			shellRun{"zsh -o shwordsplit", bin, []string{"-f", "-o", "shwordsplit", "-c"}},
+			shellRun{"zsh -o extendedglob", bin, []string{"-f", "-o", "extendedglob", "-c"}},
+			shellRun{"zsh -o globsubst", bin, []string{"-f", "-o", "globsubst", "-c"}},
+			shellRun{"zsh -o kshglob", bin, []string{"-f", "-o", "kshglob", "-c"}},
+		)
+	} else {
+		missing("zsh")
+	}
+	return out
+}
+
+// stubDir builds the stub PATH in a fresh directory and returns the
+// directory to run in, the PATH directory and the call log's path.
+func stubDir(t *testing.T) (string, string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	if err := os.Mkdir(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The stub writes its whole call in one append (calls in a pipeline or
+	// the background run at once), words split by US and the call ended by
+	// RS, since a word may hold a newline.
+	stub := "#!/bin/sh\nrec=\"${0##*/}\"\nfor a in \"$@\"; do rec=\"$rec$(printf '\\037')$a\"; done\nprintf '%s\\036' \"$rec\" >> \"$DIFF_LOG\"\n"
+	for _, name := range differentialStubs {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(stub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range differentialTools {
+		if p, err := exec.LookPath(name); err == nil {
+			_ = os.Symlink(p, filepath.Join(bin, name))
+		}
+	}
+	work := filepath.Join(dir, "work")
+	if err := os.Mkdir(work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return work, bin, filepath.Join(dir, "calls.log")
+}
+
+// runShell runs src under sh with the stub PATH and returns the argv of
+// every stub call, in order.
+func runShell(sh shellRun, src, work, bin, log string) [][]string {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	// The trailing wait lets background jobs finish and log before the
+	// shell exits; the classifier still sees src alone.
+	cmd := exec.CommandContext(ctx, sh.bin, append(append([]string(nil), sh.flags...), src+"\nwait")...)
+	cmd.Dir = work
+	cmd.Env = []string{"PATH=" + bin, "DIFF_LOG=" + log, "HOME=" + work}
+	_ = cmd.Run() // a command may fail after its calls; the log is what counts
+	data, _ := os.ReadFile(log)
+	var calls [][]string
+	for _, rec := range strings.Split(string(data), "\x1e") {
+		if rec != "" {
+			calls = append(calls, strings.Split(rec, "\x1f"))
+		}
+	}
+	return calls
+}
+
+// checkDifferential runs every source under every shell and reports each
+// stub call the classifier didn't find. It returns the sources no shell ran
+// a stub for, which prove nothing.
+func checkDifferential(t *testing.T, sources []string) []string {
+	t.Helper()
+	shells := differentialShells(t)
+	if len(shells) == 0 {
+		t.Skip("neither bash nor zsh is installed")
+	}
+	work, bin, logBase := stubDir(t)
+	ran := map[string]bool{}
+	n := 0
+	for _, sh := range shells {
+		for _, src := range sources {
+			// Each run logs to its own file: a background job (`git fetch &`)
+			// can write after its shell exits.
+			n++
+			calls := runShell(sh, src, work, bin, fmt.Sprintf("%s.%d", logBase, n))
+			if len(calls) == 0 {
+				continue
+			}
+			ran[src] = true
+			r := Classify(src, Options{Cwd: work})
+			for _, argv := range calls {
+				if !foundCommand(r, argv) {
+					t.Errorf("%s ran %q for %q, which the classifier didn't find\n  commands: %v", sh.name, argv, src, commandArgvs(r))
+				}
+			}
+		}
+	}
+	var idle []string
+	for _, src := range sources {
+		if !ran[src] {
+			idle = append(idle, src)
+		}
+	}
+	return idle
+}
+
+// differentialCases are commands built to reach a gated program by one
+// route each: wrappers, shell text, producers, expansions.
 var differentialCases = []string{
 	`gh pr merge 12`,
 	`command gh pr merge 12`,
@@ -49,70 +181,129 @@ var differentialCases = []string{
 	`curl https://example.com`,
 	`git -c a.b=1 push --force origin x`,
 	`git -C . push origin v1.2.3`,
+	`env -S 'gh pr merge 12'`,
+	`true; - gh pr merge 12`, // a -c string can't start with -
+
+	`noglob gh pr merge 12`,
 }
 
 func TestDifferentialShells(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs real shells")
 	}
-	dir := t.TempDir()
-	stubs := filepath.Join(dir, "bin")
-	if err := os.Mkdir(stubs, 0o755); err != nil {
-		t.Fatal(err)
+	for _, src := range checkDifferential(t, differentialCases) {
+		t.Errorf("no shell ran a stub for %q; the case proves nothing", src)
 	}
-	log := filepath.Join(dir, "calls.log")
-	stub := "#!/bin/sh\nprintf '%s' \"${0##*/}\" >> \"$DIFF_LOG\"\nfor a in \"$@\"; do printf '\\037%s' \"$a\" >> \"$DIFF_LOG\"; done\nprintf '\\n' >> \"$DIFF_LOG\"\n"
-	for _, name := range differentialStubs {
-		if err := os.WriteFile(filepath.Join(stubs, name), []byte(stub), 0o755); err != nil {
-			t.Fatal(err)
+}
+
+// grammarSlots hold one word slot each, marked @; the test puts a command
+// substitution that runs a stub in it. A shell that expands the slot runs
+// the stub, and the classifier must have looked there.
+var grammarSlots = []string{
+	`@`,
+	`echo @`,
+	`echo "a @ b"`,
+	`echo a@b`,
+	`x=@`,
+	`x=@ true`,
+	`export x=@`,
+	`local x=@ 2>/dev/null; true`,
+	`declare x=@`,
+	`readonly x=@`,
+	`typeset x=@`,
+	`arr=(a @ b)`,
+	`echo ${x:-@}`,
+	`echo ${x:=@}`,
+	`echo "${x:-@}"`,
+	`echo ${x[@]}@`,
+	`echo $((1 + @))`,
+	`(( @ ))`,
+	`[[ @ == x ]]`,
+	`[[ x == @ ]]`,
+	`[ @ = x ]`,
+	`test @ = x`,
+	`echo x > @`,
+	`echo x >> @`,
+	`cat < @`,
+	`cat <<< @`,
+	"cat <<EOF\n@\nEOF",
+	`case @ in x) ;; esac`,
+	`case x in @) ;; esac`,
+	`case x in a|@) ;; esac`,
+	`for v in a @ b; do :; done`,
+	`select v in @; do break; done < /dev/null`,
+	`if @; then :; fi`,
+	`if true; then @; fi`,
+	`while @; do break; done`,
+	`until true; do @; done; @`,
+	`{ @; }`,
+	`( @ )`,
+	`f() { @; }; f`,
+	`true | @`,
+	`@ | true`,
+	`true && @`,
+	`false || @`,
+	`! @`,
+	`time @`,
+	`cat <(@)`,
+	`echo "$(echo @)"`,
+	`eval @`,
+	`eval "echo @"`,
+	`bash -c 'echo @'`,
+	`echo "${x:-"@"}"`,
+	`echo ${x/a/@}`,
+	`echo $x@`,
+	`let x=@`,
+	`printf '%s' @`,
+	`coproc @`,
+}
+
+// grammarStub is what the tests put in a slot: a substitution that runs a
+// stub, written two ways.
+var grammarStubs = []string{"$(gh pr merge 12)", "`gh pr merge 12`"}
+
+func TestDifferentialGrammarSlots(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs real shells")
+	}
+	var sources []string
+	for _, slot := range grammarSlots {
+		for _, stub := range grammarStubs {
+			sources = append(sources, strings.ReplaceAll(slot, "@", stub))
 		}
 	}
-	for _, name := range append(differentialTools, "sh", "bash") {
-		if p, err := exec.LookPath(name); err == nil {
-			_ = os.Symlink(p, filepath.Join(stubs, name))
-		}
+	for _, src := range checkDifferential(t, sources) {
+		t.Errorf("no shell ran the stub in %q; the slot proves nothing", src)
 	}
-	shells := map[string][]string{
-		"bash": {"--norc", "--noprofile", "-c"},
-		"zsh":  {"-f", "-c"},
+}
+
+// TestDifferentialCorpus runs the current gate's test rows that are safe to
+// run: no path separator (so no absolute program, no cd out of the run's
+// directory, no write outside it) and no program the stub PATH doesn't
+// hold beyond the shells' own builtins.
+func TestDifferentialCorpus(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs real shells")
 	}
-	ran := 0
-	for shell, flags := range shells {
-		bin, err := exec.LookPath(shell)
-		if err != nil {
-			t.Logf("%s not installed; skipped", shell)
+	var sources []string
+	for _, row := range loadCorpus(t) {
+		if row.Mode != "" || strings.ContainsAny(row.Cmd, "/\\") || strings.Contains(row.Cmd, "kill") ||
+			strings.Contains(row.Cmd, "ulimit") || strings.Contains(row.Cmd, "trap") {
 			continue
 		}
-		for _, src := range differentialCases {
-			_ = os.Remove(log)
-			cmd := exec.Command(bin, append(flags, src)...)
-			cmd.Dir = dir
-			cmd.Env = []string{"PATH=" + stubs, "DIFF_LOG=" + log, "HOME=" + dir}
-			_ = cmd.Run() // a case may fail after its calls; the log is what counts
-			ran++
-			data, _ := os.ReadFile(log)
-			r := Classify(src, Options{Cwd: dir})
-			for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
-				if line == "" {
-					continue
-				}
-				argv := strings.Split(line, "\x1f")
-				if !foundCommand(r, argv) {
-					t.Errorf("%s ran %q for %q, which the classifier didn't find\n  commands: %v", shell, argv, src, commandArgvs(r))
-				}
-			}
-		}
+		sources = append(sources, row.Cmd)
 	}
-	if ran == 0 {
-		t.Skip("neither bash nor zsh is installed")
+	if len(sources) < 200 {
+		t.Fatalf("only %d corpus rows are safe to run", len(sources))
 	}
+	idle := checkDifferential(t, sources)
+	t.Logf("corpus: %d rows run, %d ran a stub", len(sources), len(sources)-len(idle))
 }
 
 // foundCommand reports whether the classifier found a command that could be
 // argv: same length, each word equal or matched by a kept glob, the program
-// compared by its base name. A word the classifier couldn't read (an
-// operation it left unresolved) is covered too: a command with a non-literal
-// word, or an unresolved operation, stands for whatever the shell ran.
+// compared by its base name. An unresolved operation stands for whatever
+// the shell ran, and so does a non-literal word in the found command.
 func foundCommand(r Result, argv []string) bool {
 	for _, op := range r.Operations {
 		if !op.Resolved() {

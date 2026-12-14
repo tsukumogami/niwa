@@ -314,6 +314,59 @@ func TestWrites(t *testing.T) {
 // TestShellExpansions covers the expansions the shell makes before it runs a
 // command: braces, zsh's =cmd, glob qualifiers that run code, and the
 // precommands and option clusters that hide a command.
+// TestProducersAndExecSlots covers commands that run another command: the
+// producers that feed it words at run time, and each program's slot that
+// takes shell text or a program to run.
+func TestProducersAndExecSlots(t *testing.T) {
+	runCases(t, []tcase{
+		// xargs: which word is the command, and where the input goes.
+		{cmd: `echo 12 | xargs -I{} gh pr merge {}`, want: "pr-merge"},
+		{cmd: `echo 12 | xargs -I % gh pr merge %`, want: "pr-merge"},
+		{cmd: `echo pr | xargs -I{} gh {} merge 12`, want: ghAll},
+		{cmd: `echo 12 | xargs -i gh pr merge {}`, want: "pr-merge"},
+		{cmd: `echo 12 | xargs -ti{} gh pr merge {}`, want: "pr-merge"},
+		{cmd: `echo 12 | xargs --replace gh pr merge {}`, want: "pr-merge"},
+		{cmd: `echo 12 | xargs --replace=% gh pr merge %`, want: "pr-merge"},
+		{cmd: `echo 12 | xargs -l gh pr merge`, want: "pr-merge"},
+		{cmd: `echo 12 | xargs -e gh pr merge`, want: "pr-merge"},
+		{cmd: `echo 12 | xargs --max-lines gh pr merge`, want: "pr-merge"},
+		{cmd: `echo 12 | xargs --max-a 1 gh pr merge`, want: "pr-merge"},
+		{cmd: `echo 12 | xargs --max-args=1 gh pr merge`, want: "pr-merge"},
+		{cmd: `echo 12 | xargs -tn1 gh pr merge`, want: "pr-merge"},
+		{cmd: `echo 12 | xargs -J % gh pr merge %`, want: "pr-merge"},
+		{cmd: `echo 12 | xargs --frobnicate gh pr merge`, want: all},
+		{cmd: `echo 12 | xargs --max gh pr merge`, want: all},
+		{cmd: `echo 12 | xargs -I "$R" gh pr merge`, want: all},
+		{cmd: `echo 12 | xargs gh pr view`, want: ""},
+		// find, fd and parallel.
+		{cmd: `find . -name x -exec gh pr merge {} \;`, want: "pr-merge"},
+		{cmd: `find . -execdir gh pr merge 12 +`, want: "pr-merge"},
+		{cmd: `find . -ok gh issue close {} \;`, want: "issue-close"},
+		{cmd: `fd -x gh pr merge`, want: "pr-merge"},
+		{cmd: `parallel gh pr merge ::: 12 13`, want: "pr-merge"},
+		// Programs whose option runs shell text.
+		{cmd: `vim -c '!gh pr merge 12' notes.txt`, want: "pr-merge"},
+		{cmd: `vim +'!gh pr merge 12' notes.txt`, want: "pr-merge"},
+		{cmd: `nvim --cmd 'r !gh pr merge 12'`, want: "pr-merge"},
+		{cmd: `vim -c 'set number' notes.txt`, want: ""},
+		{cmd: `gdb -ex 'shell gh pr merge 12' ./a.out`, want: "pr-merge"},
+		{cmd: `gdb -batch -ex '!gh pr merge 12'`, want: "pr-merge"},
+		{cmd: `gdb -ex "$CMD" ./a.out`, want: all},
+		{cmd: `gdb -ex 'break main' ./a.out`, want: ""},
+		{cmd: `lldb -o 'platform shell gh pr merge 12'`, want: "pr-merge"},
+		{cmd: `sqlite3 db.sqlite '.shell gh pr merge 12'`, want: "pr-merge"},
+		{cmd: `sqlite3 -cmd '.system gh pr merge 12' db.sqlite`, want: "pr-merge"},
+		{cmd: `emacs --batch --eval '(shell-command "gh pr merge 12")'`, want: all},
+		{cmd: `tar -xf a.tar --to-command='gh pr merge 12'`, want: "pr-merge"},
+		{cmd: `tar -cf a.tar --checkpoint-action=exec='gh pr merge 12' .`, want: "pr-merge"},
+		{cmd: `tar -cf a.tar -I 'gh pr merge 12' .`, want: "pr-merge"},
+		{cmd: `rsync -e 'gh pr merge 12' a b:c`, want: "pr-merge"},
+		{cmd: `rsync --rsync-path='gh pr merge 12' a b:c`, want: "pr-merge"},
+		{cmd: `rg --pre 'gh pr merge 12' needle`, want: "pr-merge"},
+		{cmd: `ssh -o ProxyCommand='gh pr merge 12' host true`, want: "pr-merge"},
+	})
+}
+
 func TestShellExpansions(t *testing.T) {
 	runCases(t, []tcase{
 		{cmd: `gh pr {merge,view} 12`, want: "pr-merge"},

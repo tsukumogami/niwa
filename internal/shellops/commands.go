@@ -684,35 +684,153 @@ func clusterWords(v string, valueOpts map[string]bool) int {
 	return 1
 }
 
+// xargsReplace is the replace string an xargs option set: -I (and GNU's -i
+// and --replace) puts the input into every word holding it; BSD's -J puts it
+// in place of a word equal to it.
+type xargsReplace struct {
+	s       string
+	literal bool
+	whole   bool
+	set     bool
+}
+
+// xargsShortValue are the short options that take a value, attached or in
+// the next word. GNU's -i, -l and -e take one only attached, so the next
+// word stays the command. -J, -R and -S are BSD's.
+var xargsShortValue = opts("-I", "-J", "-R", "-S", "-n", "-P", "-d", "-L", "-s", "-E", "-a")
+
+// xargsLong are GNU xargs' long options, each with whether it takes a value
+// in the next word (required) or only attached with = (optional or none).
+var xargsLong = map[string]bool{
+	"--arg-file": true, "--delimiter": true, "--max-args": true, "--max-chars": true,
+	"--max-procs": true, "--process-slot-var": true,
+	"--eof": false, "--replace": false, "--max-lines": false, "--null": false,
+	"--open-tty": false, "--interactive": false, "--no-run-if-empty": false,
+	"--show-limits": false, "--verbose": false, "--exit": false, "--help": false, "--version": false,
+}
+
+// xargsLongName resolves a long option the way getopt does: an exact name or
+// a unique prefix of one. It returns "" for an unknown or ambiguous name.
+func xargsLongName(v string) string {
+	if _, ok := xargsLong[v]; ok {
+		return v
+	}
+	found := ""
+	for name := range xargsLong {
+		if strings.HasPrefix(name, v) {
+			if found != "" {
+				return ""
+			}
+			found = name
+		}
+	}
+	return found
+}
+
+// xargsOptions reads xargs' options and returns the index of its command,
+// the replace string they set, and false when an option can't be read (an
+// unknown or ambiguous long option, which may or may not take the next word).
+func xargsOptions(rest []arg) (int, xargsReplace, bool) {
+	var rep xargsReplace
+	i := 0
+	for i < len(rest) {
+		a := rest[i]
+		if !a.literal {
+			break
+		}
+		v := a.val
+		if v == "--" {
+			return i + 1, rep, true
+		}
+		if !strings.HasPrefix(v, "-") || v == "-" {
+			break
+		}
+		if strings.HasPrefix(v, "--") {
+			name, val, hasVal := strings.Cut(v, "=")
+			name = xargsLongName(name)
+			if name == "" {
+				return i, rep, false
+			}
+			if name == "--replace" {
+				rep = xargsReplace{s: "{}", literal: true, set: true}
+				if hasVal {
+					rep.s = val
+				}
+			}
+			if xargsLong[name] && !hasVal {
+				i += 2
+			} else {
+				i++
+			}
+			continue
+		}
+		// A short cluster: flags, then at most one option with a value,
+		// which takes the rest of the word or, when nothing is left, the
+		// next word.
+		step := 1
+	cluster:
+		for k := 1; k < len(v); k++ {
+			opt := "-" + string(v[k])
+			attached := v[k+1:]
+			switch {
+			case opt == "-i" || opt == "-l" || opt == "-e":
+				if opt == "-i" {
+					rep = xargsReplace{s: "{}", literal: true, set: true}
+					if attached != "" {
+						rep.s = attached
+					}
+				}
+			case xargsShortValue[opt]:
+				val, lit := attached, true
+				if attached == "" {
+					step = 2
+					if i+1 < len(rest) {
+						val, lit = rest[i+1].val, rest[i+1].literal
+					}
+				}
+				if opt == "-I" || opt == "-J" {
+					rep = xargsReplace{s: val, literal: lit, whole: opt == "-J", set: true}
+				}
+			default:
+				continue
+			}
+			break cluster
+		}
+		i += step
+	}
+	return i, rep, true
+}
+
 // producer handles xargs, find -exec, fd -x and parallel, whose command gets
 // words at run time.
 func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope, depth int, via string) {
 	switch base {
 	case "xargs":
-		valueOpts := opts("-I", "-i", "-n", "-P", "-d", "-L", "-l", "-s", "-E", "-e", "-a", "--max-args", "--max-procs", "--delimiter", "--max-lines", "--max-chars", "--arg-file", "--eof", "--replace", "--process-slot-var")
-		i := 0
-		for i < len(rest) {
-			a := rest[i]
-			if !a.literal {
-				break
-			}
-			if a.val == "--" {
-				i++
-				break
-			}
-			if !strings.HasPrefix(a.val, "-") || a.val == "-" {
-				break
-			}
-			if valueOpts[a.val] {
-				i += 2
-				continue
-			}
-			i += clusterWords(a.val, valueOpts)
+		i, rep, ok := xargsOptions(rest)
+		if !ok {
+			c.unresolved(ReasonParseOption, c.catalog(), argvW, sc, via)
+			return
 		}
 		if i >= len(rest) {
 			return
 		}
-		c.dispatch(append(append([]arg(nil), rest[i:]...), runtimeArg), nil, sc, depth, via, &stdin{literal: false})
+		cmd := append([]arg(nil), rest[i:]...)
+		if !rep.set {
+			c.dispatch(append(cmd, runtimeArg), nil, sc, depth, via, &stdin{literal: false})
+			return
+		}
+		// With a replace string the input goes into the words that hold
+		// it, and nothing is added at the end.
+		if !rep.literal {
+			c.unresolved(ReasonNonLiteralWord, c.catalog(), argvW, sc, via)
+			return
+		}
+		for k := range cmd {
+			if (rep.whole && cmd[k].val == rep.s) || (!rep.whole && strings.Contains(cmd[k].val, rep.s)) {
+				cmd[k] = runtimeArg
+			}
+		}
+		c.dispatch(cmd, nil, sc, depth, via, &stdin{literal: false})
 	case "find":
 		for i := 0; i < len(rest); i++ {
 			v := rest[i].val
