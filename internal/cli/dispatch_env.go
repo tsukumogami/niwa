@@ -116,6 +116,34 @@ type launchEnvShape struct {
 	// not from the process niwa starts. launchEnvValues leaves it out of the
 	// launch record's Env.
 	CallerKey string
+	// WithholdCredentials removes every inherited name
+	// config.ReviewWithheldEnvName matches: a credential-shaped name other
+	// than the model's. Only niwa watch sets it, for a review session and its
+	// continuation, which read untrusted pull request content. The values
+	// niwa sets itself (the reap key and the rest) are added after the
+	// removal, so it never touches them.
+	//
+	// It's a name rule rather than the allowlist a review instance's files
+	// get, because base is the caller's own environment: the session needs
+	// PATH, HOME, the locale, the terminal and whatever else the caller's
+	// tools read, a set no list here could name in advance. Workspace values
+	// never enter base, so they are held to the allowlist on the file side.
+	WithholdCredentials bool
+}
+
+// withheldEnvNames lists, sorted and once each, the names in base that a
+// launch with WithholdCredentials removes. It returns names only, never a
+// value, so a caller can say what it kept out.
+func withheldEnvNames(base []string) []string {
+	var names []string
+	for _, kv := range base {
+		name, _, _ := strings.Cut(kv, "=")
+		if config.ReviewWithheldEnvName(name) && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 // validSessionStateDir reports whether dir may be set as
@@ -251,7 +279,8 @@ func loadDispatchEnvLists(workspaceRoot string) (passthrough, unset []string) {
 //
 // The process environment is base with every Unset name, any inherited
 // NIWA_REAP_KEY, NIWA_DISPATCH_ID, NIWA_WORKSPACE, NIWA_DISPATCH_MODE,
-// NIWA_DISPATCH_PURPOSE and CLAUDE_CODE_AUTO_COMPACT_WINDOW, and, when a
+// NIWA_DISPATCH_PURPOSE and CLAUDE_CODE_AUTO_COMPACT_WINDOW, every withheld
+// credential name when WithholdCredentials is set, and, when a
 // lineage value is composed, the inherited OTEL_RESOURCE_ATTRIBUTES removed;
 // then the lineage value, the reap key, the dispatch identity, the dispatch
 // mode and the dispatch purpose are appended. Passthrough names need nothing here: base is niwa's own
@@ -346,7 +375,7 @@ func shapeLaunchEnv(base []string, shape launchEnvShape) ([]string, launchEnv) {
 	proc := make([]string, 0, len(base)+2)
 	for _, kv := range base {
 		name, value, _ := strings.Cut(kv, "=")
-		if drop[name] {
+		if drop[name] || (shape.WithholdCredentials && config.ReviewWithheldEnvName(name)) {
 			continue
 		}
 		values[name] = value
