@@ -1,14 +1,20 @@
 package cli
 
 import (
+	"bufio"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -307,8 +313,105 @@ func TestCallerBindingHelper_Codex(t *testing.T) {
 // TestCallerBinding_AllVariablesUnset: a caller that unsets every agent
 // variable still runs under the agent's shell, which started with them set,
 // so it doesn't read as the operator's terminal.
+//
+// The route needs the ancestry reader to see the shell's environment. Some
+// hosts withhold it (macOS doesn't return a signed system binary's
+// environment through kern.procargs2), so the test first probes the same
+// shell it starts and skips only when the reader is blind to it.
 func TestCallerBinding_AllVariablesUnset(t *testing.T) {
+	if sh, err := exec.LookPath("sh"); err == nil {
+		sees, err := ancestryReaderSeesEnv(t, sh, "-c", "echo "+ancestryProbeReady+"; read _")
+		// A probe that couldn't read the process at all isn't a blind reader:
+		// the walk reads that as unknown, which the route already counts as an
+		// agent session, so the test runs.
+		if err != nil {
+			t.Logf("probing whether the ancestry reader sees %s's environment: %v", sh, err)
+		}
+		if err == nil && !sees {
+			t.Skipf("the ancestry reader can't see the environment of a running %s on this host (the OS withholds a platform binary's environment), so a shell ancestor can't carry the agent's variables to the walk (niwa#904)", sh)
+		}
+	}
 	runUnderAncestor(t, "TestCallerBindingHelper_Unset", "bash-agent-shell", "CLAUDECODE=1", "CLAUDE_CODE_ENTRYPOINT=cli")
+}
+
+// ancestryProbeMarkerEnv is the variable the probe starts its target with
+// and looks for. Set on the test binary, it also makes
+// TestAncestryProbeHelper block as a probe target.
+const ancestryProbeMarkerEnv = "NIWA_TEST_ANCESTRY_PROBE_MARKER"
+
+// ancestryProbeReady is the line a probe target prints once it is running
+// its final image and waiting on stdin.
+const ancestryProbeReady = "niwa-ancestry-probe-ready"
+
+// ancestryReaderSeesEnv starts path with args and the probe marker set,
+// waits for it to print ancestryProbeReady, then reads it with readProcInfo,
+// the reader the ancestry walk uses, and reports whether the marker's name is
+// among the environment names it got. An error means the probe couldn't run
+// or the process couldn't be read at all, not that the reader is blind.
+func ancestryReaderSeesEnv(t *testing.T, path string, args ...string) (bool, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.Env = append(os.Environ(), ancestryProbeMarkerEnv+"=1")
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return false, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return false, err
+	}
+	if err := cmd.Start(); err != nil {
+		return false, err
+	}
+	defer func() {
+		stdin.Close()
+		_ = cmd.Wait()
+	}()
+	ready := false
+	for sc := bufio.NewScanner(stdout); sc.Scan(); {
+		if sc.Text() == ancestryProbeReady {
+			ready = true
+			break
+		}
+	}
+	if !ready {
+		return false, fmt.Errorf("%s exited before it was ready", path)
+	}
+	info, err := readProcInfo(cmd.Process.Pid)
+	if err != nil {
+		return false, err
+	}
+	return slices.Contains(info.EnvNames, ancestryProbeMarkerEnv), nil
+}
+
+// TestAncestryProbeHelper is the unsigned probe target: run as a child with
+// the marker set, it says it is ready and waits until stdin closes.
+func TestAncestryProbeHelper(t *testing.T) {
+	if os.Getenv(ancestryProbeMarkerEnv) == "" {
+		t.Skip("run only as the target of the ancestry probe")
+	}
+	fmt.Println(ancestryProbeReady)
+	_, _ = io.Copy(io.Discard, os.Stdin)
+}
+
+// TestAncestryReaderSeesEnv_Probe: the probe answers true for a binary the
+// reader can read, the test binary itself, so the skip above isn't taken
+// where the reader works. What it answers for the platform shell depends on
+// the host and is only logged.
+func TestAncestryReaderSeesEnv_Probe(t *testing.T) {
+	sees, err := ancestryReaderSeesEnv(t, os.Args[0], "-test.run=^TestAncestryProbeHelper$", "-test.count=1")
+	if err != nil {
+		t.Skipf("this platform's process information isn't readable: %v", err)
+	}
+	if !sees {
+		t.Errorf("the probe says the reader can't see the test binary's own environment; it should for an unsigned binary run by this user")
+	}
+	if sh, err := exec.LookPath("sh"); err == nil {
+		shSees, err := ancestryReaderSeesEnv(t, sh, "-c", "echo "+ancestryProbeReady+"; read _")
+		t.Logf("probe on %s: sees=%v err=%v", sh, shSees, err)
+	}
 }
 
 // TestCallerBinding_CodexRootChat: a Codex chat at the root sets no agent
