@@ -232,8 +232,10 @@ For an idle worker, on each pass:
    at a lineage root, at a link with no session id (`stripped`, `none`, a
    dispatch a person ran from a terminal) or at a dispatch not on record. An
    unreadable entry, a later schema version, a cycle or more than 32 levels
-   reads `ancestor-cant-tell`. Any link with a session id can veto, whatever
-   its source; the walk only ever adds reasons to wait.
+   reads `ancestor-cant-tell`, and so does an ancestor whose lineage entry
+   records an agent other than Claude, since it has no job entry to read.
+   Any link with a session id can veto, whatever its source; the walk only
+   ever adds reasons to wait.
 
 Only when all three hold does niwa record that it would tell the worker, for
 the identities koto named.
@@ -336,7 +338,7 @@ type ReturnRequest struct {
     Parent     string
     GoneSince  time.Time
     Identities []string
-    Message    string // OrphanReturnMessage
+    Message    string // the message's name, "orphan-return"
 }
 
 type ReturnResult struct {
@@ -350,7 +352,13 @@ type ReturnDelivery interface {
 ```
 
 The pass builds a `ReturnRequest` for every would-send and renders the line
-from it, so the record is exactly what the delivery would be handed. No
+from it, so the record is exactly what the delivery would be handed. The
+request carries the message's name, not its text; `observe.ReturnMessage`
+maps a name to its constant and refuses any other, so a delivery can only
+ever send niwa's fixed words. The interface is kept although nothing calls
+it yet, because the acting path's contract is the point of this milestone:
+it says what a delivery is handed and must report, and the tests build
+against it. No
 `Config` field holds a `ReturnDelivery`; the acting path adds one when it
 returns, together with the gates that belong to sending (the act's limits,
 the person-activity window, the authority check, a re-read of every fact just
@@ -431,7 +439,7 @@ internal/observe
   orphan.go        DecideOrphan (pure), OrphanInput, OrphanNote,
                    ParentFacts, Presence, AncestorFacts, OwnerAnswer,
                    ReturnRequest, ReturnResult, ReturnDelivery,
-                   OrphanReturnMessage, the new reason words
+                   OrphanReturnMessage, ReturnMessage, the new words
   watcher.go       Config.Parent, Config.Ancestors, Config.Owner;
                    Watcher.decideOrphan called from Watcher.decide
   unstick_store.go UnstickState.Orphan *OrphanNote
@@ -441,14 +449,18 @@ internal/observe
   answers.go       QuestionOwner = "question-owner"
 
 internal/jobstate
-  presence.go      ReadPresence(jobsDir, sessionID, uid) Presence
+  presence.go      ReadPresence(jobsDir, sessionID, uid) Presence: wraps
+                   ReadChecked, after checking the jobs root is a
+                   directory the user owns that only the user can write
 
 internal/config
   session.go       [session.answers.question_owner]
 
 internal/cli
+  observe.go         wires Config.Parent, Config.Ancestors and Config.Owner
+                     where Facts, PromptOwner and Answers are wired today
   observe_orphan.go  observerParent, observerAncestors (lineage store +
-                     jobstate.ReadPresence)
+                     jobstate.ReadPresence, mapped to observe.Presence)
   answers.go         answerGate.owner: the question-owner run, request
                      owner object, answer words orphaned/owned/none/undecided
 
@@ -461,6 +473,8 @@ docs/guides/session-watcher.md  the orphan path, its words, the message,
 Facts package cli supplies:
 
 ```go
+// observe.Presence; package cli maps jobstate.Presence onto it, so
+// internal/observe imports nothing new.
 type Presence int // PresenceUnknown, PresencePresent, PresenceAbsent
 
 type ParentFacts struct {
@@ -544,7 +558,7 @@ The would-send line:
 | `no-open-question` | `leave` | the command answered `none` |
 | `owner-live` | `leave` | the command answered `owned`; the line names the owners |
 | `ancestor-live` | `leave` | a session above the parent still has its job entry; the line names it |
-| `ancestor-cant-tell` | `cant-tell` | a session above the parent couldn't be read, or the walk couldn't finish |
+| `ancestor-cant-tell` | `cant-tell` | a session above the parent couldn't be read or isn't a Claude session, or the walk couldn't finish |
 | `orphaned` | `would-act` | the parent and everything above it is gone and koto reads the question as owned by nobody |
 | `state-unreadable` | `cant-tell` | the worker's unstick state couldn't be read |
 
@@ -563,7 +577,10 @@ the rows the contract gives them.
    `parent-cant-tell`, keep `GoneSince`. Absent: set `GoneSince` if zero;
    under 10 minutes, `parent-gone-waiting`.
 3. Gone for good: `Config.Owner(...)`, inside the pass's answer budget.
-   Anything but `orphaned` ends with its word.
+   The pass makes these asks after every dialog decision in the pass, so a
+   crowd of orphaned workers can't use up the budget a dialog's answers
+   need; a worker the budget can't reach reads `answer-timeout` and goes
+   first next pass. Anything but `orphaned` ends with its word.
 4. `orphaned`: `Config.Ancestors(m, parent)`. A live ancestor:
    `ancestor-live`; an unknown one: `ancestor-cant-tell`.
 5. Otherwise build `ReturnRequest{Parent, GoneSince, Identities,
@@ -604,7 +621,9 @@ Deliverables:
 - `internal/jobstate/presence.go` and tests (missing root is unknown)
 - `internal/cli/observe_orphan.go` and tests (sources, agent, walk ends,
   cycle and depth)
-- `internal/config/session.go`, `internal/cli/answers.go` and tests
+- `internal/observe/answers.go` (`QuestionOwner`), `internal/config/session.go`,
+  `internal/cli/answers.go` and tests
+- `internal/cli/observe.go`: wiring the three functions
 - `test/functional/features/session-watcher-orphan.feature` with a stub
   answer command
 
@@ -639,19 +658,44 @@ no fields. The command runs on the existing runner with its fixed
 environment, per-command limit and pass budget, so a hanging or flooding
 command costs at most the budget and a leave.
 
-**Files a worker could write.** The parent check and the walk read the
-lineage store under the workspace root and Claude Code's jobs directory.
-Both are on the session-watcher guide's list of places to deny agent writes
-to, and on a host that doesn't deny them a worker could delete or forge an
-entry. Deleting its parent's job entry makes the parent read gone; that
-alone records nothing, because koto must also answer `orphaned` and every
-ancestor must read gone. Forging an entry only makes a session read live,
-which leaves the worker alone. The worst case today is a would-send line for
-a worker whose parent still lives. When delivery returns, the message
-carries no authority: it tells the worker to decide within the authority
-niwa's record already gives it, which no file this path reads can widen, and
-the acting path re-reads every fact and asks the authority check before it
-sends.
+**Files a worker could write.** Every fact this path reads is a file on
+the worker's own host: the lineage store under the workspace root, Claude
+Code's jobs directory, the observer's unstick state under `~/.niwa/`, and
+koto's store, which the worker writes to by design when it records and
+cancels its own questions and workflows. The three conditions are
+therefore not independent against a worker that wants to forge them. On a
+host that doesn't deny workers writes to these places, a worker can delete
+its parent's job entry, edit its lineage or unstick state, or shape koto's
+answer, and get a would-send line recorded about itself. What it can't do
+today is make anything happen: nothing reads the line to act, and the
+message names no authority, so even when delivery returns it tells the
+worker to decide within the authority niwa's record already gives it.
+Forging an entry so a session reads live only leaves the worker alone.
+
+The job-entry read itself is the existing checked read: it opens
+`state.json` without following symlinks and without blocking, reads only a
+regular file the user owns, and caps its size. `ReadPresence` adds a check
+that the jobs root is a directory the user owns and that no one else can
+write; anything else reads `unknown`.
+
+**The workspace command and its configuration.** The `question_owner`
+command decides what `orphaned` means, so it carries the same trust as the
+other three answer commands: it's named in `.niwa/workspace.toml` at the
+workspace root, which is on the guide's deny-write list, and the guide's
+advice to keep the program outside every instance applies. The guide's
+example command answers from a file; that file goes outside every instance
+for the same reason. The koto read the bridge runs is read-only by design.
+
+**Load on the pass.** The `question-owner` asks run after the pass's dialog
+decisions, inside the existing 30-second budget, so they can delay each
+other but never a dialog's answers. A worker writes a line only when its
+result changes, and the result changes only when a fact does, so a worker
+can't flood the record faster than it can change its own facts.
+
+**A false line read by a person.** A forged `orphaned` line could lead a
+person to act on a coordinator that's still running. The line names the
+parent, so the person can check its session before acting, and the guide
+says the line is the observer's reading, not a verified fact.
 
 **Paths built from recorded values.** The parent's and ancestors' session
 and dispatch ids come from lineage entries. They're used only after the
@@ -667,11 +711,15 @@ already send. No question text is read or recorded; the record holds
 identities and owner names. The record and the unstick state keep their
 existing private permissions.
 
-**Residual risk.** On a host that doesn't deny workers writes to the jobs
-directory and the lineage store, the record can be made to say niwa would
-tell a worker something untrue. Nothing reads that line to act until the
-acting path returns, and that path's own re-reads and authority check are
-where it has to be closed.
+**Residual risk.** The safety case for sending is deferred with the
+sending. Every fact the decision rests on can be written by a worker on a
+host that doesn't deny it, so the record can be made to say niwa would tell
+a worker something untrue. That's acceptable while the line is only read,
+and it's a hard prerequisite for the acting path: delivery must not ship
+until the facts it sends on are ones a worker can't write, or until it has
+another check that doesn't rest on them. The same open question already
+holds acting back on the dialog path (person-versus-agent attribution
+resting on caller-controlled values, tsukumogami/niwa#920).
 
 ## Consequences
 
