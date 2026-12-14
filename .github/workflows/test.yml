@@ -162,8 +162,18 @@ jobs:
       # package: a test there whose files take their modes from the umask
       # fails here rather than only on a developer's host whose umask is 0002.
       # Copied into .claude/shirabe-extensions/work-on.md (the /work-on verification map), with any deliberate differences noted there; change both together.
+      # The shellops differential tests run the classifier's corpus and grammar
+      # slots in real bash and zsh. The Ubuntu image has bash but not zsh, and
+      # without NIWA_SHELLOPS_REQUIRE_SHELLS those tests skip on a missing shell
+      # rather than fail, so a runner image change can't turn them off quietly.
+      - name: Install zsh
+        if: matrix.os == 'ubuntu-latest'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh
+
       - name: Test (sentinel HOME)
         if: matrix.os == 'ubuntu-latest'
+        env:
+          NIWA_SHELLOPS_REQUIRE_SHELLS: '1'
         run: umask 0002 && HOME="$SENTINEL_HOME" XDG_STATE_HOME="$SENTINEL_STATE" XDG_CONFIG_HOME="$SENTINEL_CONFIG" go test -race -timeout 20m ./...
 
       # Record what the checkout looks like before the functional suite runs, so
@@ -386,9 +396,11 @@ jobs:
         if: matrix.cli_index == ''
         run: go vet ./...
 
+      # macOS ships bash and zsh, so the shellops differential tests must run here.
       - name: Test
         env:
           CLI_INDEX: ${{ matrix.cli_index }}
+          NIWA_SHELLOPS_REQUIRE_SHELLS: '1'
         run: |
           set -euo pipefail
           cli_pkg=$(go list ./internal/cli)
