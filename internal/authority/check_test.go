@@ -35,12 +35,12 @@ func TestCheckDocKeys(t *testing.T) {
 		doc  CheckDoc
 		keys []string
 	}{
-		{"bound", CheckBound(BindingMapping, checkTestRecord(), parent, []string{"merge-pr"}),
-			[]string{"schema", "state", "binding", "dispatch_id", "parent", "grant", "level", "level_source", "grant_ceiling_source", "dispatch", "dispatch_source", "mcp_servers", "mcp_servers_source", "points"}},
-		{"bound, no parent, no points", CheckBound(BindingMapping, checkTestRecord(), nil, nil),
-			[]string{"schema", "state", "binding", "dispatch_id", "grant", "level", "level_source", "grant_ceiling_source", "dispatch", "dispatch_source", "mcp_servers", "mcp_servers_source", "points"}},
-		{"bound, with session", withSession(CheckBound(BindingMapping, checkTestRecord(), parent, []string{"merge-pr"})),
-			[]string{"schema", "state", "binding", "dispatch_id", "session", "parent", "grant", "level", "level_source", "grant_ceiling_source", "dispatch", "dispatch_source", "mcp_servers", "mcp_servers_source", "points"}},
+		{"bound", CheckBound(BindingMapping, checkTestRecord(), parent, LaunchPermission{Found: true, Mode: "bypassPermissions"}, []string{"merge-pr"}),
+			[]string{"schema", "state", "binding", "dispatch_id", "parent", "grant", "level", "level_source", "grant_ceiling_source", "dispatch", "dispatch_source", "mcp_servers", "mcp_servers_source", "permission_mode", "permission_mode_source", "points"}},
+		{"bound, no parent, no points, no launch record", CheckBound(BindingMapping, checkTestRecord(), nil, LaunchPermission{}, nil),
+			[]string{"schema", "state", "binding", "dispatch_id", "grant", "level", "level_source", "grant_ceiling_source", "dispatch", "dispatch_source", "mcp_servers", "mcp_servers_source", "permission_mode_source", "points"}},
+		{"bound, with session", withSession(CheckBound(BindingMapping, checkTestRecord(), parent, LaunchPermission{Found: true}, []string{"merge-pr"})),
+			[]string{"schema", "state", "binding", "dispatch_id", "session", "parent", "grant", "level", "level_source", "grant_ceiling_source", "dispatch", "dispatch_source", "mcp_servers", "mcp_servers_source", "permission_mode", "permission_mode_source", "points"}},
 		{"record-unusable", CheckRecordUnusable("3c803591-4c01-486f-a927-f96ec399d6a7", ReasonRecordMissing, nil),
 			[]string{"schema", "state", "reason", "dispatch_id", "grant"}},
 		{"record-unusable, with session and points", withSession(CheckRecordUnusable("3c803591-4c01-486f-a927-f96ec399d6a7", ReasonRecordMissing, []string{"merge-pr"})),
@@ -79,7 +79,7 @@ func TestCheckDocKeys(t *testing.T) {
 }
 
 func TestCheckBoundGrantAndText(t *testing.T) {
-	d := CheckBound(BindingMapping, checkTestRecord(), nil, []string{"merge-pr"})
+	d := CheckBound(BindingMapping, checkTestRecord(), nil, LaunchPermission{}, []string{"merge-pr"})
 	want := []grantDoc{
 		{Authority: "merge-pr", Sources: []string{"role:coordinator"}},
 		{Authority: "close-issue", Sources: []string{"dispatch", "role:coordinator"}},
@@ -92,6 +92,7 @@ func TestCheckBoundGrantAndText(t *testing.T) {
 		"level: autonomous from workspace\n" +
 		"dispatch: allowed from dispatcher\n" +
 		"tool servers: s1 from dispatcher\n" +
+		"permission mode: unknown from unrecorded\n" +
 		"point merge-pr: decider session, author exclusion off (workspace)\n"
 	if got := d.Text(); got != text {
 		t.Errorf("text =\n%s\nwant\n%s", got, text)
@@ -188,7 +189,8 @@ func TestCheckTextDispatcherLine(t *testing.T) {
 		"grant: merge-pr (role coordinator), close-issue (dispatch, role coordinator)\n" +
 		"level: autonomous from workspace\n" +
 		"dispatch: allowed from dispatcher\n" +
-		"tool servers: s1 from dispatcher\n"
+		"tool servers: s1 from dispatcher\n" +
+		"permission mode: unknown from unrecorded\n"
 	point := "point merge-pr: decider session, author exclusion off (workspace)\n"
 	yes := true
 	for _, tc := range []struct {
@@ -219,7 +221,7 @@ func TestCheckTextDispatcherLine(t *testing.T) {
 		{"an empty parent prints nothing", &CheckParent{}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := CheckBound(BindingMapping, checkTestRecord(), tc.parent, []string{"merge-pr"})
+			d := CheckBound(BindingMapping, checkTestRecord(), tc.parent, LaunchPermission{}, []string{"merge-pr"})
 			if got, want := d.Text(), head+tc.line+point; got != want {
 				t.Errorf("text =\n%s\nwant\n%s", got, want)
 			}
@@ -255,5 +257,46 @@ func TestCheckNotBoundHoldsNothing(t *testing.T) {
 		if m["schema"] != CheckSchemaV1 {
 			t.Errorf("%s: schema = %v", d.State, m["schema"])
 		}
+	}
+}
+
+// TestCheckBoundPermissionMode pins the permission mode a bound answer
+// reports for each launch record case, in the document and the plain text.
+func TestCheckBoundPermissionMode(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		perm         LaunchPermission
+		mode, source string
+		line         string
+	}{
+		{"recorded mode", LaunchPermission{Found: true, Mode: "bypassPermissions"}, "bypassPermissions", "launch-record", "permission mode: bypassPermissions from launch-record"},
+		{"launch passed none", LaunchPermission{Found: true}, "none", "launch-record", "permission mode: none from launch-record"},
+		{"no launch record", LaunchPermission{}, "", "unrecorded", "permission mode: unknown from unrecorded"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := CheckBound(BindingMapping, checkTestRecord(), nil, tc.perm, nil)
+			b, err := d.MarshalJSON()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var m map[string]any
+			if err := json.Unmarshal(b, &m); err != nil {
+				t.Fatal(err)
+			}
+			got, present := m["permission_mode"]
+			if tc.mode == "" {
+				if present {
+					t.Errorf("permission_mode = %v, want it left out", got)
+				}
+			} else if got != tc.mode {
+				t.Errorf("permission_mode = %v, want %q", got, tc.mode)
+			}
+			if m["permission_mode_source"] != tc.source {
+				t.Errorf("permission_mode_source = %v, want %q", m["permission_mode_source"], tc.source)
+			}
+			if !strings.Contains(d.Text(), tc.line+"\n") {
+				t.Errorf("text lacks %q:\n%s", tc.line, d.Text())
+			}
+		})
 	}
 }

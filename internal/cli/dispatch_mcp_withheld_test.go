@@ -136,7 +136,7 @@ func TestDispatchMCPShare_CappedHeldServersAllFitTheApproval(t *testing.T) {
 		t.Errorf("a capped launch left held servers %q out of the approval", dropped)
 	}
 	for _, name := range []string{"bad.name", "also bad", strings.Repeat("a", 65)} {
-		if authority.ValidMCPServerName(name) || mcpServerNamePattern.MatchString(name) {
+		if authority.ValidMCPServerName(name) || authority.MCPServerNamePattern.MatchString(name) {
 			t.Errorf("%q is accepted by the record or the launch pattern", name)
 		}
 	}

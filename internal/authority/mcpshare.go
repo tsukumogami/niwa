@@ -13,16 +13,17 @@ import (
 // dispatcher holds every declared server unless --mcp-server narrows it, and
 // a child holds no server its dispatcher lacks.
 
-// mcpServerNamePattern is the alphabet a tool server name must use to enter a
-// record. It is the same alphabet the launch approval accepts.
-var mcpServerNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+// MCPServerNamePattern is the alphabet a tool server name must use to enter a
+// record. It is the one copy: the launch settings document's approval and
+// disabled lists, and resume's check of a launch record, use it too.
+var MCPServerNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // MaxMCPServers caps how many servers one record holds, the most one launch
 // approves.
 const MaxMCPServers = 64
 
 // ValidMCPServerName reports whether name can be stored in a record.
-func ValidMCPServerName(name string) bool { return mcpServerNamePattern.MatchString(name) }
+func ValidMCPServerName(name string) bool { return MCPServerNamePattern.MatchString(name) }
 
 // sortedServers returns the distinct names in name order, never nil.
 func sortedServers(in []string) []string {
@@ -83,7 +84,7 @@ func mcpServersField(m map[string]json.RawMessage) ([]string, Layer, error) {
 	}
 	for _, n := range names {
 		if !ValidMCPServerName(n) {
-			return nil, "", malformed("mcp_servers entry %s does not match %s", quote(n), mcpServerNamePattern)
+			return nil, "", malformed("mcp_servers entry %s does not match %s", quote(n), MCPServerNamePattern)
 		}
 	}
 	if _, ok := m["mcp_servers_source"]; !ok {
