@@ -2065,3 +2065,78 @@ func TestCleanupNeverPrintsLaunchRecordValues(t *testing.T) {
 		t.Errorf("the last run didn't clean up: %v", err)
 	}
 }
+
+// cleanupNiwaWorktree clones a pushed repository into inst/app and adds a
+// clean linked worktree of it at inst/.niwa/worktrees/<name>, where niwa's
+// WorktreeCreate hook makes one, on a branch pushed with its upstream set. It
+// returns the worktree's path.
+func cleanupNiwaWorktree(t *testing.T, inst, name string) string {
+	t.Helper()
+	clone := filepath.Join(inst, "app")
+	if _, err := os.Lstat(clone); errors.Is(err, fs.ErrNotExist) {
+		clone = cleanupCloneInto(t, inst)
+	}
+	parent := filepath.Join(inst, ".niwa", "worktrees")
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wt := filepath.Join(parent, name)
+	passGit(t, clone, "worktree", "add", "-q", wt, "-b", name+"-branch", "main")
+	passGit(t, clone, "push", "-q", "-u", "origin", name+"-branch")
+	return wt
+}
+
+// measuredClaudeRm makes the fixture's claude rm follow Claude Code's
+// measured rule: it keeps the session's entry (fails) while any of the
+// worktree paths originals exists, and removes it once they are all gone. It
+// never looks anywhere else. rmHook still runs first, inside the call.
+func measuredClaudeRm(f *cleanupFixture, originals ...string) {
+	removeClaudeSessionFunc = func(_ context.Context, id string) (string, error) {
+		f.rms = append(f.rms, id)
+		if f.rmHook != nil {
+			f.rmHook()
+		}
+		for _, p := range originals {
+			if _, err := os.Lstat(p); err == nil {
+				return "", fmt.Errorf("claude rm kept session %s: its worktree %s still exists", id, p)
+			}
+		}
+		return "", nil
+	}
+}
+
+// A finished worker whose clean, pushed niwa worktree still exists at
+// <instance>/.niwa/worktrees/<repo>-<id> is cleaned up in one run: claude rm,
+// which keeps an entry while the worktree path exists, removes it, and the
+// agent entry, the instance and the session record are all removed.
+func TestCleanupRemovesAWorkerWhoseNiwaWorktreeStillExists(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	wt := cleanupNiwaWorktree(t, f.inst, "app-1a2b")
+	measuredClaudeRm(f, wt)
+
+	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	if err != nil {
+		var wr *workerRefusal
+		if errors.As(err, &wr) {
+			t.Fatalf("cleanup refused %s: %s", wr.State, wr.Detail)
+		}
+		t.Fatalf("cleanup: %v", err)
+	}
+	doc := decodeCleanupDoc(t, out)
+	got := cleanupOutcomes(doc.Records)
+	for _, name := range []string{cleanupRecordAgentEntry, cleanupRecordInstance, cleanupRecordSession} {
+		if got[name] != cleanupRemoved {
+			t.Errorf("record %s = %q, want removed (records %+v)", name, got[name], doc.Records)
+		}
+	}
+	if len(f.rms) != 1 || f.rms[0] != tgtAlpha.handle {
+		t.Errorf("claude rm ran for %v, want once for %s", f.rms, tgtAlpha.handle)
+	}
+	if _, err := os.Lstat(f.inst); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the instance directory is still there: %v", err)
+	}
+	if _, err := workspace.ReadSessionMapping(f.root, tgtAlpha.sessionID); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the session record is still there: %v", err)
+	}
+}
