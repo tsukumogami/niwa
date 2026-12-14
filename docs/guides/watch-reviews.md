@@ -146,6 +146,15 @@ settings env entry off the list from every settings file in the instance
 before the session starts, and a continuation refuses to wake the session if
 one has come back. Your ordinary instances resolve env exactly as before.
 
+**The review instance gets no MCP servers.** A review session refuses every
+MCP tool call, so niwa generates none of your `[mcp.servers]` into the review
+instance: no `.mcp.json` at its root, in its repositories or in a worktree
+made in it, and no `enabledMcpjsonServers` approval in its settings. Your
+ordinary instances get them exactly as before. A review an older niwa staged
+from such a workspace still holds its `.mcp.json`, so its continuation keeps
+deferring: dismiss the session with `claude rm <short id>`, and a later pass
+stages a fresh review.
+
 **The launch environment loses every secret-named variable.** The session
 launches from your own environment, which it needs for `PATH`, `HOME` and
 the rest, less any variable whose name looks like a credential: one ending
@@ -193,9 +202,16 @@ niwa watch: open it with niwa watch open watch_acme_widgets_42
 
 Before the wake, the pass checks that the review instance's settings are
 unchanged since staging, and that the options Claude Code saved with the
-session still fit the pass's posture. When a check fails, or the session
-is busy or holds for a person, the pass prints one line saying why and
-tries again later:
+session still fit the pass's posture. It runs these checks before it stops
+the session, so a refusal leaves the session running and `pr-clone/` at
+the old head, and runs them again after the stop in case something wrote
+into the instance in between. A `.claude/settings.local.json` in the
+instance passes only when it's the file niwa's plugin pre-warm wrote while
+provisioning the instance, byte for byte as staging recorded it; one written
+or changed since, and any `.mcp.json`, refuses the wake (niwa writes none
+into a review instance, so one there is something else's). When a check fails,
+or the session is busy or holds for a person, the pass prints one line
+saying why and tries again later:
 
 ```
 niwa watch: deferring continuation of acme/widgets#42: <state>: <reason>

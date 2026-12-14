@@ -1583,6 +1583,16 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		a.Reporter.DeferWarn("%s", w)
 	}
 
+	// Gate policy problems are reported the same way: an invalid [gate]
+	// value, an unknown key, or an overlay value that would widen and is
+	// dropped. A workspace with no [gate] table gets no line here (see
+	// GateWarnings); the built-in floor stands for it. The gate itself treats a policy it can't load as a failure for any
+	// command that could be gated; apply only warns. MergeWorkspaceOverlay
+	// leaves the base [gate] table as it was.
+	for _, w := range config.GateWarnings(cfg, authorityOverlay, a.authorityMachineConfig()) {
+		a.Reporter.DeferWarn("%s", w)
+	}
+
 	// Step 1: Discover repos from all sources (base + overlay after merge).
 	// An overlay repo (e.g. <workspace>-overlay) picked up by org auto-scan
 	// is treated as a normal workspace repo here. Do not re-introduce a
@@ -2376,7 +2386,10 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// landing as a file: a generated configuration that an agent refuses to
 	// load takes every other server in it down with it, so the loud failure is
 	// the one that leaves a working session behind.
-	mcpServers, mcpWarnings := MCPServersFromConfig(effectiveCfg)
+	//
+	// A review instance gets no servers (payloadMCPServers): its session
+	// refuses every MCP call, and a continuation refuses any .mcp.json there.
+	mcpServers, mcpWarnings := payloadMCPServers(effectiveCfg, opts.reviewEnv)
 	allWarnings = append(allWarnings, mcpWarnings...)
 	instanceOverrides := MergeInstanceOverrides(effectiveCfg)
 	mcpDestinations := mcpVerbatimDestinations(instanceOverrides.Files, instanceOverrides.InstanceFiles, instanceOverrides.OverlayInstanceFiles, instanceOverrides.RootFiles)
@@ -2756,7 +2769,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		}
 	}
 
-	approvedMCPServers, err := recordedMCPApprovals(effectiveCfg, rootApprovalsBacked, opts.existingState)
+	approvedMCPServers, err := recordedMCPApprovals(effectiveCfg, rootApprovalsBacked, opts.reviewEnv)
 	if err != nil {
 		return nil, err
 	}

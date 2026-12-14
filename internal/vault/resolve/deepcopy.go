@@ -172,6 +172,11 @@ func deepCopySession(in config.SessionConfig) config.SessionConfig {
 			Timeout: in.BeforeRemove.Timeout,
 			Env:     slices.Clone(in.BeforeRemove.Env),
 		},
+		Over: config.SessionOverConfig{
+			Command: in.Over.Command,
+			Timeout: in.Over.Timeout,
+			Env:     slices.Clone(in.Over.Env),
+		},
 		Answers: config.SessionAnswersConfig{
 			Mode:          deepCopyAnswerCommand(in.Answers.Mode),
 			LeaveStanding: deepCopyAnswerCommand(in.Answers.LeaveStanding),

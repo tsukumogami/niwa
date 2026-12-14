@@ -49,9 +49,11 @@ import (
 //  7. wake a second time and repeat the id, single-session and egress checks,
 //     which covers chaining.
 //
-// Two subtests follow: one writes the sandbox stanza only after the stop
-// settles, the other plants settings and an MCP server in the PR clone and
-// checks neither is loaded.
+// Three subtests follow: one writes the sandbox stanza only after the stop
+// settles; one stages an instance whose plugins niwa pre-warmed, pushes a
+// fast-forward commit and continues the same session at it
+// (liveGateHarness.prewarmFastForward); the last plants settings and an MCP
+// server in the PR clone and checks neither is loaded.
 //
 // It runs through livegate, so an opted-in run is safe on a developer's
 // machine: everything it starts lives in one niwa-live-egress-* temp root
@@ -133,6 +135,9 @@ func TestResumedSessionDeniesEgress_OnHarness(t *testing.T) {
 			r.rec.SettingsDigest = digest
 			h.gate(t, r, h.savedOptions(t, r))
 			h.wakeAndCheck(t, ctx, r)
+		}},
+		{"plugin_prewarm_fast_forward_continues", func(t *testing.T) {
+			h.prewarmFastForward(t, ctx)
 		}},
 		{"pr_clone_settings_not_loaded", func(t *testing.T) {
 			r := h.stage(t, ctx, "clone", true)
@@ -294,7 +299,18 @@ func (h *liveGateHarness) launch(t *testing.T, ctx context.Context, inst, prompt
 // the instance; in the stand-in mode that Write is the stage's script.
 func (h *liveGateHarness) stage(t *testing.T, ctx context.Context, name string, stanza bool) *liveGateReview {
 	t.Helper()
+	return h.stageWith(t, ctx, name, stanza, nil)
+}
+
+// stageWith is stage with provision run on the new instance first, where
+// provisioning would have left its files: before the review settings, the
+// digest and the launch.
+func (h *liveGateHarness) stageWith(t *testing.T, ctx context.Context, name string, stanza bool, provision func(inst string)) *liveGateReview {
+	t.Helper()
 	inst := h.newInstance(t, name)
+	if provision != nil {
+		provision(inst)
+	}
 	var postureOut bytes.Buffer
 	ask := resolveAskPosture(&postureOut, inst, true)
 	t.Logf("live gate: write posture for %s: ask=%v %s", name, ask, strings.TrimSpace(postureOut.String()))

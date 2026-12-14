@@ -21,6 +21,7 @@ const (
 	stepSection        = "## Steps"
 	outcomeSection     = "## Outcomes"
 	cloneReasonSection = "## Clone reasons"
+	unitStateSection   = "## Unit states"
 	exitCodeSection    = "## Exit codes"
 )
 
@@ -217,6 +218,10 @@ func TestPageListsEveryOutcome(t *testing.T) {
 
 func TestPageListsEveryCloneReason(t *testing.T) {
 	compareSets(t, "clone reason", CloneReasons(), tableWords(pageSection(t, readPage(t), cloneReasonSection)))
+}
+
+func TestPageListsEveryUnitState(t *testing.T) {
+	compareSets(t, "unit state", UnitStates(), tableWords(pageSection(t, readPage(t), unitStateSection)))
 }
 
 func TestPageListsEveryExitStatus(t *testing.T) {
