@@ -29,16 +29,21 @@ Feature: the session watcher decides, and records, whether a dialog should be go
     Then the exit code is 0
 
   # The transcript holds only the opening task and the model's reply, so no
-  # person has been active: the dialog is new, and it's too soon.
+  # person has been active: the dialog is new, and it's too soon. The first
+  # pass has no earlier transcript size, so Claude Code's status record is
+  # what classes the session as standing on the prompt; the decision on that
+  # pass is still leave.
   @critical
   Scenario: an auto session's first pass on a permission prompt is left too soon
     Given a fake claude for dispatch with session "d1d1d1d1-0000-4000-8000-000000000001"
     When I run "niwa dispatch ask-first --detach" from the workspace root
     Then the exit code is 0
-    When the runner lists session "d1d1d1d1-0000-4000-8000-000000000001" as waiting on "sandbox request"
+    When the runner lists session "d1d1d1d1-0000-4000-8000-000000000001" as waiting on "permission prompt"
+    And Claude Code's status record for session "d1d1d1d1-0000-4000-8000-000000000001" reads waiting on "permission prompt"
     And session "d1d1d1d1-0000-4000-8000-000000000001" left a transcript whose last turn ended on a tool call
     And the session watcher is restarted
-    Then the session watcher's next pass decides "leave" with reason "too-soon" for session "d1d1d1d1-0000-4000-8000-000000000001" on "waiting on a permission prompt"
+    Then the session watcher's next pass records session "d1d1d1d1-0000-4000-8000-000000000001" as "waiting on a permission prompt" with reason "status-record-permission", waiting on a person
+    And the session watcher's next pass decides "leave" with reason "too-soon" for session "d1d1d1d1-0000-4000-8000-000000000001" on "waiting on a permission prompt"
     And the session watcher keeps the first-seen time of the session's first decision for session "d1d1d1d1-0000-4000-8000-000000000001", readable by its owner only
 
   # The wait is measured from the first_seen the observer kept before it was

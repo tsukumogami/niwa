@@ -123,8 +123,8 @@ with a live process, whether it waits on a person. It does when its job
 state carries a `block` object, says it `needs` a person, or holds a
 question open (`needsAsk`), whatever its row's status; when its row names a
 question dialog ("input needed", "dialog open" or "goal proposal"); or when
-its row's `waitingFor` is "permission prompt" and the transcript confirms
-the prompt (below). That's read from the state alone, on the
+its row's `waitingFor` is "permission prompt" and the transcript or Claude
+Code's status record confirms the prompt (below). That's read from the state alone, on the
 first pass that sees it; no time has to pass first. A `state` or `tempo` of
 blocked with nothing else held is what the runner leaves after a refused
 question, so it never says yes, and neither does an unreadable job state.
@@ -132,9 +132,29 @@ question, so it never says yes, and neither does an unreadable job state.
 A permission prompt is checked against the session's transcript first. The observer records every live session's transcript size each pass;
 a prompt whose transcript hasn't grown since the last recorded pass is
 "waiting on a permission prompt" and flagged, one that grew while a tool
-call is still pending is working and not flagged, and the rest (grew with
-nothing pending, an unreadable transcript, or no earlier size on the
-observer's first pass over the session) are can't tell, not flagged.
+call is still pending is working and not flagged. The transcript can't
+settle the rest: it grew with nothing pending, it couldn't be read, or the
+observer has no earlier size because this is its first pass over the
+session. For those, the observer reads Claude Code's per-process status
+record for the row's process, `sessions/<pid>.json` under `$CLAUDE_CONFIG_DIR`
+or `~/.claude`. A record that names the session and reads `status`
+`waiting` with `waitingFor` "permission prompt" is "waiting on a permission
+prompt" (`status-record-permission`) and flagged. The harness keeps that
+reading for as long as the prompt stands, so the first pass over an open
+prompt records it as waiting on a person, with no wait before it's
+recorded. A record that's missing, can't be trusted, names another session
+or reads anything else leaves the session can't tell, not flagged. The
+observer only reads the record; it adds no permission hook of its own and
+never answers the prompt.
+
+The record changes what's recorded, not what's decided past the first pass.
+The line keeps the transcript's own reason in `sources.transcript`. Where
+that reason is `no-earlier-transcript-size`, the prompt is decided like any
+other, so the first pass is `leave`, `too-soon`. Where it's
+`listing-transcript-disagree` or `transcript-unreadable`, the decision line
+is `cant-tell` with `transcript-undecided`: the table isn't run and the
+session's kept state is left alone, just as when the transcript alone left
+the session can't tell.
 
 A dispatched session otherwise keeps its own class and gets the flag: a
 working or idle row whose job state carries a `block` object keeps its
@@ -364,6 +384,15 @@ The watcher reads, for each watched session:
   and idle. Read
   through the same checks the reap uses: no symlink, a regular file the
   user owns, a size cap, and the session id inside it must match.
+- **Claude Code's status record** (`sessions/<pid>.json` beside the jobs
+  directory), for a live row at a permission prompt. Only its `sessionId`,
+  `status` and `waitingFor` are decoded, under the same checks as
+  `state.json` (no symlink, a regular file the user owns, a 64 KiB cap, a
+  matching session id), and `waitingFor` counts only beside `status`
+  `waiting` from the same read. It decides a prompt only where the
+  transcript can't (see Sessions waiting on a person), and is kept in the
+  line's sources as `record`: `waiting-permission`, `other`, `none` or
+  `unreadable`.
 - **Removal's liveness reading** (`removal.ReadLiveness`), for a session
   with no live row. It gives the instance's tree (quiet or busy, from one
   process listing per pass) and, for a session with no row at all, the same
@@ -469,8 +498,9 @@ In the order the classifier checks them:
 | `busy-live-pid` | working | a live process the runner reports busy |
 | `waiting-permission` | waiting on a permission prompt | a live process waiting on a sandbox request, or on a permission prompt whose transcript hasn't grown since the last recorded pass |
 | `prompt-call-running` | working | a live process the listing shows at a permission prompt whose transcript grew since the last recorded pass and holds a tool call with no result yet: it is running that call |
-| `no-earlier-transcript-size` | can't tell | a live process at a permission prompt on the observer's first pass over it, with no earlier transcript size to compare with |
-| `listing-transcript-disagree` | can't tell | a live process at a permission prompt whose transcript grew since the last recorded pass but holds no tool call waiting on a result: the listing and the transcript disagree |
+| `status-record-permission` | waiting on a permission prompt | a live process at a permission prompt the transcript can't decide (no earlier transcript size, a transcript that disagrees with the listing, or one that can't be read), whose Claude Code status record (sessions/<pid>.json) names the session and reads waiting on a permission prompt |
+| `no-earlier-transcript-size` | can't tell | a live process at a permission prompt on the observer's first pass over it, with no earlier transcript size to compare with, and a status record that doesn't read waiting on a permission prompt |
+| `listing-transcript-disagree` | can't tell | a live process at a permission prompt whose transcript grew since the last recorded pass but holds no tool call waiting on a result, so the listing and the transcript disagree, and a status record that doesn't read waiting on a permission prompt |
 | `waiting-question` | waiting on a question dialog | a live process waiting on input, an open dialog or a goal proposal |
 | `unknown-waiting-for` | can't tell | a waiting row whose waitingFor is missing or a value the watcher doesn't know |
 | `idle-asked` | turn ended waiting on someone, asked | a live idle process whose job state holds a question open (needsAsk) |
@@ -494,7 +524,7 @@ In the order the classifier checks them:
 | `rate-limit-line` | stopped by a usage limit | the transcript's last turn is the runner's usage-limit error line |
 | `request-error-line` | stopped by a failed request | the transcript's last turn is the runner's error line for a failed request |
 | `unknown-error-line` | can't tell | the transcript's last turn is a runner error of a kind the watcher doesn't know |
-| `transcript-unreadable` | can't tell | the transcript couldn't be read: for a session with no live process, whether it ends on an error line is unknown; for one at a permission prompt, whether it grew or holds a pending tool call is |
+| `transcript-unreadable` | can't tell | the transcript couldn't be read: for a session with no live process, whether it ends on an error line is unknown; for one at a permission prompt whose status record doesn't read waiting on a permission prompt, whether it grew or holds a pending tool call is |
 | `retired-then-done` | retired by the runner | the daemon log retired the job, then settled it done |
 | `done-quiet-tree` | finished | the row is done and the transcript's last turn ended cleanly |
 | `no-clean-turn-end` | can't tell | the row is done, but the transcript's last turn didn't end cleanly |
@@ -572,6 +602,7 @@ own state word instead of a word listed here.
 | `disarmed` | `leave` | the observer turned acting off on this host itself; the line names the condition that failed: one of the summary's four accuracy conditions, or `ledger-missing` when a delivered wake found no observe entry in the delivery ledger or the ledger couldn't be read; acting stays off until the marker is removed. On a session's line it is an act that acting being turned off (by the observer or by `niwa observe disarm`) refused before it stopped or woke the session |
 | `no-authority` | `leave` | niwa's authority check (`niwa authority check`, asked about the point `observe-unstick`) refused the act before it stopped or woke the session: the session isn't its instance's dispatched session with a usable authority record, or its level gives that point to its dispatcher or a person rather than to the session itself. The watcher is neither, so it leaves the session to whoever decides for it |
 | `authority-unreadable` | `cant-tell` | niwa's authority check couldn't answer for the session (its mapping or the authority policy couldn't be read), so the act was refused before it stopped or woke the session |
+| `transcript-undecided` | `cant-tell` | the session is recorded at a permission prompt from Claude Code's status record alone (`status-record-permission`), while its transcript grew with no call pending or couldn't be read; the table isn't run, the session's kept state is left as it is, and the observer decides again once the transcript settles the prompt |
 | `workspace-held` | `leave` | a command the workspace configures under `[session.answers]` held the session: `mode` answered `interactive`, `leave-standing` answered `leave`, or a reason it gave hasn't gone; the line names the question, the command and the reason |
 | `answer-failed` | `leave` | a workspace answering command exited non-zero or couldn't be started; the line names the question and the command, and quotes the last line it wrote to stderr |
 | `answer-timeout` | `leave` | a workspace answering command ran past its time limit and was killed with its process group, or the time left in the pass or act couldn't fit it (detail `pass budget spent`); a skipped ask goes first on the next pass |
