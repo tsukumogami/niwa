@@ -415,9 +415,6 @@ func PidRecordName(pid int) string {
 	return pidsDirName + "/" + strconv.Itoa(pid) + ".json"
 }
 
-// PidRecordPath is the record's path relative to the instance.
-func PidRecordPath(pid int) string { return niwaDirName + "/" + PidRecordName(pid) }
-
 // WritePidRecord writes r to the instance's .niwa/pids/<pid>.json through
 // the ledger with writer helper: a temp file beside its place, then the
 // ledger entry, then the rename. .niwa and pids are opened
