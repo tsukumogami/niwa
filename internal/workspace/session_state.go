@@ -444,6 +444,9 @@ func lockSessionState(ctx context.Context, root, sessionID, holder string) (func
 	return release, nil
 }
 
+// removeStateFile is the removal MoveSessionState makes, a seam for tests.
+var removeStateFile = os.Remove
+
 // MoveSessionState moves fromID's state file to toID, for a resume that
 // Claude Code reported under a new session id: the mode, its set_by, via and
 // set_at, and the ledger move unchanged, and only the file's session id
@@ -452,7 +455,10 @@ func lockSessionState(ctx context.Context, root, sessionID, holder string) (func
 // gets nil. A file under fromID that fails its strict read is left where it
 // is, with an error, and so is everything when anything already sits at
 // toID's path: the move never overwrites. After a move the old file and its
-// lock file are gone. holder names the mover in the lock files.
+// lock file are gone. A move whose old file can't be removed removes the copy
+// it wrote under toID again, so a failed move leaves the state under fromID
+// alone; the error says when that removal fails too. holder names the mover
+// in the lock files.
 func MoveSessionState(ctx context.Context, root, fromID, toID, holder string) error {
 	from, err := SessionStatePath(root, fromID)
 	if err != nil {
@@ -506,8 +512,13 @@ func MoveSessionState(ctx context.Context, root, fromID, toID, holder string) er
 	if err := writeSessionStateFile(to, st); err != nil {
 		return err
 	}
-	if err := os.Remove(from); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("removing session %s's state after moving it: %w", fromID, err)
+	if err := removeStateFile(from); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		// The move is all or nothing: the copy just written goes again, so
+		// the state is left under fromID alone, as it was.
+		if undoErr := removeStateFile(to); undoErr != nil {
+			return fmt.Errorf("removing session %s's state after copying it to %s: %w; the copy under %s couldn't be removed either (%v), so both ids have one", fromID, toID, err, toID, undoErr)
+		}
+		return fmt.Errorf("removing session %s's state after copying it to %s: %w; the copy was removed again", fromID, toID, err)
 	}
 	moved = true
 	return nil
