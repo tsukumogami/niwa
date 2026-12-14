@@ -507,6 +507,13 @@ denied to every dispatched session. And plain commands keep running when
 policy fails to load. Everything else moves toward deny for dispatched
 sessions.
 
+The PRD is amended to match. Tag pushes, `gh pr close`, release workflow
+dispatches and tool-server calls join the gated routes; a failed niwa denies
+a dispatched session instead of keeping today's verdict; the gate has a
+latency budget instead of calling niwa only for matched commands; shirabe's
+merge script checks the grant itself; and the exemption list moves to the
+machine configuration.
+
 ## Solution Architecture
 
 ### Overview
