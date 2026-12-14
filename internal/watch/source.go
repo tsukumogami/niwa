@@ -19,6 +19,11 @@ type Source struct {
 	// Identity is the request identity of a record from this source, the text
 	// the staged list shows and the key other per-request state uses.
 	Identity func(rec StagedRecord) string
+	// DiscardsSession is the source's discard step: each of its staged
+	// reviews runs in a Claude Code session that niwa watch discard stops
+	// and removes from the agent view before the record's instance and the
+	// record go.
+	DiscardsSession bool
 }
 
 // githubIdentity is the PR source's request identity: "owner/repo#number".
@@ -28,7 +33,19 @@ func githubIdentity(rec StagedRecord) string {
 
 // sources is the registry. github is its only entry.
 var sources = map[string]Source{
-	SourceGitHub: {Name: SourceGitHub, HasDraft: true, Identity: githubIdentity},
+	SourceGitHub: {Name: SourceGitHub, HasDraft: true, Identity: githubIdentity, DiscardsSession: true},
+}
+
+// RecordsOf returns the records among recs that belong to the source named
+// name, in their input order.
+func RecordsOf(recs []StagedRecord, name string) []StagedRecord {
+	var out []StagedRecord
+	for _, r := range recs {
+		if SourceOf(r) == name {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // LookupSource returns the registered source named name.

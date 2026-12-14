@@ -305,7 +305,9 @@ part.
 ### Dismissing a review
 
 When you no longer need a review, dismiss its session in `claude agents` or
-with `claude rm <short id>`. The next pass cleans up after it.
+with `claude rm <short id>`. The next pass cleans up after it. To dismiss
+every staged review at once, see
+[Discarding a source's staged reviews](#discarding-a-sources-staged-reviews).
 
 ## Listing staged reviews
 
@@ -392,6 +394,65 @@ removes it and says the count is unknown. The waiting list holds at most
 1,000 requests; past that the least recently seen are dropped and resume
 says its count may be low. `niwa watch schedule status` shows the pause;
 see [watch-scheduling.md](watch-scheduling.md#status).
+
+## Discarding a source's staged reviews
+
+`niwa watch discard --source github` removes every staged review from one
+source in one action. `github` is the only source today; any other name is
+refused with the list of registered sources, and nothing changes.
+
+Discard lists the reviews in the order `niwa watch staged` shows, then asks
+once. Answer `yes` to go on; any other answer changes nothing. The list
+names each review that holds a review draft and each whose session is
+waiting on a person, so you can see what you'd lose before you answer.
+`--yes` skips the question, for scripts. Without `--yes` and with no
+terminal on standard input, discard refuses and changes nothing.
+
+```
+$ niwa watch discard --source github --yes
+niwa watch: 2 staged reviews from github, in the order niwa watch staged shows:
+  acme/api#12  watch_acme_api_12  ready, opened 2026-12-02T09:00:00Z  (has an unsubmitted review draft)
+  acme/api#7   watch_acme_api_7   draft, opened 2026-12-01T08:00:00Z
+niwa watch: discarding staged review for acme/api#12 (handle watch_acme_api_12): discarded by niwa watch discard; the removal rule kept its instance
+niwa watch: discarding staged review for acme/api#7 (handle watch_acme_api_7): discarded by niwa watch discard
+niwa watch: discarded 2 of 2 staged reviews from github
+```
+
+For each review, in that order, discard:
+
+1. takes the review instance's lock, so it never races a resume, destroy or
+   reap acting on the instance;
+2. runs the workspace's pre-removal command (`[session.before_remove]`);
+3. stops the review's Claude Code session if it's running, then removes it
+   from the agent view with `claude rm`, never with the option that throws
+   away unpushed work;
+4. destroys the instance and deletes the staged record, as a pass does for
+   a review whose session is gone.
+
+Nothing is forced. A review is kept, with its record, and reported with the
+reason when another niwa command holds its instance, its record holds no
+session id, the pre-removal command refuses it, or Claude Code won't stop or
+remove its session; discard goes on to the rest and exits 1 at the end.
+Before anything is removed, each record's handle must be a safe handle and
+its instance must be one of the workspace's instances, so a hand-edited
+record can't point discard at another directory; a record that fails either
+is kept and reported too.
+
+When niwa's removal rule keeps an instance, the session is already gone, so
+the record is still deleted and the review counts as discarded; the line
+says the rule kept its instance, and the instance waits for the normal
+lifecycle to reap it. A review draft in the instance is enough for the rule
+to keep it, so copy anything you want from the draft before you discard.
+
+A discarded pull request stays recorded at the head it was staged against,
+so the next pass doesn't stage it again. Once it gets a new head, a pass
+stages it fresh. Discard doesn't read or change the pause: a paused
+workspace can still be discarded.
+
+Discard takes the workspace's pass lock, waiting up to 60 seconds for a
+running pass; if the pass still runs after that, it exits 1 naming the
+pass and removes nothing. With nothing staged from the source it prints
+`nothing staged from github` and exits 0.
 
 ## Containment: watch_sandbox
 

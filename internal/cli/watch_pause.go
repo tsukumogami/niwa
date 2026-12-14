@@ -62,9 +62,10 @@ be read is removed, and resume says the count is unknown.`,
 	RunE: runWatchResume,
 }
 
-// pauseWorkspace resolves the workspace and takes its pass lock, waiting for a
-// running pass the way schedule remove does.
-func pauseWorkspace(verb string) (scheduleWorkspace, func(), error) {
+// lockWatchWorkspace resolves the workspace and takes its pass lock, waiting
+// for a running pass the way schedule remove does. Pause, resume and discard
+// hold it for as long as they change what a pass reads.
+func lockWatchWorkspace(verb string) (scheduleWorkspace, func(), error) {
 	gc, _ := config.LoadGlobalConfig()
 	ws, err := resolveScheduleWorkspace(gc)
 	if err != nil {
@@ -81,7 +82,7 @@ func pauseWorkspace(verb string) (scheduleWorkspace, func(), error) {
 }
 
 func runWatchPause(cmd *cobra.Command, _ []string) error {
-	ws, release, err := pauseWorkspace("pause")
+	ws, release, err := lockWatchWorkspace("pause")
 	if err != nil {
 		var lt *scheduler.LockTimeoutError
 		if errors.As(err, &lt) {
@@ -114,7 +115,7 @@ func runWatchPause(cmd *cobra.Command, _ []string) error {
 }
 
 func runWatchResume(cmd *cobra.Command, _ []string) error {
-	ws, release, err := pauseWorkspace("resume")
+	ws, release, err := lockWatchWorkspace("resume")
 	if err != nil {
 		var lt *scheduler.LockTimeoutError
 		if errors.As(err, &lt) {

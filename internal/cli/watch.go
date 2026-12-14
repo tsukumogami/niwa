@@ -1020,16 +1020,31 @@ func reapDiscardedReview(onReap *onReapStep, root string, rec watch.StagedRecord
 // still there. It returns true once the review is discarded and its instance
 // destroyed.
 func discardStagedRecord(out io.Writer, root, handle string, rec watch.StagedRecord, reason string, gate *removalGate) bool {
+	if rec.InstancePath != "" && !gate.ask(rec.InstancePath, recordSessionIDs(rec)) {
+		return false
+	}
+	return teardownStagedRecord(out, root, handle, rec, reason)
+}
+
+// recordSessionIDs is the session ids the pre-removal command is told about
+// for rec: its session id when it holds a valid one, none otherwise.
+func recordSessionIDs(rec watch.StagedRecord) []string {
+	if workspace.ValidSessionID(rec.SessionID) {
+		return []string{rec.SessionID}
+	}
+	return nil
+}
+
+// teardownStagedRecord is discardStagedRecord after the pre-removal command
+// allowed it: the removal rule, the instance's destroy and the record's
+// deletion. niwa watch discard asks the pre-removal command itself, before it
+// touches the Claude Code session, and then calls this, so the command runs
+// once per record. Its result is discardStagedRecord's.
+func teardownStagedRecord(out io.Writer, root, handle string, rec watch.StagedRecord, reason string) bool {
 	isLive := rec.InstancePath != "" && stagedInstanceLiveFunc(defaultJobsDir(), rec.InstancePath)
 	kept := false
 	if rec.InstancePath != "" {
-		var ids []string
-		if workspace.ValidSessionID(rec.SessionID) {
-			ids = []string{rec.SessionID}
-		}
-		if !gate.ask(rec.InstancePath, ids) {
-			return false
-		}
+		ids := recordSessionIDs(rec)
 		u := rollbackUnit{InstancePath: rec.InstancePath, Liveness: removal.LivenessGone}
 		if isLive {
 			u.Liveness = removal.LivenessLive

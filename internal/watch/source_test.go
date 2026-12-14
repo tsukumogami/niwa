@@ -53,3 +53,14 @@ func TestRequestIdentity_UnregisteredSource(t *testing.T) {
 		t.Fatal("unregistered source's draft field ignored")
 	}
 }
+
+func TestRecordsOf(t *testing.T) {
+	recs := []StagedRecord{{Handle: "a"}, {Handle: "b", Source: SourceGitHub}, {Handle: "c", Source: "other"}}
+	got := RecordsOf(recs, SourceGitHub)
+	if len(got) != 2 || got[0].Handle != "a" || got[1].Handle != "b" {
+		t.Fatalf("RecordsOf github = %+v", got)
+	}
+	if s, _ := LookupSource(SourceGitHub); !s.DiscardsSession {
+		t.Fatal("github's discard step doesn't stop and remove the session")
+	}
+}

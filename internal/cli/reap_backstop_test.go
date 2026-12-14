@@ -1456,8 +1456,9 @@ func TestOnReap_CallSites(t *testing.T) {
 	// watch_open.go discards a review whose session is gone the way watch.go's
 	// prune does, and runs the command for it as the prune would.
 	// pass_marked.go's one-unit reap settles its unit's mapping as the pass
-	// does.
-	want := map[string]bool{"on_reap.go": true, "pass.go": true, "pass_marked.go": true, "destroy_session.go": true, "watch.go": true, "watch_open.go": true}
+	// does. watch_discard.go removes a review's session itself and then runs
+	// the command for it as the prune would.
+	want := map[string]bool{"on_reap.go": true, "pass.go": true, "pass_marked.go": true, "destroy_session.go": true, "watch.go": true, "watch_open.go": true, "watch_discard.go": true}
 	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)

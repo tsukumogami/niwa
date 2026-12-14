@@ -95,3 +95,50 @@ Feature: staging controls for niwa watch
     When I run "niwa watch --once" from the workspace root
     Then the exit code is 0
     And the output contains "staged review for acme/widget#1"
+
+  @critical
+  Scenario: discard removes every staged review from a source and the next pass stages none again
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "acme/widget" exists with a commit
+    And a config repo "ws" exists with body:
+      """
+      [workspace]
+      name = "ws"
+
+      [repos.widget]
+      url = "{repo:acme/widget}"
+      """
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    Given the niwa machine config global table contains:
+      """
+      watch_sandbox = "off"
+      """
+    And a fake claude for dispatch that mints a new session per launch
+    And a fake GitHub requests my review on "acme/widget" PRs:
+      | number | created_at           | draft |
+      | 1      | 2026-12-01T09:00:00Z | true  |
+      | 2      | 2026-12-02T09:00:00Z | false |
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    And the output contains "staged review for acme/widget#2"
+    When I run "niwa watch discard --source gitlab --yes" from the workspace root
+    Then the exit code is not 0
+    And the error output contains "the registered sources are github"
+    When I run "niwa watch discard --source github" from the workspace root
+    Then the exit code is not 0
+    And the error output contains "--yes"
+    When I run "niwa watch discard --source github --yes" from the workspace root
+    Then the exit code is 0
+    And the output lists "discarding staged review for acme/widget#2" before "discarding staged review for acme/widget#1"
+    And the output contains "discarded 2 of 2 staged reviews from github"
+    When I run "niwa watch staged" from the workspace root
+    Then the exit code is 0
+    And the output contains "nothing staged"
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    And the output does not contain "staged review for"
+    When I run "niwa watch staged" from the workspace root
+    Then the exit code is 0
+    And the output contains "nothing staged"
