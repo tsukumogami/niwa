@@ -527,6 +527,7 @@ var excusedAgentNamingFiles = map[string]string{
 
 	// Kept to its own file so the excusal covers the launch-record sweep and
 	// not the rest of the reap.
+	"observe_orphan.go": "the session watcher's orphan check reads a parent's liveness from one agent's harness job-state file, by the same rule job_state.go reads for the reaper, so it checks only parents that agent launched; any other agent's parent reads unknown and its worker is left alone",
 	"launch_records.go": "removes a launch record (DispatchLaunch, row 22) only on positive evidence that its transcript is gone, and only one agent's harness keeps transcripts at a path niwa can derive; the other agent's records are kept rather than routed through a declaration, so the sweep removes none of them",
 
 	// Kept to its own file so the excusal covers the activity read and not

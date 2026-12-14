@@ -18,6 +18,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/observe/runner"
 )
 
 // The answer gate: [session.answers.*] in the workspace configuration, asked
@@ -69,11 +70,19 @@ const (
 	answerUndecided   = "undecided"
 )
 
+// maxOwnerList is the most identities or owners a question-owner answer may
+// carry.
+const maxOwnerList = 32
+
+// maxOwnerEntry bounds one identity or owner, which a decision line carries.
+const maxOwnerEntry = 200
+
 // answerWords are the words each question takes.
 var answerWords = map[string][]string{
 	observe.QuestionMode:          {answerInteractive, answerAuto, answerUndecided},
 	observe.QuestionLeaveStanding: {answerLeave, answerGo, answerUndecided},
 	observe.QuestionReasonGone:    {answerGone, answerStanding, answerUndecided},
+	observe.QuestionOwner:         {observe.OwnerOrphaned, observe.OwnerOwned, observe.OwnerNone, observe.OwnerUndecided},
 }
 
 // detailBudgetSpent is the detail of an ask the budget couldn't fit, a
@@ -283,18 +292,30 @@ type answerDoc struct {
 	CallID    *string `json:"call_id"`
 	Answer    string  `json:"answer"`
 	Reason    string  `json:"reason"`
+	// Identities and Owners are question-owner's lists: the questions whose
+	// owner line has ended, for orphaned, and who owns them, for owned.
+	Identities []string `json:"identities"`
+	Owners     []string `json:"owners"`
 }
 
 // answerRequest is the request a command reads on stdin.
 type answerRequest struct {
-	Schema        string              `json:"schema"`
-	Question      string              `json:"question"`
-	SessionID     string              `json:"session_id"`
-	DispatchID    string              `json:"dispatch_id"`
-	WorkspaceRoot string              `json:"workspace_root"`
-	Instance      string              `json:"instance"`
-	Dialog        answerRequestDialog `json:"dialog"`
-	Hold          *answerRequestHold  `json:"hold"`
+	Schema        string               `json:"schema"`
+	Question      string               `json:"question"`
+	SessionID     string               `json:"session_id"`
+	DispatchID    string               `json:"dispatch_id"`
+	WorkspaceRoot string               `json:"workspace_root"`
+	Instance      string               `json:"instance"`
+	Dialog        *answerRequestDialog `json:"dialog,omitempty"`
+	Hold          *answerRequestHold   `json:"hold"`
+	Owner         *answerRequestOwner  `json:"owner,omitempty"`
+}
+
+// answerRequestOwner is question-owner's request object: the parent session
+// niwa found gone and when its job entry was first seen absent.
+type answerRequestOwner struct {
+	ParentSessionID string    `json:"parent_session_id"`
+	ParentGoneSince time.Time `json:"parent_gone_since"`
 }
 
 type answerRequestDialog struct {
@@ -313,6 +334,18 @@ type answerRequestHold struct {
 // a readable answer word other than undecided; otherwise v holds the leave
 // that says why. Every readable word is added to v's answers.
 func (g *answerGate) run(v *observe.AnswerVerdict, m observe.Marker, d observe.Dialog, question string, c config.SessionAnswerCommand, hold *observe.AnswerHold) (answerDoc, bool) {
+	return g.runRequest(v, m, question, c, func(req *answerRequest) {
+		req.Dialog = &answerRequestDialog{Kind: d.Kind, CallID: d.CallID, FirstSeen: d.FirstSeen.UTC()}
+		if hold != nil {
+			req.Hold = &answerRequestHold{Question: hold.Question, Command: hold.Command, Reason: hold.Reason}
+		}
+	}, d.CallID)
+}
+
+// runRequest runs question's command once with the request fill completes,
+// and reads its answer, checked to echo callID unless the question is
+// question-owner, whose request has no call.
+func (g *answerGate) runRequest(v *observe.AnswerVerdict, m observe.Marker, question string, c config.SessionAnswerCommand, fill func(*answerRequest), callID string) (answerDoc, bool) {
 	fail := func(why observe.DecisionReason, detail string) (answerDoc, bool) {
 		v.Leave, v.Reason = true, why
 		v.Question, v.Command, v.Detail = question, answerCommandName(c), detail
@@ -332,11 +365,8 @@ func (g *answerGate) run(v *observe.AnswerVerdict, m observe.Marker, d observe.D
 		DispatchID:    m.DispatchID,
 		WorkspaceRoot: m.WorkspaceRoot,
 		Instance:      m.Instance,
-		Dialog:        answerRequestDialog{Kind: d.Kind, CallID: d.CallID, FirstSeen: d.FirstSeen.UTC()},
 	}
-	if hold != nil {
-		req.Hold = &answerRequestHold{Question: hold.Question, Command: hold.Command, Reason: hold.Reason}
-	}
+	fill(&req)
 	body, err := json.Marshal(req)
 	if err != nil {
 		return fail(observe.WhyAnswerFailed, "the request couldn't be written: "+err.Error())
@@ -370,7 +400,7 @@ func (g *answerGate) run(v *observe.AnswerVerdict, m observe.Marker, d observe.D
 		return fail(observe.WhyAnswerFailed, "could not start: "+scrubGateText(r.Err.Error(), maxAnswerReason))
 	}
 
-	a, why := readAnswer(stdout, question, m.SessionID, d.CallID)
+	a, why := readAnswer(stdout, question, m.SessionID, callID)
 	if why != "" {
 		return fail(observe.WhyAnswerUnreadable, why)
 	}
@@ -411,14 +441,53 @@ func readAnswer(out *capBuffer, question, sessionID, callID string) (answerDoc, 
 		return answerDoc{}, "the answer doesn't echo the question"
 	case a.SessionID == nil || *a.SessionID != sessionID:
 		return answerDoc{}, "the answer doesn't echo the session id"
-	case a.CallID == nil || *a.CallID != callID:
+	case question != observe.QuestionOwner && (a.CallID == nil || *a.CallID != callID):
 		return answerDoc{}, "the answer doesn't echo the call id"
 	case !slices.Contains(answerWords[question], a.Answer):
 		return answerDoc{}, fmt.Sprintf("%q is not an answer %s takes", scrubGateText(a.Answer, 40), question)
 	case a.Answer == answerLeave && strings.TrimSpace(a.Reason) == "":
 		return answerDoc{}, "a leave answer gives no reason"
 	}
+	if question == observe.QuestionOwner {
+		if why := checkOwnerLists(a); why != "" {
+			return answerDoc{}, why
+		}
+	}
 	return a, ""
+}
+
+// checkOwnerLists checks a question-owner answer's lists: orphaned names at
+// least one identity, each <session id>/<decision id>, and owned at least one
+// owner, each a bare name; neither list holds more than maxOwnerList.
+func checkOwnerLists(a answerDoc) string {
+	if len(a.Identities) > maxOwnerList || len(a.Owners) > maxOwnerList {
+		return fmt.Sprintf("the answer lists more than %d identities or owners", maxOwnerList)
+	}
+	switch a.Answer {
+	case observe.OwnerOrphaned:
+		if len(a.Identities) == 0 {
+			return "an orphaned answer names no question"
+		}
+		for _, id := range a.Identities {
+			if len(id) > maxOwnerEntry {
+				return "an identity is too long"
+			}
+			session, decision, ok := strings.Cut(id, "/")
+			if !ok || !runner.BareName(session) || !runner.BareName(decision) {
+				return "an identity is not <session id>/<decision id>"
+			}
+		}
+	case observe.OwnerOwned:
+		if len(a.Owners) == 0 {
+			return "an owned answer names no owner"
+		}
+		for _, o := range a.Owners {
+			if len(o) > maxOwnerEntry || !runner.BareName(o) {
+				return "an owner is not a bare name"
+			}
+		}
+	}
+	return ""
 }
 
 // answerEnv is a command's whole environment: PATH from its table, HOME from
@@ -548,4 +617,45 @@ func (a *observerAnswers) decide(m observe.Marker, d observe.Dialog, st observe.
 		a.gate = newAnswerGate(a.home, answerPassBudget)
 	}
 	return a.gate.decide(m, d, st, now)
+}
+
+// owner asks m's workspace's question-owner command about m's session, an
+// idle worker whose parent is gone, and returns what it said. A workspace
+// with no question_owner table reads question-owner-unconfigured and starts
+// nothing; a configuration that can't be read, and a run that settles
+// nothing, read as the contract's words, as for the dialog questions. It
+// draws on the gate's budget like every other run.
+func (g *answerGate) owner(m observe.Marker, parent string, goneSince time.Time) observe.OwnerAnswer {
+	l := g.load(m.WorkspaceRoot)
+	if l.err != nil {
+		return observe.OwnerAnswer{Fail: observe.WhyAnswersConfigUnreadable, Detail: scrubGateText(l.err.Error(), maxAnswerReason)}
+	}
+	c := l.cfg.QuestionOwner
+	if !c.Configured() {
+		return observe.OwnerAnswer{Fail: observe.WhyQuestionOwnerUnconfigured}
+	}
+	var v observe.AnswerVerdict
+	a, ok := g.runRequest(&v, m, observe.QuestionOwner, c, func(req *answerRequest) {
+		req.Owner = &answerRequestOwner{ParentSessionID: parent, ParentGoneSince: goneSince.UTC()}
+	}, "")
+	if !ok {
+		return observe.OwnerAnswer{Fail: v.Reason, Command: v.Command, Detail: v.Detail, Answers: v.Answers}
+	}
+	out := observe.OwnerAnswer{Answer: a.Answer, Command: answerCommandName(c), Answers: v.Answers}
+	switch a.Answer {
+	case observe.OwnerOrphaned:
+		out.Identities = slices.Clone(a.Identities)
+	case observe.OwnerOwned:
+		out.Owners = slices.Clone(a.Owners)
+	}
+	return out
+}
+
+// owner is Config.Owner: the pass's gate asks question-owner on the pass's
+// budget.
+func (a *observerAnswers) owner(m observe.Marker, parent string, goneSince, _ time.Time) observe.OwnerAnswer {
+	if a.gate == nil {
+		a.gate = newAnswerGate(a.home, answerPassBudget)
+	}
+	return a.gate.owner(m, parent, goneSince)
 }

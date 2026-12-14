@@ -942,7 +942,7 @@ func Parse(data []byte) (*ParseResult, error) {
 	// owner meant to run silently unconfigured.
 	for _, key := range undecoded {
 		if k := key.String(); strings.HasPrefix(k, "session.answers.") || k == "session.answers" {
-			return nil, fmt.Errorf("unknown key %s: [session.answers] takes the tables mode, leave_standing and reason_gone, each with command, timeout, path and env", k)
+			return nil, fmt.Errorf("unknown key %s: [session.answers] takes the tables mode, leave_standing, reason_gone and question_owner, each with command, timeout, path and env", k)
 		}
 	}
 	for _, key := range undecoded {

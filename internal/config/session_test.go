@@ -395,6 +395,9 @@ path = "/opt/engine/bin:/usr/bin"
 env = ["ENGINE_URL"]
 [session.answers.reason_gone]
 command = "r"
+[session.answers.question_owner]
+command = "q"
+timeout = "10s"
 `)))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -403,6 +406,9 @@ command = "r"
 		t.Errorf("parsing reported %v", result.Warnings)
 	}
 	a := result.Config.Session.Answers
+	if a.QuestionOwner.Command != "q" || a.QuestionOwner.TimeoutDuration() != 10*time.Second {
+		t.Errorf("question_owner = %+v", a.QuestionOwner)
+	}
 	if a.Mode.Command != "m" || a.ReasonGone.Command != "r" || a.LeaveStanding.PathValue() != "/opt/engine/bin:/usr/bin" ||
 		a.LeaveStanding.TimeoutDuration() != 3*time.Second || len(a.LeaveStanding.Env) != 1 || a.Mode.PathValue() != DefaultAnswerPath {
 		t.Errorf("answers = %+v", a)
@@ -410,7 +416,8 @@ command = "r"
 	for name, body := range map[string]string{
 		"session.answers.leave_standing.comand": "[session.answers.leave_standing]\ncomand = \"x\"\n",
 		"session.answers.leave-standing":        "[session.answers.leave-standing]\ncommand = \"x\"\n",
-		"session.answers.question_owner":        "[session.answers.question_owner]\ncommand = \"x\"\n",
+		"session.answers.question-owner":        "[session.answers.question-owner]\ncommand = \"x\"\n",
+		"session.answers.question_owner.comand": "[session.answers.question_owner]\ncomand = \"x\"\n",
 	} {
 		_, err := Parse([]byte(sessionConfigWith(body)))
 		if err == nil || !strings.Contains(err.Error(), name) {
