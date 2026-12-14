@@ -69,8 +69,8 @@ type classifier struct {
 	// under which every assignment is arithmetic.
 	arithUses  map[string]bool
 	substNames map[string]bool
-	ifsNames   map[string]bool            // names assigned text that mentions IFS (settleIFS)
-	valueRefs  map[string]map[string]bool // the names each assigned value mentions
+	ifsNames   map[string]bool       // names assigned text that mentions IFS (settleIFS)
+	valueRefs  map[string][]*nameSet // the names each assigned value mentions
 	intNames   map[string]bool
 	// ifsCalls holds the commands an IFS prefix assignment covered, and
 	// funcNames the functions the line defines (settleIFS).
@@ -94,7 +94,7 @@ func newClassifier(opts Options) *classifier {
 		arithUses:  map[string]bool{},
 		substNames: map[string]bool{},
 		ifsNames:   map[string]bool{},
-		valueRefs:  map[string]map[string]bool{},
+		valueRefs:  map[string][]*nameSet{},
 		intNames:   map[string]bool{},
 		ifsCalls:   map[string]bool{},
 		funcNames:  map[string]bool{},
@@ -200,27 +200,59 @@ func (c *classifier) grow(cur, n int) bool {
 	return !c.tripped
 }
 
+// nameSet is the set of names one assigned text mentions. One set is shared
+// by every name a command assigns the same text (read a b c <<< text), so
+// the work stays linear in the text, not in names times text.
+type nameSet struct {
+	names map[string]bool
+}
+
+// valueFacts is what noteValue records of an assigned text.
+type valueFacts struct {
+	subst bool     // the text holds a $( or a backtick
+	ifs   bool     // the text mentions IFS
+	refs  *nameSet // the names it mentions, nil for none
+}
+
+// textFacts reads text once for noteFacts, charging the step budget for
+// every name it mentions.
+func (c *classifier) textFacts(text string) valueFacts {
+	f := valueFacts{subst: hasSubstText(text), ifs: strings.Contains(text, "IFS")}
+	if text == "" || isArithNumber(text) {
+		return f
+	}
+	set := &nameSet{names: map[string]bool{}}
+	forNames(text, func(ref string) {
+		if c.step() {
+			set.names[ref] = true
+		}
+	})
+	if len(set.names) > 0 {
+		f.refs = set
+	}
+	return f
+}
+
 // noteValue records an assignment of text to name: whether the line's own
 // text in it holds a $( or a backtick, and the names it mentions, which
 // arithmetic reads in turn when it evaluates the value (v=w; w='a[$(c)]';
 // $((v))). A part known only at run time reads as NonLiteral and adds
 // nothing.
 func (c *classifier) noteValue(name, text string) {
-	if hasSubstText(text) {
+	c.noteFacts(name, c.textFacts(text))
+}
+
+// noteFacts records an assignment to name of text textFacts read.
+func (c *classifier) noteFacts(name string, f valueFacts) {
+	if f.subst {
 		c.substNames[name] = true
 	}
-	if strings.Contains(text, "IFS") {
+	if f.ifs {
 		c.ifsNames[name] = true
 	}
-	if text == "" || isArithNumber(text) {
-		return
+	if f.refs != nil && c.step() {
+		c.valueRefs[name] = append(c.valueRefs[name], f.refs)
 	}
-	forNames(text, func(ref string) {
-		if c.valueRefs[name] == nil {
-			c.valueRefs[name] = map[string]bool{}
-		}
-		c.valueRefs[name][ref] = true
-	})
 }
 
 // merge adds what another walk of the same line recorded for arithVerdict.
@@ -237,13 +269,8 @@ func (c *classifier) merge(o *classifier) {
 	for n := range o.ifsNames {
 		c.ifsNames[n] = true
 	}
-	for n, refs := range o.valueRefs {
-		if c.valueRefs[n] == nil {
-			c.valueRefs[n] = map[string]bool{}
-		}
-		for r := range refs {
-			c.valueRefs[n][r] = true
-		}
+	for n, sets := range o.valueRefs {
+		c.valueRefs[n] = append(c.valueRefs[n], sets...)
 	}
 }
 
@@ -265,7 +292,10 @@ func (c *classifier) arithReaches(names map[string]bool) bool {
 	if len(names) == 0 {
 		return false
 	}
+	// Each name and each shared set is visited once, so the walk is linear
+	// in the names and sets noteFacts recorded.
 	seen := map[string]bool{}
+	seenSet := map[*nameSet]bool{}
 	var todo []string
 	for n := range c.arithUses {
 		todo = append(todo, n)
@@ -283,8 +313,16 @@ func (c *classifier) arithReaches(names map[string]bool) bool {
 		if names[n] {
 			return true
 		}
-		for r := range c.valueRefs[n] {
-			todo = append(todo, r)
+		for _, set := range c.valueRefs[n] {
+			if seenSet[set] {
+				continue
+			}
+			seenSet[set] = true
+			for r := range set.names {
+				if !seen[r] {
+					todo = append(todo, r)
+				}
+			}
 		}
 	}
 	return false

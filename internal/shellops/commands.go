@@ -398,23 +398,35 @@ var nameEvaluators = map[string]bool{
 // run time is a program's output, which the design accepts (see
 // substNames). A literal name there is assigned what the command's own
 // words and a literal standard input hold (read v <<< 'a[$(cmd)]'), for
-// arithVerdict.
+// arithVerdict. That text is read once, and every slot shares what it
+// mentions, so many names (unset a1 ... aN) cost one reading, not one each.
 func (c *classifier) nameSinks(argv []arg, sc *scope, via string, in *stdin) {
 	if !argv[0].literal {
 		return
 	}
 	base := foldName(path.Base(argv[0].val))
 	slots := nameSlots(base, argv)
-	var text []string
-	for _, a := range argv[1:] {
-		if a.literal {
-			text = append(text, a.val)
+	var facts *valueFacts
+	shared := func() valueFacts {
+		if facts == nil {
+			var text []string
+			for _, a := range argv[1:] {
+				if a.literal {
+					text = append(text, a.val)
+				}
+			}
+			if in != nil && in.literal {
+				text = append(text, in.text)
+			}
+			f := c.textFacts(strings.Join(text, " "))
+			facts = &f
 		}
-	}
-	if in != nil && in.literal {
-		text = append(text, in.text)
+		return *facts
 	}
 	for i, a := range argv[1:] {
+		if !c.step() {
+			return
+		}
 		prev := argv[i].val // argv[i] is the word before a
 		slot := slots[i+1] ||
 			(base == "test" || base == "[") && (prev == "-v" || prev == "-R")
@@ -429,7 +441,7 @@ func (c *classifier) nameSinks(argv []arg, sc *scope, via string, in *stdin) {
 		if slots[i+1] && (a.literal || a.glob && !strings.Contains(a.val, NonLiteral)) {
 			name, _, _ := strings.Cut(a.val, "=")
 			name, _, _ = strings.Cut(name, "[")
-			c.noteValue(name, strings.Join(text, " "))
+			c.noteFacts(name, shared())
 			if base == "integer" || base == "float" {
 				c.intNames[name] = true
 			}

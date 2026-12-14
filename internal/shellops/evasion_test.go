@@ -115,8 +115,20 @@ func entrypointsInput(count int) string {
 	return "docker run" + strings.Repeat(" --z --entrypoint=", count) + " img gh pr merge 1"
 }
 
+// nameSlotsInput is a name-writing builtin with count name operands, then
+// an arithmetic read of the first.
+func nameSlotsInput(builtin string, count int) string {
+	var b strings.Builder
+	b.WriteString(builtin)
+	for i := 0; i < count; i++ {
+		fmt.Fprintf(&b, " a%d", i)
+	}
+	return b.String() + "; echo $((a0))"
+}
+
 // TestWordListsStayLinear covers a command whose words the walker reads
-// more than once: many unknown container options must classify in time and memory near linear in the words, under any
+// more than once: many unknown container options and many name operands
+// must classify in time and memory near linear in the words, under any
 // input MaxInput admits.
 func TestWordListsStayLinear(t *testing.T) {
 	cases := []struct {
@@ -129,6 +141,12 @@ func TestWordListsStayLinear(t *testing.T) {
 		// readings meet each word with every entrypoint before it.
 		{"interleaved entrypoints", entrypointsInput(1000)},
 		{"interleaved entrypoints, full size", entrypointsInput(14000)},
+		// Every name operand is assigned the command's text, which
+		// mentions every other name.
+		{"unset names", nameSlotsInput("unset", 4000)},
+		{"read names", nameSlotsInput("read", 4000)},
+		{"unset names, full size", nameSlotsInput("unset", 35000)},
+		{"read names, full size", nameSlotsInput("read", 35000)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
