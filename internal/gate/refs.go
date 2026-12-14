@@ -85,6 +85,9 @@ func lookupRef(dir, name string) (isTag, isBranch, ok bool) {
 	}
 	packed, readable := packedRefs(common)
 	if !readable {
+		// Settled only when a loose tag already says so: an unreadable
+		// packed-refs file may hold a tag of the same name, so a name
+		// found only as a branch stays unresolved rather than allowed.
 		return isTag, isBranch, isTag
 	}
 	for _, n := range tagNames {

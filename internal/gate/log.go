@@ -32,7 +32,8 @@ const (
 )
 
 // LogEntry is one verdict log line. It carries no command text and no
-// argument: Reason and Rule come from closed vocabularies, and the rest
+// argument: Reason and Rule come from niwa's own vocabularies and the
+// workspace's [gate] entry names, never from the command, and the rest
 // names the session, the instance's base name and the tool.
 type LogEntry struct {
 	Time       time.Time

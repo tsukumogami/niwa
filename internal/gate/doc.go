@@ -45,7 +45,7 @@ func NewHookDoc(v Verdict) HookDoc {
 // widens; an undispatched session loses an allow only while niwa fails.
 func FailureDoc(failure string) HookDoc {
 	switch failure {
-	case FailureTimeout, FailurePanic, FailurePolicy, FailurePayload:
+	case FailureTimeout, FailurePanic, FailureInternal, FailurePolicy, FailurePayload:
 	default:
 		failure = FailurePanic
 	}
