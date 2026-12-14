@@ -139,11 +139,13 @@ on its own:
 
 ## Considered Options
 
-Resolved inline. All three questions sit at the standard level: the options are
-known and the trade-offs aren't contested, so `/design` weighed them itself
-under `/scope`.
+All three questions sit at the standard level: the options are known and
+the trade-offs aren't contested, so `/design` weighed them itself under
+`/scope`.
 
 ### Decision 1: How the worktree path is made absent during `claude rm`
+
+Resolved inline.
 
 `claude rm` decides by whether the session's recorded worktree path exists.
 cleanup has to make that path absent for the length of one call, and be able
@@ -201,6 +203,8 @@ measured rule as fixed.
 
 ### Decision 2: What records the moves for a crashed run
 
+Resolved inline.
+
 git sees a renamed worktree as prunable (its recorded path is gone), and
 niwa's worktree discovery skips prunable worktrees, so a run that starts
 after a crash can't find a moved worktree through git. Something else has to
@@ -238,6 +242,8 @@ journal. Keeping the journal inside the instance ties its life to the thing
 it describes.
 
 ### Decision 3: Where the moves, the restore and the recovery sit
+
+Resolved inline.
 
 The moves must come after every check and only when `claude rm` will run.
 The recovery must come before any check that reads worktrees, because the
