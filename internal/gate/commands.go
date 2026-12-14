@@ -34,7 +34,10 @@ type CommandMatch struct {
 	Rule string
 	// Possible is set when the rule matches only through a word the shell
 	// may expand to file names (shellops.Command.Patterns): the command
-	// could match, but it isn't certain.
+	// could match, but it isn't certain. A run-time word with no pattern
+	// (an expansion, or the words xargs adds) gives a certain match on
+	// purpose: it could be the rule's words, so the deny holds, where
+	// setting Possible would drop it.
 	Possible bool
 }
 
@@ -64,7 +67,8 @@ func (p Policy) CommandRule(argv []string) (CommandMatch, bool) {
 
 // MatchCommand returns every rule the command matches, deny rules first, each
 // list in declared order. A rule that matches only through a glob word comes
-// back with Possible set.
+// back with Possible set; one that matches through a run-time word comes
+// back certain (see CommandMatch.Possible).
 func (p Policy) MatchCommand(cmd shellops.Command) []CommandMatch {
 	var out []CommandMatch
 	for _, list := range []struct {
@@ -80,7 +84,9 @@ func (p Policy) MatchCommand(cmd shellops.Command) []CommandMatch {
 	return out
 }
 
-// Match reports whether the rule certainly matches argv.
+// Match reports whether the rule certainly matches argv. A
+// shellops.NonLiteral word after the command word is a certain match: it
+// could be the rule's remaining words.
 func (r CommandRule) Match(argv []string) bool {
 	ok, possible := r.match(argv, nil)
 	return ok && !possible
@@ -92,8 +98,10 @@ func (r CommandRule) Match(argv []string) bool {
 // matches any word with that prefix; the command word is compared by its
 // file name; git's own options before the subcommand and git config's
 // options are skipped, and "git config <key>" also matches
-// "git config set <key>". ok reports a match; possible says it went through
-// a glob pattern rather than literal words.
+// "git config set <key>"; a run-time word after the command word matches
+// the rest of the entry. ok reports a match; possible says it went through
+// a glob pattern rather than literal words. A run-time word leaves possible
+// as it was, so a match through one alone is certain and a deny holds.
 func (r CommandRule) match(argv, patterns []string) (ok, possible bool) {
 	e := r.Words
 	if len(e) == 0 || len(argv) == 0 {
@@ -120,6 +128,14 @@ func (r CommandRule) match(argv, patterns []string) (ok, possible bool) {
 		}
 		exact := (tool == "gh" && (ei == 1 || ei == 2)) || (tool == "git" && ei == 1)
 		prefix := ei == len(e)-1 && strings.HasSuffix(e[ei], ".")
+		if ei > 0 && word == shellops.NonLiteral && (ai >= len(patterns) || patterns[ai] == "") {
+			// A run-time argument (an expansion, or the words xargs adds
+			// from its input) could be any number of words, so it matches
+			// every rule word from here on: niwa destroy matches
+			// echo destroy | xargs niwa, and ls | xargs niwa as well. The
+			// command word is left out: a run-time program is unresolved.
+			return true, possible
+		}
 		switch {
 		case word != shellops.NonLiteral && wordMatches(e[ei], word, exact, prefix):
 		case word == shellops.NonLiteral && ai < len(patterns) && patterns[ai] != "" && patternMatches(e[ei], patterns[ai], ei == 0, prefix):

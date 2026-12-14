@@ -100,10 +100,16 @@ const (
 	ReasonDialect          = "dialect"
 	ReasonSedExec          = "sed-exec"
 	ReasonGitConfig        = "git-config"
+	// ReasonUnmodelled marks a shell feature the classifier doesn't model:
+	// a builtin, a special variable, an option of a modelled program or a
+	// syntax node. Unresolved is the default for any of them.
+	ReasonUnmodelled = "unmodelled"
 )
 
 // NonLiteral stands in Argv for a word whose value isn't known until run
-// time.
+// time. A literal value never contains this byte: the parser drops NUL from
+// the input, and decodeANSIC cuts a $'...' string at the NUL an escape
+// makes.
 const NonLiteral = "\x00"
 
 // Operation is one gated operation a command would run.
@@ -232,14 +238,19 @@ const (
 	MaxOperations = 1000
 	MaxSteps      = 200000
 	// MaxValue caps the bytes one word may hold once its $NAME references
-	// are resolved. MaxSteps counts nodes and the names each new scope
-	// copies (a subshell, pipeline stage, substitution or child process),
-	// not bytes, so without it a few
+	// are resolved. MaxSteps counts nodes (those of text joined and parsed
+	// again to check its run-time words included) and the names each new
+	// scope copies (a subshell, pipeline stage, substitution or child
+	// process), not bytes, so without it a few
 	// hundred bytes of v1="$v0$v0" v2="$v1$v1" ... build a value of
 	// gigabytes. MaxExpansion caps the bytes the walk builds over one
 	// Classify call, remote and probed text included: resolved references,
 	// input text copied into a word (literals, quoted strings, extended
-	// glob patterns, here-document bodies) and brace alternatives. Without
+	// glob patterns, here-document bodies), brace alternatives, the
+	// directory strings cd and git -C build, the paths cleaned to record
+	// and look up the files the line wrote, the text joined with its words
+	// to be parsed again (an alias, env -S, a git alias, ssh), and each
+	// value an alias chain adds to that text. Without
 	// it many references to a value just under MaxValue, or nested loops
 	// that walk a long literal again and again, can do the same. Past
 	// either the walk stops and the line is unresolved with ReasonLimit.
@@ -266,7 +277,7 @@ func Classify(cmd string, opts Options) (res Result) {
 		return wholeCatalog(ReasonLimit, opts)
 	}
 	c := run(opts, nil, func(c *classifier) {
-		c.classifyText(cmd, dialectHost, newScope(opts.Cwd), 0, "")
+		c.classifyExact(cmd, dialectHost, newScope(opts.Cwd), 0, "") // the line as the shell runs it
 	})
 	if c.tripped {
 		return wholeCatalog(ReasonLimit, opts)
@@ -278,14 +289,13 @@ func Classify(cmd string, opts Options) (res Result) {
 // walk does a single walk into the classifier it's given. Classify calls it
 // for the line, and remote and probe for the text they read in a
 // sub-classifier, so every one gets the IFS second walk and the arithmetic
-// verdict. A sub-call starts from the caller's step and expansion counts and
-// its IFS and git-configuration taint (parent, nil for Classify); the caller
-// takes the counts back with absorb.
+// verdict. A sub-call (parent, nil for Classify; see inherit) starts from
+// the caller's step and expansion counts, its IFS and git-configuration
+// taint, and its noHelp; the caller takes the counts back with absorb.
 func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier {
 	c := newClassifier(opts)
 	if parent != nil {
-		c.steps, c.expanded = parent.steps, parent.expanded
-		c.ifsTaint, c.funcCfgUnknown = parent.ifsTaint, parent.funcCfgUnknown
+		c.inherit(parent)
 	}
 	walk(c)
 	if c.tripped {
@@ -308,7 +318,7 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 		// the first walk, so the one budget runs on across both walks.
 		first := c
 		c = newClassifier(opts)
-		c.steps, c.expanded = first.steps, first.expanded
+		c.inherit(first)
 		c.ifsTaint = first.ifsTaint || first.ifsSet
 		c.funcCfgUnknown = first.funcCfgUnknown || first.gitCfgSet
 		walk(c)
@@ -322,6 +332,16 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 	}
 	c.arithVerdict()
 	return c
+}
+
+// inherit starts c from another classifier's walk state: its step and
+// expansion counts, its IFS and git-configuration taint, and noHelp. run
+// uses it for a sub-call's classifier and for the second walk, so both
+// take the same fields.
+func (c *classifier) inherit(from *classifier) {
+	c.steps, c.expanded = from.steps, from.expanded
+	c.ifsTaint, c.funcCfgUnknown = from.ifsTaint, from.funcCfgUnknown
+	c.noHelp = from.noHelp
 }
 
 // absorb takes back a sub-call's step and expansion counts and its limit.
