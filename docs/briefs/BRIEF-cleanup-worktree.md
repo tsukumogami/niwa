@@ -67,7 +67,7 @@ puts it back.
 The owner of a worker whose pull request merged runs `niwa cleanup
 <worker>`. Its worktree is clean and its branch is pushed. cleanup removes the
 agent entry, the worktree, the instance directory and the session record, and
-reports each as removed. This is the journey niwa#689 blocks today.
+reports each as removed. This is the case niwa#689 blocks today.
 
 ### A worktree still holds work
 
