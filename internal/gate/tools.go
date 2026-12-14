@@ -143,7 +143,7 @@ func toolEntryMatches(e ToolEntry, tool string, input map[string]any, p Policy, 
 		if !isScalar {
 			return false
 		}
-		if e.Value == ReleaseValue {
+		if e.IsRelease() {
 			return foldIn(s, p.ReleaseWorkflows)
 		}
 		return strings.EqualFold(s, e.Value)

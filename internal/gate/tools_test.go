@@ -159,6 +159,35 @@ func TestClassifyToolForgeServers(t *testing.T) {
 
 // TestClassifyToolSplitsKeepTheStrictest: a server name may hold "__", so
 // every split after the prefix is tried and their operations are joined.
+// TestClassifyToolReleaseEntryAnyCase: a release entry is recognised through
+// ToolEntry.IsRelease, so @RELEASE in the field form reads the release
+// workflow list as @release does, the same way validation and the overlay
+// check recognise it.
+func TestClassifyToolReleaseEntryAnyCase(t *testing.T) {
+	p := Floor()
+	e, ok := ParseToolEntry("run_workflow:workflow_id=@RELEASE")
+	if !ok || !e.IsRelease() {
+		t.Fatalf("ParseToolEntry: %+v %v, want a release entry", e, ok)
+	}
+	p.Tools.Operations = map[shellops.Kind][]ToolEntry{shellops.ReleaseWorkflow: {e}}
+	ops := ClassifyTool("mcp__github__run_workflow", map[string]any{"workflow_id": "prepare-release.yml"}, p)
+	if ks := toolKinds(ops); len(ks) != 1 || ks[0] != shellops.ReleaseWorkflow {
+		t.Errorf("@RELEASE entry, listed workflow: kinds %v, want release-workflow", ks)
+	}
+}
+
+// TestClassifyToolGatedBeatsRead: a tool a read entry and a gated entry both
+// match is the gated operation, never a read, in whichever layer each entry
+// was declared.
+func TestClassifyToolGatedBeatsRead(t *testing.T) {
+	p := Floor()
+	p.Tools.Read = append(append([]ToolEntry{}, p.Tools.Read...), mustTools("merge_*")...)
+	ops := ClassifyTool("mcp__github__merge_pull_request", nil, p)
+	if ks := toolKinds(ops); len(ks) != 1 || ks[0] != shellops.PRMerge {
+		t.Errorf("read merge_* over gated merge_pull_request: kinds %v, want pr-merge", ks)
+	}
+}
+
 func TestClassifyToolSplitsKeepTheStrictest(t *testing.T) {
 	p := Floor()
 	ops := ClassifyTool("mcp__my__srv__merge_pull_request", nil, p)
