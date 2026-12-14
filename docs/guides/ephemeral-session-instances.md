@@ -1043,6 +1043,106 @@ that answer, and with no terminal it refuses. `--json` prints a
 `niwa.retire/v1` document, and a refusal a `niwa.refusal/v1` one, as
 [program-results.md](program-results.md) describes.
 
+## `niwa helper`
+
+```bash
+niwa helper <pid> --purpose <text>
+```
+
+A unit whose session has stopped, or been deleted, is still kept while any
+live process has its working directory inside the instance: the reap can't
+tell a worker still busy there from one that's done. That keeps a unit for as
+long as a background process its session started outlives it, such as a
+watch, a dev server or a keep-alive loop. `niwa helper` registers such a
+process so the reap leaves it out of that check.
+
+Run it from inside the instance, right after starting the process, from the
+program that started it:
+
+```bash
+some-watcher --poll 30s &
+niwa helper $! --purpose "watch the pull request for review comments"
+```
+
+niwa checks the process before it records anything, and refuses unless every
+check holds:
+
+- the working directory niwa runs in is inside an instance;
+- the process is alive;
+- it is a child of the process that runs `niwa helper`: its parent is niwa's
+  own parent, so a program can register only what it started itself;
+- its working directory is inside the instance;
+- it isn't a session process `claude agents` lists, and that listing could be
+  read;
+- it isn't niwa itself or one of niwa's ancestors.
+
+Each refusal prints one line on stderr, writes nothing and exits 1:
+
+```text
+niwa: cannot record <pid>: it is not a child of the calling process
+```
+
+The text after the colon names the check that failed. A pid that isn't a
+positive decimal number, or a missing or empty `--purpose`, is a usage error
+and exits 2. Success prints nothing.
+
+Once the checks pass, niwa takes the instance's lock, reads the process again
+(a process that ended or changed since the checks is refused), and writes
+`<instance>/.niwa/pids/<pid>.json`, mode 0600. It writes a temporary file
+first, then the record's entry in the instance's ledger under
+`~/.niwa/w-<key>/ledger/`, with writer `helper`, then renames the file into
+place. A ledger that can't be written leaves no record. niwa opens `.niwa` and
+`.niwa/pids` without following links and refuses either one when it's a link
+or isn't a directory.
+
+The record is a `niwa.pid/v1` document:
+
+| Field | Meaning |
+|-------|---------|
+| `schema` | `niwa.pid/v1` |
+| `pid` | the process id, the same number as the file name |
+| `started` | the process's start time as the operating system reports it |
+| `command` | the process's command as the operating system reports it, cut to 256 characters |
+| `purpose` | the `--purpose` text, cut to 200 characters |
+| `written_at` | when niwa wrote the record |
+
+**What the reap does with it.** A record changes nothing while the session is
+working: a live session keeps its unit whatever else runs. Once the session
+is stopped or deleted, the liveness check leaves out each live process whose
+pid and start time match a record, and every other process in the instance
+still keeps the unit. The re-read before removal and the tombstone re-check
+take fresh process listings and apply the same records, so a registered
+helper doesn't block either and an unregistered process that appears late
+still keeps the unit. A record counts only when:
+
+- it is a regular file owned by you, read without following a link and
+  without waiting on a pipe, at most 64 KiB, and decodes as `niwa.pid/v1`
+  with no unknown fields;
+- its pid matches its file name and it holds a start time;
+- the ledger holds an entry for it with writer `helper` and the record's
+  current hash.
+
+Any other record reads as absent, so a record written by hand, or one edited
+after niwa wrote it, keeps its process counting and the unit kept. So does a
+reused pid: a new process that took the pid has another start time. The
+liveness verdict names the process (`a live process has its working directory
+in the instance: pid <pid> in <dir>`).
+
+**niwa never signals a helper.** The reap stops no process, registered or
+not. A registered helper goes on running after its instance is removed, with
+a working directory that no longer exists, and ends on its own: when it
+exits, when its parent ends it, or when what it watches goes away with the
+instance. A helper that would run forever should watch for its instance's
+directory and exit once it's gone.
+
+**Under a sandbox that denies writes to `~/.niwa/`.** The section
+[What to deny the agent writes to](#what-to-deny-the-agent-writes-to) asks for
+`~/.niwa/` to be denied to the agent. A `niwa helper` the agent runs inside
+that sandbox can't write the ledger, so it refuses with `the record could not
+be written` and leaves no record. The helper isn't registered and keeps its
+unit until it ends, as any process would. That's the safe side: the unit
+stays, and goes at a later reap once the process has exited.
+
 ## The reap key and the on-reap command
 
 A workspace can ask niwa to run a command each time it removes a session, so

@@ -179,6 +179,12 @@ type Unit struct {
 	// LaunchRecord is what the caller found of the unit's launch record. The
 	// rule reads it only for a marked unit.
 	LaunchRecord LaunchRecordState
+	// Helpers are the unit's registered helpers, as ReadPidRecords read
+	// them: pid records the ledger vouches for as written by niwa helper.
+	// A live process whose pid and start time match one is the unit's own
+	// helper and doesn't keep a unit whose session is gone or stopped; it
+	// changes nothing for a session that is working.
+	Helpers []PidRecord
 }
 
 // Policy is what the workspace and the pass give the rule.
@@ -325,8 +331,10 @@ func checkLiveness(_ context.Context, u Unit, p Policy, _ *evalState) []Check {
 		return []Check{{Evidence: reason}}
 	}
 	// The tree reading the session watcher gets from ReadLiveness, so the two
-	// can't word a live process differently.
-	_, keeps := readTree(p.Processes, u.InstancePath)
+	// can't word a live process differently. The session is gone or stopped
+	// here, so the unit's registered helpers are left out of the listing:
+	// each matched by pid and start time, so a reused pid still keeps.
+	_, keeps := readTree(p.Processes.WithoutHelpers(u.Helpers), u.InstancePath)
 	return keeps
 }
 

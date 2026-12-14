@@ -336,6 +336,13 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 			over = a.verdictOverFor(t, &unit, mark)
 		}
 	}
+	if unit.Liveness == removal.LivenessGone || unit.Liveness == removal.LivenessStopped {
+		// The unit's registered helpers: a live process one of them matches
+		// doesn't keep a unit whose session is gone or stopped. A working
+		// session's unit never gets as far as the listing, so none are read
+		// for it.
+		unit.Helpers = a.unitHelpers(t.InstancePath)
+	}
 	verdict := removal.Evaluate(a.ctx, unit, a.policy)
 	out.outcome.Checks = verdict.Checks
 	out.outcome.Marked = unit.Marked
@@ -424,8 +431,14 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 		return out
 	}
 
-	// The re-read.
-	reread, diffs := a.reread(t, v, marked)
+	// The re-read. The unit's registered helpers are read again first and
+	// apply to the re-read's fresh process listing and to the tombstone's:
+	// read here, on the instance's own path, since its ledger can't be
+	// matched with the tombstone. A pid record that changes after this read
+	// changes the snapshot of the records under .niwa, which the tombstone
+	// check compares.
+	helpers := a.unitHelpers(t.InstancePath)
+	reread, diffs := a.reread(t, v, marked, helpers)
 	if len(diffs) > 0 {
 		return keep(changedReason(diffs))
 	}
@@ -498,7 +511,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 		return keep(reason)
 	}
 
-	if diffs := a.tombstoneCheck(v, reread, forms, t.InstancePath, tomb, worktrees); len(diffs) > 0 {
+	if diffs := a.tombstoneCheck(v, reread, forms, t.InstancePath, tomb, worktrees, helpers); len(diffs) > 0 {
 		return renameBack(changedReason(diffs))
 	}
 
@@ -655,8 +668,10 @@ func worktreeConfigReason(w removal.Worktree, reason string) string {
 // listing, and reads every repository the walk found again, comparing what
 // it reads with what the rule read. It returns the snapshot the tombstone
 // check compares with, and every difference it found. A unit on its mark must
-// still read stopped, and its mark must still be valid.
-func (a *passActor) reread(t passUnit, v removal.Verdict, marked bool) (removal.Snapshot, []string) {
+// still read stopped, and its mark must still be valid. A process in the
+// fresh listing that one of helpers matches by pid and start time is the
+// unit's own helper and isn't a difference.
+func (a *passActor) reread(t passUnit, v removal.Verdict, marked bool, helpers []removal.PidRecord) (removal.Snapshot, []string) {
 	var diffs []string
 	switch {
 	case t.backstop:
@@ -688,7 +703,7 @@ func (a *passActor) reread(t passUnit, v removal.Verdict, marked bool) (removal.
 			diffs = append(diffs, "session "+t.SessionID+": "+reason)
 		}
 	}
-	diffs = append(diffs, a.newProcesses(instanceForms(t.InstancePath), t.InstancePath)...)
+	diffs = append(diffs, a.newProcesses(instanceForms(t.InstancePath), t.InstancePath, helpers)...)
 	snap := a.env.TakeSnapshot(a.ctx, v, t.InstancePath, t.InstancePath, nil)
 	diffs = append(diffs, snap.RuleDifferences(v)...)
 	return snap, diffs
@@ -791,9 +806,10 @@ func instanceForms(instancePath string) []string {
 // read it before the rename. worktrees are the ones checkWorktrees read on
 // the instance's own path: each is read again at its tombstone paths, and
 // the finding the rename makes in a worktree listing is accepted for them
-// alone.
-func (a *passActor) tombstoneCheck(v removal.Verdict, before removal.Snapshot, forms []string, instancePath, tomb string, worktrees []removal.Worktree) []string {
-	diffs := a.newProcesses(forms, tomb)
+// alone. helpers are the unit's registered helpers as the re-read read
+// them: one still alive in the tombstone isn't a difference.
+func (a *passActor) tombstoneCheck(v removal.Verdict, before removal.Snapshot, forms []string, instancePath, tomb string, worktrees []removal.Worktree, helpers []removal.PidRecord) []string {
+	diffs := a.newProcesses(forms, tomb, helpers)
 	checked := make([]string, 0, len(worktrees))
 	for _, w := range worktrees {
 		checked = append(checked, w.Rel)
@@ -804,9 +820,10 @@ func (a *passActor) tombstoneCheck(v removal.Verdict, before removal.Snapshot, f
 
 // newProcesses takes a fresh process listing and names every process in at
 // that the pass's first listing didn't find in the instance, in any of
-// instanceForms. A listing that fails is a difference.
-func (a *passActor) newProcesses(instanceForms []string, at string) []string {
-	fresh := listProcessesFunc(a.ctx, a.env)
+// instanceForms, leaving out each one helpers matches by pid and start
+// time. A listing that fails is a difference.
+func (a *passActor) newProcesses(instanceForms []string, at string, helpers []removal.PidRecord) []string {
+	fresh := listProcessesFunc(a.ctx, a.env).WithoutHelpers(helpers)
 	procs, err := removal.NewWithin(a.policy.Processes, instanceForms, fresh, at)
 	if err != nil {
 		return []string{"process listing: " + err.Error()}
@@ -820,6 +837,14 @@ func (a *passActor) newProcesses(instanceForms []string, at string) []string {
 		out = append(out, fmt.Sprintf("process %d (working directory %s)", p.PID, where))
 	}
 	return out
+}
+
+// unitHelpers reads the registered helpers of the instance at instancePath:
+// the pid records under its .niwa/pids that its ledger vouches for as
+// written by niwa helper. A record that can't be read or matched is absent,
+// so its process keeps the unit.
+func (a *passActor) unitHelpers(instancePath string) []removal.PidRecord {
+	return removal.ReadPidRecords(removal.NewLedgerStore(userHomeDir(), a.root), instancePath)
 }
 
 // guardLiveness is a backstop unit's liveness: gone unless either of the two

@@ -42,6 +42,7 @@ func registerReapLossScanSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the output is a niwa\.verdicts/v1 document giving the (first dispatch instance|dispatch instance) the verdict "(keep|reap)"$`, theOutputIsAVerdictsDocumentGiving)
 	registerReapPathClassSteps(ctx)
 	registerReapMarkedSteps(ctx)
+	registerReapHelperSteps(ctx)
 	registerReapTombstoneSteps(ctx)
 	registerReapProofRemoteSteps(ctx)
 	registerReapConfigSteps(ctx)
