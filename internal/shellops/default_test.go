@@ -268,17 +268,29 @@ var helpRows = []tcase{
 	{name: "gh help in an alias with a glob word holding a quoted tilde", cmd: `alias m='gh pr merge 1 --help'; m '~'*`, want: "pr-merge"},
 	// Text before a written-back word can swallow it: a # comment, an
 	// open quote. The word is then gone from what the walk reads, so the
-	// line is unresolved. GNU env -S ends a comment with its own string,
-	// so the words after it still reach the command.
-	{name: "gh help over ssh with a comment before a run-time word", cmd: `ssh host 'gh pr merge 1 --help #' "$V"`, want: all},
-	{name: "gh help over ssh with a run-time word in single quotes", cmd: `ssh host gh pr merge 1 --help "'$V'"`, want: all},
+	// text is classified with the help shortcut off and the merge counts.
+	// GNU env -S ends a comment with its own string, so the words after it
+	// still reach the command: env -S text with a comment is unresolved.
+	{name: "gh help over ssh with a comment before a run-time word", cmd: `ssh host 'gh pr merge 1 --help #' "$V"`, want: "?pr-merge"},
+	{name: "gh help over ssh with a run-time word in single quotes", cmd: `ssh host gh pr merge 1 --help "'$V'"`, want: "?pr-merge"},
 	{name: "gh help through env -S with a comment before a run-time word", cmd: `env -S 'gh pr merge 1 --help #' "$V"`, want: all},
 	{name: "env -S comment before literal words", cmd: `env -S 'gh pr #' merge 1`, want: all},
+	// The joined text doesn't parse, so this was unresolved as
+	// unparseable before envSplitHasSyntax refused the open quote first.
 	{name: "env -S ending in an open quote", cmd: `env -S "gh pr merge 1 '" x`, want: all},
 	{name: "env -S ending in a backslash", cmd: `env -S 'gh pr merge 1 \' x`, want: all},
-	{name: "gh help in an alias with a comment before a run-time word", cmd: `alias m='gh pr merge 1 --help #'; m "$V"`, want: all},
-	{name: "gh help through a git alias with a comment before a run-time word", cmd: `git -c alias.m='!gh pr merge 1 --help #' m "$V"`, want: all},
-	{name: "gh help in an alias with an expansion of the name before a comment", cmd: `alias m='echo ${niwa_runtime}; gh pr merge 1 --help #'; m "$V"`, want: all},
+	{name: "gh help in an alias with a comment before a run-time word", cmd: `alias m='gh pr merge 1 --help #'; m "$V"`, want: "pr-merge"},
+	{name: "gh help through a git alias with a comment before a run-time word", cmd: `git -c alias.m='!gh pr merge 1 --help #' m "$V"`, want: "pr-merge"},
+	{name: "gh help in an alias with an expansion of the name before a comment", cmd: `alias m='echo ${niwa_runtime}; gh pr merge 1 --help #'; m "$V"`, want: "pr-merge"},
+	// env -S isn't a shell: GNU env ends its string at \c, splits words
+	// at \_, and passes ; & | < > ( ) ` as plain words, where a shell
+	// reads them as syntax.
+	{name: "env -S ending its string at \\c", cmd: `env -S 'gh pr merge 1 \c --help'`, want: all},
+	{name: "env -S splitting words at \\_", cmd: `env -S 'gh\_pr\_merge\_1'`, want: all},
+	{name: "env -S starting a comment after \\_", cmd: `env -S 'gh pr merge 1 -t a\_# --help'`, want: all},
+	{name: "env -S passing <<< as a word before a run-time word", cmd: `env -S 'gh pr merge 1 --help -t <<<' "$V"`, want: all},
+	{name: "env -S passing > as a word before a run-time word", cmd: `env -S 'gh pr merge 1 --help -t >' "$V"`, want: all},
+	{name: "env -S passing > as a word before --help=false", cmd: `env -S 'gh pr merge 1 --help -t > --help=false'`, want: all},
 	{name: "gh help in an alias with a run-time word and a prefix assignment", cmd: `alias m='gh pr merge 1 --help'; X=1 m $V`, want: "pr-merge"},
 	{name: "gh help in an alias with a glob word holding a space", cmd: `alias m='gh pr merge 1 --help'; m 'a b'*`, want: "pr-merge"},
 	{name: "gh help in an alias with a glob word holding quoted braces", cmd: `alias m='gh pr merge 1 --help'; m '{a,b}'*`, want: "pr-merge"},
@@ -441,6 +453,10 @@ var defaultControls = []tcase{
 	{name: "git alias with a run-time word", cmd: `git -c alias.l='!ls -la' l "$DIR"`, want: ""},
 	{name: "env -S with a quoted #", cmd: `env -S 'echo "a #b"'`, want: ""},
 	{name: "env -S with # inside a word", cmd: `env -S 'echo a#b'`, want: ""},
+	{name: "env -S with a flag word", cmd: `env -S 'deno run --allow-net' main.ts`, want: ""},
+	{name: "ssh single-quoting a local variable for the remote side", cmd: `ssh prod "cd '$APP_DIR' && git pull"`, want: ""},
+	{name: "ssh running bash -c with a local variable", cmd: `ssh h "sudo -u deploy bash -c 'cd $DIR && make'"`, want: ""},
+	{name: "alias with a comment and a run-time word", cmd: `alias ll='ls -la # long'; ll "$d"`, want: ""},
 	{name: "git for-each-repo maintenance", cmd: `git for-each-repo --config=maintenance.repo maintenance run`, want: ""},
 }
 

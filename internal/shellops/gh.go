@@ -276,7 +276,7 @@ func (c *classifier) ghReading(r ghReading, argvW []string, sc *scope, depth int
 		return
 	}
 	group := g.val
-	if r.help() && (ghUngated[group] || ghGated[group] != nil) {
+	if !c.noHelp && r.help() && (ghUngated[group] || ghGated[group] != nil) {
 		// A built-in command asked for its help prints it and runs
 		// nothing. An extension gets --help as one of its own words.
 		return

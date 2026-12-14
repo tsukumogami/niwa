@@ -226,22 +226,14 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 		if strings.HasPrefix(al.val, "!") {
 			text = al.val[1:]
 		}
-		joined, ok := c.joinShell(text, args, dialectBash)
-		if !ok {
-			if !c.tripped {
-				// The alias swallowed a run-time word (see joinShell).
-				c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, dsc, ViaExecSlot)
-			}
-			return
-		}
-		c.classifyText(joined, dialectBash, c.child(dsc), depth+1, ViaExecSlot)
+		c.classifyJoined(text, args, dialectBash, c.child(dsc), depth+1, ViaExecSlot)
 		return
 	}
 	if !gitSubcommands[name] {
 		c.unresolved(ReasonGitSubcommand, gitKinds, argvW, dsc, via)
 		return
 	}
-	if gitHelp(args) {
+	if !c.noHelp && gitHelp(args) {
 		return
 	}
 	switch name {
