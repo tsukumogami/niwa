@@ -744,6 +744,14 @@ type WorktreeApplyOptions struct {
 // read is treated as an ordinary one: a review instance always has state,
 // written by the Create that provisioned it.
 func worktreeInReviewInstance(instanceRoot string) bool {
+	return IsReviewInstance(instanceRoot)
+}
+
+// IsReviewInstance reports whether the instance at instanceRoot is one niwa
+// watch staged a review in, from its recorded state: the ReviewInstance
+// marker or a review-sourced trust grant. An instance whose state can't be
+// read is an ordinary one.
+func IsReviewInstance(instanceRoot string) bool {
 	st, err := LoadState(instanceRoot)
 	return err == nil && st.isReviewInstance()
 }
@@ -847,15 +855,17 @@ func ApplyToWorktree(cfg *config.WorkspaceConfig, configDir, instanceRoot, workt
 	//     value this path could not resolve is left out with a report rather
 	//     than written as the reference it still is -- see the unresolved note
 	//     in step 2 for why cfg here can carry one.
-	mcpServers, payloadReports := MCPServersFromConfig(cfg)
+	//
+	//     A worktree in a review instance gets the instance's env allowlist: the
+	//     payload, the settings file and the env inherit below all see only
+	//     allowlisted names. It gets no MCP servers, as its instance doesn't
+	//     (payloadMCPServers).
+	opts.reviewEnv = worktreeInReviewInstance(instanceRoot)
+	mcpServers, payloadReports := payloadMCPServers(cfg, opts.reviewEnv)
 	sessionEnv, _, err := SessionEnvVars(cfg, MergeInstanceOverrides(cfg), configDir)
 	if err != nil {
 		return nil, err
 	}
-	// A worktree in a review instance gets the instance's env allowlist: the
-	// payload, the settings file and the env inherit below all see only
-	// allowlisted names.
-	opts.reviewEnv = worktreeInReviewInstance(instanceRoot)
 	if opts.reviewEnv {
 		sessionEnv = reviewEnvKeep(sessionEnv)
 	}

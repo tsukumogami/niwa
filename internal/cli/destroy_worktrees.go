@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -53,11 +54,21 @@ func (d *destroyWorktrees) close() {
 // first git call: the removal walk over the instance and the configuration
 // check on every repository it finds, from env, handed to the scan in its
 // own terms.
+//
+// In a review instance the walk leaves out the pull-request clone at
+// watch.DefaultCloneRelDir: niwa fetched it from someone else's pull request
+// with no remote, so every commit in it reads as unpushed, and none of it is
+// the user's work. A clone the configuration check flagged stays in, so its
+// refusal still stops the destroy.
 func destroyScanWalk(env *removal.Env) workspace.RepositoryWalkFunc {
 	return func(ctx context.Context, instanceDir string) []workspace.WalkedRepository {
 		repos := env.ScanRepositories(ctx, instanceDir)
+		review := workspace.IsReviewInstance(instanceDir)
 		out := make([]workspace.WalkedRepository, 0, len(repos))
 		for _, r := range repos {
+			if review && r.Rel == watch.DefaultCloneRelDir && r.Reason == "" {
+				continue
+			}
 			out = append(out, workspace.WalkedRepository{Name: r.Rel, WorkTree: r.WorkTree, Reason: r.Reason})
 		}
 		return out

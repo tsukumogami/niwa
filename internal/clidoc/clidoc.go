@@ -57,6 +57,10 @@ const (
 	// niwa reap --verdict-only --json.
 	KindVerdicts = "niwa.verdicts/v1"
 
+	// KindRetire is the result of niwa retire: the unit was marked and either
+	// removed or kept.
+	KindRetire = "niwa.retire/v1"
+
 	// KindWatchDecide is the decision niwa watch decide --json prints.
 	KindWatchDecide = "niwa.watch.decide/v1"
 )
@@ -82,6 +86,7 @@ func Kinds() []string {
 		KindWorkspaceRetry,
 		KindWatchScheduleStatus,
 		KindVerdicts,
+		KindRetire,
 		KindWatchDecide,
 	}
 }

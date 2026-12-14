@@ -126,6 +126,9 @@ func (s *reviewSource) Commit(_ context.Context, p watch.SourcePlan) error {
 	pr := p.Item.(github.PRRef)
 	switch p.Kind {
 	case watch.Continue:
+		// continueReview wakes the idle session behind the pre-wake
+		// containment gate. A head that didn't move forward from the
+		// dispatched one is deferred there without touching the session.
 		// The continuable record was resolved during the liveness sweep; a missing
 		// entry (a race between the sweep and now) degrades to a no-op this pass.
 		rec, ok := s.continuableRecs[p.Key]

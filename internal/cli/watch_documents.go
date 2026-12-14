@@ -140,13 +140,6 @@ func (s *documentSource) Poll(ctx context.Context) error {
 	return nil
 }
 
-func plural(n int, one, many string) string {
-	if n == 1 {
-		return one
-	}
-	return many
-}
-
 // docPlan is a document plan's payload.
 type docPlan struct {
 	key   string

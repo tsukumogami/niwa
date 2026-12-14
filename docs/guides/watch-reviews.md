@@ -41,7 +41,7 @@ A pass runs in this order.
    |---|---|
    | never staged | stage a fresh review |
    | staged at the head it has now | nothing to do |
-   | new head, review session live and idle | continue the review in the same session |
+   | new head, review session live and idle | continue the review in the same session, if the head moved forward |
    | new head, review session live and busy, or attached | wait for a later pass |
    | new head, no live review session | stage a fresh review |
 
@@ -146,6 +146,15 @@ settings env entry off the list from every settings file in the instance
 before the session starts, and a continuation refuses to wake the session if
 one has come back. Your ordinary instances resolve env exactly as before.
 
+**The review instance gets no MCP servers.** A review session refuses every
+MCP tool call, so niwa generates none of your `[mcp.servers]` into the review
+instance: no `.mcp.json` at its root, in its repositories or in a worktree
+made in it, and no `enabledMcpjsonServers` approval in its settings. Your
+ordinary instances get them exactly as before. A review an older niwa staged
+from such a workspace still holds its `.mcp.json`, so its continuation keeps
+deferring: dismiss the session with `claude rm <short id>`, and a later pass
+stages a fresh review.
+
 **The launch environment loses every secret-named variable.** The session
 launches from your own environment, which it needs for `PATH`, `HOME` and
 the rest, less any variable whose name looks like a credential: one ending
@@ -193,13 +202,31 @@ niwa watch: open it with niwa watch open watch_acme_widgets_42
 
 Before the wake, the pass checks that the review instance's settings are
 unchanged since staging, and that the options Claude Code saved with the
-session still fit the pass's posture. When a check fails, or the session
-is busy or holds for a person, the pass prints one line saying why and
-tries again later:
+session still fit the pass's posture. It runs these checks before it stops
+the session, so a refusal leaves the session running and `pr-clone/` at
+the old head, and runs them again after the stop in case something wrote
+into the instance in between. A `.claude/settings.local.json` in the
+instance passes only when it's the file niwa's plugin pre-warm wrote while
+provisioning the instance, byte for byte as staging recorded it; one written
+or changed since, and any `.mcp.json`, refuses the wake (niwa writes none
+into a review instance, so one there is something else's). When a check fails,
+or the session is busy or holds for a person, the pass prints one line
+saying why and tries again later:
 
 ```
 niwa watch: deferring continuation of acme/widgets#42: <state>: <reason>
 ```
+
+Only a head that moved forward from the one the review started from is
+continued. If the PR was force-pushed or rebased, or its head was rewound
+to an earlier commit, the review was drafted against history that no
+longer leads to the head, so the pass doesn't touch the session. It prints
+a `stale-head` line, and the review is handled as a stale one (see
+[Pruning and keeping](#pruning-and-keeping-staged-reviews)): kept until
+you dismiss the session, then replaced by a fresh review if the PR still
+asks for yours. When GitHub's compare fails, so the pass can't tell which
+way the head moved, it prints an `unconfirmed-head` line, leaves the
+session alone and asks again on the next pass.
 
 A review whose session ids weren't captured at staging can't be continued.
 Its PR waits until you dismiss the session, and then a later pass stages a
@@ -698,8 +725,9 @@ it checks each staged record:
   force-pushed off the commit the review started from. The record and its
   instance are kept, with a line naming why, for as long as the session's
   job entry is listed. Dismissing the session is what lets the record go:
-  the first pass after its job entry is gone discards it. A session that's
-  continued instead stays listed, and so does its record:
+  the first pass after its job entry is gone discards it. Watch never
+  continues a session whose head was force-pushed or rewound, so the record
+  waits for you:
 
   ```
   niwa watch: kept staged review for acme/widgets#42 (handle watch_acme_widgets_42): PR was force-pushed/rebased off the dispatched head, but its review session is still live; the record is discarded only once that session's job entry is gone, so dismiss the review session with claude rm <short id>
@@ -716,6 +744,15 @@ it checks each staged record:
 A live, fresh review is left alone. Watch never discards a review whose
 session is still listed, so a pass never stages a second review beside one
 you can still open.
+
+To remove a finished review yourself, run `niwa destroy <instance>`. Its
+unpushed-work check, which `niwa cleanup` shares, leaves out the review's
+`pr-clone/` entirely, commits and uncommitted changes alike: niwa fetched
+it from the PR with no remote, so its commits would always read as
+unpushed, and what's in it is the PR's, not yours. Every other repository
+in the instance is still checked. A `pr-clone/` the check can't read (one
+with no work tree, say) still stops the destroy, and a `pr-clone/` in an
+instance that isn't a review is checked like any other.
 
 If a stage fails partway, its instance is destroyed and the PR stays
 unrecorded, so a later pass tries again. If the removal rule keeps that

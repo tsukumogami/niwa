@@ -532,6 +532,12 @@ type InstanceRecord struct {
 	// list command fills it in; omitempty keeps the key off an instance with
 	// no record.
 	Authority json.RawMessage `json:"authority,omitempty"`
+	// Unit is the unit object read from the unit record the last removal
+	// pass left in the instance, or one holding only why the record is
+	// unreadable. EnumerateInstanceRecords leaves it empty and the list
+	// command fills it in; omitempty keeps the key off an instance no pass
+	// has recorded.
+	Unit json.RawMessage `json:"unit,omitempty"`
 }
 
 // EnumerateInstanceRecords enumerates the instances under workspaceRoot as

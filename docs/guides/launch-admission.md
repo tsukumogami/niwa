@@ -95,6 +95,11 @@ stripped, it's cut to 200 characters and it passes the same scrub as the
 verdicts. Without a hint the line is left out. The last two lines are always at
 column 0.
 
+The refusal is the first line a refused `niwa dispatch` prints, after any skip
+line from a failed reading. The line every dispatch prints with the count of
+stopped units nobody retired comes after the way-out block, not before the
+refusal; a dispatch that goes ahead prints it before any bypass or skip line.
+
 ## The bypass
 
 `--skip-admission` on `niwa dispatch` and `niwa create` launches anyway. The

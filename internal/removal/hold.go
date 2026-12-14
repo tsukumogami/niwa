@@ -66,3 +66,25 @@ func errText(err error) string {
 	}
 	return err.Error()
 }
+
+// DispatchRetained reports whether the dispatch-retain marker holds the
+// instance, read as checkHold reads it: anything at the marker's path holds,
+// and so does a .niwa the rule can't use. The reason says which.
+func DispatchRetained(instancePath string) (bool, string) {
+	d := openNiwaDir(instancePath)
+	defer d.close()
+	if d.absent {
+		return false, ""
+	}
+	if err := d.usable(); err != nil {
+		return true, "hold could not be read: " + errText(err)
+	}
+	present, err := d.present(path.Base(DispatchRetainMarker))
+	switch {
+	case !present:
+		return false, ""
+	case err != nil:
+		return true, "hold could not be read: " + errText(err)
+	}
+	return true, "held by " + DispatchRetainMarker
+}
