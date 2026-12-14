@@ -70,22 +70,26 @@ shared budget rules across both sources, and cleanup.
 
 ### Step 2: The staged session writes its workflow state to its own koto store and nowhere else outside its instance
 
-**Goal**: A staged document session keeps its workflow state in a per-handle koto store, and that store's `live/` directory is the only place it can write outside its instance, with koto's trust and identity files denied. Before any of that is built, four Phase 0 checks confirm the sandbox and koto behave as the design assumes.
+**Goal**: A staged document session keeps its workflow state in a per-handle koto store, and that store's `live/` directory is the only place it can write outside its instance, with koto's trust and identity files denied. A document session is never staged without the OS sandbox, whatever the `watch_sandbox` posture, and its instance gets the same containment a review instance gets on main. That includes the review env allowlist: model credentials only, and no env-output files. Before the store is built, four Phase 0 checks confirm the sandbox and koto behave as the design assumes.
+
+Step 1 left two things this step closes. Document staging provisions its instance without the review provisioning context, so the review env allowlist doesn't apply to it. And a document session follows the pass's sandbox plan, so under `watch_sandbox = "off"` it would launch uncontained. Document staging should reach the review path's provisioning, settings and launch helpers rather than copies of them, so later review hardening applies to both sources.
 
 **Acceptance Criteria**:
 
-- [ ] The four Phase 0 checks are run first: a throwaway settings document with one added write path and inner deny entries, exercised by a sandboxed Bash call; koto reading a copied session directory in a fresh store and recording a decision and an answer there; a command gate planted in the copied template that never runs under the recording verbs decide uses; and a sandboxed read of the developer's koto home, another handle's store and `decided/` that fails. Each result (pass or fail) is written in the PR description, and if any fails the step stops with no staging code added.
+- [ ] The four Phase 0 checks are run first: a throwaway settings document with one added write path and inner deny entries, exercised by a sandboxed Bash call; koto reading a copied session directory in a fresh store and recording a decision and an answer there; a command gate planted in the copied template that never runs under the recording verbs decide uses; and a sandboxed read of the developer's koto home, another handle's store and `decided/` that fails. Each result (pass or fail) is written in the step's `summary.md` so the PR description can carry it, and if any fails the step stops with no staging code added.
+- [ ] When the pass has no OS sandbox plan (`watch_sandbox = "off"`, or a host where the sandbox can't be enforced), the document source stages nothing. Each document that would have been staged is reported with a message saying a document session needs the OS sandbox. No instance, koto store or staged record is created, and the document stays unrecorded, so a later sandboxed pass stages it. Reviews in the same pass go on under their own posture.
+- [ ] A document instance is provisioned through the same review provisioning a review instance uses. Its resolved env holds only `config.ReviewInstanceEnvAllowlist` names, and it gets no env-output file (checked by a test beside the review env tests).
 - [ ] Staging a document writes review-path settings whose only allowed write path outside the instance is `~/.niwa/w-<key>/watch-koto/<handle>/live/`, and each of `config.toml`, `trust.toml`, `owner/`, `host-id`, `.host-id.*` and `prompt-uses/` appears as a denied path under it (checked by a settings test).
 - [ ] With synthetic tool input, the guard hook refuses a Write to each denied koto file and refuses a Write to any other path outside the instance, while a Write inside `live/` and inside the instance is allowed.
 - [ ] The launched session's environment carries `KOTO_HOME` set to the handle's `live/` directory and `NIWA_STAGED_SESSION` set to the session name niwa supplies, and the prompt still holds identifiers only.
 - [ ] A document whose file name fails `^[a-z0-9][a-z0-9-]{0,63}$` is reported with a message naming the identifier and is not staged: no instance, koto store or staged record is created for it. A repository, path or commit that fails its form check is refused the same way.
 - [ ] With the installed koto reporting a version outside the supported range, staging refuses with a message naming the installed and supported versions, and no instance or koto store is created. A version inside the range stages normally.
 
-**Check**: Run `go test ./internal/watch/... ./internal/cli/...` and see the new settings, hook, identifier and koto-version tests pass. Read the Phase 0 results in the PR description. A document named `Bad_Name.md` in the fake forge fixture shows as reported and not staged in the pass output.
+**Check**: Run `go test ./internal/watch/... ./internal/cli/... ./internal/workspace/...` and see the new settings, hook, identifier, koto-version, sandbox-refusal and env-allowlist tests pass. Read the Phase 0 results in the step's `summary.md`. In the fake forge fixture, a document named `Bad_Name.md` shows as reported and not staged in the pass output. A Draft-to-Accepted BRIEF under `watch_sandbox = "off"` is reported as needing the OS sandbox, stages nothing and launches nothing. Update `docs/guides/watch-reviews.md` to say a document session needs the OS sandbox under every posture and runs on the review env allowlist.
 
 **Dependencies**: Step 1
 
-**Files**: `internal/cli/watch_documents.go`, `internal/watch/containment.go`
+**Files**: `internal/cli/watch_documents.go`, `internal/watch/containment.go`, `internal/cli/watch.go`, `docs/guides/watch-reviews.md`
 
 ### Step 3: The developer accepts or discards a staged draft with `niwa watch decide`
 
@@ -97,7 +101,7 @@ The merged pull request head is matched against launch-record instances at stagi
 
 ### Step 5: Reviews and documents share one cap and survive each other's failures
 
-The ordered budget hand-off, deferral without recording, poll-failure isolation and the call-count limits hold across both sources.
+The ordered budget hand-off, deferral without recording, poll-failure isolation and the call-count limits hold across both sources. The document source also watches the repositories a whole-org source brought in: those apply recorded in the instances' `.niwa/instance.json`, kept when the workspace scope contains them, read locally with no organization listing.
 
 ### Step 6: Cleanup removes discarded and closed drafts and keeps waiting and accepted ones
 
