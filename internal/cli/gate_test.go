@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -597,6 +598,24 @@ func TestGateLogKeepsAskDenyAndExplain(t *testing.T) {
 	}
 	if info.Mode().Perm() != 0o600 {
 		t.Errorf("log mode %v, want 0600", info.Mode().Perm())
+	}
+}
+
+// TestGateExplainLogOperationsOrdered: the explain call's log entry lists
+// its operations in one fixed order, so the same call always logs the same
+// line.
+func TestGateExplainLogOperationsOrdered(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR)
+	commands := []string{"gh release create v1", "gh issue close 34", "gh pr merge 12", "gh pr close 12", "git push origin v1.2.3"}
+	for i := 0; i < 20; i++ {
+		_, entry := gateExplain(showSessionA, inst, commands, "", nil)
+		if len(entry.Operations) < 4 {
+			t.Fatalf("operations %v, want at least four", entry.Operations)
+		}
+		if !slices.IsSorted(entry.Operations) {
+			t.Fatalf("run %d: operations %v are not in order", i, entry.Operations)
+		}
 	}
 }
 

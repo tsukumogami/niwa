@@ -403,9 +403,17 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 		auths := p.ScriptAuthorities(op.Script)
 		if len(auths) == 0 {
 			// The classifier matched a name the policy doesn't list:
-			// the policy it was given isn't this one. Nothing maps it,
-			// so it takes the script default for every session.
-			it.sev, it.rule = sevOf(ScriptDefault), rule
+			// the policy it was given isn't this one, so niwa can't tell
+			// which authority the script needs. A session no dispatch
+			// started keeps the script default; a dispatched one is
+			// denied, since niwa can't decide.
+			it.rule = rule
+			it.decide = func(_ Binding, s session, _ bool) (severity, string, string) {
+				if s == sessNotDispatched {
+					return sevOf(ScriptDefault), rule, ""
+				}
+				return sevDeny, rule, reasonUnlistedScript
+			}
 			return it
 		}
 		it.rule = rule

@@ -137,6 +137,36 @@ func TestDecideScriptUnderTwoAuthoritiesNeedsBoth(t *testing.T) {
 	wantVerdict(t, "holding both", decideCmd(cmd, p, both, "bypassPermissions"), VerdictNone)
 }
 
+// TestDecideUnlistedScriptDeniesDispatched: a script operation whose name
+// the deciding policy doesn't list means the classifier ran under another
+// policy. niwa can't tell which authority the script needs, so a dispatched
+// session, bound or with an unusable record, is denied; a session no
+// dispatch started keeps the script default.
+func TestDecideUnlistedScriptDeniesDispatched(t *testing.T) {
+	cmd := "bash \"$ROOT/skills/execute/scripts/merge-exec.sh\" --pr 12"
+	in := classify(cmd, Floor())
+	p := Floor()
+	scripts := map[authority.Authority][]string{}
+	for a, names := range p.Scripts {
+		for _, n := range names {
+			if n != "merge-exec.sh" {
+				scripts[a] = append(scripts[a], n)
+			}
+		}
+	}
+	p.Scripts = scripts
+	if got := p.ScriptAuthorities("merge-exec.sh"); len(got) != 0 {
+		t.Fatalf("ScriptAuthorities(merge-exec.sh) = %v, want none", got)
+	}
+	for label, b := range map[string]Binding{
+		"bound holding every authority": bound(authority.Autonomous, "bypassPermissions", allAuthorities...),
+		"record unusable":               unusable(authority.ReasonRecordMalformed),
+	} {
+		wantVerdict(t, label, Decide(in, p, binder(b), "bypassPermissions"), VerdictDeny)
+	}
+	wantVerdict(t, "not dispatched", Decide(in, p, binder(notDispatched(false)), "default"), VerdictNone)
+}
+
 // TestDecideStrictestAcrossLayers: a command's verdict is the strictest of
 // its operations and every rule it matches, whichever layer declared each:
 // deny over ask over allow. A merge-pr holder's gh pr merge is allowed; an

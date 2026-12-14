@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,15 +20,13 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// The gate's seams. Production uses a 1.5 s watchdog, a 1 MiB payload cap,
-// the stores' own readers and ~/.niwa/gate.log; tests stall a read or swap the
-// reader to see whether binding happened. The log path is kept as a seam
-// beside them, though today's tests reach the log through HOME instead.
+// The gate's seams. Production uses a 1.5 s watchdog, a 1 MiB payload cap
+// and the stores' own readers; tests stall a read or swap the reader to see
+// whether binding happened. Tests reach the verdict log through HOME.
 var (
 	gateWatchdog    = 1500 * time.Millisecond
 	gatePayloadCap  = int64(1 << 20)
 	gateBindReader  = func(p *loadedAuthorityPolicy) authority.BindReader { return cliBindReader{policy: p} }
-	gateLogPath     = defaultGateLogPath
 	gatePanicNotice = "niwa gate: recovered from an internal error; printed the failure verdict"
 )
 
@@ -285,7 +284,7 @@ func gateLog(e gate.LogEntry) {
 	if e.Call == "" || !gate.ShouldLog(e.Call, e.Verdict) {
 		return
 	}
-	path := gateLogPath()
+	path := defaultGateLogPath()
 	if path == "" {
 		return
 	}
@@ -384,6 +383,7 @@ func gateExplain(sessionID, dir string, commands []string, tool string, input ma
 	for k := range kinds {
 		entry.Operations = append(entry.Operations, k)
 	}
+	slices.Sort(entry.Operations)
 	return doc, entry
 }
 
@@ -402,7 +402,6 @@ func gateRank(v string) int {
 // policies from one config load, the dispatch marker and the binding, read
 // at most once.
 type gateContext struct {
-	dir       string
 	sessionID string
 	found     workspace.FoundInstance
 	inInst    bool
@@ -422,7 +421,7 @@ type gateContext struct {
 // newGateContext finds the instance holding dir and loads the config once
 // for both policies. Nothing here binds the session.
 func newGateContext(dir, sessionID string) *gateContext {
-	g := &gateContext{dir: dir, sessionID: sessionID}
+	g := &gateContext{sessionID: sessionID}
 	if found, ok, err := workspace.FindInstance(dir); err == nil && ok {
 		g.found, g.inInst = found, true
 	}
