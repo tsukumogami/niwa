@@ -198,14 +198,14 @@ func TestClassifyCronOnlyContinuable(t *testing.T) {
 // template that references only the clone/draft relative paths and carries no
 // PR-derived free text.
 func TestBuildResumePrompt_FixedTemplate(t *testing.T) {
-	got := BuildResumePrompt("pr-clone", "watch-review-draft.md")
-	for _, want := range []string{"pr-clone", "watch-review-draft.md", "STOP", "untrusted"} {
+	got := BuildResumePrompt("pr-clone", "pr-context", "watch-review-draft.md")
+	for _, want := range []string{"pr-clone", "pr-context", "watch-review-draft.md", "STOP", "untrusted", "Network access is off"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("resume prompt missing %q; got:\n%s", want, got)
 		}
 	}
 	// Determinism: identical paths -> identical prompt.
-	if BuildResumePrompt("pr-clone", "watch-review-draft.md") != got {
+	if BuildResumePrompt("pr-clone", "pr-context", "watch-review-draft.md") != got {
 		t.Fatal("BuildResumePrompt is not deterministic")
 	}
 	// No PR coordinates leak in (the fresh-stage prompt embeds owner/repo/#; the

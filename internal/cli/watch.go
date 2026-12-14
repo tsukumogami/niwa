@@ -469,7 +469,9 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 		case watch.Continue:
 			// Continue is cap-neutral: it reuses an already-counted live agent, so it
 			// is NOT gated on the Fresh budget. Wake the idle session at the new head
-			// in the same session, behind the pre-wake containment gate.
+			// in the same session, behind the pre-wake containment gate. A head
+			// that didn't move forward from the dispatched one is deferred
+			// there without touching the session.
 			// The continuable record was resolved during the liveness sweep; a missing
 			// entry (a race between the sweep and now) degrades to a no-op this pass.
 			rec, ok := continuableRecs[id]
@@ -681,6 +683,12 @@ var stopSessionFunc = realStopSession
 // characterization tests can drive stageReview/continueReview without a
 // network fetch. Production wires it to watch.FetchPRHead.
 var fetchPRHeadFunc = watch.FetchPRHead
+
+// fetchPRContextFunc is the seam over watch.FetchPRContext, the network half
+// of a review's prefetched PR context, so tests that drive
+// stageReview/continueReview against a fake GitHub needn't serve the PR's
+// metadata and diff. Production wires it to watch.FetchPRContext.
+var fetchPRContextFunc = watch.FetchPRContext
 
 // realStopSession stops a background review session by its short id (the id
 // `claude stop` accepts; the full UUID is rejected). The short id is charset-
@@ -991,6 +999,14 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	if cloneURL == "" {
 		cloneURL = fmt.Sprintf("https://github.com/%s/%s.git", pr.Owner, pr.Repo)
 	}
+	// The PR's metadata and diff are read now, before anything is
+	// provisioned, so a GitHub failure fails the stage with nothing on disk
+	// and the PR unrecorded; a later pass tries again. They're written into
+	// the instance once the clone is in place.
+	prContext, err := fetchPRContextFunc(ctx, client, pr, head.SHA)
+	if err != nil {
+		return err
+	}
 
 	slug := sanitizeInstanceSlug(fmt.Sprintf("watch-%s-%s-%d", pr.Owner, pr.Repo, pr.Number))
 	namePrefix, err := dispatchNameSuffix(slug)
@@ -1079,6 +1095,12 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	if err := fetchPRHeadFunc(ctx, cloneURL, head.SHA, cloneDir, token); err != nil {
 		return fmt.Errorf("fetching PR head: %w", err)
 	}
+	// The PR's title, body and diff go into pr-context/ beside the clone, so
+	// a session with no network can read them. They're PR-author text, kept
+	// in files only and never in the prompt.
+	if err := watch.WritePRContext(instancePath, prContext); err != nil {
+		return err
+	}
 
 	// Resolve the out-of-instance-write posture for a sandboxed review. The
 	// operator-approval (ask) posture requires a trusted workspace and an instance
@@ -1116,7 +1138,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		return fmt.Errorf("recording the review instance's settings digest: %w", err)
 	}
 
-	prompt := watch.BuildReviewPrompt(pr, watch.DefaultCloneRelDir, watch.DefaultDraftRelPath)
+	prompt := watch.BuildReviewPrompt(pr, watch.DefaultCloneRelDir, watch.DefaultContextRelDir, watch.DefaultDraftRelPath)
 
 	// The review's reap key, minted here and kept in its staged record: a
 	// review session has no session mapping to recompute it from.
@@ -1200,7 +1222,7 @@ func watchReviewLaunch(instancePath, slug, prompt, model string, sandbox bool, e
 		// is not the only thing standing between an MCP tool and the network.
 		passthrough = append(passthrough, "--strict-mcp-config")
 	}
-	return watchLaunchRequest(instancePath, prompt, passthrough, env)
+	return watchLaunchRequest(instancePath, prompt, passthrough, sandbox, env)
 }
 
 // watchLaunchEnv is the environment shaping a review launch gets: the
@@ -1228,11 +1250,20 @@ func reportWithheldEnv(w io.Writer, pr, kind, from string, names []string) {
 // watchLaunchRequest is the review stage's launch request: Claude
 // Code, backgrounded, in the review instance. Its environment goes through
 // applyLaunchEnv, the path `niwa dispatch` uses, and the settings document it
-// produces is the only one the launch carries.
-func watchLaunchRequest(instancePath, prompt string, passthrough []string, env launchEnvShape) launchRequest {
+// produces is the only one the launch carries. A sandboxed review's document
+// also carries watch.ReviewLaunchSettings' strictAllowlist, so a request to a
+// host off the allowlist is refused rather than asked about; Claude Code saves
+// the document with the session, and a continuation's saved-options check
+// requires the setting on every wake.
+func watchLaunchRequest(instancePath, prompt string, passthrough []string, sandbox bool, env launchEnvShape) launchRequest {
 	spec := claudeLaunchSpec()
 	settings := map[string]any{}
 	workerEnv := applyLaunchEnv(spec, settings, os.Environ(), env)
+	// The env object the saved-options check requires beside the sandbox key
+	// is always there: a review launch carries its reap key in it.
+	for k, v := range watch.ReviewLaunchSettings(sandbox) {
+		settings[k] = v
+	}
 	if doc, ok := renderLaunchSettings(settings); ok {
 		passthrough = append(passthrough, spec.Flags.Settings, doc)
 	}

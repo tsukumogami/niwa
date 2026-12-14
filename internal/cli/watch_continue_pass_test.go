@@ -42,7 +42,7 @@ type watchPassFixture struct {
 	// compare is the status the compare endpoint reports for
 	// <dispatched>...<new head>: "ahead" (the new head is an ordinary push on
 	// top of the dispatched one) unless a test sets "behind" for a rewound head
-	// or "diverged" for a force-push.
+	// or "diverged" for a force-push. "error" makes the endpoint fail.
 	compare string
 	// provisions counts provisionInstanceFunc calls, one per fresh stage.
 	provisions int
@@ -103,6 +103,10 @@ func (p *watchPassFixture) serveGitHub(t *testing.T) http.HandlerFunc {
 			p.pmu.Lock()
 			status := p.compare
 			p.pmu.Unlock()
+			if status == "error" {
+				http.Error(w, `{"message":"planted compare failure"}`, http.StatusInternalServerError)
+				return
+			}
 			fmt.Fprintf(w, `{"status":%q}`, status)
 		default:
 			t.Errorf("unexpected GitHub request %s %s", r.Method, r.URL.Path)
@@ -670,22 +674,32 @@ func TestContinueReview_NextPassAfterGateRefusal(t *testing.T) {
 // head, so the pass's freshness check reports the record stale and keeps it
 // only while its session is live. tsukumogami/niwa#841 had "ahead" and
 // "behind" swapped, so an ordinary push read as a force-push.
+//
+// Only a head that advanced from the dispatched one continues the session
+// (tsukumogami/niwa#853): a stale head, or one whose ancestry the compare
+// couldn't confirm, defers the continuation without stopping or waking the
+// session, and the handled set and the record stay at the dispatched head. A
+// stale review is then handled as any stale review whose session is live:
+// kept until its job entry is gone, then discarded, and a fresh review is
+// staged at the new head.
 func TestRunWatchOnce_CompareStatusDecidesContinuation(t *testing.T) {
-	t.Run("ahead_is_fresh_and_continues", func(t *testing.T) {
-		p := newWatchPassFixture(t, true, nil)
-		p.setHead(watchCharHeadSHA)
-		p.setCompare("ahead")
-		out, err := p.pass(t)
-		p.assertDelivered(t, out, err, 1, watchCharHeadSHA)
-		if strings.Contains(out, "force-pushed/rebased") {
-			t.Errorf("an ordinary push was read as a force-push:\n%s", out)
-		}
-		if p.provisions != 0 {
-			t.Errorf("provision calls = %d, want 0: the review continues in place", p.provisions)
-		}
-	})
+	for _, status := range []string{"ahead", "identical"} {
+		t.Run(status+"_is_fresh_and_continues", func(t *testing.T) {
+			p := newWatchPassFixture(t, true, nil)
+			p.setHead(watchCharHeadSHA)
+			p.setCompare(status)
+			out, err := p.pass(t)
+			p.assertDelivered(t, out, err, 1, watchCharHeadSHA)
+			if strings.Contains(out, "force-pushed/rebased") || strings.Contains(out, "deferring continuation") {
+				t.Errorf("an advanced head was read as stale:\n%s", out)
+			}
+			if p.provisions != 0 {
+				t.Errorf("provision calls = %d, want 0: the review continues in place", p.provisions)
+			}
+		})
+	}
 	for _, status := range []string{"behind", "diverged"} {
-		t.Run(status+"_is_stale", func(t *testing.T) {
+		t.Run(status+"_is_stale_and_not_continued", func(t *testing.T) {
 			p := newWatchPassFixture(t, true, nil)
 			p.setHead(watchCharHeadSHA)
 			p.setCompare(status)
@@ -693,16 +707,84 @@ func TestRunWatchOnce_CompareStatusDecidesContinuation(t *testing.T) {
 			if err != nil {
 				t.Fatalf("pass returned %v\nstdout:\n%s", err, out)
 			}
+			p.assertNotContinued(t, out, status)
 			if !strings.Contains(out, "kept staged review for acme/widget#7 (handle watch_acme_widget_7): PR was force-pushed/rebased off the dispatched head, but its review session is still live") {
 				t.Errorf("the pass didn't report the %s head stale:\n%s", status, out)
+			}
+			if !strings.Contains(out, "niwa watch: deferring continuation of acme/widget#7: stale-head: ") {
+				t.Errorf("the pass didn't say why it left the session alone:\n%s", out)
 			}
 			if strings.Contains(out, "discarding staged review") {
 				t.Errorf("the pass discarded a stale review whose session is live:\n%s", out)
 			}
-			if p.provisions != 0 {
-				t.Errorf("provision calls = %d, want 0 while the stale review's session is live", p.provisions)
+
+			// A second pass at the same head still leaves the session alone.
+			out, err = p.pass(t)
+			if err != nil {
+				t.Fatalf("second pass returned %v\nstdout:\n%s", err, out)
+			}
+			p.assertNotContinued(t, out, status)
+
+			// Once the session is dismissed, the stale record is discarded
+			// and a fresh review is staged at the new head.
+			p.dismiss(t)
+			out, err = p.pass(t)
+			if err != nil {
+				t.Fatalf("pass after the dismissal returned %v\nstdout:\n%s", err, out)
+			}
+			if !strings.Contains(out, "discarding staged review for acme/widget#7") {
+				t.Errorf("the pass didn't discard the dismissed stale review:\n%s", out)
+			}
+			if p.provisions != 1 || len(p.fakes.launches) != 1 {
+				t.Fatalf("provisions = %d, launches = %d; want a fresh stage (1 and 1)", p.provisions, len(p.fakes.launches))
+			}
+			if _, wakes := p.counts(t); wakes != 0 {
+				t.Errorf("wakes = %d, want 0: a fresh stage launches, it doesn't wake", wakes)
+			}
+			if rec := p.loadRecord(t); rec.InstancePath == p.inst || rec.DispatchedSHA != watchCharHeadSHA {
+				t.Errorf("record after the fresh stage = %+v, want a new instance at %s", rec, watchCharHeadSHA)
+			}
+			if got := p.handledHead(t); got != watchCharHeadSHA {
+				t.Errorf("handled head = %q, want %q", got, watchCharHeadSHA)
 			}
 		})
+	}
+	t.Run("unconfirmed_ancestry_is_not_continued", func(t *testing.T) {
+		p := newWatchPassFixture(t, true, nil)
+		p.setHead(watchCharHeadSHA)
+		p.setCompare("error")
+		out, err := p.pass(t)
+		if err != nil {
+			t.Fatalf("pass returned %v\nstdout:\n%s", err, out)
+		}
+		p.assertNotContinued(t, out, "unconfirmed")
+		if !strings.Contains(out, "niwa watch: deferring continuation of acme/widget#7: unconfirmed-head: ") {
+			t.Errorf("the pass didn't say why it left the session alone:\n%s", out)
+		}
+
+		// The next pass with a working compare continues as usual.
+		p.setCompare("ahead")
+		out, err = p.pass(t)
+		p.assertDelivered(t, out, err, 1, watchCharHeadSHA)
+	})
+}
+
+// assertNotContinued checks that a pass left the live review session alone:
+// nothing stopped or woke it, nothing new was staged, and the record and the
+// handled set still name the dispatched head.
+func (p *watchPassFixture) assertNotContinued(t *testing.T, out, status string) {
+	t.Helper()
+	if stops, wakes := p.counts(t); stops != 0 || wakes != 0 {
+		t.Errorf("stops = %d, wakes = %d at a %s head: the pass continues the session at a head that didn't advance from the reviewed one; want 0 and 0\nstdout:\n%s", stops, wakes, status, out)
+	}
+	if p.provisions != 0 {
+		t.Errorf("provision calls = %d, want 0 while the review's session is live", p.provisions)
+	}
+	if rec := p.loadRecord(t); rec.DispatchedSHA != watchCharOldSHA || rec.ContinuationHalted != "" {
+		t.Errorf("record = %+v, want it left at the dispatched head %s", rec, watchCharOldSHA)
+	}
+	if got := p.handledHead(t); got != watchCharOldSHA {
+		t.Errorf("handled head = %q, want the dispatched head %q", got, watchCharOldSHA)
 	}
 }
 

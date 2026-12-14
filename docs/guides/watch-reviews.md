@@ -41,7 +41,7 @@ A pass runs in this order.
    |---|---|
    | never staged | stage a fresh review |
    | staged at the head it has now | nothing to do |
-   | new head, review session live and idle | continue the review in the same session |
+   | new head, review session live and idle | continue the review in the same session, if the head moved forward |
    | new head, review session live and busy, or attached | wait for a later pass |
    | new head, no live review session | stage a fresh review |
 
@@ -60,22 +60,40 @@ Staging a review:
 - creates a new instance in the workspace, named for the PR;
 - marks it as a review instance before any of the PR's code is on disk;
 - fetches the PR head into `pr-clone/` inside it;
+- writes the PR's title, body, author, base branch and diff into
+  `pr-context/` inside it (see below);
 - writes the review's Claude settings (containment hooks, plus the sandbox
   when it's required);
 - launches a background Claude Code session there.
 
+The PR's metadata and diff are read from GitHub by niwa itself, before the
+instance is created, so a GitHub failure stages nothing and leaves the PR
+unrecorded for a later pass. They're written as two files:
+`pr-context/pr.json`, which keeps the repository, number, URL and commit
+SHAs apart from the PR author's own text, and `pr-context/diff.patch`. The
+author's text is capped (1 KiB for the title, 64 KiB for the body, 2 MiB
+for the diff), and a cut field ends with a visible
+`[niwa: truncated at N bytes]` marker, which `pr.json` also flags.
+
 The session's prompt carries only the repository, the PR number and its
 URL. No title, body or diff text from the PR goes into it. The session
-reads the PR from the clone, treats everything in it as untrusted, writes
-its draft to `watch-review-draft.md` at the instance root and stops. In
-every mode it's told not to post, comment, approve or push. A hook in its
-instance also refuses the `gh` commands that post a review or comment,
-merge or close. The session runs under your real `HOME`, where `gh` and git
-keep their own login, so that hook is accident prevention, not a security
-boundary.
+reads the PR from `pr-context/` and the clone, treats everything in them as
+untrusted, writes its draft to `watch-review-draft.md` at the instance root
+and stops. In every mode it's told not to post, comment, approve or push. A
+hook in its instance also refuses the `gh` commands that post a review or
+comment, merge or close. The session runs under your real `HOME`, where `gh`
+and git keep their own login, so that hook is accident prevention, not a
+security boundary.
+
+The prompt also tells the session, in every mode, that network access is
+off: no `gh`, `curl` or other network tool, and no web pages. It works only
+from the local files, and its draft says what it couldn't check from them,
+such as linked issues, CI status and existing review threads. Check those
+yourself before you submit. With `watch_sandbox` required, the sandbox
+enforces that; with it off, it's an instruction only.
 
 The review session runs under your real `HOME`, environment and Claude Code
-daemon, so it can read the linked issue, CI and review threads. Its
+daemon. Its
 environment is shaped by the workspace's `[session.dispatch_env]` lists,
 as a `niwa dispatch` worker's is, and then every secret-named variable is
 taken out of it. Its instance gets none of the workspace's env beyond the
@@ -158,9 +176,13 @@ credentials it finds under your `HOME`.
 ### When the PR moves
 
 When the PR gets a new head and its review session is still live and idle,
-the pass continues the review in that same session. It stops the session,
-fetches the new head into `pr-clone/`, and wakes it with a fixed prompt:
-re-read the updated PR and overwrite the draft with a revised review. The
+the pass continues the review in that same session. It reads the PR's
+refreshed metadata and diff from GitHub first, so a GitHub failure leaves
+the session running and the pass tries again later. Then it stops the
+session, fetches the new head into `pr-clone/`, replaces `pr-context/`
+with the refreshed files, and wakes it with a fixed prompt: re-read the
+updated PR from those local files and overwrite the draft with a revised
+review. The
 session keeps everything it learned from the earlier revision. The pass
 prints the same open command after its line:
 
@@ -171,13 +193,30 @@ niwa watch: open it with niwa watch open watch_acme_widgets_42
 
 Before the wake, the pass checks that the review instance's settings are
 unchanged since staging, and that the options Claude Code saved with the
-session still fit the pass's posture. When a check fails, or the session
-is busy or holds for a person, the pass prints one line saying why and
-tries again later:
+session still fit the pass's posture. It runs these checks before it stops
+the session, so a refusal leaves the session running and `pr-clone/` at
+the old head, and runs them again after the stop in case something wrote
+into the instance in between. A `.claude/settings.local.json` in the
+instance passes only when it's the file niwa's plugin pre-warm wrote while
+provisioning the instance, byte for byte as staging recorded it; one written
+or changed since, and any `.mcp.json`, refuses the wake. When a check fails,
+or the session is busy or holds for a person, the pass prints one line
+saying why and tries again later:
 
 ```
 niwa watch: deferring continuation of acme/widgets#42: <state>: <reason>
 ```
+
+Only a head that moved forward from the one the review started from is
+continued. If the PR was force-pushed or rebased, or its head was rewound
+to an earlier commit, the review was drafted against history that no
+longer leads to the head, so the pass doesn't touch the session. It prints
+a `stale-head` line, and the review is handled as a stale one (see
+[Pruning and keeping](#pruning-and-keeping-staged-reviews)): kept until
+you dismiss the session, then replaced by a fresh review if the PR still
+asks for yours. When GitHub's compare fails, so the pass can't tell which
+way the head moved, it prints an `unconfirmed-head` line, leaves the
+session alone and asks again on the next pass.
 
 A review whose session ids weren't captured at staging can't be continued.
 Its PR waits until you dismiss the session, and then a later pass stages a
@@ -312,7 +351,22 @@ Run `niwa setup-sandbox` again to update it. Run on a host whose profile
 already covers the current bwrap, it says so and changes nothing.
 
 With the sandbox on, a sandboxed review also gets
-`--strict-mcp-config`, so fewer MCP servers load. A write outside the
+`--strict-mcp-config`, so fewer MCP servers load. A network request to any
+host is refused outright, never asked about: the launch's settings set
+`sandbox.network.strictAllowlist`, so Claude Code refuses a host off the
+sandbox's (empty) allowlist instead of raising a prompt nobody is there to
+answer, and the review's own settings deny `WebFetch` for every domain.
+Both postures get these, and a continuation keeps them: before each wake
+the pass checks that the options Claude Code saved with the session still
+carry `strictAllowlist`.
+
+A sandboxed review staged by an older niwa, whose saved options lack that
+setting, can't be continued. Its pass defers it with the `saved-options`
+reason every time the PR moves. Dismiss the session with
+`claude rm <short id>`; the next pass discards the old review and stages a
+fresh one under the new settings.
+
+A write outside the
 review instance either asks you for approval in `claude agents` or is
 denied outright. The staged line says which. Approval needs Claude Code to
 trust the instance, which niwa grants itself when it can.
@@ -376,8 +430,9 @@ it checks each staged record:
   force-pushed off the commit the review started from. The record and its
   instance are kept, with a line naming why, for as long as the session's
   job entry is listed. Dismissing the session is what lets the record go:
-  the first pass after its job entry is gone discards it. A session that's
-  continued instead stays listed, and so does its record:
+  the first pass after its job entry is gone discards it. Watch never
+  continues a session whose head was force-pushed or rewound, so the record
+  waits for you:
 
   ```
   niwa watch: kept staged review for acme/widgets#42 (handle watch_acme_widgets_42): PR was force-pushed/rebased off the dispatched head, but its review session is still live; the record is discarded only once that session's job entry is gone, so dismiss the review session with claude rm <short id>
@@ -394,6 +449,15 @@ it checks each staged record:
 A live, fresh review is left alone. Watch never discards a review whose
 session is still listed, so a pass never stages a second review beside one
 you can still open.
+
+To remove a finished review yourself, run `niwa destroy <instance>`. Its
+unpushed-work check, which `niwa cleanup` shares, leaves out the review's
+`pr-clone/` entirely, commits and uncommitted changes alike: niwa fetched
+it from the PR with no remote, so its commits would always read as
+unpushed, and what's in it is the PR's, not yours. Every other repository
+in the instance is still checked. A `pr-clone/` the check can't read (one
+with no work tree, say) still stops the destroy, and a `pr-clone/` in an
+instance that isn't a review is checked like any other.
 
 If a stage fails partway, its instance is destroyed and the PR stays
 unrecorded, so a later pass tries again. If the removal rule keeps that

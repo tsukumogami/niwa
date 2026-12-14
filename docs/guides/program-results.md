@@ -508,6 +508,47 @@ work only once the instance's removal has started. An agent entry cleanup had
 nothing to remove for reports its own outcome, `already-gone` or
 `not-applicable`, whichever step failed.
 
+`claude rm` keeps a session's entry while the worktree path Claude Code
+recorded for the session still exists, and for a dispatched worker that path
+is usually a linked worktree at `.niwa/worktrees/<repo>-<id>` inside the
+instance. So once every check has passed and `claude rm` is about to run,
+cleanup moves each linked worktree it will remove itself aside, in its own
+directory, to `<name>.cleanup-aside`, or `<name>.cleanup-aside-2` up to `-99`
+when that name is taken; a move never replaces anything already there. Before
+the first move it writes a journal of every pair, original and moved-aside
+path, to `.niwa/cleanup-aside.json` in the instance. A worktree cleanup leaves
+to go with the instance directory isn't moved, and with no agent entry to
+remove or no instance directory nothing moves and no journal is written.
+However `claude rm` returns, a time limit or a cancelled run included, every
+worktree is put back and the journal removed before anything else happens:
+
+- The entry removed and every worktree back: the removal goes on as above.
+- The entry kept and every worktree back: `cleanup-incomplete` with the agent
+  entry `failed` and the instance and session record `not-attempted`. The
+  `detail` says the worktrees are back in place and names `claude rm <short
+  id>`, to see why, and `niwa cleanup`, to run again.
+- A worktree that can't be put back: `cleanup-incomplete`, and nothing more
+  is removed. The `detail` names each such worktree's moved-aside path and its
+  original path (at most eight, with a count of the rest), and the journal
+  stays, listing only those. The agent entry is `failed` when `claude rm` kept
+  it; when `claude rm` removed it, it is `removed` and the instance `failed`.
+- The journal can't be written, or a move fails: `claude rm` doesn't run, the
+  worktrees already moved go back, and the refusal is `cleanup-incomplete`
+  with every record `not-attempted`.
+
+A later `niwa cleanup` of the same instance, under the instance's lock and
+before any check, puts back each worktree a journal lists whose original path
+is free, treats one whose original path exists and moved-aside path doesn't as
+already back, and removes the journal once every pair is back. A pair whose
+two paths both exist or are both gone refuses `cleanup-incomplete` naming
+them, with nothing removed. So does a journal niwa won't act on (one that
+isn't a regular file, doesn't parse, or names a path outside the instance,
+with `..`, or through a symbolic link), named by its own path, and a
+directory under `.niwa/worktrees` whose name ends in `.cleanup-aside` or
+`.cleanup-aside-<n>` that no journal lists. Each of these refusals has every
+record `not-attempted`. The paths a `detail` names are scrubbed and cut to a
+bound like every other quoted value.
+
 Each `losses` entry:
 
 | Field | Value |
@@ -1230,7 +1271,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `instance-in-use` | cleanup | A live process is still using the instance |
 | `removal-gate` | cleanup | The workspace's before-removal gate refused, or its setting couldn't be read |
 | `unpushed-work` | cleanup | The instance holds unpushed work; the refusal's `losses` lists it |
-| `cleanup-incomplete` | cleanup | A removal step failed partway through; the refusal's `records` says what happened to each record, and under `--discard-unpushed`, once the instance's removal has started, its `losses` names the work the scan found |
+| `cleanup-incomplete` | cleanup | A removal step failed partway through, or a linked worktree moved aside for `claude rm`, by this cleanup or an earlier one, couldn't be moved or put back, or its journal can't be trusted; the refusal's `records` says what happened to each record, its `detail` names any worktree not back at both its paths, and under `--discard-unpushed`, once the instance's removal has started, its `losses` names the work the scan found |
 | `inside-instance` | retire | `niwa retire` was run from inside an instance of the workspace, from a dispatched session or a reap's on-reap command, or under a process whose working directory is inside one |
 | `not-over` | retire | The over command's last answer for the unit was not over, and `--override-not-over` wasn't given |
 | `no-terminal` | retire | `--override-not-over` needs a person to type a confirmation code, and niwa has no controlling terminal to ask on |
