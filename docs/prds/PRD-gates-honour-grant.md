@@ -268,8 +268,7 @@ and lacks. Deny for a missing authority applies to merge and close only.
 
 Claude Code treats a hook's ask as allow under `bypassPermissions`, the mode
 detached workers run in. Every ask a dispatched session would get, from this
-table, an R16 or R31 command rule, or an R30 unresolved command, is
-therefore ask only when the
+table or an R16 or R31 command rule, is therefore ask only when the
 session's current permission mode, as the hook's payload reports it, prompts
 (`default`, `acceptEdits` or `plan`) and the mode niwa recorded at launch, if
 any, does too; otherwise it's deny with the same reason. A session niwa
@@ -311,7 +310,7 @@ gate adds no restriction and Claude Code's own permissions decide.
   defines or whose verdict isn't one of its fixed values, or when the hook
   itself fails, the gate denies every command for a dispatched session and
   asks for any other. The hook calls a session dispatched without niwa when
-  `NIWA_DISPATCH_MODE` is set or the instance holds its dispatch record
+  `NIWA_DISPATCH_MODE` is set to a non-empty value or the instance holds its dispatch record
   (`.niwa/authority.json`). When niwa does answer, a session carrying either
   marker that niwa calls `not-dispatched` is judged as `record-unusable`.
 - **R15. Gate cost.** The hook calls niwa once on every call it's registered
@@ -447,11 +446,12 @@ gate adds no restriction and Claude Code's own permissions decide.
   server; another tool on a server the policy marks as a forge, in neither the
   gated nor the read list, is unresolved. It runs for `Monitor`, whose command
   it reads like a Bash command, and for the file-editing tools, where it
-  denies a dispatched session a write to the gate's own files (the hook, the
-  settings documents, the dispatch record, niwa's configuration). A Bash
-  redirect or a listed write-capable command whose literal target is one of
-  those files, or a directory holding one, is denied the same way. Every
-  such write is denied to every session, dispatched or not, with paths
+  denies a write to the gate's own files (any hook or settings document
+  under the workspace or Claude Code's user directory, the dispatch record,
+  niwa's configuration and state, the niwa binary). A Bash redirect or a
+  listed write-capable command whose literal target is one of those files,
+  or a directory holding one, is denied the same way. Every such write is
+  denied to every session, dispatched or not, with paths
   compared after resolving every symlink, the last component included, and
   existing files compared by device and inode.
 - **R34. The exemption is a machine setting.** The instance list that lifts a
