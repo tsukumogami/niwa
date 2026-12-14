@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   A dispatched worker that records a question in koto for the session that
   dispatched it, and ends its turn to wait, waits forever once that session
@@ -10,13 +10,35 @@ problem: |
   whether anything above or after it still owns the question without
   depending on koto, and record the message it would send the worker, while
   acting on sessions stays switched off.
+decision: |
+  A second, pure decision path in the observer's pass handles idle workers.
+  niwa reads the worker's observed or keyed Claude parent from its lineage
+  and the parent's job entry three ways (present, absent, unknown), and
+  counts the parent gone for good after 10 minutes absent. Only then does it
+  ask the workspace's question-owner command, the fourth question of the
+  [session.answers] contract, which a koto-backed command answers orphaned,
+  owned, none or undecided. On orphaned, niwa walks its own lineage above the
+  parent and any live or unreadable ancestor vetoes. A would-send is recorded
+  as a would-act / orphaned decision line, written only when the result
+  changes, built from a ReturnRequest that names a fixed message. The
+  delivery is a ReturnDelivery interface that nothing calls until acting
+  returns.
+rationale: |
+  Each tool answers only what it records: niwa whether sessions still
+  exist, koto whether a question exists and who owns it now, including a
+  successor niwa never sees. Requiring both, with niwa's walk able to veto,
+  keeps a koto answer from overriding niwa's record, and with koto absent
+  niwa has no question to act on, so it leaves the worker alone. The common
+  case costs one directory read and no line. Rejected: koto alone, niwa's
+  lineage alone, the walk before the koto read, a request kind on the live
+  unstick act, and a decision line every pass.
 ---
 
 # DESIGN: orphan-decision-return
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
