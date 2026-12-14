@@ -193,8 +193,8 @@ var readOnly = map[string]bool{
 	"jq": true, "yq": true, "cat": true, "head": true, "tail": true, "wc": true, "sort": true,
 	"uniq": true, "cut": true, "tr": true, "ls": true, "pwd": true, "true": true, "false": true,
 	":": true, "test": true, "[": true, "sleep": true, "date": true, "basename": true,
-	"dirname": true, "which": true, "type": true, "whence": true, "where": true, "less": true,
-	"more": true, "diff": true, "cmp": true, "comm": true, "file": true, "stat": true, "du": true,
+	"dirname": true, "which": true, "type": true, "whence": true, "where": true,
+	"diff": true, "cmp": true, "comm": true, "file": true, "stat": true, "du": true,
 	"df": true, "realpath": true, "readlink": true, "seq": true, "yes": true, "id": true,
 	"whoami": true, "hostname": true, "uname": true, "column": true, "fold": true, "nl": true,
 	"paste": true, "rev": true, "tac": true, "od": true, "xxd": true, "hexdump": true, "shasum": true,
@@ -258,6 +258,7 @@ var wrappers = map[string]wrapperRow{
 	"repeat":      {positional: 1},
 	"chronic":     {boolOpts: opts("-e", "-v")},
 	"unbuffer":    {boolOpts: opts("-p")},
+	"busybox":     {}, // runs its first word as an applet: busybox sh -c ...
 	"script-noop": {},
 }
 
@@ -333,6 +334,10 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 	case base == "eval":
 		c.eval(rest, sc, depth, nameVia)
 	case base == "source" || base == ".":
+		if len(rest) > 0 && isStdinPath(rest[0]) {
+			c.stdinText(in, dialectHost, argvW, sc, depth)
+			return
+		}
 		c.scriptOperand(rest, argvW, sc, nameVia, false)
 	case base == "setopt" || base == "unsetopt" || base == "emulate" || base == "shopt" || base == "enable":
 		c.unresolved(ReasonParseOption, c.catalog(), argvW, sc, nameVia)
@@ -362,11 +367,8 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		c.writer(base, rest, sc, nameVia)
 	case base == "sed" || base == "gsed":
 		c.sed(rest, argvW, sc, nameVia)
-	case base == "perl" && false:
-	case base == "tar" || base == "gtar" || base == "bsdtar":
-		c.execSlots(base, rest, sc, depth, nameVia)
-	case base == "rsync" || base == "rg" || base == "vim" || base == "vi" || base == "nvim" || base == "gdb" || base == "sqlite3" || base == "lldb" || base == "emacs":
-		c.execSlots(base, rest, sc, depth, nameVia)
+	case execSlotPrograms[base] != "":
+		c.execSlots(execSlotPrograms[base], rest, sc, depth, nameVia)
 	case base == "niwa", base == "curl", base == "wget", base == "nc", base == "ncat", base == "netcat", base == "claude", base == "codex":
 		// Decided by command rules on Commands.
 	case readOnly[base] || c.ro[base]:
@@ -513,7 +515,7 @@ func (c *classifier) shell(base string, rest []arg, argvW []string, sc *scope, d
 		c.classifyText(text.val, d, sc.copy(), depth+1, ViaShellText)
 		return
 	}
-	if i < len(rest) && !stdinFlag {
+	if i < len(rest) && !stdinFlag && !isStdinPath(rest[i]) {
 		c.scriptOperand(rest[i:], argvW, sc, via, true)
 		return
 	}
@@ -555,6 +557,19 @@ func (c *classifier) scriptOperand(rest []arg, argvW []string, sc *scope, via st
 	default:
 		c.unresolved(ReasonRunTime, []Kind{Script}, argvW, sc, via)
 	}
+}
+
+// isStdinPath reports an operand naming standard input, which a shell or
+// source reads as the script: `. /dev/stdin <<< text` runs text.
+func isStdinPath(a arg) bool {
+	if !a.literal {
+		return false
+	}
+	switch path.Clean(a.val) {
+	case "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0":
+		return true
+	}
+	return false
 }
 
 // wrapper strips a program wrapper's own options and dispatches the command
@@ -1234,6 +1249,16 @@ func sedRunsShell(script string) bool {
 }
 
 // execSlots reads the options of known programs that take a string they run.
+// execSlotPrograms maps each program with an option that runs a string to
+// the row execSlots reads it by: the vi family shares vim's, for one.
+var execSlotPrograms = map[string]string{
+	"tar": "tar", "gtar": "tar", "bsdtar": "tar", "rsync": "rsync", "rg": "rg",
+	"vim": "vim", "vi": "vim", "nvim": "vim", "ex": "vim", "view": "vim", "vimdiff": "vim",
+	"rvim": "vim", "rview": "vim", "gvim": "vim", "evim": "vim", "nvi": "vim",
+	"gdb": "gdb", "lldb": "gdb", "sqlite3": "sqlite3", "emacs": "emacs",
+	"less": "less", "more": "less", "man": "man",
+}
+
 func (c *classifier) execSlots(base string, rest []arg, sc *scope, depth int, via string) {
 	text := func(a arg) {
 		c.shellTextArg(a, sc, depth, ViaExecSlot)
@@ -1304,6 +1329,26 @@ func (c *classifier) execSlots(base string, rest []arg, sc *scope, depth int, vi
 				if a, ok := next(); ok && (strings.HasPrefix(a.val, ".shell ") || strings.HasPrefix(a.val, ".system ")) {
 					text(arg{val: strings.SplitN(a.val, " ", 2)[1], literal: a.literal})
 				}
+			}
+		case "less":
+			// +cmd runs a less command at start-up, and less's ! command
+			// runs the rest of its line as shell text.
+			if strings.HasPrefix(v, "+") {
+				if !rest[i].literal {
+					c.unresolved(ReasonNonLiteralText, c.catalog(), nil, sc, ViaExecSlot)
+				} else if _, cmd, ok := strings.Cut(v, "!"); ok {
+					text(arg{val: cmd, literal: true})
+				}
+			}
+		case "man":
+			if a, ok := val("--pager"); ok {
+				text(a)
+			} else if v == "-P" {
+				if a, ok := next(); ok {
+					text(a)
+				}
+			} else if strings.HasPrefix(v, "-P") {
+				text(arg{val: v[2:], literal: rest[i].literal})
 			}
 		case "emacs":
 			if v == "--eval" || v == "-eval" {

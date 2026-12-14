@@ -378,6 +378,49 @@ func TestProducersAndExecSlots(t *testing.T) {
 		{cmd: `rsync --rsync-path='gh pr merge 12' a b:c`, want: "pr-merge"},
 		{cmd: `rg --pre 'gh pr merge 12' needle`, want: "pr-merge"},
 		{cmd: `ssh -o ProxyCommand='gh pr merge 12' host true`, want: "pr-merge"},
+		{cmd: `ex -c '!gh pr merge 1'`, want: "pr-merge"},
+		{cmd: `view +'!gh pr merge 1' f`, want: "pr-merge"},
+		{cmd: `less +'!gh pr merge 1' f`, want: "pr-merge"},
+		{cmd: `less +G notes.txt`, want: ""},
+		{cmd: `less "+$CMD" notes.txt`, want: all},
+		{cmd: `man -P 'gh pr merge 1' ls`, want: "pr-merge"},
+		{cmd: `man -P'gh pr merge 1' ls`, want: "pr-merge"},
+		{cmd: `man --pager='gh pr merge 1' ls`, want: "pr-merge"},
+		{cmd: `MANPAGER='gh pr merge 1' man ls`, want: "pr-merge"},
+		{cmd: `LESSOPEN='|gh pr merge 1 %s' less f`, want: "pr-merge"},
+		{cmd: `git fetch --upload-pack='gh pr merge 1' x`, want: "pr-merge"},
+		{cmd: `git pull --upload-pack='gh pr merge 1' x`, want: "pr-merge"},
+		{cmd: `git clone -u'gh pr merge 1' x`, want: "pr-merge"},
+		{cmd: `git ls-remote -u 'gh pr merge 1' x`, want: "pr-merge"},
+		{cmd: `git fetch -u origin`, want: ""},
+		{cmd: `git grep -O'gh pr merge 1' x`, want: "pr-merge"},
+		{cmd: `git grep --open-files-in-pager='gh pr merge 1' x`, want: "pr-merge"},
+		{cmd: `busybox sh -c 'gh pr merge 1'`, want: "pr-merge"},
+		{cmd: `busybox gh pr merge 1`, want: "pr-merge"},
+		// Sourcing or running standard input runs the text it's given.
+		{cmd: `. /dev/stdin <<< 'gh pr merge 1'`, want: "pr-merge"},
+		{cmd: `source /dev/fd/0 <<< 'gh pr merge 1'`, want: "pr-merge"},
+		{cmd: `bash /dev/stdin <<< 'gh pr merge 1'`, want: "pr-merge"},
+		{cmd: `echo 'gh pr merge 1' | source /dev/stdin`, want: "pr-merge"},
+		{cmd: `. /dev/stdin < "$F"`, want: all},
+	})
+}
+
+// TestWordSplitting covers bash splitting an unquoted expansion into words,
+// and both shells dropping one that comes out empty.
+func TestWordSplitting(t *testing.T) {
+	runCases(t, []tcase{
+		{cmd: `x="gh pr merge"; $x 1`, want: "pr-merge"},
+		{cmd: `x="gh pr"; $x merge 1`, want: "pr-merge"},
+		// The zsh reading keeps "pr merge" one word, which gh doesn't
+		// know as a subcommand; the union keeps that reading's unresolved.
+		{cmd: `x="pr merge"; gh $x 1`, want: "pr-merge ?forge-settings,issue-close,pr-close,pr-merge,release-create,release-workflow,repo-delete,tag-push"},
+		{cmd: `x="push --force"; git $x origin feature`, want: "force-push ?force-push,pr-close,protected-push,tag-push"},
+		{cmd: `x=; $x gh pr merge 1`, want: "pr-merge"},
+		{cmd: `x=" "; $x gh pr merge 1`, want: "pr-merge ?pr-merge"},
+		{cmd: `x="gh pr merge"; "$x" 1`, want: ""},
+		{cmd: `x="gh pr merge"; echo $x`, want: ""},
+		{cmd: `x=""; gh pr "$x" merge 1`, want: "?pr-close,pr-merge"},
 	})
 }
 

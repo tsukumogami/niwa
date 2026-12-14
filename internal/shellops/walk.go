@@ -582,6 +582,10 @@ func (c *classifier) walkDecl(d *syntax.DeclClause, sc *scope, depth int, via st
 // reads the value of a variable a program runs as a command.
 func (c *classifier) assign(a *syntax.Assign, sc *scope, depth int, via string) {
 	name := a.Name.Value
+	if a.Value == nil && !a.Naked && a.Array == nil && a.Index == nil && !a.Append {
+		sc.vars[name] = "" // x= sets x to the empty string
+		return
+	}
 	if a.Value == nil || a.Array != nil || a.Index != nil || a.Append {
 		if a.Naked {
 			return
@@ -603,13 +607,19 @@ var execVars = map[string]bool{
 	"GIT_SSH_COMMAND": true, "GIT_PAGER": true, "GIT_EDITOR": true, "GIT_SEQUENCE_EDITOR": true,
 	"GIT_EXTERNAL_DIFF": true, "GIT_ASKPASS": true, "GIT_SSH": true, "GH_PAGER": true,
 	"GH_EDITOR": true, "GH_BROWSER": true, "BASH_ENV": true, "ENV": true, "PAGER": true,
-	"EDITOR": true, "VISUAL": true, "PROMPT_COMMAND": true,
+	"EDITOR": true, "VISUAL": true, "PROMPT_COMMAND": true, "MANPAGER": true, "LESSOPEN": true,
+	"LESSCLOSE": true, "BROWSER": true,
 }
 
 func (c *classifier) execVar(name, v string, info wordInfo, sc *scope, depth int, via string) {
 	switch {
 	case execVars[name]:
 		if info.literal {
+			if name == "LESSOPEN" || name == "LESSCLOSE" {
+				// less reads a leading | (or ||) and a - after it as its
+				// own markers before the command.
+				v = strings.TrimPrefix(strings.TrimLeft(v, "|"), "-")
+			}
 			c.classifyText(v, dialectBash, sc.copy(), depth+1, ViaExecSlot)
 		} else {
 			c.unresolved(ReasonNonLiteralText, c.catalog(), nil, sc, ViaExecSlot)
@@ -645,6 +655,10 @@ type wordInfo struct {
 	via     string
 	base    string
 	baseLit bool
+	// fixed is set when the word has a part other than a parameter
+	// expansion, so it stays a word (possibly empty) whatever the
+	// expansions give.
+	fixed bool
 }
 
 // evalArgs evaluates a command's words. A word with an unquoted brace
@@ -655,19 +669,67 @@ func (c *classifier) evalArgs(words []*syntax.Word, sc *scope) []arg {
 	out := make([]arg, 0, len(words))
 	for _, w := range words {
 		v, active, info := c.wordParts(w, sc)
-		if alts, ok := expandBraces(v, active); ok {
-			for _, a := range alts {
-				if a.s == "" && !c.zsh {
-					continue // bash drops an empty word; zsh keeps it
-				}
-				out = append(out, finishArg(a.s, a.active, info))
-			}
-			continue
-		} else if alts == nil && hasBraceExpansion(v, active) {
-			info.literal = false
-			out = append(out, arg{val: v, glob: true, via: info.via})
+		// An unquoted expansion that comes out empty makes no word, in
+		// bash and zsh alike: `x=; $x gh pr merge 1` runs gh.
+		if v == "" && !info.fixed {
 			continue
 		}
+		// bash splits an unquoted expansion's value into words (zsh does
+		// only under shwordsplit; the bash reading covers it). Active
+		// whitespace can only come from an expansion, since the parser
+		// already split the word's own unquoted text.
+		if !c.zsh {
+			fields := splitFields(v, active)
+			if len(fields) == 0 && info.fixed {
+				// "" or "$empty": a quoted empty word stays a word.
+				fields = []braceAlt{{s: v, active: active}}
+			}
+			for _, f := range fields {
+				out = c.appendExpanded(out, f.s, f.active, info)
+			}
+			continue
+		}
+		out = c.appendExpanded(out, v, active, info)
+	}
+	return out
+}
+
+// splitFields splits v at active blanks, as bash's word splitting does with
+// the default IFS, dropping empty fields.
+func splitFields(v string, active []bool) []braceAlt {
+	var out []braceAlt
+	start := -1
+	for i := 0; i <= len(v); i++ {
+		blank := i < len(v) && active[i] && (v[i] == ' ' || v[i] == '\t' || v[i] == '\n')
+		if i == len(v) || blank {
+			if start >= 0 {
+				out = append(out, braceAlt{s: v[start:i], active: active[start:i]})
+				start = -1
+			}
+			continue
+		}
+		if start < 0 {
+			start = i
+		}
+	}
+	return out
+}
+
+// appendExpanded appends the words one field makes after brace expansion.
+func (c *classifier) appendExpanded(out []arg, v string, active []bool, info wordInfo) []arg {
+	alts, ok := expandBraces(v, active)
+	switch {
+	case ok:
+		for _, a := range alts {
+			if a.s == "" && !c.zsh {
+				continue // bash drops an empty word; zsh keeps it
+			}
+			out = append(out, finishArg(a.s, a.active, info))
+		}
+	case alts == nil && hasBraceExpansion(v, active):
+		info.literal = false
+		out = append(out, arg{val: v, glob: true, via: info.via})
+	default:
 		out = append(out, finishArg(v, active, info))
 	}
 	return out
@@ -713,6 +775,9 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 	}
 	for i, p := range w.Parts {
 		c.step()
+		if _, ok := p.(*syntax.ParamExp); !ok {
+			info.fixed = true
+		}
 		switch x := p.(type) {
 		case *syntax.Lit:
 			s, mask := unescapeUnquoted(x.Value)

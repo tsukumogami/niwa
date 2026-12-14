@@ -210,11 +210,31 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 	case "config":
 		c.gitConfigCommand(args, argvW, dsc, depth)
 	case "fetch", "pull", "clone", "ls-remote", "archive":
+		// pull passes these options to fetch, so it reads them too. -u is
+		// the upload-pack only for clone and ls-remote; fetch's -u is
+		// --update-head-ok.
+		shortU := name == "clone" || name == "ls-remote"
 		for j := 0; j < len(args); j++ {
-			v := args[j].val
-			if (v == "--upload-pack" || v == "-u" || v == "--exec") && j+1 < len(args) && name != "pull" {
+			v, lit := args[j].val, args[j].literal
+			switch {
+			case (v == "--upload-pack" || v == "--exec" || (shortU && v == "-u")) && j+1 < len(args):
 				c.shellTextArg(args[j+1], dsc, depth, ViaExecSlot)
 				j++
+			case strings.HasPrefix(v, "--upload-pack=") || strings.HasPrefix(v, "--exec="):
+				_, cmd, _ := strings.Cut(v, "=")
+				c.shellTextArg(arg{val: cmd, literal: lit}, dsc, depth, ViaExecSlot)
+			case shortU && strings.HasPrefix(v, "-u") && len(v) > 2:
+				c.shellTextArg(arg{val: v[2:], literal: lit}, dsc, depth, ViaExecSlot)
+			}
+		}
+	case "grep":
+		// -O and --open-files-in-pager take the pager only attached.
+		for _, a := range args {
+			if strings.HasPrefix(a.val, "-O") && len(a.val) > 2 {
+				c.shellTextArg(arg{val: a.val[2:], literal: a.literal}, dsc, depth, ViaExecSlot)
+			} else if strings.HasPrefix(a.val, "--open-files-in-pager=") {
+				_, cmd, _ := strings.Cut(a.val, "=")
+				c.shellTextArg(arg{val: cmd, literal: a.literal}, dsc, depth, ViaExecSlot)
 			}
 		}
 	}
