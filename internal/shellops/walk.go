@@ -36,6 +36,16 @@ type classifier struct {
 	relWF   map[string]bool
 	prot    map[string]bool
 	ro      map[string]bool
+	// ifsSet records that the line may assign IFS somewhere. bash splits an
+	// unquoted expansion at IFS characters, so under a changed IFS
+	// `X=gh_pr_merge_12; $X` runs gh pr merge 12. Classify then walks the
+	// line again with ifsTaint set, under which no unquoted expansion
+	// resolves. A second walk is used instead of a flag that takes effect
+	// where the assignment is found because a loop body, a function body or
+	// a nested text can run an expansion after an IFS assignment that comes
+	// later in the text.
+	ifsSet   bool
+	ifsTaint bool
 }
 
 func newClassifier(opts Options) *classifier {
@@ -388,6 +398,9 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		c.walkStmts(cmd.Do, sc, depth, via)
 	case *syntax.ForClause:
 		if wi, ok := cmd.Loop.(*syntax.WordIter); ok && wi.Name != nil {
+			if wi.Name.Value == "IFS" {
+				c.ifsSet = true
+			}
 			delete(sc.vars, wi.Name.Value)
 		}
 		c.walkStmts(cmd.Do, sc, depth, via)
@@ -525,10 +538,134 @@ func (c *classifier) sweep(s *syntax.Stmt, sc *scope, depth int, via string) {
 			if x.Exp != nil && x.Exp.Op == syntax.OtherParamOps && x.Exp.Word != nil && x.Exp.Word.Lit() == "P" {
 				c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
 			}
+			if x.Param != nil && x.Param.Value == "IFS" && x.Exp != nil &&
+				(x.Exp.Op == syntax.AssignUnset || x.Exp.Op == syntax.AssignUnsetOrNull) {
+				c.ifsSet = true // ${IFS:=_}
+			}
+			// An indexed array's subscript and a slice are arithmetic.
+			c.arith(x.Index, sc)
+			if x.Slice != nil {
+				c.arith(x.Slice.Offset, sc)
+				c.arith(x.Slice.Length, sc)
+			}
+		case *syntax.Assign:
+			c.arith(x.Index, sc)
+		case *syntax.ArithmExp:
+			c.arith(x.X, sc)
+		case *syntax.ArithmCmd:
+			c.arith(x.X, sc)
+		case *syntax.LetClause:
+			for _, e := range x.Exprs {
+				c.arith(e, sc)
+			}
+		case *syntax.CStyleLoop:
+			c.arith(x.Init, sc)
+			c.arith(x.Cond, sc)
+			c.arith(x.Post, sc)
+		case *syntax.TestClause:
+			c.testArith(x.X, sc)
 		}
 		return true
 	}
 	syntax.Walk(s, visit)
+}
+
+// arith notes an arithmetic expression that may assign IFS: an assignment or
+// increment whose target isn't a plain name other than IFS, or a word bash
+// evaluates again as an expression (a variable whose value isn't a known
+// number, quoted text, an expansion), since that text may hold an assignment
+// (v=IFS=9; $((v)) sets IFS to 9).
+func (c *classifier) arith(e syntax.ArithmExpr, sc *scope) {
+	switch x := e.(type) {
+	case *syntax.BinaryArithm:
+		switch x.Op {
+		case syntax.Assgn, syntax.AddAssgn, syntax.SubAssgn, syntax.MulAssgn, syntax.QuoAssgn,
+			syntax.RemAssgn, syntax.AndAssgn, syntax.OrAssgn, syntax.XorAssgn, syntax.ShlAssgn,
+			syntax.ShrAssgn, syntax.AndBoolAssgn, syntax.OrBoolAssgn, syntax.XorBoolAssgn, syntax.PowAssgn:
+			c.arithTarget(x.X)
+		}
+		c.arith(x.X, sc)
+		c.arith(x.Y, sc)
+	case *syntax.UnaryArithm:
+		if x.Op == syntax.Inc || x.Op == syntax.Dec {
+			c.arithTarget(x.X)
+		}
+		c.arith(x.X, sc)
+	case *syntax.ParenArithm:
+		c.arith(x.X, sc)
+	case *syntax.Word:
+		lit := x.Lit()
+		switch {
+		case lit == "":
+			c.ifsSet = true
+		case isName(lit):
+			if v, ok := sc.lookup(lit); !ok || !isArithNumber(v) {
+				c.ifsSet = true
+			}
+		case !isArithNumber(lit):
+			c.ifsSet = true
+		}
+	}
+}
+
+func (c *classifier) arithTarget(t syntax.ArithmExpr) {
+	w, ok := t.(*syntax.Word)
+	if !ok || !isName(w.Lit()) || w.Lit() == "IFS" {
+		c.ifsSet = true
+	}
+}
+
+// testArith applies arith to the operands of [[ ]]'s arithmetic
+// comparisons, which bash evaluates as expressions.
+func (c *classifier) testArith(t syntax.TestExpr, sc *scope) {
+	switch x := t.(type) {
+	case *syntax.BinaryTest:
+		switch x.Op {
+		case syntax.TsEql, syntax.TsNeq, syntax.TsLeq, syntax.TsGeq, syntax.TsLss, syntax.TsGtr:
+			for _, o := range []syntax.TestExpr{x.X, x.Y} {
+				if w, ok := o.(*syntax.Word); ok {
+					c.arith(w, sc)
+				} else {
+					c.ifsSet = true
+				}
+			}
+			return
+		}
+		c.testArith(x.X, sc)
+		c.testArith(x.Y, sc)
+	case *syntax.UnaryTest:
+		c.testArith(x.X, sc)
+	case *syntax.ParenTest:
+		c.testArith(x.X, sc)
+	}
+}
+
+func isName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if !(isLetter(ch) || ch == '_' || (i > 0 && ch >= '0' && ch <= '9')) {
+			return false
+		}
+	}
+	return true
+}
+
+// isArithNumber reports a constant bash's arithmetic reads without
+// evaluating anything: 12, 0x1f, 8#17, 64#_@.
+func isArithNumber(s string) bool {
+	if s == "" || s[0] < '0' || s[0] > '9' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if !(isLetter(ch) || ch >= '0' && ch <= '9' || ch == '#' || ch == '_' || ch == '@') {
+			return false
+		}
+	}
+	return true
 }
 
 // allowlisted reports whether a statement keeps earlier literal assignments
@@ -570,18 +707,56 @@ func (c *classifier) allowlisted(s *syntax.Stmt, sc *scope) bool {
 
 // walkDecl handles export, declare, local, typeset and readonly.
 func (c *classifier) walkDecl(d *syntax.DeclClause, sc *scope, depth int, via string) {
+	if d.Variant != nil && d.Variant.Value == "nameref" {
+		// An assignment through a nameref writes another variable.
+		c.ifsSet = true
+		sc.breakVars()
+	}
+	for _, a := range d.Assigns {
+		if a.Name != nil && a.Name.Value == "IFS" {
+			c.ifsSet = true
+		}
+	}
 	for _, a := range d.Args {
 		if a.Name == nil {
+			c.declWord(a, sc)
 			continue
 		}
 		c.assign(a, sc, depth, via)
 	}
 }
 
+// declWord reads a declare argument that isn't a plain NAME or NAME=value: an
+// option word, or a word whose name the shell only finds at run time
+// (declare "$n=_").
+func (c *classifier) declWord(a *syntax.Assign, sc *scope) {
+	if a.Value == nil {
+		return
+	}
+	v, info := c.wordValue(a.Value, sc)
+	if info.literal && len(v) > 1 && (v[0] == '-' || v[0] == '+') {
+		// -n makes later assignments write the variable the value names;
+		// -i evaluates them as arithmetic, which can assign too.
+		if strings.ContainsAny(v[1:], "ni") {
+			c.ifsSet = true
+		}
+		if strings.Contains(v[1:], "n") {
+			sc.breakVars()
+		}
+		return
+	}
+	// A quoted or expanded NAME=value can set any variable, IFS included.
+	c.ifsSet = true
+	sc.breakVars()
+}
+
 // assign records a literal assignment, or forgets a non-literal one, and
 // reads the value of a variable a program runs as a command.
 func (c *classifier) assign(a *syntax.Assign, sc *scope, depth int, via string) {
 	name := a.Name.Value
+	if name == "IFS" {
+		c.ifsSet = true
+	}
 	if a.Value == nil && !a.Naked && a.Array == nil && a.Index == nil && !a.Append {
 		sc.vars[name] = "" // x= sets x to the empty string
 		return
@@ -801,7 +976,9 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 			}
 			write(v, false)
 		case *syntax.ParamExp:
-			if v, ok := c.paramValue(x, sc); ok {
+			// Under a possibly changed IFS the fields an unquoted
+			// expansion splits into aren't known.
+			if v, ok := c.paramValue(x, sc); ok && !c.ifsTaint {
 				info.via = ViaAssignment
 				// An unquoted expansion's value is split and globbed,
 				// so its glob characters stay active.

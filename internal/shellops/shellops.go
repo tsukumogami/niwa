@@ -255,6 +255,23 @@ func Classify(cmd string, opts Options) (res Result) {
 	if c.tripped {
 		return wholeCatalog(ReasonLimit, opts)
 	}
+	if c.ifsSet {
+		// The line may assign IFS: walk it again with no unquoted expansion
+		// resolving, and keep what both walks found.
+		first := c
+		c = newClassifier(opts)
+		c.ifsTaint = true
+		c.classifyText(cmd, dialectHost, newScope(opts.Cwd), 0, "")
+		for _, o := range first.ops {
+			c.addOp(o)
+		}
+		if c.tripped {
+			return wholeCatalog(ReasonLimit, opts)
+		}
+		c.cmds = append(first.cmds, c.cmds...)
+		c.writes = append(first.writes, c.writes...)
+		c.refs = append(first.refs, c.refs...)
+	}
 	return c.result()
 }
 

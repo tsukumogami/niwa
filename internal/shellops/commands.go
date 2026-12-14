@@ -23,6 +23,10 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 	var assigns []string
 	env := sc.copy()
 	for _, a := range call.Assigns {
+		if a.Name != nil && a.Name.Value == "IFS" {
+			// IFS=_ eval '$X' splits at _ inside the eval.
+			c.ifsSet = true
+		}
 		if a.Name == nil || a.Value == nil {
 			continue
 		}
@@ -38,6 +42,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 	if len(argv) == 0 {
 		return // every word expanded to nothing ({,} in bash): no command runs
 	}
+	c.noteIFS(argv)
 	for _, a := range argv {
 		c.globQualifiers(a, sc, depth)
 	}
@@ -64,6 +69,46 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 	}
 	if !c.allowlistedArgv(argv, sc) {
 		sc.breakVars()
+	}
+}
+
+// varWriters are builtins that write a variable their arguments name, or run
+// text in the current shell that can.
+var varWriters = map[string]bool{
+	"read": true, "mapfile": true, "readarray": true, "getopts": true, "printf": true, "print": true,
+	"declare": true, "typeset": true, "local": true, "export": true, "readonly": true, "let": true,
+	"unset": true, "vared": true, "zparseopts": true, "zstyle": true, "sysread": true, "wait": true,
+	"integer": true, "float": true, "builtin": true, "command": true, "eval": true,
+}
+
+// noteIFS records a command that may assign IFS: a literal word naming it
+// (read IFS, printf -v IFS, unset IFS), a variable-writing builtin with a
+// word only known at run time (read "$n"), integer and float (their
+// assignments are arithmetic), and source, whose file the walker can't read.
+func (c *classifier) noteIFS(argv []arg) {
+	for _, a := range argv {
+		if a.literal && strings.Contains(a.val, "IFS") {
+			c.ifsSet = true
+			return
+		}
+	}
+	if !argv[0].literal {
+		return
+	}
+	base := foldName(path.Base(argv[0].val))
+	switch base {
+	case "source", ".", "integer", "float":
+		c.ifsSet = true
+		return
+	}
+	if !varWriters[base] {
+		return
+	}
+	for _, a := range argv[1:] {
+		if !a.literal {
+			c.ifsSet = true
+			return
+		}
 	}
 }
 
