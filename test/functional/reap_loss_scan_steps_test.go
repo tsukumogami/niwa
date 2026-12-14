@@ -46,6 +46,7 @@ func registerReapLossScanSteps(ctx *godog.ScenarioContext) {
 	registerReapProofRemoteSteps(ctx)
 	registerReapConfigSteps(ctx)
 	registerReapTrimSteps(ctx)
+	registerReapVerdictOverSteps(ctx)
 }
 
 func theFirstDispatchInstanceStillExists(ctx context.Context) error {

@@ -29,6 +29,9 @@ type unitVerdict struct {
 	// short mid-evaluation, and one whose lock another command held.
 	Reached bool
 	Verdict removal.Verdict
+	// Over is what the mode found of the unit's over question, nil for a
+	// unit it doesn't apply to.
+	Over *verdictOver
 }
 
 // verdictLabel is what a unit's verdict prints as.
@@ -49,6 +52,9 @@ func printVerdictsText(w io.Writer, vs []unitVerdict) {
 		fmt.Fprintf(w, "%s: %s\n", removal.ScrubEvidence(u.Name, verdictNameMax), u.verdictLabel())
 		if !u.Reached {
 			continue
+		}
+		for _, line := range verdictOverLines(u.Over) {
+			fmt.Fprintln(w, line)
 		}
 		for _, c := range u.Verdict.Checks {
 			fmt.Fprintf(w, "  %s check: %s\n", c.Name, removal.ScrubEvidence(c.Evidence, verdictEvidenceMax))
@@ -84,17 +90,17 @@ type verdictsDoc struct {
 	Units  []verdictUnitJSON `json:"units"`
 }
 
-// verdictUnitJSON is one unit of a niwa.verdicts/v1 document. Over is
-// always null in this release.
+// verdictUnitJSON is one unit of a niwa.verdicts/v1 document. Over is null
+// for a unit the over question doesn't apply to.
 type verdictUnitJSON struct {
-	Instance string             `json:"instance"`
-	Verdict  string             `json:"verdict"`
-	Reached  bool               `json:"reached"`
-	Checks   []verdictCheckJSON `json:"checks"`
-	Paths    []verdictPathJSON  `json:"paths"`
-	Trim     []string           `json:"trim"`
-	TrimKept []verdictTrimJSON  `json:"trim_kept"`
-	Over     *struct{}          `json:"over"`
+	Instance string              `json:"instance"`
+	Verdict  string              `json:"verdict"`
+	Reached  bool                `json:"reached"`
+	Checks   []verdictCheckJSON  `json:"checks"`
+	Paths    []verdictPathJSON   `json:"paths"`
+	Trim     []string            `json:"trim"`
+	TrimKept []verdictTrimJSON   `json:"trim_kept"`
+	Over     *clidoc.VerdictOver `json:"over"`
 }
 
 // verdictTrimJSON is one build tree of a unit that stays that the trim
@@ -139,6 +145,7 @@ func printVerdictsJSON(w io.Writer, vs []unitVerdict) error {
 		}
 		if u.Reached {
 			out.Verdict = u.Verdict.Kind.String()
+			out.Over = verdictOverJSON(u.Over)
 			for _, c := range u.Verdict.Checks {
 				jc := verdictCheckJSON{
 					Check:    string(c.Name),

@@ -195,8 +195,13 @@ workspace, or only the <instance> named, under the same lock and with the
 same checks a reap would use at that moment, and prints each one's verdict
 (keep or reap), every check that keeps it with the paths and evidence it
 names, the build trees a trim would remove or keep, and the class of every
-path. An instance reap would never remove is
-listed too, kept by its liveness. It runs no pre-removal or on-reap command,
+path. An instance reap would never remove is listed too, kept by its
+liveness. With [session.over] configured, it asks the over command about each
+stopped unit with no valid mark a reap would ask, and shows the answer and
+the mark an over answer would write; such a unit is judged on that mark, as
+the next reap would judge it. It writes no mark and removes one the command
+writes during the call. A working unit and a marked unit aren't asked. It
+runs no pre-removal or on-reap command,
 settles no session record and sweeps no worktree; one it doesn't reach
 within the 30 seconds is printed as not reached. --json prints the same as a
 niwa.verdicts/v1 document. When the workspace's removal settings are

@@ -3,6 +3,7 @@ package clidoc
 import (
 	"fmt"
 	"os"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -22,6 +23,7 @@ const (
 	outcomeSection     = "## Outcomes"
 	cloneReasonSection = "## Clone reasons"
 	unitStateSection   = "## Unit states"
+	overStateSection   = "## Over states"
 	exitCodeSection    = "## Exit codes"
 )
 
@@ -222,6 +224,45 @@ func TestPageListsEveryCloneReason(t *testing.T) {
 
 func TestPageListsEveryUnitState(t *testing.T) {
 	compareSets(t, "unit state", UnitStates(), tableWords(pageSection(t, readPage(t), unitStateSection)))
+}
+
+func TestPageListsEveryOverState(t *testing.T) {
+	compareSets(t, "over state", OverStates(), tableWords(pageSection(t, readPage(t), overStateSection)))
+}
+
+// The "Each over object:" table on the page lists the over object's JSON
+// fields, no more and no fewer.
+func TestPageListsEveryOverField(t *testing.T) {
+	page := readPage(t)
+	i := strings.Index(page, "\nEach over object:\n")
+	if i < 0 {
+		t.Fatal("the reference page has no \"Each over object:\" table")
+	}
+	var onPage []string
+	for _, l := range strings.Split(page[i:], "\n")[2:] {
+		if !strings.HasPrefix(l, "|") {
+			if len(onPage) > 0 {
+				break
+			}
+			continue
+		}
+		if m := regexp.MustCompile("^\\| `([a-z_]+)` \\|").FindStringSubmatch(l); m != nil {
+			onPage = append(onPage, m[1])
+		}
+	}
+	compareSets(t, "over field", jsonFields(reflect.TypeOf(VerdictOver{})), onPage)
+}
+
+// jsonFields is the JSON name of every field of the struct type t.
+func jsonFields(t reflect.Type) []string {
+	var out []string
+	for i := 0; i < t.NumField(); i++ {
+		name := strings.Split(t.Field(i).Tag.Get("json"), ",")[0]
+		if name != "" && name != "-" {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 func TestPageListsEveryExitStatus(t *testing.T) {

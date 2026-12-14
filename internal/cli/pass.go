@@ -263,6 +263,17 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		orderByReached(ledger, targets, func(t passUnit) string { return t.InstancePath })
 	} else {
 		rand.Shuffle(len(targets), func(i, j int) { targets[i], targets[j] = targets[j], targets[i] })
+		// The verdict-only mode asks the over question of the stopped units
+		// an acting pass would ask, writing nothing (verdict_over.go). A
+		// store that can't be read asks none of them.
+		if len(targets) > 0 {
+			stopped, err := selectStoppedUnits(workspaceRoot, jobsDir)
+			if err != nil {
+				stopped = nil
+			}
+			deadline, _ := ctx.Deadline()
+			a.vover = a.newVerdictOverStep(stopped, deadline)
+		}
 	}
 
 	// The pass's deadline bounds the commands it runs too: neither the gate

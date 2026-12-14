@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/testhook"
@@ -166,6 +167,10 @@ type passActor struct {
 	// trim is the acting pass's trim of kept units' idle build trees
 	// (pass_trim.go); nil when the pass doesn't trim.
 	trim *trimStep
+
+	// vover is the verdict-only mode's over question (verdict_over.go);
+	// nil in an acting pass.
+	vover *verdictOverStep
 }
 
 // passSessions is a pass's one `claude agents --json --all` listing, taken
@@ -301,13 +306,18 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 	}
 	unit.Sessions = sessions
 	var rec *workspace.LaunchRecord
+	var over *verdictOver
 	if !t.backstop && t.never == "" {
 		unit.LaunchRecord, rec = unitLaunchRecord(a.root, t.InstancePath)
+		var mark removal.MarkState
 		if unit.Liveness == removal.LivenessLive && observedAgentMapping(t.Agent) {
 			// An act-time re-read under the lock, like the liveness reads
 			// above: it takes the current time, not the pass's clock.
-			if l, reason := stoppedLiveness(a.root, t.reapTarget, a.jobsDir, time.Now()); l == removal.LivenessStopped {
-				if a.readUnitMark(t, sessions).Kind == removal.MarkValid {
+			l, reason := stoppedLiveness(a.root, t.reapTarget, a.jobsDir, time.Now())
+			switch {
+			case l == removal.LivenessStopped:
+				mark = a.readUnitMark(t, sessions)
+				if mark.Kind == removal.MarkValid {
 					unit.Liveness, unit.LivenessReason, unit.Marked = l, reason, true
 				} else if a.verdictOnly {
 					// The verdict-only mode shows a stopped unit as the
@@ -315,7 +325,15 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 					// with the build trees its trim would remove.
 					unit.Liveness, unit.LivenessReason = l, reason
 				}
+			case l == removal.LivenessLive && a.vover != nil:
+				over = &verdictOver{State: clidoc.OverStateWorking, Exit: -1}
 			}
+		}
+		if a.verdictOnly && over == nil {
+			// The over question, asked as the acting pass would ask it
+			// and writing nothing; an over answer judges the unit on the
+			// mark it would write.
+			over = a.verdictOverFor(t, &unit, mark)
 		}
 	}
 	verdict := removal.Evaluate(a.ctx, unit, a.policy)
@@ -330,7 +348,7 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 	if a.verdictOnly {
 		// A unit the deadline cut short mid-evaluation has a verdict built
 		// from checks that didn't finish: it counts as not reached.
-		out.judged = &unitVerdict{Name: name, Reached: a.ctx.Err() == nil, Verdict: verdict}
+		out.judged = &unitVerdict{Name: name, Reached: a.ctx.Err() == nil, Verdict: verdict, Over: over}
 		return out
 	}
 	if verdict.Kind != removal.Reap {

@@ -446,6 +446,45 @@ sessions' facts say. To let the reap take a unit kept for a wait record,
 clear the record with `niwa wait clear --session <id>`. A unit kept for its
 mode goes once the session's mode changes or the session is deleted.
 
+### Previewing the over command's answers
+
+With `[session.over]` configured, `niwa reap --verdict-only` asks the over
+command what a reap would ask it, and shows the answer without acting on
+it. It asks once for each stopped unit with no valid mark that a reap would
+ask, under the unit's instance lock, with the same environment and timeout,
+and within the preview's 30 seconds. An `<instance>` argument limits the
+asks to that unit.
+
+Nothing is written. The preview writes no mark and no ledger entry, and when
+the command writes a `.niwa/retired.json` during the call, it's removed
+before the preview moves on. The command runs in its own process group, and
+whatever it leaves running is killed.
+
+A unit the command answers over is judged as if it carried the mark the
+answer would write, so its verdict is the one the next reap acts on: reap
+when nothing else keeps it, or keep with every check that still would. Any
+other answer is judged without a mark, and the unit stays kept by its
+liveness. The text form adds lines like these under the unit's name:
+
+```text
+  over command: over (exit 0): merged
+  mark it would write: marked at 2026-12-14T09:00:00Z by over (niwa 0.30.0); sessions <id>; branches tools/app main <head>
+```
+
+`not over` and `unknown` print the same way, with `mark it would write:
+none`, and an unknown answer adds niwa's note: a timeout, a signal, an exit
+status other than 0 or 1, or a mark that couldn't be built. A workspace with
+no over command shows `over command: none configured, not asked`. A unit
+whose session is working shows `not asked, its session is working`, and one
+that already carries a valid mark shows `not asked, it carries a valid mark`
+followed by that mark. Neither runs the command.
+
+`--json` carries the same in each unit's `over` object: its state, the
+answer, the exit status, the command's reason line, niwa's note and the
+mark. [program-results.md](program-results.md) lists the fields and the
+state words. Every string that came from the unit or the command is scrubbed
+first, the way the rest of the preview's evidence is.
+
 ### Trimming idle build trees
 
 A unit the rule keeps still holds its build output, which a build can make
