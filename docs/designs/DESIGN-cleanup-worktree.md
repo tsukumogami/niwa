@@ -415,7 +415,39 @@ Deliverables:
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+**The journal is input a later run acts on.** It's the only new thing cleanup
+reads, and a journal another process edited could try to steer the renames
+at paths outside the worker's worktrees. cleanup acts on a journal only when
+it parses, carries version 1, and every pair's two paths are absolute and
+clean, share one parent directory, and that parent sits inside the instance
+directory with no symlink anywhere between the instance and the parent,
+checked element by element with `os.Lstat`. Recovery only renames, never
+deletes, and every rename is no-replace, so a journal can't make cleanup
+overwrite or remove anything. Anything it doesn't accept refuses with the
+journal's path named and nothing moved.
+
+**Permission scope doesn't grow.** cleanup already removes the whole
+instance. The new code renames directories inside it and writes one file in
+its `.niwa` directory; it launches nothing beyond the existing `claude rm`
+and uses no network. A symlink or file planted at a moved-aside name can't
+redirect anything, because the no-replace rename refuses a taken name and
+the removal that follows works on the original paths, which are checked as
+they are today.
+
+**No new dependency.** The no-replace rename already exists for instance
+tombstones, built on `golang.org/x/sys`.
+
+**Paths in refusals.** The refusal detail text now names absolute paths
+under the instance, which can include the user's home directory. Other
+cleanup refusals already name instance paths, the output goes to the same
+user, and the paths pass through the existing evidence scrubbing so control
+characters can't spoof terminal output.
+
+**Residual risk.** There's a window between the symlink check and the rename
+in which a process that can write inside the instance could swap a directory
+for a symlink. The instance lock keeps niwa's own runs apart, and the
+instance tree belongs to the user, so a process able to do this could already
+change the instance directly. It isn't escalated.
 
 ## Consequences
 
