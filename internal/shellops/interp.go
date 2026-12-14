@@ -78,7 +78,8 @@ func (c *classifier) interpreter(family string, rest []arg, argvW []string, sc *
 	if len(argvW) > 0 {
 		base = foldName(path.Base(argvW[0]))
 	}
-	// deno eval <code>, deno run <file>, bun run <file>, bun -e.
+	// deno eval <code>, deno run <file>, bun run <file>, bun -e. bun x and
+	// deno x run a package's binary and are read as package runners.
 	if base == "deno" && len(rest) > 0 {
 		switch rest[0].val {
 		case "eval":
@@ -92,13 +93,13 @@ func (c *classifier) interpreter(family string, rest []arg, argvW []string, sc *
 			}
 			c.readCode(family, code, argvW, sc, via)
 			return
-		case "run", "test", "bench", "serve", "task", "x":
+		case "run", "test", "bench", "serve", "task":
 			rest = rest[1:]
 		default:
 			return
 		}
 	}
-	if base == "bun" && len(rest) > 0 && (rest[0].val == "run" || rest[0].val == "x" || rest[0].val == "exec") {
+	if base == "bun" && len(rest) > 0 && (rest[0].val == "run" || rest[0].val == "exec") {
 		if rest[0].val == "exec" && len(rest) > 1 {
 			c.shellTextArg(rest[1], sc, 0, ViaShellText)
 			return
@@ -182,7 +183,7 @@ func (c *classifier) interpreter(family string, rest []arg, argvW []string, sc *
 			i++
 			continue
 		}
-		if (family == "perl" || family == "ruby") && (v == "-i" || strings.HasPrefix(v, "-i")) {
+		if (family == "perl" || family == "ruby") && v == "-i" {
 			inPlace = true
 		}
 		i++

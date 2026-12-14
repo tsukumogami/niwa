@@ -34,7 +34,11 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			// An array, an element or an appended value: the variable's
 			// value isn't known.
 			if a.Value != nil || a.Array != nil || a.Index != nil || a.Append {
-				c.noteValue(a.Name.Value, c.assignText(a, sc))
+				var v string
+				if a.Value != nil {
+					v, _ = c.wordValue(a.Value, sc)
+				}
+				c.noteValue(a.Name.Value, c.assignText(a, v, sc))
 				c.execVar(a.Name.Value, NonLiteral, wordInfo{}, env, depth, via)
 				env.exported[a.Name.Value] = true
 				delete(env.vars, a.Name.Value)
@@ -42,9 +46,9 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			}
 			continue
 		}
-		// The command may be a shell that reads the name in arithmetic.
-		c.noteValue(a.Name.Value, c.valueText(a.Value, sc))
 		v, info := c.wordValue(a.Value, sc)
+		// The command may be a shell that reads the name in arithmetic.
+		c.noteValue(a.Name.Value, v)
 		c.execVar(a.Name.Value, v, info, env, depth, via)
 		// The command, and any process it starts, sees the value.
 		env.exported[a.Name.Value] = true
@@ -61,7 +65,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		return // every word expanded to nothing ({,} in bash): no command runs
 	}
 	if prefixIFS {
-		c.prefixIFS(argv[0], sc)
+		c.prefixIFS(argv, sc)
 	}
 	c.noteIFS(argv)
 	if sc.lookupUnknown {
@@ -129,7 +133,9 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 // unsetopt allexport) and xtrace (set -x, set -o xtrace, setopt xtrace).
 // A word only known at run time may turn either on, so it does: an
 // exported assignment shows git more of the line's configuration, and
-// xtrace reads PS4, never less.
+// xtrace reads PS4, never less. setopt and unsetopt already make the line
+// unresolved in classify's dispatch, since they can set options the walker
+// doesn't model; following them here only keeps the scope consistent.
 func (c *classifier) shellOptions(argv []arg, sc *scope) {
 	named := func(opt string, on bool) {
 		switch strings.ToLower(strings.ReplaceAll(opt, "_", "")) {
@@ -300,22 +306,31 @@ func builtinTarget(argv []arg) []arg {
 // prefixIFS reads an IFS prefix assignment (IFS=_ cmd), which lasts for the
 // one command. It changes word splitting only in shell text that command
 // runs in this shell: eval's and source's (IFS=_ eval '$X' splits at _),
-// through builtin or command, an alias, a function the line defines, or a
-// name known only at run time. A program it starts doesn't take IFS from
-// its environment, and its own words are expanded before the assignment.
-// The line's functions may be defined after this call in the text, so a
-// literal name is kept for settleIFS.
-func (c *classifier) prefixIFS(cmd arg, sc *scope) {
+// an alias, a function the line defines, or a name known only at run time,
+// looking through the precommands builtinTarget strips. A program it starts
+// doesn't take IFS from its environment, and its own words are expanded
+// before the assignment. The line's functions may be defined after this
+// call in the text, so a literal name is kept for settleIFS.
+func (c *classifier) prefixIFS(argv []arg, sc *scope) {
+	if !argv[0].literal {
+		c.ifsSet = true
+		return
+	}
+	if _, ok := sc.aliases[argv[0].val]; ok {
+		c.ifsSet = true
+		return
+	}
+	target := builtinTarget(argv)
+	if len(target) == 0 {
+		return // command -v only looks a name up
+	}
+	cmd := target[0]
 	if !cmd.literal {
 		c.ifsSet = true
 		return
 	}
-	if _, ok := sc.aliases[cmd.val]; ok {
-		c.ifsSet = true
-		return
-	}
 	switch foldName(path.Base(cmd.val)) {
-	case "eval", "source", ".", "builtin", "command":
+	case "eval", "source", ".":
 		c.ifsSet = true
 		return
 	}
@@ -351,24 +366,7 @@ func (c *classifier) noteIFS(argv []arg) {
 			return
 		}
 	}
-	for len(argv) > 0 && argv[0].literal {
-		switch foldName(path.Base(argv[0].val)) {
-		case "builtin":
-			argv = argv[1:]
-			continue
-		case "command":
-			// command [-p] cmd runs cmd; -v and -V only print.
-			i := 1
-			for ; i < len(argv) && argv[i].literal && strings.HasPrefix(argv[i].val, "-"); i++ {
-				if strings.ContainsAny(argv[i].val, "vV") {
-					return
-				}
-			}
-			argv = argv[i:]
-			continue
-		}
-		break
-	}
+	argv = builtinTarget(argv)
 	if len(argv) == 0 || !argv[0].literal {
 		return
 	}
@@ -423,23 +421,35 @@ var nameEvaluators = map[string]bool{
 // run time is a program's output, which the design accepts (see
 // substNames). A literal name there is assigned what the command's own
 // words and a literal standard input hold (read v <<< 'a[$(cmd)]'), for
-// arithVerdict.
+// arithVerdict. That text is read once, and every slot shares what it
+// mentions, so many names (unset a1 ... aN) cost one reading, not one each.
 func (c *classifier) nameSinks(argv []arg, sc *scope, via string, in *stdin) {
 	if !argv[0].literal {
 		return
 	}
 	base := foldName(path.Base(argv[0].val))
 	slots := nameSlots(base, argv)
-	var text []string
-	for _, a := range argv[1:] {
-		if a.literal {
-			text = append(text, a.val)
+	var facts *valueFacts
+	shared := func() valueFacts {
+		if facts == nil {
+			var text []string
+			for _, a := range argv[1:] {
+				if a.literal {
+					text = append(text, a.val)
+				}
+			}
+			if in != nil && in.literal {
+				text = append(text, in.text)
+			}
+			f := c.textFacts(strings.Join(text, " "))
+			facts = &f
 		}
-	}
-	if in != nil && in.literal {
-		text = append(text, in.text)
+		return *facts
 	}
 	for i, a := range argv[1:] {
+		if !c.step() {
+			return
+		}
 		prev := argv[i].val // argv[i] is the word before a
 		slot := slots[i+1] ||
 			(base == "test" || base == "[") && (prev == "-v" || prev == "-R")
@@ -458,7 +468,7 @@ func (c *classifier) nameSinks(argv []arg, sc *scope, via string, in *stdin) {
 			if base != "unset" {
 				c.slotAssign(name, sc, via)
 			}
-			c.noteValue(name, strings.Join(text, " "))
+			c.noteFacts(name, shared())
 			if base == "integer" || base == "float" {
 				c.intNames[name] = true
 			}
@@ -997,6 +1007,8 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		if len(rest) > 0 || in != nil {
 			c.unresolved(ReasonForeignShell, c.catalog(), argvW, sc, nameVia)
 		}
+	case (base == "bun" || base == "deno") && len(rest) > 0 && rest[0].literal && rest[0].val == "x":
+		c.packageRunner(base, rest, sc, depth, nameVia)
 	case interpreterFamily(base) != "":
 		c.interpreter(interpreterFamily(base), rest, argvW, sc, nameVia, in)
 	case base == "command" && len(rest) > 0 && (rest[0].val == "-v" || rest[0].val == "-V"):
@@ -1026,7 +1038,8 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 }
 
 // packageRunners run a package's binary with the words after it: npx,
-// bunx, npm exec (and its alias x), pnpm dlx and exec, yarn dlx and exec.
+// bunx, npm exec (and its alias x), pnpm dlx and exec, yarn dlx and exec,
+// and bun x and deno x (classify sends those two here).
 // npm, pnpm and yarn's other subcommands run scripts the project defines
 // (npm run test), which the walker doesn't read.
 var packageRunners = map[string]bool{"npx": true, "bunx": true, "npm": true, "pnpm": true, "yarn": true}
@@ -1037,6 +1050,8 @@ var packageRunnerVerbs = map[string]map[string]bool{
 	"npm":  {"exec": true, "x": true},
 	"pnpm": {"dlx": true, "exec": true},
 	"yarn": {"dlx": true, "exec": true},
+	"bun":  {"x": true},
+	"deno": {"x": true},
 }
 
 // packageRunnerValue are the runners' options that take the next word.
@@ -2085,24 +2100,33 @@ func (c *classifier) containerCommand(rest []arg, argvW []string, sc *scope, via
 		}
 	}
 	// Each reading is a walk from one word with the entrypoint so far (the
-	// index of the --entrypoint word, -1 for none); seen keeps two readings
-	// that meet at the same word with the same entrypoint from walking it
-	// twice, so the work stays bounded by words times entrypoint words.
+	// index of the --entrypoint word, -1 for none). The rest of a walk
+	// depends only on that pair, so seen marks every pair a walk passes,
+	// and a reading that reaches one already walked stops there: each word
+	// is walked once per entrypoint that can reach it. Every word walked
+	// is charged, so readings that keep meeting new entrypoints stop at the
+	// step budget.
 	type reading struct {
 		i, entry int
 	}
 	seen := map[reading]bool{}
 	todo := []reading{{i: i + 1, entry: -1}}
+readings:
 	for len(todo) > 0 {
 		r := todo[len(todo)-1]
 		todo = todo[:len(todo)-1]
-		if seen[r] {
-			continue
-		}
-		seen[r] = true
 		i, entry := r.i, r.entry
 	words:
 		for ; i < len(rest); i++ {
+			if seen[reading{i, entry}] {
+				// Another reading walked on from here and gives the
+				// same command.
+				continue readings
+			}
+			seen[reading{i, entry}] = true
+			if !c.step() {
+				return nil, guessed
+			}
 			a := rest[i]
 			if !a.literal {
 				break // the container or image, known only at run time
@@ -2140,6 +2164,14 @@ func (c *classifier) containerCommand(rest []arg, argvW []string, sc *scope, via
 			continue
 		}
 		cmd := rest[i+1:]
+		// Every reading's command is classified word by word, so it is
+		// charged in full here: an unknown option before each image word
+		// (--z a --z a ... img) ends a reading at every option, each with
+		// the rest of the line as its command. That charge covers the
+		// entrypoint prepend's copy too.
+		if len(cmd) > 0 && !c.charge(len(cmd)+1) {
+			return nil, guessed
+		}
 		if entry >= 0 {
 			// --entrypoint=X, or --entrypoint X in the next word.
 			e := rest[entry]
@@ -2347,7 +2379,42 @@ func (c *classifier) sed(rest []arg, argvW []string, sc *scope, via string) {
 		a := rest[i]
 		v := a.val
 		switch {
-		case a.literal && (v == "-i" || strings.HasPrefix(v, "-i") || v == "--in-place" || strings.HasPrefix(v, "--in-place=") || (strings.HasPrefix(v, "-") && !strings.HasPrefix(v, "--") && strings.ContainsRune(v, 'i') && len(v) <= 4)):
+		case a.literal && strings.HasPrefix(v, "--expression="):
+			scripts = append(scripts, arg{val: strings.TrimPrefix(v, "--expression="), literal: true})
+			haveScriptOpt = true
+		case a.literal && strings.HasPrefix(v, "--file="):
+			haveScriptOpt = true
+		case a.literal && len(v) > 2 && v[0] == '-' && v[1] != '-':
+			// A cluster of short options (-ne, -eSCRIPT, -i.bak): -e, -f
+			// and -l take the rest of the word or the next one, and -i
+			// takes the rest as its backup suffix.
+		letters:
+			for k := 1; k < len(v); k++ {
+				attached := v[k+1:]
+				switch v[k] {
+				case 'i':
+					inPlace = true
+					break letters
+				case 'e':
+					if attached != "" {
+						scripts = append(scripts, arg{val: attached, literal: true})
+					} else if i+1 < len(rest) {
+						scripts = append(scripts, rest[i+1])
+						i++
+					}
+					haveScriptOpt = true
+					break letters
+				case 'f', 'l':
+					if v[k] == 'f' {
+						haveScriptOpt = true
+					}
+					if attached == "" {
+						i++
+					}
+					break letters
+				}
+			}
+		case a.literal && (v == "-i" || v == "--in-place" || strings.HasPrefix(v, "--in-place=")):
 			inPlace = true
 			if v == "-i" && i+1 < len(rest) && rest[i+1].val == "" {
 				i++
@@ -2371,7 +2438,7 @@ func (c *classifier) sed(rest []arg, argvW []string, sc *scope, via string) {
 		}
 	}
 	for _, s := range scripts {
-		if !s.literal || sedRunsShell(s.val) {
+		if !s.literal && !sedInnerGlob(s) || sedRunsShell(s.val) {
 			c.unresolved(ReasonSedExec, c.catalog(), argvW, sc, via)
 			break
 		}
@@ -2385,13 +2452,33 @@ func (c *classifier) sed(rest []arg, argvW []string, sc *scope, via string) {
 	}
 }
 
+// sedInnerGlob reports an unquoted sed script whose glob characters all sit
+// between two slashes, as in sed s/^/  / or sed -n /^x/p under zsh's
+// EXTENDED_GLOB. Matching no file, the script runs as written (bash) or
+// the command doesn't run (zsh). A match puts a file name between those
+// slashes, inside the same regular expression or replacement, since a name
+// holds no slash; the commands and flags outside stay as written, so
+// sedRunsShell reads the written text. A ** or a ( can match across
+// slashes, and a qualifier changes what the word becomes, so they aren't
+// read this way.
+func sedInnerGlob(s arg) bool {
+	if !s.glob || s.hasQual || strings.Contains(s.val, NonLiteral) ||
+		strings.Contains(s.val, "**") || strings.ContainsAny(s.val, "(~") {
+		return false
+	}
+	first := strings.IndexByte(s.val, '/')
+	last := strings.LastIndexByte(s.val, '/')
+	if first < 0 || first == last {
+		return false
+	}
+	return !strings.ContainsAny(s.val[:first], "*?[^") && !strings.ContainsAny(s.val[last+1:], "*?[^")
+}
+
 // sedRunsShell reports a GNU sed script that holds the e command or a
 // substitution with the e flag.
 func sedRunsShell(script string) bool {
 	for _, cmd := range strings.FieldsFunc(script, func(r rune) bool { return r == ';' || r == '\n' }) {
-		t := strings.TrimSpace(cmd)
-		// Strip an address.
-		t = strings.TrimLeft(t, "0123456789,$/!^ ")
+		t := sedSkipAddress(strings.TrimSpace(cmd))
 		if t == "e" || strings.HasPrefix(t, "e ") {
 			return true
 		}
@@ -2404,6 +2491,39 @@ func sedRunsShell(script string) bool {
 		}
 	}
 	return false
+}
+
+// sedSkipAddress strips a sed command's address and the braces and ! around
+// it: line numbers, $, first~step, addr,+N, a /regex/ or \cregexc with its
+// I or M flags, and a second address after a comma.
+func sedSkipAddress(t string) string {
+	for {
+		t = strings.TrimLeft(t, "0123456789,$!~+ \t{}")
+		var delim byte
+		switch {
+		case strings.HasPrefix(t, "/"):
+			delim, t = '/', t[1:]
+		case len(t) >= 2 && t[0] == '\\':
+			delim, t = t[1], t[2:]
+		default:
+			return t
+		}
+		end := -1
+		for k := 0; k < len(t); k++ {
+			if t[k] == '\\' {
+				k++
+				continue
+			}
+			if t[k] == delim {
+				end = k
+				break
+			}
+		}
+		if end < 0 {
+			return "" // an unterminated regex: sed refuses the script
+		}
+		t = strings.TrimLeft(t[end+1:], "IM")
+	}
 }
 
 // execSlots reads the options of known programs that take a string they run.

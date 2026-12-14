@@ -48,6 +48,15 @@ func TestOrdinaryLines(t *testing.T) {
 		{name: "npx tool", cmd: `npx prettier --write .`, want: ""},
 		{name: "npm run", cmd: `npm run test`, want: ""},
 		{name: "npm exec tool", cmd: `npm exec -- eslint .`, want: ""},
+		{name: "bun x tool", cmd: `bun x prettier --write .`, want: ""},
+		// Unquoted glob characters a sed script or an API path holds:
+		// bash never reads ^ as a glob, and a match puts a file name
+		// between the same slashes. A GET to any path changes nothing.
+		{name: "sed caret", cmd: `sed s/^/  / file`, want: ""},
+		{name: "sed address", cmd: `sed -n /^x/p f`, want: ""},
+		{name: "sed star in regex", cmd: `sed s/a*/b/ f`, want: ""},
+		{name: "gh api query", cmd: `gh api repos/o/r/pulls?state=all`, want: ""},
+		{name: "gh api query paginated", cmd: `gh api repos/o/r/pulls?per_page=100 --paginate`, want: ""},
 	})
 }
 
@@ -72,6 +81,13 @@ func TestOrdinaryLinesStillGated(t *testing.T) {
 		{name: "pnpm dlx", cmd: `pnpm dlx gh pr merge 1`, want: "pr-merge"},
 		{name: "yarn dlx", cmd: `yarn dlx gh pr merge 1`, want: "pr-merge"},
 		{name: "bunx", cmd: `bunx gh pr merge 1`, want: "pr-merge"},
+		{name: "bun x", cmd: `bun x gh pr merge 1`, want: "pr-merge"},
+		{name: "deno x", cmd: `deno x gh pr merge 1`, want: "pr-merge"},
+		{name: "sed e flag after a glob", cmd: `sed s/x/^/e f`, want: all},
+		{name: "sed glob at the start", cmd: `sed ^x f`, want: all},
+		{name: "sed recursive glob", cmd: `sed s/**/b/ f`, want: all},
+		{name: "gh api POST to a glob", cmd: `gh api -X POST repos/o/r/pulls?state=all`, want: ghAll},
+		{name: "gh api glob matching graphql", cmd: `gh api graph?l`, want: ghAll},
 	})
 }
 

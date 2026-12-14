@@ -69,8 +69,8 @@ type classifier struct {
 	// under which every assignment is arithmetic.
 	arithUses  map[string]bool
 	substNames map[string]bool
-	ifsNames   map[string]bool            // names assigned text that mentions IFS (settleIFS)
-	valueRefs  map[string]map[string]bool // the names each assigned value mentions
+	ifsNames   map[string]bool       // names assigned text that mentions IFS (settleIFS)
+	valueRefs  map[string][]*nameSet // the names each assigned value mentions
 	intNames   map[string]bool
 	// ifsCalls holds the commands an IFS prefix assignment covered, and
 	// funcNames the functions the line defines (settleIFS).
@@ -94,7 +94,7 @@ func newClassifier(opts Options) *classifier {
 		arithUses:  map[string]bool{},
 		substNames: map[string]bool{},
 		ifsNames:   map[string]bool{},
-		valueRefs:  map[string]map[string]bool{},
+		valueRefs:  map[string][]*nameSet{},
 		intNames:   map[string]bool{},
 		ifsCalls:   map[string]bool{},
 		funcNames:  map[string]bool{},
@@ -200,27 +200,59 @@ func (c *classifier) grow(cur, n int) bool {
 	return !c.tripped
 }
 
+// nameSet is the set of names one assigned text mentions. One set is shared
+// by every name a command assigns the same text (read a b c <<< text), so
+// the work stays linear in the text, not in names times text.
+type nameSet struct {
+	names map[string]bool
+}
+
+// valueFacts is what noteValue records of an assigned text.
+type valueFacts struct {
+	subst bool     // the text holds a $( or a backtick
+	ifs   bool     // the text mentions IFS
+	refs  *nameSet // the names it mentions, nil for none
+}
+
+// textFacts reads text once for noteFacts, charging the step budget for
+// every name it mentions.
+func (c *classifier) textFacts(text string) valueFacts {
+	f := valueFacts{subst: hasSubstText(text), ifs: strings.Contains(text, "IFS")}
+	if text == "" || isArithNumber(text) {
+		return f
+	}
+	set := &nameSet{names: map[string]bool{}}
+	forNames(text, func(ref string) {
+		if c.step() {
+			set.names[ref] = true
+		}
+	})
+	if len(set.names) > 0 {
+		f.refs = set
+	}
+	return f
+}
+
 // noteValue records an assignment of text to name: whether the line's own
 // text in it holds a $( or a backtick, and the names it mentions, which
 // arithmetic reads in turn when it evaluates the value (v=w; w='a[$(c)]';
 // $((v))). A part known only at run time reads as NonLiteral and adds
 // nothing.
 func (c *classifier) noteValue(name, text string) {
-	if hasSubstText(text) {
+	c.noteFacts(name, c.textFacts(text))
+}
+
+// noteFacts records an assignment to name of text textFacts read.
+func (c *classifier) noteFacts(name string, f valueFacts) {
+	if f.subst {
 		c.substNames[name] = true
 	}
-	if strings.Contains(text, "IFS") {
+	if f.ifs {
 		c.ifsNames[name] = true
 	}
-	if text == "" || isArithNumber(text) {
-		return
+	if f.refs != nil && c.step() {
+		c.valueRefs[name] = append(c.valueRefs[name], f.refs)
 	}
-	forNames(text, func(ref string) {
-		if c.valueRefs[name] == nil {
-			c.valueRefs[name] = map[string]bool{}
-		}
-		c.valueRefs[name][ref] = true
-	})
 }
 
 // merge adds what another walk of the same line recorded for arithVerdict.
@@ -237,13 +269,8 @@ func (c *classifier) merge(o *classifier) {
 	for n := range o.ifsNames {
 		c.ifsNames[n] = true
 	}
-	for n, refs := range o.valueRefs {
-		if c.valueRefs[n] == nil {
-			c.valueRefs[n] = map[string]bool{}
-		}
-		for r := range refs {
-			c.valueRefs[n][r] = true
-		}
+	for n, sets := range o.valueRefs {
+		c.valueRefs[n] = append(c.valueRefs[n], sets...)
 	}
 }
 
@@ -265,7 +292,10 @@ func (c *classifier) arithReaches(names map[string]bool) bool {
 	if len(names) == 0 {
 		return false
 	}
+	// Each name and each shared set is visited once, so the walk is linear
+	// in the names and sets noteFacts recorded.
 	seen := map[string]bool{}
+	seenSet := map[*nameSet]bool{}
 	var todo []string
 	for n := range c.arithUses {
 		todo = append(todo, n)
@@ -283,8 +313,16 @@ func (c *classifier) arithReaches(names map[string]bool) bool {
 		if names[n] {
 			return true
 		}
-		for r := range c.valueRefs[n] {
-			todo = append(todo, r)
+		for _, set := range c.valueRefs[n] {
+			if seenSet[set] {
+				continue
+			}
+			seenSet[set] = true
+			for r := range set.names {
+				if !seen[r] {
+					todo = append(todo, r)
+				}
+			}
 		}
 	}
 	return false
@@ -421,10 +459,24 @@ func (s *scope) childScope() *scope {
 // remote is the scope of text another machine or a container runs: none
 // of the line's variables reach it, and its directory is unknown.
 func (s *scope) remoteScope() *scope {
-	n := s.childScope()
-	n.vars = map[string]string{}
-	n.exported = map[string]bool{}
-	n.dirKnown = false
+	// Built directly: copying the line's variables, aliases and exports
+	// only to drop them would cost a copy of the whole scope.
+	n := &scope{
+		vars:          map[string]string{},
+		broken:        s.broken,
+		aliases:       map[string]*alias{},
+		dir:           s.dir,
+		tags:          s.tags,
+		gitCfg:        make(map[string]string, len(s.gitCfg)),
+		cfgUnknown:    s.cfgUnknown,
+		exported:      map[string]bool{},
+		allexport:     s.allexport,
+		lookupUnknown: s.lookupUnknown,
+		up:            s,
+	}
+	for k, v := range s.gitCfg {
+		n.gitCfg[k] = v
+	}
 	return n
 }
 
@@ -1017,13 +1069,15 @@ func (c *classifier) sweep(s *syntax.Stmt, sc *scope, depth int, via string) {
 	syntax.Walk(s, visit)
 }
 
-// arith reads an arithmetic expression. It notes one that may assign IFS: an
-// assignment or increment whose target isn't a plain name other than IFS, or
-// a word bash evaluates again as an expression (a variable whose value isn't
-// a known number, quoted text, an expansion), since that text may hold an
-// assignment (v=IFS=9; $((v)) sets IFS to 9). When that text is known and
-// holds a command substitution, which the evaluation runs
-// (v='a[$(cmd)]'; $((v))), the expression is unresolved.
+// arith reads an arithmetic expression. It sets ifsSet for one that may
+// assign IFS: an assignment or increment whose target is IFS or isn't a
+// plain name or element, or a word bash evaluates again as an expression
+// whose text on the line mentions IFS (v=IFS=9; $((v)) sets IFS to 9). A
+// name it reads goes in arithUses, and settleIFS follows it through the
+// line's assignments to IFS text assigned anywhere on the line. Text known
+// only at run time is a program's output, which the design accepts. When
+// the evaluated text is known and holds a command substitution, which the
+// evaluation runs (v='a[$(cmd)]'; $((v))), the expression is unresolved.
 func (c *classifier) arith(e syntax.ArithmExpr, sc *scope, via string) {
 	switch x := e.(type) {
 	case *syntax.BinaryArithm:
@@ -1437,10 +1491,10 @@ func (c *classifier) paramAssign(x *syntax.ParamExp, sc *scope, depth int, via s
 	c.execVar(name, NonLiteral, wordInfo{}, sc, depth, via)
 }
 
-// assignText is the text an assignment gives its name: the value, or each
-// element's value of an array, joined, for noteValue.
-func (c *classifier) assignText(a *syntax.Assign, sc *scope) string {
-	text := c.valueText(a.Value, sc)
+// assignText is the text an assignment gives its name, for noteValue: the
+// value v already expanded, or each element's value of an array, joined.
+func (c *classifier) assignText(a *syntax.Assign, v string, sc *scope) string {
+	text := v
 	if a.Array != nil {
 		var parts []string
 		for _, e := range a.Array.Elems {
@@ -1482,7 +1536,13 @@ func (c *classifier) assign(a *syntax.Assign, sc *scope, depth int, via string) 
 	if sc.allexport {
 		sc.exported[name] = true
 	}
-	c.noteValue(name, c.assignText(a, sc))
+	// The value is expanded once, for noteValue and the scope.
+	var v string
+	var info wordInfo
+	if a.Value != nil {
+		v, info = c.wordValue(a.Value, sc)
+	}
+	c.noteValue(name, c.assignText(a, v, sc))
 	if a.Value == nil && !a.Naked && a.Array == nil && a.Index == nil && !a.Append {
 		sc.setVar(name, "") // x= sets x to the empty string
 		return
@@ -1498,7 +1558,6 @@ func (c *classifier) assign(a *syntax.Assign, sc *scope, depth int, via string) 
 		c.execVar(name, NonLiteral, wordInfo{}, sc, depth, via)
 		return
 	}
-	v, info := c.wordValue(a.Value, sc)
 	if len(v) > MaxValue {
 		c.tripped = true
 		return
@@ -1717,19 +1776,19 @@ func (c *classifier) appendExpanded(out []arg, v string, active []bool, info wor
 			if a.s == "" && !c.zsh {
 				continue // bash drops an empty word; zsh keeps it
 			}
-			out = append(out, finishArg(a.s, a.active, info))
+			out = append(out, finishArg(a.s, a.active, info, c.zsh))
 		}
 	case hasBraceExpansion(v, active):
 		info.literal = false
 		out = append(out, arg{val: v, glob: true, via: info.via})
 	default:
-		out = append(out, finishArg(v, active, info))
+		out = append(out, finishArg(v, active, info, c.zsh))
 	}
 	return out
 }
 
-func finishArg(v string, active []bool, info wordInfo) arg {
-	info.glob = info.glob || scanGlob(v, active)
+func finishArg(v string, active []bool, info wordInfo, zsh bool) arg {
+	info.glob = info.glob || scanGlob(v, active, zsh)
 	a := arg{val: v, literal: info.literal && !info.glob, glob: info.glob, via: info.via, procSubst: info.procSubst}
 	if info.glob {
 		a.qual, a.hasQual = qualifierText(v, active)
@@ -1749,7 +1808,7 @@ func (c *classifier) wordValue(w *syntax.Word, sc *scope) (string, wordInfo) {
 	if hasBraceExpansion(v, active) {
 		info.glob = true
 	}
-	a := finishArg(v, active, info)
+	a := finishArg(v, active, info, c.zsh)
 	return a.val, wordInfo{literal: a.literal, glob: a.glob, via: a.via, base: a.base, baseLit: a.baseLit}
 }
 
@@ -1842,9 +1901,10 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 
 // scanGlob reports an active glob character: * ? [, ( for zsh's glob
 // grouping and qualifiers (bash refuses an unquoted ( inside a word, so only
-// a zsh reading gets here with one), and a leading ^, zsh's negation under
-// EXTENDED_GLOB, which a user's startup files may set.
-func scanGlob(v string, active []bool) bool {
+// a zsh reading gets here with one), and in the zsh walk a leading ^,
+// zsh's negation under EXTENDED_GLOB, which a user's startup files may set.
+// bash never reads ^ as a glob.
+func scanGlob(v string, active []bool, zsh bool) bool {
 	for i := 0; i < len(v) && i < len(active); i++ {
 		if !active[i] {
 			continue
@@ -1859,7 +1919,7 @@ func scanGlob(v string, active []bool) bool {
 				return true
 			}
 		case '^':
-			if i == 0 || v[i-1] == '/' {
+			if zsh && (i == 0 || v[i-1] == '/') {
 				return true
 			}
 		}
@@ -1974,7 +2034,9 @@ func (c *classifier) dblValue(parts []syntax.WordPart, sc *scope) (string, wordI
 }
 
 // paramValue resolves a plain $NAME or ${NAME} to an earlier literal
-// assignment.
+// assignment. zsh's ${=NAME}, ${~NAME} and ${^NAME} split, glob or
+// distribute the value, so it doesn't stand for one word: they are
+// non-literal (zshPrefixed), like any other expansion with an operator.
 func (c *classifier) paramValue(p *syntax.ParamExp, sc *scope) (string, bool) {
 	if p.Param == nil || p.Excl || p.Length || p.Width || p.IsSet || p.Flags != nil ||
 		p.Index != nil || p.Slice != nil || p.Repl != nil || p.Names != 0 || p.Exp != nil || len(p.Modifiers) > 0 ||
@@ -1984,12 +2046,13 @@ func (c *classifier) paramValue(p *syntax.ParamExp, sc *scope) (string, bool) {
 	return sc.lookup(p.Param.Value)
 }
 
-// zshPrefixed reports zsh's ${=a}, ${~a} and ${^a} prefixes (and their
-// doubled forms), a nested ${${a}} and further subscripts: the value then
-// splits into words, matches files or expands per element, none of which is
-// the one word the walker holds.
+// zshPrefixed reports zsh's ${=a}, ${~a} and ${^a} prefixes, a nested
+// ${${a}} and further subscripts: the value then splits into words, matches
+// files or expands per element, none of which is the one word the walker
+// holds. The doubled forms (${==a}, ${~~a}, ${^^a}) turn the option off,
+// which leaves the one word.
 func zshPrefixed(p *syntax.ParamExp) bool {
-	return p.Split != syntax.OptUnset || p.GlobSubst != syntax.OptUnset || p.RcExpand != syntax.OptUnset ||
+	return p.Split == syntax.OptOn || p.GlobSubst == syntax.OptOn || p.RcExpand == syntax.OptOn ||
 		p.NestedParam != nil || len(p.Subscripts) > 0
 }
 
