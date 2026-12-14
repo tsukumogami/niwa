@@ -319,6 +319,12 @@ func (c *classifier) gitConfig(inv *gitInvocation, key string, val arg, depth in
 	if strings.HasPrefix(k, "alias.") {
 		return // read when the alias is used
 	}
+	if gitIncludeKey(k) {
+		// The included file may set any key, an alias or a command key
+		// among them: the configuration is unknown.
+		inv.cfgUnknown = true
+		return
+	}
 	if gitCommandKey(k) {
 		if !val.literal {
 			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, inv.dir, ViaExecSlot)
@@ -326,6 +332,13 @@ func (c *classifier) gitConfig(inv *gitInvocation, key string, val arg, depth in
 		}
 		c.classifyText(val.val, dialectBash, c.child(inv.dir), depth+1, ViaExecSlot)
 	}
+}
+
+// gitIncludeKey reports include.path and includeIf.<condition>.path, which
+// make git read another configuration file.
+func gitIncludeKey(k string) bool {
+	k = strings.ToLower(k)
+	return k == "include.path" || strings.HasPrefix(k, "includeif.") && strings.HasSuffix(k, ".path")
 }
 
 // gitConfigCommand reads git config writing a key git later runs as a
@@ -370,6 +383,9 @@ func (c *classifier) gitConfigCommand(args []arg, argvW []string, sc *scope, dep
 		}
 	case gitCommandKey(key):
 		c.shellTextArg(val, sc, depth, ViaExecSlot)
+	case gitIncludeKey(key):
+		// Every later git reads a file the walker can't.
+		c.unresolved(ReasonGitConfig, c.catalog(), argvW, sc, ViaExecSlot)
 	case key == "push.followtags" && val.literal && isTrue(val.val):
 		// Every later push in any session sends tags: report it now.
 		c.addOp(Operation{Kind: TagPush, Argv: argvW, Dir: sc.dirOrEmpty(), Via: ViaExecSlot})

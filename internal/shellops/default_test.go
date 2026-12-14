@@ -139,6 +139,36 @@ func TestKnownLimits(t *testing.T) {
 	runCases(t, knownLimitRows)
 }
 
+// knownLimitClasses are one example of each class the classifier PR's
+// Known limits named, as #915's acceptance lists them.
+var knownLimitClasses = []tcase{
+	{name: "enable -f", cmd: `enable -f x.so cat; cat pr merge 1`, want: all},
+	{name: "zmodload zpty", cmd: `zmodload zsh/zpty; zpty w gh pr merge 1`, want: all},
+	{name: "precmd_functions", cmd: `precmd_functions+=(f); f() { gh pr merge 1; }`, want: "pr-merge " + all},
+	{name: "unknown git global option", cmd: `git --unknown-global-opt pr`, want: all},
+	{name: "unmodelled syntax: stdin read-write", cmd: `bash 0<>/tmp/script`, want: all},
+	{name: "GIT_CONFIG_GLOBAL", cmd: `GIT_CONFIG_GLOBAL=./c git push origin main`, want: "protected-push " + all},
+	{name: "git include.path", cmd: `git -c include.path=./c push`, want: all},
+	{name: "git includeIf path", cmd: `git -c includeIf.onbranch:main.path=./c push`, want: all},
+	{name: "ssh -F", cmd: `ssh -F ./cfg host gh pr merge 1`, want: all},
+	{name: "ssh -F attached", cmd: `ssh -F./cfg host uptime`, want: all},
+	{name: "ssh -o Include", cmd: `ssh -o Include=./x host gh pr merge 1`, want: all},
+	{name: "written then sourced", cmd: `printf 'gh pr merge 1' > s; . ./s`, want: all},
+	{name: "written then bash", cmd: `printf 'gh pr merge 1' > s; bash s`, want: all},
+	{name: "written then sh", cmd: `echo 'gh pr merge 1' >> s && sh ./s`, want: all},
+	{name: "written then run", cmd: `printf 'gh pr merge 1' > s; chmod +x s; ./s`, want: all},
+	{name: "zsh global alias", cmd: `alias -g X='pr merge 1'; gh X`, want: all},
+	{name: "zsh suffix alias", cmd: `alias -s txt='gh pr merge 1 <'; ./a.txt`, want: all},
+	// Arithmetic on a program's output and package runners are out of
+	// scope by design.
+	{name: "arithmetic on program output", cmd: `n=$(wc -l < f); (( n > 3 )) && echo many`, want: ""},
+	{name: "npx", cmd: `npx some-pkg`, want: ""},
+}
+
+func TestKnownLimitClasses(t *testing.T) {
+	runCases(t, knownLimitClasses)
+}
+
 // knownLimitControls are the ordinary neighbours of knownLimitRows.
 var knownLimitControls = []tcase{
 	{name: "sed ; in an address regex", cmd: `sed -n '/a;b/p' f`, want: ""},
@@ -152,6 +182,12 @@ var knownLimitControls = []tcase{
 	{name: "podman exec -it", cmd: `podman exec -it c ls`, want: ""},
 	{name: "scalar append", cmd: `x=a; x+=b; echo "$x"`, want: ""},
 	{name: "arithmetic on an appended number", cmd: `n=1; n+=0; (( n > 5 )) && echo big`, want: ""},
+	{name: "written then read", cmd: `printf x > out.txt; cat out.txt`, want: ""},
+	{name: "script not written on the line", cmd: `bash ./scripts/test.sh`, want: ""},
+	{name: "git -c user.name", cmd: `git -c user.name=x commit -m y`, want: ""},
+	{name: "ssh -o BatchMode", cmd: `ssh -o BatchMode=yes host uptime`, want: ""},
+	{name: "written elsewhere, other script run", cmd: `go test ./... > log.txt; bash ./scripts/lint.sh`, want: ""},
+	{name: "zsh plain alias", cmd: `alias ll='ls -l'; ll`, want: ""},
 }
 
 func TestKnownLimitControls(t *testing.T) {

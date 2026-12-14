@@ -583,6 +583,16 @@ func (c *classifier) cd(argv []arg, sc *scope) {
 }
 
 func (c *classifier) defineAliases(argv []arg, sc *scope, depth int, via string) {
+	// zsh's alias -g defines a global alias, expanded in any word of a
+	// later command, and -s a suffix alias, which runs its text with any
+	// file name ending in the suffix: the walker expands aliases only in
+	// command position, so a definition of either is unresolved.
+	wordAlias, flagged := false, false
+	for _, a := range argv[1:] {
+		if a.literal && len(a.val) > 1 && a.val[0] == '-' && a.val != "--" && strings.ContainsAny(a.val, "gs") {
+			wordAlias = true
+		}
+	}
 	for _, a := range argv[1:] {
 		if strings.HasPrefix(a.val, "-") {
 			continue
@@ -590,6 +600,10 @@ func (c *classifier) defineAliases(argv []arg, sc *scope, depth int, via string)
 		name, value, ok := strings.Cut(a.val, "=")
 		if !ok {
 			continue
+		}
+		if wordAlias && !flagged {
+			c.unresolved(ReasonUnmodelled, c.catalog(), words(argv), sc, ViaAlias)
+			flagged = true
 		}
 		if !a.literal {
 			if !strings.Contains(name, NonLiteral) {
@@ -967,6 +981,12 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 	if maybeBuiltin && unmodelledBuiltins[name] {
 		// Builtin names are matched as the shell does, case and all.
 		c.unresolved(ReasonUnmodelled, c.catalog(), argvW, sc, nameVia)
+		return
+	}
+	if w.literal && strings.Contains(name, "/") && c.wroteFile(name, sc) {
+		// A program the line wrote before running it (./s after
+		// printf ... > s): its content isn't known.
+		c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, nameVia)
 		return
 	}
 	rest := argv[1:]
@@ -1358,6 +1378,11 @@ func (c *classifier) scriptOperand(rest []arg, argvW []string, sc *scope, via st
 		if b := foldName(path.Base(op.val)); c.scripts[b] {
 			c.addOp(Operation{Kind: Script, Script: b, Argv: argvW, Dir: sc.dirOrEmpty(), Via: via})
 		}
+		if c.wroteFile(op.val, sc) {
+			// The line wrote this file before running it: its text is
+			// whatever the line put there, which the walker doesn't hold.
+			c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, via)
+		}
 	case op.glob && !strings.Contains(op.val, NonLiteral):
 		if could := c.globCouldBe(op.val); len(could) > 0 {
 			c.unresolved(ReasonGlobWord, []Kind{Script}, argvW, sc, via)
@@ -1369,6 +1394,43 @@ func (c *classifier) scriptOperand(rest []arg, argvW []string, sc *scope, via st
 	default:
 		c.unresolved(ReasonRunTime, []Kind{Script}, argvW, sc, via)
 	}
+}
+
+// wroteFile reports a path the line has written to before this point (a
+// redirection, tee, cp and the other write targets). Two paths match when
+// they name the same file from directories the walker knows; when either
+// directory isn't known, a matching file name is enough, which can only
+// read more lines as unresolved.
+func (c *classifier) wroteFile(p string, sc *scope) bool {
+	if p == "" {
+		return false
+	}
+	abs := func(p, dir string) string {
+		switch {
+		case path.IsAbs(p):
+			return path.Clean(p)
+		case dir != "":
+			return path.Join(dir, p)
+		}
+		return ""
+	}
+	target := abs(p, sc.dirOrEmpty())
+	for _, w := range c.writes {
+		if w.Path == "" || w.Path == "/dev/null" {
+			continue
+		}
+		written := abs(w.Path, w.Dir)
+		if target != "" && written != "" {
+			if target == written {
+				return true
+			}
+			continue
+		}
+		if path.Base(path.Clean(w.Path)) == path.Base(path.Clean(p)) {
+			return true
+		}
+	}
+	return false
 }
 
 // isStdinPath reports an operand naming standard input, which a shell or
@@ -1910,6 +1972,22 @@ func (c *classifier) sshOptions(rest []arg, argvW []string, sc *scope, depth int
 					}
 				} else if letters[j] == 'o' {
 					opt = &arg{val: letters[j+1:], literal: true}
+				}
+				if letters[j] == 'F' {
+					// A configuration file, like Include, may hold a
+					// ProxyCommand or LocalCommand the walker can't read.
+					// -F /dev/null and -F none read none.
+					f := arg{val: letters[j+1:], literal: true}
+					if j == len(letters)-1 {
+						f = arg{}
+						if i+1 < len(rest) {
+							f = rest[i+1]
+						}
+					}
+					if !f.literal || f.val != "/dev/null" && f.val != "none" {
+						c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, via)
+						return nil, false
+					}
 				}
 				break
 			}
