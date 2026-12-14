@@ -113,6 +113,6 @@ worktree back before it checks anything, and goes on from there.
 - Weakening or skipping any check cleanup makes before it removes anything:
   the unpushed-work scan, the worktree recheck, the process listings and the
   job-directory vet all still run, and still run first.
-- Removing whole instances with destroy, or reaping finished sessions. They
+- Removing a whole instance at once, or reaping finished sessions. They
   remove the same kinds of things but aren't where this failure was reported.
 - Releasing niwa with the fix.
