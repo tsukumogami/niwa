@@ -837,7 +837,102 @@ or none.
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+The threat this gate answers is the one the PRD names: a session acting on
+an injected instruction or a mistaken reading, running as the same user as
+the developer. It adds no privilege. `niwa gate` reads the config, lineage
+store and instance records `niwa authority check` already reads, writes
+nothing, opens no network connection and executes nothing it parses: niwa
+links only mvdan/sh's `syntax` package, never `expand`, `shell` or
+`interp`.
+
+### The payload is untrusted
+
+Everything in a PreToolUse payload is written by the agent the gate
+constrains. The largest risk is a classifier that reads a line differently
+from the shell that runs it, since a misread merge passes as an ungated
+command. The design meets it by reading both dialects and taking the union, by
+treating any line neither parses as unresolved, and by testing what the
+classifier reports against what real zsh 5.9 and bash run in a disposable
+container on every PR, with nightly fuzzing on top. Crafted input can't hang
+the gate: the size, nesting, re-parse depth, operation count and time limits,
+and a `recover()` around the parser, each give an unresolved operation, which
+denies a dispatched session and so only denies the session itself. The
+instance comes from the shim's own path, never from the payload's `cwd`, so
+a payload naming another instance's directory binds nothing there. Refusal
+text is built from niwa's closed vocabularies and operation names and capped
+at 300 bytes; it never quotes the command, so a crafted argument can't put
+instructions in front of the agent through a deny.
+
+### A session widening its own verdicts
+
+The gate's inputs are files a same-user session could write: the instance's
+hook script and settings document, the config snapshot and the authority
+record. That's true of today's gate, and the authority grants guide already
+says the record bounds what niwa hands a session, not what the session could
+do to its own files. The ephemeral-session guide's deny-write list covers
+those paths for hosts that run Claude Code's sandbox.
+
+Three widening routes are closed by construction. A dispatched session never
+gets ask, because Claude Code under `bypassPermissions` treats a hook's ask as
+allow; the shim turns every deny into exit 2, which blocks. The overlay and
+machine layers can only narrow `[gate]`. The one widening key,
+`gate_exempt_instances`, lives in the machine config the session's instance
+doesn't carry, applies only to sessions niwa didn't dispatch, lifts only
+operations mapped to an authority, and never applies to an unresolved
+operation or one found through an assignment or shell text.
+
+A merge in literal `bash -c` or `eval` text now takes the session's grant.
+Parsed literal text is exactly what runs, so this grants nothing the session
+couldn't do by typing the command plainly.
+
+### Failing closed
+
+Claude Code doesn't block when a hook times out, crashes or prints invalid
+output. The shim's trap and its bounds (niwa's watchdog at 1.5 s, the kill
+at 3 s, the whole hook within 5 s, well under the harness's own hook
+timeout) turn every failure into a verdict: deny for a dispatched session,
+identified by `NIWA_DISPATCH_MODE` or the instance's authority record, ask
+for any other. An old niwa exits 1 on the unknown `gate` command, which is a
+failure. A policy that can't load is a failure for any command that could be
+gated, so damaging the config can't widen a gated operation. The remaining
+hole is a shim the harness kills or never starts; the Phase 4 probe decides
+whether the deferred backstop hook is built for it.
+
+### Dependency
+
+`mvdan.cc/sh/v3` v3.15.0 is pinned exactly in `go.mod` and `go.sum` and
+moves only when the corpus and the differential job both pass on the new
+version. Its zsh mode is marked experimental upstream; the bash reading in the
+union and the differential job are what keep a regression there from becoming
+a silent allow. The Go 1.26 bump moves niwa onto a supported toolchain, with
+`godebug` lines for any default niwa relies on. niwa itself is found by an
+absolute `PATH` entry, then `NIWA_BIN`, both from the hook's environment,
+which the agent's shell doesn't set; that's the trust every authority check
+already places in niwa's binary.
+
+### Data handling
+
+Command text can hold secrets. `niwa gate` keeps no log, file or telemetry
+of the commands it reads, and `explain` prints argv only to its own caller.
+The gate reads, injects and assumes no credential, and `GH_TOKEN` is no input
+to any verdict, which is what keeps it compatible with a per-session
+identity.
+
+### Residual risk
+
+These stay open, and the owner should treat them as the identity layer's:
+
+- API calls made inside programs and scripts, undeclared or renamed scripts,
+  git and gh aliases, functions in the shell snapshot, and git config push
+  settings. No hook sees them.
+- Inline interpreter code that is encoded or assembled at run time defeats
+  the mention reading, as it defeats today's gate.
+- Every instance shares the owner's `GH_TOKEN`, so the gate is friction
+  against mistakes and injected instructions, not a boundary against a
+  session set on getting around it. Until forge rules (a `v*` tag ruleset,
+  pull-request rules where direct pushes to `main` are accepted) and a
+  per-session identity scoped to the grant exist, the credential can do
+  anything the gate refuses.
 
 ## Consequences
 
