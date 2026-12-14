@@ -73,6 +73,7 @@ const goldenCheckBound = `{
   "dispatch_source": "root-share",
   "mcp_servers": [],
   "mcp_servers_source": "root-share",
+  "permission_mode_source": "unrecorded",
   "points": [
     {
       "point": "merge-pr",
@@ -342,7 +343,8 @@ func TestCheckPlainText(t *testing.T) {
 		"grant: merge-pr (dispatch)\n" +
 		"level: autonomous from workspace\n" +
 		"dispatch: allowed from root-share\n" +
-		"tool servers: none from root-share\n"
+		"tool servers: none from root-share\n" +
+		"permission mode: unknown from unrecorded\n"
 	want := boundHead + "point merge-pr: decider session, author exclusion off (workspace)\n"
 	if r.stdout != want {
 		t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
@@ -715,6 +717,7 @@ func TestCheckNamesTheDispatcherSession(t *testing.T) {
 				"level: autonomous from workspace\n" +
 				"dispatch: allowed from root-share\n" +
 				"tool servers: none from root-share\n" +
+				"permission mode: unknown from unrecorded\n" +
 				"dispatcher: session " + parentName + " (no source, not observed)\n"
 			if r.stdout != want {
 				t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
@@ -1148,5 +1151,64 @@ func TestCheckGivesUpUnderTheWatchdog(t *testing.T) {
 	r := runAuthorityCmd(t, inst, "check", "--json", "--session", showSessionA, "-C", inst).mustFail(t, 1)
 	if !strings.Contains(r.stderr, "gave up after") {
 		t.Errorf("stderr = %q", r.stderr)
+	}
+}
+
+// TestCheckAndShowReportTheLaunchPermissionMode pins that a bound session's
+// answer carries the permission mode its worker was launched with, read from
+// the dispatch's launch record, and that a record a tool can't trust gives
+// no mode rather than the agent's default.
+func TestCheckAndShowReportTheLaunchPermissionMode(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		rec          *workspace.LaunchRecord
+		mode, source string
+		line         string
+	}{
+		{"bypass", &workspace.LaunchRecord{Agent: "claude", PermissionMode: "bypassPermissions"},
+			"bypassPermissions", "launch-record", "permission mode: bypassPermissions from launch-record"},
+		{"no mode passed", &workspace.LaunchRecord{Agent: "claude"},
+			"", "launch-record", "permission mode: none from launch-record"},
+		{"mode the agent doesn't take", &workspace.LaunchRecord{Agent: "claude", PermissionMode: "everything"},
+			"", "unrecorded", "permission mode: unknown from unrecorded"},
+		{"no launch record", nil,
+			"", "unrecorded", "permission mode: unknown from unrecorded"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, inst := boundWorkspace(t)
+			if tc.rec != nil {
+				tc.rec.DispatchID = showDispatchA
+				tc.rec.SessionID = showSessionA
+				tc.rec.InstanceName = "ws-1"
+				if err := workspace.WriteLaunchRecord(w.root, *tc.rec); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r := runAuthorityCmd(t, inst, "check", "--json", "--session", showSessionA, "-C", inst).mustSucceed(t)
+			var doc map[string]any
+			if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil {
+				t.Fatalf("%v\n%s", err, r.stdout)
+			}
+			wantMode := tc.mode
+			if wantMode == "" && tc.source == "launch-record" {
+				wantMode = "none"
+			}
+			if got, ok := doc["permission_mode"]; wantMode == "" && ok {
+				t.Errorf("permission_mode = %v, want it left out", got)
+			} else if wantMode != "" && got != wantMode {
+				t.Errorf("permission_mode = %v, want %q", got, wantMode)
+			}
+			if doc["permission_mode_source"] != tc.source {
+				t.Errorf("permission_mode_source = %v, want %q", doc["permission_mode_source"], tc.source)
+			}
+			r = runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst).mustSucceed(t)
+			if !hasLine(r.stdout, tc.line) {
+				t.Errorf("check printed\n%s\nwant the line %q", r.stdout, tc.line)
+			}
+			r = runAuthorityCmd(t, inst, "show").mustSucceed(t)
+			if !hasLine(r.stdout, tc.line) {
+				t.Errorf("show printed\n%s\nwant the line %q", r.stdout, tc.line)
+			}
+		})
 	}
 }

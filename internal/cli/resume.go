@@ -670,6 +670,18 @@ func runResume(cmd *cobra.Command, args []string) error {
 		})
 	}
 
+	// The worker now runs in the mode it was launched with, so a downgraded
+	// mode goes into the launch record: the record is what `niwa authority
+	// check` reports the session's permission mode from, and what a later
+	// resume or retask compares against, and neither may read the wider mode
+	// the worker no longer has. The write comes with the capture's below
+	// when the id moves, and on its own otherwise.
+	recordChanged := false
+	if downgraded {
+		rec.PermissionMode = mode
+		recordChanged = true
+	}
+
 	// Capture the job the way dispatch does. Claude Code may report the
 	// conversation under a new id; the mapping and the launch record follow
 	// it. A capture that fails leaves the session mapped under the recorded
@@ -712,10 +724,13 @@ func runResume(cmd *cobra.Command, args []string) error {
 				fmt.Fprintf(stderr, "niwa: warning: could not move session %s's hold to %s: %v\n", rec.SessionID, id, err)
 			}
 			rec.SessionID = id
-			if err := writeLaunchRecordFunc(root, rec); err != nil {
-				fmt.Fprintf(stderr, "niwa: warning: could not update the launch record %s: %v\n",
-					filepath.Join(workspace.LaunchDir(root), rec.DispatchID+".json"), err)
-			}
+			recordChanged = true
+		}
+	}
+	if recordChanged {
+		if err := writeLaunchRecordFunc(root, rec); err != nil {
+			fmt.Fprintf(stderr, "niwa: warning: could not update the launch record %s: %v\n",
+				filepath.Join(workspace.LaunchDir(root), rec.DispatchID+".json"), err)
 		}
 	}
 
