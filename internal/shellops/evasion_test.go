@@ -297,6 +297,37 @@ func TestLateAndChildProcessScopes(t *testing.T) {
 	})
 }
 
+// TestGitAliasConfigSight covers a git alias read from configuration the
+// walker can't fully see: unknown configuration leaves a subcommand that
+// isn't built in unresolved, whatever an earlier -c said, and
+// GIT_CONFIG_KEY_n pairs count only when git can see them (exported or
+// prefix-assigned, below a GIT_CONFIG_COUNT git sees).
+func TestGitAliasConfigSight(t *testing.T) {
+	const gitUnknown = "?force-push,pr-close,protected-push,tag-push"
+	runCases(t, []tcase{
+		{name: "config-env over -c alias", cmd: `E='!gh pr merge 1' git -c alias.st=status --config-env=alias.st=E st`, want: all},
+		{name: "parameters over env pair", cmd: `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.st GIT_CONFIG_VALUE_0=status GIT_CONFIG_PARAMETERS="'alias.st'='!gh pr merge 1'" git st`, want: all},
+		{name: "second -c from an unknown variable", cmd: `git -c alias.st=status -c "$K=!gh pr merge 1" st`, want: all},
+		// K is known here, so the second -c sets the alias git runs.
+		{name: "second -c from a known variable", cmd: `K=alias.st; git -c alias.st=status -c "$K=!gh pr merge 1" st`, want: "pr-merge"},
+		// A pair git can't see leaves st an unknown subcommand, as with no
+		// pair at all.
+		{name: "pair above the count", cmd: `GIT_CONFIG_COUNT=0 GIT_CONFIG_KEY_0=alias.st GIT_CONFIG_VALUE_0=status git st`, want: gitUnknown},
+		{name: "pair with no count", cmd: `GIT_CONFIG_KEY_0=alias.st GIT_CONFIG_VALUE_0=status git st`, want: gitUnknown},
+		{name: "unexported pair", cmd: `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.st GIT_CONFIG_VALUE_0=status; git st`, want: gitUnknown},
+		{name: "unexported count", cmd: `GIT_CONFIG_COUNT=1; GIT_CONFIG_KEY_0=alias.st GIT_CONFIG_VALUE_0=status git st`, want: gitUnknown},
+		{name: "plain unknown subcommand", cmd: `git st`, want: gitUnknown},
+		{name: "non-literal count", cmd: `GIT_CONFIG_COUNT=$N GIT_CONFIG_KEY_0=alias.st GIT_CONFIG_VALUE_0=status git st`, want: all},
+		{name: "later index wins", cmd: `GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=alias.st GIT_CONFIG_VALUE_0=status GIT_CONFIG_KEY_1=alias.st GIT_CONFIG_VALUE_1='!gh pr merge 1' git st`, want: "pr-merge"},
+		// Controls: pairs git sees resolve the alias.
+		{name: "prefix pair", cmd: `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.st GIT_CONFIG_VALUE_0='!gh pr merge 1' git st`, want: "pr-merge"},
+		{name: "exported pair", cmd: `export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.st GIT_CONFIG_VALUE_0='!gh pr merge 1'; git st`, want: "pr-merge"},
+		{name: "env pair", cmd: `env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.st GIT_CONFIG_VALUE_0='!gh pr merge 1' git st`, want: "pr-merge"},
+		{name: "-c alias", cmd: `git -c alias.st='!gh pr merge 1' st`, want: "pr-merge"},
+		{name: "built-in under unknown config", cmd: `git --config-env=core.pager=P status`, want: all},
+	})
+}
+
 // remoteBudgetInput sends text that expands close to MaxExpansion through
 // ssh count times: each call is under the budget, the line is far past it.
 func remoteBudgetInput(count int) string {

@@ -2,6 +2,8 @@ package shellops
 
 import (
 	"path"
+	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -70,23 +72,58 @@ type gitInvocation struct {
 	dir        *scope
 }
 
-// git reads a git command.
-func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via string) {
-	inv := gitInvocation{cfg: map[string]arg{}, dir: sc.copy(), cfgUnknown: sc.cfgUnknown}
-	// GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n from the line's environment.
-	for k, v := range sc.gitCfg {
-		if !strings.HasPrefix(k, "GIT_CONFIG_KEY_") {
+// gitConfigPairs reads the GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n pairs git
+// sees. git reads them only when GIT_CONFIG_COUNT is in its environment,
+// for n from 0 below the count, in that order, so a later index wins. A
+// variable reaches git only when exported or prefix-assigned: a pair or
+// count git can't see is ignored, and never makes an alias known. A count
+// or key the walker can't read leaves the configuration unknown.
+func (c *classifier) gitConfigPairs(inv *gitInvocation, sc *scope, depth int, argvW []string) {
+	count, ok := sc.gitCfg["GIT_CONFIG_COUNT"]
+	if !ok || !sc.exported["GIT_CONFIG_COUNT"] {
+		return
+	}
+	n, err := strconv.Atoi(count)
+	if count == NonLiteral || err != nil || n < 0 {
+		// git refuses a count that isn't a number; whether the command
+		// runs at all is unknown here.
+		inv.cfgUnknown = true
+		return
+	}
+	var idx []int
+	for k := range sc.gitCfg {
+		s, found := strings.CutPrefix(k, "GIT_CONFIG_KEY_")
+		if !found || !sc.exported[k] {
 			continue
 		}
-		n := strings.TrimPrefix(k, "GIT_CONFIG_KEY_")
-		val, ok := sc.gitCfg["GIT_CONFIG_VALUE_"+n]
-		if v == NonLiteral {
+		if i, err := strconv.Atoi(s); err == nil && i >= 0 && i < n && strconv.Itoa(i) == s {
+			idx = append(idx, i)
+		}
+	}
+	sort.Ints(idx)
+	for _, i := range idx {
+		s := strconv.Itoa(i)
+		key := sc.gitCfg["GIT_CONFIG_KEY_"+s]
+		val, ok := sc.gitCfg["GIT_CONFIG_VALUE_"+s]
+		if key == NonLiteral || !ok || !sc.exported["GIT_CONFIG_VALUE_"+s] {
+			// git refuses a key with no value, and an unknown key could
+			// be anything.
 			inv.cfgUnknown = true
 			continue
 		}
-		a := arg{val: val, literal: ok && val != NonLiteral}
-		c.gitConfig(&inv, v, a, depth, argvW)
+		c.gitConfig(inv, key, arg{val: val, literal: val != NonLiteral}, depth, argvW)
 	}
+	if len(idx) < n {
+		// An index below the count not set on the line comes from the
+		// environment the walker can't see; git refuses a missing one.
+		inv.cfgUnknown = true
+	}
+}
+
+// git reads a git command.
+func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via string) {
+	inv := gitInvocation{cfg: map[string]arg{}, dir: sc.copy(), cfgUnknown: sc.cfgUnknown}
+	c.gitConfigPairs(&inv, sc, depth, argvW)
 	if _, ok := sc.gitCfg["GIT_CONFIG_PARAMETERS"]; ok {
 		// git's own quoting ('key'='value', values with spaces and
 		// escaped quotes) isn't parsed here: any value set on the line or
@@ -147,6 +184,14 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 		return
 	}
 	name := sub.val
+	if inv.cfgUnknown {
+		// Configuration the walker can't read may set any key, an alias
+		// for this name among them: what inv.cfg holds isn't the last word.
+		c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, dsc, ViaExecSlot)
+		if !gitSubcommands[name] {
+			return
+		}
+	}
 	if al, ok := inv.cfg["alias."+strings.ToLower(name)]; ok {
 		if !al.literal {
 			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, dsc, ViaExecSlot)
@@ -158,9 +203,6 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 			c.classifyText("git "+al.val+" "+joinShell(args), dialectBash, dsc.child(), depth+1, ViaExecSlot)
 		}
 		return
-	}
-	if inv.cfgUnknown {
-		c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, dsc, ViaExecSlot)
 	}
 	if !gitSubcommands[name] {
 		c.unresolved(ReasonGitSubcommand, gitKinds, argvW, dsc, via)

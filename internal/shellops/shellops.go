@@ -276,15 +276,11 @@ func Classify(cmd string, opts Options) (res Result) {
 // its IFS and git-configuration taint (parent, nil for Classify); the caller
 // takes the counts back with absorb.
 func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier {
-	fresh := func() *classifier {
-		c := newClassifier(opts)
-		if parent != nil {
-			c.steps, c.expanded = parent.steps, parent.expanded
-			c.ifsTaint, c.funcCfgUnknown = parent.ifsTaint, parent.funcCfgUnknown
-		}
-		return c
+	c := newClassifier(opts)
+	if parent != nil {
+		c.steps, c.expanded = parent.steps, parent.expanded
+		c.ifsTaint, c.funcCfgUnknown = parent.ifsTaint, parent.funcCfgUnknown
 	}
-	c := fresh()
 	walk(c)
 	if c.tripped {
 		return c
@@ -299,11 +295,15 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 		// The second walk's own ifsSet and gitCfgSet are not read: it walks
 		// the same text with less resolving, so it can't find an IFS or
 		// GIT_CONFIG_* assignment in text the first walk didn't read.
+		//
+		// The second classifier is built from first alone: first started
+		// from the parent's counts and taint, and its counts now include
+		// the first walk, so the one budget runs on across both walks.
 		first := c
-		c = fresh()
-		c.ifsTaint = c.ifsTaint || first.ifsSet
-		c.funcCfgUnknown = c.funcCfgUnknown || first.gitCfgSet
+		c = newClassifier(opts)
 		c.steps, c.expanded = first.steps, first.expanded
+		c.ifsTaint = first.ifsTaint || first.ifsSet
+		c.funcCfgUnknown = first.funcCfgUnknown || first.gitCfgSet
 		walk(c)
 		for _, o := range first.ops {
 			c.addOp(o)

@@ -35,10 +35,10 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		v, info := c.wordValue(a.Value, sc)
 		c.execVar(a.Name.Value, v, info, env, depth, via)
 		// The command, and any process it starts, sees the value.
+		env.exported[a.Name.Value] = true
 		if info.literal {
 			assigns = append(assigns, a.Name.Value+"="+v)
 			env.vars[a.Name.Value] = v
-			env.exported[a.Name.Value] = true
 		} else {
 			assigns = append(assigns, a.Name.Value+"="+NonLiteral)
 			delete(env.vars, a.Name.Value)
@@ -923,6 +923,8 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 				c.unresolved(ReasonRunTime, c.catalog(), nil, sc, via)
 			}
 			c.execVar(name, val, wordInfo{literal: a.literal}, sc, depth, via)
+			// env puts the name in the command's environment.
+			sc.exported[name] = true
 			i++
 			continue
 		}

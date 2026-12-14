@@ -675,6 +675,11 @@ func forgetChanges(dst, entry, after *scope) {
 			dst.gitCfg[k] = NonLiteral
 		}
 	}
+	// A name any pass exports may reach a later command: with its value
+	// forgotten above, a child or git sees an unknown value, not none.
+	for k := range after.exported {
+		dst.exported[k] = true
+	}
 	for k, v := range after.aliases {
 		if ev, ok := entry.aliases[k]; !ok || ev != v {
 			dst.aliases[k] = &alias{literal: false}
