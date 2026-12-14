@@ -811,6 +811,12 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 	if rec.IsDocument() && !rec.Launched {
 		return
 	}
+	// A decided document's session was stopped by niwa watch decide, so it
+	// reads as dead, but its instance is what the decider publishes from.
+	// It is kept until the decided-document retention replaces this.
+	if rec.IsDocument() && rec.Decided != nil {
+		return
+	}
 	if rec.InstancePath != "" {
 		release, err := takeInstanceLock(rec.InstancePath, "watch")
 		if err != nil {

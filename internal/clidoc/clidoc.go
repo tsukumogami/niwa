@@ -56,6 +56,9 @@ const (
 	// KindVerdicts is the removal rule's verdict on each unit, printed by
 	// niwa reap --verdict-only --json.
 	KindVerdicts = "niwa.verdicts/v1"
+
+	// KindWatchDecide is the decision niwa watch decide --json prints.
+	KindWatchDecide = "niwa.watch.decide/v1"
 )
 
 // Kinds returns every kind the package defines, reserved ones included, in
@@ -79,6 +82,7 @@ func Kinds() []string {
 		KindWorkspaceRetry,
 		KindWatchScheduleStatus,
 		KindVerdicts,
+		KindWatchDecide,
 	}
 }
 
