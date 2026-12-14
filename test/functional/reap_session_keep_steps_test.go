@@ -35,6 +35,7 @@ func registerReapSessionKeepSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the niwa home directory is recorded$`, theNiwaHomeIsRecorded)
 	ctx.Step(`^the niwa home directory is unchanged$`, theNiwaHomeIsUnchanged)
 	registerReapSessionWaitSteps(ctx)
+	registerReapClaudeKeepSteps(ctx)
 }
 
 // sessionKeepWrites is the launch record write time each step set, by
