@@ -291,6 +291,12 @@ var helpRows = []tcase{
 	{name: "env -S passing <<< as a word before a run-time word", cmd: `env -S 'gh pr merge 1 --help -t <<<' "$V"`, want: all},
 	{name: "env -S passing > as a word before a run-time word", cmd: `env -S 'gh pr merge 1 --help -t >' "$V"`, want: all},
 	{name: "env -S passing > as a word before --help=false", cmd: `env -S 'gh pr merge 1 --help -t > --help=false'`, want: all},
+	// env splits words at a newline, where bash ends the command, and at
+	// \v, \f and \r, which bash keeps in the word.
+	{name: "env -S splitting words at a newline", cmd: "env -S 'gh pr\nmerge 1'", want: all},
+	{name: "env -S splitting words at a vertical tab", cmd: `env -S $'gh\vpr\vmerge\v1'`, want: all},
+	{name: "env -S splitting words at a newline in ANSI-C quotes", cmd: `env -S $'gh\npr merge 1'`, want: all},
+	{name: "env -S starting a comment after a vertical tab", cmd: `env -S $'gh pr merge 1 \v# --help'`, want: all},
 	{name: "gh help in an alias with a run-time word and a prefix assignment", cmd: `alias m='gh pr merge 1 --help'; X=1 m $V`, want: "pr-merge"},
 	{name: "gh help in an alias with a glob word holding a space", cmd: `alias m='gh pr merge 1 --help'; m 'a b'*`, want: "pr-merge"},
 	{name: "gh help in an alias with a glob word holding quoted braces", cmd: `alias m='gh pr merge 1 --help'; m '{a,b}'*`, want: "pr-merge"},

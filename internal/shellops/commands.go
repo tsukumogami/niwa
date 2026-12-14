@@ -1016,13 +1016,22 @@ func (c *classifier) expansionsKept(text string, at []int, d dialect) bool {
 	return true
 }
 
-// envSplitHasSyntax reports env -S text holding anything GNU env's
-// splitter and a shell read differently, which the text is joined and
-// classified as. env -S isn't a shell:
-//   - a backslash: env ends its string at \c and splits words at \_, has
-//     escapes a shell doesn't (\t, \n) and reads \' inside single quotes;
-//   - ; & | < > ( ) ` $: env passes these as plain words or text, where a
-//     shell reads a separator, a redirect, a subshell or an expansion;
+// envSplitHasSyntax reports env -S text that may hold something GNU env's
+// splitter and a shell read differently; the text is joined and
+// classified as shell text, so such text is refused rather than read.
+// env -S isn't a shell:
+//   - a backslash: env's escapes are \t \n \v \f \r \# \$ \" \_ \c (and
+//     \\ and \'), where \_ splits words outside quotes, \c ends the
+//     string, and the control-character escapes give a byte where a
+//     shell gives the letter;
+//   - a newline, \v, \f or \r: env splits words there, where a shell
+//     ends the command at a newline and keeps the others in the word;
+//   - ; & | < > ( ) `: env passes these as plain words or text, where a
+//     shell reads a separator, a redirect or a subshell;
+//   - $: env expands ${NAME} from its own environment and refuses any
+//     other $. Even ${NAME} stays refused: its value is only known at run
+//     time, so reading it as the shell variable would take a run-time
+//     word as known text;
 //   - a # that starts a word outside quotes: env ends the comment at the
 //     end of its own string, so the words after it still reach the
 //     command, where the joined text would swallow them;
@@ -1031,7 +1040,7 @@ func (c *classifier) expansionsKept(text string, at []int, d dialect) bool {
 // Quotes are tracked only so a # inside them (echo "a #b") isn't taken
 // as a comment.
 func envSplitHasSyntax(s string) bool {
-	if strings.ContainsAny(s, "\\;&|<>()`$") {
+	if strings.ContainsAny(s, "\\;&|<>()`$\n\v\f\r") {
 		return true
 	}
 	inWord := false
@@ -1046,7 +1055,7 @@ func envSplitHasSyntax(s string) bool {
 		case ch == '\'' || ch == '"':
 			quote = ch
 			inWord = true
-		case ch == ' ' || ch == '\t' || ch == '\n':
+		case ch == ' ' || ch == '\t':
 			inWord = false
 		case ch == '#' && !inWord:
 			return true

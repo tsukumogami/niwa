@@ -59,7 +59,8 @@ type classifier struct {
 	ifsTaint bool
 	// noHelp turns off the shortcuts that read a command asked for its
 	// help as running nothing (gh, git), for text that swallowed a
-	// run-time word (see classifyRejoined).
+	// run-time word (see classifyRejoined). Every help shortcut must
+	// check it, a new one included.
 	noHelp bool
 	// expanded counts the bytes the walk has built so far; the
 	// MaxExpansion comment lists what is charged.

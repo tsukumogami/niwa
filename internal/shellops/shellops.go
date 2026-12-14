@@ -287,15 +287,13 @@ func Classify(cmd string, opts Options) (res Result) {
 // walk does a single walk into the classifier it's given. Classify calls it
 // for the line, and remote and probe for the text they read in a
 // sub-classifier, so every one gets the IFS second walk and the arithmetic
-// verdict. A sub-call starts from the caller's step and expansion counts and
-// its IFS and git-configuration taint (parent, nil for Classify); the caller
-// takes the counts back with absorb.
+// verdict. A sub-call starts from the caller's step and expansion counts,
+// its IFS and git-configuration taint, and its noHelp (parent, nil for
+// Classify; see inherit); the caller takes the counts back with absorb.
 func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier {
 	c := newClassifier(opts)
 	if parent != nil {
-		c.steps, c.expanded = parent.steps, parent.expanded
-		c.ifsTaint, c.funcCfgUnknown = parent.ifsTaint, parent.funcCfgUnknown
-		c.noHelp = parent.noHelp
+		c.inherit(parent)
 	}
 	walk(c)
 	if c.tripped {
@@ -318,10 +316,9 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 		// the first walk, so the one budget runs on across both walks.
 		first := c
 		c = newClassifier(opts)
-		c.steps, c.expanded = first.steps, first.expanded
+		c.inherit(first)
 		c.ifsTaint = first.ifsTaint || first.ifsSet
 		c.funcCfgUnknown = first.funcCfgUnknown || first.gitCfgSet
-		c.noHelp = first.noHelp
 		walk(c)
 		for _, o := range first.ops {
 			c.addOp(o)
@@ -333,6 +330,16 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 	}
 	c.arithVerdict()
 	return c
+}
+
+// inherit starts c from another classifier's walk state: its step and
+// expansion counts, its IFS and git-configuration taint, and noHelp. run
+// uses it for a sub-call's classifier and for the second walk, so both
+// take the same fields.
+func (c *classifier) inherit(from *classifier) {
+	c.steps, c.expanded = from.steps, from.expanded
+	c.ifsTaint, c.funcCfgUnknown = from.ifsTaint, from.funcCfgUnknown
+	c.noHelp = from.noHelp
 }
 
 // absorb takes back a sub-call's step and expansion counts and its limit.
