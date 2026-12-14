@@ -50,11 +50,14 @@ const FloorWarning = "workspace config declares no [gate] table; the gate uses n
 // catalog operation (dropped with a warning), takes its floor mapping; a list
 // key it omits takes the floor's list. With no base table the floor stands
 // and a warning says so. The overlay may only narrow: an operation may go
-// from allow to anything, from ask to deny or from an authority to deny, and
-// lists only gain entries, except the tools read list, which is dropped with
-// a warning since a read entry lets a call through. An overlay value that would widen is dropped with
-// a warning and the lower layer's value stands. The machine layer carries
-// only gate_exempt_instances, the one widening key.
+// from allow to anything, from ask to deny or from an authority to deny.
+// Lists never lose entries. The command rule lists and forge_servers gain
+// the overlay's entries; a tool entry, a release workflow or a protected
+// branch is added only when the operation it files a command under is
+// decided deny in the merged policy; script entries and the tools read list
+// are never added. An overlay value that would widen is dropped with a
+// warning and the lower layer's value stands. The machine layer carries only
+// gate_exempt_instances, the one widening key.
 //
 // Every invalid value (a wrong type, a mapping that names neither an
 // authority nor deny, ask or allow, a mapping the operation doesn't accept,
@@ -415,9 +418,13 @@ func (d *layerDecl) applyBase(p *Policy) {
 }
 
 // applyOverlay narrows p by an overlay table: an operation takes the overlay
-// value only when Narrows permits it, and every list that only gates more
-// gains the overlay's entries. The tools read list is the exception: it is
-// dropped with a warning, since a read entry lets a call through.
+// value only when Narrows permits it, and a list gains an overlay entry only
+// when the entry can't move a command to a looser decision. The command
+// rules and forge_servers always only gate more. A tool entry, a release
+// workflow or a protected branch files a command under an operation, so it
+// is taken only when that operation is decided deny once the overlay's
+// operations are applied. Script entries and read entries are always
+// dropped. Each dropped entry gives a warning naming the key and the entry.
 func (d *layerDecl) applyOverlay(p *Policy, v *validator) {
 	for _, k := range shellops.Catalog {
 		dec, ok := d.ops[k]
@@ -433,22 +440,40 @@ func (d *layerDecl) applyOverlay(p *Policy, v *validator) {
 		}
 		p.Operations[k] = dec
 	}
+	// A command rule is deny or ask, never an authority or allow, and a
+	// command's verdict is the strictest of its rules' and operations', so
+	// an added rule only gates more.
 	if d.deny != nil {
 		p.Commands.Deny = appendRules(p.Commands.Deny, *d.deny)
 	}
 	if d.ask != nil {
 		p.Commands.Ask = appendRules(p.Commands.Ask, *d.ask)
 	}
+	// A listed script is a script operation needing its key's authority,
+	// and the classifier stops there: listing "gh" would make
+	// "gh api -X DELETE repos/o/r" a merge-pr script run. A script's key is
+	// always an authority, never deny, so every new overlay entry is
+	// dropped.
 	for _, a := range authority.Authorities() {
 		for _, s := range d.scripts[a] {
-			p.Scripts[a] = appendUnique(p.Scripts[a], s)
+			if contains(p.Scripts[a], s) {
+				continue
+			}
+			v.warnings = append(v.warnings, fmt.Sprintf(
+				"%s.scripts] %s entry %q would widen (a run of a listed script needs %s in place of whatever its command would be) and is dropped; the overlay can only narrow, so the lower layer's list stands",
+				d.prefix, a, s, a))
 		}
 	}
+	// A listed workflow's run is release-workflow where an unlisted one is
+	// unresolved, and a listed protected branch's push is protected-push
+	// where an unlisted bare name is a ref the gate resolves (a tag's name
+	// being tag-push). Either moves a command to the operation's decision,
+	// which narrows only when that decision is deny.
 	if d.workflows != nil {
-		p.ReleaseWorkflows = appendUnique(p.ReleaseWorkflows, *d.workflows...)
+		p.ReleaseWorkflows = d.appendIfDenied(p, v, shellops.ReleaseWorkflow, "release] workflows", p.ReleaseWorkflows, *d.workflows)
 	}
 	if d.protected != nil {
-		p.ProtectedBranches = appendUnique(p.ProtectedBranches, *d.protected...)
+		p.ProtectedBranches = d.appendIfDenied(p, v, shellops.ProtectedPush, "branches] protected", p.ProtectedBranches, *d.protected)
 	}
 	if d.forge != nil {
 		p.Tools.ForgeServers = appendUnique(p.Tools.ForgeServers, *d.forge...)
@@ -461,11 +486,46 @@ func (d *layerDecl) applyOverlay(p *Policy, v *validator) {
 			"%s.tools] read would widen (a read entry lets an unresolved tool call through) and is dropped; the overlay can only narrow, so the lower layer's list stands",
 			d.prefix))
 	}
+	// A tool entry files a matching call under its operation, taking it
+	// from unresolved, read or another operation. That narrows only when
+	// the operation is decided deny: protected-push = ["*"] would allow
+	// every tool, and pr-merge = ["delete_*"] would let a merge-pr holder
+	// delete. Ask widens too, since an unresolved call is denied to a
+	// dispatched session in a prompting mode, not asked.
 	for _, k := range shellops.Catalog {
-		if l, ok := d.tools[k]; ok {
-			p.Tools.Operations[k] = appendTools(p.Tools.Operations[k], l)
+		for _, e := range d.tools[k] {
+			if containsTool(p.Tools.Operations[k], e.Text) {
+				continue
+			}
+			if dec := p.Operations[k]; dec != Deny {
+				v.warnings = append(v.warnings, fmt.Sprintf(
+					"%s.tools] %s entry %q would widen (a matching call would be %s, decided %q) and is dropped; the overlay may add tool entries only under an operation decided \"deny\", so the lower layer's list stands",
+					d.prefix, k, e.Text, k, dec))
+				continue
+			}
+			p.Tools.Operations[k] = appendTool(p.Tools.Operations[k], e)
 		}
 	}
+}
+
+// appendIfDenied adds the overlay's entries to list when the merged policy
+// decides k as deny. Otherwise each entry the list doesn't already hold is
+// dropped with a warning naming key (the part after "[gate.") and the entry.
+func (d *layerDecl) appendIfDenied(p *Policy, v *validator, k shellops.Kind, key string, list, entries []string) []string {
+	dec := p.Operations[k]
+	for _, s := range entries {
+		if contains(list, s) {
+			continue
+		}
+		if dec != Deny {
+			v.warnings = append(v.warnings, fmt.Sprintf(
+				"%s.%s entry %q would widen (a command naming it would be %s, decided %q) and is dropped; the overlay may add it only while %s is decided \"deny\", so the lower layer's list stands",
+				d.prefix, key, s, k, dec, k))
+			continue
+		}
+		list = append(list, s)
+	}
+	return list
 }
 
 func appendUnique(list []string, items ...string) []string {
@@ -502,9 +562,11 @@ func appendTool(list []ToolEntry, e ToolEntry) []ToolEntry {
 	return append(list, e)
 }
 
-func appendTools(list, items []ToolEntry) []ToolEntry {
-	for _, e := range items {
-		list = appendTool(list, e)
+func containsTool(list []ToolEntry, text string) bool {
+	for _, x := range list {
+		if x.Text == text {
+			return true
+		}
 	}
-	return list
+	return false
 }

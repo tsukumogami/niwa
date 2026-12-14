@@ -440,8 +440,8 @@ func TestValidateConfig_Invalid(t *testing.T) {
 }
 
 // TestValidateConfig_Overlay: the overlay narrows operations and adds list
-// entries; a widening value is dropped with a warning naming the key, and
-// the lower layer's value stands.
+// entries that only gate more; a widening value or entry is dropped with a
+// warning naming the key, and the lower layer's value stands.
 func TestValidateConfig_Overlay(t *testing.T) {
 	base := RawLayer{Table: table("operations", table("protected-push", "allow"))}
 	overlay := RawLayer{Table: table(
@@ -484,7 +484,20 @@ func TestValidateConfig_Overlay(t *testing.T) {
 	if !hasWarning(w, "overlay [gate.tools] read would widen") {
 		t.Errorf("no widening warning for tools read in %v", w)
 	}
-	if len(w) != 5 {
+	// A new script, a workflow under cut-release, a branch under
+	// close-issue and a tool under merge-pr would each widen, so each is
+	// dropped with a warning; merge-exec.sh is already listed and gives none.
+	for _, sub := range []string{
+		`overlay [gate.scripts] merge-pr entry "other-merge.sh"`,
+		`overlay [gate.release] workflows entry "ship.yml"`,
+		`overlay [gate.branches] protected entry "main"`,
+		`overlay [gate.tools] pr-merge entry "merge_pr"`,
+	} {
+		if !hasWarning(w, sub) {
+			t.Errorf("no widening warning %s in %v", sub, w)
+		}
+	}
+	if len(w) != 9 {
 		t.Errorf("warnings = %v", w)
 	}
 	if got := ruleTexts(p.Commands.Deny); len(got) != 8 || got[7] != "gh secret" {
@@ -493,19 +506,148 @@ func TestValidateConfig_Overlay(t *testing.T) {
 	if got := ruleTexts(p.Commands.Ask); len(got) != 3 || got[2] != "claude" {
 		t.Errorf("ask rules = %v", got)
 	}
-	if got := p.Scripts[authority.MergePR]; len(got) != 4 || got[3] != "other-merge.sh" {
+	if got := p.Scripts[authority.MergePR]; !reflect.DeepEqual(got, Floor().Scripts[authority.MergePR]) {
 		t.Errorf("scripts = %v", got)
 	}
-	if len(p.ReleaseWorkflows) != 6 || !reflect.DeepEqual(p.ProtectedBranches, []string{"main"}) {
+	if !reflect.DeepEqual(p.ReleaseWorkflows, Floor().ReleaseWorkflows) || len(p.ProtectedBranches) != 0 {
 		t.Errorf("workflows %v branches %v", p.ReleaseWorkflows, p.ProtectedBranches)
 	}
-	if !reflect.DeepEqual(p.Tools.Read, Floor().Tools.Read) || len(p.Tools.Operations[shellops.PRMerge]) != 2 {
+	if !reflect.DeepEqual(p.Tools.Read, Floor().Tools.Read) || !reflect.DeepEqual(p.Tools.Operations, Floor().Tools.Operations) {
 		t.Errorf("tools = %+v", p.Tools)
 	}
 	// An overlay over no base table narrows the floor.
 	p, w, err = ValidateConfig(RawLayer{}, RawLayer{Table: table("operations", table("force-push", "deny"))}, MachineLayer{})
 	if err != nil || p.Operations[shellops.ForcePush] != Deny || !p.FromFloor || len(w) != 1 {
 		t.Errorf("overlay over floor: %v %v %v", err, p.Operations[shellops.ForcePush], w)
+	}
+}
+
+// TestValidateConfig_OverlayListWidening: an overlay list entry that would
+// move a call to a looser decision is dropped with a warning naming the key
+// and the entry. A tool entry, a release workflow or a protected branch is
+// taken only when the operation it files the call under is decided deny in
+// the merged policy; a script entry is always dropped, since a script's key
+// is an authority; command rules and forge servers only add gating, so they
+// are taken.
+func TestValidateConfig_OverlayListWidening(t *testing.T) {
+	hasTool := func(k shellops.Kind, text string) func(Policy) bool {
+		return func(p Policy) bool {
+			for _, e := range p.Tools.Operations[k] {
+				if e.Text == text {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	tests := []struct {
+		name    string
+		overlay map[string]any
+		has     func(Policy) bool
+		// warn is the warning a dropped entry gives; empty for an entry
+		// that is taken.
+		warn string
+	}{
+		{
+			// Every tool on every server becomes protected-push, which the
+			// floor allows: delete_repository goes from unresolved to allow.
+			name:    "tool under allowed protected-push",
+			overlay: table("tools", table("protected-push", list("*"))),
+			has:     hasTool(shellops.ProtectedPush, "*"),
+			warn:    `overlay [gate.tools] protected-push entry "*"`,
+		},
+		{
+			// A delete tool becomes pr-merge: a merge-pr holder, or an
+			// undispatched session in an exempt instance, is allowed it.
+			name:    "tool under authority pr-merge",
+			overlay: table("tools", table("pr-merge", list("delete_*"))),
+			has:     hasTool(shellops.PRMerge, "delete_*"),
+			warn:    `overlay [gate.tools] pr-merge entry "delete_*"`,
+		},
+		{
+			// ask still widens unresolved to ask in a prompting mode.
+			name:    "tool under ask force-push",
+			overlay: table("tools", table("force-push", list("delete_*"))),
+			has:     hasTool(shellops.ForcePush, "delete_*"),
+			warn:    `overlay [gate.tools] force-push entry "delete_*"`,
+		},
+		{
+			name:    "tool under deny repo-delete",
+			overlay: table("tools", table("repo-delete", list("delete_*"))),
+			has:     hasTool(shellops.RepoDelete, "delete_*"),
+		},
+		{
+			// The overlay's own narrowing to deny counts.
+			name:    "tool under pr-merge the overlay denies",
+			overlay: table("operations", table("pr-merge", "deny"), "tools", table("pr-merge", list("delete_*"))),
+			has:     hasTool(shellops.PRMerge, "delete_*"),
+		},
+		{
+			// A listed script short-cuts every recogniser: listing gh makes
+			// gh repo delete a merge-pr script run.
+			name:    "script under merge-pr",
+			overlay: table("scripts", table("merge-pr", list("gh"))),
+			has:     func(p Policy) bool { return contains(p.Scripts[authority.MergePR], "gh") },
+			warn:    `overlay [gate.scripts] merge-pr entry "gh"`,
+		},
+		{
+			// gh workflow run ci.yml goes from unresolved to cut-release.
+			name:    "release workflow under cut-release",
+			overlay: table("release", table("workflows", list("ci.yml"))),
+			has:     func(p Policy) bool { return contains(p.ReleaseWorkflows, "ci.yml") },
+			warn:    `overlay [gate.release] workflows entry "ci.yml"`,
+		},
+		{
+			name:    "release workflow under release-workflow the overlay denies",
+			overlay: table("operations", table("release-workflow", "deny"), "release", table("workflows", list("ci.yml"))),
+			has:     func(p Policy) bool { return contains(p.ReleaseWorkflows, "ci.yml") },
+		},
+		{
+			// A protected name isn't resolved against the repository, so
+			// git push origin v1.2.3, a tag push, becomes protected-push,
+			// which the floor allows.
+			name:    "protected branch under allowed protected-push",
+			overlay: table("branches", table("protected", list("v1.2.3"))),
+			has:     func(p Policy) bool { return contains(p.ProtectedBranches, "v1.2.3") },
+			warn:    `overlay [gate.branches] protected entry "v1.2.3"`,
+		},
+		{
+			name:    "protected branch under protected-push the overlay denies",
+			overlay: table("operations", table("protected-push", "deny"), "branches", table("protected", list("main"))),
+			has:     func(p Policy) bool { return contains(p.ProtectedBranches, "main") },
+		},
+		{
+			// A command rule list is deny or ask: it only adds gating.
+			name:    "command rules",
+			overlay: table("commands", table("deny", list("socat"), "ask", list("claude"))),
+			has: func(p Policy) bool {
+				return contains(ruleTexts(p.Commands.Deny), "socat") && contains(ruleTexts(p.Commands.Ask), "claude")
+			},
+		},
+		{
+			// A forge server's unlisted tools become unresolved instead of
+			// not gated.
+			name:    "forge server",
+			overlay: table("tools", table("forge_servers", list("gitlab"))),
+			has:     func(p Policy) bool { return contains(p.Tools.ForgeServers, "gitlab") },
+		},
+	}
+	for _, tt := range tests {
+		p, w, err := ValidateConfig(RawLayer{}, RawLayer{Table: tt.overlay}, MachineLayer{})
+		if err != nil {
+			t.Fatalf("%s: ValidateConfig: %v", tt.name, err)
+		}
+		// The floor warning is always there: the base has no table.
+		w = w[1:]
+		if tt.warn == "" {
+			if !tt.has(p) || len(w) != 0 {
+				t.Errorf("%s: entry taken = %v, warnings = %v; want taken with no warning", tt.name, tt.has(p), w)
+			}
+			continue
+		}
+		if tt.has(p) || len(w) != 1 || !strings.Contains(w[0], tt.warn) {
+			t.Errorf("%s: entry taken = %v, warnings = %v; want dropped with a warning naming %s", tt.name, tt.has(p), w, tt.warn)
+		}
 	}
 }
 
