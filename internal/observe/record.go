@@ -97,15 +97,20 @@ type SessionLine struct {
 // session's id, which the runner wrote; like every record value it is shown,
 // never acted on.
 type DecisionLine struct {
-	T         time.Time      `json:"t"`
-	Kind      string         `json:"kind"`
-	Session   string         `json:"session,omitempty"`
-	Class     Class          `json:"class,omitempty"`
-	Decision  Decision       `json:"decision"`
-	Reason    DecisionReason `json:"reason"`
-	Attempts  int            `json:"attempts"`
-	Outcome   string         `json:"outcome,omitempty"`
-	Condition string         `json:"condition,omitempty"`
+	T        time.Time      `json:"t"`
+	Kind     string         `json:"kind"`
+	Session  string         `json:"session,omitempty"`
+	Class    Class          `json:"class,omitempty"`
+	Decision Decision       `json:"decision"`
+	Reason   DecisionReason `json:"reason"`
+	// Would is the would-have action the line settles on. Only a line about
+	// a permission prompt's owner (prompt-owned, prompt-owner-unreadable)
+	// carries it, as leave-alone; it is additive, so a reader that doesn't
+	// know it reads the line as before.
+	Would     Would  `json:"would,omitempty"`
+	Attempts  int    `json:"attempts"`
+	Outcome   string `json:"outcome,omitempty"`
+	Condition string `json:"condition,omitempty"`
 	// Actor names the watcher that took an act and who armed the host. Only
 	// the line of an act's outcome carries it.
 	Actor *Actor `json:"actor,omitempty"`

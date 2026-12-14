@@ -33,6 +33,27 @@ func TestDecideTakesTheFirstRowThatApplies(t *testing.T) {
 		decision Decision
 		reason   DecisionReason
 	}{
+		{"a prompt another owner holds, before every other row", func(in *DecideInput) {
+			in.PromptOwner = PromptOwnerOther
+			in.Facts = SessionFacts{}
+			in.StateOK = false
+			in.CanAct = true
+		}, DecisionLeave, WhyPromptOwned},
+		{"a prompt whose owner can't be read, before every other row", func(in *DecideInput) {
+			in.PromptOwner = PromptOwnerUnreadable
+			in.Facts = SessionFacts{}
+			in.CanAct = true
+		}, DecisionCantTell, WhyPromptOwnerUnreadable},
+		{"an owned session on a question dialog is left", func(in *DecideInput) {
+			in.Class = ClassQuestionDialog
+			in.PromptOwner = PromptOwnerOther
+			in.CanAct = true
+		}, DecisionLeave, WhyPromptOwned},
+		{"an unreadable owner on a question dialog can't tell", func(in *DecideInput) {
+			in.Class = ClassQuestionDialog
+			in.PromptOwner = PromptOwnerUnreadable
+			in.CanAct = true
+		}, DecisionCantTell, WhyPromptOwnerUnreadable},
 		{"mode unreadable before every other fact", func(in *DecideInput) {
 			in.Facts = SessionFacts{}
 			in.StateOK = false

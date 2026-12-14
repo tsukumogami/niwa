@@ -116,7 +116,8 @@ func registerAnswerWorkspace(t *testing.T, home, name, root string) {
 }
 
 // config is the observer's own configuration with a fake listing, a fixed
-// clock and the fixture's facts.
+// clock, the fixture's facts and no other owner for the session's dialogs:
+// the fixture's sessions have no launch record to read one from.
 func (f *answerFixture) config() observe.Config {
 	cfg := observerConfig(f.home, os.Getenv("PATH"), &strings.Builder{})
 	rows := []runner.Row{{
@@ -128,6 +129,7 @@ func (f *answerFixture) config() observe.Config {
 	cfg.Reader = listingRunner{runner.Listing{Rows: rows}}
 	cfg.Now = func() time.Time { return f.now }
 	cfg.Facts = func(observe.Marker, time.Time) observe.SessionFacts { return f.facts }
+	cfg.PromptOwner = func(observe.Marker) observe.PromptOwner { return observe.PromptOwnerNone }
 	cfg.FillIn = nil
 	cfg.Unstick = nil
 	return cfg

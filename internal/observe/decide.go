@@ -36,19 +36,21 @@ type DecisionReason string
 // in the session's wake history and the host's act history, so either one
 // unreadable is attempts-unreadable.
 const (
-	WhyModeUnreadable     DecisionReason = "mode-unreadable"
-	WhyHoldUnreadable     DecisionReason = "hold-unreadable"
-	WhyAttemptsUnreadable DecisionReason = "attempts-unreadable"
-	WhyActivityUnreadable DecisionReason = "activity-unreadable"
-	WhyAgeUnknown         DecisionReason = "age-unknown"
-	WhyInteractive        DecisionReason = "interactive"
-	WhyHeld               DecisionReason = "held"
-	WhyAttemptsUsed       DecisionReason = "attempts-used"
-	WhyDailyLimit         DecisionReason = "daily-limit"
-	WhyHostLimit          DecisionReason = "host-limit"
-	WhyPersonActive       DecisionReason = "person-active"
-	WhyTooSoon            DecisionReason = "too-soon"
-	WhyNobodyThere        DecisionReason = "nobody-there"
+	WhyPromptOwned           DecisionReason = "prompt-owned"
+	WhyPromptOwnerUnreadable DecisionReason = "prompt-owner-unreadable"
+	WhyModeUnreadable        DecisionReason = "mode-unreadable"
+	WhyHoldUnreadable        DecisionReason = "hold-unreadable"
+	WhyAttemptsUnreadable    DecisionReason = "attempts-unreadable"
+	WhyActivityUnreadable    DecisionReason = "activity-unreadable"
+	WhyAgeUnknown            DecisionReason = "age-unknown"
+	WhyInteractive           DecisionReason = "interactive"
+	WhyHeld                  DecisionReason = "held"
+	WhyAttemptsUsed          DecisionReason = "attempts-used"
+	WhyDailyLimit            DecisionReason = "daily-limit"
+	WhyHostLimit             DecisionReason = "host-limit"
+	WhyPersonActive          DecisionReason = "person-active"
+	WhyTooSoon               DecisionReason = "too-soon"
+	WhyNobodyThere           DecisionReason = "nobody-there"
 )
 
 // The reason words a decision line carries from outside the table: an act
@@ -137,6 +139,36 @@ type SessionFacts struct {
 	LastPersonActivity Fact[time.Time]
 }
 
+// PromptOwner says whether something other than a person in the session owns
+// a session's dialogs: a PermissionRequest hook among the plugin
+// directories the session was dispatched with, which holds each request open
+// until someone answers it elsewhere. The zero value is no owner.
+type PromptOwner int
+
+const (
+	// PromptOwnerNone is a session whose recorded plugin directories install
+	// no PermissionRequest hook.
+	PromptOwnerNone PromptOwner = iota
+	// PromptOwnerOther is a session whose recorded plugin directories install
+	// a PermissionRequest hook.
+	PromptOwnerOther
+	// PromptOwnerUnreadable is a session whose launch record or plugin
+	// directories couldn't be read, so whether a hook owns its prompts is
+	// unknown.
+	PromptOwnerUnreadable
+)
+
+// promptOwnerWould is the would-have action a decision line carries for a
+// reason word about the prompt's owner: leave-alone for both, since a prompt
+// with another owner, or one whose owner can't be read, is never acted on.
+// Every other reason carries none, so lines from before stay as they were.
+func promptOwnerWould(reason DecisionReason) Would {
+	if reason == WhyPromptOwned || reason == WhyPromptOwnerUnreadable {
+		return WouldLeaveAlone
+	}
+	return ""
+}
+
 // DecideInput is everything a decision reads. FirstSeen, Attempts, Wakes and
 // InFlight come from the session's kept state: when the observer first
 // classed the session as standing on this dialog, its attempt count, the
@@ -146,9 +178,12 @@ type SessionFacts struct {
 // HostOK false means that couldn't be read. QuestionPending says a question
 // tool is among the calls pending with a permission prompt. Now is the pass's
 // clock. CanAct is true only on a host that is armed and has an acting
-// function.
+// function. PromptOwner is who owns the session's dialogs: a PermissionRequest
+// hook with matcher `*` gets question and plan dialogs too, so every dialog
+// class reads it.
 type DecideInput struct {
 	Class           Class
+	PromptOwner     PromptOwner
 	Facts           SessionFacts
 	StateOK         bool
 	FirstSeen       time.Time
@@ -163,8 +198,15 @@ type DecideInput struct {
 }
 
 // Decide runs the decision table in its order and returns the first row that
-// applies.
+// applies. A dialog another owner holds is checked first, before any fact is
+// read: it is never the observer's to move, whatever else holds.
 func Decide(in DecideInput) (Decision, DecisionReason) {
+	switch in.PromptOwner {
+	case PromptOwnerOther:
+		return DecisionLeave, WhyPromptOwned
+	case PromptOwnerUnreadable:
+		return DecisionCantTell, WhyPromptOwnerUnreadable
+	}
 	switch {
 	case !in.Facts.Mode.OK:
 		return DecisionCantTell, WhyModeUnreadable
@@ -255,6 +297,8 @@ type decisionReasonRow struct {
 // (RenderDecisionReasonMarkdown), and TestDecisionTablesNameEveryConstant
 // fails when a DecisionReason constant is missing here.
 var decisionReasons = []decisionReasonRow{
+	{WhyPromptOwned, DecisionLeave, "the session stands on a permission prompt or question dialog, and a plugin directory it was dispatched with (`niwa dispatch --environment` `plugin_dirs`) installs a PermissionRequest hook, which owns the dialog and may be holding it open for a person elsewhere; the line carries `would: leave-alone`, and the observer never stops the session for it"},
+	{WhyPromptOwnerUnreadable, DecisionCantTell, "the session stands on a permission prompt or question dialog, and its launch record or a plugin directory it was dispatched with couldn't be read, so whether a PermissionRequest hook owns the dialog is unknown; the line carries `would: leave-alone`, and the session is left as it is"},
 	{WhyModeUnreadable, DecisionCantTell, "the session's mode couldn't be read"},
 	{WhyHoldUnreadable, DecisionCantTell, "whether the session holds a wait record couldn't be read"},
 	{WhyAttemptsUnreadable, DecisionCantTell, "the session's kept state (its dialog, first-seen time, attempt count and wakes) or the host's act history couldn't be read; the file is left as it is"},

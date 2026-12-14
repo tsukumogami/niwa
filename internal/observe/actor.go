@@ -327,6 +327,9 @@ func (w *Watcher) finishPending(m Marker, class Class, st *UnstickState, host **
 		return []DecisionLine{line}, false
 	}
 	in := w.decideInput(m, dialog, false, w.hostFor(host), canAct, now)
+	// The stop already happened, so the prompt it was for is gone: a wake
+	// left unsent would leave the session stopped with nobody to wake it.
+	in.PromptOwner = PromptOwnerNone
 	in.StateOK = true
 	in.FirstSeen = pw.StoppedAt.Add(-DialogWait)
 	in.Attempts, in.Wakes = st.Attempts, st.Wakes
@@ -406,6 +409,7 @@ func (w *Watcher) settleAct(o actOutcome, now time.Time) (line DecisionLine, led
 	case res.Reason != "":
 		line.Reason = DecisionReason(res.Reason)
 		line.Decision = refusalDecision(line.Reason)
+		line.Would = promptOwnerWould(line.Reason)
 	case res.State == OutcomeHeldForPerson:
 		line.Decision, line.Reason = DecisionLeave, WhyHeld
 	default:
