@@ -20,8 +20,9 @@ import (
 )
 
 // The gate's seams. Production uses a 1.5 s watchdog, a 1 MiB payload cap,
-// the stores' own readers and ~/.niwa/gate.log; tests stall a read, swap the
-// reader to see whether binding happened, or point the log at a fixture.
+// the stores' own readers and ~/.niwa/gate.log; tests stall a read or swap the
+// reader to see whether binding happened. The log path is kept as a seam
+// beside them, though today's tests reach the log through HOME instead.
 var (
 	gateWatchdog    = 1500 * time.Millisecond
 	gatePayloadCap  = int64(1 << 20)
