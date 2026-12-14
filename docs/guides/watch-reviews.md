@@ -402,7 +402,8 @@ Dismissing one frees its place on the next pass.
 | a positive number | that number |
 | negative | refused: the pass stops with an error |
 
-A single pass also stages at most 3 fresh reviews, whatever the cap. So a
+A single pass also stages at most 3 fresh sessions, reviews and document
+sessions together, whatever the cap. So a
 pass stages the smaller of 3 and the cap minus the live sessions. Eligible
 PRs over that number stay unrecorded and are picked up oldest first on a
 later pass:
@@ -542,7 +543,11 @@ It judges a path with `..` both as the kernel walks it and as a plain text
 clean reads it, and refuses when either is denied; the filesystem guard
 judges Write and Edit paths the same way, expands a leading `~` as the
 tools do, and judges a relative path against both the instance root and the
-session's working directory, refusing when either is denied. The read guard refuses a path, a search root or the fixed leading part of a Glob
+session's working directory. For Write and Edit, the stricter of the
+verdicts wins: a hard deny on any of them refuses, and otherwise a landing
+outside the instance on any of them gets the outside-write handling. Both
+guards compare the instance and store paths without regard to case. The
+read guard refuses a path, a search root or the fixed leading part of a Glob
 pattern that is one of those paths, lies inside one, or holds one, so a Grep
 of your home directory or of `~/.niwa`, or a Glob for `~/**`, is refused too.
 Reads elsewhere, the instance and this handle's own `live/` included, go on.

@@ -117,6 +117,9 @@ func GuardFSDecisionStore(stdin io.Reader, stdout, stderr io.Writer, rootOverrid
 		} else {
 			// Each base the target may resolve from is judged; a denied koto
 			// file on any wins, then the stricter verdict, as in classifyWrite.
+			// classifyWrite's verdict here is always writeOutside, which this
+			// replaces (live/ is outside the instance but allowed), so the
+			// loop starts from writeInside.
 			class = writeInside
 			for _, abs := range targets {
 				c := classifyStoreWrite(abs, storeLive)
@@ -380,10 +383,16 @@ func classifyCleanWrite(target, root string) writeClass {
 	if !ok {
 		return writeUnresolvable
 	}
-	// The path as written, against both spellings of the root.
-	for _, r := range []string{root, rootReal} {
-		if withinDir(target, r) && isInstanceSettingsPath(target, r) {
-			return writeInstanceSettings
+	// The instance's settings, as written and resolved, against both spellings
+	// of the root, without regard to case: on a case-insensitive volume
+	// (the macOS default) /users/x/INST/.claude/settings.json is the same
+	// file, and EvalSymlinks keeps the case it was given. The fold only ever
+	// moves a verdict to the stricter side.
+	for _, p := range []string{target, targetReal} {
+		for _, r := range []string{root, rootReal} {
+			if withinFold(p, r) && isInstanceSettingsPath(strings.ToLower(p), strings.ToLower(r)) {
+				return writeInstanceSettings
+			}
 		}
 	}
 	if !withinDir(targetReal, rootReal) {

@@ -122,6 +122,29 @@ func TestGuardFSDecision_SymlinkEscape(t *testing.T) {
 	}
 }
 
+// TestGuardFSDecision_SettingsCaseVariantRoot covers a case-insensitive
+// volume: the root spelled in another case still names the instance, so its
+// .claude/ is a hard deny in both postures, never the outside ask.
+func TestGuardFSDecision_SettingsCaseVariantRoot(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "inst")
+	if err := os.MkdirAll(filepath.Join(root, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{
+		filepath.Join(parent, "INST", ".claude", "settings.json"),
+		filepath.Join(parent, "Inst", ".MCP.json"),
+	} {
+		b, _ := json.Marshal(map[string]any{"tool_name": "Write", "tool_input": map[string]any{"file_path": p}})
+		if got := decide(t, root, string(b)); got != 2 {
+			t.Errorf("a Write to %s = %d; want 2", p, got)
+		}
+		if got, out := decideAsk(t, root, string(b)); got != 2 || out != "" {
+			t.Errorf("ask posture: a Write to %s = %d with %q; want a hard deny", p, got, out)
+		}
+	}
+}
+
 // TestGuardFSDecision_RelativeToPayloadCwd covers a relative target when the
 // session's working directory has moved below the instance root (a Bash cd):
 // the tool resolves it against that directory, so with cwd at <root>/.claude
