@@ -166,6 +166,44 @@ func TestBindErrorsClaimNoState(t *testing.T) {
 	}
 }
 
+// TestBindDispatchedPointsSkipsNotDispatched: BindDispatchedPoints answers
+// no point for a not-dispatched session, so a policy that can't load doesn't
+// fail it, through every not-dispatched route; a dispatched session still
+// gets its points, and a bound one still fails on that policy.
+func TestBindDispatchedPointsSkipsNotDispatched(t *testing.T) {
+	points := []string{"merge-pr"}
+	noPolicy := errors.New("no policy")
+	for _, tc := range []struct {
+		name string
+		r    *fakeBindReader
+	}{
+		{"no mapping", &fakeBindReader{policyErr: noPolicy}},
+		{"hook mapping", &fakeBindReader{mapping: &BindMapping{NamesInstance: true, DispatchID: bindDispatchA}, policyErr: noPolicy}},
+		{"other instance", &fakeBindReader{mapping: &BindMapping{FromDispatch: true, DispatchID: bindDispatchA}, policyErr: noPolicy}},
+	} {
+		doc, err := BindDispatchedPoints(bindSessionA, bindInst, points, tc.r)
+		if err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+			continue
+		}
+		if doc.State != StateNotDispatched || len(doc.Points) != 0 || doc.Session == nil {
+			t.Errorf("%s: doc = %+v, want not-dispatched with no points", tc.name, doc)
+		}
+		if _, err := Bind(bindSessionA, bindInst, points, tc.r); err == nil {
+			t.Errorf("%s: Bind answered a point with no policy", tc.name)
+		}
+	}
+	r := &fakeBindReader{mapping: &BindMapping{FromDispatch: true, NamesInstance: true, DispatchID: bindDispatchA}}
+	doc, err := BindDispatchedPoints(bindSessionA, bindInst, points, r)
+	if err != nil || doc.State != StateRecordUnusable || len(doc.Points) != 1 {
+		t.Errorf("record missing: doc = %+v err %v, want record-unusable with its point", doc, err)
+	}
+	r = &fakeBindReader{mapping: &BindMapping{FromDispatch: true, NamesInstance: true, DispatchID: bindDispatchA}, record: bindRecord(bindDispatchA), policyErr: noPolicy}
+	if _, err := BindDispatchedPoints(bindSessionA, bindInst, points, r); err == nil {
+		t.Error("bound with no policy answered")
+	}
+}
+
 func TestBindNotDispatchedPointsNarrowToTheRecord(t *testing.T) {
 	r := &fakeBindReader{recordErr: errors.New("bad")}
 	doc, err := Bind(bindSessionA, bindInst, []string{"merge-pr"}, r)

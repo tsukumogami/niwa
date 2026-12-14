@@ -111,8 +111,9 @@ operation kinds. A dispatched session's ask is turned to deny unless the
 payload's permission mode, and the one recorded at launch, prompt.
 
 When niwa can't decide (a payload it can't read, a [gate] policy that can't
-load for a call that could be gated, a stall past 1.5 s, or an internal
-error) it prints verdict deny with "failure" set, for every session.
+load for a call that could be gated, a binding the call needed that failed,
+a stall past 1.5 s, or an internal error) it prints verdict deny with
+"failure" set, for every session.
 
 Ask and deny verdicts are appended to ~/.niwa/gate.log.
 
@@ -345,6 +346,11 @@ func gateHook(dir string, stdin io.Reader) (gate.HookDoc, gate.LogEntry) {
 		return doc, entry
 	}
 	v := gate.Decide(r.in, g.policy, g.bind, gate.PayloadMode(p.PermissionMode))
+	if v.Failure != "" {
+		doc := gate.FailureDoc(v.Failure)
+		entry.Verdict, entry.Reason, entry.Failure, entry.Operations = doc.Verdict, doc.Reason, v.Failure, v.Operations
+		return doc, entry
+	}
 	entry.Verdict, entry.Rule, entry.Reason, entry.Operations = v.Verdict, v.Rule, v.Reason, v.Operations
 	return gate.NewHookDoc(v), entry
 }
@@ -365,6 +371,9 @@ func gateExplain(sessionID, dir string, commands []string, tool string, input ma
 			entry.Failure = r.failure
 		} else {
 			v = gate.Decide(r.in, g.policy, g.bind, gate.ModeUnknown)
+			if v.Failure != "" {
+				entry.Failure = v.Failure
+			}
 		}
 		doc.Add(command, tool, r.in.Operations, v)
 		for _, k := range v.Operations {
@@ -483,10 +492,17 @@ func (g *gateContext) instanceName() string {
 var errGateSession = errors.New("gate: invalid session id")
 
 // bind binds the session at most once per call. A session id that isn't
-// valid, or a lookup that fails, is an error, which Decide turns into deny
-// for everything that needed the binding. A directory in no instance has no
-// dispatch to bind to, so the session is not-dispatched there, and the
-// marker still turns that into record-unusable.
+// valid, or a lookup that fails, is an error, which Decide turns into the
+// failure verdict (failure bind) for a call that needed the binding. A
+// directory in no instance has no dispatch to bind to, so the session is
+// not-dispatched there, and the marker still turns that into
+// record-unusable.
+//
+// The gate reads points only from a bound answer, so a session with no
+// dispatch marker is bound without points for a not-dispatched answer: an
+// [authority] table that can't load doesn't fail a session the gate judges
+// by the undispatched verdicts. A session carrying a marker is asked them
+// there too, so that table fails it, as it fails a bound session.
 func (g *gateContext) bind() (gate.Binding, error) {
 	if g.bound {
 		return g.binding, g.bindErr
@@ -499,7 +515,11 @@ func (g *gateContext) bind() (gate.Binding, error) {
 	var doc authority.CheckDoc
 	if g.inInst {
 		inst := authority.Instance{WorkspaceRoot: g.found.WorkspaceRoot, Path: g.found.Instance}
-		d, err := authority.Bind(g.sessionID, inst, gatePoints, gateBindReader(g.auth))
+		bindFn := authority.BindDispatchedPoints
+		if g.marker {
+			bindFn = authority.Bind
+		}
+		d, err := bindFn(g.sessionID, inst, gatePoints, gateBindReader(g.auth))
 		if err != nil {
 			g.bindErr = err
 			return g.binding, g.bindErr

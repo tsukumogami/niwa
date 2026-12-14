@@ -21,6 +21,10 @@ const (
 	// FailureInternal is an error the decision returned, such as a
 	// verdict that couldn't be encoded: not a panic, so it's named apart.
 	FailureInternal = "internal"
+	// FailureBind is a binding the decision needed that failed: a session
+	// id that isn't one, a mapping that can't be read, or an authority
+	// policy that can't be loaded for a session tied to a dispatch.
+	FailureBind = "bind"
 )
 
 // HookDoc is the niwa.gate/v1 document niwa gate hook prints: one line, the
@@ -45,7 +49,7 @@ func NewHookDoc(v Verdict) HookDoc {
 // widens; an undispatched session loses an allow only while niwa fails.
 func FailureDoc(failure string) HookDoc {
 	switch failure {
-	case FailureTimeout, FailurePanic, FailureInternal, FailurePolicy, FailurePayload:
+	case FailureTimeout, FailurePanic, FailureInternal, FailurePolicy, FailurePayload, FailureBind:
 	default:
 		failure = FailurePanic
 	}

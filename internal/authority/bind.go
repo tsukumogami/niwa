@@ -115,7 +115,22 @@ func (e *MappingUnreadableError) Unwrap() error { return e.Err }
 // caller that gates on the answer must treat an error as a session it can't
 // place, never as not-dispatched.
 func Bind(sessionID string, inst Instance, points []string, r BindReader) (CheckDoc, error) {
-	doc, err := bindSession(sessionID, inst, points, r)
+	return bind(sessionID, inst, points, points, r)
+}
+
+// BindDispatchedPoints is Bind with points answered only for a session tied
+// to a dispatch (bound or record-unusable): a not-dispatched answer carries
+// no points, so it reads nothing more and never fails on an authority policy
+// that can't be loaded. It is for a caller that reads no point of a
+// not-dispatched answer, as the gate doesn't.
+func BindDispatchedPoints(sessionID string, inst Instance, points []string, r BindReader) (CheckDoc, error) {
+	return bind(sessionID, inst, points, nil, r)
+}
+
+// bind answers points for a dispatched session and ndPoints for a
+// not-dispatched one.
+func bind(sessionID string, inst Instance, points, ndPoints []string, r BindReader) (CheckDoc, error) {
+	doc, err := bindSession(sessionID, inst, points, ndPoints, r)
 	if err != nil {
 		return CheckDoc{}, err
 	}
@@ -125,22 +140,22 @@ func Bind(sessionID string, inst Instance, points []string, r BindReader) (Check
 
 // bindSession answers through the session's own mapping when it has one,
 // else through the evidence bindBeforeMapping reads.
-func bindSession(sessionID string, inst Instance, points []string, r BindReader) (CheckDoc, error) {
+func bindSession(sessionID string, inst Instance, points, ndPoints []string, r BindReader) (CheckDoc, error) {
 	m, found, err := r.SessionMapping(inst.WorkspaceRoot, sessionID, inst.Path)
 	if err != nil {
 		return CheckDoc{}, &MappingUnreadableError{SessionID: sessionID, Err: err}
 	}
 	if !found {
-		return bindBeforeMapping(sessionID, inst, points, r)
+		return bindBeforeMapping(sessionID, inst, points, ndPoints, r)
 	}
 	// Origin first: a mapping dispatch didn't write is no binding wherever it
 	// points, so its reason is hook-mapping even when it names another
 	// instance too.
 	if !m.FromDispatch {
-		return bindNotDispatched(ReasonHookMapping, inst, points, r)
+		return bindNotDispatched(ReasonHookMapping, inst, ndPoints, r)
 	}
 	if !m.NamesInstance {
-		return bindNotDispatched(ReasonOtherInstance, inst, points, r)
+		return bindNotDispatched(ReasonOtherInstance, inst, ndPoints, r)
 	}
 	return bindToRecord(BindingMapping, m.DispatchID, inst, points, r)
 }
@@ -160,7 +175,7 @@ func bindSession(sessionID string, inst Instance, points []string, r BindReader)
 //
 // Any of these ties the session to a dispatch, so the record decides the
 // rest as it does for a mapping. Anything else is not-dispatched.
-func bindBeforeMapping(sessionID string, inst Instance, points []string, r BindReader) (CheckDoc, error) {
+func bindBeforeMapping(sessionID string, inst Instance, points, ndPoints []string, r BindReader) (CheckDoc, error) {
 	rec, present, recErr := r.Record(inst.Path)
 	recordUsable := recErr == nil && present
 	pending, capturePending := r.CapturePending(inst.Path)
@@ -197,7 +212,7 @@ func bindBeforeMapping(sessionID string, inst Instance, points []string, r BindR
 	if dispatchID, ok := r.ResumedDispatch(sessionID, inst); ok {
 		return bindToRecord(BindingResumed, dispatchID, inst, points, r)
 	}
-	return bindNotDispatched(ReasonNoMapping, inst, points, r)
+	return bindNotDispatched(ReasonNoMapping, inst, ndPoints, r)
 }
 
 // boundByRecords reports whether the agent's session records bind sessionID

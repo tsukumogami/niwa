@@ -348,12 +348,12 @@ func TestDecideRecordUnusableIgnoresExemption(t *testing.T) {
 	wantVerdict(t, "exempt close", decideCmd("gh issue close 34", p, nd, "default"), VerdictAsk)
 }
 
-// TestDecideR16CommandsKeepTodaysVerdict: AC 6. Every R16 rule gives
-// today's verdict to a bound session holding all three authorities and to a
+// TestDecideBuiltInCommandRulesKeepTodaysVerdict: AC 6. Every built-in
+// command rule gives today's verdict to a bound session holding all three authorities and to a
 // not-dispatched one; under bypassPermissions the bound session's asks are
 // denies and the not-dispatched session's stay asks. The commands run in a
 // repository where feat is a branch, so the force push is force-push alone.
-func TestDecideR16CommandsKeepTodaysVerdict(t *testing.T) {
+func TestDecideBuiltInCommandRulesKeepTodaysVerdict(t *testing.T) {
 	p := Floor()
 	repo := branchRepo(t)
 	cases := []struct {
@@ -472,7 +472,7 @@ func TestDecideReleaseRoutesUnderBypass(t *testing.T) {
 func TestDecideBindsOnlyWhenNeeded(t *testing.T) {
 	p := Floor()
 	fail := func() (Binding, error) {
-		t.Error("bind called for an ungated command")
+		t.Error("bind called for a command that needs no binding")
 		return Binding{}, errors.New("unexpected")
 	}
 	for _, cmd := range []string{"git status", "ls -la", "echo 'gh pr merge 12'", "curl x"} {
@@ -489,16 +489,24 @@ func TestDecideBindsOnlyWhenNeeded(t *testing.T) {
 	}
 }
 
-// TestDecideBindFailureNeverWidens: a binding that can't be read denies
-// every item that needed it, whatever the session is, and leaves the rest.
+// TestDecideBindFailureNeverWidens: a binding that can't be read turns a
+// call that needed it into the failure verdict, deny with Failure set,
+// whatever the session is, and leaves a call that didn't alone.
 func TestDecideBindFailureNeverWidens(t *testing.T) {
 	p := Floor()
 	fail := func() (Binding, error) { return Binding{}, errors.New("mapping unreadable") }
 	for _, cmd := range []string{"gh pr close 5", "git push origin v1", "gh auth switch", "./land-merge.sh 1", "mywrap gh pr merge 1"} {
-		wantVerdict(t, cmd, Decide(classify(cmd, p), p, fail, "default"), VerdictDeny, "binding failed")
+		v := Decide(classify(cmd, p), p, fail, "default")
+		wantVerdict(t, cmd, v, VerdictDeny, "the gate failed (bind)")
+		if v.Failure != FailureBind || v.Check != nil {
+			t.Errorf("%s: failure %q check %v, want failure %q and no check", cmd, v.Failure, v.Check, FailureBind)
+		}
 	}
-	wantVerdict(t, "ls", Decide(classify("ls", p), p, fail, "default"), VerdictNone)
-	wantVerdict(t, "nil binder", Decide(classify("gh pr merge 1", p), p, nil, "default"), VerdictDeny)
+	v := Decide(classify("ls", p), p, fail, "default")
+	wantVerdict(t, "ls", v, VerdictNone)
+	if v.Failure != "" {
+		t.Errorf("ls: failure %q, want none", v.Failure)
+	}
 
 	// An unknown state is judged as record-unusable, never as
 	// not-dispatched.

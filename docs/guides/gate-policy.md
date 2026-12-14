@@ -206,7 +206,7 @@ niwa binds the session to its dispatch only when an operation needs it.
 | `verdict` | `none`, `ask` or `deny` |
 | `reason` | Built only from niwa's own vocabularies (operation and authority names, the matched entry), never from the command's text; at most 300 bytes |
 | `operations` | The operation kinds found, sorted |
-| `failure` | Present only on a failure document: `timeout`, `panic`, `internal`, `policy` or `payload` |
+| `failure` | Present only on a failure document: `timeout`, `panic`, `internal`, `policy`, `payload` or `bind` |
 
 `none` adds no restriction: Claude Code's own permissions decide. The hook
 script should never answer allow for it; printing nothing leaves Claude Code
@@ -277,8 +277,16 @@ or when it carries a dispatch marker: `NIWA_DISPATCH_MODE` in the hook's
 environment, or `.niwa/authority.json` in the instance. A `not-dispatched`
 answer for a session carrying a marker is judged as `record-unusable`, so a
 dispatched session whose mapping is gone never falls to the undispatched
-defaults. When the binding can't be read at all, every operation that needed
-it is denied.
+defaults. When the binding can't be read at all, a call that needed it gets
+the failure document with `failure` set to `bind` (see
+[When niwa can't decide](#when-niwa-cant-decide)), never a plain deny.
+
+The gate reads `check`'s points only from a `bound` answer. A session with
+no dispatch marker is bound without them when it isn't dispatched, so an
+`[authority]` table that can't load leaves it at the undispatched verdicts:
+`gh pr close 1` in such a workspace gets what it gets with no table at all.
+A session carrying a marker is still asked them, so the same table fails its
+binding, as it fails a bound session's grant.
 
 A command's verdict is the most restrictive of its operations' and its
 command rules' verdicts, deny over ask over none, and its `rule` and
@@ -345,6 +353,7 @@ why:
 | `internal` | The decision returned an error, such as a verdict it couldn't encode |
 | `policy` | The `[gate]` policy can't load and the call could be gated |
 | `payload` | The payload is over 1 MiB, isn't a JSON object, has no `tool_name`, or its `tool_input` isn't an object |
+| `bind` | The call needed the session's binding and it failed: a `session_id` that isn't a session id, a session mapping that exists but can't be read, or an `[authority]` table that can't load for a session that is bound or carries a dispatch marker |
 
 ```json
 {"schema":"niwa.gate/v1","verdict":"deny","reason":"the gate failed (timeout)","operations":[],"failure":"timeout"}
@@ -354,7 +363,9 @@ A policy that can't load fails only the calls that could be gated: a command
 whose word a recogniser, a command rule or a script entry could match (`gh`,
 `git`, a network tool, `niwa`, a script, a shell, an interpreter, `eval`), or
 that holds an unresolved operation, any `mcp__` call, and any write to a
-protected path. Everything else gets `none`.
+protected path. Everything else gets `none`. A binding that fails likewise
+fails only the calls that needed it; a call that needed no binding keeps its
+verdict.
 
 Denying every session never widens anything. What the hook script does with a
 failure for a session niwa didn't dispatch is its own choice: dot-niwa's shim

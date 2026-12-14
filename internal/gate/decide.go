@@ -205,8 +205,13 @@ type Verdict struct {
 	// Items holds each operation's and each matched rule's verdict, in
 	// input order, for explain.
 	Items []ItemVerdict
-	// Check is the check answer used, nil when the binding wasn't needed.
+	// Check is the check answer used, nil when the binding wasn't needed
+	// or failed.
 	Check *authority.CheckDoc
+	// Failure is FailureBind when the binding the decision needed failed,
+	// "" otherwise. The verdict is then FailureDoc's, deny for every
+	// session, and a hook prints the failure document.
+	Failure string
 }
 
 // ItemVerdict is one operation's or one command rule's verdict.
@@ -236,8 +241,10 @@ type item struct {
 // rules, the exemption and the ask rule to one call. bind is called at most
 // once, and only when an operation maps to an authority, a script runs, an
 // operation or a rule match is unresolved, or the verdict before the ask
-// rule is ask. When bind fails, every item that needed it is denied: a
-// session the gate can't place never gets more than a dispatched one would.
+// rule is ask. When bind fails the call gets the failure verdict: deny with
+// Failure set to FailureBind, the document a hook's shim reads as niwa
+// failing, so a dispatched session is denied and any other falls back to
+// the shim's own verdict. It is never more than a dispatched session gets.
 func Decide(in Input, p Policy, bind func() (Binding, error), mode Mode) Verdict {
 	var items []*item
 	for i := range in.Operations {
@@ -258,23 +265,11 @@ func Decide(in Input, p Policy, bind func() (Binding, error), mode Mode) Verdict
 		return finish(out, items)
 	}
 
-	var b Binding
-	var err error
-	if bind == nil {
-		err = errNoBinder
-	} else {
-		b, err = bind()
-	}
+	b, err := bind()
 	if err != nil {
-		for _, it := range items {
-			if it.decide != nil || it.sev == sevAsk {
-				it.sev, it.why = sevDeny, reasonBindFailed
-				if it.rule == "" {
-					it.rule = RuleUnresolved
-				}
-			}
-		}
-		return finish(out, items)
+		f := FailureDoc(FailureBind)
+		out.Verdict, out.Reason, out.Failure = f.Verdict, f.Reason, f.Failure
+		return out
 	}
 	check := b.Check
 	out.Check = &check
@@ -308,12 +303,6 @@ func Decide(in Input, p Policy, bind func() (Binding, error), mode Mode) Verdict
 	}
 	return out
 }
-
-type bindError string
-
-func (e bindError) Error() string { return string(e) }
-
-const errNoBinder = bindError("gate: no binder")
 
 // finish fills the verdict from the items: the most restrictive wins, and
 // the first item that reached it gives the rule and reason.
@@ -428,10 +417,11 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 					top, why = sv, r
 				}
 			}
+			got := rule
 			if fromMarker {
-				rule = RuleMarker
+				got = RuleMarker
 			}
-			return top, rule, why
+			return top, got, why
 		}
 	case op.Kind == shellops.GateWrite:
 		it.sev, it.rule, it.why = sevDeny, RuleGateWrite, reasonGateWrite

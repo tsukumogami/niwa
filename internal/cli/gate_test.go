@@ -397,63 +397,67 @@ func TestGateHookWatchdogPrintsFailureVerdict(t *testing.T) {
 const panicValue = "PANIC-VALUE-7f3c"
 
 // panickyReader panics on its first read.
-type panickyReader struct{ failingReader }
+type panickyReader struct{ emptyCountingReader }
 
 func (panickyReader) SessionMapping(string, string, string) (authority.BindMapping, bool, error) {
 	panic(panicValue)
 }
 
-// failingReader is a BindReader every read of which reports itself through
-// calls and returns nothing.
-type failingReader struct{ calls *atomic.Int32 }
+// emptyCountingReader is a BindReader that finds nothing: every read counts
+// itself through calls and returns no mapping, record or lineage, and no
+// error.
+type emptyCountingReader struct{ calls *atomic.Int32 }
 
-func (r failingReader) hit() {
+func (r emptyCountingReader) hit() {
 	if r.calls != nil {
 		r.calls.Add(1)
 	}
 }
-func (r failingReader) SessionMapping(string, string, string) (authority.BindMapping, bool, error) {
+func (r emptyCountingReader) SessionMapping(string, string, string) (authority.BindMapping, bool, error) {
 	r.hit()
 	return authority.BindMapping{}, false, nil
 }
-func (r failingReader) Record(string) (authority.Record, bool, error) {
+func (r emptyCountingReader) Record(string) (authority.Record, bool, error) {
 	r.hit()
 	return authority.Record{}, false, nil
 }
-func (r failingReader) CapturePending(string) (authority.BindPending, bool) {
+func (r emptyCountingReader) CapturePending(string) (authority.BindPending, bool) {
 	r.hit()
 	return authority.BindPending{}, false
 }
-func (r failingReader) Lineage(string, string) (authority.BindLineage, bool) {
+func (r emptyCountingReader) Lineage(string, string) (authority.BindLineage, bool) {
 	r.hit()
 	return authority.BindLineage{}, false
 }
-func (r failingReader) ScanLineage(string, func(authority.BindLineage) bool) (string, bool) {
+func (r emptyCountingReader) ScanLineage(string, func(authority.BindLineage) bool) (string, bool) {
 	r.hit()
 	return "", false
 }
-func (r failingReader) CaptureRunning(authority.BindPending) bool { r.hit(); return false }
-func (r failingReader) RecordsMatch(string, authority.Instance, authority.BindPending) bool {
+func (r emptyCountingReader) CaptureRunning(authority.BindPending) bool { r.hit(); return false }
+func (r emptyCountingReader) RecordsMatch(string, authority.Instance, authority.BindPending) bool {
 	r.hit()
 	return false
 }
-func (r failingReader) ResumedDispatch(string, authority.Instance) (string, bool) {
+func (r emptyCountingReader) ResumedDispatch(string, authority.Instance) (string, bool) {
 	r.hit()
 	return "", false
 }
-func (r failingReader) NoRecordLevel(string) (authority.Level, authority.Layer, error) {
+func (r emptyCountingReader) NoRecordLevel(string) (authority.Level, authority.Layer, error) {
 	r.hit()
 	return authority.Strict, authority.LayerBuiltIn, nil
 }
-func (r failingReader) Grant(string, authority.Record) ([]authority.GrantEntry, error) {
+func (r emptyCountingReader) Grant(string, authority.Record) ([]authority.GrantEntry, error) {
 	r.hit()
 	return nil, nil
 }
-func (r failingReader) LaunchPermission(string, string) authority.LaunchPermission {
+func (r emptyCountingReader) LaunchPermission(string, string) authority.LaunchPermission {
 	r.hit()
 	return authority.LaunchPermission{}
 }
-func (r failingReader) Parent(string, authority.Record) *authority.CheckParent { r.hit(); return nil }
+func (r emptyCountingReader) Parent(string, authority.Record) *authority.CheckParent {
+	r.hit()
+	return nil
+}
 
 // gateWaitLoop is a wait loop a dispatched worker ran to wait on its own
 // koto session. The text-matching hook that came before this gate refused
@@ -481,7 +485,7 @@ func TestGateHookNoBindForUngated(t *testing.T) {
 	_, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR)
 	var calls atomic.Int32
 	prev := gateBindReader
-	gateBindReader = func(*loadedAuthorityPolicy) authority.BindReader { return failingReader{calls: &calls} }
+	gateBindReader = func(*loadedAuthorityPolicy) authority.BindReader { return emptyCountingReader{calls: &calls} }
 	t.Cleanup(func() { gateBindReader = prev })
 	for _, c := range []string{"git status", "ls -la", "echo hi | wc -l", "git log --oneline -3"} {
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
@@ -528,6 +532,64 @@ func TestGateHookPolicyUnloadable(t *testing.T) {
 		if doc.Verdict != gate.VerdictNone {
 			t.Errorf("repo Write: doc = %+v, want none", doc)
 		}
+	}
+}
+
+// gateAuthorityUnloadable is an [authority] table that won't load, in a
+// workspace whose [gate] table (none: the floor) loads.
+const gateAuthorityUnloadable = "\n[authority]\nlevel = \"lenient\"\n"
+
+// gateUndispatchedAllowed are calls the floor lets a session niwa didn't
+// dispatch run: a close, a tag push and a gated script.
+var gateUndispatchedAllowed = []string{"gh pr close 1", "git push --tags", "bash merge-exec.sh"}
+
+// TestGateHookAuthorityUnloadableUnmarked pins that an [authority] table
+// that won't load leaves a session with no dispatch marker at the verdicts
+// it gets with no dispatch: the gate never reads the points such a session
+// would be asked, so it doesn't need the policy they come from.
+func TestGateHookAuthorityUnloadableUnmarked(t *testing.T) {
+	gateTestEnv(t)
+	w := newShowWorkspace(t, gateAuthorityUnloadable)
+	inst := w.instance(t, "ws-1")
+	for _, c := range gateUndispatchedAllowed {
+		doc := bash(t, inst, showSessionB, c, "default")
+		if doc.Verdict != gate.VerdictNone || doc.Failure != "" {
+			t.Errorf("%s: doc = %+v, want none", c, doc)
+		}
+	}
+}
+
+// TestGateHookAuthorityUnloadableMarked pins that a session carrying a
+// dispatch marker, in a workspace whose [authority] table won't load, gets
+// the failure document: deny, with failure set, so a shim that falls back
+// for an undispatched session still denies this one.
+func TestGateHookAuthorityUnloadableMarked(t *testing.T) {
+	gateTestEnv(t)
+	w := newShowWorkspace(t, gateAuthorityUnloadable)
+	inst := w.instance(t, "ws-1")
+	t.Setenv("NIWA_DISPATCH_MODE", "auto")
+	for _, c := range gateUndispatchedAllowed {
+		doc := bash(t, inst, showSessionB, c, "default")
+		if doc.Verdict != gate.VerdictDeny || doc.Failure == "" {
+			t.Errorf("%s: doc = %+v, want deny with failure set", c, doc)
+		}
+	}
+}
+
+// TestGateHookBindFailurePrintsFailureDoc pins that a binding that fails (here
+// a session id that isn't one) prints the failure document for a call that
+// needed it, never a plain deny, and leaves a call that didn't at none.
+func TestGateHookBindFailurePrintsFailureDoc(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR)
+	for _, c := range []string{"gh pr close 1", "gh pr merge 12", "gh auth switch"} {
+		doc := bash(t, inst, "not-a-session", c, "default")
+		if doc.Verdict != gate.VerdictDeny || doc.Failure == "" {
+			t.Errorf("%s: doc = %+v, want deny with failure set", c, doc)
+		}
+	}
+	if doc := bash(t, inst, "not-a-session", "ls", "default"); doc.Verdict != gate.VerdictNone || doc.Failure != "" {
+		t.Errorf("ls: doc = %+v, want none", doc)
 	}
 }
 
