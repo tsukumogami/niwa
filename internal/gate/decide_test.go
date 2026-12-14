@@ -137,6 +137,32 @@ func TestDecideScriptUnderTwoAuthoritiesNeedsBoth(t *testing.T) {
 	wantVerdict(t, "holding both", decideCmd(cmd, p, both, "bypassPermissions"), VerdictNone)
 }
 
+// TestDecideStrictestAcrossLayers: a command's verdict is the strictest of
+// its operations and every rule it matches, whichever layer declared each:
+// deny over ask over allow. A merge-pr holder's gh pr merge is allowed; an
+// overlay ask rule makes it ask; a base deny rule makes it deny even with the
+// overlay's ask present.
+func TestDecideStrictestAcrossLayers(t *testing.T) {
+	load := func(base, overlay any) Policy {
+		t.Helper()
+		p, _, err := ValidateConfig(RawLayer{Table: base}, RawLayer{Table: overlay}, MachineLayer{})
+		if err != nil {
+			t.Fatalf("ValidateConfig: %v", err)
+		}
+		return p
+	}
+	b := bound(authority.Autonomous, "default", authority.MergePR)
+	cmd := "gh pr merge 12"
+	none := load(table("commands", table("deny", list("curl"))), nil)
+	wantVerdict(t, "no rule", decideCmd(cmd, none, b, "default"), VerdictNone)
+	ask := load(table("commands", table("deny", list("curl"))), table("commands", table("ask", list("gh pr merge"))))
+	wantVerdict(t, "overlay ask", decideCmd(cmd, ask, b, "default"), VerdictAsk, "gh pr merge")
+	deny := load(table("commands", table("deny", list("gh pr"))), table("commands", table("ask", list("gh pr merge"))))
+	wantVerdict(t, "base deny over overlay ask", decideCmd(cmd, deny, b, "default"), VerdictDeny, "gh pr")
+	both := load(table("commands", table("ask", list("gh pr merge"))), table("commands", table("deny", list("gh pr merge"))))
+	wantVerdict(t, "overlay deny over base ask", decideCmd(cmd, both, b, "default"), VerdictDeny)
+}
+
 // TestDecideLackingNamesHoldsAndNeeds: AC 2. A lacking session's refusal
 // names what it holds and what it needs; a command holding a merge it may
 // run and a close it may not is denied; no grant reads "holds none".
