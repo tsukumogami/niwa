@@ -207,10 +207,9 @@ type testState struct {
 	// one of them runs (see dissociateState).
 	dissociate *dissociateScenario
 
-	// takeover is what the over-command takeover scenarios remember; nil
-	// until "a real koto binary is available" runs (see
-	// over_takeover_steps_test.go).
-	takeover *takeoverScenario
+	// overInstances are the dispatch instances the over-command scenarios
+	// remembered, by the name they gave each (see over_command_steps_test.go).
+	overInstances map[string]string
 
 	// plugins is the plugin-release-hold scenario state: the marketplaces
 	// published to the fakes and the releases each one has (see
@@ -299,16 +298,8 @@ func TestFeatures(t *testing.T) {
 		Paths:    paths,
 		TestingT: t,
 	}
-	// The @koto-integration scenarios run a real koto, which the default
-	// run doesn't have: CI keeps koto off the suite's PATH so the authority
-	// tests prove they hold without it. They run only when the tags name
-	// them, as make test-functional-koto-integration's do.
-	opts.Tags = "~" + kotoIntegrationTag
 	if tags := os.Getenv("NIWA_TEST_TAGS"); tags != "" {
 		opts.Tags = tags
-		if !strings.Contains(tags, kotoIntegrationTag) {
-			opts.Tags = tags + " && ~" + kotoIntegrationTag
-		}
 	}
 
 	suite := godog.TestSuite{
@@ -745,7 +736,6 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	// leaves ---
 	registerWorkspaceRetrySteps(ctx)
 
-	// --- the over-command guide's takeover example, run against a real
-	// koto (@koto-integration) ---
-	registerOverTakeoverSteps(ctx)
+	// --- the over command's contract, answered by stub commands ---
+	registerOverCommandSteps(ctx)
 }

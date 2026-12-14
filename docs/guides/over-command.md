@@ -8,10 +8,12 @@ stopped unit, and when it says yes niwa writes the unit's retire mark. The mark
 lets the unit go through the removal rule as a gone session's unit does. It
 removes nothing on its own.
 
-This guide is the command's contract, as niwa runs it. It also defines one
-answer a command can give, the takeover key, and carries an example command
-that answers it from koto and git. A person who wants one unit gone now, without
-waiting for a pass to ask, runs `niwa retire`; see
+This guide is the command's contract, as niwa runs it. The command is the
+workspace's own: niwa only runs it and reads its exit status and last line, and
+doesn't need koto or any other program to do that. The guide also defines one
+answer a command can give, the takeover key, and shows an example command a
+workspace could configure that answers it from koto and git. A person who wants
+one unit gone now, without waiting for a pass to ask, runs `niwa retire`; see
 [ephemeral-session-instances.md](ephemeral-session-instances.md#niwa-retire).
 
 ## Configuring it
@@ -213,9 +215,11 @@ answer is unknown (exit 2) with the reason `no takeover found`.
 
 ## A takeover example
 
-This command answers the takeover key. It needs `koto`, `jq`, `git` and
-`realpath` on the `PATH` niwa runs it with, and `KOTO_HOME` passed through with
-`env` when you set it. Save it as the file the configuration above names:
+This is an example of a command a workspace could write for itself; niwa doesn't
+ship it and doesn't need koto. It answers the takeover key for a workspace whose
+agents run koto workflows. It needs `koto`, `jq`, `git` and `realpath` on the
+`PATH` niwa runs it with, and `KOTO_HOME` passed through with `env` when you set
+it. Save it as the file the configuration above names:
 
 ```sh
 #!/bin/sh
@@ -381,30 +385,7 @@ sessions whose `koto session list --state` status is `terminal` or
 `cancelled`, as `koto session needed` does. The removal rule still checks
 everything once the mark is written, and keeps the unit for whatever it finds.
 
-## Testing the example
-
-The example above is the one the functional suite runs. Scenarios tagged
-`@koto-integration` in `test/functional/features/over-command-takeover.feature`
-read the guide's `sh` block and its `[session.over]` table, and run them the way
-niwa does against two real instances and a real koto: a predecessor whose koto
-session a successor moves with `koto session rebind --whole` from its own
-checkout, or supersedes with `koto init --supersede`. They check the answer
-before and after the move, with an unpushed commit left behind, for a unit with
-no koto run, and for a session no successor moved. Change the example and the
-scenarios run the change.
-
-The default functional run leaves those scenarios out. Run them with a real
-koto:
-
-```bash
-make test-functional-koto-integration
-```
-
-The target takes the koto on your `PATH`, or the binary `KOTO=/path/to/koto`
-names, and hands it to the suite in `NIWA_TEST_KOTO`, the only place the
-scenarios look. With no koto they fail with a message naming it rather than
-skip. Because the suite never looks koto up on its own `PATH`, a CI job can
-install koto into a directory of its own and pass it with `KOTO=`, keeping it
-off the `PATH` the rest of the suite runs with, which
-`TestCI_AuthorityRunsWithoutKoto` requires. Each scenario points `KOTO_HOME`
-into its own sandbox, so it never touches your koto sessions.
+Treat the example as a starting point, not a tested part of niwa. It reads
+koto's session headers and context keys as koto documents them today, so check
+it against the koto you run, and against what your own workflows leave behind,
+before you rely on it.

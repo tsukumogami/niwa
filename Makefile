@@ -1,4 +1,4 @@
-.PHONY: build test build-test test-functional test-functional-critical test-functional-claude-integration test-functional-koto-integration test-functional-mirror-repair test-functional-plugin-release-hold test-authority test-install test-live clean
+.PHONY: build test build-test test-functional test-functional-critical test-functional-claude-integration test-functional-mirror-repair test-functional-plugin-release-hold test-authority test-install test-live clean
 
 # Build the niwa binary.
 build:
@@ -47,18 +47,6 @@ test-functional-critical: build-test
 # it uses the CLI's existing login; under CI it also requires ANTHROPIC_API_KEY.
 test-functional-claude-integration: build-test
 	$(FLOCK) env NIWA_TEST_BINARY=$(CURDIR)/niwa-test NIWA_TEST_TAGS=@claude-integration go test -v -timeout $(FUNCTIONAL_TIMEOUT) ./test/functional/... $(LOCK_HELD)
-
-# Run only scenarios tagged @koto-integration: the over-command guide's
-# takeover example (docs/guides/over-command.md) run against a real koto. The
-# default run leaves them out. KOTO names the koto binary and defaults to the
-# koto on your PATH; the suite gets it only through NIWA_TEST_KOTO, never on
-# the PATH it runs with, so CI can install koto into a directory of its own
-# and keep it away from TestCI_AuthorityRunsWithoutKoto. With no koto the
-# scenarios fail with a message naming it. Only TestFeatures runs here.
-KOTO ?= $(shell command -v koto 2>/dev/null)
-test-functional-koto-integration: build-test
-	$(FLOCK) env NIWA_TEST_BINARY=$(CURDIR)/niwa-test NIWA_TEST_KOTO=$(KOTO) NIWA_TEST_TAGS=@koto-integration \
-	go test -v -count=1 -timeout $(FUNCTIONAL_TIMEOUT) -run TestFeatures ./test/functional/... $(LOCK_HELD)
 
 # Run the mirror-repair features: a deleted host mirror restored by an
 # ordinary command, with borrowers niwa create makes in the test build,

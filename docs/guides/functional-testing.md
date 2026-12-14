@@ -27,12 +27,6 @@ make test-functional-critical # only @critical scenarios (faster)
 Both targets build the binary first. Set `NIWA_TEST_BINARY` and
 `NIWA_TEST_TAGS` to run the suite directly with `go test` if needed.
 
-Scenarios tagged `@koto-integration` run a real koto, and every run leaves
-them out unless `NIWA_TEST_TAGS` names that tag. `make
-test-functional-koto-integration` runs just them, with the koto on your `PATH`
-or the one `KOTO=/path/to/koto` names, passed to the suite in
-`NIWA_TEST_KOTO`. See [over-command.md](over-command.md#testing-the-example).
-
 ## Structure
 
 ```
