@@ -66,6 +66,7 @@ func init() {
 	dispatchCmd.Flags().Var(optionalStringValue{&dispatchParentFrom, &dispatchParentFromSet}, "parent-from", dispatchParentFromHelp)
 	dispatchCmd.Flags().BoolVar(&dispatchNoDispatch, "no-dispatch", false, dispatchNoDispatchHelp)
 	dispatchCmd.Flags().StringArrayVar(&dispatchMCPServers, "mcp-server", nil, dispatchMCPServerUsage)
+	dispatchCmd.Flags().BoolVar(&dispatchNoMCPServer, "no-mcp-server", false, dispatchNoMCPServerUsage)
 	dispatchCmd.Flags().BoolVar(&dispatchSkipAdmission, "skip-admission", false, "launch even when free disk is under this machine's launch floor; the check still reads and one line says the floor was bypassed")
 	dispatchCmd.Flags().BoolVar(&dispatchJSON, dispatchJSONFlag, false, "with --detach: print a niwa.dispatch/v1 document, or a niwa.refusal/v1 document on a refusal")
 	dispatchCmd.SetFlagErrorFunc(documentingFlagError(verbDispatch, dispatchJSONFlag))

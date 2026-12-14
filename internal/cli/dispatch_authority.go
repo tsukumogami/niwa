@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -37,15 +38,17 @@ var (
 	dispatchParentFromSet bool
 	dispatchNoDispatch    bool
 	dispatchMCPServers    []string
+	dispatchNoMCPServer   bool
 )
 
 const (
-	dispatchLevelFlagUsage = "authority level for this dispatch (autonomous, supervised or strict); it may only narrow the level ceiling the workspace, overlay and machine config set, and the level of the session dispatching it"
-	dispatchGrantFlagUsage = "grant this dispatch a named authority (merge-pr, close-issue, cut-release); repeatable, and a comma list splits. Every authority must be inside the grant ceiling, or nothing launches"
-	dispatchRoleFlagUsage  = "grant this dispatch every authority a role declared in the workspace's [authority.roles] names; repeatable, and a comma list splits"
-	dispatchNoDispatchHelp = "leave dispatching out of this dispatch's share: the session it launches, and any session started from it, can't dispatch"
-	dispatchMCPServerUsage = "narrow this dispatch's tool servers to a server the workspace declares in [mcp.servers]; repeatable, and a comma list splits. Without it a dispatch holds every declared server, or its dispatcher's when another session dispatches it, and a server the dispatcher lacks is refused"
-	dispatchParentFromHelp = "absolute path inside the dispatching instance, to record it as this dispatch's parent when dispatch runs from somewhere else (the workspace root, say)"
+	dispatchLevelFlagUsage   = "authority level for this dispatch (autonomous, supervised or strict); it may only narrow the level ceiling the workspace, overlay and machine config set, and the level of the session dispatching it"
+	dispatchGrantFlagUsage   = "grant this dispatch a named authority (merge-pr, close-issue, cut-release); repeatable, and a comma list splits. Every authority must be inside the grant ceiling, or nothing launches"
+	dispatchRoleFlagUsage    = "grant this dispatch every authority a role declared in the workspace's [authority.roles] names; repeatable, and a comma list splits"
+	dispatchNoMCPServerUsage = "hold no tool server in this dispatch's share: the launch approves none and disables every server the instance approves. It can't be combined with --mcp-server"
+	dispatchNoDispatchHelp   = "leave dispatching out of this dispatch's share: the session it launches, and any session started from it, can't dispatch"
+	dispatchMCPServerUsage   = "narrow this dispatch's tool servers to a server the workspace declares in [mcp.servers]; repeatable, and a comma list splits. Without it a dispatch holds every declared server, or its dispatcher's when another session dispatches it, and a server the dispatcher lacks is refused"
+	dispatchParentFromHelp   = "absolute path inside the dispatching instance, to record it as this dispatch's parent when dispatch runs from somewhere else (the workspace root, say)"
 )
 
 // optionalStringValue is a string flag that records whether it was given, so
@@ -157,10 +160,15 @@ func checkMachineAuthority(gc *config.GlobalConfig, cfgPath string) error {
 // value as not set, which is right for config and wrong for a value someone
 // typed, so a given --level that is blank is refused rather than resolving to
 // the level ceiling.
+//
+// Every refusal here is a mistake on the command line alone, so each carries
+// the usage word under --json. Whether a well-formed name is one the policy
+// knows, or a level within the ceiling, is decided later by authority.Resolve
+// and keeps failed.
 func parseDispatchRequest(level string, levelSet bool, grants, roles []string) (authority.Request, error) {
 	var req authority.Request
 	if levelSet && strings.TrimSpace(level) == "" {
-		return req, refuse("--level is empty; accepted values are %s. Leave out --level to take the level ceiling", strings.Join(authority.LevelNames(), ", "))
+		return req, dispatchUsage(refuse("--level is empty; accepted values are %s. Leave out --level to take the level ceiling", strings.Join(authority.LevelNames(), ", ")))
 	}
 	l, err := authority.ParseLevel(level)
 	if err != nil {
@@ -168,19 +176,19 @@ func parseDispatchRequest(level string, levelSet bool, grants, roles []string) (
 		if errors.As(err, &uv) {
 			uv.Key = "--level"
 		}
-		return req, authorityRefusal{err}
+		return req, dispatchUsage(authorityRefusal{err})
 	}
 	req.Level = l
 	g, err := authority.ParseNameList(grants)
 	if err != nil {
-		return req, refuse("--grant: %v", err)
+		return req, dispatchUsage(refuse("--grant: %v", err))
 	}
 	for _, name := range g {
 		req.Grants = append(req.Grants, authority.Authority(name))
 	}
 	r, err := authority.ParseNameList(roles)
 	if err != nil {
-		return req, refuse("--role: %v", err)
+		return req, dispatchUsage(refuse("--role: %v", err))
 	}
 	req.Roles = r
 	return req, nil
@@ -249,6 +257,12 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 	req.NoDispatch = dispatchNoDispatch
 	if req.MCPServers, req.MCPServersSet, err = parseMCPServerFlags(dispatchMCPServers); err != nil {
 		return nil, err
+	}
+	if dispatchNoMCPServer {
+		if req.MCPServersSet {
+			return nil, dispatchUsage(refuse("--no-mcp-server and --mcp-server can't be used together: --no-mcp-server holds no tool server and --mcp-server names some"))
+		}
+		req.MCPServers, req.MCPServersSet = []string{}, true
 	}
 	resolved, err := authority.Resolve(policy, req)
 	if err != nil {
@@ -915,6 +929,14 @@ func recheckDispatchAuthority(auth *dispatchAuthority, workspaceRoot, wsConfigPa
 		return authority.Record{}, policyChangedRefusal(changed,
 			fmt.Sprintf("the grant would now be %s, not the %s printed above", grantAttribute(again), grantAttribute(first)))
 	}
+	// The tool servers too: the launch approves what the provisioned instance
+	// declares, so a record keeping (2e)'s list after provisioning changed
+	// [mcp.servers] could hold a server the instance no longer declares, or
+	// miss one a parentless launch approves.
+	if !slices.Equal(again.MCPServers, first.MCPServers) {
+		return authority.Record{}, policyChangedRefusal(changed,
+			fmt.Sprintf("the tool servers would now be %s, not the %s resolved before provisioning", authority.MCPServersText(again), authority.MCPServersText(first)))
+	}
 	final := first
 	final.LevelCeiling, final.LevelCeilingSource = again.LevelCeiling, again.LevelCeilingSource
 	final.GrantCeiling, final.GrantCeilingSource = again.GrantCeiling, again.GrantCeilingSource
@@ -988,6 +1010,9 @@ func changedAuthoritySettings(before, after authority.Policy) []string {
 	}
 	if !reflect.DeepEqual(before.OverlayCeiling, after.OverlayCeiling) {
 		out = append(out, "the "+authority.OverlayCeilingKey)
+	}
+	if !slices.Equal(before.MCPServers, after.MCPServers) {
+		out = append(out, "the workspace's [mcp.servers]")
 	}
 	return out
 }

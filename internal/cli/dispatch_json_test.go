@@ -598,3 +598,51 @@ func TestDispatchJSONKeepsWarningsOnStderr(t *testing.T) {
 		})
 	}
 }
+
+// A blank or unknown --level and an empty entry in a --grant or --role list
+// are mistakes on the command line alone, so under --json they refuse with
+// usage, as every other bad flag does (niwa#608). Standard error and the exit
+// code are what the same run prints without --json, and nothing is
+// provisioned. A grant name the policy doesn't know depends on more than the
+// command line and keeps failed.
+func TestDispatchJSONAuthorityFlagMistakesAreUsage(t *testing.T) {
+	cases := []struct {
+		name   string
+		args   []string
+		reason string
+	}{
+		{name: "level_blank", args: []string{"--level=", "do a thing"}, reason: clidoc.ReasonUsage},
+		{name: "level_unknown", args: []string{"--level", "overlord", "do a thing"}, reason: clidoc.ReasonUsage},
+		{name: "grant_empty_entry", args: []string{"--grant", "merge-pr,", "do a thing"}, reason: clidoc.ReasonUsage},
+		{name: "role_empty_entry", args: []string{"--role", " ", "do a thing"}, reason: clidoc.ReasonUsage},
+		{name: "grant_unknown_name", args: []string{"--grant", "rule-the-world", "do a thing"}, reason: clidoc.ReasonFailed},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := dispatchGoldenCase{name: tc.name, args: append([]string{"--detach"}, tc.args...)}
+			_, _, flagless, err := runDispatchGoldenCase(t, c)
+			if err == nil {
+				t.Fatalf("dispatch accepted %v", tc.args)
+			}
+			_, f, got, err := runDispatchGoldenCase(t, c, "--json")
+			if err == nil {
+				t.Fatalf("dispatch --json accepted %v", tc.args)
+			}
+			exit, stdout, stderr := splitDispatchGolden(t, got)
+			wantExit, _, wantStderr := splitDispatchGolden(t, flagless)
+			if exit != wantExit {
+				t.Errorf("%s, want the flagless %s", exit, wantExit)
+			}
+			if stderr != wantStderr {
+				t.Errorf("stderr under --json:\n%s\nwant the flagless stderr:\n%s", stderr, wantStderr)
+			}
+			doc := decodeRefusal(t, []byte(stdout))
+			if doc.Command != verbDispatch || doc.Reason != tc.reason {
+				t.Errorf("dispatch --json %v refuses with reason `%s`, want `%s` (command %q)", tc.args, doc.Reason, tc.reason, doc.Command)
+			}
+			if f.provisionCalled != 0 || f.launchCalled != 0 {
+				t.Errorf("provisioned %d and launched %d times; want nothing", f.provisionCalled, f.launchCalled)
+			}
+		})
+	}
+}

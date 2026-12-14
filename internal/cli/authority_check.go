@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 
 	"github.com/spf13/cobra"
@@ -466,7 +467,37 @@ func bindToRecord(binding authority.Binding, dispatchID string, found workspace.
 		return authority.CheckDoc{}, readError("resolving the grant of dispatch %s: %v", dispatchID, err)
 	}
 	rec.Grant = grantResolver{root: found.WorkspaceRoot, policy: policy}.grant(rec)
-	return authority.CheckBound(binding, rec, checkParent(found.WorkspaceRoot, rec), points), nil
+	perm := launchPermission(found.WorkspaceRoot, dispatchID)
+	return authority.CheckBound(binding, rec, checkParent(found.WorkspaceRoot, rec), perm, points), nil
+}
+
+// launchPermission reads the permission mode dispatchID's worker was last
+// launched with from its launch record, the record resume relaunches from.
+// The store and the file are read the way resume reads them, so a record
+// planted through a symlink or by another user gives no mode. A record that
+// is missing, fails those checks, names another dispatch, or holds a mode
+// its agent doesn't take reads as not found: the mode is then reported
+// unrecorded, never as the agent's default.
+func launchPermission(root, dispatchID string) authority.LaunchPermission {
+	if err := workspace.CheckLaunchStore(root); err != nil {
+		return authority.LaunchPermission{}
+	}
+	rec, err := authorityReadLaunchRecord(root, dispatchID)
+	if err != nil {
+		return authority.LaunchPermission{}
+	}
+	if rec.PermissionMode == "" {
+		return authority.LaunchPermission{Found: true}
+	}
+	ag, err := agent.ParseAgent(rec.Agent)
+	if err != nil {
+		return authority.LaunchPermission{}
+	}
+	spec, ok := dispatchLaunchSpec(ag)
+	if !ok || !slices.Contains(spec.PermissionModes, rec.PermissionMode) {
+		return authority.LaunchPermission{}
+	}
+	return authority.LaunchPermission{Found: true, Mode: rec.PermissionMode}
 }
 
 // checkParent describes the dispatcher seat above a bound session whenever a

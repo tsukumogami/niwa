@@ -174,7 +174,7 @@ it. `held_for_person` is the one member that is an object.
 | `dispatch_id` | The dispatch's identity, a lowercase version-4 UUID. It survives a resume; the two ids below can change |
 | `session_id` | The agent's id for the session |
 | `short_id` | The handle the agent's own verbs take (`claude stop`, `claude attach`) |
-| `session_name` | The session's display name: letters, digits, spaces and `-_.:/`, at most 128 characters |
+| `session_name` | The session's display name: letters, digits, spaces and `-_.:/`, at most 128 characters. A name a named dispatch gave is the instance slug with hyphens and other separators written as `_`, then `-` and the instance's token, so `niwa dispatch --name fix-it` gives `fix_it-<token>` |
 | `instance_name` | The instance's directory name |
 | `instance_path` | The instance's absolute path, derived from the workspace root and the instance name |
 | `workspace_root` | The workspace root's absolute path. Pass it back to `--workspace` to name the same workspace from anywhere |
@@ -366,7 +366,7 @@ gives `concurrency`. A mode other than `interactive` or `auto`, a missing
 | Field | Value |
 |---|---|
 | `schema` | `niwa.dispatch/v1` |
-| `session` | The worker just launched: `dispatch_id`, `session_id`, `short_id`, `session_name`, `instance_name`, `instance_path`, `workspace_root` and `agent`. `session_name` is there only when the dispatch was named and the agent takes a display name |
+| `session` | The worker just launched: `dispatch_id`, `session_id`, `short_id`, `session_name`, `instance_name`, `instance_path`, `workspace_root` and `agent`. `session_name` is there only when the dispatch was named and the agent takes a display name; it's the instance slug with hyphens and other separators written as `_`, then `-` and the token, so `--name fix-it` gives `fix_it-<token>` |
 
 `--json` needs `--detach`. `niwa dispatch --detach --json "<task>"` prints the
 document in place of the `Dispatched session` line, the `instance:` line and
@@ -386,10 +386,14 @@ an empty prompt (given as the argument or typed at the terminal), no prompt
 with no terminal to read one from, a flag error, a `--skill` that isn't
 `<plugin>:<name>`, a `--harness` value niwa doesn't know, `--no-profile`
 beside a non-empty `--profile`, an empty `--environment` value, and a
-`--first-read` that is under 1, has no `--brief` or covers the whole brief
-give `usage`. An
+`--first-read` that is under 1, has no `--brief` or covers the whole brief,
+a blank or unknown `--level`, and an empty entry in a `--grant` or `--role`
+list give `usage`. A `--grant` or `--role` name the workspace's policy doesn't
+know, and a level or grant over its ceiling, depend on more than the command
+line, so they give `failed`. An
 unknown agent named by `NIWA_DISPATCH_HARNESS` or a config file isn't on the
-command line, so it gives `failed`. Run outside a workspace, dispatch gives
+command line, so it gives `failed`. `--no-mcp-server` beside `--mcp-server`
+gives `usage` too. Run outside a workspace, dispatch gives
 `not-in-workspace`; free
 disk under this machine's launch floor gives `disk-floor`, and
 `--skip-admission` launches anyway. An `--environment` document niwa can't

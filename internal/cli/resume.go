@@ -23,6 +23,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
@@ -670,6 +671,18 @@ func runResume(cmd *cobra.Command, args []string) error {
 		})
 	}
 
+	// The worker now runs in the mode it was launched with, so a downgraded
+	// mode goes into the launch record: the record is what `niwa authority
+	// check` reports the session's permission mode from, and what a later
+	// resume or retask compares against, and neither may read the wider mode
+	// the worker no longer has. The write comes with the capture's below
+	// when the id moves, and on its own otherwise.
+	recordChanged := false
+	if downgraded {
+		rec.PermissionMode = mode
+		recordChanged = true
+	}
+
 	// Capture the job the way dispatch does. Claude Code may report the
 	// conversation under a new id; the mapping and the launch record follow
 	// it. A capture that fails leaves the session mapped under the recorded
@@ -712,10 +725,13 @@ func runResume(cmd *cobra.Command, args []string) error {
 				fmt.Fprintf(stderr, "niwa: warning: could not move session %s's hold to %s: %v\n", rec.SessionID, id, err)
 			}
 			rec.SessionID = id
-			if err := writeLaunchRecordFunc(root, rec); err != nil {
-				fmt.Fprintf(stderr, "niwa: warning: could not update the launch record %s: %v\n",
-					filepath.Join(workspace.LaunchDir(root), rec.DispatchID+".json"), err)
-			}
+			recordChanged = true
+		}
+	}
+	if recordChanged {
+		if err := writeLaunchRecordFunc(root, rec); err != nil {
+			fmt.Fprintf(stderr, "niwa: warning: could not update the launch record %s: %v\n",
+				filepath.Join(workspace.LaunchDir(root), rec.DispatchID+".json"), err)
 		}
 	}
 
@@ -1156,7 +1172,7 @@ func checkResumeEnv(env map[string]string, allowed func(string) bool, profile di
 // checkResumeSettings refuses a settings document holding anything dispatch
 // doesn't emit: the remote-control key (true), the cross-session acceptance
 // key ("accept"), the MCP approval list (names matching
-// mcpServerNamePattern) and the env object (checked like the record's own
+// authority.MCPServerNamePattern) and the env object (checked like the record's own
 // environment). Any other key, a hook or a permission rule, refuses it.
 //
 // A dispatch profile's keys are admitted only as profile resolves now, and
@@ -1202,8 +1218,8 @@ func checkResumeSettings(doc string, allowed func(string) bool, profile dispatch
 				return fmt.Errorf("%s holds more than %d names", k, maxLaunchMCPServers)
 			}
 			for _, n := range list {
-				if !mcpServerNamePattern.MatchString(n) {
-					return fmt.Errorf("%s name %q must match %s", k, n, mcpServerNamePattern)
+				if !authority.MCPServerNamePattern.MatchString(n) {
+					return fmt.Errorf("%s name %q must match %s", k, n, authority.MCPServerNamePattern)
 				}
 			}
 		case "env":

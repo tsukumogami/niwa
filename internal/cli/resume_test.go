@@ -411,6 +411,19 @@ func TestResumePermissionModeIsTheStricter(t *testing.T) {
 			if c.notice && !(strings.Contains(stderr, c.recorded) && strings.Contains(stderr, c.want)) {
 				t.Errorf("notice does not name both modes:\n%s", stderr)
 			}
+			// The launch record now holds the mode the worker runs in, so
+			// `niwa authority check` never reports the wider recorded one.
+			after, err := workspace.ReadLaunchRecord(f.root, rec.DispatchID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantRecorded := c.recorded
+			if c.notice {
+				wantRecorded = c.want
+			}
+			if after.PermissionMode != wantRecorded {
+				t.Errorf("launch record permission_mode = %q after resume, want %q", after.PermissionMode, wantRecorded)
+			}
 		})
 	}
 }
