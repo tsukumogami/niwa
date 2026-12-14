@@ -333,7 +333,10 @@ gate adds no restriction and Claude Code's own permissions decide.
   `gh repo delete`, `niwa reap`, `gh auth switch`, `unset GH_TOKEN` and force
   pushes. The policy may add rules (R31): the design adds denies for
   `gh alias set`, `gh alias import` and `gh extension install`, and asks for
-  `gh auth token`, `git credential`, `git config alias.*` and `push.*`, and
+  `gh auth token`, `git credential`, `git config` keys that push or name a
+  command (`alias.*`, `push.*`, `core.pager`, `core.hooksPath` and the
+  rest the design lists), `gh config set pager`/`editor`/`browser`,
+  niwa's config-writing commands (`config`, `apply`, `init`, `reset`), and
   starting another agent (`claude`, `codex`). A command the gate can't read
   follows R30 instead. A command that only mentions one of these as data
   (R29) runs.
@@ -455,7 +458,9 @@ gate adds no restriction and Claude Code's own permissions decide.
   it reads like a Bash command, and for the file-editing tools, where it
   denies a write to the gate's own files (any hook or settings document
   under the workspace or Claude Code's user directory, the dispatch record,
-  niwa's configuration and state, the niwa binary). A Bash redirect or a
+  niwa's configuration and state, the niwa binary and any file named `niwa`
+  in a `PATH` directory, the shell's startup files, and git's and gh's own
+  configuration and hooks). On macOS names compare with case folded. A Bash redirect or a
   listed write-capable command whose literal target is one of those files,
   or a directory holding one, is denied the same way. Every such write is
   denied to every session, dispatched or not, with paths
@@ -465,8 +470,9 @@ gate adds no restriction and Claude Code's own permissions decide.
   merge for sessions niwa didn't dispatch is a machine configuration key, not
   a workspace environment value.
 - **R35. The merge script checks the grant.** shirabe's merge script asks niwa
-  for the session's `merge-pr` answer before it merges when
-  `NIWA_DISPATCH_MODE` is set, finding niwa the way the posture reader does
+  for the session's `merge-pr` answer before it merges when the session is
+  dispatched (`NIWA_DISPATCH_MODE` non-empty, or the instance's
+  `.niwa/authority.json` present), finding niwa the way the posture reader does
   (`PATH`, then `NIWA_BIN`) and naming the session Claude Code reports in
   `CLAUDE_CODE_SESSION_ID`, and refuses when that variable is unset, niwa is
   missing, or the answer
@@ -667,8 +673,10 @@ same reason. Dispatch scenarios use a fake agent where noted.
 - [ ] `niwa watch`'s posting guard denies `gh -R "o/r" pr close 5` and
   allows `gh pr view 5 --json state`.
 - [ ] `merge-exec.sh` run with `NIWA_DISPATCH_MODE` set and no niwa reachable
-  (none on `PATH`, `NIWA_BIN` unset) refuses before calling `gh`; with the variable unset it calls `gh pr merge`
-  as today.
+  (none on `PATH`, `NIWA_BIN` unset) refuses before calling `gh`, and so
+  does a renamed copy run with the variable unset in an instance whose
+  `.niwa/authority.json` exists; with the variable unset and no such record
+  it calls `gh pr merge` as today.
 - [ ] A session dispatched before this work with no `merge-pr`, into an
   exempt instance, is denied `gh pr merge 12` once the new hook is installed
   (the rollout change, pinned).
