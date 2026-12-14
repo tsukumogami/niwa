@@ -122,7 +122,7 @@ func (c *classifier) gitConfigPairs(inv *gitInvocation, sc *scope, depth int, ar
 
 // git reads a git command.
 func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via string) {
-	inv := gitInvocation{cfg: map[string]arg{}, dir: sc.copy(), cfgUnknown: sc.cfgUnknown}
+	inv := gitInvocation{cfg: map[string]arg{}, dir: c.copy(sc), cfgUnknown: sc.cfgUnknown}
 	c.gitConfigPairs(&inv, sc, depth, argvW)
 	if _, ok := sc.gitCfg["GIT_CONFIG_PARAMETERS"]; ok {
 		// git's own quoting ('key'='value', values with spaces and
@@ -187,20 +187,22 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 	if inv.cfgUnknown {
 		// Configuration the walker can't read may set any key, an alias
 		// for this name among them: what inv.cfg holds isn't the last word.
-		c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, dsc, ViaExecSlot)
+		c.unresolved(ReasonGitConfig, c.catalog(), argvW, dsc, ViaExecSlot)
 		if !gitSubcommands[name] {
 			return
 		}
 	}
-	if al, ok := inv.cfg["alias."+strings.ToLower(name)]; ok {
+	// git ignores an alias named after a built-in subcommand: the
+	// built-in runs.
+	if al, ok := inv.cfg["alias."+strings.ToLower(name)]; ok && !gitSubcommands[name] {
 		if !al.literal {
 			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, dsc, ViaExecSlot)
 			return
 		}
 		if strings.HasPrefix(al.val, "!") {
-			c.classifyText(al.val[1:]+" "+joinShell(args), dialectBash, dsc.child(), depth+1, ViaExecSlot)
+			c.classifyText(al.val[1:]+" "+joinShell(args), dialectBash, c.child(dsc), depth+1, ViaExecSlot)
 		} else {
-			c.classifyText("git "+al.val+" "+joinShell(args), dialectBash, dsc.child(), depth+1, ViaExecSlot)
+			c.classifyText("git "+al.val+" "+joinShell(args), dialectBash, c.child(dsc), depth+1, ViaExecSlot)
 		}
 		return
 	}
@@ -299,7 +301,7 @@ func (c *classifier) gitConfig(inv *gitInvocation, key string, val arg, depth in
 			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, inv.dir, ViaExecSlot)
 			return
 		}
-		c.classifyText(val.val, dialectBash, inv.dir.child(), depth+1, ViaExecSlot)
+		c.classifyText(val.val, dialectBash, c.child(inv.dir), depth+1, ViaExecSlot)
 	}
 }
 
@@ -339,9 +341,9 @@ func (c *classifier) gitConfigCommand(args []arg, argvW []string, sc *scope, dep
 			return
 		}
 		if strings.HasPrefix(val.val, "!") {
-			c.classifyText(val.val[1:], dialectBash, sc.child(), depth+1, ViaExecSlot)
+			c.classifyText(val.val[1:], dialectBash, c.child(sc), depth+1, ViaExecSlot)
 		} else {
-			c.classifyText("git "+val.val, dialectBash, sc.child(), depth+1, ViaExecSlot)
+			c.classifyText("git "+val.val, dialectBash, c.child(sc), depth+1, ViaExecSlot)
 		}
 	case gitCommandKey(key):
 		c.shellTextArg(val, sc, depth, ViaExecSlot)

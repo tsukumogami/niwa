@@ -99,6 +99,7 @@ const (
 	ReasonRefspec          = "refspec"
 	ReasonDialect          = "dialect"
 	ReasonSedExec          = "sed-exec"
+	ReasonGitConfig        = "git-config"
 )
 
 // NonLiteral stands in Argv for a word whose value isn't known until run
@@ -231,7 +232,9 @@ const (
 	MaxOperations = 1000
 	MaxSteps      = 200000
 	// MaxValue caps the bytes one word may hold once its $NAME references
-	// are resolved. MaxSteps counts nodes, not bytes, so without it a few
+	// are resolved. MaxSteps counts nodes and the names each new scope
+	// copies (a subshell, pipeline stage, substitution or child process),
+	// not bytes, so without it a few
 	// hundred bytes of v1="$v0$v0" v2="$v1$v1" ... build a value of
 	// gigabytes. MaxExpansion caps the bytes the walk builds over one
 	// Classify call, remote and probed text included: resolved references,
@@ -288,6 +291,7 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 	if c.tripped {
 		return c
 	}
+	c.settleIFS()
 	if c.ifsSet || c.gitCfgSet {
 		// The text may assign IFS, or sets git configuration a function
 		// body may run under: walk it again with no unquoted expansion
