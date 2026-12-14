@@ -167,8 +167,9 @@ can race it.
 
 ## Requirements
 
-R1 to R9, R25 and R28 to R34's reading and policy land in niwa; R10 to R18 in dot-niwa (its configuration and
-gate hook); R19 to R24 in shirabe. R26 and R27 apply to all three.
+R1 to R9, R25 and R28 to R34 land in niwa; R10 to R18 in dot-niwa (its
+configuration and gate hook); R19 to R24 and R35 in shirabe. R26 and R27
+apply to all three.
 
 ### Reading the grant (niwa)
 
@@ -297,7 +298,9 @@ gate adds no restriction and Claude Code's own permissions decide.
   instance and the owner's own merging session, gets today's verdict,
   exemption list included. The exemption list moves from
   `GATE_MERGE_EXEMPT_INSTANCE` to the machine configuration (R34); it still
-  lifts a merge only, and never for an operation the gate couldn't read.
+  lifts a merge only, and never for an operation the gate couldn't read or
+  found only through a variable assignment, literal shell text, or a script
+  matched by file name in a directory that isn't literal.
 - **R13. A record that can't be used gets no exemption.** A
   `record-unusable` session gets what today's hook gives an instance the
   exemption list doesn't name: deny for a merge, ask for a close or release.
@@ -390,7 +393,11 @@ gate adds no restriction and Claude Code's own permissions decide.
   mentions a gated command as data (R29), which today's gate misread; and a
   gated command inside literal shell text (`bash -c '...'`, `eval '...'`),
   which the gate now reads as it runs and so decides by the table instead of
-  denying.
+  denying. "Today's" verdict for a session niwa didn't dispatch includes
+  allow for a pull-request close and a tag push, which today's gate doesn't
+  check for those sessions, and an ask given back to a dispatched session
+  whose permission mode prompts counts as no more permissive than the deny
+  it replaces, since a person answers it.
 - **R28. The gate reads the command, not its text.** niwa parses each Bash
   command as the shell would and names the merges, closes, releases and other
   gated operations it would run, including those in command substitutions,
@@ -432,13 +439,17 @@ gate adds no restriction and Claude Code's own permissions decide.
   gated nor the read list, is unresolved. It runs for `Monitor`, whose command
   it reads like a Bash command, and for the file-editing tools, where it
   denies a dispatched session a write to the gate's own files (the hook, the
-  settings documents, the dispatch record, niwa's configuration).
+  settings documents, the dispatch record, niwa's configuration). A Bash
+  redirect or a listed write-capable command whose literal target is one of
+  those files is denied the same way, with paths compared after resolving
+  symlinks.
 - **R34. The exemption is a machine setting.** The instance list that lifts a
   merge for sessions niwa didn't dispatch is a machine configuration key, not
   a workspace environment value.
 - **R35. The merge script checks the grant.** shirabe's merge script asks niwa
   for the session's `merge-pr` answer before it merges when
-  `NIWA_DISPATCH_MODE` is set, and refuses when niwa is missing or the answer
+  `NIWA_DISPATCH_MODE` is set, finding niwa the way the posture reader does
+  (`PATH`, then `NIWA_BIN`), and refuses when niwa is missing or the answer
   isn't `bound` with `merge-pr` held, decider `session` and author exclusion
   `off`. With the variable unset it behaves as today, so shirabe still
   runs without niwa.
@@ -634,8 +645,8 @@ same reason. Dispatch scenarios use a fake agent where noted.
   `force-push` to `allow`, `niwa apply` warns and a force push is still asked.
 - [ ] `niwa watch`'s posting guard denies `gh -R "o/r" pr close 5` and
   allows `gh pr view 5 --json state`.
-- [ ] `merge-exec.sh` run with `NIWA_DISPATCH_MODE` set and no niwa on `PATH`
-  refuses before calling `gh`; with the variable unset it calls `gh pr merge`
+- [ ] `merge-exec.sh` run with `NIWA_DISPATCH_MODE` set and no niwa reachable
+  (none on `PATH`, `NIWA_BIN` unset) refuses before calling `gh`; with the variable unset it calls `gh pr merge`
   as today.
 - [ ] A session dispatched before this work with no `merge-pr`, into an
   exempt instance, is denied `gh pr merge 12` once the new hook is installed
@@ -648,6 +659,12 @@ same reason. Dispatch scenarios use a fake agent where noted.
 - [ ] A dispatched session's `Write` to the instance's
   `.claude/hooks/pre_tool_use/gate-online.sh` or to `.niwa/authority.json`
   is denied, and its `Write` to a file in a repo runs.
+- [ ] A dispatched session's Bash command `echo x > .niwa/authority.json`, and
+  a `cp` onto the same file through a symlink in the repo, are denied;
+  `echo x > notes.txt` runs.
+- [ ] `mywrap gh pr merge 12`, with `mywrap` in no wrapper table, is denied to
+  a dispatched session and asked of a `not-dispatched` one;
+  `echo gh pr merge 12` runs for both.
 
 **No koto (R9)**
 
