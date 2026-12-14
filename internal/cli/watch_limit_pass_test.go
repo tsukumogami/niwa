@@ -109,18 +109,25 @@ func TestRunWatchOnce_LimitBelowTheCapHoldsTheRest(t *testing.T) {
 }
 
 // When the cap's room is below or equal to the limit's, the leftovers are
-// deferred, not held by the limit.
+// deferred, not held by the limit. With no limit set the same cap-blocked pass
+// records the same deferred count, so `deferred` doesn't depend on whether the
+// limit key exists.
 func TestRunWatchOnce_CapBelowOrEqualTheLimitDefers(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
-		limit int
+		limit int // -1: no limit set
 	}{
 		{"cap below", 5},
 		{"equal", 2},
+		{"no limit", -1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fixLimitPassClock(t)
-			e := newCapPassEnv(t, 3, fmt.Sprintf("watch_max_staged = 2\nwatch_daily_stage_limit = %d\n", tc.limit))
+			cfg := "watch_max_staged = 2\n"
+			if tc.limit >= 0 {
+				cfg += fmt.Sprintf("watch_daily_stage_limit = %d\n", tc.limit)
+			}
+			e := newCapPassEnv(t, 3, cfg)
 			out := e.pass(t)
 			if got := stagedInPass(out); fmt.Sprint(got) != "[1 2]" {
 				t.Fatalf("staged %v, want [1 2]:\n%s", got, out)

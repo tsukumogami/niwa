@@ -567,8 +567,10 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 		}
 	}
 	// leftover counts the fresh plans this pass doesn't attempt once the
-	// budget is spent. With a limit set they are attributed: held by the limit
-	// when its room was the smaller, deferred otherwise (equal included).
+	// budget is spent. They are held by the limit when a limit is set and its
+	// room was the smaller; otherwise (no limit, or the cap's room the smaller
+	// or equal) they count as deferred, so `deferred` means the same thing
+	// whether or not the limit key is set.
 	leftover := 0
 
 	capBlocked := budget < freshPlanned
@@ -669,7 +671,7 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 			// stage this pass.
 		}
 	}
-	if limit != nil && leftover > 0 {
+	if leftover > 0 {
 		if limitBinds {
 			res.heldByLimit += leftover
 			fmt.Fprintln(out, limit.line(leftover))
