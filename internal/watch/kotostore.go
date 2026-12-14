@@ -353,8 +353,11 @@ func classifyCleanStoreWrite(target, live string) writeClass {
 		if !ok {
 			return writeUnresolvable
 		}
+		// Compared without regard to case, as the read guard compares it, so
+		// another spelling of decided/ on a case-insensitive volume is
+		// refused too rather than falling to an outside ask.
 		for _, pair := range [][2]string{{target, roots}, {targetReal, rootsReal}} {
-			if withinDir(pair[0], pair[1]) {
+			if withinFold(pair[0], pair[1]) {
 				return writeStoreOther
 			}
 		}

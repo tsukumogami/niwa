@@ -236,7 +236,7 @@ func TestGuardFSDecisionStore_KotoStore(t *testing.T) {
 		filepath.Join(store.StoresRoot, "other", "live", "x"),
 		filepath.Join(filepath.Dir(inst), "elsewhere"),
 		store.KotoHome + "/owner/key",
-		filepath.Join(store.Live, "..", "decided", "x"),
+		store.Live + "/../decided/x",
 	} {
 		if got := write(p, false); got != 2 {
 			t.Errorf("a Write to %s = %d; want 2 (denied)", p, got)
@@ -248,7 +248,10 @@ func TestGuardFSDecisionStore_KotoStore(t *testing.T) {
 	for _, p := range []string{
 		filepath.Join(store.Dir(), "decided", "sessions", "s", "state"),
 		filepath.Join(store.StoresRoot, "other", "live", "x"),
-		filepath.Join(store.Live, "..", "decided", "x"),
+		store.Live + "/../decided/x",
+		// The stores root spelled in another case, as a case-insensitive
+		// volume would open it.
+		filepath.Join(filepath.Dir(store.StoresRoot), strings.ToUpper(KotoStoresDirName), filepath.Base(store.Dir()), "decided", "x"),
 		store.Live,
 	} {
 		in, _ := json.Marshal(map[string]any{"tool_name": "Write", "tool_input": map[string]any{"file_path": p}})
@@ -256,6 +259,28 @@ func TestGuardFSDecisionStore_KotoStore(t *testing.T) {
 		got := GuardFSDecisionStore(strings.NewReader(string(in)), &stdout, &strings.Builder{}, inst, store.Live, true)
 		if got != 2 || stdout.Len() != 0 {
 			t.Errorf("ask posture: a Write to %s = %d with %q; want a hard deny (2, no decision)", p, got, stdout.String())
+		}
+	}
+	// A leading ~ is the home directory, as the file tools expand it, not a
+	// directory named ~ inside the instance: ~/<stores>/.../decided/x and
+	// ~/.bashrc are refused in both postures, the first as a hard deny.
+	home := filepath.Dir(store.KotoHome) // testKotoStore puts the koto home at <home>/.koto
+	t.Setenv("HOME", home)
+	rel, err := filepath.Rel(home, filepath.Join(store.Dir(), "decided", "x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ask := range []bool{false, true} {
+		for _, p := range []string{"~/" + rel, "~/.bashrc"} {
+			in, _ := json.Marshal(map[string]any{"tool_name": "Write", "tool_input": map[string]any{"file_path": p}})
+			var stdout strings.Builder
+			got := GuardFSDecisionStore(strings.NewReader(string(in)), &stdout, &strings.Builder{}, inst, store.Live, ask)
+			if got == 0 && (!ask || strings.Contains(stdout.String(), `"allow"`)) {
+				t.Errorf("ask=%v: a Write to %s = %d with %q; want it refused", ask, p, got, stdout.String())
+			}
+			if p != "~/.bashrc" && got != 2 {
+				t.Errorf("ask=%v: a Write to %s = %d; want a hard deny", ask, p, got)
+			}
 		}
 	}
 	for _, p := range []string{

@@ -110,7 +110,11 @@ func GuardFSDecisionStore(stdin io.Reader, stdout, stderr io.Writer, rootOverrid
 	}
 	class := classifyWrite(target, root)
 	if class == writeOutside && storeLive != "" {
-		class = classifyStoreWrite(absWriteTarget(target, root), storeLive)
+		if abs, err := absWriteTarget(target, root); err != nil {
+			class = writeUnresolvable
+		} else {
+			class = classifyStoreWrite(abs, storeLive)
+		}
 	}
 	switch class {
 	case writeStoreDenied:
@@ -279,7 +283,11 @@ func classifyWrite(target, root string) writeClass {
 	// so both spellings are judged (bothSpellings) and the stricter verdict
 	// wins (stricterWrite): a hard deny on either spelling is never softened
 	// to the ask an outside write gets.
-	spellings, err := bothSpellings(absWriteTarget(target, root))
+	abs, err := absWriteTarget(target, root)
+	if err != nil {
+		return writeUnresolvable
+	}
+	spellings, err := bothSpellings(abs)
 	if err != nil {
 		return writeUnresolvable
 	}
@@ -291,17 +299,26 @@ func classifyWrite(target, root string) writeClass {
 }
 
 // absWriteTarget makes a Write/Edit target absolute against the instance
-// root. Not filepath.Join: it cleans lexically, and the ".." components must
-// reach bothSpellings as written.
-func absWriteTarget(target, root string) string {
-	if filepath.IsAbs(target) {
-		return target
+// root. A leading "~" or "~/" is the home directory, as the file tools expand
+// it, not a directory named "~" in the instance; "~user" is an error, so the
+// caller denies. Not filepath.Join: it cleans lexically, and the ".."
+// components must reach bothSpellings as written.
+func absWriteTarget(target, root string) (string, error) {
+	target, err := expandTilde(target)
+	if err != nil {
+		return "", err
 	}
-	return root + string(os.PathSeparator) + target
+	if filepath.IsAbs(target) {
+		return target, nil
+	}
+	return root + string(os.PathSeparator) + target, nil
 }
 
 // writeSeverity ranks a verdict: an in-instance write, then an outside write
-// (an ask in the operator-approval posture), then every hard deny.
+// (an ask in the operator-approval posture), then every hard deny. Any verdict
+// not named here ranks as a hard deny, so a new writeClass fails closed by
+// default; keep it that way. Between two hard denies the first spelling's
+// (the physical one's) is kept, which only changes the refusal's wording.
 func writeSeverity(c writeClass) int {
 	switch c {
 	case writeInside:
