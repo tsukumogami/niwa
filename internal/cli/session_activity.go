@@ -148,10 +148,20 @@ func refreshActivityCheckpoint(ctx context.Context, c sessionCandidate, stderr i
 // workspace's records don't resolve gets no checkpoint, silently: the
 // command's own result has already been decided.
 func refreshActivityCheckpointByID(ctx context.Context, root, sessionID, verb string, stderr io.Writer) {
+	refreshActivityCheckpointAs(ctx, root, sessionID, sessionID, verb, stderr)
+}
+
+// refreshActivityCheckpointAs is refreshActivityCheckpointByID for a session
+// recorded as sessionID that runs under runningID, as one its agent resumed
+// under a new id does: the records are resolved by sessionID, and the
+// transcript scanned and the checkpoint saved under runningID, beside the
+// ledger entries written there.
+func refreshActivityCheckpointAs(ctx context.Context, root, sessionID, runningID, verb string, stderr io.Writer) {
 	c, err := resolveSessionTarget(root, verb, sessionID)
 	if err != nil {
 		return
 	}
+	c.SessionID = runningID
 	refreshActivityCheckpoint(ctx, c, stderr)
 }
 
