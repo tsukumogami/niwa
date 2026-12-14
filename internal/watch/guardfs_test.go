@@ -122,6 +122,72 @@ func TestGuardFSDecision_SymlinkEscape(t *testing.T) {
 	}
 }
 
+// TestGuardFSDecision_RelativeToPayloadCwd covers a relative target when the
+// session's working directory has moved below the instance root (a Bash cd):
+// the tool resolves it against that directory, so with cwd at <root>/.claude
+// a Write to settings.json is the instance's own settings, a hard deny in
+// both postures, and with cwd at <root>/sub a write to ../.claude/x is too.
+// A working directory that isn't absolute can't be resolved and is denied.
+func TestGuardFSDecision_RelativeToPayloadCwd(t *testing.T) {
+	root := t.TempDir()
+	for _, d := range []string{".claude", "sub"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	payload := func(cwd, p string) string {
+		b, _ := json.Marshal(map[string]any{"tool_name": "Write", "cwd": cwd, "tool_input": map[string]any{"file_path": p}})
+		return string(b)
+	}
+	for _, c := range []struct{ cwd, path string }{
+		{filepath.Join(root, ".claude"), "settings.json"},
+		{filepath.Join(root, "sub"), "../.claude/settings.json"},
+		{filepath.Join(root, "sub"), "../.mcp.json"},
+	} {
+		if got := decide(t, root, payload(c.cwd, c.path)); got != 2 {
+			t.Errorf("cwd %s: a Write to %s = %d; want 2", c.cwd, c.path, got)
+		}
+		if got, out := decideAsk(t, root, payload(c.cwd, c.path)); got != 2 || out != "" {
+			t.Errorf("ask posture, cwd %s: a Write to %s = %d with %q; want a hard deny", c.cwd, c.path, got, out)
+		}
+	}
+	if got := decide(t, root, payload("relative/dir", "x.txt")); got != 2 {
+		t.Errorf("a relative working directory = %d; want 2", got)
+	}
+	// A legitimate write from a working directory inside the instance goes on.
+	if got := decide(t, root, payload(filepath.Join(root, "sub"), "notes.md")); got != 0 {
+		t.Errorf("cwd sub: a Write to notes.md = %d; want 0", got)
+	}
+}
+
+// TestGuardFSDecision_TildeDotDot covers a ".." after "~/": it must reach
+// both spellings, not be cleaned away when the "~" is expanded. With
+// <root>/l -> <root>/.claude/sub, ~/inst/l/../settings.json reads lexically
+// as <root>/settings.json, an allowed write, but the kernel opens
+// <root>/.claude/settings.json, the instance's own settings.
+func TestGuardFSDecision_TildeDotDot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink semantics differ on Windows; guard targets Linux/macOS")
+	}
+	home := t.TempDir()
+	root := filepath.Join(home, "inst")
+	sub := filepath.Join(root, ".claude", "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(sub, filepath.Join(root, "l")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	b, _ := json.Marshal(map[string]any{"tool_name": "Write", "tool_input": map[string]any{"file_path": "~/inst/l/../settings.json"}})
+	if got := decide(t, root, string(b)); got != 2 {
+		t.Errorf("a Write to ~/inst/l/../settings.json = %d; want 2", got)
+	}
+	if got, out := decideAsk(t, root, string(b)); got != 2 || out != "" {
+		t.Errorf("ask posture: a Write to ~/inst/l/../settings.json = %d with %q; want a hard deny", got, out)
+	}
+}
+
 // TestGuardFSDecision_DotDotAfterSymlink covers a ".." after an in-instance
 // symlink: root/sub -> outside/inner, so root/sub/../x opens outside/x though
 // a lexical clean reads it as root/x. Both the absolute and the relative

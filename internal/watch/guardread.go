@@ -237,7 +237,13 @@ func expandTilde(p string) (string, error) {
 	if err != nil || home == "" {
 		return "", fmt.Errorf("the path %q starts with ~ and the home directory is unknown", p)
 	}
-	return filepath.Join(home, strings.TrimPrefix(p, "~")), nil
+	// Not filepath.Join: it cleans lexically, and a ".." after the "~/" must
+	// reach bothSpellings as written so its physical spelling is judged too.
+	out := strings.TrimRight(home, string(os.PathSeparator)) + strings.TrimPrefix(p, "~")
+	if out == "" {
+		out = string(os.PathSeparator) // a home of "/" and a path of "~"
+	}
+	return out, nil
 }
 
 // globMeta are the characters that make a pattern component match more than

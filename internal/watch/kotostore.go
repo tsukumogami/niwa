@@ -298,8 +298,12 @@ func isDeniedStoreName(rel string) bool {
 
 // classifyStoreWrite decides a write that classifyWrite found outside the
 // instance against the store's live/ directory: inside it and on no denied
-// name is writeInside; a denied name is writeStoreDenied; anything else stays
-// writeOutside. As in classifyWrite, the path as written and the resolved path
+// name is writeInside; a denied name is writeStoreDenied; anywhere else under
+// the stores root is writeStoreOther; a target it can't resolve is
+// writeUnresolvable, one with other hard links writeHardLinked; anything else
+// stays writeOutside. The stores root is taken as <root>/<handle>/live's
+// grandparent, the layout NewKotoStore makes; the read guard gets the same
+// root as --stores-root, so a layout change must move both. As in classifyWrite, the path as written and the resolved path
 // are both checked, and a file with other hard links is refused. A ".." is
 // judged in both spellings (bothSpellings): a denied name in either refuses,
 // and the write is allowed only when every spelling lands in live/.

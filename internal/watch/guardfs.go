@@ -80,7 +80,9 @@ func GuardFSDecision(stdin io.Reader, stdout, stderr io.Writer, rootOverride str
 // session; see KotoStore). storeLive is that directory, the --store the hook
 // bakes in, or "" for none. A write that resolves inside it is allowed like an
 // in-instance write, except to one of KotoStoreDeniedNames, which is a hard
-// deny in both postures; any other write outside the instance is decided as
+// deny in both postures. Anything else under the koto stores root (this
+// handle's decided/, another handle's store) is a hard deny in both postures
+// too (writeStoreOther); any other write outside the instance is decided as
 // GuardFSDecision decides it.
 func GuardFSDecisionStore(stdin io.Reader, stdout, stderr io.Writer, rootOverride, storeLive string, askOutside bool) int {
 	data, err := readHookInput(stdin)
@@ -108,12 +110,22 @@ func GuardFSDecisionStore(stdin io.Reader, stdout, stderr io.Writer, rootOverrid
 		fmt.Fprintln(stderr, "niwa watch guard-fs: cannot determine the review instance root; denying")
 		return 2
 	}
-	class := classifyWrite(target, root)
+	class := classifyWrite(target, root, in.Cwd)
 	if class == writeOutside && storeLive != "" {
-		if abs, err := absWriteTarget(target, root); err != nil {
+		if targets, err := absWriteTargets(target, root, in.Cwd); err != nil {
 			class = writeUnresolvable
 		} else {
-			class = classifyStoreWrite(abs, storeLive)
+			// Each base the target may resolve from is judged; a denied koto
+			// file on any wins, then the stricter verdict, as in classifyWrite.
+			class = writeInside
+			for _, abs := range targets {
+				c := classifyStoreWrite(abs, storeLive)
+				if c == writeStoreDenied {
+					class = c
+					break
+				}
+				class = stricterWrite(class, c)
+			}
 		}
 	}
 	switch class {
@@ -277,41 +289,59 @@ const (
 // plant the symlink in that window; the only concurrent write surface a review
 // session has is Bash, which the OS sandbox cages to the instance -- so this is a
 // theoretical residual, tracked separately, not an open hole here.
-func classifyWrite(target, root string) writeClass {
+func classifyWrite(target, root, cwd string) writeClass {
 	// A ".." after a symlink climbs out of the link's target as the kernel
 	// walks it, but the tool may clean it lexically before it opens the path,
 	// so both spellings are judged (bothSpellings) and the stricter verdict
 	// wins (stricterWrite): a hard deny on either spelling is never softened
-	// to the ask an outside write gets.
-	abs, err := absWriteTarget(target, root)
-	if err != nil {
-		return writeUnresolvable
-	}
-	spellings, err := bothSpellings(abs)
+	// to the ask an outside write gets. A relative target is judged against
+	// every base it may be resolved from (absWriteTargets) the same way.
+	targets, err := absWriteTargets(target, root, cwd)
 	if err != nil {
 		return writeUnresolvable
 	}
 	class := writeInside
-	for _, s := range spellings {
-		class = stricterWrite(class, classifyCleanWrite(s, root))
+	for _, abs := range targets {
+		spellings, err := bothSpellings(abs)
+		if err != nil {
+			return writeUnresolvable
+		}
+		for _, s := range spellings {
+			class = stricterWrite(class, classifyCleanWrite(s, root))
+		}
 	}
 	return class
 }
 
-// absWriteTarget makes a Write/Edit target absolute against the instance
-// root. A leading "~" or "~/" is the home directory, as the file tools expand
-// it, not a directory named "~" in the instance; "~user" is an error, so the
-// caller denies. Not filepath.Join: it cleans lexically, and the ".."
-// components must reach bothSpellings as written.
-func absWriteTarget(target, root string) (string, error) {
+// absWriteTargets makes a Write/Edit target absolute. A leading "~" or "~/"
+// is the home directory, as the file tools expand it, not a directory named
+// "~" in the instance; "~user" is an error, so the caller denies. A relative
+// target is joined to the instance root and, when the hook payload names a
+// working directory, to that too: the tool resolves it against the session's
+// working directory, which a Bash cd can move below the root (with cwd at
+// <inst>/.claude, "settings.json" is the instance's own settings). The
+// caller judges every result and the stricter verdict wins. A working
+// directory that isn't absolute is an error, so the caller denies. Not
+// filepath.Join: it cleans lexically, and the ".." components must reach
+// bothSpellings as written.
+func absWriteTargets(target, root, cwd string) ([]string, error) {
 	target, err := expandTilde(target)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if filepath.IsAbs(target) {
-		return target, nil
+		return []string{target}, nil
 	}
-	return root + string(os.PathSeparator) + target, nil
+	targets := []string{root + string(os.PathSeparator) + target}
+	if cwd != "" {
+		if !filepath.IsAbs(cwd) {
+			return nil, fmt.Errorf("the working directory %q isn't absolute", cwd)
+		}
+		if filepath.Clean(cwd) != filepath.Clean(root) {
+			targets = append(targets, cwd+string(os.PathSeparator)+target)
+		}
+	}
+	return targets, nil
 }
 
 // writeSeverity ranks a verdict: an in-instance write, then an outside write

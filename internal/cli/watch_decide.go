@@ -56,7 +56,8 @@ afterwards.
 The developer may decide, and so may the eligible coordinator, when the
 staged record names one: the dispatcher of the one dispatched session whose
 clone holds the merged pull request that accepted the BRIEF, as niwa
-authority check binds it. The session that wrote the BRIEF can't decide.
+authority check binds it. The session that wrote the BRIEF can't decide;
+only its dispatcher can.
 decide refuses a process inside a staged session or its instance, and any
 other session a niwa launch started.
 
