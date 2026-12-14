@@ -277,10 +277,10 @@ type decisionWordRow struct {
 // (RenderDecisionMarkdown), and TestDecisionTablesNameEveryConstant fails
 // when a Decision constant is missing here.
 var decisionWords = []decisionWordRow{
-	{DecisionLeave, "the dialog is left standing for the reason the line names"},
-	{DecisionCantTell, "the dialog is left standing because something couldn't be read, or an act didn't deliver a wake; the observer decides again on the next pass"},
+	{DecisionLeave, "the session is left as it is for the reason the line names"},
+	{DecisionCantTell, "the session is left as it is because something couldn't be read, or an act didn't deliver a wake; the observer decides again on the next pass"},
 	{DecisionAct, "the observer got the session moving through retask's stop, wake-in-place and decline path; the line carries retask's outcome, `delivered`"},
-	{DecisionWouldAct, "the observer would have got the session moving, on a host where acting is off"},
+	{DecisionWouldAct, "the observer would have got the session moving, on a host where acting is off; with `orphaned`, it would have told an idle worker its question is its own again, which nothing sends yet"},
 }
 
 // decisionReasonRow is one reason word, the decision it comes with, and what
@@ -324,4 +324,16 @@ var decisionReasons = []decisionReasonRow{
 	{WhyAnswerUndecided, DecisionLeave, "a workspace answering command answered `undecided`"},
 	{WhyAnswerUnreadable, DecisionCantTell, "a workspace answering command's answer couldn't be read: not one JSON object, over 64 KiB, an answer word the question doesn't take, a `session_id`, `call_id` or `question` that doesn't echo the request, or a `leave` with no reason"},
 	{WhyAnswersConfigUnreadable, DecisionCantTell, "the workspace's `.niwa/workspace.toml` exists but couldn't be read or parsed, so its `[session.answers]` couldn't be; no command starts"},
+	{WhyLineageUnreadable, DecisionCantTell, "an idle worker's dispatch lineage couldn't be read, so its parent couldn't be named"},
+	{WhyParentUnknown, DecisionLeave, "an idle worker's lineage names no parent niwa can check: no parent link, a link whose source isn't `observed` or `keyed`, or a parent that isn't a Claude session; written only when it ends a line before it"},
+	{WhyParentLive, DecisionLeave, "an idle worker's parent still has its job entry; written only when it ends a line before it"},
+	{WhyParentCantTell, DecisionCantTell, "an idle worker's parent's job entry, or the jobs directory, couldn't be read"},
+	{WhyParentGoneWaiting, DecisionLeave, "an idle worker's parent has had no job entry for less than 10 minutes; the line names the parent"},
+	{WhyQuestionOwnerUnconfigured, DecisionLeave, "an idle worker's parent is gone, but its workspace configures no `[session.answers.question_owner]` command, so niwa holds no record of a question and leaves the worker alone"},
+	{WhyNoOpenQuestion, DecisionLeave, "an idle worker's parent is gone, and the workspace's `question-owner` command answered `none`: the worker has no open question waiting on a session"},
+	{WhyOwnerLive, DecisionLeave, "an idle worker's parent is gone, and the workspace's `question-owner` command answered `owned`: a session after the parent, such as a successor, owns its questions now; the line names the owners"},
+	{WhyAncestorLive, DecisionLeave, "the workspace's `question-owner` command answered `orphaned`, but a session above the parent in niwa's lineage still has its job entry; the line names it"},
+	{WhyAncestorCantTell, DecisionCantTell, "the workspace's `question-owner` command answered `orphaned`, but a session above the parent couldn't be read or isn't a Claude session, or the walk up niwa's lineage couldn't finish (`walk`); the line names it"},
+	{WhyOrphaned, DecisionWouldAct, "an idle worker's parent has had no job entry for 10 minutes, the workspace's `question-owner` command answered `orphaned`, and no session above the parent is left; the line names the parent, the message (`" + MessageOrphanReturn + "`) and the questions. Nothing is sent: the observer records what it would tell the worker"},
+	{WhyStateUnreadable, DecisionCantTell, "an idle worker's kept state couldn't be read; written once per observer run, and the file is left as it is"},
 }
