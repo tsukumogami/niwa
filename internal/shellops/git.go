@@ -1,7 +1,6 @@
 package shellops
 
 import (
-	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -428,10 +427,8 @@ func (c *classifier) gitPush(args []arg, inv *gitInvocation, argvW []string, sc 
 			op(ForcePush)
 			op(PRClose)
 		case v == "--all" || v == "--branches":
-			for b := range c.prot {
-				_ = b
+			if len(c.prot) > 0 {
 				op(ProtectedPush)
-				break
 			}
 		case v == "--prune":
 			op(PRClose)
@@ -527,5 +524,3 @@ func (c *classifier) gitPush(args []arg, inv *gitInvocation, argvW []string, sc 
 		}
 	}
 }
-
-var _ = path.Base

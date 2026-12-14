@@ -35,8 +35,10 @@ func TestCommandLookupArrays(t *testing.T) {
 		{name: "zsh dis_functions", cmd: `cat=0; dis_functions[cat]=x; cat pr merge 1`, want: all},
 		{name: "assign in expansion", cmd: `cat=0; : ${BASH_CMDS[cat]:=/usr/bin/gh}; cat pr merge 1`, want: all},
 		{name: "in a function body", cmd: `cat=0; f() { BASH_CMDS[cat]=/usr/bin/gh; }; f; cat pr merge 1`, want: all},
-		// zsh's names change lookup through an element, a whole-array or
-		// hash write, read -A, declare -A or a nameref.
+		// zsh's names change lookup only through a keyed write: an
+		// element, a hash written with [key]=value, read -A, declare -A or
+		// a nameref. A plain list (commands=(lint test)) is an ordinary
+		// array.
 		{name: "zsh whole hash", cmd: `commands=([cat]=/usr/bin/gh); cat pr merge 1`, want: all},
 		{name: "zsh typeset -A", cmd: `typeset -A aliases; aliases[cat]=gh; cat pr merge 1`, want: all},
 		{name: "zsh read -A", cmd: `read -A aliases <<< 'cat gh'; cat pr merge 1`, want: all},

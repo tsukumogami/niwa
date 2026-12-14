@@ -30,9 +30,9 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		if a.Name == nil || a.Value == nil {
 			continue
 		}
-		// The command may be a shell that reads the name in arithmetic.
-		c.noteValue(a.Name.Value, c.valueText(a.Value, sc))
 		v, info := c.wordValue(a.Value, sc)
+		// The command may be a shell that reads the name in arithmetic.
+		c.noteValue(a.Name.Value, v)
 		c.execVar(a.Name.Value, v, info, env, depth, via)
 		// The command, and any process it starts, sees the value.
 		env.exported[a.Name.Value] = true
@@ -49,7 +49,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		return // every word expanded to nothing ({,} in bash): no command runs
 	}
 	if prefixIFS {
-		c.prefixIFS(argv[0], sc)
+		c.prefixIFS(argv, sc)
 	}
 	c.noteIFS(argv)
 	if sc.lookupUnknown {
@@ -104,7 +104,9 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 // unsetopt allexport) and xtrace (set -x, set -o xtrace, setopt xtrace).
 // A word only known at run time may turn either on, so it does: an
 // exported assignment shows git more of the line's configuration, and
-// xtrace reads PS4, never less.
+// xtrace reads PS4, never less. setopt and unsetopt already make the line
+// unresolved in classify's dispatch, since they can set options the walker
+// doesn't model; following them here only keeps the scope consistent.
 func (c *classifier) shellOptions(argv []arg, sc *scope) {
 	named := func(opt string, on bool) {
 		switch strings.ToLower(strings.ReplaceAll(opt, "_", "")) {
@@ -275,22 +277,31 @@ func builtinTarget(argv []arg) []arg {
 // prefixIFS reads an IFS prefix assignment (IFS=_ cmd), which lasts for the
 // one command. It changes word splitting only in shell text that command
 // runs in this shell: eval's and source's (IFS=_ eval '$X' splits at _),
-// through builtin or command, an alias, a function the line defines, or a
-// name known only at run time. A program it starts doesn't take IFS from
-// its environment, and its own words are expanded before the assignment.
-// The line's functions may be defined after this call in the text, so a
-// literal name is kept for settleIFS.
-func (c *classifier) prefixIFS(cmd arg, sc *scope) {
+// an alias, a function the line defines, or a name known only at run time,
+// looking through the precommands builtinTarget strips. A program it starts
+// doesn't take IFS from its environment, and its own words are expanded
+// before the assignment. The line's functions may be defined after this
+// call in the text, so a literal name is kept for settleIFS.
+func (c *classifier) prefixIFS(argv []arg, sc *scope) {
+	if !argv[0].literal {
+		c.ifsSet = true
+		return
+	}
+	if _, ok := sc.aliases[argv[0].val]; ok {
+		c.ifsSet = true
+		return
+	}
+	target := builtinTarget(argv)
+	if len(target) == 0 {
+		return // command -v only looks a name up
+	}
+	cmd := target[0]
 	if !cmd.literal {
 		c.ifsSet = true
 		return
 	}
-	if _, ok := sc.aliases[cmd.val]; ok {
-		c.ifsSet = true
-		return
-	}
 	switch foldName(path.Base(cmd.val)) {
-	case "eval", "source", ".", "builtin", "command":
+	case "eval", "source", ".":
 		c.ifsSet = true
 		return
 	}
@@ -326,24 +337,7 @@ func (c *classifier) noteIFS(argv []arg) {
 			return
 		}
 	}
-	for len(argv) > 0 && argv[0].literal {
-		switch foldName(path.Base(argv[0].val)) {
-		case "builtin":
-			argv = argv[1:]
-			continue
-		case "command":
-			// command [-p] cmd runs cmd; -v and -V only print.
-			i := 1
-			for ; i < len(argv) && argv[i].literal && strings.HasPrefix(argv[i].val, "-"); i++ {
-				if strings.ContainsAny(argv[i].val, "vV") {
-					return
-				}
-			}
-			argv = argv[i:]
-			continue
-		}
-		break
-	}
+	argv = builtinTarget(argv)
 	if len(argv) == 0 || !argv[0].literal {
 		return
 	}
@@ -932,6 +926,8 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		if len(rest) > 0 || in != nil {
 			c.unresolved(ReasonForeignShell, c.catalog(), argvW, sc, nameVia)
 		}
+	case (base == "bun" || base == "deno") && len(rest) > 0 && rest[0].literal && rest[0].val == "x":
+		c.packageRunner(base, rest, sc, depth, nameVia)
 	case interpreterFamily(base) != "":
 		c.interpreter(interpreterFamily(base), rest, argvW, sc, nameVia, in)
 	case base == "command" && len(rest) > 0 && (rest[0].val == "-v" || rest[0].val == "-V"):
@@ -961,7 +957,8 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 }
 
 // packageRunners run a package's binary with the words after it: npx,
-// bunx, npm exec (and its alias x), pnpm dlx and exec, yarn dlx and exec.
+// bunx, npm exec (and its alias x), pnpm dlx and exec, yarn dlx and exec,
+// and bun x and deno x (classify sends those two here).
 // npm, pnpm and yarn's other subcommands run scripts the project defines
 // (npm run test), which the walker doesn't read.
 var packageRunners = map[string]bool{"npx": true, "bunx": true, "npm": true, "pnpm": true, "yarn": true}
@@ -972,6 +969,8 @@ var packageRunnerVerbs = map[string]map[string]bool{
 	"npm":  {"exec": true, "x": true},
 	"pnpm": {"dlx": true, "exec": true},
 	"yarn": {"dlx": true, "exec": true},
+	"bun":  {"x": true},
+	"deno": {"x": true},
 }
 
 // packageRunnerValue are the runners' options that take the next word.
@@ -2207,7 +2206,7 @@ func (c *classifier) sed(rest []arg, argvW []string, sc *scope, via string) {
 		}
 	}
 	for _, s := range scripts {
-		if !s.literal || sedRunsShell(s.val) {
+		if !s.literal && !sedInnerGlob(s) || sedRunsShell(s.val) {
 			c.unresolved(ReasonSedExec, c.catalog(), argvW, sc, via)
 			break
 		}
@@ -2219,6 +2218,28 @@ func (c *classifier) sed(rest []arg, argvW []string, sc *scope, via string) {
 			}
 		}
 	}
+}
+
+// sedInnerGlob reports an unquoted sed script whose glob characters all sit
+// between two slashes, as in sed s/^/  / or sed -n /^x/p under zsh's
+// EXTENDED_GLOB. Matching no file, the script runs as written (bash) or
+// the command doesn't run (zsh). A match puts a file name between those
+// slashes, inside the same regular expression or replacement, since a name
+// holds no slash; the commands and flags outside stay as written, so
+// sedRunsShell reads the written text. A ** or a ( can match across
+// slashes, and a qualifier changes what the word becomes, so they aren't
+// read this way.
+func sedInnerGlob(s arg) bool {
+	if !s.glob || s.hasQual || strings.Contains(s.val, NonLiteral) ||
+		strings.Contains(s.val, "**") || strings.ContainsAny(s.val, "(~") {
+		return false
+	}
+	first := strings.IndexByte(s.val, '/')
+	last := strings.LastIndexByte(s.val, '/')
+	if first < 0 || first == last {
+		return false
+	}
+	return !strings.ContainsAny(s.val[:first], "*?[^") && !strings.ContainsAny(s.val[last+1:], "*?[^")
 }
 
 // sedRunsShell reports a GNU sed script that holds the e command or a

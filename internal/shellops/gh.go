@@ -361,7 +361,12 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		return
 	}
 	ep := r.pos[1]
-	if !ep.literal || ep.glob {
+	// An unquoted ? or * makes the endpoint a glob (repos/o/r/pulls?state=all).
+	// Matching no file it is passed as written, or the command doesn't run
+	// (zsh); a match is a file's path. Either way only a GET or HEAD to it
+	// can be read below, so a glob is read like its written text there.
+	globEP := ep.glob && !ep.hasQual && !strings.Contains(ep.val, NonLiteral)
+	if !ep.literal && !globEP {
 		unres(ReasonNonLiteralWord, ghKinds...)
 		return
 	}
@@ -397,6 +402,15 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 			return
 		}
 		method = strings.ToUpper(f.value.val)
+	}
+	if globEP {
+		// A GET or HEAD changes nothing, unless a match is the graphql
+		// endpoint, whose query may be a mutation.
+		read := method == "GET" || method == "HEAD"
+		if !read || globCouldBeGraphQL(ep.val) {
+			unres(ReasonNonLiteralWord, ghKinds...)
+		}
+		return
 	}
 	segs := normaliseEndpoint(ep.val)
 	field := func(name string) (apiField, bool) {
@@ -532,6 +546,14 @@ func containsSeg(segs []string, s string) bool {
 // normaliseEndpoint turns a gh api endpoint into its lower-cased path
 // segments: a full URL, a leading slash, a query string, percent-encoding,
 // dot segments and repeated slashes all read the same.
+// globCouldBeGraphQL reports a glob endpoint whose last part could match a
+// file named graphql, in any case.
+func globCouldBeGraphQL(pattern string) bool {
+	last := strings.ToLower(pattern[strings.LastIndexByte(pattern, '/')+1:])
+	ok, err := path.Match(last, "graphql")
+	return ok || err != nil
+}
+
 func normaliseEndpoint(ep string) []string {
 	s := ep
 	if i := strings.Index(s, "://"); i >= 0 {
