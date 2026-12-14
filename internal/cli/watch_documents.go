@@ -344,9 +344,14 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) error {
 		if success {
 			return
 		}
-		// Nothing launched: drop the record and the koto store, put the
-		// entry back to pending, and remove the instance unless the removal
-		// rule keeps it.
+		// Nothing launched: drop the record and the koto store, and remove
+		// the instance unless the removal rule keeps it. A removed instance
+		// puts the entry back to pending, so a later pass stages it again.
+		// A kept one has its trust grants withdrawn, as the destroy would
+		// have withdrawn them, and the entry is left observed, as stageReview
+		// records a kept review's head handled: a later pass doesn't stage a
+		// second instance beside it, and only a new acceptance of the
+		// document stages it again.
 		if recordSaved {
 			_ = watch.DeleteStagedRecord(s.root, handle)
 		}
@@ -354,9 +359,25 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) error {
 			_ = store.Remove()
 		}
 		entry.State = watch.DocPending
-		_ = watch.SaveDocState(s.root, s.state)
-		if instancePath != "" && !keptByRule(stderr, s.root, rollbackUnit{InstancePath: instancePath, Liveness: removal.LivenessGone}) {
-			_ = destroyInstanceFunc(instancePath)
+		kept := false
+		if instancePath != "" {
+			if keptByRule(stderr, s.root, rollbackUnit{InstancePath: instancePath, Liveness: removal.LivenessGone}) {
+				kept = true
+				withdrawKeptReviewTrust(instancePath)
+				entry.State = watch.DocObserved
+				entry.Commit, entry.Handle = "", ""
+			} else {
+				_ = destroyInstanceFunc(instancePath)
+			}
+		}
+		if err := watch.SaveDocState(s.root, s.state); err != nil && kept {
+			fmt.Fprintf(stderr, "niwa watch: warning: kept the failed stage's instance for %s:%s, but could not record the document as handled, so a later pass may stage it again: %v\n",
+				p.entry.Repo, p.entry.Path, err)
+			return
+		}
+		if kept {
+			fmt.Fprintf(stderr, "niwa watch: kept the failed stage's instance for %s:%s; the document won't be staged again until it is accepted again\n",
+				p.entry.Repo, p.entry.Path)
 		}
 	}()
 

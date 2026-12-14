@@ -15,11 +15,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -324,6 +326,68 @@ func TestStageDocument_FailedLaunchRemovesTheStore(t *testing.T) {
 	}
 	if e := s.state.Documents[key]; e.State != watch.DocPending {
 		t.Errorf("entry state = %s; want pending", e.State)
+	}
+}
+
+// A failed launch whose instance the removal rule keeps withdraws the
+// instance's trust, removes the record and the store, and leaves the entry
+// observed, so the next pass stages no second instance beside the kept one.
+func TestStageDocument_KeptInstanceIsNotStagedAgain(t *testing.T) {
+	root, home := setupWatchCharEnv(t)
+	fakes := installWatchCharFakes(t)
+	stubWatchTrust(t, home, false)
+	stubKotoVersion(t, "koto 0.49.0")
+	stubDispatchRand(t, constByteReader(0xab))
+	prevLaunch := dispatchLaunch
+	dispatchLaunch = func(_ context.Context, req launchRequest) error {
+		// The stage trusted the instance before the launch failed.
+		assertTrusted(t, filepath.Join(home, ".claude.json"), resolvedKey(t, req.InstanceDir))
+		return os.ErrPermission
+	}
+	t.Cleanup(func() { dispatchLaunch = prevLaunch })
+	// The rule keeps any instance whose sessions' facts can't be read.
+	prevFacts := unitSessionFactsFunc
+	unitSessionFactsFunc = func(context.Context, string, string, string, time.Time) ([]removal.SessionFacts, bool) {
+		return nil, false
+	}
+	t.Cleanup(func() { unitSessionFactsFunc = prevFacts })
+	destroyed := 0
+	destroyInstanceFunc = func(string) error { destroyed++; return nil } // installWatchCharFakes restores the original
+
+	s, key := newTestDocumentSource(t, root, true)
+	var stderr strings.Builder
+	s.cmd.SetErr(&stderr)
+	if _, err := stageOneDocument(t, s); err == nil {
+		t.Fatal("Stage succeeded with a failing launch")
+	}
+	inst := fakes.provisioned.path
+	if inst == "" || destroyed != 0 {
+		t.Fatalf("provisioned %q, destroyed %d; want one kept instance", inst, destroyed)
+	}
+	if _, err := os.Stat(inst); err != nil {
+		t.Fatalf("the kept instance is gone: %v", err)
+	}
+	assertNoEntry(t, filepath.Join(home, ".claude.json"), resolvedKey(t, inst))
+	want := "niwa watch: kept the failed stage's instance for acme/app:docs/briefs/BRIEF-alpha.md; the document won't be staged again until it is accepted again\n"
+	if !strings.Contains(stderr.String(), want) {
+		t.Errorf("stderr lacks %q:\n%s", want, stderr.String())
+	}
+	if ents, _ := os.ReadDir(kotoStoresRoot(home, root)); len(ents) != 0 {
+		t.Errorf("the koto store outlived a failed launch: %v", ents)
+	}
+	st, err := watch.LoadDocState(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := st.Documents[key]; e.State != watch.DocObserved || e.Handle != "" {
+		t.Errorf("entry = %+v; want observed with no handle", e)
+	}
+	plans, err := s.Decide(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plans) != 0 {
+		t.Errorf("the next pass plans %d stagings for the document; want none beside the kept instance", len(plans))
 	}
 }
 
