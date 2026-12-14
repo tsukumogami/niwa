@@ -744,6 +744,14 @@ type WorktreeApplyOptions struct {
 // read is treated as an ordinary one: a review instance always has state,
 // written by the Create that provisioned it.
 func worktreeInReviewInstance(instanceRoot string) bool {
+	return IsReviewInstance(instanceRoot)
+}
+
+// IsReviewInstance reports whether the instance at instanceRoot is one niwa
+// watch staged a review in, from its recorded state: the ReviewInstance
+// marker or a review-sourced trust grant. An instance whose state can't be
+// read is an ordinary one.
+func IsReviewInstance(instanceRoot string) bool {
 	st, err := LoadState(instanceRoot)
 	return err == nil && st.isReviewInstance()
 }
